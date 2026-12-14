@@ -1,53 +1,36 @@
 # Architecture
 
-This document describes how `sq` is put together, with particular attention to SQL dialects and
-the type system, which are the primary extension points for adding new database support.
+How `sq` is put together, with particular attention to SQL dialects and the type system, the
+primary extension points for adding database support. How to write a driver is in
+[DRIVERS.md](./DRIVERS.md); how SLQ is parsed is in [GRAMMAR.md](./GRAMMAR.md).
 
 `sq` supports nine SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
 `clickhouse`, `oracle`, `databricks`) and six document types (`csv`, `tsv`, `json`, `jsona`,
-`jsonl`, `xlsx`).
-The full set is enumerated in
+`jsonl`, `xlsx`). The full set is enumerated in
 [`libsq/source/drivertype`](../libsq/source/drivertype/drivertype.go).
 
-## Table of Contents
-
-1. [Object Model](#object-model)
-2. [Project Structure](#project-structure)
-3. [SQL Dialects](#sql-dialects)
-4. [Data Type System](#data-type-system)
-5. [Driver Framework](#driver-framework)
-6. [Query Building & Rendering](#query-building--rendering)
-7. [Extension Guide](#extension-guide)
-8. [Key Design Patterns](#key-design-patterns)
-9. [File Reference](#file-reference)
-
----
+Code is referenced by file and symbol rather than copied here, so read the source for signatures.
 
 ## Object Model
 
-The diagram below is effectively an ERD (Entity Relationship Diagram) of the key `sq` types and
-how they relate.
+The key `sq` types and how they relate. Each class shows a selection of its members, not all of
+them.
 
 ```mermaid
 classDiagram
     namespace cli {
         class `config.Config` {
             +string Version
-            +source.Collection Collection
             +options.Options Options
-        }
-
-        class `options.Options` {
-            <<typedef>>
-            map~string,any~
+            +*source.Collection Collection
         }
 
         class `run.Run` {
-            +config.Config Config
-            +driver.Grips Grips
-            +driver.Registry Registry
-            +output.Writers Writers
-            +source.Collection Collection
+            +*config.Config Config
+            +*driver.Registry DriverRegistry
+            +*driver.Grips Grips
+            +*files.Files Files
+            +*output.Writers Writers
         }
 
         class `output.Writers` {
@@ -63,23 +46,12 @@ classDiagram
             +Flush(ctx) error
             +Close(ctx) error
         }
-
-        class `files.Files` {
-            -map streams
-            -map downloaders
-            +NewReader(ctx, src) io.ReadCloser
-            +Size(src) int64
-            +Close() error
-        }
     }
 
     namespace source {
         class `source.Collection` {
-            -[]*Source sources
-            -string ActiveSrc
-            -string ActiveGroup
             +Sources() []*Source
-            +Add(*Source)
+            +Add(*Source) error
             +Get(handle) *Source
             +Active() *Source
         }
@@ -114,8 +86,8 @@ classDiagram
 
         class `driver.Driver` {
             <<interface>>
-            +Open(ctx, *Source) Grip
-            +Ping(ctx, *Source) error
+            +Open(ctx, *Source, AccessMode) Grip
+            +Ping(ctx, *Source, AccessMode) error
             +DriverMetadata() Metadata
             +ValidateSource(*Source) *Source
         }
@@ -124,14 +96,15 @@ classDiagram
             <<interface>>
             +Dialect() Dialect
             +Renderer() *Renderer
+            +RecordMeta(ctx, colTypes, hints) Meta
             +CurrentSchema(ctx, db) string
-            +ListSchemas(ctx, db) []string
         }
 
         class `driver.Grips` {
             -map~string,Grip~ grips
-            -Provider drvrs
-            +Open(ctx, *Source) Grip
+            +Open(ctx, *Source, AccessMode) Grip
+            +OpenIngest(ctx, *Source, ...) Grip
+            +OpenJoin(ctx, ...*Source) Grip
             +Close() error
         }
 
@@ -140,6 +113,7 @@ classDiagram
             +DB(ctx) *sql.DB
             +Source() *Source
             +SQLDriver() SQLDriver
+            +SourceMetadata(ctx, noSchema) *metadata.Source
             +Close() error
         }
 
@@ -148,103 +122,54 @@ classDiagram
             +Placeholders func
             +Enquote func
             +int MaxBatchValues
-            +bool SingleWriter
-            +bool IntBool
-            +bool Catalog
-            +StableRead StableRead
-            +bool IsRowsAffectedUnsupported
             +TxSupport TxSupport
         }
     }
 
     namespace drivers {
-        class `sqlite3.driveri` {
-            <<SQLDriver>>
-        }
-        class `rqlite.driveri` {
-            <<SQLDriver>>
-        }
-        class `duckdb.driveri` {
-            <<SQLDriver>>
-        }
         class `postgres.driveri` {
-            <<SQLDriver>>
-        }
-        class `sqlserver.driveri` {
-            <<SQLDriver>>
-        }
-        class `mysql.driveri` {
-            <<SQLDriver>>
-        }
-        class `clickhouse.driveri` {
-            <<SQLDriver>>
-        }
-        class `oracle.driveri` {
-            <<SQLDriver>>
-        }
-        class `databricks.driveri` {
             <<SQLDriver>>
         }
         class `csv.driveri` {
             <<Driver>>
         }
-        class `json.driveri` {
-            <<Driver>>
-        }
-        class `xlsx.Driver` {
-            <<Driver>>
-        }
     }
 
     namespace output {
-        class `jsonw.stdWriter` {
-            <<RecordWriter>>
-        }
-        class `jsonw.lineRecordWriter` {
-            <<RecordWriter>>
-        }
-        class `csvw.RecordWriter` {
-            <<RecordWriter>>
-        }
         class `tablew.recordWriter` {
-            <<RecordWriter>>
-        }
-        class `yamlw.recordWriter` {
-            <<RecordWriter>>
-        }
-        class `htmlw.recordWriter` {
-            <<RecordWriter>>
-        }
-        class `xmlw.recordWriter` {
-            <<RecordWriter>>
-        }
-        class `xlsxw.recordWriter` {
-            <<RecordWriter>>
-        }
-        class `markdownw.RecordWriter` {
-            <<RecordWriter>>
-        }
-        class `raww.recordWriter` {
             <<RecordWriter>>
         }
     }
 
     namespace libsq {
+        class `options.Options` {
+            <<typedef>>
+            map~string,any~
+        }
+
+        class `files.Files` {
+            +NewReader(ctx, src, ingesting) io.ReadCloser
+            +DetectType(ctx, handle, loc) Type
+            +Close() error
+        }
+
         class `libsq.QueryContext` {
-            +source.Collection Collection
-            +driver.Grips Grips
-            +*ast.AST AST
+            +*source.Collection Collection
+            +*driver.Grips Grips
+            +map~string,string~ Args
         }
 
         class `ast.AST` {
-            +*ast.Segment Root
-            +Segments() []*Segment
-            +Tables() []*TblSelector
+            +Segments() []*SegmentNode
+            +Text() string
         }
 
         class `render.Renderer` {
-            +Render(ctx, *AST) string
-            +dialect Dialect
+            +FromTable func
+            +SelectCols func
+            +Where func
+            +FunctionOverrides map
+            +Render func
         }
 
         class `libsq.RecordWriter` {
@@ -258,22 +183,21 @@ classDiagram
         class `metadata.Source` {
             +string Handle
             +drivertype.Type Driver
-            +[]*Table Tables
             +string DBVersion
+            +[]*Table Tables
         }
 
         class `metadata.Table` {
             +string Name
             +string TableType
-            +[]*Column Columns
             +int64 RowCount
+            +[]*Column Columns
         }
 
         class `metadata.Column` {
             +string Name
             +string BaseType
             +string ColumnType
-            +*sqlz.TypeParams TypeParams
             +kind.Kind Kind
             +bool Nullable
         }
@@ -293,11 +217,9 @@ classDiagram
         }
 
         class `record.FieldMeta` {
-            -ColumnTypeData data
-            -string mungedName
             +Name() string
             +Kind() kind.Kind
-            +Nullable() bool
+            +Nullable() bool, bool
         }
 
         class `kind.Kind` {
@@ -313,76 +235,50 @@ classDiagram
             Datetime
             Date
             Time
+            UUID
         }
     }
 
     %% Notes (must be outside namespace blocks)
-    note for `config.Config` "Core app config containing
-     version, options, source collection"
-    note for `options.Options` "Key-value pairs for
-     CLI and driver settings"
     note for `run.Run` "CLI execution context with
      all injectable resources"
-    note for `output.Writers` "Container for format-specific
-     output writers (json, table, csv, etc.)"
-    note for `drivertype.Type` "Driver type enum,
-     e.g. postgres, mysql, sqlite3,
-     sqlserver, csv, xlsx, json"
-    note for `libsq.QueryContext` "Encapsulates context for
-     SLQ query execution"
-    note for `ast.AST` "Root of parsed SLQ
-     query syntax tree"
-    note for `render.Renderer` "Renders AST to SQL,
-     customizable per dialect"
-    note for `libsq.RecordWriter` "Interface for async record
-     output via channels"
-    note for `metadata.Source` "Database-level metadata
-     (name, driver, tables)"
-    note for `metadata.Table` "Table metadata
-     (name, columns, row count)"
-    note for `metadata.Column` "Column metadata
-     (name, type, type parameters, nullable)"
-    note for `record.Record` "A Record represents a row
-     of data from a query result"
-    note for `record.Meta` "Meta holds column metadata
-     for the columns of a Record"
-    note for `record.FieldMeta` "FieldMeta provides metadata
-     about a result column"
-    note for `postgres.driveri` "SQL drivers implement SQLDriver;
-     document drivers implement Driver only"
-    note for `output.RecordWriter` "Synchronous interface for
-     record output to various formats"
-    note for `jsonw.stdWriter` "Output writers implement
-     output.RecordWriter for various formats"
-    note for `kind.Kind` "Unified data type abstraction
-     across all database implementations"
-    note for `dialect.Dialect` "SQL dialect-specific values
-     and functions for rendering"
-    note for `files.Files` "Centralized API for file access:
-     local, stdin, and remote HTTP"
+    note for `postgres.driveri` "One of nine SQL drivers.
+     Document drivers (csv, json, xlsx)
+     implement Driver only"
+    note for `tablew.recordWriter` "One of the output formats:
+     text, json, jsona, jsonl, csv, tsv,
+     yaml, html, xml, xlsx, markdown, raw"
+    note for `libsq.RecordWriter` "Async record output via channels;
+     output.RecordWriterAdapter wraps an
+     output.RecordWriter to implement it"
+    note for `render.Renderer` "Per-fragment render funcs;
+     a driver swaps any of them"
+    note for `files.Files` "File access: local, stdin,
+     remote HTTP; the ingest cache"
 
-    %% ===== RELATIONSHIPS =====
-    %% Configuration relationships
+    %% Configuration
     `config.Config` *-- `source.Collection` : contains
     `config.Config` *-- `options.Options` : contains
 
-    %% CLI relationships
+    %% CLI
     `run.Run` *-- `config.Config` : contains
     `run.Run` *-- `driver.Grips` : contains
     `run.Run` *-- `driver.Registry` : contains
     `run.Run` *-- `output.Writers` : contains
+    `run.Run` *-- `files.Files` : contains
 
-    %% Source relationships
+    %% Sources
     `source.Collection` "1" *-- "*" `source.Source` : contains
     `source.Source` --> "1" `drivertype.Type` : has
 
-    %% Driver relationships
+    %% Drivers
     `driver.Registry` --> `drivertype.Type` : indexes by
     `driver.Registry` ..|> `driver.Provider` : implements
     `driver.Registry` --> `driver.Driver` : creates
     `driver.SQLDriver` --|> `driver.Driver` : extends
     `driver.SQLDriver` ..> `record.Meta` : returns via RecordMeta()
     `driver.SQLDriver` --> `render.Renderer` : uses
+    `driver.SQLDriver` --> `dialect.Dialect` : has
     `driver.Driver` ..> `source.Source` : receives
     `driver.Driver` ..> `driver.Grip` : returns
     `driver.Grips` --> `driver.Provider` : uses
@@ -390,259 +286,63 @@ classDiagram
     `driver.Grip` ..> `source.Source` : references
     `driver.Grip` ..> `driver.SQLDriver` : references
     `driver.Grip` ..> `metadata.Source` : returns
-
-    %% Driver implementation relationships
-    `sqlite3.driveri` ..|> `driver.SQLDriver` : implements
-    `rqlite.driveri` ..|> `driver.SQLDriver` : implements
-    `duckdb.driveri` ..|> `driver.SQLDriver` : implements
     `postgres.driveri` ..|> `driver.SQLDriver` : implements
-    `sqlserver.driveri` ..|> `driver.SQLDriver` : implements
-    `mysql.driveri` ..|> `driver.SQLDriver` : implements
-    `clickhouse.driveri` ..|> `driver.SQLDriver` : implements
-    `oracle.driveri` ..|> `driver.SQLDriver` : implements
-    `databricks.driveri` ..|> `driver.SQLDriver` : implements
     `csv.driveri` ..|> `driver.Driver` : implements
-    `json.driveri` ..|> `driver.Driver` : implements
-    `xlsx.Driver` ..|> `driver.Driver` : implements
 
-    %% Output RecordWriter implementation relationships
-    `jsonw.stdWriter` ..|> `output.RecordWriter` : implements
-    `jsonw.lineRecordWriter` ..|> `output.RecordWriter` : implements
-    `csvw.RecordWriter` ..|> `output.RecordWriter` : implements
-    `tablew.recordWriter` ..|> `output.RecordWriter` : implements
-    `yamlw.recordWriter` ..|> `output.RecordWriter` : implements
-    `htmlw.recordWriter` ..|> `output.RecordWriter` : implements
-    `xmlw.recordWriter` ..|> `output.RecordWriter` : implements
-    `xlsxw.recordWriter` ..|> `output.RecordWriter` : implements
-    `markdownw.RecordWriter` ..|> `output.RecordWriter` : implements
-    `raww.recordWriter` ..|> `output.RecordWriter` : implements
-
-    %% Query execution relationships
+    %% Query execution
     `libsq.QueryContext` *-- `source.Collection` : contains
     `libsq.QueryContext` *-- `driver.Grips` : contains
-    `libsq.QueryContext` --> `ast.AST` : uses
     `ast.AST` <.. `render.Renderer` : rendered by
+    `render.Renderer` ..> `dialect.Dialect` : reads via render.Context
 
-    %% Metadata relationships
+    %% Metadata
     `metadata.Source` "1" *-- "*" `metadata.Table` : contains
     `metadata.Table` "1" *-- "*" `metadata.Column` : contains
+    `metadata.Column` --> `kind.Kind` : has
 
-    %% Record relationships
+    %% Records and output
     `record.Meta` "1" *-- "*" `record.FieldMeta` : contains
     `record.Meta` ..> `record.Record` : describes columns of
-
-    %% Output relationships
+    `record.FieldMeta` --> `kind.Kind` : has
     `libsq.RecordWriter` ..> `record.Record` : receives
     `libsq.RecordWriter` ..> `record.Meta` : uses
     `output.Writers` --> `output.RecordWriter` : contains
-    `output.Writers` ..> `libsq.RecordWriter` : consumes
-
-    %% Kind relationships
-    `record.FieldMeta` --> `kind.Kind` : has
-    `metadata.Column` --> `kind.Kind` : has
-
-    %% Dialect relationships
-    `driver.SQLDriver` --> `dialect.Dialect` : has
-    `render.Renderer` --> `dialect.Dialect` : uses
-
-    %% Files relationships
-    `run.Run` *-- `files.Files` : contains
+    `output.RecordWriter` ..> `libsq.RecordWriter` : adapted to
+    `tablew.recordWriter` ..|> `output.RecordWriter` : implements
 ```
-
----
 
 ## Project Structure
 
 ```text
 sq/
-├── cli/                          # Command-line interface & commands
-│   ├── run.go                    # Bootstrap & driver registration (FinishRunInit)
-│   ├── cmd_*.go                  # Individual command implementations
-│   ├── config/                   # Configuration management
-│   └── output/                   # Output formatting
-│
-├── libsq/                        # Core library (main logic)
-│   ├── driver/                   # Driver framework & registry
-│   │   ├── driver.go             # Core Driver & SQLDriver interfaces
-│   │   ├── registry.go           # Driver provider registry
-│   │   ├── dialect/              # SQL dialect definitions
-│   │   │   └── dialect.go        # Dialect struct & operations
-│   │   └── grip.go               # Connection wrapper interface
-│   │
-│   ├── ast/                      # Abstract Syntax Tree
-│   │   ├── ast.go                # Query AST structure
-│   │   ├── parser.go             # Query parser
-│   │   └── render/               # SQL code generator
-│   │       ├── render.go         # Core rendering logic
-│   │       ├── function.go       # Function rendering
-│   │       └── selectcols.go     # SELECT clause rendering
-│   │
-│   ├── core/                     # Core utilities
-│   │   ├── kind/                 # Data type abstraction layer
-│   │   │   └── kind.go           # Generic Kind enum (Text, Int, Bool, etc.)
-│   │   ├── sqlz/                 # SQL utilities
-│   │   └── schema/               # Schema definitions
-│   │
-│   └── source/                   # Source definitions
-│       └── drivertype/           # Driver type constants
-│           └── drivertype.go     # Defines: SQLite, Rqlite, DuckDB, Pg, MSSQL, etc.
-│
-├── drivers/                      # Driver implementations
-│   ├── sqlite3/                  # SQLite driver (embedded SQL)
-│   │   ├── sqlite3.go            # Provider, driver & Dialect
-│   │   └── metadata.go           # Both type mappings (kindFromDBTypeName, DBTypeForKind)
-│   │
-│   ├── duckdb/                   # DuckDB driver (embedded SQL)
-│   │   ├── duckdb.go             # Provider & driver
-│   │   ├── render.go             # Dialect
-│   │   ├── metadata.go           # DBType→Kind (kindFromDBTypeName)
-│   │   └── alter.go              # Kind→DBType (dbTypeNameFromKind)
-│   │
-│   ├── rqlite/                   # rqlite driver (SQLite SQL over HTTP)
-│   │   ├── rqlite.go             # Provider, driver & Dialect
-│   │   └── metadata.go           # Both type mappings (mirrors sqlite3)
-│   │
-│   ├── postgres/                 # PostgreSQL driver
-│   │   ├── postgres.go           # Provider, driver & Dialect
-│   │   ├── metadata.go           # DBType→Kind (kindFromDBTypeName)
-│   │   └── render.go             # Kind→DBType (dbTypeNameFromKind)
-│   │
-│   ├── mysql/                    # MySQL driver
-│   │   ├── mysql.go              # Provider, driver & Dialect
-│   │   ├── metadata.go           # DBType→Kind
-│   │   └── render.go             # Kind→DBType
-│   │
-│   ├── sqlserver/                # SQL Server driver
-│   │   ├── sqlserver.go          # Provider, driver & Dialect
-│   │   ├── metadata.go           # DBType→Kind
-│   │   └── render.go             # Kind→DBType
-│   │
-│   ├── clickhouse/               # ClickHouse driver
-│   │   ├── clickhouse.go         # Provider, driver & Dialect
-│   │   ├── metadata.go           # DBType→Kind (kindFromClickHouseType)
-│   │   └── render.go             # Kind→DBType
-│   │
-│   ├── oracle/                   # Oracle driver
-│   │   ├── oracle.go             # Provider, driver & Dialect
-│   │   ├── render.go             # Both type mappings & SQL rendering
-│   │   └── metadata.go           # Schema extraction (data dictionary queries)
-│   │
-│   ├── databricks/               # Databricks driver (hosted; no transactions)
-│   │   ├── databricks.go         # Provider, driver & Dialect
-│   │   ├── dsn.go                # Location parameter allowlist, DSN
-│   │   ├── connector.go          # Error-scrubbing connector
-│   │   ├── metadata.go           # DBType→Kind (kindFromDBTypeName), information_schema
-│   │   ├── ddl.go                # Kind→DBType (dbTypeForKind), CREATE/COPY/TRUNCATE/ALTER
-│   │   └── write.go              # Insert bind plan, batch error classification
-│   │
-│   ├── csv/                      # CSV/TSV driver (document)
-│   ├── json/                     # JSON/JSONA/JSONL driver (document)
-│   ├── xlsx/                     # Excel driver (document)
-│   └── userdriver/               # User-defined driver framework
-│       └── xmlud/                # XML user driver implementation
-│
-└── testh/                        # Test helpers
+├── cli/                  # Commands (cmd_*.go), bootstrap and driver registration (run.go)
+│   ├── config/           # Config file and options
+│   └── output/           # Output format writers (tablew, jsonw, csvw, ...)
+├── libsq/                # Core library
+│   ├── ast/              # SLQ parser and AST (see GRAMMAR.md)
+│   │   └── render/       # AST to SQL rendering
+│   ├── driver/           # Driver interfaces, registry, Grips, batch insert
+│   │   └── dialect/      # Dialect struct
+│   ├── core/kind/        # The Kind type abstraction
+│   ├── files/            # File access, type detection, ingest cache
+│   └── source/           # Source, Collection, locations, metadata, driver types
+├── drivers/              # One package per driver (see File Reference below)
+│   └── userdriver/       # User-defined (XML) drivers
+└── testh/                # Test harness and Sakila handles (see SAKILA.md)
 ```
 
-> [!NOTE]
-> SQLite and DuckDB are the two embedded SQL drivers: they read a local file and need no server.
-> rqlite executes SQLite SQL but is a network service, so it is a client/server driver.
-> Databricks is a hosted service: there is no container to test it against, and it has no
-> transactions (its dialect's `TxSupport` is `TxNone`). Its `AlterTableColumnKinds` returns an
-> unsupported-operation error, since Delta tables can't change a column's type in place. See
-> [DRIVERS.md](./DRIVERS.md).
-
----
+SQLite and DuckDB are the two embedded SQL drivers: they read a local file and need no server.
+rqlite executes SQLite SQL but is a network service, so it is a client/server driver. Databricks
+is hosted: there is no container to test it against, and it has no transactions. See
+[DRIVERS.md](./DRIVERS.md).
 
 ## SQL Dialects
 
-### Dialect Definition
-
-**Location:** [`libsq/driver/dialect/dialect.go`](../libsq/driver/dialect/dialect.go)
-
-The `Dialect` struct defines SQL dialect-specific behavior for each database. Each SQL driver
-returns one from its `Dialect()` method.
-
-```go
-type Dialect struct {
-    // Placeholders returns a string a SQL placeholders string.
-    // For example "(?, ?, ?)" or "($1, $2, $3), ($4, $5, $6)".
-    Placeholders func(numCols, numRows int) string
-
-    // Enquote quotes and escapes an identifier (such as a table or
-    // column name). Typically double-quote, although MySQL and
-    // ClickHouse use backtick.
-    Enquote func(string) string
-
-    // ExecModeFor returns the ExecMode for a SQL string. The default
-    // implementation is DefaultExecModeFor, which handles standard SQL.
-    ExecModeFor func(sql string) (ExecMode, error)
-
-    // Ops maps an SLQ operator (e.g. "==" or "!=") to its SQL rendering.
-    // The default implementation is DefaultOps.
-    Ops map[string]string
-
-    // Type is the dialect's driver type.
-    Type drivertype.Type
-
-    // Joins is the set of JOIN types that the dialect supports. Not all
-    // drivers support each join type: MySQL lacks jointype.FullOuter.
-    Joins []jointype.Type
-
-    // StableRead describes how to read all of a table's rows in an order
-    // that repeats from one read to the next. The zero value means that
-    // the table is read as is, with a plain read.
-    StableRead StableRead
-
-    // MaxBatchValues is the maximum number of values in a batch insert.
-    MaxBatchValues int
-
-    // SingleWriter indicates that a database of this dialect permits only
-    // one write transaction at a time, so writers must be serialized.
-    SingleWriter bool
-
-    // IntBool is true if BOOLEAN is handled as an INT by the DB driver.
-    IntBool bool
-
-    // Catalog indicates that the database supports the catalog concept,
-    // in addition to schema.
-    Catalog bool
-
-    // IsRowsAffectedUnsupported indicates that this dialect does not
-    // reliably report rows affected via sql.Result.RowsAffected().
-    IsRowsAffectedUnsupported bool
-
-    // TxSupport indicates whether the database driver supports
-    // transactions: TxFull (the zero value), TxNoOp (the client fakes
-    // them) or TxNone (BeginTx fails).
-    TxSupport TxSupport
-}
-```
-
-### Dialect Implementations
-
-Every SQL driver implements `Dialect()`. The PostgreSQL implementation is representative:
-
-**Location:** [`drivers/postgres/postgres.go`](../drivers/postgres/postgres.go), `driveri.Dialect`
-
-```go
-func (d *driveri) Dialect() dialect.Dialect {
-	return dialect.Dialect{
-		Type:           drivertype.Pg,
-		Placeholders:   placeholders,
-		Enquote:        stringz.DoubleQuote,
-		MaxBatchValues: 1000,
-		Ops:            dialect.DefaultOps(),
-		ExecModeFor:    dialect.DefaultExecModeFor,
-		Joins:          jointype.All(),
-		Catalog:        true,
-		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
-	}
-}
-```
-
-The other eight follow the same shape; read them in `drivers/{driver}/`. The table below is the
-authoritative cross-driver comparison.
+Each SQL driver returns a [`dialect.Dialect`](../libsq/driver/dialect/dialect.go) from its
+`Dialect()` method. It holds the values and funcs that vary by database: placeholder style,
+identifier quoting, supported joins, batch size, transaction support, and so on. The renderer and
+the write path read it; the AST never does. What each field means, and which drivers deviate
+from the common value, is in [DRIVERS.md](./DRIVERS.md#dialect-configuration).
 
 ### Dialect Comparison Table
 
@@ -658,154 +358,33 @@ authoritative cross-driver comparison.
 | Oracle     | `drivers/oracle/`     | `drivertype.Oracle`     | `:1, :2...`   | `"`     | 1000      | Yes     | No      | Yes             | `TxFull`  |
 | Databricks | `drivers/databricks/` | `drivertype.Databricks` | `?`           | `` ` `` | 10000     | No      | Yes     | Yes             | `TxNone`  |
 
-#### Dialect outliers
-
-`StableRead` is set only by **PostgreSQL** and **ClickHouse**. It tells `sq diff --data` how to
-read a table without a usable key in an order that repeats from one read to the next, because it
-pairs such rows by position ([#1598](https://github.com/neilotoole/sq/issues/1598)). PostgreSQL
-sets `TxStmts` to turn off `synchronize_seqscans` and parallel scans for the read, which covers
-a sequential scan of a table, but not every view, and ClickHouse sets `OrderByColumns`,
-`Unsortable`, `SortType` and `StoredOrder`, because it reads a table's parts in parallel. A new
-driver whose plain table read can come back in a different order (parallel or shared scans) must
-set it.
-See the [`sq diff` internals](../cli/diff/README.md#stable-reads).
-
-A few fields are set by only a few drivers. They are easy to miss when adding a driver:
-
-- **`SingleWriter`** is true only for **SQLite**. Its rollback journal serializes writers, so
-  concurrent table copies (such as those populating a cross-source join DB) otherwise contend on
-  the file lock and fail with "database is locked" ([#975](https://github.com/neilotoole/sq/issues/975)).
-- **`IsRowsAffectedUnsupported`** is true only for **ClickHouse**, which always returns 0 from
-  `sql.Result.RowsAffected()` for INSERT, UPDATE and DELETE because of protocol-level limits.
-  Callers must read a 0 from `ExecSQL` as "unknown", not "zero rows".
-- **`Enquote`** is a plain `stringz.DoubleQuote` for every driver except MySQL and Databricks
-  (backtick), **ClickHouse**, which backtick-quotes and also doubles backslashes because it reads
-  backslash escapes inside a quoted identifier, and **Oracle**, which double-quotes _and_
-  uppercases, because Oracle stores quoted identifiers case-sensitively while folding unquoted ones
-  to uppercase.
-- **`TxSupport`** is `TxFull` (real transactions) for every driver except **ClickHouse** and
-  **rqlite** (`TxNoOp`: the client fakes transactions) and **Databricks** (`TxNone`: `BeginTx`
-  fails). For those three, `libsq.DBWriter` writes through one pinned connection without a
-  transaction. `driver.DefaultNewBatchInsert` counts the affected rows the driver reports, or, for
-  a dialect that sets `CountSubmittedRows` (Databricks, whose driver reports a missing count as
-  0), the rows of each batch the server acknowledged. A driver can classify a failed batch's
-  error as rejected, unconfirmed or local (Databricks implements
-  `driver.ExecErrClassifierProvider`; without one, a failure after submission is unconfirmed). A
-  failed write isn't rolled back, so its error says what was written:
-  `insert into <tbl>: N rows written[; M rows in an unconfirmed batch][; the table may have been
-  created by this command]: <cause>`. ClickHouse uses its own batch inserter, which counts a
-  failed send as unconfirmed unless the server rejected it.
-- **`MaxBatchValues`** is a count of values. **Databricks** also caps the combined size of a
-  statement's parameters, so its driver implements `driver.BatchByteLimiter`, which
-  `DefaultNewBatchInsert` honors by splitting a batch early.
-- **`ExecModeFor`** is `dialect.DefaultExecModeFor` for every driver except **Databricks**, whose
-  `execModeFor` (`drivers/databricks/exec.go`) sends statements that return rows on Databricks,
-  such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query mode. It classifies a statement
-  after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE` by its literal statement.
-
----
-
 ## Data Type System
 
-### Generic Type Abstraction (Kind)
+### Kind
 
-**Location:** [`libsq/core/kind/kind.go`](../libsq/core/kind/kind.go)
+[`kind.Kind`](../libsq/core/kind/kind.go) is the type system every driver maps to and from:
+`Unknown`, `Null`, `Text`, `Int`, `Float`, `Decimal`, `Bool`, `Bytes`, `Datetime`, `Date`, `Time`
+and `UUID` (whose canonical text is lowercase 8-4-4-4-12 hex).
 
-The `Kind` type provides a generic abstraction over all data types. This is the canonical type
-system that all drivers map to and from:
+### Type mapping
 
-```go
-type Kind int
+Each SQL driver maps types in both directions:
 
-const (
-    Unknown  Kind = iota // 0: unknown kind
-    Null                 // 1: NULL
-    Text                 // 2: text/string
-    Int                  // 3: integer
-    Float                // 4: floating point
-    Decimal              // 5: decimal
-    Bool                 // 6: boolean
-    Bytes                // 7: bytes/BLOB
-    Datetime             // 8: date + time
-    Date                 // 9: date only
-    Time                 // 10: time only
-    UUID                 // 11: UUID, canonical text is lowercase 8-4-4-4-12 hex
-)
-```
+1. **DB type → Kind**, during schema inspection and result scanning, typically
+   `kindFromDBTypeName`.
+2. **Kind → DB type**, when creating a table, typically `dbTypeNameFromKind`. This direction
+   covers every resolvable `Kind`: an engine with no native equivalent gets a deliberate
+   substitute. `Unknown` and `Null` are the exceptions, covered in the gaps below.
 
-### Type Mapping Architecture
-
-Each SQL driver implements **bidirectional type mapping**:
-
-1. **DB Type → Kind**: used during schema inspection, typically `kindFromDBTypeName`.
-2. **Kind → DB Type**: used during table creation, typically `dbTypeNameFromKind`.
-
-Three drivers deviate from those names: ClickHouse uses `kindFromClickHouseType`, SQLite and
-rqlite both export `DBTypeForKind` (the sqlite3 one is called by other packages), and Databricks
-uses `dbTypeForKind`. See the [file reference](#file-reference) for where each lives.
-
-#### Worked example: PostgreSQL
-
-**DB Type → Kind.** The driver receives a database type name from the `database/sql` column
-metadata and maps it onto a `Kind`. Excerpt from
-[`drivers/postgres/metadata.go`](../drivers/postgres/metadata.go), `kindFromDBTypeName`:
-
-```go
-func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind {
-	var knd kind.Kind
-	dbTypeName = strings.ToUpper(dbTypeName)
-
-	switch dbTypeName {
-	default:
-		log.Warn(
-			"Unknown Postgres column type: using alt type",
-			lga.DBType, dbTypeName,
-			lga.Col, colName,
-			lga.Alt, kind.Unknown,
-		)
-		knd = kind.Unknown
-	case "INT", "INTEGER", "INT2", "INT4", "INT8", "SMALLINT", "BIGINT":
-		knd = kind.Int
-	case "CHAR", "CHARACTER", "VARCHAR", "TEXT", "BPCHAR", "CHARACTER VARYING":
-		knd = kind.Text
-	case "BOOL", "BOOLEAN":
-		knd = kind.Bool
-	// ... remaining cases
-	}
-
-	return knd
-}
-```
-
-**Kind → DB Type.** The reverse direction is a total function over `Kind`, used to emit DDL.
-From [`drivers/postgres/render.go`](../drivers/postgres/render.go), `dbTypeNameFromKind`:
-
-```go
-func dbTypeNameFromKind(knd kind.Kind) string {
-	switch knd { //nolint:exhaustive
-	default:
-		panic(fmt.Sprintf("unsupported datatype {%s}", knd))
-	case kind.Unknown:
-		return "TEXT"
-	case kind.Text:
-		return "TEXT"
-	case kind.Int:
-		return "BIGINT"
-	case kind.Float:
-		return "DOUBLE PRECISION"
-	// ... remaining cases
-	}
-}
-```
-
-Alongside it, each driver keeps a `createTblKindDefaults` map supplying the `DEFAULT` clause per
-`Kind`, because the sensible default is dialect-specific (Postgres uses `DEFAULT 'epoch'::date`
-for `kind.Date`; Oracle cannot use `EMPTY_BLOB()` as a default at all).
+ClickHouse uses `kindFromClickHouseType`, SQLite and rqlite export `DBTypeForKind` (the sqlite3
+one is called by other packages), and Databricks uses `dbTypeForKind`. The
+[file reference](#file-reference) says where each lives. Alongside the reverse mapping, most
+drivers keep a `createTblKindDefaults` map supplying the `DEFAULT` clause per `Kind`, because the
+sensible default is dialect-specific (Postgres uses `DEFAULT 'epoch'::date` for `kind.Date`;
+Oracle cannot use `EMPTY_BLOB()` as a default at all). ClickHouse and Databricks have no such
+map.
 
 #### Kind → native type, all drivers
-
-This is what `dbTypeNameFromKind` (or `DBTypeForKind`, or `dbTypeForKind`) returns for each
-`Kind`:
 
 | Kind       | SQLite          | rqlite          | DuckDB          | PostgreSQL         | SQL Server         | MySQL        | ClickHouse      | Oracle           | Databricks      |
 | ---------- | --------------- | --------------- | --------------- | ------------------ | ------------------ | ------------ | --------------- | ---------------- | --------------- |
@@ -817,7 +396,7 @@ This is what `dbTypeNameFromKind` (or `DBTypeForKind`, or `dbTypeForKind`) retur
 | `Bytes`    | `BLOB`          | `BLOB`          | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           | `BINARY`        |
 | `Datetime` | `DATETIME`      | `DATETIME`      | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      | `TIMESTAMP_NTZ` |
 | `Date`     | `DATE`          | `DATE`          | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           | `DATE`          |
-| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      | `STRING`        |
+| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      | `TIME`          |
 | `UUID`     | `UUID TEXT`[^1] | `UUID TEXT`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   | `STRING`        |
 
 [^1]: The CREATE TABLE builders, `AlterTableAddColumn` and the `AlterTableColumnKinds` rebuild
@@ -827,307 +406,110 @@ This is what `dbTypeNameFromKind` (or `DBTypeForKind`, or `dbTypeForKind`) retur
     changes a UUID column to another kind, it removes the `COLLATE NOCASE`, so the column is
     declared as `CREATE TABLE` would declare that kind.
 
-Notes on the gaps that table papers over:
+The gaps that table papers over:
 
-- **No native `Time`.** ClickHouse and Oracle have no standalone time type, so both widen
-  `kind.Time` to a datetime. Round-tripping a time-only value through either engine is lossy.
-  Databricks has none either, and stores `kind.Time` as `STRING`, so it reads back as text.
-- **No native `Bool`.** SQL Server uses `BIT`; MySQL uses `TINYINT(1)`; Oracle emulates with
-  `NUMBER(1,0)`. MySQL and Oracle therefore set `IntBool: true` in their dialect so that value
-  scanning reads the column as an integer.
+- **No native `Time`.** ClickHouse and Oracle widen `kind.Time` to a datetime, so round-tripping
+  a time-only value through either is lossy.
+- **No native `Bool`.** SQL Server uses `BIT`, MySQL `TINYINT(1)`, Oracle `NUMBER(1,0)`. MySQL
+  and Oracle set `IntBool` in their dialect to record this. No production code reads the flag;
+  the test fixtures use it to choose column names (`fixt.ColNamePerKind`).
 - **No native `Bytes`.** ClickHouse stores binary data as `String`.
-- **No native `UUID`.** SQLite and rqlite declare the column `UUID TEXT` (TEXT affinity, with
-  `COLLATE NOCASE`); MySQL uses `CHAR(36)`; Oracle uses `VARCHAR2(36)`; Databricks uses `STRING`.
-  MariaDB has a native `UUID` type, but sq doesn't use it when creating a table: it uses
-  `CHAR(36)`, as for MySQL.
+- **No native `UUID`.** SQLite and rqlite declare `UUID TEXT`, MySQL `CHAR(36)`, Oracle
+  `VARCHAR2(36)`, Databricks `STRING`. MariaDB has a native `UUID`, but sq creates `CHAR(36)`,
+  as for MySQL.
 - **`Unknown` and `Null`** are handled inconsistently by design. SQLite, rqlite, DuckDB,
   ClickHouse, Oracle and Databricks fall back to their text type; PostgreSQL and SQL Server map
-  `Unknown` to text but panic on `Null`; MySQL panics on both. A driver only meets `Null` or
-  `Unknown` here if an earlier stage failed to resolve a column's kind, so the panic is a
-  deliberate assertion.
-- **Oracle `NUMBER`** is ambiguous on the wire: a computed `NUMBER` carries no precision or scale,
-  so `kindFromDBTypeName` cannot tell an integer from a fractional value and returns
-  `kind.Decimal`. See `kindFromOracleNumber` and
+  `Unknown` to text but panic on `Null`; MySQL panics on both. A driver only meets either here
+  if an earlier stage failed to resolve a column's kind, so the panic is a deliberate assertion.
+- **Oracle `NUMBER`** is ambiguous on the wire: a computed `NUMBER` carries no precision or
+  scale, so `kindFromDBTypeName` cannot tell an integer from a fractional value and returns
+  `kind.Decimal`. See `refineBareNumberKind` in `drivers/oracle/render.go` and
   [#844](https://github.com/neilotoole/sq/issues/844).
 
-### Type System Integration Points
+### Adding a new Kind
 
-1. **Column Type Detection** (during schema inspection)
-   - Driver queries database metadata
-   - Converts DB-specific types to `Kind` using `kindFromDBTypeName()`
-   - Stores in schema metadata
+`UUID` (kind 11) is the most recent example; every item below was needed for it.
 
-2. **Table Creation**
-   - Input: `schema.Table` with `Col.Kind` values
-   - Uses `dbTypeNameFromKind()` to generate CREATE TABLE DDL
-   - Each driver generates its own SQL dialect
-
-3. **Value Scanning**
-   - `RecordMeta()` creates scanners based on column `Kind`
-   - Handles database-specific quirks (e.g., MySQL BOOLEAN as INT)
-
----
+1. **The enum**: add the constant to [`kind.go`](../libsq/core/kind/kind.go), with its cases in
+   the `MarshalText` and `parse` switches (`String` and `UnmarshalText` delegate to them).
+2. **Every SQL driver's type mapping**, in both directions (see the
+   [file reference](#per-driver-dialect-and-type-mapping)): `sqlite3`, `rqlite`, `duckdb`,
+   `postgres`, `sqlserver`, `mysql`, `clickhouse`, `oracle` and `databricks`. A new `Kind` is
+   only as good as its least-complete driver, so an engine with no native equivalent still needs
+   a deliberate substitution rather than being skipped.
+3. **Value scanning**, if the type needs a special scan destination: the driver's `RecordMeta`.
+4. **Ingest detection and widening**: `kind.Detector` in `libsq/core/kind/detect.go`, and its
+   munge func, if ingested values need to be normalized; `kind.Widener` in
+   `libsq/core/kind/widen.go`; and the ingest munging of document drivers, such as
+   `configureEmptyKeepMunge` in `drivers/csv/ingest.go` and `mungeColVal` in
+   `drivers/json/ingest.go`.
+5. **Header row detection**: CSV and XLSX compare the kinds of the first row with those of the
+   rest (`calcKindHash` in `drivers/csv/detect_header.go`, `uuidAsText` in
+   `drivers/xlsx/detect.go`). A kind that free text can't be mistaken for may need to count as
+   `Text` there.
+6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
+   `tablew`, `xlsxw`, `xmlw` and `yamlw`.
+7. **Insert munging**: `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
+   `libsq/driver/record.go`, and the MySQL driver's own copies, `newInsertMungeFunc` and
+   `mungeSetZeroValue` in `drivers/mysql/metadata.go`. The Databricks driver's `mungeFunc` never
+   substitutes zero values, and its bind plan (`bindFor`, in `drivers/databricks/write.go`) keys
+   on the destination column's native type, not its kind.
+8. **Column defaults**: the `createTblKindDefaults` map of each driver that has one.
+9. **SQLite and rqlite table rebuild**: `AlterTableColumnKinds` in `drivers/sqlite3/alter.go` and
+   `drivers/rqlite/rqlite.go`, if the kind's column declaration carries more than a type name.
+10. **Ingest cache version**: if ingest output changes, bump `cacheDBName` in
+    `libsq/files/cache.go`, so that sources ingested by an older version are ingested again.
 
 ## Driver Framework
 
-### Core Interfaces
+The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go) and
+[`grip.go`](../libsq/driver/grip.go):
 
-**Location:** [`libsq/driver/driver.go`](../libsq/driver/driver.go)
+- **`Provider`** is a factory: `DriverFor(drivertype.Type)` returns a `Driver`. One provider can
+  serve several types (the CSV provider serves `csv` and `tsv`).
+- **`Driver`** is what every driver implements: `Open`, `Ping`, `DriverMetadata` and
+  `ValidateSource`. `Open` takes a `driver.AccessMode`, which embedded file-based drivers such as
+  DuckDB use to open read-only versus read-write.
+- **`SQLDriver`** extends `Driver` with about thirty methods: the `Dialect` and `Renderer`, schema
+  and catalog listing, `RecordMeta`, DDL (`CreateTable`, `AlterTableAddColumn`, `DropTable`, ...)
+  and insert and update statements. Document drivers don't implement it.
+- **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. `driver.Grips`
+  opens and caches them, including the scratch databases that document drivers ingest into
+  (`OpenIngest`) and the join database for cross-source queries (`OpenJoin`).
 
-#### Provider Interface (Factory Pattern)
-
-```go
-type Provider interface {
-    // DriverFor creates a Driver instance for the given type
-    DriverFor(typ drivertype.Type) (Driver, error)
-}
-```
-
-Each driver package implements a `Provider` struct that acts as a factory.
-
-#### Driver Interface (Base)
-
-```go
-type Driver interface {
-    // Open opens a connection to the data source
-    Open(ctx context.Context, src *source.Source) (Grip, error)
-
-    // Ping verifies connectivity to the data source
-    Ping(ctx context.Context, src *source.Source) error
-
-    // DriverMetadata returns metadata about the driver
-    DriverMetadata() Metadata
-
-    // ValidateSource validates and normalizes a source
-    ValidateSource(src *source.Source) (*source.Source, error)
-}
-```
-
-#### SQLDriver Interface (SQL-specific)
-
-```go
-type SQLDriver interface {
-    Driver
-
-    // Dialect returns the SQL dialect for this driver
-    Dialect() dialect.Dialect
-
-    // Renderer returns the SQL renderer with any overrides
-    Renderer() *render.Renderer
-
-    // Schema operations
-    CurrentSchema(ctx context.Context, db sqlz.DB) (string, error)
-    ListSchemas(ctx context.Context, db sqlz.DB) ([]string, error)
-
-    // Metadata operations
-    TableColumnTypes(ctx context.Context, db sqlz.DB, tblName string) ([]*sql.ColumnType, error)
-    RecordMeta(ctx context.Context, colTypes []*sql.ColumnType) (record.Meta, NewRecordFunc, error)
-
-    // DDL operations
-    CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error
-    AlterTableAddColumn(ctx context.Context, db sqlz.DB, tblName, colName string, knd kind.Kind) error
-    DropTable(ctx context.Context, db sqlz.DB, tbl string, ifExists bool) error
-
-    // Insert operations
-    PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl string,
-                     destCols []string, numRows int) (*StmtExecer, error)
-    PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl string,
-                     destCols []string, where string) (*StmtExecer, error)
-
-    // ... 10+ other methods for various SQL operations
-}
-```
-
-### Driver Registration
-
-**Location:** [`cli/run.go`](../cli/run.go), `FinishRunInit`
-
-Driver providers are registered during application bootstrap. Every driver `sq` ships is wired up
-here, so this function is the definitive list:
-
-```go
-func FinishRunInit(ctx context.Context, ru *run.Run) error {
-	// ... setup elided
-
-	ru.DriverRegistry = driver.NewRegistry(log)
-	dr := ru.DriverRegistry
-
-	ru.Grips = driver.NewGrips(dr, ru.Files, ru.SecretRegistry, scratchSrcFunc)
-
-	// SQL drivers.
-	dr.AddProvider(drivertype.SQLite, &sqlite3.Provider{Log: log})
-	dr.AddProvider(drivertype.Rqlite, &rqlite.Provider{Log: log})
-	dr.AddProvider(drivertype.DuckDB, &duckdb.Provider{Log: log})
-	dr.AddProvider(drivertype.Pg, &postgres.Provider{Log: log})
-	dr.AddProvider(drivertype.MSSQL, &sqlserver.Provider{Log: log})
-	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log})
-	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
-	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
-	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
-
-	// Document drivers. Note that one provider can serve several types,
-	// and that each registers a detector so that `sq add` can infer the
-	// type from the file itself.
-	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
-	dr.AddProvider(drivertype.CSV, csvp)
-	dr.AddProvider(drivertype.TSV, csvp)
-	ru.Files.AddDriverDetectors(csv.DetectCSV, csv.DetectTSV)
-
-	jsonp := &json.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
-	dr.AddProvider(drivertype.JSON, jsonp)
-	dr.AddProvider(drivertype.JSONA, jsonp)
-	dr.AddProvider(drivertype.JSONL, jsonp)
-	sampleSize := driver.OptIngestSampleSize.Get(cfg.Options)
-	ru.Files.AddDriverDetectors(
-		json.DetectJSON(sampleSize),
-		json.DetectJSONA(sampleSize),
-		json.DetectJSONL(sampleSize),
-	)
-
-	dr.AddProvider(drivertype.XLSX, &xlsx.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files})
-	ru.Files.AddDriverDetectors(xlsx.DetectXLSX)
-
-	// User-defined drivers, from config.
-	for _, udd := range cfg.Ext.UserDrivers {
-		// ...
-		ru.DriverRegistry.AddProvider(drivertype.Type(udd.Name), udp)
-	}
-
-	return nil
-}
-```
-
-SQL drivers take only a logger. Document drivers additionally take an `Ingester` and `Files`,
-because they ingest into a scratch database rather than querying in place.
-
-### Example: PostgreSQL Driver Structure
-
-**Location:** [`drivers/postgres/postgres.go`](../drivers/postgres/postgres.go)
-
-```go
-// Provider is the factory
-type Provider struct {
-    Log *slog.Logger
-}
-
-func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
-    if typ != drivertype.Pg {
-        return nil, errz.Errorf("unsupported driver type {%s}", typ)
-    }
-    return &driveri{log: p.Log}, nil
-}
-
-// driveri implements SQLDriver interface
-type driveri struct {
-    log *slog.Logger
-}
-
-// SQLDriver method implementations
-func (d *driveri) DriverMetadata() driver.Metadata {
-    return driver.Metadata{
-        Type:        drivertype.Pg,
-        Description: "PostgreSQL",
-        Doc:         "https://github.com/jackc/pgx",
-        IsSQL:       true,
-        DefaultPort: 5432,
-    }
-}
-
-func (d *driveri) Dialect() dialect.Dialect {
-    // Returns PostgreSQL-specific dialect (see SQL Dialects section)
-}
-
-func (d *driveri) Renderer() *render.Renderer {
-    r := render.NewDefaultRenderer()
-    // Customize function names
-    r.FunctionNames[ast.FuncNameSchema] = "current_schema"
-    r.FunctionNames[ast.FuncNameCatalog] = "current_database"
-    return r
-}
-
-func (d *driveri) Open(ctx context.Context, src *source.Source,
-    _ driver.AccessMode) (driver.Grip, error) {
-    // Opens PostgreSQL connection
-}
-
-func (d *driveri) CreateTable(ctx context.Context, db sqlz.DB, tblDef *schema.Table) error {
-    // Generates and executes CREATE TABLE statement
-}
-
-// ... 20+ other SQLDriver methods
-```
-
----
+Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunInit`, in
+[`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a
+logger. Document drivers' providers also take an `Ingester` and `Files`, because they ingest into
+a scratch database rather than querying in place, and each registers a type detector so that
+`sq add` can infer the type from the file. User-defined drivers from config are registered there
+too. The test harness registers the same providers in [`testh/testh.go`](../testh/testh.go).
 
 ## Query Building & Rendering
 
-### AST (Abstract Syntax Tree)
+[GRAMMAR.md](./GRAMMAR.md#how-slq-becomes-sql) covers the path from SLQ text to a typed
+[`ast.AST`](../libsq/ast/ast.go): a list of segments, each holding nodes such as
+`TblSelectorNode`, `ColSelectorNode`, `FuncNode`, `WhereNode`, `JoinNode`, `GroupByNode`,
+`OrderByNode` and `RowRangeNode`.
 
-**Location:** `libsq/ast/ast.go`
+[`render.Renderer`](../libsq/ast/render/render.go) turns the AST into SQL. It is a struct of
+funcs, one per fragment (`FromTable`, `SelectCols`, `Where`, `Join`, `GroupBy`, `Having`,
+`OrderBy`, `Range`, `Distinct`, ...), plus `Render`, which assembles the fragments.
+`NewDefaultRenderer` fills them in, and a driver's `Renderer()` method replaces whichever it
+needs. The dialect reaches the funcs through `render.Context`. Beyond whole funcs, a driver can
+set:
 
-`sq` parses queries into an AST structure:
+- `FunctionNames`, to rename an SLQ function: Postgres maps `schema()` to `current_schema` and
+  `catalog()` to `current_database`; MySQL maps `schema()` to `DATABASE`.
+- `FunctionOverrides`, to render a function itself. SQLite and rqlite have no real schema
+  concept, so both render `schema()` as a SQL fragment,
+  `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`. Overrides also harmonize
+  results across engines: `avg()` is cast to a float and `sum()` to a decimal where the native
+  return type would differ ([#594](https://github.com/neilotoole/sq/issues/594),
+  [#839](https://github.com/neilotoole/sq/issues/839)).
+- `FunctionResultKinds` and `QuoteString`: see
+  [DRIVERS.md](./DRIVERS.md#optional-hooks).
 
-```text
-SelectNode (root)
-  ├─ TblSelectorNode (FROM table)
-  ├─ Columns (SELECT columns)
-  │   ├─ ColSelectorNode
-  │   └─ FuncNode
-  ├─ WhereNode (WHERE conditions)
-  │   └─ OperatorNode
-  ├─ GroupByNode (GROUP BY)
-  ├─ HavingNode (HAVING)
-  ├─ OrderByNode (ORDER BY)
-  │   └─ OrderByTermNode
-  ├─ JoinNode[] (JOINs)
-  │   ├─ JoinConstraintNode
-  │   └─ TblSelectorNode
-  └─ RowRangeNode (LIMIT/OFFSET)
-
-ExprNode (expressions)
-  ├─ FuncNode (function calls)
-  ├─ OperatorNode (operators)
-  ├─ LiteralNode (values)
-  └─ SelectorNode (columns)
-```
-
-### Renderer (AST → SQL)
-
-**Location:** `libsq/ast/render/render.go`
-
-The `Renderer` struct holds dialect-specific rendering functions:
-
-```go
-type Renderer struct {
-    // Dialect provides DB-specific operations
-    Dialect dialect.Dialect
-
-    // FunctionNames maps AST function names to SQL function names
-    // e.g., FuncNameSchema → "current_schema" (Postgres) or "DATABASE" (MySQL)
-    FunctionNames map[string]string
-
-    // FunctionOverrides provides custom function rendering
-    FunctionOverrides map[string]FuncRenderer
-
-    // Other rendering customizations
-    // ...
-}
-
-type FuncRenderer func(ctx *Context, fn *ast.FuncNode) (string, error)
-```
-
-#### Rendering Process
-
-1. **Parse Query** → AST (SLQ syntax → SelectNode tree)
-2. **Build Context** → Includes dialect, args, fragments
-3. **Render Fragments**:
-   - Columns → `SelectCols()`
-   - From → `FromTable()`
-   - Where → `Where()`
-   - Joins → `Join()`
-   - Group By → `GroupBy()`
-   - Order By → `OrderBy()`
-4. **Assemble SQL** → Combine fragments into final SQL string
+### Pipeline planning and name resolution
 
 A query usually renders as a single `SELECT`. SQL evaluates a `SELECT`'s clauses in a fixed order
 (FROM and JOIN, WHERE, GROUP BY, HAVING, the projection, DISTINCT, ORDER BY, LIMIT), whereas SLQ
@@ -1314,570 +696,7 @@ a multiset and expects the error from a row range that follows. `TestQuery_group
 names of a `group_by`, a `having` and an `order_by` in a query that groups the rows of a join
 whose tables share a column name.
 
-#### Custom Rendering per Driver
-
-Each driver can customize the renderer by overriding function names or supplying a render func.
-
-**PostgreSQL** ([`drivers/postgres/postgres.go`](../drivers/postgres/postgres.go), `driveri.Renderer`):
-
-```go
-func (d *driveri) Renderer() *render.Renderer {
-	r := render.NewDefaultRenderer()
-	r.FunctionNames[ast.FuncNameSchema] = "current_schema"
-	r.FunctionNames[ast.FuncNameCatalog] = "current_database"
-	// avg() returns a portable float64 instead of Postgres's native numeric
-	// (which sq surfaces as a decimal.Decimal). See issue #594.
-	r.FunctionOverrides[ast.FuncNameAvg] = render.FuncOverrideCastResult("DOUBLE PRECISION")
-	// ... further overrides
-	return r
-}
-```
-
-**MySQL** ([`drivers/mysql/mysql.go`](../drivers/mysql/mysql.go), `driveri.Renderer`):
-
-```go
-func (d *driveri) Renderer() *render.Renderer {
-	r := render.NewDefaultRenderer()
-	r.FunctionNames[ast.FuncNameSchema] = "DATABASE"
-	r.FunctionOverrides[ast.FuncNameAvg] = renderFuncAvg
-	// ... further overrides
-	return r
-}
-```
-
-**SQLite** and **rqlite** go further: neither engine has a real schema or catalog concept, so both
-substitute a SQL fragment for `schema()` rather than renaming a function:
-
-```go
-const schemaFrag = `(SELECT name FROM pragma_database_list ORDER BY seq limit 1)`
-r.FunctionOverrides[ast.FuncNameSchema] = render.FuncOverrideString(schemaFrag)
-```
-
-This lets each database have its own SQL generation logic while sharing the common AST structure.
-Overrides also carry cross-driver harmonization: `avg()` is cast to a float and `sum()` to a
-decimal on the engines whose native return type would otherwise differ (issues
-[#594](https://github.com/neilotoole/sq/issues/594) and
-[#839](https://github.com/neilotoole/sq/issues/839)).
-
----
-
-## Extension Guide
-
-### Adding a New SQL Database Driver
-
-This guide walks the [`oracle`](../drivers/oracle) driver, which is a good reference because it
-has to work around more engine quirks than most. Read it
-alongside the source; every excerpt below is real code, so when the two disagree, the source wins.
-
-For the full list of artifacts a new driver must ship (not just code), see the
-[driver ship checklist](DRIVERS.md#driver-ship-checklist) in DRIVERS.md.
-
-#### Step 1: Create the driver package
-
-```text
-drivers/oracle/
-├── oracle.go      # Provider, driveri, DriverMetadata, Dialect, Open
-├── grip.go        # Grip implementation (connection wrapper)
-├── metadata.go    # Schema introspection via the data dictionary
-├── render.go      # Both type mappings & SQL rendering
-├── errors.go      # Driver-specific error wrapping
-├── internal_test.go # Exports unexported funcs to the external test package
-└── oracle_test.go   # Integration tests
-```
-
-See [DRIVERS.md](DRIVERS.md#package-structure) for the conventional package layout and the
-`internal_test.go` export pattern.
-
-#### Step 2: Define the driver type
-
-**File:** [`libsq/source/drivertype/drivertype.go`](../libsq/source/drivertype/drivertype.go)
-
-```go
-// Oracle is for Oracle Database.
-Oracle = Type("oracle")
-```
-
-The string value is load-bearing: it is the value shown by `sq driver ls`, the connection URL
-scheme, and the `sakiladb/{driver}` Docker image name.
-
-#### Step 3: Implement Provider and Driver
-
-**File:** [`drivers/oracle/oracle.go`](../drivers/oracle/oracle.go)
-
-The `Provider` is a factory that returns a driver for its one type:
-
-```go
-type Provider struct {
-	Log *slog.Logger
-}
-
-// DriverFor implements driver.Provider.
-func (p *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
-	if typ != drivertype.Oracle {
-		return nil, errz.Errorf("unsupported driver type {%s}", typ)
-	}
-
-	return &driveri{log: p.Log}, nil
-}
-
-var _ driver.SQLDriver = (*driveri)(nil)
-
-// driveri is the Oracle implementation of driver.Driver.
-type driveri struct {
-	log *slog.Logger
-}
-```
-
-`DriverMetadata` describes the driver to `sq driver ls`:
-
-```go
-func (d *driveri) DriverMetadata() driver.Metadata {
-	return driver.Metadata{
-		Type:        drivertype.Oracle,
-		Description: "Oracle",
-		Doc:         "https://github.com/sijms/go-ora",
-		IsSQL:       true,
-		DefaultPort: 1521,
-	}
-}
-```
-
-`Dialect` is covered in [SQL Dialects](#sql-dialects) above. `Open` connects, pings to capture the
-server version, and wraps the handle in a `Grip`:
-
-```go
-func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
-	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
-
-	db, err := d.doOpen(ctx, src)
-	if err != nil {
-		return nil, err
-	}
-
-	ver, err := driver.OpeningPing(ctx, src, db, d.DBSemver)
-	if err != nil {
-		return nil, err
-	}
-
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
-	g.semver.Prime(ver)
-	return g, nil
-}
-```
-
-> [!NOTE]
-> `Open` takes a `driver.AccessMode`. The Oracle driver ignores it (hence the `_`), but embedded
-> file-based drivers such as DuckDB use it to open read-only versus read-write.
-
-#### Step 4: Define the type mapping
-
-**File:** [`drivers/oracle/render.go`](../drivers/oracle/render.go)
-
-Implement both directions, as described in
-[Type Mapping Architecture](#type-mapping-architecture). Oracle shows why this is rarely a flat
-lookup: `NUMBER` carries no precision or scale when it is computed, so `kindFromDBTypeName`
-delegates to `kindFromOracleNumber` and falls back to `kind.Decimal`
-([#844](https://github.com/neilotoole/sq/issues/844)).
-
-```go
-func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind {
-	dbTypeName = strings.ToUpper(dbTypeName)
-
-	// NUMBER's kind depends on its precision/scale, so it's parsed
-	// specially before the generic param-strip below.
-	if strings.HasPrefix(dbTypeName, "NUMBER(") {
-		return kindFromOracleNumber(dbTypeName)
-	}
-
-	// Strip parameter parens so e.g. "VARCHAR2(91)" or
-	// "TIMESTAMP(6) WITH TIME ZONE" match their bare form below.
-	dbTypeName = stripTypeParams(dbTypeName)
-
-	switch dbTypeName {
-	case "VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "VARCHAR", "LONG", "LONGVARCHAR":
-		return kind.Text
-	// ... remaining cases
-	}
-}
-```
-
-The reverse direction must cover every `Kind`, substituting where the engine has no native type:
-
-```go
-func dbTypeNameFromKind(knd kind.Kind) string {
-	switch knd {
-	case kind.Bool:
-		// Oracle has no native BOOLEAN type, use NUMBER(1,0)
-		return "NUMBER(1,0)"
-	case kind.Time:
-		// Oracle has no standalone TIME type, use TIMESTAMP
-		return "TIMESTAMP"
-	// ... remaining cases
-	}
-	return "VARCHAR2(4000)"
-}
-```
-
-When you substitute like this, check whether the dialect needs a matching flag. Because Oracle
-emulates `BOOLEAN` as `NUMBER(1,0)`, its dialect sets `IntBool: true` so value scanning reads the
-column as an integer.
-
-#### Step 5: Register the driver
-
-**File:** [`cli/run.go`](../cli/run.go), in `FinishRunInit`
-
-```go
-import "github.com/neilotoole/sq/drivers/oracle"
-
-dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
-```
-
-Unlike document drivers, a SQL driver's provider needs no `Ingester` or `Files`, because it
-queries the source in place rather than ingesting it into a scratch database.
-
-#### Step 6: Testing
-
-Drivers are tested through the `testh` harness. See [DRIVERS.md](DRIVERS.md) and
-[SAKILA.md](SAKILA.md); for SQL drivers this means a `sakiladb/{driver}` image carrying the Sakila
-dataset, so the same integration suite runs against every engine.
-
-Unexported functions such as `kindFromDBTypeName` are reached from the external test package via
-the `internal_test.go` export pattern documented in
-[DRIVERS.md](DRIVERS.md#test-file-organization).
-
-#### Step 7: Documentation and agent skill
-
-Complete the [driver ship checklist](DRIVERS.md#driver-ship-checklist): an sq.io page under
-`site/content/en/docs/drivers/`, plus `skills/sq/references/{driver}.md` and an entry in
-`skills/sq/SKILL.md`.
-
-### Adding a New Data Type
-
-These steps add support for a new data type, such as `JSON` or `Geometry`. Steps 1 to 3 cover
-the driver side. Step 4 lists the rest of what a new kind touches: `UUID` (kind 11) needed all of
-it.
-
-#### Step 1: Add to Kind Enum
-
-**File:** `libsq/core/kind/kind.go`
-
-```go
-const (
-    Unknown Kind = iota // 0
-    Null                // 1
-    // ... existing kinds, through UUID (11)
-    Geometry            // 12: new kind
-)
-
-func (k Kind) String() string {
-    switch k {
-    // ... existing cases
-    case Geometry:
-        return "geometry"
-    default:
-        return "unknown"
-    }
-}
-
-func (k Kind) MarshalText() ([]byte, error) {
-    // Add marshaling for new types
-    switch k {
-    case Geometry:
-        return []byte("geometry"), nil
-    // ... existing cases
-    }
-}
-```
-
-#### Step 2: Update Each Driver
-
-For **each** SQL driver, update the type mapping functions:
-
-**PostgreSQL** (`drivers/postgres/metadata.go`):
-
-```go
-func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind {
-    switch strings.ToUpper(dbTypeName) {
-    // ... existing cases
-    case "GEOMETRY", "GEOGRAPHY":
-        return kind.Geometry
-    // ... rest of cases
-    }
-}
-```
-
-**PostgreSQL** (`drivers/postgres/render.go`):
-
-```go
-func dbTypeNameFromKind(knd kind.Kind) string {
-    switch knd {
-    // ... existing cases
-    case kind.Geometry:
-        return "GEOMETRY"
-    // ... rest of cases
-    }
-}
-```
-
-**MySQL** (`drivers/mysql/metadata.go`):
-
-```go
-func kindFromDBTypeName(colName, dbTypeName string) kind.Kind {
-    dbTypeName = strings.ToUpper(dbTypeName)
-    switch {
-    // ... existing cases
-    case strings.HasPrefix(dbTypeName, "GEOMETRY"),
-         strings.HasPrefix(dbTypeName, "POINT"),
-         strings.HasPrefix(dbTypeName, "POLYGON"):
-        return kind.Geometry
-    // ... rest of cases
-    }
-}
-```
-
-**MySQL** (`drivers/mysql/render.go`):
-
-```go
-func dbTypeNameFromKind(knd kind.Kind) string {
-    switch knd {
-    // ... existing cases
-    case kind.Geometry:
-        return "GEOMETRY"
-    // ... rest of cases
-    }
-}
-```
-
-Repeat for every SQL driver: `sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse`, `oracle` and `databricks`. A new `Kind` is only as good as its least-complete driver,
-so an engine with no native equivalent still needs a deliberate substitution (as Oracle does for
-`kind.Bool`) rather than being skipped.
-
-#### Step 3: Update Value Scanning
-
-If the new type requires special scanning logic, update:
-
-**File:** `drivers/postgres/metadata.go` (or respective driver)
-
-```go
-func (d *driveri) RecordMeta(ctx context.Context,
-                             colTypes []*sql.ColumnType) (record.Meta, NewRecordFunc, error) {
-    // ... existing code
-
-    for i, colType := range colTypes {
-        knd := kindFromDBTypeName(d.log, colType.Name(), colType.DatabaseTypeName())
-
-        // Special handling for new types
-        switch knd {
-        case kind.Geometry:
-            scanDests[i] = &[]byte{}  // Scan as bytes
-        default:
-            // ... existing logic
-        }
-    }
-}
-```
-
-#### Step 4: Update Ingest, Output and the Rest
-
-A new kind reaches further than the drivers. Check each of these:
-
-- **Ingest detection:** `kind.Detector` in `libsq/core/kind/detect.go`, and its munge func, if
-  ingested values need to be normalized.
-- **Header row detection:** CSV and XLSX compare the kinds of the first row with those of the
-  rest (`calcKindHash` in `drivers/csv/detect_header.go`, `uuidAsText` in
-  `drivers/xlsx/detect.go`). A kind that free text can't be mistaken for may need to count as
-  `Text` there.
-- **Output writers:** the record writers under `cli/output/` that switch on kind, such as
-  `tablew`, `xlsxw`, `xmlw` and `yamlw`.
-- **Insert munging:** `DefaultInsertMungeFunc` and `mungeSetZeroValue` in
-  `libsq/driver/record.go`. The MySQL driver has its own copies, `newInsertMungeFunc` and
-  `mungeSetZeroValue` in `drivers/mysql/metadata.go`, which need the same change. The Databricks
-  driver's `mungeFunc` never substitutes zero values, and its bind plan (`bindFor`, both in
-  `drivers/databricks/write.go`) keys on the destination column's native type, not its kind.
-- **Column defaults:** the `createTblKindDefaults` map of each driver that has one.
-- **SQLite and rqlite table rebuild:** `AlterTableColumnKinds` in `drivers/sqlite3/alter.go` and
-  `drivers/rqlite/rqlite.go`, if the kind's column declaration carries more than a type name.
-- **Ingest cache version:** if ingest output changes, bump `cacheDBName` in
-  `libsq/files/cache.go`, so that sources ingested by an older version are ingested again.
-
-### Adding a Non-SQL Document Driver
-
-Document drivers do not execute queries against the source. They **ingest** it into a scratch
-database and hand back a `Grip` pointing at that. This guide walks the [`csv`](../drivers/csv)
-driver, which is the simplest complete example; [`json`](../drivers/json) and
-[`xlsx`](../drivers/xlsx) follow the same shape.
-
-#### Step 1: Create the driver package
-
-```text
-drivers/csv/
-├── csv.go                  # Provider, driveri, DriverMetadata, Open
-├── ingest.go               # Reads the source into the scratch DB
-├── insert.go               # Batch insert machinery
-├── detect_type.go          # DetectCSV / DetectTSV (files.TypeDetectFunc)
-├── detect_header.go        # Header-row heuristic
-├── detect_field_kinds.go   # Per-column kind.Kind inference
-└── csv_test.go             # Tests
-```
-
-#### Step 2: Implement the driver
-
-**File:** [`drivers/csv/csv.go`](../drivers/csv/csv.go)
-
-A document `Provider` takes an `Ingester` and `Files` in addition to the logger. One provider can
-serve several driver types; the CSV provider serves both `csv` and `tsv`:
-
-```go
-type Provider struct {
-	Log      *slog.Logger
-	Ingester driver.GripOpenIngester
-	Files    *files.Files
-}
-
-// DriverFor implements driver.Provider.
-func (d *Provider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
-	switch typ { //nolint:exhaustive
-	case drivertype.CSV:
-		return &driveri{log: d.Log, typ: drivertype.CSV, ingester: d.Ingester, files: d.Files}, nil
-	case drivertype.TSV:
-		return &driveri{log: d.Log, typ: drivertype.TSV, ingester: d.Ingester, files: d.Files}, nil
-	}
-
-	return nil, errz.Errorf("unsupported driver type {%s}", typ)
-}
-```
-
-Because one `driveri` serves two types, it carries its type and branches in `DriverMetadata`.
-Note `Monotable: true`: a CSV file is a single table, unlike a SQL source or an XLSX workbook.
-
-```go
-func (d *driveri) DriverMetadata() driver.Metadata {
-	md := driver.Metadata{Type: d.typ, Monotable: true}
-	if d.typ == drivertype.CSV {
-		md.Description = "Comma-Separated Values"
-		md.Doc = "https://en.wikipedia.org/wiki/Comma-separated_values"
-	} else {
-		md.Description = "Tab-Separated Values"
-		md.Doc = "https://en.wikipedia.org/wiki/Tab-separated_values"
-	}
-	return md
-}
-```
-
-`Open` is where document drivers diverge from SQL drivers. Rather than connecting, it hands an
-ingest func to `OpenIngest`, which manages the scratch database and the ingest cache:
-
-```go
-func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
-	log := lg.FromContext(ctx)
-	log.Debug(lgm.OpenSrc, lga.Src, src)
-
-	g := &grip{
-		log:   d.log,
-		src:   src,
-		files: d.files,
-	}
-
-	allowCache := driver.OptIngestCache.Get(options.FromContext(ctx))
-
-	ingestFn := func(ctx context.Context, destGrip driver.Grip) error {
-		log.Debug("Ingest func invoked", lga.Src, src)
-		return d.ingestCSV(ctx, src, destGrip)
-	}
-
-	var err error
-	if g.impl, err = d.ingester.OpenIngest(ctx, src, allowCache, ingestFn); err != nil {
-		return nil, err
-	}
-
-	return g, nil
-}
-```
-
-Note that a document driver implements `driver.Driver`, not `driver.SQLDriver`: it has no
-`Dialect` and no `Kind`→DB-type mapping of its own. The scratch database it ingests into supplies
-those. What it does need is the opposite inference, guessing a `kind.Kind` per column from the
-raw data, which is what `detect_field_kinds.go` does.
-
-#### Step 3: Implement detection
-
-**File:** [`drivers/csv/detect_type.go`](../drivers/csv/detect_type.go)
-
-Detection lets `sq add` infer a source's type from the file itself. A detector implements
-`files.TypeDetectFunc` and returns a type plus a confidence score, so that competing detectors can
-be ranked:
-
-```go
-var (
-	_ files.TypeDetectFunc = DetectCSV
-	_ files.TypeDetectFunc = DetectTSV
-)
-
-// DetectCSV implements files.TypeDetectFunc.
-func DetectCSV(ctx context.Context, newRdrFn files.NewReaderFunc) (detected drivertype.Type, score float32,
-	err error,
-) {
-	return detectType(ctx, drivertype.CSV, newRdrFn)
-}
-```
-
-The shared `detectType` opens a reader, parses a sample with the appropriate delimiter, and scores
-the result. A format with magic bytes (as XLSX has) can be far more decisive than CSV, which has
-to guess from structure.
-
-#### Step 4: Register the driver
-
-**File:** [`cli/run.go`](../cli/run.go), in `FinishRunInit`
-
-Register the provider for each type it serves, then register its detectors:
-
-```go
-csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
-dr.AddProvider(drivertype.CSV, csvp)
-dr.AddProvider(drivertype.TSV, csvp)
-ru.Files.AddDriverDetectors(csv.DetectCSV, csv.DetectTSV)
-```
-
----
-
-## Key Design Patterns
-
-### 1. Provider/Factory Pattern
-
-- `Provider` interface creates `Driver` instances
-- Enables lazy instantiation and polymorphism
-- Supports dependency injection
-
-### 2. Strategy Pattern (Dialect)
-
-- `Dialect` encapsulates database-specific behavior
-- Placeholders, quoting, operators vary by database
-- Renderer uses Dialect for code generation
-
-### 3. Adapter Pattern (Kind)
-
-- `Kind` provides universal type abstraction
-- Each driver adapts DB types ↔ Kind
-- Enables cross-database operations
-
-### 4. Template Method (Rendering)
-
-- Base `Renderer` provides structure
-- Drivers override specific methods
-- Flexible for future extensions
-
-### 5. Bridge Pattern (Grip)
-
-- `Grip` decouples driver from connection
-- Allows multiple connection implementations
-- Supports caching, pooling, transformation
-
----
-
 ## File Reference
-
-Symbol names are given instead of line numbers, because line numbers go stale on the next edit.
 
 ### Core framework
 
@@ -1895,7 +714,8 @@ Symbol names are given instead of line numbers, because line numbers go stale on
 
 ### Per-driver: dialect and type mapping
 
-`Dialect` is always the `driveri.Dialect` method in the listed file.
+`Dialect` is always the `driveri.Dialect` method in the listed file. Paths in the last two columns
+are relative to the driver's package directory.
 
 | Driver     | Dialect                            | DBType→Kind                             | Kind→DBType                       |
 | ---------- | ---------------------------------- | --------------------------------------- | --------------------------------- |
@@ -1908,33 +728,3 @@ Symbol names are given instead of line numbers, because line numbers go stale on
 | ClickHouse | `drivers/clickhouse/clickhouse.go` | `metadata.go`, `kindFromClickHouseType` | `render.go`, `dbTypeNameFromKind` |
 | Oracle     | `drivers/oracle/oracle.go`         | `render.go`, `kindFromDBTypeName`       | `render.go`, `dbTypeNameFromKind` |
 | Databricks | `drivers/databricks/databricks.go` | `metadata.go`, `kindFromDBTypeName`     | `ddl.go`, `dbTypeForKind`         |
-
-Paths in the last two columns are relative to the driver's own package directory.
-
----
-
-## Summary
-
-The `sq` architecture is built on several key principles:
-
-1. **Universal Type Abstraction**: The `Kind` enum provides a common type system that all
-   drivers map to, enabling cross-database compatibility.
-
-2. **Dialect-Aware Rendering**: Each database defines its `Dialect` with specific placeholder
-   styles, quoting rules, and operator mappings. The renderer uses these to generate correct SQL.
-
-3. **Pluggable Driver System**: The Provider/Factory pattern with centralized registration makes
-   it easy to add new databases and document formats.
-
-4. **Bidirectional Type Mapping**: Every SQL driver implements both DB Type → Kind and Kind → DB
-   Type conversions, ensuring seamless data flow.
-
-5. **Clean Separation of Concerns**:
-   - **AST**: Query structure (database-agnostic)
-   - **Dialect**: Database-specific syntax rules
-   - **Driver**: Database-specific implementation
-   - **Renderer**: SQL code generation
-
-To extend `sq` with new databases or types, follow the patterns established in existing drivers,
-focusing on the three critical components: **Dialect definition**, **Type mapping**, and
-**Driver implementation**.
