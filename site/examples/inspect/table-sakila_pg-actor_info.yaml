@@ -10,22 +10,26 @@ columns:
 - name: actor_id
   position: 1
   primary_key: false
-  base_type: int4
+  base_type: integer
   column_type: integer
   kind: int
   nullable: true
 - name: first_name
   position: 2
   primary_key: false
-  base_type: varchar
-  column_type: character varying
+  base_type: character varying
+  column_type: character varying(45)
+  type_params:
+    length: 45
   kind: text
   nullable: true
 - name: last_name
   position: 3
   primary_key: false
-  base_type: varchar
-  column_type: character varying
+  base_type: character varying
+  column_type: character varying(45)
+  type_params:
+    length: 45
   kind: text
   nullable: true
 - name: film_info

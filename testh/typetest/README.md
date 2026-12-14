@@ -182,7 +182,7 @@ same `coltype_test.go`, named `TestColumnTypes_<TYPE>`:
   does this.
 
 An expected `default_value` that contains the generated table name (a Postgres
-serial column's `nextval('<table>_col_serial_seq'::regclass)`, for example)
+serial column's `nextval('public.<table>_col_serial_seq'::regclass)`, for example)
 uses `typetest.TableToken` in its place.
 
 ### Declared defaults
@@ -236,7 +236,8 @@ which time zone, the test runs. For example:
 
 ```go
 typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time.Time](),
-	"timestamptz", "timestamp with time zone", kind.Datetime).
+	"timestamp", "timestamp with time zone", kind.Datetime).
+	WithWantTypeParams(pgWithTZ).
 	WithWantDefault("now()"),
 ```
 
@@ -267,8 +268,9 @@ statements (`WithSetup` and `WithTeardown`), with `typetest.TableToken` for the
 table's name. This is Postgres's:
 
 ```go
-typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "int4", "integer", kind.Int).
-	WithWant(typetest.Want{Default: typetest.Is("nextval('" + typetest.TableToken + "_seq'::regclass)")}).
+typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "integer", "integer",
+	kind.Int).
+	WithWant(typetest.Want{Default: typetest.Is("nextval('public." + typetest.TableToken + "_seq'::regclass)")}).
 	WithSetup("CREATE SEQUENCE {table}_seq").
 	WithTeardown("DROP SEQUENCE {table}_seq"),
 ```
@@ -323,17 +325,19 @@ rebuild rule, and so is its `underlying_type`: the types #1365's spec lists in
 D7 (enums, arrays, composites and intervals), and free-form SQLite type names
 such as `WHATEVER(7, 2)`. Exempt it with `WithRebuildExempt`, giving the reason,
 which must cite the issue that tracks the gap, such as `"interval fields have no
-type_params field (#681)"`; `Resolve` rejects a reason that cites none. The
-spec's out-of-scope types have theirs: intervals
-([#681](https://github.com/neilotoole/sq/issues/681)), arrays
-([#545](https://github.com/neilotoole/sq/issues/545)), composites
+type_params field (#1835)"`; `Resolve` rejects a reason that cites none. The
+spec's out-of-scope types have theirs: interval fields
+([#1835](https://github.com/neilotoole/sq/issues/1835)), arrays
+([#1836](https://github.com/neilotoole/sq/issues/1836)), enum and set value
+lists ([#1833](https://github.com/neilotoole/sq/issues/1833)), composites
 ([#609](https://github.com/neilotoole/sq/issues/609)) and vectors
-([#1309](https://github.com/neilotoole/sq/issues/1309)). A gap D7 accepts for
+([#1309](https://github.com/neilotoole/sq/issues/1309)). An enum that is a
+named type, such as a Postgres enum, has no value list in its `column_type`, and
+isn't exempt: its `base_type` and `type_schema` rebuild it. A gap D7 accepts for
 good, such as a free-form SQLite name, cites the spec's issue,
 [#1365](https://github.com/neilotoole/sq/issues/1365). An exempt column isn't
-required to fail the rebuild: some such types rebuild anyway, such as a bare
-Postgres `interval`. A driver that doesn't report `type_params` yet leaves
-`Config.Rebuild` nil, and nothing is rebuilt.
+required to fail the rebuild. A driver that doesn't report `type_params` yet
+leaves `Config.Rebuild` nil, and nothing is rebuilt.
 
 ## Dump mode
 

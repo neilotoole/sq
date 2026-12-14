@@ -197,7 +197,7 @@ func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error
 	return result, err
 }
 
-func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSchema bool) (*metadata.Source, error) {
+func getSourceMetadata(ctx context.Context, src *source.Source, db txDB, noSchema bool) (*metadata.Source, error) {
 	log := lg.FromContext(ctx)
 	ctx = options.NewContext(ctx, src.Options)
 
@@ -473,7 +473,7 @@ ORDER BY table_name`
 	return tblNames, nil
 }
 
-func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadata.Table, error) {
+func getTableMetadata(ctx context.Context, db txDB, tblName string) (*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	// Step A: resolve the relation from the catalogs on the bound name ($1).
@@ -536,7 +536,7 @@ AND t.table_name = $1`
 		return nil, errz.Errorf("table {%s} not found in %s.%s", tblName, pgTbl.tableCatalog, pgTbl.tableSchema)
 	}
 
-	pgCols, err := getPgColumns(ctx, db, tblName)
+	pgCols, err := getPgColumns(ctx, db, pgTbl.tableSchema, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -578,7 +578,7 @@ AND t.table_name = $1`
 // the COUNT(*) FROM identifier is interpolated, as a schema-qualified,
 // double-quoted (escaped) identifier, and only after Step A confirms name is
 // a real matview.
-func getMatviewMetadata(ctx context.Context, db sqlz.DB, name string) (*metadata.Table, error) {
+func getMatviewMetadata(ctx context.Context, db txDB, name string) (*metadata.Table, error) {
 	// Step A: confirm name is a matview in the current schema, resolving its
 	// OID, and get the catalog & schema for the FQ name.
 	const confirmQuery = `SELECT current_database(), current_schema(), c.oid
@@ -642,7 +642,7 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
 		tblMeta.Size = &mvSize.Int64
 	}
 
-	cols, err := getPgMatviewColumns(ctx, db, name)
+	cols, err := getPgMatviewColumns(ctx, db, schema, name)
 	if err != nil {
 		return nil, err
 	}
@@ -651,57 +651,60 @@ WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'`
 	return tblMeta, nil
 }
 
-// getPgMatviewColumns returns the columns of a materialized view, sourced from
-// pg_attribute (matview result columns are absent from
+// getPgMatviewColumns returns the columns of materialized view name in
+// schema, sourced from pg_attribute (matview result columns are absent from
 // information_schema.columns). Matview columns carry none of identity,
 // auto-increment, generated, default, collation, or primary-key semantics.
-func getPgMatviewColumns(ctx context.Context, db sqlz.DB, name string) ([]*metadata.Column, error) {
+// The type fields are set as for a table's columns (see setTypeFields).
+func getPgMatviewColumns(ctx context.Context, db txDB, schema, name string) ([]*metadata.Column, error) {
 	log := lg.FromContext(ctx)
 
-	const colsQuery = `SELECT a.attname, a.attnum,
-  format_type(a.atttypid, a.atttypmod) AS data_type,
-  t.typname AS udt_name,
-  a.attnotnull,
-  col_description(a.attrelid, a.attnum::int) AS col_comment
+	const colsQuery = `SELECT a.attname, a.attnum, a.attnotnull,
+  col_description(a.attrelid, a.attnum::int) AS col_comment,
+  ` + typeColumnsSQL + `
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-WHERE c.relname = $1 AND n.nspname = current_schema() AND c.relkind = 'm'
+` + typeJoinsSQL + `
+WHERE c.relname = $1 AND n.nspname = $2 AND c.relkind = 'm'
   AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum`
 
-	rows, err := db.QueryContext(ctx, colsQuery, name)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(log, rows)
-
 	var cols []*metadata.Column
-	for rows.Next() {
-		var (
-			attName, dataType, udtName string
-			attNum                     int64
-			attNotNull                 bool
-			colComment                 sql.NullString
-		)
-		if err = rows.Scan(&attName, &attNum, &dataType, &udtName, &attNotNull, &colComment); err != nil {
-			return nil, errw(err)
+	err := withEmptySearchPath(ctx, db, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, colsQuery, name, schema)
+		if err != nil {
+			return errw(err)
 		}
+		defer sqlz.CloseRows(log, rows)
 
-		cols = append(cols, &metadata.Column{
-			Name:       attName,
-			Position:   attNum,
-			BaseType:   udtName,
-			ColumnType: dataType,
-			Kind:       kindFromDBTypeName(log, attName, udtName),
-			Nullable:   !attNotNull,
-			Comment:    colComment.String,
-		})
-		progress.Incr(ctx, 1)
-		debugz.DebugSleep(ctx)
-	}
-	if err = closeRows(rows); err != nil {
+		for rows.Next() {
+			var (
+				attName    string
+				attNum     int64
+				attNotNull bool
+				colComment sql.NullString
+				tc         typeColumns
+			)
+			dest := append([]any{&attName, &attNum, &attNotNull, &colComment}, tc.dest()...)
+			if err = rows.Scan(dest...); err != nil {
+				return errw(err)
+			}
+
+			col := &metadata.Column{
+				Name:     attName,
+				Position: attNum,
+				Nullable: !attNotNull,
+				Comment:  colComment.String,
+			}
+			col.Kind = kindFromDBTypeName(log, attName, setTypeFields(col, &tc))
+			cols = append(cols, col)
+			progress.Incr(ctx, 1)
+			debugz.DebugSleep(ctx)
+		}
+		return closeRows(rows)
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -808,20 +811,10 @@ func tblMetaFromPgTable(pgt *pgTable) *metadata.Table {
 }
 
 // pgColumn holds query results for column metadata.
-// See https://www.postgresql.org/docs/8.0/infoschema-columns.html
+// See https://www.postgresql.org/docs/current/infoschema-columns.html
 type pgColumn struct {
-	tableCatalog         string
-	tableSchema          string
-	tableName            string
 	columnName           string
-	dataType             string
-	udtCatalog           string
-	udtSchema            string
-	udtName              string
 	columnDefault        sql.NullString
-	domainCatalog        sql.NullString
-	domainSchema         sql.NullString
-	domainName           sql.NullString
 	isGenerated          sql.NullString
 	collationName        sql.NullString
 	generationExpression sql.NullString
@@ -829,86 +822,66 @@ type pgColumn struct {
 	// comment holds any column comment. Note that this field is
 	// not part of the standard postgres infoschema, but is
 	// separately fetched.
-	comment                sql.NullString
-	characterMaximumLength sql.NullInt64
-	characterOctetLength   sql.NullInt64
-	numericPrecision       sql.NullInt64
-	numericPrecisionRadix  sql.NullInt64
-	numericScale           sql.NullInt64
-	datetimePrecision      sql.NullInt64
-	ordinalPosition        int64
-	isNullable             sqlz.NullBool
-	isIdentity             sqlz.NullBool
-	isUpdatable            sqlz.NullBool
+	comment sql.NullString
+
+	// types holds the column's type, from pg_catalog. See setTypeFields.
+	types typeColumns
+
+	ordinalPosition int64
+	isNullable      sqlz.NullBool
+	isIdentity      sqlz.NullBool
 }
 
-// getPgColumns queries the column metadata for tblName.
-func getPgColumns(ctx context.Context, db sqlz.DB, tblName string) ([]*pgColumn, error) {
+// getPgColumns queries the column metadata for table tblName in schema.
+//
+// The query runs with an empty search_path (see withEmptySearchPath), so
+// column_default and the column's type are schema-qualified as pg_dump
+// writes them: 'G'::public.mpaa_rating, or
+// nextval('public.film_film_id_seq'::regclass). generation_expression is
+// read the same way.
+func getPgColumns(ctx context.Context, db txDB, schema, tblName string) ([]*pgColumn, error) {
 	log := lg.FromContext(ctx)
 
-	// colsQuery gets column information from information_schema.columns.
-	//
-	// It also has a subquery to get column comments. See:
-	//   - https://stackoverflow.com/a/22547588
-	//   - https://dba.stackexchange.com/a/160668
-	const colsQuery = `SELECT table_catalog,
-  table_schema,
-  table_name,
-  column_name,
-  ordinal_position,
-  column_default,
-  is_nullable,
-  data_type,
-  character_maximum_length,
-  character_octet_length,
-  numeric_precision,
-  numeric_precision_radix,
-  numeric_scale,
-  datetime_precision,
-  domain_catalog,
-  domain_schema,
-  domain_name,
-  udt_catalog,
-  udt_schema,
-  udt_name,
-  is_identity,
-  is_generated,
-  collation_name,
-  generation_expression,
-  is_updatable,
-  (
-	SELECT
-		pg_catalog.col_description(c.oid, cols.ordinal_position::INT)
-	FROM
-		pg_catalog.pg_class c
-	WHERE
-		c.oid = (SELECT (quote_ident(cols.table_schema) || '.' || quote_ident(cols.table_name))::regclass::oid)
-		AND c.relname = cols.table_name
-	) AS column_comment
+	// colsQuery gets column information from information_schema.columns, and
+	// the column's type from pg_catalog.
+	const colsQuery = `SELECT cols.column_name,
+  cols.ordinal_position,
+  cols.column_default,
+  cols.is_nullable,
+  cols.is_identity,
+  cols.is_generated,
+  cols.collation_name,
+  cols.generation_expression,
+  pg_catalog.col_description(c.oid, a.attnum::int) AS column_comment,
+  ` + typeColumnsSQL + `
 FROM information_schema.columns cols
-WHERE cols.table_catalog = current_catalog AND cols.table_schema = current_schema() AND cols.table_name = $1
-ORDER BY cols.table_catalog, cols.table_schema, cols.table_name, cols.ordinal_position`
-
-	rows, err := db.QueryContext(ctx, colsQuery, tblName)
-	if err != nil {
-		return nil, errw(err)
-	}
-
-	defer sqlz.CloseRows(log, rows)
+JOIN pg_catalog.pg_namespace n ON n.nspname = cols.table_schema
+JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = cols.table_name
+JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = cols.ordinal_position
+` + typeJoinsSQL + `
+WHERE cols.table_catalog = current_catalog AND cols.table_schema = $1 AND cols.table_name = $2
+ORDER BY cols.ordinal_position`
 
 	var cols []*pgColumn
-	for rows.Next() {
-		col := &pgColumn{}
-		err = scanPgColumn(rows, col)
+	err := withEmptySearchPath(ctx, db, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, colsQuery, schema, tblName)
 		if err != nil {
-			return nil, err
+			return errw(err)
 		}
+		defer sqlz.CloseRows(log, rows)
 
-		progress.Incr(ctx, 1)
-		debugz.DebugSleep(ctx)
-		cols = append(cols, col)
-	}
-	err = closeRows(rows)
+		for rows.Next() {
+			col := &pgColumn{}
+			if err = scanPgColumn(rows, col); err != nil {
+				return err
+			}
+
+			progress.Incr(ctx, 1)
+			debugz.DebugSleep(ctx)
+			cols = append(cols, col)
+		}
+		return closeRows(rows)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -917,14 +890,11 @@ ORDER BY cols.table_catalog, cols.table_schema, cols.table_name, cols.ordinal_po
 }
 
 func scanPgColumn(rows *sql.Rows, c *pgColumn) error {
-	err := rows.Scan(&c.tableCatalog, &c.tableSchema, &c.tableName, &c.columnName, &c.ordinalPosition,
-		&c.columnDefault, &c.isNullable, &c.dataType, &c.characterMaximumLength, &c.characterOctetLength,
-		&c.numericPrecision, &c.numericPrecisionRadix, &c.numericScale,
-		&c.datetimePrecision, &c.domainCatalog, &c.domainSchema, &c.domainName,
-		&c.udtCatalog, &c.udtSchema, &c.udtName,
-		&c.isIdentity, &c.isGenerated, &c.collationName, &c.generationExpression,
-		&c.isUpdatable, &c.comment)
-	return errw(err)
+	dest := append([]any{
+		&c.columnName, &c.ordinalPosition, &c.columnDefault, &c.isNullable, &c.isIdentity,
+		&c.isGenerated, &c.collationName, &c.generationExpression, &c.comment,
+	}, c.types.dest()...)
+	return errw(rows.Scan(dest...))
 }
 
 func colMetaFromPgColumn(log *slog.Logger, pgCol *pgColumn) *metadata.Column {
@@ -932,13 +902,11 @@ func colMetaFromPgColumn(log *slog.Logger, pgCol *pgColumn) *metadata.Column {
 		Name:         pgCol.columnName,
 		Position:     pgCol.ordinalPosition,
 		PrimaryKey:   false, // Note that PrimaryKey is set separately from pgConstraint.
-		BaseType:     pgCol.udtName,
-		ColumnType:   pgCol.dataType,
-		Kind:         kindFromDBTypeName(log, pgCol.columnName, pgCol.udtName),
 		Nullable:     pgCol.isNullable.Bool,
 		DefaultValue: pgCol.columnDefault.String,
 		Comment:      pgCol.comment.String,
 	}
+	colMeta.Kind = kindFromDBTypeName(log, pgCol.columnName, setTypeFields(colMeta, &pgCol.types))
 	colMeta.Identity = pgCol.isIdentity.Bool
 	colMeta.Generated = strings.EqualFold(pgCol.isGenerated.String, "ALWAYS")
 	colMeta.GeneratedExpr = pgCol.generationExpression.String

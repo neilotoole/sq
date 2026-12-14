@@ -205,7 +205,7 @@ func (c Case) WithWantRebuiltColumnType(s string) Case {
 // WithRebuildExempt returns a copy of c whose columns are exempt from the
 // rebuild check, for the reason given: a type outside the type_params
 // vocabulary. The reason must cite the issue that tracks the gap, such as
-// "interval fields have no type_params field (#681)". See
+// "interval fields have no type_params field (#1835)". See
 // Want.RebuildExempt.
 func (c Case) WithRebuildExempt(reason string) Case {
 	c.Want.RebuildExempt = Is(reason)
