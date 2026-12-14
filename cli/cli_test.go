@@ -50,12 +50,49 @@ func TestConfigWriteOnFreshInstall(t *testing.T) {
 	require.Equal(t, "3m33s\n", buf.String())
 }
 
+// TestExecute_FlagArgBootstrap uses Execute because ExecuteWith receives
+// a run whose config has already been loaded.
+func TestExecute_FlagArgBootstrap(t *testing.T) {
+	t.Setenv(config.EnvarConfigDir, tu.TempDir(t))
+	t.Setenv(config.EnvarLogEnabled, "false")
+	logPath := filepath.Join(tu.TempDir(t), "sq.log")
+	t.Setenv(config.EnvarLogPath, logPath)
+	stdin, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stdin.Close()) })
+
+	// Only the explicitly selected config produces JSON.
+	cfgDir := tu.TempDir(t)
+	exec := func(t *testing.T, args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), stdin, &stdout, &stderr, args)
+		require.NoError(t, err, stderr.String())
+		return stdout.String()
+	}
+	exec(t, "--config", cfgDir, "config", "set", "format", "json")
+
+	for _, value := range []string{"--config", "--help", "--debug.pprof", "--log=true"} {
+		t.Run(value, func(t *testing.T) {
+			want := fmt.Sprintf(`[{"$name":%q}]`, value)
+			require.JSONEq(t, want, exec(t, "--config", cfgDir, "slq", "--arg", "name", value, "$name"))
+			require.JSONEq(t, want, exec(t, "--config", cfgDir, "--arg", "name", value, "$name"))
+			require.NoFileExists(t, logPath)
+		})
+	}
+
+	require.JSONEq(t, `[{"$name":"--"}]`, exec(t, "slq", "--arg", "name", "--", "--config", cfgDir, "$name"))
+}
+
 func TestCmdX(t *testing.T) {
 	t.Parallel()
 
 	tr := testrun.New(context.Background(), t, nil)
 	require.NoError(t, tr.Exec("x"))
 	require.Contains(t, tr.OutString(), "Run hidden dev/test commands")
+
+	tr = testrun.New(context.Background(), t, nil)
+	require.ErrorContains(t, tr.Exec("x", "lock-configg"), `unknown command "lock-configg"`)
 }
 
 func TestSmoke(t *testing.T) {

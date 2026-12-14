@@ -562,7 +562,8 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 
 			val, err := extractFlagArgsSingleArg(args[i:])
 			if err != nil {
-				return nil, err
+				// Keep preceding flags for bootstrap, including --config.
+				return rez, err
 			}
 			rez = append(rez, flg, val)
 			i += 3

@@ -54,30 +54,19 @@ const (
 	msgEmptyQueryString = "query string is empty"
 )
 
-// Execute builds a Run using ctx and default
-// settings, and invokes ExecuteWith.
+// Execute builds a Run using ctx and default settings and executes args.
 func Execute(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args []string) error {
-	ru, log, err := newRun(ctx, stdin, stdout, stderr, args)
-	if err != nil {
-		// This may be unnecessary, but we are extra-paranoid about
-		// closing ru before exiting the program.
-		if closeErr := ru.Close(); closeErr != nil && log != nil {
-			log.Error("Failed to close run", lga.Err, closeErr)
-		}
-		if ru.LogCloser != nil {
-			_ = ru.LogCloser()
-		}
-		PrintError(ctx, ru, err)
-		return err
-	}
-
-	ctx = lg.NewContext(ctx, log)
-	return ExecuteWith(ctx, ru, args)
+	ru := &run.Run{Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	return execute(ctx, ru, args, true)
 }
 
-// ExecuteWith invokes the cobra CLI framework, ultimately
-// resulting in a command being executed. This function always closes ru.
-func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
+// ExecuteWith invokes the cobra CLI framework with an initialized run.
+// This function always closes ru.
+func ExecuteWith(ctx context.Context, ru *run.Run, args []string) error {
+	return execute(ctx, ru, args, false)
+}
+
+func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (err error) {
 	defer func() {
 		if ru != nil && ru.LogCloser != nil {
 			_ = ru.LogCloser()
@@ -90,10 +79,26 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		}
 	}()
 
-	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), ru.Config.Options))
-	log := lg.FromContext(ctx)
 	rootCmd := newCommandTree(ru)
-	log.Info("EXECUTE", "cmd", logCommand(rootCmd, args), "argc", len(args))
+	rawArgs := args
+	completion := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
+	// Combine --arg NAME VALUE before any flag reader sees VALUE. Otherwise
+	// a literal such as "--config" can change which source the query reads.
+	args, argErr := prepareArgs(rootCmd, args, completion)
+	log := lg.FromContext(ctx)
+	if bootstrap {
+		log, err = initRun(ctx, ru, args)
+		if err != nil {
+			if closeErr := ru.Close(); closeErr != nil && log != nil {
+				log.Error("Failed to close run", lga.Err, closeErr)
+			}
+			return err
+		}
+		ctx = lg.NewContext(ctx, log)
+	}
+
+	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), ru.Config.Options))
+	log.Info("EXECUTE", "cmd", logCommand(rootCmd, rawArgs), "argc", len(rawArgs))
 	log.Info("Build info", "build", buildinfo.Get())
 	log.Info(
 		"Config", "config_version", ru.Config.Version,
@@ -119,6 +124,11 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		}()
 	}
 
+	if argErr != nil && !completion {
+		lg.WarnIfCloseError(log, "Problem closing run", ru)
+		return argErr
+	}
+
 	var pprofDone func()
 	if pprofDone, err = maybeStartPprof(ctx, args); err != nil {
 		return err
@@ -126,19 +136,9 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		defer pprofDone()
 	}
 
-	// The following is a workaround for the fact that cobra doesn't
-	// currently (as of 2017, so yeah, "currently") support executing
-	// the root command with arbitrary args. That is to say, if you execute:
-	//
-	//   $ sq @sakila_sl3.actor
-	//
-	// then cobra will look for a command named "@sakila_sl3.actor",
-	// and when it doesn't find such a command, it returns
-	// an "unknown command" error.
-
-	switch {
-	case len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd):
-		// Look for `sq __complete X` or `sq __completeNoDesc X`
+	if completion {
+		// Cobra needs the original words, including the one being completed.
+		args = rawArgs
 		if !OptShellCompletionLog.Get(options.FromContext(ctx)) {
 			log.Debug("Discarding shell completion logging",
 				lga.Opt, OptShellCompletionLog.Key(), lga.Val, false)
@@ -156,25 +156,7 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 			effectiveArgs := append([]string{args[0], "slq"}, args[1:]...)
 			rootCmd.SetArgs(effectiveArgs)
 		}
-	default:
-		cmd, findErr := findCommand(rootCmd, args)
-		if findErr != nil && cmd != rootCmd {
-			lg.WarnIfCloseError(log, "Problem closing run", ru)
-			return findErr
-		}
-
-		// An unknown command at the root is a query, as are args that
-		// select the root itself. Both forms of slq need the same
-		// --arg preprocessing before cobra parses the flags.
-		if cmd == rootCmd || cmd.Name() == "slq" {
-			if cmd == rootCmd {
-				args = append([]string{"slq"}, args...)
-			}
-			if args, err = preprocessFlagArgVars(cmd, args); err != nil {
-				lg.WarnIfCloseError(log, "Problem closing run", ru)
-				return err
-			}
-		}
+	} else {
 		rootCmd.SetArgs(args)
 	}
 
@@ -199,6 +181,28 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 	lg.WarnIfCloseError(log, "Problem closing run", ru)
 
 	return err
+}
+
+// prepareArgs routes an implicit query to slq and converts each query
+// variable to a single flag value. Completion uses the result only during
+// bootstrap, since the user may still be typing a flag or its value.
+func prepareArgs(root *cobra.Command, args []string, completion bool) ([]string, error) {
+	if completion {
+		args = args[1:]
+	}
+	cmd, err := findCommand(root, args)
+	if err != nil && cmd != root {
+		return args, err
+	}
+
+	// An unknown command at the root is a query, as are args that select
+	// the root itself.
+	if cmd == root {
+		args = append([]string{"slq"}, args...)
+	} else if cmd.Name() != "slq" {
+		return args, nil
+	}
+	return preprocessFlagArgVars(cmd, args)
 }
 
 // cobraMu exists because cobra relies upon package-level
