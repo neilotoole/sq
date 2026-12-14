@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -715,15 +716,161 @@ func enableCompletionLog(ctx context.Context) context.Context {
 func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
 	t.Parallel()
 
+	testCases := []struct {
+		name string
+		args []string
+	}{
+		{name: "slq", args: []string{"slq", sakila.Duck + ".actor"}},
+		{name: "no_slq", args: []string{sakila.Duck + ".actor"}},
+		// Regression test for https://github.com/neilotoole/sq/issues/1834.
+		{name: "leading_flag", args: []string{"--monochrome", "slq", sakila.Duck + ".actor"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			setCompletionTimeout(t, tr)
+			// SL3 is the active source. It offers no catalog, so the case
+			// fails if the query is ignored.
+			tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
+
+			args := append(slices.Clone(tc.args), "--"+flag.ActiveSchema, "sak")
+			got := testComplete(t, tr, args...)
+			require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
+				cobra.ShellCompDirectiveNoSpace, got.result)
+			require.Contains(t, got.values, "sakila.")
+		})
+	}
+}
+
+// TestComplete_leadingFlags is a regression test for
+// https://github.com/neilotoole/sq/issues/1834: completion must find the
+// subcommand when flags come before it, as in "sq --config X inspect @". For
+// each case, completion with flags before the args must give the same result
+// as completion without them.
+func TestComplete_leadingFlags(t *testing.T) {
+	t.Parallel()
+
+	leadingFlags := [][]string{
+		{"--monochrome"},
+		{"-M"},
+		{"--error.format", "text"},
+		{"--error.format=text"},
+		{"--monochrome", "--error.format", "text"},
+		{"-M=false"},
+		{"-vM=false"},
+	}
+
+	testCases := []struct {
+		name string
+		args []string
+		// wantPrefixes holds a prefix for each value that must be present.
+		wantPrefixes []string
+	}{
+		{name: "inspect", args: []string{"inspect", "@"}, wantPrefixes: []string{sakila.SL3}},
+		{name: "nested_cmd", args: []string{"config", "get", "error.f"}, wantPrefixes: []string{"error.format"}},
+		{name: "cmd_name", args: []string{"insp"}, wantPrefixes: []string{"inspect"}},
+		{name: "cmd_name_empty", args: []string{""}, wantPrefixes: []string{"inspect", "ls"}},
+		{name: "completion_cmd", args: []string{"completion", ""}, wantPrefixes: []string{"bash", "zsh"}},
+		{name: "slq_handle", args: []string{"@"}, wantPrefixes: []string{source.ActiveHandle, sakila.SL3}},
+		{name: "slq_table", args: []string{sakila.SL3 + ".act"}, wantPrefixes: []string{sakila.SL3 + ".actor"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			tr.Add(*th.Source(sakila.SL3))
+
+			want := testComplete(t, tr, tc.args...)
+			for _, prefix := range tc.wantPrefixes {
+				require.True(t, slices.ContainsFunc(want.values, func(v string) bool {
+					return strings.HasPrefix(v, prefix)
+				}), "want a value with prefix %q, got: %v", prefix, want.values)
+			}
+
+			for _, flags := range leadingFlags {
+				args := append(slices.Clone(flags), tc.args...)
+				got := testComplete(t, tr, args...)
+				require.Equal(t, want.values, got.values, "args: %q", args)
+				require.Equal(t, want.result, got.result, "args: %q", args)
+			}
+		})
+	}
+}
+
+// TestComplete_leadingQueryFlags verifies that when a query flag, such as
+// --json, or "--" comes before the word being completed, the word completes
+// as part of a query, and not as a command name, because only the query
+// command accepts those flags. The result must be the same as with "slq"
+// written out before the flags. See
+// https://github.com/neilotoole/sq/issues/1834.
+func TestComplete_leadingQueryFlags(t *testing.T) {
+	t.Parallel()
+
+	leadingFlags := [][]string{
+		{"--json"},
+		{"-j"},
+		{"--" + flag.ActiveSchema, "main"},
+		{"--monochrome", "--json"},
+		{"--"},
+		{"--" + flag.Arg, "first"},
+		{"--" + flag.Arg, "first", "TOM"},
+		// The --arg value is a command name.
+		{"--" + flag.Arg, "first", "ls"},
+		{"--" + flag.Arg, "first", "completion"},
+		// --arg before a command name: only the query command accepts --arg.
+		{"--" + flag.Arg, "first", "TOM", "inspect"},
+	}
+
+	for _, word := range []string{"", "@", "ins", ".act"} {
+		t.Run(strconv.Quote(word), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			tr.Add(*th.Source(sakila.SL3))
+
+			for _, flags := range leadingFlags {
+				args := append(slices.Clone(flags), word)
+				want := testComplete(t, tr, append([]string{"slq"}, args...)...)
+				got := testComplete(t, tr, args...)
+				require.Equal(t, want.values, got.values, "args: %q", args)
+				require.Equal(t, want.result, got.result, "args: %q", args)
+			}
+		})
+	}
+
+	// Check that the comparison above is with query completion.
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
-	setCompletionTimeout(t, tr)
-	// SL3 is the active source. It offers no catalog, so the case fails if
-	// the query is ignored.
-	tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
+	tr.Add(*th.Source(sakila.SL3))
+	got := testComplete(t, tr, "--json", "")
+	require.Contains(t, got.values, ".actor")
+	require.NotContains(t, got.values, "inspect")
+}
 
-	got := testComplete(t, tr, "slq", sakila.Duck+".actor", "--"+flag.ActiveSchema, "sak")
-	require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
-		cobra.ShellCompDirectiveNoSpace, got.result)
-	require.Contains(t, got.values, "sakila.")
+// TestCompletionCmd_leadingFlags verifies that cobra's built-in "completion"
+// command runs when a flag comes before it.
+func TestCompletionCmd_leadingFlags(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"completion", "bash"},
+		{"--monochrome", "completion", "bash"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			require.NoError(t, tr.Exec(args...))
+			require.Contains(t, tr.Out.String(), "bash completion")
+		})
+	}
 }

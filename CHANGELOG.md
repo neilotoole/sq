@@ -203,6 +203,12 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   query reads. Before, it applied to the active source, and the query silently read the other
   source's default schema. If such a query reads more than one source, the flag is rejected
   as ambiguous.
+- [#1834]: Shell completion failed when a global flag came before the command, as in
+  `sq --config ~/.config/sq-work inspect @<TAB>`, which offered no completions. With only global
+  flags before it, `sq --config ~/.config/sq-work <TAB>` now offers command names, as `sq <TAB>`
+  does. And `sq --config ~/.config/sq-work completion bash` now runs instead of failing as a query.
+  A query whose `--arg` value is a command name, as in `sq --arg name ls '.actor'`, failed with
+  `unknown flag: --arg`, because `sq` took the value for the command. It now runs.
 - [#1816]: [`sq add`](https://sq.io/docs/cmd/add) stopped exposing credentials in file detection
   errors and logs when a connection string was mistaken for a local path.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
@@ -2566,6 +2572,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1826]: https://github.com/neilotoole/sq/issues/1826
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1832]: https://github.com/neilotoole/sq/issues/1832
+[#1834]: https://github.com/neilotoole/sq/issues/1834
 [#1841]: https://github.com/neilotoole/sq/issues/1841
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1847]: https://github.com/neilotoole/sq/pull/1847
