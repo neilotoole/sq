@@ -1,8 +1,10 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -1050,12 +1053,9 @@ func TestCmdAdd_SQLiteLocation_RawDollarDollar(t *testing.T) {
 		"escaped sqlite form must pass the check and the add-time ping")
 }
 
-// TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm verifies
-// that when neither the typed nor the interpreted path exists and
-// driver detection fails, the error mentions the typed form and the
-// '$$' interpretation, not just the interpreted path the user never
-// typed.
-func TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm(t *testing.T) {
+// TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape verifies that
+// a detection failure still explains the '$$' interpretation.
+func TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape(t *testing.T) {
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
 
@@ -1065,7 +1065,52 @@ func TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm(t *testing.T) {
 		"--handle", "@nofile_dollar", "--skip-verify")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "$$",
-		"detection failure must surface the '$$' interpretation, not only the interpreted path")
+		"detection failure must explain the '$$' interpretation")
+}
+
+func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
+	const canary = "SqAddCanary1561"
+
+	for _, tc := range []struct {
+		name, path, wantMsg string
+		setup               func(string) error
+	}{
+		{name: "missing_file", path: "host=db password=" + canary, wantMsg: "detect: open"},
+		{name: "escaped_dollar", path: "user/" + canary + "$$@db/service", wantMsg: "escaped literal"},
+		{
+			name:    "unknown_type",
+			path:    "server=db;password=" + canary,
+			wantMsg: "unable to determine driver type",
+			setup:   func(loc string) error { return os.WriteFile(loc, nil, 0o600) },
+		},
+		{
+			name:    "directory",
+			path:    "server=db;password=" + canary,
+			wantMsg: "detect:",
+			setup:   func(loc string) error { return os.Mkdir(loc, 0o700) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loc := filepath.Join(tu.TempDir(t), tc.path)
+			if tc.setup != nil {
+				require.NoError(t, tc.setup(loc))
+			}
+
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			err := tr.Exec("add", loc)
+			require.Error(t, err)
+			if tc.setup == nil {
+				require.ErrorIs(t, err, os.ErrNotExist)
+			}
+			require.Contains(t, tr.ErrOut.String(), tc.wantMsg)
+			require.Contains(t, log.String(), "EXECUTION FAILED")
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
 }
 
 // newRqliteMockHandlerForCLI returns an HTTP handler that satisfies gorqlite's
