@@ -453,7 +453,7 @@ func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
 		})
 	}
 
-	// Only the query command accepts --arg, so --arg before a command name
+	// Only the query command accepts --arg, so --arg before inspect
 	// makes the args a query, which here fails to parse. The error must not
 	// report the --arg value as an unknown command.
 	t.Run("before_cmd", func(t *testing.T) {
@@ -502,13 +502,19 @@ func TestCmdSLQ_FlagArgForms(t *testing.T) {
 		})
 	}
 
-	t.Run("joined_value_before_slq", func(t *testing.T) {
-		t.Parallel()
-		// The word after NAME:VALUE still names the command.
-		tr := testrun.New(context.Background(), t, nil).Hush()
-		require.NoError(t, tr.Exec("--arg", "name:T:OM", "slq", "--csv", "--no-header", "$name"))
-		require.Equal(t, [][]string{{"T:OM"}}, tr.BindCSV())
-	})
+	for name, binding := range map[string][]string{
+		"space_before_slq":  {"--arg", "name", "T:OM"},
+		"colon_before_slq":  {"--arg", "name:T:OM"},
+		"equals_before_slq": {"--arg=name:T:OM"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			args := slices.Concat(binding, []string{"slq", "--csv", "--no-header", "$name"})
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, [][]string{{"T:OM"}}, tr.BindCSV())
+		})
+	}
 }
 
 func TestCmdSLQ_FlagArgAfterDoubleDash(t *testing.T) {

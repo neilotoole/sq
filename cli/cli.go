@@ -137,25 +137,13 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	}
 
 	if completion {
-		// Cobra needs the original words, including the one being completed.
-		args = rawArgs
 		if !OptShellCompletionLog.Get(options.FromContext(ctx)) {
 			log.Debug("Discarding shell completion logging",
 				lga.Opt, OptShellCompletionLog.Key(), lga.Val, false)
 			ctx = lg.NewContext(ctx, lg.Discard())
 		}
 
-		if isChildCmdCompletion(rootCmd, args[1:]) {
-			// The completion is for a child command, or for a child
-			// command's name, so we let rootCmd handle it, as per normal.
-			rootCmd.SetArgs(args)
-		} else {
-			// The completion isn't for a child command. Therefore, we
-			// assume that we want to perform completion for the "slq"
-			// command (which is the pseudo-root command).
-			effectiveArgs := append([]string{args[0], "slq"}, args[1:]...)
-			rootCmd.SetArgs(effectiveArgs)
-		}
+		rootCmd.SetArgs(completionArgs(rootCmd, rawArgs))
 	} else {
 		rootCmd.SetArgs(args)
 	}
@@ -190,7 +178,7 @@ func prepareArgs(root *cobra.Command, args []string, completion bool) ([]string,
 	if completion {
 		args = args[1:]
 	}
-	cmd, err := findCommand(root, args)
+	cmd, _, err := findCommand(root, args)
 	if err != nil && cmd != root {
 		return args, err
 	}
@@ -322,35 +310,31 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	return rootCmd
 }
 
-// isChildCmdCompletion reports whether a shell completion request is for one
-// of root's child commands, as opposed to the "slq" pseudo-root command. The
-// args are those that follow "__complete": the last element is the word being
-// completed, and the elements before it can include flags, as in
-// "sq --config X inspect @". Like cobra, it skips flags (and their values) to
-// find the command, so a flag before the subcommand doesn't hide it.
-func isChildCmdCompletion(root *cobra.Command, args []string) bool {
-	if len(args) == 0 {
-		return false
+// completionArgs routes a completion request without changing the word
+// being completed. The first arg is cobra's completion command.
+func completionArgs(root *cobra.Command, args []string) []string {
+	if len(args) > 1 {
+		finalArgs, word := args[1:len(args)-1], args[len(args)-1]
+		cmd, trimmed, err := findCommand(root, finalArgs)
+		switch {
+		case err != nil:
+			// An unknown command at the root is a query.
+		case cmd != root:
+			// With "--arg name TOM slq", cobra would look for a command
+			// named TOM. Use the same words that located slq, keeping
+			// any unfinished binding and the word being completed.
+			if cmd.Name() == "slq" && len(trimmed) != len(finalArgs) {
+				return slices.Concat(args[:1], trimmed, args[len(args)-1:])
+			}
+			return args
+		case onlyGlobalFlags(root, finalArgs) && hasMatchingChildCommand(root, word):
+			// The word is in command position, as in "sq --config X insp".
+			return args
+		}
 	}
 
-	finalArgs, toComplete := args[:len(args)-1], args[len(args)-1]
-	cmd, err := findCommand(root, finalArgs)
-	switch {
-	case err != nil:
-		// An arg before the word being completed isn't a command name,
-		// so the args are an SLQ query, as in "sq @sakila .actor".
-		return false
-	case cmd != root:
-		return true
-	case !onlyGlobalFlags(root, finalArgs):
-		// A query flag, such as --json, or "--" comes before the word being
-		// completed, so the word is part of a query, as in "sq --json .act".
-		return false
-	default:
-		// The args before the word being completed are all global flags, so
-		// the word is in the command position, as in "sq --config X insp".
-		return hasMatchingChildCommand(root, toComplete)
-	}
+	// A query flag, "--" or a positional arg selects query completion.
+	return append([]string{args[0], "slq"}, args[1:]...)
 }
 
 // onlyGlobalFlags reports whether args consists only of root's persistent
@@ -406,42 +390,40 @@ func flagArgCount(flags *pflag.FlagSet, arg string) int {
 	return 1
 }
 
-// findCommand returns the command that args invoke, which is root if args
-// don't name one of root's child commands, such as when args are an SLQ
-// query. Like cobra's Command.Find, it skips flags, so that a flag before the
-// command doesn't hide it. It also skips the space form of the query command's
-// --arg flag, "--arg NAME VALUE", which takes two values: Find would take
-// VALUE for the command. Only the query command accepts --arg, so if --arg
-// comes before a child command's name, which is when cobra, which doesn't skip
-// VALUE, would find a different command, findCommand returns an error, as Find
-// does when args don't name a child command.
-func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
+// findCommand returns the command and the args used to find it. It skips
+// leading "--arg NAME VALUE" bindings because cobra would take VALUE for
+// the command. Only slq accepts --arg, so for any other child command
+// cobra must also find that command in the original args.
+func findCommand(root *cobra.Command, args []string) (*cobra.Command, []string, error) {
 	const flg = "--" + flag.Arg
 	rawArgs := args
 	if slices.Contains(args, flg) {
+		flags := root.LocalFlags()
 		trimmed := make([]string, 0, len(args))
-		for i := 0; i < len(args); i++ {
-			switch {
-			case args[i] == "--":
-				trimmed = append(trimmed, args[i:]...)
-				i = len(args)
-			case args[i] == flg && i+2 < len(args) && !strings.Contains(args[i+1], ":"):
-				// Cobra already skips both forms with a joined NAME:VALUE.
-				i += 2
-			default:
-				trimmed = append(trimmed, args[i])
+		for len(args) > 0 {
+			if args[0] == flg && len(args) >= 3 && !strings.Contains(args[1], ":") {
+				args = args[3:]
+				continue
 			}
+			// Leave the command and its arguments intact. A flag before
+			// the command can itself take "--arg" or "--" as its value.
+			n := flagArgCount(flags, args[0])
+			if n == 0 || n > len(args) {
+				break
+			}
+			trimmed = append(trimmed, args[:n]...)
+			args = args[n:]
 		}
-		args = trimmed
+		args = append(trimmed, args...)
 	}
 
 	cmd, _, err := root.Find(args)
-	if err == nil && cmd != root && len(args) != len(rawArgs) {
+	if err == nil && cmd != root && cmd.Name() != "slq" && len(args) != len(rawArgs) {
 		if rawCmd, _, rawErr := root.Find(rawArgs); rawErr != nil || rawCmd != cmd {
-			return root, errz.Errorf("flag --%s comes before command %q", flag.Arg, cmd.Name())
+			return root, rawArgs, errz.Errorf("flag --%s comes before command %q", flag.Arg, cmd.Name())
 		}
 	}
-	return cmd, errz.Err(err)
+	return cmd, args, errz.Err(err)
 }
 
 // hasMatchingChildCommand returns true if s is a full or prefix

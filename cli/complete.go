@@ -234,10 +234,10 @@ func completeHandleOrGroup(cmd *cobra.Command, args []string, toComplete string)
 // completes the "table select" segment (that is, the @HANDLE.NAME)
 // segment.
 func completeSLQ(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	// During completion, sq uses the rewritten --arg pairs only for
-	// bootstrap. Cobra gets the original words, so for "--arg NAME VALUE"
-	// it takes NAME as the flag value and counts VALUE as a positional
-	// argument. Count those extra positionals so we can skip them.
+	// completionArgs removes complete "--arg NAME VALUE" bindings before
+	// an explicit slq. For any remaining pairs, cobra takes NAME as the
+	// flag value and counts VALUE as a positional argument. Count those
+	// extra positionals so we can skip them.
 	//
 	// For both "--arg NAME:VALUE" and "--arg=NAME:VALUE", pflag consumes
 	// the whole binding. A colon distinguishes these bindings from a bare

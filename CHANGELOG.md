@@ -191,10 +191,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 - [`sq slq`](https://sq.io/docs/cmd/sq) and `sq` now accept the same forms of `--arg` before
   or after a query. Previously `sq slq --arg name TOM` failed with `invalid --arg value`.
-  Both forms treat `--arg` after `--` as query text. A variable value such as `--config`
-  could make `sq` load a different config and query the wrong source. It now stays a literal value.
-- Running the hidden developer command `sq x` without a subcommand now shows help. An unknown
-  subcommand reports an error. Both used to panic.
+  You can also put `--arg name TOM` before `slq`. After `--`, `sq` now treats `--arg` as query
+  text, as `sq slq` already did. A variable value such as `--config` could make `sq` load a
+  different config and query the wrong source. It now stays a literal value.
 - [#698]: `sq add` without `--handle` failed with `unable to suggest a handle` for a location whose
   password is a `${...}` placeholder, such as `postgres://alice:${env:PGPASS}@localhost/sakila`. It
   now suggests a handle, as it does for a literal password.
