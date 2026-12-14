@@ -495,6 +495,23 @@ func TestIngest_LateValue(t *testing.T) {
 			wantKind: kind.Text,
 			lossy:    map[int][]any{1: {"14:30:00", "unknown"}},
 		},
+		{
+			// RFC 3339 values are inserted as datetimes while the column is
+			// datetime, then "unknown" widens the column to text. The values
+			// inserted before it read back in the form SQLite stores a
+			// datetime in, not as given.
+			name: "rfc3339_datetime_then_text",
+			vals: []string{
+				`"2025-01-02T10:00:00Z"`,
+				`"2025-01-03T10:00:00+05:00"`,
+				`"unknown"`,
+			},
+			wantKind: kind.Text,
+			lossy: map[int][]any{
+				1: {"2025-01-02 10:00:00+00:00", "2025-01-03 10:00:00+05:00", "unknown"},
+				2: {"2025-01-02 10:00:00+00:00", "2025-01-03 10:00:00+05:00", "unknown"},
+			},
+		},
 		{name: "int_fits", vals: []string{`1`, `2`, `3`}, wantKind: kind.Int},
 		{name: "null_then_inf", vals: []string{`null`, `null`, `"Inf"`}, wantKind: kind.Text},
 		{name: "null_then_binary_exponent", vals: []string{`null`, `null`, `"1p2"`}, wantKind: kind.Text},
