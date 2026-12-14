@@ -197,12 +197,11 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
 - `db-release`, `db-release-databricks`, `publish`, `docker-publish`, `docker-publish-hub` and
   the `test-install` jobs: see [Release](#release).
 
-Pinned tool versions live in the `env:` block at the top of the file. `BUILD_TAGS` is the SQLite
-feature set for its `go build` and `go test` steps, and `coverage.yml`, `db-integration.yml`,
-`db-databricks.yml` and `fuzz.yml` each set their own. All five must match `BUILD_TAGS` in the
-`Makefile`, the build `tags` in the four per-platform GoReleaser configs, and the `go install` line
-in `README.md` and the install docs, so that SQLite behaves the same in local builds, CI and
-releases.
+Pinned tool versions live in the `env:` block at the top of `main.yml`. It sets `BUILD_TAGS` for
+`go build` and `go test`. `coverage.yml`, `db-integration.yml`, `db-databricks.yml` and `fuzz.yml`
+also define `BUILD_TAGS`. Keep the SQLite tags in all five workflows, the `Makefile`, and the four
+per-platform GoReleaser configs in sync. The source installation instructions use `make install`,
+which takes its tags from the `Makefile`.
 
 ## DB integration
 
