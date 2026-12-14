@@ -221,6 +221,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1893]: Restored source and schema suggestions after `--arg NAME VALUE`,
+  including when the value began with a dash. Fixed command routing for grouped
+  short flags such as `-Mo out` and added command name suggestions after
+  [`sq help`](https://sq.io/docs/cmd/help). Completion also stopped opening the
+  file named by `--output`.
 - [`sq slq`](https://sq.io/docs/cmd/sq) and `sq` now accept the same forms of `--arg` before
   or after a query. Previously `sq slq --arg name TOM` failed with `invalid --arg value`.
   You can also put `--arg name TOM` before `slq`. After `--`, `sq` now treats `--arg` as query
@@ -2684,6 +2689,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1841]: https://github.com/neilotoole/sq/issues/1841
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1847]: https://github.com/neilotoole/sq/pull/1847
+[#1893]: https://github.com/neilotoole/sq/issues/1893
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

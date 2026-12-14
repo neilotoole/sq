@@ -113,6 +113,33 @@ func TestCmdX(t *testing.T) {
 	require.ErrorContains(t, tr.Exec("x", "lock-configg"), `unknown command "lock-configg"`)
 }
 
+func TestExecute_groupedOutputFlag(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
+	require.NoError(t, tr.Exec("-Mo", "out", "inspect", sakila.SL3))
+	require.Empty(t, tr.OutString())
+	inspectOut, err := os.ReadFile("out")
+	require.NoError(t, err)
+	require.Contains(t, string(inspectOut), sakila.SL3)
+
+	for _, args := range [][]string{
+		nil,
+		{"--arg", "name", "-M"},
+		{"--arg", "name:-M"},
+		{"--arg=name:-M"},
+	} {
+		tr = testrun.New(th.Context, t, nil)
+		args = append(args, "-Mo", "completion", "1+2", "--json")
+		require.NoError(t, tr.Exec(args...), "args: %q", args)
+		require.Empty(t, tr.OutString())
+		queryOut, err := os.ReadFile("completion")
+		require.NoError(t, err)
+		require.JSONEq(t, `[{"1+2":3}]`, string(queryOut))
+	}
+}
+
 func TestSmoke(t *testing.T) {
 	t.Parallel()
 	// Execute a bunch of smoke test cases.

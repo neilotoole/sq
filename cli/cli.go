@@ -82,9 +82,17 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	rootCmd := newCommandTree(ru)
 	rawArgs := args
 	completion := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
+	routingArgs := args
+	if completion {
+		if len(args) > 1 {
+			routingArgs = slices.Concat(args[:1], normalizeLeadingShortFlags(rootCmd, args[1:len(args)-1]), args[len(args)-1:])
+		}
+	} else {
+		routingArgs = normalizeLeadingShortFlags(rootCmd, args)
+	}
 	// Combine --arg NAME VALUE before any flag reader sees VALUE. Otherwise
 	// a literal such as "--config" can change which source the query reads.
-	args, argErr := prepareArgs(rootCmd, args, completion)
+	args, argErr := prepareArgs(rootCmd, routingArgs, completion)
 	log := lg.FromContext(ctx)
 	if bootstrap {
 		log, err = initRun(ctx, ru, args)
@@ -98,7 +106,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	}
 
 	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), ru.Config.Options))
-	log.Info("EXECUTE", "cmd", logCommand(rootCmd, rawArgs), "argc", len(rawArgs))
+	log.Info("EXECUTE", "cmd", logCommand(rootCmd, routingArgs), "argc", len(rawArgs))
 	log.Info("Build info", "build", buildinfo.Get())
 	log.Info(
 		"Config", "config_version", ru.Config.Version,
@@ -143,7 +151,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 			ctx = lg.NewContext(ctx, lg.Discard())
 		}
 
-		rootCmd.SetArgs(completionArgs(rootCmd, rawArgs))
+		rootCmd.SetArgs(completionArgs(rootCmd, routingArgs))
 	} else {
 		rootCmd.SetArgs(args)
 	}
@@ -178,7 +186,7 @@ func prepareArgs(root *cobra.Command, args []string, completion bool) ([]string,
 	if completion {
 		args = args[1:]
 	}
-	cmd, _, err := findCommand(root, args)
+	cmd, err := findCommand(root, args)
 	if err != nil && cmd != root {
 		return args, err
 	}
@@ -190,7 +198,7 @@ func prepareArgs(root *cobra.Command, args []string, completion bool) ([]string,
 	} else if cmd.Name() != "slq" {
 		return args, nil
 	}
-	return preprocessFlagArgVars(cmd, args)
+	return preprocessFlagArgVars(cmd, args, false)
 }
 
 // cobraMu exists because cobra relies upon package-level
@@ -310,31 +318,31 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	return rootCmd
 }
 
-// completionArgs routes a completion request without changing the word
-// being completed. The first arg is cobra's completion command.
+// completionArgs routes a completion request and joins finished SLQ bindings.
+// The first arg is cobra's completion command.
 func completionArgs(root *cobra.Command, args []string) []string {
-	if len(args) > 1 {
-		finalArgs, word := args[1:len(args)-1], args[len(args)-1]
-		cmd, trimmed, err := findCommand(root, finalArgs)
-		switch {
-		case err != nil:
-			// An unknown command at the root is a query.
-		case cmd != root:
-			// With "--arg name TOM slq", cobra would look for a command
-			// named TOM. Use the same words that located slq, keeping
-			// any unfinished binding and the word being completed.
-			if cmd.Name() == "slq" && len(trimmed) != len(finalArgs) {
-				return slices.Concat(args[:1], trimmed, args[len(args)-1:])
-			}
+	if len(args) == 1 {
+		return append(args[:1:1], "slq")
+	}
+
+	finalArgs, word := args[1:len(args)-1], args[len(args)-1]
+	cmd, err := findCommand(root, finalArgs)
+	if err == nil {
+		if cmd != root && cmd.Name() != "slq" {
 			return args
-		case onlyGlobalFlags(root, finalArgs) && hasMatchingChildCommand(root, word):
-			// The word is in command position, as in "sq --config X insp".
+		}
+		if cmd == root && onlyGlobalFlags(root, finalArgs) && hasMatchingChildCommand(root, word) {
 			return args
 		}
 	}
 
-	// A query flag, "--" or a positional arg selects query completion.
-	return append([]string{args[0], "slq"}, args[1:]...)
+	queryArgs := args[1:]
+	if err != nil || cmd == root {
+		cmd = root
+		queryArgs = append([]string{"slq"}, queryArgs...)
+	}
+	queryArgs, _ = preprocessFlagArgVars(cmd, queryArgs, true)
+	return append(args[:1:1], queryArgs...)
 }
 
 // onlyGlobalFlags reports whether args consists only of root's persistent
@@ -390,28 +398,67 @@ func flagArgCount(flags *pflag.FlagSet, arg string) int {
 	return 1
 }
 
-// findCommand returns the command and the args used to find it. It skips
+// normalizeLeadingShortFlags splits a group such as "-Mo out" into
+// "-M -o out". Cobra's command lookup skips the value after "-o" but
+// treats the word after "-Mo" as a possible command name.
+func normalizeLeadingShortFlags(root *cobra.Command, args []string) []string {
+	flags := root.LocalFlags()
+	var normalized []string
+	start := 0
+	for i := 0; i < len(args); {
+		arg := args[i]
+		n := leadingFlagArgCount(flags, args[i:])
+		if n == 0 || n > len(args)-i {
+			break
+		}
+		if n == 2 && len(arg) > 2 && arg[1] != '-' {
+			normalized = append(normalized, args[start:i]...)
+			normalized = append(normalized, arg[:len(arg)-1], "-"+arg[len(arg)-1:])
+			start = i + 1
+		}
+		i += n
+	}
+	if normalized != nil {
+		return append(normalized, args[start:]...)
+	}
+	return args
+}
+
+func leadingFlagArgCount(flags *pflag.FlagSet, args []string) int {
+	const argFlag = "--" + flag.Arg
+	switch {
+	case strings.HasPrefix(args[0], argFlag+"="):
+		return 1
+	case args[0] == argFlag:
+		if len(args) > 1 && strings.Contains(args[1], ":") {
+			return 2
+		}
+		return 3
+	default:
+		return flagArgCount(flags, args[0])
+	}
+}
+
+// findCommand locates the command invoked by args. It skips
 // leading "--arg NAME VALUE" bindings because cobra would take VALUE for
 // the command. Only slq accepts --arg, so for any other child command
 // cobra must also find that command in the original args.
-func findCommand(root *cobra.Command, args []string) (*cobra.Command, []string, error) {
+func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
 	const flg = "--" + flag.Arg
 	rawArgs := args
 	if slices.Contains(args, flg) {
 		flags := root.LocalFlags()
 		trimmed := make([]string, 0, len(args))
 		for len(args) > 0 {
-			if args[0] == flg && len(args) >= 3 && !strings.Contains(args[1], ":") {
-				args = args[3:]
-				continue
-			}
 			// Leave the command and its arguments intact. A flag before
 			// the command can itself take "--arg" or "--" as its value.
-			n := flagArgCount(flags, args[0])
+			n := leadingFlagArgCount(flags, args)
 			if n == 0 || n > len(args) {
 				break
 			}
-			trimmed = append(trimmed, args[:n]...)
+			if args[0] != flg || n != 3 {
+				trimmed = append(trimmed, args[:n]...)
+			}
 			args = args[n:]
 		}
 		args = append(trimmed, args...)
@@ -420,10 +467,10 @@ func findCommand(root *cobra.Command, args []string) (*cobra.Command, []string, 
 	cmd, _, err := root.Find(args)
 	if err == nil && cmd != root && cmd.Name() != "slq" && len(args) != len(rawArgs) {
 		if rawCmd, _, rawErr := root.Find(rawArgs); rawErr != nil || rawCmd != cmd {
-			return root, rawArgs, errz.Errorf("flag --%s comes before command %q", flag.Arg, cmd.Name())
+			return root, errz.Errorf("flag --%s comes before command %q", flag.Arg, cmd.Name())
 		}
 	}
-	return cmd, args, errz.Err(err)
+	return cmd, errz.Err(err)
 }
 
 // hasMatchingChildCommand returns true if s is a full or prefix
@@ -454,7 +501,7 @@ func addCmd(ru *run.Run, parentCmd, cmd *cobra.Command) *cobra.Command {
 	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
 		ru.Cmd = cmd
 		ru.Args = args
-		return preRun(cmd, ru)
+		return preRun(cmd, ru, false)
 	}
 
 	runE := cmd.RunE

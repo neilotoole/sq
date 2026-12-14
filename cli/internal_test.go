@@ -14,7 +14,7 @@ var (
 
 // PreprocessFlagArgVars preprocesses the flags of an implicit SLQ query.
 func PreprocessFlagArgVars(args []string) ([]string, error) {
-	return preprocessFlagArgVars(newRootCmd(), args)
+	return preprocessFlagArgVars(newRootCmd(), args, false)
 }
 
 // The legacy parsedLoc/plocStage parser was removed when

@@ -127,7 +127,7 @@ func initRun(ctx context.Context, ru *run.Run, args []string) (*slog.Logger, err
 // invoked. It sets up the driver registry, databases, writers and related
 // fundamental components. Subsequent invocations of this method
 // are no-op.
-func preRun(cmd *cobra.Command, ru *run.Run) error {
+func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 	if ru == nil {
 		return errz.New("Run is nil")
 	}
@@ -160,12 +160,9 @@ func preRun(cmd *cobra.Command, ru *run.Run) error {
 		ru.Stdin = f
 	}
 
-	// If the --output=/some/file flag is set, then we need to
-	// override ru.Stdout (which is typically stdout) to point it at
-	// the output destination file.
-	//
-
-	if cmdFlagChanged(ru.Cmd, flag.FileOutput) && !cmdRequiresPlainStdout(ru.Cmd) {
+	// During execution, --output redirects stdout to the destination file.
+	// Completion must leave that file alone.
+	if !completing && cmdFlagChanged(ru.Cmd, flag.FileOutput) && !cmdRequiresPlainStdout(ru.Cmd) {
 		fpath, _ := ru.Cmd.Flags().GetString(flag.FileOutput)
 		fpath, err := filepath.Abs(fpath)
 		if err != nil {

@@ -540,25 +540,36 @@ func extractFlagArgsValues(cmd *cobra.Command) (map[string]string, error) {
 
 // preprocessFlagArgVars rewrites "--arg name value" as "--arg name:value"
 // before cobra parses the query flags. cmd is the root command for an
-// implicit query, or slq when the user named it explicitly.
-func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) {
+// implicit query, or slq when the user named it explicitly. During completion
+// the last word is still being typed, so it cannot finish a binding.
+func preprocessFlagArgVars(cmd *cobra.Command, args []string, completing bool) ([]string, error) {
 	const flg = "--" + flag.Arg
-	if !slices.Contains(args, flg) {
+	end := len(args)
+	if completing {
+		end--
+	}
+	if !slices.Contains(args[:end], flg) {
 		return args, nil
 	}
 
 	var firstErr error
 	rez := make([]string, 0, len(args))
-	for i := 0; i < len(args); {
+	for i := 0; i < end; {
 		switch args[i] {
 		case "--":
 			return append(rez, args[i:]...), firstErr
 		case flg:
 			// A joined name:value already fits in one flag value.
-			if i+1 < len(args) && strings.Contains(args[i+1], ":") {
+			if i+1 < end && strings.Contains(args[i+1], ":") {
 				rez = append(rez, args[i:i+2]...)
 				i += 2
 				continue
+			}
+
+			if completing && end-i < 3 {
+				// Use the flag's no-candidates completer even when the
+				// unfinished word looks like another flag or a source.
+				return append(rez, flg+"="+args[end]), firstErr
 			}
 
 			val, err := extractFlagArgsSingleArg(args[i:])
@@ -575,7 +586,7 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 		default:
 			// Another flag's value can itself be "--arg" or "--".
 			n := 1
-			if i+1 < len(args) && flagArgCount(cmd.Flags(), args[i]) == 2 {
+			if i+1 < end && flagArgCount(cmd.Flags(), args[i]) == 2 {
 				n++
 			}
 			rez = append(rez, args[i:i+n]...)
@@ -583,6 +594,9 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 		}
 	}
 
+	if completing {
+		rez = append(rez, args[end])
+	}
 	return rez, firstErr
 }
 
