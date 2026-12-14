@@ -554,8 +554,8 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 		case "--":
 			return append(rez, args[i:]...), firstErr
 		case flg:
-			// Explicit slq has always accepted the single value "key:value".
-			if cmd.Name() == "slq" && i+1 < len(args) && strings.Contains(args[i+1], ":") {
+			// A joined name:value already fits in one flag value.
+			if i+1 < len(args) && strings.Contains(args[i+1], ":") {
 				rez = append(rez, args[i:i+2]...)
 				i += 2
 				continue

@@ -425,7 +425,8 @@ func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
 			case args[i] == "--":
 				trimmed = append(trimmed, args[i:]...)
 				i = len(args)
-			case args[i] == flg && i+2 < len(args):
+			case args[i] == flg && i+2 < len(args) && !strings.Contains(args[i+1], ":"):
+				// Cobra already skips both forms with a joined NAME:VALUE.
 				i += 2
 			default:
 				trimmed = append(trimmed, args[i])

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -468,30 +469,45 @@ func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
 	})
 }
 
-func TestCmdSLQ_ExplicitFlagArg(t *testing.T) {
+func TestCmdSLQ_FlagArgForms(t *testing.T) {
 	t.Parallel()
 
 	const query = ".actor | where(.first_name == $first && .last_name == $last) | .actor_id"
-	for name, args := range map[string][]string{
-		"before": {"--arg", "first", "PENELOPE", "--arg", "last", "GUINESS", query},
-		"after":  {query, "--arg", "first", "PENELOPE", "--arg", "last", "GUINESS"},
-		"mixed":  {"--arg", "first:PENELOPE", query, "--arg", "last", "GUINESS"},
-		"equals": {"--arg=first:PENELOPE", "--arg=last:GUINESS", query},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+	for cmd, prefix := range map[string][]string{"sq": nil, "sq_slq": {"slq"}} {
+		for name, args := range map[string][]string{
+			"space_before":  {"--arg", "first", "PENELOPE", "--arg", "last", "GUINESS", query},
+			"space_after":   {query, "--arg", "first", "PENELOPE", "--arg", "last", "GUINESS"},
+			"colon_before":  {"--arg", "first:PENELOPE", "--arg", "last:GUINESS", query},
+			"colon_after":   {query, "--arg", "first:PENELOPE", "--arg", "last:GUINESS"},
+			"equals_before": {"--arg=first:PENELOPE", "--arg=last:GUINESS", query},
+			"equals_after":  {query, "--arg=first:PENELOPE", "--arg=last:GUINESS"},
+			"mixed":         {"--arg", "first:PENELOPE", query, "--arg", "last", "GUINESS"},
+		} {
+			t.Run(cmd+"/"+name, func(t *testing.T) {
+				t.Parallel()
 
-			th := testh.New(t)
-			tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3)).Hush()
-			require.NoError(t, tr.Exec(append([]string{"slq", "--csv", "--no-header"}, args...)...))
-			require.Equal(t, [][]string{{"1"}}, tr.BindCSV())
+				th := testh.New(t)
+				tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3)).Hush()
+				argv := slices.Concat(prefix, []string{"--csv", "--no-header"}, args)
+				require.NoError(t, tr.Exec(argv...))
+				require.Equal(t, [][]string{{"1"}}, tr.BindCSV())
+			})
+		}
+
+		t.Run(cmd+"/missing_value", func(t *testing.T) {
+			t.Parallel()
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			argv := slices.Concat(prefix, []string{query, "--arg", "first"})
+			require.ErrorContains(t, tr.Exec(argv...), "--arg key value")
 		})
 	}
 
-	t.Run("missing_value", func(t *testing.T) {
+	t.Run("joined_value_before_slq", func(t *testing.T) {
 		t.Parallel()
+		// The word after NAME:VALUE still names the command.
 		tr := testrun.New(context.Background(), t, nil).Hush()
-		require.ErrorContains(t, tr.Exec("slq", query, "--arg", "first"), "--arg key value")
+		require.NoError(t, tr.Exec("--arg", "name:T:OM", "slq", "--csv", "--no-header", "$name"))
+		require.Equal(t, [][]string{{"T:OM"}}, tr.BindCSV())
 	})
 }
 
@@ -552,9 +568,9 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "invalid arg name (with colon)",
-			in:      []string{"--arg", "na:me", "TOM", ".actor"},
-			wantErr: true,
+			name: "joined name and value",
+			in:   []string{"--arg", "name:T:OM", ".actor"},
+			want: []string{"--arg", "name:T:OM", ".actor"},
 		},
 		{
 			name: "colon in value",
@@ -582,7 +598,6 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, gotErr := cli.PreprocessFlagArgVars(tc.in)
 			if tc.wantErr {
-				t.Log(gotErr.Error())
 				require.Error(t, gotErr)
 				return
 			}

@@ -189,8 +189,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
-- [`sq slq`](https://sq.io/docs/cmd/sq) now accepts `--arg name TOM` before or after a query,
-  just as `sq` does when you omit `slq`. Previously it failed with `invalid --arg value`.
+- [`sq slq`](https://sq.io/docs/cmd/sq) and `sq` now accept the same forms of `--arg` before
+  or after a query. Previously `sq slq --arg name TOM` failed with `invalid --arg value`.
   Both forms treat `--arg` after `--` as query text. A variable value such as `--config`
   could make `sq` load a different config and query the wrong source. It now stays a literal value.
 - Running the hidden developer command `sq x` without a subcommand now shows help. An unknown

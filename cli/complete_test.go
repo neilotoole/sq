@@ -639,6 +639,12 @@ func TestCompleteFlagValues_afterPositional(t *testing.T) {
 			wantDirective: cobra.ShellCompDirectiveNoFileComp,
 		},
 		{
+			name:          "arg_colon_form_completes_query",
+			args:          []string{"--" + flag.Arg, "name:TOM", "@"},
+			wantContains:  []string{sakila.Pg},
+			wantDirective: cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace,
+		},
+		{
 			// The "=" form "--arg=NAME:VALUE" is a self-contained token, so the
 			// next word is a real query positional that must still complete (it
 			// is not the dangling VALUE slot of the space form).
