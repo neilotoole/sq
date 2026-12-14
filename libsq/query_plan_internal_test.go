@@ -1092,7 +1092,7 @@ func TestPlanQuery(t *testing.T) {
 			name: "order-by-range-projection-projection",
 			in:   `@sakila | .actor | order_by(.actor_id) | .[0:3] | .actor_id:id | .last_name`,
 			want: []string{
-				`@sakila | .actor | order_by(.actor_id) | .[0:3] | .actor_id:id | .last_name`,
+				`@sakila | .actor | order_by(.actor_id) | .[0:3] | .last_name`,
 			},
 		},
 		{
@@ -1105,12 +1105,12 @@ func TestPlanQuery(t *testing.T) {
 			},
 		},
 		{
-			// Each projection after the row range reads the columns of the
-			// projection before it.
+			// The final projection replaces .actor_id and reads first_name
+			// from the columns selected before the range.
 			name: "projection-order-by-range-projection-projection",
 			in:   `@sakila | .actor | .actor_id, .first_name | order_by(.actor_id) | .[0:3] | .actor_id | .first_name`,
 			want: []string{
-				`@sakila | .actor | .actor_id,.first_name | order_by(.actor_id) | .[0:3] | .actor_id | .first_name`,
+				`@sakila | .actor | .actor_id,.first_name | order_by(.actor_id) | .[0:3] | .first_name`,
 			},
 		},
 		{

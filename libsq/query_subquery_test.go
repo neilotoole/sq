@@ -5082,6 +5082,45 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkColValue(0, int64(1))},
 		},
 		{
+			// #1881. The final projection reads film_id by its original name.
+			name:         "join-range-replace-projection-original-name",
+			in:           `@sakila | .actor | join(.film_actor:fa, .actor_id) | order_by(.actor.actor_id, .fa.film_id) | .[0:4] | .actor.first_name, .fa.film_id:x | .first_name, .film_id`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkColValue(0, "PENELOPE"),
+				assertSinkCellString(0, 1, "1"), assertSinkCellString(1, 1, "23"),
+				assertSinkCellString(2, 1, "25"), assertSinkCellString(3, 1, "106"),
+			},
+		},
+		{
+			// These engines match quoted column names case-insensitively.
+			name:         "join-range-replace-projection-different-case",
+			in:           `@sakila | .actor | join(.film_actor:fa, .actor_id) | order_by(.actor.actor_id, .fa.film_id) | .[0:4] | .actor.first_name | .FIRST_NAME`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB},
+			wantRecCount: 4,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "PENELOPE")},
+		},
+		{
+			// The final projection replaces both earlier projections, including
+			// the one that reads email without naming its table.
+			name:         "unique-join-range-replace-projection-chain",
+			in:           `@sakila | .actor | .actor_id, .first_name, .last_name | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | order_by(.actor.actor_id) | .[2:6] | .actor.actor_id, .email | .actor_id | .c.email`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "LINDA.WILLIAMS@sakilacustomer.org"),
+				assertSinkCellValue(1, 0, "BARBARA.JONES@sakilacustomer.org"),
+				assertSinkCellValue(2, 0, "ELIZABETH.BROWN@sakilacustomer.org"),
+				assertSinkCellValue(3, 0, "JENNIFER.DAVIS@sakilacustomer.org"),
+			},
+		},
+		{
+			// Selecting actor_id again as k leaves the filter unambiguous.
+			name:         "unique-join-duplicate-input-self-alias-where",
+			in:           `@sakila | .actor | .actor_id:k, .actor_id, .first_name | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | .actor.actor_id:actor_id | order_by(.actor.actor_id) | where(.actor_id > 198)`,
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "199"), assertSinkCellString(1, 0, "200")},
+		},
+		{
 			// The last projection's first_name is the column that the one before
 			// it selected with its table, so it reads that one's rows.
 			name:         "join-range-projection-with-table-projection-same-col",
