@@ -3,9 +3,10 @@ name: sq
 description: >-
   Use when the user mentions sq, SLQ, an @handle data source, or wants to
   query, inspect, convert, diff or copy data in SQL databases (Postgres,
-  MySQL, SQL Server, SQLite, DuckDB, ClickHouse, Oracle, rqlite) or files
-  (CSV, TSV, JSON, Excel) from the command line, including joins across
-  sources and writing query results to another database.
+  MySQL, SQL Server, SQLite, DuckDB, ClickHouse, Oracle, rqlite,
+  Databricks) or files (CSV, TSV, JSON, Excel) from the command line,
+  including joins across sources and writing query results to another
+  database.
 license: MIT
 compatibility: Requires the sq CLI on PATH; install from https://sq.io/docs/install/
 metadata:
@@ -112,12 +113,24 @@ stderr as `{"error": "..."}`.
 
 ## Piping data in
 
-`sq` reads a file from stdin and queries it as `.data` (or by sheet for Excel).
-Detection can fail on short input; name the driver with `--ingest.driver`:
+`sq` reads a file from stdin and queries it as `.data` (by sheet for Excel, and by table for a
+SQLite or DuckDB file).
+Detection fails on a CSV or TSV with only one or two columns, and can pick CSV for a TSV whose
+values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row only when
+the first row's value types differ from the rows below (UUIDs count as text), so for a CSV or TSV,
+add `--ingest.header` when the file has a header row and every column is text:
 
 ```shell
-cat people.csv | sq --ingest.driver=csv '.data | .name, .email'
+cat people.csv | sq --ingest.driver=csv --ingest.header '.data | .name, .email'
 cat data.xlsx | sq '.sheet1 | .[0:10]'
+```
+
+Piped data is the source `@stdin`, and it is the active source for that command unless `--src`
+names another. In a join, a table without a handle comes from the leftmost table's source, so name
+`@stdin` when the leftmost table comes from another source:
+
+```shell
+cat actor.csv | sq '@db.film_actor | join(@stdin.data, .actor_id)'
 ```
 
 ## Inspect, diff, tables, databases
@@ -148,6 +161,7 @@ caveats), open its reference file:
 | `clickhouse`            | [references/clickhouse.md](references/clickhouse.md) |
 | `oracle`                | [references/oracle.md](references/oracle.md)         |
 | `rqlite`                | [references/rqlite.md](references/rqlite.md)         |
+| `databricks`            | [references/databricks.md](references/databricks.md) |
 | `csv`                   | [references/csv.md](references/csv.md)               |
 | `tsv`                   | [references/tsv.md](references/tsv.md)               |
 | `json`                  | [references/json.md](references/json.md)             |

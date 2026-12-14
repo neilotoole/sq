@@ -91,6 +91,7 @@ Flags:
   -C, --catalogs[=true|false]                   List catalogs only
   -S, --schemata[=true|false]                   List schemas (in current catalog) only
       --src.schema string                       Override active schema (and/or catalog) for this query
+      --ingest.driver string                    Explicitly specify driver to use for ingesting data
       --no-cache[=true|false]                   Don't cache ingest data
   -o, --output string                           Write output to <file> instead of stdout
       --help[=true|false]                       help for inspect

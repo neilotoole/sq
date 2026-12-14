@@ -70,17 +70,66 @@ Beyond the Keep a Changelog baseline:
   (`[vX.Y.Z]: https://github.com/neilotoole/sq/compare/vA.B.C...vX.Y.Z`); the
   first release in a sequence links to its release tag
   (`[v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2`).
-- Use **US English** ("honors" not "honours", "color" not "colour"); present
-  tense for features ("Adds…"), past tense for fixes ("Fixed…").
+- Present tense for features ("Adds…"), past tense for fixes ("Fixed…"), in US English.
+
+## The `next` label
+
+The [`next`](https://github.com/neilotoole/sq/labels/next) label marks issues and PRs that must
+ship in the next release. A release isn't tagged while an item labeled `next` is still open. The
+maintainer can drop an item from the release; dropping it means removing the label.
+
+An item gets `next` if it is one of:
+
+- **Security**: a vulnerability in `sq` or in a dependency it uses.
+- **A serious bug**: a regression, silently wrong results or data loss, or a hang or crash on a
+  common path. A long-standing bug counts as much as a new one.
+- **Part of unreleased work**: it completes or fixes something on `master` that hasn't been
+  released, or it changes user-facing behavior (flags, output, errors, config) along with another
+  `next` item, so the changes ship together.
+
+The label goes on both the issue and the PR that closes it. Contributor PRs and drafts can carry
+it: labeling one commits the maintainer to reviewing or finishing it for the release. A PR that is
+merely small and ready doesn't need the label, since it ships anyway, and neither does a docs-only
+change.
+
+A tracking issue gets `next` only when all of it must ship. Its sub-issues are labeled on their own
+merits: docs that follow the release, for example, don't get the label.
+
+Between releases, the label's state says where an item stands:
+
+| State          | Meaning                                   |
+| -------------- | ----------------------------------------- |
+| Open, `next`   | Must be done before the next release      |
+| Closed, `next` | On `master`, waiting for the next release |
+
+An item closed without shipping, such as one closed as not planned or as a duplicate, loses the
+label when it's closed.
 
 ## Release procedure
 
 Releases are cut by pushing a `v*` tag. A maintainer:
 
-1. **Finalizes the CHANGELOG**: renames `## Unreleased` to
+1. **Checks the `next` items.** No issue or PR labeled `next` may still be open:
+
+   ```shell
+   gh search issues --repo neilotoole/sq --label next --state open --include-prs
+   ```
+
+   Finish each one, or drop it from the release by removing the label.
+2. **Regenerates the generated site docs** from a build of `master`, so sq.io matches the release.
+   With that build first on `PATH` (`make build` writes it to `dist/sq`), run in `site/`:
+
+   ```shell
+   bun run gen:cmd-help
+   bun run gen:inspect-examples
+   ```
+
+   `gen:inspect-examples` needs the sakiladb containers. If either changes any file, merge those
+   changes, and any `/docs/inspect/*` snippet updates they call for, before tagging.
+3. **Finalizes the CHANGELOG**: renames `## Unreleased` to
    `## [vX.Y.Z] - YYYY-MM-DD`, drops empty subsections, and adds the version
    comparison link at the bottom (per the conventions above).
-2. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
+4. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
    message is the version:
 
    ```shell
@@ -90,24 +139,30 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    Push only the tag: `git push --tags` would also push any other local tags.
 
+   To ship an urgent fix from the last release instead of `master`, see
+   [Patch releases](#patch-releases).
+5. **Removes `next` from what shipped**, once the release is published. A closed item keeps the
+   label until the release that contains it, so only the items in this tag lose it: each merged
+   PR whose merge commit is in the tag, and the issues it closed. To list those PRs:
+
+   ```shell
+   gh pr list --label next --state merged --limit 200 --json number,mergeCommit \
+     --jq '.[] | "\(.number) \(.mergeCommit.oid)"' |
+   while read -r n sha; do
+     git merge-base --is-ancestor "$sha" vX.Y.Z && echo "#$n"
+   done
+   ```
+
 The GitHub release body is generated from the version's CHANGELOG section by
 [`scripts/release-notes.sh`](../scripts/release-notes.sh). To preview it, run
 `scripts/release-notes.sh vX.Y.Z`. The tag run fails early if the section is missing or uses an
 `[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
-([`main.yml`](../.github/workflows/main.yml)): the full test suites run, every SQL engine is
-tested at every supported version (`db-release`), then
-per-platform [GoReleaser](https://goreleaser.com) builds
-(`.goreleaser-*.yml`) produce the binaries, `publish` cuts the GitHub release,
-`docker-publish` builds the image and pushes it to `ghcr.io`, then `docker-publish-hub`
-copies that exact image to Docker Hub, and `test-install`, `test-install-docker-ghcr` and
-`test-install-docker-hub` smoke-test the published artifacts as a post-publish canary. When the
-GitHub release is published,
-[`site-publish-release.yml`](../.github/workflows/site-publish-release.yml) auto-deploys [sq.io](https://sq.io).
-
-For the job-by-job detail of that pipeline (fast loop vs. full suites, what
-gates `publish`), see [`docs/CI.md`](./CI.md#on-a-release-tag).
+([`main.yml`](../.github/workflows/main.yml)): the full suites, every SQL engine at every
+supported version, and Databricks, then the GoReleaser builds, `publish`, the Docker image, and
+the post-publish install checks. When the GitHub release is published, sq.io redeploys. For the
+job-by-job detail, see [`CI.md`](./CI.md#on-a-release-tag).
 
 ### Release asset names
 
@@ -164,23 +219,132 @@ starts doing prereleases, rework CI for them first, in its own issue and PR.
 
 ### Docker images
 
-The image is built once, for `linux/amd64` and `linux/arm64`, and pushed to `ghcr.io/neilotoole/sq`
-as `:vX.Y.Z`. After it is signed, attested and verified there, `latest` moves, and the same image
-is copied by digest to Docker Hub, which gets the same verification and `latest` step. Only the
-multi-arch tags exist: there are no per-architecture tags. `latest` moves only for the highest
-release tag, so releasing or rerunning an older version never rolls it back.
-
-If a release fails:
+The image and its `latest` handling are described in [`CI.md`](./CI.md#channels). If a release
+fails:
 
 - **Rerun the failed jobs** for a transient failure (a registry timeout, a rate limit). A rerun
-  resumes from where the job stopped. It never rebuilds or overwrites a version tag that already
-  exists: it checks that the existing image is this release's and reuses it. A Docker Hub failure
-  reruns `docker-publish-hub` alone, without touching the ghcr.io image.
+  resumes where the job stopped, and reuses a version tag that already holds this release's
+  image rather than rebuilding it. A Docker Hub failure reruns `docker-publish-hub` alone. Until
+  it succeeds, `latest` on ghcr.io and Docker Hub can differ.
 - **Cut a patch release** if the failure persists, or if the image under a version tag is wrong.
   A published version tag is never repaired in place.
 
-A rerun uses the workflow as it was at the tag, so rerunning a tag cut before this flow was
-introduced runs that tag's old workflow, which rebuilds the image and can move tags.
+A rerun uses the workflow as it was at the tag, so rerunning a tag cut before the `dockers_v2`
+flow runs that tag's old workflow, which rebuilds the image and can move tags.
 
-The `latest` tag on ghcr.io and Docker Hub can differ, for example after a Docker Hub
-failure, until the Hub job is rerun. Only the version tags are guaranteed to match.
+## Patch releases
+
+A patch release ships one urgent fix, usually a security fix, without shipping everything else
+that has landed on `master` since the last release. It is cut from the last release's tag, not
+from `master`, and bumps only the patch number. It contains the fix, its tests, a CHANGELOG
+entry, and nothing else, unless something else is needed to build or release it (see
+[The tag runs its own workflows](#the-tag-runs-its-own-workflows)). Patch only the latest
+release: older release lines are not maintained (see
+[`SECURITY.md`](../SECURITY.md#supported-versions)).
+
+### Procedure
+
+The example is v0.56.1, which was cut from v0.56.0 to fix
+[GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6).
+A security fix differs in several places, including before step 1 and after step 6: see
+[Security fixes](#security-fixes).
+
+1. **Branch from the last release's tag and cherry-pick the fix**, plus any CI fix the tag's
+   workflows need. Keep the fix's author and `Signed-off-by`. If it doesn't apply cleanly,
+   resolve it minimally rather than pulling in other changes from `master`.
+
+   ```shell
+   PREV=v0.56.0 NEXT=v0.56.1
+   git fetch origin --tags
+   git switch -c release/v0.56.x "$PREV"
+   git cherry-pick -x <fix-commit>
+   ```
+
+2. **Add the CHANGELOG section**: `## [v0.56.1] - YYYY-MM-DD` above the previous release's
+   section, with a `### Fixed` entry and the comparison link at the bottom
+   (`[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1`). For a security
+   fix, link the advisory instead of an `[#N]` issue, and credit the reporter. Commit it as
+   `CHANGELOG: v0.56.1`.
+3. **Test and lint locally**: `make test-short` and `make lint`, or whatever the targets are at
+   that tag. Confirm that the new test fails with the fix reverted, and that
+   `git diff --stat "$PREV"..HEAD` touches only the files you expect.
+4. **Run the full CI on the branch** (not for a security fix):
+
+   ```shell
+   git push origin release/v0.56.x
+   gh workflow run main.yml --ref release/v0.56.x
+   gh workflow run db-scheduled.yml --ref release/v0.56.x -f mode=all
+   gh workflow run db-databricks.yml --ref release/v0.56.x
+   ```
+
+   Pushing the branch starts no workflows by itself. `--ref` runs the workflows as they are on
+   the release branch, which are the ones the tag will run. A dispatched `main.yml` run is the
+   full suite on every platform but builds and publishes nothing, and `mode=all` tests every
+   container engine at every supported version, as `db-release` does. Neither runs Databricks,
+   which gates the release as `db-release-databricks`, so dispatch `db-databricks.yml` too (skip
+   it if the release tag predates `db-databricks.yml`, as v0.56.0 does). Tag only once every run
+   is green.
+5. **Tag and push the tag**, which starts the normal [release pipeline](#release-procedure).
+   Then delete the remote release branch, if you pushed it; the tag keeps its commits reachable.
+
+   ```shell
+   git tag -a "$NEXT" -m "$NEXT"
+   git push origin "$NEXT"
+   git push origin --delete release/v0.56.x
+   ```
+
+   A failure on the tag run blocks the release, but the tag is already public, and a published
+   tag is never repaired in place. Rerun a flaky job (as `db-release / test oracle:23` was for
+   v0.56.1); after a real failure, fix it and cut the next patch release.
+6. **Bring the fix and the CHANGELOG section to `master`**, so the next release includes both.
+   Put the patch's section below `## Unreleased` and above the previous release.
+
+### The tag runs its own workflows
+
+A tag runs `.github/workflows` as they were at that tag's commit, so a patch cut from `v0.56.0`
+runs v0.56.0's release pipeline, with no CI fixes merged since. Check how the last release's tag
+run went. If a job failed for a reason that has since been fixed on `master`, cherry-pick that CI
+fix too (step 1), and say so in the PR or advisory. For v0.56.1 this was
+[#1453](https://github.com/neilotoole/sq/pull/1453): without it, `docker-publish` would have
+failed at `Generate SBOM` as it did for v0.56.0. Test flakes fixed only on `master` can also
+recur, so expect to rerun a failed job.
+
+### After the release
+
+- **sq.io**: Site Publish (release)
+  ([`site-publish-release.yml`](../.github/workflows/site-publish-release.yml)) deploys the site
+  from the patch tag, which rolls back any site changes published from `master` since the last
+  release. If `master`'s site had moved on, rerun Site Publish (dispatch)
+  ([`site-publish-dispatch.yml`](../.github/workflows/site-publish-dispatch.yml)) from `master`.
+- **`install.sh`**: the patch release attaches the tag's `install.sh`, and `sq.io/install.sh`
+  serves the latest release's copy. If `install.sh` has fixes on `master` that should stay live,
+  replace the asset as described in [`install.sh`](#installsh).
+- **`next` label**: remove it only from the items the patch contains. Work on `master` that the
+  patch doesn't include keeps its label until the release that ships it.
+
+### Security fixes
+
+Security fixes follow [`SECURITY.md`](../SECURITY.md) and stay private until the tag is pushed,
+which rules out CI before the tag: the release branch is never pushed, since that would disclose
+the fix before there is a release to upgrade to, and the advisory's temporary private fork runs
+no CI (see
+[Collaborating in a temporary private fork](https://docs.github.com/en/code-security/tutorials/fix-reported-vulnerabilities/collaborate-in-a-fork)).
+So the tag run is the patch's first CI, and a failure there blocks the release after the fix is
+already public. Differences from the [procedure](#procedure):
+
+- Develop and review the fix in the advisory's temporary private fork, not in a public branch or
+  pull request.
+- At step 3, test beyond `make test-short`: run `make test` (the full suite) and `make lint`,
+  and `make test` again with the `sakiladb` container up for each driver the fix touches.
+  `source <(./sakila-start-local.sh postgres)` starts one engine and exports its envar (see
+  [Running external engines locally](./SAKILA.md#running-external-engines-locally)).
+- Skip step 4. Pushing the tag is what discloses the fix, so do the remaining steps soon after.
+- At step 6, once the GitHub release is published, merge the advisory's pull request into
+  `master` from the advisory page.
+- Then fill in the advisory (affected `<= vX.Y.Z`, patched `vX.Y.Z+1`, CWE, severity, credit)
+  and publish it, requesting a CVE if you want one. GitHub deletes the temporary fork on
+  publish, and later adds the advisory to the GitHub Advisory Database, which feeds Dependabot
+  and the Go vulnerability database.
+
+A low-severity issue that doesn't warrant an advisory can be fixed in the open, in the next
+regular release, with a CHANGELOG `Fixed` entry.

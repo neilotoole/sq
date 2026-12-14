@@ -47,7 +47,7 @@ func (w *RecordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	// Write the header
 	for i, field := range recMeta {
 		w.buf.WriteString("| ")
-		w.buf.WriteString(field.MungedName() + " ")
+		w.buf.WriteString(escapeMarkdown(field.MungedName()) + " ")
 
 		if i == len(recMeta)-1 {
 			w.buf.WriteString("|\n")
@@ -78,9 +78,12 @@ func (w *RecordWriter) Close(ctx context.Context) error {
 }
 
 func (w *RecordWriter) writeRecord(rec record.Record) error {
-	var s string
 	for i, field := range rec {
 		w.buf.WriteString("| ")
+
+		// Declared per field, so that a nil field renders as empty, and not as
+		// the previous field's value.
+		var s string
 
 		switch val := field.(type) {
 		default:
@@ -140,16 +143,31 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 	return nil
 }
 
-// escapeMarkdown is quick effort at escaping markdown
-// table cell text. It is not at all tested. Replace this
-// function with a real library call at the earliest opportunity.
+// escapeMarkdown escapes text for Markdown output, such as a table cell, the
+// table summary line, or the table comment. It HTML-escapes s, escapes the
+// pipe character, and replaces each line ending ("\r\n", "\n", or a lone
+// "\r", all of which CommonMark treats as line endings) with "<br/>" so the
+// text can't split a table row or a paragraph. It also backslash-escapes
+// the characters that start a link, an image, or a code span (see
+// mdInlineEscaper).
 func escapeMarkdown(s string) string {
 	s = html.EscapeString(s)
+	s = mdInlineEscaper.Replace(s)
 	s = strings.ReplaceAll(s, "|", "&vert;")
 	s = strings.ReplaceAll(s, "\r\n", "<br/>")
 	s = strings.ReplaceAll(s, "\n", "<br/>")
+	s = strings.ReplaceAll(s, "\r", "<br/>")
 	return s
 }
+
+// mdInlineEscaper backslash-escapes "[" and "]", so text can't render as a
+// link or an image, and the backtick, so text can't start a code span, which
+// would show a <br/> or &vert; written by escapeMarkdown literally. It also
+// escapes the backslash itself, so a backslash in the text can't cancel one of
+// these escapes, or escape the "<" of a <br/>. Other Markdown punctuation,
+// such as "*" and "_", is left alone so that values like snake_case names stay
+// readable in the raw output.
+var mdInlineEscaper = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "`", "\\`")
 
 // writeTablesTOC writes a compact one-line table of contents: a middot-
 // separated list of links to each table/view section (in the given order).
@@ -159,7 +177,7 @@ func escapeMarkdown(s string) string {
 func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 	links := make([]string, len(tables))
 	for i, tbl := range tables {
-		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(tbl.Name))
+		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(codeSpanText(oneLine(tbl.Name))))
 		if commonw.IsView(tbl) {
 			// Markdown can't tint the link like HTML; italicize views instead.
 			link = "*" + link + "*"
@@ -170,7 +188,8 @@ func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 }
 
 // mdAnchor returns the heading anchor a Markdown renderer generates for a
-// table heading (`### `+"`name`"): lower-cased, with characters outside
+// table heading (`### `+"`name`"), given the name as the heading shows it
+// (see oneLine and codeSpanText): lower-cased, with characters outside
 // [a-z0-9_-] dropped and spaces turned into hyphens. For ordinary snake_case
 // identifiers this is just the name.
 func mdAnchor(name string) string {
@@ -186,8 +205,8 @@ func mdAnchor(name string) string {
 	return b.String()
 }
 
-// checkMark returns "✓" when b is true, else "" — for centered boolean
-// table cells such as an index's Unique / Primary columns.
+// checkMark returns "✓" when b is true, else "". It's used for centered
+// boolean table cells such as an index's Unique / Primary columns.
 func checkMark(b bool) string {
 	if b {
 		return "✓"
@@ -197,26 +216,44 @@ func checkMark(b bool) string {
 
 // mdCode renders s as a Markdown inline-code span (backtick-quoted), used
 // for identifiers such as table and column names so they read as code
-// rather than prose. An empty string yields an empty span (no backticks).
+// rather than prose. Line endings in s are replaced with spaces (see
+// oneLine), so s can't end a heading early. An empty string yields an empty
+// span (no backticks).
 func mdCode(s string) string {
 	if s == "" {
 		return ""
 	}
-	return mdCodeSpan(s)
+	return mdCodeSpan(oneLine(s))
 }
 
 // mdCodeCell renders s as a Markdown inline-code span for use inside a
-// table cell, escaping the pipe and newline characters that would
-// otherwise break the cell. An empty string yields an empty cell (no
-// backticks).
+// table cell. It replaces line endings with spaces (see oneLine) and escapes
+// the pipe character, either of which would otherwise break the cell. An
+// empty string yields an empty cell (no backticks).
 func mdCodeCell(s string) string {
 	if s == "" {
 		return ""
 	}
+	s = strings.ReplaceAll(oneLine(s), "|", `\|`)
+	return mdCodeSpan(s)
+}
+
+// codeSpanText returns the text a CommonMark renderer shows for the code
+// span that mdCodeSpan writes for s. When s starts and ends with a space and
+// isn't all spaces, the renderer strips one space from each end.
+func codeSpanText(s string) string {
+	if len(s) >= 2 && s[0] == ' ' && s[len(s)-1] == ' ' && strings.Trim(s, " ") != "" {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+// oneLine replaces each line ending in s ("\r\n", "\n", or a lone "\r", all
+// of which CommonMark treats as line endings) with a space.
+func oneLine(s string) string {
 	s = strings.ReplaceAll(s, "\r\n", " ")
 	s = strings.ReplaceAll(s, "\n", " ")
-	s = strings.ReplaceAll(s, "|", `\|`)
-	return mdCodeSpan(s)
+	return strings.ReplaceAll(s, "\r", " ")
 }
 
 // mdCodeSpan wraps non-empty s in a backtick-delimited inline-code span. The
@@ -226,21 +263,33 @@ func mdCodeCell(s string) string {
 // leading/trailing pair. Ordinary identifiers (no backticks) get a plain
 // single-backtick span.
 func mdCodeSpan(s string) string {
-	longest, cur := 0, 0
-	for _, r := range s {
-		if r == '`' {
-			cur++
-			if cur > longest {
-				longest = cur
-			}
-		} else {
-			cur = 0
-		}
-	}
-	fence := strings.Repeat("`", longest+1)
+	fence := strings.Repeat("`", longestBacktickRun(s)+1)
 	pad := ""
 	if strings.HasPrefix(s, "`") || strings.HasSuffix(s, "`") {
 		pad = " "
 	}
 	return fence + pad + s + pad + fence
+}
+
+// mdCodeFence returns the backtick fence for a fenced code block holding s:
+// one backtick longer than the longest backtick run in s, minimum three. A
+// closing fence must be at least as long as the opening one, so no line in s
+// can close the block early.
+func mdCodeFence(s string) string {
+	return strings.Repeat("`", max(3, longestBacktickRun(s)+1))
+}
+
+// longestBacktickRun returns the length of the longest run of consecutive
+// backticks in s.
+func longestBacktickRun(s string) int {
+	longest, cur := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			cur++
+			longest = max(longest, cur)
+		} else {
+			cur = 0
+		}
+	}
+	return longest
 }

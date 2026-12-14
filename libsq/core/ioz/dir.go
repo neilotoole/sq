@@ -2,6 +2,7 @@ package ioz
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -208,19 +209,54 @@ func DirSize(path string) (int64, error) {
 
 // PruneEmptyDirTree prunes empty dirs, and dirs that contain only
 // other empty dirs, from the directory tree rooted at dir. If a dir
-// contains at least one non-dir entry, that dir is spared. Arg dir
-// must be an absolute path.
+// contains at least one non-dir entry, that dir is spared, along with
+// its descendants. The root dir itself is never pruned, and a non-dir
+// entry in it doesn't spare its subdirs. Arg dir must be an absolute
+// path.
 func PruneEmptyDirTree(ctx context.Context, dir string) (count int, err error) {
 	count, _, err = doPruneEmptyDirTree(ctx, dir, true)
 	return count, err
 }
 
+// pruneDir removes dir, which was empty when it was read. It returns n=1 if
+// it removed dir, and gone=true if dir no longer exists, whether or not
+// pruneDir removed it.
+//
+// It uses os.Remove, not os.RemoveAll: something may have been created in dir
+// since it was read, such as a lock file that another process now holds.
+// os.Remove fails on a non-empty dir, and that failure is fine: the dir is
+// simply not pruned. If dir is empty again by the time the failure is
+// checked, the remove is tried once more.
+func pruneDir(dir string) (n int, gone bool, err error) {
+	for range 2 {
+		if err = pruneRemoveFn(dir); err == nil {
+			return 1, true, nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, true, nil
+		}
+		entries, errRead := os.ReadDir(dir)
+		switch {
+		case errors.Is(errRead, os.ErrNotExist):
+			return 0, true, nil
+		case errRead == nil && len(entries) > 0:
+			return 0, false, nil
+		}
+	}
+	return 0, false, errz.Err(err)
+}
+
+// pruneRemoveFn removes a dir for doPruneEmptyDirTree. Tests replace it to
+// force a race.
+var pruneRemoveFn = os.Remove
+
 // doPruneEmptyDirTree implements [PruneEmptyDirTree] via a single post-order
 // pass. It returns the number of dirs removed in the subtree rooted at dir, and
-// removedSelf reports whether dir itself was removed (always false for the root,
-// which is never pruned). The parent uses removedSelf to decide whether it has
-// in turn become empty, so chains of dirs containing only empty dirs collapse in
-// one pass without re-reading any dir.
+// removedSelf reports whether dir itself is gone, whether this walk removed it
+// or another process did (always false for the root, which is never pruned).
+// The parent uses removedSelf to decide whether it has in turn become empty,
+// so chains of dirs containing only empty dirs collapse in one pass without
+// re-reading any dir.
 func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count int, removedSelf bool, err error) {
 	if !filepath.IsAbs(dir) {
 		return 0, false, errz.Errorf("dir must be absolute: %s", dir)
@@ -234,21 +270,32 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 
 	var entries []os.DirEntry
 	if entries, err = os.ReadDir(dir); err != nil {
+		if !isRoot && errors.Is(err, os.ErrNotExist) {
+			// Another process removed dir after its parent was read.
+			return 0, true, nil
+		}
 		return 0, false, errz.Err(err)
 	}
 
 	// If any entry is a non-dir, this dir holds real content and is spared (as
 	// are its descendants). Note that countNonDirs treats a symlink, including a
 	// symlink to a dir, as a non-dir, so a dir containing one is never pruned.
-	if countNonDirs(entries) != 0 {
+	// The root is never pruned anyway, so a non-dir in it doesn't spare its
+	// subdirs: the walk goes on to them.
+	if !isRoot && countNonDirs(entries) != 0 {
 		return 0, false, nil
 	}
 
-	// Every entry (if any) is a dir. Recursively prune each, tracking whether
-	// they all removed themselves. With no entries, the dir is already empty and
-	// allChildrenRemoved stays true.
+	// Every entry (if any) is a dir, except in the root. Recursively prune each
+	// dir, tracking whether they all removed themselves. With no entries, the
+	// dir is already empty and allChildrenRemoved stays true. entry.IsDir is
+	// false for a symlink, so a symlink in the root isn't followed.
 	allChildrenRemoved := true
 	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+
 		select {
 		case <-ctx.Done():
 			return count, false, errz.Err(ctx.Err())
@@ -269,13 +316,15 @@ func doPruneEmptyDirTree(ctx context.Context, dir string, isRoot bool) (count in
 		}
 	}
 
-	// dir is now empty iff every child removed itself (or it had no children).
-	// Prune it too, unless it's the root, which is never removed.
+	// A dir other than the root is now empty iff every child removed itself
+	// (or it had no children), so prune it too. The root is never removed.
 	if !isRoot && allChildrenRemoved {
-		if err = os.RemoveAll(dir); err != nil {
-			return count, false, errz.Err(err)
-		}
-		return count + 1, true, nil
+		var (
+			n    int
+			gone bool
+		)
+		n, gone, err = pruneDir(dir)
+		return count + n, gone, err
 	}
 
 	return count, false, nil

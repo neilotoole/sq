@@ -4,7 +4,7 @@ description: "MySQL driver"
 draft: false
 images: []
 weight: 4010
-toc: false
+toc: true
 url: /docs/drivers/mysql
 ---
 
@@ -14,15 +14,8 @@ The driver implements all optional driver features.
 
 ## Supported versions
 
-| Database | Versions tested in CI |
-| -------- | --------------------- |
-| MySQL    | 9, 8.4, 5.7, 5.6      |
-| MariaDB  | 12, 11.8, 10.11       |
-
-CI runs the test suite against each version using the
-[`sakiladb/mysql`](https://github.com/sakiladb/mysql) and
-[`sakiladb/mariadb`](https://github.com/sakiladb/mariadb) images. MariaDB versions before 10.11
-are not tested.
+See the [driver comparison](/docs/drivers#supported-versions) for the MySQL and MariaDB versions
+tested in CI.
 
 ## Add source
 

@@ -55,8 +55,10 @@ p.meta {
 }
 
 .breadcrumb {
+  --bs-breadcrumb-divider: "\203A"; // ›
+
   margin-top: 2.25rem;
-  font-size: $font-size-base;
+  font-size: $font-size-base * 0.875;
 }
 
 .page-link:hover {

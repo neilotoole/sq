@@ -97,13 +97,24 @@ func (c *sqConn) Prepare(query string) (driver.Stmt, error) {
 }
 
 // sqStmt wraps stdlib.Stmt so its Query / QueryContext return sqRows and its
-// ExecContext zeroes the rows-affected count for DDL.
+// ExecContext zeroes the rows-affected count for SQL text with no DML.
+//
+// Exec is inherited from *stdlib.Stmt, not wrapped: database/sql calls
+// ExecContext on a statement that implements driver.StmtExecContext, as
+// sqStmt does, and never calls Exec.
 type sqStmt struct {
 	*stdlib.Stmt
 
-	// query is the statement text given to Prepare. It is retained so that
-	// ExecContext can tell DDL from DML; see isDDLStmt.
+	// query is the statement text given to Prepare.
 	query string
+
+	// dml reports whether query contains DML; see containsDML. The first
+	// ExecContext that succeeds computes it, so a statement that is only
+	// queried never scans its text, and one executed many times, such as a
+	// batch insert, scans it once. database/sql doesn't use a driver.Stmt
+	// from more than one goroutine at a time, so these fields need no lock.
+	dml        bool
+	classified bool
 }
 
 // Query implements driver.Stmt.
@@ -118,20 +129,24 @@ func (s *sqStmt) QueryContext(ctx context.Context, args []driver.NamedValue) (dr
 	return wrapRows(r), err
 }
 
-// ExecContext implements driver.StmtExecContext. For a DDL statement it
-// reports zero rows affected: the rqlite server's count for DDL is SQLite's
-// changes() value, which the statement does not reset, so it carries the row
-// count of an earlier write, possibly another client's (gh1592). The count is
-// the only thing changed; the statement executes as the server sees it.
+// ExecContext implements driver.StmtExecContext. For SQL text with no DML it
+// reports zero rows affected: before rqlite v10.9.1, the server's count is
+// SQLite's changes() value, which only DML updates, so for other statements
+// it carries the row count of an earlier INSERT, UPDATE or DELETE, possibly
+// another client's (gh1592, gh1661). The count is the only thing changed;
+// the statement executes as the server sees it.
 func (s *sqStmt) ExecContext(ctx context.Context, args []driver.NamedValue) (driver.Result, error) {
 	res, err := s.Stmt.ExecContext(ctx, args)
 	if err != nil {
 		return res, err
 	}
-	if !isDDLStmt(s.query) {
+	if !s.classified {
+		s.dml, s.classified = containsDML(s.query), true
+	}
+	if s.dml {
 		return res, nil
 	}
-	return ddlResult{Result: res}, nil
+	return noRowsResult{Result: res}, nil
 }
 
 // CheckNamedValue implements driver.NamedValueChecker. Arguments go

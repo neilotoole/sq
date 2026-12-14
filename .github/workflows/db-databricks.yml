@@ -1,0 +1,170 @@
+name: DB integration (Databricks)
+
+# Runs the Databricks tests against a live, hosted workspace (gh #698).
+# Databricks has no Docker image, so this is not part of the sakiladb
+# container matrix (db-integration.yml). Instead, the dbxfixture package
+# builds a private Sakila copy per run, as a Unity Catalog catalog named
+# sq_test_run_gh<run_id>_<run_attempt>, and the final step drops it. See
+# docs/CI.md, "Databricks".
+#
+# The workspace location, with its access token, is the repo secret
+# SQ_TEST_SRC__SAKILA_DBX, in sq's databricks:// form with no query string.
+# Fork PRs and Dependabot PRs get no Actions secrets, so the job is skipped
+# for them rather than run without credentials.
+#
+# Trigger parity with the other engines: the same PR paths as db-pr.yml's
+# machinery trigger, the weekly run (db-scheduled.yml) and the release gate
+# (main.yml's db-release-databricks) call this workflow.
+
+on:
+  schedule:
+    # Every day except Monday, like db-scheduled.yml: its Monday 05:00 run
+    # calls this workflow, so Monday runs once.
+    - cron: "30 4 * * 0,2-6" # Nightly, 04:30 UTC.
+  workflow_dispatch:
+  # Reusable workflows get no secrets unless the caller passes them.
+  workflow_call:
+    secrets:
+      SQ_TEST_SRC__SAKILA_DBX:
+        required: true
+  pull_request:
+    paths:
+      - "drivers/databricks/**"
+      - ".github/workflows/db-*.yml"
+      - ".github/sakila-db.json"
+      - "scripts/*db-matrix*"
+      - "go.mod"
+      - "go.sum"
+      # Fixture dependencies that only this workflow exercises against a
+      # live workspace.
+      - "libsq/core/ioz/lockfile/**"
+      - "testh/sakila/**"
+
+permissions:
+  contents: read
+
+# One run per ref at a time. A newer push to a PR cancels the running PR
+# run; its teardown step (if: always()) still runs on cancel, so the run's
+# catalog is dropped. Other events wait their turn instead. The group name
+# differs from every caller's group, so a called run never waits on the
+# group of the run that called it.
+concurrency:
+  group: db-databricks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Databricks
+    # Skip fork PRs, and Dependabot PRs (keyed on the PR's author, so a
+    # maintainer re-running one still skips). Schedule and dispatch events
+    # have no pull_request, so the event-name test keeps them running.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]')
+    runs-on: ubuntu-24.04
+    # Larger than the sum of the step timeouts, so that a slow step cannot
+    # pre-empt the teardown step.
+    #
+    # The first CI run (2026-12-10) took about 6 minutes for the whole job,
+    # 5 of them in the test step.
+    timeout-minutes: 40
+    env:
+      CATALOG: sq_test_run_gh${{ github.run_id }}_${{ github.run_attempt }}
+    steps:
+      - name: Mask the access token
+        timeout-minutes: 1
+        env:
+          SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
+        run: |
+          # GitHub masks the secret's exact value, but not the token alone,
+          # should something extract and print it. A secret with a line
+          # break or surrounding whitespace fails here, printing nothing:
+          # it could split the add-mask command and leave the token unmasked.
+          s="$SQ_TEST_SRC__SAKILA_DBX"
+          if [[ "$s" == *[[:space:]]* ]]; then
+            echo "::error::Secret SQ_TEST_SRC__SAKILA_DBX contains whitespace."
+            exit 1
+          fi
+          token="${s#databricks://token:}"
+          token="${token%%@*}"
+          if [ -n "$token" ]; then echo "::add-mask::$token"; fi
+
+      - uses: actions/checkout@v7
+        timeout-minutes: 2
+
+      - uses: actions/setup-go@v7
+        timeout-minutes: 5
+        with:
+          go-version-file: go.mod
+
+      - name: Build dbxfixture
+        timeout-minutes: 5
+        run: go build -o "$RUNNER_TEMP/dbxfixture" ./drivers/databricks/dbxfixture/cmd/dbxfixture
+
+      - name: Check the secret
+        id: check
+        timeout-minutes: 1
+        env:
+          SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
+        run: |
+          # Fails on an empty secret (an unavailable secret reads as empty),
+          # a malformed one, or one with a query string or fragment, since
+          # the test step appends the catalog. Also fails unless the masked
+          # text above is exactly the token sent: a lowercase prefix and an
+          # unencoded token.
+          "$RUNNER_TEMP/dbxfixture" check-env --ci
+
+      - name: Sweep old run catalogs
+        timeout-minutes: 3
+        env:
+          SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
+        run: |
+          # A failure here does not block the tests: the catalogs it could
+          # not delete are retried by the next run's sweep.
+          if ! "$RUNNER_TEMP/dbxfixture" sweep; then
+            echo "::warning::Could not sweep old run catalogs; the next run retries."
+          fi
+
+      - name: Test
+        timeout-minutes: 15
+        env:
+          SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}?catalog=${{ env.CATALOG }}
+          BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
+        run: |
+          # The shared suites run against the workspace too. test.json holds
+          # test output, so it is never printed or uploaded: only test names
+          # and actions are. The -timeout is about twice the first CI run's
+          # test time (about 5 minutes, build included). The step timeout
+          # covers the compile and catalog build plus the test timeout.
+          set +e
+          go test -json -count=1 -timeout 12m -tags "$BUILD_TAGS" \
+            ./drivers/databricks/... ./libsq/... ./cli/... > test.json
+          rc=$?
+          set -e
+          jq -R -r 'fromjson? // empty | select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' test.json || true
+          # A parent passes when all its children skip, so also require
+          # named leaves to have passed.
+          arc=0
+          scripts/assert-go-test-leaves.sh test.json \
+            drivers/databricks:TestDriverSmoke \
+            'cli:TestCmdSLQ_Join_cross_source/origin_@sakila_dbx/dest_@sakila_dbx' \
+            'libsq/driver:TestGrip_SourceMetadata/@sakila_dbx' \
+            'cli:TestCmdTblCopy/@sakila_dbx' \
+            'cli:TestCmdSLQ_Insert/origin_@sakila_dbx/dest_@sakila_dbx' || arc=$?
+          if [ "$rc" -ne 0 ]; then echo "::error::go test exited $rc"; fi
+          if [ "$arc" -ne 0 ]; then echo "::error::a named leaf test did not pass"; fi
+          [ "$rc" -eq 0 ] && [ "$arc" -eq 0 ]
+
+      - name: Drop this run's catalog
+        # Always, once the secret is valid: an invalid one is never sent.
+        if: always() && steps.check.outcome == 'success'
+        timeout-minutes: 3
+        env:
+          SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
+        run: |
+          # A failure here does not fail the job: the next run's sweep
+          # removes the catalog once it is old enough.
+          if ! "$RUNNER_TEMP/dbxfixture" drop "$CATALOG"; then
+            echo "::warning::Could not drop catalog $CATALOG; a later sweep removes it."
+          fi

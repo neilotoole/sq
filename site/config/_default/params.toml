@@ -101,7 +101,6 @@ searchSectionsShow = []
 searchSectionsIndex = []
 darkMode = true
 bootStrapJs = true
-breadCrumb = false
 #  highLight = false
 kaTex = false
 multilingualMode = false

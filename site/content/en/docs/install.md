@@ -193,18 +193,18 @@ $ kubectl exec -it sq-shell -- zsh
 
 ## Build from source
 
-`sq` takes more to build than a plain `go install`: it uses CGo, it needs SQLite build tags, and it
-stamps its version at link time. The repository's `Makefile` does all of that. Unless you need to
-build `sq` yourself, use a package manager or a [release binary](#binaries).
+To build `sq` from a clone, use `make install`. It passes the SQLite build tags and stamps
+the binary's version at link time. For a ready-to-run build, use a package manager or a
+[release binary](#binaries).
 
 Requirements:
 
 - [Go](https://go.dev/dl/), at the version named in
   [`go.mod`](https://github.com/neilotoole/sq/blob/master/go.mod) or later.
-- A C toolchain, because `sq` needs CGo: the Xcode Command Line Tools on macOS
-  (`xcode-select --install`), `gcc` on Linux (e.g. `build-essential` on Debian and Ubuntu), or
-  [MinGW-w64](https://www.mingw-w64.org/) on Windows.
-- `git` and GNU `make`. The `Makefile` runs shell tools such as `grep` and `sed`, so on Windows,
+- CGo enabled (`go env CGO_ENABLED` should print `1`) and a C toolchain. Install the Xcode
+  Command Line Tools on macOS (`xcode-select --install`), `gcc` on Linux (e.g. `build-essential`
+  on Debian and Ubuntu), or [MinGW-w64](https://www.mingw-w64.org/) on Windows.
+- Git and GNU Make. The `Makefile` runs shell tools such as `grep` and `sed`, so on Windows,
   run it from a POSIX shell such as [MSYS2](https://www.msys2.org/).
 - A full clone, with tags. The build takes its version from the nearest release tag. If no release
   tag is reachable from the checked-out commit, as in a clone made with `--no-tags` or a shallow
@@ -221,14 +221,12 @@ A build from source doesn't install [shell completion](#shell-completion); set i
 
 ### Why not `go install ...@latest`?
 
-`go install github.com/neilotoole/sq@latest` builds `sq`, but it falls short of a `make install`
-build:
+`go install github.com/neilotoole/sq@latest` uses Go's default build settings.
 
-- It doesn't set `sq`'s SQLite build tags. FTS5 tables can't be read (`no such module: fts5`),
-  [`sq inspect`](/docs/inspect) fails on any SQLite source that contains an FTS5 table, and the
-  SQLite math functions are missing (`no such function: sqrt`).
-- It doesn't stamp the version. `sq version` reports `v0.0.0-dev`, and always says that an update
-  is available.
+- It skips `sq`'s SQLite build tags. Reading FTS5 tables or running [`sq inspect`](/docs/inspect)
+  on a database containing them can fail with `no such module: fts5`. SQLite math functions such as
+  `sqrt` are also unavailable.
+- `sq version` reports `v0.0.0-dev` and shows an update notice whenever it finds a published version.
 - With `CGO_ENABLED=0`, or with no C compiler, it doesn't build at all, because the DuckDB and
   SQLite drivers need CGo.
 

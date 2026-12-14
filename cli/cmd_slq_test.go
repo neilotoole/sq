@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
@@ -429,6 +430,41 @@ func TestCmdSLQ_CommentEndsAtArg(t *testing.T) {
 		tr := testrun.New(context.Background(), t, nil).Hush()
 		require.NoError(t, tr.Exec("slq", "--json", `"a #`, `b"`))
 		require.Contains(t, tr.OutString(), `"a # b"`)
+	})
+}
+
+// TestCmdSLQ_FlagArgValueIsCommandName verifies that a query runs when the
+// value of "--arg NAME VALUE", which comes before the query, is the name of a
+// command, such as "ls". See https://github.com/neilotoole/sq/issues/1834.
+func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
+	t.Parallel()
+
+	for _, val := range []string{"ls", "completion"} {
+		t.Run(val, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec("--"+flag.Arg, "name", val, "--json",
+				src.Handle+".actor | where(.first_name == $name) | .first_name"))
+			require.Equal(t, "[]", strings.TrimSpace(tr.OutString()))
+		})
+	}
+
+	// Only the query command accepts --arg, so --arg before a command name
+	// makes the args a query, which here fails to parse. The error must not
+	// report the --arg value as an unknown command.
+	t.Run("before_cmd", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		err := tr.Exec("--"+flag.Arg, "name", "PENELOPE", "inspect", src.Handle)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "unknown command")
+		require.Contains(t, err.Error(), "unexpected 'inspect'")
 	})
 }
 

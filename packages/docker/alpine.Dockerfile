@@ -1,4 +1,4 @@
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Set by buildx per platform (for example linux/arm64).
 ARG TARGETPLATFORM

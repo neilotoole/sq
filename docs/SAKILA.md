@@ -4,8 +4,7 @@
 (a DVD-rental store: `actor`, `film`, `customer`, `payment`, …) originally
 published for MySQL. `sq` uses Sakila as its **canonical test dataset**: the
 same logical schema and data, materialized once per datasource type, so a
-single query can be exercised uniformly across every driver: SQLite, DuckDB,
-Postgres, MySQL, SQL Server, ClickHouse, Oracle, rqlite, and the document
+single query can be exercised uniformly across every SQL engine and the document
 formats (CSV, TSV, Excel).
 
 ## The `sakiladb` project
@@ -19,13 +18,11 @@ The external database engines are served by the pre-built Docker images from the
   (`ghcr.io/sakiladb/*`) as identical, cosign-signed images. Prefer **GHCR from
   CI**: Docker Hub rate-limits pulls from shared CI-runner IPs, whereas GHCR does
   not.
-- **One image per engine:** `sakiladb/postgres`, `sakiladb/mysql`,
-  `sakiladb/sqlserver`, `sakiladb/clickhouse`, `sakiladb/oracle`, and
-  `sakiladb/rqlite`.
+- **One image per engine, named for it:** usually the `sq` driver type string (see
+  [`DRIVERS.md`](./DRIVERS.md#driver-type-registration)), such as `sakiladb/postgres`; an
+  engine served by another engine's driver is named for the engine (`sakiladb/mariadb`).
 - **Preloaded and health-checked:** each image ships the Sakila dataset and a
   Docker `HEALTHCHECK`, so callers can wait for readiness.
-- **Named after the driver:** the image name always matches the `sq` driver type
-  string (see [`docs/DRIVERS.md`](./DRIVERS.md#driver-type-registration)).
 
 `sq` does **not** vendor these servers; the images are the single source of a
 ready-to-query Sakila instance for each engine.
@@ -51,16 +48,14 @@ The [`testh/sakila`](../testh/sakila) package
 ([`sakila.go`](../testh/sakila/sakila.go)) is the Go-side source of truth for
 test code. It defines:
 
-- **Handle constants** are the `@sakila_*` source handles: `@sakila_sl3`,
-  `@sakila_duck`, `@sakila_pg`, `@sakila_my`, `@sakila_maria`, `@sakila_ms`,
-  `@sakila_ch`, `@sakila_or`, `@sakila_rq`, plus the document handles `@sakila_xlsx`,
-  `@sakila_csv_actor`, `@sakila_tsv_actor`, and their variants. The engine
-  **version** is a property of the image the source points at, not of the
-  handle (see gh #958). MySQL and MariaDB are separate engines with separate
-  handles, though both are served by the `mysql` driver: a test that should run
-  on both runs a subtest for each of `sakila.My` and `sakila.Maria`, and
-  `testh.Helper.Open` fails the test if either handle points at the other
-  engine.
+- **Handle constants** are the `@sakila_*` source handles: `@sakila_sl3`, `@sakila_duck`,
+  `@sakila_pg`, `@sakila_my`, `@sakila_maria`, `@sakila_ms`, `@sakila_ch`, `@sakila_or`,
+  `@sakila_rq`, `@sakila_dbx`, plus the document handles `@sakila_xlsx`, `@sakila_csv_actor`,
+  `@sakila_tsv_actor`, and their variants. The engine **version** is a property of the image the
+  source points at, not of the handle ([#958](https://github.com/neilotoole/sq/issues/958)). MySQL
+  and MariaDB are separate engines with separate handles, though both are served by the `mysql`
+  driver: a test that should run on both runs a subtest for each of `sakila.My` and `sakila.Maria`,
+  and `testh.Helper.Open` fails the test if either handle points at the other engine.
 - **Handle sets** are helpers that select the right group for a test:
   `SQLEmbedded()` (SQLite, DuckDB), `SQLAllExternal()`, `SQLAll()` (one
   handle per SQL engine, the standard test matrix), `AllHandles()`, and
@@ -80,29 +75,39 @@ handle to a location:
 - **Embedded** handles resolve to a fixture path under the repo (e.g.
   `sqlite3://.../drivers/sqlite3/testdata/sakila.db`).
 - **External** handles resolve to an envar that carries the DSN:
-  `SQ_TEST_SRC__SAKILA_PG`, `_MY`, `_MARIA`, `_MS`, `_CH`, `_OR`, `_RQ`. When the envar
+  `SQ_TEST_SRC__SAKILA_PG`, `_MY`, `_MARIA`, `_MS`, `_CH`, `_OR`, `_RQ`, `_DBX`. When the envar
   is unset, that source is simply unavailable and its tests skip.
 
 ## The engine matrix
 
 [`.github/sakila-db.json`](../.github/sakila-db.json) is the **single source of
-truth** for the external engines: for each engine it records the container
-port, the DSN, the `SQ_TEST_SRC__SAKILA_*` envar name, and
-the image `tags` (versions) to exercise. It is shared by both CI and the local
-scripts, so they never drift.
+truth** for the external engines: for each engine it records the host port, the DSN, the
+`SQ_TEST_SRC__SAKILA_*` envar name, and the image `tags` (versions) to exercise, newest first.
+CI and the local scripts both read it. To list the tags:
 
-| Engine     | Envar                       | Port | Image tags                                    |
-| ---------- | --------------------------- | ---- | --------------------------------------------- |
-| postgres   | `SQ_TEST_SRC__SAKILA_PG`    | 5432 | latest, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9 |
-| mysql      | `SQ_TEST_SRC__SAKILA_MY`    | 3306 | latest, 9, 8, 5.7, 5.6                        |
-| mariadb    | `SQ_TEST_SRC__SAKILA_MARIA` | 3307 | latest, 12, 11, 10                            |
-| sqlserver  | `SQ_TEST_SRC__SAKILA_MS`    | 1433 | latest, 2022, 2019, 2017                      |
-| clickhouse | `SQ_TEST_SRC__SAKILA_CH`    | 9000 | latest, 26.11, 26.8, 26.3, 25.8               |
-| oracle     | `SQ_TEST_SRC__SAKILA_OR`    | 1521 | latest, 23, 21                                |
-| rqlite     | `SQ_TEST_SRC__SAKILA_RQ`    | 4001 | latest, 10                                    |
+```shell
+jq -r 'to_entries[] | "\(.key): \(.value.tags | join(", "))"' .github/sakila-db.json
+```
 
-The `mariadb` tags are MariaDB 12.x, 11.8 and 10.11. Its image listens on 3306 like `mysql`'s,
-and is published on host port 3307 (`container_port` in the manifest), so both can run at once.
+| Engine     | Envar                       | Port |
+| ---------- | --------------------------- | ---- |
+| postgres   | `SQ_TEST_SRC__SAKILA_PG`    | 5432 |
+| mysql      | `SQ_TEST_SRC__SAKILA_MY`    | 3306 |
+| mariadb    | `SQ_TEST_SRC__SAKILA_MARIA` | 3307 |
+| sqlserver  | `SQ_TEST_SRC__SAKILA_MS`    | 1433 |
+| clickhouse | `SQ_TEST_SRC__SAKILA_CH`    | 9000 |
+| oracle     | `SQ_TEST_SRC__SAKILA_OR`    | 1521 |
+| rqlite     | `SQ_TEST_SRC__SAKILA_RQ`    | 4001 |
+
+When you change the tags, update the supported-versions table on the sq.io
+[drivers page](../site/content/en/docs/drivers/_index.md) to match. That table gives the database
+version behind each tag (for example, `postgres:9` is 9.6 and `mysql:8` is 8.4), not the tag.
+
+Databricks (`SQ_TEST_SRC__SAKILA_DBX`) is not in the manifest: it is hosted, not a container. See
+[Databricks](#databricks).
+
+The `mariadb` image listens on 3306 like `mysql`'s, and is published on host port 3307
+(`container_port` in the manifest), so both can run at once.
 
 The ClickHouse tags are exact ClickHouse releases (`YY.M`), which don't change once published.
 `sakiladb/clickhouse` also publishes `:YY` for each year's newest LTS release, which moves when
@@ -163,6 +168,45 @@ or on demand). See
 [`db-scheduled.yml`](../.github/workflows/db-scheduled.yml),
 [`db-pr.yml`](../.github/workflows/db-pr.yml), and `main.yml`'s `db-release` job consume
 [`.github/sakila-db.json`](../.github/sakila-db.json).
+
+## Databricks
+
+Databricks is hosted only, so there is no `sakiladb/databricks` image. Instead,
+[`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture) builds a private copy of Sakila
+in a Databricks workspace, through the Statement Execution and Unity Catalog REST APIs. It never
+uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it is tested against.
+[CI.md](./CI.md#databricks) covers the workflow.
+
+- **Opt-in:** `SQ_TEST_SRC__SAKILA_DBX` holds sq's Databricks location,
+  `databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`. Unset or blank, the Databricks
+  tests skip; set but malformed, they fail, without printing the token. The shared suites
+  (`./libsq/...`, `./cli/...`) pick up `@sakila_dbx` from the same envar. Run with `-count=1`: a
+  cached result never contacts the workspace.
+- **Run catalogs:** without a `?catalog=` query, the first test process of a `go test`
+  invocation builds catalog `sq_test_run_<host>_<runid>`, schema `sakila` (about 15 to 40
+  seconds), and the invocation's other processes reuse it. A failed build stays marked as
+  building, so the others fail fast. Later runs sweep run catalogs older than an age threshold.
+  CI names its run catalog explicitly, `sq_test_run_gh<run_id>_<run_attempt>`.
+- **Pinned catalogs, for local work:** add `?catalog=sq_test_dev_<name>` to build a copy once and
+  reuse it. Pinned copies are never rebuilt or swept. If the Sakila SQL or the fixture's build
+  logic changes, the copy's hash no longer matches and the tests fail, naming both hashes; reset
+  it with `go run ./drivers/databricks/dbxfixture/cmd/dbxfixture drop <catalog>`. Tests that write
+  (they call `th.DBXWritable`) skip with a pinned catalog, so run them without `?catalog=`.
+- **Table quota:** a dropped copy's tables count against the workspace's table quota until
+  Databricks purges them (after 7 days by default). Free Edition allows 500 tables, about 21
+  copies a week, which is another reason to pin locally.
+- **Ownership:** the fixture only touches catalogs named `sq_test_*` whose comment carries its
+  marker (`sq test fixture: building since=<unix>` or `complete sha256=<hash>`). The
+  `sq_test_run_` prefix is reserved for run catalogs.
+- **Reference:** the Databricks Sakila follows sq's MySQL Sakila (`sakiladb/mysql`). The schema
+  files are ported by hand (unsigned integers map to the smallest signed type that holds them,
+  `year` to `INT`, `TIMESTAMP_NTZ` for timestamps, `special_features` as `ARRAY<STRING>`, no
+  indexes or defaults). The data file is generated from MySQL by
+  `go run ./drivers/databricks/dbxfixture/sakila/gen` (with `SQ_TEST_SRC__SAKILA_MY` set) and
+  committed; it is byte-identical on regeneration.
+- **Parity:** `drivers/databricks/dbxfixture/parity_test.go` compares the fixture with MySQL,
+  column by column, row by row and view by view. It needs both envars, so it runs locally, not
+  in CI. The generator and the parity tests reject a MySQL location with a query string.
 
 ## Regenerating embedded fixtures
 

@@ -206,9 +206,10 @@ A pull request runs the fast loop: `lint`, `test-nix` with `-short` on Linux and
 **not** run on most PRs:
 
 - `test-windows-full`, the full Windows suite, which is where most of this repo's flakes appear. It
-  runs on a PR only when the PR touches `drivers/`, `libsq/files/` or `.github/workflows/main.yml`
-  (the `changes` job in `main.yml`, #1436). A fix in `testh/`, `cli/` or anywhere else does not
-  trigger it.
+  runs on a PR only when the PR touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`,
+  the shell completion code (`cli/complete*`) or `.github/workflows/main.yml` (the `changes` job
+  in `main.yml`, #1436). A fix in `testh/`, elsewhere in `cli/` or anywhere else does not trigger
+  it.
 - The DB matrix beyond the touched driver's bookends.
 - `Coverage`, `CodeQL`, and the nightly live-network test (`SQ_TEST_NETWORK`, gh #1158).
 

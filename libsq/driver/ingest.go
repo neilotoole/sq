@@ -41,7 +41,8 @@ var OptIngestCache = options.NewBool(
 basis. When data is ingested from a document source, it is stored in a cache DB.
 Subsequent uses of that same source will use that cached DB instead of ingesting
 the data again, unless this option is set to false, in which case, the data is
-ingested each time.
+ingested each time. The data of a remote source is also ingested each time if
+download.cache is false.
 
   # Set default ingest caching behavior
   $ sq config set ingest.cache false

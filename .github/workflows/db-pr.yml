@@ -3,7 +3,8 @@ name: DB integration (PR)
 # Path-selected DB integration legs for pull requests (gh #1133):
 #   drivers/<engine>/**             -> that engine at bookends (newest + oldest)
 #   DB workflows, matrix scripts,   -> every engine at bookends (a smoke test
-#   .github/sakila-db.json             of the CI machinery itself)
+#   .github/sakila-db.json             of the CI machinery itself), except
+#                                      db-databricks.yml, which is standalone
 # Engine names come from the keys of .github/sakila-db.json, which are the
 # drivers/<engine>/ directory names, so there is no path list to maintain. An
 # engine served by another engine's driver names it with a "driver" field:
@@ -59,6 +60,9 @@ jobs:
           # The trigger's "!**/*.md" negation only decides whether this workflow
           # runs; the file list still contains Markdown, so drop it here too.
           files=$(grep -Ev '\.md$' <<<"$files" || true)
+          # db-databricks.yml runs its own workflow against a hosted
+          # workspace; it is not machinery of the container matrix.
+          files=$(grep -Ev '^\.github/workflows/db-databricks\.yml$' <<<"$files" || true)
           machinery='^(\.github/workflows/db-[^/]*\.yml|\.github/sakila-db\.json|scripts/[^/]*db-matrix[^/]*)$'
           sel='{}'
           if grep -Eq "$machinery" <<<"$files"; then

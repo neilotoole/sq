@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -51,6 +52,73 @@ func TestOracleSQL(t *testing.T) {
 		`SELECT "ACTOR_ID" FROM "ACTOR" WHERE "FIRST_NAME" = 'x'`,
 		oracleSQL(`SELECT "actor_id" FROM "actor" WHERE "first_name" = 'x'`),
 	)
+}
+
+// databricksSQL returns s, an expected SQL string in the default dialect,
+// with each double-quoted identifier requoted in backticks, as
+// drivers/databricks enquotes identifiers. A doubled double quote inside an
+// identifier is unescaped, and a backtick doubled (see
+// stringz.BacktickQuote). Single-quoted string literals are copied as they
+// are. The result is Databricks' expectation derived from the default
+// wantSQL, not from MySQL's: where Databricks renders more than the quote
+// character differently, a test case has its own Databricks override.
+func databricksSQL(s string) string {
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\'':
+			// Copy the literal through its closing quote. A doubled quote
+			// is an escaped quote, so the scan simply continues past it.
+			j := i + 1
+			for j < len(s) && s[j] != '\'' {
+				j++
+			}
+			sb.WriteString(s[i:min(j+1, len(s))])
+			i = j
+		case '"':
+			var ident strings.Builder
+			j := i + 1
+			for ; j < len(s); j++ {
+				if s[j] == '"' {
+					if j+1 < len(s) && s[j+1] == '"' {
+						ident.WriteByte('"')
+						j++
+						continue
+					}
+					break
+				}
+				ident.WriteByte(s[j])
+			}
+			sb.WriteString(stringz.BacktickQuote(ident.String()))
+			i = j
+		default:
+			sb.WriteByte(c)
+		}
+	}
+	return sb.String()
+}
+
+func TestDatabricksSQL(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		in, want string
+	}{
+		{in: ``, want: ``},
+		{
+			in:   `SELECT "actor_id" FROM "actor" WHERE "first_name" = 'x'`,
+			want: "SELECT `actor_id` FROM `actor` WHERE `first_name` = 'x'",
+		},
+		{in: `SELECT "a""b", "c` + "`" + `d"`, want: "SELECT `a\"b`, `c``d`"},
+		{in: `SELECT 'say "hi"' AS "x"`, want: "SELECT 'say \"hi\"' AS `x`"},
+		{in: `SELECT 'it''s "x"' AS "y"`, want: "SELECT 'it''s \"x\"' AS `y`"},
+		{in: `SELECT * FROM "s"."t"`, want: "SELECT * FROM `s`.`t`"},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, databricksSQL(tc.in))
+		})
+	}
 }
 
 // driverMap is a map of drivertype.Type to a string.
@@ -118,7 +186,7 @@ var inheritedDriverType = map[drivertype.Type]drivertype.Type{ //nolint:exhausti
 // runsFor reports whether a test case whose onlyFor field is onlyFor runs on
 // driver type typ: onlyFor is empty, or lists typ. Unlike expected values,
 // onlyFor isn't inherited (see inheritedDriverType): rqlite's SQLite build
-// differs from sq's, lacking the math functions and ICU, for example, so a
+// differs from sq's, lacking the math functions, for example, so a
 // SQLite-only test case doesn't necessarily hold on rqlite. A case that does
 // lists both.
 func runsFor(onlyFor []drivertype.Type, typ drivertype.Type) bool {
@@ -177,6 +245,12 @@ type queryTestCase struct {
 	// Unlike override, a SQLite entry doesn't apply to rqlite: see runsFor.
 	onlyFor []drivertype.Type
 
+	// minDBVersion maps a driver type to the oldest server version, as a
+	// canonical semver such as "v16.0.0", that can execute the query. On an
+	// older server the rendered SQL is still checked, but the query isn't
+	// executed. MariaDB runs as drivertype.MySQL and reports its own version.
+	minDBVersion map[drivertype.Type]string
+
 	// skipExec indicates that the resulting query should not be executed.
 	// Some SLQ inputs we wantSQL to test don't actually have corresponding
 	// data in the Sakila datasets.
@@ -202,6 +276,16 @@ type queryTestCase struct {
 	//
 	// Thus the field must be empty, or have at least two elements.
 	repeatReplace []string
+}
+
+// skipExecBelowMinDBVersion skips the rest of the test if src's server is
+// older than tc.minDBVersion requires for src's type.
+func skipExecBelowMinDBVersion(t *testing.T, th *testh.Helper, tc queryTestCase, src *source.Source) {
+	t.Helper()
+	minVer, ok := tc.minDBVersion[src.Type]
+	if ok && !th.DBSemverAtLeast(src.Handle, minVer) {
+		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type, minVer)
+	}
 }
 
 // SinkTestFunc is a function that tests a sink.
@@ -290,12 +374,15 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			want := tc.wantSQL
 			if overrideWant, ok := tc.override.get(src.Type); ok {
 				want = overrideWant
-			} else if want != "" && src.Type == drivertype.Oracle {
+			} else if want != "" && len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
 				// Multi-source queries execute on the scratch database
 				// (SQLite by default), not the source's dialect, so the
-				// Oracle uppercase transform doesn't apply.
-				if len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
+				// Oracle and Databricks transforms don't apply.
+				switch src.Type { //nolint:exhaustive // only types with a transform
+				case drivertype.Oracle:
 					want = oracleSQL(want)
+				case drivertype.Databricks:
+					want = databricksSQL(want)
 				}
 			}
 
@@ -339,6 +426,8 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			if tc.skipExec {
 				return
 			}
+
+			skipExecBelowMinDBVersion(t, th, tc, src)
 
 			sink, err := th.QuerySLQ(in, tc.args)
 			require.NoError(t, err)
@@ -402,8 +491,6 @@ func assertSinkCellInt(rowi, coli int, n int64) SinkTestFunc {
 
 // assertSinkColValue returns a SinkTestFunc that asserts that
 // the column with index coli of each record matches val.
-//
-//nolint:unparam // coli is kept for parity with the assertSinkCol family.
 func assertSinkColValue(coli int, val any) SinkTestFunc {
 	return func(tb testing.TB, sink *testh.RecordSink) {
 		tb.Helper()

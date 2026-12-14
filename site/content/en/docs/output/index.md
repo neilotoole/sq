@@ -4,7 +4,7 @@ description: Output
 lead: ""
 draft: false
 images: []
-weight: 1039
+weight: 1046
 toc: true
 url: /docs/output
 ---
@@ -260,7 +260,30 @@ If the named table does not exist, it is created.
 
 ```shell
 $ sq '.actor | .[0:2]' --insert @sakila/pg12.actor_import
-Inserted 2 rows into @sakila/pg12.actor_import
+2 rows inserted into @sakila/pg12.actor_import
 ```
 
-![sq query --insert](sq_query_insert.png)
+### Insert from stdin
+
+You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.
+The piped data is the [`@stdin`](/docs/query#stdin) source, and its single table is `.data`.
+In these examples, `@sakila_sl3` is a SQLite database.
+
+```shell
+# Insert a CSV file
+$ cat actor.csv | sq '.data' --insert @sakila_sl3.actor_import
+200 rows inserted into @sakila_sl3.actor_import
+
+# Insert a JSON array of objects
+$ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_name":"JONES"}]' | sq '.data' --insert @sakila_sl3.person
+2 rows inserted into @sakila_sl3.person
+```
+
+If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
+with `--ingest.driver`.
+For example, `sq` doesn't detect a CSV or TSV file with only one or two columns.
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila_sl3.score
+2 rows inserted into @sakila_sl3.score
+```

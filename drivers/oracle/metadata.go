@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -36,8 +37,8 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db *sql.DB, noSc
 	}
 
 	// One round-trip for the SYS_CONTEXT scalars: schema, session user, and
-	// database name (which serves as the catalog — see Renderer's catalog()
-	// override).
+	// database name, which serves as the catalog. See also selectCatalog,
+	// and the catalog() override in Renderer.
 	const summaryQuery = `SELECT
     SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'),
     SYS_CONTEXT('USERENV', 'SESSION_USER'),
@@ -321,7 +322,11 @@ FETCH FIRST 1 ROW ONLY`
 	err := db.QueryRowContext(ctx, q, canonical).Scan(&objType)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errz.Errorf("table or view {%s} does not exist", name)
+			// The lookup upper-cases the name, so it misses a quoted
+			// mixed-case table: the name isn't recorded.
+			return nil, driver.NewNotExistError(
+				errz.Errorf("table or view {%s} does not exist", name), "",
+			)
 		}
 		return nil, errw(err)
 	}

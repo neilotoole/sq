@@ -2,6 +2,7 @@ package output_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -164,5 +166,105 @@ func TestRecordWriterAdapter_FlushAfterDuration(t *testing.T) {
 
 			tc.assertFn(t, len(sink.Flushed), tc.wantFlushed)
 		})
+	}
+}
+
+// closeErrRecordWriter is an output.RecordWriter whose Close fails with err.
+type closeErrRecordWriter struct {
+	err error
+}
+
+func (w closeErrRecordWriter) Open(context.Context, record.Meta) error { return nil }
+
+func (w closeErrRecordWriter) WriteRecords(context.Context, []record.Record) error { return nil }
+
+func (w closeErrRecordWriter) Flush(context.Context) error { return nil }
+
+func (w closeErrRecordWriter) Close(context.Context) error { return w.err }
+
+// TestRecordWriterAdapter_CloseError verifies that the error from the record
+// writer's Close is returned. The text and XLSX writers write their output in
+// Close, so this is where a failed write of their output shows up.
+func TestRecordWriterAdapter_CloseError(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancelFn := context.WithCancel(context.Background())
+	defer cancelFn()
+
+	wantErr := errors.New("close failed")
+	recw := output.NewRecordWriterAdapter(ctx, closeErrRecordWriter{err: wantErr})
+	recCh, _, err := recw.Open(ctx, cancelFn, nil)
+	require.NoError(t, err)
+	close(recCh)
+
+	_, err = recw.Wait()
+	require.ErrorIs(t, err, wantErr)
+}
+
+// writeErrRecordWriter is an output.RecordWriter whose WriteRecords fails
+// with err.
+type writeErrRecordWriter struct {
+	closeErrRecordWriter
+}
+
+func (w writeErrRecordWriter) WriteRecords(context.Context, []record.Record) error { return w.err }
+
+// TestRecordWriterAdapter_WriteErrorCancelsQuery verifies that when the
+// record writer fails, the query feeding it is canceled, even while it's
+// blocked waiting for its next row, and that the writer's error is returned.
+// This is what happens when the reader of sq's stdout goes away.
+func TestRecordWriterAdapter_WriteErrorCancelsQuery(t *testing.T) {
+	t.Parallel()
+
+	// The second row never arrives: SQLite counts an endless series. SQLite
+	// is used because it reliably runs this until interrupted.
+	const query = `SELECT 1 AS x UNION ALL SELECT count(*) FROM
+(WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT n FROM c)`
+
+	th := testh.New(t)
+	grip := th.Open(th.Source(sakila.SL3))
+
+	wantErr := errors.New("write failed")
+	w := writeErrRecordWriter{closeErrRecordWriter{err: wantErr}}
+	recw := output.NewRecordWriterAdapter(th.Context, w)
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- libsq.QuerySQL(th.Context, grip, nil, recw, nil, query) }()
+
+	select {
+	case err := <-errCh:
+		require.ErrorIs(t, err, wantErr)
+	case <-time.After(time.Minute):
+		require.FailNow(t, "query was not canceled after the record writer failed")
+	}
+
+	_, err := recw.Wait()
+	require.ErrorIs(t, err, wantErr)
+}
+
+// TestRecordWriterAdapter_QueryErrorKept verifies that when the query fails
+// while the record writer is healthy, the query's error is returned, not the
+// cancellation that follows it. That cancellation wakes the writer, which
+// reports it, so the error must be chosen before the query is canceled.
+func TestRecordWriterAdapter_QueryErrorKept(t *testing.T) {
+	t.Parallel()
+
+	// The second row overflows in SQLite, after the first row was written.
+	// The overflow is inside CASE, so SQLite can't evaluate it up front.
+	const query = `SELECT CASE WHEN n = 2 THEN abs(-9223372036854775808) ELSE n END AS x
+FROM (SELECT 1 AS n UNION ALL SELECT 2)`
+
+	th := testh.New(t)
+	grip := th.Open(th.Source(sakila.SL3))
+
+	// A cancellation that wins the race against the query's error shows up
+	// only in some runs, so run it many times.
+	for range 3000 {
+		recw := output.NewRecordWriterAdapter(th.Context, &testh.RecordSink{})
+		err := libsq.QuerySQL(th.Context, grip, nil, recw, nil, query)
+		require.Error(t, err)
+		require.NotErrorIs(t, err, context.Canceled)
+		require.ErrorContains(t, err, "integer overflow")
+		_, _ = recw.Wait()
 	}
 }

@@ -42,21 +42,22 @@ implementation. To view the installed/supported drivers:
 
 ```shell
 $ sq driver ls
-DRIVER      DESCRIPTION
-sqlite3     SQLite
-rqlite      rqlite
-duckdb      DuckDB
-postgres    PostgreSQL
-sqlserver   Microsoft SQL Server
-mysql       MySQL
-clickhouse  ClickHouse
-oracle      Oracle
-csv         Comma-Separated Values
-tsv         Tab-Separated Values
-json        JSON
-jsona       JSON Array: LF-delimited JSON arrays
-jsonl       JSON Lines: LF-delimited JSON objects
-xlsx        Microsoft Excel XLSX
+DRIVER      DESCRIPTION                            USER-DEFINED  DOC
+sqlite3     SQLite                                 false         https://github.com/mattn/go-sqlite3
+rqlite      rqlite                                 false         https://rqlite.io
+duckdb      DuckDB                                 false         https://duckdb.org
+postgres    PostgreSQL                             false         https://github.com/jackc/pgx
+sqlserver   Microsoft SQL Server                   false         https://github.com/microsoft/go-mssqldb
+mysql       MySQL                                  false         https://github.com/go-sql-driver/mysql
+clickhouse  ClickHouse                             false         https://github.com/ClickHouse/clickhouse-go
+oracle      Oracle                                 false         https://github.com/sijms/go-ora
+databricks  Databricks SQL                         false         https://github.com/databricks/databricks-sql-go
+csv         Comma-Separated Values                 false         https://en.wikipedia.org/wiki/Comma-separated_values
+tsv         Tab-Separated Values                   false         https://en.wikipedia.org/wiki/Tab-separated_values
+json        JSON                                   false         https://en.wikipedia.org/wiki/JSON
+jsona       JSON Array: LF-delimited JSON arrays   false         https://en.wikipedia.org/wiki/JSON
+jsonl       JSON Lines: LF-delimited JSON objects  false         https://en.wikipedia.org/wiki/JSON_streaming#Line-delimited_JSON
+xlsx        Microsoft Excel XLSX                   false         https://en.wikipedia.org/wiki/Microsoft_Excel
 ```
 
 ## Install
@@ -142,7 +143,8 @@ See other [install options](https://sq.io/docs/install/).
 ### Build from source
 
 Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
-To build `sq` yourself, you need Go, a C toolchain (`sq` uses CGo), and a full clone with tags:
+To build `sq` yourself, install Go, a C toolchain for CGo, Git, and GNU Make. Clone the
+repository with its tags and run `make install`.
 
 ```shell
 git clone https://github.com/neilotoole/sq && cd sq && make install
@@ -438,7 +440,6 @@ See [CHANGELOG.md](./CHANGELOG.md).
 - A modified version [`dolmen-go/contextio`](https://github.com/dolmen-go/contextio) is
   incorporated into the codebase.
 - [`djherbis/buffer`](https://github.com/djherbis/buffer) is used for caching.
-- A forked version of [`nightlyone/lockfile`](https://github.com/nightlyone/lockfile) is incorporated.
 - The human-friendly `text` log format handler is a fork of [`lmittmann/tint`](https://github.com/lmittmann/tint).
 
 ## Similar, related, or noteworthy projects

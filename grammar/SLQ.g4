@@ -517,7 +517,7 @@ exprElement: expr (alias)?;
 // tighter. The order below runs from tightest to loosest. Comparisons bind
 // tighter than && and && tighter than ||, as in SQL. Databases disagree on
 // much of the rest, such as the bitwise operators and how comparisons
-// chain (see docs/GRAMMAR.md):
+// chain, so the renderer parenthesizes those operands (see docs/GRAMMAR.md):
 //
 //     1.  '(' expr ')'         -- parenthesized
 //     2.  selector             -- column reference

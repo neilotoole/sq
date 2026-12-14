@@ -18,7 +18,7 @@ func errw(err error) error {
 	case err == nil:
 		return nil
 	case hasErrCode(err, errCodeRelationNotExist):
-		return driver.NewNotExistError(err)
+		return driver.NewNotExistError(err, "")
 	default:
 		return errz.Err(err)
 	}

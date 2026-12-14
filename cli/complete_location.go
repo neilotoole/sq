@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // locCompStdDirective is the standard cobra shell completion directive
@@ -43,6 +44,13 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 
 	if isDefiniteFilePath(toComplete) {
 		return nil, cobra.ShellCompDirectiveDefault
+	}
+
+	if isRawDatabricksLoc(toComplete) {
+		// sq add rewrites a raw Databricks form (a JDBC URL, or a DSN
+		// without the databricks:// prefix) into the canonical form. There
+		// is nothing to offer while typing one, and it isn't a file.
+		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
 	shapes := collectShapes(ru.DriverRegistry)
@@ -86,6 +94,19 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 	cs.add(partial...)
 	cs.add(locCompListFiles(ctx, toComplete)...)
 	return cs.build(), locCompStdDirective
+}
+
+// isRawDatabricksLoc reports whether s, which may be partial input, is a
+// Databricks location in a form other than the canonical databricks://
+// form: location.ClassifyDatabricks recognizes it, as valid or invalid. The
+// classifier only inspects the text: it makes no network call, and doesn't
+// touch the filesystem.
+func isRawDatabricksLoc(s string) bool {
+	if strings.HasPrefix(s, "databricks://") {
+		return false
+	}
+	_, ok, err := location.ClassifyDatabricks(s, false)
+	return ok || err != nil
 }
 
 // isDefiniteFilePath reports whether the input could only be a file
