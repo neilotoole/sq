@@ -1836,10 +1836,11 @@ rn  actor_id
 3   5
 ```
 
+When `rownum()` runs in a subquery, an `order_by` in the outer query sorts
+the rows after they've been numbered.
+
 Keep these limitations in mind when numbering rows.
 
-- An `order_by` in an outer query can affect numbering in a subquery or refer to
-  an alias the subquery can't see ([#1667](https://github.com/neilotoole/sq/issues/1667)).
 - On MySQL and MariaDB, numbering can happen before sorting
   ([#1652](https://github.com/neilotoole/sq/issues/1652)).
 - A sort expression such as `_random()` can run twice and give different values
