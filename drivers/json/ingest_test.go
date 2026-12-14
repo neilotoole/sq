@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -454,14 +455,45 @@ func TestIngest_LateValue(t *testing.T) {
 		{name: "date_other_layout", vals: []string{`"2025-01-01"`, `"2025/01/02"`}, wantKind: kind.Text},
 		{
 			// The sample is null, so the column is text: it can't widen to
-			// bool, as "yes" was inserted without conversion to "true". JSON
-			// and JSONL don't convert "yes" for a bool column at all, so the
-			// case is for JSONA only.
+			// bool, as "yes" was inserted without conversion to "true".
 			name:     "null_then_bool",
 			vals:     []string{`null`, `null`, `"yes"`},
 			wantKind: kind.Bool,
 			lossy:    map[int][]any{1: {nil, nil, "yes"}, 2: {nil, nil, "yes"}},
-			formats:  []string{"jsona"},
+		},
+		{
+			// "Jan 12, 2025" matches both "Jan _2, 2006" and "Jan 2, 2006";
+			// the later "Jan 2, 2025" narrows the layout to "Jan 2, 2006".
+			name:     "date_narrow_layout",
+			vals:     []string{`"Jan 12, 2025"`, `"Jan 2, 2025"`},
+			wantKind: kind.Date,
+		},
+		{
+			// "yes" and "no" are munged to "true"/"false" while the column is
+			// bool, then "maybe" widens the column to text.
+			name:     "bool_yes_then_text",
+			vals:     []string{`"yes"`, `"no"`, `"maybe"`},
+			wantKind: kind.Text,
+			lossy: map[int][]any{
+				1: {"true", "false", "maybe"},
+				2: {"true", "false", "maybe"},
+			},
+		},
+		{
+			// "Jan 2, 2025" is munged to "2025-01-02" while the column is
+			// date, then "unknown" widens the column to text.
+			name:     "non_iso_date_then_text",
+			vals:     []string{`"Jan 2, 2025"`, `"unknown"`},
+			wantKind: kind.Text,
+			lossy:    map[int][]any{1: {"2025-01-02", "unknown"}},
+		},
+		{
+			// "2:30 PM" is munged to "14:30:00" while the column is time,
+			// then "unknown" widens the column to text.
+			name:     "time_then_text",
+			vals:     []string{`"2:30 PM"`, `"unknown"`},
+			wantKind: kind.Text,
+			lossy:    map[int][]any{1: {"14:30:00", "unknown"}},
 		},
 		{name: "int_fits", vals: []string{`1`, `2`, `3`}, wantKind: kind.Int},
 		{name: "null_then_inf", vals: []string{`null`, `null`, `"Inf"`}, wantKind: kind.Text},
@@ -1235,10 +1267,8 @@ func TestIngest_LateLosslessFloat(t *testing.T) {
 }
 
 // TestIngest_MixedDateLayouts verifies that, for JSON and JSONL, a date or
-// datetime field whose values use more than one layout still ingests. Only
-// UUID values are munged on insert: the Date, Time and Datetime munge funcs
-// parse only the layout of the last sampled value, so applying them would
-// fail this ingest. The stored values aren't checked here.
+// datetime field whose values use more than one layout widens cleanly to text
+// and still ingests.
 func TestIngest_MixedDateLayouts(t *testing.T) {
 	t.Parallel()
 
@@ -1302,9 +1332,336 @@ func TestIngest_MixedDateLayouts(t *testing.T) {
 
 					sink, err := th.QuerySQL(src, nil, "SELECT * FROM data")
 					require.NoError(t, err)
+					require.Equal(t, []kind.Kind{kind.Text}, sink.RecMeta.Kinds())
 					require.Len(t, sink.Recs, len(objs))
 				})
 			}
 		}
 	}
+}
+
+// TestIngest_MungeFuncs verifies that JSON and JSONL ingest apply the
+// kind.Detector munge funcs for Date, Time, Datetime, Bool, and UUID columns,
+// including when layouts narrow across rows, when a bool column transitions
+// from native booleans to string booleans, and when a late value widens a
+// column to text.
+func TestIngest_MungeFuncs(t *testing.T) {
+	t.Parallel()
+
+	jsonAndJSONL := singleColFormats[:2] // json and jsonl.
+
+	t.Run("values", func(t *testing.T) {
+		t.Parallel()
+
+		testCases := []struct {
+			name     string
+			vals     []string
+			wantKind kind.Kind
+			wantVals []any
+			// wantTimes, if set, compares each row's time.Time instant with
+			// time.Time.Equal (ignoring Location pointer identity for fixed
+			// zones returned by SQLite).
+			wantTimes []time.Time
+		}{
+			{
+				name:     "non_iso_dates",
+				vals:     []string{`"Jan 2, 2025"`, `"Feb 3, 2025"`},
+				wantKind: kind.Date,
+				wantTimes: []time.Time{
+					time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC),
+					time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC),
+				},
+			},
+			{
+				name:     "date_layout_narrowing_space_day",
+				vals:     []string{`"Jan 12, 2025"`, `"Jan 2, 2025"`, `"Feb 3, 2025"`},
+				wantKind: kind.Date,
+				wantTimes: []time.Time{
+					time.Date(2025, 1, 12, 0, 0, 0, 0, time.UTC),
+					time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC),
+					time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC),
+				},
+			},
+			{
+				name:     "date_layout_narrowing_dash_day",
+				vals:     []string{`"12-Jan-2025"`, `"2-Jan-2025"`},
+				wantKind: kind.Date,
+				wantTimes: []time.Time{
+					time.Date(2025, 1, 12, 0, 0, 0, 0, time.UTC),
+					time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC),
+				},
+			},
+			{
+				name:     "bool_yes_no",
+				vals:     []string{`"yes"`, `"no"`, `"YES"`, `"NO"`},
+				wantKind: kind.Bool,
+				wantVals: []any{true, false, true, false},
+			},
+			{
+				name:     "bool_native_then_yes_no",
+				vals:     []string{`true`, `"yes"`, `"no"`, `false`},
+				wantKind: kind.Bool,
+				wantVals: []any{true, true, false, false},
+			},
+			{
+				name:     "datetime_ansic",
+				vals:     []string{`"Mon Jan 2 15:04:05 2006"`, `"Tue Jan 3 09:08:07 2006"`},
+				wantKind: kind.Datetime,
+				wantTimes: []time.Time{
+					time.Date(2006, 1, 2, 15, 4, 5, 0, time.UTC),
+					time.Date(2006, 1, 3, 9, 8, 7, 0, time.UTC),
+				},
+			},
+			{
+				name:     "datetime_no_seconds",
+				vals:     []string{`"2025-01-02 15:04"`, `"2025-02-03 08:09"`},
+				wantKind: kind.Datetime,
+				wantTimes: []time.Time{
+					time.Date(2025, 1, 2, 15, 4, 0, 0, time.UTC),
+					time.Date(2025, 2, 3, 8, 9, 0, 0, time.UTC),
+				},
+			},
+			{
+				name:     "datetime_layout_narrowing_offset",
+				vals:     []string{`"2025-01-01T00:00:00Z"`, `"2025-01-02T01:00:00+01:00"`},
+				wantKind: kind.Datetime,
+				wantTimes: []time.Time{
+					time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+					time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC),
+				},
+			},
+			{
+				name:     "time_12h",
+				vals:     []string{`"2:30 PM"`, `"9:05 AM"`},
+				wantKind: kind.Time,
+				wantVals: []any{"14:30:00", "09:05:00"},
+			},
+			{
+				name:     "time_hhmm",
+				vals:     []string{`"09:30"`, `"18:45"`},
+				wantKind: kind.Time,
+				wantVals: []any{"09:30:00", "18:45:00"},
+			},
+			{
+				name:     "uuid_with_null_and_empty",
+				vals:     []string{`"F47AC10B-58CC-4372-A567-0E02B2C3D479"`, `null`, `""`},
+				wantKind: kind.UUID,
+				wantVals: []any{"f47ac10b-58cc-4372-a567-0e02b2c3d479", nil, nil},
+			},
+		}
+
+		for _, format := range jsonAndJSONL {
+			for _, sampleSize := range []int{0, 1} {
+				for _, tc := range testCases {
+					name := format.name + "/" + tc.name
+					if sampleSize != 0 {
+						name = format.name + "/sample_" + strconv.Itoa(sampleSize) + "/" + tc.name
+					}
+
+					t.Run(name, func(t *testing.T) {
+						t.Parallel()
+
+						gotKind, gotVals := ingestSingleCol(t, format, tc.vals, sampleSize)
+						require.Equal(t, tc.wantKind, gotKind)
+
+						if tc.wantTimes != nil {
+							require.Len(t, gotVals, len(tc.wantTimes))
+							for i, wantT := range tc.wantTimes {
+								gotT, ok := gotVals[i].(time.Time)
+								require.True(t, ok, "row %d: expected time.Time, got %T (%v)", i, gotVals[i], gotVals[i])
+								require.True(t, wantT.Equal(gotT), "row %d: want %s, got %s", i, wantT, gotT)
+							}
+							return
+						}
+
+						require.Equal(t, tc.wantVals, gotVals)
+					})
+				}
+			}
+		}
+	})
+
+	t.Run("widen_and_clear_munge", func(t *testing.T) {
+		t.Parallel()
+
+		// With sampleSize 1, row 1 establishes the typed column and is munged.
+		// Row 2 doesn't fit, so the column widens to text and its munge func
+		// is cleared. Row 3 must then be inserted unmunged as plain text.
+		testCases := []struct {
+			name     string
+			vals     []string
+			wantVals []any
+		}{
+			{
+				name:     "date_then_text_then_date",
+				vals:     []string{`"Jan 2, 2025"`, `"not-a-date"`, `"Feb 3, 2025"`},
+				wantVals: []any{"2025-01-02", "not-a-date", "Feb 3, 2025"},
+			},
+			{
+				name:     "date_then_other_layout",
+				vals:     []string{`"Jan 2, 2025"`, `"2025-02-03"`, `"Mar 4, 2025"`},
+				wantVals: []any{"2025-01-02", "2025-02-03", "Mar 4, 2025"},
+			},
+			{
+				name:     "date_then_number",
+				vals:     []string{`"Jan 2, 2025"`, `42`, `"Feb 3, 2025"`},
+				wantVals: []any{"2025-01-02", "42", "Feb 3, 2025"},
+			},
+			{
+				name:     "bool_yes_then_maybe_then_no",
+				vals:     []string{`"yes"`, `"maybe"`, `"no"`},
+				wantVals: []any{"true", "maybe", "no"},
+			},
+			{
+				name:     "bool_yes_then_number",
+				vals:     []string{`"yes"`, `42`, `"no"`},
+				wantVals: []any{"true", "42", "no"},
+			},
+			{
+				name:     "time_then_text_then_time",
+				vals:     []string{`"2:30 PM"`, `"noon"`, `"3:45 PM"`},
+				wantVals: []any{"14:30:00", "noon", "3:45 PM"},
+			},
+		}
+
+		for _, format := range jsonAndJSONL {
+			for _, tc := range testCases {
+				t.Run(format.name+"/"+tc.name, func(t *testing.T) {
+					t.Parallel()
+
+					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, 1)
+					require.Equal(t, kind.Text, gotKind)
+					require.Equal(t, tc.wantVals, gotVals)
+				})
+			}
+		}
+	})
+
+	t.Run("null_and_missing_fields", func(t *testing.T) {
+		t.Parallel()
+
+		formats := []struct {
+			name     string
+			ingestFn func(context.Context, *json.IngestJob) error
+			input    string
+		}{
+			{
+				name:     "json",
+				ingestFn: json.IngestJSON,
+				input: `[
+					{"n": 1, "d": "Jan 2, 2025", "b": "yes", "t": "2:30 PM", "u": "F47AC10B-58CC-4372-A567-0E02B2C3D479"},
+					{"n": 2, "d": null, "b": null, "t": null, "u": null},
+					{"n": 3},
+					{"n": 4, "d": "Feb 3, 2025", "b": "no", "t": "9:05 AM", "u": "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"}
+				]`,
+			},
+			{
+				name:     "jsonl",
+				ingestFn: json.IngestJSONL,
+				input: `{"n": 1, "d": "Jan 2, 2025", "b": "yes", "t": "2:30 PM", "u": "F47AC10B-58CC-4372-A567-0E02B2C3D479"}
+{"n": 2, "d": null, "b": null, "t": null, "u": null}
+{"n": 3}
+{"n": 4, "d": "Feb 3, 2025", "b": "no", "t": "9:05 AM", "u": "A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11"}`,
+			},
+		}
+
+		for _, format := range formats {
+			for _, sampleSize := range []int{0, 1} {
+				name := format.name + "/sample_" + strconv.Itoa(sampleSize)
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+
+					newRdrFn := func(context.Context) (io.ReadCloser, error) {
+						return io.NopCloser(strings.NewReader(format.input)), nil
+					}
+
+					th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+					job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
+					require.NoError(t, format.ingestFn(th.Context, job))
+
+					sink, err := th.QuerySQL(src, nil, "SELECT n, d, b, t, u FROM data ORDER BY n")
+					require.NoError(t, err)
+					require.Equal(t, []kind.Kind{kind.Int, kind.Date, kind.Bool, kind.Time, kind.UUID},
+						sink.RecMeta.Kinds())
+					require.Len(t, sink.Recs, 4)
+
+					require.Equal(t, time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC), sink.Recs[0][1])
+					require.Equal(t, true, sink.Recs[0][2])
+					require.Equal(t, "14:30:00", sink.Recs[0][3])
+					require.Equal(t, "f47ac10b-58cc-4372-a567-0e02b2c3d479", sink.Recs[0][4])
+
+					// Row 2 has explicit nulls; row 3 omits the fields.
+					for _, rowIdx := range []int{1, 2} {
+						for colIdx := 1; colIdx <= 4; colIdx++ {
+							require.Nil(t, sink.Recs[rowIdx][colIdx], "row %d col %d", rowIdx, colIdx)
+						}
+					}
+
+					require.Equal(t, time.Date(2025, 2, 3, 0, 0, 0, 0, time.UTC), sink.Recs[3][1])
+					require.Equal(t, false, sink.Recs[3][2])
+					require.Equal(t, "09:05:00", sink.Recs[3][3])
+					require.Equal(t, "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", sink.Recs[3][4])
+				})
+			}
+		}
+	})
+
+	t.Run("cli_jsonl_output", func(t *testing.T) {
+		t.Parallel()
+
+		testCases := []struct {
+			name     string
+			srcType  drivertype.Type
+			filename string
+			content  string
+			wantOut  string
+		}{
+			{
+				name:     "dates_json",
+				srcType:  drivertype.JSON,
+				filename: "dates.json",
+				content:  `[{"d":"Jan 2, 2025"},{"d":"Feb 3, 2025"}]`,
+				wantOut:  "{\"d\": \"2025-01-02\"}\n{\"d\": \"2025-02-03\"}",
+			},
+			{
+				name:     "dates_jsonl",
+				srcType:  drivertype.JSONL,
+				filename: "dates.jsonl",
+				content:  "{\"d\":\"Jan 2, 2025\"}\n{\"d\":\"Feb 3, 2025\"}\n",
+				wantOut:  "{\"d\": \"2025-01-02\"}\n{\"d\": \"2025-02-03\"}",
+			},
+			{
+				name:     "yesno_json",
+				srcType:  drivertype.JSON,
+				filename: "yesno.json",
+				content:  `[{"a":"yes"},{"a":"no"}]`,
+				wantOut:  "{\"a\": true}\n{\"a\": false}",
+			},
+			{
+				name:     "yesno_jsonl",
+				srcType:  drivertype.JSONL,
+				filename: "yesno.jsonl",
+				content:  "{\"a\":\"yes\"}\n{\"a\":\"no\"}\n",
+				wantOut:  "{\"a\": true}\n{\"a\": false}",
+			},
+		}
+
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				fpath := filepath.Join(tu.TempDir(t), tc.filename)
+				require.NoError(t, os.WriteFile(fpath, []byte(tc.content), 0o600))
+
+				tr := testrun.New(context.Background(), t, nil).Hush()
+				tr = tr.Add(source.Source{
+					Handle:   "@t",
+					Type:     tc.srcType,
+					Location: fpath,
+				})
+				require.NoError(t, tr.Exec("@t.data", "--jsonl"))
+				require.Equal(t, tc.wantOut, tr.OutString())
+			})
+		}
+	})
 }
