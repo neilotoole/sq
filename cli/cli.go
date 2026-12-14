@@ -83,19 +83,24 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	rawArgs := args
 	completion := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
 	routingArgs := args
+	var argErr error
+	var bootstrapArgs []string
 	if completion {
 		if len(args) > 1 {
 			routingArgs = slices.Concat(args[:1], normalizeLeadingShortFlags(rootCmd, args[1:len(args)-1]), args[len(args)-1:])
 		}
+		args = completionArgs(rootCmd, routingArgs)
+		bootstrapArgs = args[1:]
 	} else {
 		routingArgs = normalizeLeadingShortFlags(rootCmd, args)
+		// Combine --arg NAME VALUE before a bootstrap flag reader can
+		// interpret VALUE as a flag such as --config.
+		args, argErr = prepareArgs(rootCmd, routingArgs)
+		bootstrapArgs = args
 	}
-	// Combine --arg NAME VALUE before any flag reader sees VALUE. Otherwise
-	// a literal such as "--config" can change which source the query reads.
-	args, argErr := prepareArgs(rootCmd, routingArgs, completion)
 	log := lg.FromContext(ctx)
 	if bootstrap {
-		log, err = initRun(ctx, ru, args)
+		log, err = initRun(ctx, ru, bootstrapArgs)
 		if err != nil {
 			if closeErr := ru.Close(); closeErr != nil && log != nil {
 				log.Error("Failed to close run", lga.Err, closeErr)
@@ -132,30 +137,25 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		}()
 	}
 
-	if argErr != nil && !completion {
+	if argErr != nil {
 		lg.WarnIfCloseError(log, "Problem closing run", ru)
 		return argErr
 	}
 
 	var pprofDone func()
-	if pprofDone, err = maybeStartPprof(ctx, args); err != nil {
+	if pprofDone, err = maybeStartPprof(ctx, bootstrapArgs); err != nil {
 		return err
 	} else if pprofDone != nil {
 		defer pprofDone()
 	}
 
-	if completion {
-		if !OptShellCompletionLog.Get(options.FromContext(ctx)) {
-			log.Debug("Discarding shell completion logging",
-				lga.Opt, OptShellCompletionLog.Key(), lga.Val, false)
-			ctx = lg.NewContext(ctx, lg.Discard())
-		}
-
-		rootCmd.SetArgs(completionArgs(rootCmd, routingArgs))
-	} else {
-		rootCmd.SetArgs(args)
+	if completion && !OptShellCompletionLog.Get(options.FromContext(ctx)) {
+		log.Debug("Discarding shell completion logging",
+			lga.Opt, OptShellCompletionLog.Key(), lga.Val, false)
+		ctx = lg.NewContext(ctx, lg.Discard())
 	}
 
+	rootCmd.SetArgs(args)
 	rootCmd.SetContext(ctx)
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
@@ -180,12 +180,8 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 }
 
 // prepareArgs routes an implicit query to slq and converts each query
-// variable to a single flag value. Completion uses the result only during
-// bootstrap, since the user may still be typing a flag or its value.
-func prepareArgs(root *cobra.Command, args []string, completion bool) ([]string, error) {
-	if completion {
-		args = args[1:]
-	}
+// variable to a single flag value.
+func prepareArgs(root *cobra.Command, args []string) ([]string, error) {
 	cmd, err := findCommand(root, args)
 	if err != nil && cmd != root {
 		return args, err
@@ -318,7 +314,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	return rootCmd
 }
 
-// completionArgs routes a completion request and joins finished SLQ bindings.
+// completionArgs routes a completion request and clears SLQ binding values.
 // The first arg is cobra's completion command.
 func completionArgs(root *cobra.Command, args []string) []string {
 	if len(args) == 1 {
@@ -327,22 +323,17 @@ func completionArgs(root *cobra.Command, args []string) []string {
 
 	finalArgs, word := args[1:len(args)-1], args[len(args)-1]
 	cmd, err := findCommand(root, finalArgs)
-	if err == nil {
-		if cmd != root && cmd.Name() != "slq" {
-			return args
-		}
-		if cmd == root && onlyGlobalFlags(root, finalArgs) && hasMatchingChildCommand(root, word) {
-			return args
-		}
+	if err == nil && cmd == root && onlyGlobalFlags(root, finalArgs) && hasMatchingChildCommand(root, word) {
+		return args
 	}
 
-	queryArgs := args[1:]
+	commandArgs := args[1:]
 	if err != nil || cmd == root {
 		cmd = root
-		queryArgs = append([]string{"slq"}, queryArgs...)
+		commandArgs = append([]string{"slq"}, commandArgs...)
 	}
-	queryArgs, _ = preprocessFlagArgVars(cmd, queryArgs, true)
-	return append(args[:1:1], queryArgs...)
+	commandArgs, _ = preprocessFlagArgVars(cmd, commandArgs, true)
+	return append(args[:1:1], commandArgs...)
 }
 
 // onlyGlobalFlags reports whether args consists only of root's persistent
@@ -403,6 +394,7 @@ func flagArgCount(flags *pflag.FlagSet, arg string) int {
 // treats the word after "-Mo" as a possible command name.
 func normalizeLeadingShortFlags(root *cobra.Command, args []string) []string {
 	flags := root.LocalFlags()
+	var commandFlags *pflag.FlagSet
 	var normalized []string
 	start := 0
 	for i := 0; i < len(args); {
@@ -412,6 +404,23 @@ func normalizeLeadingShortFlags(root *cobra.Command, args []string) []string {
 			break
 		}
 		if n == 2 && len(arg) > 2 && arg[1] != '-' {
+			// A command can interpret the group as a single flag with
+			// an attached value. For example, db exec reads -co as -c o.
+			if commandFlags == nil {
+				cmd, _ := findCommand(root, args)
+				commandFlags = cmd.Flags()
+			}
+			if flagArgCount(commandFlags, arg) == 1 {
+				// Cobra completion can mistake the last character of an
+				// attached value for a shorthand. Make the value explicit.
+				if joined := joinShortFlagValue(commandFlags, arg); joined != arg {
+					normalized = append(normalized, args[start:i]...)
+					normalized = append(normalized, joined)
+					start = i + 1
+				}
+				i++
+				continue
+			}
 			normalized = append(normalized, args[start:i]...)
 			normalized = append(normalized, arg[:len(arg)-1], "-"+arg[len(arg)-1:])
 			start = i + 1
@@ -422,6 +431,17 @@ func normalizeLeadingShortFlags(root *cobra.Command, args []string) []string {
 		return append(normalized, args[start:]...)
 	}
 	return args
+}
+
+// joinShortFlagValue adds "=" before an attached value in a recognized
+// shorthand group, such as "-co" becoming "-c=o".
+func joinShortFlagValue(flags *pflag.FlagSet, arg string) string {
+	for i := 1; i < len(arg)-1; i++ {
+		if flags.ShorthandLookup(arg[i:i+1]).NoOptDefVal == "" {
+			return arg[:i+1] + "=" + arg[i+1:]
+		}
+	}
+	return arg
 }
 
 func leadingFlagArgCount(flags *pflag.FlagSet, args []string) int {

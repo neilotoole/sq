@@ -223,9 +223,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 - [#1893]: Restored source and schema suggestions after `--arg NAME VALUE`,
   including when the value began with a dash. Fixed command routing for grouped
-  short flags such as `-Mo out` and added command name suggestions after
-  [`sq help`](https://sq.io/docs/cmd/help). Completion also stopped opening the
-  file named by `--output`.
+  short flags such as `-Mo out`. [`sq help`](https://sq.io/docs/cmd/help) accepted
+  command names and suggested them during completion. Completion left the file
+  named by `--output` untouched and omitted query bindings from parse errors.
 - [`sq slq`](https://sq.io/docs/cmd/sq) and `sq` now accept the same forms of `--arg` before
   or after a query. Previously `sq slq --arg name TOM` failed with `invalid --arg value`.
   You can also put `--arg name TOM` before `slq`. After `--`, `sq` now treats `--arg` as query

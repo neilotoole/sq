@@ -3,6 +3,7 @@ package cli_test
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -779,6 +780,28 @@ func TestComplete_argValue(t *testing.T) {
 	}
 }
 
+func TestComplete_argValueInDiagnostics(t *testing.T) {
+	const value = "binding-value-sentinel"
+	debugFile := filepath.Join(tu.TempDir(t), "completion.log")
+	t.Setenv("BASH_COMP_DEBUG_FILE", debugFile)
+
+	for _, args := range [][]string{
+		{"--arg", "name", value, "slq", "--unknown", ""},
+		{"slq", "--arg", "name:" + value, "--unknown", ""},
+		{"slq", "--arg=name:" + value, "--unknown", ""},
+		{"slq", "--unknown", "--arg", "name", value},
+		{"slq", "--unknown", "--arg=name:" + value},
+		{"inspect", "--arg=name:" + value, ""},
+	} {
+		got := testComplete(t, nil, args...)
+		require.Empty(t, got.values)
+	}
+	debugLog, err := os.ReadFile(debugFile)
+	require.NoError(t, err)
+	require.Contains(t, string(debugLog), "unknown flag")
+	require.NotContains(t, string(debugLog), value)
+}
+
 func TestComplete_help(t *testing.T) {
 	t.Parallel()
 
@@ -872,6 +895,8 @@ func TestComplete_groupedOutputFlag(t *testing.T) {
 	for _, path := range []string{"out", "inspect", "completion", "--", ""} {
 		require.Equal(t, want, testComplete(t, tr, "-Mo", path, "inspect", "@"), "path: %q", path)
 	}
+	got := testComplete(t, tr, "-co", "db", "exec", "@")
+	require.Contains(t, got.values, sakila.SL3)
 	out, err := os.ReadFile("out")
 	require.NoError(t, err)
 	require.Equal(t, "keep", string(out))

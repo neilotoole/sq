@@ -140,6 +140,34 @@ func TestExecute_groupedOutputFlag(t *testing.T) {
 	}
 }
 
+func TestExecute_groupedShorthandUsesCommandFlags(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	require.NoError(t, os.WriteFile("db", []byte("keep"), 0o600))
+
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
+	require.ErrorContains(t, tr.Exec("-co", "db", "exec"), "db exec:")
+	out, err := os.ReadFile("db")
+	require.NoError(t, err)
+	require.Equal(t, "keep", string(out))
+}
+
+func TestCmdHelp_topic(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	for _, topic := range [][]string{nil, {"inspect"}, {"config", "keyring"}, {"config", "set"}} {
+		want := testrun.New(th.Context, t, nil)
+		require.NoError(t, want.Exec(append(topic, "--help")...))
+		got := testrun.New(th.Context, t, nil)
+		require.NoError(t, got.Exec(append([]string{"help"}, topic...)...))
+		require.Equal(t, want.OutString(), got.OutString())
+	}
+
+	tr := testrun.New(th.Context, t, nil)
+	require.ErrorContains(t, tr.Exec("help", "inspect", "unknown"), "unknown help topic")
+}
+
 func TestSmoke(t *testing.T) {
 	t.Parallel()
 	// Execute a bunch of smoke test cases.

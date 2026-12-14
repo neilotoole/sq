@@ -4,13 +4,15 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 func newHelpCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:               "help",
+		Use:               "help [command]",
 		Short:             "Show help",
-		Long:              "Show help.",
+		Long:              "Show help for sq or a command, such as sq help config keyring.",
 		Hidden:            true,
 		RunE:              execHelp,
 		ValidArgsFunction: completeHelp,
@@ -20,8 +22,8 @@ func newHelpCmd() *cobra.Command {
 }
 
 func completeHelp(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	topic, rest, err := cmd.Root().Find(args)
-	if err != nil || len(rest) != 0 {
+	topic, err := findHelpTopic(cmd.Root(), args)
+	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
@@ -34,6 +36,22 @@ func completeHelp(cmd *cobra.Command, args []string, toComplete string) ([]strin
 	return candidates, cobra.ShellCompDirectiveNoFileComp
 }
 
-func execHelp(cmd *cobra.Command, _ []string) error {
-	return cmd.Root().Help()
+func execHelp(cmd *cobra.Command, args []string) error {
+	topic, err := findHelpTopic(cmd.Root(), args)
+	if err != nil {
+		return err
+	}
+
+	topic.SetContext(cmd.Context())
+	topic.InitDefaultHelpFlag()
+	topic.InitDefaultVersionFlag()
+	return errz.Err(topic.Help())
+}
+
+func findHelpTopic(root *cobra.Command, args []string) (*cobra.Command, error) {
+	topic, rest, err := root.Find(args)
+	if err != nil || len(rest) != 0 {
+		return nil, errz.Errorf("unknown help topic %q", strings.Join(args, " "))
+	}
+	return topic, nil
 }
