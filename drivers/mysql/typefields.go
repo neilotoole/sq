@@ -10,7 +10,6 @@ import (
 
 	"golang.org/x/mod/semver"
 
-	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -226,6 +225,9 @@ var currentTimestampRx = regexp.MustCompile(`^CURRENT_TIMESTAMP(\(\d+\))?$`)
 // MySQL, and MariaDB before 10.2.7, store the default's raw value, which sq
 // writes as SHOW CREATE TABLE does, except that a number stays bare (see
 // mysqlDefault).
+//
+// If srv is unknown (the zero value), the server is taken to be MySQL, as
+// elsewhere in the driver; on MariaDB, a string default is then quoted again.
 func columnDefault(m *colTypeMeta, srv serverVersion) string {
 	if !m.colDefault.Valid {
 		return ""
@@ -258,7 +260,8 @@ func columnDefault(m *colTypeMeta, srv serverVersion) string {
 //     0x610062 is stored as 0x61, and a value that starts with NUL as 0x,
 //     which isn't SQL. The loaders replace such a default with its exact
 //     bytes (see needsExactBinaryDefault and setExactBinaryDefaults). Until then, or for a view's
-//     column, the stored hex stays, and a bare 0x is reported as ”.
+//     column, the stored hex stays, and a bare 0x is reported as the
+//     empty string literal.
 //   - Any other default, a string, date or time, is quoted and escaped as a
 //     string literal (see quoteLiteral). That includes a BINARY or
 //     VARBINARY value on MySQL 5.x, which stores its raw bytes.
@@ -369,7 +372,8 @@ func needsExactBinaryDefault(m *colTypeMeta, srv serverVersion) bool {
 // setExactBinaryDefaults sets the default_value of each column in cols, the
 // columns of base table tblName in the current database for which
 // needsExactBinaryDefault is true, to its default's exact bytes: as a hex
-// literal (0x61006200), or as ” if the default is empty. A BINARY column's
+// literal (0x61006200), or as the empty string literal if the default is
+// empty. A BINARY column's
 // default includes its NUL padding, as an insert of it does.
 //
 // The bytes come from the table's SHOW CREATE TABLE, read once for the
@@ -378,12 +382,14 @@ func needsExactBinaryDefault(m *colTypeMeta, srv serverVersion) bool {
 // join, which gives a row whether or not the table has any, would also read
 // them, but only for a nullable column: it's NULL for a NOT NULL one.
 //
-// If the table has been dropped since its columns were read, or a column's
-// default can't be read from the output, that column keeps the default_value
-// it has.
-func setExactBinaryDefaults(ctx context.Context, db sqlz.DB, tblName string, cols []*metadata.Column) error {
+// If SHOW CREATE TABLE fails, as it does if the table has been dropped since
+// its columns were read, or a column's default can't be read from its output,
+// the column keeps the default_value it has. The output is in the
+// connection's character set: a location that sets a charset other than
+// utf8mb4 can change the bytes of a quoted literal.
+func setExactBinaryDefaults(ctx context.Context, db sqlz.DB, tblName string, cols []*metadata.Column) {
 	if len(cols) == 0 {
-		return nil
+		return
 	}
 
 	log := lg.FromContext(ctx)
@@ -392,9 +398,13 @@ func setExactBinaryDefaults(ctx context.Context, db sqlz.DB, tblName string, col
 	if err != nil {
 		if hasErrCode(err, errNumTableNotExist) {
 			log.Debug("Table dropped before its binary defaults were read", lga.Table, tblName)
-			return nil
+			return
 		}
-		return errz.Wrapf(errw(err), "read binary column defaults of table {%s}", tblName)
+		// The exact bytes only correct the catalog's value, so a failure to
+		// read them doesn't fail the inspect.
+		log.Warn("Cannot read binary column defaults from SHOW CREATE TABLE",
+			lga.Table, tblName, lga.Err, errw(err))
+		return
 	}
 
 	for _, col := range cols {
@@ -410,18 +420,17 @@ func setExactBinaryDefaults(ctx context.Context, db sqlz.DB, tblName string, col
 		}
 		col.DefaultValue = "0x" + strings.ToUpper(hex.EncodeToString(b))
 	}
-	return nil
 }
 
 // binaryDefaultBytes returns the bytes of column col's literal default in
 // showCreate, a table's SHOW CREATE TABLE output, and false if col isn't
 // found or has no literal default. SHOW CREATE TABLE writes a BINARY or
-// VARBINARY default as a hex literal (0xFF0027) if its bytes aren't valid
+// VARBINARY default as a hex literal (0xFF0027, or x'ff0027') if its bytes aren't valid
 // in the connection's character set, and otherwise as a quoted string literal
 // ('a\0b'), whose escapes parseStringLiteral undoes.
 func binaryDefaultBytes(showCreate, col string) ([]byte, bool) {
-	def, err := extractColumnDef(showCreate, col)
-	if err != nil {
+	def, ok := showCreateColumnDef(showCreate, col)
+	if !ok {
 		return nil, false
 	}
 	// A binary column definition holds no quoted text before its DEFAULT
@@ -431,6 +440,18 @@ func binaryDefaultBytes(showCreate, col string) ([]byte, bool) {
 		return nil, false
 	}
 	lit = strings.TrimPrefix(lit, "_binary")
+	if len(lit) > 2 && (lit[0] == 'x' || lit[0] == 'X') && lit[1] == '\'' {
+		// A hex string literal, x'610062'.
+		end := strings.IndexByte(lit[2:], '\'')
+		if end < 0 {
+			return nil, false
+		}
+		b, err := hex.DecodeString(lit[2 : 2+end])
+		if err != nil {
+			return nil, false
+		}
+		return b, true
+	}
 	if rest, isHex := strings.CutPrefix(lit, "0x"); isHex {
 		end := strings.IndexFunc(rest, func(r rune) bool {
 			return !strings.ContainsRune("0123456789abcdefABCDEF", r)
@@ -445,6 +466,27 @@ func binaryDefaultBytes(showCreate, col string) ([]byte, bool) {
 		return b, true
 	}
 	return parseStringLiteral(lit)
+}
+
+// showCreateColumnDef returns column col's definition in showCreate, a
+// table's SHOW CREATE TABLE output, after the column name, and false if col
+// isn't found. SHOW CREATE TABLE quotes a name with backticks, or with double
+// quotes under the ANSI_QUOTES sql_mode, and with sql_quote_show_create off
+// leaves a name that needs no quoting bare.
+func showCreateColumnDef(showCreate, col string) (string, bool) {
+	for _, name := range []string{
+		stringz.BacktickQuote(col),
+		`"` + strings.ReplaceAll(col, `"`, `""`) + `"`,
+		col,
+	} {
+		for line := range strings.SplitSeq(showCreate, "\n") {
+			rest, ok := strings.CutPrefix(strings.TrimSpace(line), name+" ")
+			if ok {
+				return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), ",")), true
+			}
+		}
+	}
+	return "", false
 }
 
 // parseStringLiteral returns the bytes of the single-quoted MySQL string

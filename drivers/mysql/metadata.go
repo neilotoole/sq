@@ -85,7 +85,8 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string) kind.Ki
 	case "FLOAT", "DOUBLE", "DOUBLE PRECISION", "REAL":
 		knd = kind.Float
 	case "BOOL", "BOOLEAN":
-		// In practice these are not returned by the mysql driver.
+		// go-sql-driver names a signed TINYINT(1) result column BOOLEAN when
+		// the connection has tinyInt1IsBool set (see OptTinyint1As).
 		knd = kind.Bool
 	}
 
@@ -214,9 +215,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		return nil, err
 	}
 	if tblMeta.TableType == sqlz.TableTypeTable {
-		if err = setExactBinaryDefaults(ctx, db, tblMeta.Name, binDefaultCols); err != nil {
-			return nil, err
-		}
+		setExactBinaryDefaults(ctx, db, tblMeta.Name, binDefaultCols)
 	}
 
 	// For views, load only the view definition.
@@ -1064,9 +1063,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 	}
 
 	for tbl, cols := range binDefaultCols {
-		if err = setExactBinaryDefaults(ctx, db, tbl.Name, cols); err != nil {
-			return nil, err
-		}
+		setExactBinaryDefaults(ctx, db, tbl.Name, cols)
 	}
 
 	// tblMetas may contain nil elements if we failed to get the row

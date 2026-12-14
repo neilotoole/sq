@@ -31,6 +31,7 @@ func TestTinyint1As(t *testing.T) {
 	const optKey = "driver.mysql.tinyint1-as"
 	wantBool := []any{false, true, true, true, nil}
 	wantInt := []any{float64(0), float64(1), float64(2), float64(-1), nil}
+	wantUnsigned := []any{float64(0), float64(1), float64(2), float64(255), nil}
 
 	testCases := []struct {
 		name string
@@ -133,7 +134,7 @@ func TestTinyint1As(t *testing.T) {
 					require.Len(t, rows, len(wantVals))
 					for i, row := range rows {
 						require.Equal(t, wantVals[i], row["flag"], "row %d: flag", i+1)
-						require.Equal(t, wantInt[i] != nil, row["t1u"] != nil, "row %d: t1u", i+1)
+						require.Equal(t, wantUnsigned[i], row["t1u"], "row %d: t1u", i+1)
 						require.Equal(t, wantInt[i], row["t"], "row %d: t", i+1)
 					}
 				})

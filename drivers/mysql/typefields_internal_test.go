@@ -10,6 +10,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 func nullInt(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: true} }
@@ -329,6 +331,8 @@ func TestTinyInt1Bool(t *testing.T) {
 			name: "opt_overrides_loc_true", loc: loc + "?tinyInt1IsBool=true",
 			o: options.Options{optTinyint1AsKey: "int"}, want: false,
 		},
+		// go-sql-driver applies repeated parameters in turn: the last wins.
+		{name: "loc_repeated", loc: loc + "?tinyInt1IsBool=false&tinyInt1IsBool=true", want: true},
 		{
 			name: "opt_null_loc_false", loc: loc + "?tinyInt1IsBool=false",
 			o: options.Options{optTinyint1AsKey: nil}, want: false,
@@ -389,6 +393,22 @@ func TestBinaryDefaultBytes(t *testing.T) {
 	}
 }
 
+// TestBinaryDefaultBytes_quoting checks that binaryDefaultBytes finds a
+// column whose name SHOW CREATE TABLE writes in double quotes (the ANSI_QUOTES
+// sql_mode) or bare (sql_quote_show_create off). It needs no database.
+func TestBinaryDefaultBytes_quoting(t *testing.T) {
+	const ansi = "CREATE TABLE \"q1\" (\n  \"a b\" varbinary(3) DEFAULT 'a\\0b',\n" +
+		"  \"c\" varbinary(3) DEFAULT x'610062'\n)"
+	const bare = "CREATE TABLE q1 (\n  `a b` varbinary(3) DEFAULT 'a\\0b',\n  c varbinary(3) DEFAULT 0x610062\n)"
+	for _, showCreate := range []string{ansi, bare} {
+		for _, col := range []string{"a b", "c"} {
+			got, ok := binaryDefaultBytes(showCreate, col)
+			require.True(t, ok, col)
+			require.Equal(t, "a\x00b", string(got), col)
+		}
+	}
+}
+
 // TestParseStringLiteral checks the escapes parseStringLiteral reads. It
 // needs no database.
 func TestParseStringLiteral(t *testing.T) {
@@ -410,5 +430,23 @@ func TestParseStringLiteral(t *testing.T) {
 		got, ok := parseStringLiteral(tc.in)
 		require.Equal(t, tc.wantOK, ok, tc.in)
 		require.Equal(t, tc.want, string(got), tc.in)
+	}
+}
+
+// TestDoOpen_invalidTinyInt1IsBool checks that an invalid tinyInt1IsBool
+// parameter in a location fails the open with an error that doesn't hold the
+// password. It needs no database: the location fails to parse first.
+func TestDoOpen_invalidTinyInt1IsBool(t *testing.T) {
+	d := &driveri{}
+	for _, v := range []string{"maybe", "t"} {
+		src := &source.Source{
+			Handle:   "@my",
+			Type:     drivertype.MySQL,
+			Location: "mysql://sakila:p_ssW0rd@localhost:3306/sakila?tinyInt1IsBool=" + v,
+		}
+		_, _, err := d.doOpen(context.Background(), src)
+		require.Error(t, err, v)
+		require.NotContains(t, err.Error(), "p_ssW0rd", v)
+		require.Contains(t, err.Error(), "tinyInt1IsBool", v)
 	}
 }

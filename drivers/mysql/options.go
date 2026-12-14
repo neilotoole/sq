@@ -79,7 +79,10 @@ func tinyInt1Bool(loc string, o options.Options) (bool, error) {
 		// The parse error would include the location, and its password.
 		return false, errz.New("invalid source location")
 	}
-	if v := u.Query().Get(tinyInt1IsBoolParam); v != "" {
+	// go-sql-driver applies each parameter in turn, so the last of several
+	// wins.
+	if vals := u.Query()[tinyInt1IsBoolParam]; len(vals) > 0 && vals[len(vals)-1] != "" {
+		v := vals[len(vals)-1]
 		b, err := strconv.ParseBool(v)
 		if err != nil {
 			return false, errz.Errorf("invalid %s value in source location: %q", tinyInt1IsBoolParam, v)

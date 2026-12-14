@@ -755,7 +755,8 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 
 	myCfg, err := mysql.ParseDSN(driverDSN) // verify
 	if err != nil {
-		return "", errz.Wrapf(errw(err), "invalid source location: %s", driverDSN)
+		// The driver DSN, like the location, holds the password.
+		return "", errz.Wrapf(errw(err), "invalid source location %s", src.RedactedLocation())
 	}
 
 	myCfg.ParseTime = parseTime
