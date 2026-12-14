@@ -515,17 +515,20 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 - [#1485]: JSON and JSONL ingest typed a column of dates, datetimes, times or `yes`/`no` values,
   but didn't convert its values to that type, as CSV, TSV, JSONA and Excel ingest do.
   (🫡: [@emreocell](https://github.com/emreocell))
-  - A date in a layout other than `2025-01-02`, such as `Jan 2, 2025`, read back as `0001-01-01`
-    (`NULL` in text output). So did a datetime that isn't RFC 3339, such as
-    `Mon Jan  2 15:04:05 2006`. These now read back as `2025-01-02` and `2006-01-02T15:04:05Z`.
-  - A column of `yes` and `no` values (or `on`/`off`, `y`/`n`) was typed as `bool`, but every
-    query of the source then failed. The values are now stored as `true` and `false`.
+  - A date in a layout other than `2025-01-02`, such as `Jan 2, 2025`, read back as `0001-01-01`,
+    and a datetime in some other layouts, such as `Mon Jan  2 15:04:05 2006`, as
+    `0001-01-01T00:00:00Z` (both `NULL` in text output). These now read back as `2025-01-02` and
+    `2006-01-02T15:04:05Z`.
+  - A column of `yes` and `no` values (or `on`/`off`, `y`/`n`) was typed as `bool`, but a query
+    that returned the column then failed with a scan error. The values are now stored as `true` and
+    `false`.
   - ☢️ A time such as `2:30 PM` is now stored as `14:30:00`, as it already was for CSV, TSV, JSONA
     and Excel.
-  - If a value after the first `ingest.sample-size` rows changes such a column to `text`, the
-    values before it keep their converted form: `Jan 2, 2025` reads back as `2025-01-02`, and
-    `2025-01-02T10:00:00Z` as `2025-01-02 10:00:00+00:00`. A larger `ingest.sample-size` avoids
-    that.
+  - ☢️ If a value after the first
+    [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size) rows changes such a column
+    to `text`, the values before it keep their converted form: `Jan 2, 2025` reads back as
+    `2025-01-02`, and `2025-01-02T10:00:00Z` as `2025-01-02 10:00:00+00:00`. For a JSON file, these
+    values previously read back as given. A larger `ingest.sample-size` avoids that.
 - [#1487]: Quoted SLQ selectors and aliases (such as `."a\"b"` or `:"c\\d"`) now decode JSON-style
   backslash escapes instead of stripping only the outer quotes, so column and table names containing
   `"`, `\`, or Unicode escapes resolve and sort properly. The column header of a string literal
