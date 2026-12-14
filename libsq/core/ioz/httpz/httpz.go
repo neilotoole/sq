@@ -107,9 +107,9 @@ const redactMask = "xxxxx"
 // credential: a password or token in the userinfo, a token in the path,
 // or a presigned URL's signature in the query.
 //
-// If u holds an "@" (or "%40") outside its userinfo, is opaque, or has
-// no host name, RedactURL keeps only the scheme, as in "https://xxxxx",
-// and only if it's "http" or "https"; otherwise it returns "xxxxx". A
+// If u holds an "@" (or "%40") outside its userinfo, is opaque, has
+// no host name or has an invalid port, RedactURL keeps only the scheme,
+// as in "https://xxxxx". Schemes other than HTTP(S) are masked as well. A
 // password holding "/", "?" or "#" ends the authority early, so its "@"
 // lands in the path, query or fragment, and the parser takes part of the
 // password, or the username, for the host and port:
@@ -123,13 +123,23 @@ func RedactURL(u *url.URL) string {
 		return ""
 	}
 	rest := strings.ToLower(u.Host + u.Path + u.RawPath + u.RawQuery + u.Fragment + u.RawFragment)
-	if u.Opaque != "" || u.Hostname() == "" || strings.Contains(rest, "@") || strings.Contains(rest, "%40") {
+	if u.Opaque != "" || u.Hostname() == "" || hasInvalidPort(u) ||
+		strings.Contains(rest, "@") || strings.Contains(rest, "%40") {
 		if !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
 			return redactMask
 		}
 		return u.Scheme + "://" + redactMask
 	}
 	return (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
+}
+
+func hasInvalidPort(u *url.URL) bool {
+	port := u.Port()
+	if port == "" {
+		return false
+	}
+	_, err := strconv.ParseUint(port, 10, 16)
+	return err != nil
 }
 
 // RedactURLString is like RedactURL, but for a URL string. If s doesn't
@@ -153,8 +163,9 @@ func RedactURLString(s string) string {
 // Location header that doesn't parse, or a response header line that's
 // malformed. Each double-quoted part of the cause text is replaced with
 // "xxxxx", and if the text still holds a quote or "://", the whole text
-// is replaced. The masked cause still matches the original for errors.Is,
-// such as for context.DeadlineExceeded, and for a timeout check, but not
+// is replaced. An invalid numeric port can appear unquoted, so its
+// cause is replaced with a generic message. The masked cause still
+// matches the original for errors.Is and for a timeout check, but not
 // for errors.As.
 //
 // RedactURLError changes the *url.Error in place, so call it on the
@@ -168,8 +179,17 @@ func RedactURLError(err error) error {
 	if !ok || ue == nil {
 		return err
 	}
-	ue.URL = RedactURLString(ue.URL)
+	u, parseErr := url.Parse(ue.URL)
+	if parseErr != nil {
+		ue.URL = redactMask
+	} else {
+		ue.URL = RedactURL(u)
+	}
 	if ue.Err == nil {
+		return err
+	}
+	if u != nil && hasInvalidPort(u) {
+		ue.Err = &maskedCauseError{msg: "invalid port", cause: ue.Err}
 		return err
 	}
 

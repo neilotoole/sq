@@ -29,6 +29,7 @@ func TestRedactURL(t *testing.T) {
 	}{
 		{in: "https://example.com/data.csv", want: "https://example.com"},
 		{in: "HTTPS://example.com:8443/data.csv", want: "https://example.com:8443"},
+		{in: "https://example.com:999999999999999999999999/data.csv", want: "https://xxxxx"},
 		{in: "https://[::1]:8443/data.csv", want: "https://[::1]:8443"},
 		{in: "https://" + secret + "@example.com/data.csv", want: "https://example.com"},
 		{in: "https://alice:" + secret + "@example.com:8443/data.csv", want: "https://example.com:8443"},

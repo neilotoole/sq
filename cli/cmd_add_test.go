@@ -818,6 +818,66 @@ func TestCmdAdd_Placeholder_ResolveFails(t *testing.T) {
 		"error should explicitly say --skip-verify is not enough on its own")
 }
 
+func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
+	const (
+		canary   = "SqRemoteCanary1816"
+		validURL = "hTtPs://example.test/data.csv?sig=" + canary
+		badURL   = "hTtPs://example.test:badport/data.csv?sig=" + canary
+	)
+	t.Setenv("SQ_TEST_REMOTE_ADD_PROVIDED", "value")
+	for _, tc := range []struct {
+		name, loc, wantMsg string
+		args               []string
+	}{
+		{
+			name:    "parse",
+			loc:     badURL,
+			wantMsg: "parse location: invalid HTTP URL",
+		},
+		{
+			name:    "invalid_placeholder",
+			loc:     validURL + "&arg=${" + canary + "}",
+			wantMsg: "parse placeholders in remote location",
+		},
+		{
+			name:    "resolve",
+			loc:     validURL + "&arg=${unregistered:ref}",
+			wantMsg: "unknown secret scheme",
+		},
+		{
+			name:    "infer_after_resolving",
+			loc:     badURL + "&arg=${env:SQ_TEST_REMOTE_ADD_PROVIDED}",
+			wantMsg: "could not infer driver",
+			args:    []string{"--handle", "@remote"},
+		},
+		{
+			name:    "escaped_dollar",
+			loc:     badURL + "&arg=$$",
+			wantMsg: "escaped literal",
+			args:    []string{"--handle", "@remote"},
+		},
+		{
+			name:    "keyring",
+			loc:     badURL,
+			wantMsg: "requires a URL location",
+			args:    []string{"--handle", "@remote", "--driver", "csv", "--store", "keyring"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			err := tr.Exec(append([]string{"add", tc.loc}, tc.args...)...)
+			require.ErrorContains(t, err, tc.wantMsg)
+			require.Contains(t, tr.ErrOut.String(), tc.wantMsg)
+			require.Contains(t, log.String(), "EXECUTION FAILED")
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
+}
+
 // TestCmdAdd_Placeholder_SkipVerifyWithDriverWorks verifies that
 // --skip-verify combined with --driver succeeds for a placeholder
 // Location AND does NOT touch the resolver (the env var is
