@@ -151,12 +151,17 @@ func TestFiles_Ping(t *testing.T) {
 	})
 
 	t.Run("http_ok", func(t *testing.T) {
+		const query = "sig=SqRemoteCanary1816"
 		srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			require.Equal(t, http.MethodHead, r.Method)
+			if r.Method != http.MethodHead || r.URL.RawQuery != query {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(http.StatusOK)
 		}))
 		t.Cleanup(srvr.Close)
-		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+		loc := "hTtP" + strings.TrimPrefix(srvr.URL, "http") + "?" + query
+		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: loc}
 		require.NoError(t, fs.Ping(ctx, src))
 	})
 
@@ -470,8 +475,23 @@ func TestFiles_Ping_HTTP_BadRequestURL(t *testing.T) {
 	// Classified as an HTTP location, but http.NewRequestWithContext can't
 	// parse it.
 	const secret = "S3CRET"
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://\x7f/x.csv?sig=" + secret}
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "HTTP://\x7f/x.csv?sig=" + secret}
 	err := fs.Ping(ctx, src)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "ping: @remote")
 	require.NotContains(t, err.Error(), secret)
+}
+
+func TestFiles_Ping_HTTP_InvalidNumericPort(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+
+	const oversizedPort = "999999999999999999999999"
+	src := &source.Source{
+		Handle:   "@remote",
+		Type:     drivertype.CSV,
+		Location: "hTtP://127.0.0.1:" + oversizedPort + "/data.csv",
+	}
+	err := fs.Ping(ctx, src)
+	require.ErrorContains(t, err, "invalid port")
+	require.NotContains(t, err.Error(), oversizedPort)
 }

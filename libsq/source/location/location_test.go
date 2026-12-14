@@ -3,6 +3,7 @@ package location_test
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -78,6 +79,9 @@ func TestTypeOf(t *testing.T) {
 		{loc: "sqlite3:///path/to/sakila.db", want: location.TypeSQL},
 		{loc: "http://acme.com/data.csv", want: location.TypeHTTP},
 		{loc: "https://acme.com/data.csv", want: location.TypeHTTP},
+		{loc: "HTTP://acme.com/data.csv", want: location.TypeHTTP},
+		{loc: "hTtPs://acme.com/data.csv", want: location.TypeHTTP},
+		{loc: "http:data.csv", want: location.TypeFile},
 		{loc: "/path/to/data.xlsx", want: location.TypeFile},
 		{loc: "relative/data.csv", want: location.TypeFile},
 	}
@@ -87,6 +91,17 @@ func TestTypeOf(t *testing.T) {
 			require.Equal(t, tc.want, location.TypeOf(tc.loc))
 		})
 	}
+}
+
+func TestParse_HTTPInvalidPortOmitsCredentials(t *testing.T) {
+	const sig = "SqRemoteCanary1816"
+	const oversizedPort = "999999999999999999999999"
+	loc := "hTtPs://example.test:" + oversizedPort + "/data.csv?sig=" + sig
+	_, err := location.Parse(loc)
+	require.ErrorIs(t, err, strconv.ErrRange)
+	require.ErrorContains(t, err, "invalid HTTP port")
+	require.NotContains(t, err.Error(), oversizedPort)
+	require.NotContains(t, err.Error(), sig)
 }
 
 func TestType_IsURL(t *testing.T) {

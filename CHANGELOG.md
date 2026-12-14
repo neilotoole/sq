@@ -235,7 +235,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   A query whose `--arg` value is a command name, as in `sq --arg name ls '.actor'`, failed with
   `unknown flag: --arg`, because `sq` took the value for the command. It now runs.
 - [#1816]: [`sq add`](https://sq.io/docs/cmd/add) stopped exposing credentials in file detection
-  errors and logs when a connection string was mistaken for a local path.
+  errors and logs when a connection string was mistaken for a local path. `sq add` errors and
+  source logs now also omit credentials in remote file URLs. `sq` recognizes HTTP and HTTPS
+  schemes regardless of capitalization.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
