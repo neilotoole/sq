@@ -90,6 +90,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	if err != nil {
 		return "", err
 	}
+	frags.Columns = p.renderHiddenOrderCols(qm, frags.Columns)
 
 	if inner != nil {
 		inner.applyKinds(p.rc, qm.Cols)
@@ -166,6 +167,28 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
 
 	return sql, nil
+}
+
+// renderHiddenOrderCols adds sort keys carried to the next SELECT. A SELECT
+// * reading such a subquery lists its visible columns so the keys stay hidden.
+func (p *pipeline) renderHiddenOrderCols(qm *queryModel, columns string) string {
+	enquote := p.rc.Dialect.Enquote
+	if len(qm.Cols) == 0 && qm.Inner != nil && len(qm.Inner.hiddenOrderCols) > 0 {
+		names := qm.resultNames()
+		for i, name := range names {
+			names[i] = enquote(name)
+		}
+		columns = strings.Join(names, ", ")
+	}
+	if len(qm.hiddenOrderCols) == 0 {
+		return columns
+	}
+	var selected strings.Builder
+	selected.WriteString(columns)
+	for _, col := range qm.hiddenOrderCols {
+		selected.WriteString(", " + p.inputRef(col.source) + " AS " + enquote(col.name))
+	}
+	return selected.String()
 }
 
 // noMergeHint returns the optimizer hint that keeps the database from merging

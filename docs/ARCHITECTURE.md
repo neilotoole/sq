@@ -1151,11 +1151,13 @@ subquery that joins tables, that's a column that its projection selected with th
 that it selected without one could be any table's. When the subquery selects every column of a
 join, a qualifier may name the left table only, and the renderer checks that the left table has
 the column. A column that a subquery drops isn't selected, which is an error. An
-`ORDER BY` moves out of a subquery to the outer query, if the subquery selects its columns under
-any name. An outer query that is a `SELECT DISTINCT` or that aggregates must select them too, or
-group by them: a grouped outer query then sorts its groups. The moved `ORDER BY` sorts on the
-subquery's columns by name, and so does `rownum()`. The window of `rownum()` sorts on them even in
-an outer query that can't, such as a `SELECT DISTINCT` that doesn't select them
+`ORDER BY` moves out of a subquery to the outer query if the subquery selects its sort keys under
+any name. Between plain SELECTs with known output columns, the planner can carry an omitted sort
+key as a hidden SQL column. These keys are unavailable to SLQ selectors and excluded from the
+result. An outer `SELECT DISTINCT` or aggregate still needs visible sort columns, or may group by
+them. The moved `ORDER BY` sorts on the subquery's columns by name, and so does `rownum()`. The
+window of `rownum()` sorts on visible keys even in an outer query that can't, such as a
+`SELECT DISTINCT` that doesn't select them
 (`queryModel.rowNumCols`): it numbers the subquery's rows in their order.
 `group_by` and `having` group an aggregate projection: the previous one if it aggregates, else
 the next one, so `.customer_id, count | group_by(.customer_id)` stays a single `SELECT`. A
@@ -1164,9 +1166,10 @@ that projection (`alignGroupBy`): of the segments between the two, a `where` or 
 the rows before they're grouped, and a `unique`, an `order_by` or a row range applies to the
 groups, as in a single `SELECT`. Without an aggregate projection, `group_by` applies at its
 position. A `where` or an `order_by` after `unique` joins the `unique`'s `SELECT` only if it reads
-columns that the `unique` kept (`planChunk.keeps`). When an `order_by` after a bare `unique`
-names an aggregate's alias in the next projection, it sorts that projection's results. Otherwise,
-a reference to a dropped column is an error. In a `SELECT` that itself reads from a subquery, a
+columns that the `unique` kept (`planChunk.keeps`). When an `order_by` after a bare `unique` names
+an aggregate's alias in the next projection, it sorts that projection's results. It also sorts
+the aggregate's results after a plain projection whose output doesn't include the alias.
+Otherwise, a reference to a dropped column is an error. In a `SELECT` that itself reads from a subquery, a
 column is kept only by a selector that's written the same way, with or without its table and in
 the same case, since `.amount` and `.payment.amount` can be two columns of the subquery, and so
 can `.x` and `.X`. Likewise, a projection such as `.payment.amount` there can select another
@@ -1296,18 +1299,17 @@ is that column, unless it's known to be another, such as a joined table's
 (`resolver.groupsBySubqueryCol`). An ordering whose columns a later `SELECT` doesn't select can't
 reach a row range or a `rownum()` after it: that's an error, since either would otherwise take the
 rows in another order. That includes an ordering that a row range has already taken rows in: a
-subquery renders its `ORDER BY` for its own row range only. An `ORDER BY` that isn't rendered
-doesn't report a column that the query doesn't have, so the names of an `order_by` whose ordering
-doesn't move out are checked against the subquery's columns, where those are known
-(`queryModel.checkOrderNames`).
+subquery renders its `ORDER BY` for its own row range only. Before moving or dropping an
+`ORDER BY`, the planner checks table qualifiers against the original scope and validates column
+names where the subquery's columns are known (`queryModel.checkOrderNames`).
 
 `TestQuery_pipelineOrder`
 ([`libsq/query_pipeline_order_test.go`](../libsq/query_pipeline_order_test.go)) checks the
 planner against reference SQL that applies each segment in pipeline order, for generated
 pipelines that hold `unique` or a row range, or an `order_by` before a projection that swaps two
 columns' names, or that defines an alias that the `order_by` sorts on. Where a segment reads
-sorted rows as a subquery that doesn't select the sort column, it compares the results as a
-multiset, and expects the error from a row range that follows. `TestQuery_groupedJoinNames`
+sorted rows as a subquery and the sort column can't be carried forward, it compares the results as
+a multiset and expects the error from a row range that follows. `TestQuery_groupedJoinNames`
 ([`libsq/query_group_join_test.go`](../libsq/query_group_join_test.go)) does the same for the
 names of a `group_by`, a `having` and an `order_by` in a query that groups the rows of a join
 whose tables share a column name.

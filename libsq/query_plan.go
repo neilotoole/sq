@@ -906,7 +906,8 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 		seg := segs[i]
 		kind := classifySegment(seg)
 		cur := chunks[len(chunks)-1]
-		if cur.moveAggregateOrder(segs, i, kind) {
+		if aligned, moved := moveAggregateOrder(chunks, segs, i, kind); moved {
+			chunks = aligned
 			i--
 			continue
 		}
@@ -1015,28 +1016,34 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 	return asts, nil
 }
 
-// moveAggregateOrder places an order_by on a later aggregate alias after
-// that projection. The columns of a bare unique are unknown, so keeps
-// would otherwise put the order_by in the unique's SELECT.
-func (c *planChunk) moveAggregateOrder(segs []*ast.SegmentNode, i int, kind segKind) bool {
-	if kind != segOrderBy || !c.has[segUnique] || c.has[segRange] || c.has[segJoin] ||
-		c.projSeg != nil || c.inputNames != nil {
-		return false
+// moveAggregateOrder places an order_by on a later aggregate alias after that
+// projection. The order_by sorts the groups after a bare unique, or after a
+// plain projection that doesn't already expose the alias.
+func moveAggregateOrder(chunks []*planChunk, segs []*ast.SegmentNode, i int, kind segKind) ([]*planChunk, bool) {
+	c := chunks[len(chunks)-1]
+	bareUnique := c.has[segUnique] && c.projSeg == nil && c.inputNames == nil
+	plainProjection := c.readsSubquery && c.projPlain && !c.narrowed() && !c.has[segGroup]
+	if kind != segOrderBy || c.has[segRange] || c.has[segJoin] || (!bareUnique && !plainProjection) {
+		return chunks, false
 	}
 	order := segs[i]
-	next := aggregateOrderProjection(order, segs[i+1:])
+	next := aggregateOrderProjection(order, segs[i+1:], c.projNames)
 	if next < 0 {
-		return false
+		return chunks, false
 	}
 	proj := i + 1 + next
 	copy(segs[i:proj], segs[i+1:proj+1])
 	segs[proj] = order
-	return true
+	if plainProjection {
+		// The earlier projection still supplies the aggregate's inputs.
+		chunks = append(chunks, newPlanChunk(chunks))
+	}
+	return chunks, true
 }
 
 // aggregateOrderProjection returns the index of the next projection if order
-// names one of its aggregate aliases before another row boundary, or -1.
-func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNode) int {
+// names an aggregate alias that the current projection doesn't expose, or -1.
+func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNode, names map[string]bool) int {
 	ob := order.Children()[0].(*ast.OrderByNode)
 	for i, seg := range following {
 		switch classifySegment(seg) {
@@ -1044,7 +1051,7 @@ func aggregateOrderProjection(order *ast.SegmentNode, following []*ast.SegmentNo
 			continue
 		case segProject:
 			for _, term := range ob.Terms() {
-				if sel, ok := term.Selector().(*ast.ColSelectorNode); ok &&
+				if sel, ok := term.Selector().(*ast.ColSelectorNode); ok && !names[strings.ToLower(sel.ColName())] &&
 					slices.ContainsFunc(seg.Children(), func(node ast.Node) bool {
 						col, ok := node.(ast.ResultColumn)
 						return ok && col.Alias() == sel.ColName() && aggregates(col)

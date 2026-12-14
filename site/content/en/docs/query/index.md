@@ -1158,9 +1158,9 @@ JOLIE
 ```
 
 Where the row range, or [`rownum`](#rownum), is in a later `SELECT` than the `order_by`,
-the order can only reach it through segments that select the sort columns. If a segment
-between them drops one, the query is an error, rather than a range over rows in no
-particular order:
+the sort columns must reach that `SELECT`. A projection followed by a filter can keep the
+order even when its result omits a sort column. If an intervening segment prevents a sort
+column from reaching the range, the query reports an error:
 
 ```shell
 $ sq '.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]'
@@ -1234,8 +1234,8 @@ WOODY  JOLIE
 - Columns that directly follow other columns replace them, as they do in a query with no
   subquery: `.actor | .first_name, .last_name | unique | .first_name | .last_name`
   returns the last names. See [#1616](https://github.com/neilotoole/sq/issues/1616).
-- A subquery's rows keep the order of their `order_by` only through segments that select
-  its sort columns. Where a later segment drops one, as the second `unique` does in
+- A subquery's rows keep the order of their `order_by` while its sort columns can be carried
+  forward. Where a later segment drops one, as the second `unique` does in
   `.film | .title, .length | unique | order_by(.length) | .title | unique`, the rows come
   back in no particular order. If a row range or `rownum` follows, that's an error
   instead: see [Sorting](#sorting). See

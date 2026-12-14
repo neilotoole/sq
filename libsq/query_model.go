@@ -2,6 +2,7 @@ package libsq
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +37,10 @@ type queryModel struct {
 	// orderCols holds the columns of the subquery that the query sorts on,
 	// if orderFromInner or orderOutOfInner is true.
 	orderCols []render.OrderCol
+
+	// hiddenOrderCols are extra SQL result columns for carrying an order
+	// through a projection. They are outside the SLQ column scope.
+	hiddenOrderCols []hiddenOrderCol
 
 	// rowNumCols holds the columns of the subquery that the rows are ordered
 	// on, if the query can't sort on them itself, as a SELECT DISTINCT that
@@ -76,6 +81,11 @@ type queryModel struct {
 	// havingBeforeProj is true if the having precedes the projection in the
 	// pipeline: as for groupBeforeProj.
 	havingBeforeProj bool
+}
+
+type hiddenOrderCol struct {
+	name   string
+	source inputCol
 }
 
 func (qm *queryModel) String() string {
@@ -275,12 +285,56 @@ func (qm *queryModel) sortsOnInnerCols() bool {
 	return qm.orderFromInner || qm.orderOutOfInner
 }
 
-// orderResultCols returns qm's result columns that qm's ordering sorts on,
-// so that a query that reads from qm can sort on them too, or false if qm
-// doesn't select them all. Each term is resolved as qm's ORDER BY renders it
-// (see resolver.orderRef): to a result column, or to a column that qm reads,
-// which the projection must select, under any name.
-func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
+// orderResultCols returns the columns that carry qm's order to its reader.
+// When both SELECTs can carry an extra column, it retains omitted input keys
+// as hidden columns. The hidden columns are added only if every term survives.
+func (qm *queryModel) orderResultCols(carry bool) ([]render.OrderCol, bool) {
+	var addHidden func(inputCol) string
+	var hidden []hiddenOrderCol
+	names := qm.resultNames()
+	if carry && qm.canCarryHiddenOrder() && len(names) > 0 && !slices.Contains(names, "") {
+		addHidden = func(col inputCol) string {
+			for _, hc := range hidden {
+				if hc.source == col {
+					return hc.name
+				}
+			}
+			if len(hidden) == 0 {
+				// Keep the generated aliases distinct from source names too.
+				if qm.Inner != nil {
+					names = append(names, qm.Inner.resultNames()...)
+				}
+				for _, sel := range ast.NewInspector(qm.AST).FindNodes(reflect.TypeFor[ast.Selector]()) {
+					if name := selectorColName(sel); name != "" {
+						names = append(names, name)
+					}
+				}
+			}
+			names = distinctNames(append(names, "sq_order"))
+			name := names[len(names)-1]
+			hidden = append(hidden, hiddenOrderCol{name: name, source: col})
+			return name
+		}
+	}
+	cols, ok := qm.resolveOrderResultCols(addHidden)
+	if ok {
+		qm.hiddenOrderCols = hidden
+	}
+	return cols, ok
+}
+
+// canCarryHiddenOrder reports whether hidden columns can pass through this
+// SELECT without affecting a join, grouping, or deduplication.
+func (qm *queryModel) canCarryHiddenOrder() bool {
+	return qm.Distinct == nil && len(qm.Joins) == 0 && !qm.aggregates()
+}
+
+func (qm *queryModel) hasHiddenOrderCol(name string) bool {
+	return slices.ContainsFunc(qm.hiddenOrderCols, func(col hiddenOrderCol) bool { return col.name == name })
+}
+
+// resolveOrderResultCols resolves each term as the ORDER BY renders it.
+func (qm *queryModel) resolveOrderResultCols(addHidden func(inputCol) string) ([]render.OrderCol, bool) {
 	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
 	if qm.sortsOnInnerCols() {
 		for _, oc := range qm.orderCols {
@@ -288,10 +342,13 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 			// copy of the column that it does select holds the ordering too.
 			name := ""
 			for _, c := range qm.Inner.copiesOf(oc.Name) {
-				if got, ok := qm.resultColOf(c); ok {
+				if got, ok := qm.resultColOf(c); ok && !qm.Inner.hasHiddenOrderCol(c) {
 					name = got
 					break
 				}
+			}
+			if name == "" && addHidden != nil {
+				name = addHidden(inputCol{name: oc.Name})
 			}
 			if name == "" {
 				return nil, false
@@ -319,6 +376,8 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 		case refInput:
 			if i := r.resultOfInput(ref.input); i >= 0 {
 				name = r.names[i]
+			} else if addHidden != nil && (r.sc == nil || r.sc.Cols != nil) {
+				name = addHidden(ref.input)
 			}
 		case refUnknown, refName:
 			name = qm.orderColByName(r, sel, beforeProj)
@@ -336,15 +395,21 @@ func (qm *queryModel) orderResultCols() ([]render.OrderCol, bool) {
 	return cols, true
 }
 
-// checkOrderNames returns an error if qm's order_by names a column that qm
-// doesn't have: qm reads from a subquery whose columns are known, and the
-// name is none of them, nor a result column of qm. It's the error that
-// rendering qm's ORDER BY returns.
+// checkOrderNames checks the scope of ORDER BY selectors before the order is
+// moved or discarded. It checks column names when the subquery exposes them.
 func (qm *queryModel) checkOrderNames() error {
-	if qm.OrderBy == nil || qm.Inner == nil || qm.sortsOnInnerCols() {
+	if qm.OrderBy == nil || qm.sortsOnInnerCols() {
 		// An ordering that moved out of the subquery, or out of the query
 		// that its order_by is written in, names the columns of the query
 		// that it moved out of, which had them: see resolveMovedOrder.
+		return nil
+	}
+	if qm.Inner == nil {
+		for _, term := range qm.OrderBy.Terms() {
+			if sel, ok := term.Selector().(*ast.TblColSelectorNode); ok && !qm.readsTable(sel.TblName()) {
+				return errz.Errorf("invalid query: column {%s} names an unknown table", sel.Text())
+			}
+		}
 		return nil
 	}
 
@@ -836,6 +901,11 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		}
 
 		if inner := outer.Inner; inner != nil && inner.OrderBy != nil {
+			// A moved ORDER BY uses the subquery's alias. Check the original
+			// names before that loses any table qualifiers.
+			if err = inner.checkOrderNames(); err != nil {
+				return nil, err
+			}
 			// The subquery's rows are ordered, and the outer query keeps
 			// that order, if it can sort on the ordering's columns: a
 			// subquery's row order isn't kept by SQL, and a subquery without
@@ -843,29 +913,10 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 			// can't sort on them, as a SELECT DISTINCT that doesn't select
 			// them, its rownum() still numbers the subquery's rows in their
 			// order.
-			if cols, ok := inner.orderResultCols(); ok && outer.OrderBy == nil {
-				kept, keeps := outer.keptOrderCols(cols)
-				switch {
-				case keeps:
-					outer.OrderBy = inner.OrderBy
-					outer.orderFromInner = true
-					outer.orderCols = kept
-				case !outer.aggregates():
-					outer.rowNumCols = cols
-				}
+			outer.keepInnerOrder()
+			if outer.OrderBy != inner.OrderBy {
+				lostOrder = inner.OrderBy
 			}
-		}
-
-		if inner := outer.Inner; inner != nil && inner.OrderBy != nil && outer.OrderBy != inner.OrderBy {
-			// The ordering didn't move out of the subquery, whose rows have
-			// no order of their own: a subquery only renders its ORDER BY
-			// for its row range, which takes the rows in that order. An
-			// ORDER BY that isn't rendered doesn't report a column that the
-			// query doesn't have, so that's checked here.
-			if err = inner.checkOrderNames(); err != nil {
-				return nil, err
-			}
-			lostOrder = inner.OrderBy
 		}
 		switch {
 		case (outer.aggregates() && outer.GroupBy == nil) || (outer.OrderBy != nil && !outer.orderFromInner):
@@ -892,7 +943,37 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 		qm = outer
 	}
 
+	qm.discardUnusedOrderCols()
 	return qm, nil
+}
+
+// discardUnusedOrderCols removes keys that were carried toward an outer query
+// that couldn't keep the order. An inner SELECT needs them only to order a
+// row range, number rows, or export the keys to its own reader.
+func (qm *queryModel) discardUnusedOrderCols() {
+	for m := qm.Inner; m != nil && m.Inner != nil; m = m.Inner {
+		if m.Range == nil && !m.numbersRows() && len(m.hiddenOrderCols) == 0 {
+			m.Inner.hiddenOrderCols = nil
+		}
+	}
+}
+
+// keepInnerOrder keeps the subquery's ordering for the SELECT or for rownum().
+func (qm *queryModel) keepInnerOrder() {
+	if qm.OrderBy != nil {
+		return
+	}
+	cols, ok := qm.Inner.orderResultCols(qm.canCarryHiddenOrder())
+	if !ok {
+		return
+	}
+	if kept, keeps := qm.keptOrderCols(cols); keeps {
+		qm.OrderBy = qm.Inner.OrderBy
+		qm.orderFromInner = true
+		qm.orderCols = kept
+	} else if !qm.aggregates() {
+		qm.rowNumCols = cols
+	}
 }
 
 // buildSingleQueryModel creates a queryModel instance from the AST, treating

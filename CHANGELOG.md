@@ -240,8 +240,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.payment | .customer_id | unique | where(.amount > 10)`, which used to filter the payments before
   the `unique`: write the `where` before the projection instead. It also includes a projection after
   a row range that reads a column the projection before the range didn't select, such as
-  `.actor | .actor_id | .[0:3] | .last_name`, which used to return the last names. An `order_by`
-  whose columns a later segment drops before a row range or `rownum()` is also an error, as in
+  `.actor | .actor_id | .[0:3] | .last_name`, which used to return the last names. A projection
+  followed by a filter can preserve the order even when the output omits a sort column. A sort
+  column that cannot reach a later row range or `rownum()` is an error, as in
   `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`. A cross-source
   join can't follow such a subquery. In a join that follows `unique` or a row range, a column
   without a table is a column of the rows before the join, and a column of the joined table names

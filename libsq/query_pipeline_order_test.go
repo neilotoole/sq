@@ -79,11 +79,9 @@ import (
 //
 // A subquery's rows have no order of their own (#1619). The rows keep their
 // order through a subquery that selects the columns that they're sorted on.
-// A projection may drop such a column: its SELECT still sorts its rows, and
-// a segment that reads that SELECT as a subquery gets them in no order. That's
-// a where on one of the projection's aliases, after a unique or a row range,
-// and a where or a join after a row range. The test then compares the
-// results as a multiset, and expects an error from a row range that follows.
+// A projection may carry a dropped sort key as a hidden column through a
+// filter or row range. When ordering can't survive a subquery, the test
+// compares a multiset and expects an error from a later row range.
 //
 // After a unique or a row range that follows a projection, a projection may
 // select a column that the earlier one dropped: an error, which the test
@@ -720,12 +718,19 @@ func (p *orderPipeline) stepWhere(rng *rand.Rand) bool {
 	// The where reads the SELECT before it as a subquery if that SELECT has
 	// the row range, or, after a unique or a row range, if the where names
 	// an alias of its projection, or if the projection holds rownum(). If
-	// the subquery doesn't select a column that its rows are sorted on, the
-	// where's rows have no order, and a row range can't take them.
+	// subquery omits a sort key, it can carry it through the filter in a
+	// plain SELECT. The reference already carries __ord through its WHERE.
 	subquery := p.rangeHere || (p.narrowed && (c.alias || p.projRowNum))
 	if subquery && p.ordered && p.sortDropped() {
-		p.ordered, p.orderLost = false, true
+		lost := p.agg || p.joined
+		if lost {
+			p.ordered, p.orderLost = false, true
+		}
 		if !p.hasRange && rng.IntN(2) == 0 {
+			if !lost {
+				p.takeRange(0, 3)
+				return true
+			}
 			p.segs = append(p.segs, ".[0:3]")
 			p.wantErr = "can't reach the row range"
 		}
@@ -1050,14 +1055,18 @@ func (p *orderPipeline) stepRange(rng *rand.Rand) bool {
 
 	ranges := [][2]int{{0, 5}, {2, 7}, {0, 1}, {1, 30}}
 	r := ranges[rng.IntN(len(ranges))]
-	p.segs = append(p.segs, fmt.Sprintf(".[%d:%d]", r[0], r[1]))
-	p.wrap(fmt.Sprintf("SELECT * FROM ({R}) ORDER BY __ord LIMIT %d OFFSET %d", r[1]-r[0], r[0]))
+	p.takeRange(r[0], r[1])
+	return true
+}
+
+func (p *orderPipeline) takeRange(start, end int) {
+	p.segs = append(p.segs, fmt.Sprintf(".[%d:%d]", start, end))
+	p.wrap(fmt.Sprintf("SELECT * FROM ({R}) ORDER BY __ord LIMIT %d OFFSET %d", end-start, start))
 	p.hasRange, p.narrowed, p.narrowedSinceAgg = true, true, true
 	p.knownInput, p.projSinceNarrow = p.projected, false
 	p.projNonPlain, p.projRowNum = false, false
 	p.rangeHere = true
 	p.clearAliases()
-	return true
 }
 
 func (p *orderPipeline) stepUnique(rng *rand.Rand) bool {

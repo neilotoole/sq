@@ -480,11 +480,15 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.film_id} doesn't name its table, in a join after unique or a row range",
 		},
 		{
-			// The subquery doesn't select the order_by column, so its rows
-			// have no order for rownum() to number them in.
-			name:            "range-project-rownum",
-			in:              `@sakila | .actor | order_by(.actor_id) | .[2:5] | .first_name | rownum(), .first_name`,
-			wantErrContains: "can't reach {rownum()}",
+			// The subquery carries the omitted sort key into the rownum window.
+			name:         "range-project-rownum",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[2:5] | .first_name | rownum(), .first_name`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "ED"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "JENNIFER"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "JOHNNY"),
+			},
 		},
 		{
 			// As above, but the subquery selects the order_by column.
@@ -1917,6 +1921,44 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.bogus.first_name} isn't selected by the subquery",
 		},
 		{
+			name:            "unique-order-by-unknown-table-moved-out-of-first-select",
+			in:              `@sakila | .actor | .first_name | unique | order_by(.bogus.first_name-) | .first_name:f | .[0:5]`,
+			wantErrContains: "column {.bogus.first_name} names an unknown table",
+		},
+		{
+			name:         "unique-order-by-table-alias-moved-out-of-first-select",
+			in:           `@sakila | .actor:a | .first_name | unique | order_by(.a.first_name-) | .first_name:f | .[0:5]`,
+			wantRecCount: 5,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "ZERO"), assertSinkCellString(1, 0, "WOODY")},
+		},
+		{
+			name:         "unique-order-by-hidden-key-through-where",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | order_by(.actor_id-) | .actor_id+0:id, .first_name:fn | where(.fn != "ZZZ")`,
+			wantRecCount: 200,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(199, 0, "1"),
+				func(tb testing.TB, sink *testh.RecordSink) {
+					tb.Helper()
+					require.Len(tb, sink.Recs[0], 2)
+				},
+			},
+		},
+		{
+			// Keep the visible alias and the original order when the WHERE
+			// reads the projection of the ranged rows.
+			name:         "unique-order-by-hidden-key-keeps-user-alias-through-range",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | order_by(.actor_id-) | .first_name:sq_order | .[0:5] | where(.sq_order != "MARY")`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "THORA"), assertSinkCellString(1, 0, "JULIA"),
+				assertSinkCellString(2, 0, "REESE"), assertSinkCellString(3, 0, "BELA"),
+				func(tb testing.TB, sink *testh.RecordSink) {
+					tb.Helper()
+					require.Len(tb, sink.Recs[0], 1)
+				},
+			},
+		},
+		{
 			// A join that follows a unique selects every column of the subquery and
 			// of the joined table, unless a projection follows it. A query can't
 			// read those as a subquery: two of them can share a name. So the join
@@ -1955,6 +1997,15 @@ func TestQuery_subquery(t *testing.T) {
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "148"), assertSinkCellString(1, 0, "526"), assertSinkCellString(2, 0, "144"),
+			},
+		},
+		{
+			name:         "unique-projection-order-by-later-aggregate-alias",
+			in:           `@sakila | .payment | unique | .payment.staff_id | order_by(.n, .staff_id) | .staff_id, count:n | group_by(.payment.staff_id)`,
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "7992"),
+				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "8057"),
 			},
 		},
 		{
