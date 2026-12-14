@@ -11,7 +11,7 @@
 
 - [`ARCHITECTURE.md`](./ARCHITECTURE.md): Mermaid ERD of the core types
   (`Source`, `Driver`, `Grip`, `Registry`, `RecordWriter`, etc.) and how they
-  fit together, plus SQL dialects, the type system, and an extension guide.
+  fit together, plus SQL dialects, the type system, and adding a new `Kind`.
 - [`DRIVERS.md`](./DRIVERS.md): driver development guide (package structure,
   type mapping, dialect configuration, test handles, the
   [driver ship checklist](./DRIVERS.md#driver-ship-checklist), and the
