@@ -5121,6 +5121,24 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "199"), assertSinkCellString(1, 0, "200")},
 		},
 		{
+			// The order_by binds to the projection before the join.
+			name:         "unique-duplicate-input-order-before-join",
+			in:           `@sakila | .actor | .actor_id:k, .actor_id | unique | .actor.actor_id | order_by(.actor_id-) | join(.customer:c, .actor.actor_id == .c.customer_id) | .actor.actor_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// The two filters read different projections and need separate SELECTs.
+			name:         "unique-duplicate-input-filters-around-projection",
+			in:           `@sakila | .actor | .actor_id:k, .actor_id | unique | where(.k > 196) | .actor.actor_id | where(.actor_id < 200) | order_by(.actor_id)`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "197"), assertSinkCellString(1, 0, "198"), assertSinkCellString(2, 0, "199"),
+			},
+		},
+		{
 			// The last projection's first_name is the column that the one before
 			// it selected with its table, so it reads that one's rows.
 			name:         "join-range-projection-with-table-projection-same-col",

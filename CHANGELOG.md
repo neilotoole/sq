@@ -269,10 +269,6 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
   MariaDB and SQL Server also reject such a subquery, because of the join's duplicate column names.
   A qualified selector of the first table must name a column of that table.
-- [#1881]: Fixed four cases where the SLQ planner rejected valid joins. After a row range,
-  a projection can replace earlier projections that renamed a column, used different casing,
-  or referenced a column the query no longer needs. After `unique`, selecting a column both
-  under its own name and under an alias no longer makes a filter on that column ambiguous.
 - [#1653]: SLQ `rownum()` didn't follow an `order_by` on a result column's alias. For example,
   `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
   SQLite, and failed on Postgres, SQL Server and Oracle. The rows are now numbered in the order of
@@ -2673,7 +2669,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1841]: https://github.com/neilotoole/sq/issues/1841
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1847]: https://github.com/neilotoole/sq/pull/1847
-[#1881]: https://github.com/neilotoole/sq/issues/1881
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
