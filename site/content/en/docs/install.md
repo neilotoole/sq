@@ -195,49 +195,21 @@ $ kubectl exec -it sq-shell -- zsh
 
 ## Build from source
 
-To build `sq` from a clone, use `make install`. It passes the SQLite build tags and stamps
-the binary's version at link time. For a ready-to-run build, use a package manager or a
-[release binary](#binaries).
-
-The Go DuckDB driver bundles libraries for macOS and Linux on amd64 and arm64, and for Windows
-on amd64. Other targets, including Windows ARM64, need
-[explicit DuckDB linking](https://github.com/duckdb/duckdb-go/blob/v2.20001.0/README.md#linking-duckdb).
-
-Requirements:
-
-- [Go](https://go.dev/dl/), at the version named in
-  [`go.mod`](https://github.com/neilotoole/sq/blob/master/go.mod) or later.
-- CGo enabled (`go env CGO_ENABLED` should print `1`) and a C toolchain.
-  - On macOS, install the Xcode Command Line Tools (`xcode-select --install`).
-  - On Linux, install `gcc` and the `libstdc++` development files (`build-essential` on Debian
-    and Ubuntu). Use glibc compatible with the bundled DuckDB library on both the build and
-    runtime systems.
-  - On Windows x64, install `mingw-w64-ucrt-x86_64-gcc` and build in the
-    [MSYS2 UCRT64 shell](https://www.msys2.org/docs/environments/).
-- Git, GNU Make, and standard shell tools such as `grep` and `sed`.
-- A full clone, with tags. The build takes its version from the nearest release tag. If no release
-  tag is reachable from the checked-out commit, as in a clone made with `--no-tags` or a shallow
-  clone that stops before the last release tag, the build reports `v0.0.0-dev`.
+Install Go, Git, GNU Make, and a C toolchain with CGo enabled. See the
+[build prerequisites](https://github.com/neilotoole/sq/blob/master/docs/DEVELOPER.md#build-prerequisites)
+for platform setup.
 
 ```shell
 git clone https://github.com/neilotoole/sq && cd sq && make install
 ```
 
-`make install` installs `sq` into the Go bin dir (`GOBIN`, or `GOPATH/bin`). To build without
-installing, use `make build`, which writes the binary to `dist/sq`.
-
-A build from source doesn't install [shell completion](#shell-completion); set it up yourself.
+`make install` puts `sq` in the Go bin directory (`GOBIN` or `GOPATH/bin`). To build without
+installing, use `make build`, which writes `dist/sq`.
 
 ### Why not `go install ...@latest`?
 
-`go install github.com/neilotoole/sq@latest` uses Go's default build settings.
-
-- It skips `sq`'s SQLite build tags. Reading FTS5 tables or running [`sq inspect`](/docs/inspect)
-  on a database containing them can fail with `no such module: fts5`. SQLite math functions such as
-  `sqrt` are also unavailable.
-- `sq version` reports `v0.0.0-dev` and shows an update notice whenever it finds a published version.
-- With `CGO_ENABLED=0`, or with no C compiler, it doesn't build at all, because the DuckDB and
-  SQLite drivers need CGo.
+A plain `go install github.com/neilotoole/sq@latest` omits the SQLite build tags that enable
+FTS5 and math functions such as `sqrt`. The resulting binary reports version `v0.0.0-dev`.
 
 ## Agent Skills
 
