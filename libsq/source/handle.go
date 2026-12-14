@@ -187,6 +187,10 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 		return finalizeSuggestedHandle(coll, name), nil
 	}
 
+	if hasAmbiguousUserinfo(loc) {
+		return "", errz.New("URL may contain an unescaped password")
+	}
+
 	locFields, err := location.Parse(loc)
 	if err != nil && strings.Contains(loc, "${") {
 		// net/url rejects the braces of a ${scheme:path} placeholder in
@@ -236,6 +240,28 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	}
 
 	return finalizeSuggestedHandle(coll, name), nil
+}
+
+// hasAmbiguousUserinfo reports whether a URL's apparent host:port could be
+// user:password. An unescaped '/', '?' or '#' in the password can put the
+// rest of it in the name used for the handle, with the '@' somewhere after it.
+func hasAmbiguousUserinfo(loc string) bool {
+	scheme, rest, ok := strings.Cut(loc, "://")
+	if !ok || scheme == "sqlite3" || scheme == "duckdb" {
+		return false
+	}
+
+	// Ignore delimiters inside a password placeholder such as ${file:/dir/pw}.
+	if strings.Contains(rest, "${") {
+		if masked, err := secret.ReplaceRefs(rest, func(int, secret.Ref) string { return "x" }); err == nil {
+			rest = masked
+		}
+	}
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 || !strings.Contains(rest[:end], ":") {
+		return false
+	}
+	return strings.Contains(rest[end:], "@") || strings.Contains(rest[end:], "%40")
 }
 
 // finalizeSuggestedHandle takes a raw name and produces the final

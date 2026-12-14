@@ -233,6 +233,22 @@ var suggestHandleTests = []struct {
 	taken []string
 }{
 	{
+		loc:  "/path/to/actor@home.csv",
+		want: "@actor_home",
+	},
+	{
+		loc:  "https://example.test/actor@home.csv",
+		want: "@actor_home",
+	},
+	{
+		loc:  "https://alice:pass%2Fword@example.test:8443/actor.csv",
+		want: "@actor",
+	},
+	{
+		loc:  "postgres://alice:${file:/dir/pw}@db.test/sakila",
+		want: "@sakila",
+	},
+	{
 		typ:  drivertype.CSV,
 		loc:  "/path/to/actor.csv",
 		want: "@actor",
@@ -353,6 +369,21 @@ func TestSuggestHandle(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
+	}
+}
+
+func TestSuggestHandle_AmbiguousUserinfo(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	for _, loc := range []string{
+		"http://alice:1234/" + canary + "@host.csv",
+		"hTtPs://alice:1234/" + canary + "%40host.csv",
+		"https://alice:1234/" + canary + "?arg@host.csv",
+		"postgres://alice:1234/" + canary + "#tail@db.test/sakila",
+	} {
+		handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, loc)
+		require.ErrorContains(t, err, "unescaped password")
+		require.NotContains(t, err.Error(), canary)
+		require.Empty(t, handle)
 	}
 }
 

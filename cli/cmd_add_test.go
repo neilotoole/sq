@@ -1128,6 +1128,28 @@ func TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape(t *testing.T) {
 		"detection failure must explain the '$$' interpretation")
 }
 
+func TestCmdAdd_AmbiguousURLRequiresHandle(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	var log bytes.Buffer
+	ctx := lg.NewContext(context.Background(),
+		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	tr := testrun.New(ctx, t, nil)
+	err := tr.Exec("add", "--skip-verify", "http://alice:1234/"+canary+"@host.csv")
+	require.ErrorContains(t, err, "--handle")
+	require.Empty(t, tr.Run.Config.Collection.Handles())
+	require.Contains(t, tr.ErrOut.String(), "--handle")
+	require.Contains(t, log.String(), "EXECUTION FAILED")
+	require.NotContains(t, tr.Out.String(), canary)
+	require.NotContains(t, tr.ErrOut.String(), canary)
+	require.NotContains(t, log.String(), canary)
+
+	// A legitimate URL with the same ambiguity still works with an explicit handle.
+	tr = testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("add", "--skip-verify", "--handle", "@reports",
+		"https://example.test:8443/report@home.csv"))
+	require.Equal(t, []string{"@reports"}, tr.Run.Config.Collection.Handles())
+}
+
 func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 	const canary = "SqAddCanary1561"
 
