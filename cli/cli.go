@@ -20,7 +20,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -31,6 +30,7 @@ import (
 
 	"github.com/c2h5oh/datasize"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/flag"
@@ -157,48 +157,25 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 			rootCmd.SetArgs(effectiveArgs)
 		}
 	default:
-		var cmd *cobra.Command
-		cmd, err = findCommand(rootCmd, args)
-		if err != nil {
-			// This err will be the "unknown command" error.
-			// cobra still returns cmd though. It should be
-			// the root cmd.
-			if cmd == nil || cmd.Name() != rootCmd.Name() {
-				lg.WarnIfCloseError(log, "Problem closing run", ru)
-				// Not sure if this can happen anymore? Can prob delete?
-				panic(fmt.Sprintf("bad cobra cmd state: %v", cmd))
-			}
+		cmd, findErr := findCommand(rootCmd, args)
+		if findErr != nil && cmd != rootCmd {
+			lg.WarnIfCloseError(log, "Problem closing run", ru)
+			return findErr
+		}
 
-			// If we have args [sq, arg1, arg2] then we redirect
-			// to the "slq" command by modifying args to
-			// look like: [query, arg1, arg2] -- noting that SetArgs
-			// doesn't want the first args element.
-			effectiveArgs := append([]string{"slq"}, args...)
-			if effectiveArgs, err = preprocessFlagArgVars(effectiveArgs); err != nil {
+		// An unknown command at the root is a query, as are args that
+		// select the root itself. Both forms of slq need the same
+		// --arg preprocessing before cobra parses the flags.
+		if cmd == rootCmd || cmd.Name() == "slq" {
+			if cmd == rootCmd {
+				args = append([]string{"slq"}, args...)
+			}
+			if args, err = preprocessFlagArgVars(cmd, args); err != nil {
 				lg.WarnIfCloseError(log, "Problem closing run", ru)
 				return err
 			}
-			rootCmd.SetArgs(effectiveArgs)
-		} else {
-			if cmd.Name() == rootCmd.Name() {
-				// Not sure why we have two paths to this, but it appears
-				// that we've found the root cmd again, so again
-				// we redirect to "slq" cmd.
-				effectiveArgs := append([]string{"slq"}, args...)
-				if effectiveArgs, err = preprocessFlagArgVars(effectiveArgs); err != nil {
-					lg.WarnIfCloseError(log, "Problem closing run", ru)
-					return err
-				}
-				rootCmd.SetArgs(effectiveArgs)
-			} else {
-				// It's just a normal command like "sq ls" or such.
-
-				// Explicitly set the args on rootCmd as this makes
-				// cobra happy when this func is executed via tests.
-				// Haven't explored the reason why.
-				rootCmd.SetArgs(args)
-			}
 		}
+		rootCmd.SetArgs(args)
 	}
 
 	rootCmd.SetContext(ctx)
@@ -377,44 +354,52 @@ func isChildCmdCompletion(root *cobra.Command, args []string) bool {
 // for any other arg, including "--", a flag that only the query command
 // accepts, such as "--json" or "--arg", and a positional arg.
 func onlyGlobalFlags(root *cobra.Command, args []string) bool {
-	flags := root.PersistentFlags()
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		switch {
-		case arg == "--", !strings.HasPrefix(arg, "-"), arg == "-":
+	for i := 0; i < len(args); {
+		n := flagArgCount(root.PersistentFlags(), args[i])
+		if n == 0 {
 			return false
-		case strings.HasPrefix(arg, "--"):
-			name, _, hasVal := strings.Cut(arg[2:], "=")
-			f := flags.Lookup(name)
+		}
+		i += n
+	}
+	return true
+}
+
+// flagArgCount returns the number of args a recognized flag consumes,
+// including the flag itself, or zero for an unknown flag or a positional arg.
+func flagArgCount(flags *pflag.FlagSet, arg string) int {
+	switch {
+	case arg == "--", !strings.HasPrefix(arg, "-"), arg == "-":
+		return 0
+	case strings.HasPrefix(arg, "--"):
+		name, _, hasVal := strings.Cut(arg[2:], "=")
+		f := flags.Lookup(name)
+		if f == nil {
+			return 0
+		}
+		if !hasVal && f.NoOptDefVal == "" {
+			return 2
+		}
+	default:
+		// A shorthand can take the rest of the arg as its value (-oFILE),
+		// or the next arg if it ends the group (-Mo FILE).
+		shorthands := arg[1:]
+		for j := range len(shorthands) {
+			f := flags.ShorthandLookup(shorthands[j : j+1])
 			if f == nil {
-				return false
+				return 0
 			}
-			if !hasVal && f.NoOptDefVal == "" {
-				i++ // Skip the flag's value.
+			if j+1 < len(shorthands) && shorthands[j+1] == '=' {
+				return 1
 			}
-		default:
-			// One or more shorthand flags, as in "-v" or "-vM". If one of
-			// them takes a value, the rest of the arg is the value, or if
-			// it's the last, the next arg is.
-			shorthands := arg[1:]
-			for j := range len(shorthands) {
-				f := flags.ShorthandLookup(shorthands[j : j+1])
-				if f == nil {
-					return false
+			if f.NoOptDefVal == "" {
+				if j == len(shorthands)-1 {
+					return 2
 				}
-				if j+1 < len(shorthands) && shorthands[j+1] == '=' {
-					break // The value is attached, as in "-M=false".
-				}
-				if f.NoOptDefVal == "" {
-					if j == len(shorthands)-1 {
-						i++ // Skip the flag's value.
-					}
-					break
-				}
+				return 1
 			}
 		}
 	}
-	return true
+	return 1
 }
 
 // findCommand returns the command that args invoke, which is root if args

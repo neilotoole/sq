@@ -468,6 +468,42 @@ func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
 	})
 }
 
+func TestCmdSLQ_ExplicitFlagArg(t *testing.T) {
+	t.Parallel()
+
+	const query = ".actor | where(.first_name == $first && .last_name == $last) | .actor_id"
+	for name, args := range map[string][]string{
+		"before": {"--arg", "first", "PENELOPE", "--arg", "last", "GUINESS", query},
+		"after":  {query, "--arg", "first", "PENELOPE", "--arg", "last", "GUINESS"},
+		"mixed":  {"--arg", "first:PENELOPE", query, "--arg", "last", "GUINESS"},
+		"equals": {"--arg=first:PENELOPE", "--arg=last:GUINESS", query},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3)).Hush()
+			require.NoError(t, tr.Exec(append([]string{"slq", "--csv", "--no-header"}, args...)...))
+			require.Equal(t, [][]string{{"1"}}, tr.BindCSV())
+		})
+	}
+
+	t.Run("missing_value", func(t *testing.T) {
+		t.Parallel()
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		require.ErrorContains(t, tr.Exec("slq", query, "--arg", "first"), "--arg key value")
+	})
+}
+
+func TestCmdSLQ_FlagArgAfterDoubleDash(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"--json"}, {"slq", "--json"}} {
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		require.NoError(t, tr.Exec(append(args, "--", `"a`, "--arg", `b"`)...))
+		require.Contains(t, tr.OutString(), `"a --arg b"`)
+	}
+}
+
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -494,6 +530,16 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 			name: "non-arg flag with value",
 			in:   []string{"--json", "true", ".actor"},
 			want: []string{"--json", "true", ".actor"},
+		},
+		{
+			name: "arg as output file",
+			in:   []string{"-o", "--arg", "--arg", "name", "TOM", ".actor"},
+			want: []string{"-o", "--arg", "--arg", "name:TOM", ".actor"},
+		},
+		{
+			name: "double dash as flag value",
+			in:   []string{"--output", "--", "--arg", "name", "TOM", ".actor"},
+			want: []string{"--output", "--", "--arg", "name:TOM", ".actor"},
 		},
 		{
 			name: "single arg flag",

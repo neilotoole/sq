@@ -189,6 +189,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [`sq slq`](https://sq.io/docs/cmd/sq) now accepts `--arg name TOM` before or after a query,
+  just as `sq` does when you omit `slq`. Previously it failed with `invalid --arg value`.
+  Both forms treat `--arg` after `--` as query text.
 - [#698]: `sq add` without `--handle` failed with `unable to suggest a handle` for a location whose
   password is a `${...}` placeholder, such as `postgres://alice:${env:PGPASS}@localhost/sakila`. It
   now suggests a handle, as it does for a literal password.

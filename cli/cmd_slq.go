@@ -538,53 +538,43 @@ func extractFlagArgsValues(cmd *cobra.Command) (map[string]string, error) {
 	return mArgs, nil
 }
 
-// preprocessFlagArgVars is a hack to support the predefined
-// variables "--arg" mechanism. We implement the mechanism in alignment
-// with how jq does it: "--arg name value".
-// See: https://jqlang.github.io/jq/manual/v1.6/
-//
-// For example:
-//
-//	sq --arg first TOM --arg last MIRANDA '.actor | .first_name == $first && .last_name == $last'
-//
-// However, cobra (or rather, pflag) doesn't support this type of flag input.
-// So, we have a hack. In the example above, the two elements "first" and "TOM"
-// are concatenated into a single flag value "first:TOM". Thus, the returned
-// slice will be shorter.
-//
-// This function needs to be called before cobra/pflag starts processing
-// the program args.
-//
-// Any code making use of flagArg will need to deconstruct the flag value.
-// Specifically, that means extractFlagArgsValues.
-func preprocessFlagArgVars(args []string) ([]string, error) {
+// preprocessFlagArgVars rewrites "--arg name value" as "--arg name:value"
+// before cobra parses the query flags. cmd is the root command for an
+// implicit query, or slq when the user named it explicitly.
+func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) {
 	const flg = "--" + flag.Arg
-
-	if len(args) == 0 {
-		return args, nil
-	}
-
 	if !slices.Contains(args, flg) {
 		return args, nil
 	}
 
 	rez := make([]string, 0, len(args))
+	for i := 0; i < len(args); {
+		switch args[i] {
+		case "--":
+			return append(rez, args[i:]...), nil
+		case flg:
+			// Explicit slq has always accepted the single value "key:value".
+			if cmd.Name() == "slq" && i+1 < len(args) && strings.Contains(args[i+1], ":") {
+				rez = append(rez, args[i:i+2]...)
+				i += 2
+				continue
+			}
 
-	var i int
-	for i = 0; i < len(args); {
-		if args[i] == flg {
 			val, err := extractFlagArgsSingleArg(args[i:])
 			if err != nil {
 				return nil, err
 			}
-			rez = append(rez, flg)
-			rez = append(rez, val)
+			rez = append(rez, flg, val)
 			i += 3
-			continue
+		default:
+			// Another flag's value can itself be "--arg" or "--".
+			n := 1
+			if i+1 < len(args) && flagArgCount(cmd.Flags(), args[i]) == 2 {
+				n++
+			}
+			rez = append(rez, args[i:i+n]...)
+			i += n
 		}
-
-		rez = append(rez, args[i])
-		i++
 	}
 
 	return rez, nil

@@ -5,13 +5,17 @@ package cli
 var (
 	DoCompleteAddLocationFile = locCompListFiles
 	IsDefiniteFilePath        = isDefiniteFilePath
-	PreprocessFlagArgVars     = preprocessFlagArgVars
 	LastHandlePart            = lastHandlePart
 	RenderSQLSupportsFormat   = renderSQLSupportsFormat
 	ErrBinaryFormatToTerminal = errBinaryFormatToTerminal
 	FilterToAdvertisedParams  = filterToAdvertisedParams
 	HumanizeError             = humanizeError
 )
+
+// PreprocessFlagArgVars preprocesses the flags of an implicit SLQ query.
+func PreprocessFlagArgVars(args []string) ([]string, error) {
+	return preprocessFlagArgVars(newRootCmd(), args)
+}
 
 // The legacy parsedLoc/plocStage parser was removed when
 // completeAddLocation was rewritten on top of the LocationShape
