@@ -1836,8 +1836,8 @@ rn  actor_id
 3   5
 ```
 
-When `rownum()` runs in a subquery, an `order_by` in the outer query sorts
-the rows after they've been numbered.
+When `rownum()` runs in a [subquery](#subqueries), an `order_by` in the outer
+query sorts the rows after they've been numbered.
 
 Keep these limitations in mind when numbering rows.
 

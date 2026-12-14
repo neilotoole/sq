@@ -335,7 +335,8 @@ func TestQuery_subquery(t *testing.T) {
 		},
 		{
 			// With its own order_by, the subquery numbers rows by the column
-			// behind the alias. MySQL uses a session variable instead (#1652).
+			// behind the alias. This guards the inner window, which #1667 left
+			// unchanged. MySQL uses a session variable instead (#1652).
 			name: "rownum-range-inner-order",
 			in:   `@sakila | .actor | rownum():rn, .actor_id:id | order_by(.id-) | .[0:5] | where(.id > 197)`,
 			onlyFor: []drivertype.Type{
