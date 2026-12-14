@@ -55,6 +55,9 @@ CREATE TABLE coltypes (
   col_decimal_5_2 DECIMAL(5,2) NOT NULL,
   col_decimal_5_2_n DECIMAL(5,2) NULL,
   col_decimal_5_2_d DECIMAL(5,2) DEFAULT 999.99 NOT NULL,
+  col_decimal_5_0 DECIMAL(5,0) NOT NULL,
+  col_decimal_5_0_n DECIMAL(5,0) NULL,
+  col_decimal_5_0_d DECIMAL(5,0) DEFAULT 99999 NOT NULL,
   col_varchar VARCHAR NOT NULL,
   col_varchar_n VARCHAR NULL,
   col_varchar_d VARCHAR DEFAULT 'seven' NOT NULL,
@@ -106,6 +109,9 @@ CREATE TABLE coltypes (
   col_integer_list INTEGER[] NOT NULL,
   col_integer_list_n INTEGER[] NULL,
   col_integer_list_d INTEGER[] DEFAULT [1, 7] NOT NULL,
+  col_decimal_list DECIMAL(5,2)[] NOT NULL,
+  col_decimal_list_n DECIMAL(5,2)[] NULL,
+  col_decimal_list_d DECIMAL(5,2)[] DEFAULT [1.25, 7.75] NOT NULL,
   col_float_array_3 FLOAT[3] NOT NULL,
   col_float_array_3_n FLOAT[3] NULL,
   col_float_array_3_d FLOAT[3] DEFAULT [1, 2, 3]::FLOAT[3] NOT NULL,
@@ -124,6 +130,10 @@ CREATE TABLE coltypes (
   col_expr_random_d DOUBLE DEFAULT random() NOT NULL,
   col_expr_seven_d INTEGER DEFAULT (1 + 6) NOT NULL,
   col_expr_lower_d VARCHAR DEFAULT lower('SEVEN') NOT NULL,
+  col_expr_empty_d VARCHAR DEFAULT '' NOT NULL,
+  col_expr_quote_d VARCHAR DEFAULT 'it''s' NOT NULL,
+  col_expr_backslash_d VARCHAR DEFAULT 'a\b' NOT NULL,
+  col_expr_cast_d INTEGER DEFAULT '7'::INTEGER NOT NULL,
   col_gen_int_g INTEGER GENERATED ALWAYS AS (row_id * 2) VIRTUAL,
   col_gen_text_g VARCHAR GENERATED ALWAYS AS ('g' || row_id) VIRTUAL,
   col_coll_nocase VARCHAR COLLATE NOCASE NOT NULL,
@@ -163,6 +173,8 @@ INSERT INTO coltypes (
   col_decimal_n,
   col_decimal_5_2,
   col_decimal_5_2_n,
+  col_decimal_5_0,
+  col_decimal_5_0_n,
   col_varchar,
   col_varchar_n,
   col_varchar_16,
@@ -197,6 +209,8 @@ INSERT INTO coltypes (
   col_enum_n,
   col_integer_list,
   col_integer_list_n,
+  col_decimal_list,
+  col_decimal_list_n,
   col_float_array_3,
   col_float_array_3_n,
   col_struct,
@@ -268,6 +282,10 @@ INSERT INTO coltypes (
   0,
   -- col_decimal_5_2_n
   0,
+  -- col_decimal_5_0
+  0,
+  -- col_decimal_5_0_n
+  0,
   -- col_varchar
   '',
   -- col_varchar_n
@@ -336,6 +354,10 @@ INSERT INTO coltypes (
   []::INTEGER[],
   -- col_integer_list_n
   []::INTEGER[],
+  -- col_decimal_list
+  []::DECIMAL(5,2)[],
+  -- col_decimal_list_n
+  []::DECIMAL(5,2)[],
   -- col_float_array_3
   [0, 0, 0]::FLOAT[3],
   -- col_float_array_3_n
@@ -386,6 +408,8 @@ INSERT INTO coltypes (
   col_decimal_n,
   col_decimal_5_2,
   col_decimal_5_2_n,
+  col_decimal_5_0,
+  col_decimal_5_0_n,
   col_varchar,
   col_varchar_n,
   col_varchar_16,
@@ -420,6 +444,8 @@ INSERT INTO coltypes (
   col_enum_n,
   col_integer_list,
   col_integer_list_n,
+  col_decimal_list,
+  col_decimal_list_n,
   col_float_array_3,
   col_float_array_3_n,
   col_struct,
@@ -491,6 +517,10 @@ INSERT INTO coltypes (
   999.99,
   -- col_decimal_5_2_n
   999.99,
+  -- col_decimal_5_0
+  99999,
+  -- col_decimal_5_0_n
+  99999,
   -- col_varchar
   'seven',
   -- col_varchar_n
@@ -559,6 +589,10 @@ INSERT INTO coltypes (
   [1, 7],
   -- col_integer_list_n
   [1, 7],
+  -- col_decimal_list
+  [1.25, 7.75],
+  -- col_decimal_list_n
+  [1.25, 7.75],
   -- col_float_array_3
   [1, 2, 3]::FLOAT[3],
   -- col_float_array_3_n
@@ -609,6 +643,8 @@ INSERT INTO coltypes (
   col_decimal_n,
   col_decimal_5_2,
   col_decimal_5_2_n,
+  col_decimal_5_0,
+  col_decimal_5_0_n,
   col_varchar,
   col_varchar_n,
   col_varchar_16,
@@ -643,6 +679,8 @@ INSERT INTO coltypes (
   col_enum_n,
   col_integer_list,
   col_integer_list_n,
+  col_decimal_list,
+  col_decimal_list_n,
   col_float_array_3,
   col_float_array_3_n,
   col_struct,
@@ -714,6 +752,10 @@ INSERT INTO coltypes (
   999.99,
   -- col_decimal_5_2_n
   NULL,
+  -- col_decimal_5_0
+  99999,
+  -- col_decimal_5_0_n
+  NULL,
   -- col_varchar
   'seven',
   -- col_varchar_n
@@ -781,6 +823,10 @@ INSERT INTO coltypes (
   -- col_integer_list
   [1, 7],
   -- col_integer_list_n
+  NULL,
+  -- col_decimal_list
+  [1.25, 7.75],
+  -- col_decimal_list_n
   NULL,
   -- col_float_array_3
   [1, 2, 3]::FLOAT[3],
