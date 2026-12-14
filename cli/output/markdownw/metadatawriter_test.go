@@ -784,6 +784,45 @@ func TestMetadataWriter_tocAnchorTrimmedName(t *testing.T) {
 	}
 }
 
+// TestMetadataWriter_tocAnchorGitHubRules verifies that each TOC link goes to
+// its table's heading under GitHub's anchor rules (github-slugger): letters
+// and digits in any script are kept, and a heading whose anchor an earlier
+// heading already took, including the headings sq writes itself, gets "-1",
+// "-2" and so on, in document order.
+func TestMetadataWriter_tocAnchorGitHubRules(t *testing.T) {
+	names := []string{"Café", "Users", "users", "tables", "日本", "users-1"}
+	tables := make([]*metadata.Table, len(names))
+	for i, name := range names {
+		tables[i] = &metadata.Table{
+			Name: name, TableType: "table",
+			Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+		}
+	}
+	src := &metadata.Source{
+		Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+		Schema: "main", TableCount: int64(len(tables)), Tables: tables,
+	}
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.SourceMetadata(src, true))
+
+	// Headings in document order, with the anchors GitHub gives them:
+	//   # `@test`                        test
+	//   ## Entity Relationship Diagram   entity-relationship-diagram
+	//   ## Tables                        tables
+	//   ### `Café`                       café
+	//   #### Entity Relationship Diagram entity-relationship-diagram-1
+	//   ### `Users`                      users
+	//   ...
+	//   ### `tables`                     tables-1 (after "## Tables")
+	//   ### `users`                      users-1 (differs from "Users" only in case)
+	//   ### `users-1`                    users-1-1 (its own anchor is taken)
+	//   ### `日本`                       日本
+	wantTOC := "[`Café`](#café) · [`Users`](#users) · [`tables`](#tables-1) · " +
+		"[`users`](#users-1) · [`users-1`](#users-1-1) · [`日本`](#日本)"
+	require.Contains(t, buf.String(), "\n"+wantTOC+"\n")
+}
+
 // TestMetadataWriter_inlineSyntaxEscaped verifies that link, image and code
 // span syntax is escaped in sq inspect text that goes through escapeMarkdown,
 // such as the table comment and a check constraint clause.

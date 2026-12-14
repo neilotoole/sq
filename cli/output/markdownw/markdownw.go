@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 
@@ -171,13 +172,11 @@ var mdInlineEscaper = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "`", 
 
 // writeTablesTOC writes a compact one-line table of contents: a middot-
 // separated list of links to each table/view section (in the given order).
-// The link targets use mdAnchor so they match the heading anchors that
-// Markdown renderers (e.g. GitHub) auto-generate from the `### `+"`name`"
-// headings.
-func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
+// anchors[i] is the anchor of tables[i]'s heading (see headingSlugger).
+func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table, anchors []string) {
 	links := make([]string, len(tables))
 	for i, tbl := range tables {
-		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(codeSpanText(oneLine(tbl.Name))))
+		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), anchors[i])
 		if commonw.IsView(tbl) {
 			// Markdown can't tint the link like HTML; italicize views instead.
 			link = "*" + link + "*"
@@ -187,22 +186,47 @@ func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 	buf.WriteString(strings.Join(links, " · ") + "\n")
 }
 
-// mdAnchor returns the heading anchor a Markdown renderer generates for a
-// table heading (`### `+"`name`"), given the name as the heading shows it
-// (see oneLine and codeSpanText): lower-cased, with characters outside
-// [a-z0-9_-] dropped and spaces turned into hyphens. For ordinary snake_case
-// identifiers this is just the name.
-func mdAnchor(name string) string {
+// mdAnchor returns the anchor GitHub generates for a heading, given the
+// text the heading shows (for a table, see oneLine and codeSpanText), before
+// GitHub numbers repeated anchors (see headingSlugger). As github-slugger
+// does, it lower-cases the text, keeps letters, marks and numbers in any
+// script, connector punctuation such as "_", and "-", turns each space into
+// a hyphen, and drops everything else. For ordinary snake_case identifiers
+// this is just the name.
+func mdAnchor(text string) string {
 	var b strings.Builder
-	for _, r := range strings.ToLower(name) {
+	for _, r := range strings.ToLower(text) {
 		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_' || r == '-':
+		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsNumber(r),
+			unicode.Is(unicode.Pc, r), r == '-':
 			b.WriteRune(r)
 		case r == ' ':
 			b.WriteByte('-')
 		}
 	}
 	return b.String()
+}
+
+// headingSlugger assigns anchors to a document's headings in document order,
+// as GitHub does: the first heading with a given anchor keeps it, and later
+// ones get "-1", "-2" and so on, skipping any anchor already taken. A link
+// can only find its heading if every heading before it went through the
+// same headingSlugger, including the ones sq writes itself.
+type headingSlugger map[string]int
+
+// slug returns the anchor of the next heading, which shows text.
+func (s headingSlugger) slug(text string) string {
+	base := mdAnchor(text)
+	anchor := base
+	for {
+		if _, taken := s[anchor]; !taken {
+			break
+		}
+		s[base]++
+		anchor = base + "-" + strconv.Itoa(s[base])
+	}
+	s[anchor] = 0
+	return anchor
 }
 
 // checkMark returns "✓" when b is true, else "". It's used for centered
