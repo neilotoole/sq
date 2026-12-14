@@ -561,6 +561,45 @@ func TestInspect_ResolvedTypes(t *testing.T) {
 	}
 }
 
+// TestInspect_GeometryTypeFields checks scalar and list geometry metadata
+// on both inspect paths.
+func TestInspect_GeometryTypeFields(t *testing.T) {
+	th := testh.New(t)
+	src := testh.MakeDuckDBSource("@shapes", ":memory:")
+	th.Add(src)
+	grip := th.Open(src)
+	_, err := th.OpenDB(src).ExecContext(th.Context, `CREATE TABLE shapes (
+		a GEOMETRY,
+		b GEOMETRY('OGC:CRS84'),
+		c GEOMETRY('OGC:CRS84')[]
+	)`)
+	require.NoError(t, err)
+
+	want := []*metadata.Column{
+		{Name: "a", Position: 1, Nullable: true, BaseType: "GEOMETRY", ColumnType: "GEOMETRY", Kind: kind.Unknown},
+		{
+			Name: "b", Position: 2, Nullable: true, BaseType: "GEOMETRY",
+			ColumnType: "GEOMETRY('OGC:CRS84')", Kind: kind.Unknown,
+		},
+		{
+			Name: "c", Position: 3, Nullable: true, BaseType: "GEOMETRY('OGC:CRS84')[]",
+			ColumnType: "GEOMETRY('OGC:CRS84')[]", Kind: kind.Text,
+		},
+	}
+	t.Run("table", func(t *testing.T) {
+		tableMeta, err := grip.TableMetadata(th.Context, "shapes")
+		require.NoError(t, err)
+		require.Equal(t, want, tableMeta.Columns)
+	})
+	t.Run("source", func(t *testing.T) {
+		srcMeta, err := grip.SourceMetadata(th.Context, false)
+		require.NoError(t, err)
+		tableMeta := srcMeta.Table("shapes")
+		require.NotNil(t, tableMeta)
+		require.Equal(t, want, tableMeta.Columns)
+	})
+}
+
 // TestInspect_DefaultNull checks that explicit DEFAULT NULL survives
 // redeclaration through both metadata paths. Its column has to be nullable,
 // while the typetest harness declares defaulted columns NOT NULL.

@@ -626,6 +626,9 @@ func columnTypeFields(dataType string, precision, scale sql.NullInt64) (string, 
 		return "TIMESTAMP", &sqlz.TypeParams{TimeZone: "with"}
 	case strings.HasPrefix(dataType, "ENUM("):
 		return "ENUM", nil
+	case strings.HasPrefix(dataType, "GEOMETRY("):
+		// The coordinate reference system stays in column_type.
+		return "GEOMETRY", nil
 	default:
 		return dataType, nil
 	}
