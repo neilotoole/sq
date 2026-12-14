@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -452,7 +453,7 @@ func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
 		})
 	}
 
-	// Only the query command accepts --arg, so --arg before a command name
+	// Only the query command accepts --arg, so --arg before inspect
 	// makes the args a query, which here fails to parse. The error must not
 	// report the --arg value as an unknown command.
 	t.Run("before_cmd", func(t *testing.T) {
@@ -466,6 +467,63 @@ func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
 		require.NotContains(t, err.Error(), "unknown command")
 		require.Contains(t, err.Error(), "unexpected 'inspect'")
 	})
+}
+
+func TestCmdSLQ_FlagArgForms(t *testing.T) {
+	t.Parallel()
+
+	const query = ".actor | where(.first_name == $first && .last_name == $last) | .actor_id"
+	for cmd, prefix := range map[string][]string{"sq": nil, "sq_slq": {"slq"}} {
+		for name, args := range map[string][]string{
+			"space_before":  {"--arg", "first", "PENELOPE", "--arg", "last", "GUINESS", query},
+			"space_after":   {query, "--arg", "first", "PENELOPE", "--arg", "last", "GUINESS"},
+			"colon_before":  {"--arg", "first:PENELOPE", "--arg", "last:GUINESS", query},
+			"colon_after":   {query, "--arg", "first:PENELOPE", "--arg", "last:GUINESS"},
+			"equals_before": {"--arg=first:PENELOPE", "--arg=last:GUINESS", query},
+			"equals_after":  {query, "--arg=first:PENELOPE", "--arg=last:GUINESS"},
+			"mixed":         {"--arg", "first:PENELOPE", query, "--arg", "last", "GUINESS"},
+		} {
+			t.Run(cmd+"/"+name, func(t *testing.T) {
+				t.Parallel()
+
+				th := testh.New(t)
+				tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3)).Hush()
+				argv := slices.Concat(prefix, []string{"--csv", "--no-header"}, args)
+				require.NoError(t, tr.Exec(argv...))
+				require.Equal(t, [][]string{{"1"}}, tr.BindCSV())
+			})
+		}
+
+		t.Run(cmd+"/missing_value", func(t *testing.T) {
+			t.Parallel()
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			argv := slices.Concat(prefix, []string{query, "--arg", "first"})
+			require.ErrorContains(t, tr.Exec(argv...), "--arg key value")
+		})
+	}
+
+	for name, binding := range map[string][]string{
+		"space_before_slq":  {"--arg", "name", "T:OM"},
+		"colon_before_slq":  {"--arg", "name:T:OM"},
+		"equals_before_slq": {"--arg=name:T:OM"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			args := slices.Concat(binding, []string{"slq", "--csv", "--no-header", "$name"})
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, [][]string{{"T:OM"}}, tr.BindCSV())
+		})
+	}
+}
+
+func TestCmdSLQ_FlagArgAfterDoubleDash(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"--json"}, {"slq", "--json"}} {
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		require.NoError(t, tr.Exec(append(args, "--", `"a`, "--arg", `b"`)...))
+		require.Contains(t, tr.OutString(), `"a --arg b"`)
+	}
 }
 
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
@@ -496,6 +554,16 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 			want: []string{"--json", "true", ".actor"},
 		},
 		{
+			name: "arg as output file",
+			in:   []string{"-o", "--arg", "--arg", "name", "TOM", ".actor"},
+			want: []string{"-o", "--arg", "--arg", "name:TOM", ".actor"},
+		},
+		{
+			name: "double dash as flag value",
+			in:   []string{"--output", "--", "--arg", "name", "TOM", ".actor"},
+			want: []string{"--output", "--", "--arg", "name:TOM", ".actor"},
+		},
+		{
 			name: "single arg flag",
 			in:   []string{"--arg", "name", "TOM", ".actor"},
 			want: []string{"--arg", "name:TOM", ".actor"},
@@ -506,9 +574,9 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "invalid arg name (with colon)",
-			in:      []string{"--arg", "na:me", "TOM", ".actor"},
-			wantErr: true,
+			name: "joined name and value",
+			in:   []string{"--arg", "name:T:OM", ".actor"},
+			want: []string{"--arg", "name:T:OM", ".actor"},
 		},
 		{
 			name: "colon in value",
@@ -536,7 +604,6 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, gotErr := cli.PreprocessFlagArgVars(tc.in)
 			if tc.wantErr {
-				t.Log(gotErr.Error())
 				require.Error(t, gotErr)
 				return
 			}

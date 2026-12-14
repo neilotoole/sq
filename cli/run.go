@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -65,28 +64,14 @@ func getRun(cmd *cobra.Command) *run.Run {
 	return ru
 }
 
-// newRun returns a run.Run configured with standard values for logging,
-// config, etc. This effectively is the bootstrap mechanism for sq.
-// Note that the run.Run is not fully configured for use by a command
-// until preRun and FinishRunInit are executed on it.
-//
-// Note: This func always returns a Run, even if an error occurs during
-// bootstrap of the Run (for example if there's a config error). We do this
-// to provide enough framework so that such an error can be logged or
-// printed per the normal mechanisms, if at all possible.
-func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args []string,
-) (*run.Run, *slog.Logger, error) {
+// initRun loads config and sets up logging. preRun and FinishRunInit
+// complete the initialization once cobra has parsed the command.
+func initRun(ctx context.Context, ru *run.Run, args []string) (*slog.Logger, error) {
 	// logbuf holds log records until defaultLogging is completed.
 	log, logbuf := slogbuf.New()
 	log = log.With(lga.Pid, os.Getpid())
 
-	ru := &run.Run{
-		Stdin:           stdin,
-		Stdout:          stdout,
-		Stderr:          stderr,
-		OptionsRegistry: &options.Registry{},
-	}
-
+	ru.OptionsRegistry = &options.Registry{}
 	RegisterDefaultOpts(ru.OptionsRegistry)
 
 	upgrades := yamlstore.UpgradeRegistry{
@@ -106,12 +91,12 @@ func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args 
 	if logErr != nil {
 		stderrLog, h := stderrLogger()
 		_ = logbuf.Flush(ctx, h)
-		return ru, stderrLog, logErr
+		return stderrLog, logErr
 	}
 
 	if logHandler != nil {
 		if err := logbuf.Flush(ctx, logHandler); err != nil {
-			return ru, log, err
+			return log, err
 		}
 	}
 
@@ -132,10 +117,10 @@ func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args 
 
 	if configErr != nil {
 		// configErr is more important, return that first
-		return ru, log, configErr
+		return log, configErr
 	}
 
-	return ru, log, nil
+	return log, nil
 }
 
 // preRun is invoked by cobra prior to the command's RunE being
@@ -258,7 +243,7 @@ func preRun(cmd *cobra.Command, ru *run.Run) error {
 // FinishRunInit finishes setting up ru.
 //
 // TODO: This run.Run initialization mechanism is a bit of a mess.
-// There's logic in newRun, preRun, FinishRunInit, as well as testh.Helper.init.
+// There's logic in initRun, preRun, FinishRunInit, as well as testh.Helper.init.
 // Surely the init logic can be consolidated.
 func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	if ru.Cleanup == nil {
