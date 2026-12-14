@@ -810,6 +810,8 @@ func TestComplete_help(t *testing.T) {
 		want string
 	}{
 		{args: []string{"ins"}, want: "inspect"},
+		{args: []string{"he"}, want: "help"},
+		{args: []string{"slq"}},
 		{args: []string{"config", "keyr"}, want: "keyring"},
 		{args: []string{"completion", "za"}},
 		{args: []string{"unknown", ""}},
