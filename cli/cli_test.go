@@ -50,6 +50,14 @@ func TestConfigWriteOnFreshInstall(t *testing.T) {
 	require.Equal(t, "3m33s\n", buf.String())
 }
 
+func TestCmdX(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("x"))
+	require.Contains(t, tr.OutString(), "Run hidden dev/test commands")
+}
+
 func TestSmoke(t *testing.T) {
 	t.Parallel()
 	// Execute a bunch of smoke test cases.
