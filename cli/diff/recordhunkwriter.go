@@ -11,7 +11,6 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
@@ -87,7 +86,7 @@ func (wa *recordHunkWriterAdapter) WriteHunk(ctx context.Context, hunk *diffdoc.
 		return
 	}
 
-	if err = diffdoc.ColorizeHunks(ctx, hunk, wa.pr.Diff, strings.NewReader(hunkBody)); err != nil {
+	if err = diffdoc.ColorizeHunks(ctx, hunk, wa.pr.Diff, hunkBody); err != nil {
 		return
 	}
 
@@ -149,12 +148,14 @@ func (wa *recordHunkWriterAdapter) textDiffHunk(ctx context.Context,
 		return "", "", nil
 	}
 
-	// Trim the diff "file header"... ultimately, we should change
-	// ComputeUnified to not return this (e.g. add an arg "noHeader=true")
-	trimmed := scannerz.TrimHead(ctx, unified, 2)
-
+	// Skip the two file headers without reading the body line by line.
 	var ok bool
-	if header, body, ok = strings.Cut(trimmed, "\n"); !ok {
+	for range 2 {
+		if _, unified, ok = strings.Cut(unified, "\n"); !ok {
+			return "", "", errz.New("file header not found")
+		}
+	}
+	if header, body, ok = strings.Cut(unified, "\n"); !ok {
 		return "", "", errz.New("hunk header not found")
 	}
 

@@ -326,6 +326,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   same, such as in `jsona`, which leaves out column names, for tables with their columns in a
   different order. Every format now exits 1, and in most cases prints such rows as removed and
   added (see [`--format`](https://sq.io/docs/diff#--format)).
+- [#1847]: `sq diff --data` could drop output when a rendered line exceeded
+  `tuning.scan-buffer-limit`. It now prints the complete diff, including with color enabled.
 - [#1483]: `--insert` of a NULL, or of an empty value into a non-text column, into a DuckDB
   table, e.g. via [`sq sql --insert`](https://sq.io/docs/cmd/sql) or `sq --insert`, hung with no
   output. It now inserts NULL.

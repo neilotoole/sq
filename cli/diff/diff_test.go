@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -1010,6 +1011,47 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 			if tc.want != nil {
 				require.Equal(t, tc.want, diffDataLines(got))
 			}
+		})
+	}
+}
+
+func TestDiff_Data_ColoredLongLines(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "1")
+
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, ts DATETIME)`
+	const insert = `INSERT INTO t VALUES `
+	payload := strings.Repeat("x", 500)
+	val := func(id int, name, ms string) string {
+		return fmt.Sprintf("(%d, '%s', '2024-01-01 12:00:00.%s')", id, name, ms)
+	}
+	row := func(sign string, id int, name string) string {
+		return fmt.Sprintf(`%s{"id": %d, "name": %q, "ts": "2024-01-01T12:00:00Z"}`, sign, id, name)
+	}
+	insertLeft := insert + val(1, "before", "100") + ", " + val(2, payload, "100")
+	opts := map[string]any{
+		"format.datetime":          "RFC3339",
+		"monochrome":               false,
+		"tuning.scan-buffer-limit": "256B",
+	}
+
+	for _, tc := range []struct {
+		name, rightName, rightMS string
+	}{
+		{name: "hidden_timestamp_change", rightName: payload, rightMS: "200"},
+		{name: "visible_text_change", rightName: payload + " changed", rightMS: "100"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			insertRight := insert + val(1, "after", "100") + ", " + val(2, tc.rightName, tc.rightMS)
+			got, err := runSQLiteDiffOpts(t, opts, ddl, ddl, insertLeft, insertRight,
+				"--unified", "0", "--stop", "0", "--format", "jsonl")
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+			require.Regexp(t, `\x1b\[[0-9;]*m[-+]\{`, got, "the diff data should be colored")
+			require.Equal(t, []string{
+				row("-", 1, "before"), row("-", 2, payload),
+				row("+", 1, "after"), row("+", 2, tc.rightName),
+			}, diffDataLines(string(colorz.Strip([]byte(got)))))
 		})
 	}
 }
