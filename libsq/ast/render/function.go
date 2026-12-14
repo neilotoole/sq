@@ -77,7 +77,7 @@ func RenderFuncDefault(rc *Context, fn *ast.FuncNode) (string, error) {
 func RenderFuncArg(rc *Context, node ast.Node) (string, error) {
 	switch node := node.(type) {
 	case *ast.ColSelectorNode, *ast.TblColSelectorNode, *ast.TblSelectorNode:
-		return renderSelectorNode(rc.Dialect, node)
+		return renderSelectorNode(rc, node)
 	case *ast.OperatorNode:
 		return node.Text(), nil
 	case *ast.LiteralNode:
@@ -103,17 +103,42 @@ func RenderFuncArg(rc *Context, node ast.Node) (string, error) {
 
 // doFuncRowNum renders the rownum() function.
 func doFuncRowNum(rc *Context, fn *ast.FuncNode) (string, error) {
-	a, _ := ast.NodeRoot(fn).(*ast.AST)
-	obNode := ast.FindFirstNode[*ast.OrderByNode](a)
-	if obNode != nil {
-		obClause, err := rc.Renderer.OrderBy(rc, obNode)
-		if err != nil {
-			return "", err
-		}
-		return "(row_number() OVER (" + obClause + "))", nil
-	}
-
 	// It's not entirely clear that this "ORDER BY 1" mechanism
 	// is the correct approach, but it seems to work for SQLite and Postgres.
-	return "(row_number() OVER (ORDER BY 1))", nil
+	over, err := RowNumOver(rc, fn, "ORDER BY 1")
+	if err != nil {
+		return "", err
+	}
+	return "(row_number() OVER (" + over + "))", nil
+}
+
+// RowNumOver returns the window for the rownum() function fn: the ORDER BY
+// of the query's order_by, or fallback if there's none. If the query reads
+// from a subquery, it's the query's ordering, SubqueryCols.RowNumOrder.
+func RowNumOver(rc *Context, fn *ast.FuncNode, fallback string) (string, error) {
+	if sc := rc.SubqueryCols; sc != nil {
+		if sc.RowNumOrder == "" {
+			return fallback, nil
+		}
+		return sc.RowNumOrder, nil
+	}
+
+	a, _ := ast.NodeRoot(fn).(*ast.AST)
+	obNode := ast.FindFirstNode[*ast.OrderByNode](a)
+	if obNode == nil {
+		return fallback, nil
+	}
+
+	if rc.RowNumRefs != nil {
+		refs := rc.ColRefs
+		rc.ColRefs = rc.RowNumRefs
+		defer func() { rc.ColRefs = refs }()
+	}
+
+	clause, err := rc.Renderer.OrderBy(rc, obNode)
+	if err != nil || clause != "" {
+		return clause, err
+	}
+	// The order_by sorts on constants alone.
+	return fallback, nil
 }
