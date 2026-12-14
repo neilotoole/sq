@@ -119,6 +119,38 @@ func TestApplyTableDDLInfo_DefaultFallback(t *testing.T) {
 	}
 }
 
+func TestApplyTableDDLInfo_UnparsedDefault(t *testing.T) {
+	ddl := "CREATE TABLE t(a DEFAULT (7 -- comment\n))"
+	col := &metadata.Column{Name: "a", DefaultValue: "7 -- comment"}
+	md := &metadata.Table{Columns: []*metadata.Column{col}}
+	require.NoError(t, sqlparser.ApplyTableDDLInfo(ddl, md))
+	require.Equal(t, "(7 -- comment\n)", col.DefaultValue)
+}
+
+func TestApplyTableDDLInfo_MultilineQuotedParts(t *testing.T) {
+	ddl := `CREATE TABLE t (
+		"first
+last" "type--name
+part" DEFAULT (7) CONSTRAINT "check
+name" CHECK (x <> 'a
+b'),
+		x TEXT AS ('a
+b')
+	)`
+	col := &metadata.Column{
+		Name: "first\nlast", ColumnType: "type--name\npart", BaseType: "type--name\npart", DefaultValue: "7",
+	}
+	generated := &metadata.Column{Name: "x", Generated: true}
+	md := &metadata.Table{Columns: []*metadata.Column{col, generated}}
+	require.NoError(t, sqlparser.ApplyTableDDLInfo(ddl, md))
+	require.Equal(t, "(7)", col.DefaultValue)
+	require.Equal(t, "type--name\npart", col.BaseType)
+	require.Equal(t, "'a\nb'", generated.GeneratedExpr)
+	require.Len(t, md.CheckConstraints, 1)
+	require.Equal(t, "check\nname", md.CheckConstraints[0].Name)
+	require.Equal(t, "x <> 'a\nb'", md.CheckConstraints[0].Clause)
+}
+
 func TestExtractTriggerTimingEvents(t *testing.T) {
 	testCases := []struct {
 		name       string

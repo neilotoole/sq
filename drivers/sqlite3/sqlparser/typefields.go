@@ -15,9 +15,21 @@ import (
 // accepts arbitrary names and numeric arguments. Only recognized names with
 // arguments that fit the field vocabulary get type parameters. Keep using the
 // original declaration for affinity, since comments can affect SQLite's
-// affinity rules.
-func ColumnTypeFields(decl string) (base string, params *sqlz.TypeParams) {
-	hasComment := strings.Contains(decl, "/*") || strings.Contains(decl, "--")
+// affinity rules. Comment markers in catalog text may come from a quoted
+// type name. ApplyTableDDLInfo can distinguish those from actual comments.
+func ColumnTypeFields(decl string) (string, *sqlz.TypeParams) {
+	if hasTypeCommentMarker(decl) {
+		return decl, nil
+	}
+	return parseColumnTypeFields(decl)
+}
+
+func hasTypeCommentMarker(decl string) bool {
+	return strings.Contains(decl, "/*") || strings.Contains(decl, "--")
+}
+
+func parseColumnTypeFields(decl string) (base string, params *sqlz.TypeParams) {
+	hasComment := hasTypeCommentMarker(decl)
 	if !hasComment && !strings.ContainsRune(decl, '(') {
 		return decl, nil
 	}

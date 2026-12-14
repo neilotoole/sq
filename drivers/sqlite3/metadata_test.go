@@ -564,6 +564,8 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	price INTEGER NOT NULL CHECK (price > 0),
 	discount INTEGER NOT NULL DEFAULT 0,
+	dash_type "weird--type",
+	block_type "foo/*bar*/baz",
 	net INTEGER GENERATED ALWAYS AS (price - discount) STORED,
 	CONSTRAINT chk_discount CHECK (discount < price)
 )`,
@@ -628,6 +630,8 @@ func assertWidgetTable(t *testing.T, md *metadata.Table) {
 	require.Equal(t, "price - discount", colByName["net"].GeneratedExpr)
 	require.False(t, colByName["price"].Generated)
 	require.False(t, colByName["price"].AutoIncrement)
+	require.Equal(t, "weird--type", colByName["dash_type"].BaseType)
+	require.Equal(t, "foo/*bar*/baz", colByName["block_type"].BaseType)
 
 	// Two CHECK constraints: one column-level (unnamed), one named table-level.
 	require.Len(t, md.CheckConstraints, 2)
@@ -657,6 +661,7 @@ func TestInspect_DefaultReplay(t *testing.T) {
 
 	for _, tc := range []struct{ name, columns, want string }{
 		{"empty_name", `"" INTEGER DEFAULT (1 + 6)`, "(1 + 6)"},
+		{"untyped_line_comment", "a DEFAULT (7 -- comment\n)", "(7 -- comment\n)"},
 		// The bundled grammar predates digit separators. The other default
 		// forces the parser fallback for the table.
 		{
@@ -684,11 +689,8 @@ func TestInspect_DefaultReplay(t *testing.T) {
 			got := tbl.Columns[0].DefaultValue
 			require.Equal(t, tc.want, got)
 
-			srcMeta, err := grip.SourceMetadata(ctx, false)
-			require.NoError(t, err)
-			require.Equal(t, got, srcMeta.Table("original").Columns[0].DefaultValue)
-
-			_, err = db.ExecContext(ctx, "CREATE TABLE replay (n INTEGER DEFAULT "+got+")")
+			decl := strings.TrimSpace("n " + tbl.Columns[0].ColumnType)
+			_, err = db.ExecContext(ctx, "CREATE TABLE replay ("+decl+" DEFAULT "+got+")")
 			require.NoError(t, err)
 			_, err = db.ExecContext(ctx, "INSERT INTO replay DEFAULT VALUES")
 			require.NoError(t, err)
@@ -698,6 +700,11 @@ func TestInspect_DefaultReplay(t *testing.T) {
 			tbl, err = grip.TableMetadata(ctx, "replay")
 			require.NoError(t, err)
 			require.Equal(t, got, tbl.Columns[0].DefaultValue)
+
+			srcMeta, err := grip.SourceMetadata(ctx, false)
+			require.NoError(t, err)
+			require.Equal(t, got, srcMeta.Table("original").Columns[0].DefaultValue)
+			require.Equal(t, got, srcMeta.Table("replay").Columns[0].DefaultValue)
 		})
 	}
 }

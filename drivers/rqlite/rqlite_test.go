@@ -129,6 +129,8 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	price INTEGER NOT NULL CHECK (price > 0),
 	discount INTEGER NOT NULL DEFAULT 0,
+	dash_type "weird--type",
+	block_type "foo/*bar*/baz",
 	unt,
 	"" INTEGER DEFAULT (1 + 6),
 	nil_default TEXT DEFAULT null,
@@ -166,6 +168,8 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	require.Empty(t, colByName["unt"].BaseType)
 	require.Empty(t, colByName["unt"].ColumnType)
 	require.Equal(t, kind.Bytes, colByName["unt"].Kind)
+	require.Equal(t, "weird--type", colByName["dash_type"].BaseType)
+	require.Equal(t, "foo/*bar*/baz", colByName["block_type"].BaseType)
 
 	require.Len(t, md.CheckConstraints, 2)
 	var foundNamed bool
@@ -205,6 +209,47 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, md.Columns, srcMd.Table(tblName).Columns)
 	require.Equal(t, viewMd.Columns, srcMd.Table(viewName).Columns)
+}
+
+func TestInspect_DefaultReplay(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	grip := th.Open(th.Source(sakila.RQ))
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+	suffix := stringz.Uniq8()
+	tblName, replayName := "default_src_"+suffix, "default_replay_"+suffix
+	t.Cleanup(func() {
+		for _, name := range []string{tblName, replayName} {
+			_, err := db.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %q", name))
+			require.NoError(t, err)
+		}
+	})
+
+	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (a DEFAULT (7 -- comment\n))", tblName))
+	require.NoError(t, err)
+	md, err := grip.TableMetadata(ctx, tblName)
+	require.NoError(t, err)
+	got := md.Columns[0].DefaultValue
+	require.Equal(t, "(7 -- comment\n)", got)
+
+	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (a DEFAULT %s)", replayName, got))
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %q DEFAULT VALUES", replayName))
+	require.NoError(t, err)
+	var value int
+	require.NoError(t, db.QueryRowContext(ctx, fmt.Sprintf("SELECT a FROM %q", replayName)).Scan(&value))
+	require.Equal(t, 7, value)
+	md, err = grip.TableMetadata(ctx, replayName)
+	require.NoError(t, err)
+	require.Equal(t, got, md.Columns[0].DefaultValue)
+
+	srcMD, err := grip.SourceMetadata(ctx, false)
+	require.NoError(t, err)
+	require.Equal(t, got, srcMD.Table(tblName).Columns[0].DefaultValue)
+	require.Equal(t, got, srcMD.Table(replayName).Columns[0].DefaultValue)
 }
 
 // TestTableMetadata_Actor verifies the per-table metadata path:

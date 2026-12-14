@@ -7,7 +7,6 @@ import (
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser/sqlite"
-	"github.com/neilotoole/sq/libsq/ast/antlrz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -55,26 +54,37 @@ type TableDDLInfo struct {
 // callers should fall back to leaving the structured fields empty and
 // keeping any raw DDL.
 func ExtractTableDDLInfo(stmt string) (*TableDDLInfo, error) {
-	stmtCtx, err := parseCreateTableStmt(stmt)
+	// Keep offsets into the original DDL while giving the parser SQLite's
+	// whitespace and line-comment rules.
+	lexStmt := sqliteLexerWhitespace.Replace(stmt)
+	stmtCtx, err := parseCreateTableStmt(lexStmt)
 	if err != nil {
 		return nil, err
 	}
 
-	tokx := antlrz.NewTokenExtractor(stmt)
-	info := &TableDDLInfo{Columns: collectColumnDDLInfo(stmtCtx, tokx)}
-	collectCheckClauses(stmtCtx, tokx, &info.Checks)
+	input := stmtCtx.GetStart().GetInputStream()
+	if lexStmt != stmt {
+		input = antlr.NewInputStream(stmt)
+	}
+	info := &TableDDLInfo{Columns: collectColumnDDLInfo(stmtCtx, input)}
+	collectCheckClauses(stmtCtx, input, &info.Checks)
 	return info, nil
+}
+
+// ddlText reads the original text, including multiline tokens, by rune offset.
+func ddlText(input antlr.CharStream, rule antlr.ParserRuleContext) string {
+	return input.GetText(rule.GetStart().GetStart(), rule.GetStop().GetStop())
 }
 
 // collectCheckClauses descends node depth-first, appending one CheckClause
 // per column- or table-constraint context that declares a CHECK.
-func collectCheckClauses(node antlr.Tree, tokx *antlrz.TokenExtractor, out *[]CheckClause) {
+func collectCheckClauses(node antlr.Tree, input antlr.CharStream, out *[]CheckClause) {
 	switch ctx := node.(type) {
 	case *sqlite.Column_constraintContext:
 		if ctx.CHECK_() != nil && ctx.Expr() != nil {
 			*out = append(*out, CheckClause{
-				Name:   constraintName(ctx.CONSTRAINT_(), ctx.Name()),
-				Clause: strings.TrimSpace(tokx.Extract(ctx.Expr())),
+				Name:   constraintName(ctx.CONSTRAINT_(), ctx.Name(), input),
+				Clause: strings.TrimSpace(ddlText(input, ctx.Expr())),
 			})
 		}
 		// A column_constraint has no nested constraint contexts worth
@@ -83,25 +93,25 @@ func collectCheckClauses(node antlr.Tree, tokx *antlrz.TokenExtractor, out *[]Ch
 	case *sqlite.Table_constraintContext:
 		if ctx.CHECK_() != nil && ctx.Expr() != nil {
 			*out = append(*out, CheckClause{
-				Name:   constraintName(ctx.CONSTRAINT_(), ctx.Name()),
-				Clause: strings.TrimSpace(tokx.Extract(ctx.Expr())),
+				Name:   constraintName(ctx.CONSTRAINT_(), ctx.Name(), input),
+				Clause: strings.TrimSpace(ddlText(input, ctx.Expr())),
 			})
 		}
 		return
 	}
 
 	for _, child := range node.GetChildren() {
-		collectCheckClauses(child, tokx, out)
+		collectCheckClauses(child, input, out)
 	}
 }
 
 // constraintName returns the trimmed constraint name when both the
 // CONSTRAINT keyword and a name context are present, else "".
-func constraintName(kw antlr.TerminalNode, name sqlite.INameContext) string {
+func constraintName(kw antlr.TerminalNode, name sqlite.INameContext, input antlr.CharStream) string {
 	if kw == nil || name == nil || name.IsEmpty() {
 		return ""
 	}
-	return trimIdentQuotes(name.GetText())
+	return trimIdentQuotes(ddlText(input, name))
 }
 
 // ExtractTriggerTimingEvents parses a CREATE TRIGGER statement and returns
@@ -170,11 +180,9 @@ func BuildTrigger(name, tblName, ddl string) (*metadata.Trigger, error) {
 	return trg, nil
 }
 
-// ColumnDDLInfo carries the best-effort, DDL-only column attributes that
-// SQLite does not expose via pragma: whether a column is declared
-// INTEGER PRIMARY KEY AUTOINCREMENT, and the generated-column expression
-// text. The generated flag itself is sourced from pragma_table_xinfo by
-// the driver; only the expression requires the DDL.
+// ColumnDDLInfo carries column attributes supplied or disambiguated by the
+// stored CREATE TABLE statement. The generated flag comes from
+// pragma_table_xinfo, and the generated expression comes from the DDL.
 type ColumnDDLInfo struct {
 	// GeneratedExpr is the raw expression text of a GENERATED ALWAYS AS
 	// (expr) / AS (expr) column, without the enclosing parentheses. Empty
@@ -185,6 +193,12 @@ type ColumnDDLInfo struct {
 	// pragma_table_xinfo. Empty for a bare literal or a column without a default.
 	ParenthesizedDefault string
 
+	// declaredType holds the raw type syntax when it contains comment markers.
+	declaredType string
+
+	// hasDefault reports whether the parser located a DEFAULT clause.
+	hasDefault bool
+
 	// AutoIncrement reports whether the column carries the AUTOINCREMENT
 	// keyword (only legal on an INTEGER PRIMARY KEY column).
 	AutoIncrement bool
@@ -194,9 +208,7 @@ type ColumnDDLInfo struct {
 // the best-effort, DDL-only column attributes (AUTOINCREMENT and
 // generated-column expression) of stmtCtx's columns. Columns with no such
 // attributes are omitted from the map.
-func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext,
-	tokx *antlrz.TokenExtractor,
-) map[string]ColumnDDLInfo {
+func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext, input antlr.CharStream) map[string]ColumnDDLInfo {
 	out := map[string]ColumnDDLInfo{}
 
 	for _, child := range stmtCtx.GetChildren() {
@@ -204,9 +216,15 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext,
 		if !ok || defCtx.Column_name() == nil {
 			continue
 		}
-		name := trimIdentQuotes(defCtx.Column_name().GetText())
+		name := trimIdentQuotes(ddlText(input, defCtx.Column_name()))
 
 		var info ColumnDDLInfo
+		if typ := defCtx.Type_name(); typ != nil {
+			declared := ddlText(input, typ)
+			if hasTypeCommentMarker(declared) {
+				info.declaredType = declared
+			}
+		}
 		for _, cc := range defCtx.AllColumn_constraint() {
 			ccCtx, ok := cc.(*sqlite.Column_constraintContext)
 			if !ok {
@@ -216,21 +234,22 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext,
 				info.AutoIncrement = true
 			}
 			if ccCtx.DEFAULT_() != nil {
+				info.hasDefault = true
 				info.ParenthesizedDefault = ""
 				if ccCtx.Expr() != nil {
 					open := ccCtx.OPEN_PAR().GetSymbol()
 					end := ccCtx.CLOSE_PAR().GetSymbol()
-					info.ParenthesizedDefault = open.GetInputStream().GetText(open.GetStart(), end.GetStop())
+					info.ParenthesizedDefault = input.GetText(open.GetStart(), end.GetStop())
 				}
 			}
 			// A generated column uses [GENERATED ALWAYS] AS (expr); the
 			// AS keyword with an expression is the reliable marker.
 			if ccCtx.AS_() != nil && ccCtx.Expr() != nil {
-				info.GeneratedExpr = strings.TrimSpace(tokx.Extract(ccCtx.Expr()))
+				info.GeneratedExpr = strings.TrimSpace(ddlText(input, ccCtx.Expr()))
 			}
 		}
 
-		if info.AutoIncrement || info.GeneratedExpr != "" || info.ParenthesizedDefault != "" {
+		if info.AutoIncrement || info.GeneratedExpr != "" || info.hasDefault || info.declaredType != "" {
 			out[name] = info
 		}
 	}
@@ -239,8 +258,8 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext,
 }
 
 // ApplyTableDDLInfo fills the metadata that pragma_table_xinfo leaves out.
-// If the grammar cannot read the table DDL, defaults still get a best-effort
-// check for missing parentheses. The caller can log the parse error.
+// When the grammar misses a DEFAULT clause, inspect renders it from the
+// pragma's text. The caller can log errors from parsing the table DDL.
 func ApplyTableDDLInfo(ddl string, table *metadata.Table) error {
 	info, err := ExtractTableDDLInfo(ddl)
 	if err != nil {
@@ -258,18 +277,24 @@ func ApplyTableDDLInfo(ddl string, table *metadata.Table) error {
 	}
 	for _, col := range table.Columns {
 		fields := info.Columns[col.Name]
+		if fields.declaredType != "" && fields.declaredType == col.ColumnType {
+			col.BaseType, col.TypeParams = parseColumnTypeFields(col.ColumnType)
+		}
 		col.AutoIncrement = fields.AutoIncrement
 		if col.Generated {
 			col.GeneratedExpr = fields.GeneratedExpr
 		}
-		if col.DefaultValue != "" && fields.ParenthesizedDefault != "" {
-			declared := fields.ParenthesizedDefault
-			if strings.TrimSpace(declared[1:len(declared)-1]) == col.DefaultValue {
-				col.DefaultValue = declared
-			} else {
-				// Prefer the pragma if the two reads saw different defaults.
-				col.DefaultValue = ddlReadyDefault(col.DefaultValue)
-			}
+		if col.DefaultValue == "" {
+			continue
+		}
+		declared := fields.ParenthesizedDefault
+		switch {
+		case declared != "" && strings.TrimSpace(declared[1:len(declared)-1]) == col.DefaultValue:
+			col.DefaultValue = declared
+		case declared != "" || !fields.hasDefault:
+			// The reads can see different DDL, and the grammar can mistake
+			// an untyped column's DEFAULT (number) for a type name.
+			col.DefaultValue = ddlReadyDefault(col.DefaultValue)
 		}
 	}
 	return nil
