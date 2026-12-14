@@ -180,8 +180,10 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 
 // getTableMetadata gets the metadata for a single table. It is the
 // implementation of Grip.TableMetadata. srv is the server's version, or the
-// zero value if unknown.
-func getTableMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tblName string) (*metadata.Table, error) {
+// zero value if unknown. If tinyInt1Bool is true, a signed TINYINT(1) column
+// is kind bool (see OptTinyint1As).
+func getTableMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1Bool bool, tblName string,
+) (*metadata.Table, error) {
 	query := `SELECT TABLE_SCHEMA, TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, (DATA_LENGTH + INDEX_LENGTH) AS table_size,
 (SELECT COUNT(*) FROM ` + stringz.BacktickQuote(tblName) + `) AS row_count
 FROM information_schema.TABLES
@@ -206,9 +208,15 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		tblMeta.Size = &tblSize.Int64
 	}
 
-	tblMeta.Columns, err = getColumnMetadata(ctx, db, srv, tblMeta.Name)
+	var binDefaultCols []*metadata.Column
+	tblMeta.Columns, binDefaultCols, err = getColumnMetadata(ctx, db, srv, tinyInt1Bool, tblMeta.Name)
 	if err != nil {
 		return nil, err
+	}
+	if tblMeta.TableType == sqlz.TableTypeTable {
+		if err = setExactBinaryDefaults(ctx, db, tblMeta.Name, binDefaultCols); err != nil {
+			return nil, err
+		}
 	}
 
 	// For views, load only the view definition.
@@ -589,18 +597,23 @@ ORDER BY kcu.TABLE_NAME, rc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION`
 }
 
 // getColumnMetadata returns column metadata for tblName. srv is the server's
-// version, or the zero value if unknown.
-func getColumnMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tblName string,
-) ([]*metadata.Column, error) {
+// version, or the zero value if unknown. If tinyInt1Bool is true, a signed
+// TINYINT(1) column is kind bool (see OptTinyint1As). binDefaultCols holds
+// the columns whose default_value, if tblName is a base table, is to be set
+// by setExactBinaryDefaults.
+func getColumnMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1Bool bool, tblName string,
+) (cols, binDefaultCols []*metadata.Column, err error) {
 	log := lg.FromContext(ctx)
 
 	// generation_expression was added to information_schema.columns in MySQL 5.7.6.
 	// On MySQL < 5.7.6, querying it produces ER_BAD_FIELD_ERROR (1054). In that
 	// case we fall back to queryLegacy which omits the column; generated columns
 	// did not exist before 5.7.6, so leaving Column.Generated/GeneratedExpr empty
-	// is correct. collation_name has been present since MySQL 4.x; no guard needed.
+	// is correct. collation_name has been present since MySQL 4.x, and
+	// datetime_precision since 5.6.4; no guard needed.
 	const query = `SELECT column_name, data_type, column_type, ordinal_position, column_default,
        is_nullable, column_key, column_comment, extra,
+       character_maximum_length, numeric_precision, numeric_scale, datetime_precision,
        COALESCE(generation_expression, '') AS generation_expression,
        COALESCE(collation_name, '') AS collation_name
 FROM information_schema.columns cols
@@ -609,6 +622,7 @@ ORDER BY cols.ordinal_position ASC`
 
 	const queryLegacy = `SELECT column_name, data_type, column_type, ordinal_position, column_default,
        is_nullable, column_key, column_comment, extra,
+       character_maximum_length, numeric_precision, numeric_scale, datetime_precision,
        COALESCE(collation_name, '') AS collation_name
 FROM information_schema.columns cols
 WHERE cols.TABLE_SCHEMA = DATABASE() AND cols.TABLE_NAME = ?
@@ -618,34 +632,33 @@ ORDER BY cols.ordinal_position ASC`
 	hasGenExpr := true
 	if err != nil {
 		if !hasErrCode(err, errNumUnknownColumn) {
-			return nil, errw(err)
+			return nil, nil, errw(err)
 		}
 		// MySQL < 5.7.6: generation_expression column is absent. Use legacy query.
 		hasGenExpr = false
 		rows, err = db.QueryContext(ctx, queryLegacy, tblName)
 		if err != nil {
-			return nil, errw(err)
+			return nil, nil, errw(err)
 		}
 	}
 	defer sqlz.CloseRows(log, rows)
 
-	var cols []*metadata.Column
-
 	for rows.Next() {
 		col := &metadata.Column{}
-		var isNullable, colKey, extra, collationName string
+		var isNullable, colKey, collationName string
 		var generationExpr string
+		var m colTypeMeta
 
-		defVal := &sql.NullString{}
-		if hasGenExpr {
-			err = rows.Scan(&col.Name, &col.BaseType, &col.ColumnType, &col.Position, defVal, &isNullable, &colKey,
-				&col.Comment, &extra, &generationExpr, &collationName)
-		} else {
-			err = rows.Scan(&col.Name, &col.BaseType, &col.ColumnType, &col.Position, defVal, &isNullable, &colKey,
-				&col.Comment, &extra, &collationName)
+		dest := []any{
+			&col.Name, &m.dataType, &m.columnType, &col.Position, &m.colDefault, &isNullable, &colKey,
+			&col.Comment, &m.extra, &m.charMaxLength, &m.numericPrecision, &m.numericScale, &m.datetimePrecision,
 		}
-		if err != nil {
-			return nil, errw(err)
+		if hasGenExpr {
+			dest = append(dest, &generationExpr)
+		}
+		dest = append(dest, &collationName)
+		if err = rows.Scan(dest...); err != nil {
+			return nil, nil, errw(err)
 		}
 		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
@@ -658,10 +671,12 @@ ORDER BY cols.ordinal_position ASC`
 			col.PrimaryKey = true
 		}
 
-		col.DefaultValue = columnDefault(*defVal, srv)
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType)
+		setTypeFields(ctx, col, &m, srv, tinyInt1Bool)
+		if needsExactBinaryDefault(&m, srv) {
+			binDefaultCols = append(binDefaultCols, col)
+		}
 
-		if strings.Contains(strings.ToLower(extra), "auto_increment") {
+		if strings.Contains(strings.ToLower(m.extra), "auto_increment") {
 			col.AutoIncrement = true
 		}
 		col.Generated = generationExpr != ""
@@ -671,7 +686,7 @@ ORDER BY cols.ordinal_position ASC`
 		cols = append(cols, col)
 	}
 
-	return cols, errw(rows.Err())
+	return cols, binDefaultCols, errw(rows.Err())
 }
 
 // getSourceMetadata is the implementation of driver.Grip.SourceMetadata.
@@ -695,8 +710,11 @@ ORDER BY cols.ordinal_position ASC`
 // reasonable results by spinning off a goroutine (via errgroup) for
 // each SELECT COUNT(*) query. That said, the testing/benchmarking was
 // far from exhaustive, and this entire thing has a bit of a code smell.
+//
+// srv is the server's version, or the zero value if unknown. If tinyInt1Bool
+// is true, a signed TINYINT(1) column is kind bool (see OptTinyint1As).
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv serverVersion,
-	noSchema bool,
+	tinyInt1Bool, noSchema bool,
 ) (*metadata.Source, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
@@ -728,7 +746,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 		g.Go(func() error {
 			return doRetry(gCtx, func() error {
 				var err error
-				md.Tables, err = getAllTblMetas(gCtx, db, srv)
+				md.Tables, err = getAllTblMetas(gCtx, db, srv, tinyInt1Bool)
 				return err
 			})
 		})
@@ -877,8 +895,10 @@ func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
 }
 
 // getAllTblMetas returns Table for each table/view in db. srv is the server's
-// version, or the zero value if unknown.
-func getAllTblMetas(ctx context.Context, db sqlz.DB, srv serverVersion) ([]*metadata.Table, error) {
+// version, or the zero value if unknown. If tinyInt1Bool is true, a signed
+// TINYINT(1) column is kind bool (see OptTinyint1As).
+func getAllTblMetas(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1Bool bool,
+) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
 	// GENERATION_EXPRESSION was added to information_schema.COLUMNS in MySQL 5.7.6.
@@ -890,6 +910,7 @@ func getAllTblMetas(ctx context.Context, db sqlz.DB, srv serverVersion) ([]*meta
        (DATA_LENGTH + INDEX_LENGTH) AS table_size,
        c.COLUMN_NAME, c.ORDINAL_POSITION, c.COLUMN_KEY, c.DATA_TYPE, c.COLUMN_TYPE,
        c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLUMN_COMMENT, c.EXTRA,
+       c.CHARACTER_MAXIMUM_LENGTH, c.NUMERIC_PRECISION, c.NUMERIC_SCALE, c.DATETIME_PRECISION,
        COALESCE(c.GENERATION_EXPRESSION, '') AS generation_expression,
        COALESCE(c.COLLATION_NAME, '') AS collation_name
 FROM information_schema.TABLES t
@@ -904,6 +925,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
        (DATA_LENGTH + INDEX_LENGTH) AS table_size,
        c.COLUMN_NAME, c.ORDINAL_POSITION, c.COLUMN_KEY, c.DATA_TYPE, c.COLUMN_TYPE,
        c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLUMN_COMMENT, c.EXTRA,
+       c.CHARACTER_MAXIMUM_LENGTH, c.NUMERIC_PRECISION, c.NUMERIC_SCALE, c.DATETIME_PRECISION,
        COALESCE(c.COLLATION_NAME, '') AS collation_name
 FROM information_schema.TABLES t
          LEFT JOIN information_schema.COLUMNS c
@@ -930,6 +952,10 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		curTblName, curTblType, curTblComment sql.NullString
 		curTblSize                            sql.NullInt64
 		curTblMeta                            *metadata.Table
+
+		// binDefaultCols holds, by table, the columns whose default_value
+		// is to be set by setExactBinaryDefaults.
+		binDefaultCols = map[*metadata.Table][]*metadata.Column{}
 	)
 
 	rows, err := db.QueryContext(ctx, query)
@@ -955,22 +981,23 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		}
 
 		var (
-			colName, colDefault, colNullable, colKey         sql.NullString
+			colName, colNullable, colKey                     sql.NullString
 			colBaseType, colColumnType, colComment, colExtra sql.NullString
 			colGenExpr, colCollation                         sql.NullString
+			m                                                colTypeMeta
 		)
 		var colPosition sql.NullInt64
 
-		if hasGenExpr {
-			err = rows.Scan(&schema, &curTblName, &curTblType, &curTblComment, &curTblSize, &colName, &colPosition,
-				&colKey, &colBaseType, &colColumnType, &colNullable, &colDefault, &colComment, &colExtra,
-				&colGenExpr, &colCollation)
-		} else {
-			err = rows.Scan(&schema, &curTblName, &curTblType, &curTblComment, &curTblSize, &colName, &colPosition,
-				&colKey, &colBaseType, &colColumnType, &colNullable, &colDefault, &colComment, &colExtra,
-				&colCollation)
+		dest := []any{
+			&schema, &curTblName, &curTblType, &curTblComment, &curTblSize, &colName, &colPosition,
+			&colKey, &colBaseType, &colColumnType, &colNullable, &m.colDefault, &colComment, &colExtra,
+			&m.charMaxLength, &m.numericPrecision, &m.numericScale, &m.datetimePrecision,
 		}
-		if err != nil {
+		if hasGenExpr {
+			dest = append(dest, &colGenExpr)
+		}
+		dest = append(dest, &colCollation)
+		if err = rows.Scan(dest...); err != nil {
 			return nil, errw(err)
 		}
 
@@ -1002,12 +1029,9 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		}
 
 		col := &metadata.Column{
-			Name:         colName.String,
-			Position:     colPosition.Int64,
-			BaseType:     colBaseType.String,
-			ColumnType:   colColumnType.String,
-			DefaultValue: columnDefault(colDefault, srv),
-			Comment:      colComment.String,
+			Name:     colName.String,
+			Position: colPosition.Int64,
+			Comment:  colComment.String,
 		}
 
 		col.Nullable, err = stringz.ParseBool(colNullable.String)
@@ -1015,7 +1039,11 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 			return nil, err
 		}
 
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType)
+		m.dataType, m.columnType, m.extra = colBaseType.String, colColumnType.String, colExtra.String
+		setTypeFields(ctx, col, &m, srv, tinyInt1Bool)
+		if needsExactBinaryDefault(&m, srv) && curTblMeta.TableType == sqlz.TableTypeTable {
+			binDefaultCols[curTblMeta] = append(binDefaultCols[curTblMeta], col)
+		}
 		if strings.Contains(colKey.String, "PRI") {
 			col.PrimaryKey = true
 		}
@@ -1033,6 +1061,12 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 	err = rows.Err()
 	if err != nil {
 		return nil, errw(err)
+	}
+
+	for tbl, cols := range binDefaultCols {
+		if err = setExactBinaryDefaults(ctx, db, tbl.Name, cols); err != nil {
+			return nil, err
+		}
 	}
 
 	// tblMetas may contain nil elements if we failed to get the row
@@ -1532,22 +1566,6 @@ func (d *driveri) DBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 // (undeterminable) compares below every threshold via semver.Compare, so each
 // helper returns false and callers fall back to the form valid on all versions.
 // See issue #973.
-
-// columnDefault returns the default_value sq reports for a column whose
-// information_schema COLUMN_DEFAULT is def, on server srv. Since 10.2.7,
-// MariaDB reports a default as an SQL expression, and reports a nullable
-// column with no declared default as having the default NULL. sq reports that
-// as no default, as it does on MySQL, where COLUMN_DEFAULT is itself NULL. A
-// string default of 'NULL' isn't mistaken for it: MariaDB reports a string
-// default quoted. Before 10.2.7, MariaDB reports a string default unquoted,
-// as MySQL does, so there NULL is the string default 'NULL'. Other defaults
-// are reported as the server reports them.
-func columnDefault(def sql.NullString, srv serverVersion) string {
-	if srv.mariaDB && semver.Compare(srv.semver, "v10.2.7") >= 0 && def.String == "NULL" {
-		return ""
-	}
-	return def.String
-}
 
 // supportsCastAsDouble reports whether the server at v, a canonical semver,
 // supports CAST(... AS DOUBLE), added to CAST()/CONVERT() in MySQL 8.0.17 and

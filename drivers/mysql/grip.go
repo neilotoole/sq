@@ -25,6 +25,11 @@ type grip struct {
 	closeOnce sync.Once
 	srvMu     sync.Mutex
 	srvOK     bool
+
+	// tinyInt1Bool is true if the grip's connections read a signed
+	// TINYINT(1) column as bool, and so inspect reports it as kind bool. See
+	// OptTinyint1As.
+	tinyInt1Bool bool
 }
 
 // DB implements driver.Grip.
@@ -48,7 +53,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getTableMetadata(ctx, g.db, g.serverVersionForMetadata(ctx), tblName)
+	return getTableMetadata(ctx, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, tblName)
 }
 
 // SourceMetadata implements driver.Grip.
@@ -57,7 +62,7 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, g.serverVersionForMetadata(ctx), noSchema)
+	return getSourceMetadata(ctx, g.src, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, noSchema)
 }
 
 // serverVersionForMetadata returns the server's version for the metadata

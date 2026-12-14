@@ -415,9 +415,8 @@ jq: `.columns[].nullable` · boolean
 jq: `.columns[].default_value` · string
 {.field-meta}
 
-The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. MySQL
-reports a string default without quotes, as `G` for `DEFAULT 'G'`. Not present when the column has
-no default.
+The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. Not present
+when the column has no default.
 
 ### `comment` {#column-comment}
 
@@ -454,6 +453,8 @@ columns:
     primary_key: true
     base_type: smallint
     column_type: smallint unsigned
+    type_params:
+      unsigned: true
     kind: int
     nullable: false
     auto_increment: true

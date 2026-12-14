@@ -598,7 +598,7 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
 	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
 
-	db, err := d.doOpen(ctx, src)
+	db, tinyInt1Bool, err := d.doOpen(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -616,20 +616,33 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{log: d.log, db: db, src: src, drvr: d, tinyInt1Bool: tinyInt1Bool}
 	g.primeServerVersion(srv)
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+// doOpen returns a sql.DB for src. It also reports whether the DB reads a
+// signed TINYINT(1) column as bool, as OptTinyint1As, set in the options in
+// ctx (the global config) or in src.Options (the source config and command
+// flags), or the location's tinyInt1IsBool parameter decides. See
+// tinyInt1Bool.
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, tinyInt1IsBool bool, err error) {
 	dsn, err := dsnFromLocation(src, true)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	cfg, err := mysql.ParseDSN(dsn)
 	if err != nil {
-		return nil, errw(err)
+		return nil, false, errw(err)
+	}
+
+	tinyInt1IsBool, err = tinyInt1Bool(src.Location, options.Merge(options.FromContext(ctx), src.Options))
+	if err != nil {
+		return nil, false, err
+	}
+	if err = cfg.Apply(mysql.TinyInt1IsBool(tinyInt1IsBool)); err != nil {
+		return nil, false, errw(err)
 	}
 
 	cfg.Timeout = driver.OptConnOpenTimeout.Get(src.Options)
@@ -648,12 +661,12 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
-		return nil, errw(err)
+		return nil, false, errw(err)
 	}
 
-	db := sql.OpenDB(connector)
+	db = sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
-	return db, nil
+	return db, tinyInt1IsBool, nil
 }
 
 // ValidateSource implements driver.Driver.
@@ -666,7 +679,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 
 // Ping implements driver.Driver.
 func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessMode) error {
-	db, err := d.doOpen(ctx, src)
+	db, _, err := d.doOpen(ctx, src)
 	if err != nil {
 		return err
 	}
@@ -682,7 +695,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	err error,
 ) {
 	// https://dev.mysql.com/doc/refman/8.0/en/truncate-table.html
-	db, err := d.doOpen(ctx, src)
+	db, _, err := d.doOpen(ctx, src)
 	if err != nil {
 		return 0, errw(err)
 	}

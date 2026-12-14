@@ -1,0 +1,414 @@
+package mysql
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+)
+
+func nullInt(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: true} }
+
+func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
+
+// TestTypeParams checks the type_params typeParams reads from catalog rows
+// seen on MySQL 5.6 to 9 and MariaDB 10.11 to 12. It needs no database.
+func TestTypeParams(t *testing.T) {
+	testCases := []struct {
+		name string
+		m    colTypeMeta
+		want *sqlz.TypeParams
+	}{
+		{name: "int_8", m: colTypeMeta{dataType: "int", columnType: "int", numericPrecision: nullInt(10)}},
+		{
+			name: "int_57", m: colTypeMeta{dataType: "int", columnType: "int(11)", numericPrecision: nullInt(10)},
+			want: &sqlz.TypeParams{DisplayWidth: new(int64(11))},
+		},
+		{
+			name: "tinyint_1", m: colTypeMeta{dataType: "tinyint", columnType: "tinyint(1)"},
+			want: &sqlz.TypeParams{DisplayWidth: new(int64(1))},
+		},
+		{
+			name: "tinyint_unsigned", m: colTypeMeta{dataType: "tinyint", columnType: "tinyint unsigned"},
+			want: &sqlz.TypeParams{Unsigned: true},
+		},
+		{
+			name: "int_zerofill", m: colTypeMeta{dataType: "int", columnType: "int(5) unsigned zerofill"},
+			want: &sqlz.TypeParams{DisplayWidth: new(int64(5)), Unsigned: true, Zerofill: true},
+		},
+		{
+			name: "year_4", m: colTypeMeta{dataType: "year", columnType: "year(4)"},
+			want: &sqlz.TypeParams{DisplayWidth: new(int64(4))},
+		},
+		{
+			name: "decimal", m: colTypeMeta{
+				dataType: "decimal", columnType: "decimal(10,0)",
+				numericPrecision: nullInt(10), numericScale: nullInt(0),
+			},
+			want: &sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(0))},
+		},
+		{
+			name: "decimal_unsigned", m: colTypeMeta{
+				dataType: "decimal", columnType: "decimal(5,2) unsigned",
+				numericPrecision: nullInt(5), numericScale: nullInt(2),
+			},
+			want: &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2)), Unsigned: true},
+		},
+		{
+			name: "float", m: colTypeMeta{dataType: "float", columnType: "float", numericPrecision: nullInt(12)},
+		},
+		{
+			name: "float_unsigned", m: colTypeMeta{dataType: "float", columnType: "float unsigned"},
+			want: &sqlz.TypeParams{Unsigned: true},
+		},
+		{
+			name: "float_7_4", m: colTypeMeta{
+				dataType: "float", columnType: "float(7,4)",
+				numericPrecision: nullInt(7), numericScale: nullInt(4),
+			},
+			want: &sqlz.TypeParams{Precision: new(int64(7)), Scale: new(int64(4))},
+		},
+		{
+			name: "bit", m: colTypeMeta{dataType: "bit", columnType: "bit(1)", numericPrecision: nullInt(1)},
+			want: &sqlz.TypeParams{Length: new(int64(1))},
+		},
+		{
+			name: "varchar", m: colTypeMeta{dataType: "varchar", columnType: "varchar(16)", charMaxLength: nullInt(16)},
+			want: &sqlz.TypeParams{Length: new(int64(16))},
+		},
+		{
+			name: "binary", m: colTypeMeta{dataType: "binary", columnType: "binary(64)", charMaxLength: nullInt(64)},
+			want: &sqlz.TypeParams{Length: new(int64(64))},
+		},
+		{name: "text", m: colTypeMeta{dataType: "text", columnType: "text", charMaxLength: nullInt(65535)}},
+		{
+			name: "datetime", m: colTypeMeta{dataType: "datetime", columnType: "datetime", datetimePrecision: nullInt(0)},
+		},
+		{
+			name: "datetime_6", m: colTypeMeta{
+				dataType: "datetime", columnType: "datetime(6)", datetimePrecision: nullInt(6),
+			},
+			want: &sqlz.TypeParams{DatetimePrecision: new(int64(6))},
+		},
+		{
+			name: "time_0_catalog_missing", m: colTypeMeta{dataType: "time", columnType: "time(3)"},
+			want: &sqlz.TypeParams{DatetimePrecision: new(int64(3))},
+		},
+		// Outside the vocabulary.
+		{name: "enum", m: colTypeMeta{dataType: "enum", columnType: "enum('a','b')", charMaxLength: nullInt(1)}},
+		{name: "set", m: colTypeMeta{dataType: "set", columnType: "set('a(1)','b')", charMaxLength: nullInt(8)}},
+		{name: "mariadb_vector", m: colTypeMeta{dataType: "vector", columnType: "vector(3)"}},
+		{name: "mariadb_old_temporal", m: colTypeMeta{dataType: "datetime", columnType: "datetime /* mariadb-5.3 */"}},
+		{name: "mismatched_name", m: colTypeMeta{dataType: "int", columnType: "integer(11)"}},
+		{name: "too_many_args", m: colTypeMeta{dataType: "int", columnType: "int(5,2)"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, typeParams(&tc.m))
+		})
+	}
+}
+
+// TestKindFromTypeFields checks the kind of a TINYINT(1) under each
+// OptTinyint1As setting: only a signed TINYINT(1), without ZEROFILL, is kind
+// bool, and only when tinyInt1Bool is true. It needs no database.
+func TestKindFromTypeFields(t *testing.T) {
+	ctx := context.Background()
+	testCases := []struct {
+		colType  string
+		wantBool kind.Kind
+	}{
+		{"tinyint(1)", kind.Bool},
+		{"tinyint(1) unsigned", kind.Int},
+		{"tinyint(1) unsigned zerofill", kind.Int},
+		{"tinyint unsigned", kind.Int},
+		{"tinyint", kind.Int},
+		{"tinyint(4)", kind.Int},
+		{"tinyint(2)", kind.Int},
+		{"smallint(1)", kind.Int},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.colType, func(t *testing.T) {
+			m := colTypeMeta{dataType: "tinyint", columnType: tc.colType}
+			if tc.colType == "smallint(1)" {
+				m.dataType = "smallint"
+			}
+			p := typeParams(&m)
+			require.Equal(t, tc.wantBool, kindFromTypeFields(ctx, "c", m.dataType, p, true))
+			require.Equal(t, kind.Int, kindFromTypeFields(ctx, "c", m.dataType, p, false))
+		})
+	}
+}
+
+// TestColumnDefault checks default_value against the catalog values and
+// SHOW CREATE TABLE output seen on MySQL 5.6 to 9 and MariaDB 10.11 to 12. It
+// needs no database.
+func TestColumnDefault(t *testing.T) {
+	my := serverVersion{semver: "v9.7.1"}
+	my57 := serverVersion{semver: "v5.7.44"}
+	maria := serverVersion{semver: "v12.3.4", mariaDB: true}
+	const gen = "DEFAULT_GENERATED"
+	testCases := []struct {
+		name     string
+		dataType string
+		def      sql.NullString
+		extra    string
+		srv      serverVersion
+		want     string
+	}{
+		{name: "mysql_no_default", dataType: "varchar", srv: my},
+		{name: "mysql_string_NULL", dataType: "varchar", def: nullStr("NULL"), srv: my, want: "'NULL'"},
+		{name: "mysql_empty", dataType: "varchar", def: nullStr(""), srv: my, want: "''"},
+		{name: "mysql_quote", dataType: "varchar", def: nullStr("it's"), srv: my, want: "'it''s'"},
+		{name: "mysql_backslash", dataType: "char", def: nullStr(`a\b`), srv: my, want: `'a\\b'`},
+		{
+			name: "mysql_control", dataType: "varchar", def: nullStr("a\nb\rc\x00d\te\x1af\"g"), srv: my,
+			want: "'a\\nb\\rc\\0d\te\x1af\"g'",
+		},
+		{name: "mysql_numeric_string", dataType: "varchar", def: nullStr("5"), srv: my, want: "'5'"},
+		{name: "mysql_enum", dataType: "enum", def: nullStr("b'c"), srv: my, want: "'b''c'"},
+		{name: "mysql_int", dataType: "int", def: nullStr("5"), srv: my, want: "5"},
+		{name: "mysql_negative", dataType: "bigint", def: nullStr("-1"), srv: my, want: "-1"},
+		{name: "mysql_decimal", dataType: "decimal", def: nullStr("4.99"), srv: my, want: "4.99"},
+		{name: "mysql_double", dataType: "double", def: nullStr("7.7"), srv: my, want: "7.7"},
+		{name: "mysql_year", dataType: "year", def: nullStr("2007"), srv: my, want: "2007"},
+		{name: "mysql_bit", dataType: "bit", def: nullStr("b'111'"), srv: my, want: "b'111'"},
+		{name: "mysql_date", dataType: "date", def: nullStr("2017-07-07"), srv: my, want: "'2017-07-07'"},
+		{
+			name: "mysql_timestamp", dataType: "timestamp", def: nullStr("2017-07-07 07:07:07"), srv: my,
+			want: "'2017-07-07 07:07:07'",
+		},
+		{name: "mysql_time", dataType: "time", def: nullStr("07:07:07"), srv: my, want: "'07:07:07'"},
+		{
+			name: "mysql_current_timestamp", dataType: "timestamp", def: nullStr("CURRENT_TIMESTAMP"),
+			extra: gen, srv: my, want: "CURRENT_TIMESTAMP",
+		},
+		{
+			name: "mysql_current_timestamp_3", dataType: "datetime", def: nullStr("CURRENT_TIMESTAMP(3)"),
+			extra: gen + " on update CURRENT_TIMESTAMP(3)", srv: my, want: "CURRENT_TIMESTAMP(3)",
+		},
+		{
+			name: "mysql57_current_timestamp", dataType: "timestamp", def: nullStr("CURRENT_TIMESTAMP"),
+			srv: my57, want: "CURRENT_TIMESTAMP",
+		},
+		{
+			name: "mysql57_current_timestamp_6", dataType: "timestamp", def: nullStr("CURRENT_TIMESTAMP(6)"),
+			srv: my57, want: "CURRENT_TIMESTAMP(6)",
+		},
+		{
+			name: "mysql57_zero_date", dataType: "timestamp", def: nullStr("0000-00-00 00:00:00"), srv: my57,
+			want: "'0000-00-00 00:00:00'",
+		},
+		{
+			name: "mysql_string_current_timestamp", dataType: "varchar", def: nullStr("CURRENT_TIMESTAMP"),
+			srv: my, want: "'CURRENT_TIMESTAMP'",
+		},
+		{name: "mysql_expr_now", dataType: "datetime", def: nullStr("now()"), extra: gen, srv: my, want: "(now())"},
+		{name: "mysql_expr_uuid", dataType: "char", def: nullStr("uuid()"), extra: gen, srv: my, want: "(uuid())"},
+		{
+			name: "mysql_expr_parens", dataType: "int", def: nullStr("(1 + 6)"), extra: gen, srv: my,
+			want: "((1 + 6))",
+		},
+		{
+			name: "mysql_expr_escaped", dataType: "varchar", def: nullStr(`lower(_latin1\'SEVEN\')`), extra: gen,
+			srv: my, want: "(lower(_latin1'SEVEN'))",
+		},
+		{
+			name: "mysql_expr_backslash", dataType: "varchar",
+			def:   nullStr(`concat(_utf8mb4\'a\\\\b\',_utf8mb4\'x\\\'y\')`),
+			extra: gen, srv: my, want: `(concat(_utf8mb4'a\\b',_utf8mb4'x\'y'))`,
+		},
+		{
+			name: "mysql_expr_text", dataType: "text", def: nullStr(`_utf8mb4\'seven\'`), extra: gen, srv: my,
+			want: "(_utf8mb4'seven')",
+		},
+		{name: "mysql_expr_blob", dataType: "blob", def: nullStr("0x00"), extra: gen, srv: my, want: "(0x00)"},
+		{name: "mysql_binary_hex", dataType: "binary", def: nullStr("0x6162"), srv: my, want: "0x6162"},
+		{name: "mysql_varbinary_hex", dataType: "varbinary", def: nullStr("0x61"), srv: my, want: "0x61"},
+		{name: "mysql_binary_leading_nul", dataType: "binary", def: nullStr("0x"), srv: my, want: "''"},
+		{name: "mysql_varbinary_empty", dataType: "varbinary", def: nullStr(""), srv: my, want: "''"},
+		{name: "mysql57_binary_raw", dataType: "binary", def: nullStr("ab\x00"), srv: my57, want: `'ab\0'`},
+		{name: "mysql57_varbinary_0x", dataType: "varbinary", def: nullStr("0x61"), srv: my57, want: "'0x61'"},
+		// A future MySQL 10 is still MySQL: its version string doesn't name MariaDB.
+		{
+			name: "mysql_10_string_NULL", dataType: "varchar", def: nullStr("NULL"),
+			srv: serverVersion{semver: "v10.0.0"}, want: "'NULL'",
+		},
+		{name: "mariadb_no_default_not_null", dataType: "varchar", srv: maria},
+		{name: "mariadb_no_default_nullable", dataType: "varchar", def: nullStr("NULL"), srv: maria},
+		{
+			name: "mariadb_10_no_default_nullable", dataType: "int", def: nullStr("NULL"),
+			srv: serverVersion{semver: "v10.11.20", mariaDB: true},
+		},
+		{name: "mariadb_string_NULL", dataType: "varchar", def: nullStr("'NULL'"), srv: maria, want: "'NULL'"},
+		{name: "mariadb_literal", dataType: "int", def: nullStr("7"), srv: maria, want: "7"},
+		{
+			name: "mariadb_backslash", dataType: "varchar", def: nullStr(`'a\\b'`), srv: maria,
+			want: `'a\\b'`,
+		},
+		{
+			name: "mariadb_expr", dataType: "timestamp", def: nullStr("current_timestamp()"), srv: maria,
+			want: "current_timestamp()",
+		},
+		// Before 10.2.7, MariaDB reports a string default unquoted, as MySQL
+		// does, so NULL is the string default 'NULL'.
+		{
+			name: "mariadb_10_2_6_string_NULL", dataType: "varchar", def: nullStr("NULL"),
+			srv: serverVersion{semver: "v10.2.6", mariaDB: true}, want: "'NULL'",
+		},
+		{
+			name: "mariadb_10_2_6_int", dataType: "int", def: nullStr("7"),
+			srv: serverVersion{semver: "v10.2.6", mariaDB: true}, want: "7",
+		},
+		{
+			name: "mariadb_10_2_7_no_default_nullable", dataType: "varchar", def: nullStr("NULL"),
+			srv: serverVersion{semver: "v10.2.7", mariaDB: true},
+		},
+		// With the version unknown, the server is taken to be MySQL.
+		{name: "unknown_version", dataType: "varchar", def: nullStr("NULL"), srv: serverVersion{}, want: "'NULL'"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &colTypeMeta{dataType: tc.dataType, colDefault: tc.def, extra: tc.extra}
+			require.Equal(t, tc.want, columnDefault(m, tc.srv))
+		})
+	}
+}
+
+// TestUnescapeCatalogExpr checks that unescapeCatalogExpr undoes the
+// catalog's escaping once, left to right. It needs no database.
+func TestUnescapeCatalogExpr(t *testing.T) {
+	testCases := []struct{ in, want string }{
+		{"", ""},
+		{"uuid()", "uuid()"},
+		{`\'`, `'`},
+		{`\\`, `\`},
+		{`\\\\`, `\\`},
+		{`\\\'`, `\'`},
+		{`a\tb`, `a\tb`},
+		{`trailing\`, `trailing\`},
+	}
+	for _, tc := range testCases {
+		require.Equal(t, tc.want, unescapeCatalogExpr(tc.in), tc.in)
+	}
+}
+
+// TestTinyInt1Bool checks how OptTinyint1As and the location's
+// tinyInt1IsBool parameter decide whether a signed TINYINT(1) is read as
+// bool. It needs no database.
+func TestTinyInt1Bool(t *testing.T) {
+	const loc = "mysql://sakila:p_ssW0rd@localhost:3306/sakila"
+	testCases := []struct {
+		name    string
+		loc     string
+		o       options.Options
+		want    bool
+		wantErr bool
+	}{
+		{name: "default", loc: loc, want: true},
+		{name: "opt_bool", loc: loc, o: options.Options{optTinyint1AsKey: "bool"}, want: true},
+		{name: "opt_int", loc: loc, o: options.Options{optTinyint1AsKey: "int"}, want: false},
+		{name: "opt_null", loc: loc, o: options.Options{optTinyint1AsKey: nil}, want: true},
+		{name: "opt_invalid", loc: loc, o: options.Options{optTinyint1AsKey: "boolean"}, wantErr: true},
+		{name: "loc_false", loc: loc + "?tinyInt1IsBool=false", want: false},
+		{name: "loc_true", loc: loc + "?tinyInt1IsBool=true", want: true},
+		{name: "loc_1", loc: loc + "?tinyInt1IsBool=1", want: true},
+		{name: "loc_invalid", loc: loc + "?tinyInt1IsBool=maybe", wantErr: true},
+		{
+			name: "opt_overrides_loc_false", loc: loc + "?tinyInt1IsBool=false",
+			o: options.Options{optTinyint1AsKey: "bool"}, want: true,
+		},
+		{
+			name: "opt_overrides_loc_true", loc: loc + "?tinyInt1IsBool=true",
+			o: options.Options{optTinyint1AsKey: "int"}, want: false,
+		},
+		{
+			name: "opt_null_loc_false", loc: loc + "?tinyInt1IsBool=false",
+			o: options.Options{optTinyint1AsKey: nil}, want: false,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tinyInt1Bool(tc.loc, tc.o)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), "p_ssW0rd")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestBinaryDefaultBytes checks the default bytes binaryDefaultBytes reads
+// from SHOW CREATE TABLE output, as MySQL 8.4 and 9 write it. It needs no
+// database.
+func TestBinaryDefaultBytes(t *testing.T) {
+	const showCreate = "CREATE TABLE `pb` (\n" +
+		"  `a` binary(4) NOT NULL DEFAULT 'a\\0b\\0',\n" +
+		"  `b` varbinary(5) DEFAULT '\\0a',\n" +
+		"  `c` varbinary(5) DEFAULT '',\n" +
+		"  `d` binary(3) NOT NULL DEFAULT 0xFF0027,\n" +
+		"  `e` varbinary(4) NOT NULL DEFAULT '\\\\\\n\\r\x1a',\n" +
+		"  `f` varbinary(8) DEFAULT 'it''s' COMMENT 'DEFAULT ''x''',\n" +
+		"  `g` binary(2) DEFAULT NULL,\n" +
+		"  `h` varbinary(4) DEFAULT 'x' /*!80023 INVISIBLE */,\n" +
+		"  `we``ird` varbinary(4) DEFAULT 'w'\n" +
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+
+	testCases := []struct {
+		col    string
+		want   []byte
+		wantOK bool
+	}{
+		{"a", []byte("a\x00b\x00"), true},
+		{"b", []byte("\x00a"), true},
+		{"c", nil, true},
+		{"d", []byte{0xff, 0x00, 0x27}, true},
+		{"e", []byte("\\\n\r\x1a"), true},
+		{"f", []byte("it's"), true},
+		{"g", nil, false},
+		{"h", []byte("x"), true},
+		{"we`ird", []byte("w"), true},
+		{"missing", nil, false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.col, func(t *testing.T) {
+			got, ok := binaryDefaultBytes(showCreate, tc.col)
+			require.Equal(t, tc.wantOK, ok)
+			require.Equal(t, string(tc.want), string(got))
+		})
+	}
+}
+
+// TestParseStringLiteral checks the escapes parseStringLiteral reads. It
+// needs no database.
+func TestParseStringLiteral(t *testing.T) {
+	testCases := []struct {
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{`''`, "", true},
+		{`'abc' trailing`, "abc", true},
+		{`'a''b'`, "a'b", true},
+		{`'a\'b'`, "a'b", true},
+		{`'\0\b\n\r\t\Z\\\"'`, "\x00\b\n\r\t\x1a\\\"", true},
+		{`'\%\_\x'`, `\%\_x`, true},
+		{`'unterminated`, "", false},
+		{`0x61`, "", false},
+	}
+	for _, tc := range testCases {
+		got, ok := parseStringLiteral(tc.in)
+		require.Equal(t, tc.wantOK, ok, tc.in)
+		require.Equal(t, tc.want, string(got), tc.in)
+	}
+}

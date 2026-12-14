@@ -49,6 +49,37 @@ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
 | `row_count` | live `` SELECT COUNT(*) FROM `tbl` ``                           |
 | `size`      | `(DATA_LENGTH + INDEX_LENGTH)` from `information_schema.TABLES` |
 
+## `BOOLEAN` and `TINYINT(1)`
+
+MySQL stores `BOOLEAN` as `TINYINT(1)`. By default, `sq` reads a signed `TINYINT(1)` column as kind
+`bool`, in query results and in `sq inspect` alike: `0` is `false`, and any other value is
+`true`, as JDBC reads it. A `TINYINT(1) UNSIGNED` or `TINYINT(1) ZEROFILL` column is kind `int`.
+
+```shell
+$ sq '@sakila_my.flags | .id, .flag'
+id  flag
+1   false
+2   true
+3   true
+4   true
+5   NULL
+```
+
+To read the stored integers instead, set
+[`driver.mysql.tinyint1-as`](/docs/config#drivermysqltinyint1-as) to `int`, for one source or for
+all of them:
+
+```shell
+$ sq config set --src @sakila_my driver.mysql.tinyint1-as int
+$ sq '@sakila_my.flags | .id, .flag'
+id  flag
+1   0
+2   1
+3   2
+4   -1
+5   NULL
+```
+
 ## UUID
 
 MySQL has no UUID type, so a UUID stored as `CHAR(36)` is kind `text`, and one stored as
@@ -60,8 +91,8 @@ into a new table, it uses `CHAR(36)`.
 On MariaDB, some column fields read differently from MySQL, because `sq inspect` reports them as
 MariaDB does:
 
-- `default_value` is the default as SQL: a string or date default is quoted, such as `'seven'`,
-  and a function default is in MariaDB's spelling, such as `current_timestamp()`.
+- `default_value` is a function default in MariaDB's spelling, such as `current_timestamp()`,
+  without the parentheses MySQL requires around an expression default, such as `(uuid())`.
 - A `UUID` column is kind `uuid` in `sq inspect`, but kind `text` in query results. When `sq`
   creates a table with a `uuid` column, it uses `CHAR(36)`.
 - `column_type` includes an integer column's display width, such as `int(11)`.

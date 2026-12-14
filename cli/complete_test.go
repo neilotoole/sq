@@ -16,10 +16,12 @@ import (
 	"github.com/neilotoole/sq/cli/cobraz"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -872,5 +874,27 @@ func TestCompletionCmd_leadingFlags(t *testing.T) {
 			require.NoError(t, tr.Exec(args...))
 			require.Contains(t, tr.Out.String(), "bash completion")
 		})
+	}
+}
+
+// TestCompleteOptValue_tinyint1As checks that "sq config set" completes the
+// values of driver.mysql.tinyint1-as, globally and for a source.
+func TestCompleteOptValue_tinyint1As(t *testing.T) {
+	t.Parallel()
+
+	key := mysql.OptTinyint1As.Key()
+	for _, args := range [][]string{
+		{"config", "set", key, ""},
+		{"config", "set", "--" + flag.ConfigSrc, "@my", key, ""},
+	} {
+		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
+			Handle:   "@my",
+			Type:     drivertype.MySQL,
+			Location: "mysql://sakila:p_ssW0rd@localhost:3306/sakila",
+		})
+		got := testComplete(t, tr, args...)
+		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result,
+			cobraz.MarshalDirective(got.result))
+		require.Equal(t, mysql.Tinyint1AsValues(), got.values, args)
 	}
 }
