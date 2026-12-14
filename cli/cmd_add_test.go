@@ -1128,26 +1128,62 @@ func TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape(t *testing.T) {
 		"detection failure must explain the '$$' interpretation")
 }
 
-func TestCmdAdd_AmbiguousURLRequiresHandle(t *testing.T) {
+func TestCmdAdd_AmbiguousURL(t *testing.T) {
 	const canary = "SqHandleCanary1816"
+	const loc = "http://alice:1234/" + canary + "@host.csv"
+	for _, format := range []string{"", "--verbose", "--json", "--yaml"} {
+		t.Run(format, func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			args := []string{"add", "--skip-verify", loc}
+			if format != "" {
+				args = append(args, format)
+			}
+			require.NoError(t, tr.Exec(args...))
+			src, err := tr.Run.Config.Collection.Get("@source")
+			require.NoError(t, err)
+			require.Equal(t, loc, src.Location)
+			require.Contains(t, tr.Out.String(), "@source")
+			require.Contains(t, log.String(), "level=WARN")
+			require.Contains(t, log.String(), "Using a generic handle")
+			require.NotContains(t, tr.Out.String(), canary)
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
+}
+
+func TestCmdAdd_AmbiguousURLExplicitHandle(t *testing.T) {
 	var log bytes.Buffer
 	ctx := lg.NewContext(context.Background(),
 		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	tr := testrun.New(ctx, t, nil)
-	err := tr.Exec("add", "--skip-verify", "http://alice:1234/"+canary+"@host.csv")
-	require.ErrorContains(t, err, "--handle")
-	require.Empty(t, tr.Run.Config.Collection.Handles())
-	require.Contains(t, tr.ErrOut.String(), "--handle")
-	require.Contains(t, log.String(), "EXECUTION FAILED")
-	require.NotContains(t, tr.Out.String(), canary)
-	require.NotContains(t, tr.ErrOut.String(), canary)
-	require.NotContains(t, log.String(), canary)
-
-	// A legitimate URL with the same ambiguity still works with an explicit handle.
-	tr = testrun.New(context.Background(), t, nil)
 	require.NoError(t, tr.Exec("add", "--skip-verify", "--handle", "@reports",
 		"https://example.test:8443/report@home.csv"))
 	require.Equal(t, []string{"@reports"}, tr.Run.Config.Collection.Handles())
+	require.NotContains(t, log.String(), "Using a generic handle")
+}
+
+func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
+	const path = "/report@home.csv"
+	var requested atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		requested.Store(true)
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("id,name\n1,alice\n"))
+	}))
+	defer srv.Close()
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("add", srv.URL+path))
+	require.True(t, requested.Load())
+	require.Equal(t, []string{"@source"}, tr.Run.Config.Collection.Handles())
 }
 
 func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {

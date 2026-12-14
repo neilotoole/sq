@@ -49,7 +49,8 @@ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/ORCLPDB1'
 
 If you omit `--handle`, `sq` normally generates a handle from the location
 and the source driver type. If the handle could include part of a URL password,
-`sq` asks you to supply a handle, for example `--handle @reports`.
+`sq` logs a warning and uses `@source` in the active group. If that name is taken,
+it tries `@source2`, `@source3`, and so on. Use `--handle @reports` to choose your own.
 
 You can usually omit `--driver` and let `sq` determine the driver type.
 Use `--active` to make the new source active. If there is no active source,

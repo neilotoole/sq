@@ -2,7 +2,6 @@ package source
 
 import (
 	"fmt"
-	"net/netip"
 	"path"
 	"regexp"
 	"slices"
@@ -171,8 +170,8 @@ var handleTypeAliases = map[string]string{
 
 // SuggestHandle suggests a handle based on location and type.
 // If typ is TypeNone, the type will be inferred from loc.
-// The takenFn is used to determine if a suggested handle
-// is free to be used (e.g. "@csv/sakila" -> "@csv/sakila1", etc).
+// If the name could include part of a URL password, use "source".
+// The active group and uniqueness suffix apply in either case.
 //
 // If the base name (derived from loc) contains illegal handle runes,
 // those are replaced with underscore. If the handle starts with
@@ -188,8 +187,8 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 		return finalizeSuggestedHandle(coll, name), nil
 	}
 
-	if hasAmbiguousUserinfo(loc) {
-		return "", errz.New("URL may contain an unescaped password")
+	if location.HasAmbiguousUserinfo(loc) {
+		return finalizeSuggestedHandle(coll, "source"), nil
 	}
 
 	locFields, err := location.Parse(loc)
@@ -241,35 +240,6 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	}
 
 	return finalizeSuggestedHandle(coll, name), nil
-}
-
-// hasAmbiguousUserinfo reports whether a URL's apparent host:port could be
-// user:password. An unescaped '/', '?' or '#' in the password can put the
-// rest of it in the name used for the handle, with the '@' somewhere after it.
-func hasAmbiguousUserinfo(loc string) bool {
-	scheme, rest, ok := strings.Cut(loc, "://")
-	if !ok || scheme == "sqlite3" || scheme == "duckdb" {
-		return false
-	}
-
-	// Ignore delimiters inside a password placeholder such as ${file:/dir/pw}.
-	if strings.Contains(rest, "${") {
-		if masked, err := secret.ReplaceRefs(rest, func(int, secret.Ref) string { return "x" }); err == nil {
-			rest = masked
-		}
-	}
-	end := strings.IndexAny(rest, "/?#")
-	if end < 0 || !strings.Contains(rest[:end], ":") {
-		return false
-	}
-	// In a bare bracketed IPv6 host, every colon belongs to the address.
-	authority := rest[:end]
-	if strings.HasPrefix(authority, "[") && strings.HasSuffix(authority, "]") {
-		if addr, err := netip.ParseAddr(authority[1 : len(authority)-1]); err == nil && addr.Is6() {
-			return false
-		}
-	}
-	return strings.Contains(rest[end:], "@") || strings.Contains(rest[end:], "%40")
 }
 
 // finalizeSuggestedHandle takes a raw name and produces the final

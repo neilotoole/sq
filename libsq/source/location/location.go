@@ -8,6 +8,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -151,8 +152,52 @@ func Scheme(loc string) string {
 // knownSchemes are the URL schemes that Scheme returns.
 var knownSchemes = append([]string{"sqlite", "http", "https"}, dbSchemes...)
 
+// HasAmbiguousUserinfo reports whether a URL's apparent host:port could be
+// user:password. An unescaped '/', '?' or '#' in the password can put the
+// rest of it in the name used for the handle, with the '@' somewhere after it.
+func HasAmbiguousUserinfo(loc string) bool {
+	// Ignore delimiters inside a password placeholder such as ${file:/dir/pw}.
+	if strings.Contains(loc, "${") {
+		if masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "x" }); err == nil {
+			loc = masked
+		}
+	}
+	return hasAmbiguousUserinfo(loc)
+}
+
+// hasAmbiguousUserinfo checks literal text or a template with its placeholders masked.
+func hasAmbiguousUserinfo(loc string) bool {
+	scheme, rest, ok := strings.Cut(loc, "://")
+	if !ok || scheme == "sqlite3" || scheme == "duckdb" {
+		return false
+	}
+
+	end := strings.IndexAny(rest, "/?#")
+	if end < 0 || !strings.Contains(rest[:end], ":") {
+		return false
+	}
+	// In a bare bracketed IPv6 host, every colon belongs to the address.
+	authority := rest[:end]
+	if strings.HasPrefix(authority, "[") && strings.HasSuffix(authority, "]") {
+		if addr, err := netip.ParseAddr(authority[1 : len(authority)-1]); err == nil && addr.Is6() {
+			return false
+		}
+	}
+	tail := rest[end:]
+	if strings.Contains(tail, "@") {
+		return true
+	}
+	// Once the authority contains a userinfo delimiter, an encoded '@'
+	// in a query value (e.g. a Databricks catalog name) is ordinary data.
+	if strings.Contains(authority, "@") {
+		tail, _, _ = strings.Cut(tail, "?")
+	}
+	return strings.Contains(tail, "%40")
+}
+
 // Short returns a short location string. For example, the
 // base name (data.xlsx) for a file, or for a DSN, user@host[:port]/db.
+// A URL with ambiguous userinfo is masked in full.
 //
 // Locations that start with a ${scheme:path} placeholder are returned
 // verbatim — they aren't filesystem paths or URLs and must not be run
@@ -185,6 +230,9 @@ func ShortLiteral(loc string) string {
 // holds them, so the best-effort fallback can keep a secret value made
 // up entirely of placeholders, as Redact does.
 func short(loc string, sentinels []string) string {
+	if hasAmbiguousUserinfo(loc) {
+		return "xxxxx"
+	}
 	if !IsSQL(loc) {
 		// NOT a SQL location, must be a document (local filepath or URL).
 
@@ -713,7 +761,8 @@ func isHTTP(s string) (u *url.URL, ok bool) {
 // the password component (if any) masked, and the values of
 // secret-bearing query parameters (see IsSecretQueryParam) masked with
 // the same "xxxxx" convention, e.g.
-// "sqlite3:///data/app.db?_auth_pass=xxxxx". Non-secret bytes,
+// "sqlite3:///data/app.db?_auth_pass=xxxxx". A URL with ambiguous
+// userinfo is masked in full. Otherwise non-secret bytes,
 // including query parameter order and escaping, are preserved.
 //
 // Redact differs from StripSecrets, which removes secrets entirely so
@@ -856,6 +905,9 @@ func pickSentinels(loc string, n int) ([]string, bool) {
 // where placeholders remain in loc and are masked like any literal
 // secret.
 func redactRaw(loc string, sentinels []string) string {
+	if hasAmbiguousUserinfo(loc) {
+		return "xxxxx"
+	}
 	if loc == "" {
 		return loc
 	}

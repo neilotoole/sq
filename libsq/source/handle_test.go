@@ -389,10 +389,22 @@ func TestSuggestHandle_AmbiguousUserinfo(t *testing.T) {
 		"postgres://alice:1234/" + canary + "#tail@db.test/sakila",
 	} {
 		handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, loc)
-		require.ErrorContains(t, err, "unescaped password")
-		require.NotContains(t, err.Error(), canary)
-		require.Empty(t, handle)
+		require.NoError(t, err)
+		require.Equal(t, "@source", handle)
 	}
+}
+
+func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
+	coll := &source.Collection{}
+	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {
+		require.NoError(t, coll.Add(&source.Source{
+			Handle: h, Type: drivertype.CSV, Location: "/tmp/actor.csv",
+		}))
+	}
+	require.NoError(t, coll.SetActiveGroup("prod"))
+	handle, err := source.SuggestHandle(coll, drivertype.CSV, "https://example.test:8443/report@home.csv")
+	require.NoError(t, err)
+	require.Equal(t, "@prod/source3", handle)
 }
 
 func TestSuggestHandle_Databricks(t *testing.T) {

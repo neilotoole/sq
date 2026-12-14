@@ -71,7 +71,8 @@ shell completion when inputting the location value.
 
 If you omit --handle, sq normally generates a handle from LOCATION
 and the source driver type. If the handle could include part of a
-URL password, sq asks you to specify --handle instead.
+URL password, sq logs a warning and uses a generic handle such as
+@source or @source2. Use --handle to choose your own.
 
 It's a security hazard to expose the data source password via
 the LOCATION string. If flag --password (-p) is set, sq prompt the
@@ -251,16 +252,9 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 	loc = location.Abs(loc)
-	var typ drivertype.Type
-
-	var handle string
-	if cmdFlagChanged(cmd, flag.Handle) {
-		handle, _ = cmd.Flags().GetString(flag.Handle)
-	} else {
-		handle, err = source.SuggestHandle(ru.Config.Collection, typ, loc)
-		if err != nil {
-			return errz.Wrap(err, "unable to suggest a handle: use --handle flag")
-		}
+	handle, err := handleForAdd(cmd, cfg.Collection, loc)
+	if err != nil {
+		return err
 	}
 
 	if err = source.ValidHandle(handle); err != nil {
@@ -301,7 +295,8 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if typ, err = resolveDriverType(ctx, ru, cmd, handle, loc, hasPlaceholder); err != nil {
+	typ, err := resolveDriverType(ctx, ru, cmd, handle, loc, hasPlaceholder)
+	if err != nil {
 		return err
 	}
 
@@ -417,6 +412,23 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	return ru.Writers.Source.Added(ru.Config.Collection, src)
+}
+
+// handleForAdd honors --handle and warns when the URL needs a generic handle.
+func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (string, error) {
+	if cmdFlagChanged(cmd, flag.Handle) {
+		handle, _ := cmd.Flags().GetString(flag.Handle)
+		return handle, nil
+	}
+	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+	if err != nil {
+		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
+	}
+	if location.HasAmbiguousUserinfo(loc) {
+		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
+			lga.Handle, handle)
+	}
+	return handle, nil
 }
 
 // hasLocationPlaceholder distinguishes a placeholder from an escaped
