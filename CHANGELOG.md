@@ -238,7 +238,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   errors and logs when a connection string was mistaken for a local path. `sq add` errors and
   source logs now also omit credentials in remote file URLs. `sq` recognizes HTTP and HTTPS
   schemes regardless of capitalization. If an unescaped password could become part of a
-  suggested handle, `sq add` now asks for an explicit `--handle`.
+  suggested handle, `sq add` now asks for an explicit `--handle`. ClickHouse parse errors
+  omit credentials, and default port logs show the handle and port without the connection URL.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
