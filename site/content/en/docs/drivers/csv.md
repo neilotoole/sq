@@ -174,3 +174,22 @@ sq --json '.data' < inventory.csv
 are unchanged, but `001` and `1` both become `1`, and `010` and `10` both become
 `10`. That leaves only three distinct IDs across five rows. A join on `ExternalID`
 would match both the bolt and the nut for ID `1`.
+
+### Preserve IDs as text
+
+Use the `sqlite3` command-line tool to import the original CSV into a new
+`inventory.db` file. Create the table before importing so SQLite stores
+`ExternalID` as text and `Quantity` as an integer.
+
+```shell
+sqlite3 -bail inventory.db <<'SQL'
+CREATE TABLE inventory (ExternalID TEXT, Quantity INTEGER, Item TEXT);
+.import --csv --skip 1 inventory.csv inventory
+SQL
+
+sq add --driver=sqlite3 --handle @inventory ./inventory.db
+sq --json '@inventory.inventory'
+```
+
+The query returns all five original ID strings, including `"001"` and `"010"`,
+and the quantities stay numeric.
