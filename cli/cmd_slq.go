@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -69,6 +71,12 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
 	coll := ru.Config.Collection
+
+	// Refuse a read-only --insert destination before anything opens a
+	// source, including the --src.schema check in determineSources.
+	if err := checkInsertDestWritable(ru); err != nil {
+		return err
+	}
 
 	// Read-only intent is passed explicitly: the SLQ pipeline opens via
 	// QueryContext.AccessMode (see execSLQPrint / execSLQInsert), and the
@@ -186,13 +194,15 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	// Note: We don't need to worry about closing the grips because they are
 	// closed by ru.Grips.Close, which is invoked by ru.Close, and ru is
 	// closed further up the stack.
-	openDest, err := newInsertDestOpener(ctx, ru.Grips, destSrc)
+	destDrvr, openDest, err := newInsertDestOpener(ctx, ru.Grips, destSrc)
 	if err != nil {
 		return err
 	}
 
 	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
+		destSrc,
+		destDrvr,
 		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
@@ -203,12 +213,8 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	execErr := libsq.ExecSLQ(ctx, qc, slq, inserter)
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
-	if execErr != nil {
-		return errz.Wrapf(execErr, "insert %s.%s failed", destSrc.Handle, destTbl)
-	}
-
-	if waitErr != nil {
-		return errz.Wrapf(waitErr, "insert %s.%s failed", destSrc.Handle, destTbl)
+	if err = joinWriterErr(execErr, waitErr); err != nil {
+		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),
@@ -217,9 +223,42 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
 }
 
-// newInsertDestOpener returns the func that an --insert writer calls to
-// open destSrc read-write (see libsq.NewLazyDBWriter). The grip lands in
-// the Grips cache under the RW key (handle + ModeReadWrite).
+// joinWriterErr returns the error of an --insert: srcErr, the error from
+// reading the source, followed by waitErr, the outcome that the writer's
+// Wait reports. Either arg may be nil. When srcErr is non-nil, two kinds of
+// writer error are omitted: one that srcErr already holds, as the read can
+// return an error that the writer reported; and a bare cancellation, which
+// is only the writer stopping because the failed read canceled its ctx.
+// Any other writer error, such as a rollback error, is kept.
+func joinWriterErr(srcErr, waitErr error) error {
+	if waitErr == nil {
+		return srcErr
+	}
+	if srcErr == nil {
+		return waitErr
+	}
+
+	errs := []error{srcErr}
+	for _, err := range errz.Errors(waitErr) {
+		if !errors.Is(srcErr, err) && !isBareCancel(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errz.Combine(errs...)
+}
+
+// isBareCancel reports whether err is a context cancellation and nothing
+// more: errors.Is matches context.Canceled, and err adds no text to it. An
+// error that wraps the cancellation with more context, such as a failed
+// rollback, isn't bare.
+func isBareCancel(err error) bool {
+	return errors.Is(err, context.Canceled) && err.Error() == context.Canceled.Error()
+}
+
+// newInsertDestOpener returns destSrc's driver, and the func that an
+// --insert writer calls to open destSrc read-write (see
+// libsq.NewLazyDBWriter). The grip lands in the Grips cache under the RW key
+// (handle + ModeReadWrite).
 //
 // Opening an embedded SQL destination (SQLite, DuckDB: its driver is
 // IsEmbeddedSQL) whose file doesn't exist creates the database file, unless
@@ -233,25 +272,24 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 // before gh1599, so that a destination that can't be opened fails before a
 // query that writes to its source, such as "UPDATE ... RETURNING", has run.
 func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *source.Source) (
-	func(ctx context.Context) (driver.Grip, error), error,
+	destDrvr driver.Driver, openDest func(ctx context.Context) (driver.Grip, error), err error,
 ) {
-	drvr, err := grips.DriverFor(destSrc.Type)
-	if err != nil {
-		return nil, err
+	if destDrvr, err = grips.DriverFor(destSrc.Type); err != nil {
+		return nil, nil, err
 	}
 
-	openDest := func(ctx context.Context) (driver.Grip, error) {
+	openDest = func(ctx context.Context) (driver.Grip, error) {
 		return grips.Open(ctx, destSrc, driver.ModeReadWrite)
 	}
-	if drvr.DriverMetadata().IsEmbeddedSQL {
-		return openDest, nil
+	if destDrvr.DriverMetadata().IsEmbeddedSQL {
+		return destDrvr, openDest, nil
 	}
 
 	destGrip, err := openDest(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return func(context.Context) (driver.Grip, error) { return destGrip, nil }, nil
+	return destDrvr, func(context.Context) (driver.Grip, error) { return destGrip, nil }, nil
 }
 
 // execSLQPrint executes the SLQ query, and prints output to writer.
@@ -428,6 +466,7 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Key(), completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
+	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
 }
 
 // addResultFormatFlags adds the individual flags that control result

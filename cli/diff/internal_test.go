@@ -168,7 +168,9 @@ func TestTableNameListed(t *testing.T) {
 }
 
 func TestFoldsTableNameCase(t *testing.T) {
-	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB} {
+	for _, typ := range []drivertype.Type{
+		drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Databricks,
+	} {
 		require.True(t, foldsTableNameCase(typ), typ)
 	}
 	for _, typ := range []drivertype.Type{

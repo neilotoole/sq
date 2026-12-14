@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/json"
 	"github.com/neilotoole/sq/drivers/mysql"
@@ -122,6 +123,8 @@ func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args 
 	// Set default log, which also sets the stdlib pkg "log" default, just
 	// in case any poorly-behaved libs try to use those default loggers.
 	slog.SetDefault(log)
+	// Forward databricks-sql-go's warn-and-above log lines to the log.
+	databricks.SetLogger(log)
 
 	if ru.Config == nil {
 		ru.Config = config.New()
@@ -329,6 +332,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log})
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
+	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)
@@ -379,6 +383,10 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 
 		ru.DriverRegistry.AddProvider(drivertype.Type(udd.Name), udp)
 		ru.Files.AddDriverDetectors(udp.Detectors()...)
+	}
+
+	for typ, p := range ru.ExtraDriverProviders {
+		dr.AddProvider(typ, p)
 	}
 
 	return nil

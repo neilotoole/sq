@@ -114,6 +114,12 @@ func execSQL(cmd *cobra.Command, args []string) error {
 		validationMode = driver.ModeReadOnlyExplicit
 	}
 
+	// Refuse a read-only --insert destination before anything opens a
+	// source, including the --src.schema check in determineSources.
+	if err := checkInsertDestWritable(ru); err != nil {
+		return err
+	}
+
 	err := determineSources(ctx, ru, true, validationMode, nil)
 	if err != nil {
 		return err
@@ -229,7 +235,7 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	// Note: We don't need to worry about closing the grips because they are
 	// closed by grips.Close, which is invoked by ru.Close, and ru is closed
 	// further up the stack.
-	openDest, err := newInsertDestOpener(ctx, grips, destSrc)
+	destDrvr, openDest, err := newInsertDestOpener(ctx, grips, destSrc)
 	if err != nil {
 		return err
 	}
@@ -256,6 +262,8 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 
 	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
+		destSrc,
+		destDrvr,
 		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
@@ -263,15 +271,15 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	)
 
 	start := time.Now()
-	err = libsq.QuerySQL(ctx, fromGrip, nil, inserter, nil, args[0])
-	if err != nil {
-		return errz.Wrapf(err, "insert to {%s} failed", source.Target(destSrc, destTbl))
-	}
-
-	affected, err := inserter.Wait() // Stop for the writer to finish processing
+	queryErr := libsq.QuerySQL(ctx, fromGrip, nil, inserter, nil, args[0])
+	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
-	if err != nil {
-		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
+	if queryErr != nil {
+		return errz.Wrapf(joinWriterErr(queryErr, waitErr), "insert to {%s} failed",
+			source.Target(destSrc, destTbl))
+	}
+	if waitErr != nil {
+		return errz.Wrapf(waitErr, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),

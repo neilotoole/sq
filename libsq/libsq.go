@@ -132,7 +132,9 @@ type RecordWriter interface {
 	//
 	// If cancelFn is non-nil, it is invoked by the writer's Wait method. The
 	// writer may also invoke it earlier, after it sends an error on errCh, to
-	// stop the query that feeds it: QuerySQL's cancelFn cancels the query.
+	// stop the query that feeds it: QuerySQL's cancelFn cancels the query. A
+	// sender that watches ctx may then stop with a cancellation error: it
+	// should report the error from Wait in its place, via PreferWriterErr.
 	// If the Open method itself returns an error, it is the caller's
 	// responsibility to invoke cancelFn to prevent resource leakage.
 	//
@@ -621,6 +623,40 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 	}
 }
 
+// PreferWriterErr returns waitErr, the error from a RecordWriter's Wait, in
+// place of err, if err is only a context cancellation and waitErr is a real
+// error. Otherwise it returns err. A RecordWriter may cancel the context it
+// was opened with when it fails (see RecordWriter.Open), so code that sends
+// records to it can stop with a cancellation error, while the writer's error,
+// which is the one to report, is returned by Wait.
+//
+// A waitErr that is a bare context error (see isBareCtxErr) is taken to come
+// from the same cancellation, or from a deadline that the sender shares, and
+// so doesn't replace err.
+func PreferWriterErr(err, waitErr error) error {
+	if waitErr == nil || !errors.Is(err, context.Canceled) || isBareCtxErr(waitErr) {
+		return err
+	}
+	return waitErr
+}
+
+// isBareCtxErr returns true if err is context.Canceled or
+// context.DeadlineExceeded and nothing more: errors.Is matches it, and err
+// adds no text to it. The output adapter, and DBWriter on a destination with
+// transactions, report a bare context error when they only stop because ctx
+// is done. An error that wraps a context error with more isn't bare: such as
+// a destination's statement timeout, or DBWriter's PartialWriteError on a
+// destination without transactions, which reports the rows written even when
+// the cause is a cancellation, and so is worth reporting.
+func isBareCtxErr(err error) bool {
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, ctxErr) && err.Error() == ctxErr.Error() {
+			return true
+		}
+	}
+	return false
+}
+
 // stopQuery cancels the query's ctx via cancelFn, and returns the error to
 // report for the stopped query. That's err, the query's own error, unless
 // the RecordWriter's failure is what stopped the query: then it's the error
@@ -628,16 +664,19 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 //
 // When the writer fails, as when the reader of sq's stdout goes away, it
 // sends its error and then cancels ctx, which stops a query that may be
-// blocked waiting for its next row. So the writer's error is used only if
-// ctx was canceled before this call, and never if it merely reports that
-// cancellation. And err is kept if it contains a *RowsLeakedError: the
-// caller needs that to avoid a cleanup that would block forever.
+// blocked waiting for its next row. The query then stops with a cancellation
+// error. So the writer's error is used only if ctx was canceled before this
+// call, and err is a cancellation: a real query error, such as an integer
+// overflow, always stands. Nor is the writer's error used if it's a bare
+// context error (see isBareCtxErr), which merely reports the cancellation.
+// And err is kept if it contains a *RowsLeakedError: the caller needs that to
+// avoid a cleanup that would block forever.
 func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan error,
 	errw func(error) error, err error,
 ) error {
 	defer cancelFn()
 
-	if ctx.Err() == nil {
+	if ctx.Err() == nil || !errors.Is(err, context.Canceled) {
 		return err
 	}
 	if _, ok := errors.AsType[*RowsLeakedError](err); ok {
@@ -648,8 +687,7 @@ func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan er
 	case writerErr := <-errCh:
 		// When ctx is canceled from elsewhere, the writer reports that too,
 		// which isn't the cause.
-		if writerErr != nil && !errors.Is(writerErr, context.Canceled) &&
-			!errors.Is(writerErr, context.DeadlineExceeded) {
+		if writerErr != nil && !isBareCtxErr(writerErr) {
 			return errw(writerErr)
 		}
 	default:

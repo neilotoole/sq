@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -24,6 +25,10 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 			src := th.Source(handle)
 			srcTblHandle := src.Handle + "." + sakila.TblActor
 			destTbl1 := stringz.UniqTableName(sakila.TblActor)
+
+			if handle == sakila.DBX {
+				th.DBXWritable() // The commands below write to the source.
+			}
 
 			// Register the drop before executing the copy: if the command or
 			// an assertion below fails, the table must still be reaped from
@@ -55,6 +60,11 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 
 			th := testh.New(t)
 			src := th.Source(handle)
+
+			if handle == sakila.DBX {
+				th.DBXWritable() // The commands below write to the source.
+			}
+
 			// dropAfter=true registers an ifExists drop at creation time, so
 			// the table is reaped even if an assertion below fails; it's a
 			// no-op after the "tbl drop" command drops the table.
@@ -113,13 +123,18 @@ func TestCmdTblTruncate_Placeholder(t *testing.T) {
 func TestCmdTblTruncate(t *testing.T) {
 	t.Parallel()
 
-	testCases := []string{sakila.MS, sakila.My, sakila.Maria, sakila.Pg}
+	testCases := []string{sakila.MS, sakila.My, sakila.Maria, sakila.Pg, sakila.DBX}
 	for _, handle := range testCases {
 		t.Run(handle, func(t *testing.T) {
 			t.Parallel()
 
 			th := testh.New(t)
 			src := th.Source(handle)
+
+			if handle == sakila.DBX {
+				th.DBXWritable() // The commands below write to the source.
+			}
+
 			destTblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
 
 			tblMeta, err := th.Open(src).TableMetadata(th.Context, destTblName)
@@ -134,4 +149,12 @@ func TestCmdTblTruncate(t *testing.T) {
 			require.Equal(t, int64(0), tblMeta.RowCount)
 		})
 	}
+}
+
+// requireUnsupported requires that err matches errors.ErrUnsupported, as
+// sq's writes to a read-only source do.
+func requireUnsupported(t *testing.T, err error) {
+	t.Helper()
+	require.Error(t, err)
+	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
 }

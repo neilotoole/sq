@@ -422,9 +422,9 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 	loc := src.Location
 	switch location.TypeOf(loc) {
 	case location.TypeUnknown:
-		return nil, errz.Errorf("unknown source location type: %s", loc)
+		return nil, errz.Errorf("unknown source location type: %s", location.Redact(loc))
 	case location.TypeSQL:
-		return nil, errz.Errorf("invalid to read SQL source: %s", loc)
+		return nil, errz.Errorf("invalid to read SQL source: %s", location.Redact(loc))
 	case location.TypeFile:
 		return errz.Return(os.Open(loc))
 	case location.TypeStdin:

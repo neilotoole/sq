@@ -100,6 +100,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `last_name` LIKE BINARY '%O''B%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE '%O''B%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`last_name`, 'O''B') > 0",
+				drivertype.Databricks: "SELECT * FROM `actor` WHERE `last_name` LIKE '%O\\'B%' ESCAPE '|'",
 			},
 			wantRecCount: 0,
 		},
