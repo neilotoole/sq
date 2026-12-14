@@ -287,7 +287,7 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
   SQLite, and failed on Postgres, SQL Server and Oracle. This query now numbers rows in the order of
   `k` on those databases. See the [`rownum()` limitations](https://sq.io/docs/query#rownum)
-  for nested queries, MySQL and MariaDB, and nondeterministic sort expressions.
+  for MySQL and MariaDB and for nondeterministic sort expressions.
 - [#1606]: An SLQ `order_by` or `having`, or a `group_by` that follows its projection, on a result
   column whose name differs from another result column's only in case used the other column on
   some databases, and failed on others. For example,

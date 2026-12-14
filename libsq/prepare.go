@@ -62,6 +62,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	}
 
 	p.rc.Fragments = frags
+	p.rc.OrderBy = qm.OrderBy
 	rndr := p.rc.Renderer
 
 	p.skipRepeatedOrderTerms(qm)

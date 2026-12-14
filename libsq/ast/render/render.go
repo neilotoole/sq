@@ -60,6 +60,10 @@ type Context struct {
 	// integer is a result column's position.
 	ColRefs map[string]string
 
+	// OrderBy is this SELECT's order_by, if any. Looking it up from the
+	// root of the AST can give rownum() an outer SELECT's order_by.
+	OrderBy *ast.OrderByNode
+
 	// OrderSkip holds the terms of an ORDER BY that are left out of it: an
 	// earlier term sorts on the same column. A later term on that column
 	// can't change the order of the rows, and SQL Server rejects a column
