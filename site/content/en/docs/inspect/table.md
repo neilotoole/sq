@@ -13,9 +13,9 @@ url: /docs/inspect/table
 <!--
 TODO(#1575): DRAFT. The column type fields (base_type, type_schema, column_type, type_params,
 underlying_type, default_value) are described as defined in #1365, which phase A (#1491) implements.
-The sample output below comes from master before phase A, so its type values (such as Postgres
-int4 and USER-DEFINED) don't match those descriptions yet. Rerun every sample against the phase A
-release before this merges.
+The sample output below comes from master before phase A, so for drivers not yet converted, its
+type values don't match those descriptions yet. Rerun every sample against the phase A release
+before this merges.
 -->
 
 [`sq inspect @source.table`](/docs/cmd/inspect) reports a table's metadata: its columns, keys,
@@ -62,7 +62,7 @@ columns:
     # True if the column is part of the primary key.
     primary_key: true
     # Bare type name, without parameters.
-    base_type: int4
+    base_type: integer
     # Full type, as written in CREATE TABLE.
     column_type: integer
     # sq kind, the same across databases.
@@ -70,12 +70,15 @@ columns:
     # True if the column accepts NULL.
     nullable: false
     # Default value, as SQL text.
-    default_value: nextval('film_film_id_seq'::regclass)
+    default_value: nextval('public.film_film_id_seq'::regclass)
   - name: title
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(255)
+    # The type's parameters, as fields.
+    type_params:
+      length: 255
     kind: text
     nullable: false
   # ...
@@ -308,9 +311,8 @@ The column's name, unquoted. Always present.
 jq: `.columns[].position` · integer
 {.field-meta}
 
-The column's position in the table. It counts from 1, except on SQLite and rqlite, where it counts
-from 0. A [document source](/docs/concepts#document-source), such as CSV or Excel, gets the
-positions of the database it's ingested into, which is SQLite by default. Always present.
+The column's position in the table. It counts from 1 on every driver, including a
+[document source](/docs/concepts#document-source) such as CSV or Excel. Always present.
 
 ### `primary_key` {#column-primary_key}
 
@@ -497,7 +499,7 @@ The fields of [`type_params`](#column-type_params). Each is present only when th
 | `length_unit`        | string  | The length unit written in the type. Oracle only: `char`, for character semantics.        | `VARCHAR2(45 CHAR)`        | `char` |
 | `precision`          | integer | Total number of digits of a numeric type.                                                 | `decimal(5,2)`             | `5`    |
 | `precision_max`      | boolean | `true` when the precision is the database's maximum keyword.                              | `NUMBER(*,0)`              | `true` |
-| `scale`              | integer | Number of digits after the decimal point. Can be negative on Oracle.                      | `decimal(5,2)`             | `2`    |
+| `scale`              | integer | Number of digits after the decimal point. Can be negative on Oracle and Postgres.         | `decimal(5,2)`             | `2`    |
 | `binary_precision`   | integer | Precision in binary bits. Oracle `FLOAT` only.                                            | `FLOAT(126)`               | `126`  |
 | `datetime_precision` | integer | Number of fractional-second digits of a time type.                                        | `timestamp(3)`             | `3`    |
 | `time_zone`          | string  | The time zone words in the type: `with`, or `local` for Oracle `WITH LOCAL TIME ZONE`.    | `timestamp with time zone` | `with` |
