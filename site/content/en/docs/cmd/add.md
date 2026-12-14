@@ -49,8 +49,13 @@ sq add 'oracle://sakila:p_ssW0rd@localhost:1521/ORCLPDB1'
 
 If you omit `--handle`, `sq` normally generates a handle from the location
 and the source driver type. If the handle could include part of a URL password,
-`sq` logs a warning and uses `@source` in the active group. If that name is taken,
-it tries `@source2`, `@source3`, and so on. Use `--handle @reports` to choose your own.
+`sq` uses `@source` in the active group. If that name is taken, it tries `@source2`,
+`@source3`, and so on. If logging is enabled, `sq` also logs a warning. Logging is
+off by default. Use `--handle @reports` to choose your own handle.
+
+When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx`
+in redacted output, including JSON and YAML. This also applies to existing sources
+and sources with an explicit handle. The stored URL stays the same.
 
 You can usually omit `--driver` and let `sq` determine the driver type.
 Use `--active` to make the new source active. If there is no active source,

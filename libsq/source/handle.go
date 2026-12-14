@@ -188,6 +188,19 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	}
 
 	if location.HasAmbiguousUserinfo(loc) {
+		// An explicit driver can skip detection, so validate the URL even
+		// when we won't use its name. A digit also fits a port placeholder.
+		masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "1" })
+		if err != nil {
+			return "", errz.New("parse location: invalid placeholder")
+		}
+		if _, err = location.Parse(masked); err != nil {
+			if location.TypeOf(loc) == location.TypeHTTP {
+				return "", err
+			}
+			// A driver parse error can include the ambiguous location.
+			return "", errz.New("parse location: invalid URL")
+		}
 		return finalizeSuggestedHandle(coll, "source"), nil
 	}
 

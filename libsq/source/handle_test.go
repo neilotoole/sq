@@ -245,6 +245,22 @@ var suggestHandleTests = []struct {
 		want: "@report_home",
 	},
 	{
+		loc:  "https://[2001:db8::1]:8443/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "https://reader@[2001:db8::1]/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "postgres://app@db.example:5432/sakila?application_name=worker@batch",
+		want: "@sakila",
+	},
+	{
+		loc:  "postgres://app@db.example:5432/sakila?application_name=worker%40batch",
+		want: "@sakila",
+	},
+	{
 		loc:  "https://[2001:db8::1]/report.csv?contact=team%40example.test",
 		want: "@report",
 	},

@@ -40,8 +40,9 @@ shell completion when inputting the location value.
 
 If you omit --handle, sq normally generates a handle from LOCATION
 and the source driver type. If the handle could include part of a
-URL password, sq logs a warning and uses a generic handle such as
-@source or @source2. Use --handle to choose your own.
+URL password, sq uses a generic handle such as @source or @source2.
+If logging is enabled, sq also logs a warning. Logging is off by
+default. Use --handle to choose your own handle.
 
 It's a security hazard to expose the data source password via
 the LOCATION string. If flag --password (-p) is set, sq prompt the

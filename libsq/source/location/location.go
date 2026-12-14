@@ -176,23 +176,37 @@ func hasAmbiguousUserinfo(loc string) bool {
 	if end < 0 || !strings.Contains(rest[:end], ":") {
 		return false
 	}
-	// In a bare bracketed IPv6 host, every colon belongs to the address.
 	authority := rest[:end]
-	if strings.HasPrefix(authority, "[") && strings.HasSuffix(authority, "]") {
-		if addr, err := netip.ParseAddr(authority[1 : len(authority)-1]); err == nil && addr.Is6() {
-			return false
-		}
+	if hasIPv6Host(authority) {
+		return false
 	}
 	tail := rest[end:]
-	if strings.Contains(tail, "@") {
-		return true
-	}
-	// Once the authority contains a userinfo delimiter, an encoded '@'
-	// in a query value (e.g. a Databricks catalog name) is ordinary data.
+	// With userinfo already present, both '@' and '%40' are ordinary
+	// query data. Still check the path and fragment.
 	if strings.Contains(authority, "@") {
-		tail, _, _ = strings.Cut(tail, "?")
+		beforeFragment, fragment, _ := strings.Cut(tail, "#")
+		p, _, _ := strings.Cut(beforeFragment, "?")
+		return containsAtSign(p) || containsAtSign(fragment)
 	}
-	return strings.Contains(tail, "%40")
+	return containsAtSign(tail)
+}
+
+func containsAtSign(s string) bool {
+	return strings.Contains(s, "@") || strings.Contains(s, "%40")
+}
+
+// A bracketed IPv6 host identifies the host even with userinfo or a port.
+func hasIPv6Host(authority string) bool {
+	host := authority[strings.LastIndexByte(authority, '@')+1:]
+	if !strings.HasPrefix(host, "[") {
+		return false
+	}
+	if strings.HasSuffix(host, "]") {
+		addr, err := netip.ParseAddr(host[1 : len(host)-1])
+		return err == nil && addr.Is6()
+	}
+	addrPort, err := netip.ParseAddrPort(host)
+	return err == nil && addrPort.Addr().Is6()
 }
 
 // Short returns a short location string. For example, the

@@ -1155,6 +1155,19 @@ func TestCmdAdd_AmbiguousURL(t *testing.T) {
 	}
 }
 
+func TestCmdAdd_AmbiguousURLInvalidPort(t *testing.T) {
+	for _, port := range []string{"badport", "65536"} {
+		t.Run(port, func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil)
+			loc := "https://example.test:" + port + "/report@home.csv"
+			err := tr.Exec("add", "--driver", "csv", "--skip-verify", loc)
+			require.ErrorContains(t, err, "parse location")
+			require.NotContains(t, err.Error(), "report@home")
+			require.Empty(t, tr.Run.Config.Collection.Handles())
+		})
+	}
+}
+
 func TestCmdAdd_AmbiguousURLExplicitHandle(t *testing.T) {
 	var log bytes.Buffer
 	ctx := lg.NewContext(context.Background(),
@@ -1164,6 +1177,11 @@ func TestCmdAdd_AmbiguousURLExplicitHandle(t *testing.T) {
 		"https://example.test:8443/report@home.csv"))
 	require.Equal(t, []string{"@reports"}, tr.Run.Config.Collection.Handles())
 	require.NotContains(t, log.String(), "Using a generic handle")
+
+	require.NoError(t, tr.Reset().Exec("ls", "--json"))
+	require.Contains(t, tr.Out.String(), "@reports")
+	require.Contains(t, tr.Out.String(), "xxxxx")
+	require.NotContains(t, tr.Out.String(), "report@home.csv")
 }
 
 func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
