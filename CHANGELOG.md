@@ -154,6 +154,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   did on every other driver. It counted from 0 there, so `sq diff --schema` between SQLite and
   another engine showed every column's position as changed. Anything that relies on the old output
   may need updating.
+- ☢️ [#1606]: After a row range, a second column selection can now read an alias from the
+  first. On SQLite and DuckDB,
+  `.actor | order_by(.actor_id) | .[0:3] | .first_name:last_name | .last_name`
+  returned surnames in `v0.56.1`. It now returns first names. Moving the range to the end
+  still gives surnames. To avoid this ambiguity, use one column list after the range.
+  Select `.last_name` for surnames or `.first_name:last_name` for first names. See
+  [consecutive column selections](https://sq.io/docs/query#consecutive-column-selections).
 - ☢️ [#1606]: An SLQ `order_by` that precedes a projection sorts on the table's column, where the
   projection reads that column and gives its name to another result column. For example,
   `.actor | order_by(.actor_id) | 1000-.actor_id:actor_id` sorted on the computed column, and
@@ -247,37 +254,40 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
   inspecting a source.
-- [#1583], [#1604]: An SLQ segment that followed `unique` or a row range, and that SQL would apply
-  before them, returned a wrong result. For example, `.actor | .first_name | unique | count`
-  returned the number of rows (200), not the number of distinct first names (128), and
-  `.actor | .[0:5] | where(.actor_id > 3)` filtered the whole table before taking five rows. This
-  affected an aggregate, `where`, `order_by`, `join` or `rownum()` after a row range, and an
-  aggregate or a projection after `unique`. Such a query now reads from a subquery, which
-  [`--render-sql`](https://sq.io/docs/cmd/sq) shows. After such a subquery, a column that it doesn't
-  select is an error: `.actor | .first_name | unique | .actor_id`. That includes a `where` or an
-  `order_by` after `unique` that reads a column the `unique` didn't keep, such as
-  `.payment | .customer_id | unique | where(.amount > 10)`, which used to filter the payments before
-  the `unique`: write the `where` before the projection instead. It also includes a projection after
-  a row range that reads a column the projection before the range didn't select, such as
-  `.actor | .actor_id | .[0:3] | .last_name`, which used to return the last names. A projection
-  followed by a filter can preserve the order even when the output omits a sort column. A sort
-  column that cannot reach a later row range or `rownum()` is an error, as in
-  `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`. A cross-source
-  join can't follow such a subquery. In a join that follows `unique` or a row range, a column
-  without a table is a column of the rows before the join, and a column of the joined table names
-  its table, as in
+- [#1583], [#1604]: SLQ could count or filter rows before an earlier `unique` or row range
+  took effect. On Sakila, `.actor | .first_name | unique | count` returned 200. It now
+  counts the 128 distinct first names. On SQLite,
+  `.actor | order_by(.actor_id) | .[0:5] | where(.actor_id > 3) | .actor_id`
+  returned IDs 4 through 8. It now filters the first five actors and returns IDs 4 and 5.
+  `sq` uses [subqueries](https://sq.io/docs/query#subqueries) where needed for built-in
+  aggregates, filters, sorts, joins, column selections and `rownum()`.
+  [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) shows the generated SQL.
+  [Proprietary aggregates](https://sq.io/docs/query#proprietary-functions) can still
+  ignore a range.
+- [#1606]: A filter, sort or selection that reads a column dropped by a subquery now
+  reports an error. For example, `.payment | .customer_id | unique | where(.amount > 10)`
+  used to filter the payments before `unique`. Move the filter earlier to keep that behavior,
+  as in `.payment | where(.amount > 10) | .customer_id | unique`. Likewise,
+  `.actor | .actor_id | .[0:3] | .last_name` used to return surnames. Include `.last_name`
+  in the selection before the range to use it afterward.
+- [#1606]: A selection followed by a filter can preserve the
+  [sort order](https://sq.io/docs/query#sorting) even when the output omits a sort column.
+  If a sort key can't reach a later range or `rownum()`, the query reports an error. For
+  example, the second `unique` drops `.length` in
+  `.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]`.
+- [#1606]: In a [join after a subquery](https://sq.io/docs/query#joins-after-a-subquery),
+  qualify columns from the joined table, as in
   `.payment | .customer_id | unique | join(.customer:c, .customer_id) | .customer_id, .c.first_name`.
-  Such a join selects its columns before another `unique` or row range: see
-  [Joins after a subquery](https://sq.io/docs/query#joins-after-a-subquery). If the subquery
-  selects all the columns of a join, a selector of a joined table other than the first, such as
-  `.film_actor.film_id`, is an error: select the join's columns first, as in
-  `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`. MySQL,
-  MariaDB and SQL Server also reject such a subquery, because of the join's duplicate column names.
-  A qualified selector of the first table must name a column of that table.
+  Select the join's columns before another `unique` or range. Cross-source joins must
+  come before any step that requires a subquery. If a subquery selects every column of a
+  join, only the left table's columns can be qualified outside it. MySQL, MariaDB and SQL
+  Server reject such a subquery if column names repeat. Select the columns explicitly,
+  as in `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count`.
 - [#1653]: SLQ `rownum()` didn't follow an `order_by` on a result column's alias. For example,
   `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
-  SQLite, and failed on Postgres, SQL Server and Oracle. The rows are now numbered in the order of
-  `k`.
+  SQLite, and failed on Postgres, SQL Server and Oracle. This query now numbers rows in the order of
+  `k` on those databases. See the [`rownum()` limitations](https://sq.io/docs/query#rownum)
+  for nested queries, MySQL and MariaDB, and nondeterministic sort expressions.
 - [#1606]: An SLQ `order_by` or `having`, or a `group_by` that follows its projection, on a result
   column whose name differs from another result column's only in case used the other column on
   some databases, and failed on others. For example,

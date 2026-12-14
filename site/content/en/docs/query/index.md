@@ -178,8 +178,12 @@ TOM         MIRANDA
 Ultimately a filter is translated into a SQL `WHERE` clause such as:
 
 ```sql
-SELECT "first_name", "last_name" FROM "actor" WHERE "first_name" = "TOM"
+SELECT "first_name", "last_name" FROM "actor" WHERE "first_name" = 'TOM'
 ```
+
+Use `&&` to require both conditions in a single `where`. Two `where` segments
+in one SQL `SELECT` cause an error. See [segment order](#segment-order) for how
+`where` interacts with a row range.
 
 {{< alert icon="👉" >}}
 For interoperability with jq, you can use the
@@ -200,8 +204,8 @@ The typical comparison operators are available in expressions:
 ```shell
 $ sq '.actor | where(.actor_id < 3)'
 actor_id  first_name  last_name  last_update
-1         PENELOPE    GUINESS    2020-06-11T02:50:54Z
-2         NICK        WAHLBERG   2020-06-11T02:50:54Z
+1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
 ```
 
 | Operator | Description              |
@@ -218,9 +222,9 @@ You can use boolean operators (`&&`, `||`) to combine expressions.
 ```shell
 $ sq '.actor | where(.actor_id <= 2 || .actor_id == 105)'
 actor_id  first_name  last_name  last_update
-1         PENELOPE    GUINESS    2020-06-11T02:50:54Z
-2         NICK        WAHLBERG   2020-06-11T02:50:54Z
-105       SIDNEY      CROWE      2020-06-11T02:50:54Z
+1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
+105       SIDNEY      CROWE      2006-02-15T04:34:33Z
 ```
 
 For boolean and boolean-like (`bit`, `int`) columns, you can compare using `true` and `false` literals.
@@ -240,10 +244,10 @@ Use parentheses to group expressions.
 ```shell
 $ sq '.actor | where(.actor_id <= 2 || (.actor_id > 100 && .first_name == "GROUCHO"))'
 actor_id  first_name  last_name  last_update
-1         PENELOPE    GUINESS    2020-06-11T02:50:54Z
-2         NICK        WAHLBERG   2020-06-11T02:50:54Z
-106       GROUCHO     DUNST      2020-06-11T02:50:54Z
-172       GROUCHO     WILLIAMS   2020-06-11T02:50:54Z
+1         PENELOPE    GUINESS    2006-02-15T04:34:33Z
+2         NICK        WAHLBERG   2006-02-15T04:34:33Z
+106       GROUCHO     DUNST      2006-02-15T04:34:33Z
+172       GROUCHO     WILLIAMS   2006-02-15T04:34:33Z
 ```
 
 ## Grouping and sorting
@@ -264,7 +268,7 @@ $ sq '.payment | .customer_id, sum(.amount) | group_by(.customer_id)'
 This translates into:
 
 ```sql
-SELECT "customer_id", sum("amount") FROM "payment" GROUP BY "customer_id"
+SELECT "customer_id", sum("amount") AS "sum(.amount)" FROM "payment" GROUP BY "customer_id"
 ```
 
 You can use multiple terms in `group_by`:
@@ -278,15 +282,16 @@ amount by month:
 
 ```shell
 $ sq '.payment | _strftime("%Y/%m", .payment_date), sum(.amount) | group_by(_strftime("%Y/%m", .payment_date))'
-strftime('%Y/%m', "payment_date")  sum("amount")
-2005/05                            4824.429999999861
-2005/06                            9631.87999999961
+strftime("%Y/%m",.payment_date)  sum(.amount)
+2005/05                         4824.43
+2005/06                         9631.880000000001
 ```
 
 That translates into:
 
 ```sql
-SELECT strftime('%Y/%m', "payment_date"), sum("amount") FROM "payment"
+SELECT strftime('%Y/%m', "payment_date") AS "strftime(""%Y/%m"",.payment_date)",
+       sum("amount") AS "sum(.amount)" FROM "payment"
 GROUP BY strftime('%Y/%m', "payment_date")
 ```
 
@@ -295,8 +300,8 @@ In practice, you probably want to use [column aliases](#column-aliases):
 ```shell
 $ sq '.payment | _strftime("%Y/%m", .payment_date):month, sum(.amount):amount | group_by(.month)'
 month    amount
-2005/05  4824.429999999861
-2005/06  9631.87999999961
+2005/05  4824.43
+2005/06  9631.880000000001
 ```
 
 {{< alert icon="👉" >}}
@@ -326,11 +331,11 @@ by [`group_by`](#group_by).
 
 ```shell
 $ sq '.payment | .customer_id, sum(.amount) |
-group_by(.customer_id) | having(sum(.amount) > 180 && sum(.amount) < 195)'
+group_by(.customer_id) | having(sum(.amount) > 180 && sum(.amount) < 195) | order_by(.customer_id)'
 customer_id  sum(.amount)
+137          194.61
 178          194.61
 459          186.62
-137          194.61
 ```
 
 That renders to something like:
@@ -338,6 +343,7 @@ That renders to something like:
 ```sql
 SELECT "customer_id", sum("amount") AS "sum(.amount)" FROM "payment"
 GROUP BY "customer_id" HAVING sum("amount") > 180 AND sum("amount") < 195
+ORDER BY "customer_id"
 ```
 
 ### `order_by`
@@ -392,7 +398,8 @@ $ sq '.actor | ob(.first_name)'
 
 ### `unique`
 
-`unique` filters results, returning only unique values.
+`unique` removes duplicate rows. When you select several columns, the combination of
+their values determines whether two rows are duplicates.
 
 ```shell
 # Return only unique first names
@@ -405,7 +412,7 @@ $ sq '.actor | .first_name | unique'
 SELECT DISTINCT "first_name" FROM "actor"
 ```
 
-A segment after `unique` works on the distinct rows: see [segment order](#segment-order).
+Use `unique | count` to count the distinct rows. See [segment order](#segment-order).
 
 {{< alert icon="👉" >}}
 You can also use the `uniq` synonym:
@@ -418,24 +425,26 @@ $ sq '.actor | .first_name | uniq'
 
 ## Row range
 
-You can limit the number of returned rows using the row range construct `.[x:y]`.
-Note that the elements are [zero-indexed](https://en.wikipedia.org/wiki/Zero-based_numbering).
+The row range `.[start:end]` includes `start` and stops just before `end`. Row
+indexes start at zero. Use [`order_by`](#order_by) with a unique sort key before
+the range to make the choice of rows predictable.
 
 ```shell
-$ sq '.actor | .[3]'      # Return row index 3 (fourth row)
-$ sq '.actor | .[0:3]'    # Return rows 0-3
-$ sq '.actor | .[:3]'     # Same as above; return rows 0-3
-$ sq '.actor | .[100:]'   # Return rows 100 onwards
+$ sq '.actor | order_by(.actor_id) | .[3]'      # Fourth row
+$ sq '.actor | order_by(.actor_id) | .[0:3]'    # First three rows
+$ sq '.actor | order_by(.actor_id) | .[:3]'     # Same as .[0:3]
+$ sq '.actor | order_by(.actor_id) | .[100:]'   # Skip the first 100 rows
 ```
 
-At the backend, a row range becomes a `LIMIT x OFFSET y` clause:
+For example, `.actor | order_by(.actor_id) | .[2:5]` skips two rows and takes
+three. On SQLite, `sq` renders this SQL.
 
 ```sql
-SELECT * FROM "actor" LIMIT 3 OFFSET 2
+SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 2
 ```
 
-A segment after a row range works on the rows of that range: see
-[segment order](#segment-order).
+To filter or count just those three rows, put `where` or `count` after the range.
+See [segment order](#segment-order).
 
 ## Column aliases
 
@@ -474,11 +483,12 @@ quantity
 200
 ```
 
-It's common to alias [whitespace names](#whitespace-names):
+If your table has [spaces in column names](#whitespace-names), you can give the
+columns shorter names.
 
 ```shell
 $ sq '.actor | ."first name":first_name, ."last name":last_name'
-given_name  family_name
+first_name  last_name
 PENELOPE    GUINESS
 NICK        WAHLBERG
 ```
@@ -493,8 +503,8 @@ PENELOPE
 NICK
 ```
 
-The alias may even be a reserved word such as `count`; `sq` quotes it in the
-generated SQL, so `.first_name:count` renders as `"first_name" AS "count"`.
+Some SLQ keywords, such as `count`, work as bare aliases. Others, such as `sum`,
+require double quotes. For example, use `.first_name:"sum"`.
 An [argument](#predefined-variables) reference such as `$x` can't be used as
 an alias, however.
 
@@ -554,7 +564,7 @@ $ sq -H 1 + 2 + 3
 6
 ```
 
-Use parentheses to groups expressions.
+Use parentheses to group expressions.
 
 ```shell
 $ sq '(1+2)*3'
@@ -580,8 +590,8 @@ so `--arg foo 123` will bind `$foo` to `"123"`.
 ```shell
 $ sq --arg first TOM '.actor | where(.first_name == $first)'
 actor_id  first_name  last_name  last_update
-38        TOM         MCKELLEN   2020-06-11T02:50:54Z
-42        TOM         MIRANDA    2020-06-11T02:50:54Z
+38        TOM         MCKELLEN   2006-02-15T04:34:33Z
+42        TOM         MIRANDA    2006-02-15T04:34:33Z
 ```
 
 This is particularly useful when dealing with values that contain
@@ -607,7 +617,7 @@ Note that you can supply multiple variables:
 ```shell
 $ sq --arg first TOM --arg last MIRANDA '.actor | where(.first_name == $first && .last_name == $last)'
 actor_id  first_name  last_name  last_update
-42        TOM         MIRANDA    2020-06-11T02:50:54Z
+42        TOM         MIRANDA    2006-02-15T04:34:33Z
 ```
 
 ## Joins
@@ -887,8 +897,8 @@ alias is assigned (handle, original name, and the synthesized name).
 There are two scenarios where column name ambiguity can cause trouble: in
 the query, and in the result set.
 
-The query below selects the `actor_id` column, which exists in both the
-`actor` table and the `film_actor` table. The query will fail.
+Both `actor` and `film_actor` have an `actor_id` column. Selecting `.actor_id`
+without naming its table fails. On Postgres, the error looks like this.
 
 ```shell
 $ sq '.actor | join(.film_actor, .actor_id) | .first_name, .actor_id'
@@ -964,9 +974,10 @@ $ sq '.actor | xjoin(.film_actor)'
 
 ## Segment order
 
-A query's segments apply in the order that they're written. That matters most after
-[`unique`](#unique) or a [row range](#row-range): a segment that follows one of them
-works on its result.
+Where you put [`unique`](#unique) or a [row range](#row-range) matters.
+For example, `count` after `unique` counts the distinct rows, and `where` after a
+range filters just the rows in that range. Other segments can share a SQL `SELECT`
+and follow SQL clause order. See [limitations](#limitations).
 
 ```shell
 # Count the distinct first names.
@@ -997,11 +1008,9 @@ actor_id  first_name  last_name     last_update
 
 ### Subqueries
 
-SQL evaluates the clauses of a `SELECT` in a fixed order, however a query is written:
-`WHERE`, `GROUP BY`, `HAVING`, the columns, `DISTINCT`, `ORDER BY`, and then `LIMIT`.
-So where a segment follows `unique` or a row range, and SQL would apply it before them,
-`sq` renders the segments up to that point as a subquery. The first two queries above
-become:
+Within one `SELECT`, SQL filters rows before applying `LIMIT` and counts rows before
+applying `DISTINCT`. To count distinct rows or filter a range, `sq` puts the
+`DISTINCT` or `LIMIT` in a subquery. On SQLite, the first two examples above render as follows.
 
 ```sql
 SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
@@ -1011,8 +1020,8 @@ SELECT count(*) AS "count" FROM (SELECT DISTINCT "first_name" FROM "actor") "act
 SELECT * FROM (SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 5 OFFSET 0) "actor" WHERE "actor"."actor_id" > 3 ORDER BY "actor"."actor_id"
 ```
 
-Segments that SQL applies in the order written anyway share a `SELECT`. An `order_by`
-and a row range after `unique` need no subquery:
+When SQL already applies the operations in the right order, they can share a
+`SELECT`. For example, SQL can sort and limit distinct rows in one query.
 
 ```shell
 $ sq '.actor | .first_name | unique | order_by(.first_name-) | .[0:3]'
@@ -1056,13 +1065,54 @@ count
 107
 ```
 
+### Consecutive column selections
+
+When one list of columns immediately follows another, the second list usually
+replaces the first. For example, `.actor | .first_name | .last_name` returns
+last names. A range **between** the lists changes what the second list can read.
+
+```shell
+$ sq '.actor | .actor_id | .[0:3] | .last_name'
+sq: invalid query: column {.last_name} isn't selected by the subquery
+```
+
+When both lists follow a range, the second can read an alias from the first. If the
+alias has the same name as a source column, moving the range can change which
+values you get. For example, on SQLite and DuckDB these queries select the
+same three actors.
+
+```shell
+# The last selection reads the alias.
+$ sq '.actor | order_by(.actor_id) | .[0:3] | .first_name:last_name | .last_name'
+last_name
+PENELOPE
+NICK
+ED
+
+# The last selection replaces the first and reads the original column.
+$ sq '.actor | order_by(.actor_id) | .first_name:last_name | .last_name | .[0:3]'
+last_name
+GUINESS
+WAHLBERG
+CHASE
+```
+
+Prefer a single column list. Here, use `.first_name:last_name` alone for the
+first names or `.last_name` alone for the surnames.
+
+In longer chains after a join and a range, even a change in capitalization
+can change which alias survives. If an alias disappears and no column matches,
+SQLite can [return the name as a string](https://github.com/neilotoole/sq/issues/1385).
+See [#1616](https://github.com/neilotoole/sq/issues/1616) and the
+[join examples in #1622](https://github.com/neilotoole/sq/issues/1622#issuecomment-7712667696).
+
 ### Joins after a subquery
 
 A [join](#joins) that follows `unique` or a row range joins a table to their rows. `sq`
 doesn't look up the joined table's columns, so it can't tell which side has a column that's
 written without its table. In the segments that share that join's `SELECT`:
 
-- A column without a table, such as `.n`, is a column of the rows before the join.
+- An unqualified input column, such as `.n`, comes from the rows before the join.
 - A column of the joined table names its table, or its [table alias](#table-aliases), as
   in `.c.first_name`.
 
@@ -1082,9 +1132,8 @@ $ sq '.payment | .customer_id, count:n | group_by(.customer_id) | order_by(.n-, 
 sq: invalid query: column {.first_name} doesn't name its table, in a join after unique or a row range
 ```
 
-Those rows' columns are known where the query selects columns before the `unique` or row
-range. Where it doesn't, the rows have every column of their table, and those columns name
-their table too:
+If you selected all columns before `unique` or the range, qualify columns from
+the left table too. For example, use `.actor.first_name` here.
 
 ```shell
 $ sq '.actor | where(.actor_id < 3) | unique | join(.film_actor:fa, .actor_id) | .actor.first_name, count:films | group_by(.actor.first_name) | order_by(.actor.first_name)'
@@ -1114,8 +1163,8 @@ customer_id  m
 195          11.99
 ```
 
-A join's rows can have two columns of the same name, which a later segment couldn't tell
-apart. So such a join selects its columns before another `unique` or row range:
+When a join follows `unique` or a range, select the columns you need from the join
+before the next `unique` or range. Otherwise, two columns could share a name.
 
 ```shell
 $ sq '.actor | .actor_id | unique | join(.film_actor:fa, .actor_id) | unique | count'
@@ -1128,10 +1177,9 @@ count
 5462
 ```
 
-After the columns of a join, a later segment that names a column with its table finds only
-a column whose table is known: one that was selected with that table, or, in a join after a
-`unique` or a row range, a column of the rows before the join. A name without a table finds
-any of them:
+Keep table qualifiers consistent across a range. Here the join selects `.film_id`
+without its table, so `sq` can't tell that it came from `film_actor`. Use `.film_id`
+in both places or qualify it in both.
 
 ```shell
 $ sq '.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | count(.film_actor.film_id)'
@@ -1146,8 +1194,8 @@ count("film_id")
 
 ### Sorting
 
-A row range takes its rows in the order of the [`order_by`](#order_by) before it, and
-the segments after the range keep that order:
+A row range takes its rows in the order of the preceding [`order_by`](#order_by).
+Later selections can keep that order even if they omit a sort column.
 
 ```shell
 $ sq '.actor | .first_name, .last_name | unique | order_by(.first_name-, .last_name) | .[0:3] | .last_name'
@@ -1199,11 +1247,9 @@ customer_id  n
 144          42
 ```
 
-After `unique` or a row range, an `order_by` that sorts on an alias that the columns
-before it define sorts those columns' rows, and columns written after it read the sorted
-rows as a subquery, as does a join written between the two. An alias that repeats the
-column's own name, as in `.actor_id:actor_id`, defines nothing. So the `order_by` can't
-also sort on an alias that only the later columns define:
+After `unique` or a range, define all your sort aliases before `order_by`. In the
+next query, `order_by` uses `.f` from the first selection. The second selection
+reads from a subquery, so its alias `.l` is unavailable to that `order_by`.
 
 ```shell
 $ sq '.actor | .first_name, .last_name | unique | .first_name:f, .last_name | order_by(.f-, .l) | .f, .last_name:l | .[0:3]'
@@ -1222,36 +1268,52 @@ WOODY  JOLIE
 
 ### Limitations
 
-- Only `unique` and a row range are handled this way. A query that has neither renders
-  as a single `SELECT`, in which SQL applies the clauses in its own order, wherever the
-  segments are written. For example, the `where` in
-  `.actor | .first_name | where(.actor_id < 3)` filters on the table's `actor_id`,
-  though it follows the columns. See
-  [#1622](https://github.com/neilotoole/sq/issues/1622). The segments between one `unique`
-  or row range and the next render as a single `SELECT` too. In it, columns that are
-  written before a join are computed on the joined rows: a constant such as `1:k` before a
-  `right_join` is also set on the rows that the join adds.
-- Columns that directly follow other columns replace them, as they do in a query with no
-  subquery: `.actor | .first_name, .last_name | unique | .first_name | .last_name`
-  returns the last names. See [#1616](https://github.com/neilotoole/sq/issues/1616).
-- A subquery's rows keep the order of their `order_by` while its sort columns can be carried
-  forward. Where a later segment drops one, as the second `unique` does in
-  `.film | .title, .length | unique | order_by(.length) | .title | unique`, the rows come
-  back in no particular order. If a row range or `rownum` follows, that's an error
-  instead: see [Sorting](#sorting). See
-  [#1619](https://github.com/neilotoole/sq/issues/1619).
-- A [cross-source join](#cross-source-joins) can't follow a subquery.
-- In a join after `unique` or a row range, a column of the joined table names its table,
-  even if no other column has its name: see
-  [Joins after a subquery](#joins-after-a-subquery).
-- If a subquery selects every column of a join, a later segment can't name a column of
-  a joined table with its table, as in
-  `.actor | join(.film_actor, .actor_id) | .[0:5] | where(.film_actor.film_id > 20)`.
-  Select the join's columns first:
-  `.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | where(.film_id > 20)`.
-  A selector that names the first table must name a column of that table.
-- MySQL, MariaDB and SQL Server reject a subquery that selects every column of a join
-  whose tables share a column name. Selecting the join's columns first avoids that too.
+A query without `unique` or a row range renders as one `SELECT`. In that case,
+SQL clause order can change the result you might expect from reading left to right.
+See [#1622](https://github.com/neilotoole/sq/issues/1622).
+
+- **Filters.** In `.actor | .actor_id+1:actor_id | where(.actor_id > 200) | count`,
+  `where` tests the original ID, so the count is zero. To test the computed value,
+  write `where(.actor_id + 1 > 200)` before selecting columns. A `where` after
+  [`rownum()`](#rownum) in the same `SELECT` also runs before numbering.
+- **Outer joins.** In one `SELECT`, a `where` written before a `right_join` or
+  `full_outer_join` still filters the joined rows. It can remove unmatched rows.
+  A constant such as `1:k` written before the join also applies to rows the join adds.
+
+Queries with `unique` or a row range have additional limitations.
+
+- **Aliases.** A later selection can replace the one that defined an alias.
+  See [consecutive column selections](#consecutive-column-selections).
+- **Proprietary aggregates.** A function such as SQLite's `_group_concat` can
+  aggregate the whole table even after a range. See [proprietary functions](#proprietary-functions).
+- **SQL Server.** For `unique` followed by a range, sort by a selected column
+  first, as in `.actor | .first_name | unique | order_by(.first_name) | .[0:3]`.
+  Omitting `order_by` can cause [error 145](https://github.com/neilotoole/sq/issues/1605).
+- **Sorting.** If a second `unique` drops a sort key, the rows can come back in
+  any order. A later range or `rownum()` that needs the key reports an error.
+  See [sorting](#sorting) and [#1619](https://github.com/neilotoole/sq/issues/1619).
+- **Cross-source joins.** Put a [cross-source join](#cross-source-joins) before
+  any step that requires a subquery.
+- **Joined columns.** After `unique` or a range, qualify columns from the joined table.
+  After repeated `unique` steps, a filter can also report a column from the left
+  table as ambiguous. Try `where(.actor.actor_id > 198)` in place of
+  `where(.actor_id > 198)`. See [joins after a subquery](#joins-after-a-subquery).
+- **Selecting every column of a join.** After a range over the whole join, only
+  the left table's columns can be qualified. For example, this query fails.
+
+  ```shell
+  $ sq '.actor | join(.film_actor, .actor_id) | .[0:5] | where(.film_actor.film_id > 20)'
+  sq: invalid query: column {.film_actor.film_id} is ambiguous: the subquery selects all columns of a join
+  ```
+
+  Select the columns you need before the range.
+
+  ```shell
+  $ sq '.actor | join(.film_actor, .actor_id) | .actor.actor_id, .film_id | .[0:5] | where(.film_id > 20)'
+  ```
+
+  This also avoids a problem on MySQL, MariaDB and SQL Server. These databases
+  reject subqueries with duplicate column names, such as `actor_id` in this join.
 
 ## Functions
 
@@ -1262,25 +1324,21 @@ are grouped below by purpose. For functions specific to a single backend, see
 
 ### Aggregate functions
 
-`sq` harmonizes the type returned by an aggregate function so the same query
-yields the same kind regardless of the backing database. The tables below
-summarize what each function returns and where the drivers differ; the
-per-function sections that follow have the details.
+`sq` standardizes the result types of aggregate functions where possible.
+The tables below show the result kinds and where drivers differ.
 
 Result kind by function:
 
-| Function                                           | Result kind        | Notes                                                                                                                                            |
-| -------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [`avg`](#avg)                                      | `float`            | Always floating-point, for portability. Can lose precision beyond roughly 15 to 17 significant digits.                                           |
-| [`sum`](#sum)                                      | `decimal`          | Exact for integer and decimal columns. A float column's sum is surfaced as `decimal` too, with precision that depends on the driver (see below). |
-| [`count`](#count), [`count_unique`](#count_unique) | `int`              | Row and value counts are always integers.                                                                                                        |
-| [`max`](#max), [`min`](#min)                       | same as the column | No cast; the result kind is inherited from the operand column.                                                                                   |
+| Function                                           | Result kind          | Notes                                                                                  |
+| -------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------- |
+| [`avg`](#avg)                                      | `float` or `decimal` | Databricks returns `decimal` for a `DECIMAL` input. Other averages use floating point. |
+| [`sum`](#sum)                                      | `decimal`            | Precision depends on the input type and driver. See the table below.                   |
+| [`count`](#count), [`count_unique`](#count_unique) | `int`                | Row and value counts are always integers.                                              |
+| [`max`](#max), [`min`](#min)                       | same as the column   | No cast; the result kind is inherited from the operand column.                         |
 
 {{< alert icon="👉" >}}
-`avg` and `sum` deliberately return different kinds, and the choice reflects each
-operation's nature. An average is inherently fractional and approximate, so `avg`
-is a `float`, matching jq's numeric model. A sum of exact values is itself exact,
-so `sum` is a `decimal`; computing it in float would regress precision. The
+`avg` generally returns a `float` to preserve fractional results for integer
+inputs. `sum` returns a `decimal` to preserve the precision of exact sums. The
 [current rationale](https://github.com/neilotoole/sq/discussions/845) may still
 change (see below).
 {{< /alert >}}
@@ -1320,13 +1378,13 @@ here may change in future versions.
 `avg` returns the average of all non-null values of the column.
 
 ```shell
-$ sq '.payment | avg(.amount)'
-avg(.amount)
-4.2006673312974065
+$ sq '.actor | avg(.actor_id)'
+avg(.actor_id)
+100.5
 ```
 
-`avg` returns a floating-point value on every SQL driver, so its type is
-consistent regardless of source. On Postgres and MySQL, whose native `AVG`
+`avg` returns a floating-point value except on Databricks, where the average
+of a `DECIMAL` column is a decimal. On Postgres and MySQL, whose native `AVG`
 returns an exact decimal, `sq` casts the result to a float for portability,
 which can lose precision for averages beyond roughly 15 to 17 significant
 digits. If you need the exact decimal, query with native SQL via the
@@ -1440,8 +1498,8 @@ after the fact. SQLite sums over integer columns are exact; on rqlite a very
 large integer sum (beyond 2^53) can also drift, because rqlite returns numbers
 over its HTTP API as floating point.
 
-On Oracle, ClickHouse, and SQL Server the decimal cast uses a fixed
-`DECIMAL(38, 6)`. So a sum of a column with more than 6 fractional digits is
+On Oracle, ClickHouse, Databricks and SQL Server the decimal cast uses a fixed
+precision of 38 and scale of 6. So a sum of a column with more than 6 fractional digits is
 rounded to 6 places, and a sum whose integer part needs more than 32 digits
 overflows (a query error). On SQL Server the operand is cast before summing, so
 that rounding is applied per row. Postgres (unconstrained `NUMERIC`) and MySQL
@@ -1766,10 +1824,28 @@ rownum()  first_name
 3         AL
 ```
 
-`rownum` should typically be invoked in conjunction with [`order_by`](#order_by),
-or the order of the rows may be undefined.
+For predictable numbering, use [`order_by`](#order_by) with a unique sort key.
+To number just the rows in a [range](#row-range), sort before the range and
+put `rownum()` after it.
 
-It's trivial to return zero-indexed row numbers: simply subtract 1 from the result.
+```shell
+$ sq '.actor | order_by(.actor_id) | .[2:5] | rownum():rn, .actor_id'
+rn  actor_id
+1   3
+2   4
+3   5
+```
+
+Keep these limitations in mind when numbering rows.
+
+- An `order_by` in an outer query can affect numbering in a subquery or refer to
+  an alias the subquery can't see ([#1667](https://github.com/neilotoole/sq/issues/1667)).
+- On MySQL and MariaDB, numbering can happen before sorting
+  ([#1652](https://github.com/neilotoole/sq/issues/1652)).
+- A sort expression such as `_random()` can run twice and give different values
+  for numbering and display ([#1756](https://github.com/neilotoole/sq/issues/1756)).
+
+For zero-based row numbers, subtract 1 from `rownum()`.
 
 ```shell
 $ sq '.actor | rownum()-1, .first_name | order_by(.first_name)'
@@ -1779,7 +1855,7 @@ rownum()-1  first_name
 2           AL
 ```
 
-Although, you may want to use a column alias:
+You can also give the result a column alias.
 
 ```shell
 $ sq '.actor | rownum()-1:index, .first_name | order_by(.first_name)'
@@ -1791,13 +1867,21 @@ index  first_name
 
 ### Proprietary functions
 
-The standard functions listed above are all _portable_: that is to say, they
-behave (more or less) the same whether the backing DB is Postgres, MySQL, etc.
-Portability / compatability is a primary design goal for `sq`. Over time,
-it's probable that `sq`'s "standard library" of portable functions will grow.
-However, sometimes you simply need to invoke a function that exists only
-in Postgres, or SQL Server, etc. To invoke such a function, simply prefix
-the proprietary function name with an underscore.
+To call a database-specific function, prefix its name with an underscore.
+`sq` passes the function through to the database and treats it as a scalar
+when planning the query. For example, on SQLite,
+`.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)`
+aggregates all 200 actors. The database applies the limit to the aggregate
+result. To aggregate just three rows, use [`sq sql`](/docs/cmd/sql) with the
+range in a subquery ([#1614](https://github.com/neilotoole/sq/issues/1614)).
+
+```shell
+$ sq sql 'SELECT group_concat(first_name) FROM (SELECT first_name FROM actor ORDER BY actor_id LIMIT 3)'
+group_concat(first_name)
+PENELOPE,NICK,ED
+```
+
+Here are examples of scalar functions on different databases.
 
 ```shell
 # SQLite "strftime"
