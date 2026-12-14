@@ -107,6 +107,12 @@ Use the usual GitHub process to open a PR. Before you do so, please:
 Work that must ship in the next release is labeled `next` by a maintainer; see
 [`docs/RELEASING.md`](./docs/RELEASING.md#the-next-label).
 
+### AI attribution
+
+If you used an AI tool for a contribution, we encourage a short note in the PR
+description naming the tool and what it helped with. Commit-level attribution,
+including `Co-authored-by` trailers, is welcome. Attribution is optional.
+
 ### Tests
 
 New functionality and bug fixes should come with automated tests in the existing Go

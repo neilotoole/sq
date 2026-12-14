@@ -331,7 +331,9 @@ checklist (merge `master`, run `make all`).
 
 Write commit messages in the imperative mood, focused on _what_ changed and
 _why_. Keep the subject line under ~70 characters; use the body for detail.
-Do not add AI / Claude attribution text to commits or PRs.
+Follow the [contributor guide on AI attribution](./CONTRIBUTING.md#ai-attribution).
+Preserve contributor-supplied credit when editing PR descriptions or preparing
+squash commit messages.
 
 ## Drivers
 
