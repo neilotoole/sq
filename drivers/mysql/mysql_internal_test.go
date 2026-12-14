@@ -384,14 +384,41 @@ func TestGetNewRecordFunc(t *testing.T) {
 }
 
 func TestRenderFuncRowNum(t *testing.T) {
-	rc := &render.Context{Fragments: &render.Fragments{}}
+	testCases := []struct {
+		name   string
+		semver string
+		window bool
+	}{
+		{name: "MySQL 5.6", semver: "v5.6.51"},
+		{name: "MySQL 5.7", semver: "v5.7.44"},
+		{name: "MySQL 8.0", semver: "v8.0.0", window: true},
+		{name: "MySQL 8.4", semver: "v8.4.0", window: true},
+		{name: "MySQL 9", semver: "v9.0.0", window: true},
+		{name: "MariaDB 10.1", semver: "v10.1.48"},
+		{name: "MariaDB 10.2", semver: "v10.2.0", window: true},
+		{name: "MariaDB 11.8", semver: "v11.8.0", window: true},
+		{name: "MariaDB 12", semver: "v12.0.0", window: true},
+		{name: "unknown"},
+		{name: "invalid", semver: "bogus"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rc := &render.Context{DBSemver: tc.semver, Fragments: &render.Fragments{}}
+			frag, err := renderFuncRowNum(rc, nil)
+			require.NoError(t, err)
+			if tc.window {
+				require.Equal(t, "(row_number() OVER ())", frag)
+				require.Empty(t, rc.Fragments.PreExecStmts)
+				require.Empty(t, rc.Fragments.PostExecStmts)
+				return
+			}
 
-	frag, err := renderFuncRowNum(rc, nil)
-	require.NoError(t, err)
-	require.Contains(t, frag, ":=")
-	require.Contains(t, frag, "@row_number_")
-	require.Len(t, rc.Fragments.PreExecStmts, 1)
-	require.Len(t, rc.Fragments.PostExecStmts, 1)
-	require.Contains(t, rc.Fragments.PreExecStmts[0], "SET @row_number_")
-	require.Contains(t, rc.Fragments.PreExecStmts[0], "= 0;")
+			require.Contains(t, frag, ":=")
+			require.Contains(t, frag, "@row_number_")
+			require.Len(t, rc.Fragments.PreExecStmts, 1)
+			require.Len(t, rc.Fragments.PostExecStmts, 1)
+			require.Contains(t, rc.Fragments.PreExecStmts[0], "SET @row_number_")
+			require.Contains(t, rc.Fragments.PreExecStmts[0], "= 0;")
+		})
+	}
 }

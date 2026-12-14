@@ -292,7 +292,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `.actor | 1000-.actor_id:k, rownum():rn | order_by(.k)` numbered its rows in another order on
   SQLite, and failed on Postgres, SQL Server and Oracle. This query now numbers rows in the order of
   `k` on those databases. See the [`rownum()` limitations](https://sq.io/docs/query#rownum)
-  for MySQL and MariaDB and for nondeterministic sort expressions.
+  for MySQL 5.6 and 5.7 and for nondeterministic sort expressions.
+- [#1652]: On MySQL 8.0+ and MariaDB 10.2+, SLQ `rownum()` now follows `order_by` when numbering
+  rows from a subquery.
 - [#1606]: An SLQ `order_by` or `having`, or a `group_by` that follows its projection, on a result
   column whose name differs from another result column's only in case used the other column on
   some databases, and failed on others. For example,
@@ -2671,6 +2673,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1643]: https://github.com/neilotoole/sq/issues/1643
 [#1647]: https://github.com/neilotoole/sq/pull/1647
 [#1648]: https://github.com/neilotoole/sq/issues/1648
+[#1652]: https://github.com/neilotoole/sq/issues/1652
 [#1653]: https://github.com/neilotoole/sq/issues/1653
 [#1654]: https://github.com/neilotoole/sq/issues/1654
 [#1659]: https://github.com/neilotoole/sq/issues/1659

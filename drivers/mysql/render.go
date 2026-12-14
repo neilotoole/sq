@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -209,28 +211,18 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 	return buf.String(), nil
 }
 
-// renderFuncRowNum renders the rownum() function.
-//
-// MySQL didn't introduce ROW_NUMBER() until 8.0, and we're still
-// trying to support 5.6 and 5.7. So, we're using a hack, as
-// described here: https://www.mysqltutorial.org/mysql-row_number/
-//
-//	SET @row_number = 0;
-//	SELECT
-//	(@row_number:=@row_number + 1) AS num,
-//		actor_id,
-//		first_name,
-//		last_name
-//	FROM actor
-//	ORDER BY first_name
-//
-// The function puts the SET statement into the PreExecStmts fragment,
-// which then gets executed before the main body of the query.
-//
-// For MySQL 8+, we could use the ROW_NUMBER() function, but right now
-// the code isn't really set up to execute different impls for different
-// driver versions. Although, this is probably something we need to face up to.
+// renderFuncRowNum renders rownum() as a window function on MySQL 8.0+
+// and MariaDB 10.2+. For older or unknown versions it increments a session
+// variable that is initialized before the query and cleared afterward.
 func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
+	if supportsRowNumber(rc.DBSemver) {
+		over, err := render.RowNumOver(rc, "")
+		if err != nil {
+			return "", err
+		}
+		return "(row_number() OVER (" + over + "))", nil
+	}
+
 	// We use a unique variable name to avoid collisions if there are
 	// multiple uses of rownum() in the same query.
 	variable := "@row_number_" + stringz.Uniq8()
@@ -238,8 +230,16 @@ func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
 	rc.Fragments.PreExecStmts = append(rc.Fragments.PreExecStmts, "SET "+variable+" = 0;")
 	rc.Fragments.PostExecStmts = append(rc.Fragments.PostExecStmts, "SET "+variable+" = NULL;")
 
-	// e.g. (@row_number_abcd1234:=@row_number_abcd1234 + 1)
 	return "(" + variable + ":=" + variable + " + 1)", nil
+}
+
+// supportsRowNumber reports whether server version v supports ROW_NUMBER().
+// As in supportsCastAsDouble, versions 10.x and later are treated as MariaDB.
+func supportsRowNumber(v string) bool {
+	if semver.Compare(v, "v10.0.0") >= 0 {
+		return semver.Compare(v, "v10.2.0") >= 0
+	}
+	return semver.Compare(v, "v8.0.0") >= 0
 }
 
 // renderFuncAvg renders avg() as a portable float64. CAST(... AS DOUBLE) was

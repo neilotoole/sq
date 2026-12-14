@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
 
 const infoSchema = "information_schema"
@@ -369,6 +370,23 @@ func TestQuery_func_catalog(t *testing.T) {
 	}
 }
 
+// skipWithoutMySQLRowNumWindow skips cases that require window functions when
+// the test source is an older MySQL or MariaDB server.
+func skipWithoutMySQLRowNumWindow(_ queryTestCase, th *testh.Helper, qc *libsq.QueryContext) {
+	th.T.Helper()
+	src := qc.Collection.Active()
+	if src.Type != drivertype.MySQL {
+		return
+	}
+	minVersion := "v8.0.0"
+	if src.Handle == sakila.Maria {
+		minVersion = "v10.2.0"
+	}
+	if !th.DBSemverAtLeast(src.Handle, minVersion) {
+		th.T.Skipf("rownum() window functions require server version %s or later", minVersion)
+	}
+}
+
 //nolint:lll,exhaustive
 func TestQuery_func_rownum(t *testing.T) {
 	testCases := []queryTestCase{
@@ -444,20 +462,21 @@ func TestQuery_func_rownum(t *testing.T) {
 		{
 			// The order_by names the alias of a result column. A window
 			// doesn't see the result columns' aliases, so it sorts on the
-			// column that the alias selects. MySQL's rownum() is a session
-			// variable, which doesn't follow the query's order: see #1652.
+			// column that the alias selects.
 			name:    "alias_orderby",
 			in:      `@sakila | .actor | .actor_id:id, rownum():rn | order_by(.id-) | .[0:3]`,
 			wantSQL: `SELECT "actor_id" AS "id", (row_number() OVER (ORDER BY "actor_id" DESC)) AS "rn" FROM "actor" ORDER BY "id" DESC LIMIT 3 OFFSET 0`,
 			override: driverMap{
+				drivertype.MySQL:      "SELECT `actor_id` AS `id`, (row_number() OVER (ORDER BY `actor_id` DESC)) AS `rn` FROM `actor` ORDER BY `id` DESC LIMIT 3 OFFSET 0",
 				drivertype.ClickHouse: "SELECT `actor_id` AS `id`, (row_number() OVER (ORDER BY `actor_id` DESC)) AS `rn` FROM `actor` ORDER BY `id` DESC LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT "actor_id" AS "id", (row_number() OVER (ORDER BY "actor_id" DESC)) AS "rn" FROM "actor" ORDER BY "id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT "ACTOR_ID" AS "ID", (row_number() OVER (ORDER BY "ACTOR_ID" DESC)) AS "RN" FROM "ACTOR" ORDER BY "ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "1"),
@@ -490,14 +509,16 @@ func TestQuery_func_rownum(t *testing.T) {
 			in:      `@sakila | .actor | 1000-.actor_id:k, rownum():rn | order_by(.k) | .[0:3]`,
 			wantSQL: `SELECT 1000-"actor_id" AS "k", (row_number() OVER (ORDER BY (1000-"actor_id"))) AS "rn" FROM "actor" ORDER BY "k" LIMIT 3 OFFSET 0`,
 			override: driverMap{
+				drivertype.MySQL:      "SELECT 1000-`actor_id` AS `k`, (row_number() OVER (ORDER BY (1000-`actor_id`))) AS `rn` FROM `actor` ORDER BY `k` LIMIT 3 OFFSET 0",
 				drivertype.ClickHouse: "SELECT 1000-`actor_id` AS `k`, (row_number() OVER (ORDER BY (1000-`actor_id`))) AS `rn` FROM `actor` ORDER BY `k` LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"actor_id" AS "k", (row_number() OVER (ORDER BY (1000-"actor_id"))) AS "rn" FROM "actor" ORDER BY "k" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"ACTOR_ID" AS "K", (row_number() OVER (ORDER BY (1000-"ACTOR_ID"))) AS "RN" FROM "ACTOR" ORDER BY "K" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "800"), assertSinkCellString(0, 1, "1"),
@@ -510,8 +531,9 @@ func TestQuery_func_rownum(t *testing.T) {
 			in:   `@sakila | .actor | order_by(.k) | 1000-.actor_id:k, rownum():rn | .[0:3]`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "800"), assertSinkCellString(0, 1, "1"),

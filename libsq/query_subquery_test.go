@@ -336,13 +336,14 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// With its own order_by, the subquery numbers rows by the column
 			// behind the alias. This guards the inner window, which #1667 left
-			// unchanged. MySQL uses a session variable instead (#1652).
+			// unchanged.
 			name: "rownum-range-inner-order",
 			in:   `@sakila | .actor | rownum():rn, .actor_id:id | order_by(.id-) | .[0:5] | where(.id > 197)`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle, drivertype.Databricks,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle, drivertype.Databricks,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "200"),
@@ -744,15 +745,14 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "3"), assertSinkCellString(0, 1, "8")},
 		},
 		{
-			// 121 distinct first names sort before WALTER. MySQL's rownum() is
-			// a session variable, which MySQL can evaluate in the order it
-			// reads the subquery's rows, not in the query's order: see #1652.
+			// 121 distinct first names sort before WALTER.
 			name: "unique-rownum-where",
 			in:   `@sakila | .actor | .first_name | unique | order_by(.first_name) | rownum():rn, .first_name | where(.first_name > "W")`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 7,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "122"), assertSinkCellValue(0, 1, "WALTER")},
 		},
@@ -760,14 +760,14 @@ func TestQuery_subquery(t *testing.T) {
 			// The second unique doesn't select payment_id, which the rows are
 			// sorted on, so the query can't sort on it: rownum() still
 			// numbers the rows in that order. The newest payment is staff
-			// 2's. MySQL's rownum() doesn't follow the query's order: see
-			// #1652.
+			// 2's.
 			name: "unique-order-by-rownum-unique-where",
 			in:   `@sakila | .payment | .payment_id, .staff_id | unique | order_by(.payment_id-) | rownum():rn, .staff_id | unique | where(.rn == 1)`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "2")},
 		},
@@ -778,8 +778,9 @@ func TestQuery_subquery(t *testing.T) {
 			in:   `@sakila | .payment | unique | order_by(.payment_id-) | rownum():rn, .staff_id | unique | where(.rn == 4)`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "4"), assertSinkCellString(0, 1, "1")},
 		},
@@ -892,14 +893,14 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200"), assertSinkCellString(2, 0, "198")},
 		},
 		{
-			// The window sorts on the joined table's film_id. MySQL's
-			// rownum() doesn't follow the query's order: see #1652.
+			// The window sorts on the joined table's film_id.
 			name: "unique-join-rownum-order-by",
 			in:   `@sakila | .actor | unique | join(.film_actor, .actor_id) | rownum():rn, .film_actor.film_id, .actor.actor_id | order_by(.film_actor.film_id, .actor.actor_id) | .[0:3]`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 3,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 2, "10")},
 		},
@@ -2069,8 +2070,9 @@ func TestQuery_subquery(t *testing.T) {
 			in:   `@sakila | .payment | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id | where(.rn == 2)`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "526")},
 		},
@@ -2078,14 +2080,14 @@ func TestQuery_subquery(t *testing.T) {
 			// As above, where the first unique's columns are known: n can
 			// only be the count, so the order_by sorts the groups, and
 			// rownum() numbers them in that order. Customer 526 has the
-			// second most payments. MySQL's rownum() doesn't follow the
-			// query's order: see #1652.
+			// second most payments.
 			name: "unique-order-by-group-by-unique-rownum-where",
 			in:   `@sakila | .payment | .payment_id, .customer_id | unique | order_by(.n-, .customer_id) | .customer_id, count:n | group_by(.customer_id) | unique | rownum():rn, .customer_id | where(.rn == 2)`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "526")},
 		},
@@ -2120,14 +2122,14 @@ func TestQuery_subquery(t *testing.T) {
 		},
 		{
 			// The order_by names the result column id, which selects
-			// actor_id: the window of rownum() sorts on that column. MySQL's
-			// rownum() doesn't follow the query's order: see #1652.
+			// actor_id. The window of rownum() sorts on that column.
 			name: "unique-order-by-later-alias-rownum-range",
 			in:   `@sakila | .actor | .actor_id, .first_name | unique | order_by(.id-) | .actor_id:id, rownum():rn | .[0:3]`,
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
-				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+				drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse, drivertype.Oracle,
 			},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "1"),
@@ -4897,11 +4899,11 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// The unique's columns aren't known, and rn is the alias of the
 			// projection's rownum(): its window sorts on the bare name, which
-			// the subquery doesn't have. SQLite and MySQL accept the query;
-			// the other databases reject a window that sorts on its own alias.
+			// the subquery doesn't have. SQLite accepts the bare name in the
+			// window's ORDER BY.
 			name:         "unique-all-cols-join-order-by-rownum-alias",
 			in:           `@sakila | .payment | unique | join(.customer:c, .customer_id) | .c.first_name:fn, rownum():rn | order_by(.rn) | .[0:3]`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.MySQL},
+			onlyFor:      []drivertype.Type{drivertype.SQLite},
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 1, "1"), assertSinkCellString(1, 1, "2"), assertSinkCellString(2, 1, "3"),

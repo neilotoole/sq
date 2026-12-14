@@ -1841,8 +1841,7 @@ query sorts the rows after they've been numbered.
 
 Keep these limitations in mind when numbering rows.
 
-- On MySQL and MariaDB, numbering can happen before sorting
-  ([#1652](https://github.com/neilotoole/sq/issues/1652)).
+- On MySQL 5.6 and 5.7, which lack `ROW_NUMBER()`, numbering can happen before sorting.
 - A sort expression such as `_random()` can run twice and give different values
   for numbering and display ([#1756](https://github.com/neilotoole/sq/issues/1756)).
 
