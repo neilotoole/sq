@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -225,6 +226,16 @@ func TestDecimalFits(t *testing.T) {
 			require.Equal(t, tc.want, decimalFits(d, tc.precision, tc.scale))
 		})
 	}
+
+	t.Run("reject_wrapping_scale", func(t *testing.T) {
+		if strconv.IntSize != 64 {
+			t.Skip("scale 1 << 32 requires a 64-bit int")
+		}
+
+		scale := 1
+		scale <<= 32
+		require.False(t, decimalFits(decimal.NewFromInt(7), 1, scale))
+	})
 }
 
 func TestBindPlan_Convert(t *testing.T) {
