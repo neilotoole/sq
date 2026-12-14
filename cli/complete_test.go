@@ -895,8 +895,13 @@ func TestComplete_groupedOutputFlag(t *testing.T) {
 	for _, path := range []string{"out", "inspect", "completion", "--", ""} {
 		require.Equal(t, want, testComplete(t, tr, "-Mo", path, "inspect", "@"), "path: %q", path)
 	}
-	got := testComplete(t, tr, "-co", "db", "exec", "@")
-	require.Contains(t, got.values, sakila.SL3)
+	for _, args := range [][]string{
+		{"-co", "db", "exec", "@"},
+		{"-c", "-Mo", "db", "exec", "@"},
+	} {
+		got := testComplete(t, tr, args...)
+		require.Contains(t, got.values, sakila.SL3, "args: %q", args)
+	}
 	out, err := os.ReadFile("out")
 	require.NoError(t, err)
 	require.Equal(t, "keep", string(out))

@@ -389,41 +389,48 @@ func flagArgCount(flags *pflag.FlagSet, arg string) int {
 	return 1
 }
 
-// normalizeLeadingShortFlags splits a group such as "-Mo out" into
-// "-M -o out". Cobra's command lookup skips the value after "-o" but
-// treats the word after "-Mo" as a possible command name.
+// normalizeLeadingShortFlags makes shorthand values explicit for Cobra
+// command lookup and completion. Use the selected command's flag arity so a
+// token such as "-Mo" can remain the value of another flag, as in db exec -c.
 func normalizeLeadingShortFlags(root *cobra.Command, args []string) []string {
-	flags := root.LocalFlags()
-	var commandFlags *pflag.FlagSet
+	if !slices.ContainsFunc(args, isGroupedShortFlag) {
+		return args
+	}
+	cmd, _ := findCommand(root, args)
+
 	var normalized []string
 	start := 0
 	for i := 0; i < len(args); {
 		arg := args[i]
+		flags := cmd.Flags()
 		n := leadingFlagArgCount(flags, args[i:])
+		if n == 0 && cmd != root {
+			// Cobra may have mistaken a grouped flag's value for a
+			// command, such as "completion" in "-Mo completion 1+2".
+			flags = root.Flags()
+			n = leadingFlagArgCount(flags, args[i:])
+		}
 		if n == 0 || n > len(args)-i {
 			break
 		}
-		if n == 2 && len(arg) > 2 && arg[1] != '-' {
-			// A command can interpret the group as a single flag with
-			// an attached value. For example, db exec reads -co as -c o.
-			if commandFlags == nil {
-				cmd, _ := findCommand(root, args)
-				commandFlags = cmd.Flags()
-			}
-			if flagArgCount(commandFlags, arg) == 1 {
-				// Cobra completion can mistake the last character of an
-				// attached value for a shorthand. Make the value explicit.
-				if joined := joinShortFlagValue(commandFlags, arg); joined != arg {
-					normalized = append(normalized, args[start:i]...)
-					normalized = append(normalized, joined)
-					start = i + 1
-				}
-				i++
-				continue
-			}
+
+		switch {
+		case n == 2 && isGroupedShortFlag(arg):
 			normalized = append(normalized, args[start:i]...)
 			normalized = append(normalized, arg[:len(arg)-1], "-"+arg[len(arg)-1:])
 			start = i + 1
+		case n == 2 && len(arg) == 2 && arg[0] == '-' && isGroupedShortFlag(args[i+1]):
+			// A value like "-Mo" must stay attached to its flag so
+			// Cobra does not try to complete the value of "-o".
+			normalized = append(normalized, args[start:i]...)
+			normalized = append(normalized, arg+"="+args[i+1])
+			start = i + 2
+		case n == 1 && isGroupedShortFlag(arg):
+			if joined := joinShortFlagValue(flags, arg); joined != arg {
+				normalized = append(normalized, args[start:i]...)
+				normalized = append(normalized, joined)
+				start = i + 1
+			}
 		}
 		i += n
 	}
@@ -433,10 +440,17 @@ func normalizeLeadingShortFlags(root *cobra.Command, args []string) []string {
 	return args
 }
 
+func isGroupedShortFlag(arg string) bool {
+	return len(arg) > 2 && arg[0] == '-' && arg[1] != '-'
+}
+
 // joinShortFlagValue adds "=" before an attached value in a recognized
 // shorthand group, such as "-co" becoming "-c=o".
 func joinShortFlagValue(flags *pflag.FlagSet, arg string) string {
 	for i := 1; i < len(arg)-1; i++ {
+		if arg[i+1] == '=' {
+			break
+		}
 		if flags.ShorthandLookup(arg[i:i+1]).NoOptDefVal == "" {
 			return arg[:i+1] + "=" + arg[i+1:]
 		}

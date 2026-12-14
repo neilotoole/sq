@@ -145,11 +145,16 @@ func TestExecute_groupedShorthandUsesCommandFlags(t *testing.T) {
 	require.NoError(t, os.WriteFile("db", []byte("keep"), 0o600))
 
 	th := testh.New(t)
-	tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
-	require.ErrorContains(t, tr.Exec("-co", "db", "exec"), "db exec:")
-	out, err := os.ReadFile("db")
-	require.NoError(t, err)
-	require.Equal(t, "keep", string(out))
+	for _, args := range [][]string{
+		{"-co", "db", "exec"},
+		{"-c", "-Mo", "db", "exec"},
+	} {
+		tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
+		require.ErrorContains(t, tr.Exec(args...), "db exec:", "args: %q", args)
+		out, err := os.ReadFile("db")
+		require.NoError(t, err)
+		require.Equal(t, "keep", string(out))
+	}
 }
 
 func TestCmdHelp_topic(t *testing.T) {
