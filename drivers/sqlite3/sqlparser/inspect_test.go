@@ -127,6 +127,15 @@ func TestApplyTableDDLInfo_UnparsedDefault(t *testing.T) {
 	require.Equal(t, "(7 -- comment\n)", col.DefaultValue)
 }
 
+func TestApplyTableDDLInfo_ConcurrentDefaultChange(t *testing.T) {
+	// The earlier pragma read saw DEFAULT (1 + 6). The later DDL read saw
+	// a replacement table with a bare default.
+	col := &metadata.Column{Name: "a", DefaultValue: "1 + 6"}
+	md := &metadata.Table{Columns: []*metadata.Column{col}}
+	require.NoError(t, sqlparser.ApplyTableDDLInfo("CREATE TABLE t(a INT DEFAULT 7)", md))
+	require.Equal(t, "(1 + 6)", col.DefaultValue)
+}
+
 func TestApplyTableDDLInfo_MultilineQuotedParts(t *testing.T) {
 	ddl := `CREATE TABLE t (
 		"first

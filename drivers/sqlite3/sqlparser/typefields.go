@@ -138,6 +138,10 @@ func typeNumber(tokens []antlr.Token) (number string, rest []antlr.Token, ok boo
 
 const decimalDigits = `[0-9](?:_?[0-9])*`
 
+// The lexer splits some SQLite words into several tokens, including names
+// containing non-ASCII characters or a dollar sign.
+var sqliteBareWord = regexp.MustCompile(`(?i)^[a-z_\x{80}-\x{10ffff}][a-z0-9_$\x{80}-\x{10ffff}]*$`)
+
 var sqliteNumber = regexp.MustCompile(`(?i)^[+-]?\s*(?:0x[0-9a-f](?:_?[0-9a-f])*|` +
 	`(?:` + decimalDigits + `(?:\.(?:` + decimalDigits + `)?)?|\.` + decimalDigits + `)` +
 	`(?:e[+-]?` + decimalDigits + `)?)$`)
@@ -185,6 +189,8 @@ func lexSQL(text string) (*antlr.InputStream, []antlr.Token, antlr.Token) {
 }
 
 // RebuildColumnType formats the supported fields in SQLite's canonical order.
+// Use the catalog's column_type for faithful replay, since text such as
+// comments can affect the column's affinity.
 func RebuildColumnType(base string, params *sqlz.TypeParams) string {
 	if params == nil {
 		return base

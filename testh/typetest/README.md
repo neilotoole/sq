@@ -320,6 +320,11 @@ canonical spelling instead: SQLite reports a column declared `DECIMAL(05,+02)`
 as written, and it rebuilds as `DECIMAL(5,2)`. The case states the rebuilt
 form with `WithWantRebuiltColumnType`.
 
+The rebuild checks the structured fields. For SQLite and rqlite, replay the
+original `column_type` to preserve storage behavior. SQLite uses the entire
+declaration to determine affinity, so `VARCHAR /* INT */ (16)` stores `'007'`
+as integer `7`, while its rebuild `VARCHAR(16)` stores text `'007'`.
+
 A column whose type is outside the `type_params` vocabulary is exempt from the
 rebuild rule, and so is its `underlying_type`: the types #1365's spec lists in
 D7 (enums, arrays, composites and intervals), and free-form SQLite type names

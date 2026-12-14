@@ -67,3 +67,22 @@ func TestApplyTableDDLInfo_TypeComments(t *testing.T) {
 		require.Equal(t, tc.params, col.TypeParams, "declaration %q", tc.decl)
 	}
 }
+
+func TestApplyTableDDLInfo_TypeCommentsFallback(t *testing.T) {
+	const decl = "VARCHAR /* max */ (16)"
+	ddl := `CREATE TABLE t (
+		label TEXT DEFAULT ('comma, close)'),
+		é$recover VARCHAR /* max */ (16) NOT NULL DEFAULT 1_000,
+		other "VARCHAR /* max */ (16)"
+	)`
+	col := &metadata.Column{Name: "é$recover", ColumnType: decl, BaseType: decl, DefaultValue: "1_000"}
+	quoted := &metadata.Column{Name: "other", ColumnType: decl, BaseType: decl}
+	md := &metadata.Table{Columns: []*metadata.Column{col, quoted}}
+	require.Error(t, sqlparser.ApplyTableDDLInfo(ddl, md))
+	require.Equal(t, "VARCHAR", col.BaseType)
+	require.Equal(t, &sqlz.TypeParams{Length: new(int64(16))}, col.TypeParams)
+	require.Equal(t, decl, col.ColumnType)
+	require.Equal(t, "1_000", col.DefaultValue)
+	require.Equal(t, decl, quoted.BaseType)
+	require.Nil(t, quoted.TypeParams)
+}

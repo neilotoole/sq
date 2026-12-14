@@ -1,7 +1,6 @@
 package sqlparser
 
 import (
-	"regexp"
 	"strings"
 
 	antlr "github.com/antlr4-go/antlr/v4"
@@ -193,21 +192,20 @@ type ColumnDDLInfo struct {
 	// pragma_table_xinfo. Empty for a bare literal or a column without a default.
 	ParenthesizedDefault string
 
+	// bareDefault is the original SQL text of a default without parentheses.
+	bareDefault string
+
 	// declaredType holds the raw type syntax when it contains comment markers.
 	declaredType string
-
-	// hasDefault reports whether the parser located a DEFAULT clause.
-	hasDefault bool
 
 	// AutoIncrement reports whether the column carries the AUTOINCREMENT
 	// keyword (only legal on an INTEGER PRIMARY KEY column).
 	AutoIncrement bool
 }
 
-// collectColumnDDLInfo returns a map keyed by unquoted column name carrying
-// the best-effort, DDL-only column attributes (AUTOINCREMENT and
-// generated-column expression) of stmtCtx's columns. Columns with no such
-// attributes are omitted from the map.
+// collectColumnDDLInfo maps unquoted column names to attributes recovered from
+// stored DDL. Columns without a default, generated expression, AUTOINCREMENT,
+// or type declaration containing comment markers are omitted.
 func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext, input antlr.CharStream) map[string]ColumnDDLInfo {
 	out := map[string]ColumnDDLInfo{}
 
@@ -234,12 +232,17 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext, input antlr.
 				info.AutoIncrement = true
 			}
 			if ccCtx.DEFAULT_() != nil {
-				info.hasDefault = true
+				info.bareDefault = ""
 				info.ParenthesizedDefault = ""
-				if ccCtx.Expr() != nil {
+				switch {
+				case ccCtx.Expr() != nil:
 					open := ccCtx.OPEN_PAR().GetSymbol()
 					end := ccCtx.CLOSE_PAR().GetSymbol()
 					info.ParenthesizedDefault = input.GetText(open.GetStart(), end.GetStop())
+				case ccCtx.Signed_number() != nil:
+					info.bareDefault = ddlText(input, ccCtx.Signed_number())
+				case ccCtx.Literal_value() != nil:
+					info.bareDefault = ddlText(input, ccCtx.Literal_value())
 				}
 			}
 			// A generated column uses [GENERATED ALWAYS] AS (expr); the
@@ -249,7 +252,8 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext, input antlr.
 			}
 		}
 
-		if info.AutoIncrement || info.GeneratedExpr != "" || info.hasDefault || info.declaredType != "" {
+		if info.AutoIncrement || info.GeneratedExpr != "" || info.ParenthesizedDefault != "" ||
+			info.bareDefault != "" || info.declaredType != "" {
 			out[name] = info
 		}
 	}
@@ -258,11 +262,13 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext, input antlr.
 }
 
 // ApplyTableDDLInfo fills the metadata that pragma_table_xinfo leaves out.
-// When the grammar misses a DEFAULT clause, inspect renders it from the
-// pragma's text. The caller can log errors from parsing the table DDL.
+// When the grammar cannot parse a table, recover commented types from each
+// declaration that matches the pragma. Defaults the DDL cannot confirm are
+// rendered from the pragma's text. The caller can log DDL parse errors.
 func ApplyTableDDLInfo(ddl string, table *metadata.Table) error {
 	info, err := ExtractTableDDLInfo(ddl)
 	if err != nil {
+		recoverCommentedTypes(ddl, table.Columns)
 		for _, col := range table.Columns {
 			col.DefaultValue = ddlReadyDefault(col.DefaultValue)
 		}
@@ -291,7 +297,7 @@ func ApplyTableDDLInfo(ddl string, table *metadata.Table) error {
 		switch {
 		case declared != "" && strings.TrimSpace(declared[1:len(declared)-1]) == col.DefaultValue:
 			col.DefaultValue = declared
-		case declared != "" || !fields.hasDefault:
+		case col.DefaultValue != fields.bareDefault:
 			// The reads can see different DDL, and the grammar can mistake
 			// an untyped column's DEFAULT (number) for a type name.
 			col.DefaultValue = ddlReadyDefault(col.DefaultValue)
@@ -299,10 +305,6 @@ func ApplyTableDDLInfo(ddl string, table *metadata.Table) error {
 	}
 	return nil
 }
-
-// SQLite accepts bare words as defaults. The lexer splits some, such as
-// identifiers with non-ASCII characters or a dollar sign, into several tokens.
-var bareDefaultWord = regexp.MustCompile(`(?i)^[a-z_\x{80}-\x{10ffff}][a-z0-9_$\x{80}-\x{10ffff}]*$`)
 
 // ddlReadyDefault is the fallback for DDL outside the bundled grammar. Bare
 // defaults are single tokens or signed numbers. Wrap compound expressions in
@@ -316,7 +318,7 @@ func ddlReadyDefault(catalog string) string {
 	if len(tokens) == 1 && tokens[0].GetStart() == 0 && tokens[0].GetStop() == input.Size()-1 ||
 		len(tokens) == 2 && last == tokens[1] && isSign(tokens[0]) &&
 			tokens[1].GetTokenType() == sqlite.SQLiteLexerNUMERIC_LITERAL ||
-		bareDefaultWord.MatchString(catalog) || sqliteNumber.MatchString(catalog) {
+		sqliteBareWord.MatchString(catalog) || sqliteNumber.MatchString(catalog) {
 		return catalog
 	}
 	if last != nil && last.GetTokenType() == sqlite.SQLiteLexerSINGLE_LINE_COMMENT &&

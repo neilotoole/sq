@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/sqlite3"
+	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -705,6 +706,81 @@ func TestInspect_DefaultReplay(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, got, srcMeta.Table("original").Columns[0].DefaultValue)
 			require.Equal(t, got, srcMeta.Table("replay").Columns[0].DefaultValue)
+		})
+	}
+}
+
+func TestInspect_CommentedTypeReplay(t *testing.T) {
+	t.Parallel()
+	for _, handle := range []string{sakila.SL3, sakila.RQ} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			var src *source.Source
+			if handle == sakila.SL3 {
+				src = th.Add(&source.Source{
+					Handle:   "@commented_types",
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + tu.TempFile(t, "commented_types.db"),
+				})
+			} else {
+				src = th.Source(handle)
+			}
+			grip := th.Open(src)
+			ctx := th.Context
+			db, err := grip.DB(ctx)
+			require.NoError(t, err)
+			suffix := stringz.Uniq8()
+			digits, unicode, replay, view := "digits_"+suffix, "unicode_"+suffix, "replay_"+suffix, "type_view_"+suffix
+			t.Cleanup(func() {
+				_, err := db.ExecContext(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %q", view))
+				require.NoError(t, err)
+				for _, name := range []string{digits, unicode, replay} {
+					_, err := db.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %q", name))
+					require.NoError(t, err)
+				}
+			})
+
+			const decl = `a VARCHAR /* max */ (16), b "VARCHAR /* max */ (16)", c VARCHAR /* INT */ (16)`
+			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (%s, extra INT DEFAULT 1_000)", digits, decl))
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (%s, é INT)", unicode, decl))
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE VIEW %q AS SELECT a, b FROM %q", view, digits))
+			require.NoError(t, err)
+
+			srcMeta, err := grip.SourceMetadata(ctx, false)
+			require.NoError(t, err)
+			for _, name := range []string{digits, unicode} {
+				md, err := grip.TableMetadata(ctx, name)
+				require.NoError(t, err)
+				require.Equal(t, md.Columns, srcMeta.Table(name).Columns)
+				require.Equal(t, "VARCHAR", md.Column("a").BaseType)
+				require.Equal(t, &sqlz.TypeParams{Length: new(int64(16))}, md.Column("a").TypeParams)
+				require.Equal(t, "VARCHAR /* max */ (16)", md.Column("a").ColumnType)
+				require.Equal(t, md.Column("a").ColumnType, md.Column("b").BaseType)
+				require.Nil(t, md.Column("b").TypeParams)
+			}
+			viewMeta, err := grip.TableMetadata(ctx, view)
+			require.NoError(t, err)
+			require.Equal(t, viewMeta.Columns, srcMeta.Table(view).Columns)
+			for _, col := range viewMeta.Columns {
+				require.Equal(t, "VARCHAR /* max */ (16)", col.BaseType)
+				require.Nil(t, col.TypeParams)
+			}
+
+			col := srcMeta.Table(digits).Column("c")
+			require.Equal(t, "VARCHAR /* INT */ (16)", col.ColumnType)
+			canonical := sqlparser.RebuildColumnType(col.BaseType, col.TypeParams)
+			require.Equal(t, "VARCHAR(16)", canonical)
+			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (raw %s, rebuilt %s)", replay, col.ColumnType, canonical))
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %q VALUES ('007', '007')", replay))
+			require.NoError(t, err)
+			var rawKind, rawValue, rebuiltKind, rebuiltValue string
+			query := fmt.Sprintf("SELECT typeof(raw), quote(raw), typeof(rebuilt), quote(rebuilt) FROM %q", replay)
+			require.NoError(t, db.QueryRowContext(ctx, query).Scan(&rawKind, &rawValue, &rebuiltKind, &rebuiltValue))
+			require.Equal(t, []string{"integer", "7", "text", "'007'"}, []string{rawKind, rawValue, rebuiltKind, rebuiltValue})
 		})
 	}
 }

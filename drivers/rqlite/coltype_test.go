@@ -124,7 +124,8 @@ var rqTypeCases = []typetest.Case{
 		kind.Text).
 		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(16))}).
 		WithWantDefault("'0123456789abcdef'"),
-	// SQLite checks the original declaration for affinity, including comments.
+	// The rebuild checks the parsed type fields. SQLite uses the original
+	// declaration, including the comment, for affinity.
 	typetest.NewCase("varchar_commented", "VARCHAR /* INT */ (16)", fixt.IntZ, int64(7),
 		"VARCHAR", "VARCHAR /* INT */ (16)", kind.Int).
 		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(16))}).
