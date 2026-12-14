@@ -174,8 +174,8 @@ func TestRecordMetadata(t *testing.T) {
 			},
 			colsMeta: []*metadata.Column{
 				{Name: "actor_id", Position: 1, PrimaryKey: true, AutoIncrement: true, BaseType: "INTEGER", ColumnType: "INTEGER", Kind: kind.Int, Nullable: false},
-				{Name: "first_name", Position: 2, BaseType: "VARCHAR(45)", ColumnType: "VARCHAR(45)", Kind: kind.Text, Nullable: false},
-				{Name: "last_name", Position: 3, BaseType: "VARCHAR(45)", ColumnType: "VARCHAR(45)", Kind: kind.Text, Nullable: false},
+				{Name: "first_name", Position: 2, BaseType: "VARCHAR", ColumnType: "VARCHAR(45)", TypeParams: &sqlz.TypeParams{Length: new(int64(45))}, Kind: kind.Text, Nullable: false},
+				{Name: "last_name", Position: 3, BaseType: "VARCHAR", ColumnType: "VARCHAR(45)", TypeParams: &sqlz.TypeParams{Length: new(int64(45))}, Kind: kind.Text, Nullable: false},
 				{Name: "last_update", Position: 4, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false, DefaultValue: "CURRENT_TIMESTAMP"},
 			},
 		},
@@ -205,7 +205,7 @@ func TestRecordMetadata(t *testing.T) {
 				{Name: "customer_id", Position: 2, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
 				{Name: "staff_id", Position: 3, BaseType: "SMALLINT", ColumnType: "SMALLINT", Kind: kind.Int, Nullable: false},
 				{Name: "rental_id", Position: 4, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: true, DefaultValue: "NULL"},
-				{Name: "amount", Position: 5, BaseType: "DECIMAL(5,2)", ColumnType: "DECIMAL(5,2)", Kind: kind.Decimal, Nullable: false},
+				{Name: "amount", Position: 5, BaseType: "DECIMAL", ColumnType: "DECIMAL(5,2)", TypeParams: &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}, Kind: kind.Decimal, Nullable: false},
 				{Name: "payment_date", Position: 6, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false},
 				{Name: "last_update", Position: 7, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false},
 			},
@@ -1024,10 +1024,10 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	for _, stmt := range []string{
 		`CREATE TABLE t_single (v)`,
 		`INSERT INTO t_single VALUES (1), (2)`,
-		`CREATE TABLE t_multi (id INTEGER PRIMARY KEY, a, label TEXT, b, "c ""q""", d)`,
-		`INSERT INTO t_multi VALUES (1, 'hello', 'lbl', 3.5, X'CAFE', NULL)`,
+		`CREATE TABLE t_multi (id INTEGER PRIMARY KEY, a, label TEXT, b, "c ""q""", d DEFAULT null)`,
+		`INSERT INTO t_multi (id, a, label, b, "c ""q""") VALUES (1, 'hello', 'lbl', 3.5, X'CAFE')`,
 		`CREATE TABLE t_empty (x, y)`,
-		`CREATE VIEW v_untyped AS SELECT 42 AS n, 'ok' AS s`,
+		`CREATE VIEW v_untyped AS SELECT 42 AS n, 'ok' AS s, a FROM t_multi`,
 		`CREATE VIRTUAL TABLE vt_fts USING fts4(title, body)`,
 		`INSERT INTO vt_fts VALUES ('hello', 'world')`,
 	} {
@@ -1045,9 +1045,10 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	}
 
 	type wantCol struct {
-		name     string
-		baseType string
-		kind     kind.Kind
+		name         string
+		baseType     string
+		defaultValue string
+		kind         kind.Kind
 	}
 
 	wantTables := map[string]struct {
@@ -1059,7 +1060,7 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 			tableType: sqlz.TableTypeTable,
 			rowCount:  2,
 			cols: []wantCol{
-				{name: "v", baseType: "integer", kind: kind.Int},
+				{name: "v", kind: kind.Int},
 			},
 		},
 		"t_multi": {
@@ -1067,11 +1068,11 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 			rowCount:  1,
 			cols: []wantCol{
 				{name: "id", baseType: "INTEGER", kind: kind.Int},
-				{name: "a", baseType: "text", kind: kind.Text},
+				{name: "a", kind: kind.Text},
 				{name: "label", baseType: "TEXT", kind: kind.Text},
-				{name: "b", baseType: "real", kind: kind.Float},
-				{name: `c "q"`, baseType: "blob", kind: kind.Bytes},
-				{name: "d", baseType: "null", kind: kind.Unknown},
+				{name: "b", kind: kind.Float},
+				{name: `c "q"`, kind: kind.Bytes},
+				{name: "d", defaultValue: "null", kind: kind.Unknown},
 			},
 		},
 		"t_empty": {
@@ -1086,16 +1087,17 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 			tableType: sqlz.TableTypeView,
 			rowCount:  1,
 			cols: []wantCol{
-				{name: "n", baseType: "integer", kind: kind.Int},
-				{name: "s", baseType: "text", kind: kind.Text},
+				{name: "n", kind: kind.Int},
+				{name: "s", kind: kind.Text},
+				{name: "a", baseType: "BLOB", kind: kind.Bytes},
 			},
 		},
 		"vt_fts": {
 			tableType: sqlz.TableTypeVirtual,
 			rowCount:  1,
 			cols: []wantCol{
-				{name: "title", baseType: "text", kind: kind.Text},
-				{name: "body", baseType: "text", kind: kind.Text},
+				{name: "title", kind: kind.Text},
+				{name: "body", kind: kind.Text},
 			},
 		},
 	}
@@ -1112,6 +1114,8 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 			require.Equal(t, wc.name, col.Name, "%s: %s col %d name", label, got.Name, i)
 			require.Equal(t, wc.baseType, col.BaseType, "%s: %s.%s BaseType", label, got.Name, wc.name)
 			require.Equal(t, wc.baseType, col.ColumnType, "%s: %s.%s ColumnType", label, got.Name, wc.name)
+			require.Equal(t, wc.defaultValue, col.DefaultValue, "%s: %s.%s DefaultValue", label, got.Name, wc.name)
+			require.Equal(t, int64(i+1), col.Position, "%s: %s.%s Position", label, got.Name, wc.name)
 			require.Equal(t, wc.kind, col.Kind, "%s: %s.%s Kind", label, got.Name, wc.name)
 		}
 	}

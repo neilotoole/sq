@@ -1,6 +1,7 @@
 package sqlparser
 
 import (
+	"regexp"
 	"strings"
 
 	antlr "github.com/antlr4-go/antlr/v4"
@@ -36,9 +37,8 @@ type CheckClause struct {
 // CREATE TABLE statement.
 type TableDDLInfo struct {
 	// Columns is keyed by unquoted column name, and holds the best-effort,
-	// DDL-only column attributes (AUTOINCREMENT and generated-column
-	// expression). Columns with no such attributes are omitted. It is never
-	// nil.
+	// DDL-only column attributes. Columns with no such attributes are
+	// omitted. It is never nil.
 	Columns map[string]ColumnDDLInfo
 
 	// Checks holds one CheckClause per CHECK constraint, in source order.
@@ -181,6 +181,10 @@ type ColumnDDLInfo struct {
 	// for non-generated columns.
 	GeneratedExpr string
 
+	// ParenthesizedDefault includes the outer parentheses omitted by
+	// pragma_table_xinfo. Empty for a bare literal or a column without a default.
+	ParenthesizedDefault string
+
 	// AutoIncrement reports whether the column carries the AUTOINCREMENT
 	// keyword (only legal on an INTEGER PRIMARY KEY column).
 	AutoIncrement bool
@@ -214,6 +218,14 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext,
 			if ccCtx.AUTOINCREMENT_() != nil {
 				info.AutoIncrement = true
 			}
+			if ccCtx.DEFAULT_() != nil {
+				info.ParenthesizedDefault = ""
+				if ccCtx.Expr() != nil {
+					open := ccCtx.OPEN_PAR().GetSymbol()
+					end := ccCtx.CLOSE_PAR().GetSymbol()
+					info.ParenthesizedDefault = open.GetInputStream().GetText(open.GetStart(), end.GetStop())
+				}
+			}
 			// A generated column uses [GENERATED ALWAYS] AS (expr); the
 			// AS keyword with an expression is the reliable marker.
 			if ccCtx.AS_() != nil && ccCtx.Expr() != nil {
@@ -221,10 +233,73 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext,
 			}
 		}
 
-		if info.AutoIncrement || info.GeneratedExpr != "" {
+		if info.AutoIncrement || info.GeneratedExpr != "" || info.ParenthesizedDefault != "" {
 			out[name] = info
 		}
 	}
 
 	return out
+}
+
+// ApplyTableDDLInfo fills the metadata that pragma_table_xinfo leaves out.
+// If the grammar cannot read the table DDL, defaults still get a best-effort
+// check for missing parentheses. The caller can log the parse error.
+func ApplyTableDDLInfo(ddl string, table *metadata.Table) error {
+	info, err := ExtractTableDDLInfo(ddl)
+	if err != nil {
+		for _, col := range table.Columns {
+			col.DefaultValue = ddlReadyDefault(col.DefaultValue)
+		}
+		return err
+	}
+	for _, check := range info.Checks {
+		table.CheckConstraints = append(table.CheckConstraints, &metadata.CheckConstraint{
+			Name:   check.Name,
+			Table:  table.Name,
+			Clause: check.Clause,
+		})
+	}
+	for _, col := range table.Columns {
+		fields := info.Columns[col.Name]
+		col.AutoIncrement = fields.AutoIncrement
+		if col.Generated {
+			col.GeneratedExpr = fields.GeneratedExpr
+		}
+		if col.DefaultValue != "" && fields.ParenthesizedDefault != "" {
+			declared := fields.ParenthesizedDefault
+			if strings.TrimSpace(declared[1:len(declared)-1]) == col.DefaultValue {
+				col.DefaultValue = declared
+			} else {
+				// Prefer the pragma if the two reads saw different defaults.
+				col.DefaultValue = ddlReadyDefault(col.DefaultValue)
+			}
+		}
+	}
+	return nil
+}
+
+// SQLite accepts bare words as defaults. The lexer splits some, such as
+// identifiers with non-ASCII characters or a dollar sign, into several tokens.
+var bareDefaultWord = regexp.MustCompile(`(?i)^[a-z_\x{80}-\x{10ffff}][a-z0-9_$\x{80}-\x{10ffff}]*$`)
+
+// ddlReadyDefault is the fallback for DDL outside the bundled grammar. Bare
+// defaults are single tokens or signed numbers. Wrap compound expressions in
+// the parentheses SQLite removed. Keep the closing parenthesis outside a
+// trailing line comment even if the pragma removed the newline.
+func ddlReadyDefault(catalog string) string {
+	if catalog == "" {
+		return ""
+	}
+	_, tokens, last := lexSQL(catalog)
+	if len(tokens) == 1 && tokens[0].GetText() == catalog ||
+		len(tokens) == 2 && last == tokens[1] && isSign(tokens[0]) &&
+			tokens[1].GetTokenType() == sqlite.SQLiteLexerNUMERIC_LITERAL ||
+		bareDefaultWord.MatchString(catalog) || sqliteNumber.MatchString(catalog) {
+		return catalog
+	}
+	if last != nil && last.GetTokenType() == sqlite.SQLiteLexerSINGLE_LINE_COMMENT &&
+		!strings.HasSuffix(last.GetText(), "\n") {
+		return "(" + catalog + "\n)"
+	}
+	return "(" + catalog + ")"
 }

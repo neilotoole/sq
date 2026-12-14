@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 func TestExtractTableDDLInfo_Checks(t *testing.T) {
@@ -60,6 +61,53 @@ func TestExtractTableDDLInfo_Malformed(t *testing.T) {
 	} {
 		_, err := sqlparser.ExtractTableDDLInfo(stmt)
 		require.Error(t, err, stmt)
+	}
+}
+
+func TestApplyTableDDLInfo_Defaults(t *testing.T) {
+	ddl := `CREATE TABLE t (
+		"á" TEXT DEFAULT ( lower('SEVEN') ),
+		n INT DEFAULT (1 + 6 -- keep this comment
+		),
+		m INT DEFAULT (1) DEFAULT 2,
+		fixed TEXT DEFAULT (datetime(2461363.82)),
+		changed TEXT DEFAULT (lower('OLD'))
+	)`
+	table := &metadata.Table{Columns: []*metadata.Column{
+		{Name: "á", DefaultValue: "lower('SEVEN')"},
+		{Name: "n", DefaultValue: "1 + 6 -- keep this comment"},
+		{Name: "m", DefaultValue: "2"},
+		{Name: "fixed", DefaultValue: "datetime(2461363.82)"},
+		{Name: "changed", DefaultValue: "lower('NEW')"},
+	}}
+	require.NoError(t, sqlparser.ApplyTableDDLInfo(ddl, table))
+	require.Equal(t, "( lower('SEVEN') )", table.Columns[0].DefaultValue)
+	require.Equal(t, "(1 + 6 -- keep this comment\n\t\t)", table.Columns[1].DefaultValue)
+	require.Equal(t, "2", table.Columns[2].DefaultValue)
+	require.Equal(t, "(datetime(2461363.82))", table.Columns[3].DefaultValue)
+	require.Equal(t, "(lower('NEW'))", table.Columns[4].DefaultValue)
+}
+
+func TestApplyTableDDLInfo_DefaultFallback(t *testing.T) {
+	for _, tc := range []struct{ catalog, want string }{
+		{"", ""},
+		{"null", "null"},
+		{"''", "''"},
+		{"'it''s'", "'it''s'"},
+		{"x'00Ff'", "x'00Ff'"},
+		{"current_timestamp", "current_timestamp"},
+		{"- /* sign */ 7", "- /* sign */ 7"},
+		{"0x12_34", "0x12_34"},
+		{"café", "café"},
+		{"lower('SEVEN')", "(lower('SEVEN'))"},
+		{"1 + 6 -- end", "(1 + 6 -- end\n)"},
+		{"7 /* end */", "(7 /* end */)"},
+		{"(7)", "((7))"},
+	} {
+		col := &metadata.Column{DefaultValue: tc.catalog}
+		table := &metadata.Table{Columns: []*metadata.Column{col}}
+		require.Error(t, sqlparser.ApplyTableDDLInfo("NOT A CREATE TABLE", table))
+		require.Equal(t, tc.want, col.DefaultValue, "catalog default %q", tc.catalog)
 	}
 }
 
