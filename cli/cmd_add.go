@@ -278,18 +278,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	// at an external store. sq does not own the value: --store (which
 	// selects where sq writes the secret) is meaningless here. Reject
 	// early with a clear message.
-	//
-	// Detect placeholders via ExtractRefs rather than a "${"-substring
-	// scan so that a literal "${" in the URL (e.g. an escaped
-	// "$${env:X}" or a password containing "${") does not flip the
-	// branch. ExtractRefs returns an error for malformed placeholders;
-	// surface that immediately rather than letting downstream resolve
-	// produce a less-clear parse error.
-	refs, err := secret.ExtractRefs(loc)
+	hasPlaceholder, err := hasLocationPlaceholder(loc)
 	if err != nil {
-		return errz.Wrapf(err, "parse placeholders in location")
+		return err
 	}
-	hasPlaceholder := len(refs) > 0
 	if hasPlaceholder {
 		if cmdFlagChanged(cmd, flag.AddStore) {
 			return errz.Errorf("--%s is not supported when the location is a ${...} placeholder", flag.AddStore)
@@ -424,6 +416,20 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	return ru.Writers.Source.Added(ru.Config.Collection, src)
+}
+
+// hasLocationPlaceholder distinguishes a placeholder from an escaped
+// literal such as "$${env:X}". A syntax error can quote part of a remote
+// URL, including a token in its path or query.
+func hasLocationPlaceholder(loc string) (bool, error) {
+	refs, err := secret.ExtractRefs(loc)
+	if err != nil {
+		if location.TypeOf(loc) == location.TypeHTTP {
+			return false, errz.New("parse placeholders in remote location: invalid syntax")
+		}
+		return false, errz.Wrap(err, "parse placeholders in location")
+	}
+	return len(refs) > 0, nil
 }
 
 // resolveSecretStore returns the secret-storage mode to use for the
@@ -671,18 +677,19 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				location.Redact(loc), flag.AddDriver, flag.SkipVerify)
+				location.RedactForDiagnostics(loc, false), flag.AddDriver, flag.SkipVerify)
 		}
 		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
 			// Show a generic error with the redacted template.
+			shown := location.RedactForDiagnostics(loc, false)
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
 					"compose the placeholder into a DSN (e.g. postgres://alice:%s@db/sakila), "+
 					"or pass --%s",
-				location.Redact(loc), location.Redact(loc), flag.AddDriver,
+				shown, shown, flag.AddDriver,
 			)
 		}
 		return typ, nil
@@ -775,7 +782,7 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 ) {
 	if !isURLLocation(loc) {
 		return loc, "", errz.Errorf("--%s %s requires a URL location (got %q)",
-			flag.AddStore, flag.AddStoreKeyring, location.Redact(loc))
+			flag.AddStore, flag.AddStoreKeyring, location.RedactForDiagnostics(loc, false))
 	}
 	if len(passwd) == 0 && !urlHasPassword(loc) {
 		return loc, "", errz.Errorf(

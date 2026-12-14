@@ -509,6 +509,34 @@ set:
 - `FunctionResultKinds` and `QuoteString`: see
   [DRIVERS.md](./DRIVERS.md#optional-hooks).
 
+### Pipeline planning and name resolution
+
+SLQ applies segments in pipeline order. `planQuery` splits the pipeline into nested `SELECT`s
+when SQL clause order would run a segment too early. Here the outer query counts the rows
+produced by `unique`. The query model links the two selects through `queryModel.Inner`.
+[Planner](../libsq/query_plan.go) · [Query model](../libsq/query_model.go)
+
+```sql
+-- .actor | .first_name | unique | count
+SELECT count(*) AS "count"
+FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
+```
+
+- **Column scope.** Each outer query reads the columns its subquery exposes.
+  `render.SubqueryCols` tracks qualified selectors through aliases. In a join after a
+  subquery, qualify columns from the joined table. [Subquery column mapping](../libsq/ast/render/render.go)
+- **Aliases and grouping.** The resolver uses the clause and its position in the pipeline
+  to choose between input columns and result aliases. The planner pairs `group_by` and
+  `having` with their aggregate projection. [Name resolver](../libsq/query_resolve.go)
+- **Ordering.** An outer query can reuse a subquery's sort keys. Plain projections can carry
+  them as hidden columns. If a required sort key is lost, a later row range or `rownum()`
+  reports an error. On Databricks, `SELECT DISTINCT` sorts a renamed key by its position in
+  the select list. [SQL rendering](../libsq/prepare.go)
+
+For examples, see the [Query Guide](https://sq.io/docs/query/#segment-order). The
+[reference SQL tests](../libsq/query_pipeline_order_test.go) and
+[grouped join tests](../libsq/query_group_join_test.go) check the resulting rows and errors.
+
 ## File Reference
 
 ### Core framework

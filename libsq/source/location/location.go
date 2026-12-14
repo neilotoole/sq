@@ -19,6 +19,7 @@ import (
 	"github.com/xo/dburl"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -368,27 +369,8 @@ func Parse(loc string) (*Fields, error) {
 		return fields, nil
 	}
 
-	if u, ok := isHTTP(loc); ok {
-		// It's an HTTP or HTTPS URL.
-		fields.Scheme = u.Scheme
-		fields.Hostname = u.Hostname()
-		if u.Port() != "" {
-			var err error
-			fields.Port, err = strconv.Atoi(u.Port())
-			if err != nil {
-				return nil, errz.Wrapf(err, "parse location: invalid port {%s}: %s", u.Port(),
-					redactBestEffort(loc))
-			}
-		}
-
-		name := path.Base(u.Path)
-		fields.Ext = path.Ext(name)
-		if fields.Ext != "" {
-			name = name[:len(name)-len(fields.Ext)]
-		}
-
-		fields.Name = name
-		return fields, nil
+	if hasHTTPScheme(loc) {
+		return parseHTTP(loc, fields)
 	}
 
 	// sqlite3 and duckdb are special cases: they are file-based DBs and their
@@ -520,6 +502,34 @@ func Parse(loc string) (*Fields, error) {
 		fields.Name = strings.TrimPrefix(u.Path, "/")
 	}
 
+	return fields, nil
+}
+
+// parseHTTP extracts the fields of a remote file URL without quoting
+// credentials from the URL or its parse errors.
+func parseHTTP(loc string, fields *Fields) (*Fields, error) {
+	u, err := url.Parse(loc)
+	if err != nil {
+		return nil, errz.Wrap(httpz.RedactURLError(err), "parse location: invalid HTTP URL")
+	}
+	if u.Host == "" {
+		return nil, errz.New("parse location: HTTP URL has no host")
+	}
+	fields.Scheme = u.Scheme
+	fields.Hostname = u.Hostname()
+	if port := u.Port(); port != "" {
+		portNumber, err := strconv.ParseUint(port, 10, 16)
+		if err != nil {
+			// url.Parse already checked the syntax. The value is out of
+			// range, and the conversion error quotes it.
+			return nil, errz.Wrap(strconv.ErrRange, "parse location: invalid HTTP port")
+		}
+		fields.Port = int(portNumber)
+	}
+
+	name := path.Base(u.Path)
+	fields.Ext = path.Ext(name)
+	fields.Name = strings.TrimSuffix(name, fields.Ext)
 	return fields, nil
 }
 
@@ -666,8 +676,7 @@ func TypeOf(loc string) Type {
 		return TypeStdin
 	case IsSQL(loc):
 		return TypeSQL
-	case strings.HasPrefix(loc, "http://"),
-		strings.HasPrefix(loc, "https://"):
+	case hasHTTPScheme(loc):
 		return TypeHTTP
 	default:
 	}
@@ -681,6 +690,11 @@ func TypeOf(loc string) Type {
 // IsURL returns true if t is TypeHTTP or TypeSQL.
 func (t Type) IsURL() bool {
 	return t == TypeHTTP || t == TypeSQL
+}
+
+func hasHTTPScheme(loc string) bool {
+	scheme, _, ok := strings.Cut(loc, "://")
+	return ok && (strings.EqualFold(scheme, "http") || strings.EqualFold(scheme, "https"))
 }
 
 // isHTTP tests if s is a well-structured HTTP or HTTPS url, and
@@ -728,6 +742,20 @@ func Redact(loc string) string {
 // in it are masked like any others.
 func RedactLiteral(loc string) string {
 	return redactRaw(loc, nil)
+}
+
+// RedactForDiagnostics returns a location suitable for errors and logs.
+// An HTTP URL retains at most its scheme, host and port because its path
+// and query can carry credentials. Other locations use Redact or
+// RedactLiteral according to whether loc holds literal bytes.
+func RedactForDiagnostics(loc string, literal bool) string {
+	if hasHTTPScheme(loc) {
+		return httpz.RedactURLString(loc)
+	}
+	if literal {
+		return RedactLiteral(loc)
+	}
+	return Redact(loc)
 }
 
 // withPlaceholdersPreserved applies fn to loc with each ${scheme:path}
