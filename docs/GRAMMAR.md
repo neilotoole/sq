@@ -143,8 +143,9 @@ stateDiagram-v2
 These rules are enforced after parsing, so a grammatically valid query can still fail there.
 Grep `libsq/ast` for `verify*` and `narrow*` when a query parses but fails downstream:
 
-- **`having` requires `group_by`**: checked by AST verification, not the
-  grammar.
+- **`having` requires `group_by`**: checked when the AST is built (`VisitHaving` in
+  `libsq/ast/groupby.go`) and again when the query model is built (`libsq/query_model.go`), not
+  by the grammar.
 - **At most one `rowRange`** per query (`verifyRowRange`).
 - The first segment's selector is interpreted as a table selector, not a
   column selector (`narrowTblSel`).
@@ -165,8 +166,8 @@ optional alias. Role (table vs. column vs. table-column) is decided by
 position via the narrowing passes.
 
 **`join`**: `join(.film, .actor.id == .film.id)`. Maps to `JOIN ... ON
-...`. Thirteen kinds including `cross_join`; `NATURAL JOIN` is excluded
-by design.
+...`. Seven join types, each with a short alias (`left_join` / `ljoin`),
+including `cross_join`; `NATURAL JOIN` is excluded by design.
 
 **`where`**: `where(.id > 10)`. Maps to `WHERE`. Also spelled
 `select(...)` (the `jq` form); the two are equivalent at the parser
@@ -177,7 +178,7 @@ comma-separated selector list.
 `group_by`, `gb`.
 
 **`having`**: `having(sum(.amount) > 100)`. Maps to `HAVING`. Must follow
-a `group_by` (enforced at AST verification, not parse).
+a `group_by` (enforced when the AST is built, not at parse).
 
 **`orderBy`**: `order_by(.last_name-)`. Maps to `ORDER BY ... ASC/DESC`;
 `+` / `-` suffix per term selects direction. Aliases: `order_by`,
@@ -225,13 +226,16 @@ that some "obvious" errors are caught at AST-build time, not parse time.
 
 `jq`-style slice forms map to SQL `LIMIT`/`OFFSET` as follows:
 
-| SLQ                  | Meaning             | SQL                 |
-| -------------------- | ------------------- | ------------------- |
-| `.[]`                | all rows            | _(no LIMIT/OFFSET)_ |
-| `.[10]`              | row index 10        | `LIMIT 1 OFFSET 10` |
-| `.[10:15]`           | rows 10-15          | `LIMIT 5 OFFSET 10` |
-| `.[0:15]` / `.[:15]` | first 15 rows       | `LIMIT 15 OFFSET 0` |
-| `.[10:]`             | from row 10 onwards | `OFFSET 10`         |
+| SLQ                  | Meaning        | SQL                 |
+| -------------------- | -------------- | ------------------- |
+| `.[]`                | all rows       | _(no LIMIT/OFFSET)_ |
+| `.[10]`              | row index 10   | `LIMIT 1 OFFSET 10` |
+| `.[10:15]`           | rows 10 to 14  | `LIMIT 5 OFFSET 10` |
+| `.[0:15]` / `.[:15]` | first 15 rows  | `LIMIT 15 OFFSET 0` |
+| `.[10:]`             | from row 10 on | `OFFSET 10`[^1]     |
+
+[^1]: Rendered with `LIMIT 9223372036854775807` before the `OFFSET`, because MySQL requires a
+    `LIMIT` with an `OFFSET`.
 
 The grammar admits all five forms in a single rule; the conversion to
 `{offset, limit}` happens in [`VisitRowRange`](../libsq/ast/range.go).
@@ -248,7 +252,7 @@ flowchart LR
         DIGITS["DIGITS<br/>007, 00123"]
     end
     subgraph Selectors_and_handles[Selectors & handles]
-        NAME[".name<br/>.actor, .'my col'"]
+        NAME[".name<br/>.actor, .#quot;my col#quot;"]
         HANDLE["@source<br/>@work/acme/sakila"]
         ARG["$var<br/>argument reference"]
     end
@@ -269,8 +273,9 @@ flowchart LR
 
 ### Identifier rules and the issue-470 trio
 
-For numeric-prefixed schema/catalog names (issue #470), the lexer
-distinguishes three identifier-like token families:
+For numeric-prefixed schema/catalog names (issue
+[#470](https://github.com/neilotoole/sq/issues/470)), the lexer distinguishes three identifier-like
+token families:
 
 - **`ID`**: `[a-zA-Z_][a-zA-Z0-9_]*`. The classic identifier; cannot start
   with a digit.
@@ -305,7 +310,9 @@ workaround: for each problematic keyword, the literal `:keyword` is
 pre-baked as a single token. The AST builder then strips the leading
 colon (see [`alias.go`](../libsq/ast/alias.go)). The list is small
 (`:count`, `:avg`, `:min`, `:max`, `:group_by`, `:order_by`, `:unique`,
-`:count_unique`) and needs to be kept in sync as new keywords are added.
+`:count_unique`) and needs to be kept in sync as new keywords are added. Other keywords, such as
+`sum` and `where`, can't be used bare as an alias: `.a:sum` is a syntax error. Quote them
+instead (`.a:"sum"`).
 
 This is acknowledged as a wart and could likely be refactored away with
 a redesigned `alias` rule.
@@ -333,10 +340,12 @@ a redesigned `alias` rule.
 ### Characters the lexer rejects
 
 Bare names are ASCII-only, so `.日本` is a syntax error, reported as one issue,
-`unexpected '日本'`. The lexer's error listener (`lexerError` in `parser.go`) names the
-character, merging a run of rejected characters (and a combining mark with the character it's
-drawn on) into one issue. When the failed-on character can begin a token, as the `<` of `.<=`,
-the lexer resumes there, so that `<=` still lexes as written (`resumeAtFailedOnChar`);
+`unexpected '日本'`. The lexer's error listener (`lexerError` in `parser.go`) names a
+character that can't begin any token, and merges a run of adjacent such characters (and a
+combining mark with the character it's drawn on) into one issue. When the failed-on character can
+begin a token, as the `<` of `.<=` can, the issue names the start of the failed token instead
+(`unexpected '.'`), and the lexer resumes at the failed-on character, so that `<=` still lexes
+as written (`resumeAtFailedOnChar`);
 `Tokenize` does the same, so colorized error output matches what the parser saw. The parser
 can then report an error that's only a consequence of the dropped text, which
 `independentParserIssues` filters out.
@@ -373,12 +382,14 @@ so `.a == 1 || .b == 2 && .c == 3` parses as
 Keep `&&` and `||` the loosest of the binary operators, in that order, so that the AST groups
 them as SQL does. `TestParse_LogicalOperatorPrecedence` fails if they move. The renderer reads
 the AST's grouping: `== null` renders as `IS NULL` only when an operand of `==` is the `null`
-literal, so when `||` bound tighter than `==`, `.a == null || .b == 1` rendered as
-`"a" = NULL OR "b" = 1`, where `"a" = NULL` is never true.
+literal. When `||` bound tighter than `==`, `.a == null || .b == 1` had `null || .b` as the
+right operand of `==`, so it rendered as `"a" = NULL OR "b" = 1`, where `"a" = NULL` is never
+true.
 
 The renderer otherwise emits an expression flat, keeping the parentheses the user wrote, so the
 target database's precedence decides how the SQL groups: `"a" = 1 OR "b" = 2 AND "c" = 3`.
-It adds parentheses of its own only where databases disagree on the grouping. MySQL binds `<<`
+It adds parentheses of its own only where databases disagree on the grouping, plus a few cases
+where a database rejects the flat form or where the flat form is a common trap. MySQL binds `<<`
 tighter than `&`. SQL Server puts `<<`, `>>` and `&` at the level of `+` and `-`, and binds a
 sign looser than `*`, `/` and `%`. Every engine but SQLite and rqlite grouped a flat comparison
 chain such as `"a" = 1 < 2` differently or rejected it
@@ -408,15 +419,13 @@ parentheses around `null`, swapping `null == .a` to `"a" IS NULL`) is in
 
 ### Regenerating the parser
 
-Regeneration runs the bundled `antlr4` JAR (under `tools/`) and writes Go
-sources to `libsq/ast/internal/slq/`:
+`make gen` runs `go generate ./...`, which runs the bundled `antlr4` JAR (under `tools/`) and
+writes Go sources to `libsq/ast/internal/slq/`, and then reorders the generated structs' fields
+with betteralign. Use `make gen` rather than `go generate` or `grammar/generate.sh` alone: the
+committed structs are betteraligned, so skipping that step leaves a spurious diff.
 
 ```shell
-# either:
-go generate ./...
-
-# or, directly:
-cd grammar && ./generate.sh
+make gen
 ```
 
 You need Java, because `antlr4` is Java-based. The exact JAR is committed in
@@ -444,7 +453,8 @@ For grammar authoring you'll want:
 
 `testdata/` contains valid SLQ snippets, one query per non-empty line. `all-valid.slq` is a
 broad smoke test; the `*.test.slq` files exercise specific element kinds (`join-*`, `range-*`,
-`column-alias`, `select-*`). `TestParse_GrammarTestdata` in `libsq/ast` fails if any of them
+`column-alias`, `select-*`) and the string-matching functions (`contains-*`, `like-*` and
+others). `TestParse_GrammarTestdata` in `libsq/ast` fails if any of them
 doesn't parse. When evolving the grammar, extend these alongside your changes.
 
 ### Editing checklist
@@ -453,7 +463,7 @@ Before sending a grammar change:
 
 1. Update [`SLQ.g4`](../grammar/SLQ.g4): keep comments adjacent to the rules they
    describe.
-2. Regenerate: `go generate ./...`.
+2. Regenerate: `make gen`.
 3. Build: `go build ./libsq/ast/internal/slq` (the `generate.sh` script
    does this automatically as a sanity check).
 4. Update [`libsq/ast`](../libsq/ast) visitors / narrowing passes if you
@@ -478,14 +488,14 @@ Things that have bitten contributors, beyond those covered above:
 - **Element-order ambiguity.** `handleTable` must come before `handle`
   in the `element` alternative list, or `@sakila.actor` would be parsed
   as `@sakila` followed by mystery input.
-- **The `EOF` anchor.** `libsq/ast` parses from the `statement` rule,
-  which ends in `EOF`. Parse from any other rule and ANTLR stops at the
-  longest valid prefix, silently dropping the rest of the input (#1497).
+- **The `EOF` anchor.** `libsq/ast` parses from the `statement` rule, which ends in `EOF`. Parse
+  from any other rule and ANTLR stops at the longest valid prefix, silently dropping the rest of the
+  input ([#1497](https://github.com/neilotoole/sq/issues/1497)).
 - **`IDNUM` vs `NUMBER` order.** `3e4` matches both at the same length, so
   `IDNUM` must be defined after `NUMBER`, or `3e4` isn't a number.
-- **Rendering adjacent minus signs.** The renderer joins an expression's
-  parts without whitespace, so `.v - -1` would render `"v"--1`, and `--`
-  starts a SQL comment. `libsq/ast/render` separates them (#1530).
+- **Rendering adjacent minus signs.** The renderer joins an expression's parts without whitespace,
+  so `.v - -1` would render `"v"--1`, and `--` starts a SQL comment. `libsq/ast/render` separates
+  them ([#1530](https://github.com/neilotoole/sq/issues/1530)).
 - **Unary operators.** `-x` and `+x` work on any expression. `~x` and `!x`
   parse, but `libsq/ast` rejects them ("unsupported operator"), since
   ClickHouse and Oracle have no `~` operator, and only some databases have

@@ -86,9 +86,9 @@ it.
 
 ### On merge to master
 
-Main Pipeline runs the same fast loop as on a PR, without cancel-on-push, plus `test-race`.
-Format, Site CI, CodeQL site and Test install.sh run if their paths changed. Nothing else runs: no
-DB integration, no coverage, no CodeQL for Go. Master relies on the nightly schedule for
+Main Pipeline runs the same fast loop as on a PR, without cancel-on-push, plus `test-race`. Format,
+Site CI, CodeQL site, Test install.sh and Dev Container run if their paths changed. Nothing else
+runs: no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly schedule for
 everything expensive, trading "known good within a day" for a merge loop that stays minutes long.
 
 ### Nightly and weekly
@@ -131,9 +131,9 @@ flowchart LR
 - `publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
   pushes to every package [channel](#channels).
 - `docker-publish` is a sibling of `publish`, not downstream of it, so the image ships with the
-  release rather than being withheld by an unrelated failure. It skips the darwin and windows
-  binary builds, which it doesn't consume. `docker-publish-hub` then copies the exact image to
-  Docker Hub, so a Docker Hub failure leaves the ghcr.io image published.
+  release rather than being withheld by an unrelated failure. It doesn't wait for the darwin and
+  windows binary builds, which it doesn't consume. `docker-publish-hub` then copies the exact image
+  to Docker Hub, so a Docker Hub failure leaves the ghcr.io image published.
 - The [`test-install`](#test-install-the-post-publish-canary) jobs check the published artifacts
   and gate nothing.
 - The site auto-publishes on the `release: published` event, but only for a `v`-prefixed tag that
@@ -159,8 +159,8 @@ against a branch it skips every job.
 ## Main Pipeline
 
 [`main.yml`](../.github/workflows/main.yml) is the core Go workflow. `FULL_RUN` is true on
-schedule, on `v*` tags and on dispatch; otherwise test jobs pass `-short`, which skips tests
-marked with `tu.SkipShort` and every test against an external engine.
+schedule, on `v*` tags and on dispatch; otherwise `test-nix` and `test-race` pass `-short`, which
+skips tests marked with `tu.SkipShort` and every test against an external engine.
 
 - `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. It sets no
   `SQ_TEST_SRC__*` envar, so the external engines only run in
@@ -182,10 +182,11 @@ marked with `tu.SkipShort` and every test against an external engine.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
   touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
   (`cli/complete*`) or `main.yml`. File handling is where Windows-only bugs have slipped past the
-  smoke suite (#1434), which doesn't run the file-locking tests, and path completion depends on
-  the path separator (#372). It runs without `-short`, which on Windows saves only about 5%. It
-  gates `publish`. The `changes` job that decides whether it runs on a PR runs on every event,
-  because a skipped job in `publish`'s needs chain would skip `publish` too.
+  smoke suite ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the
+  file-locking tests, and path completion depends on the path separator
+  ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
+  saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
+  runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
 - `lint`: actionlint over the workflows; shellcheck over `install.sh` and the CI scripts, and the
   hermetic tests of those scripts; the Go import-grouping check (`scripts/fmt-go-imports.sh`,
   changed files only on a PR), which build, vet and golangci-lint don't catch; and golangci-lint.
@@ -197,22 +198,26 @@ marked with `tu.SkipShort` and every test against an external engine.
   the `test-install` jobs: see [Release](#release).
 
 Pinned tool versions live in the `env:` block at the top of the file. `BUILD_TAGS` is the SQLite
-feature set for its `go build` and `go test` steps, and `coverage.yml`, `db-integration.yml` and
-`fuzz.yml` each set their own. All four must match `BUILD_TAGS` in the `Makefile`, the build
-`tags` in the four per-platform GoReleaser configs, and the `go install` line in `README.md` and
-the install docs, so that SQLite behaves the same in local builds, CI and releases.
+feature set for its `go build` and `go test` steps, and `coverage.yml`, `db-integration.yml`,
+`db-databricks.yml` and `fuzz.yml` each set their own. All five must match `BUILD_TAGS` in the
+`Makefile`, the build `tags` in the four per-platform GoReleaser configs, and the `go install` line
+in `README.md` and the install docs, so that SQLite behaves the same in local builds, CI and
+releases.
 
 ## DB integration
 
 SQL drivers are tested against real databases from the [`sakiladb`](https://github.com/sakiladb)
-images (see [SAKILA.md](./SAKILA.md)). The design is recorded in #1133.
+images (see [SAKILA.md](./SAKILA.md)). The design is recorded in
+[#1133](https://github.com/neilotoole/sq/issues/1133).
 
 ### Topology: one engine per job
 
 Every job starts exactly one engine as a service container and runs `go test ./...` against it.
 SQLite and DuckDB are embedded, so every job also has two live embedded sources, which is how
 cross-source coverage works: each leg runs {embedded} × {engine} in both directions
-(`sakila.CrossSourceDests`). No job runs two server engines at once (#964, #1143).
+(`sakila.CrossSourceDests`). No job runs two server engines at once
+([#964](https://github.com/neilotoole/sq/issues/964),
+[#1143](https://github.com/neilotoole/sq/issues/1143)).
 
 A single runner can't host every engine plus a parallel `go test ./...` (one leg already deletes
 about 20 GB of preinstalled toolchains to fit), and a shared job couldn't name which engine
@@ -266,9 +271,9 @@ A selection is `{engine: [selector, ...]}`. Selectors:
 
 The engine key `*` means every engine; explicit keys alongside it append to that engine, so
 `{"*":["latest"],"postgres":["9"]}` gives postgres `["latest","9"]` and every other engine
-`["latest"]`. Any other word fails the `setup` job with `unknown selector "<word>"`. Resolution is
-in [`scripts/build-db-matrix.sh`](../scripts/build-db-matrix.sh), which drops duplicate tags (so
-`bookends` on a single-tag engine is one leg); then
+`["latest"]`. Any other word fails the `setup` job with `unknown selector "<word>" for engine
+<engine>`. Resolution is in [`scripts/build-db-matrix.sh`](../scripts/build-db-matrix.sh), which
+drops duplicate tags (so `bookends` on a single-tag engine is one leg); then
 [`scripts/dedup-db-matrix.sh`](../scripts/dedup-db-matrix.sh) drops entries whose image digest
 matches an earlier one, keeping any whose digest can't be resolved.
 
@@ -423,7 +428,8 @@ All registry reads and writes go through
   isn't.
 - `latest` moves only after that registry's verification passes, only for the highest `vX.Y.Z`
   tag, and only if the registry's current `latest` isn't newer, so a rerun of an older release
-  can't roll it back.
+  can't roll it back. A failed lookup or an unreadable current `latest` leaves it alone and
+  fails the step.
 - The version tag is public as soon as the push completes, before verification. `latest` has no
   such window.
 
@@ -450,15 +456,16 @@ manual dispatch runs every job.
 
 ### `test-install-sh`, `install.sh` before release
 
-[`test-install-sh.yml`](../.github/workflows/test-install-sh.yml) runs the checked-out
-`install.sh` in containers, so a change is tested before it ships with a release (#1625). A
-`cases` job lists the cases from [`scripts/test-install-sh.sh`](../scripts/test-install-sh.sh)
-`--list`, and the `test` job runs one leg per case, so adding a case to the script adds a leg.
+[`test-install-sh.yml`](../.github/workflows/test-install-sh.yml) runs the checked-out `install.sh`
+in containers, so a change is tested before it ships with a release
+([#1625](https://github.com/neilotoole/sq/issues/1625)). A `cases` job lists the cases from
+[`scripts/test-install-sh.sh`](../scripts/test-install-sh.sh) `--list`, and the `test` job runs one
+leg per case, so adding a case to the script adds a leg.
 
-Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover
-each package manager path, an older or newer release already installed, our repo being
-unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia,
-the distros' own `sq`, nor replaces it. A case where `install.sh` must fail also checks for the expected
+Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover each
+package manager path except paru, an older or newer release already installed, our repo being
+unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia, the
+distros' own `sq`, nor replaces it. A case where `install.sh` must fail also checks for the expected
 error, so it can't pass by failing for another reason. See the script for the cases.
 
 The cases install from the real package repos, not this checkout's build, so they also catch
@@ -472,7 +479,8 @@ amd64 only). `docker pull` the image first to test the current one.
 
 Most packages of `sq` are maintained by others, and catch up with a release days to months later.
 [`repology.yml`](../.github/workflows/repology.yml) runs
-[`scripts/repology-check.sh`](../scripts/repology-check.sh) weekly (#1559). It compares sq's
+[`scripts/repology-check.sh`](../scripts/repology-check.sh) weekly
+([#1559](https://github.com/neilotoole/sq/issues/1559)). It compares sq's
 [Repology](https://repology.org/api/v1/project/sq) entry with our releases, using
 [`.github/repology.json`](../.github/repology.json), the list of repositories to track.
 
@@ -603,9 +611,10 @@ Netlify CLI only; Netlify's own git integration is disabled. Both publish workfl
 - Third-party actions are pinned to a commit SHA with a version comment; GitHub-owned actions
   (`actions/*`, `github/codeql-action`) are pinned to a release tag. Dependabot bumps both. Keep
   new actions pinned the same way.
-- A change to `db-*.yml`, the matrix scripts or `sakila-db.json` triggers `db-pr.yml` with every
-  engine at bookends, and `db-databricks.yml`, so the PR that changes the machinery is its own
-  smoke test.
+- A change to `db-*.yml` (except `db-databricks.yml`, which is not part of the container
+  matrix), the matrix scripts or `sakila-db.json` triggers `db-pr.yml` with every engine at
+  bookends. `db-databricks.yml` runs on its own path filter, which includes all of those files.
+  So the PR that changes the machinery is its own smoke test.
 - Test a change from a branch with `gh workflow run <file> --ref <branch>`. A new workflow can
   only be dispatched once it is on the default branch.
 
@@ -669,10 +678,10 @@ and `db-release-databricks` all succeed, and `docker-publish-hub` needs `docker-
 - **`lint` fails on Go import grouping.** Run `make fmt` and commit. Build, vet and golangci-lint
   do not catch this; only the `fmt-go-imports.sh` step does.
 - **`test-race` fails with `WARNING: DATA RACE`.** The report shows two stacks: the access that
-  raced and the earlier one it conflicts with. Fix the race; don't skip the test (see the
-  flaky-test rule in [`AGENTS.md`](../AGENTS.md#flaky-tests)). The failing test is often the
-  victim, not the cause: #1510's `getOutputConfig` race surfaced in a `drivers/xlsx` test.
-  Reproduce with `make test-race`, or `go test -race -run <Test> ./<pkg>/`.
+  raced and the earlier one it conflicts with. Fix the race; don't skip the test (see the flaky-test
+  rule in [`AGENTS.md`](../AGENTS.md#flaky-tests)). The failing test is often the victim, not the
+  cause: [#1510](https://github.com/neilotoole/sq/issues/1510)'s `getOutputConfig` race surfaced in
+  a `drivers/xlsx` test. Reproduce with `make test-race`, or `go test -race -run <Test> ./<pkg>/`.
 - **`Format` or the pre-commit hook fails.** Run `bunx dprint fmt` on the file. Do not chase
   markdownlint; dprint is the gate.
 - **A DB leg dies with "no space left on device".** The runner image has grown, and the `rm` list

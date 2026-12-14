@@ -571,8 +571,8 @@ These are optional, and only some drivers need them:
   ([#769](https://github.com/neilotoole/sq/issues/769)). rqlite implements it.
 - **`errz.WithHuman`**: gives an error a one-line message that the CLI shows instead of the full
   error chain ([#772](https://github.com/neilotoole/sq/issues/772)). rqlite uses it.
-- **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver ls`), and `IsEmbeddedSQL`
-  for SQLite and DuckDB.
+- **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
+  ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.FunctionResultKinds`**, with the `hints` argument of `SQLDriver.RecordMeta`: pins
   the result kind of an SLQ function whose SQL type the engine reports loosely
   ([#844](https://github.com/neilotoole/sq/issues/844),
@@ -660,7 +660,8 @@ Key considerations:
   returns a type plus a confidence score, so that competing detectors can be ranked. A format
   with magic bytes (as XLSX has) can be far more decisive than CSV, which has to guess from
   structure. See [`csv/detect_type.go`](../drivers/csv/detect_type.go). Register the detectors
-  with `Files.AddDriverDetectors` in `FinishRunInit`, next to the provider.
+  with `Files.AddDriverDetectors` next to the provider, in both `FinishRunInit` and the test
+  harness's `Helper.init` in [`testh.go`](../testh/testh.go).
 - **Column kind detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
   Types are detected from a sample of the data (`ingest.sample-size` rows), so

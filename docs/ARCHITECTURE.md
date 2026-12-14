@@ -25,11 +25,6 @@ classDiagram
             +*source.Collection Collection
         }
 
-        class `options.Options` {
-            <<typedef>>
-            map~string,any~
-        }
-
         class `run.Run` {
             +*config.Config Config
             +*driver.Registry DriverRegistry
@@ -50,12 +45,6 @@ classDiagram
             +WriteRecords(ctx, []Record) error
             +Flush(ctx) error
             +Close(ctx) error
-        }
-
-        class `files.Files` {
-            +NewReader(ctx, src, ingesting) io.ReadCloser
-            +DetectType(ctx, handle, loc) Type
-            +Close() error
         }
     }
 
@@ -153,6 +142,17 @@ classDiagram
     }
 
     namespace libsq {
+        class `options.Options` {
+            <<typedef>>
+            map~string,any~
+        }
+
+        class `files.Files` {
+            +NewReader(ctx, src, ingesting) io.ReadCloser
+            +DetectType(ctx, handle, loc) Type
+            +Close() error
+        }
+
         class `libsq.QueryContext` {
             +*source.Collection Collection
             +*driver.Grips Grips
@@ -249,7 +249,8 @@ classDiagram
      text, json, jsona, jsonl, csv, tsv,
      yaml, html, xml, xlsx, markdown, raw"
     note for `libsq.RecordWriter` "Async record output via channels;
-     adapts to output.RecordWriter"
+     output.RecordWriterAdapter wraps an
+     output.RecordWriter to implement it"
     note for `render.Renderer` "Per-fragment render funcs;
      a driver swaps any of them"
     note for `files.Files` "File access: local, stdin,
@@ -306,7 +307,7 @@ classDiagram
     `libsq.RecordWriter` ..> `record.Record` : receives
     `libsq.RecordWriter` ..> `record.Meta` : uses
     `output.Writers` --> `output.RecordWriter` : contains
-    `output.Writers` ..> `libsq.RecordWriter` : consumes
+    `output.RecordWriter` ..> `libsq.RecordWriter` : adapted to
     `tablew.recordWriter` ..|> `output.RecordWriter` : implements
 ```
 
@@ -371,16 +372,17 @@ Each SQL driver maps types in both directions:
 
 1. **DB type → Kind**, during schema inspection and result scanning, typically
    `kindFromDBTypeName`.
-2. **Kind → DB type**, when creating a table, typically `dbTypeNameFromKind`. This direction is
-   a total function over `Kind`: an engine with no native equivalent gets a deliberate
-   substitute.
+2. **Kind → DB type**, when creating a table, typically `dbTypeNameFromKind`. This direction
+   covers every resolvable `Kind`: an engine with no native equivalent gets a deliberate
+   substitute. `Unknown` and `Null` are the exceptions, covered in the gaps below.
 
 ClickHouse uses `kindFromClickHouseType`, SQLite and rqlite export `DBTypeForKind` (the sqlite3
 one is called by other packages), and Databricks uses `dbTypeForKind`. The
-[file reference](#file-reference) says where each lives. Alongside the reverse mapping, each
-driver keeps a `createTblKindDefaults` map supplying the `DEFAULT` clause per `Kind`, because the
+[file reference](#file-reference) says where each lives. Alongside the reverse mapping, most
+drivers keep a `createTblKindDefaults` map supplying the `DEFAULT` clause per `Kind`, because the
 sensible default is dialect-specific (Postgres uses `DEFAULT 'epoch'::date` for `kind.Date`;
-Oracle cannot use `EMPTY_BLOB()` as a default at all).
+Oracle cannot use `EMPTY_BLOB()` as a default at all). ClickHouse and Databricks have no such
+map.
 
 #### Kind → native type, all drivers
 
@@ -394,7 +396,7 @@ Oracle cannot use `EMPTY_BLOB()` as a default at all).
 | `Bytes`    | `BLOB`          | `BLOB`          | `BLOB`          | `BYTEA`            | `VARBINARY(MAX)`   | `BLOB`       | `String`        | `BLOB`           | `BINARY`        |
 | `Datetime` | `DATETIME`      | `DATETIME`      | `TIMESTAMP`     | `TIMESTAMP`        | `DATETIME`         | `DATETIME`   | `DateTime`      | `TIMESTAMP`      | `TIMESTAMP_NTZ` |
 | `Date`     | `DATE`          | `DATE`          | `DATE`          | `DATE`             | `DATE`             | `DATE`       | `Date`          | `DATE`           | `DATE`          |
-| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      | `STRING`        |
+| `Time`     | `TIME`          | `TIME`          | `TIME`          | `TIME`             | `TIME`             | `TIME`       | `DateTime`      | `TIMESTAMP`      | `TIME`          |
 | `UUID`     | `UUID TEXT`[^1] | `UUID TEXT`[^1] | `UUID`          | `UUID`             | `UNIQUEIDENTIFIER` | `CHAR(36)`   | `UUID`          | `VARCHAR2(36)`   | `STRING`        |
 
 [^1]: The CREATE TABLE builders, `AlterTableAddColumn` and the `AlterTableColumnKinds` rebuild
@@ -407,11 +409,10 @@ Oracle cannot use `EMPTY_BLOB()` as a default at all).
 The gaps that table papers over:
 
 - **No native `Time`.** ClickHouse and Oracle widen `kind.Time` to a datetime, so round-tripping
-  a time-only value through either is lossy. Databricks stores it as `STRING`, so it reads back
-  as text.
+  a time-only value through either is lossy.
 - **No native `Bool`.** SQL Server uses `BIT`, MySQL `TINYINT(1)`, Oracle `NUMBER(1,0)`. MySQL
-  and Oracle therefore set `IntBool` in their dialect so that value scanning reads the column as
-  an integer. A substitution like this often needs a matching dialect flag.
+  and Oracle set `IntBool` in their dialect to record this. No production code reads the flag;
+  the test fixtures use it to choose column names (`fixt.ColNamePerKind`).
 - **No native `Bytes`.** ClickHouse stores binary data as `String`.
 - **No native `UUID`.** SQLite and rqlite declare `UUID TEXT`, MySQL `CHAR(36)`, Oracle
   `VARCHAR2(36)`, Databricks `STRING`. MariaDB has a native `UUID`, but sq creates `CHAR(36)`,
@@ -422,23 +423,26 @@ The gaps that table papers over:
   if an earlier stage failed to resolve a column's kind, so the panic is a deliberate assertion.
 - **Oracle `NUMBER`** is ambiguous on the wire: a computed `NUMBER` carries no precision or
   scale, so `kindFromDBTypeName` cannot tell an integer from a fractional value and returns
-  `kind.Decimal`. See `kindFromOracleNumber` and
+  `kind.Decimal`. See `refineBareNumberKind` in `drivers/oracle/render.go` and
   [#844](https://github.com/neilotoole/sq/issues/844).
 
 ### Adding a new Kind
 
 `UUID` (kind 11) is the most recent example; every item below was needed for it.
 
-1. **The enum**: add the constant to [`kind.go`](../libsq/core/kind/kind.go), with its
-   `String`, `MarshalText` and `UnmarshalText` cases.
+1. **The enum**: add the constant to [`kind.go`](../libsq/core/kind/kind.go), with its cases in
+   the `MarshalText` and `parse` switches (`String` and `UnmarshalText` delegate to them).
 2. **Every SQL driver's type mapping**, in both directions (see the
    [file reference](#per-driver-dialect-and-type-mapping)): `sqlite3`, `rqlite`, `duckdb`,
    `postgres`, `sqlserver`, `mysql`, `clickhouse`, `oracle` and `databricks`. A new `Kind` is
    only as good as its least-complete driver, so an engine with no native equivalent still needs
    a deliberate substitution rather than being skipped.
 3. **Value scanning**, if the type needs a special scan destination: the driver's `RecordMeta`.
-4. **Ingest detection**: `kind.Detector` in `libsq/core/kind/detect.go`, and its munge func, if
-   ingested values need to be normalized.
+4. **Ingest detection and widening**: `kind.Detector` in `libsq/core/kind/detect.go`, and its
+   munge func, if ingested values need to be normalized; `kind.Widener` in
+   `libsq/core/kind/widen.go`; and the ingest munging of document drivers, such as
+   `configureEmptyKeepMunge` in `drivers/csv/ingest.go` and `mungeColVal` in
+   `drivers/json/ingest.go`.
 5. **Header row detection**: CSV and XLSX compare the kinds of the first row with those of the
    rest (`calcKindHash` in `drivers/csv/detect_header.go`, `uuidAsText` in
    `drivers/xlsx/detect.go`). A kind that free text can't be mistaken for may need to count as

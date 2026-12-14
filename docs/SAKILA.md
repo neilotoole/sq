@@ -48,16 +48,14 @@ The [`testh/sakila`](../testh/sakila) package
 ([`sakila.go`](../testh/sakila/sakila.go)) is the Go-side source of truth for
 test code. It defines:
 
-- **Handle constants** are the `@sakila_*` source handles: `@sakila_sl3`,
-  `@sakila_duck`, `@sakila_pg`, `@sakila_my`, `@sakila_maria`, `@sakila_ms`,
-  `@sakila_ch`, `@sakila_or`, `@sakila_rq`, `@sakila_dbx`, plus the document handles `@sakila_xlsx`,
-  `@sakila_csv_actor`, `@sakila_tsv_actor`, and their variants. The engine
-  **version** is a property of the image the source points at, not of the
-  handle ([#958](https://github.com/neilotoole/sq/issues/958)). MySQL and MariaDB are separate engines with separate
-  handles, though both are served by the `mysql` driver: a test that should run
-  on both runs a subtest for each of `sakila.My` and `sakila.Maria`, and
-  `testh.Helper.Open` fails the test if either handle points at the other
-  engine.
+- **Handle constants** are the `@sakila_*` source handles: `@sakila_sl3`, `@sakila_duck`,
+  `@sakila_pg`, `@sakila_my`, `@sakila_maria`, `@sakila_ms`, `@sakila_ch`, `@sakila_or`,
+  `@sakila_rq`, `@sakila_dbx`, plus the document handles `@sakila_xlsx`, `@sakila_csv_actor`,
+  `@sakila_tsv_actor`, and their variants. The engine **version** is a property of the image the
+  source points at, not of the handle ([#958](https://github.com/neilotoole/sq/issues/958)). MySQL
+  and MariaDB are separate engines with separate handles, though both are served by the `mysql`
+  driver: a test that should run on both runs a subtest for each of `sakila.My` and `sakila.Maria`,
+  and `testh.Helper.Open` fails the test if either handle points at the other engine.
 - **Handle sets** are helpers that select the right group for a test:
   `SQLEmbedded()` (SQLite, DuckDB), `SQLAllExternal()`, `SQLAll()` (one
   handle per SQL engine, the standard test matrix), `AllHandles()`, and

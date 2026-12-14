@@ -246,7 +246,8 @@ release: older release lines are not maintained (see
 
 The example is v0.56.1, which was cut from v0.56.0 to fix
 [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6).
-A security fix differs at steps 3, 4 and 6: see [Security fixes](#security-fixes).
+A security fix differs in several places, including before step 1 and after step 6: see
+[Security fixes](#security-fixes).
 
 1. **Branch from the last release's tag and cherry-pick the fix**, plus any CI fix the tag's
    workflows need. Keep the fix's author and `Signed-off-by`. If it doesn't apply cleanly,
@@ -273,12 +274,16 @@ A security fix differs at steps 3, 4 and 6: see [Security fixes](#security-fixes
    git push origin release/v0.56.x
    gh workflow run main.yml --ref release/v0.56.x
    gh workflow run db-scheduled.yml --ref release/v0.56.x -f mode=all
+   gh workflow run db-databricks.yml --ref release/v0.56.x
    ```
 
-   `--ref` runs the workflows as they are on the release branch, which are the ones the tag will
-   run. A dispatched `main.yml` run is the full suite on every platform but builds and publishes
-   nothing, and `mode=all` tests every DB engine at every supported version, as `db-release`
-   does. Tag only once both runs are green.
+   Pushing the branch starts no workflows by itself. `--ref` runs the workflows as they are on
+   the release branch, which are the ones the tag will run. A dispatched `main.yml` run is the
+   full suite on every platform but builds and publishes nothing, and `mode=all` tests every
+   container engine at every supported version, as `db-release` does. Neither runs Databricks,
+   which gates the release as `db-release-databricks`, so dispatch `db-databricks.yml` too (skip
+   it if the release tag predates `db-databricks.yml`, as v0.56.0 does). Tag only once every run
+   is green.
 5. **Tag and push the tag**, which starts the normal [release pipeline](#release-procedure).
    Then delete the remote release branch, if you pushed it; the tag keeps its commits reachable.
 
