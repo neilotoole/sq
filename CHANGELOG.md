@@ -766,6 +766,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   the log as invalid, and the level from config was used instead. An invalid level set the level
   to `info`, without reporting it. A valid level now applies, and an invalid one is reported in the
   log, with the level from config used instead.
+- [#1854]: `sq diff` exited 1, the "different" code, on a usage error such as an unknown flag or
+  the wrong number of arguments. It now exits 2, as it does for any other error.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2707,6 +2709,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1841]: https://github.com/neilotoole/sq/issues/1841
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1847]: https://github.com/neilotoole/sq/pull/1847
+[#1854]: https://github.com/neilotoole/sq/issues/1854
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

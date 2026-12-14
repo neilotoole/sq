@@ -108,6 +108,37 @@ func TestDiff_unsupportedFormat(t *testing.T) {
 	}
 }
 
+// TestDiff_usageErrorExitCode verifies that a usage error exits 2, the
+// code sq diff uses for errors, and not 1, which means "different" (#1854).
+func TestDiff_usageErrorExitCode(t *testing.T) {
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(
+		source.Source{
+			Handle:   "@test_a",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_a.db"),
+		},
+		source.Source{
+			Handle:   "@test_b",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+		},
+	)
+
+	testCases := map[string][]string{
+		"unknown_flag": {"diff", "--bogus", "@test_a", "@test_b"},
+		"one_arg":      {"diff", "@test_a"},
+		"three_args":   {"diff", "@test_a", "@test_b", "@test_a"},
+	}
+	for name, args := range testCases {
+		t.Run(name, func(t *testing.T) {
+			err := tr.Reset().Exec(args...)
+			require.Error(t, err)
+			require.Equal(t, 2, errz.ExitCode(err))
+		})
+	}
+}
+
 // TestDiff_Data_PKAlignScatteredInserts is the end-to-end gate for issue #947.
 // It confirms that sq diff --data, when both tables share an integer primary
 // key, reports exactly one clean "added" line per row that exists in the right

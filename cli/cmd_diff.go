@@ -148,7 +148,7 @@ The default (3) can be changed via:
   $ sq config set diff.lines N
 
 Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
-		Args: cobra.ExactArgs(2),
+		Args: diffUsageExit(cobra.ExactArgs(2)),
 		ValidArgsFunction: (&handleTableCompleter{
 			handleRequired: true,
 			max:            2,
@@ -220,7 +220,20 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 	))
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
+
+	// Like GNU diff, a usage error exits 2, not 1, the "different" code.
+	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
+		return errz.WithExitCode(errz.Err(err), 2)
+	})
 	return cmd
+}
+
+// diffUsageExit wraps args so that an argument error exits 2, which
+// sq diff reserves for errors, rather than 1, which means "different".
+func diffUsageExit(args cobra.PositionalArgs) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, a []string) error {
+		return errz.WithExitCode(errz.Err(args(cmd, a)), 2)
+	}
 }
 
 // execDiff compares sources or tables.
