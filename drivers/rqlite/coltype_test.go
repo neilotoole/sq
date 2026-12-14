@@ -124,6 +124,12 @@ var rqTypeCases = []typetest.Case{
 		kind.Text).
 		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(16))}).
 		WithWantDefault("'0123456789abcdef'"),
+	// SQLite checks the original declaration for affinity, including comments.
+	typetest.NewCase("varchar_commented", "VARCHAR /* INT */ (16)", fixt.IntZ, int64(7),
+		"VARCHAR", "VARCHAR /* INT */ (16)", kind.Int).
+		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(16))}).
+		WithWantRebuiltColumnType("VARCHAR(16)").
+		WithWantDefault("7"),
 	typetest.NewCase("char_10", "CHAR(10)", fixt.TextZ, fixt.Text, "CHAR", "CHAR(10)", kind.Text).
 		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(10))}).
 		WithWantDefault("'seven'"),
@@ -189,6 +195,12 @@ var rqTypeCases = []typetest.Case{
 		}),
 
 	typetest.NewCase("whatever", "WHATEVER(7, 2)", fixt.TextZ, fixt.Text, "WHATEVER", "WHATEVER(7, 2)", kind.Unknown).
+		WithRebuildExempt("free-form type arguments have no type_params fields (#1365)").
+		WithKnownKindMismatch(kind.Text, "#1388").
+		WithWantDefault("'seven'"),
+
+	typetest.NewCase("parenthesized_name", `" (INTEGER)(7)"`, fixt.TextZ, fixt.Text,
+		" (INTEGER)", " (INTEGER)(7)", kind.Unknown).
 		WithRebuildExempt("free-form type arguments have no type_params fields (#1365)").
 		WithKnownKindMismatch(kind.Text, "#1388").
 		WithWantDefault("'seven'"),

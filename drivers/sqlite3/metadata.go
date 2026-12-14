@@ -423,8 +423,8 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = defaultValue.String
-		if col.BaseType != "" {
-			col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		if col.ColumnType != "" {
+			col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		}
 
 		tblMeta.Columns = append(tblMeta.Columns, col)
@@ -859,8 +859,8 @@ ORDER BY m.name, p.cid
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = colDefault.String
-		if col.BaseType != "" {
-			col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		if col.ColumnType != "" {
+			col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		}
 
 		curTblMeta.Columns = append(curTblMeta.Columns, col)

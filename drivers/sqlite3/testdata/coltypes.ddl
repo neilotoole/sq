@@ -58,6 +58,9 @@ CREATE TABLE coltypes (
   col_varchar_16 VARCHAR(16) NOT NULL,
   col_varchar_16_n VARCHAR(16) NULL,
   col_varchar_16_d VARCHAR(16) DEFAULT '0123456789abcdef' NOT NULL,
+  col_varchar_commented VARCHAR /* INT */ (16) NOT NULL,
+  col_varchar_commented_n VARCHAR /* INT */ (16) NULL,
+  col_varchar_commented_d VARCHAR /* INT */ (16) DEFAULT 7 NOT NULL,
   col_char_10 CHAR(10) NOT NULL,
   col_char_10_n CHAR(10) NULL,
   col_char_10_d CHAR(10) DEFAULT 'seven' NOT NULL,
@@ -100,6 +103,9 @@ CREATE TABLE coltypes (
   col_whatever WHATEVER(7, 2) NOT NULL,
   col_whatever_n WHATEVER(7, 2) NULL,
   col_whatever_d WHATEVER(7, 2) DEFAULT 'seven' NOT NULL,
+  col_parenthesized_name " (INTEGER)(7)" NOT NULL,
+  col_parenthesized_name_n " (INTEGER)(7)" NULL,
+  col_parenthesized_name_d " (INTEGER)(7)" DEFAULT 'seven' NOT NULL,
   col_integer_affinity INTEGER NOT NULL,
   col_integer_affinity_n INTEGER NULL,
   col_integer_affinity_d INTEGER DEFAULT 'seven' NOT NULL,
@@ -158,6 +164,8 @@ INSERT INTO coltypes (
   col_text_n,
   col_varchar_16,
   col_varchar_16_n,
+  col_varchar_commented,
+  col_varchar_commented_n,
   col_char_10,
   col_char_10_n,
   col_clob,
@@ -186,6 +194,8 @@ INSERT INTO coltypes (
   col_widget_n,
   col_whatever,
   col_whatever_n,
+  col_parenthesized_name,
+  col_parenthesized_name_n,
   col_integer_affinity,
   col_integer_affinity_n,
   col_coll_nocase,
@@ -257,6 +267,10 @@ INSERT INTO coltypes (
   '',
   -- col_varchar_16_n
   '',
+  -- col_varchar_commented
+  0,
+  -- col_varchar_commented_n
+  0,
   -- col_char_10
   '',
   -- col_char_10_n
@@ -313,6 +327,10 @@ INSERT INTO coltypes (
   '',
   -- col_whatever_n
   '',
+  -- col_parenthesized_name
+  '',
+  -- col_parenthesized_name_n
+  '',
   -- col_integer_affinity
   0,
   -- col_integer_affinity_n
@@ -357,6 +375,8 @@ INSERT INTO coltypes (
   col_text_n,
   col_varchar_16,
   col_varchar_16_n,
+  col_varchar_commented,
+  col_varchar_commented_n,
   col_char_10,
   col_char_10_n,
   col_clob,
@@ -385,6 +405,8 @@ INSERT INTO coltypes (
   col_widget_n,
   col_whatever,
   col_whatever_n,
+  col_parenthesized_name,
+  col_parenthesized_name_n,
   col_integer_affinity,
   col_integer_affinity_n,
   col_coll_nocase,
@@ -456,6 +478,10 @@ INSERT INTO coltypes (
   '0123456789abcdef',
   -- col_varchar_16_n
   '0123456789abcdef',
+  -- col_varchar_commented
+  7,
+  -- col_varchar_commented_n
+  7,
   -- col_char_10
   'seven',
   -- col_char_10_n
@@ -512,6 +538,10 @@ INSERT INTO coltypes (
   'seven',
   -- col_whatever_n
   'seven',
+  -- col_parenthesized_name
+  'seven',
+  -- col_parenthesized_name_n
+  'seven',
   -- col_integer_affinity
   'seven',
   -- col_integer_affinity_n
@@ -556,6 +586,8 @@ INSERT INTO coltypes (
   col_text_n,
   col_varchar_16,
   col_varchar_16_n,
+  col_varchar_commented,
+  col_varchar_commented_n,
   col_char_10,
   col_char_10_n,
   col_clob,
@@ -584,6 +616,8 @@ INSERT INTO coltypes (
   col_widget_n,
   col_whatever,
   col_whatever_n,
+  col_parenthesized_name,
+  col_parenthesized_name_n,
   col_integer_affinity,
   col_integer_affinity_n,
   col_coll_nocase,
@@ -655,6 +689,10 @@ INSERT INTO coltypes (
   '0123456789abcdef',
   -- col_varchar_16_n
   NULL,
+  -- col_varchar_commented
+  7,
+  -- col_varchar_commented_n
+  NULL,
   -- col_char_10
   'seven',
   -- col_char_10_n
@@ -710,6 +748,10 @@ INSERT INTO coltypes (
   -- col_whatever
   'seven',
   -- col_whatever_n
+  NULL,
+  -- col_parenthesized_name
+  'seven',
+  -- col_parenthesized_name_n
   NULL,
   -- col_integer_affinity
   'seven',

@@ -130,6 +130,7 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	price INTEGER NOT NULL CHECK (price > 0),
 	discount INTEGER NOT NULL DEFAULT 0,
 	unt,
+	"" INTEGER DEFAULT (1 + 6),
 	nil_default TEXT DEFAULT null,
 	net INTEGER GENERATED ALWAYS AS (price - discount) STORED,
 	CONSTRAINT chk_discount CHECK (discount < price)
@@ -160,6 +161,7 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	require.Equal(t, "price - discount", colByName["net"].GeneratedExpr)
 	require.Empty(t, colByName["net"].DefaultValue)
 	require.Empty(t, colByName["unt"].DefaultValue)
+	require.Equal(t, "(1 + 6)", colByName[""].DefaultValue)
 	require.Equal(t, "null", colByName["nil_default"].DefaultValue)
 	require.Empty(t, colByName["unt"].BaseType)
 	require.Empty(t, colByName["unt"].ColumnType)

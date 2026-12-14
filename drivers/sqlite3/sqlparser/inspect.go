@@ -205,9 +205,6 @@ func collectColumnDDLInfo(stmtCtx *sqlite.Create_table_stmtContext,
 			continue
 		}
 		name := trimIdentQuotes(defCtx.Column_name().GetText())
-		if name == "" {
-			continue
-		}
 
 		var info ColumnDDLInfo
 		for _, cc := range defCtx.AllColumn_constraint() {
@@ -290,8 +287,8 @@ func ddlReadyDefault(catalog string) string {
 	if catalog == "" {
 		return ""
 	}
-	_, tokens, last := lexSQL(catalog)
-	if len(tokens) == 1 && tokens[0].GetText() == catalog ||
+	input, tokens, last := lexSQL(catalog)
+	if len(tokens) == 1 && tokens[0].GetStart() == 0 && tokens[0].GetStop() == input.Size()-1 ||
 		len(tokens) == 2 && last == tokens[1] && isSign(tokens[0]) &&
 			tokens[1].GetTokenType() == sqlite.SQLiteLexerNUMERIC_LITERAL ||
 		bareDefaultWord.MatchString(catalog) || sqliteNumber.MatchString(catalog) {

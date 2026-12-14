@@ -18,6 +18,17 @@ func TestColumnTypeFields(t *testing.T) {
 		{"UUID TEXT", "UUID TEXT", nil},
 		{"VaRcHaR ( 0 )", "VaRcHaR", &sqlz.TypeParams{Length: new(int64(0))}},
 		{"Varying   Character(16)", "Varying   Character", &sqlz.TypeParams{Length: new(int64(16))}},
+		{"VaRcHaR /* length */ (16)", "VaRcHaR", &sqlz.TypeParams{Length: new(int64(16))}},
+		{"Varying/* length */Character(16)", "Varying Character", &sqlz.TypeParams{Length: new(int64(16))}},
+		{
+			"DECIMAL -- precision and scale\n (5,2)", "DECIMAL",
+			&sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))},
+		},
+		{"VARCHAR -- length\rmore\n (16)", "VARCHAR", &sqlz.TypeParams{Length: new(int64(16))}},
+		{"DECIMAL(5 -- p\rmore\n,2)", "DECIMAL", &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}},
+		{"VARCHAR\f(16)", "VARCHAR", &sqlz.TypeParams{Length: new(int64(16))}},
+		{"\"foo\rbar\"(7)", "\"foo\rbar\"", nil},
+		{"UUID /* affinity */ TEXT", "UUID TEXT", nil},
 		{"DECIMAL(05,+ /* sign */ 02)", "DECIMAL", &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}},
 		{"NUMERIC(0x5,-2)", "NUMERIC", &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(-2))}},
 		{"NUMERIC(1_000)", "NUMERIC", &sqlz.TypeParams{Precision: new(int64(1000))}},
@@ -27,6 +38,7 @@ func TestColumnTypeFields(t *testing.T) {
 		{"WHATEVER(7, 2)", "WHATEVER", nil},
 		{"odd(type)", "odd(type)", nil},
 		{"odd(type)(7)", "odd(type)", nil},
+		{" (INTEGER)(7)", " (INTEGER)", nil},
 	} {
 		base, params := sqlparser.ColumnTypeFields(tc.decl)
 		require.Equal(t, tc.base, base, "declaration %q", tc.decl)

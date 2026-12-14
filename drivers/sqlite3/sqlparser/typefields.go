@@ -13,38 +13,23 @@ import (
 
 // ColumnTypeFields splits the type reported by pragma_table_xinfo. SQLite
 // accepts arbitrary names and numeric arguments. Only recognized names with
-// arguments that fit the field vocabulary get type parameters.
+// arguments that fit the field vocabulary get type parameters. Keep using the
+// original declaration for affinity, since comments can affect SQLite's
+// affinity rules.
 func ColumnTypeFields(decl string) (base string, params *sqlz.TypeParams) {
-	if !strings.ContainsRune(decl, '(') {
+	hasComment := strings.Contains(decl, "/*") || strings.Contains(decl, "--")
+	if !hasComment && !strings.ContainsRune(decl, '(') {
 		return decl, nil
 	}
 	input, tokens, _ := lexSQL(decl)
-	if len(tokens) < 4 || tokens[len(tokens)-1].GetTokenType() != sqlite.SQLiteLexerCLOSE_PAR {
-		return decl, nil
-	}
-	argsEnd := len(tokens) - 1
-	open := argsEnd - 1
-	for open > 0 && tokens[open].GetTokenType() != sqlite.SQLiteLexerOPEN_PAR {
-		open--
-	}
-	if open == 0 {
-		return decl, nil
-	}
-	first, rest, ok := typeNumber(tokens[open+1 : argsEnd])
-	if !ok {
-		return decl, nil
-	}
-	var second string
-	if len(rest) > 0 {
-		if rest[0].GetTokenType() != sqlite.SQLiteLexerCOMMA {
-			return decl, nil
+	open, first, second := typeArguments(tokens)
+	if open < 0 {
+		if hasComment && len(tokens) > 0 {
+			return typeName(input, tokens), nil
 		}
-		second, rest, ok = typeNumber(rest[1:])
-		if !ok || len(rest) > 0 {
-			return decl, nil
-		}
+		return decl, nil
 	}
-	base = strings.TrimSpace(input.GetText(0, tokens[open].GetStart()-1))
+	base = typeName(input, tokens[:open])
 	p, ok := typeInteger(first)
 	if !ok {
 		return base, nil
@@ -64,6 +49,54 @@ func ColumnTypeFields(decl string) (base string, params *sqlz.TypeParams) {
 		}
 	}
 	return base, nil
+}
+
+// typeName copies the name with its original case and spacing between tokens.
+// Comment gaps become whitespace so that neighboring words stay separate.
+func typeName(input *antlr.InputStream, tokens []antlr.Token) string {
+	var name strings.Builder
+	start := 0
+	for _, token := range tokens {
+		gap := input.GetText(start, token.GetStart()-1)
+		if strings.TrimSpace(gap) != "" {
+			gap = " "
+		}
+		name.WriteString(gap)
+		name.WriteString(input.GetText(token.GetStart(), token.GetStop()))
+		start = token.GetStop() + 1
+	}
+	return name.String()
+}
+
+// typeArguments returns the index of the opening parenthesis and the numeric
+// arguments. An index of -1 means there is no valid numeric suffix.
+func typeArguments(tokens []antlr.Token) (open int, first, second string) {
+	end := len(tokens) - 1
+	if len(tokens) < 4 || tokens[end].GetTokenType() != sqlite.SQLiteLexerCLOSE_PAR {
+		return -1, "", ""
+	}
+	open = end - 1
+	for open > 0 && tokens[open].GetTokenType() != sqlite.SQLiteLexerOPEN_PAR {
+		open--
+	}
+	if open == 0 {
+		return -1, "", ""
+	}
+	first, rest, ok := typeNumber(tokens[open+1 : end])
+	if !ok {
+		return -1, "", ""
+	}
+	if len(rest) == 0 {
+		return open, first, ""
+	}
+	if rest[0].GetTokenType() != sqlite.SQLiteLexerCOMMA {
+		return -1, "", ""
+	}
+	second, rest, ok = typeNumber(rest[1:])
+	if !ok || len(rest) > 0 {
+		return -1, "", ""
+	}
+	return open, first, second
 }
 
 // typeNumber consumes one SQLite numeric argument, including a separate sign.
@@ -111,12 +144,22 @@ func isSign(token antlr.Token) bool {
 	return token.GetTokenType() == sqlite.SQLiteLexerPLUS || token.GetTokenType() == sqlite.SQLiteLexerMINUS
 }
 
-// lexSQL returns the significant tokens and the last token, including trivia.
+var sqliteLexerWhitespace = strings.NewReplacer("\r", " ", "\f", " ")
+
+// lexSQL returns the original input, significant tokens, and final token
+// including trivia. SQLite ends line comments at LF and treats form feed as
+// whitespace. Substitute spaces for CR and form feed while lexing so the
+// bundled lexer handles both rules. Token offsets still index the original
+// text, including whitespace inside quoted names or literals.
 func lexSQL(text string) (*antlr.InputStream, []antlr.Token, antlr.Token) {
 	parseMu.Lock()
 	defer parseMu.Unlock()
 	input := antlr.NewInputStream(text)
-	lexer := sqlite.NewSQLiteLexer(input)
+	lexerInput := input
+	if normalized := sqliteLexerWhitespace.Replace(text); normalized != text {
+		lexerInput = antlr.NewInputStream(normalized)
+	}
+	lexer := sqlite.NewSQLiteLexer(lexerInput)
 	lexer.RemoveErrorListeners()
 	var significant []antlr.Token
 	var last antlr.Token

@@ -652,6 +652,56 @@ func assertWidgetTable(t *testing.T, md *metadata.Table) {
 	require.Nil(t, trg.Enabled, "SQLite triggers have no enabled state")
 }
 
+func TestInspect_DefaultReplay(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, columns, want string }{
+		{"empty_name", `"" INTEGER DEFAULT (1 + 6)`, "(1 + 6)"},
+		// The bundled grammar predates digit separators. The other default
+		// forces the parser fallback for the table.
+		{
+			"line_comment", "n INTEGER DEFAULT (1 + 6 -- comment\rmore\n), x INTEGER DEFAULT 1_2",
+			"(1 + 6 -- comment\rmore\n)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			src := th.Add(&source.Source{
+				Handle:   "@default_replay",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + tu.TempFile(t, "default_replay.db"),
+			})
+			grip := th.Open(src)
+			ctx := th.Context
+			db, err := grip.DB(ctx)
+			require.NoError(t, err)
+
+			_, err = db.ExecContext(ctx, "CREATE TABLE original ("+tc.columns+")")
+			require.NoError(t, err)
+			tbl, err := grip.TableMetadata(ctx, "original")
+			require.NoError(t, err)
+			got := tbl.Columns[0].DefaultValue
+			require.Equal(t, tc.want, got)
+
+			srcMeta, err := grip.SourceMetadata(ctx, false)
+			require.NoError(t, err)
+			require.Equal(t, got, srcMeta.Table("original").Columns[0].DefaultValue)
+
+			_, err = db.ExecContext(ctx, "CREATE TABLE replay (n INTEGER DEFAULT "+got+")")
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, "INSERT INTO replay DEFAULT VALUES")
+			require.NoError(t, err)
+			var value int
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT n FROM replay").Scan(&value))
+			require.Equal(t, 7, value)
+			tbl, err = grip.TableMetadata(ctx, "replay")
+			require.NoError(t, err)
+			require.Equal(t, got, tbl.Columns[0].DefaultValue)
+		})
+	}
+}
+
 func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
 	t.Parallel()
 

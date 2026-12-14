@@ -66,6 +66,7 @@ func TestExtractTableDDLInfo_Malformed(t *testing.T) {
 
 func TestApplyTableDDLInfo_Defaults(t *testing.T) {
 	ddl := `CREATE TABLE t (
+		"" INTEGER DEFAULT (1 + 6),
 		"á" TEXT DEFAULT ( lower('SEVEN') ),
 		n INT DEFAULT (1 + 6 -- keep this comment
 		),
@@ -74,6 +75,7 @@ func TestApplyTableDDLInfo_Defaults(t *testing.T) {
 		changed TEXT DEFAULT (lower('OLD'))
 	)`
 	table := &metadata.Table{Columns: []*metadata.Column{
+		{Name: "", DefaultValue: "1 + 6"},
 		{Name: "á", DefaultValue: "lower('SEVEN')"},
 		{Name: "n", DefaultValue: "1 + 6 -- keep this comment"},
 		{Name: "m", DefaultValue: "2"},
@@ -81,11 +83,12 @@ func TestApplyTableDDLInfo_Defaults(t *testing.T) {
 		{Name: "changed", DefaultValue: "lower('NEW')"},
 	}}
 	require.NoError(t, sqlparser.ApplyTableDDLInfo(ddl, table))
-	require.Equal(t, "( lower('SEVEN') )", table.Columns[0].DefaultValue)
-	require.Equal(t, "(1 + 6 -- keep this comment\n\t\t)", table.Columns[1].DefaultValue)
-	require.Equal(t, "2", table.Columns[2].DefaultValue)
-	require.Equal(t, "(datetime(2461363.82))", table.Columns[3].DefaultValue)
-	require.Equal(t, "(lower('NEW'))", table.Columns[4].DefaultValue)
+	require.Equal(t, "(1 + 6)", table.Columns[0].DefaultValue)
+	require.Equal(t, "( lower('SEVEN') )", table.Columns[1].DefaultValue)
+	require.Equal(t, "(1 + 6 -- keep this comment\n\t\t)", table.Columns[2].DefaultValue)
+	require.Equal(t, "2", table.Columns[3].DefaultValue)
+	require.Equal(t, "(datetime(2461363.82))", table.Columns[4].DefaultValue)
+	require.Equal(t, "(lower('NEW'))", table.Columns[5].DefaultValue)
 }
 
 func TestApplyTableDDLInfo_DefaultFallback(t *testing.T) {
@@ -94,13 +97,18 @@ func TestApplyTableDDLInfo_DefaultFallback(t *testing.T) {
 		{"null", "null"},
 		{"''", "''"},
 		{"'it''s'", "'it''s'"},
+		{"'a\rb'", "'a\rb'"},
+		{"'a\fb'", "'a\fb'"},
 		{"x'00Ff'", "x'00Ff'"},
 		{"current_timestamp", "current_timestamp"},
 		{"- /* sign */ 7", "- /* sign */ 7"},
+		{"- /* sign */\f7", "- /* sign */\f7"},
 		{"0x12_34", "0x12_34"},
 		{"café", "café"},
 		{"lower('SEVEN')", "(lower('SEVEN'))"},
 		{"1 + 6 -- end", "(1 + 6 -- end\n)"},
+		{"1 + 6 -- comment\rmore", "(1 + 6 -- comment\rmore\n)"},
+		{"1 -- comment\rmore\n + 6", "(1 -- comment\rmore\n + 6)"},
 		{"7 /* end */", "(7 /* end */)"},
 		{"(7)", "((7))"},
 	} {
