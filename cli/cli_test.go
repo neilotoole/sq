@@ -82,6 +82,24 @@ func TestExecute_FlagArgBootstrap(t *testing.T) {
 	}
 
 	require.JSONEq(t, `[{"$name":"--"}]`, exec(t, "slq", "--arg", "name", "--", "--config", cfgDir, "$name"))
+
+	t.Run("config_after_invalid_key", func(t *testing.T) {
+		// A fallback config error must not hide the invalid key.
+		fallback := tu.TempDir(t)
+		t.Setenv(config.EnvarConfigDir, fallback)
+		require.NoError(t, os.WriteFile(filepath.Join(fallback, "sq.yml"), []byte("options: ["), 0o600))
+
+		for _, args := range [][]string{
+			{"--arg", "bad.key", "VALUE", "--config", cfgDir, ".data"},
+			{"slq", "--arg", "bad.key", "--log=true", "--config", cfgDir, "--arg", "other.key", "VALUE", "--", ".data"},
+		} {
+			var stdout, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), stdin, &stdout, &stderr, args)
+			require.ErrorContains(t, err, "invalid --arg key: bad.key")
+			require.JSONEq(t, `{"error":"invalid --arg key: bad.key"}`, stderr.String())
+			require.NoFileExists(t, logPath)
+		}
+	})
 }
 
 func TestCmdX(t *testing.T) {

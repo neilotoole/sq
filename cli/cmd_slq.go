@@ -547,11 +547,12 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 		return args, nil
 	}
 
+	var firstErr error
 	rez := make([]string, 0, len(args))
 	for i := 0; i < len(args); {
 		switch args[i] {
 		case "--":
-			return append(rez, args[i:]...), nil
+			return append(rez, args[i:]...), firstErr
 		case flg:
 			// Explicit slq has always accepted the single value "key:value".
 			if cmd.Name() == "slq" && i+1 < len(args) && strings.Contains(args[i+1], ":") {
@@ -562,10 +563,14 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 
 			val, err := extractFlagArgsSingleArg(args[i:])
 			if err != nil {
-				// Keep preceding flags for bootstrap, including --config.
-				return rez, err
+				// Skip the invalid binding, including its value, but keep
+				// scanning for bootstrap flags such as --config.
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				rez = append(rez, flg, val)
 			}
-			rez = append(rez, flg, val)
 			i += 3
 		default:
 			// Another flag's value can itself be "--arg" or "--".
@@ -578,7 +583,7 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 		}
 	}
 
-	return rez, nil
+	return rez, firstErr
 }
 
 // args will look like ["--arg", "key", "value", "--other-flag"].

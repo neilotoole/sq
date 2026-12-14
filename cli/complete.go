@@ -234,10 +234,10 @@ func completeHandleOrGroup(cmd *cobra.Command, args []string, toComplete string)
 // completes the "table select" segment (that is, the @HANDLE.NAME)
 // segment.
 func completeSLQ(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	// Space-form --arg pairs ("--arg NAME VALUE") leave VALUE as a fake
-	// positional because preprocessFlagArgVars doesn't run during completion,
-	// so cobra treats the next word as a positional instead of the pair's
-	// VALUE. Count those fake positionals so we can skip them.
+	// During completion, sq uses the rewritten --arg pairs only for
+	// bootstrap. Cobra gets the original words, so for "--arg NAME VALUE"
+	// it takes NAME as the flag value and counts VALUE as a positional
+	// argument. Count those extra positionals so we can skip them.
 	//
 	// The "=" form ("--arg=NAME:VALUE") is consumed by pflag as a single token,
 	// so it contributes no fake positionals. We tell the two apart by ":": a
