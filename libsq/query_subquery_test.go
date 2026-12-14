@@ -4977,7 +4977,12 @@ func TestQuery_subquery(t *testing.T) {
 			name:         "unique-join-left-table-projection-where",
 			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | .actor.actor_id | where(.actor_id > 198)`,
 			wantRecCount: 2,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "199"), assertSinkCellString(1, 0, "200")},
+			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
+				tb.Helper()
+				// Without order_by, ClickHouse can return the IDs in either order.
+				ids := []string{fmt.Sprint(sink.Recs[0][0]), fmt.Sprint(sink.Recs[1][0])}
+				require.ElementsMatch(tb, []string{"199", "200"}, ids)
+			}},
 		},
 		{
 			name:         "unique-join-left-table-projection-order-by-where",
