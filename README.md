@@ -140,19 +140,18 @@ $ kubectl exec -it sq-shell -- zsh
 
 See other [install options](https://sq.io/docs/install/).
 
+<a name="source"></a>
+
 ### Build from source
 
-Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
-To build `sq` yourself, install Go, a C toolchain for CGo, Git, and GNU Make. Clone the
-repository with its tags and run `make install`.
+Prefer a package manager above or a [release binary](https://github.com/neilotoole/sq/releases).
+To build `sq` yourself, check the [platform requirements](https://sq.io/docs/install#source).
 
 ```shell
 git clone https://github.com/neilotoole/sq && cd sq && make install
 ```
 
-A plain `go install github.com/neilotoole/sq@latest` builds without the SQLite build tags `sq`
-needs, and its binary reports version `v0.0.0-dev`. See
-[Build from source](https://sq.io/docs/install#build-from-source) for the requirements and details.
+`make install` sets the SQLite build tags and stamps the version from the clone's release tags.
 
 ## Agent skills
 
