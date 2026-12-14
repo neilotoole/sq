@@ -266,6 +266,25 @@ func (r *resolver) resultOfInput(col inputCol) int {
 	return -1
 }
 
+// distinctOrderPosition returns the one-based position of a renamed sort
+// key. Use only a result column known to select the resolved input.
+func (r *resolver) distinctOrderPosition(input inputCol, isInner bool) int {
+	for i, col := range r.qm.Cols {
+		if got, ok := r.inputOfResult(i); !ok || got != input {
+			continue
+		}
+		name := naturalName(col)
+		if isInner {
+			name = r.names[i]
+		}
+		if name == input.name && !r.collides(i) {
+			return 0
+		}
+		return i + 1
+	}
+	return 0
+}
+
 // groupKeyInput returns the column that the group key names, among the
 // columns that the query reads, or false if that isn't known, or if the key
 // isn't a column. A key without its table is what the GROUP BY renders it as:

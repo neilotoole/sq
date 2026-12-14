@@ -537,7 +537,8 @@ the column. A column that a subquery drops isn't selected, which is an error. An
 any name. Between plain SELECTs with known output columns, the planner can carry an omitted sort
 key as a hidden SQL column. These keys are unavailable to SLQ selectors and excluded from the
 result. An outer `SELECT DISTINCT` or aggregate still needs visible sort columns, or may group by
-them. The moved `ORDER BY` sorts on the subquery's columns by name, and so does `rownum()`. The
+them. The moved `ORDER BY` sorts on the subquery's columns by name, and so does `rownum()`.
+Databricks uses the select list position for a renamed sort key in `SELECT DISTINCT`. The
 window of `rownum()` sorts on visible keys even in an outer query that can't, such as a
 `SELECT DISTINCT` that doesn't select them
 (`queryModel.rowNumCols`): it numbers the subquery's rows in their order.

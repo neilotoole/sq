@@ -525,10 +525,19 @@ func (p *pipeline) skipRepeatedOrderTerms(qm *queryModel) {
 // renderOrderBy renders qm's ORDER BY.
 func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	sc := p.rc.SubqueryCols
+	byPosition := p.rc.Renderer.DistinctOrderByPosition && qm.Distinct != nil && len(qm.Cols) > 0
 	if sc != nil && qm.sortsOnInnerCols() {
 		// The ordering moved out of the subquery: it sorts on the
 		// subquery's columns.
-		return render.OrderByCols(p.rc, qm.orderCols), nil
+		cols := qm.orderCols
+		if byPosition {
+			r := p.resolver(qm)
+			cols = slices.Clone(cols)
+			for i := range cols {
+				cols[i].Position = r.distinctOrderPosition(inputCol{name: cols[i].Name}, isInner)
+			}
+		}
+		return render.OrderByCols(p.rc, cols), nil
 	}
 
 	refs, err := p.clauseRefs(qm, isInner, clauseOrderBy)
@@ -537,6 +546,19 @@ func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	}
 	p.rc.ColRefs = refs
 	defer func() { p.rc.ColRefs = nil }()
+
+	if byPosition {
+		r := p.resolver(qm)
+		p.rc.OrderByPositions = make(map[*ast.OrderByTermNode]int)
+		for _, term := range qm.OrderBy.Terms() {
+			if ref := r.orderRef(term.Selector(), qm.orderBeforeProj()); ref.kind == refInput {
+				if pos := r.distinctOrderPosition(ref.input, isInner); pos > 0 {
+					p.rc.OrderByPositions[term] = pos
+				}
+			}
+		}
+		defer func() { p.rc.OrderByPositions = nil }()
+	}
 
 	if sc != nil && qm.orderBeforeProj() && len(qm.Cols) > 0 {
 		// The order_by precedes the projection: a name that the resolver

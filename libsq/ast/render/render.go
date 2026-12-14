@@ -66,6 +66,10 @@ type Context struct {
 	// that's repeated in ORDER BY.
 	OrderSkip map[*ast.OrderByTermNode]bool
 
+	// OrderByPositions maps ORDER BY terms to one-based select list positions.
+	// It is set only for the outer ORDER BY of a SELECT, outside any window.
+	OrderByPositions map[*ast.OrderByTermNode]int
+
 	// RowNumRefs, if non-nil, is the ColRefs for the window of rownum(),
 	// which sorts on the query's ordering, in a query that reads from
 	// tables. A window doesn't see the query's result columns, other than on
@@ -509,6 +513,11 @@ type Renderer struct {
 	// GROUP BY names, so it rejects an expression that reads any other
 	// column, though the query groups by that very expression.
 	HavingAlias bool
+
+	// DistinctOrderByPosition uses the select list position for a renamed
+	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against
+	// the projected columns, where the source name may no longer be visible.
+	DistinctOrderByPosition bool
 }
 
 // quoteString returns s as a SQL string literal, using rc's

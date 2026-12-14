@@ -1241,6 +1241,18 @@ func TestQuery_subquery(t *testing.T) {
 			in:           `@sakila | .actor | .first_name:fn | unique | order_by(.first_name-) | .[0:3]`,
 			wantRecCount: 3,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, "ZERO"), assertSinkCellValue(2, 0, "WILLIAM")},
+			override: driverMap{
+				drivertype.Databricks: "SELECT DISTINCT `first_name` AS `fn` FROM `actor` ORDER BY 1 DESC LIMIT 3 OFFSET 0",
+			},
+		},
+		{
+			// Carry the ordering into a second unique that renames the key.
+			name:         "unique-carries-order-by-into-renamed-projection",
+			in:           `@sakila | .actor | .actor_id, .first_name | unique | order_by(.actor_id-) | .first_name, .actor_id:id | unique | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 1, "200"), assertSinkCellString(1, 1, "199"), assertSinkCellString(2, 1, "198"),
+			},
 		},
 		{
 			// The unique of the groups kept customer_id and the count, not
@@ -4084,6 +4096,7 @@ func TestQuery_subquery(t *testing.T) {
 			in:      `@sakila | .actor:p | join(.film_actor:fa, .p.actor_id == .fa.actor_id) | .p.actor_id:a, .p.actor_id:b, .fa.film_id | unique | .b, .film_id | unique | .p.actor_id | unique | order_by(.p.actor_id) | .[0:3]`,
 			wantSQL: `SELECT DISTINCT "p"."b" AS "actor_id" FROM (SELECT DISTINCT "b", "film_id" FROM (SELECT DISTINCT "p"."actor_id" AS "a", "p"."actor_id" AS "b", "fa"."film_id" AS "film_id" FROM "actor" AS "p" INNER JOIN "film_actor" AS "fa" ON "p"."actor_id" = "fa"."actor_id") "p") "p" ORDER BY "p"."b" LIMIT 3 OFFSET 0`,
 			override: driverMap{
+				drivertype.Databricks: "SELECT DISTINCT `p`.`b` AS `actor_id` FROM (SELECT DISTINCT `b`, `film_id` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `fa`.`film_id` AS `film_id` FROM `actor` AS `p` INNER JOIN `film_actor` AS `fa` ON `p`.`actor_id` = `fa`.`actor_id`) `p`) `p` ORDER BY 1 LIMIT 3 OFFSET 0",
 				drivertype.MySQL:      "SELECT DISTINCT `p`.`b` AS `actor_id` FROM (SELECT DISTINCT `b`, `film_id` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `fa`.`film_id` AS `film_id` FROM `actor` AS `p` INNER JOIN `film_actor` AS `fa` ON `p`.`actor_id` = `fa`.`actor_id`) `p`) `p` ORDER BY `p`.`b` LIMIT 3 OFFSET 0",
 				drivertype.ClickHouse: "SELECT DISTINCT `p`.`b` AS `actor_id` FROM (SELECT DISTINCT `b`, `film_id` FROM (SELECT DISTINCT `p`.`actor_id` AS `a`, `p`.`actor_id` AS `b`, `fa`.`film_id` AS `film_id` FROM `actor` AS `p` INNER JOIN `film_actor` AS `fa` ON `p`.`actor_id` = `fa`.`actor_id`) `p`) `p` ORDER BY `p`.`b` LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT DISTINCT "p"."b" AS "actor_id" FROM (SELECT DISTINCT "b", "film_id" FROM (SELECT DISTINCT "p"."actor_id" AS "a", "p"."actor_id" AS "b", "fa"."film_id" AS "film_id" FROM "actor" AS "p" INNER JOIN "film_actor" AS "fa" ON "p"."actor_id" = "fa"."actor_id") "p") "p" ORDER BY "p"."b" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,

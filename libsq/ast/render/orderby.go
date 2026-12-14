@@ -1,6 +1,7 @@
 package render
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
@@ -23,26 +24,30 @@ func doOrderBy(rc *Context, ob *ast.OrderByNode) (string, error) {
 
 	rendered := make([]string, 0, len(terms))
 	seen := map[string]bool{}
-	for i := range terms {
-		if rc.OrderSkip[terms[i]] {
+	for _, term := range terms {
+		if rc.OrderSkip[term] {
 			continue
 		}
-		if col, ok := terms[i].Selector().(*ast.ColSelectorNode); ok {
-			if ref, isRef := rc.ColRefs[col.ColName()]; isRef && ref == "" {
-				continue
+		var sel string
+		if pos := rc.OrderByPositions[term]; pos > 0 {
+			sel = strconv.Itoa(pos)
+		} else {
+			if col, ok := term.Selector().(*ast.ColSelectorNode); ok {
+				if ref, isRef := rc.ColRefs[col.ColName()]; isRef && ref == "" {
+					continue
+				}
 			}
-		}
-
-		sel, err := renderSelectorNode(rc, terms[i].Selector())
-		if err != nil {
-			return "", err
+			var err error
+			if sel, err = renderSelectorNode(rc, term.Selector()); err != nil {
+				return "", err
+			}
 		}
 		if seen[sel] {
 			continue
 		}
 		seen[sel] = true
 
-		switch terms[i].Direction() { //nolint:exhaustive
+		switch term.Direction() { //nolint:exhaustive
 		case ast.OrderByDirectionAsc:
 			sel += " ASC"
 		case ast.OrderByDirectionDesc:
@@ -66,6 +71,9 @@ type OrderCol struct {
 
 	// Direction is the sort direction.
 	Direction ast.OrderByDirection
+
+	// Position, if positive, refers to the select list instead of Name.
+	Position int
 }
 
 // OrderByCols renders an ORDER BY clause that sorts on the columns cols of
@@ -77,7 +85,11 @@ func OrderByCols(rc *Context, cols []OrderCol) string {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		sb.WriteString(rc.Dialect.Enquote(rc.SubqueryCols.Alias) + "." + rc.Dialect.Enquote(col.Name))
+		if col.Position > 0 {
+			sb.WriteString(strconv.Itoa(col.Position))
+		} else {
+			sb.WriteString(rc.Dialect.Enquote(rc.SubqueryCols.Alias) + "." + rc.Dialect.Enquote(col.Name))
+		}
 		switch col.Direction { //nolint:exhaustive
 		case ast.OrderByDirectionAsc:
 			sb.WriteString(" ASC")
