@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"slices"
@@ -37,6 +38,48 @@ func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
 		return s
 	}
 	return coll.Active()
+}
+
+// checkWritable returns an error wrapping errors.ErrUnsupported if the
+// driver for src is read-only (driver.Metadata.ReadOnly). It consults only
+// the driver metadata from dp, so it opens no grip and makes no network
+// call. sq's write commands (--insert, "tbl copy", "tbl drop" and
+// "tbl truncate") call it before they open the destination, so that a
+// read-only destination is refused without connecting to it.
+// libsq.DBWriter.Open has the same check, for library callers.
+func checkWritable(dp driver.Provider, src *source.Source) error {
+	drvr, err := dp.DriverFor(src.Type)
+	if err != nil {
+		return err
+	}
+
+	if md := drvr.DriverMetadata(); md.ReadOnly {
+		return errz.Wrapf(errors.ErrUnsupported, "%s: driver {%s} is read-only", src.Handle, md.Type)
+	}
+	return nil
+}
+
+// checkInsertDestWritable invokes checkWritable for the destination source
+// named by the --insert flag of ru.Cmd, if the flag is set. The query
+// commands call it before determineSources, which with --src.schema opens
+// the source the flag applies to, so that a read-only destination is
+// refused before any source is opened. If the flag's value doesn't parse, or names an unknown
+// source, it returns nil: the caller reports that error when it handles the
+// flag.
+func checkInsertDestWritable(ru *run.Run) error {
+	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
+		return nil
+	}
+	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
+	destHandle, _, err := source.ParseTableHandle(insertTo)
+	if err != nil {
+		return nil //nolint:nilerr // The caller reports the parse error.
+	}
+	destSrc, err := ru.Config.Collection.Get(destHandle)
+	if err != nil {
+		return nil //nolint:nilerr // The caller reports the unknown handle.
+	}
+	return checkWritable(ru.DriverRegistry, destSrc)
 }
 
 // determineSources figures out what the active source is

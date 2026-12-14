@@ -17,9 +17,9 @@ Subdirectories add their own conventions on top of these rules:
 ## About `sq`
 
 `sq` is a command-line data wrangler providing jq-style access to structured
-data sources (eight SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
-Server, MySQL, ClickHouse and Oracle; and document formats like CSV, JSON and
-Excel). User
+data sources (nine SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
+Server, MySQL, ClickHouse, Oracle and Databricks; and document formats like
+CSV, JSON and Excel). User
 docs live at
 [sq.io](https://sq.io).
 
@@ -80,9 +80,11 @@ of failing the `Format` CI job. Bypass the hook for one commit with
 
 Driver integration tests for the seven client/server engines (Postgres, MySQL,
 MariaDB, SQL Server, ClickHouse, Oracle and rqlite) require the `sakiladb/*` Docker
-images to be reachable. Use `make test-short` or `go test -short ./...` to skip
-them. The embedded engines, SQLite and DuckDB, use in-repo fixtures and always
-run.
+images to be reachable. Databricks is hosted, not a container: its tests need a
+workspace, named by the `SQ_TEST_SRC__SAKILA_DBX` envar, and skip without it (see
+[`docs/SAKILA.md`](./docs/SAKILA.md#databricks)). Use `make test-short` or
+`go test -short ./...` to skip them. The embedded engines, SQLite and DuckDB,
+use in-repo fixtures and always run.
 
 ## Conventions
 

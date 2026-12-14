@@ -359,15 +359,16 @@ jobs:
 
       - name: shellcheck
         run: |
-          shellcheck ./install.sh scripts/test-install-sh.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/repology-check.sh scripts/repology-check_test.sh
+          shellcheck ./install.sh scripts/test-install-sh.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/repology-check.sh scripts/repology-check_test.sh scripts/assert-go-test-leaves.sh scripts/assert-go-test-leaves_test.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH), the release notes generator, the docker-publish
-          # script and the Repology check (stubs gh).
+          # script, the Repology check (stubs gh) and the Databricks leaf assertion.
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
           bash scripts/docker-publish_test.sh
           bash scripts/repology-check_test.sh
+          bash scripts/assert-go-test-leaves_test.sh
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -554,6 +555,16 @@ jobs:
     with:
       selection: '{"*":["all"]}'
 
+  db-release-databricks:
+    # Databricks gates the release too, beside db-release (gh #698). It is
+    # hosted, so not part of the sakiladb matrix. Waits for lint like
+    # db-release.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint]
+    uses: ./.github/workflows/db-databricks.yml
+    secrets:
+      SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
+
   publish:
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
@@ -566,6 +577,7 @@ jobs:
       - binaries-linux-arm64
       - binaries-windows
       - db-release
+      - db-release-databricks
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -655,6 +667,7 @@ jobs:
       - binaries-linux-amd64
       - binaries-linux-arm64
       - db-release
+      - db-release-databricks
     concurrency:
       group: docker-publish-ghcr
       cancel-in-progress: false

@@ -15,6 +15,7 @@ import (
 
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/testh"
@@ -252,4 +253,73 @@ func TestExecute_completionErrorPrintedOnce(t *testing.T) {
 	require.Error(t, err)
 	require.NotContains(t, tr.ErrOut.String(), "Error:")
 	require.Equal(t, 1, strings.Count(tr.ErrOut.String(), `unknown command "extra"`), tr.ErrOut.String())
+}
+
+// TestHumanizeError_CanceledPartialWrite verifies that a canceled --insert
+// that wrote rows, or may have, keeps the partial-write message, and any
+// source error alongside it, while a cancel that wrote nothing still prints
+// as "canceled".
+func TestHumanizeError_CanceledPartialWrite(t *testing.T) {
+	partial := func(written, unconfirmed int64, created bool) error {
+		return errz.Err(&libsq.PartialWriteError{
+			Cause:          errz.Err(context.Canceled),
+			Table:          "actor",
+			Written:        written,
+			Unconfirmed:    unconfirmed,
+			MayHaveCreated: created,
+		})
+	}
+	wrap := func(err error) error { return errz.Wrap(err, "insert @dbx.actor failed") }
+	srcErr := errz.New("query failed: division by zero")
+
+	testCases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "rows_written",
+			err:  wrap(partial(3, 0, false)),
+			want: "insert @dbx.actor failed: insert into actor: 3 rows written: context canceled",
+		},
+		{
+			name: "unconfirmed_batch",
+			err:  wrap(partial(0, 2, false)),
+			want: "insert @dbx.actor failed: insert into actor: 0 rows written; " +
+				"2 rows in an unconfirmed batch: context canceled",
+		},
+		{
+			name: "may_have_created",
+			err:  wrap(partial(0, 0, true)),
+			want: "insert @dbx.actor failed: insert into actor: 0 rows written; " +
+				"the table may have been created by this command: context canceled",
+		},
+		{
+			name: "source_error_kept",
+			err:  wrap(errz.Combine(srcErr, partial(0, 0, false))),
+			want: "insert @dbx.actor failed: query failed: division by zero; " +
+				"insert into actor: 0 rows written: context canceled",
+		},
+		{
+			name: "nothing_written",
+			err:  wrap(partial(0, 0, false)),
+			want: "canceled",
+		},
+		{
+			name: "plain_cancel",
+			err:  wrap(errz.Err(context.Canceled)),
+			want: "canceled",
+		},
+		{
+			name: "source_error_plain_cancel",
+			err:  wrap(errz.Combine(srcErr, errz.Err(context.Canceled))),
+			want: "canceled",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, cli.HumanizeError(tc.err).Error())
+		})
+	}
 }

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -111,6 +113,11 @@ func execTblCopy(cmd *cobra.Command, args []string) error {
 			tblHandles[0].src.Handle)
 	}
 
+	// Refuse a read-only source before anything opens it.
+	if err = checkWritable(ru.DriverRegistry, tblHandles[0].src); err != nil {
+		return err
+	}
+
 	copyData := true // copy data by default
 	if cmdFlagChanged(cmd, flag.TblData) {
 		copyData, err = cmd.Flags().GetBool(flag.TblData)
@@ -204,6 +211,10 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err = checkTblHandlesWritable(ru.DriverRegistry, tblHandles); err != nil {
+		return err
+	}
+
 	if err = applyCollectionOptions(cmd, ru.Config.Collection); err != nil {
 		return err
 	}
@@ -215,27 +226,40 @@ func execTblTruncate(cmd *cobra.Command, args []string) error {
 				tblH.drvr.DriverMetadata().Type, tblH.src.Handle)
 		}
 
-		// Truncate takes the source, not a grip, so resolve any secret
-		// placeholders in its location first, as Grips.Open does for the
-		// other commands.
-		var src *source.Source
-		if src, err = driver.ResolveSourceSecrets(ctx, ru.SecretRegistry, tblH.src); err != nil {
-			return err
-		}
-
 		bar := progress.FromContext(ctx).NewWaiter("Truncate table")
-		affected, err = tblH.drvr.(driver.SQLDriver).Truncate(ctx, src, tblH.tbl, true)
+		affected, err = truncateTable(ctx, ru.SecretRegistry, tblH.drvr.(driver.SQLDriver), tblH.src, tblH.tbl)
 		bar.Stop()
 		if err != nil {
 			return err
 		}
 
-		msg := fmt.Sprintf("Truncated %d row(s) from %s.%s", affected, tblH.src.Handle, tblH.tbl)
-		msg = stringz.Plu(msg, int(affected))
-		fmt.Fprintln(ru.Out, msg)
+		fmt.Fprintln(ru.Out, truncatedMsg(tblH.src.Handle, tblH.tbl, affected))
 	}
 
 	return nil
+}
+
+// truncateTable truncates table tbl of src, using drvr. A driver's Truncate
+// opens src itself, rather than using a grip, so truncateTable first
+// resolves src's secret placeholders via reg, as opening a grip does. The
+// stored src is unchanged.
+func truncateTable(ctx context.Context, reg *secret.Registry, drvr driver.SQLDriver, src *source.Source,
+	tbl string,
+) (affected int64, err error) {
+	if src, err = driver.ResolveSourceSecrets(ctx, reg, src); err != nil {
+		return 0, err
+	}
+	return drvr.Truncate(ctx, src, tbl, true)
+}
+
+// truncatedMsg returns the message that "sq tbl truncate" prints after it
+// truncates table tbl of the source with handle. If affected is
+// dialect.RowsAffectedUnsupported, the message has no count.
+func truncatedMsg(handle, tbl string, affected int64) string {
+	if affected == dialect.RowsAffectedUnsupported {
+		return fmt.Sprintf("Truncated %s.%s", handle, tbl)
+	}
+	return stringz.Plu(fmt.Sprintf("Truncated %d row(s) from %s.%s", affected, handle, tbl), int(affected))
 }
 
 func newTblDropCmd() *cobra.Command {
@@ -267,6 +291,10 @@ func execTblDrop(cmd *cobra.Command, args []string) (err error) {
 	var tblHandles []tblHandle
 	tblHandles, err = parseTableHandleArgs(ru.DriverRegistry, ru.Config.Collection, args)
 	if err != nil {
+		return err
+	}
+
+	if err = checkTblHandlesWritable(ru.DriverRegistry, tblHandles); err != nil {
 		return err
 	}
 
@@ -363,6 +391,19 @@ func parseTableHandleArgs(dp driver.Provider, coll *source.Collection, args []st
 	}
 
 	return tblHandles, nil
+}
+
+// checkTblHandlesWritable invokes checkWritable for each of tblHandles'
+// sources. It checks them all before the caller writes to any, so that a
+// command naming several tables doesn't modify some of them and then refuse
+// one on a read-only source.
+func checkTblHandlesWritable(dp driver.Provider, tblHandles []tblHandle) error {
+	for _, tblH := range tblHandles {
+		if err := checkWritable(dp, tblH.src); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // tblHandle represents a @HANDLE.TABLE, with the handle's associated
