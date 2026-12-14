@@ -38,8 +38,9 @@ note the "\?" in the unquoted location below.
 A significant advantage of not quoting LOCATION is that sq provides extensive
 shell completion when inputting the location value.
 
-If flag --handle is omitted, sq will generate a handle based
-on LOCATION and the source driver type.
+If you omit --handle, sq normally generates a handle from LOCATION
+and the source driver type. If the handle could include part of a
+URL password, sq asks you to specify --handle instead.
 
 It's a security hazard to expose the data source password via
 the LOCATION string. If flag --password (-p) is set, sq prompt the

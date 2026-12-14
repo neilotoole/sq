@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"net/netip"
 	"path"
 	"regexp"
 	"slices"
@@ -260,6 +261,13 @@ func hasAmbiguousUserinfo(loc string) bool {
 	end := strings.IndexAny(rest, "/?#")
 	if end < 0 || !strings.Contains(rest[:end], ":") {
 		return false
+	}
+	// In a bare bracketed IPv6 host, every colon belongs to the address.
+	authority := rest[:end]
+	if strings.HasPrefix(authority, "[") && strings.HasSuffix(authority, "]") {
+		if addr, err := netip.ParseAddr(authority[1 : len(authority)-1]); err == nil && addr.Is6() {
+			return false
+		}
 	}
 	return strings.Contains(rest[end:], "@") || strings.Contains(rest[end:], "%40")
 }

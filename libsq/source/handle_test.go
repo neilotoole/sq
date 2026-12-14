@@ -241,6 +241,14 @@ var suggestHandleTests = []struct {
 		want: "@actor_home",
 	},
 	{
+		loc:  "https://[2001:db8::1]/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "https://[2001:db8::1]/report.csv?contact=team%40example.test",
+		want: "@report",
+	},
+	{
 		loc:  "https://alice:pass%2Fword@example.test:8443/actor.csv",
 		want: "@actor",
 	},
