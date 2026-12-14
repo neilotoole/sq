@@ -766,8 +766,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   the log as invalid, and the level from config was used instead. An invalid level set the level
   to `info`, without reporting it. A valid level now applies, and an invalid one is reported in the
   log, with the level from config used instead.
-- [#1854]: `sq diff` exited 1, the "different" code, on a usage error such as an unknown flag or
-  the wrong number of arguments. It now exits 2, as it does for any other error.
+- [#1854]: `sq diff` exited 1, the "different" code, on a usage error such as an unknown flag,
+  the wrong number of arguments, or `--all` with another element flag such as `--data`. It now
+  exits 2, as it does for any other error.
 
 ## [v0.56.1] - 2026-12-10
 

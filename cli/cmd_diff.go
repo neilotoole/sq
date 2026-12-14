@@ -228,11 +228,17 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 	return cmd
 }
 
-// diffUsageExit wraps args so that an argument error exits 2, which
-// sq diff reserves for errors, rather than 1, which means "different".
+// diffUsageExit wraps args so that a usage error exits 2, which sq diff
+// reserves for errors, rather than 1, which means "different". It also
+// checks the flag groups, such as --all with --data: cobra checks them
+// only after PreRunE, outside any hook that could set the exit code.
 func diffUsageExit(args cobra.PositionalArgs) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, a []string) error {
-		return errz.WithExitCode(errz.Err(args(cmd, a)), 2)
+		err := args(cmd, a)
+		if err == nil {
+			err = cmd.ValidateFlagGroups()
+		}
+		return errz.WithExitCode(errz.Err(err), 2)
 	}
 }
 

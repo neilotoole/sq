@@ -129,6 +129,7 @@ func TestDiff_usageErrorExitCode(t *testing.T) {
 		"unknown_flag": {"diff", "--bogus", "@test_a", "@test_b"},
 		"one_arg":      {"diff", "@test_a"},
 		"three_args":   {"diff", "@test_a", "@test_b", "@test_a"},
+		"all_and_data": {"diff", "--all", "--data", "@test_a", "@test_b"},
 	}
 	for name, args := range testCases {
 		t.Run(name, func(t *testing.T) {
