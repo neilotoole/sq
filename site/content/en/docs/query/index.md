@@ -137,6 +137,10 @@ Use the `@stdin` handle, as in `@stdin.data`, if you set a different active sour
 [`--src`](/docs/source#source-override), or if the leftmost table in a [join](#cross-source-joins)
 comes from another source.
 
+Like a query without a handle, [`--src.schema`](/docs/source#source-override) applies to the active
+source. So when a SQLite or DuckDB database is piped in, `--src.schema` applies to `@stdin`, unless
+you give `--src`, or the query reads another source instead.
+
 `sq` detects the format of the piped data. If it can't, or it detects the wrong format, specify
 the driver with `--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only
 one or two columns.
@@ -994,16 +998,17 @@ bare number), which is precision-safe. Use
 uniform, `sq` injects a SQL cast, or, where a cast can't help, pins the kind.
 The mechanism and any fidelity caveat vary by driver:
 
-| Driver                                   | `avg`                             | `sum`                                     | Fidelity notes                                                                                                                               |
-| ---------------------------------------- | --------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`postgres`](/docs/drivers/postgres)     | cast result to `DOUBLE PRECISION` | cast result to unconstrained `NUMERIC`    | Sum is exact; full scale preserved.                                                                                                          |
-| [`mysql`](/docs/drivers/mysql)           | cast result to `DOUBLE`           | cast result to `DECIMAL(65, 30)`          | Full scale preserved (MySQL maxima).                                                                                                         |
-| [`sqlite3`](/docs/drivers/sqlite)        | native (float)                    | kind pinned, no SQL cast                  | A sum over a non-integer column is computed in float, so small drift is possible.                                                            |
-| [`rqlite`](/docs/drivers/rqlite)         | native (float)                    | kind pinned, no SQL cast                  | As `sqlite3`, plus a very large integer sum (beyond 2^53) can drift over the HTTP API.                                                       |
-| [`sqlserver`](/docs/drivers/sqlserver)   | cast operand to `FLOAT`           | cast operand to `DECIMAL(38, 6)`          | Operand cast avoids integer-division truncation and overflow; the sum rounds per row at 6 places.                                            |
-| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                    | cast result to `Nullable(Decimal(38, 6))` | Rounds to 6 fractional places; overflows beyond 32 integer digits.                                                                           |
-| [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`    | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
-| [`duckdb`](/docs/drivers/duckdb)         | native (float)                    | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
+| Driver                                   | `avg`                                               | `sum`                                     | Fidelity notes                                                                                                                               |
+| ---------------------------------------- | --------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`postgres`](/docs/drivers/postgres)     | cast result to `DOUBLE PRECISION`                   | cast result to unconstrained `NUMERIC`    | Sum is exact; full scale preserved.                                                                                                          |
+| [`mysql`](/docs/drivers/mysql)           | cast result to `DOUBLE`                             | cast result to `DECIMAL(65, 30)`          | Full scale preserved (MySQL maxima).                                                                                                         |
+| [`sqlite3`](/docs/drivers/sqlite)        | native (float)                                      | kind pinned, no SQL cast                  | A sum over a non-integer column is computed in float, so small drift is possible.                                                            |
+| [`rqlite`](/docs/drivers/rqlite)         | native (float)                                      | kind pinned, no SQL cast                  | As `sqlite3`, plus a very large integer sum (beyond 2^53) can drift over the HTTP API.                                                       |
+| [`sqlserver`](/docs/drivers/sqlserver)   | cast operand to `FLOAT`                             | cast operand to `DECIMAL(38, 6)`          | Operand cast avoids integer-division truncation and overflow; the sum rounds per row at 6 places.                                            |
+| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                                      | cast result to `Nullable(Decimal(38, 6))` | Rounds to 6 fractional places; overflows beyond 32 integer digits.                                                                           |
+| [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                      | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
+| [`duckdb`](/docs/drivers/duckdb)         | native (float)                                      | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
+| [`databricks`](/docs/drivers/databricks) | native (float, but decimal over a `DECIMAL` column) | cast result to `DECIMAL(38, 6)`           | Rounds to 6 fractional places; overflows beyond 32 integer digits. `avg` over a `DECIMAL` column returns `decimal`, not `float`.             |
 
 {{< alert icon="⚠️" >}}
 How `sq` harmonizes numeric types is still evolving. Proposed changes, including

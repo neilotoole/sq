@@ -276,6 +276,14 @@ For commands that accept both `--src` and `--src.schema` flags, you can combine 
 $ sq sql 'SELECT * FROM products' --src @sakila_pg --src.schema inventory.public
 ```
 
+`--src.schema` applies to one source. If you name a source with `--src`, or as an argument, as in
+`sq inspect @sakila_pg`, the flag applies to that source. Otherwise it applies to the
+[active source](#active-source), which is [`@stdin`](/docs/query#stdin) while data is piped into a
+query or `sq inspect`. The exception is a query that doesn't read the active source: the flag then
+applies to the source the query reads, such as `@other` in `@other.actor`. If that query reads more
+than one source, as in a join, `sq` rejects `--src.schema` as ambiguous. A document source, such as
+CSV, JSON or Excel, has no schemas of its own, so `sq` rejects `--src.schema` for it.
+
 {{< alert icon="👉" >}}
 The `CATALOG.` form of `--src.schema` is useful when you don't
 care about specifying the schema (or are just happy to use the default schema),

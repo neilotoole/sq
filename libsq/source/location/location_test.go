@@ -872,6 +872,11 @@ func TestScheme(t *testing.T) {
 		{loc: "sqlite3:///C:/data/sakila.db", want: "sqlite3"},
 		{loc: "sqlite://sakila.db", want: "sqlite"},
 		{loc: "clickhouse://alice:" + secret + "@db:9000/sakila", want: "clickhouse"},
+		{
+			loc: "databricks://token:" + secret +
+				"@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890",
+			want: "databricks",
+		},
 		{loc: "git+ssh://host/repo", want: ""},
 		{loc: "AccessToken" + secret + "://pw@tcp(localhost:3306)/db", want: ""},
 		{loc: secret + "://host/db", want: ""},

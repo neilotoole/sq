@@ -19,45 +19,46 @@ Examples:
   $ sq sql 'SELECT * FROM actor' --insert=@sakila_ms.actor
 
 Flags:
-  -f, --format string                           Specify output format (default "text")
-      --format.decimal string                   Render decimal as string or number (JSON, YAML) (default "string")
-  -t, --text[=true|false]                       Output text
-  -h, --header[=true|false]                     Print header row (default true)
-  -H, --no-header[=true|false]                  Don't print header row
-  -j, --json[=true|false]                       Output JSON
-  -A, --jsona[=true|false]                      Output LF-delimited JSON arrays
-  -J, --jsonl[=true|false]                      Output LF-delimited JSON objects
-  -C, --csv[=true|false]                        Output CSV
-      --tsv[=true|false]                        Output TSV
-      --html[=true|false]                       Output HTML table
-      --markdown[=true|false]                   Output Markdown
-  -r, --raw[=true|false]                        Output each record field in raw format without any encoding or delimiter
-  -x, --xlsx[=true|false]                       Output Excel XLSX
-      --xml[=true|false]                        Output XML
-  -y, --yaml[=true|false]                       Output YAML
-  -c, --compact[=true|false]                    Compact instead of pretty-printed output
-      --format.html.embed-assets[=true|false]   Embed assets (Mermaid.js) in HTML output for offline use
-      --format.datetime string                  Timestamp format: constant such as RFC3339 or a strftime format (default "RFC3339")
-      --format.datetime.number[=true|false]     Render numeric datetime value as number instead of string (default true)
-      --format.date string                      Date format: constant such as DateOnly or a strftime format (default "DateOnly")
-      --format.date.number[=true|false]         Render numeric date value as number instead of string (default true)
-      --format.time string                      Time format: constant such as TimeOnly or a strftime format (default "TimeOnly")
-      --format.time.number[=true|false]         Render numeric time value as number instead of string (default true)
-      --format.excel.datetime string            Timestamp format string for Excel datetime values (default "yyyy-mm-dd hh:mm")
-      --format.excel.date string                Date format string for Excel date-only values (default "yyyy-mm-dd")
-      --format.excel.time string                Time format string for Excel time-only values (default "hh:mm:ss")
-  -o, --output string                           Write output to <file> instead of stdout
-      --insert string                           Insert query results into @HANDLE.TABLE; if not existing, TABLE will be created
-      --src string                              Override active source for this query
-      --src.schema string                       Override active schema (and/or catalog) for this query
-      --ingest.driver string                    Explicitly specify driver to use for ingesting data
-      --ingest.header[=true|false]              Ingest data has a header row
-      --no-cache[=true|false]                   Don't cache ingest data
-      --driver.csv.delim string                 Delimiter for ingest CSV data (default "comma")
-      --driver.csv.empty-as-null[=true|false]   Treat ingest empty CSV fields as NULL (default true)
-      --readonly[=true|false]                   Open sources read-only, if the driver supports it
-      --ro[=true|false]                         Alias for --readonly
-      --help[=true|false]                       help for sql
+  -f, --format string                              Specify output format (default "text")
+      --format.decimal string                      Render decimal as string or number (JSON, YAML) (default "string")
+  -t, --text[=true|false]                          Output text
+  -h, --header[=true|false]                        Print header row (default true)
+  -H, --no-header[=true|false]                     Don't print header row
+  -j, --json[=true|false]                          Output JSON
+  -A, --jsona[=true|false]                         Output LF-delimited JSON arrays
+  -J, --jsonl[=true|false]                         Output LF-delimited JSON objects
+  -C, --csv[=true|false]                           Output CSV
+      --tsv[=true|false]                           Output TSV
+      --html[=true|false]                          Output HTML table
+      --markdown[=true|false]                      Output Markdown
+  -r, --raw[=true|false]                           Output each record field in raw format without any encoding or delimiter
+  -x, --xlsx[=true|false]                          Output Excel XLSX
+      --xml[=true|false]                           Output XML
+  -y, --yaml[=true|false]                          Output YAML
+  -c, --compact[=true|false]                       Compact instead of pretty-printed output
+      --format.html.embed-assets[=true|false]      Embed assets (Mermaid.js) in HTML output for offline use
+      --format.datetime string                     Timestamp format: constant such as RFC3339 or a strftime format (default "RFC3339")
+      --format.datetime.number[=true|false]        Render numeric datetime value as number instead of string (default true)
+      --format.date string                         Date format: constant such as DateOnly or a strftime format (default "DateOnly")
+      --format.date.number[=true|false]            Render numeric date value as number instead of string (default true)
+      --format.time string                         Time format: constant such as TimeOnly or a strftime format (default "TimeOnly")
+      --format.time.number[=true|false]            Render numeric time value as number instead of string (default true)
+      --format.excel.datetime string               Timestamp format string for Excel datetime values (default "yyyy-mm-dd hh:mm")
+      --format.excel.date string                   Date format string for Excel date-only values (default "yyyy-mm-dd")
+      --format.excel.time string                   Time format string for Excel time-only values (default "hh:mm:ss")
+  -o, --output string                              Write output to <file> instead of stdout
+      --insert string                              Insert query results into @HANDLE.TABLE; if not existing, TABLE will be created
+      --src string                                 Override active source for this query
+      --src.schema string                          Override active schema (and/or catalog) for this query
+      --ingest.driver string                       Explicitly specify driver to use for ingesting data
+      --ingest.header[=true|false]                 Ingest data has a header row
+      --no-cache[=true|false]                      Don't cache ingest data
+      --driver.csv.delim string                    Delimiter for ingest CSV data (default "comma")
+      --driver.csv.empty-as-null[=true|false]      Treat ingest empty CSV fields as NULL (default true)
+      --driver.databricks.ansi-mode[=true|false]   Set the Databricks ansi_mode session setting (default true)
+      --readonly[=true|false]                      Open sources read-only, if the driver supports it
+      --ro[=true|false]                            Alias for --readonly
+      --help[=true|false]                          help for sql
 
 Global Flags:
       --config string              Load config from here

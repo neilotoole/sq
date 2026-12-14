@@ -188,6 +188,16 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	}
 
 	locFields, err := location.Parse(loc)
+	if err != nil && strings.Contains(loc, "${") {
+		// net/url rejects the braces of a ${scheme:path} placeholder in
+		// the userinfo, for example a token placeholder in a Databricks
+		// location. The password never contributes to the handle, so
+		// parse the location with its password masked, which drops such
+		// a placeholder.
+		if redactedFields, redactedErr := location.Parse(location.Redact(loc)); redactedErr == nil {
+			locFields, err = redactedFields, nil
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +227,15 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	// and thus we would still need ext.
 	_ = ext
 
-	return finalizeSuggestedHandle(coll, locFields.Name), nil
+	name := locFields.Name
+	if typ == drivertype.Databricks && name == "" {
+		// A Databricks location's name is its catalog param. Without one,
+		// use the first label of the workspace host, for example "dbc-1a2b"
+		// for "dbc-1a2b.cloud.databricks.com".
+		name, _, _ = strings.Cut(locFields.Hostname, ".")
+	}
+
+	return finalizeSuggestedHandle(coll, name), nil
 }
 
 // finalizeSuggestedHandle takes a raw name and produces the final
