@@ -917,18 +917,23 @@ func pickSentinels(loc string, n int) ([]string, bool) {
 // where placeholders remain in loc and are masked like any literal
 // secret.
 func redactRaw(loc string, sentinels []string) string {
-	if hasAmbiguousUserinfo(loc) {
-		return "xxxxx"
-	}
 	if loc == "" {
 		return loc
+	}
+	scheme, _, hasColon := strings.Cut(loc, ":")
+	fileStyle := strings.HasPrefix(loc, "/") || hasColon && isFileDBScheme(scheme)
+	if !fileStyle && !hasURLScheme(loc) {
+		if redacted, ok := redactMySQLDSN(loc, sentinels); ok {
+			return redacted
+		}
+	}
+	if hasAmbiguousUserinfo(loc) {
+		return "xxxxx"
 	}
 
 	var redacted string
 	switch {
-	case strings.HasPrefix(loc, "/"),
-		strings.HasPrefix(loc, "sqlite3://"),
-		strings.HasPrefix(loc, "duckdb://"):
+	case fileStyle:
 		// File-style locations have no userinfo, but a "user:password@"
 		// in the path is masked: it is likely a DSN that was mistaken for
 		// a relative file path and absolutized, such as
@@ -1000,10 +1005,36 @@ var redactRawURLUserinfo = regexp.MustCompile(`(://)([^:/?#]*):[^/?#]+@`)
 // when anchored at "^".
 var redactRawUserinfo = regexp.MustCompile(`(^|[:/@])([^:/?@]*):[^:/?#]+@`)
 
-// redactMySQLDSNUserinfo captures a password containing a slash in a native
-// MySQL DSN. The transport and address distinguish the DSN from a file path
-// with a colon and an at sign in different segments.
-var redactMySQLDSNUserinfo = regexp.MustCompile(`^[^:/?@]*:([^?#]*/[^?#]*)@(?:tcp(?:4|6)?|unix)\([^)]*\)/`)
+// mysqlDSNTransport matches the explicit TCP or socket address that
+// distinguishes a native MySQL DSN from a path with similar punctuation.
+var mysqlDSNTransport = regexp.MustCompile(`^(?:tcp[46]?|unix)\([^)]*\)$`)
+
+// redactMySQLDSN masks credentials in a native MySQL DSN with an explicit
+// transport address. The last slash introduces the database name and the
+// last '@' before it ends userinfo. The query starts after the database
+// separator, and '#' is an ordinary byte in both the password and query.
+func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
+	dbStart := strings.LastIndexByte(loc, '/') + 1
+	if dbStart == 0 {
+		return "", false
+	}
+	addr := loc[:dbStart-1]
+	at := strings.LastIndexByte(addr, '@')
+	if at < 0 || !mysqlDSNTransport.MatchString(addr[at+1:]) {
+		return "", false
+	}
+	user, password, ok := strings.Cut(addr[:at], ":")
+	if !ok || password == "" || strings.ContainsAny(user, "/?#@") {
+		return "", false
+	}
+
+	db, query, hasQuery := strings.Cut(loc[dbStart:], "?")
+	redacted := user + ":xxxxx" + loc[at:dbStart] + db
+	if hasQuery {
+		redacted += "?" + replaceSecretQueryValues(query, "xxxxx", sentinels)
+	}
+	return redacted, true
+}
 
 // redactRawDSNPw masks "PWD=value" / "password=value" style key/value
 // pairs used in ODBC, ADO.NET, and other ;-delimited connection
@@ -1077,9 +1108,6 @@ func redactBestEffort(loc string) string {
 func redactBestEffortDisplay(loc string, sentinels []string) string {
 	spans := redactRawUserinfoSpans(loc)
 	if !hasURLScheme(loc) {
-		if m := redactMySQLDSNUserinfo.FindStringSubmatchIndex(loc); m != nil {
-			spans = append(spans, [2]int{m[2], m[3]})
-		}
 		spans = append(spans, redactRawSecretQueryValueSpans(loc, 0, sentinels)...)
 		spans = append(spans, redactRawDSNPasswordSpans(loc, sentinels)...)
 		return maskSpans(loc, spans)

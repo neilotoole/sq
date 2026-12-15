@@ -244,7 +244,7 @@ func TestShort_Databricks(t *testing.T) {
 		},
 		{
 			name: "escaped_catalog_with_invalid_schema",
-			loc:  "databricks://token:${env:PAT}@h.example:443/sql/1.0/warehouses/wh?catalog=)%399900000000009999&schema=%zz",
+			loc:  "databricks://token:${env:PAT}@h.example:443/sql/1.0/warehouses/wh?catalog=)99%3900000000009999&schema=%zz",
 			want: "h.example/wh?catalog=%2999900000000009999",
 		},
 		{

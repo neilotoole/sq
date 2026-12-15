@@ -915,6 +915,14 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 			want: "alice:xxxxx@tcp(localhost:3306)/db",
 		},
 		{
+			loc:  "alice:synthetic/part?tail#end:@tcp(localhost:3306)/db?token=sample#tail&time_zone=UTC",
+			want: "alice:xxxxx@tcp(localhost:3306)/db?token=xxxxx&time_zone=UTC",
+		},
+		{
+			loc:  "alice:synthetic?part#tail/end@unix(/tmp/mysql.sock)/db?token=sample",
+			want: "alice:xxxxx@unix(/tmp/mysql.sock)/db?token=xxxxx",
+		},
+		{
 			loc:  "mysql://alice:SECRET%2Ftail@localhost:3306/db",
 			want: "mysql://alice:xxxxx@localhost:3306/db",
 		},
@@ -941,6 +949,14 @@ func TestRedact_RelativeFilename(t *testing.T) {
 	require.NoError(t, os.WriteFile(name, []byte("SQLite format 3\x00"), 0o600))
 	require.Equal(t, name, location.Redact(name))
 	require.Equal(t, name, location.RedactLiteral(name))
+}
+
+func TestRedact_BareSQLitePath(t *testing.T) {
+	const loc = "sqlite3:exports/password=summary.db"
+	require.Equal(t, loc, location.Redact(loc))
+	require.Equal(t, loc, location.RedactLiteral(loc))
+	require.Equal(t, loc+"?_auth_pass=xxxxx&mode=ro",
+		location.Redact(loc+"?_auth_pass=sample&mode=ro"))
 }
 
 // TestScheme verifies that Scheme returns only a scheme sq knows, and
