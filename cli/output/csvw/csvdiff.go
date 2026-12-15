@@ -25,6 +25,14 @@ func NewTabDiffWriter(pr *output.Printing) diff.RecordHunkWriter {
 }
 
 func newDiffWriter(pr *output.Printing, rw output.NewRecordWriterFunc) diff.RecordHunkWriter {
+	// Whether color is enabled must be decided from the printing config as
+	// given, before the clone below disables it: ExtractSeqs returns a
+	// color's sequences even when the color is disabled, so extracting from
+	// the disabled clone would emit sequences into monochrome output. A
+	// strip writer downstream removes them per Write call, and a sequence
+	// split across writes leaks its tail as text (issue #1780).
+	colorEnabled := !pr.IsMonochrome()
+
 	pr = pr.Clone()
 	pr.EnableColor(false)
 	pr.ShowHeader = false
@@ -34,15 +42,25 @@ func newDiffWriter(pr *output.Printing, rw output.NewRecordWriterFunc) diff.Reco
 		newWriterFn: rw,
 	}
 
-	seq := colorz.ExtractSeqs(pr.Diff.Context)
-	dw.contextPrefix = slices.Clip(append(seq.Prefix, ' '))
-	dw.contextSuffix = slices.Clip(append(seq.Suffix, '\n'))
-	seq = colorz.ExtractSeqs(pr.Diff.Insertion)
-	dw.insertPrefix = slices.Clip(append(seq.Prefix, '+'))
-	dw.insertSuffix = slices.Clip(append(seq.Suffix, '\n'))
-	seq = colorz.ExtractSeqs(pr.Diff.Deletion)
-	dw.deletePrefix = slices.Clip(append(seq.Prefix, '-'))
-	dw.deleteSuffix = slices.Clip(append(seq.Suffix, '\n'))
+	if colorEnabled {
+		seq := colorz.ExtractSeqs(pr.Diff.Context)
+		dw.contextPrefix = slices.Clip(append(seq.Prefix, ' '))
+		dw.contextSuffix = slices.Clip(append(seq.Suffix, '\n'))
+		seq = colorz.ExtractSeqs(pr.Diff.Insertion)
+		dw.insertPrefix = slices.Clip(append(seq.Prefix, '+'))
+		dw.insertSuffix = slices.Clip(append(seq.Suffix, '\n'))
+		seq = colorz.ExtractSeqs(pr.Diff.Deletion)
+		dw.deletePrefix = slices.Clip(append(seq.Prefix, '-'))
+		dw.deleteSuffix = slices.Clip(append(seq.Suffix, '\n'))
+		dw.sectionSeqs = colorz.ExtractSeqs(pr.Diff.Section)
+	} else {
+		dw.contextPrefix = []byte{' '}
+		dw.contextSuffix = []byte{'\n'}
+		dw.insertPrefix = []byte{'+'}
+		dw.insertSuffix = []byte{'\n'}
+		dw.deletePrefix = []byte{'-'}
+		dw.deleteSuffix = []byte{'\n'}
+	}
 
 	return dw
 }
@@ -54,6 +72,7 @@ func newDiffWriter(pr *output.Printing, rw output.NewRecordWriterFunc) diff.Reco
 type diffWriter struct {
 	pr            *output.Printing
 	newWriterFn   output.NewRecordWriterFunc
+	sectionSeqs   colorz.Seqs
 	contextPrefix []byte
 	contextSuffix []byte
 	insertPrefix  []byte
@@ -184,6 +203,5 @@ func (dw *diffWriter) WriteHunk(ctx context.Context, dest *diffdoc.Hunk, rm1, rm
 	offset := dest.Offset() + 1
 	headerText := "@@ -" + diffdoc.HunkRange(offset, leftCount) + " +" + diffdoc.HunkRange(offset, rightCount) + " @@"
 
-	seq := colorz.ExtractSeqs(dw.pr.Diff.Section)
-	hunkHeader = seq.Appendln(hunkHeader, []byte(headerText))
+	hunkHeader = dw.sectionSeqs.Appendln(hunkHeader, []byte(headerText))
 }

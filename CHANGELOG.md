@@ -221,6 +221,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1780]: `sq diff --data` in the `text`, `csv` and `tsv` formats left fragments of color
+  sequences at the start of lines when the output was redirected or piped, such as `31m-4406`.
+  The diff writers emitted color sequences even with color off, and a sequence split across
+  writes survived as text. They now write no sequences when color is off.
 - [#1893]: Restored source and schema suggestions after `--arg NAME VALUE`,
   including when the value began with a dash. Fixed command routing for grouped
   short flags such as `-Mo out`. [`sq help`](https://sq.io/docs/cmd/help) accepted
@@ -2696,6 +2700,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1758]: https://github.com/neilotoole/sq/issues/1758
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
+[#1780]: https://github.com/neilotoole/sq/issues/1780
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1789]: https://github.com/neilotoole/sq/issues/1789
