@@ -170,7 +170,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 			// A closed stdout, as in "sq ... | head", takes precedence over
 			// the command's own error: before sq handled SIGPIPE, that failed
 			// write ended the process, so no later error was seen.
-			log.Info("Command error replaced by closed stdout", lga.Err, err)
+			log.Info("Command error replaced by closed stdout", lga.Err, commandErrorForLog(ru.Cmd, err))
 			err = errz.Wrap(outErr, "write output")
 		}
 	}

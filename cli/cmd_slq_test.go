@@ -1,10 +1,12 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -1048,6 +1051,58 @@ func TestCmdSLQ_RenderSQL_ArgSubstitution(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
 	require.Equal(t, "TOM", got.Args["name"])
 	require.Contains(t, got.SQL, "TOM")
+}
+
+func TestCmdSLQ_ArgLogging(t *testing.T) {
+	const (
+		canary = "slq_arg_log_canary"
+		value  = canary + " O'Brien"
+	)
+	for _, handle := range sakila.SQLEmbedded() {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			query := src.Handle + ".actor | .[0] | "
+			newRun := func(t *testing.T) (*testrun.TestRun, *bytes.Buffer) {
+				t.Helper()
+				var logs bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				return testrun.New(ctx, t, nil).Add(*src).Hush(), &logs
+			}
+
+			t.Run("execute", func(t *testing.T) {
+				tr, logs := newRun(t)
+				require.NoError(t, tr.Exec("--csv", "--no-header", "--arg", "label", value, query+"$label:label"))
+				require.Equal(t, [][]string{{value}}, tr.BindCSV())
+				require.Contains(t, logs.String(), `"msg":"Execute SQL query","src":{"handle":"`+src.Handle+`"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+
+			t.Run("failed_execution", func(t *testing.T) {
+				tr, logs := newRun(t)
+				err := tr.Exec("slq", "--arg", "label", value, query+"_sq_missing_function($label):label")
+				failure := "SQL query against " + src.Handle + " failed"
+				require.ErrorContains(t, err, failure)
+				require.NotContains(t, err.Error(), failure+": SELECT")
+				require.Contains(t, tr.ErrOut.String(), failure)
+				require.Contains(t, tr.ErrOut.String(), "sq_missing_function")
+				require.Contains(t, logs.String(), `"msg":"EXECUTION FAILED","cmd":"slq"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+
+			t.Run("render_sql", func(t *testing.T) {
+				tr, logs := newRun(t)
+				require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "label", value, query+"$label:label"))
+				var got output.SQLPayload
+				require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+				require.Equal(t, value, got.Args["label"])
+				require.Contains(t, got.SQL, "'"+canary+" O''Brien'")
+				require.Contains(t, logs.String(), `"msg":"EXECUTE"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+		})
+	}
 }
 
 // TestCmdSLQ_RenderSQL_CrossSource verifies that a cross-source SLQ
