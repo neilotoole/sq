@@ -230,6 +230,10 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
   "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
   ignore the config catalog on those drivers, so the flag now skips the catalog check there.
+- [#1709]: `--ingest.driver` with a server driver, such as `postgres`, failed on piped input with
+  ``cannot parse `@stdin`: failed to parse as keyword/value``. It now fails with an error that names
+  the flag and the drivers that can read piped input, and its shell completion offers only those:
+  the document drivers, `sqlite3` and `duckdb`.
 - [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
   the query could crash, or silently return no matches when the join followed `unique` or a row range.
 - [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve
@@ -2714,6 +2718,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1701]: https://github.com/neilotoole/sq/issues/1701
 [#1703]: https://github.com/neilotoole/sq/issues/1703
 [#1706]: https://github.com/neilotoole/sq/issues/1706
+[#1709]: https://github.com/neilotoole/sq/issues/1709
 [#1711]: https://github.com/neilotoole/sq/issues/1711
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1740]: https://github.com/neilotoole/sq/pull/1740
