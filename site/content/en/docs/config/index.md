@@ -601,6 +601,10 @@ It is possible (and normal) to use both options.
 
 {{< readfile file="../cmd/options/driver.csv.empty-as-null.help.txt" code="true" lang="text" >}}
 
+### `driver.csv.text-columns`
+
+{{< readfile file="../cmd/options/driver.csv.text-columns.help.txt" code="true" lang="text" >}}
+
 ### `driver.databricks.ansi-mode`
 
 {{< readfile file="../cmd/options/driver.databricks.ansi-mode.help.txt" code="true" lang="text" >}}

@@ -93,6 +93,7 @@ Flags:
       --src.schema string                       Override active schema (and/or catalog) for this query
       --ingest.driver string                    Explicitly specify driver to use for ingesting data
       --no-cache[=true|false]                   Don't cache ingest data
+      --driver.csv.text-columns string          Ingest these CSV columns as text
   -o, --output string                           Write output to <file> instead of stdout
       --help[=true|false]                       help for inspect
 

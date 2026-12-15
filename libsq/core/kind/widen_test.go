@@ -290,6 +290,26 @@ func TestWidener_Columns(t *testing.T) {
 	require.Nil(t, kinds)
 }
 
+// TestWidener_NilDetector verifies that a column without a detector keeps its
+// kind: Check, CheckStrings and Misfit don't widen it, whatever its values.
+func TestWidener_NilDetector(t *testing.T) {
+	d := kind.NewDetector()
+	d.Sample("1")
+
+	w := kind.NewWidener([]kind.Kind{kind.Text, kind.Int}, []*kind.Detector{nil, d})
+	w.Check([]any{"1.5", "2"})
+	w.CheckStrings([]string{"abc", "1.5"})
+	widened, mungeFn := w.Misfit(0, "2025-01-01")
+	require.False(t, widened)
+	require.Nil(t, mungeFn)
+
+	cols, kinds, err := w.Widened()
+	require.NoError(t, err)
+	require.Equal(t, []int{1}, cols)
+	require.Equal(t, []kind.Kind{kind.Decimal}, kinds)
+	require.Equal(t, kind.Text, w.Kind(0))
+}
+
 // detectAll returns the kind detected from vals, with Null reported as Text,
 // as ingesters create a column of nulls.
 func detectAll(t *testing.T, vals ...any) kind.Kind {

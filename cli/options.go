@@ -246,6 +246,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		driver.OptIngestSampleSize,
 		csv.OptDelim,
 		csv.OptEmptyAsNull,
+		csv.OptTextColumns,
 		databricks.OptAnsiMode,
 		mysql.OptTinyint1As,
 		OptDebugTrackMemory,
