@@ -28,8 +28,8 @@ func assertSinkCellString(rowi, coli int, want string) SinkTestFunc {
 // TestQuery_subquery tests that SLQ segments apply in pipeline order. SQL
 // applies a SELECT's clauses in a fixed order (WHERE, aggregation, DISTINCT,
 // ORDER BY, LIMIT), so a segment that SQL would apply too early renders as
-// a subquery. Each row range follows an order_by, so that the range selects
-// the same rows on every database. See #1583 and #1604.
+// a subquery. Tests that depend on which rows a range selects order them
+// before the range. See #1583 and #1604.
 //
 //nolint:exhaustive,lll
 func TestQuery_subquery(t *testing.T) {
@@ -304,6 +304,50 @@ func TestQuery_subquery(t *testing.T) {
 			in:           `@sakila | .payment | .customer_id, count | group_by(.customer_id) | order_by(.customer_id) | .[0:2] | unique`,
 			wantRecCount: 2,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 1, int64(32))},
+		},
+		{
+			// Only the outer query can see aid. The inner row numbers are
+			// unspecified because the subquery has no order_by. See #1667.
+			name: "rownum-unique-outer-alias",
+			in:   `@sakila | .actor | rownum():rn, .actor_id | unique | .rn, .actor_id:aid | order_by(.aid-) | .[0:3]`,
+			override: driverMap{
+				// SQLite accepts an unknown quoted column as a string literal.
+				drivertype.SQLite: `SELECT "rn", "actor_id" AS "aid" FROM (SELECT DISTINCT (row_number() OVER (ORDER BY 1)) AS "rn", "actor_id" FROM "actor") "actor" ORDER BY "aid" DESC LIMIT 3 OFFSET 0`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 1, "200"), assertSinkCellString(1, 1, "199"), assertSinkCellString(2, 1, "198"),
+			},
+		},
+		{
+			// The outer order_by sorts the five rows after the range. Check
+			// the window in SQL since any five actors can be selected. See #1667.
+			name:    "rownum-range-outer-order",
+			in:      `@sakila | .actor | rownum():rn, .actor_id | .[0:5] | order_by(.actor_id-)`,
+			wantSQL: `SELECT * FROM (SELECT (row_number() OVER (ORDER BY 1)) AS "rn", "actor_id" FROM "actor" LIMIT 5 OFFSET 0) "actor" ORDER BY "actor"."actor_id" DESC`,
+			override: driverMap{
+				drivertype.MySQL:      "", // The session variable has a random name.
+				drivertype.ClickHouse: "SELECT * FROM (SELECT (row_number() OVER (ORDER BY 1)) AS `rn`, `actor_id` FROM `actor` LIMIT 5 OFFSET 0) `actor` ORDER BY `actor`.`actor_id` DESC",
+				drivertype.MSSQL:      `SELECT * FROM (SELECT (row_number() OVER (ORDER BY (SELECT NULL))) AS "rn", "actor_id" FROM "actor" ORDER BY (SELECT 0) OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY) "actor" ORDER BY "actor"."actor_id" DESC`,
+				drivertype.Oracle:     `SELECT * FROM (SELECT (row_number() OVER (ORDER BY 1)) AS "RN", "ACTOR_ID" FROM "ACTOR" ORDER BY (SELECT 0 FROM DUAL) OFFSET 0 ROWS FETCH NEXT 5 ROWS ONLY) "ACTOR" ORDER BY "ACTOR"."ACTOR_ID" DESC`,
+			},
+			wantRecCount: 5,
+		},
+		{
+			// With its own order_by, the subquery numbers rows by the column
+			// behind the alias. This guards the inner window, which #1667 left
+			// unchanged. MySQL uses a session variable instead (#1652).
+			name: "rownum-range-inner-order",
+			in:   `@sakila | .actor | rownum():rn, .actor_id:id | order_by(.id-) | .[0:5] | where(.id > 197)`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle, drivertype.Databricks,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "200"),
+				assertSinkCellString(2, 0, "3"), assertSinkCellString(2, 1, "198"),
+			},
 		},
 		{
 			// rownum() numbers the rows that the range selects.
@@ -4933,7 +4977,12 @@ func TestQuery_subquery(t *testing.T) {
 			name:         "unique-join-left-table-projection-where",
 			in:           `@sakila | .actor | .actor_id, .first_name | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | .actor.actor_id | where(.actor_id > 198)`,
 			wantRecCount: 2,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "199"), assertSinkCellString(1, 0, "200")},
+			sinkFns: []SinkTestFunc{func(tb testing.TB, sink *testh.RecordSink) {
+				tb.Helper()
+				// Without order_by, ClickHouse can return the IDs in either order.
+				ids := []string{fmt.Sprint(sink.Recs[0][0]), fmt.Sprint(sink.Recs[1][0])}
+				require.ElementsMatch(tb, []string{"199", "200"}, ids)
+			}},
 		},
 		{
 			name:         "unique-join-left-table-projection-order-by-where",
@@ -5080,6 +5129,63 @@ func TestQuery_subquery(t *testing.T) {
 			in:           `@sakila | .actor | join(.film_actor:fa, .actor_id) | order_by(.actor.actor_id, .film_id) | .[2:6] | .fa.film_id | .actor.actor_id`,
 			wantRecCount: 4,
 			sinkFns:      []SinkTestFunc{assertSinkColValue(0, int64(1))},
+		},
+		{
+			// #1881. The final projection reads film_id by its original name.
+			name:         "join-range-replace-projection-original-name",
+			in:           `@sakila | .actor | join(.film_actor:fa, .actor_id) | order_by(.actor.actor_id, .fa.film_id) | .[0:4] | .actor.first_name, .fa.film_id:x | .first_name, .film_id`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkColValue(0, "PENELOPE"),
+				assertSinkCellString(0, 1, "1"), assertSinkCellString(1, 1, "23"),
+				assertSinkCellString(2, 1, "25"), assertSinkCellString(3, 1, "106"),
+			},
+		},
+		{
+			// These engines match quoted column names case-insensitively.
+			name:         "join-range-replace-projection-different-case",
+			in:           `@sakila | .actor | join(.film_actor:fa, .actor_id) | order_by(.actor.actor_id, .fa.film_id) | .[0:4] | .actor.first_name | .FIRST_NAME`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB},
+			wantRecCount: 4,
+			sinkFns:      []SinkTestFunc{assertSinkColValue(0, "PENELOPE")},
+		},
+		{
+			// The final projection replaces both earlier projections, including
+			// the one that reads email without naming its table.
+			name:         "unique-join-range-replace-projection-chain",
+			in:           `@sakila | .actor | .actor_id, .first_name, .last_name | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | order_by(.actor.actor_id) | .[2:6] | .actor.actor_id, .email | .actor_id | .c.email`,
+			wantRecCount: 4,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellValue(0, 0, "LINDA.WILLIAMS@sakilacustomer.org"),
+				assertSinkCellValue(1, 0, "BARBARA.JONES@sakilacustomer.org"),
+				assertSinkCellValue(2, 0, "ELIZABETH.BROWN@sakilacustomer.org"),
+				assertSinkCellValue(3, 0, "JENNIFER.DAVIS@sakilacustomer.org"),
+			},
+		},
+		{
+			// Selecting actor_id again as k leaves the filter unambiguous.
+			name:         "unique-join-duplicate-input-self-alias-where",
+			in:           `@sakila | .actor | .actor_id:k, .actor_id, .first_name | unique | join(.customer:c, .actor.actor_id == .c.customer_id) | .actor.actor_id:actor_id | order_by(.actor.actor_id) | where(.actor_id > 198)`,
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "199"), assertSinkCellString(1, 0, "200")},
+		},
+		{
+			// The order_by binds to the projection before the join.
+			name:         "unique-duplicate-input-order-before-join",
+			in:           `@sakila | .actor | .actor_id:k, .actor_id | unique | .actor.actor_id | order_by(.actor_id-) | join(.customer:c, .actor.actor_id == .c.customer_id) | .actor.actor_id | .[0:3]`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(1, 0, "199"), assertSinkCellString(2, 0, "198"),
+			},
+		},
+		{
+			// The two filters read different projections and need separate SELECTs.
+			name:         "unique-duplicate-input-filters-around-projection",
+			in:           `@sakila | .actor | .actor_id:k, .actor_id | unique | where(.k > 196) | .actor.actor_id | where(.actor_id < 200) | order_by(.actor_id)`,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "197"), assertSinkCellString(1, 0, "198"), assertSinkCellString(2, 0, "199"),
+			},
 		},
 		{
 			// The last projection's first_name is the column that the one before

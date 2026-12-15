@@ -1128,6 +1128,82 @@ func TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape(t *testing.T) {
 		"detection failure must explain the '$$' interpretation")
 }
 
+func TestCmdAdd_AmbiguousURL(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	const loc = "http://alice:1234/" + canary + "@host.csv"
+	for _, format := range []string{"", "--verbose", "--json", "--yaml"} {
+		t.Run(format, func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			args := []string{"add", "--skip-verify", loc}
+			if format != "" {
+				args = append(args, format)
+			}
+			require.NoError(t, tr.Exec(args...))
+			src, err := tr.Run.Config.Collection.Get("@source")
+			require.NoError(t, err)
+			require.Equal(t, loc, src.Location)
+			require.Contains(t, tr.Out.String(), "@source")
+			require.Contains(t, log.String(), "level=WARN")
+			require.Contains(t, log.String(), "Using a generic handle")
+			require.NotContains(t, tr.Out.String(), canary)
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
+}
+
+func TestCmdAdd_AmbiguousURLInvalidPort(t *testing.T) {
+	for _, port := range []string{"badport", "65536"} {
+		t.Run(port, func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil)
+			loc := "https://example.test:" + port + "/report@home.csv"
+			err := tr.Exec("add", "--driver", "csv", "--skip-verify", loc)
+			require.ErrorContains(t, err, "parse location")
+			require.NotContains(t, err.Error(), "report@home")
+			require.Empty(t, tr.Run.Config.Collection.Handles())
+		})
+	}
+}
+
+func TestCmdAdd_AmbiguousURLExplicitHandle(t *testing.T) {
+	var log bytes.Buffer
+	ctx := lg.NewContext(context.Background(),
+		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("add", "--skip-verify", "--handle", "@reports",
+		"https://example.test:8443/report@home.csv"))
+	require.Equal(t, []string{"@reports"}, tr.Run.Config.Collection.Handles())
+	require.NotContains(t, log.String(), "Using a generic handle")
+
+	require.NoError(t, tr.Reset().Exec("ls", "--json"))
+	require.Contains(t, tr.Out.String(), "@reports")
+	require.Contains(t, tr.Out.String(), "xxxxx")
+	require.NotContains(t, tr.Out.String(), "report@home.csv")
+}
+
+func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
+	const path = "/report@home.csv"
+	var requested atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		requested.Store(true)
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("id,name\n1,alice\n"))
+	}))
+	defer srv.Close()
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("add", srv.URL+path))
+	require.True(t, requested.Load())
+	require.Equal(t, []string{"@source"}, tr.Run.Config.Collection.Handles())
+}
+
 func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
 	const canary = "SqAddCanary1561"
 

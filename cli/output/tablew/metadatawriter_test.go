@@ -47,6 +47,54 @@ func TestSourceMetadata_nilSize(t *testing.T) {
 	require.Equal(t, "-", fields[4], "SIZE column should render as dash for nil size")
 }
 
+func TestMetadataWriter_VerboseColumnTypes(t *testing.T) {
+	tbl := &metadata.Table{
+		Name:      "demo",
+		TableType: "table",
+		Columns: []*metadata.Column{
+			{Name: "amount", BaseType: "DECIMAL", ColumnType: "DECIMAL(8,2)"},
+			{Name: "starts_at", BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP WITH TIME ZONE"},
+			{Name: "label", BaseType: "TEXT"},
+			{Name: "untyped"},
+			{Name: "code", ColumnType: "VARCHAR(12)"},
+		},
+	}
+	wantTypes := []string{"DECIMAL(8,2)", "TIMESTAMP WITH TIME ZONE", "TEXT", "", "VARCHAR(12)"}
+
+	for _, tc := range []struct {
+		name  string
+		write func(output.MetadataWriter) error
+	}{
+		{"source", func(w output.MetadataWriter) error {
+			return w.SourceMetadata(&metadata.Source{
+				Handle: "@test", Driver: drivertype.Pg, TableCount: 1, Tables: []*metadata.Table{tbl},
+			}, true)
+		}},
+		{"table", func(w output.MetadataWriter) error {
+			return w.TableMetadata(tbl)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			pr.Verbose = true
+			require.NoError(t, tc.write(NewMetadataWriter(&buf, pr)))
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Greater(t, len(lines), len(tbl.Columns))
+			rows := lines[len(lines)-len(tbl.Columns):]
+			for i, col := range tbl.Columns {
+				t.Run(col.Name, func(t *testing.T) {
+					_, typeCell, found := strings.Cut(rows[i]+" ", " "+col.Name+" ")
+					require.True(t, found, "column %q missing from row %q", col.Name, rows[i])
+					require.Equal(t, wantTypes[i], strings.TrimSpace(typeCell))
+				})
+			}
+		})
+	}
+}
+
 // TestIndexEntriesByColumn_TagMatrix pins the verbose-text dedup
 // contract for [indexEntriesByColumn]:
 //

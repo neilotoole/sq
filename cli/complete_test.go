@@ -641,6 +641,12 @@ func TestCompleteFlagValues_afterPositional(t *testing.T) {
 			wantDirective: cobra.ShellCompDirectiveNoFileComp,
 		},
 		{
+			name:          "arg_colon_form_completes_query",
+			args:          []string{"--" + flag.Arg, "name:TOM", "@"},
+			wantContains:  []string{sakila.Pg},
+			wantDirective: cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace,
+		},
+		{
 			// The "=" form "--arg=NAME:VALUE" is a self-contained token, so the
 			// next word is a real query positional that must still complete (it
 			// is not the dangling VALUE slot of the space form).
@@ -855,6 +861,16 @@ func TestComplete_leadingQueryFlags(t *testing.T) {
 	got := testComplete(t, tr, "--json", "")
 	require.Contains(t, got.values, ".actor")
 	require.NotContains(t, got.values, "inspect")
+
+	// A binding before slq must leave the query and any unfinished
+	// binding after slq available for completion.
+	for _, value := range []string{"TOM", "ls"} {
+		got = testComplete(t, tr, "--arg", "first", value, "slq", "@")
+		require.Contains(t, got.values, sakila.SL3)
+		got = testComplete(t, tr, "--arg", "first", value, "slq", "--arg", "last", "")
+		require.Empty(t, got.values)
+		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+	}
 }
 
 // TestCompletionCmd_leadingFlags verifies that cobra's built-in "completion"

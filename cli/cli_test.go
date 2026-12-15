@@ -50,6 +50,69 @@ func TestConfigWriteOnFreshInstall(t *testing.T) {
 	require.Equal(t, "3m33s\n", buf.String())
 }
 
+// TestExecute_FlagArgBootstrap uses Execute because ExecuteWith receives
+// a run whose config has already been loaded.
+func TestExecute_FlagArgBootstrap(t *testing.T) {
+	t.Setenv(config.EnvarConfigDir, tu.TempDir(t))
+	t.Setenv(config.EnvarLogEnabled, "false")
+	logPath := filepath.Join(tu.TempDir(t), "sq.log")
+	t.Setenv(config.EnvarLogPath, logPath)
+	stdin, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stdin.Close()) })
+
+	// Only the explicitly selected config produces JSON.
+	cfgDir := tu.TempDir(t)
+	exec := func(t *testing.T, args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), stdin, &stdout, &stderr, args)
+		require.NoError(t, err, stderr.String())
+		return stdout.String()
+	}
+	exec(t, "--config", cfgDir, "config", "set", "format", "json")
+
+	for _, value := range []string{"--config", "--help", "--debug.pprof", "--log=true"} {
+		t.Run(value, func(t *testing.T) {
+			want := fmt.Sprintf(`[{"$name":%q}]`, value)
+			require.JSONEq(t, want, exec(t, "--config", cfgDir, "slq", "--arg", "name", value, "$name"))
+			require.JSONEq(t, want, exec(t, "--config", cfgDir, "--arg", "name", value, "$name"))
+			require.NoFileExists(t, logPath)
+		})
+	}
+
+	require.JSONEq(t, `[{"$name":"--"}]`, exec(t, "slq", "--arg", "name", "--", "--config", cfgDir, "$name"))
+
+	t.Run("config_after_invalid_key", func(t *testing.T) {
+		// A fallback config error must not hide the invalid key.
+		fallback := tu.TempDir(t)
+		t.Setenv(config.EnvarConfigDir, fallback)
+		require.NoError(t, os.WriteFile(filepath.Join(fallback, "sq.yml"), []byte("options: ["), 0o600))
+
+		for _, args := range [][]string{
+			{"--arg", "bad.key", "VALUE", "--config", cfgDir, ".data"},
+			{"slq", "--arg", "bad.key", "--log=true", "--config", cfgDir, "--arg", "other.key", "VALUE", "--", ".data"},
+		} {
+			var stdout, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), stdin, &stdout, &stderr, args)
+			require.ErrorContains(t, err, "invalid --arg key: bad.key")
+			require.JSONEq(t, `{"error":"invalid --arg key: bad.key"}`, stderr.String())
+			require.NoFileExists(t, logPath)
+		}
+	})
+}
+
+func TestCmdX(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("x"))
+	require.Contains(t, tr.OutString(), "Run hidden dev/test commands")
+
+	tr = testrun.New(context.Background(), t, nil)
+	require.ErrorContains(t, tr.Exec("x", "lock-configg"), `unknown command "lock-configg"`)
+}
+
 func TestSmoke(t *testing.T) {
 	t.Parallel()
 	// Execute a bunch of smoke test cases.

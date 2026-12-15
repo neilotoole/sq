@@ -102,20 +102,18 @@ func RenderFuncArg(rc *Context, node ast.Node) (string, error) {
 }
 
 // doFuncRowNum renders the rownum() function.
-func doFuncRowNum(rc *Context, fn *ast.FuncNode) (string, error) {
-	// It's not entirely clear that this "ORDER BY 1" mechanism
-	// is the correct approach, but it seems to work for SQLite and Postgres.
-	over, err := RowNumOver(rc, fn, "ORDER BY 1")
+func doFuncRowNum(rc *Context, _ *ast.FuncNode) (string, error) {
+	over, err := RowNumOver(rc, "ORDER BY 1")
 	if err != nil {
 		return "", err
 	}
 	return "(row_number() OVER (" + over + "))", nil
 }
 
-// RowNumOver returns the window for the rownum() function fn: the ORDER BY
-// of the query's order_by, or fallback if there's none. If the query reads
-// from a subquery, it's the query's ordering, SubqueryCols.RowNumOrder.
-func RowNumOver(rc *Context, fn *ast.FuncNode, fallback string) (string, error) {
+// RowNumOver returns the ORDER BY for this SELECT's rownum() window, or
+// fallback if the rows have no ordering. A SELECT that reads from a
+// subquery has its window order resolved in SubqueryCols.RowNumOrder.
+func RowNumOver(rc *Context, fallback string) (string, error) {
 	if sc := rc.SubqueryCols; sc != nil {
 		if sc.RowNumOrder == "" {
 			return fallback, nil
@@ -123,9 +121,7 @@ func RowNumOver(rc *Context, fn *ast.FuncNode, fallback string) (string, error) 
 		return sc.RowNumOrder, nil
 	}
 
-	a, _ := ast.NodeRoot(fn).(*ast.AST)
-	obNode := ast.FindFirstNode[*ast.OrderByNode](a)
-	if obNode == nil {
+	if rc.OrderBy == nil {
 		return fallback, nil
 	}
 
@@ -135,7 +131,7 @@ func RowNumOver(rc *Context, fn *ast.FuncNode, fallback string) (string, error) 
 		defer func() { rc.ColRefs = refs }()
 	}
 
-	clause, err := rc.Renderer.OrderBy(rc, obNode)
+	clause, err := rc.Renderer.OrderBy(rc, rc.OrderBy)
 	if err != nil || clause != "" {
 		return clause, err
 	}

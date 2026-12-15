@@ -235,17 +235,14 @@ func completeHandleOrGroup(cmd *cobra.Command, args []string, toComplete string)
 // completes the "table select" segment (that is, the @HANDLE.NAME)
 // segment.
 func completeSLQ(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	// Space-form --arg pairs ("--arg NAME VALUE") leave VALUE as a fake
-	// positional because preprocessFlagArgVars doesn't run during completion,
-	// so cobra treats the next word as a positional instead of the pair's
-	// VALUE. Count those fake positionals so we can skip them.
+	// completionArgs removes complete "--arg NAME VALUE" bindings before
+	// an explicit slq. For any remaining pairs, cobra takes NAME as the
+	// flag value and counts VALUE as a positional argument. Count those
+	// extra positionals so we can skip them.
 	//
-	// The "=" form ("--arg=NAME:VALUE") is consumed by pflag as a single token,
-	// so it contributes no fake positionals. We tell the two apart by ":": a
-	// joined NAME:VALUE always contains one, a dangling NAME never does. This
-	// assumes valid input (NAME is a bare identifier, per stringz.ValidIdent);
-	// malformed input like "--arg fo:o" or "--arg=foo" is misclassified, but
-	// such input is rejected at exec time, so the cost is only stray completion.
+	// For both "--arg NAME:VALUE" and "--arg=NAME:VALUE", pflag consumes
+	// the whole binding. A colon distinguishes these bindings from a bare
+	// NAME, which must be an identifier.
 	//
 	// Cobra traverses the arg list once per positional during completion (to
 	// check each intermediate word), and StringArray is cumulative, so vals may

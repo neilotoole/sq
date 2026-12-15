@@ -239,6 +239,39 @@ func TestWithPassword(t *testing.T) {
 	}
 }
 
+func TestAmbiguousUserinfo(t *testing.T) {
+	for _, loc := range []string{
+		"https://alice:1234/PasswordTail@host.csv",
+		"https://alice:1234/PasswordTail%40host.csv",
+		"https://alice:1234/PasswordTail?contact=team%40host",
+		"https://alice:1234/PasswordTail?contact=team@host",
+		"https://alice:pw@example.test:8443/report@home.csv?contact=team",
+		"https://alice:pw@example.test:8443/report.csv?contact=team#tail@host",
+		"postgres://alice:1234/PasswordTail#tail@db.test/sakila",
+	} {
+		require.True(t, location.HasAmbiguousUserinfo(loc))
+		require.Equal(t, "xxxxx", location.Short(loc))
+		require.Equal(t, "xxxxx", location.ShortLiteral(loc))
+		require.Equal(t, "xxxxx", location.Redact(loc))
+		require.Equal(t, "xxxxx", location.RedactLiteral(loc))
+	}
+
+	for _, loc := range []string{
+		"https://example.test/report@home.csv",
+		"https://[2001:db8::1]/report@home.csv",
+		"https://[2001:db8::1]:8443/report@home.csv",
+		"https://reader@[2001:db8::1]/report@home.csv",
+		"https://reader@[2001:db8::1]:8443/report@home.csv",
+		"https://alice:${file:/dir/pw}@example.test/report.csv",
+		"https://alice:pw@example.test:8443/report.csv?contact=team%40host",
+		"https://alice:pw@example.test:8443/report.csv?contact=team@host",
+	} {
+		require.False(t, location.HasAmbiguousUserinfo(loc), loc)
+		require.NotEqual(t, "xxxxx", location.Short(loc), loc)
+		require.NotEqual(t, "xxxxx", location.Redact(loc), loc)
+	}
+}
+
 func TestShort(t *testing.T) {
 	testCases := []struct {
 		loc  string

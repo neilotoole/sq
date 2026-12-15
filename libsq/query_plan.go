@@ -88,16 +88,15 @@ type planChunk struct {
 	// subquery's columns are looked up by their exact names.
 	projExact map[string]bool
 
-	// projSelf holds the names of the table's columns that the chunk's most
-	// recent projection selects under their own names, such as amount in
-	// ".amount, .customer_id:n". A column of a subquery that the chunk reads
-	// is one of them only if it holds the table's column of that name: see
-	// inputSelf. In
+	// projSelf maps each column selected under its own name to the name
+	// of its first copy. For ".actor_id:k, .actor_id" it maps actor_id to k.
+	// For a subquery, the input must already hold the table's column
+	// under that name (see inputSelf). In
 	//
 	//	.customer_id:amount, .amount:x | unique | .amount, .x | unique
 	//
 	// the second projection's amount is the customer's id.
-	projSelf map[string]bool
+	projSelf map[string]string
 
 	// inputNames holds the names, lowercased, of the columns that the chunk
 	// reads, if they're known: the chunk reads from a subquery whose
@@ -110,11 +109,9 @@ type planChunk struct {
 	// projExact.
 	inputExact map[string]bool
 
-	// inputSelf holds the names of the columns that the chunk reads, and
-	// that hold the table's column of that name, if a projection gave the
-	// chunk's input its columns: see projSelf. It's nil if the chunk reads a
-	// table's columns.
-	inputSelf map[string]bool
+	// inputSelf is projSelf of the projection that supplied the chunk's
+	// input columns. It's nil if the chunk reads a table's columns.
+	inputSelf map[string]string
 
 	// chainAliases holds the aliases, as projOwnAliases does, of the
 	// projections before the chunk's most recent one whose rows a later
@@ -255,7 +252,7 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 	if c.inputSelf != nil {
 		// The projection reads a subquery's columns, which hold the table's
 		// columns of their names only if the subquery kept those names.
-		maps.DeleteFunc(c.projSelf, func(name string, _ bool) bool { return !c.inputSelf[name] })
+		maps.DeleteFunc(c.projSelf, func(name, _ string) bool { return c.inputSelf[name] != name })
 	}
 	c.projCols = nil
 	c.projBinds = map[string]bool{}
@@ -326,16 +323,16 @@ func (c *planChunk) addProject(seg *ast.SegmentNode) {
 //
 //	.payment | .customer_id:amount, .amount:x | unique | .payment.amount
 func (c *planChunk) renames(name string) bool {
-	return c.innerJoins || c.has[segJoin] || (c.inputNames != nil && !c.inputSelf[name])
+	return c.innerJoins || c.has[segJoin] || (c.inputNames != nil && c.inputSelf[name] != name)
 }
 
-// selfNamedCols returns the names of the columns that the projection seg
-// selects under their own names: the first result column that selects the
-// column has no alias, or its alias is the column's name, and no other
-// result column has that name, in any case.
-func selfNamedCols(seg *ast.SegmentNode) map[string]bool {
+// selfNamedCols records the first output name for each source column also
+// selected under its own name. The renderer uses the first copy for a
+// qualified selector. A filter can read any unambiguous copy (see selectsOwn).
+func selfNamedCols(seg *ast.SegmentNode) map[string]string {
 	count := map[string]int{}
 	first := map[string]string{}
+	self := map[string]string{}
 	for _, child := range seg.Children() {
 		col, ok := child.(ast.ResultColumn)
 		if !ok {
@@ -350,17 +347,16 @@ func selfNamedCols(seg *ast.SegmentNode) map[string]bool {
 		if name != "" {
 			count[strings.ToLower(name)]++
 		}
-		if _, seen := first[src]; src != "" && !seen {
-			first[src] = name
+		if src == "" {
+			continue
+		}
+		setIfAbsent(first, src, name)
+		if src == name {
+			self[src] = first[src]
 		}
 	}
 
-	self := map[string]bool{}
-	for src, name := range first {
-		if src == name && count[strings.ToLower(name)] == 1 {
-			self[src] = true
-		}
-	}
+	maps.DeleteFunc(self, func(name, _ string) bool { return count[strings.ToLower(name)] > 1 })
 	return self
 }
 
@@ -543,11 +539,10 @@ func (c *planChunk) readsProjAlias(seg *ast.SegmentNode) bool {
 //
 //	join(.customer:c, ...) | .[0:3] | .c.first_name | .first_name
 //
-// reads the customer's first_name, whichever columns of that name the row
-// range's rows have. The database then has to accept that projection too,
-// which a query without the row range never renders. A projection that
-// refers to no other alias, and that reads a column which that projection
-// doesn't select, as
+// reads the customer's first_name. The spelling must match exactly.
+// With .FIRST_NAME instead, the later projection replaces .c.first_name
+// and the database resolves the bare name against the join. A projection
+// that refers to no other alias and reads a missing column, as
 //
 //	join(.customer:c, ...) | .[0:3] | .c.first_name | .actor_id, .first_name
 //
@@ -558,7 +553,7 @@ func (c *planChunk) readsProjAlias(seg *ast.SegmentNode) bool {
 //	join(.film_actor:f, ...) | .[0:3] | .a.first_name, .film_id | .first_name, .f.film_id
 //
 // since a join's rows hold a table's column only where the projection named
-// the table: see holdsTableCols.
+// the table: see exposesJoinCols.
 func (c *planChunk) replacedBy(seg *ast.SegmentNode) bool {
 	switch {
 	case readsManyRows(seg):
@@ -566,23 +561,27 @@ func (c *planChunk) replacedBy(seg *ast.SegmentNode) bool {
 	case !c.readsProjAlias(seg):
 		return true
 	default:
-		return !refersToAny(seg, c.projOwnAliases) && (!c.keeps(seg) || !c.holdsTableCols(seg))
+		return !refersToAny(seg, c.projOwnAliases) && (!c.keeps(seg) || !c.exposesJoinCols(seg))
 	}
 }
 
-// holdsTableCols returns true if the rows of c's projection, read as a
-// subquery, hold each column that seg names with its table. The rows of a
-// SELECT that joins hold a table's column only where the projection selected
-// it with that table, as it's written: a column that it selected without one
-// could be any table's (see render.SubqueryCols). The rows of any other
-// SELECT hold each column that the projection keeps: see keeps.
-func (c *planChunk) holdsTableCols(seg *ast.SegmentNode) bool {
+// exposesJoinCols checks whether seg can read the join's projection as a
+// subquery. Bare names must match the exposed names exactly. For example,
+// .fa.film_id:x exposes .x and .fa.film_id, but not .film_id. A qualified
+// selector must match the table as well (see render.SubqueryCols).
+func (c *planChunk) exposesJoinCols(seg *ast.SegmentNode) bool {
 	if !c.has[segJoin] {
 		return true
 	}
 
 	holds := true
 	_ = ast.NewWalker(seg).
+		AddVisitor(reflect.TypeFor[*ast.ColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
+			if c.projExact != nil && !c.projExact[n.(*ast.ColSelectorNode).ColName()] {
+				holds = false
+			}
+			return nil
+		}).
 		AddVisitor(reflect.TypeFor[*ast.TblColSelectorNode](), func(_ *ast.Walker, n ast.Node) error {
 			sel := n.(*ast.TblColSelectorNode)
 			if !slices.ContainsFunc(c.projCols, func(pc keptCol) bool {
@@ -654,38 +653,30 @@ func (c *planChunk) misreadsRanged(seg *ast.SegmentNode) bool {
 		(!ranged.projPlain || !ranged.keeps(seg) || refersToAny(seg, ranged.projAliases))
 }
 
-// dropProjectionsAfterRange removes the projections that c holds after its
-// row range, if nothing else follows the range, and returns true if it
-// removed any: c is then as it was when the range was added. A projection
-// that directly follows those replaces them, as columns that directly follow
-// other columns always have (see replacedBy). So the query is planned as it
-// is without them: the projection shares c's SELECT if it can, and otherwise
-// reads the range's rows as a subquery (see accepts), which have the columns
-// that the range took them with, and not those of a projection that it
-// replaces. In
+// dropProjectionsAfterRange restores the chunk to its state at the row
+// range if seg replaces every projection since then. In
 //
 //	join(.customer, .customer_id) | .customer.store_id, .payment.payment_id | .[0:3] | .payment_id | .store_id
 //
 // the last projection reads the range's store_id, the customer's.
-func (c *planChunk) dropProjectionsAfterRange() bool {
+func (c *planChunk) dropProjectionsAfterRange(seg *ast.SegmentNode) {
 	if c.beforeRange == nil {
-		return false
+		return
 	}
 
 	at := len(c.beforeRange.segs) // The index of the row range.
-	if len(c.segs) < at+2 {
-		return false
+	if len(c.segs) < at+2 || !c.replacesAll(seg) {
+		return
 	}
-	for _, seg := range c.segs[at+1:] {
-		if classifySegment(seg) != segProject {
-			return false
+	for _, prev := range c.segs[at+1:] {
+		if classifySegment(prev) != segProject {
+			return
 		}
 	}
 
 	rng, before := c.segs[at], *c.beforeRange
 	*c = before
 	c.add(rng, segRange)
-	return true
 }
 
 // readsManyRows returns true if node, a projection or one of its columns,
@@ -979,14 +970,14 @@ func planQuery(a *ast.AST) ([]*ast.AST, error) {
 			cur = chunks[len(chunks)-1]
 		}
 
+		// Drop superseded projections even when seg fits in the same SELECT.
+		// Otherwise checkJoin would validate columns the query never reads.
+		if kind == segProject {
+			cur.dropProjectionsAfterRange(seg)
+		}
 		if !cur.accepts(seg, kind) || (kind == segJoin && cur.joinReadsOrdered(projectionAfterJoin(segs, i))) {
-			// A projection that replaces the ones after cur's row range is
-			// placed as it is without them.
-			replaces := kind == segProject && cur.replacesAll(seg) && cur.dropProjectionsAfterRange()
-			if !replaces || !cur.accepts(seg, kind) {
-				cur = newPlanChunk(chunks)
-				chunks = append(chunks, cur)
-			}
+			cur = newPlanChunk(chunks)
+			chunks = append(chunks, cur)
 		}
 
 		if kind == segProject {
@@ -1308,9 +1299,10 @@ func (c *planChunk) joinNames(name string, groupKey, reader bool) (isAlias, alia
 // selectsOwn returns true if sel, a selector that names its table, is known
 // to select the subquery's column of its name: the subquery reads one table,
 // whose column of that name it holds under that name, and c doesn't join
-// the table that sel names.
+// the table that sel names. An earlier aliased copy of the same column
+// has the same value, so it doesn't make a filter ambiguous.
 func (c *planChunk) selectsOwn(sel *ast.TblColSelectorNode) bool {
-	return !c.innerJoins && c.inputSelf[sel.ColName()] && !c.joinsTable(sel.TblName())
+	return !c.innerJoins && c.inputSelf[sel.ColName()] != "" && !c.joinsTable(sel.TblName())
 }
 
 // joinsTable returns true if a join in c joins a table of the name tbl, or
