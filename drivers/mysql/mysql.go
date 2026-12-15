@@ -148,6 +148,7 @@ func placeholders(numCols, numRows int) string {
 // Renderer implements driver.SQLDriver.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
+	r.QuoteString = quoteString
 	r.FunctionNames[ast.FuncNameSchema] = "DATABASE"
 	// avg() returns a portable float64 instead of MySQL's native DECIMAL
 	// (which sq surfaces as a decimal.Decimal). See issue #594. The cast is

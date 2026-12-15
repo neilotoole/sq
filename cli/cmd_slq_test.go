@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
@@ -515,6 +516,143 @@ func TestCmdSLQ_FlagArgForms(t *testing.T) {
 			require.Equal(t, [][]string{{"T:OM"}}, tr.BindCSV())
 		})
 	}
+}
+
+func TestCmdSLQ_StringLiteralAndArg(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range sakila.SQLAll() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle)
+			const name = `O'Neil's "notes"`
+			const path = `\\server\books\café\`
+			const mixed = `C:\books\'Summer Notes'`
+			query := src.Handle + `.actor | .[0] | ` +
+				stringz.EncodeStringLiteral(name) + `:literal_name, ` +
+				stringz.EncodeStringLiteral(path) + `:literal_path, ` +
+				stringz.EncodeStringLiteral(mixed) + `:literal_mixed, ` +
+				`$name:arg_name, $path:arg_path, $mixed:arg_mixed`
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec("--csv", "--no-header", "--arg", "name", name,
+				"--arg", "path", path, "--arg", "mixed", mixed, query))
+			require.Equal(t, [][]string{{name, path, mixed, name, path, mixed}}, tr.BindCSV())
+		})
+	}
+}
+
+func TestCmdSLQ_StringComparison(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria, sakila.CH} {
+		t.Run(handle, func(t *testing.T) {
+			th, src, drvr, _, db := testh.NewWith(t, handle)
+			ctx := th.Context
+			// Keep the temporary fixture and all comparisons on the same session.
+			conn, err := db.Conn(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+
+			tbl := stringz.UniqSuffix("test_slq_string")
+			const path = `C:\Books\'Café Notes'`
+			const other = `C:\Books\Other`
+			value := path
+			ddl := "CREATE TEMPORARY TABLE " + tbl + " (path String) ENGINE = Memory"
+			args := []any{path, other}
+			filter := ""
+			if src.Type == drivertype.MySQL {
+				ddl = "CREATE TEMPORARY TABLE " + tbl + " (" +
+					"path VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, " +
+					"path_bin VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin) ENGINE = MEMORY"
+				value = strings.ToLower(path)
+				args = []any{path, path, other, other}
+				// The differently cased value must obey each column's collation.
+				filter = ` && .path_bin != $path`
+			}
+			_, err = conn.ExecContext(ctx, ddl)
+			require.NoError(t, err)
+			placeholders := drvr.Dialect().Placeholders(len(args)/2, 2)
+			_, err = conn.ExecContext(ctx, "INSERT INTO "+tbl+" VALUES "+placeholders, args...)
+			require.NoError(t, err)
+
+			query := src.Handle + "." + tbl + ` | where(.path == ` +
+				stringz.EncodeStringLiteral(value) + ` && .path == $path` + filter + `) | .path`
+			tr := testrun.New(ctx, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "path", value, query))
+			var rendered output.SQLPayload
+			tr.Bind(&rendered)
+
+			check := func(t *testing.T) {
+				t.Helper()
+				rows, err := conn.QueryContext(ctx, rendered.SQL)
+				require.NoError(t, err)
+				paths, err := sqlz.RowsScanColumn[string](ctx, rows)
+				require.NoError(t, err)
+				require.Equal(t, []string{path}, paths)
+			}
+			if src.Type != drivertype.MySQL {
+				check(t)
+				return
+			}
+
+			literalQuery := src.Handle + "." + tbl + ` | .[0] | ("C:\\Books" == $path):same`
+			require.NoError(t, tr.Reset().Exec("--render-sql", "--json", "--arg", "path", `c:\books`, literalQuery))
+			var literalComparison output.SQLPayload
+			tr.Bind(&literalComparison)
+
+			for _, mode := range []struct{ name, value string }{
+				{"backslash_escapes", ""},
+				{"no_backslash_escapes", "NO_BACKSLASH_ESCAPES"},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					_, err := conn.ExecContext(ctx, "SET SESSION sql_mode = ?", mode.value)
+					require.NoError(t, err)
+					for _, collation := range []string{"utf8mb4_bin", "utf8mb4_unicode_ci"} {
+						t.Run(collation, func(t *testing.T) {
+							_, err := conn.ExecContext(ctx, "SET SESSION collation_connection = ?", collation)
+							require.NoError(t, err)
+							var sqlMode, connCollation string
+							require.NoError(t, conn.QueryRowContext(ctx,
+								"SELECT @@SESSION.sql_mode, @@SESSION.collation_connection").Scan(&sqlMode, &connCollation))
+							require.Equal(t, mode.value, sqlMode)
+							require.Equal(t, collation, connCollation)
+
+							var same bool
+							require.NoError(t, conn.QueryRowContext(ctx, literalComparison.SQL).Scan(&same))
+							require.Equal(t, collation == "utf8mb4_unicode_ci", same)
+							check(t)
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCmdSLQ_StringLiteralAndArg_MariaDBEmptyStringIsNull(t *testing.T) {
+	th, src, _, _, db := testh.NewWith(t, sakila.Maria)
+	if !th.DBSemverAtLeast(sakila.Maria, "v10.3.3") {
+		t.Skip("EMPTY_STRING_IS_NULL requires MariaDB 10.3.3 or later")
+	}
+	ctx := th.Context
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, "SET SESSION sql_mode = 'EMPTY_STRING_IS_NULL,NO_BACKSLASH_ESCAPES'")
+	require.NoError(t, err)
+	var emptyIsNull bool
+	require.NoError(t, conn.QueryRowContext(ctx, "SELECT '' IS NULL").Scan(&emptyIsNull))
+	require.True(t, emptyIsNull)
+
+	const path = `\\server\books\\`
+	query := src.Handle + `.actor | .[0] | ` + stringz.EncodeStringLiteral(path) + `:literal_path, $path:arg_path`
+	tr := testrun.New(ctx, t, nil).Add(*src).Hush()
+	require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "path", path, query))
+	var rendered output.SQLPayload
+	tr.Bind(&rendered)
+	var got [2]string
+	require.NoError(t, conn.QueryRowContext(ctx, rendered.SQL).Scan(&got[0], &got[1]))
+	require.Equal(t, [2]string{path, path}, got)
 }
 
 func TestCmdSLQ_FlagArgAfterDoubleDash(t *testing.T) {
