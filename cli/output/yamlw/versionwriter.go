@@ -14,7 +14,7 @@ var _ output.VersionWriter = (*versionWriter)(nil)
 
 // versionWriter implements output.VersionWriter for JSON.
 type versionWriter struct {
-	p   printer.Printer
+	p   *printer.Printer
 	out io.Writer
 	pr  *output.Printing
 }
