@@ -923,9 +923,10 @@ func redactRaw(loc string, sentinels []string) string {
 	scheme, rest, hasColon := strings.Cut(loc, ":")
 	fileDB := hasColon && isFileDBScheme(scheme)
 	bareFileDB := fileDB && !strings.HasPrefix(rest, "//")
-	// A file DB scheme followed by a drive root identifies an opaque path.
-	// Other bare file DB schemes can also be native MySQL usernames.
-	if bareFileDB && windowsDriveRoot.MatchString(rest) {
+	// A drive root or dot-relative prefix after a file DB scheme identifies
+	// an opaque path. Otherwise a bare file DB scheme can also be a native
+	// MySQL username.
+	if bareFileDB && (windowsDriveRoot.MatchString(rest) || hasDotRelativePrefix(rest)) {
 		return maskSecretQueryParams(loc, sentinels)
 	}
 	if !hasURLScheme(loc) {
@@ -1029,6 +1030,12 @@ var mysqlDSNTransport = regexp.MustCompile(`^(?:tcp|unix|(?:tcp[46]?|unix)\(.*\)
 // windowsDriveRoot matches a Windows drive root on any host OS.
 var windowsDriveRoot = regexp.MustCompile(`^[a-zA-Z]:[/\\]`)
 
+// hasDotRelativePrefix recognizes explicit relative paths on any host OS.
+func hasDotRelativePrefix(loc string) bool {
+	return strings.HasPrefix(loc, "./") || strings.HasPrefix(loc, "../") ||
+		strings.HasPrefix(loc, `.\`) || strings.HasPrefix(loc, `..\`)
+}
+
 // redactSchemelessDSN handles native MySQL syntax and overlapping keyword
 // DSNs. In native MySQL syntax, the last slash introduces the database
 // name and the last '@' before it ends userinfo. The query starts after
@@ -1054,10 +1061,9 @@ func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
 	if windowsDriveRoot.MatchString(loc) && (!strings.HasSuffix(addr, ")") || strings.HasSuffix(addr, "()")) {
 		return "", false
 	}
-	// When a leading assignment also looks like a username, recognized
-	// secret fields take precedence. Keep the field boundaries even if
-	// a server's port separator also looks like a password separator.
-	if hasKeywordDSNSecret(loc[:at], len(user)) {
+	// Preserve keyword field boundaries even if a server's port
+	// separator also looks like a password separator.
+	if hasKeywordDSNFields(loc[:at], len(user)) {
 		spans := slices.DeleteFunc(redactRawUserinfoSpans(loc), func(span [2]int) bool {
 			return span[0] == len(user)+1
 		})
@@ -1073,28 +1079,25 @@ func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
 	return redacted, true
 }
 
-// hasKeywordDSNSecret reports whether a native-looking userinfo starts
-// with an assignment and contains a recognizable secret field. After
-// the colon, broader secret keys require a semicolon field boundary.
-// A question mark or ampersand can be part of the native password.
-func hasKeywordDSNSecret(userinfo string, colon int) bool {
+// hasKeywordDSNFields distinguishes keyword DSNs from native MySQL
+// userinfo. An equals sign alone can be part of a username. A
+// semicolon-delimited assignment or a secret assignment before the
+// username's colon gives the keyword syntax precedence.
+func hasKeywordDSNFields(userinfo string, colon int) bool {
 	if !strings.Contains(userinfo[:colon], "=") {
 		return false
 	}
 	if len(redactKeywordValueSpans(userinfo[:colon+1], 0, nil)) > 0 {
 		return true
 	}
-	_, fields, _ := strings.Cut(userinfo[colon+1:], ";")
+	_, fields, _ := strings.Cut(userinfo, ";")
 	if redactRawDSNPw.MatchString(fields) {
 		return true
 	}
 	for field := range strings.SplitSeq(fields, ";") {
-		key, value, _ := strings.Cut(field, "=")
+		key, _, assigned := strings.Cut(field, "=")
 		key = strings.TrimSpace(key)
-		if decoded, err := url.QueryUnescape(key); err == nil {
-			key = decoded
-		}
-		if value != "" && IsSecretQueryParam(key) {
+		if assigned && key != "" && !strings.ContainsAny(key, `:/\?#@&`) {
 			return true
 		}
 	}
@@ -1178,15 +1181,13 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 		}
 		base := loc[:pathEnd]
 		assignmentStart := 0
-		if sep := strings.IndexAny(base, `/\`); sep > 0 {
-			// Dot-prefixed paths can contain connection string delimiters.
-			// Otherwise require a separator before the first assignment
-			// and no DSN delimiters. In either case scan the query suffix.
-			first := base[:sep]
-			if first == "." || first == ".." ||
-				(strings.IndexByte(base, '=') > sep && !strings.ContainsAny(base, ":;&")) {
-				assignmentStart = pathEnd
-			}
+		// Dot-prefixed paths can contain connection string delimiters.
+		// Otherwise require a separator before the first assignment
+		// and no DSN delimiters. In either case scan the query suffix.
+		sep := strings.IndexAny(base, `/\`)
+		if hasDotRelativePrefix(base) ||
+			(sep > 0 && strings.IndexByte(base, '=') > sep && !strings.ContainsAny(base, ":;&")) {
+			assignmentStart = pathEnd
 		}
 		spans = append(spans, redactKeywordValueSpans(loc[assignmentStart:], assignmentStart, sentinels)...)
 		return maskSpans(loc, spans)

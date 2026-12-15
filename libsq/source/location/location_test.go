@@ -953,6 +953,10 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 			want: "app=reader:xxxxx@tcp/db",
 		},
 		{
+			loc:  "app=reader:synthetic/part;more@tcp/db",
+			want: "app=reader:xxxxx@tcp/db",
+		},
+		{
 			loc:  "alice:synthetic/part@unix/db",
 			want: "alice:xxxxx@unix/db",
 		},
@@ -987,7 +991,7 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 	}
 }
 
-func TestRedact_RelativeFilename(t *testing.T) {
+func TestRedact_NoFileIO(t *testing.T) {
 	t.Chdir(tu.TempDir(t))
 	stat, openFile := dburl.Stat, dburl.OpenFile
 	t.Cleanup(func() { dburl.Stat, dburl.OpenFile = stat, openFile })
@@ -1006,6 +1010,11 @@ func TestRedact_RelativeFilename(t *testing.T) {
 	require.NoError(t, os.WriteFile(name, []byte("SQLite format 3\x00"), 0o600))
 	require.Equal(t, name, location.Redact(name))
 	require.Equal(t, name, location.RedactLiteral(name))
+
+	// Building a socket DSN can also stat paths, even with an explicit scheme.
+	const socket = "mysql+unix:///tmp/mysql.sock/app"
+	require.Equal(t, socket, location.Redact(socket))
+	require.Equal(t, socket, location.RedactLiteral(socket))
 }
 
 func TestRedact_BareSQLitePath(t *testing.T) {
@@ -1077,6 +1086,16 @@ func TestRedact_LocationForms(t *testing.T) {
 			want: "Server=db.example:3306;Token=xxxxx",
 		},
 		{
+			name: "passwordless keyword DSN",
+			loc:  "Server=db.example:3306;Application Name=reports/client@tcp/v2",
+			want: "Server=db.example:3306;Application Name=reports/client@tcp/v2",
+		},
+		{
+			name: "keyword DSN with an empty field",
+			loc:  "Server=db.example:3306;Application Name=@tcp/v2",
+			want: "Server=db.example:3306;Application Name=@tcp/v2",
+		},
+		{
 			name: "Windows drive path",
 			loc:  "C:/exports/actor@tcp/report.csv?token=sample",
 			want: "C:/exports/actor@tcp/report.csv?token=xxxxx",
@@ -1095,6 +1114,16 @@ func TestRedact_LocationForms(t *testing.T) {
 			name: "bare SQLite Windows drive path with a transport-shaped directory",
 			loc:  "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=sample",
 			want: "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=xxxxx",
+		},
+		{
+			name: "bare SQLite dot-relative path",
+			loc:  "sqlite3:./exports/actor@tcp(backup)/report.db",
+			want: "sqlite3:./exports/actor@tcp(backup)/report.db",
+		},
+		{
+			name: "bare SQLite parent-relative path",
+			loc:  `sqlite3:..\exports/actor@tcp(backup)/report.db?_auth_pass=sample`,
+			want: `sqlite3:..\exports/actor@tcp(backup)/report.db?_auth_pass=xxxxx`,
 		},
 		{
 			name: "bare SQLite filename",
