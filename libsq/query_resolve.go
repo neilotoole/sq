@@ -308,7 +308,11 @@ func (r *resolver) groupKeyInput(key ast.Node) (inputCol, bool) {
 		return ref.input, true
 	case refResult:
 		return r.inputOfResult(ref.result)
-	case refUnknown, refName:
+	case refName:
+		if r.groupInputs[sel.ColName()] {
+			return r.loneInputCol(sel.ColName())
+		}
+	case refUnknown:
 	}
 
 	for i, col := range r.qm.Cols {
@@ -548,7 +552,13 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 
 	// On a direct Oracle table the input column takes precedence in
 	// both clauses, even when the projection gives an alias the same name.
-	if having && (beforeProj || result < 0 || r.expandGroupAliases && r.sc == nil) {
+	directGroup := r.expandGroupAliases && r.sc == nil
+	if having && (beforeProj || result < 0 || directGroup) {
+		// The GROUP BY may name the input by another alias, as in
+		// ".staff_id:k, count:staff_id | group_by(.k) | having(.staff_id == 2)".
+		if directGroup && known && r.groupsBy(col) {
+			return colRef{kind: refInput, input: col}
+		}
 		if ref, isKey := r.havingKeyRef(name); isKey {
 			return ref
 		}

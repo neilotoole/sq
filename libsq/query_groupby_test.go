@@ -33,9 +33,13 @@ func TestOracleGroupInputs(t *testing.T) {
 	t.Run("having filters the grouped input", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)
-		for _, projection := range []string{"0:staff_id", ".staff_id-10:staff_id", "count:staff_id"} {
-			query := src.Handle + ".payment | " + projection + ", count:n" +
-				" | group_by(.staff_id) | having(.staff_id == 2)"
+		for _, grouping := range []string{
+			"0:staff_id, count:n | group_by(.staff_id)",
+			".staff_id-10:staff_id, count:n | group_by(.staff_id)",
+			"count:staff_id, count:n | group_by(.staff_id)",
+			".staff_id:k, count:staff_id | group_by(.k)",
+		} {
+			query := src.Handle + ".payment | " + grouping + " | having(.staff_id == 2)"
 			sink, err := th.QuerySLQ(query, nil)
 			require.NoError(t, err, query)
 			require.Len(t, sink.Recs, 1, query)
@@ -100,7 +104,7 @@ func TestOracleGroupInputs(t *testing.T) {
 		require.ErrorContains(t, err, "no --arg value found for query variable $missing")
 	})
 
-	t.Run("preview and execute before view exists", func(t *testing.T) {
+	t.Run("preview and execute with view setup", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)
 		// A separate lookup on the pool would wait for the connection
@@ -122,7 +126,7 @@ func TestOracleGroupInputs(t *testing.T) {
 		qc := &libsq.QueryContext{
 			Collection:   th.NewCollection(sakila.Ora),
 			Grips:        th.Grips(),
-			PreExecStmts: []string{"CREATE VIEW " + view + " AS SELECT actor_id AS g FROM actor"},
+			PreExecStmts: []string{"CREATE OR REPLACE VIEW " + view + " AS SELECT actor_id AS g FROM actor"},
 		}
 		query := src.Handle + "." + view + " | group_by(.g) | 1:g, count:n"
 		preview, err := libsq.SLQ2SQL(th.Context, qc, query)
@@ -133,11 +137,26 @@ func TestOracleGroupInputs(t *testing.T) {
 		// still report the missing view.
 		withoutSetup := *qc
 		withoutSetup.PreExecStmts = nil
+		preview, err = libsq.SLQ2SQL(th.Context, &withoutSetup, query)
+		require.NoError(t, err)
+		require.Contains(t, preview.SQL, `GROUP BY "G"`)
 		_, err = execSLQ(th, &withoutSetup, query)
 		require.Error(t, err)
 		require.True(t, orshared.IsErrTableNotExist(err), "%v", err)
 
 		sink, err := execSLQ(th, qc, query)
+		require.NoError(t, err)
+		require.Len(t, sink.Recs, sakila.TblActorCount)
+
+		// A preview with setup must not bind to a stale view definition.
+		th.ExecSQL(src, "CREATE OR REPLACE VIEW "+view+" AS SELECT actor_id FROM actor")
+		preview, err = libsq.SLQ2SQL(th.Context, qc, query)
+		require.NoError(t, err)
+		require.Contains(t, preview.SQL, `GROUP BY "G"`)
+		preview, err = libsq.SLQ2SQL(th.Context, &withoutSetup, query)
+		require.NoError(t, err)
+		require.NotContains(t, preview.SQL, "GROUP BY")
+		sink, err = execSLQ(th, qc, query)
 		require.NoError(t, err)
 		require.Len(t, sink.Recs, sakila.TblActorCount)
 	})

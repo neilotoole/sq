@@ -242,22 +242,22 @@ func CheckSLQ(ctx context.Context, qc *QueryContext, query string) error {
 // round-trip; for document sources, may ingest the file into the
 // scratch DB) so the target dialect can be determined. The rendered
 // query SQL itself is not executed and no result records are read.
-// If a table is missing, ambiguous Oracle group keys retain their
-// names until execution can determine whether they name input columns.
+// If a table is missing or setup statements may change it, ambiguous
+// Oracle group keys retain their names until execution can bind them.
 func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult, error) {
 	p, err := newPipeline(ctx, qc, query)
 	if err != nil {
 		return nil, err
 	}
 
-	if p.renderOnConn != nil {
-		// Rendering alone must not run the caller's setup statements.
+	// A preview cannot run setup or rely on the current definition of
+	// a view that setup might replace.
+	if p.renderOnConn != nil && len(qc.PreExecStmts) == 0 && len(qc.TxStmts) == 0 {
 		db, err := p.targetGrip.DB(ctx)
 		if err != nil {
 			return nil, err
 		}
-		// Setup may create the table. In that case keep the validated
-		// SQL with unresolved keys instead of guessing which are aliases.
+		// Keep the validated SQL with unresolved keys for a missing table.
 		if sqlText, bindErr := p.renderOnConn(db); bindErr == nil {
 			p.targetSQL = sqlText
 		} else if _, missing := errors.AsType[*driver.NotExistError](bindErr); !missing {
