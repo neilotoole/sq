@@ -1831,6 +1831,27 @@ func TestConfirmNotExist_catalogUnsupported(t *testing.T) {
 	require.Contains(t, err.Error(), "can be queried")
 }
 
+// TestConfirmNotExist_catalogWithoutSchema verifies that ConfirmNotExist
+// leaves a catalog override out of the table name when there's no schema
+// override, as a query against the source does, on a driver whose SQL can
+// qualify a name with a catalog. See #1769.
+func TestConfirmNotExist_catalogWithoutSchema(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.Duck).Clone()
+	src.Catalog = "fake_catalog"
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
+	err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+	require.Error(t, err)
+	require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+	require.Contains(t, err.Error(), "can be queried")
+}
+
 // TestSQLDriver_TableMetadata_CatalogIgnored verifies that, on ClickHouse,
 // whose SQL can't qualify a table name with a catalog, TableMetadata and a
 // query agree that a table outside the source's database doesn't exist, when

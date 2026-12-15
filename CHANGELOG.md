@@ -412,6 +412,12 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   from the schema named by the catalog. On those drivers, the catalog no longer appears in table
   names. On ClickHouse, a `catalog` that named a database other than the source's no longer selects
   that database; use `--src.schema` instead.
+- [#1769], [#1695]: On Postgres and SQL Server, a source with a `catalog` in its config but no
+  `schema` couldn't be queried: SLQ rendered each table as `"sakila"."actor"`, which those databases
+  read as schema `sakila`. On SQL Server, `--src.schema 'sakila.'` failed the same way. The catalog
+  now qualifies a table name only together with a schema; the drivers already connect to the
+  database the catalog names. On DuckDB, whose source has only its own database, a catalog without
+  a schema is now ignored.
 - [#1643]: Two `sq` commands running at the same time with the same config shared a temp dir, and
   the first to exit deleted it, so the other could fail with `no such file or directory`, for
   example in a cross-source join. Each `sq` process now uses its own temp dir.
@@ -2710,6 +2716,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1685]: https://github.com/neilotoole/sq/pull/1685
 [#1686]: https://github.com/neilotoole/sq/issues/1686
 [#1691]: https://github.com/neilotoole/sq/issues/1691
+[#1695]: https://github.com/neilotoole/sq/issues/1695
 [#1699]: https://github.com/neilotoole/sq/issues/1699
 [#1701]: https://github.com/neilotoole/sq/issues/1701
 [#1703]: https://github.com/neilotoole/sq/issues/1703
@@ -2720,6 +2727,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
+[#1769]: https://github.com/neilotoole/sq/issues/1769
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
 [#1777]: https://github.com/neilotoole/sq/issues/1777

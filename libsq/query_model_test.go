@@ -42,6 +42,30 @@ func TestSLQ2SQL_source_catalog(t *testing.T) {
 			schema:  "main",
 			wantSQL: `SELECT * FROM "fake_catalog"."main"."actor"`,
 		},
+		// A catalog without a schema is left out, as a two-part name is
+		// SCHEMA.TABLE on Postgres and SQL Server. Those drivers connect to
+		// the database the catalog names. See #1769 and #1695.
+		{
+			handle:  sakila.Duck,
+			catalog: "fake_catalog",
+			wantSQL: `SELECT * FROM "actor"`,
+		},
+		{
+			handle:  sakila.Pg,
+			catalog: "sakila",
+			wantSQL: `SELECT * FROM "actor"`,
+		},
+		{
+			handle:  sakila.Pg,
+			catalog: "sakila",
+			schema:  "public",
+			wantSQL: `SELECT * FROM "sakila"."public"."actor"`,
+		},
+		{
+			handle:  sakila.MS,
+			catalog: "sakila",
+			wantSQL: `SELECT * FROM "actor"`,
+		},
 	}
 
 	for _, tc := range testCases {
