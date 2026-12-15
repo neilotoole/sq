@@ -253,13 +253,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 				newSearchPath += ", " + oldSearchPath
 			}
 
-			log.Debug("Setting default schema (search_path) on Postgres DB connection",
-				lga.Src, src,
-				lga.Conn, location.Redact(poolCfg.ConnString()),
-				lga.Catalog, src.Catalog,
-				lga.Schema, src.Schema,
-				lga.Old, oldSearchPath,
-				lga.New, newSearchPath)
+			logSearchPathChange(log, src, poolCfg.ConnString(), oldSearchPath, newSearchPath)
 
 			_, err = conn.Exec(ctx, "SET search_path TO "+newSearchPath)
 			return errw(err)
@@ -272,6 +266,16 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
+}
+
+func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
+	log.Debug("Setting default schema (search_path) on Postgres DB connection",
+		lga.Src, src,
+		lga.Conn, location.RedactLiteral(connString),
+		lga.Catalog, src.Catalog,
+		lga.Schema, src.Schema,
+		lga.Old, oldSearchPath,
+		lga.New, newSearchPath)
 }
 
 // ValidateSource implements driver.Driver.

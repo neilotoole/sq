@@ -80,10 +80,9 @@ type Source struct { //nolint:govet // field alignment
 
 	// SecretsResolved indicates that Location holds resolved literal
 	// bytes rather than a placeholder template, mirroring
-	// [source.Source.SecretsResolved]. Drivers leave it false; the CLI
-	// inspect path sets it from the source so the --expand writer
-	// decorator can skip re-expanding an already-resolved location
-	// (which would double-unescape "$$"). Never persisted or serialized.
+	// [source.Source.SecretsResolved]. The metadata cache and the CLI
+	// inspect path carry it over from the source whose Location is used,
+	// for redaction and to prevent re-expansion. Never persisted or serialized.
 	SecretsResolved bool `json:"-" yaml:"-"`
 }
 

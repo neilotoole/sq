@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
 // Export for testing.
@@ -19,6 +22,25 @@ var (
 	StableReadSetting     = stableReadSetting
 	WithEmptySearchPath   = withEmptySearchPath
 )
+
+func TestLogSearchPathChange_RedactsLiteralPassword(t *testing.T) {
+	const password = "${env:SYNTHETIC_PG_PASSWORD}"
+	src := &source.Source{
+		Location:        "postgres://alice@localhost/db?password=" + password,
+		Schema:          "reports",
+		SecretsResolved: true,
+	}
+	poolCfg, err := getPoolConfig(src, false)
+	require.NoError(t, err)
+	require.Equal(t, password, poolCfg.ConnConfig.Password)
+
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logSearchPathChange(log, src, poolCfg.ConnString(), "public", `"reports", public`)
+
+	require.NotContains(t, logs.String(), "SYNTHETIC_PG_PASSWORD")
+	require.Contains(t, logs.String(), `conn="postgres://alice@localhost/db?password=xxxxx"`)
+}
 
 func TestPlaceholders(t *testing.T) {
 	testCases := []struct {
