@@ -193,6 +193,11 @@ validate a result or browse the [schema catalog](/docs/jsonschema#schema-catalog
 
 ![sq query --jsonl](sq_query_jsonl.png)
 
+JSON has no literal for `NaN` or infinity, so `json`, `jsona` and `jsonl` write a
+floating-point `NaN`, `+Inf` or `-Inf` value as `null`, as JavaScript's `JSON.stringify`
+does. The output always parses as strict JSON. A text value such as `"NaN"` is written
+unchanged.
+
 <a id="tsv" />
 
 <a id="csv" />
