@@ -550,15 +550,7 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 	col, known := r.inputColOf(sel)
 	result := r.resultNamed(name)
 
-	// On a direct Oracle table the input column takes precedence in
-	// both clauses, even when the projection gives an alias the same name.
-	directGroup := r.expandGroupAliases && r.sc == nil
-	if having && (beforeProj || result < 0 || directGroup) {
-		// The GROUP BY may name the input by another alias, as in
-		// ".staff_id:k, count:staff_id | group_by(.k) | having(.staff_id == 2)".
-		if directGroup && known && r.groupsBy(col) {
-			return colRef{kind: refInput, input: col}
-		}
+	if having && (beforeProj || result < 0) {
 		if ref, isKey := r.havingKeyRef(name); isKey {
 			return ref
 		}
@@ -593,6 +585,70 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 	default:
 		return colRef{}
 	}
+}
+
+// havingRef gives a direct Oracle table's grouped inputs precedence over
+// projection aliases. Compare the identifiers as the driver renders them:
+// .staff_id and .STAFF_ID both name "STAFF_ID" on Oracle.
+func (r *resolver) havingRef(sel *ast.ColSelectorNode, enquote func(string) string) colRef {
+	if !r.expandGroupAliases || r.sc != nil || r.qm.GroupBy == nil {
+		return r.groupRef(sel, r.qm.havingBeforeProj, true)
+	}
+
+	name := enquote(sel.ColName())
+	var match colRef
+	for _, key := range r.qm.GroupBy.Children() {
+		for _, col := range r.groupingColumns(key) {
+			if enquote(selectorColName(col)) != name {
+				continue
+			}
+			input, known := r.inputColOf(col)
+			if !known || match.kind == refInput && enquote(match.input.tbl) != enquote(input.tbl) {
+				// Leave a name that could refer to either side of a join
+				// for the database to resolve.
+				return colRef{kind: refName}
+			}
+			match = colRef{kind: refInput, input: input}
+		}
+	}
+	if match.kind == refInput {
+		return match
+	}
+	return r.groupRef(sel, r.qm.havingBeforeProj, true)
+}
+
+// groupingColumns returns the selectors grouped by key. ROLLUP and CUBE
+// group their individual arguments. A scalar function such as floor groups
+// only the value of the function.
+func (r *resolver) groupingColumns(key ast.Node) []ast.Node {
+	if bare, ok := key.(*ast.ColSelectorNode); ok {
+		// A key can select the input under another name, as in
+		// ".staff_id:k, count:staff_id | group_by(.k)".
+		if ref := r.groupRef(bare, r.qm.groupBeforeProj, false); ref.kind == refResult {
+			key = r.qm.Cols[ref.result]
+		}
+	}
+	if selectorColName(key) != "" {
+		return []ast.Node{key}
+	}
+	fn, ok := key.(*ast.FuncNode)
+	if !ok || !strings.EqualFold(fn.FuncName(), "rollup") && !strings.EqualFold(fn.FuncName(), "cube") {
+		return nil
+	}
+	var cols []ast.Node
+	for _, arg := range fn.Children() {
+		for {
+			expr, ok := arg.(*ast.ExprNode)
+			if !ok || len(expr.Children()) != 1 {
+				break
+			}
+			arg = expr.Children()[0]
+		}
+		if selectorColName(arg) != "" {
+			cols = append(cols, arg)
+		}
+	}
+	return cols
 }
 
 // aggregates returns true if the result column col holds an aggregate

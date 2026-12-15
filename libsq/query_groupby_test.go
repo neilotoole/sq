@@ -47,6 +47,43 @@ func TestOracleGroupInputs(t *testing.T) {
 		}
 	})
 
+	t.Run("having matches rendered group keys", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		for _, key := range []string{".STAFF_ID", ".payment.Staff_Id", "_rollup(.staff_id)", "_cube(.STAFF_ID)"} {
+			t.Run(key, func(t *testing.T) {
+				query := src.Handle + ".payment | count:staff_id, count:n | group_by(" + key +
+					") | having(.staff_id == 2)"
+				sink, err := th.QuerySLQ(query, nil)
+				require.NoError(t, err)
+				require.Len(t, sink.Recs, 1)
+				assertSinkCellString(0, 1, "7992")(t, sink)
+			})
+		}
+	})
+
+	t.Run("scalar function does not group its argument", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		sink, err := th.QuerySLQ(src.Handle+".payment | count:staff_id"+
+			" | group_by(_floor(.staff_id)) | having(.staff_id > 8000)", nil)
+		require.NoError(t, err)
+		require.Len(t, sink.Recs, 1)
+		assertSinkCellString(0, 0, "8057")(t, sink)
+	})
+
+	t.Run("neither side of a join wins an ambiguous name", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		qc := &libsq.QueryContext{Collection: th.NewCollection(sakila.Ora), Grips: th.Grips()}
+		query := src.Handle + ".payment | join(.customer, .payment.customer_id == .customer.customer_id)" +
+			" | count:customer_id | group_by(.payment.customer_id, .customer.CUSTOMER_ID)" +
+			" | having(.customer_id == 2)"
+		preview, err := libsq.SLQ2SQL(th.Context, qc, query)
+		require.NoError(t, err)
+		require.Contains(t, preview.SQL, `HAVING "CUSTOMER_ID" = 2`)
+	})
+
 	t.Run("known input", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)

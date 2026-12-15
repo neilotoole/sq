@@ -390,7 +390,7 @@ func (p *pipeline) clauseRefs(r *resolver, isInner bool, clause clauseKind) (map
 		case clauseGroupBy:
 			ref = r.groupRef(sel, qm.groupBeforeProj, false)
 		case clauseHaving:
-			ref = r.groupRef(sel, qm.havingBeforeProj, true)
+			ref = r.havingRef(sel, p.rc.Dialect.Enquote)
 		}
 
 		rendered, ok, err := p.renderRef(r, isInner, clause, name, ref)
