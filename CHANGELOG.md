@@ -224,6 +224,10 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1759]: When one table of a [`sq diff`](https://sq.io/docs/diff) failed, the diff sometimes
+  reported `INTERRUPT Error: Interrupted!` from a DuckDB query that the failure canceled, instead of
+  the failing table's own error. The diff now reports the failure that canceled it, whatever error
+  the interrupted queries returned.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
@@ -2720,6 +2724,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
+[#1759]: https://github.com/neilotoole/sq/issues/1759
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
 [#1777]: https://github.com/neilotoole/sq/issues/1777
