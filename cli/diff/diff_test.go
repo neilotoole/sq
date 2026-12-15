@@ -1215,6 +1215,44 @@ func TestDiff_Data_ColumnKindsDiffer(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_MarkdownLineEndings verifies that the markdown format shows a
+// value with a lone carriage return as differing from the same value with a
+// newline (see #1751). A "\r\n" and a "\n" both render as "<br/>", so the
+// diff still reports that change, but as the hunk of a change that renders the
+// same: the table, header included, removed and added, identical.
+func TestDiff_Data_MarkdownLineEndings(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)`
+	insert := func(sep string) string {
+		return `INSERT INTO t VALUES (1, 'a' || ` + sep + ` || 'b')`
+	}
+
+	testCases := []struct {
+		name        string
+		left, right string
+		want        []string
+	}{
+		{"cr_vs_lf", "char(13)", "char(10)", []string{"-| 1 | a&#13;b |", "+| 1 | a<br/>b |"}},
+		{
+			"crlf_vs_lf", "char(13, 10)", "char(10)",
+			[]string{
+				"-| id | v |", "-| --- | --- |", "-| 1 | a<br/>b |",
+				"+| id | v |", "+| --- | --- |", "+| 1 | a<br/>b |",
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := runSQLiteDiff(t, ddl, ddl, insert(tc.left), insert(tc.right),
+				"--unified", "0", "--format", "markdown",
+			)
+			require.Error(t, err, "the diff must report the change in v")
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
+			require.Equal(t, tc.want, diffDataLines(got))
+		})
+	}
+}
+
 // TestDiff_Data_HiddenChangeXML verifies that a changed record that renders
 // the same as its counterpart is reported, though it differs in an integer
 // value. The xml format gives the columns "n-a", "n a" and "n.a" the same
