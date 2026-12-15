@@ -665,9 +665,10 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 	return nil
 }
 
-// tableCharsetRx matches the default character set in a table's SHOW
-// CREATE TABLE output.
-var tableCharsetRx = regexp.MustCompile(`\n\).* DEFAULT CHARSET=([0-9A-Za-z_]+)`)
+// tableCharsetRx matches the default character set in the table options of
+// a table's SHOW CREATE TABLE output, which precedes its COMMENT, so that no
+// quoted text comes before it.
+var tableCharsetRx = regexp.MustCompile(`^\n\)[^'"]*? DEFAULT CHARSET=([0-9A-Za-z_]+)`)
 
 // columnCharsetRx matches the character set in a column's definition.
 var columnCharsetRx = regexp.MustCompile(` CHARACTER SET ([0-9A-Za-z_]+)`)
@@ -722,7 +723,8 @@ func bmpText(s string) string {
 // TABLE writes it, but with a character outside the Basic Multilingual Plane
 // in an ENUM or SET value as a question mark. A BINARY or VARBINARY column
 // has no character set. Another column's character set is the one def names
-// before its DEFAULT clause, or else the table's.
+// before its DEFAULT clause, or else the table's, if SHOW CREATE TABLE
+// writes it.
 func (c exactDefault) defAgrees(def, tblCharset string) bool {
 	rest, ok := strings.CutPrefix(def, c.columnType)
 	if !ok {
@@ -742,7 +744,10 @@ func (c exactDefault) defAgrees(def, tblCharset string) bool {
 	if charset == "" {
 		charset = tblCharset
 	}
-	return sameCharset(charset, c.charset)
+	// Under the ANSI sql_mode, SHOW CREATE TABLE writes no table options, and
+	// so no DEFAULT CHARSET: a column that has the table's character set has
+	// none written, and the comparison of its default (see agrees) decides.
+	return charset == "" || sameCharset(charset, c.charset)
 }
 
 // agrees reports whether b, column c's default bytes from SHOW CREATE TABLE
@@ -779,7 +784,34 @@ func (c exactDefault) agrees(b []byte, isHex bool) bool {
 	if !utf8.ValidString(text) {
 		return false
 	}
-	return bmpText(text) == c.catalog
+	return catalogMatch(text, c.catalog)
+}
+
+// catalogMatch reports whether text, a default from SHOW CREATE TABLE,
+// matches catalog, its information_schema value, which has a question mark
+// for each character of text outside the Basic Multilingual Plane. A U+FFFD
+// in text, from decodeCharset for a gb18030 sequence that Go decodes
+// differently than MySQL, such as A8BC (ḿ), matches any character: the
+// default is reported as hex, so the decoded text is only compared.
+func catalogMatch(text, catalog string) bool {
+	cat := []rune(catalog)
+	i := 0
+	for _, r := range text {
+		if i == len(cat) {
+			return false
+		}
+		switch {
+		case r > 0xFFFF:
+			if cat[i] != '?' {
+				return false
+			}
+		case r == utf8.RuneError:
+		case r != cat[i]:
+			return false
+		}
+		i++
+	}
+	return i == len(cat)
 }
 
 // decodeCharset returns b, a value in the character set charset, as UTF-8
@@ -791,12 +823,27 @@ func decodeCharset(b []byte, charset string) (string, bool) {
 	var units []uint16
 	switch strings.ToLower(charset) {
 	case "gb18030":
+		// The decoder writes U+FFFD for a sequence it can't map: see
+		// catalogMatch.
 		text, err := simplifiedchinese.GB18030.NewDecoder().Bytes(b)
-		if err != nil || bytes.ContainsRune(text, utf8.RuneError) {
+		if err != nil {
 			return "", false
 		}
 		return string(text), true
-	case "utf16", "ucs2":
+	case "ucs2":
+		if len(b)%2 != 0 {
+			return "", false
+		}
+		var sb strings.Builder
+		for i := 0; i < len(b); i += 2 {
+			r := rune(b[i])<<8 | rune(b[i+1])
+			if utf16.IsSurrogate(r) {
+				return "", false
+			}
+			sb.WriteRune(r)
+		}
+		return sb.String(), true
+	case "utf16":
 		if len(b)%2 != 0 {
 			return "", false
 		}

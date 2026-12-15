@@ -77,7 +77,12 @@ func isErrTooManyConnections(err error) bool {
 		return true
 	}
 	if myErr, ok := errors.AsType[*mysql.MySQLError](err); ok && myErr.Number == errNumUserLimitReached {
-		return strings.Contains(myErr.Message, "'max_user_connections'")
+		// "User 'u' has exceeded the 'max_user_connections' resource (...)".
+		// The resource is read from the last such phrase, after the user
+		// name, which can be anything.
+		const phrase = " has exceeded the '"
+		i := strings.LastIndex(myErr.Message, phrase)
+		return i >= 0 && strings.HasPrefix(myErr.Message[i+len(phrase):], "max_user_connections' ")
 	}
 	return false
 }
