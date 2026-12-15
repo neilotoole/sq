@@ -3,6 +3,7 @@ package location_test
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"testing"
 
@@ -898,6 +899,48 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 			require.Equal(t, tc.want, location.Redact(tc.loc))
 		})
 	}
+}
+
+func TestRedact_SchemelessMySQL(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{
+			loc:  "alice:SECRET@tcp(localhost:3306)/db",
+			want: "alice:xxxxx@tcp(localhost:3306)/db",
+		},
+		{
+			loc:  "alice:SECRET/tail@tcp(localhost:3306)/db",
+			want: "alice:xxxxx@tcp(localhost:3306)/db",
+		},
+		{
+			loc:  "mysql://alice:SECRET%2Ftail@localhost:3306/db",
+			want: "mysql://alice:xxxxx@localhost:3306/db",
+		},
+		{
+			loc:  "mysqll://alice:SECRET@localhost:3306/db",
+			want: "mysqll://alice:xxxxx@localhost:3306/db",
+		},
+		{loc: "reports/actor@home.csv", want: "reports/actor@home.csv"},
+		{loc: "postgres:reports/actor@home.csv", want: "postgres:reports/actor@home.csv"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.want, location.Redact(tc.loc))
+			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
+		})
+	}
+}
+
+func TestRedact_RelativeFilename(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	const name = "report.csv"
+	require.Equal(t, name, location.Redact(name))
+	// SQLite's header made dburl rewrite this relative filename with a scheme.
+	require.NoError(t, os.WriteFile(name, []byte("SQLite format 3\x00"), 0o600))
+	require.Equal(t, name, location.Redact(name))
+	require.Equal(t, name, location.RedactLiteral(name))
 }
 
 // TestScheme verifies that Scheme returns only a scheme sq knows, and

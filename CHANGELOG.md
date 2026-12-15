@@ -221,6 +221,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1859]: Fixed location formatting for MySQL DSN passwords containing slashes,
+  relative paths that triggered file reads, and Databricks catalogs that picked up
+  a dropped password placeholder during escaping.
 - [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously
@@ -2719,6 +2722,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1841]: https://github.com/neilotoole/sq/issues/1841
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1847]: https://github.com/neilotoole/sq/pull/1847
+[#1859]: https://github.com/neilotoole/sq/issues/1859
 [#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
 [#1915]: https://github.com/neilotoole/sq/issues/1915

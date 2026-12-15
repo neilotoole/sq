@@ -777,7 +777,8 @@ func isHTTP(s string) (u *url.URL, ok bool) {
 // the same "xxxxx" convention, e.g.
 // "sqlite3:///data/app.db?_auth_pass=xxxxx". A URL with ambiguous
 // userinfo is masked in full. Otherwise non-secret bytes,
-// including query parameter order and escaping, are preserved.
+// including query parameter order and escaping, are preserved. Redact
+// does not access the filesystem.
 //
 // Redact differs from StripSecrets, which removes secrets entirely so
 // the location remains valid for reuse (e.g. as a shell-completion
@@ -866,41 +867,38 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 	return out
 }
 
-// pickSentinels chooses n digit-only sentinel strings, none of which
-// appears as a substring of loc, or of loc URL-decoded: the shortening
-// and redaction code decodes percent-escapes, so a literal like "%30"
-// could otherwise turn into sentinel text. Digit-only so the sentinels are valid
-// in every URL position (RFC 3986 §3.2.3 limits port to DIGIT). The
-// search bumps a salt prefix until no candidate collides with loc —
-// guarding against the rare case where loc legitimately contains the
-// default sentinel pattern (e.g. a long numeric query parameter).
+// percentEscape matches one valid URL percent-escape.
+var percentEscape = regexp.MustCompile(`%[[:xdigit:]]{2}`)
+
+// pickSentinels chooses n digit-only sentinel strings, valid in every URL
+// position including the port. It rejects a candidate if its suffix after
+// the first two digits occurs in the raw or URL-decoded input. Escaping
+// can supply those first digits, as when ")" becomes "%29".
 //
-// Returns ok=false after maxSaltAttempts unsuccessful tries — that
-// branch is astronomically unlikely (any salt change shifts the entire
-// candidate set), but bounding the loop is the right hygiene.
+// The search bumps the salt when a candidate collides and returns
+// ok=false after maxSaltAttempts unsuccessful tries.
 func pickSentinels(loc string, n int) ([]string, bool) {
 	const maxSaltAttempts = 1000
-	forms := []string{loc}
-	if s, err := url.PathUnescape(loc); err == nil && s != loc {
-		forms = append(forms, s)
-	}
-	if s, err := url.QueryUnescape(loc); err == nil && s != loc {
-		forms = append(forms, s)
+	decoded, err := url.PathUnescape(loc)
+	if err != nil {
+		// A malformed escape in one field can coexist with valid escapes
+		// in another. Decode each valid escape for the collision check.
+		decoded = percentEscape.ReplaceAllStringFunc(loc, func(s string) string {
+			unescaped, _ := url.PathUnescape(s)
+			return unescaped
+		})
 	}
 	for salt := range maxSaltAttempts {
 		candidates := make([]string, n)
 		clash := false
 		for i := range candidates {
-			candidates[i] = fmt.Sprintf("9999%03d%07d9999", salt, i)
-			for _, form := range forms {
-				if strings.Contains(form, candidates[i]) {
-					clash = true
-					break
-				}
-			}
-			if clash {
+			candidate := fmt.Sprintf("9999%03d%07d9999", salt, i)
+			tail := candidate[2:]
+			if strings.Contains(loc, tail) || strings.Contains(decoded, tail) {
+				clash = true
 				break
 			}
+			candidates[i] = candidate
 		}
 		if !clash {
 			return candidates, true
@@ -938,34 +936,25 @@ func redactRaw(loc string, sentinels []string) string {
 		// secret-bearing query params (e.g. sqlite3's "?_auth_pass=..."),
 		// masked below.
 		redacted = maskSpans(loc, redactRawUserinfoSpans(loc))
-	case strings.HasPrefix(loc, "http://"), strings.HasPrefix(loc, "https://"):
+	case strings.HasPrefix(loc, "http://"), strings.HasPrefix(loc, "https://"),
+		strings.HasPrefix(loc, "rqlite://"), strings.HasPrefix(loc, "databricks://"):
 		u, err := url.ParseRequestURI(loc)
 		if err != nil {
 			redacted = redactBestEffortDisplay(loc, sentinels)
 			break
 		}
 		redacted = u.Redacted()
-	case strings.HasPrefix(loc, "rqlite://"), strings.HasPrefix(loc, "databricks://"):
-		// rqlite and databricks are network SQL drivers unknown to dburl; redact their
-		// userinfo explicitly rather than relying on the best-effort
-		// regex fallback below.
-		u, err := url.ParseRequestURI(loc)
+	case IsSQL(loc):
+		// Redaction only needs the URL text. dburl.Parse can inspect a
+		// filesystem path while resolving the scheme or building a DSN.
+		u, err := url.Parse(loc)
 		if err != nil {
 			redacted = redactBestEffortDisplay(loc, sentinels)
 			break
 		}
-		if _, ok := u.User.Password(); ok {
-			u.User = url.UserPassword(u.User.Username(), "xxxxx")
-		}
-		redacted = u.String()
+		redacted = u.Redacted()
 	default:
-		// At this point, we expect it's a DSN.
-		dbu, err := dburl.Parse(loc)
-		if err != nil {
-			redacted = redactBestEffortDisplay(loc, sentinels)
-			break
-		}
-		redacted = dbu.Redacted()
+		redacted = redactBestEffortDisplay(loc, sentinels)
 	}
 
 	return maskSecretQueryParams(redacted, sentinels)
@@ -1010,6 +999,11 @@ var redactRawURLUserinfo = regexp.MustCompile(`(://)([^:/?#]*):[^/?#]+@`)
 // and excludes "/" so a greedy match can't swallow a "://" scheme prefix
 // when anchored at "^".
 var redactRawUserinfo = regexp.MustCompile(`(^|[:/@])([^:/?@]*):[^:/?#]+@`)
+
+// redactMySQLDSNUserinfo captures a password containing a slash in a native
+// MySQL DSN. The transport and address distinguish the DSN from a file path
+// with a colon and an at sign in different segments.
+var redactMySQLDSNUserinfo = regexp.MustCompile(`^[^:/?@]*:([^?#]*/[^?#]*)@(?:tcp(?:4|6)?|unix)\([^)]*\)/`)
 
 // redactRawDSNPw masks "PWD=value" / "password=value" style key/value
 // pairs used in ODBC, ADO.NET, and other ;-delimited connection
@@ -1083,6 +1077,9 @@ func redactBestEffort(loc string) string {
 func redactBestEffortDisplay(loc string, sentinels []string) string {
 	spans := redactRawUserinfoSpans(loc)
 	if !hasURLScheme(loc) {
+		if m := redactMySQLDSNUserinfo.FindStringSubmatchIndex(loc); m != nil {
+			spans = append(spans, [2]int{m[2], m[3]})
+		}
 		spans = append(spans, redactRawSecretQueryValueSpans(loc, 0, sentinels)...)
 		spans = append(spans, redactRawDSNPasswordSpans(loc, sentinels)...)
 		return maskSpans(loc, spans)
