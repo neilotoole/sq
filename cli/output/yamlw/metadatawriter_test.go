@@ -91,3 +91,18 @@ func TestMetadataWriter_DBProperties_Decimal(t *testing.T) {
 		})
 	}
 }
+
+func TestMetadataWriter_DBProperties_BlockScalar(t *testing.T) {
+	const details = "first line\nsecond line\n"
+	var buf bytes.Buffer
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	w := yamlw.NewMetadataWriter(&buf, pr)
+	require.NoError(t, w.DBProperties(map[string]any{"details": details}))
+	plain := colorz.Strip(buf.Bytes())
+	require.Equal(t, "details: |\n  first line\n  second line\n", string(plain))
+	require.Regexp(t, `\x1b\[[0-9;]+mdetails\x1b\[0m:`, buf.String())
+	var got map[string]string
+	require.NoError(t, ioz.UnmarshallYAML(plain, &got))
+	require.Equal(t, details, got["details"])
+}

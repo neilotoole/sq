@@ -60,8 +60,14 @@ func writeYAML(out io.Writer, p *printer.Printer, v any) error {
 	if p != nil {
 		// The lexer can drop parts of escapes from the token text. Only use
 		// the printer's output if the ANSI sequences are the sole change.
-		colored := []byte(p.PrintTokens(lexer.Tokenize(string(b))) + "\n")
-		if bytes.Equal(colorz.Strip(colored), b) {
+		colored := []byte(p.PrintTokens(lexer.Tokenize(string(b))))
+		plain := colorz.Strip(colored)
+		withoutNewline, _ := bytes.CutSuffix(b, []byte("\n"))
+		switch {
+		case bytes.Equal(plain, b):
+			b = colored
+		case bytes.Equal(plain, withoutNewline):
+			colored = append(colored, '\n')
 			b = colored
 		}
 	}
