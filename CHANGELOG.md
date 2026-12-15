@@ -224,6 +224,11 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1804]: [`sq diff --data`](https://sq.io/docs/diff#row-matching) of a DuckDB table or view
+  without a usable primary key could report differences between identical rows, because DuckDB can
+  return such rows in a different order on each read (a table read with
+  `preserve_insertion_order=false`, or a `GROUP BY` view). DuckDB now reads both sides ordered by
+  their columns, then by `rowid` for a table, as ClickHouse does.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
@@ -2730,6 +2735,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1791]: https://github.com/neilotoole/sq/issues/1791
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
+[#1804]: https://github.com/neilotoole/sq/issues/1804
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1815]: https://github.com/neilotoole/sq/pull/1815
 [#1816]: https://github.com/neilotoole/sq/issues/1816

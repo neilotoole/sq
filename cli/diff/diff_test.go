@@ -2,6 +2,7 @@ package diff_test
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1384,6 +1385,51 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 			err := tr.Exec("diff", "--data", "--stop", "0", src.Handle+"."+left, src.Handle+"."+right)
 			require.NoError(t, err, "identical tables must not differ; got:\n%s", tr.Out.String())
+		})
+	}
+}
+
+// TestDiff_Data_StableRead_DuckDB verifies that a data diff of a keyless
+// DuckDB table or view against itself reports no differences (sq#1804). With
+// preserve_insertion_order=false, a multi-threaded read of a table returns its
+// rows in a different order each time, and a GROUP BY view's order is never
+// guaranteed, so the positional diff must read both sides in the same order.
+// Each diff runs a few times, because an unordered read only sometimes
+// returns the rows in a different order.
+func TestDiff_Data_StableRead_DuckDB(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+	tbl := stringz.UniqTableName("sq1804_tbl")
+	view := stringz.UniqTableName("sq1804_view")
+
+	// Create the table and view on a connection that's closed before the diff:
+	// DuckDB refuses a second connection to the file with another
+	// configuration, and the diff's connection sets preserve_insertion_order.
+	db, err := sql.Open("duckdb", strings.TrimPrefix(src.Location, "duckdb://"))
+	require.NoError(t, err)
+	for _, stmt := range []string{
+		"CREATE TABLE " + tbl +
+			" AS SELECT range AS id, range % 1000 AS grp, repeat('x', 40) AS pad FROM range(300000)",
+		"CREATE VIEW " + view +
+			" AS SELECT id % 100000 AS g, count(*) AS n, sum(id) AS s FROM " + tbl + " GROUP BY g",
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	noOrder := withDSNParams(src, "@sq1804_no_order", "preserve_insertion_order=false")
+
+	for _, name := range []string{tbl, view} {
+		t.Run(name, func(t *testing.T) {
+			for range 3 {
+				tr := testrun.New(th.Context, t, nil).Hush().Add(*noOrder)
+				err := tr.Exec("diff", "--data", "--stop", "0",
+					noOrder.Handle+"."+name, noOrder.Handle+"."+name)
+				require.NoError(t, err, "a table or view must not differ from itself; got:\n%s", tr.Out.String())
+			}
 		})
 	}
 }
