@@ -221,6 +221,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
+  without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
+  "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
+  ignore the config catalog on those drivers, so the flag now skips the catalog check there.
 - [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
   the query could crash, or silently return no matches when the join followed `unique` or a row range.
 - [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve
@@ -2707,6 +2711,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1758]: https://github.com/neilotoole/sq/issues/1758
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
+[#1777]: https://github.com/neilotoole/sq/issues/1777
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1789]: https://github.com/neilotoole/sq/issues/1789
