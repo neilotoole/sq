@@ -248,6 +248,16 @@ func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult
 		return nil, err
 	}
 
+	if p.renderOnConn != nil {
+		// Rendering alone must not run the caller's setup statements.
+		db, err := p.targetGrip.DB(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if p.targetSQL, err = p.renderOnConn(db); err != nil {
+			return nil, err
+		}
+	}
 	src := p.targetGrip.Source()
 	return newRenderResult(p.targetSQL, src.Type, src.Handle, p.inputSourceHandles())
 }

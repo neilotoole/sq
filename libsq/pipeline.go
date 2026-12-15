@@ -43,6 +43,10 @@ type pipeline struct {
 	// based on the input query and other context.
 	rc *render.Context
 
+	// renderOnConn finishes SQL that needs to bind group keys after
+	// the caller's setup statements have run on the query connection.
+	renderOnConn func(sqlz.DB) (string, error)
+
 	// query is the SLQ query
 	query string
 
@@ -113,12 +117,6 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error) {
 	log := lg.FromContext(ctx)
 	hideSQL := len(p.qc.Args) > 0
-	if hideSQL {
-		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source())
-	} else {
-		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source(), lga.SQL, p.targetSQL)
-	}
-
 	errw := p.targetGrip.SQLDriver().ErrWrapFunc()
 
 	// TODO: The tasks might like to be executed in parallel. However,
@@ -168,16 +166,12 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 			}
 		}
 		conn = tx
-	case len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0:
-		// If there's pre/post exec work to do, we need to
-		// obtain a connection from the pool. We are responsible
-		// for closing these resources.
+	case len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0 || p.renderOnConn != nil:
+		// Setup, group key binding and the query use the same connection.
 		db, err := p.targetGrip.DB(ctx)
 		if err != nil {
 			return errw(err)
 		}
-		defer lg.WarnIfCloseError(log, lgm.CloseDB, db)
-
 		var sqlConn *sql.Conn
 		if sqlConn, err = db.Conn(ctx); err != nil {
 			return errw(err)
@@ -190,6 +184,18 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 				return errw(err)
 			}
 		}
+	}
+
+	if p.renderOnConn != nil {
+		var err error
+		if p.targetSQL, err = p.renderOnConn(conn); err != nil {
+			return err
+		}
+	}
+	if hideSQL {
+		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source())
+	} else {
+		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source(), lga.SQL, p.targetSQL)
 	}
 
 	// Pass any result-column kind hints recorded during rendering (e.g.

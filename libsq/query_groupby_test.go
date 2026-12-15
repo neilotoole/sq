@@ -1,12 +1,88 @@
 package libsq_test
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
+
+// TestOracleGroupInputs checks how Oracle binds a group key when a
+// projected alias could hide an input column (#1913).
+func TestOracleGroupInputs(t *testing.T) {
+	t.Run("known input", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		sink, err := th.QuerySLQ(src.Handle+".payment | .amount:raw_amount, _floor(.amount):amount, count:n"+
+			" | group_by(.amount) | order_by(.raw_amount) | .[0:2]", nil)
+		require.NoError(t, err)
+		require.Len(t, sink.Recs, 2)
+		require.NotEqual(t, sink.Recs[0][0], sink.Recs[1][0])
+		assertSinkCellString(0, 1, "0")(t, sink)
+		assertSinkCellString(1, 1, "0")(t, sink)
+	})
+
+	t.Run("having uses the projected count", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		sink, err := th.QuerySLQ(src.Handle+".payment | .staff_id, count(.customer_id):customer_id"+
+			" | group_by(.staff_id) | having(.customer_id > 8000)", nil)
+		require.NoError(t, err)
+		require.Len(t, sink.Recs, 1)
+		assertSinkCellString(0, 1, "8057")(t, sink)
+	})
+
+	t.Run("invisible and quoted inputs", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		tbl := stringz.UniqTableName("group_inputs")
+		th.ExecSQL(src, "CREATE TABLE "+tbl+` ("x" NUMBER, g NUMBER INVISIBLE)`)
+		t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+		th.ExecSQL(src, "INSERT INTO "+tbl+` ("x", g) SELECT 1, 1 FROM DUAL UNION ALL SELECT 2, 2 FROM DUAL`)
+		// G binds even though SELECT * omits it. X doesn't bind to "x".
+		for _, tc := range []struct {
+			name   string
+			groups int
+		}{{"g", 2}, {"x", 1}} {
+			t.Run(tc.name, func(t *testing.T) {
+				query := src.Handle + "." + tbl + " | group_by(." + tc.name + ") | 1:" + tc.name + ", count:n"
+				sink, err := th.QuerySLQ(query, nil)
+				require.NoError(t, err)
+				require.Len(t, sink.Recs, tc.groups)
+			})
+		}
+	})
+
+	t.Run("setup creates view", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		// A separate lookup on the pool would wait for the connection
+		// already held by the query.
+		th.OpenDB(src).SetMaxOpenConns(1)
+		ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+		defer cancel()
+		th.Context = ctx
+		view := stringz.UniqTableName("group_view")
+		qc := &libsq.QueryContext{
+			Collection:    th.NewCollection(sakila.Ora),
+			Grips:         th.Grips(),
+			PreExecStmts:  []string{"CREATE VIEW " + view + " AS SELECT actor_id AS g FROM actor"},
+			PostExecStmts: []string{"DROP VIEW " + view},
+		}
+		sink, err := execSLQ(th, qc, src.Handle+"."+view+" | group_by(.g) | 1:g, count:n")
+		require.NoError(t, err)
+		require.Len(t, sink.Recs, sakila.TblActorCount)
+	})
+}
 
 //nolint:exhaustive,lll
 func TestQuery_groupby(t *testing.T) {

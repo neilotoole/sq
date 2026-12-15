@@ -162,7 +162,7 @@ func placeholders(numCols, numRows int) string {
 // Renderer implements driver.SQLDriver.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
-	r.ExpandGroupAliases = true
+	r.GroupInput = groupInput
 	r.Range = renderRowRange
 	r.PreRender = append(r.PreRender, preRenderOracle)
 

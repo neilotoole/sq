@@ -77,14 +77,14 @@ type resolver struct {
 	// from tables.
 	sc *render.SubqueryCols
 
+	// Input column names for an ambiguous group key. See pipeline.groupResolver.
+	groupInputs map[string]bool
+
 	// names holds the names of qm's result columns, by position: see
 	// queryModel.resultNames.
 	names []string
 
-	// Input column names for an ambiguous group key. See pipeline.groupResolver.
-	groupInputs []string
-
-	// See render.Renderer.ExpandGroupAliases.
+	// See render.Renderer.GroupInput.
 	expandGroupAliases bool
 }
 
@@ -559,18 +559,11 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 		}
 	}
 
-	if r.expandGroupAliases && result >= 0 && r.qm.Cols[result].Alias() != "" && (!beforeProj || !known) {
-		// A HAVING that names a group key already took the same path
-		// through havingKeyRef. Other input names can't be group keys.
-		if !having && beforeProj && slices.ContainsFunc(r.groupInputs, func(s string) bool {
-			return strings.EqualFold(s, name)
-		}) {
-			return colRef{kind: refName}
-		}
-		return colRef{kind: refResult, result: result}
-	}
-
 	switch {
+	case !having && beforeProj && r.groupInputs[name]:
+		return colRef{kind: refName}
+	case r.expandGroupAliases && result >= 0 && (!known || having && !beforeProj) && r.qm.Cols[result].Alias() != "":
+		return colRef{kind: refResult, result: result}
 	case r.sc == nil && known:
 		return colRef{kind: refInput, input: col}
 	case r.sc == nil && result >= 0 && (having || !beforeProj) && r.collides(result):
