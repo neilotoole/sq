@@ -224,6 +224,10 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 // The stream is sealed by then, so no new reader can be made to read the
 // rest of it either. That case fails at once instead.
 func streamTotal(ctx context.Context, stream *streamcache.Stream) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	select {
 	case <-ctx.Done():
 		return 0, errz.Err(context.Cause(ctx))
@@ -233,6 +237,9 @@ func streamTotal(ctx context.Context, stream *streamcache.Stream) (int64, error)
 		select {
 		case <-stream.Filled():
 		default:
+			if cause := context.Cause(ctx); cause != nil {
+				return 0, errz.Err(cause)
+			}
 			return 0, errz.New("stream finished before it was read to its end, so its size is unknown")
 		}
 	}

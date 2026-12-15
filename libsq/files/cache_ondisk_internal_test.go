@@ -198,6 +198,13 @@ func TestFilesize_downloadStream(t *testing.T) {
 	size, err := fs.Filesize(ctx, src)
 	require.NoError(t, err)
 	require.Equal(t, int64(len(streamBody)), size)
+
+	t.Run("nil_context", func(t *testing.T) {
+		var nilCtx context.Context
+		size, err := fs.Filesize(nilCtx, src)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(streamBody)), size)
+	})
 }
 
 // TestFilesize_downloadReaderClosedEarly verifies that Filesize fails at
@@ -227,6 +234,18 @@ func TestFilesize_downloadReaderClosedEarly(t *testing.T) {
 	_, err = fs.Filesize(ctxSize, src)
 	require.ErrorContains(t, err, "finished before it was read to its end")
 	require.NotErrorIs(t, err, context.DeadlineExceeded)
+
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(ctx)
+		cause := errz.New("size request canceled")
+		cancel(cause)
+
+		// Both completion and cancellation are ready, so exercise both select paths.
+		for range 32 {
+			_, err := fs.Filesize(ctx, src)
+			require.ErrorIs(t, err, cause)
+		}
+	})
 }
 
 // TestFilesize_streamFails verifies that when the stream that Filesize gets
