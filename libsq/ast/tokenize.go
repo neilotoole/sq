@@ -173,8 +173,7 @@ func tokenKindOf(ttype int, literal string) TokenKind {
 		slq.SLQLexerWHERE,
 		slq.SLQLexerGROUP_BY,
 		slq.SLQLexerHAVING,
-		slq.SLQLexerORDER_BY,
-		slq.SLQLexerALIAS_RESERVED:
+		slq.SLQLexerORDER_BY:
 		return TokenKeyword
 	case slq.SLQLexerLPAR,
 		slq.SLQLexerRPAR,

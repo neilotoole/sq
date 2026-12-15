@@ -246,6 +246,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   short flags such as `-Mo out`. [`sq help`](https://sq.io/docs/cmd/help) accepted
   command names and suggested them during completion. Completion left the file
   named by `--output` untouched and omitted query bindings from parse errors.
+- [#1880]: Every SLQ keyword now works as a bare alias, as in `sum(.amount):sum` or
+  `.first_name:where`. Previously only eight keywords, such as `count` and `avg`, did; the others,
+  such as `sum`, `where`, `gb` and `true`, failed with a syntax error unless quoted.
 - [`sq slq`](https://sq.io/docs/cmd/sq) and `sq` now accept the same forms of `--arg` before
   or after a query. Previously `sq slq --arg name TOM` failed with `invalid --arg value`.
   You can also put `--arg name TOM` before `slq`. After `--`, `sq` now treats `--arg` as query
@@ -2744,6 +2747,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1847]: https://github.com/neilotoole/sq/pull/1847
 [#1859]: https://github.com/neilotoole/sq/issues/1859
 [#1860]: https://github.com/neilotoole/sq/issues/1860
+[#1880]: https://github.com/neilotoole/sq/issues/1880
 [#1893]: https://github.com/neilotoole/sq/issues/1893
 [#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1915]: https://github.com/neilotoole/sq/issues/1915
