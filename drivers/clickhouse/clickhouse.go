@@ -38,7 +38,7 @@
 //
 //   - Type System: ClickHouse has distinct signed (Int8-64) and unsigned (UInt8-64)
 //     integer types, nullable wrappers (Nullable(T)), and storage optimizations
-//     (LowCardinality(T)). See the metadata.go file for type mapping details.
+//     (LowCardinality(T)). See typefields.go for type mapping details.
 //
 // # Driver Registration
 //
