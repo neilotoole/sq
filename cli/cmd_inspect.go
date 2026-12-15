@@ -320,49 +320,45 @@ func determineInspectTarget(ctx context.Context, ru *run.Run, args []string) (
 	src *source.Source, table string, err error,
 ) {
 	coll := ru.Config.Collection
-	if len(args) == 0 {
-		// No args supplied.
 
-		// There are two paths from here:
-		// - There's input on stdin, which we'll inspect, or
-		// - We're inspecting the active src
-
-		// check if there's input on stdin
-		src, err = checkStdinSource(ctx, ru)
-		if err != nil {
+	// Piped data is the @stdin source, and the active source, whether or not
+	// an argument is given, as for the query command. Previously inspect
+	// read stdin only without an argument, so @stdin couldn't be named
+	// ("unknown source @stdin"), and with an argument the piped data, and
+	// --ingest.driver with it, were silently ignored. See #1709.
+	stdinSrc, err := checkStdinSource(ctx, ru)
+	if err != nil {
+		return nil, "", err
+	}
+	if stdinSrc != nil {
+		if err = coll.Add(stdinSrc); err != nil {
 			return nil, "", err
 		}
-
-		if src != nil {
-			// We have a valid source on stdin.
-
-			// Add the source to the set.
-			err = coll.Add(src)
-			if err != nil {
-				return nil, "", err
-			}
-
-			// Set the stdin pipe data source as the active source,
-			// as it's commonly the only data source the user is acting upon.
-			src, err = coll.SetActive(src.Handle, false)
-			if err != nil {
-				return nil, "", err
-			}
-		} else {
-			// No source on stdin. Let's see if there's an active source.
-			src = coll.Active()
-			if src == nil {
-				return nil, "", errz.Errorf("no data source specified and no active data source")
-			}
+		// Set the stdin pipe data source as the active source,
+		// as it's commonly the only data source the user is acting upon.
+		if stdinSrc, err = coll.SetActive(stdinSrc.Handle, false); err != nil {
+			return nil, "", err
 		}
+	}
 
+	if len(args) == 0 {
+		// No args supplied: inspect the piped data, if any, else the
+		// active source.
+		if stdinSrc != nil {
+			return stdinSrc, "", nil
+		}
+		src = coll.Active()
+		if src == nil {
+			return nil, "", errz.Errorf("no data source specified and no active data source")
+		}
 		return src, "", nil
 	}
 
 	// Else, we received an argument, which can be one of these forms:
 	//   @sakila			  -- inspect the named source
 	//   @sakila.actor	-- inspect a table of the named source
-	//   .actor		      -- inspect a table from the active source
+	//   .actor		      -- inspect a table from the active source, which is
+	//                    @stdin when data is piped in
 	var handle string
 	handle, table, err = source.ParseTableHandle(args[0])
 	if err != nil {
