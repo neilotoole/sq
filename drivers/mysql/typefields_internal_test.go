@@ -351,6 +351,9 @@ func TestUnescapeCatalogExpr(t *testing.T) {
 		{`\\\\`, `\\`},
 		{`\\\'`, `\'`},
 		{`a\tb`, `a\tb`},
+		{"(`x\\ny` + 1)", "(`x\ny` + 1)"},
+		{`\0\r\Z`, "\x00\r\x1a"},
+		{`\\n`, `\n`},
 		{`trailing\`, `trailing\`},
 	}
 	for _, tc := range testCases {
@@ -570,23 +573,40 @@ func TestSetExactDefaults(t *testing.T) {
 		"  `lemon` varchar(10) DEFAULT 0x61F09F8D8B62,\n" +
 		"  `lemon_utf16` varchar(10) CHARACTER SET utf16 DEFAULT 0x0061D83CDF4B0062,\n" +
 		"  `qmark` varchar(10) DEFAULT 'a?b',\n" +
-		"  `bad` varchar(10) DEFAULT NULL\n" +
+		"  `bad` varchar(10) DEFAULT NULL,\n" +
+		"  `latin_bin` varbinary(4) DEFAULT '\xe9',\n" +
+		"  `latin_str` varchar(10) DEFAULT 'q?\xe9',\n" +
+		"  `mismatch` varbinary(4) DEFAULT 0x620062\n" +
 		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
 
 	newCols := func() []exactDefault {
+		bin := func(name, catalog, reported string) exactDefault {
+			return exactDefault{
+				col:      &metadata.Column{Name: name, DefaultValue: reported},
+				dataType: "varbinary", catalog: catalog,
+			}
+		}
+		str := func(name, charset, catalog string) exactDefault {
+			return exactDefault{
+				col:      &metadata.Column{Name: name, DefaultValue: quoteLiteral(catalog)},
+				dataType: "varchar", charset: charset, catalog: catalog,
+			}
+		}
 		return []exactDefault{
-			{col: &metadata.Column{Name: "bin", DefaultValue: "0x61"}, dataType: "varbinary"},
-			{col: &metadata.Column{Name: "bin_empty", DefaultValue: "''"}, dataType: "varbinary"},
-			{col: &metadata.Column{Name: "lemon", DefaultValue: "'a?b'"}, dataType: "varchar", charset: "utf8mb4"},
-			{
-				col:      &metadata.Column{Name: "lemon_utf16", DefaultValue: "'a?b'"},
-				dataType: "varchar", charset: "utf16",
-			},
-			{col: &metadata.Column{Name: "qmark", DefaultValue: "'a?b'"}, dataType: "varchar", charset: "utf8mb4"},
-			{col: &metadata.Column{Name: "bad", DefaultValue: "'x?'"}, dataType: "varchar", charset: "utf8mb4"},
+			bin("bin", "0x61", "0x61"),
+			bin("bin_empty", "", "''"),
+			str("lemon", "utf8mb4", "a?b"),
+			str("lemon_utf16", "utf16", "a?b"),
+			str("qmark", "utf8mb4", "a?b"),
+			str("bad", "utf8mb4", "x?"),
+			// SHOW CREATE TABLE over a latin1 connection: é (C3 A9) arrives as
+			// E9, which doesn't agree with the catalog.
+			bin("latin_bin", "0xC3A9", "0xC3A9"),
+			str("latin_str", "utf8mb4", "q?é"),
+			bin("mismatch", "0x61", "0x61"),
 		}
 	}
-	catalog := []string{"0x61", "''", "'a?b'", "'a?b'", "'a?b'", "'x?'"}
+	catalog := []string{"0x61", "''", "'a?b'", "'a?b'", "'a?b'", "'x?'", "0xC3A9", "'q?é'", "0x61"}
 
 	defaults := func(cols []exactDefault) []string {
 		vals := make([]string, len(cols))
@@ -602,8 +622,10 @@ func TestSetExactDefaults(t *testing.T) {
 			return showCreate, nil
 		}, "t", cols)
 		require.NoError(t, err)
-		require.Equal(t, []string{"0x610062", "''", "'a🍋b'", "0x0061D83CDF4B0062", "'a?b'", "'x?'"},
-			defaults(cols))
+		require.Equal(t, []string{
+			"0x610062", "''", "'a🍋b'", "0x0061D83CDF4B0062", "'a?b'", "'x?'",
+			"0xC3A9", "'q?é'", "0x61",
+		}, defaults(cols))
 	})
 
 	errCases := []struct {
@@ -639,6 +661,16 @@ func TestSetExactDefaults(t *testing.T) {
 			return "", errz.Err(ctx.Err())
 		}, "t", cols)
 		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, catalog, defaults(cols))
+	})
+
+	// The read's own deadline, with ctx still live.
+	t.Run("read_deadline", func(t *testing.T) {
+		cols := newCols()
+		err := setExactDefaults(context.Background(), func(context.Context) (string, error) {
+			return "", errz.Wrap(context.DeadlineExceeded, "read")
+		}, "t", cols)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
 		require.Equal(t, catalog, defaults(cols))
 	})
 

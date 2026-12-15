@@ -98,12 +98,18 @@ literal in hex, such as `(_latin1 X'636166E9')`.
 
 Some servers keep no exact copy of a default:
 
-- MySQL 5.x and MariaDB report a character outside the Basic Multilingual Plane in a string
-  default as `?`. The stored default is unaffected.
+- MySQL 5.x, MySQL 8 before 8.0.33, and MariaDB report a character outside the Basic
+  Multilingual Plane in a string default as `?`. The stored default is unaffected.
 - MySQL 5.x and MariaDB 10.x lose the bytes of a `BINARY` or `VARBINARY` default that aren't
   valid UTF-8.
 - On MySQL 8 and later, a view's `BINARY` or `VARBINARY` column reports its default only up to
   the first NUL byte.
+
+`default_value` assumes the default `sql_mode`, as `SHOW CREATE TABLE` does: a backslash in a
+string default is escaped as `\\`, which a server running with `NO_BACKSLASH_ESCAPES` reads as two
+backslashes. `SHOW CREATE TABLE` output is in the connection's character set, so with a location
+that sets a `charset` other than `utf8mb4`, `sq` keeps the `information_schema` value of a default
+whose bytes the two disagree on.
 
 ## MariaDB
 

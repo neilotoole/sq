@@ -36,8 +36,9 @@ import (
 //   - MySQL 5.x and MariaDB 10.x lose a BINARY or VARBINARY default's bytes
 //     that aren't valid UTF-8 (lossyOld). MySQL 5.7 reports X'FF0027' as an
 //     empty string, and MariaDB 10.11 writes it with a question mark for 0xFF.
-//   - MySQL 5.x and MariaDB write a string default's character outside the
-//     Basic Multilingual Plane as a question mark (lossy4).
+//   - MySQL 5.x, MySQL 8 before 8.0.33, and MariaDB write a string
+//     default's character outside the Basic Multilingual Plane as a question
+//     mark (lossy4).
 //
 // DEFAULT(col) can't help either: without a row, it's NULL for a NOT NULL
 // column. On those servers, such a column is checked only for reporting a
@@ -58,6 +59,8 @@ func TestDefaultReplay(t *testing.T) {
 		{name: "vb_text", decl: "VARBINARY(8) NULL DEFAULT 'it''s'"},
 		// A name with a newline, which SHOW CREATE TABLE writes as is.
 		{name: "a\nb", decl: "VARBINARY(4) DEFAULT X'610062'", wantMy8: "0x610062"},
+		// An expression that names it, which the catalog writes with \n.
+		{name: "e_ref_nl", decl: "INT DEFAULT (length(`a\nb`))", expr: true, wantMy8: "(length(`a\nb`))"},
 		{name: "s_cafe", decl: "VARCHAR(15) DEFAULT 'café'", wantMy8: "'café'"},
 		{name: "s_cafe_expr", decl: "VARCHAR(15) DEFAULT ('café')", expr: true, wantMy8: "(_utf8mb4'café')"},
 		{name: "s_concat", decl: "VARCHAR(30) DEFAULT (concat('café','日本'))", expr: true},
@@ -87,7 +90,9 @@ func TestDefaultReplay(t *testing.T) {
 			serverVer, err := th.Open(src).DBSemver(th.Context)
 			require.NoError(t, err)
 			mariaDB := mysql.IsMariaDB(version)
-			my8 := !mariaDB && semver.Compare(serverVer, "v8.0.0") >= 0
+			// SHOW CREATE TABLE writes a default it can't hold as text in hex
+			// from MySQL 8.0.33.
+			my8 := !mariaDB && semver.Compare(serverVer, "v8.0.33") >= 0
 			oldServer := semver.Compare(serverVer, "v8.0.0") < 0 ||
 				(mariaDB && semver.Compare(serverVer, "v11.0.0") < 0)
 			hasExpr := mariaDB || semver.Compare(serverVer, "v8.0.13") >= 0
@@ -163,7 +168,7 @@ type replayColumn struct {
 	latin1 bool
 	// lossyOld and lossy4 mark the known limits above.
 	lossyOld, lossy4 bool
-	// wantMy8 is the default_value wanted on MySQL 8 and later, if set.
+	// wantMy8 is the default_value wanted on MySQL 8.0.33 and later, if set.
 	wantMy8 string
 }
 

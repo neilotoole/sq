@@ -1,9 +1,11 @@
 package mysql
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -415,9 +417,11 @@ func exprFromBytes(raw string) (string, bool) {
 
 // unescapeCatalogExpr undoes the escaping MySQL applies to an expression
 // default in information_schema.COLUMNS.COLUMN_DEFAULT: a backslash before
-// each backslash and each single quote, and nothing else. It reads s left to
-// right, turning \\ into \ and \' into ', and leaves any other backslash as
-// is.
+// each backslash and each single quote, and a NUL, newline, carriage return
+// or Ctrl-Z written \0, \n, \r or \Z. A string literal in the expression
+// has its own escapes, whose backslashes the catalog doubles, so those can
+// appear only in a quoted name, such as a column name with a newline. It
+// reads s left to right, and leaves any other backslash as is.
 func unescapeCatalogExpr(s string) string {
 	if !strings.Contains(s, `\`) {
 		return s
@@ -425,10 +429,26 @@ func unescapeCatalogExpr(s string) string {
 	var sb strings.Builder
 	sb.Grow(len(s))
 	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) && (s[i+1] == '\\' || s[i+1] == '\'') {
-			i++
+		if s[i] != '\\' || i+1 == len(s) {
+			sb.WriteByte(s[i])
+			continue
 		}
-		sb.WriteByte(s[i])
+		switch e := s[i+1]; e {
+		case '\\', '\'':
+			sb.WriteByte(e)
+		case '0':
+			sb.WriteByte(0)
+		case 'n':
+			sb.WriteByte('\n')
+		case 'r':
+			sb.WriteByte('\r')
+		case 'Z':
+			sb.WriteByte(0x1a)
+		default:
+			sb.WriteByte(s[i])
+			continue
+		}
+		i++
 	}
 	return sb.String()
 }
@@ -513,11 +533,14 @@ type exactDefault struct {
 
 	// charset is the column's CHARACTER_SET_NAME.
 	charset string
+
+	// catalog is the column's COLUMN_DEFAULT.
+	catalog string
 }
 
 // exactDefault returns col, whose catalog row is m, as an exactDefault.
 func (m *colTypeMeta) exactDefault(col *metadata.Column) exactDefault {
-	return exactDefault{col: col, dataType: m.dataType, charset: m.charset}
+	return exactDefault{col: col, dataType: m.dataType, charset: m.charset, catalog: m.colDefault.String}
 }
 
 // showCreateTable returns a function that reads base table tblName's
@@ -552,9 +575,10 @@ func showCreateTable(db sqlz.DB, tblName string) func(context.Context) (string, 
 // it has. If the read fails because the server has too many connections, or
 // ctx is done, the error is returned, so that the caller can retry it rather
 // than report an inexact default. Any other error is logged, and the columns
-// keep their values. The output is in the connection's character set: a
-// location that sets a charset other than utf8mb4 can change the bytes of a
-// quoted literal.
+// keep their values. The output is in the connection's character set: if a
+// location sets a charset other than utf8mb4, the bytes of a quoted literal
+// can change, and a column whose bytes don't agree with its catalog value
+// keeps that value (see exactDefault.agrees).
 func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) (string, error),
 	tblName string, cols []exactDefault,
 ) error {
@@ -569,7 +593,8 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 		case hasErrCode(err, errNumTableNotExist):
 			log.Debug("Table dropped before its column defaults were read", lga.Table, tblName)
 			return nil
-		case isErrTooManyConnections(err), ctx.Err() != nil:
+		case isErrTooManyConnections(err), ctx.Err() != nil,
+			errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			return err
 		default:
 			// The exact defaults only correct the catalog's values, so a
@@ -588,9 +613,53 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 				lga.Table, tblName, lga.Col, c.col.Name)
 			continue
 		}
+		if !c.agrees(b, isHex) {
+			log.Warn("Column default in SHOW CREATE TABLE doesn't match the catalog",
+				lga.Table, tblName, lga.Col, c.col.Name)
+			continue
+		}
 		c.col.DefaultValue = exactDefaultValue(c, b, isHex)
 	}
 	return nil
+}
+
+// agrees reports whether b, column c's default bytes from SHOW CREATE TABLE
+// (written as a hex literal if isHex is true), agree with its catalog value,
+// as they do unless SHOW CREATE TABLE's output was converted to a connection
+// character set that changed them (see setExactDefaults).
+//
+// A BINARY or VARBINARY catalog value, as a hex literal or raw bytes, must
+// be b up to its first NUL byte, or all of b. A string catalog value must
+// be b with each character outside the Basic Multilingual Plane written as a
+// question mark. A hex string default on a column whose character set isn't
+// UTF-8 is in that character set, whatever the connection's, and isn't
+// compared.
+func (c exactDefault) agrees(b []byte, isHex bool) bool {
+	if c.dataType == "binary" || c.dataType == "varbinary" {
+		cat := []byte(c.catalog)
+		if rest, ok := strings.CutPrefix(c.catalog, "0x"); ok {
+			var err error
+			if cat, err = hex.DecodeString(rest); err != nil {
+				return false
+			}
+		}
+		return bytes.HasPrefix(b, cat) && (len(b) == len(cat) || b[len(cat)] == 0)
+	}
+
+	if isHex && !strings.HasPrefix(c.charset, "utf8") {
+		return true
+	}
+	if !utf8.Valid(b) {
+		return false
+	}
+	var sb strings.Builder
+	for _, r := range string(b) {
+		if r > 0xFFFF {
+			r = '?'
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String() == c.catalog
 }
 
 // exactDefaultValue returns the default_value for column c, whose default's

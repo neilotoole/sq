@@ -13,8 +13,9 @@
 - On MariaDB, `sq inspect` reports a function default in MariaDB's spelling
   (`current_timestamp()`), integer column types with their display width (`int(11)`), and a
   `JSON` column as `longtext`.
-- MySQL 5.x and MariaDB report an emoji or other character outside the Basic Multilingual Plane
-  in a string column's `default_value` as `?`; MySQL 8 and later report it exactly.
+- MySQL 5.x, MySQL 8 before 8.0.33, and MariaDB report an emoji or other character outside the
+  Basic Multilingual Plane in a string column's `default_value` as `?`; MySQL 8.0.33 and later
+  report it exactly.
 
 ## `BOOLEAN` and `TINYINT(1)`
 
