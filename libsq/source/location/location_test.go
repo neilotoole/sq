@@ -424,6 +424,36 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			want: `host=db password=xxxxx application_name='report/preview'`,
 		},
 		{
+			name: "punctuation before PostgreSQL fields",
+			loc:  "application_name=report;batch=nightly host=db password=synthetic",
+			want: "application_name=report;batch=nightly host=db password=xxxxx",
+		},
+		{
+			name: "PostgreSQL double quote is literal",
+			loc:  `host=db application_name="report password=synthetic"`,
+			want: `host=db application_name="report password=xxxxx`,
+		},
+		{
+			name: "PostgreSQL adjacent fields",
+			loc:  `host=db dbname='reports'password=synthetic`,
+			want: `host=db dbname='reports'password=xxxxx`,
+		},
+		{
+			name: "ADO single quote is literal",
+			loc:  `Server=db;App Name='report;Password=synthetic'`,
+			want: `Server=db;App Name='report;Password=xxxxx`,
+		},
+		{
+			name: "native MySQL password with slash in a field",
+			loc:  `DSN="reader:synthetic/part@tcp(localhost:3306)/reports"`,
+			want: `DSN="reader:xxxxx@tcp(localhost:3306)/reports"`,
+		},
+		{
+			name: "password in an embedded URL path",
+			loc:  `Server=db;Url="https://example.test/reports;password=synthetic"`,
+			want: `Server=db;Url="https://example.test/reports;password=xxxxx"`,
+		},
+		{
 			name: "PostgreSQL password before the first space",
 			loc:  `password=synthetic;suffix host=db application_name='report/preview'`,
 			want: `password=xxxxx host=db application_name='report/preview'`,
@@ -474,6 +504,51 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			want: "xxxxx",
 		},
 		{
+			name: "unterminated password",
+			loc:  `host=db password='synthetic value`,
+			want: "xxxxx",
+		},
+		{
+			name: "mixed separators",
+			loc:  `Server=db;Database=sq&token=synthetic`,
+			want: `Server=db;Database=sq&token=xxxxx`,
+		},
+		{
+			name: "mixed separators after a quoted token",
+			loc:  `Server=db;token="synthetic"&access_token=other`,
+			want: `Server=db;token=xxxxx&access_token=xxxxx`,
+		},
+		{
+			name: "assignment inside a quoted token",
+			loc:  `token="synthetic part=tail"`,
+			want: `token=xxxxx`,
+		},
+		{
+			name: "assignment inside a braced token",
+			loc:  `host=db token={synthetic part=tail} dbname=sq`,
+			want: `host=db token=xxxxx dbname=sq`,
+		},
+		{
+			name: "workstation path before token",
+			loc:  `Workstation ID="reports/preview";token=synthetic`,
+			want: `Workstation ID="reports/preview";token=xxxxx`,
+		},
+		{
+			name: "leading separator",
+			loc:  `;Server=db;Password=synthetic value;Database=sq`,
+			want: `;Server=db;Password=xxxxx;Database=sq`,
+		},
+		{
+			name: "quoted path in first field",
+			loc:  `App Name="report/preview";Password="synthetic;more"`,
+			want: `App Name="report/preview";Password=xxxxx`,
+		},
+		{
+			name: "multiword key after leading token",
+			loc:  `token=synthetic;Server=db;App Name="a/b"`,
+			want: `token=xxxxx;Server=db;App Name="a/b"`,
+		},
+		{
 			name:        "password placeholder before a quoted path",
 			loc:         `host=db password='${env:DB_PASS}' application_name='report/preview'`,
 			want:        `host=db password='${env:DB_PASS}' application_name='report/preview'`,
@@ -516,6 +591,31 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			name: "filename",
 			loc:  "report;token=summary.csv",
 			want: "report;token=summary.csv",
+		},
+		{
+			name: "filename starting with database",
+			loc:  "database=annual report.csv",
+			want: "database=annual report.csv",
+		},
+		{
+			name: "filename starting with host",
+			loc:  "host=west;report.csv",
+			want: "host=west;report.csv",
+		},
+		{
+			name: "filename with a connection key in the directory and token text",
+			loc:  "application_name=reports/annual;token=summary.csv",
+			want: "annual;token=summary.csv",
+		},
+		{
+			name: "explicit path with a braced directory and token text",
+			loc:  "./year={2026/12};token=summary.csv",
+			want: "12};token=summary.csv",
+		},
+		{
+			name: "ambiguous braced field before a token",
+			loc:  "year={2026/12};token=summary.csv",
+			want: "year={2026/12};token=xxxxx",
 		},
 		{
 			name: "filename with a space before token",
