@@ -224,6 +224,8 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1963]: Short source locations now preserve quoted connection fields containing slashes or
+  escaped quotes while masking credentials.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
@@ -2752,6 +2754,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1915]: https://github.com/neilotoole/sq/issues/1915
 [#1918]: https://github.com/neilotoole/sq/pull/1918
+[#1963]: https://github.com/neilotoole/sq/issues/1963
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

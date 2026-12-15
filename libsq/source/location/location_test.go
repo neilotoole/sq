@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -408,6 +409,16 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 				`access_token=xxxxx;label='test\';token=preview'`,
 		},
 		{
+			name: "slash inside a quoted field",
+			loc:  `Server=db;token=synthetic;Application Name="report/preview";access_token=example`,
+			want: `Server=db;token=xxxxx;Application Name="report/preview";access_token=xxxxx`,
+		},
+		{
+			name: "quoted password before a quoted field with a slash",
+			loc:  `Server=db;Password={synthetic;tail};Application Name="report/preview";token=example`,
+			want: `Server=db;Password=xxxxx;Application Name="report/preview";token=xxxxx`,
+		},
+		{
 			name:        "whole and partial placeholders",
 			loc:         "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=synthetic${env:DB_TOKEN}",
 			want:        "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=xxxxx",
@@ -457,7 +468,7 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 		},
 		{
 			name: "relative path with an equals sign in the directory",
-			loc:  "year=2026/archive;token=summary.csv",
+			loc:  filepath.Join("year=2026", "archive;token=summary.csv"),
 			want: "archive;token=summary.csv",
 		},
 		{
