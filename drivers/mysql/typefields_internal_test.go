@@ -576,20 +576,37 @@ func TestSetExactDefaults(t *testing.T) {
 		"  `bad` varchar(10) DEFAULT NULL,\n" +
 		"  `latin_bin` varbinary(4) DEFAULT '\xe9',\n" +
 		"  `latin_str` varchar(10) DEFAULT 'q?\xe9',\n" +
-		"  `mismatch` varbinary(4) DEFAULT 0x620062\n" +
-		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+		"  `mismatch` varbinary(4) DEFAULT 0x620062,\n" +
+		// From MySQL 8.4.13, for 'a🍋b' in each character set.
+		"  `lemon_utf16le` varchar(10) CHARACTER SET utf16le COLLATE utf16le_general_ci DEFAULT 0x61003CD84BDF6200,\n" +
+		"  `lemon_utf32` varchar(10) CHARACTER SET utf32 COLLATE utf32_general_ci DEFAULT 0x000000610001F34B00000062,\n" +
+		"  `lemon_gb18030` varchar(10) CHARACTER SET gb18030 COLLATE gb18030_chinese_ci DEFAULT 0x619439B73362,\n" +
+		// The table was replaced after its catalog rows were read: a
+		// VARBINARY column now has the name of a utf16 VARCHAR column.
+		"  `replaced` varbinary(4) DEFAULT 0xD83CDF4B,\n" +
+		// The same, with bytes that are a valid utf16 'a🍋b'.
+		"  `replaced_same_bytes` varbinary(8) DEFAULT 0x0061D83CDF4B0062,\n" +
+		// A utf32 column now has the name of a utf16 column.
+		"  `replaced_charset` varchar(10) CHARACTER SET utf32 DEFAULT 0x000000610001F34B00000062,\n" +
+		// Valid utf16, but not the catalog's value.
+		"  `utf16_other` varchar(10) CHARACTER SET utf16 DEFAULT 0xD83CDF4B,\n" +
+		"  `utf16_unpaired` varchar(10) CHARACTER SET utf16 DEFAULT 0x0061D83C0062,\n" +
+		// The catalog's latin1 column now takes the table's utf8mb4.
+		"  `replaced_default_charset` varchar(10) DEFAULT 0x61F09F8D8B62,\n" +
+		"  `sjis_hex` varchar(10) CHARACTER SET sjis DEFAULT 0x613F62\n" +
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci"
 
 	newCols := func() []exactDefault {
 		bin := func(name, catalog, reported string) exactDefault {
 			return exactDefault{
 				col:      &metadata.Column{Name: name, DefaultValue: reported},
-				dataType: "varbinary", catalog: catalog,
+				dataType: "varbinary", columnType: "varbinary(4)", catalog: catalog,
 			}
 		}
 		str := func(name, charset, catalog string) exactDefault {
 			return exactDefault{
 				col:      &metadata.Column{Name: name, DefaultValue: quoteLiteral(catalog)},
-				dataType: "varchar", charset: charset, catalog: catalog,
+				dataType: "varchar", columnType: "varchar(10)", charset: charset, catalog: catalog,
 			}
 		}
 		return []exactDefault{
@@ -604,9 +621,22 @@ func TestSetExactDefaults(t *testing.T) {
 			bin("latin_bin", "0xC3A9", "0xC3A9"),
 			str("latin_str", "utf8mb4", "q?é"),
 			bin("mismatch", "0x61", "0x61"),
+			str("lemon_utf16le", "utf16le", "a?b"),
+			str("lemon_utf32", "utf32", "a?b"),
+			str("lemon_gb18030", "gb18030", "a?b"),
+			str("replaced", "utf16", "a?b"),
+			str("replaced_same_bytes", "utf16", "a?b"),
+			str("replaced_charset", "utf16", "a?b"),
+			str("utf16_other", "utf16", "a?b"),
+			str("utf16_unpaired", "utf16", "a?b"),
+			str("replaced_default_charset", "latin1", "a?b"),
+			str("sjis_hex", "sjis", "a?b"),
 		}
 	}
-	catalog := []string{"0x61", "''", "'a?b'", "'a?b'", "'a?b'", "'x?'", "0xC3A9", "'q?é'", "0x61"}
+	catalog := []string{
+		"0x61", "''", "'a?b'", "'a?b'", "'a?b'", "'x?'", "0xC3A9", "'q?é'", "0x61",
+		"'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'",
+	}
 
 	defaults := func(cols []exactDefault) []string {
 		vals := make([]string, len(cols))
@@ -625,6 +655,8 @@ func TestSetExactDefaults(t *testing.T) {
 		require.Equal(t, []string{
 			"0x610062", "''", "'a🍋b'", "0x0061D83CDF4B0062", "'a?b'", "'x?'",
 			"0xC3A9", "'q?é'", "0x61",
+			"0x61003CD84BDF6200", "0x000000610001F34B00000062", "0x619439B73362",
+			"'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'", "'a?b'",
 		}, defaults(cols))
 	})
 

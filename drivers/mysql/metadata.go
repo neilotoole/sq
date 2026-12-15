@@ -22,7 +22,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -214,11 +213,10 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 	if err != nil {
 		return nil, err
 	}
-	if tblMeta.TableType == sqlz.TableTypeTable && len(exactCols) > 0 {
-		readShowCreate := showCreateTable(db, tblMeta.Name)
-		if err = doRetry(ctx, func() error {
-			return setExactDefaults(ctx, readShowCreate, tblMeta.Name, exactCols)
-		}); err != nil {
+	if tblMeta.TableType == sqlz.TableTypeTable {
+		err = setTablesExactDefaults(ctx, map[string][]exactDefault{tblMeta.Name: exactCols},
+			func(tblName string) func(context.Context) (string, error) { return showCreateTable(db, tblName) })
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -723,7 +721,7 @@ ORDER BY cols.ordinal_position ASC`
 func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv serverVersion,
 	tinyInt1Bool, noSchema bool,
 ) (*metadata.Source, error) {
-	ctx = options.NewContext(ctx, src.Options)
+	ctx = sourceOptionsContext(ctx, src)
 
 	md := &metadata.Source{
 		Driver:   drivertype.MySQL,
@@ -962,9 +960,9 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		curTblSize                            sql.NullInt64
 		curTblMeta                            *metadata.Table
 
-		// exactCols holds, by table, the columns whose default_value is set by
-		// setExactDefaults, whose retryable error getSourceMetadata retries.
-		exactCols = map[*metadata.Table][]exactDefault{}
+		// exactCols holds, by table name, the columns whose default_value is
+		// set by setTablesExactDefaults.
+		exactCols = map[string][]exactDefault{}
 	)
 
 	rows, err := db.QueryContext(ctx, query)
@@ -1052,7 +1050,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		m.charset = colCharset.String
 		setTypeFields(ctx, col, &m, srv, tinyInt1Bool)
 		if needsShowCreateDefault(&m, srv) && curTblMeta.TableType == sqlz.TableTypeTable {
-			exactCols[curTblMeta] = append(exactCols[curTblMeta], m.exactDefault(col))
+			exactCols[curTblMeta.Name] = append(exactCols[curTblMeta.Name], m.exactDefault(col))
 		}
 		if strings.Contains(colKey.String, "PRI") {
 			col.PrimaryKey = true
@@ -1073,10 +1071,10 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		return nil, errw(err)
 	}
 
-	for tbl, cols := range exactCols {
-		if err = setExactDefaults(ctx, showCreateTable(db, tbl.Name), tbl.Name, cols); err != nil {
-			return nil, err
-		}
+	err = setTablesExactDefaults(ctx, exactCols,
+		func(tblName string) func(context.Context) (string, error) { return showCreateTable(db, tblName) })
+	if err != nil {
+		return nil, err
 	}
 
 	// tblMetas may contain nil elements if we failed to get the row

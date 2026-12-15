@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/go-sql-driver/mysql"
 
@@ -42,6 +43,13 @@ func hasErrCode(err error, code uint16) bool {
 const (
 	errNumTableNotExist = uint16(1146)
 	errNumConCount      = uint16(1040)
+	// errNumUserConCount is ER_TOO_MANY_USER_CONNECTIONS: the account has
+	// reached its max_user_connections.
+	errNumUserConCount = uint16(1203)
+	// errNumUserLimitReached is ER_USER_LIMIT_REACHED: the account has
+	// exceeded a resource limit, such as its own MAX_USER_CONNECTIONS, or
+	// MAX_QUERIES_PER_HOUR.
+	errNumUserLimitReached = uint16(1226)
 	// errNumUnknownColumn is ER_BAD_FIELD_ERROR: "Unknown column 'X' in 'field list'".
 	errNumUnknownColumn = uint16(1054)
 	// errNumUnknownTable is ER_UNKNOWN_TABLE: "Unknown table 'X' in Y". MySQL 5.6
@@ -58,6 +66,37 @@ func isMissingInfoSchemaTable(err error) bool {
 	return hasErrCode(err, errNumTableNotExist) || hasErrCode(err, errNumUnknownTable)
 }
 
+// isErrTooManyConnections reports whether err is the server refusing a
+// connection because it has too many: ER_CON_COUNT_ERROR (1040), for the
+// server's max_connections; ER_TOO_MANY_USER_CONNECTIONS (1203), for the
+// max_user_connections system variable; or ER_USER_LIMIT_REACHED (1226) for
+// the account's MAX_USER_CONNECTIONS. Error 1226 for another of the
+// account's limits, which are per hour, isn't one.
 func isErrTooManyConnections(err error) bool {
-	return hasErrCode(err, errNumConCount)
+	if hasErrCode(err, errNumConCount) || hasErrCode(err, errNumUserConCount) {
+		return true
+	}
+	if myErr, ok := errors.AsType[*mysql.MySQLError](err); ok && myErr.Number == errNumUserLimitReached {
+		return strings.Contains(myErr.Message, "'max_user_connections'")
+	}
+	return false
+}
+
+// retriedError is a retryable error that doRetry has given up retrying, so
+// that a doRetry around it doesn't retry it again. See isRetryable.
+type retriedError struct {
+	error
+}
+
+// Unwrap returns the error that was retried.
+func (e *retriedError) Unwrap() error {
+	return e.error
+}
+
+// isRetryable reports whether doRetry retries err: a too-many-connections
+// error (see isErrTooManyConnections) that a doRetry inside it hasn't already
+// given up on.
+func isRetryable(err error) bool {
+	var re *retriedError
+	return isErrTooManyConnections(err) && !errors.As(err, &re)
 }

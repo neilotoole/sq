@@ -9,9 +9,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/mod/semver"
+	"golang.org/x/text/encoding/simplifiedchinese"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -531,6 +533,9 @@ type exactDefault struct {
 	// dataType is the column's DATA_TYPE.
 	dataType string
 
+	// columnType is the column's COLUMN_TYPE.
+	columnType string
+
 	// charset is the column's CHARACTER_SET_NAME.
 	charset string
 
@@ -540,7 +545,10 @@ type exactDefault struct {
 
 // exactDefault returns col, whose catalog row is m, as an exactDefault.
 func (m *colTypeMeta) exactDefault(col *metadata.Column) exactDefault {
-	return exactDefault{col: col, dataType: m.dataType, charset: m.charset, catalog: m.colDefault.String}
+	return exactDefault{
+		col: col, dataType: m.dataType, columnType: m.columnType, charset: m.charset,
+		catalog: m.colDefault.String,
+	}
 }
 
 // showCreateTable returns a function that reads base table tblName's
@@ -552,6 +560,33 @@ func showCreateTable(db sqlz.DB, tblName string) func(context.Context) (string, 
 			Scan(&name, &showCreate)
 		return showCreate, errw(err)
 	}
+}
+
+// setTablesExactDefaults calls setExactDefaults for each table in cols, a
+// map of table name to the table's columns for which needsShowCreateDefault
+// is true, reading each table's SHOW CREATE TABLE output with the function
+// showCreate returns for it.
+//
+// Each table's read has its own retry budget (see doRetry), so that a slow
+// catalog scan before it, or the reads of other tables, don't use up the
+// time it has to retry. A failure that outlasts the budget is returned as a
+// *retriedError, which the retry around the source's catalog scan doesn't
+// repeat.
+func setTablesExactDefaults(ctx context.Context, cols map[string][]exactDefault,
+	showCreate func(tblName string) func(context.Context) (string, error),
+) error {
+	for tblName, tblCols := range cols {
+		if len(tblCols) == 0 {
+			continue
+		}
+		read := showCreate(tblName)
+		if err := doRetry(ctx, func() error {
+			return setExactDefaults(ctx, read, tblName, tblCols)
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // setExactDefaults sets the default_value of each column in cols, the
@@ -606,8 +641,15 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 	}
 
 	defs := showCreateColumnDefs(showCreate)
+	tblCharset := tableCharset(showCreate)
 	for _, c := range cols {
-		b, isHex, ok := literalDefault(defs[c.col.Name])
+		def := defs[c.col.Name]
+		if !c.defAgrees(def, tblCharset) {
+			log.Warn("Column type in SHOW CREATE TABLE doesn't match the catalog",
+				lga.Table, tblName, lga.Col, c.col.Name)
+			continue
+		}
+		b, isHex, ok := literalDefault(def)
 		if !ok {
 			log.Warn("Cannot read column default from SHOW CREATE TABLE",
 				lga.Table, tblName, lga.Col, c.col.Name)
@@ -623,6 +665,86 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 	return nil
 }
 
+// tableCharsetRx matches the default character set in a table's SHOW
+// CREATE TABLE output.
+var tableCharsetRx = regexp.MustCompile(`\n\).* DEFAULT CHARSET=([0-9A-Za-z_]+)`)
+
+// columnCharsetRx matches the character set in a column's definition.
+var columnCharsetRx = regexp.MustCompile(` CHARACTER SET ([0-9A-Za-z_]+)`)
+
+// tableCharset returns the default character set in showCreate, a table's
+// SHOW CREATE TABLE output, or empty if it has none.
+func tableCharset(showCreate string) string {
+	i := strings.LastIndex(showCreate, "\n)")
+	if i < 0 {
+		return ""
+	}
+	if sm := tableCharsetRx.FindStringSubmatch(showCreate[i:]); sm != nil {
+		return sm[1]
+	}
+	return ""
+}
+
+// sameCharset reports whether a and b name the same character set, taking
+// utf8 to be utf8mb3, as MySQL 8.0 before 8.0.30 names it.
+func sameCharset(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.ToLower(s)
+		if s == "utf8" {
+			return "utf8mb3"
+		}
+		return s
+	}
+	return norm(a) == norm(b)
+}
+
+// bmpText returns s with each character outside the Basic Multilingual Plane
+// written as a question mark, as MySQL 8 writes it in information_schema.
+func bmpText(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for _, r := range s {
+		if r > 0xFFFF {
+			r = '?'
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String()
+}
+
+// defAgrees reports whether def, column c's definition from SHOW CREATE
+// TABLE, is for a column of c's type and character set, given tblCharset,
+// the table's default character set. It isn't if the table was replaced by
+// one with a column of the same name but another type after its catalog rows
+// were read.
+//
+// def must start with c's COLUMN_TYPE, which is the type as SHOW CREATE
+// TABLE writes it, but with a character outside the Basic Multilingual Plane
+// in an ENUM or SET value as a question mark. A BINARY or VARBINARY column
+// has no character set. Another column's character set is the one def names
+// before its DEFAULT clause, or else the table's.
+func (c exactDefault) defAgrees(def, tblCharset string) bool {
+	rest, ok := strings.CutPrefix(def, c.columnType)
+	if !ok {
+		rest, ok = strings.CutPrefix(bmpText(def), c.columnType)
+	}
+	if !ok || (rest != "" && rest[0] != ' ') {
+		return false
+	}
+
+	var charset string
+	if sm := columnCharsetRx.FindStringSubmatch(rest[:defaultIndex(rest)]); sm != nil {
+		charset = sm[1]
+	}
+	if c.dataType == "binary" || c.dataType == "varbinary" {
+		return charset == ""
+	}
+	if charset == "" {
+		charset = tblCharset
+	}
+	return sameCharset(charset, c.charset)
+}
+
 // agrees reports whether b, column c's default bytes from SHOW CREATE TABLE
 // (written as a hex literal if isHex is true), agree with its catalog value,
 // as they do unless SHOW CREATE TABLE's output was converted to a connection
@@ -632,8 +754,9 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 // be b up to its first NUL byte, or all of b. A string catalog value must
 // be b with each character outside the Basic Multilingual Plane written as a
 // question mark. A hex string default on a column whose character set isn't
-// UTF-8 is in that character set, whatever the connection's, and isn't
-// compared.
+// UTF-8 is in that character set, whatever the connection's, and is decoded
+// from it before it's compared (see decodeCharset). If it can't be decoded,
+// it doesn't agree.
 func (c exactDefault) agrees(b []byte, isHex bool) bool {
 	if c.dataType == "binary" || c.dataType == "varbinary" {
 		cat := []byte(c.catalog)
@@ -646,20 +769,77 @@ func (c exactDefault) agrees(b []byte, isHex bool) bool {
 		return bytes.HasPrefix(b, cat) && (len(b) == len(cat) || b[len(cat)] == 0)
 	}
 
+	text := string(b)
 	if isHex && !strings.HasPrefix(c.charset, "utf8") {
-		return true
+		var ok bool
+		if text, ok = decodeCharset(b, c.charset); !ok {
+			return false
+		}
 	}
-	if !utf8.Valid(b) {
+	if !utf8.ValidString(text) {
 		return false
 	}
-	var sb strings.Builder
-	for _, r := range string(b) {
-		if r > 0xFFFF {
-			r = '?'
+	return bmpText(text) == c.catalog
+}
+
+// decodeCharset returns b, a value in the character set charset, as UTF-8
+// text, and true if b is valid in charset and charset is one that SHOW CREATE
+// TABLE writes a string default in as hex: one that can hold a character
+// outside the Basic Multilingual Plane, other than UTF-8. Those are utf16,
+// utf16le, utf32 and gb18030, and ucs2, which can't, is included.
+func decodeCharset(b []byte, charset string) (string, bool) {
+	var units []uint16
+	switch strings.ToLower(charset) {
+	case "gb18030":
+		text, err := simplifiedchinese.GB18030.NewDecoder().Bytes(b)
+		if err != nil || bytes.ContainsRune(text, utf8.RuneError) {
+			return "", false
 		}
-		sb.WriteRune(r)
+		return string(text), true
+	case "utf16", "ucs2":
+		if len(b)%2 != 0 {
+			return "", false
+		}
+		for i := 0; i < len(b); i += 2 {
+			units = append(units, uint16(b[i])<<8|uint16(b[i+1]))
+		}
+	case "utf16le":
+		if len(b)%2 != 0 {
+			return "", false
+		}
+		for i := 0; i < len(b); i += 2 {
+			units = append(units, uint16(b[i+1])<<8|uint16(b[i]))
+		}
+	case "utf32":
+		if len(b)%4 != 0 {
+			return "", false
+		}
+		var sb strings.Builder
+		for i := 0; i < len(b); i += 4 {
+			r := rune(b[i])<<24 | rune(b[i+1])<<16 | rune(b[i+2])<<8 | rune(b[i+3])
+			if !utf8.ValidRune(r) {
+				return "", false
+			}
+			sb.WriteRune(r)
+		}
+		return sb.String(), true
+	default:
+		return "", false
 	}
-	return sb.String() == c.catalog
+	// utf16.Decode writes an unpaired surrogate as U+FFFD, so check pairing
+	// first.
+	for i := 0; i < len(units); i++ {
+		switch u := units[i]; {
+		case utf16.IsSurrogate(rune(u)) && u < 0xDC00:
+			if i+1 == len(units) || units[i+1] < 0xDC00 || units[i+1] > 0xDFFF {
+				return "", false
+			}
+			i++
+		case utf16.IsSurrogate(rune(u)):
+			return "", false
+		}
+	}
+	return string(utf16.Decode(units)), true
 }
 
 // exactDefaultValue returns the default_value for column c, whose default's
@@ -762,6 +942,18 @@ func nextUnquoted(s string, i int, stop func(byte) bool) int {
 	return len(s)
 }
 
+// defaultIndex returns the index in def, a column's definition from SHOW
+// CREATE TABLE, of its DEFAULT clause, with its leading space, or len(def) if
+// it has none. The keyword is matched outside quotes.
+func defaultIndex(def string) int {
+	const kw = " DEFAULT "
+	i := nextUnquoted(def, 0, func(c byte) bool { return c == ' ' })
+	for i < len(def) && !strings.HasPrefix(def[i:], kw) {
+		i = nextUnquoted(def, i+1, func(c byte) bool { return c == ' ' })
+	}
+	return i
+}
+
 // literalDefault returns the bytes of the literal default in def, a column's
 // definition from SHOW CREATE TABLE (see showCreateColumnDefs), and true for
 // isHex if the default is a hex literal (0xFF0027, or x'ff0027'), as SHOW
@@ -770,10 +962,7 @@ func nextUnquoted(s string, i int, stop func(byte) bool) int {
 // parseStringLiteral undoes. ok is false if def has no literal default.
 func literalDefault(def string) (b []byte, isHex, ok bool) {
 	const kw = " DEFAULT "
-	i := nextUnquoted(def, 0, func(c byte) bool { return c == ' ' })
-	for i < len(def) && !strings.HasPrefix(def[i:], kw) {
-		i = nextUnquoted(def, i+1, func(c byte) bool { return c == ' ' })
-	}
+	i := defaultIndex(def)
 	if i >= len(def) {
 		return nil, false, false
 	}

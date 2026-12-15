@@ -8,6 +8,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -52,6 +53,7 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
+	ctx = sourceOptionsContext(ctx, g.src)
 
 	return getTableMetadata(ctx, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, tblName)
 }
@@ -63,6 +65,13 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	ctx = progress.NewBarContext(ctx, bar)
 
 	return getSourceMetadata(ctx, g.src, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, noSchema)
+}
+
+// sourceOptionsContext returns ctx with the options in effect for src: its
+// own options over ctx's, which hold the global ones. The metadata loaders
+// read options such as tuning.OptMaxRetryInterval from the result.
+func sourceOptionsContext(ctx context.Context, src *source.Source) context.Context {
+	return options.NewContext(ctx, options.Merge(options.FromContext(ctx), src.Options))
 }
 
 // serverVersionForMetadata returns the server's version for the metadata

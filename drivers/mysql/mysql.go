@@ -765,10 +765,18 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 	return driverDSN, nil
 }
 
-// doRetry executes fn with retry on isErrTooManyConnections.
+// doRetry executes fn, and retries it while it returns a retryable error
+// (see isRetryable), for up to tuning.OptMaxRetryInterval from ctx's
+// options. If fn still returns a retryable error when the budget runs out,
+// doRetry returns it as a *retriedError, which a doRetry around this one
+// doesn't retry, so that nested retries don't compound.
 func doRetry(ctx context.Context, fn func() error) error {
 	maxRetryInterval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
-	return retry.Do(ctx, maxRetryInterval, fn, isErrTooManyConnections)
+	err := retry.Do(ctx, maxRetryInterval, fn, isRetryable)
+	if err != nil && isRetryable(err) {
+		return &retriedError{error: err}
+	}
+	return err
 }
 
 // tblfmt formats a table name for use in a query. The arg can be a string,
