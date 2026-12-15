@@ -3,8 +3,63 @@ package cli
 import (
 	"testing"
 
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli/run"
 )
+
+// TestCompletionFlagSet catches new flag types that the probe needs to support.
+func TestCompletionFlagSet(t *testing.T) {
+	t.Parallel()
+
+	var check func(*cobra.Command)
+	check = func(cmd *cobra.Command) {
+		probe := &cobra.Command{}
+		probe.Flags().AddFlagSet(completionFlagSet(cmd))
+		cmd.Flags().VisitAll(func(f *pflag.Flag) {
+			got := probe.Flags().Lookup(f.Name)
+			require.NotNil(t, got, "%s --%s (%s)", cmd.CommandPath(), f.Name, f.Value.Type())
+			require.NotSame(t, f, got)
+			require.NotSame(t, f.Value, got.Value)
+			require.Equal(t, f.Value.Type(), got.Value.Type())
+			require.Equal(t, f.Shorthand, got.Shorthand)
+			require.Equal(t, f.NoOptDefVal, got.NoOptDefVal)
+			_, registered := probe.GetFlagCompletionFunc(f.Name)
+			require.False(t, registered, "%s --%s", cmd.CommandPath(), f.Name)
+		})
+		for _, child := range cmd.Commands() {
+			check(child)
+		}
+	}
+	check(newCommandTree(&run.Run{}))
+}
+
+func TestCheckCompletionFlags(t *testing.T) {
+	t.Parallel()
+
+	root := &cobra.Command{Use: "sq"}
+	mono := root.PersistentFlags().BoolP("monochrome", "M", false, "")
+	cmd := &cobra.Command{Use: "slq"}
+	root.AddCommand(cmd)
+	args := cmd.Flags().StringArray("arg", nil, "")
+	require.NoError(t, cmd.RegisterFlagCompletionFunc("arg", completeNone))
+	require.NoError(t, cmd.Flags().Set("arg", "original"))
+	// A flag added to this command instance won't exist on a rebuilt tree.
+	limit := cmd.Flags().Int("limit", 0, "")
+
+	require.Empty(t, checkCompletionFlags(cmd, []string{"-M", "--arg=a", "--arg=b", "--limit=1"}, ""))
+	require.Equal(t, "invalid value for --limit", checkCompletionFlags(cmd, []string{"--limit=x"}, ""))
+	require.Equal(t, []string{"original"}, *args)
+	require.True(t, cmd.Flags().Changed("arg"))
+	require.Zero(t, *limit)
+	require.False(t, cmd.Flags().Changed("limit"))
+	require.False(t, *mono)
+	require.False(t, root.PersistentFlags().Changed("monochrome"))
+	_, ok := cmd.GetFlagCompletionFunc("arg")
+	require.True(t, ok)
+}
 
 func TestNeedsCompletionFlagProbe(t *testing.T) {
 	t.Parallel()

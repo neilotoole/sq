@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/neilotoole/sq/cli/cobraz"
-	"github.com/neilotoole/sq/cli/run"
 )
 
 // guardCompletionDiagnostics runs after Cobra installs its hidden completion
@@ -55,25 +54,17 @@ func needsCompletionFlagProbe(finishedArgs []string, word string) bool {
 		})
 }
 
-// checkCompletionFlags parses on a fresh command tree because parsing mutates
-// flag values and Changed state. The live tree goes through Cobra's own
-// parsing and completion with its original state.
+// checkCompletionFlags validates the request without changing the values or
+// Changed state that Cobra's completion handler will see.
 func checkCompletionFlags(target *cobra.Command, args []string, word string) string {
-	probeRoot := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
-	probe, _, err := probeRoot.Find(commandWords(target))
-	if err != nil || probe.Name() != target.Name() {
-		return "could not find the command"
-	}
-	probe.InitDefaultHelpFlag()
-	probe.InitDefaultVersionFlag()
-
-	args, unknownFlag := completionFlagArgs(probe.Flags(), args, word)
+	probe := completionFlagSet(target)
+	args, unknownFlag := completionFlagArgs(probe, args, word)
 	// Cobra tests whether flags are still accepted by comparing the positional
 	// arg counts with and without a trailing --. An unknown flag at the
 	// cursor is ordinary text once flag parsing has stopped.
-	_ = probe.ParseFlags(append(slices.Clone(args), "--"))
-	argCountWithDash := probe.Flags().NArg()
-	if err := probe.ParseFlags(args); err != nil {
+	_ = probe.Parse(append(slices.Clone(args), "--"))
+	argCountWithDash := probe.NArg()
+	if err := probe.Parse(args); err != nil {
 		if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
 			return "invalid value for --" + invalid.GetFlag().Name
 		}
@@ -85,10 +76,43 @@ func checkCompletionFlags(target *cobra.Command, args []string, word string) str
 		}
 		return "could not parse flags"
 	}
-	if unknownFlag && argCountWithDash <= probe.Flags().NArg() {
+	if unknownFlag && argCountWithDash <= probe.NArg() {
 		return "unknown flag"
 	}
 	return ""
+}
+
+// completionFlagSet creates independent pflag values for the target's flags.
+// A shallow copy would share values, and rebuilding the command tree would
+// register another set of callbacks in Cobra's global map (#1928).
+func completionFlagSet(target *cobra.Command) *pflag.FlagSet {
+	// Match Cobra's completion handler. This also merges inherited flags.
+	target.InitDefaultHelpFlag()
+	target.InitDefaultVersionFlag()
+
+	probe := pflag.NewFlagSet(target.Name(), pflag.ContinueOnError)
+	probe.SetOutput(io.Discard)
+	probe.ParseErrorsAllowlist = pflag.ParseErrorsAllowlist(target.FParseErrWhitelist)
+	target.Flags().VisitAll(func(f *pflag.Flag) {
+		// Only parsing matters, so the initial values can be zero.
+		switch f.Value.Type() {
+		case "bool":
+			probe.BoolP(f.Name, f.Shorthand, false, "")
+		case "duration":
+			probe.DurationP(f.Name, f.Shorthand, 0, "")
+		case "int":
+			probe.IntP(f.Name, f.Shorthand, 0, "")
+		case "string":
+			probe.StringP(f.Name, f.Shorthand, "", "")
+		case "stringArray":
+			probe.StringArrayP(f.Name, f.Shorthand, nil, "")
+		default:
+			// Treat unsupported types as unknown flags during validation.
+			return
+		}
+		probe.Lookup(f.Name).NoOptDefVal = f.NoOptDefVal
+	})
+	return probe
 }
 
 // completionFlagArgs mirrors Cobra's checkIfFlagCompletion. A flag that
