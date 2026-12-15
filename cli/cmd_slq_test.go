@@ -1087,7 +1087,19 @@ func TestCmdSLQ_ArgLogging(t *testing.T) {
 				require.NotContains(t, err.Error(), failure+": SELECT")
 				require.Contains(t, tr.ErrOut.String(), failure)
 				require.Contains(t, tr.ErrOut.String(), "sq_missing_function")
-				require.Contains(t, logs.String(), `"msg":"EXECUTION FAILED","cmd":"slq"`)
+				var found bool
+				for line := range bytes.Lines(logs.Bytes()) {
+					var record map[string]any
+					require.NoError(t, json.Unmarshal(line, &record))
+					if record["msg"] != "EXECUTION FAILED" {
+						continue
+					}
+					found = true
+					require.Equal(t, "slq", record["cmd"])
+					require.NotContains(t, record, "error")
+					require.NotContains(t, record, "stack")
+				}
+				require.True(t, found, "missing EXECUTION FAILED log record")
 				require.NotContains(t, logs.String(), canary)
 			})
 
