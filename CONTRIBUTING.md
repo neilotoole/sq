@@ -115,11 +115,13 @@ right sidebar. Search open PRs for the same work, since some PRs may only mentio
 the issue in their description.
 
 If the issue is assigned to someone else, has the `in-progress` label, or already
-has an open PR that addresses it, comment on the issue before starting work and
-ask whether someone is still working on it. Wait for a reply before starting
-overlapping work or opening another PR. If the work appears stalled, offer to help
-or take over. Wait for a maintainer to confirm the handoff before taking over or
-opening a replacement PR.
+has an open PR that addresses it, comment on the issue and ask whether someone is
+still working on it. Wait to start work or open a PR until the assignee, someone
+already working on the issue, or a maintainer confirms that your proposed work
+can proceed independently, or until a maintainer approves a handoff.
+
+If the work appears stalled, offer to help or take over. Taking over or opening a
+replacement PR requires maintainer approval of the handoff.
 
 ### AI attribution
 
