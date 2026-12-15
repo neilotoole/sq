@@ -107,17 +107,16 @@ Use the usual GitHub process to open a PR. Before you do so, please:
 Work that must ship in the next release is labeled `next` by a maintainer; see
 [`docs/RELEASING.md`](./docs/RELEASING.md#the-next-label).
 
-### Coordinate on existing issues
+### Check for work in progress
 
 Before starting work on an issue, check its labels, recent comments, and the
 **Development** section. Search open PRs for the same work, since some PRs may
 only mention the issue in their description.
 
 If the issue has the `in-progress` label or an open PR already addresses it,
-coordinate on the issue before opening another PR. If progress appears to have
-stalled, leave a comment asking whether the work is still active and offering
-to help or take over. Wait for a maintainer to confirm the handoff before
-opening a replacement PR.
+hold off on opening another PR. If the work appears to have stalled, comment on
+the issue to ask whether anyone is still working on it and offer to help or take
+over. Wait for a maintainer to confirm the handoff before opening a replacement PR.
 
 ### AI attribution
 
