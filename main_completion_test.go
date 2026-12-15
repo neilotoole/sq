@@ -54,6 +54,7 @@ func newSQCmd(t *testing.T, tmpDir, stdin string, args ...string) *exec.Cmd {
 		"XDG_CACHE_HOME="+cacheDir,
 		"XDG_CONFIG_HOME="+configDir,
 		"SQ_CONFIG="+filepath.Join(tmpDir, "sqconfig"),
+		"SQ_LOG=false",
 		"TMPDIR="+tmpDir,
 		// Windows uses these envars for the same directories.
 		"USERPROFILE="+tmpDir,
