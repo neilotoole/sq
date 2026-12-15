@@ -24,16 +24,15 @@ func guardCompletionDiagnostics(cmd *cobra.Command, args []string) {
 	}
 
 	// Cobra's completion command requires at least the word being completed.
-	target, flagArgs, err := cmd.Root().Find(args[:len(args)-1])
+	word := args[len(args)-1]
+	target, finishedArgs, err := cmd.Root().Find(args[:len(args)-1])
 	var diagnostic string
 	switch {
 	case err != nil:
 		target = cmd
 		diagnostic = "could not find the command"
-	case !target.DisableFlagParsing && slices.ContainsFunc(args, func(arg string) bool {
-		return strings.HasPrefix(arg, "-")
-	}):
-		diagnostic = checkCompletionFlags(target, flagArgs, args[len(args)-1])
+	case !target.DisableFlagParsing && needsCompletionFlagProbe(finishedArgs, word):
+		diagnostic = checkCompletionFlags(target, finishedArgs, word)
 	}
 	if diagnostic == "" {
 		return
@@ -44,6 +43,16 @@ func guardCompletionDiagnostics(cmd *cobra.Command, args []string) {
 		_, _ = fmt.Fprintf(target.OutOrStdout(), ":%d\n", cobra.ShellCompDirectiveDefault)
 		target.PrintErrln("Completion ended with directive: " + cobraz.ShellCompDirectiveDefaultText)
 	}
+}
+
+// needsCompletionFlagProbe reports whether finished flags or an attached flag
+// value at the cursor can cause a completion diagnostic. A bare flag prefix
+// is matched against flag names without parsing the word.
+func needsCompletionFlagProbe(finishedArgs []string, word string) bool {
+	return strings.HasPrefix(word, "-") && strings.Contains(word, "=") ||
+		slices.ContainsFunc(finishedArgs, func(arg string) bool {
+			return len(arg) > 1 && arg[0] == '-'
+		})
 }
 
 // checkCompletionFlags parses on a fresh command tree because parsing mutates
