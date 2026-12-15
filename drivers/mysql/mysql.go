@@ -770,7 +770,8 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 // options. If fn still returns a retryable error when the budget runs out,
 // doRetry returns it as a *retriedError, which a doRetry around this one
 // doesn't retry, so that nested retries don't compound. If fn fails and ctx
-// is done, ctx's cause is returned instead of fn's error.
+// is done, fn's error is returned if it wraps ctx's cause, and otherwise the
+// cause (see causeErr).
 func doRetry(ctx context.Context, fn func() error) error {
 	maxRetryInterval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
 	err := retry.Do(ctx, maxRetryInterval, fn, isRetryable)
@@ -781,7 +782,7 @@ func doRetry(ctx context.Context, fn func() error) error {
 	// context.Canceled, or a retryable error once the budget is spent,
 	// retry.Do returns.
 	if cause := context.Cause(ctx); cause != nil {
-		return cause
+		return causeErr(err, cause)
 	}
 	if isRetryable(err) {
 		return &retriedError{error: err}

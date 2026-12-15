@@ -104,6 +104,18 @@ func userLimitResource(msg string) string {
 	return msg[start+1 : end]
 }
 
+// causeErr returns the error to return for err, which an operation returned
+// after its context ended with cause: err itself if it wraps cause, keeping
+// its stack trace, and otherwise cause, wrapped with errz. A read that
+// returns a generic context.Canceled, or an error that's otherwise tolerated,
+// for a context ended with a custom cause doesn't wrap it.
+func causeErr(err, cause error) error {
+	if err != cause && errors.Is(err, cause) { //nolint:errorlint // Identity: cause itself has no stack.
+		return err
+	}
+	return errz.Err(cause)
+}
+
 // retriedError is a retryable error that doRetry has given up retrying, so
 // that a doRetry around it doesn't retry it again. See isRetryable.
 type retriedError struct {

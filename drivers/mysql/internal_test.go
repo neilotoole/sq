@@ -17,6 +17,7 @@ import (
 var (
 	KindFromDBTypeName     = kindFromDBTypeName
 	GetTableRowCountsBatch = getTableRowCountsBatch
+	WithUTF8MB4Results     = withUTF8MB4Results
 )
 
 func TestPlaceholders(t *testing.T) {

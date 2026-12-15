@@ -107,9 +107,9 @@ Some servers keep no exact copy of a default:
 
 `default_value` assumes the default `sql_mode`, as `SHOW CREATE TABLE` does: a backslash in a
 string default is escaped as `\\`, which a server running with `NO_BACKSLASH_ESCAPES` reads as two
-backslashes. `SHOW CREATE TABLE` output is in the connection's character set, so with a location
-that sets a `charset` other than `utf8mb4`, `sq` keeps the `information_schema` value of a default
-whose bytes the two disagree on.
+backslashes. `sq` reads `SHOW CREATE TABLE` in `utf8mb4`, whatever `charset` the location sets.
+With a `charset` other than `utf8mb4`, other defaults, like all text `sq` reads, come from
+`information_schema` in that character set.
 
 ## MariaDB
 

@@ -4,17 +4,20 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
 	"golang.org/x/mod/semver"
 	"golang.org/x/text/encoding/simplifiedchinese"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -552,14 +555,103 @@ func (m *colTypeMeta) exactDefault(col *metadata.Column) exactDefault {
 }
 
 // showCreateTable returns a function that reads base table tblName's
-// SHOW CREATE TABLE output from db.
+// SHOW CREATE TABLE output from db, in utf8mb4 (see withUTF8MB4Results).
 func showCreateTable(db sqlz.DB, tblName string) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		var name, showCreate string
-		err := db.QueryRowContext(ctx, "SHOW CREATE TABLE "+stringz.BacktickQuote(tblName)).
-			Scan(&name, &showCreate)
-		return showCreate, errw(err)
+		var showCreate string
+		err := withUTF8MB4Results(ctx, db, func(ctx context.Context, sess sqlz.DB) error {
+			var name string
+			return errw(sess.QueryRowContext(ctx, "SHOW CREATE TABLE "+stringz.BacktickQuote(tblName)).
+				Scan(&name, &showCreate))
+		})
+		return showCreate, err
 	}
+}
+
+// restoreTimeout is how long withUTF8MB4Results waits to restore a session's
+// character_set_results, whether or not its context has ended.
+const restoreTimeout = 10 * time.Second
+
+// charsetNameRx matches a character set name, such as latin1.
+var charsetNameRx = regexp.MustCompile(`^[0-9A-Za-z_]+$`)
+
+// withUTF8MB4Results calls fn with a session of db whose
+// character_set_results is utf8mb4, so that the server sends SHOW CREATE
+// TABLE output unconverted. A location can set another character set, such
+// as latin1, which converts the text of a quoted BINARY or VARBINARY default
+// whose bytes are valid UTF-8, X'6100C3A9' among them, to other bytes. Where
+// the catalog value is cut off at a NUL byte, as it is on MySQL 8 and later
+// (see isMySQL8), nothing tells the converted bytes from the real ones.
+//
+// If db is a *sql.DB, the session is a connection of its own, for the length
+// of fn. If the session's character_set_results is already utf8mb4, fn is
+// called with it as is. Otherwise, it's set to utf8mb4 for fn, and then set
+// back, with ctx's values but not its cancellation, so that a connection
+// returned to db's pool has the character set it had. If it can't be set
+// back, the connection is discarded rather than returned to the pool. A
+// session that isn't db's own connection, such as a *sql.Tx, is set back in
+// the same way, and an error is returned if that fails.
+func withUTF8MB4Results(ctx context.Context, db sqlz.DB, fn func(ctx context.Context, sess sqlz.DB) error) error {
+	sess := db
+	var conn *sql.Conn
+	if pool, ok := db.(interface {
+		Conn(ctx context.Context) (*sql.Conn, error)
+	}); ok {
+		var err error
+		if conn, err = pool.Conn(ctx); err != nil {
+			return errw(err)
+		}
+		sess = conn
+	}
+	discard := false
+	defer func() {
+		if conn == nil {
+			return
+		}
+		if discard {
+			// database/sql closes a connection whose Raw function returns
+			// driver.ErrBadConn, instead of returning it to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+		lg.WarnIfCloseError(lg.FromContext(ctx), "Close connection", conn)
+	}()
+
+	var prev sql.NullString
+	if err := sess.QueryRowContext(ctx, "SELECT @@session.character_set_results").Scan(&prev); err != nil {
+		return errw(err)
+	}
+	if prev.Valid && strings.EqualFold(prev.String, "utf8mb4") {
+		return fn(ctx, sess)
+	}
+	restore := "SET character_set_results = NULL"
+	if prev.Valid {
+		if !charsetNameRx.MatchString(prev.String) {
+			return errz.Errorf("unexpected character_set_results: %q", prev.String)
+		}
+		restore = "SET character_set_results = " + prev.String
+	}
+
+	_, err := sess.ExecContext(ctx, "SET character_set_results = utf8mb4")
+	if err != nil {
+		err = errw(err)
+	} else {
+		err = fn(ctx, sess)
+	}
+
+	// Set it back even if the SET failed, which it may have done after the
+	// server applied it, as when ctx ended.
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restoreTimeout)
+	defer cancel()
+	if _, restoreErr := sess.ExecContext(restoreCtx, restore); restoreErr != nil {
+		if conn != nil {
+			discard = true
+			lg.FromContext(ctx).Warn("Discarding connection: cannot restore character_set_results",
+				lga.Err, restoreErr)
+		} else if err == nil {
+			err = errz.Wrap(errw(restoreErr), "restore character_set_results")
+		}
+	}
+	return err
 }
 
 // scanThenSetExactDefaults runs scan, which reads a source's tables from the
@@ -654,7 +746,7 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 			// ctx ended during the read. Whatever the read returned, such
 			// as a generic context.Canceled, or an error that's otherwise
 			// tolerated, ctx's cause is what ended it.
-			return context.Cause(ctx)
+			return causeErr(err, context.Cause(ctx))
 		case hasErrCode(err, errNumTableNotExist):
 			log.Debug("Table dropped before its column defaults were read", lga.Table, tblName)
 			return nil

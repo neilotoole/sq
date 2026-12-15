@@ -285,6 +285,32 @@ func TestDoRetry_cause(t *testing.T) {
 				return fnErr
 			})
 			require.ErrorIs(t, err, cause)
+			require.Contains(t, fmt.Sprintf("%+v", err), "mysql.go", "the cause has a stack trace")
+		})
+	}
+
+	// fn's error wraps the cause: it's returned as is, with its stack trace.
+	for name, mkCause := range map[string]func() (context.Context, func()){
+		"canceled": func() (context.Context, func()) {
+			ctx, cancel := context.WithCancel(retryCtx(time.Second))
+			return ctx, cancel
+		},
+		"custom": func() (context.Context, func()) {
+			ctx, cancel := context.WithCancelCause(retryCtx(time.Second))
+			return ctx, func() { cancel(cause) }
+		},
+	} {
+		t.Run("wrapped_"+name, func(t *testing.T) {
+			ctx, cancel := mkCause()
+			var fnErr error
+			err := doRetry(ctx, func() error {
+				cancel()
+				fnErr = errz.Wrap(context.Cause(ctx), "read column defaults")
+				return fnErr
+			})
+			require.Same(t, fnErr, err)
+			require.ErrorIs(t, err, context.Cause(ctx))
+			require.Equal(t, fmt.Sprintf("%+v", fnErr), fmt.Sprintf("%+v", err))
 		})
 	}
 }
@@ -708,10 +734,34 @@ func TestSetExactDefaults_cause(t *testing.T) {
 			}
 			err := setTablesExactDefaults(ctx, map[string][]exactDefault{"t": cols}, read)
 			require.ErrorIs(t, err, cause)
+			require.Contains(t, fmt.Sprintf("%+v", err), "typefields.go", "the cause has a stack trace")
 			require.Equal(t, 1, calls)
 			require.Equal(t, "0x61", col.DefaultValue)
 		})
 	}
+
+	// The read's error wraps the cause, as a read of a canceled context
+	// does: it's returned as is, with its stack trace.
+	t.Run("read_wraps_cause", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(retryCtx(time.Second))
+		var calls int
+		var readErr error
+		_, col, cols := binTable(0, 0, &calls)
+		read := func(string) func(context.Context) (string, error) {
+			return func(ctx context.Context) (string, error) {
+				calls++
+				cancel()
+				readErr = errz.Wrap(ctx.Err(), "read column defaults")
+				return "", readErr
+			}
+		}
+		err := setTablesExactDefaults(ctx, map[string][]exactDefault{"t": cols}, read)
+		require.Same(t, readErr, err)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, fmt.Sprintf("%+v", readErr), fmt.Sprintf("%+v", err))
+		require.Equal(t, 1, calls)
+		require.Equal(t, "0x61", col.DefaultValue)
+	})
 }
 
 // TestRetriedError_format checks that a *retriedError formats as the error
