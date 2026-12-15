@@ -101,8 +101,10 @@ past drivers shipped without some of them. Work through the list.
      `switch fields.Scheme` that sets the driver type and database name.
    - For a scheme that dburl doesn't know (as with `rqlite` and `databricks`), dburl can't parse
      or format the location, so add a bypass in each place it's used: in `Parse`, in `short`
-     (which `Short` calls), in `redactRaw`, and in `parseSourceLoc` in
+     (which `Short` calls), and in `parseSourceLoc` in
      [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go).
+     `redactRaw` uses `net/url` for URL schemes registered in `dbSchemes`. Check that
+     `Redact` and `RedactLiteral` handle the new driver's location syntax.
    - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
      redaction and completion's secret stripping.
    - Every path that returns a parse error must redact credentials from the location it reports

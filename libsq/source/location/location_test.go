@@ -913,6 +913,10 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 			want: "a:xxxxx@tcp(localhost:3306)/db",
 		},
 		{
+			loc:  "a:/sample@unix(/tmp/mysql(test).sock)/db",
+			want: "a:xxxxx@unix(/tmp/mysql(test).sock)/db",
+		},
+		{
 			loc:  "A:/sample@unix(/tmp/mysql.sock)/db",
 			want: "A:xxxxx@unix(/tmp/mysql.sock)/db",
 		},
@@ -1011,13 +1015,15 @@ func TestRedact_BareSQLitePath(t *testing.T) {
 func TestRedact_RelativeSQLitePath(t *testing.T) {
 	const path = "exports/password=summary.db"
 	const nested = "exports/password=2026/summary.db"
-	const explicit = "./team@example.org/password=2026/summary.db"
+	const team = "team@example.org/password=2026/summary.db"
+	const explicit = "./" + team
 	testCases := []struct {
 		loc  string
 		want string
 	}{
 		{loc: path, want: path},
 		{loc: nested, want: nested},
+		{loc: team, want: team},
 		{loc: explicit, want: explicit},
 		{loc: explicit + "?_auth_pass=sample", want: explicit + "?_auth_pass=xxxxx"},
 		{loc: nested + "?_auth_pass=sample", want: nested + "?_auth_pass=xxxxx"},
@@ -1049,6 +1055,11 @@ func TestRedact_LocationForms(t *testing.T) {
 			want: "Server=example.test;Password=xxxxx;Database=orders",
 		},
 		{
+			name: "keyword DSN with a port",
+			loc:  "Server=db.example:3306;Password=sample/path@tcp/db;Database=orders",
+			want: "Server=db.example:3306;Password=xxxxx;Database=orders",
+		},
+		{
 			name: "Windows drive path",
 			loc:  "C:/exports/actor@tcp/report.csv?token=sample",
 			want: "C:/exports/actor@tcp/report.csv?token=xxxxx",
@@ -1057,6 +1068,11 @@ func TestRedact_LocationForms(t *testing.T) {
 			name: "Windows drive path with empty transport address",
 			loc:  "C:/exports/actor@tcp()/report.csv?token=sample",
 			want: "C:/exports/actor@tcp()/report.csv?token=xxxxx",
+		},
+		{
+			name: "bare SQLite Windows drive path",
+			loc:  "sqlite3:C:/exports/actor@tcp()/report.db",
+			want: "sqlite3:C:/exports/actor@tcp()/report.db",
 		},
 		{
 			name: "bare SQLite filename",
