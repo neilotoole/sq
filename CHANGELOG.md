@@ -230,6 +230,10 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
   "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
   ignore the config catalog on those drivers, so the flag now skips the catalog check there.
+- [#1744]: On DuckDB, a schema override (`--src.schema` or `schema` in the config) changed only the
+  table names SLQ reads, not the session: SLQ `schema()`, native SQL in `sq sql` and `sq inspect`
+  still used `main`. Each connection now has the override as its current schema, as on Postgres and
+  MySQL. Oracle, SQL Server and ClickHouse are unchanged.
 - [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
   the query could crash, or silently return no matches when the join followed `unique` or a row range.
 - [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve
@@ -2717,6 +2721,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1711]: https://github.com/neilotoole/sq/issues/1711
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1740]: https://github.com/neilotoole/sq/pull/1740
+[#1744]: https://github.com/neilotoole/sq/issues/1744
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
