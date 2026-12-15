@@ -148,7 +148,7 @@ The default (3) can be changed via:
   $ sq config set diff.lines N
 
 Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
-		Args: diffUsageExit(cobra.ExactArgs(2)),
+		Args: cobra.ExactArgs(2),
 		ValidArgsFunction: (&handleTableCompleter{
 			handleRequired: true,
 			max:            2,
@@ -220,45 +220,13 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 	))
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
-
-	// Like GNU diff, a usage error exits 2, not 1, the "different" code.
-	cmd.SetFlagErrorFunc(func(_ *cobra.Command, err error) error {
-		return errz.WithExitCode(errz.Err(err), 2)
-	})
 	return cmd
 }
 
-// diffUsageExit wraps args so that a usage error exits 2, which sq diff
-// reserves for errors, rather than 1, which means "different". It also
-// checks the flag groups, such as --all with --data: cobra checks them
-// only after PreRunE, outside any hook that could set the exit code.
-func diffUsageExit(args cobra.PositionalArgs) cobra.PositionalArgs {
-	return func(cmd *cobra.Command, a []string) error {
-		err := args(cmd, a)
-		if err == nil {
-			err = cmd.ValidateFlagGroups()
-		}
-		return errz.WithExitCode(errz.Err(err), 2)
-	}
-}
-
 // execDiff compares sources or tables.
-func execDiff(cmd *cobra.Command, args []string) (err error) {
+func execDiff(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
-
-	var foundDiffs bool
-	defer func() {
-		// From GNU diff help:
-		// > Exit status is 0 if inputs are the same, 1 if different, 2 if trouble.
-		switch {
-		case err != nil:
-			err = errz.WithExitCode(err, 2)
-		case foundDiffs:
-			// We want to exit 1 if diffs were found.
-			err = errz.WithExitCode(errz.ErrNoMsg, 1)
-		}
-	}()
 
 	handle1, table1, err := source.ParseTableHandle(args[0])
 	if err != nil {
@@ -308,6 +276,7 @@ func execDiff(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
+	var foundDiffs bool
 	switch {
 	case table1 == "" && table2 == "":
 		diffCfg.Modes = getDiffSourceModes(cmd)
@@ -319,6 +288,9 @@ func execDiff(cmd *cobra.Command, args []string) (err error) {
 		foundDiffs, err = diff.ExecTableDiff(ctx, diffCfg, src1, table1, src2, table2)
 	}
 
+	if err == nil && foundDiffs {
+		return errz.WithExitCode(errz.ErrNoMsg, 1)
+	}
 	return err
 }
 
