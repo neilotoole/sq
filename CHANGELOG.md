@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
+Use 🫡 to thank contributors and issue reporters. Add the acknowledgment to the relevant entry
+using a linked GitHub handle, in the form `(🫡: [@username](https://github.com/username))`.
+
 > [!NOTE]
 > Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
 > typically means that there was some CI/tooling mishap. Ignore those gaps.
