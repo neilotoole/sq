@@ -1027,9 +1027,6 @@ var windowsDriveRoot = regexp.MustCompile(`^[a-zA-Z]:[/\\]`)
 // last '@' before it ends userinfo. The query starts after the database
 // separator, and '#' is an ordinary byte in both the password and query.
 func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
-	if windowsDriveRoot.MatchString(loc) {
-		return "", false
-	}
 	dbStart := strings.LastIndexByte(loc, '/') + 1
 	if dbStart == 0 {
 		return "", false
@@ -1037,6 +1034,12 @@ func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
 	addr := loc[:dbStart-1]
 	at := strings.LastIndexByte(addr, '@')
 	if at < 0 || !mysqlDSNTransport.MatchString(addr[at+1:]) {
+		return "", false
+	}
+	// A one-letter username and a leading slash in the password look
+	// like a Windows drive root. An explicit transport address resolves
+	// the ambiguity. Keep paths such as C:/exports/actor@tcp/report.csv.
+	if windowsDriveRoot.MatchString(loc) && !strings.HasSuffix(addr, ")") {
 		return "", false
 	}
 	user, password, ok := strings.Cut(addr[:at], ":")
@@ -1139,11 +1142,11 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 		}
 		base := loc[:pathEnd]
 		dsnStart := 0
-		// A directory followed by a filename such as "password=summary.db"
-		// can contain an assignment in its name. Check the suffix for
-		// secrets as usual, and scan the whole location if the base already
-		// contains userinfo or connection string delimiters.
-		if sep := strings.LastIndexAny(base, `/\`); sep > 0 &&
+		// A relative path can have an assignment in a directory or
+		// filename. Only treat it as a path if a separator precedes the
+		// first assignment and there are no connection string delimiters.
+		// Always check the suffix for secrets.
+		if sep := strings.IndexAny(base, `/\`); sep > 0 &&
 			strings.IndexByte(base, '=') > sep && !strings.ContainsAny(base, ":@;&") {
 			dsnStart = pathEnd
 		}

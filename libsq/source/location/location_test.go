@@ -907,6 +907,14 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 		want string
 	}{
 		{
+			loc:  "a:/sample@tcp(localhost:3306)/db",
+			want: "a:xxxxx@tcp(localhost:3306)/db",
+		},
+		{
+			loc:  "A:/sample@unix(/tmp/mysql.sock)/db",
+			want: "A:xxxxx@unix(/tmp/mysql.sock)/db",
+		},
+		{
 			loc:  "alice:SECRET@tcp(localhost:3306)/db",
 			want: "alice:xxxxx@tcp(localhost:3306)/db",
 		},
@@ -989,11 +997,14 @@ func TestRedact_BareSQLitePath(t *testing.T) {
 
 func TestRedact_RelativeSQLitePath(t *testing.T) {
 	const path = "exports/password=summary.db"
+	const nested = "exports/password=2026/summary.db"
 	testCases := []struct {
 		loc  string
 		want string
 	}{
 		{loc: path, want: path},
+		{loc: nested, want: nested},
+		{loc: nested + "?_auth_pass=sample", want: nested + "?_auth_pass=xxxxx"},
 		{loc: "sqlite3://" + path, want: "sqlite3://" + path},
 		{loc: "sqlite3://" + path + "@tcp/db", want: "sqlite3://" + path + "@tcp/db"},
 		{loc: path + "?_auth_pass=sample&mode=ro", want: path + "?_auth_pass=xxxxx&mode=ro"},
