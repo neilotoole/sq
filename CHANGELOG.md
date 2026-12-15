@@ -221,8 +221,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
-- [#1904]: YAML output such as [`sq inspect --yaml`](https://sq.io/docs/inspect) preserves control
-  characters in strings. Some strings previously changed value or contained invalid YAML escapes.
+- [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve
+  control characters in strings. Some strings previously changed value or contained invalid YAML
+  escapes.
 - [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously
