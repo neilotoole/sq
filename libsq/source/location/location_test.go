@@ -2,11 +2,14 @@ package location_test
 
 import (
 	"fmt"
+	"io/fs"
 	"net/url"
+	"os"
 	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/xo/dburl"
 
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
@@ -896,6 +899,257 @@ func TestRedact_SecretQueryParams(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, location.Redact(tc.loc))
+		})
+	}
+}
+
+func TestRedact_SchemelessMySQL(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{
+			loc:  "a:/sample@tcp(localhost:3306)/db",
+			want: "a:xxxxx@tcp(localhost:3306)/db",
+		},
+		{
+			loc:  "a:/sample@unix(/tmp/mysql(test).sock)/db",
+			want: "a:xxxxx@unix(/tmp/mysql(test).sock)/db",
+		},
+		{
+			loc:  "A:/sample@unix(/tmp/mysql.sock)/db",
+			want: "A:xxxxx@unix(/tmp/mysql.sock)/db",
+		},
+		{
+			loc:  "alice:SECRET@tcp(localhost:3306)/db",
+			want: "alice:xxxxx@tcp(localhost:3306)/db",
+		},
+		{
+			loc:  "alice:SECRET/tail@tcp(localhost:3306)/db",
+			want: "alice:xxxxx@tcp(localhost:3306)/db",
+		},
+		{
+			loc:  "alice:synthetic/part?tail#end:@tcp(localhost:3306)/db?token=sample#tail&time_zone=UTC",
+			want: "alice:xxxxx@tcp(localhost:3306)/db?token=xxxxx&time_zone=UTC",
+		},
+		{
+			loc:  "alice:synthetic?part#tail/end@unix(/tmp/mysql.sock)/db?token=sample",
+			want: "alice:xxxxx@unix(/tmp/mysql.sock)/db?token=xxxxx",
+		},
+		{
+			loc:  "alice:synthetic/part@/db?token=sample",
+			want: "alice:xxxxx@/db?token=xxxxx",
+		},
+		{
+			loc:  "alice:synthetic/part@tcp/db",
+			want: "alice:xxxxx@tcp/db",
+		},
+		{
+			loc:  "app=reader:synthetic/part@tcp/db",
+			want: "app=reader:xxxxx@tcp/db",
+		},
+		{
+			loc:  "app=reader:synthetic/part?token=sample@tcp/db",
+			want: "app=reader:xxxxx@tcp/db",
+		},
+		{
+			loc:  "app=reader:synthetic/part;more@tcp/db",
+			want: "app=reader:xxxxx@tcp/db",
+		},
+		{
+			loc:  "alice:synthetic/part@unix/db",
+			want: "alice:xxxxx@unix/db",
+		},
+		{
+			loc:  "sqlite:synthetic/part@/db",
+			want: "sqlite:xxxxx@/db",
+		},
+		{
+			loc:  "sqlite3:synthetic/part@tcp/db",
+			want: "sqlite3:xxxxx@tcp/db",
+		},
+		{
+			loc:  "duckdb:synthetic/part@tcp(localhost:3306)/db",
+			want: "duckdb:xxxxx@tcp(localhost:3306)/db",
+		},
+		{
+			loc:  "mysql://alice:SECRET%2Ftail@localhost:3306/db",
+			want: "mysql://alice:xxxxx@localhost:3306/db",
+		},
+		{
+			loc:  "mysqll://alice:SECRET@localhost:3306/db",
+			want: "mysqll://alice:xxxxx@localhost:3306/db",
+		},
+		{loc: "reports/actor@home.csv", want: "reports/actor@home.csv"},
+		{loc: "postgres:reports/actor@home.csv", want: "postgres:reports/actor@home.csv"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.want, location.Redact(tc.loc))
+			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
+		})
+	}
+}
+
+func TestRedact_NoFileIO(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	stat, openFile := dburl.Stat, dburl.OpenFile
+	t.Cleanup(func() { dburl.Stat, dburl.OpenFile = stat, openFile })
+	dburl.Stat = func(name string) (os.FileInfo, error) {
+		t.Fatalf("redaction called dburl.Stat(%q)", name)
+		return nil, os.ErrInvalid
+	}
+	dburl.OpenFile = func(name string) (fs.File, error) {
+		t.Fatalf("redaction called dburl.OpenFile(%q)", name)
+		return nil, os.ErrInvalid
+	}
+
+	const name = "report.csv"
+	require.Equal(t, name, location.Redact(name))
+	// SQLite's header made dburl rewrite this relative filename with a scheme.
+	require.NoError(t, os.WriteFile(name, []byte("SQLite format 3\x00"), 0o600))
+	require.Equal(t, name, location.Redact(name))
+	require.Equal(t, name, location.RedactLiteral(name))
+
+	// Building a socket DSN can also stat paths, even with an explicit scheme.
+	const socket = "mysql+unix:///tmp/mysql.sock/app"
+	require.Equal(t, socket, location.Redact(socket))
+	require.Equal(t, socket, location.RedactLiteral(socket))
+}
+
+func TestRedact_BareSQLitePath(t *testing.T) {
+	const loc = "sqlite3:exports/password=summary.db"
+	require.Equal(t, loc, location.Redact(loc))
+	require.Equal(t, loc, location.RedactLiteral(loc))
+	require.Equal(t, loc+"?_auth_pass=xxxxx&mode=ro",
+		location.Redact(loc+"?_auth_pass=sample&mode=ro"))
+}
+
+func TestRedact_RelativeSQLitePath(t *testing.T) {
+	const path = "exports/password=summary.db"
+	const nested = "exports/password=2026/summary.db"
+	const team = "team@example.org/password=2026/summary.db"
+	const explicit = "./" + team
+	const explicitWithAmpersand = "./team@example.org/R&D/password=2026/summary.db"
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{loc: path, want: path},
+		{loc: nested, want: nested},
+		{loc: team, want: team},
+		{loc: explicit, want: explicit},
+		{loc: explicit + "?_auth_pass=sample", want: explicit + "?_auth_pass=xxxxx"},
+		{loc: explicitWithAmpersand, want: explicitWithAmpersand},
+		{loc: explicitWithAmpersand + "?token=sample", want: explicitWithAmpersand + "?token=xxxxx"},
+		{loc: nested + "?_auth_pass=sample", want: nested + "?_auth_pass=xxxxx"},
+		{loc: "sqlite3://" + path, want: "sqlite3://" + path},
+		{loc: "sqlite3://" + path + "@tcp/db", want: "sqlite3://" + path + "@tcp/db"},
+		{loc: path + "?_auth_pass=sample&mode=ro", want: path + "?_auth_pass=xxxxx&mode=ro"},
+		{loc: path + "?mode=ro;password=sample", want: path + "?mode=ro;password=xxxxx"},
+		{loc: "Password=summary.db", want: "Password=xxxxx"},
+		{loc: "Password=exports/summary.db", want: "Password=xxxxx"},
+		{loc: "Server=host;Password=exports/summary.db", want: "Server=host;Password=xxxxx"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.want, location.Redact(tc.loc))
+			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
+		})
+	}
+}
+
+func TestRedact_LocationForms(t *testing.T) {
+	testCases := []struct {
+		name string
+		loc  string
+		want string
+	}{
+		{
+			name: "keyword DSN",
+			loc:  "Server=example.test;Password=sample:part/tail@tcp/report;Database=orders",
+			want: "Server=example.test;Password=xxxxx;Database=orders",
+		},
+		{
+			name: "keyword DSN with a port",
+			loc:  "Server=db.example:3306;Password=sample/path@tcp/db;Database=orders",
+			want: "Server=db.example:3306;Password=xxxxx;Database=orders",
+		},
+		{
+			name: "keyword token with a port",
+			loc:  "Server=db.example:3306;Token=sample/path@tcp/db",
+			want: "Server=db.example:3306;Token=xxxxx",
+		},
+		{
+			name: "keyword token with an address-shaped value",
+			loc:  "Server=db.example:3306;Token=sample@tcp/db",
+			want: "Server=db.example:3306;Token=xxxxx",
+		},
+		{
+			name: "passwordless keyword DSN",
+			loc:  "Server=db.example:3306;Application Name=reports/client@tcp/v2",
+			want: "Server=db.example:3306;Application Name=reports/client@tcp/v2",
+		},
+		{
+			name: "keyword DSN with an empty field",
+			loc:  "Server=db.example:3306;Application Name=@tcp/v2",
+			want: "Server=db.example:3306;Application Name=@tcp/v2",
+		},
+		{
+			name: "Windows drive path",
+			loc:  "C:/exports/actor@tcp/report.csv?token=sample",
+			want: "C:/exports/actor@tcp/report.csv?token=xxxxx",
+		},
+		{
+			name: "Windows drive path with empty transport address",
+			loc:  "C:/exports/actor@tcp()/report.csv?token=sample",
+			want: "C:/exports/actor@tcp()/report.csv?token=xxxxx",
+		},
+		{
+			name: "bare SQLite Windows drive path",
+			loc:  "sqlite3:C:/exports/actor@tcp()/report.db",
+			want: "sqlite3:C:/exports/actor@tcp()/report.db",
+		},
+		{
+			name: "bare SQLite Windows drive path with a transport-shaped directory",
+			loc:  "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=sample",
+			want: "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=xxxxx",
+		},
+		{
+			name: "bare SQLite absolute path",
+			loc:  "sqlite3:/exports/actor@tcp(backup)/report.db",
+			want: "sqlite3:/exports/actor@tcp(backup)/report.db",
+		},
+		{
+			name: "bare DuckDB absolute path with query",
+			loc:  "duckdb:/exports/actor@tcp(backup)/report.db?token=sample&mode=ro",
+			want: "duckdb:/exports/actor@tcp(backup)/report.db?token=xxxxx&mode=ro",
+		},
+		{
+			name: "bare SQLite dot-relative path",
+			loc:  "sqlite3:./exports/actor@tcp(backup)/report.db",
+			want: "sqlite3:./exports/actor@tcp(backup)/report.db",
+		},
+		{
+			name: "bare SQLite parent-relative path",
+			loc:  `sqlite3:..\exports/actor@tcp(backup)/report.db?_auth_pass=sample`,
+			want: `sqlite3:..\exports/actor@tcp(backup)/report.db?_auth_pass=xxxxx`,
+		},
+		{
+			name: "bare SQLite filename",
+			loc:  "sqlite3:exports/batch:2026@team.db?_auth_pass=sample",
+			want: "sqlite3:exports/batch:2026@team.db?_auth_pass=xxxxx",
+		},
+		{
+			name: "Postgres scheme alias",
+			loc:  "postgresql://alice:sample@localhost/password=reporting?sslpassword=sample",
+			want: "postgresql://alice:xxxxx@localhost/password=reporting?sslpassword=xxxxx",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, location.Redact(tc.loc))
+			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
 		})
 	}
 }

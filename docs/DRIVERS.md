@@ -96,13 +96,18 @@ past drivers shipped without some of them. Work through the list.
    test harness. Without the second, no test can open the source.
 4. **Location parsing**, in
    [`libsq/source/location/location.go`](../libsq/source/location/location.go):
-   - Add the scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`.
+   - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
+     `fileDBSchemes` only if its bare `scheme:path` form names a database file.
+     Network drivers use `scheme://...`.
    - For a scheme that [xo/dburl](https://github.com/xo/dburl) knows, add a case to `Parse`'s
      `switch fields.Scheme` that sets the driver type and database name.
    - For a scheme that dburl doesn't know (as with `rqlite` and `databricks`), dburl can't parse
      or format the location, so add a bypass in each place it's used: in `Parse`, in `short`
-     (which `Short` calls), in `redactRaw`, and in `parseSourceLoc` in
+     (which `Short` calls), and in `parseSourceLoc` in
      [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go).
+   - `redactRaw` handles file DB paths separately and uses `net/url` for network URLs,
+     including SQL schemes in `dbSchemes` and registered dburl aliases. Check that
+     `Redact` and `RedactLiteral` handle the new driver's location syntax.
    - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
      redaction and completion's secret stripping.
    - Every path that returns a parse error must redact credentials from the location it reports
