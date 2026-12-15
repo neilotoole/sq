@@ -207,6 +207,19 @@ func OptRequestTimeout(timeout time.Duration) TripFunc {
 
 		// The timer is disarmed and can no longer cancel the context. Any
 		// cancellation observed now comes from the parent context.
+		if err == nil && ctx.Err() != nil {
+			// The parent was canceled, but RoundTrip still returned a response
+			// (e.g. a RoundTripper that ignores its context). The timer only
+			// catches this if its callback ran before RoundTrip returned, which
+			// isn't guaranteed on a loaded machine, so check here. The response is
+			// unusable: its body reads through the canceled context.
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			cancelFn(context.Canceled)
+			return nil, context.Cause(ctx)
+		}
+
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			if langz.Take(ctx.Done()) {
 				// The lower-down RoundTripper probably returned ctx.Err(),

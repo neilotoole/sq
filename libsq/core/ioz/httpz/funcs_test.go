@@ -374,7 +374,9 @@ func TestOptRequestTimeout_lateSuccessReportedAsTimeout(t *testing.T) {
 // parent context is canceled around the same time the header timer fires, the
 // failure is surfaced with the parent's cause (not a fabricated header timeout)
 // and no misleading header-timeout warning is logged. This is the invariant the
-// old code's `case <-ctx.Done()` select arm enforced.
+// old code's `case <-ctx.Done()` select arm enforced. The result is the same
+// whether or not the timer has fired by the time RoundTrip returns; see
+// TestOptRequestTimeout_parentCancelHeaderTimerNotFired for the latter case.
 func TestOptRequestTimeout_parentCancelNotReportedAsTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -408,6 +410,51 @@ func TestOptRequestTimeout_parentCancelNotReportedAsTimeout(t *testing.T) {
 		require.NotContains(t, r.Message, "not received within timeout",
 			"a parent cancellation must not be logged as a header timeout")
 	}
+}
+
+// TestOptRequestTimeout_parentCancelHeaderTimerNotFired covers the case where
+// the parent context is canceled but the header timer hasn't fired by the time
+// RoundTrip returns, as when the timer callback runs late on a loaded machine.
+// The timeout is long enough that the timer can't fire during the test, so the
+// outcome doesn't depend on timer scheduling. A RoundTripper that ignores its
+// context and returns a response must not turn the canceled request into a
+// success. See https://github.com/neilotoole/sq/issues/1828.
+func TestOptRequestTimeout_parentCancelHeaderTimerNotFired(t *testing.T) {
+	t.Parallel()
+
+	sentinel := errors.New("parent canceled")
+	parent, cancel := context.WithCancelCause(context.Background())
+	var records []slog.Record
+	ctx := lg.NewContext(parent, slog.New(recordHandler{&records}))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+	require.NoError(t, err)
+
+	cancel(sentinel)
+	body := &closeTracker{Reader: strings.NewReader("x")}
+	rt := roundTripperFunc(func(_ *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})
+
+	tf := httpz.OptRequestTimeout(time.Hour)
+	resp, err := tf(rt, req)
+	require.Error(t, err)
+	require.Nil(t, resp, "a response must not be returned once the parent is canceled")
+	require.ErrorIs(t, err, sentinel)
+	require.True(t, body.closed, "the discarded response body must be closed")
+	for _, r := range records {
+		require.NotContains(t, r.Message, "not received within timeout")
+	}
+}
+
+// closeTracker is an io.ReadCloser that records whether Close was called.
+type closeTracker struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeTracker) Close() error {
+	c.closed = true
+	return nil
 }
 
 func TestOptResponseTimeout_logsOnCloseAfterTimeout(t *testing.T) {
