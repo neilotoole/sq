@@ -929,9 +929,12 @@ func redactRaw(loc string, sentinels []string) string {
 		return "xxxxx"
 	}
 
-	scheme, _, hasColon := strings.Cut(loc, ":")
+	scheme, rest, hasColon := strings.Cut(loc, ":")
 	var redacted string
 	switch {
+	case hasColon && isFileDBScheme(scheme) && !strings.HasPrefix(rest, "//"):
+		// In a bare file DB location the filename is opaque.
+		redacted = loc
 	case strings.HasPrefix(loc, "/"), hasColon && isFileDBScheme(scheme):
 		// File-style locations have no userinfo, but a "user:password@"
 		// in the path is masked: it is likely a DSN that was mistaken for
@@ -948,7 +951,7 @@ func redactRaw(loc string, sentinels []string) string {
 			break
 		}
 		redacted = u.Redacted()
-	case IsSQL(loc):
+	case IsSQL(loc), strings.HasPrefix(rest, "//") && isDBURLDatabaseScheme(scheme):
 		// Redaction only needs the URL text. dburl.Parse can inspect a
 		// filesystem path while resolving the scheme or building a DSN.
 		u, err := url.Parse(loc)
@@ -962,6 +965,14 @@ func redactRaw(loc string, sentinels []string) string {
 	}
 
 	return maskSecretQueryParams(redacted, sentinels)
+}
+
+// isDBURLDatabaseScheme looks up registered schemes and aliases without
+// parsing the URL or resolving file paths.
+func isDBURLDatabaseScheme(scheme string) bool {
+	base, _, _ := strings.Cut(strings.ToLower(scheme), "+")
+	driver, _ := dburl.SchemeDriverAndAliases(base)
+	return driver != "" && driver != "file"
 }
 
 // maskSecretQueryParams masks the value of each secret-bearing query
@@ -1008,11 +1019,17 @@ var redactRawUserinfo = regexp.MustCompile(`(^|[:/@])([^:/?@]*):[^:/?#]+@`)
 // Unix transports, including those that use the default address.
 var mysqlDSNTransport = regexp.MustCompile(`^(?:tcp|unix|(?:tcp[46]?|unix)\([^)]*\))?$`)
 
+// windowsDriveRoot matches a Windows drive root on any host OS.
+var windowsDriveRoot = regexp.MustCompile(`^[a-zA-Z]:[/\\]`)
+
 // redactMySQLDSN masks credentials in a native MySQL DSN.
 // The last slash introduces the database name and the
 // last '@' before it ends userinfo. The query starts after the database
 // separator, and '#' is an ordinary byte in both the password and query.
 func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
+	if windowsDriveRoot.MatchString(loc) {
+		return "", false
+	}
 	dbStart := strings.LastIndexByte(loc, '/') + 1
 	if dbStart == 0 {
 		return "", false
@@ -1024,6 +1041,14 @@ func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
 	}
 	user, password, ok := strings.Cut(addr[:at], ":")
 	if !ok || password == "" || strings.ContainsAny(user, "/?#@") {
+		return "", false
+	}
+	// Leave assignments to the keyword redactor if userinfo overlaps the
+	// start of a value it would mask. Include the colon, which can itself
+	// be the first byte of a keyword value.
+	prefix := loc[:len(user)+1]
+	if strings.Contains(user, "=") &&
+		(redactRawDSNPw.MatchString(prefix) || len(redactRawSecretQueryValueSpans(prefix, 0, nil)) > 0) {
 		return "", false
 	}
 

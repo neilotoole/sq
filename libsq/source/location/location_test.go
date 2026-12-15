@@ -931,6 +931,10 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 			want: "alice:xxxxx@tcp/db",
 		},
 		{
+			loc:  "app=reader:synthetic/part@tcp/db",
+			want: "app=reader:xxxxx@tcp/db",
+		},
+		{
 			loc:  "alice:synthetic/part@unix/db",
 			want: "alice:xxxxx@unix/db",
 		},
@@ -1000,6 +1004,41 @@ func TestRedact_RelativeSQLitePath(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.want, location.Redact(tc.loc))
+			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
+		})
+	}
+}
+
+func TestRedact_LocationForms(t *testing.T) {
+	testCases := []struct {
+		name string
+		loc  string
+		want string
+	}{
+		{
+			name: "keyword DSN",
+			loc:  "Server=example.test;Password=sample:part/tail@tcp/report;Database=orders",
+			want: "Server=example.test;Password=xxxxx;Database=orders",
+		},
+		{
+			name: "Windows drive path",
+			loc:  "C:/exports/actor@tcp/report.csv?token=sample",
+			want: "C:/exports/actor@tcp/report.csv?token=xxxxx",
+		},
+		{
+			name: "bare SQLite filename",
+			loc:  "sqlite3:exports/batch:2026@team.db?_auth_pass=sample",
+			want: "sqlite3:exports/batch:2026@team.db?_auth_pass=xxxxx",
+		},
+		{
+			name: "Postgres scheme alias",
+			loc:  "postgresql://alice:sample@localhost/password=reporting?sslpassword=sample",
+			want: "postgresql://alice:xxxxx@localhost/password=reporting?sslpassword=xxxxx",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.want, location.Redact(tc.loc))
 			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
 		})
