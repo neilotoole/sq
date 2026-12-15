@@ -490,8 +490,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `conflict: handle @stdin clashes with existing group "stdin"`. Both commands now reject these
   handles. Existing sources still load, and can be moved to another group with `sq mv`.
   (🫡: [@tonycoder-hub](https://github.com/tonycoder-hub))
-- [#1415], [#1481]: More ingest bugs that stored wrong values, failed the ingest, or made every query
-  of a source fail.
+- [#1415], [#1481]: More ingest bugs that stored wrong values, failed the ingest, or caused scan
+  errors in queries.
   (🫡: [@lee3Q](https://github.com/lee3Q))
   - A JSON, JSONL or JSONA integer above 2^53, such as `9007199254740993`, was silently rounded,
     here to `9007199254740992`. It is now stored exactly in an integer column.
@@ -505,8 +505,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     `ingest.sample-size` avoids that. A JSON file with more objects than the sample also no longer
     has its integer columns typed as `float`.
   - A CSV, TSV, JSONA or Excel column of `yes` and `no` values (or `on`/`off`, `y`/`n`) was typed as
-    `bool`, but every query of the source then failed. The values are now stored as `true` and
-    `false`.
+    `bool`, but queries that returned the column failed with a scan error. The values are now stored
+    as `true` and `false`.
   - A CSV, TSV or JSONA column of dates in more than one layout, such as `2025-01-01` and
     `2025/01/02`, failed the ingest. It is now typed as `text`.
   - A CSV, TSV, JSON, JSONL or JSONA column of numbers with an `Inf` value was typed as `decimal`,
