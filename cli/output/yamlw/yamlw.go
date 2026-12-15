@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
@@ -41,29 +42,34 @@ func MarshalToString(pr *output.Printing, v any) (string, error) {
 	return buf.String(), nil
 }
 
-// writeYAML prints a YAML representation of v to out, using the colorization
-// and formatting from printer p. It always marshals decimal values as quoted
-// strings; only the record writer (recordwriter.go) needs option-aware decimal
-// rendering.
-func writeYAML(out io.Writer, p printer.Printer, v any) error {
+// writeYAML prints a YAML representation of v to out, optionally colorized by p.
+// It always marshals decimal values as quoted strings. The record writer
+// handles option-aware decimal rendering separately.
+func writeYAML(out io.Writer, p *printer.Printer, v any) error {
 	b, err := goccy.MarshalWithOptions(v, newDecimalMarshaler(false))
 	if err != nil {
 		return errz.Err(err)
 	}
 
-	tokens := lexer.Tokenize(string(b))
+	if p != nil {
+		// The lexer can drop parts of escapes from the token text. Only use
+		// the printer's output if the ANSI sequences are the sole change.
+		colored := []byte(p.PrintTokens(lexer.Tokenize(string(b))) + "\n")
+		if bytes.Equal(colorz.Strip(colored), b) {
+			b = colored
+		}
+	}
 
-	_, err = out.Write([]byte(p.PrintTokens(tokens) + "\n"))
+	_, err = out.Write(b)
 	return errz.Err(err)
 }
 
-func newPrinter(pr *output.Printing) printer.Printer {
-	var p printer.Printer
-	p.LineNumber = false
+func newPrinter(pr *output.Printing) *printer.Printer {
 	if pr.IsMonochrome() {
-		return p
+		return nil
 	}
 
+	p := &printer.Printer{}
 	p.Bool = func() *printer.Property {
 		return &printer.Property{
 			Prefix: formatColor(pr.Bool),

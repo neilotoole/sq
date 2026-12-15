@@ -17,7 +17,7 @@ var _ output.MetadataWriter = (*mdWriter)(nil)
 type mdWriter struct {
 	out io.Writer
 	pr  *output.Printing
-	yp  yamlp.Printer
+	yp  *yamlp.Printer
 }
 
 // NewMetadataWriter returns a new output.MetadataWriter instance
