@@ -250,7 +250,7 @@ func TestInspectDefaultComments_Oracle(t *testing.T) {
 	const quoted = "'it''s -- literal  '"
 	const block = "8 /* -- block */"
 	const multiline = "'first\n-- second'"
-	const alternative = "q'[that's -- literal]'"
+	const alternative = "q'[that's -- the first line\r\nsecond line]'"
 	tbl := stringz.UniqTableName("default_comments")
 	_, err := db.ExecContext(th.Context, "CREATE TABLE "+tbl+" ("+
 		"a NUMBER DEFAULT 7 -- seven\n    NOT NULL, "+
@@ -261,34 +261,43 @@ func TestInspectDefaultComments_Oracle(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
 
-	tableMeta, err := grip.TableMetadata(th.Context, strings.ToUpper(tbl))
-	require.NoError(t, err)
-	sourceMeta, err := th.SourceMetadata(src)
-	require.NoError(t, err)
 	for _, path := range []struct {
-		name string
-		md   *metadata.Table
+		name    string
+		inspect func(string) (*metadata.Table, error)
 	}{
-		{"table", tableMeta},
-		{"source", sourceMeta.Table(strings.ToUpper(tbl))},
+		{"table", func(name string) (*metadata.Table, error) {
+			return grip.TableMetadata(th.Context, name)
+		}},
+		{"source", func(name string) (*metadata.Table, error) {
+			md, err := th.SourceMetadata(src)
+			if err != nil {
+				return nil, err
+			}
+			return md.Table(name), nil
+		}},
 	} {
 		t.Run(path.name, func(t *testing.T) {
-			require.NotNil(t, path.md)
-			a := findColumn(t, path.md, "a")
-			require.Equal(t, quoted, findColumn(t, path.md, "quoted").DefaultValue)
-			require.Equal(t, block, findColumn(t, path.md, "block_n").DefaultValue)
-			require.Equal(t, multiline, findColumn(t, path.md, "multiline").DefaultValue)
-			require.Equal(t, alternative, findColumn(t, path.md, "alternative").DefaultValue)
+			md, err := path.inspect(strings.ToUpper(tbl))
+			require.NoError(t, err)
+			require.NotNil(t, md)
+			a := findColumn(t, md, "a")
+			require.Equal(t, quoted, findColumn(t, md, "quoted").DefaultValue)
+			require.Equal(t, block, findColumn(t, md, "block_n").DefaultValue)
+			require.Equal(t, multiline, findColumn(t, md, "multiline").DefaultValue)
+			require.Equal(t, alternative, findColumn(t, md, "alternative").DefaultValue)
 
 			replay := stringz.UniqTableName("comment_replay")
-			_, err := db.ExecContext(th.Context, "CREATE TABLE "+replay+" (a "+a.ColumnType+
+			_, err = db.ExecContext(th.Context, "CREATE TABLE "+replay+" (a "+a.ColumnType+
 				" DEFAULT "+a.DefaultValue+" NOT NULL, b NUMBER\n)")
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(replay)) })
 
-			replayed, err := grip.TableMetadata(th.Context, strings.ToUpper(replay))
+			replayed, err := path.inspect(strings.ToUpper(replay))
 			require.NoError(t, err)
-			require.False(t, findColumn(t, replayed, "a").Nullable)
+			require.NotNil(t, replayed)
+			replayedA := findColumn(t, replayed, "a")
+			require.False(t, replayedA.Nullable)
+			require.Equal(t, a.DefaultValue, replayedA.DefaultValue)
 			require.NotNil(t, replayed.Column("B"))
 
 			_, err = db.ExecContext(th.Context, "INSERT INTO "+replay+" (a, b) VALUES (NULL, 2)")
