@@ -13,15 +13,27 @@ CREATE TABLE coltypes (
   col_number NUMBER NOT NULL,
   col_number_n NUMBER NULL,
   col_number_d NUMBER DEFAULT 77.77 NOT NULL,
-  col_number_10 NUMBER(10) NOT NULL,
-  col_number_10_n NUMBER(10) NULL,
-  col_number_10_d NUMBER(10) DEFAULT 2147483647 NOT NULL,
+  col_number_10 NUMBER(10,0) NOT NULL,
+  col_number_10_n NUMBER(10,0) NULL,
+  col_number_10_d NUMBER(10,0) DEFAULT 2147483647 NOT NULL,
   col_number_19 NUMBER(19) NOT NULL,
   col_number_19_n NUMBER(19) NULL,
   col_number_19_d NUMBER(19) DEFAULT 9223372036854775807 NOT NULL,
+  col_number_20 NUMBER(20,0) NOT NULL,
+  col_number_20_n NUMBER(20,0) NULL,
+  col_number_20_d NUMBER(20,0) DEFAULT 10000000000000000000 NOT NULL,
   col_number_5_2 NUMBER(5,2) NOT NULL,
   col_number_5_2_n NUMBER(5,2) NULL,
   col_number_5_2_d NUMBER(5,2) DEFAULT 999.99 NOT NULL,
+  col_number_star_3 NUMBER(*,3) NOT NULL,
+  col_number_star_3_n NUMBER(*,3) NULL,
+  col_number_star_3_d NUMBER(*,3) DEFAULT 77.77 NOT NULL,
+  col_number_neg_scale NUMBER(5,-2) NOT NULL,
+  col_number_neg_scale_n NUMBER(5,-2) NULL,
+  col_number_neg_scale_d NUMBER(5,-2) DEFAULT 12300 NOT NULL,
+  col_number_scale_10 NUMBER(5,10) NOT NULL,
+  col_number_scale_10_n NUMBER(5,10) NULL,
+  col_number_scale_10_d NUMBER(5,10) DEFAULT 0.0000099999 NOT NULL,
   col_integer INTEGER NOT NULL,
   col_integer_n INTEGER NULL,
   col_integer_d INTEGER DEFAULT 2147483647 NOT NULL,
@@ -40,9 +52,9 @@ CREATE TABLE coltypes (
   col_char_10_char CHAR(10 CHAR) NOT NULL,
   col_char_10_char_n CHAR(10 CHAR) NULL,
   col_char_10_char_d CHAR(10 CHAR) DEFAULT 'seven' NOT NULL,
-  col_varchar2_16 VARCHAR2(16) NOT NULL,
-  col_varchar2_16_n VARCHAR2(16) NULL,
-  col_varchar2_16_d VARCHAR2(16) DEFAULT '0123456789abcdef' NOT NULL,
+  col_varchar2_16 VARCHAR2(16 BYTE) NOT NULL,
+  col_varchar2_16_n VARCHAR2(16 BYTE) NULL,
+  col_varchar2_16_d VARCHAR2(16 BYTE) DEFAULT '0123456789abcdef' NOT NULL,
   col_varchar2_16_char VARCHAR2(16 CHAR) NOT NULL,
   col_varchar2_16_char_n VARCHAR2(16 CHAR) NULL,
   col_varchar2_16_char_d VARCHAR2(16 CHAR) DEFAULT '0123456789abcdef' NOT NULL,
@@ -74,6 +86,9 @@ CREATE TABLE coltypes (
   col_timestamp TIMESTAMP NOT NULL,
   col_timestamp_n TIMESTAMP NULL,
   col_timestamp_d TIMESTAMP DEFAULT TIMESTAMP '2017-07-07 07:07:07' NOT NULL,
+  col_timestamp_0 TIMESTAMP(0) NOT NULL,
+  col_timestamp_0_n TIMESTAMP(0) NULL,
+  col_timestamp_0_d TIMESTAMP(0) DEFAULT TIMESTAMP '2017-07-07 07:07:07' NOT NULL,
   col_timestamp_3 TIMESTAMP(3) NOT NULL,
   col_timestamp_3_n TIMESTAMP(3) NULL,
   col_timestamp_3_d TIMESTAMP(3) DEFAULT TIMESTAMP '2017-07-07 07:07:07.123' NOT NULL,
@@ -118,8 +133,16 @@ INSERT INTO coltypes (
   col_number_10_n,
   col_number_19,
   col_number_19_n,
+  col_number_20,
+  col_number_20_n,
   col_number_5_2,
   col_number_5_2_n,
+  col_number_star_3,
+  col_number_star_3_n,
+  col_number_neg_scale,
+  col_number_neg_scale_n,
+  col_number_scale_10,
+  col_number_scale_10_n,
   col_integer,
   col_integer_n,
   col_float,
@@ -155,6 +178,8 @@ INSERT INTO coltypes (
   col_date_n,
   col_timestamp,
   col_timestamp_n,
+  col_timestamp_0,
+  col_timestamp_0_n,
   col_timestamp_3,
   col_timestamp_3_n,
   col_timestamp_tz,
@@ -186,9 +211,25 @@ INSERT INTO coltypes (
   0,
   -- col_number_19_n
   0,
+  -- col_number_20
+  0,
+  -- col_number_20_n
+  0,
   -- col_number_5_2
   0,
   -- col_number_5_2_n
+  0,
+  -- col_number_star_3
+  0,
+  -- col_number_star_3_n
+  0,
+  -- col_number_neg_scale
+  0,
+  -- col_number_neg_scale_n
+  0,
+  -- col_number_scale_10
+  0,
+  -- col_number_scale_10_n
   0,
   -- col_integer
   0,
@@ -260,6 +301,10 @@ INSERT INTO coltypes (
   TIMESTAMP '1989-11-09 00:00:00',
   -- col_timestamp_n
   TIMESTAMP '1989-11-09 00:00:00',
+  -- col_timestamp_0
+  TIMESTAMP '1989-11-09 00:00:00',
+  -- col_timestamp_0_n
+  TIMESTAMP '1989-11-09 00:00:00',
   -- col_timestamp_3
   TIMESTAMP '1989-11-09 00:00:00',
   -- col_timestamp_3_n
@@ -302,8 +347,16 @@ INSERT INTO coltypes (
   col_number_10_n,
   col_number_19,
   col_number_19_n,
+  col_number_20,
+  col_number_20_n,
   col_number_5_2,
   col_number_5_2_n,
+  col_number_star_3,
+  col_number_star_3_n,
+  col_number_neg_scale,
+  col_number_neg_scale_n,
+  col_number_scale_10,
+  col_number_scale_10_n,
   col_integer,
   col_integer_n,
   col_float,
@@ -339,6 +392,8 @@ INSERT INTO coltypes (
   col_date_n,
   col_timestamp,
   col_timestamp_n,
+  col_timestamp_0,
+  col_timestamp_0_n,
   col_timestamp_3,
   col_timestamp_3_n,
   col_timestamp_tz,
@@ -370,10 +425,26 @@ INSERT INTO coltypes (
   9223372036854775807,
   -- col_number_19_n
   9223372036854775807,
+  -- col_number_20
+  10000000000000000000,
+  -- col_number_20_n
+  10000000000000000000,
   -- col_number_5_2
   999.99,
   -- col_number_5_2_n
   999.99,
+  -- col_number_star_3
+  77.77,
+  -- col_number_star_3_n
+  77.77,
+  -- col_number_neg_scale
+  12300,
+  -- col_number_neg_scale_n
+  12300,
+  -- col_number_scale_10
+  0.0000099999,
+  -- col_number_scale_10_n
+  0.0000099999,
   -- col_integer
   2147483647,
   -- col_integer_n
@@ -443,6 +514,10 @@ INSERT INTO coltypes (
   -- col_timestamp
   TIMESTAMP '2017-07-07 07:07:07',
   -- col_timestamp_n
+  TIMESTAMP '2017-07-07 07:07:07',
+  -- col_timestamp_0
+  TIMESTAMP '2017-07-07 07:07:07',
+  -- col_timestamp_0_n
   TIMESTAMP '2017-07-07 07:07:07',
   -- col_timestamp_3
   TIMESTAMP '2017-07-07 07:07:07.123',
@@ -486,8 +561,16 @@ INSERT INTO coltypes (
   col_number_10_n,
   col_number_19,
   col_number_19_n,
+  col_number_20,
+  col_number_20_n,
   col_number_5_2,
   col_number_5_2_n,
+  col_number_star_3,
+  col_number_star_3_n,
+  col_number_neg_scale,
+  col_number_neg_scale_n,
+  col_number_scale_10,
+  col_number_scale_10_n,
   col_integer,
   col_integer_n,
   col_float,
@@ -523,6 +606,8 @@ INSERT INTO coltypes (
   col_date_n,
   col_timestamp,
   col_timestamp_n,
+  col_timestamp_0,
+  col_timestamp_0_n,
   col_timestamp_3,
   col_timestamp_3_n,
   col_timestamp_tz,
@@ -554,9 +639,25 @@ INSERT INTO coltypes (
   9223372036854775807,
   -- col_number_19_n
   NULL,
+  -- col_number_20
+  10000000000000000000,
+  -- col_number_20_n
+  NULL,
   -- col_number_5_2
   999.99,
   -- col_number_5_2_n
+  NULL,
+  -- col_number_star_3
+  77.77,
+  -- col_number_star_3_n
+  NULL,
+  -- col_number_neg_scale
+  12300,
+  -- col_number_neg_scale_n
+  NULL,
+  -- col_number_scale_10
+  0.0000099999,
+  -- col_number_scale_10_n
   NULL,
   -- col_integer
   2147483647,
@@ -627,6 +728,10 @@ INSERT INTO coltypes (
   -- col_timestamp
   TIMESTAMP '2017-07-07 07:07:07',
   -- col_timestamp_n
+  NULL,
+  -- col_timestamp_0
+  TIMESTAMP '2017-07-07 07:07:07',
+  -- col_timestamp_0_n
   NULL,
   -- col_timestamp_3
   TIMESTAMP '2017-07-07 07:07:07.123',
