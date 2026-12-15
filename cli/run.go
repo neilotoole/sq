@@ -201,17 +201,20 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		)
 	}
 
-	// Build the secret registry before FinishRunInit, which constructs
-	// ru.Grips: Grips captures the registry at construction time to
-	// resolve ${scheme:path} placeholders in source Locations.
-	ru.SecretRegistry = secret.NewRegistry()
-	ru.SecretRegistry.Register("keyring", keyring.NewStore())
-	ru.SecretRegistry.Register("env", env.NewResolver())
-	ru.SecretRegistry.Register("file", file.NewResolver())
-	ru.SecretRegistry.Register("op", op.NewResolver())
+	// Help renders from the command tree. Its errors still use the writers
+	// configured below, including the requested error format.
+	if cmd.Name() != "help" {
+		// Build the secret registry before FinishRunInit constructs ru.Grips,
+		// which captures the registry to resolve placeholders in source Locations.
+		ru.SecretRegistry = secret.NewRegistry()
+		ru.SecretRegistry.Register("keyring", keyring.NewStore())
+		ru.SecretRegistry.Register("env", env.NewResolver())
+		ru.SecretRegistry.Register("file", file.NewResolver())
+		ru.SecretRegistry.Register("op", op.NewResolver())
 
-	if err = FinishRunInit(ctx, ru); err != nil {
-		return err
+		if err = FinishRunInit(ctx, ru); err != nil {
+			return err
+		}
 	}
 
 	cmd.SetContext(ctx)

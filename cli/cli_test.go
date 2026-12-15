@@ -173,6 +173,26 @@ func TestCmdHelp_topic(t *testing.T) {
 	require.ErrorContains(t, tr.Exec("help", "inspect", "unknown"), "unknown help topic")
 }
 
+func TestCmdHelp_unusableTempDir(t *testing.T) {
+	dir := tu.TempDir(t)
+	tempFile := filepath.Join(dir, "temp-file")
+	require.NoError(t, os.WriteFile(tempFile, nil, 0o600))
+	t.Setenv("TMPDIR", tempFile)
+	t.Setenv("TMP", tempFile)
+	t.Setenv("TEMP", tempFile)
+	t.Setenv(config.EnvarConfig, dir)
+	t.Setenv(config.EnvarLogEnabled, "false")
+
+	var want, got, stderr bytes.Buffer
+	require.NoError(t, cli.Execute(t.Context(), os.Stdin, &want, &stderr, []string{"inspect", "--help"}), stderr.String())
+	require.NoError(t, cli.Execute(t.Context(), os.Stdin, &got, &stderr, []string{"help", "inspect"}), stderr.String())
+	require.Equal(t, want.String(), got.String())
+
+	args := []string{"help", "unknown", "--error.format", "json"}
+	require.ErrorContains(t, cli.Execute(t.Context(), os.Stdin, &got, &stderr, args), "unknown help topic")
+	require.JSONEq(t, `{"error":"unknown help topic \"unknown\""}`, stderr.String())
+}
+
 func TestSmoke(t *testing.T) {
 	t.Parallel()
 	// Execute a bunch of smoke test cases.
