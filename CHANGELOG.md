@@ -221,6 +221,11 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1893]: Restored source and schema suggestions after `--arg NAME VALUE`,
+  including when the value began with a dash. Fixed command routing for grouped
+  short flags such as `-Mo out`. [`sq help`](https://sq.io/docs/cmd/help) accepted
+  command names and suggested them during completion. Completion left the file
+  named by `--output` untouched and omitted query bindings from parse errors.
 - [`sq slq`](https://sq.io/docs/cmd/sq) and `sq` now accept the same forms of `--arg` before
   or after a query. Previously `sq slq --arg name TOM` failed with `invalid --arg value`.
   You can also put `--arg name TOM` before `slq`. After `--`, `sq` now treats `--arg` as query
@@ -490,8 +495,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `conflict: handle @stdin clashes with existing group "stdin"`. Both commands now reject these
   handles. Existing sources still load, and can be moved to another group with `sq mv`.
   (🫡: [@tonycoder-hub](https://github.com/tonycoder-hub))
-- [#1415], [#1481]: More ingest bugs that stored wrong values, failed the ingest, or made every query
-  of a source fail.
+- [#1415], [#1481]: More ingest bugs that stored wrong values, failed the ingest, or caused scan
+  errors in queries.
   (🫡: [@lee3Q](https://github.com/lee3Q))
   - A JSON, JSONL or JSONA integer above 2^53, such as `9007199254740993`, was silently rounded,
     here to `9007199254740992`. It is now stored exactly in an integer column.
@@ -505,8 +510,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
     `ingest.sample-size` avoids that. A JSON file with more objects than the sample also no longer
     has its integer columns typed as `float`.
   - A CSV, TSV, JSONA or Excel column of `yes` and `no` values (or `on`/`off`, `y`/`n`) was typed as
-    `bool`, but every query of the source then failed. The values are now stored as `true` and
-    `false`.
+    `bool`, but queries that returned the column failed with a scan error. The values are now stored
+    as `true` and `false`.
   - A CSV, TSV or JSONA column of dates in more than one layout, such as `2025-01-01` and
     `2025/01/02`, failed the ingest. It is now typed as `text`.
   - A CSV, TSV, JSON, JSONL or JSONA column of numbers with an `Inf` value was typed as `decimal`,
@@ -2711,6 +2716,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1847]: https://github.com/neilotoole/sq/pull/1847
 [#1854]: https://github.com/neilotoole/sq/issues/1854
+[#1893]: https://github.com/neilotoole/sq/issues/1893
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
