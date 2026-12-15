@@ -68,8 +68,8 @@ type colRef struct {
 // same decision tells a query that reads from this one which result column
 // holds an ordering: see queryModel.orderResultCols.
 //
-// sq doesn't look up a table's columns, so a name isn't always known to be a
-// column: see inputColOf.
+// A table's columns aren't generally known. See inputColOf and, for an
+// ambiguous group key on Oracle, pipeline.groupResolver.
 type resolver struct {
 	qm *queryModel
 
@@ -80,6 +80,12 @@ type resolver struct {
 	// names holds the names of qm's result columns, by position: see
 	// queryModel.resultNames.
 	names []string
+
+	// Input column names for an ambiguous group key. See pipeline.groupResolver.
+	groupInputs []string
+
+	// See render.Renderer.ExpandGroupAliases.
+	expandGroupAliases bool
 }
 
 // resolver returns a resolver for qm.
@@ -529,7 +535,8 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 //	.payment | unique | group_by(.k) | .customer_id:k, count
 //
 // where payment's columns aren't known, the GROUP BY leaves it to the
-// database, as a single SELECT does.
+// database, unless the database can't bind an alias there. In that case
+// the clause uses the result expression when no input column is known.
 //
 // A having filters the groups, so a name of it that isn't a result column's
 // is a group key: see havingKeyRef. Any other name that could be either is a
@@ -550,6 +557,17 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 		if !known {
 			col, known = r.loneInputCol(name)
 		}
+	}
+
+	if r.expandGroupAliases && result >= 0 && r.qm.Cols[result].Alias() != "" && (!beforeProj || !known) {
+		// A HAVING that names a group key already took the same path
+		// through havingKeyRef. Other input names can't be group keys.
+		if !having && beforeProj && slices.ContainsFunc(r.groupInputs, func(s string) bool {
+			return strings.EqualFold(s, name)
+		}) {
+			return colRef{kind: refName}
+		}
+		return colRef{kind: refResult, result: result}
 	}
 
 	switch {

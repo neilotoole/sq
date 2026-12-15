@@ -224,6 +224,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1913]: On Oracle 21c, SLQ queries that refer to a projected alias in `group_by` or `having`
+  could fail with `ORA-00904`. For example, `having(.n > 40)` now filters on the count in a
+  query that selects `count:n`.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
@@ -2750,6 +2753,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
 [#1904]: https://github.com/neilotoole/sq/issues/1904
+[#1913]: https://github.com/neilotoole/sq/issues/1913
 [#1915]: https://github.com/neilotoole/sq/issues/1915
 [#1918]: https://github.com/neilotoole/sq/pull/1918
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb

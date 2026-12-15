@@ -518,6 +518,10 @@ type Renderer struct {
 	// column, though the query groups by that very expression.
 	HavingAlias bool
 
+	// ExpandGroupAliases renders projected aliases as their expressions in
+	// GROUP BY and HAVING. Oracle 21c can't see the aliases in either clause.
+	ExpandGroupAliases bool
+
 	// DistinctOrderByPosition uses the select list position for a renamed
 	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against
 	// the projected columns, where the source name may no longer be visible.

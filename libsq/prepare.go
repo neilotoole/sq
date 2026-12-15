@@ -76,7 +76,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	case qm.OrderBy != nil:
 		// The window of rownum() sorts on the same columns as the ORDER BY:
 		// see renderOrderBy.
-		if p.rc.RowNumRefs, err = p.clauseRefs(qm, isInner, clauseWindow); err != nil {
+		if p.rc.RowNumRefs, err = p.clauseRefs(p.resolver(qm), isInner, clauseWindow); err != nil {
 			return "", err
 		}
 	}
@@ -129,14 +129,20 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		}
 	}
 
+	var groups *resolver
+	if qm.GroupBy != nil || qm.Having != nil {
+		if groups, err = p.groupResolver(ctx, qm); err != nil {
+			return "", err
+		}
+	}
 	if qm.GroupBy != nil {
-		if frags.GroupBy, err = p.renderGroupBy(qm, isInner); err != nil {
+		if frags.GroupBy, err = p.renderGroupBy(groups, isInner); err != nil {
 			return "", err
 		}
 	}
 
 	if qm.Having != nil {
-		if frags.Having, err = p.renderHaving(qm, isInner); err != nil {
+		if frags.Having, err = p.renderHaving(groups, isInner); err != nil {
 			return "", err
 		}
 	}
@@ -295,7 +301,8 @@ func (p *pipeline) resolver(qm *queryModel) *resolver {
 // selectors without a table: what each refers to is decided by the resolver.
 // A name that the resolver can't place has no reference, and renders as any
 // other selector does.
-func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (map[string]string, error) {
+func (p *pipeline) clauseRefs(r *resolver, isInner bool, clause clauseKind) (map[string]string, error) {
+	qm := r.qm
 	var sels []*ast.ColSelectorNode
 	switch clause {
 	case clauseOrderBy, clauseWindow:
@@ -309,7 +316,6 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 	case clauseHaving:
 		sels = bareSelectors(qm.Having)
 	}
-	r := p.resolver(qm)
 	refs := map[string]string{}
 	seen := map[string]bool{}
 	for _, sel := range sels {
@@ -370,8 +376,8 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 // out too: its alias could be bound to a column that the query reads, which
 // GROUP BY binds a name to first. If all keys are omitted, renderModel adds a
 // HAVING condition to keep the group only when there are input rows. A
-// projection without an aggregate keeps its GROUP BY and names the constant
-// by its alias.
+// projection without an aggregate keeps the constant by its alias unless
+// the database can't group by an alias.
 func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name string, ref colRef,
 ) (rendered string, ok bool, err error) {
 	enquote := p.rc.Dialect.Enquote
@@ -417,7 +423,7 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			case clauseOrderBy, clauseWindow:
 				return "", true, nil
 			case clauseGroupBy:
-				if slices.ContainsFunc(r.qm.Cols, aggregates) {
+				if r.expandGroupAliases || slices.ContainsFunc(r.qm.Cols, aggregates) {
 					return "", true, nil
 				}
 				return enquote(alias), true, nil
@@ -541,7 +547,7 @@ func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 		return render.OrderByCols(p.rc, cols), nil
 	}
 
-	refs, err := p.clauseRefs(qm, isInner, clauseOrderBy)
+	refs, err := p.clauseRefs(p.resolver(qm), isInner, clauseOrderBy)
 	if err != nil {
 		return "", err
 	}
@@ -595,7 +601,7 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 	sc.Qualify, sc.PreferAliases = qualifyResolved(qm, sc), false
 	defer func() { sc.Qualify, sc.PreferAliases = qualify, prefer }()
 
-	refs, err := p.clauseRefs(qm, false, clauseWindow)
+	refs, err := p.clauseRefs(p.resolver(qm), false, clauseWindow)
 	if err != nil {
 		return ""
 	}
@@ -610,11 +616,48 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 	return clause
 }
 
-// renderGroupBy renders qm's GROUP BY. A group_by that precedes the
+// groupResolver checks the input names only when a group_by before
+// the projection could name either an input or an alias. For example, in
+// "unique | group_by(.id) | .actor_id:id, count", SELECT * might expose
+// an id column. If so, it takes precedence over the alias.
+func (p *pipeline) groupResolver(ctx context.Context, qm *queryModel) (*resolver, error) {
+	r := p.resolver(qm)
+	r.expandGroupAliases = p.rc.Renderer.ExpandGroupAliases
+	if !r.expandGroupAliases || !qm.groupBeforeProj || r.inputsKnown() || p.rc.Fragments.From == "" {
+		return r, nil
+	}
+	if !slices.ContainsFunc(bareSelectors(qm.GroupBy), func(sel *ast.ColSelectorNode) bool {
+		return r.groupRef(sel, true, false).kind == refResult
+	}) {
+		return r, nil
+	}
+
+	f := &render.Fragments{From: p.rc.Fragments.From}
+	for _, fn := range p.rc.Renderer.PreRender {
+		if err := fn(p.rc, f); err != nil {
+			return nil, err
+		}
+	}
+	db, err := p.targetGrip.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	//nolint:gosec // The renderer quoted the identifiers in the FROM clause.
+	rows, err := db.QueryContext(ctx, "SELECT * "+f.From+" WHERE 1 = 0")
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+	defer rows.Close()
+	r.groupInputs, err = rows.Columns()
+	return r, errz.Err(err)
+}
+
+// renderGroupBy renders the GROUP BY. A group_by that precedes the
 // projection groups the columns that the projection reads, and names a
 // result column only if no column that it reads has that name.
-func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
-	refs, err := p.clauseRefs(qm, isInner, clauseGroupBy)
+func (p *pipeline) renderGroupBy(r *resolver, isInner bool) (string, error) {
+	qm := r.qm
+	refs, err := p.clauseRefs(r, isInner, clauseGroupBy)
 	if err != nil {
 		return "", err
 	}
@@ -629,10 +672,11 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
 }
 
-// renderHaving renders qm's HAVING. Its names are resolved as those of the
+// renderHaving renders the HAVING. Its names are resolved as those of the
 // GROUP BY are: see renderGroupBy.
-func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
-	refs, err := p.clauseRefs(qm, isInner, clauseHaving)
+func (p *pipeline) renderHaving(r *resolver, isInner bool) (string, error) {
+	qm := r.qm
+	refs, err := p.clauseRefs(r, isInner, clauseHaving)
 	if err != nil {
 		return "", err
 	}
