@@ -223,6 +223,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 - [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
   the query could crash, or silently return no matches when the join followed `unique` or a row range.
+- [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve
+  control characters in strings. Some strings previously changed value or contained invalid YAML
+  escapes.
 - [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously
@@ -2723,6 +2726,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1847]: https://github.com/neilotoole/sq/pull/1847
 [#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
+[#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1915]: https://github.com/neilotoole/sq/issues/1915
 [#1918]: https://github.com/neilotoole/sq/pull/1918
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
