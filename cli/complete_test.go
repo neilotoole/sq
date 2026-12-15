@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/mysql"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -563,6 +564,23 @@ func TestCompleteAllCobraRequestCmds(t *testing.T) {
 	}
 }
 
+// hostWorkers accepts "auto" in addition to integers, even though its
+// displayed type is the same as pflag's built-in integer flag.
+type hostWorkers struct {
+	calls int
+}
+
+func (*hostWorkers) Type() string   { return "int" }
+func (*hostWorkers) String() string { return "auto" }
+func (w *hostWorkers) Set(s string) error {
+	w.calls++
+	if s == "auto" {
+		return nil
+	}
+	_, err := strconv.Atoi(s)
+	return errz.Err(err)
+}
+
 // Cobra inherits pflag.CommandLine from applications that embed sq (#1932).
 func TestCompleteHostFlags(t *testing.T) {
 	// This test replaces a process-wide flag set, so it must run serially.
@@ -576,6 +594,9 @@ func TestCompleteHostFlags(t *testing.T) {
 			pflag.CommandLine = pflag.NewFlagSet("host", pflag.ContinueOnError)
 			pflag.CommandLine.Uint("host-workers", 0, "")
 			pflag.CommandLine.StringSliceP("host-tags", "T", nil, "")
+			pflag.CommandLine.Time("host-since", time.Time{}, []string{time.DateOnly}, "")
+			workers := &hostWorkers{}
+			pflag.CommandLine.VarP(workers, "host-pool", "W", "")
 
 			complete := func(args ...string) completion {
 				t.Helper()
@@ -588,12 +609,30 @@ func TestCompleteHostFlags(t *testing.T) {
 			require.Contains(t, want.values, "DEBUG")
 			require.Equal(t, want, complete("--host-workers=2", "--log.level=D"))
 			require.Equal(t, want, complete("-T", "one,two", "--log.level=D"))
+			require.Equal(t, want, complete("--host-since=2026-12-15", "--log.level=D"))
+			require.Equal(t, want, complete("--host-pool=auto", "--log.level=D"))
+			require.Equal(t, 1, workers.calls, "only the live parse should call the host setter")
+			require.Equal(t, want, complete("-W", "auto", "--log.level", "D"))
+			require.Equal(t, want, complete("user", "--host-pool=auto", "--log.level=D"))
+			require.Equal(t, complete("--", "--literal", "--lo"),
+				complete("--host-pool=auto", "--", "--literal", "--lo"))
+			require.Equal(t, 4, workers.calls)
+			complete("--host-pool", "au")
+			require.Equal(t, 4, workers.calls, "leave the unfinished flag alone")
+			require.NoFileExists(t, debugFile)
 
-			got := complete("--host-workers=invalid", "--log.level=D")
+			got := complete("--host-pool=auto", "--monochrome=invalid-sentinel", "--log.level=D")
 			require.Empty(t, got.values)
-			debugLog, err := os.ReadFile(debugFile)
-			require.NoError(t, err)
-			require.Contains(t, string(debugLog), "invalid value for --host-workers")
+			require.Equal(t, 4, workers.calls, "the probe must not call the host setter")
+			for _, name := range []string{"host-workers", "host-since", "host-pool"} {
+				got := complete("operand-sentinel", "--"+name+"=invalid-sentinel", "--log.level=D")
+				require.Empty(t, got.values)
+				require.Equal(t, cobra.ShellCompDirectiveDefault, got.result)
+				debugLog, err := os.ReadFile(debugFile)
+				require.NoError(t, err)
+				require.Contains(t, string(debugLog), "invalid value for --"+name)
+				require.NotContains(t, string(debugLog), "sentinel")
+			}
 		})
 	}
 }

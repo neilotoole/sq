@@ -31,17 +31,49 @@ func guardCompletionDiagnostics(cmd *cobra.Command, args []string) {
 		target = cmd
 		diagnostic = "could not find the command"
 	case !target.DisableFlagParsing && needsCompletionFlagProbe(finishedArgs, word):
-		diagnostic = checkCompletionFlags(target, finishedArgs, word)
+		probe := newCompletionProbe(target)
+		parsed, unknown := completionFlagArgs(probe.FlagSet, finishedArgs, word)
+		diagnostic = checkCompletionFlags(probe.FlagSet, parsed, unknown)
+		if diagnostic == "" && probe.hasHostFlag {
+			run := cmd.Run
+			cmd.Run = func(c *cobra.Command, _ []string) {
+				// Only the live parser knows the host's layouts and custom
+				// setters. Catch errors here before Cobra can print the args.
+				if err := target.ParseFlags(parsed); err != nil {
+					reportCompletionError(target, completionFlagError(err))
+					return
+				}
+				run(c, completionArgsAfterParse(target, finishedArgs[len(parsed):], word))
+			}
+		}
 	}
-	if diagnostic == "" {
-		return
+	if diagnostic != "" {
+		cmd.Run = func(_ *cobra.Command, _ []string) {
+			reportCompletionError(target, diagnostic)
+		}
 	}
+}
 
-	cmd.Run = func(_ *cobra.Command, _ []string) {
-		cobra.CompErrorln("shell completion: " + diagnostic)
-		_, _ = fmt.Fprintf(target.OutOrStdout(), ":%d\n", cobra.ShellCompDirectiveDefault)
-		target.PrintErrln("Completion ended with directive: " + cobraz.ShellCompDirectiveDefaultText)
+func reportCompletionError(target *cobra.Command, diagnostic string) {
+	cobra.CompErrorln("shell completion: " + diagnostic)
+	_, _ = fmt.Fprintf(target.OutOrStdout(), ":%d\n", cobra.ShellCompDirectiveDefault)
+	target.PrintErrln("Completion ended with directive: " + cobraz.ShellCompDirectiveDefaultText)
+}
+
+// completionArgsAfterParse passes Cobra the remaining operands and the flag
+// being completed. Finished flags are already set, so don't run their setters
+// again. Keep -- in place so operands after it stay literal.
+func completionArgsAfterParse(target *cobra.Command, pending []string, word string) []string {
+	args := commandWords(target)
+	operands := target.Flags().Args()
+	if dash := target.Flags().ArgsLenAtDash(); dash >= 0 {
+		args = append(args, operands[:dash]...)
+		args = append(args, "--")
+		operands = operands[dash:]
 	}
+	args = append(args, operands...)
+	args = append(args, pending...)
+	return append(args, word)
 }
 
 // needsCompletionFlagProbe reports whether finished flags or an attached flag
@@ -56,25 +88,14 @@ func needsCompletionFlagProbe(finishedArgs []string, word string) bool {
 
 // checkCompletionFlags validates the request without changing the values or
 // Changed state that Cobra's completion handler will see.
-func checkCompletionFlags(target *cobra.Command, args []string, word string) string {
-	probe := completionFlagSet(target)
-	args, unknownFlag := completionFlagArgs(probe, args, word)
+func checkCompletionFlags(probe *pflag.FlagSet, args []string, unknownFlag bool) string {
 	// Cobra tests whether flags are still accepted by comparing the positional
 	// arg counts with and without a trailing --. An unknown flag at the
 	// cursor is ordinary text once flag parsing has stopped.
 	_ = probe.Parse(append(slices.Clone(args), "--"))
 	argCountWithDash := probe.NArg()
 	if err := probe.Parse(args); err != nil {
-		if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
-			return "invalid value for --" + invalid.GetFlag().Name
-		}
-		if missing, ok := errors.AsType[*pflag.ValueRequiredError](err); ok {
-			return "missing value for --" + missing.GetFlag().Name
-		}
-		if _, ok := errors.AsType[*pflag.NotExistError](err); ok {
-			return "unknown flag"
-		}
-		return "could not parse flags"
+		return completionFlagError(err)
 	}
 	if unknownFlag && argCountWithDash <= probe.NArg() {
 		return "unknown flag"
@@ -82,78 +103,63 @@ func checkCompletionFlags(target *cobra.Command, args []string, word string) str
 	return ""
 }
 
-// completionFlagSet creates independent pflag values for the target's flags.
+func completionFlagError(err error) string {
+	if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
+		return "invalid value for --" + invalid.GetFlag().Name
+	}
+	if missing, ok := errors.AsType[*pflag.ValueRequiredError](err); ok {
+		return "missing value for --" + missing.GetFlag().Name
+	}
+	if _, ok := errors.AsType[*pflag.NotExistError](err); ok {
+		return "unknown flag"
+	}
+	return "could not parse flags"
+}
+
+type completionProbe struct {
+	*pflag.FlagSet
+	hasHostFlag bool
+}
+
+// newCompletionProbe creates independent pflag values for the target's flags.
 // A shallow copy would share values, and rebuilding the command tree would
 // register another set of callbacks in Cobra's global map (#1928).
-func completionFlagSet(target *cobra.Command) *pflag.FlagSet {
+func newCompletionProbe(target *cobra.Command) *completionProbe {
 	// Match Cobra's completion handler. This also merges inherited flags.
 	target.InitDefaultHelpFlag()
 	target.InitDefaultVersionFlag()
 
-	probe := pflag.NewFlagSet(target.Name(), pflag.ContinueOnError)
+	probe := &completionProbe{FlagSet: pflag.NewFlagSet(target.Name(), pflag.ContinueOnError)}
 	probe.SetOutput(io.Discard)
 	probe.ParseErrorsAllowlist = pflag.ParseErrorsAllowlist(target.FParseErrWhitelist)
 	target.Flags().VisitAll(func(f *pflag.Flag) {
-		add := probeFlags[f.Value.Type()]
-		if add == nil {
-			// Type alone can't describe a custom setter or the layouts for
-			// a time flag. Leave these out to avoid calling the live setter.
-			return
+		// Cobra inherits pflag.CommandLine. A host flag can report the
+		// same type as an sq flag but accept different values. Record
+		// its presence without invoking the application's setter.
+		if pflag.CommandLine.Lookup(f.Name) == f {
+			probe.FuncP(f.Name, f.Shorthand, "", func(string) error {
+				probe.hasHostFlag = true
+				return nil
+			})
+		} else {
+			switch f.Value.Type() {
+			case "bool":
+				probe.BoolP(f.Name, f.Shorthand, false, "")
+			case "duration":
+				probe.DurationP(f.Name, f.Shorthand, 0, "")
+			case "int":
+				probe.IntP(f.Name, f.Shorthand, 0, "")
+			case "string":
+				probe.StringP(f.Name, f.Shorthand, "", "")
+			case "stringArray":
+				probe.StringArrayP(f.Name, f.Shorthand, nil, "")
+			default:
+				return
+			}
 		}
-		add(probe, f)
 		probe.Lookup(f.Name).NoOptDefVal = f.NoOptDefVal
 	})
 	return probe
-}
-
-// Cobra inherits pflag.CommandLine, so an application embedding sq can use
-// more flag types than sq itself. Use pflag's own parsers for each type.
-var probeFlags = map[string]func(*pflag.FlagSet, *pflag.Flag){
-	"bool":           probeFlag((*pflag.FlagSet).BoolP),
-	"boolSlice":      probeFlag((*pflag.FlagSet).BoolSliceP),
-	"bytesBase64":    probeFlag((*pflag.FlagSet).BytesBase64P),
-	"bytesHex":       probeFlag((*pflag.FlagSet).BytesHexP),
-	"count":          func(fs *pflag.FlagSet, f *pflag.Flag) { fs.CountP(f.Name, f.Shorthand, "") },
-	"duration":       probeFlag((*pflag.FlagSet).DurationP),
-	"durationSlice":  probeFlag((*pflag.FlagSet).DurationSliceP),
-	"float32":        probeFlag((*pflag.FlagSet).Float32P),
-	"float32Slice":   probeFlag((*pflag.FlagSet).Float32SliceP),
-	"float64":        probeFlag((*pflag.FlagSet).Float64P),
-	"float64Slice":   probeFlag((*pflag.FlagSet).Float64SliceP),
-	"int":            probeFlag((*pflag.FlagSet).IntP),
-	"int8":           probeFlag((*pflag.FlagSet).Int8P),
-	"int16":          probeFlag((*pflag.FlagSet).Int16P),
-	"int32":          probeFlag((*pflag.FlagSet).Int32P),
-	"int64":          probeFlag((*pflag.FlagSet).Int64P),
-	"intSlice":       probeFlag((*pflag.FlagSet).IntSliceP),
-	"int32Slice":     probeFlag((*pflag.FlagSet).Int32SliceP),
-	"int64Slice":     probeFlag((*pflag.FlagSet).Int64SliceP),
-	"ip":             probeFlag((*pflag.FlagSet).IPP),
-	"ipMask":         probeFlag((*pflag.FlagSet).IPMaskP),
-	"ipNet":          probeFlag((*pflag.FlagSet).IPNetP),
-	"ipNetSlice":     probeFlag((*pflag.FlagSet).IPNetSliceP),
-	"ipSlice":        probeFlag((*pflag.FlagSet).IPSliceP),
-	"string":         probeFlag((*pflag.FlagSet).StringP),
-	"stringArray":    probeFlag((*pflag.FlagSet).StringArrayP),
-	"stringSlice":    probeFlag((*pflag.FlagSet).StringSliceP),
-	"stringToInt":    probeFlag((*pflag.FlagSet).StringToIntP),
-	"stringToInt64":  probeFlag((*pflag.FlagSet).StringToInt64P),
-	"stringToString": probeFlag((*pflag.FlagSet).StringToStringP),
-	"uint":           probeFlag((*pflag.FlagSet).UintP),
-	"uint8":          probeFlag((*pflag.FlagSet).Uint8P),
-	"uint16":         probeFlag((*pflag.FlagSet).Uint16P),
-	"uint32":         probeFlag((*pflag.FlagSet).Uint32P),
-	"uint64":         probeFlag((*pflag.FlagSet).Uint64P),
-	"uintSlice":      probeFlag((*pflag.FlagSet).UintSliceP),
-}
-
-// probeFlag adapts a pflag constructor to register a fresh value. Only parsing
-// matters for validation, so the initial value can be zero.
-func probeFlag[T any](register func(*pflag.FlagSet, string, string, T, string) *T) func(*pflag.FlagSet, *pflag.Flag) {
-	return func(fs *pflag.FlagSet, f *pflag.Flag) {
-		var zero T
-		register(fs, f.Name, f.Shorthand, zero, "")
-	}
 }
 
 // completionFlagArgs mirrors Cobra's checkIfFlagCompletion. A flag that

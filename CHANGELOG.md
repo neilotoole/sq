@@ -221,10 +221,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
-- [#1846], [#1928]: When Cobra cannot parse flags for the command being completed, sq now reports
-  the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments. For callers
-  running shell completion through `cli.ExecuteWith`, flag validation no longer retains an extra
-  set of callbacks per request.
+- [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
+  the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
   without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
   "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
@@ -2747,7 +2745,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1915]: https://github.com/neilotoole/sq/issues/1915
 [#1918]: https://github.com/neilotoole/sq/pull/1918
-[#1928]: https://github.com/neilotoole/sq/issues/1928
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
