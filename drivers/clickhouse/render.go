@@ -83,7 +83,7 @@ func enquoteClickHouse(s string) string {
 //	kind.Bytes   -> String (binary data stored as String)
 //	kind.UUID    -> UUID
 //
-// This is the inverse of kindFromClickHouseType in metadata.go, though not
+// This is the inverse of clickHouseType.kind in typefields.go, though not
 // a perfect round-trip since multiple ClickHouse types map to single sq kinds.
 func dbTypeNameFromKind(knd kind.Kind) string {
 	switch knd {

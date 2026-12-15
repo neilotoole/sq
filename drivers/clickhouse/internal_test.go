@@ -57,16 +57,15 @@ var (
 
 // metadata.go exports.
 var (
-	BaseTypeFromClickHouseType = baseTypeFromClickHouseType
-	KindFromClickHouseType     = kindFromClickHouseType
-	IsNullableType             = isNullableType
-	IsNullableTypeUnwrapped    = isNullableTypeUnwrapped
-	TableTypeFromEngine        = tableTypeFromEngine
-	ConvertArrayToString       = convertArrayToString
-	ResolveQualifiedColNames   = resolveQualifiedColNames
-	GetTablesMetadata          = getTablesMetadata
-	GetTableMetadata           = getTableMetadata
+	TableTypeFromEngine      = tableTypeFromEngine
+	ConvertArrayToString     = convertArrayToString
+	ResolveQualifiedColNames = resolveQualifiedColNames
+	GetTablesMetadata        = getTablesMetadata
+	GetTableMetadata         = getTableMetadata
 )
+
+// KindFromClickHouseType maps a native type expression to a kind.
+func KindFromClickHouseType(native string) kind.Kind { return parseClickHouseType(native).kind() }
 
 // TableRowCols is the column list of the queries that read a table's row of
 // system.tables.
