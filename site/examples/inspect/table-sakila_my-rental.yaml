@@ -27,6 +27,8 @@ columns:
   primary_key: false
   base_type: mediumint
   column_type: mediumint unsigned
+  type_params:
+    unsigned: true
   kind: int
   nullable: false
 - name: customer_id
@@ -34,6 +36,8 @@ columns:
   primary_key: false
   base_type: smallint
   column_type: smallint unsigned
+  type_params:
+    unsigned: true
   kind: int
   nullable: false
 - name: return_date
@@ -48,6 +52,8 @@ columns:
   primary_key: false
   base_type: tinyint
   column_type: tinyint unsigned
+  type_params:
+    unsigned: true
   kind: int
   nullable: false
 - name: last_update
