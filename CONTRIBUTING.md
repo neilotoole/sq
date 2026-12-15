@@ -116,9 +116,10 @@ the issue in their description.
 
 If the issue is assigned to someone else, has the `in-progress` label, or already
 has an open PR that addresses it, comment on the issue before starting work and
-ask whether someone is still working on it. If the work appears stalled, offer to
-help or take over. Wait for a maintainer to confirm the handoff before taking over
-or opening a replacement PR.
+ask whether someone is still working on it. Wait for a reply before starting
+overlapping work or opening another PR. If the work appears stalled, offer to help
+or take over. Wait for a maintainer to confirm the handoff before taking over or
+opening a replacement PR.
 
 ### AI attribution
 
