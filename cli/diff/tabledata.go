@@ -135,6 +135,10 @@ type tableListing struct {
 // once: see [tableListingPair]. In a source diff, they're already known: see
 // [listedPresent] and [listedAbsent].
 type sideListing struct {
+	// confirmedMissing means a probe found that this side's table does not
+	// exist. It is set before starting the diff, which can skip this query.
+	confirmedMissing bool
+
 	// fetch fetches the listing. It's nil if the listing is already known.
 	fetch func(ctx context.Context) (listing, error)
 
@@ -393,6 +397,12 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	query := func(td source.Table, q string, sorted bool, txStmts []string, unsortedErr error,
 		rs *dbResults, side *sideListing,
 	) {
+		if side.confirmedMissing {
+			rs.signalNotExist()
+			rs.finish(nil)
+			return
+		}
+
 		var err error
 		if unsortedErr != nil {
 			err = readUnsorted(dbCtx, newQC(txStmts), q, td, unsortedErr, rs)
@@ -1318,26 +1328,28 @@ func sortedColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table)
 // doesn't. Some views do make it read rows: one with a scalar subquery, or
 // with an IN subquery in its WHERE, reads the rows that the subquery reads.
 func resultColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) ([]string, error) {
-	// The read returns no rows, but stop it if it does, so that it can't
-	// become a read of the whole table.
-	readCtx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	probe := newRowProbe(stop)
-	err := libsq.ExecSLQ(readCtx, qc, dataQuery(td, nil)+" | .[0:0]", probe)
-	// The query engine closes the probe's record channel before ExecSLQ
-	// returns, so hasRow doesn't block.
+	meta, hasRow, err := probeQuery(ctx, qc, dataQuery(td, nil)+" | .[0:0]")
 	switch {
-	case probe.hasRow():
+	case hasRow:
 		return nil, errz.Errorf("read of no rows of %s returned a row", td.String())
 	case err != nil:
 		return nil, err
 	}
 
-	names := probe.recMeta.Names()
+	names := meta.Names()
 	if len(names) == 0 {
 		return nil, errz.Errorf("read of %s returned no columns", td.String())
 	}
 	return names, nil
+}
+
+// probeQuery reads a result's metadata and stops if the query returns a row.
+func probeQuery(ctx context.Context, qc *libsq.QueryContext, query string) (record.Meta, bool, error) {
+	readCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	probe := newRowProbe(stop)
+	err := libsq.ExecSLQ(readCtx, qc, query, probe)
+	return probe.recMeta, probe.hasRow(), err
 }
 
 // readUnsorted is the read of td, for a side of a table-data diff whose read
@@ -1384,7 +1396,7 @@ func readUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, td 
 	}
 }
 
-// rowProbe is the libsq.RecordWriter of readUnsorted and resultColumns. It
+// rowProbe is the libsq.RecordWriter of readUnsorted and probeQuery. It
 // reports whether its query returned a record, and stops the query, with
 // errz.ErrStop, at the first record. It reads every record it's sent until
 // the query returns, so that the query never blocks on it, but keeps none.

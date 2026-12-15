@@ -16,7 +16,9 @@ import (
 	"github.com/neilotoole/sq/cli/diff"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -35,8 +37,8 @@ import (
 // buffer holds, so a query can't finish, and release its connection, before
 // the diff reads its records. See #1610.
 //
-// Two tables of one source need two connections: with conn.max-open 1, the
-// diff fails before it runs a query. Otherwise, the diff runs only as many
+// Two existing tables of one source need two connections: with conn.max-open
+// 1, the diff fails before it streams data. Otherwise, the diff runs only as many
 // table diffs at once as the sources' conn.max-open allows, so that table
 // diffs, each holding one connection and waiting for another, can't use up
 // a source's connections.
@@ -212,6 +214,81 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
 				for _, tbl := range tables {
 					require.Contains(t, out.String(), "@left."+tbl+" @right."+tbl)
 				}
+			}
+		})
+	}
+}
+
+func TestDiff_Data_ConnMaxOpenOne(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+	empty := source.Source{
+		Handle:   "@empty",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "empty.db"),
+	}
+	src := source.Source{
+		Handle:   "@s",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "s.db"),
+	}
+	th.ExecSQL(&empty, "PRAGMA user_version = 1")
+	th.ExecSQL(&src, "CREATE TABLE present (v TEXT)")
+	// More rows than the default record buffer holds.
+	th.ExecSQL(&src, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 2048)
+INSERT INTO present SELECT printf('row-%04d', i) FROM seq`)
+	th.ExecSQL(&src, "CREATE VIEW broken AS SELECT * FROM dropped")
+	empty.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
+	src.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
+
+	testCases := []struct {
+		name         string
+		mode         string
+		left, right  string
+		wantExit     int
+		wantErr      string
+		prefix, line string
+	}{
+		{name: "empty_source", mode: "--data", left: "@empty", right: "@empty"},
+		{
+			name: "right_missing", mode: "--data", left: "@s.present", right: "@s.missing",
+			wantExit: 1, prefix: "-", line: "row-2048",
+		},
+		{
+			name: "left_missing_all", mode: "--all", left: "@s.missing", right: "@s.present",
+			wantExit: 1, prefix: "+", line: "row-2048",
+		},
+		{
+			name: "both_missing", mode: "--data", left: "@s.missing", right: "@s.other_missing",
+			wantExit: 2, wantErr: "table not found in either source",
+		},
+		{
+			name: "unlisted_queryable", mode: "--data", left: "@s.present", right: "@s.sqlite_schema",
+			wantExit: 2, wantErr: "needs two connections",
+		},
+		{
+			name: "listed_broken_view", mode: "--data", left: "@s.broken", right: "@s.missing",
+			wantExit: 2, wantErr: "matches a table in source metadata, but its query failed",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(th.Context, 15*time.Second)
+			defer cancel()
+			tr := testrun.New(ctx, t, nil).Hush().Add(empty, src)
+			err := tr.Exec("diff", tc.mode, "--stop", "0", tc.left, tc.right)
+			require.NoError(t, ctx.Err(), "diff must complete")
+			switch tc.wantExit {
+			case 0:
+				require.NoError(t, err)
+				require.Empty(t, tr.OutString())
+			case 1:
+				require.Error(t, err)
+				require.Equal(t, 1, errz.ExitCode(err))
+				requireHasDiffLine(t, tr.OutString(), tc.prefix, tc.line, "last row of the one-sided diff")
+			case 2:
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Equal(t, 2, errz.ExitCode(err))
 			}
 		})
 	}

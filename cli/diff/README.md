@@ -467,7 +467,9 @@ Changes to this package must preserve these:
   pass `diffdoc.Execute` the concurrency from `dataConcurrency`, which caps it at the lowest
   `conn.max-open` above 0 of the SQL database sources, or half that when both sides are the same
   source. A new path that runs data differs must do the same, and a table data diff mustn't take a
-  second connection on either side.
+  second connection on either side. With one connection for both sides, `ExecSourceDiff` checks
+  the limit when it has tables to compare. `ExecTableDiff` probes for a missing table before
+  starting the data diff so it can stream the other side with the available connection.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI runs the race detector on master merges and nightly,
@@ -510,7 +512,7 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
   mostly SQLite, for query errors, stops, failed table listings, a failed or blocked hunk writer,
   and the read for no rows.
 - `connlimit_test.go` and `connlimit_internal_test.go`: diffs of SQLite and CSV sources with a
-  low `conn.max-open`, which must finish or fail at once rather than hang, and the limit that
+  low `conn.max-open`, including empty sources and missing tables, and the limit that
   `dataConcurrency` computes.
 - `internal_test.go` and `render_internal_test.go`: metadata rendered as YAML, hunk offsets, and
   the matching of table names between two listings.

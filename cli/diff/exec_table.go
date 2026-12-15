@@ -39,14 +39,21 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 		differs []*diffdoc.Differ
 	)
 
+	listed := tableListingPair(cfg, src1, table1, src2, table2)
 	concurrency := cfg.Concurrency
 	if elems.Data {
 		if concurrency, err = dataConcurrency(concurrency, cfg.Run.Grips.IsSQLSource, src1, src2); err != nil {
-			return false, err
+			// With one available connection, only a one-sided diff can stream.
+			// Confirm the missing side before starting the other side's query.
+			missing, probeErr := probeMissingTable(ctx, cfg, td1, td2, listed)
+			if probeErr != nil {
+				return false, probeErr
+			}
+			if !missing {
+				return false, err
+			}
 		}
 	}
-
-	listed := tableListingPair(cfg, src1, table1, src2, table2)
 
 	// Without a data diff, no data query runs, so check here that the table
 	// exists in at least one source, and that each side's table either

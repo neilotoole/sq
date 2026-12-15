@@ -1,6 +1,9 @@
 package diff
 
 import (
+	"context"
+
+	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -23,8 +26,9 @@ import (
 // two connections from it. The other differs, such as the schema diff, hold a
 // connection only briefly, so they don't need one reserved.
 //
-// If src1 and src2 are the same source, and its conn.max-open is 1, a table
-// data diff can never get its two connections, and an error is returned.
+// If src1 and src2 are the same source, and its conn.max-open is 1, the
+// result is zero with an error. A caller can still run a one-sided diff
+// sequentially if [probeMissingTable] confirms a missing side.
 //
 // isSQL reports whether a source's driver is a SQL driver: see connMaxOpen.
 func dataConcurrency(concurrency int, isSQL func(*source.Source) bool, src1, src2 *source.Source) (int, error) {
@@ -54,6 +58,33 @@ func dataConcurrency(concurrency int, isSQL func(*source.Source) bool, src1, src
 	default:
 		return min(concurrency, n), nil
 	}
+}
+
+// probeMissingTable checks for a missing side before a one-connection diff.
+// A catalog miss alone leaves open the possibility of a queryable relation
+// such as SQLite's sqlite_schema. Read no rows so the probe can release its
+// connection before the data diff starts. After finding one missing side,
+// the data diff can query the other side with the available connection.
+func probeMissingTable(ctx context.Context, cfg *Config, td1, td2 source.Table, listed tableListing) (bool, error) {
+	for _, candidate := range []struct {
+		table   source.Table
+		listing *sideListing
+	}{{td1, listed.left}, {td2, listed.right}} {
+		qc := run.NewQueryContext(cfg.Run, nil)
+		qc.AccessMode = driver.ModeReadOnly
+		// Use a false predicate because some databases require a positive
+		// count in their row limit clause.
+		_, hasRow, err := probeQuery(ctx, qc, dataQuery(candidate.table, nil)+" | where(1 == 0)")
+		if err == nil || hasRow {
+			continue
+		}
+		if notFoundAbsent(ctx, err, candidate.table, candidate.listing) {
+			candidate.listing.confirmedMissing = true
+			return true, nil
+		}
+		return false, wrapNotExist(ctx, err, candidate.table, candidate.listing)
+	}
+	return false, nil
 }
 
 // connMaxOpen returns the conn.max-open limit of the pool that queries of src

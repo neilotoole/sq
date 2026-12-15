@@ -38,10 +38,11 @@ databases can serve that many queries at once, or lower it to reduce the load
 on them.
 
 A SQL database source whose conn.max-open is above 0 can lower this limit for a
-data diff ("sq diff --data" or "--all"). Each table compared holds a connection
-on each side until it's done, so the diff compares at most conn.max-open tables
-at once, or half that when both sides are tables of the same source. Comparing
-tables of one such source fails if its conn.max-open is 1.`,
+data diff ("sq diff --data" or "--all"). Each table data query holds a connection
+until it's done, so the diff compares at most conn.max-open tables at once, or
+half that when both sides are tables of the same source. A comparison fails if
+it needs two connections to a source whose conn.max-open is 1. A table can still
+be compared with a missing table from the same source.`,
 	options.TagTuning,
 )
 
