@@ -48,11 +48,12 @@ func CloseQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
 }
 
 // ExecutePipeline is exported for testing. It executes query against grip
-// as the SLQ pipeline does, running the statements preExec first on the same
-// connection.
-func ExecutePipeline(ctx context.Context, grip driver.Grip, preExec []string,
+// as the SLQ pipeline does, running the statements of qc first: its
+// PreExecStmts on the same connection, or, if it has TxStmts, those and its
+// PreExecStmts in the same transaction.
+func ExecutePipeline(ctx context.Context, grip driver.Grip, qc *QueryContext,
 	query string, recw RecordWriter,
 ) error {
-	p := &pipeline{qc: &QueryContext{PreExecStmts: preExec}, targetGrip: grip, targetSQL: query}
+	p := &pipeline{qc: qc, targetGrip: grip, targetSQL: query}
 	return p.execute(ctx, recw)
 }

@@ -233,6 +233,46 @@ var suggestHandleTests = []struct {
 	taken []string
 }{
 	{
+		loc:  "/path/to/actor@home.csv",
+		want: "@actor_home",
+	},
+	{
+		loc:  "https://example.test/actor@home.csv",
+		want: "@actor_home",
+	},
+	{
+		loc:  "https://[2001:db8::1]/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "https://[2001:db8::1]:8443/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "https://reader@[2001:db8::1]/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "postgres://app@db.example:5432/sakila?application_name=worker@batch",
+		want: "@sakila",
+	},
+	{
+		loc:  "postgres://app@db.example:5432/sakila?application_name=worker%40batch",
+		want: "@sakila",
+	},
+	{
+		loc:  "https://[2001:db8::1]/report.csv?contact=team%40example.test",
+		want: "@report",
+	},
+	{
+		loc:  "https://alice:pass%2Fword@example.test:8443/actor.csv",
+		want: "@actor",
+	},
+	{
+		loc:  "postgres://alice:${file:/dir/pw}@db.test/sakila",
+		want: "@sakila",
+	},
+	{
 		typ:  drivertype.CSV,
 		loc:  "/path/to/actor.csv",
 		want: "@actor",
@@ -350,6 +390,63 @@ func TestSuggestHandle(t *testing.T) {
 			}
 
 			got, err := source.SuggestHandle(set, tc.typ, tc.loc)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestSuggestHandle_AmbiguousUserinfo(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	for _, loc := range []string{
+		"http://alice:1234/" + canary + "@host.csv",
+		"hTtPs://alice:1234/" + canary + "%40host.csv",
+		"https://alice:1234/" + canary + "?arg@host.csv",
+		"postgres://alice:1234/" + canary + "#tail@db.test/sakila",
+	} {
+		handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, loc)
+		require.NoError(t, err)
+		require.Equal(t, "@source", handle)
+	}
+}
+
+func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
+	coll := &source.Collection{}
+	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {
+		require.NoError(t, coll.Add(&source.Source{
+			Handle: h, Type: drivertype.CSV, Location: "/tmp/actor.csv",
+		}))
+	}
+	require.NoError(t, coll.SetActiveGroup("prod"))
+	handle, err := source.SuggestHandle(coll, drivertype.CSV, "https://example.test:8443/report@home.csv")
+	require.NoError(t, err)
+	require.Equal(t, "@prod/source3", handle)
+}
+
+func TestSuggestHandle_Databricks(t *testing.T) {
+	const base = "databricks://token:dapiFAKE@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443/sql/1.0/warehouses/abc"
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{loc: base + "?catalog=cat1&schema=sakila", want: "@cat1"},
+		{loc: base, want: "@dbc_1a2b3c4d_5e6f"},
+		{loc: base + "?schema=sakila", want: "@dbc_1a2b3c4d_5e6f"},
+		{loc: "databricks://localhost:443/sql/1.0/warehouses/abc", want: "@localhost"},
+		// net/url rejects a placeholder in the userinfo.
+		{loc: "databricks://token:${env:DBX_PAT}@h:443/sql/1.0/warehouses/abc?catalog=c", want: "@c"},
+		{
+			loc:  "databricks://token:${env:DBX_PAT}@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+			want: "@dbc_1a2b3c4d_5e6f",
+		},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.want), func(t *testing.T) {
+			got, err := source.SuggestHandle(&source.Collection{}, drivertype.None, tc.loc)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+
+			got, err = source.SuggestHandle(&source.Collection{}, drivertype.Databricks, tc.loc)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})

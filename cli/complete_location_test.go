@@ -25,6 +25,7 @@ import (
 
 var locSchemes = []string{
 	"clickhouse://",
+	"databricks://",
 	"duckdb://",
 	"mysql://",
 	"oracle://",
@@ -915,7 +916,7 @@ func TestCompleteAddLocation_DuckDB(t *testing.T) {
 	}{
 		{
 			args:       []string{"d"},
-			want:       []string{"duckdb://", "duck.duckdb"},
+			want:       []string{"databricks://", "duckdb://", "duck.duckdb"},
 			wantResult: stdDirective,
 		},
 		{

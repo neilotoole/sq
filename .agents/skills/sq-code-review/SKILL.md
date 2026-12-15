@@ -32,7 +32,7 @@ follows is repo knowledge that is invisible in a diff.
 | **`godot`**                 | A comment block whose last line does not end with a period.                                                                                                                         |
 | **`require` over `assert`** | New test code uses `assert.*` without needing to report several independent failures in one run.                                                                                    |
 | **Skipped flaky test**      | A `t.Skip` is added because a test sometimes fails. See [Flaky tests](#flaky-tests).                                                                                                |
-| **AI attribution**          | A commit message or PR description contains "Generated with", a co-author trailer, or any Claude / AI attribution.                                                                  |
+| **AI attribution**          | Contributor-supplied credit is dropped. AI attribution is optional.                                                                                                                 |
 | **Generated fixtures**      | `site/static/testdata/` is edited by hand. See [Generated fixtures](#generated-fixtures).                                                                                           |
 | **`errz`**                  | New code creates or returns an error with `fmt.Errorf` or `errors.New` (outside a package-level sentinel), or returns an external library's error unwrapped. See [Errors](#errors). |
 | **`context.Value`**         | A value that changes what a function returns is passed through `context.Value` to avoid changing a signature or interface. Thread it as a parameter.                                |
@@ -73,6 +73,14 @@ A change can be correct and still unfinished. Flag:
   a skill under `.agents/skills/` or `skills/`) without updating it in the same
   PR. Behavior changes to a driver often make its `skills/sq/references/` file
   stale.
+- **A change to a command's flags, usage or help text** (`cli/cmd_*.go`,
+  `cli/flag/`) without regenerated `site/content/en/docs/cmd/*.help.txt`
+  (`bun run gen:cmd-help` in `site/`).
+- **A change to what `sq inspect` outputs** (`libsq/source/metadata/`,
+  `libsq/core/sqlz/typeparams.go`, a driver's metadata code, or
+  `cli/output/*/metadatawriter.go`) without regenerated
+  `site/examples/inspect/*.yaml` (`bun run gen:inspect-examples` in `site/`),
+  or with `/docs/inspect/*` snippets that no longer match those files.
 - **User-visible behavior with no `CHANGELOG.md` entry**, or an entry that
   describes internals instead of the outcome. See [Other conventions](#other-conventions).
 

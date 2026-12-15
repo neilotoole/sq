@@ -2,6 +2,9 @@ package cli_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -89,12 +92,13 @@ type completion struct {
 // result. See gh #595.
 const sourceCompletionTimeout = time.Second * 10
 
-// setCompletionTimeout sets cli.OptShellCompletionTimeout in tr's config store.
-// The store is what testComplete's run loads from, so the value must be
-// persisted, not just set on tr's in-memory config.
-func setCompletionTimeout(tb testing.TB, tr *testrun.TestRun, d time.Duration) {
+// setCompletionTimeout sets cli.OptShellCompletionTimeout to
+// sourceCompletionTimeout in tr's config store. The store is what
+// testComplete's run loads from, so the value must be persisted, not just set
+// on tr's in-memory config.
+func setCompletionTimeout(tb testing.TB, tr *testrun.TestRun) {
 	tb.Helper()
-	tr.Run.Config.Options[cli.OptShellCompletionTimeout.Key()] = d
+	tr.Run.Config.Options[cli.OptShellCompletionTimeout.Key()] = sourceCompletionTimeout
 	require.NoError(tb, tr.Run.ConfigStore.Save(tr.Context, tr.Run.Config))
 }
 
@@ -185,7 +189,7 @@ func TestCompleteFlagActiveSchema_query_cmds(t *testing.T) { //nolint:tparallel
 
 					th := testh.New(t)
 					tr := testrun.New(th.Context, t, nil)
-					setCompletionTimeout(t, tr, sourceCompletionTimeout)
+					setCompletionTimeout(t, tr)
 					for _, handle := range tc.handles {
 						tr.Add(*th.Source(handle))
 					}
@@ -300,7 +304,7 @@ func TestCompleteFlagActiveSchema_inspect(t *testing.T) {
 
 			th := testh.New(t)
 			tr := testrun.New(th.Context, t, nil)
-			setCompletionTimeout(t, tr, sourceCompletionTimeout)
+			setCompletionTimeout(t, tr)
 			for _, handle := range tc.handles {
 				tr.Add(*th.Source(handle))
 			}
@@ -462,7 +466,7 @@ func TestCompleteFilterActiveGroup(t *testing.T) {
 			require.NoError(t, tr.Run.Config.Collection.SetActiveGroup(tc.activeGroup))
 			// Cases such as "inspect @prod/sal" complete table names, which
 			// opens the source.
-			setCompletionTimeout(t, tr, sourceCompletionTimeout)
+			setCompletionTimeout(t, tr)
 
 			got := testComplete(t, tr, tc.args...)
 			assert.Equal(t, tc.wantDirective, got.result,
@@ -637,6 +641,12 @@ func TestCompleteFlagValues_afterPositional(t *testing.T) {
 			wantDirective: cobra.ShellCompDirectiveNoFileComp,
 		},
 		{
+			name:          "arg_colon_form_completes_query",
+			args:          []string{"--" + flag.Arg, "name:TOM", "@"},
+			wantContains:  []string{sakila.Pg},
+			wantDirective: cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace,
+		},
+		{
 			// The "=" form "--arg=NAME:VALUE" is a self-contained token, so the
 			// next word is a real query positional that must still complete (it
 			// is not the dangling VALUE slot of the space form).
@@ -646,10 +656,8 @@ func TestCompleteFlagValues_afterPositional(t *testing.T) {
 			wantDirective: cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace,
 		},
 		{
-			// Space form with both NAME and VALUE present: cobra sees VALUE as a
-			// positional, so args is non-empty. The current word is a real query
-			// positional that must still complete. Use "@" prefix (handle
-			// completion) so no live DB is needed for this short test.
+			// A complete NAME VALUE pair leaves the next word available
+			// for query completion.
 			name:          "arg_space_form_complete_pair_completes_query",
 			args:          []string{"--" + flag.Arg, "first", "TOM", "@"},
 			wantContains:  []string{sakila.Pg},
@@ -705,4 +713,284 @@ func enableCompletionLog(ctx context.Context) context.Context {
 
 	o[cli.OptShellCompletionLog.Key()] = true
 	return ctx
+}
+
+// TestCompleteFlagActiveSchema_querySource verifies that, for an SLQ query
+// that doesn't read the active source, --src.schema completion offers the
+// schemas of the source the query names, which is the source the flag
+// applies to.
+func TestCompleteFlagActiveSchema_querySource(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		args []string
+	}{
+		{name: "slq", args: []string{"slq", sakila.Duck + ".actor"}},
+		{name: "no_slq", args: []string{sakila.Duck + ".actor"}},
+		{name: "arg_after_query", args: []string{sakila.Duck + ".actor", "--arg", "name", "TOM"}},
+		{name: "arg_before_query", args: []string{"--arg", "name", "TOM", sakila.Duck + ".actor"}},
+		{name: "arg_before_slq", args: []string{"--arg", "name", "TOM", "slq", sakila.Duck + ".actor"}},
+		// Regression test for https://github.com/neilotoole/sq/issues/1834.
+		{name: "leading_flag", args: []string{"--monochrome", "slq", sakila.Duck + ".actor"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			setCompletionTimeout(t, tr)
+			// SL3 is the active source. It offers no catalog, so the case
+			// fails if the query is ignored.
+			tr.Add(*th.Source(sakila.SL3), *th.Source(sakila.Duck))
+
+			args := append(slices.Clone(tc.args), "--"+flag.ActiveSchema, "sak")
+			got := testComplete(t, tr, args...)
+			require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder|
+				cobra.ShellCompDirectiveNoSpace, got.result)
+			require.Contains(t, got.values, "sakila.")
+		})
+	}
+}
+
+func TestComplete_argValue(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
+	want := testComplete(t, tr, "--arg", "name:-M", "@")
+	require.Contains(t, want.values, sakila.SL3)
+
+	for _, value := range []string{"-M", "--", "--config", "completion"} {
+		require.Equal(t, want, testComplete(t, tr, "--arg", "name", value, "@"))
+	}
+	require.Equal(t, want, testComplete(t, tr, "--arg", "name", "-M", "--arg", "name", "TOM", "@"))
+
+	for _, args := range [][]string{
+		{"--arg", "-"},
+		{"--arg", "name", "-"},
+		{"--arg", "name", "@"},
+		{"slq", sakila.SL3 + ".actor", "--arg", "name", ""},
+	} {
+		got := testComplete(t, tr, args...)
+		require.Empty(t, got.values)
+		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+	}
+}
+
+func TestComplete_argValueInDiagnostics(t *testing.T) {
+	const value = "binding-value-sentinel"
+	debugFile := filepath.Join(tu.TempDir(t), "completion.log")
+	t.Setenv("BASH_COMP_DEBUG_FILE", debugFile)
+
+	for _, args := range [][]string{
+		{"--arg", "name", value, "slq", "--unknown", ""},
+		{"slq", "--arg", "name:" + value, "--unknown", ""},
+		{"slq", "--arg=name:" + value, "--unknown", ""},
+		{"slq", "--unknown", "--arg", "name", value},
+		{"slq", "--unknown", "--arg=name:" + value},
+		{"inspect", "--arg=name:" + value, ""},
+	} {
+		got := testComplete(t, nil, args...)
+		require.Empty(t, got.values)
+	}
+	debugLog, err := os.ReadFile(debugFile)
+	require.NoError(t, err)
+	require.Contains(t, string(debugLog), "unknown flag")
+	require.NotContains(t, string(debugLog), value)
+}
+
+func TestComplete_help(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{args: []string{"ins"}, want: "inspect"},
+		{args: []string{"he"}, want: "help"},
+		{args: []string{"slq"}},
+		{args: []string{"config", "keyr"}, want: "keyring"},
+		{args: []string{"config", "keyring", "li"}, want: "list"},
+		{args: []string{"config", "keyring", "ls"}, want: "ls"},
+		{args: []string{"completion", "za"}},
+		{args: []string{"unknown", ""}},
+	} {
+		got := testComplete(t, nil, append([]string{"help"}, tc.args...)...)
+		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+		if tc.want == "" {
+			require.Empty(t, got.values)
+		} else {
+			require.Len(t, got.values, 1)
+			name, _, _ := strings.Cut(got.values[0], "\t")
+			require.Equal(t, tc.want, name)
+		}
+	}
+}
+
+// TestComplete_leadingFlags is a regression test for
+// https://github.com/neilotoole/sq/issues/1834: completion must find the
+// subcommand when flags come before it, as in "sq --config X inspect @". For
+// each case, completion with flags before the args must give the same result
+// as completion without them.
+func TestComplete_leadingFlags(t *testing.T) {
+	t.Parallel()
+
+	leadingFlags := [][]string{
+		{"--monochrome"},
+		{"-M"},
+		{"--error.format", "text"},
+		{"--error.format=text"},
+		{"--monochrome", "--error.format", "text"},
+		{"-M=false"},
+		{"-vM=false"},
+	}
+
+	testCases := []struct {
+		name string
+		args []string
+		// wantPrefixes holds a prefix for each value that must be present.
+		wantPrefixes []string
+	}{
+		{name: "inspect", args: []string{"inspect", "@"}, wantPrefixes: []string{sakila.SL3}},
+		{name: "nested_cmd", args: []string{"config", "get", "error.f"}, wantPrefixes: []string{"error.format"}},
+		{name: "cmd_name", args: []string{"insp"}, wantPrefixes: []string{"inspect"}},
+		{name: "cmd_name_empty", args: []string{""}, wantPrefixes: []string{"inspect", "ls"}},
+		{name: "completion_cmd", args: []string{"completion", ""}, wantPrefixes: []string{"bash", "zsh"}},
+		{name: "slq_handle", args: []string{"@"}, wantPrefixes: []string{source.ActiveHandle, sakila.SL3}},
+		{name: "slq_table", args: []string{sakila.SL3 + ".act"}, wantPrefixes: []string{sakila.SL3 + ".actor"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			tr.Add(*th.Source(sakila.SL3))
+
+			want := testComplete(t, tr, tc.args...)
+			for _, prefix := range tc.wantPrefixes {
+				require.True(t, slices.ContainsFunc(want.values, func(v string) bool {
+					return strings.HasPrefix(v, prefix)
+				}), "want a value with prefix %q, got: %v", prefix, want.values)
+			}
+
+			for _, flags := range leadingFlags {
+				args := append(slices.Clone(flags), tc.args...)
+				got := testComplete(t, tr, args...)
+				require.Equal(t, want.values, got.values, "args: %q", args)
+				require.Equal(t, want.result, got.result, "args: %q", args)
+			}
+		})
+	}
+}
+
+func TestComplete_groupedOutputFlag(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
+	require.NoError(t, os.WriteFile("out", []byte("keep"), 0o600))
+	want := testComplete(t, tr, "-M", "-o", "out", "inspect", "@")
+	require.Contains(t, want.values, sakila.SL3)
+	for _, path := range []string{"out", "inspect", "completion", "--", ""} {
+		require.Equal(t, want, testComplete(t, tr, "-Mo", path, "inspect", "@"), "path: %q", path)
+	}
+	for _, args := range [][]string{
+		{"-co", "db", "exec", "@"},
+		{"-c", "-Mo", "db", "exec", "@"},
+	} {
+		got := testComplete(t, tr, args...)
+		require.Contains(t, got.values, sakila.SL3, "args: %q", args)
+	}
+	out, err := os.ReadFile("out")
+	require.NoError(t, err)
+	require.Equal(t, "keep", string(out))
+	for _, path := range []string{"inspect", "completion", "--"} {
+		require.NoFileExists(t, path)
+	}
+}
+
+// TestComplete_leadingQueryFlags verifies that when a query flag, such as
+// --json, or "--" comes before the word being completed, the word completes
+// as part of a query, and not as a command name, because only the query
+// command accepts those flags. The result must be the same as with "slq"
+// written out before the flags. See
+// https://github.com/neilotoole/sq/issues/1834.
+func TestComplete_leadingQueryFlags(t *testing.T) {
+	t.Parallel()
+
+	leadingFlags := [][]string{
+		{"--json"},
+		{"-j"},
+		{"--" + flag.ActiveSchema, "main"},
+		{"--monochrome", "--json"},
+		{"--"},
+		{"--" + flag.Arg, "first"},
+		{"--" + flag.Arg, "first", "TOM"},
+		// The --arg value is a command name.
+		{"--" + flag.Arg, "first", "ls"},
+		{"--" + flag.Arg, "first", "completion"},
+		// --arg before a command name: only the query command accepts --arg.
+		{"--" + flag.Arg, "first", "TOM", "inspect"},
+	}
+
+	for _, word := range []string{"", "@", "ins", ".act"} {
+		t.Run(strconv.Quote(word), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			tr.Add(*th.Source(sakila.SL3))
+
+			for _, flags := range leadingFlags {
+				args := append(slices.Clone(flags), word)
+				want := testComplete(t, tr, append([]string{"slq"}, args...)...)
+				got := testComplete(t, tr, args...)
+				require.Equal(t, want.values, got.values, "args: %q", args)
+				require.Equal(t, want.result, got.result, "args: %q", args)
+			}
+		})
+	}
+
+	// Check that the comparison above is with query completion.
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil)
+	tr.Add(*th.Source(sakila.SL3))
+	got := testComplete(t, tr, "--json", "")
+	require.Contains(t, got.values, ".actor")
+	require.NotContains(t, got.values, "inspect")
+
+	// A binding before slq must leave the query and any unfinished
+	// binding after slq available for completion.
+	for _, value := range []string{"TOM", "ls"} {
+		got = testComplete(t, tr, "--arg", "first", value, "slq", "@")
+		require.Contains(t, got.values, sakila.SL3)
+		got = testComplete(t, tr, "--arg", "first", value, "slq", "--arg", "last", "")
+		require.Empty(t, got.values)
+		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+	}
+}
+
+// TestCompletionCmd_leadingFlags verifies that cobra's built-in "completion"
+// command runs when a flag comes before it.
+func TestCompletionCmd_leadingFlags(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"completion", "bash"},
+		{"--monochrome", "completion", "bash"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			tr := testrun.New(th.Context, t, nil)
+			require.NoError(t, tr.Exec(args...))
+			require.Contains(t, tr.Out.String(), "bash completion")
+		})
+	}
 }

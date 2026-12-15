@@ -7,8 +7,13 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/group
 ---
+
+`sq group` gets or sets the active group. See [groups](/docs/source#groups) for how groups
+organize sources.
+
+## Reference
 
 {{< readfile file="group.help.txt" code="true" lang="text" >}}

@@ -2,6 +2,7 @@ package typetest_test
 
 import (
 	"flag"
+	"fmt"
 	"math"
 	"strings"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/typetest"
 )
@@ -50,8 +52,9 @@ var duckCases = []typetest.Case{
 		Zero: decimal.RequireFromString("0"),
 		Val:  decimal.RequireFromString("999.99"),
 		Want: typetest.Want{
-			BaseType:   typetest.Is("DECIMAL(5,2)"),
+			BaseType:   typetest.Is("DECIMAL"),
 			ColumnType: typetest.Is("DECIMAL(5,2)"),
+			TypeParams: typetest.Is(sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}),
 			Kind:       typetest.Is(kind.Decimal),
 		},
 		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("999.99")}},
@@ -77,17 +80,18 @@ var duckCases = []typetest.Case{
 		Zero: "x",
 		Val:  "y",
 		Want: typetest.Want{
-			BaseType:      typetest.Is("ENUM('x', 'y')"),
+			BaseType:      typetest.Is("ENUM"),
 			ColumnType:    typetest.Is("ENUM('x', 'y')"),
 			Kind:          typetest.Is(kind.Text),
-			RebuildExempt: typetest.Is("enum"),
+			RebuildExempt: typetest.Is("enum labels have no type_params field (#1833)"),
 		},
 		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("'y'")}},
 	},
 	// Expression defaults: one that gives a new value each row, and one that
 	// always gives the same value.
 	typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time.Time](),
-		"TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH TIME ZONE", kind.Datetime).
+		"TIMESTAMP", "TIMESTAMP WITH TIME ZONE", kind.Datetime).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: "with"}).
 		WithWantDefault("now()"),
 	typetest.NewExprCase("expr_seven", "INTEGER", "(1 + 6)", int64(7), "INTEGER", "INTEGER", kind.Int).
 		WithWantDefault("(1 + 6)"),
@@ -114,11 +118,14 @@ func seqIntCase() typetest.Case {
 }
 
 // TestRun_DuckDB runs the harness end to end against an embedded source, so
-// that it's proven without an external database. Its rebuild rule returns
-// base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), and
-// counts its calls: Run must pass the rule on, and rebuild every column on
-// both inspect paths, except the exempt enum, on which the rule fails.
-// Test_diffColumns tests that a failing rule is reported.
+// that it's proven without an external database. Its rebuild rule counts
+// its calls. Run must pass the rule on and rebuild every column on both
+// inspect paths except the exempt enum, on which the rule fails.
+// Test_diffColumns tests that a failing rule is reported. It also sets
+// DefaultRoundTrip, so the default round trip runs on DuckDB's defaults, and
+// counts the Defaulted columns its ColumnDecl declares, so that a round trip
+// that never runs fails. roundtrip_internal_test.go tests that a failing one
+// is reported.
 func TestRun_DuckDB(t *testing.T) {
 	t.Parallel()
 
@@ -127,13 +134,18 @@ func TestRun_DuckDB(t *testing.T) {
 	// doesn't change the columns.
 	cols, err := typetest.Resolve(duckCases, "v99.0.0")
 	require.NoError(t, err)
-	var wantRebuilds int64
+	var wantRebuilds, wantDefaultedDecls int64
 	for _, col := range cols {
 		if col.RebuildExempt == "" {
 			wantRebuilds += 2
 		}
+		// Each Defaulted column is declared three times: in the tested table,
+		// in the ddl subtest's table, and in the round trip's table.
+		if col.Variant == typetest.Defaulted {
+			wantDefaultedDecls += 3
+		}
 	}
-	var rebuilds atomic.Int64
+	var rebuilds, defaultedDecls atomic.Int64
 	t.Cleanup(func() {
 		// Cleanup runs after all of Run's subtests. A run that failed or
 		// skipped, or one where some subtests may not run, rebuilds fewer
@@ -145,18 +157,36 @@ func TestRun_DuckDB(t *testing.T) {
 			t.Errorf("rebuild rule calls: want %d, one per column not exempt on each of TableMetadata "+
 				"and SourceMetadata, got %d", wantRebuilds, got)
 		}
+		if got := defaultedDecls.Load(); got != wantDefaultedDecls {
+			t.Errorf("Defaulted column declarations: want %d, three per Defaulted column, the last in the "+
+				"default round trip's table, got %d", wantDefaultedDecls, got)
+		}
 	})
 
 	typetest.Run(t, typetest.Config{
-		Handle:    sakila.Duck,
-		RowIDDecl: "INTEGER NOT NULL PRIMARY KEY",
-		Cases:     duckCases,
+		Handle:           sakila.Duck,
+		RowIDDecl:        "INTEGER NOT NULL PRIMARY KEY",
+		Cases:            duckCases,
+		DefaultRoundTrip: true,
+		ColumnDecl: func(decl string, v typetest.Variant, expr string) string {
+			if v == typetest.Defaulted {
+				defaultedDecls.Add(1)
+			}
+			return typetest.DefaultColumnDecl(decl, v, expr)
+		},
 		Rebuild: func(f typetest.TypeFields) string {
 			rebuilds.Add(1)
-			if strings.HasPrefix(f.BaseType, "ENUM") {
+			p := f.TypeParams
+			switch {
+			case f.BaseType == "ENUM":
 				return "exempt enum passed to the rule"
+			case p != nil && p.Precision != nil && p.Scale != nil:
+				return fmt.Sprintf("%s(%d,%d)", f.BaseType, *p.Precision, *p.Scale)
+			case p != nil && p.TimeZone == "with":
+				return f.BaseType + " WITH TIME ZONE"
+			default:
+				return f.BaseType
 			}
-			return f.BaseType
 		},
 	})
 }

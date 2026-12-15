@@ -37,6 +37,7 @@
     "site/resources/**",
     "site/layouts/**",
     "site/static/**",
+    "site/examples/**",
     "**/*-lock.json",
     "sq.json",
     "site/assets/js/vendor/**",

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -116,9 +117,7 @@ func (c *colorizer) Read(p []byte) (n int, err error) {
 	return c.buf.Read(p)
 }
 
-var prefixSection = []byte("@@")
-
-// ColorizeHunks prints a colorized diff hunks to w. The reader must not include
+// ColorizeHunks prints colorized diff hunks to w. The input must not include
 // the diff header. That is, it should not include:
 //
 //	sq diff --data @diff/sakila_a.actor @diff/sakila_b.actor
@@ -135,15 +134,15 @@ var prefixSection = []byte("@@")
 //	@@ -12,3 +12,3 @@
 //	 11        ZERO        CAGE       2020-06-11T02:50:54Z
 //
-// If pr is nil, printing is monochrome.
-func ColorizeHunks(ctx context.Context, w io.Writer, clrs *Colors, hunks io.Reader) error {
-	if hunks == nil {
+// If clrs is nil, printing is monochrome.
+func ColorizeHunks(ctx context.Context, w io.Writer, clrs *Colors, hunks string) error {
+	if hunks == "" {
 		return nil
 	}
 
 	var err error
 	if clrs == nil || clrs.IsMonochrome() {
-		_, err = io.Copy(w, hunks)
+		_, err = io.WriteString(w, hunks)
 		return errz.Err(err)
 	}
 
@@ -154,26 +153,26 @@ func ColorizeHunks(ctx context.Context, w io.Writer, clrs *Colors, hunks io.Read
 		printNormal  = colorz.NewPrinter(clrs.Context).Line
 	)
 
-	sc := scannerz.NewScanner(ctx, hunks)
-	var line []byte
-	for sc.Scan() {
-		if ctx.Err() != nil {
-			return errz.Err(ctx.Err())
+	var lineBytes []byte
+	for hunks != "" {
+		if err = context.Cause(ctx); err != nil {
+			return errz.Err(err)
 		}
 
-		line = sc.Bytes()
+		line, rest, _ := strings.Cut(hunks, "\n")
+		hunks = rest
+		lineBytes = append(lineBytes[:0], line...)
 		switch {
 		case len(line) == 0:
-			// I'm not sure if this happens, but if it does, print an empty line.
-			_, err = w.Write([]byte{newline})
-		case bytes.HasPrefix(line, prefixSection):
-			_, err = printSection(w, line)
+			_, err = io.WriteString(w, "\n")
+		case strings.HasPrefix(line, "@@"):
+			_, err = printSection(w, lineBytes)
 		case line[0] == '-':
-			_, err = printMinus(w, line)
+			_, err = printMinus(w, lineBytes)
 		case line[0] == '+':
-			_, err = printPlus(w, line)
+			_, err = printPlus(w, lineBytes)
 		default:
-			_, err = printNormal(w, line)
+			_, err = printNormal(w, lineBytes)
 		}
 
 		if err != nil {
@@ -181,5 +180,5 @@ func ColorizeHunks(ctx context.Context, w io.Writer, clrs *Colors, hunks io.Read
 		}
 	}
 
-	return errz.Err(sc.Err())
+	return nil
 }

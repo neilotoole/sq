@@ -7,7 +7,7 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/add
 ---
 
@@ -47,12 +47,19 @@ To add an Oracle data source (experimental):
 sq add 'oracle://sakila:p_ssW0rd@localhost:1521/ORCLPDB1'
 ```
 
-Note that flags can generally be omitted. If `--handle` is omitted,
-`sq` will generate a handle. In the example above, the generated handle
-is `@sakila_pg`. Usually `--driver` can also be omitted, and `sq`
-will determine the driver type. The `--active` flag immediately sets
-the newly-added source as the active source (this also happens regardless if there is
-not currently an active source).
+If you omit `--handle`, `sq` normally generates a handle from the location
+and the source driver type. If the handle could include part of a URL password,
+`sq` uses `@source` in the active group. If that name is taken, it tries `@source2`,
+`@source3`, and so on. If logging is enabled, `sq` also logs a warning. Logging is
+off by default. Use `--handle @reports` to choose your own handle.
+
+When a URL is ambiguous, `sq add` and `sq ls` mask the entire location as `xxxxx`
+in redacted output, including JSON and YAML. This also applies to existing sources
+and sources with an explicit handle. The stored URL stays the same.
+
+You can usually omit `--driver` and let `sq` determine the driver type.
+Use `--active` to make the new source active. If there is no active source,
+`sq` does this automatically.
 
 To add a document source, you can generally just add the file path:
 

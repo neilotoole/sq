@@ -11,6 +11,7 @@ package libsq
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -63,6 +64,17 @@ type QueryContext struct {
 	//
 	// See also: QueryContext.PreExecStmts.
 	PostExecStmts []string
+
+	// TxStmts, if non-empty, are statements that are executed in a
+	// transaction before the query, which then runs in the same transaction.
+	// sq doesn't make the transaction read-only, so that the query can do
+	// what it could do outside a transaction, and rolls it back after the
+	// query, which also undoes a write the query made, such as a row it
+	// inserted, though not everything: a sequence that nextval advanced
+	// stays advanced. Unlike PreExecStmts, which come from rendering the
+	// query, TxStmts are set by the caller. For example, sq diff sets them
+	// from dialect.StableRead.TxStmts.
+	TxStmts []string
 
 	// AccessMode controls how source grips are opened during query
 	// execution. The zero value (ModeReadWrite) is the read-write default;
@@ -118,7 +130,11 @@ type RecordWriter interface {
 	// of recCh and returns ctx.Err on errCh  (possibly
 	// with additional errors from the shutdown).
 	//
-	// If cancelFn is non-nil, it is invoked only by the writer's Wait method.
+	// If cancelFn is non-nil, it is invoked by the writer's Wait method. The
+	// writer may also invoke it earlier, after it sends an error on errCh, to
+	// stop the query that feeds it: QuerySQL's cancelFn cancels the query. A
+	// sender that watches ctx may then stop with a cancellation error: it
+	// should report the error from Wait in its place, via PreferWriterErr.
 	// If the Open method itself returns an error, it is the caller's
 	// responsibility to invoke cancelFn to prevent resource leakage.
 	//
@@ -188,8 +204,8 @@ type RenderResult struct {
 // newRenderResult constructs a RenderResult, returning an error if any
 // invariant is violated. This is the only producer in this package; the
 // invariants are documented on RenderResult.
-func newRenderResult(sql string, dialect drivertype.Type, target string, inputs []string) (*RenderResult, error) {
-	if sql == "" {
+func newRenderResult(sqlText string, dialect drivertype.Type, target string, inputs []string) (*RenderResult, error) {
+	if sqlText == "" {
 		return nil, errz.New("render result: SQL is empty")
 	}
 	if target == "" {
@@ -199,7 +215,7 @@ func newRenderResult(sql string, dialect drivertype.Type, target string, inputs 
 		return nil, errz.New("render result: inputs is empty")
 	}
 	return &RenderResult{
-		SQL:     sql,
+		SQL:     sqlText,
 		Dialect: dialect,
 		Target:  target,
 		Inputs:  inputs,
@@ -341,20 +357,21 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 	}
 
-	bar := progress.FromContext(ctx).NewWaiter("Execute query")
-	rows, err := db.QueryContext(ctx, query, args...)
-	bar.Stop()
-	if err != nil {
-		err = errz.Wrapf(errw(err), `SQL query against %s failed: %s`, grip.Source().Handle, query)
-		select {
-		case <-ctx.Done():
-			// If the context was canceled, it's probably more accurate
-			// to just return the context error.
-			log.Debug("Error received, but context was done", lga.Err, err)
-			return ctx.Err()
-		default:
-			return err
+	// The query runs with ctx, whose cancelFn is passed to recw.Open: if recw
+	// fails, as when the reader of sq's stdout goes away, it cancels the
+	// query, which may be blocked waiting for its next row. Until recw is
+	// opened, cancelFn is this function's to call.
+	ctx, cancelFn := context.WithCancel(ctx)
+	var recwOpened bool
+	defer func() {
+		if !recwOpened {
+			cancelFn()
 		}
+	}()
+
+	rows, err := startQuery(ctx, log, grip, db, errw, query, args...)
+	if err != nil {
+		return err
 	}
 
 	// rowsLocked is true if rows.Scan panicked. database/sql's Rows.Scan holds
@@ -518,15 +535,15 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 	}
 
-	// We create a new ctx to pass to recw.Open; we use
-	// the new ctx/cancelFn to stop recw if a problem happens
-	// in this function.
-	ctx, cancelFn := context.WithCancel(ctx)
+	// We use cancelFn to stop recw if a problem happens in this function.
 	recordCh, errCh, err := recw.Open(ctx, cancelFn, recMeta)
 	if err != nil {
+		// Cancel the query before the deferred rows.Close, which could
+		// otherwise wait for the driver to read the rest of the rows.
 		cancelFn()
 		return errw(err)
 	}
+	recwOpened = true
 	defer close(recordCh)
 
 	for hasNext {
@@ -546,8 +563,7 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 				// No need to log if it's errz.ErrStop, as it's a sentinel.
 				lg.WarnIfError(log, lgm.CtxDone, ctx.Err())
 			}
-			cancelFn()
-			return ctx.Err()
+			return stopQuery(ctx, cancelFn, errCh, errw, ctx.Err())
 
 		// If there's an err from the record writer, we
 		// return that error and we're done. Note that the error
@@ -565,13 +581,11 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 
 		if hasNext, err = nextRow(); err != nil {
-			cancelFn()
-			return err
+			return stopQuery(ctx, cancelFn, errCh, errw, err)
 		}
 		if hasNext {
 			if err = scanCurrent(); err != nil {
-				cancelFn()
-				return err
+				return stopQuery(ctx, cancelFn, errCh, errw, err)
 			}
 		}
 	}
@@ -579,11 +593,106 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	// For extra safety, check rows.Err.
 	if rows.Err() != nil {
 		lg.WarnIfError(log, lgm.ReadDBRows, err)
-		cancelFn()
-		return errw(rows.Err())
+		return stopQuery(ctx, cancelFn, errCh, errw, errw(rows.Err()))
 	}
 
 	return nil
+}
+
+// startQuery executes query against db, showing a progress waiter until the
+// query returns its rows. It's part of QuerySQL.
+func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz.DB,
+	errw func(error) error, query string, args ...any,
+) (*sql.Rows, error) {
+	bar := progress.FromContext(ctx).NewWaiter("Execute query")
+	rows, err := db.QueryContext(ctx, query, args...)
+	bar.Stop()
+	if err == nil {
+		return rows, nil
+	}
+
+	err = errz.Wrapf(errw(err), `SQL query against %s failed: %s`, grip.Source().Handle, query)
+	select {
+	case <-ctx.Done():
+		// If the context was canceled, it's probably more accurate
+		// to just return the context error.
+		log.Debug("Error received, but context was done", lga.Err, err)
+		return nil, ctx.Err()
+	default:
+		return nil, err
+	}
+}
+
+// PreferWriterErr returns waitErr, the error from a RecordWriter's Wait, in
+// place of err, if err is only a context cancellation and waitErr is a real
+// error. Otherwise it returns err. A RecordWriter may cancel the context it
+// was opened with when it fails (see RecordWriter.Open), so code that sends
+// records to it can stop with a cancellation error, while the writer's error,
+// which is the one to report, is returned by Wait.
+//
+// A waitErr that is a bare context error (see isBareCtxErr) is taken to come
+// from the same cancellation, or from a deadline that the sender shares, and
+// so doesn't replace err.
+func PreferWriterErr(err, waitErr error) error {
+	if waitErr == nil || !errors.Is(err, context.Canceled) || isBareCtxErr(waitErr) {
+		return err
+	}
+	return waitErr
+}
+
+// isBareCtxErr returns true if err is context.Canceled or
+// context.DeadlineExceeded and nothing more: errors.Is matches it, and err
+// adds no text to it. The output adapter, and DBWriter on a destination with
+// transactions, report a bare context error when they only stop because ctx
+// is done. An error that wraps a context error with more isn't bare: such as
+// a destination's statement timeout, or DBWriter's PartialWriteError on a
+// destination without transactions, which reports the rows written even when
+// the cause is a cancellation, and so is worth reporting.
+func isBareCtxErr(err error) bool {
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, ctxErr) && err.Error() == ctxErr.Error() {
+			return true
+		}
+	}
+	return false
+}
+
+// stopQuery cancels the query's ctx via cancelFn, and returns the error to
+// report for the stopped query. That's err, the query's own error, unless
+// the RecordWriter's failure is what stopped the query: then it's the error
+// the writer sent on errCh, wrapped by errw.
+//
+// When the writer fails, as when the reader of sq's stdout goes away, it
+// sends its error and then cancels ctx, which stops a query that may be
+// blocked waiting for its next row. The query then stops with a cancellation
+// error. So the writer's error is used only if ctx was canceled before this
+// call, and err is a cancellation: a real query error, such as an integer
+// overflow, always stands. Nor is the writer's error used if it's a bare
+// context error (see isBareCtxErr), which merely reports the cancellation.
+// And err is kept if it contains a *RowsLeakedError: the caller needs that to
+// avoid a cleanup that would block forever.
+func stopQuery(ctx context.Context, cancelFn context.CancelFunc, errCh <-chan error,
+	errw func(error) error, err error,
+) error {
+	defer cancelFn()
+
+	if ctx.Err() == nil || !errors.Is(err, context.Canceled) {
+		return err
+	}
+	if _, ok := errors.AsType[*RowsLeakedError](err); ok {
+		return err
+	}
+
+	select {
+	case writerErr := <-errCh:
+		// When ctx is canceled from elsewhere, the writer reports that too,
+		// which isn't the cause.
+		if writerErr != nil && !isBareCtxErr(writerErr) {
+			return errw(writerErr)
+		}
+	default:
+	}
+	return err
 }
 
 // RowsLeakedError is the error QuerySQL returns when the database driver

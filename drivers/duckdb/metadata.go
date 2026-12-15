@@ -68,7 +68,8 @@ WHERE NOT internal AND schema_name = ?
 ORDER BY table_name`
 
 	// stmtColumns lists columns for a given (schema, table), ordered by position.
-	stmtColumns = `SELECT column_name, column_index, column_default, is_nullable, data_type, comment
+	stmtColumns = `SELECT column_name, column_index, column_default, is_nullable, data_type,
+       numeric_precision, numeric_scale, comment
 FROM duckdb_columns()
 WHERE schema_name = ? AND table_name = ?
 ORDER BY column_index`
@@ -360,7 +361,6 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(log, rows)
 
 	var tables []*metadata.Table
 	// countNames holds the fully qualified name of each table, in the
@@ -370,6 +370,7 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		var tblCatalog, tblSchema, tblName, tblType string
 		var comment sql.NullString
 		if err = rows.Scan(&tblCatalog, &tblSchema, &tblName, &tblType, &comment); err != nil {
+			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
 
@@ -389,7 +390,9 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		tables = append(tables, tbl)
 		countNames = append(countNames, qualifiedName(tblCatalog, tblSchema, tblName))
 	}
-	if err = rows.Err(); err != nil {
+	err = rows.Err()
+	sqlz.CloseRows(log, rows)
+	if err != nil {
 		return nil, errw(err)
 	}
 
@@ -548,13 +551,8 @@ LIMIT 1`
 func getColumnMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName string) ([]*metadata.Column, error) {
 	log := lg.FromContext(ctx)
 
-	rows, err := db.QueryContext(ctx, stmtColumns, schemaName, tblName)
-	if err != nil {
-		return nil, errw(err)
-	}
-	defer sqlz.CloseRows(log, rows)
-
-	// Collect primary key column names for this table so we can mark them below.
+	// Collect primary key column names before opening the columns rows so we
+	// do not require a second connection when conn.max-open is 1.
 	pkCols, err := getPKColumnNames(ctx, db, schemaName, tblName)
 	if err != nil {
 		return nil, err
@@ -564,23 +562,33 @@ func getColumnMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName stri
 		pkSet[pk] = true
 	}
 
+	rows, err := db.QueryContext(ctx, stmtColumns, schemaName, tblName)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(log, rows)
+
 	var cols []*metadata.Column
 	for rows.Next() {
 		var colName, dataType string
 		var colIndex int64
 		var colDefault, comment sql.NullString
 		var isNullable bool
+		var precision, scale sql.NullInt64
 
-		if err = rows.Scan(&colName, &colIndex, &colDefault, &isNullable, &dataType, &comment); err != nil {
+		if err = rows.Scan(&colName, &colIndex, &colDefault, &isNullable, &dataType,
+			&precision, &scale, &comment); err != nil {
 			return nil, errw(err)
 		}
 
+		baseType, params := columnTypeFields(dataType, precision, scale)
 		col := &metadata.Column{
 			Name:         colName,
 			Position:     colIndex,
-			BaseType:     dataType,
+			BaseType:     baseType,
 			ColumnType:   dataType,
-			Kind:         kindFromDBTypeName(dataType),
+			TypeParams:   params,
+			Kind:         kindFromDBTypeName(baseType),
 			Nullable:     isNullable,
 			DefaultValue: colDefault.String,
 			Comment:      comment.String,
@@ -594,6 +602,36 @@ func getColumnMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName stri
 	}
 
 	return cols, nil
+}
+
+// columnTypeFields splits the native duckdb_columns().data_type into its bare
+// name and structured parameters. Collections keep their provisional base
+// type (#1836), including arrays with a parameterized element type.
+func columnTypeFields(dataType string, precision, scale sql.NullInt64) (string, *sqlz.TypeParams) {
+	switch {
+	case strings.HasSuffix(dataType, "]"):
+		return dataType, nil
+	case strings.HasPrefix(dataType, "DECIMAL("):
+		params := &sqlz.TypeParams{}
+		if precision.Valid {
+			params.Precision = &precision.Int64
+		}
+		if scale.Valid {
+			params.Scale = &scale.Int64
+		}
+		return "DECIMAL", params
+	case dataType == "TIME WITH TIME ZONE":
+		return "TIME", &sqlz.TypeParams{TimeZone: "with"}
+	case dataType == "TIMESTAMP WITH TIME ZONE":
+		return "TIMESTAMP", &sqlz.TypeParams{TimeZone: "with"}
+	case strings.HasPrefix(dataType, "ENUM("):
+		return "ENUM", nil
+	case strings.HasPrefix(dataType, "GEOMETRY("):
+		// The coordinate reference system stays in column_type.
+		return "GEOMETRY", nil
+	default:
+		return dataType, nil
+	}
 }
 
 // getPKColumnNames returns the primary-key column names for the given table.
@@ -1526,10 +1564,8 @@ func listTableNames(ctx context.Context, db sqlz.DB, schemaName string, tables, 
 // map to kind.Text; native go-duckdb composite values are stringified in
 // newRecordFuncForDuckDB.
 //
-// DuckDB type names returned by duckdb_columns() include parametric forms
-// like "DECIMAL(18,4)" and composite forms like "INTEGER[]" or
-// "STRUCT(a INTEGER, b VARCHAR)". This function strips parameters and
-// detects composites before doing the scalar lookup.
+// Inspect passes base_type. Query results may still pass a parameterized
+// type name, and provisional composite base types include their declaration.
 func kindFromDBTypeName(name string) kind.Kind {
 	upper := strings.ToUpper(strings.TrimSpace(name))
 

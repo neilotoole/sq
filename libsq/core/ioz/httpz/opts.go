@@ -100,7 +100,7 @@ func OptResponseTimeout(timeout time.Duration) TripFunc {
 				resp.Body = ioz.ReadCloserNotifier(resp.Body, func(_ error) {
 					if errors.Is(context.Cause(ctx), timeoutErr) {
 						lg.FromContext(ctx).Warn("HTTP request not completed within timeout",
-							lga.Timeout, timeout, lga.URL, req.URL.String())
+							lga.Timeout, timeout, lga.URL, RedactURL(req.URL))
 					}
 
 					cancelFn()
@@ -117,7 +117,7 @@ func OptResponseTimeout(timeout time.Duration) TripFunc {
 			// If it is our timeout error, we log it.
 
 			lg.FromContext(ctx).Warn("HTTP request not completed within timeout",
-				lga.Timeout, timeout, lga.URL, req.URL.String())
+				lga.Timeout, timeout, lga.URL, RedactURL(req.URL))
 		}
 
 		return resp, err
@@ -169,7 +169,7 @@ func OptRequestTimeout(timeout time.Duration) TripFunc {
 					return
 				}
 				lg.FromContext(ctx).Warn("HTTP header response not received within timeout",
-					lga.Timeout, timeout, lga.URL, req.URL.String())
+					lga.Timeout, timeout, lga.URL, RedactURL(req.URL))
 				cancelFn(mkTimeoutErr())
 			}
 		})
@@ -251,7 +251,7 @@ func OptRequestDelay(delay time.Duration) TripFunc {
 	return func(next http.RoundTripper, req *http.Request) (*http.Response, error) {
 		ctx := req.Context()
 		log := lg.FromContext(ctx)
-		log.Debug("HTTP request delay: started", lga.Val, delay, lga.URL, req.URL.String())
+		log.Debug("HTTP request delay: started", lga.Val, delay, lga.URL, RedactURL(req.URL))
 		t := time.NewTimer(delay)
 		defer t.Stop()
 		select {
@@ -261,7 +261,7 @@ func OptRequestDelay(delay time.Duration) TripFunc {
 			// Continue below
 		}
 
-		log.Debug("HTTP request delay: done", lga.Val, delay, lga.URL, req.URL.String())
+		log.Debug("HTTP request delay: done", lga.Val, delay, lga.URL, RedactURL(req.URL))
 		return next.RoundTrip(req)
 	}
 }
