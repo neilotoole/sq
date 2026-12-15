@@ -76,3 +76,96 @@ CREATE VIEW main.attachcase AS SELECT 1 AS id`)
 	require.Equal(t, "VIEW", md.DBTableType)
 	require.Equal(t, int64(1), md.RowCount)
 }
+
+// TestMetadata_AttachedDatabaseOverlap verifies that metadata reads only the
+// source's database and temp when an attached database has objects of the
+// same names (#1767): a query by an unqualified name doesn't read them.
+func TestMetadata_AttachedDatabaseOverlap(t *testing.T) {
+	ctx := context.Background()
+	dir := tu.TempDir(t)
+	db, err := sql.Open("duckdb", filepath.Join(dir, "overlap_main.duckdb"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	_, err = conn.ExecContext(ctx, `ATTACH '`+filepath.Join(dir, "overlap_other.duckdb")+`' AS other;
+CREATE TABLE t (a INTEGER PRIMARY KEY, b VARCHAR);
+CREATE TABLE other.main.t (x INTEGER, y INTEGER, z INTEGER PRIMARY KEY);
+CREATE TABLE other.main.only_other (q INTEGER);
+CREATE VIEW v AS SELECT 1 AS id;
+CREATE VIEW other.main.v AS SELECT 2 AS id;
+CREATE TABLE shadowed (id INTEGER);
+CREATE TEMP VIEW shadowed AS SELECT 42 AS id, 'w' AS w;
+CREATE TEMP VIEW tmpv AS SELECT 1 AS k`)
+	require.NoError(t, err)
+
+	colNames := func(tbl string) []string {
+		md, err := getTableMetadata(ctx, conn, "main", tbl, `"`+tbl+`"`)
+		require.NoError(t, err, tbl)
+		names := make([]string, len(md.Columns))
+		for i, col := range md.Columns {
+			names[i] = col.Name
+		}
+		return names
+	}
+
+	t.Run("columns_and_pk", func(t *testing.T) {
+		md, err := getTableMetadata(ctx, conn, "main", "t", `"t"`)
+		require.NoError(t, err)
+		require.Len(t, md.Columns, 2)
+		require.Equal(t, "a", md.Columns[0].Name)
+		require.True(t, md.Columns[0].PrimaryKey)
+		require.Equal(t, "b", md.Columns[1].Name)
+		require.False(t, md.Columns[1].PrimaryKey)
+	})
+
+	t.Run("temp_object_first", func(t *testing.T) {
+		// A query of shadowed reads the temp view, not the table.
+		md, err := getTableMetadata(ctx, conn, "main", "shadowed", `"shadowed"`)
+		require.NoError(t, err)
+		require.Equal(t, "VIEW", md.DBTableType)
+		require.Equal(t, []string{"id", "w"}, colNames("shadowed"))
+		require.Contains(t, md.ViewDefinition, "SELECT 42 AS id")
+	})
+
+	t.Run("temp_view_definition", func(t *testing.T) {
+		md, err := getTableMetadata(ctx, conn, "main", "tmpv", `"tmpv"`)
+		require.NoError(t, err)
+		require.Contains(t, md.ViewDefinition, "SELECT 1 AS k")
+	})
+
+	t.Run("list_table_names", func(t *testing.T) {
+		names, err := listTableNames(ctx, conn, "main", true, true)
+		require.NoError(t, err)
+		require.NotContains(t, names, "only_other")
+		require.Equal(t, 1, countOf(names, "t"))
+		require.Equal(t, 1, countOf(names, "v"))
+	})
+
+	t.Run("schema_tables", func(t *testing.T) {
+		tables, err := getSchemaTableMetadata(ctx, conn, "main")
+		require.NoError(t, err)
+		var names []string
+		for _, tbl := range tables {
+			names = append(names, tbl.Name)
+			if tbl.Name == "t" {
+				require.Len(t, tbl.Columns, 2)
+			}
+		}
+		require.NotContains(t, names, "only_other")
+		require.Equal(t, 1, countOf(names, "t"))
+		require.Equal(t, 1, countOf(names, "v"))
+	})
+}
+
+func countOf(names []string, name string) int {
+	var n int
+	for _, s := range names {
+		if s == name {
+			n++
+		}
+	}
+	return n
+}

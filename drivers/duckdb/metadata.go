@@ -58,28 +58,33 @@ AND schema_name = ?`
 	// stmtTables lists user tables and views in a given schema. DuckDB
 	// exposes tables and views in separate catalog functions (duckdb_tables
 	// and duckdb_views), so we UNION ALL them with hard-coded type labels.
+	// It lists the source's database and temp, which holds the connection's
+	// temp tables, but not an attached database, which a query names only by
+	// its catalog.
 	stmtTables = `SELECT database_name, schema_name, table_name, 'TABLE' AS table_type, comment
 FROM duckdb_tables()
-WHERE NOT internal AND schema_name = ?
+WHERE NOT internal AND database_name IN (current_database(), 'temp') AND schema_name = ?
 UNION ALL
 SELECT database_name, schema_name, view_name, 'VIEW', comment
 FROM duckdb_views()
-WHERE NOT internal AND schema_name = ?
+WHERE NOT internal AND database_name IN (current_database(), 'temp') AND schema_name = ?
 ORDER BY table_name`
 
-	// stmtColumns lists columns for a given (schema, table), ordered by position.
+	// stmtColumns lists columns for a given (database, schema, table), ordered
+	// by position.
 	stmtColumns = `SELECT column_name, column_index, column_default, is_nullable, data_type,
        numeric_precision, numeric_scale, comment
 FROM duckdb_columns()
-WHERE schema_name = ? AND table_name = ?
+WHERE database_name = ? AND schema_name = ? AND table_name = ?
 ORDER BY column_index`
 
-	// stmtPrimaryKeys returns the primary-key column names for a given table,
-	// one name per row. UNNEST yields each name as a separate row so that
-	// column names containing comma or space are returned intact.
+	// stmtPrimaryKeys returns the primary-key column names for a given
+	// (database, schema, table), one name per row. UNNEST yields each name as
+	// a separate row so that column names containing comma or space are
+	// returned intact.
 	stmtPrimaryKeys = `SELECT UNNEST(constraint_column_names)
 FROM duckdb_constraints()
-WHERE schema_name = ? AND table_name = ? AND constraint_type = 'PRIMARY KEY'`
+WHERE database_name = ? AND schema_name = ? AND table_name = ? AND constraint_type = 'PRIMARY KEY'`
 
 	// stmtForeignKeysAll returns one row per (constraint, column-pair) for
 	// every FOREIGN KEY constraint declared in the given schema. The
@@ -208,10 +213,11 @@ WHERE database_name = current_database()
   AND NOT internal
 ORDER BY view_name`
 
-	// stmtViewDefinitionTable returns the sql DDL for a single named view.
+	// stmtViewDefinitionTable returns the sql DDL for a single named view in
+	// a given database: a temp view is in database temp.
 	stmtViewDefinitionTable = `SELECT sql
 FROM duckdb_views()
-WHERE database_name = current_database()
+WHERE database_name = ?
   AND schema_name = ?
   AND view_name = ?
   AND NOT internal`
@@ -363,9 +369,9 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 	}
 
 	var tables []*metadata.Table
-	// countNames holds the fully qualified name of each table, in the
-	// database it's listed in: a temp table is in database temp.
-	var countNames []string
+	// catalogs holds the database each table is listed in: a temp table is
+	// in database temp. countNames holds each table's fully qualified name.
+	var catalogs, countNames []string
 	for rows.Next() {
 		var tblCatalog, tblSchema, tblName, tblType string
 		var comment sql.NullString
@@ -388,6 +394,7 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 		}
 
 		tables = append(tables, tbl)
+		catalogs = append(catalogs, tblCatalog)
 		countNames = append(countNames, qualifiedName(tblCatalog, tblSchema, tblName))
 	}
 	err = rows.Err()
@@ -405,8 +412,8 @@ func getSchemaTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) 
 	}
 
 	// Fetch columns for each table. Row counts are obtained in batch below.
-	for _, tbl := range tables {
-		tbl.Columns, err = getColumnMetadata(ctx, db, schemaName, tbl.Name)
+	for i, tbl := range tables {
+		tbl.Columns, err = getColumnMetadata(ctx, db, catalogs[i], schemaName, tbl.Name)
 		if err != nil {
 			return nil, err
 		}
@@ -435,24 +442,28 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName, coun
 		FQName: schemaName + "." + tblName,
 	}
 
-	// Determine table type and comment. Search the source's database and
-	// temp, which holds the connection's temp tables, but not an attached
-	// database, which a query names only by its catalog.
-	const q = `SELECT 'TABLE' AS table_type, comment
+	// Determine the table's database, type and comment. Search the source's
+	// database and temp, which holds the connection's temp tables, but not an
+	// attached database, which a query names only by its catalog. A query
+	// resolves a temp object before one of the same name in the source's
+	// database, so temp comes first.
+	const q = `SELECT database_name, table_type, comment FROM (
+SELECT database_name, 'TABLE' AS table_type, comment
 FROM duckdb_tables()
 WHERE NOT internal AND database_name IN (current_database(), 'temp')
 AND schema_name = ? AND table_name = ?
 UNION ALL
-SELECT 'VIEW', comment
+SELECT database_name, 'VIEW', comment
 FROM duckdb_views()
 WHERE NOT internal AND database_name IN (current_database(), 'temp')
 AND schema_name = ? AND view_name = ?
+) ORDER BY database_name = 'temp' DESC
 LIMIT 1`
 
-	var tblType string
+	var tblCatalog, tblType string
 	var comment sql.NullString
 	if err = db.QueryRowContext(ctx, q, schemaName, tblName, schemaName, tblName).
-		Scan(&tblType, &comment); err != nil {
+		Scan(&tblCatalog, &tblType, &comment); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			// The lookup matches the name exactly, but DuckDB resolves names
 			// ignoring case, so the name isn't recorded: the table may exist
@@ -490,7 +501,7 @@ LIMIT 1`
 		return nil, errw(err)
 	}
 
-	tbl.Columns, err = getColumnMetadata(ctx, db, schemaName, tblName)
+	tbl.Columns, err = getColumnMetadata(ctx, db, tblCatalog, schemaName, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -498,7 +509,7 @@ LIMIT 1`
 	// Load view definition for views; constraint/index introspection is
 	// table-only.
 	if tbl.TableType == sqlz.TableTypeView {
-		tbl.ViewDefinition, err = getTableViewDefinition(ctx, db, schemaName, tblName)
+		tbl.ViewDefinition, err = getTableViewDefinition(ctx, db, tblCatalog, schemaName, tblName)
 		if err != nil {
 			return nil, err
 		}
@@ -547,13 +558,15 @@ LIMIT 1`
 	return tbl, nil
 }
 
-// getColumnMetadata returns ordered column metadata for the given table.
-func getColumnMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName string) ([]*metadata.Column, error) {
+// getColumnMetadata returns ordered column metadata for the given table in
+// database catalog.
+func getColumnMetadata(ctx context.Context, db sqlz.DB, catalog, schemaName, tblName string,
+) ([]*metadata.Column, error) {
 	log := lg.FromContext(ctx)
 
 	// Collect primary key column names before opening the columns rows so we
 	// do not require a second connection when conn.max-open is 1.
-	pkCols, err := getPKColumnNames(ctx, db, schemaName, tblName)
+	pkCols, err := getPKColumnNames(ctx, db, catalog, schemaName, tblName)
 	if err != nil {
 		return nil, err
 	}
@@ -562,7 +575,7 @@ func getColumnMetadata(ctx context.Context, db sqlz.DB, schemaName, tblName stri
 		pkSet[pk] = true
 	}
 
-	rows, err := db.QueryContext(ctx, stmtColumns, schemaName, tblName)
+	rows, err := db.QueryContext(ctx, stmtColumns, catalog, schemaName, tblName)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -634,14 +647,14 @@ func columnTypeFields(dataType string, precision, scale sql.NullInt64) (string, 
 	}
 }
 
-// getPKColumnNames returns the primary-key column names for the given table.
-// Returns an empty slice when the table has no primary key. UNNEST yields
-// each name as a separate row so column names containing comma or space are
-// preserved.
-func getPKColumnNames(ctx context.Context, db sqlz.DB, schemaName, tblName string) ([]string, error) {
+// getPKColumnNames returns the primary-key column names for the given table
+// in database catalog. Returns an empty slice when the table has no primary
+// key. UNNEST yields each name as a separate row so column names containing
+// comma or space are preserved.
+func getPKColumnNames(ctx context.Context, db sqlz.DB, catalog, schemaName, tblName string) ([]string, error) {
 	log := lg.FromContext(ctx)
 
-	rows, err := db.QueryContext(ctx, stmtPrimaryKeys, schemaName, tblName)
+	rows, err := db.QueryContext(ctx, stmtPrimaryKeys, catalog, schemaName, tblName)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -1138,12 +1151,12 @@ func getSchemaViewDefinitions(ctx context.Context, db sqlz.DB, schemaName string
 	return defs, errw(rows.Err())
 }
 
-// getTableViewDefinition returns the CREATE VIEW DDL for a single named view.
-// Returns an empty string when the view is not found.
-func getTableViewDefinition(ctx context.Context, db sqlz.DB, schemaName, viewName string,
+// getTableViewDefinition returns the CREATE VIEW DDL for a single named view
+// in database catalog. Returns an empty string when the view is not found.
+func getTableViewDefinition(ctx context.Context, db sqlz.DB, catalog, schemaName, viewName string,
 ) (string, error) {
 	var sqlDef sql.NullString
-	err := db.QueryRowContext(ctx, stmtViewDefinitionTable, schemaName, viewName).Scan(&sqlDef)
+	err := db.QueryRowContext(ctx, stmtViewDefinitionTable, catalog, schemaName, viewName).Scan(&sqlDef)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", nil
@@ -1514,14 +1527,18 @@ func buildTableNamesQuery(schemaName string, tables, views bool) string {
 		schemaFilter = fmt.Sprintf("'%s'", strings.ReplaceAll(schemaName, "'", "''"))
 	}
 
+	// List the source's database and temp, but not an attached database,
+	// whose tables a query can't name without its catalog.
+	const dbFilter = `database_name IN (current_database(), 'temp')`
+
 	var parts []string
 	if tables {
 		parts = append(parts,
-			`SELECT table_name FROM duckdb_tables() WHERE NOT internal AND schema_name = `+schemaFilter)
+			`SELECT table_name FROM duckdb_tables() WHERE NOT internal AND `+dbFilter+` AND schema_name = `+schemaFilter)
 	}
 	if views {
 		parts = append(parts,
-			`SELECT view_name FROM duckdb_views() WHERE NOT internal AND schema_name = `+schemaFilter)
+			`SELECT view_name FROM duckdb_views() WHERE NOT internal AND `+dbFilter+` AND schema_name = `+schemaFilter)
 	}
 
 	return strings.Join(parts, " UNION ALL ") + " ORDER BY 1"
