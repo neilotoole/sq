@@ -788,6 +788,7 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   including cookies. Those entries now show only the URL's scheme, host and port, and mask cookies
   and URL-valued headers. The errors shown when a download fails, or when `sq` can't determine the
   file's type, show the URL the same way.
+  (🫡: [@iefken](https://github.com/iefken))
 - [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
   location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
   resolves the reference first, as the other commands do.
