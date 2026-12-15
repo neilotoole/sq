@@ -6,6 +6,7 @@ import (
 
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
+	yamlv3 "gopkg.in/yaml.v3"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/yamlw"
@@ -15,6 +16,15 @@ import (
 )
 
 func TestMetadataWriter_DefaultValue(t *testing.T) {
+	// Decode the fields under test without requiring yaml.v3 to support
+	// goccy-specific struct tags on the metadata types.
+	type decodedColumn struct {
+		Name         string `yaml:"name"`
+		DefaultValue string `yaml:"default_value"`
+	}
+	type decodedTable struct {
+		Columns []decodedColumn `yaml:"columns"`
+	}
 	testCases := []struct {
 		name string
 		want string
@@ -24,6 +34,9 @@ func TestMetadataWriter_DefaultValue(t *testing.T) {
 		{"610166", "'a\x01f'"},
 		{"ordinary", "'hello'"},
 		{"backslashes", `'a\x1af\cf'`},
+		{"oracle_comment_lf", "7 -- seven\n"},
+		{"oracle_comment_crlf", "7 -- seven\r\n"},
+		{"oracle_comment_mixed", "7 -- seven\r continued\n"},
 	}
 	for _, mode := range []struct {
 		name  string
@@ -34,30 +47,42 @@ func TestMetadataWriter_DefaultValue(t *testing.T) {
 		for _, tc := range testCases {
 			tbl := &metadata.Table{
 				Name:    "defaults",
-				Columns: []*metadata.Column{{Name: "c", DefaultValue: tc.want}},
+				Columns: []*metadata.Column{{Name: "a\x01f", DefaultValue: tc.want}},
 			}
 			t.Run(mode.name+"/"+tc.name+"/table", func(t *testing.T) {
 				var buf bytes.Buffer
 				w := yamlw.NewMetadataWriter(&buf, pr)
 				require.NoError(t, w.TableMetadata(tbl))
-				var got metadata.Table
-				require.NoError(t, ioz.UnmarshallYAML(colorz.Strip(buf.Bytes()), &got), "YAML: %q", buf.String())
-				require.Len(t, got.Columns, 1)
-				checkDefaultValue(t, tc.want, got.Columns[0].DefaultValue, buf.String())
+				plain := colorz.Strip(buf.Bytes())
+				for _, decode := range yamlDecoders {
+					var got decodedTable
+					require.NoError(t, decode(plain, &got), "YAML: %q", plain)
+					require.Len(t, got.Columns, 1)
+					require.Equal(t, "a\x01f", got.Columns[0].Name)
+					checkDefaultValue(t, tc.want, got.Columns[0].DefaultValue, string(plain))
+				}
 			})
 			t.Run(mode.name+"/"+tc.name+"/source", func(t *testing.T) {
 				var buf bytes.Buffer
 				w := yamlw.NewMetadataWriter(&buf, pr)
 				require.NoError(t, w.SourceMetadata(&metadata.Source{Tables: []*metadata.Table{tbl}}, true))
-				var got metadata.Source
-				require.NoError(t, ioz.UnmarshallYAML(colorz.Strip(buf.Bytes()), &got), "YAML: %q", buf.String())
-				require.Len(t, got.Tables, 1)
-				require.Len(t, got.Tables[0].Columns, 1)
-				checkDefaultValue(t, tc.want, got.Tables[0].Columns[0].DefaultValue, buf.String())
+				plain := colorz.Strip(buf.Bytes())
+				for _, decode := range yamlDecoders {
+					var got struct {
+						Tables []decodedTable `yaml:"tables"`
+					}
+					require.NoError(t, decode(plain, &got), "YAML: %q", plain)
+					require.Len(t, got.Tables, 1)
+					require.Len(t, got.Tables[0].Columns, 1)
+					require.Equal(t, "a\x01f", got.Tables[0].Columns[0].Name)
+					checkDefaultValue(t, tc.want, got.Tables[0].Columns[0].DefaultValue, string(plain))
+				}
 			})
 		}
 	}
 }
+
+var yamlDecoders = []func([]byte, any) error{ioz.UnmarshallYAML, yamlv3.Unmarshal}
 
 func checkDefaultValue(t *testing.T, want, got, rendered string) {
 	t.Helper()
@@ -107,14 +132,53 @@ func TestMetadataWriter_DBProperties_BlockScalar(t *testing.T) {
 	require.Equal(t, details, got["details"])
 }
 
-func TestMetadataWriter_DBProperties_TrailingCarriageReturns(t *testing.T) {
-	var buf bytes.Buffer
-	pr := output.NewPrinting()
-	pr.EnableColor(false)
-	w := yamlw.NewMetadataWriter(&buf, pr)
-	require.NoError(t, w.DBProperties(map[string]any{"details": "first line\r\r"}))
-	var got map[string]string
-	require.NoError(t, ioz.UnmarshallYAML(buf.Bytes(), &got))
-	// YAML normalizes line endings. Both line breaks belong to the scalar.
-	require.Equal(t, "first line\n\n", got["details"])
+func TestMetadataWriter_DBProperties_ScalarFidelity(t *testing.T) {
+	testCases := []struct {
+		name  string
+		value string
+	}{
+		{"plain_control", "a\x1af"},
+		{"block_control", "hello\nworld\x00!\n"},
+		{"trailing_tab", "hello\t"},
+		{"cr", "a\r"},
+		{"repeated_cr", "a\r\r"},
+		{"lf", "a\nb\n\n"},
+		{"crlf", "a\r\nb\r\n\r\n"},
+		{"mixed", "a\nb\r\r"},
+	}
+	for _, tc := range testCases {
+		for _, key := range []string{"a\x01f", "z\x01f"} {
+			t.Run(tc.name+"/"+key[:1], func(t *testing.T) {
+				props := map[string]any{key: tc.value, "ordinary": "ok", "two\nlines": "key"}
+				var monochrome []byte
+				for _, mode := range []struct {
+					name  string
+					color bool
+				}{{"monochrome", false}, {"color", true}} {
+					t.Run(mode.name, func(t *testing.T) {
+						var buf bytes.Buffer
+						pr := output.NewPrinting()
+						pr.EnableColor(mode.color)
+						w := yamlw.NewMetadataWriter(&buf, pr)
+						require.NoError(t, w.DBProperties(props))
+						plain := colorz.Strip(buf.Bytes())
+						if mode.color {
+							require.Equal(t, monochrome, plain, "ANSI-stripped YAML")
+						} else {
+							require.Equal(t, plain, buf.Bytes())
+							monochrome = plain
+						}
+						for _, decode := range yamlDecoders {
+							var got map[string]any
+							require.NoError(t, decode(plain, &got), "YAML: %q", plain)
+							require.Equal(t, props, got, "YAML: %q", plain)
+						}
+						if mode.color {
+							require.Regexp(t, `\x1b\[[0-9;]+mordinary\x1b\[0m:`, buf.String())
+						}
+					})
+				}
+			})
+		}
+	}
 }

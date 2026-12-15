@@ -5,12 +5,16 @@ import (
 	"bytes"
 	"io"
 	"strconv"
+	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/fatih/color"
 	goccy "github.com/goccy/go-yaml"
+	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/lexer"
 	"github.com/goccy/go-yaml/printer"
+	"github.com/goccy/go-yaml/token"
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -47,38 +51,87 @@ func MarshalToString(pr *output.Printing, v any) (string, error) {
 // It always marshals decimal values as quoted strings. The record writer
 // handles option-aware decimal rendering separately.
 func writeYAML(out io.Writer, p *printer.Printer, v any) error {
-	b, err := goccy.MarshalWithOptions(v, newDecimalMarshaler(false))
+	node, err := goccy.ValueToNode(v, newDecimalMarshaler(false))
 	if err != nil {
 		return errz.Err(err)
 	}
 
+	ast.Walk(scalarQuoter{}, node)
+	var plain printer.Printer
+	b := plain.PrintNode(node)
 	if !utf8.Valid(b) {
 		// Match the lexer's replacement of each malformed UTF-8 byte with U+FFFD.
 		b = []byte(string(bytes.Runes(b)))
 	}
-	if bytes.HasSuffix(b, []byte("\r\n")) {
-		// The marshaler's final LF can combine with a block scalar's trailing
-		// CR. Keep the extra line break that YAML would otherwise lose.
-		b = append(b, '\n')
-	}
-
 	if p != nil {
-		// The lexer can drop parts of escapes from the token text. Only use
-		// the printer's output if the ANSI sequences are the sole change.
-		colored := []byte(p.PrintTokens(lexer.Tokenize(string(b))))
-		plain := colorz.Strip(colored)
-		withoutNewline, _ := bytes.CutSuffix(b, []byte("\n"))
-		switch {
-		case bytes.Equal(plain, b):
-			b = colored
-		case bytes.Equal(plain, withoutNewline):
-			colored = append(colored, '\n')
-			b = colored
-		}
+		b = colorizeYAML(p, b)
 	}
 
 	_, err = out.Write(b)
 	return errz.Err(err)
+}
+
+type scalarQuoter struct{}
+
+func (q scalarQuoter) Visit(node ast.Node) ast.Visitor {
+	switch n := node.(type) {
+	case *ast.MappingValueNode:
+		// A multiline key cannot use the literal style in a simple mapping.
+		if key, ok := n.Key.(*ast.StringNode); ok && strings.ContainsRune(key.Value, '\n') {
+			key.Token.Type = token.DoubleQuoteType
+		}
+	case *ast.StringNode:
+		// goccy can leave controls in plain or block scalars. CR must also
+		// be escaped to keep YAML's line-break normalization from changing it.
+		if strings.ContainsFunc(n.Value, needsYAMLEscape) {
+			n.Token.Type = token.DoubleQuoteType
+		}
+	}
+	return q
+}
+
+func needsYAMLEscape(r rune) bool {
+	switch r {
+	case '\n':
+		return false
+	case '\u2028', '\u2029', '\ufeff', '\ufffe', '\uffff':
+		return true
+	default:
+		return unicode.IsControl(r)
+	}
+}
+
+func colorizeYAML(p *printer.Printer, b []byte) []byte {
+	tokens := lexer.Tokenize(string(b))
+	if colored := printYAMLColors(p, tokens, b); colored != nil {
+		return colored
+	}
+	// The lexer decodes hex escapes correctly but can drop their digits from
+	// Origin. Reconstruct double-quoted tokens from their decoded value.
+	for _, tk := range tokens {
+		if tk.Type == token.DoubleQuoteType {
+			if prefix, _, ok := strings.Cut(tk.Origin, `"`); ok {
+				tk.Origin = prefix + strconv.Quote(tk.Value)
+			}
+		}
+	}
+	if colored := printYAMLColors(p, tokens, b); colored != nil {
+		return colored
+	}
+	return b
+}
+
+func printYAMLColors(p *printer.Printer, tokens token.Tokens, b []byte) []byte {
+	// Accept styling only when the original bytes can be recovered exactly.
+	colored := []byte(p.PrintTokens(tokens))
+	plain := colorz.Strip(colored)
+	if bytes.Equal(plain, b) {
+		return colored
+	}
+	if withoutNewline, ok := bytes.CutSuffix(b, []byte("\n")); ok && bytes.Equal(plain, withoutNewline) {
+		return append(colored, '\n')
+	}
+	return nil
 }
 
 func newPrinter(pr *output.Printing) *printer.Printer {

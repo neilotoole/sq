@@ -10,9 +10,11 @@ import (
 
 	goccy "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
+	yamlv3 "gopkg.in/yaml.v3"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/sqlw"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 )
 
 func newMonochromePrinting() *output.Printing {
@@ -249,6 +251,23 @@ func TestYAMLWriter_DuplicateNormalizedArgNames(t *testing.T) {
 	err := sqlw.NewYAMLWriter(&buf, newMonochromePrinting()).Render(p)
 	require.ErrorContains(t, err, "duplicate SQL argument name after UTF-8 normalization")
 	require.Empty(t, buf.String())
+}
+
+func TestYAMLWriter_ArgumentScalarFidelity(t *testing.T) {
+	payload := samplePayload()
+	payload.Args = map[string]string{"a\x01f": "hello\nworld\x00!\n", "plain": "a\x1af"}
+	var monochrome bytes.Buffer
+	require.NoError(t, sqlw.NewYAMLWriter(&monochrome, newMonochromePrinting()).Render(payload))
+	var colored bytes.Buffer
+	require.NoError(t, sqlw.NewYAMLWriter(&colored, newColorPrinting()).Render(payload))
+	require.Equal(t, monochrome.String(), stripANSI(colored.String()))
+	for _, data := range [][]byte{monochrome.Bytes(), []byte(stripANSI(colored.String()))} {
+		for _, decode := range []func([]byte, any) error{ioz.UnmarshallYAML, yamlv3.Unmarshal} {
+			var got output.SQLPayload
+			require.NoError(t, decode(data, &got), "YAML: %q", data)
+			require.Equal(t, payload, got)
+		}
+	}
 }
 
 func TestJSONWriter_Color(t *testing.T) {
