@@ -30,6 +30,19 @@ func TestOracleGroupInputs(t *testing.T) {
 		assertSinkCellString(1, 1, "8057")(t, sink)
 	})
 
+	t.Run("having filters the grouped input", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		for _, projection := range []string{"0:staff_id", ".staff_id-10:staff_id", "count:staff_id"} {
+			query := src.Handle + ".payment | " + projection + ", count:n" +
+				" | group_by(.staff_id) | having(.staff_id == 2)"
+			sink, err := th.QuerySLQ(query, nil)
+			require.NoError(t, err, query)
+			require.Len(t, sink.Recs, 1, query)
+			assertSinkCellString(0, 1, "7992")(t, sink)
+		}
+	})
+
 	t.Run("known input", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)
@@ -73,7 +86,21 @@ func TestOracleGroupInputs(t *testing.T) {
 		}
 	})
 
-	t.Run("setup creates view", func(t *testing.T) {
+	t.Run("validation precedes setup", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		qc := &libsq.QueryContext{
+			Collection: th.NewCollection(sakila.Ora),
+			Grips:      th.Grips(),
+			// If setup runs, its error will mask the missing argument.
+			PreExecStmts: []string{"INVALID SETUP STATEMENT"},
+		}
+		_, err := execSLQ(th, qc, src.Handle+".payment | 1:staff_id, count:n"+
+			" | group_by(.staff_id) | having(.n > $missing)")
+		require.ErrorContains(t, err, "no --arg value found for query variable $missing")
+	})
+
+	t.Run("preview and execute before view exists", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)
 		// A separate lookup on the pool would wait for the connection
@@ -97,7 +124,20 @@ func TestOracleGroupInputs(t *testing.T) {
 			Grips:        th.Grips(),
 			PreExecStmts: []string{"CREATE VIEW " + view + " AS SELECT actor_id AS g FROM actor"},
 		}
-		sink, err := execSLQ(th, qc, src.Handle+"."+view+" | group_by(.g) | 1:g, count:n")
+		query := src.Handle + "." + view + " | group_by(.g) | 1:g, count:n"
+		preview, err := libsq.SLQ2SQL(th.Context, qc, query)
+		require.NoError(t, err)
+		require.Contains(t, preview.SQL, `GROUP BY "G"`)
+
+		// Preview must not create the view. Execution without setup must
+		// still report the missing view.
+		withoutSetup := *qc
+		withoutSetup.PreExecStmts = nil
+		_, err = execSLQ(th, &withoutSetup, query)
+		require.Error(t, err)
+		require.True(t, orshared.IsErrTableNotExist(err), "%v", err)
+
+		sink, err := execSLQ(th, qc, query)
 		require.NoError(t, err)
 		require.Len(t, sink.Recs, sakila.TblActorCount)
 	})

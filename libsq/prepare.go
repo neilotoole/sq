@@ -78,9 +78,15 @@ func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
 		return query, nil
 	}
 
+	// Validate the whole query before setup can change the database. Keep
+	// ambiguous keys by name until the query connection can bind them.
+	// The second render starts with the original context and scopes.
 	if p.rc.Renderer.GroupInput != nil && root.needsGroupInput() {
-		p.renderOnConn = renderSQL
-		return nil
+		initial := *p.rc
+		p.renderOnConn = func(db sqlz.DB) (string, error) {
+			p.rc = &initial
+			return renderSQL(db)
+		}
 	}
 	var err error
 	p.targetSQL, err = renderSQL(nil)
@@ -219,8 +225,11 @@ func (p *pipeline) renderModel(ctx context.Context, db sqlz.DB, qm *queryModel, 
 		return "", err
 	}
 
-	p.qc.PreExecStmts = append(p.qc.PreExecStmts, frags.PreExecStmts...)
-	p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
+	// Collect setup and cleanup only on the initial render.
+	if db == nil {
+		p.qc.PreExecStmts = append(p.qc.PreExecStmts, frags.PreExecStmts...)
+		p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
+	}
 
 	return sql, nil
 }
@@ -694,6 +703,12 @@ func (p *pipeline) groupResolver(ctx context.Context, db sqlz.DB, qm *queryModel
 
 	r.groupInputs = make(map[string]bool)
 	for _, name := range r.ambiguousGroupKeys() {
+		if db == nil {
+			// Preserve the bare name for validation and for SQL previews
+			// where the table has yet to be created.
+			r.groupInputs[name] = true
+			continue
+		}
 		input, err := bind(ctx, db, p.rc.Fragments.From, name)
 		if err != nil {
 			return nil, err
@@ -859,7 +874,12 @@ func (si *subqueryInfo) applyKinds(rc *render.Context, cols []ast.ResultColumn) 
 func (p *pipeline) renderFromSubquery(ctx context.Context, db sqlz.DB, q outerQuery, innerSQL string,
 ) (string, *subqueryInfo, error) {
 	qm, sc := q.model, q.scope
-	if sc.SelectsJoin && sc.LeftTable != "" {
+	if p.renderOnConn != nil && db == nil {
+		// Keep validation's aliases and ordering local to this pass.
+		// Setup may create the left table, so defer its column checks.
+		scope := *sc
+		sc = &scope
+	} else if sc.SelectsJoin && sc.LeftTable != "" {
 		checked := map[string]error{}
 		sc.CheckLeftColumn = func(col string) error {
 			if err, ok := checked[col]; ok {

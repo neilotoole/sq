@@ -546,7 +546,9 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 	col, known := r.inputColOf(sel)
 	result := r.resultNamed(name)
 
-	if having && (beforeProj || result < 0) {
+	// On a direct Oracle table the input column takes precedence in
+	// both clauses, even when the projection gives an alias the same name.
+	if having && (beforeProj || result < 0 || r.expandGroupAliases && r.sc == nil) {
 		if ref, isKey := r.havingKeyRef(name); isKey {
 			return ref
 		}
