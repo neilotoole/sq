@@ -230,6 +230,10 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
   "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
   ignore the config catalog on those drivers, so the flag now skips the catalog check there.
+- [#1858]: A canceled `--insert` that wrote rows, or may have, reports what it wrote. But when the
+  error also carried a concise message of its own, such as rqlite's discovery and authentication
+  errors, that message replaced the report, and the row counts were lost. The report now comes
+  first, followed by the message.
 - [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
   the query could crash, or silently return no matches when the join followed `unique` or a row range.
 - [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve
@@ -2742,6 +2746,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1846]: https://github.com/neilotoole/sq/issues/1846
 [#1847]: https://github.com/neilotoole/sq/pull/1847
+[#1858]: https://github.com/neilotoole/sq/issues/1858
 [#1859]: https://github.com/neilotoole/sq/issues/1859
 [#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
