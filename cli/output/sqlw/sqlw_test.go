@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	goccy "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
@@ -198,6 +199,32 @@ func TestYAMLWriter_RoundTrip(t *testing.T) {
 	var got output.SQLPayload
 	require.NoError(t, goccy.Unmarshal(buf.Bytes(), &got))
 	require.Equal(t, samplePayload(), got)
+}
+
+func TestYAMLWriter_InvalidUTF8(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []struct {
+		name  string
+		color bool
+	}{{"monochrome", false}, {"color", true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Parallel()
+
+			pr := output.NewPrinting()
+			pr.EnableColor(mode.color)
+			var buf bytes.Buffer
+			payload := samplePayload()
+			// On Unix, command-line arguments can contain malformed UTF-8.
+			payload.Args["name"] = "a\xff\xfez"
+			require.NoError(t, sqlw.NewYAMLWriter(&buf, pr).Render(payload))
+			plain := stripANSI(buf.String())
+			require.True(t, utf8.ValidString(plain), "YAML: %q", plain)
+			var got output.SQLPayload
+			require.NoError(t, goccy.Unmarshal([]byte(plain), &got))
+			require.Equal(t, "a\uFFFD\uFFFDz", got.Args["name"])
+		})
+	}
 }
 
 func TestJSONWriter_Color(t *testing.T) {

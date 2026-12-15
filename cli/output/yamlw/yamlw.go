@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"io"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/fatih/color"
 	goccy "github.com/goccy/go-yaml"
@@ -49,6 +50,11 @@ func writeYAML(out io.Writer, p *printer.Printer, v any) error {
 	b, err := goccy.MarshalWithOptions(v, newDecimalMarshaler(false))
 	if err != nil {
 		return errz.Err(err)
+	}
+
+	if !utf8.Valid(b) {
+		// Match the lexer's replacement of each malformed UTF-8 byte with U+FFFD.
+		b = []byte(string(bytes.Runes(b)))
 	}
 
 	if p != nil {
