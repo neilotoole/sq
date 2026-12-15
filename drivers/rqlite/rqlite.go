@@ -853,28 +853,32 @@ func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metada
 	}
 	schemas := make([]*metadata.Schema, len(names))
 	for i, name := range names {
-		schemas[i] = &metadata.Schema{Name: name, Catalog: "default"}
+		schemas[i] = &metadata.Schema{Name: name, Catalog: defaultCatalog}
 	}
 	return schemas, nil
 }
 
-// CatalogExists implements driver.SQLDriver. Like CurrentCatalog and
-// ListCatalogs, it reports the unsupported-catalog condition as an error
-// rather than a silent false, so a source configured with a catalog gets
-// an accurate diagnostic instead of a misleading "catalog doesn't exist".
-// Matches the sqlite3 driver.
-func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, _ string) (bool, error) {
-	return false, errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+// defaultCatalog is the catalog reported for every rqlite database. SQLite has
+// no catalogs, so, like the sqlite3 driver, sq reports one placeholder catalog
+// everywhere: --catalogs, --schemata, source metadata and SLQ catalog().
+const defaultCatalog = "default"
+
+// CatalogExists implements driver.SQLDriver. It returns true only for
+// [defaultCatalog]: SQLite has no catalogs.
+func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, catalog string) (bool, error) {
+	return catalog == defaultCatalog, nil
 }
 
-// CurrentCatalog implements driver.SQLDriver.
+// CurrentCatalog implements driver.SQLDriver. It returns [defaultCatalog]:
+// SQLite has no catalogs.
 func (d *driveri) CurrentCatalog(_ context.Context, _ sqlz.DB) (string, error) {
-	return "", errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+	return defaultCatalog, nil
 }
 
-// ListCatalogs implements driver.SQLDriver.
+// ListCatalogs implements driver.SQLDriver. It returns [defaultCatalog] as the
+// only catalog: SQLite has no catalogs.
 func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
-	return nil, errz.New("rqlite: catalogs are not supported (SQLite has no catalogs)")
+	return []string{defaultCatalog}, nil
 }
 
 // TableExists implements driver.SQLDriver.

@@ -979,28 +979,34 @@ func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metada
 	for i, name := range names {
 		schemas[i] = &metadata.Schema{
 			Name:    name,
-			Catalog: "default",
+			Catalog: defaultCatalog,
 		}
 	}
 	return schemas, nil
 }
 
-// CatalogExists implements driver.SQLDriver. SQLite does not support catalogs,
-// so this method always returns an error.
-func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, _ string) (bool, error) {
-	return false, errz.New("sqlite3: catalog mechanism not supported")
+// defaultCatalog is the catalog reported for every SQLite database. SQLite has
+// no catalogs, so, as the MySQL driver does with "def", sq reports one
+// placeholder catalog everywhere: --catalogs, --schemata, source metadata and
+// SLQ catalog().
+const defaultCatalog = "default"
+
+// CatalogExists implements driver.SQLDriver. It returns true only for
+// [defaultCatalog]: SQLite has no catalogs.
+func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, catalog string) (bool, error) {
+	return catalog == defaultCatalog, nil
 }
 
-// CurrentCatalog implements driver.SQLDriver. SQLite does not support catalogs,
-// so this method returns an error.
+// CurrentCatalog implements driver.SQLDriver. It returns [defaultCatalog]:
+// SQLite has no catalogs.
 func (d *driveri) CurrentCatalog(_ context.Context, _ sqlz.DB) (string, error) {
-	return "", errz.New("sqlite3: catalog mechanism not supported")
+	return defaultCatalog, nil
 }
 
-// ListCatalogs implements driver.SQLDriver. SQLite does not support catalogs,
-// so this method returns an error.
+// ListCatalogs implements driver.SQLDriver. It returns [defaultCatalog] as the
+// only catalog: SQLite has no catalogs.
 func (d *driveri) ListCatalogs(_ context.Context, _ sqlz.DB) ([]string, error) {
-	return nil, errz.New("sqlite3: catalog mechanism not supported")
+	return []string{defaultCatalog}, nil
 }
 
 // TableExists implements driver.SQLDriver.

@@ -224,6 +224,10 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1749]: On SQLite and rqlite, [`sq inspect --catalogs`](https://sq.io/docs/inspect) failed with
+  "catalog mechanism not supported", while `--schemata`, `--overview` and SLQ `catalog()` reported
+  the catalog as `default`. The drivers now report `default` as the only catalog in every mode, as
+  the MySQL driver does with `def`. No existing output changes.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
@@ -2718,6 +2722,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1740]: https://github.com/neilotoole/sq/pull/1740
 [#1748]: https://github.com/neilotoole/sq/issues/1748
+[#1749]: https://github.com/neilotoole/sq/issues/1749
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
 [#1773]: https://github.com/neilotoole/sq/issues/1773
