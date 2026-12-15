@@ -140,7 +140,7 @@ func execDBExec(cmd *cobra.Command, args []string) error {
 	execCmd.ErrPrefix = errPrefix
 
 	if cmdFlagBool(cmd, flag.DBPrintToolCmd) || cmdFlagBool(cmd, flag.DBPrintLongToolCmd) {
-		lg.FromContext(cmd.Context()).Info("Printing external cmd", lga.Cmd, execCmd)
+		lg.FromContext(cmd.Context()).Info("Printing external cmd", lga.Cmd, execCmd.Name)
 		s := execCmd.String()
 		_, err = fmt.Fprintln(ru.Out, s)
 		return errz.Err(err)
@@ -148,7 +148,7 @@ func execDBExec(cmd *cobra.Command, args []string) error {
 
 	switch src.Type { //nolint:exhaustive
 	case drivertype.Pg:
-		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd)
+		lg.FromContext(cmd.Context()).Info("Executing external cmd", lga.Cmd, execCmd.Name)
 		return execz.Exec(cmd.Context(), execCmd)
 	default:
 		return errz.Errorf("%s: not supported for %s", errPrefix, src.Type)

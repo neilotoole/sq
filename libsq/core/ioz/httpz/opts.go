@@ -36,7 +36,7 @@ func (b OptInsecureSkipVerify) apply(tr *http.Transport) {
 	if tr.TLSClientConfig == nil {
 		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
-	tr.TLSClientConfig.InsecureSkipVerify = bool(b)
+	tr.TLSClientConfig.InsecureSkipVerify = bool(b) //nolint:gosec // G402: opt disables TLS verification by design.
 }
 
 var _ Opt = (*minTLSVersion)(nil)
