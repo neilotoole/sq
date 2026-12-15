@@ -4897,13 +4897,12 @@ func TestQuery_subquery(t *testing.T) {
 			wantErrContains: "column {.customer_id} is ambiguous, in a join after unique or a row range",
 		},
 		{
-			// The unique's columns aren't known, and rn is the alias of the
-			// projection's rownum(): its window sorts on the bare name, which
-			// the subquery doesn't have. SQLite accepts the bare name in the
-			// window's ORDER BY.
+			// The ORDER BY names the alias of rownum() even though the unique's
+			// columns aren't known. SQLite accepts the bare name in the window.
+			// MySQL and MariaDB leave the alias out of the window's ordering.
 			name:         "unique-all-cols-join-order-by-rownum-alias",
 			in:           `@sakila | .payment | unique | join(.customer:c, .customer_id) | .c.first_name:fn, rownum():rn | order_by(.rn) | .[0:3]`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.MySQL},
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellString(0, 1, "1"), assertSinkCellString(1, 1, "2"), assertSinkCellString(2, 1, "3"),

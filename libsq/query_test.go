@@ -479,8 +479,6 @@ func assertSinkColInt(coli int, n int64) SinkTestFunc {
 
 // assertSinkCellInt asserts that cell (rowi, coli) is the integer n, accounting
 // for Oracle surfacing computed integers as decimal (see oracleInt).
-//
-//nolint:unparam // coli is kept for parity with the assertSinkCell/Col family.
 func assertSinkCellInt(rowi, coli int, n int64) SinkTestFunc {
 	return func(tb testing.TB, sink *testh.RecordSink) {
 		tb.Helper()

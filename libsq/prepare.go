@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // subqueryAlias is the alias of a subquery that has no table, such as one
@@ -427,6 +428,10 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 
 		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
 			// The rows can't be numbered in the order of their numbers.
+			// Omit the alias from the MySQL window and keep it in ORDER BY.
+			if clause == clauseWindow && p.rc.Dialect.Type == drivertype.MySQL {
+				return "", true, nil
+			}
 			return "", false, nil
 		}
 		if in, isInput := r.inputOfResult(ref.result); isInput {

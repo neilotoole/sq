@@ -211,11 +211,11 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 	return buf.String(), nil
 }
 
-// renderFuncRowNum renders rownum() as a window function on MySQL 8.0+
-// and MariaDB 10.2+. For older or unknown versions it increments a session
-// variable that is initialized before the query and cleared afterward.
-func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
-	if supportsRowNumber(rc.DBSemver) {
+// renderFuncRowNum renders rownum() as a window function on MySQL 8.0.2+
+// and MariaDB 10.2+ where the SQL clause permits it. For direct filters,
+// aggregate arguments, and older or unknown versions it uses a session variable.
+func renderFuncRowNum(rc *render.Context, fn *ast.FuncNode) (string, error) {
+	if supportsRowNumber(rc.DBSemver) && !rowNumNeedsSessionVar(fn) {
 		over, err := render.RowNumOver(rc, "")
 		if err != nil {
 			return "", err
@@ -233,13 +233,29 @@ func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
 	return "(" + variable + ":=" + variable + " + 1)", nil
 }
 
+// rowNumNeedsSessionVar reports whether fn is used directly in a filter or
+// inside a portable aggregate. MySQL and MariaDB reject window functions there.
+func rowNumNeedsSessionVar(fn *ast.FuncNode) bool {
+	for node := fn.Parent(); node != nil; node = node.Parent() {
+		switch n := node.(type) {
+		case *ast.WhereNode, *ast.HavingNode:
+			return true
+		case *ast.FuncNode:
+			if n.IsAggregate() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // supportsRowNumber reports whether server version v supports ROW_NUMBER().
 // As in supportsCastAsDouble, versions 10.x and later are treated as MariaDB.
 func supportsRowNumber(v string) bool {
 	if semver.Compare(v, "v10.0.0") >= 0 {
 		return semver.Compare(v, "v10.2.0") >= 0
 	}
-	return semver.Compare(v, "v8.0.0") >= 0
+	return semver.Compare(v, "v8.0.2") >= 0
 }
 
 // renderFuncAvg renders avg() as a portable float64. CAST(... AS DOUBLE) was

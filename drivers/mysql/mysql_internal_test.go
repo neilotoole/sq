@@ -9,10 +9,12 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -384,6 +386,11 @@ func TestGetNewRecordFunc(t *testing.T) {
 }
 
 func TestRenderFuncRowNum(t *testing.T) {
+	a, err := ast.Parse(lg.Discard(), ".actor | rownum()")
+	require.NoError(t, err)
+	fn := ast.FindFirstNode[*ast.FuncNode](a)
+	require.NotNil(t, fn)
+
 	testCases := []struct {
 		name   string
 		semver string
@@ -391,7 +398,8 @@ func TestRenderFuncRowNum(t *testing.T) {
 	}{
 		{name: "MySQL 5.6", semver: "v5.6.51"},
 		{name: "MySQL 5.7", semver: "v5.7.44"},
-		{name: "MySQL 8.0", semver: "v8.0.0", window: true},
+		{name: "MySQL 8.0.1", semver: "v8.0.1"},
+		{name: "MySQL 8.0.2", semver: "v8.0.2", window: true},
 		{name: "MySQL 8.4", semver: "v8.4.0", window: true},
 		{name: "MySQL 9", semver: "v9.0.0", window: true},
 		{name: "MariaDB 10.1", semver: "v10.1.48"},
@@ -404,7 +412,7 @@ func TestRenderFuncRowNum(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			rc := &render.Context{DBSemver: tc.semver, Fragments: &render.Fragments{}}
-			frag, err := renderFuncRowNum(rc, nil)
+			frag, err := renderFuncRowNum(rc, fn)
 			require.NoError(t, err)
 			if tc.window {
 				require.Equal(t, "(row_number() OVER ())", frag)

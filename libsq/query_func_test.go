@@ -378,7 +378,7 @@ func skipWithoutMySQLRowNumWindow(_ queryTestCase, th *testh.Helper, qc *libsq.Q
 	if src.Type != drivertype.MySQL {
 		return
 	}
-	minVersion := "v8.0.0"
+	minVersion := "v8.0.2"
 	if src.Handle == sakila.Maria {
 		minVersion = "v10.2.0"
 	}
@@ -396,8 +396,7 @@ func TestQuery_func_rownum(t *testing.T) {
 			wantSQL: `SELECT (row_number() OVER (ORDER BY 1)) AS "rownum()" FROM "actor"`,
 			override: driverMap{
 				drivertype.MSSQL: `SELECT (row_number() OVER (ORDER BY (SELECT NULL))) AS "rownum()" FROM "actor"`,
-				// We don't test the MySQL override because it uses a randomly generated variable value. E.g.
-				//  SELECT (@row_number_dw5ch2ss:=@row_number_dw5ch2ss + 1) AS `rownum()` FROM `actor`
+				// Servers without window functions use a randomly named session variable.
 				drivertype.MySQL:      ``,
 				drivertype.ClickHouse: "SELECT (row_number() OVER (ORDER BY 1)) AS `rownum()` FROM `actor`",
 			},
@@ -539,6 +538,48 @@ func TestQuery_func_rownum(t *testing.T) {
 				assertSinkCellString(0, 0, "800"), assertSinkCellString(0, 1, "1"),
 				assertSinkCellString(2, 0, "802"), assertSinkCellString(2, 1, "3"),
 			},
+		},
+		{
+			name:         "own_alias_orderby",
+			in:           `@sakila | .actor | rownum():rn, .actor_id | order_by(.rn-) | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
+			wantSQL:      "SELECT (row_number() OVER ()) AS `rn`, `actor_id` FROM `actor` ORDER BY `rn` DESC LIMIT 3 OFFSET 0",
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellInt(0, 0, 200), assertSinkCellInt(1, 0, 199), assertSinkCellInt(2, 0, 198),
+			},
+		},
+		{
+			name:         "own_alias_orderby_with_input_key",
+			in:           `@sakila | .actor | rownum():rn, .actor_id | order_by(.rn, .actor_id-) | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
+			wantSQL:      "SELECT (row_number() OVER (ORDER BY `actor_id` DESC)) AS `rn`, `actor_id` FROM `actor` ORDER BY `rn`, `actor_id` DESC LIMIT 3 OFFSET 0",
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellInt(0, 0, 1), assertSinkCellInt(0, 1, 200),
+				assertSinkCellInt(2, 0, 3), assertSinkCellInt(2, 1, 198),
+			},
+		},
+		{
+			name:         "direct_where",
+			in:           `@sakila | .actor | where(rownum() <= 3) | .actor_id`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+		},
+		{
+			name:         "direct_having",
+			in:           `@sakila | .actor | .actor_id | group_by(.actor_id) | having(rownum() <= 3)`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+		},
+		{
+			name:         "aggregate_argument",
+			in:           `@sakila | .actor | sum(rownum()):n`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "20100")},
 		},
 		{
 			name:    "double_invocation",
