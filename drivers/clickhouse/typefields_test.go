@@ -99,3 +99,35 @@ func TestTypeFieldsViewAndReplay(t *testing.T) {
 	require.Equal(t, `a'b\c`, sink.Recs[0][0])
 	require.Equal(t, "2020-01-01 00:00:00", sink.Recs[0][1])
 }
+
+func TestTypeFieldsEphemeralDefault(t *testing.T) {
+	tu.SkipShort(t, true)
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	tbl := stringz.UniqTableName("type_fields_ephemeral")
+	th.ExecSQL(src, "CREATE TABLE "+tbl+` (
+		id UInt32,
+		seed UInt32 EPHEMERAL 7,
+		derived UInt32 DEFAULT seed + 1
+	) ENGINE = Memory`)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+	tableMD, err := th.TableMetadata(src, tbl)
+	require.NoError(t, err)
+	seed := tableMD.Column("seed")
+	require.NotNil(t, seed)
+	require.Equal(t, "7", seed.DefaultValue)
+	require.False(t, seed.Generated)
+	require.Empty(t, seed.GeneratedExpr)
+
+	sourceMD, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+	fromSource := sourceMD.Table(tbl)
+	require.NotNil(t, fromSource)
+	require.Equal(t, seed, fromSource.Column("seed"))
+
+	th.ExecSQL(src, "INSERT INTO "+tbl+" (id) VALUES (1)")
+	sink, err := th.QuerySQL(src, nil, "SELECT derived FROM "+tbl)
+	require.NoError(t, err)
+	require.Equal(t, int64(8), sink.Result())
+}

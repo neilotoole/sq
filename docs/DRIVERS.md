@@ -252,8 +252,8 @@ package clickhouse
 // BuildCreateTableStmt).
 
 var (
-    KindFromClickHouseType = kindFromClickHouseType
-    BuildCreateTableStmt   = buildCreateTableStmt
+    TableTypeFromEngine  = tableTypeFromEngine
+    BuildCreateTableStmt = buildCreateTableStmt
 )
 ```
 
@@ -263,11 +263,18 @@ Then import and use these in your `*_test.go` files:
 // metadata_test.go
 package clickhouse_test
 
-import "github.com/neilotoole/sq/drivers/clickhouse"
+import (
+    "testing"
 
-func TestKindFromClickHouseType(t *testing.T) {
-    got := clickhouse.KindFromClickHouseType("String")
-    require.Equal(t, kind.Text, got)
+    "github.com/stretchr/testify/require"
+
+    "github.com/neilotoole/sq/drivers/clickhouse"
+    "github.com/neilotoole/sq/libsq/core/sqlz"
+)
+
+func TestTableTypeFromEngine(t *testing.T) {
+    got := clickhouse.TableTypeFromEngine("MergeTree")
+    require.Equal(t, sqlz.TableTypeTable, got)
 }
 ```
 

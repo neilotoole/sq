@@ -15,7 +15,7 @@
 //
 //	dbTypeNameFromKind   -> DbTypeNameFromKind
 //	buildCreateTableStmt -> BuildCreateTableStmt
-//	kindFromClickHouseType -> KindFromClickHouseType
+//	tableTypeFromEngine   -> TableTypeFromEngine
 //
 // This is a common Go testing pattern that maintains encapsulation while
 // enabling thorough testing of internal behavior.

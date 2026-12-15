@@ -456,7 +456,7 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 			Comment:    comment.String,
 		}
 		switch defaultKind.String {
-		case "DEFAULT":
+		case "DEFAULT", "EPHEMERAL":
 			col.DefaultValue = defaultExpression.String
 		case "MATERIALIZED", "ALIAS":
 			col.Generated = true
