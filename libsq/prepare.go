@@ -377,6 +377,9 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 	enquote := p.rc.Dialect.Enquote
 	switch ref.kind {
 	case refInput:
+		if ref.rowNumAlias && p.rc.Renderer.GroupByRowNumAlias {
+			return enquote(name), true, nil
+		}
 		if r.sc == nil && len(r.qm.Joins) == 0 && !r.shadows(name) {
 			return "", false, nil
 		}
