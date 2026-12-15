@@ -1066,6 +1066,12 @@ func TestCmdInspect_mode_catalogs(t *testing.T) {
 			},
 		},
 		{
+			handle: sakila.RQ,
+			wantCatalogs: []catalog{
+				{Catalog: "default", Active: active},
+			},
+		},
+		{
 			handle: sakila.Pg,
 			wantCatalogs: []catalog{
 				{Catalog: "postgres"},
