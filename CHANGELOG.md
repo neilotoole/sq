@@ -7,6 +7,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
+Use 🫡 to thank contributors and issue reporters. Add the acknowledgment to the relevant entry
+using a linked GitHub handle, in the form `(🫡: [@username](https://github.com/username))`.
+
 > [!NOTE]
 > Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
 > typically means that there was some CI/tooling mishap. Ignore those gaps.
@@ -221,6 +224,21 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
+  the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
+- [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
+  without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
+  "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
+  ignore the config catalog on those drivers, so the flag now skips the catalog check there.
+- [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
+  the query could crash, or silently return no matches when the join followed `unique` or a row range.
+- [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve
+  control characters in strings. Some strings previously changed value or contained invalid YAML
+  escapes.
+- [#1859]: sq now masks passwords containing slashes in MySQL DSNs. Redacting a location no
+  longer reads files when given a relative path.
+- [#1561]: Fixed redaction of resolved connection strings in PostgreSQL and SQL Server debug
+  logs and in [`sq diff --overview`](https://sq.io/docs/diff).
 - [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously
@@ -264,6 +282,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   redacted output, including the JSON and YAML `location` field. This also applies to existing
   sources with explicit handles. ClickHouse parse errors omit credentials, and default port
   logs show the handle and port without the connection URL.
+- [#1561]: Short source locations exposed `token` and `access_token` values in keyword connection
+  strings. Both values are now masked when displayed.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
@@ -777,9 +797,13 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   log, with the level from config used instead.
 - [#1790]: `sq db exec` logged connection strings and SQL when running or printing the `psql`
   command. Those log entries now show only the tool name.
-- [#1854]: `sq diff` exited 1, the "different" code, on a usage error such as an unknown flag,
-  the wrong number of arguments, or `--all` with another element flag such as `--data`. It now
-  exits 2, as it does for any other error.
+- [#1791]: SLQ queries using [`--arg`](https://sq.io/docs/query#predefined-variables) wrote argument
+  values to the log in rendered SQL. Log entries for these queries now omit the rendered SQL and
+  command error details. If a query fails to start, sq still prints the driver error to stderr
+  but no longer appends the rendered SQL. `--render-sql` still prints the complete SQL.
+- [#1854]: `sq diff` reported usage errors with exit status 1, which signals a difference.
+  It now exits 2 for errors, including unknown flags, invalid flag values, the wrong number of
+  arguments, and conflicting flags. (🫡: [@PohpeDJH](https://github.com/PohpeDJH))
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2705,10 +2729,12 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1758]: https://github.com/neilotoole/sq/issues/1758
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
+[#1777]: https://github.com/neilotoole/sq/issues/1777
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1790]: https://github.com/neilotoole/sq/issues/1790
+[#1791]: https://github.com/neilotoole/sq/issues/1791
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
@@ -2721,11 +2747,15 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1834]: https://github.com/neilotoole/sq/issues/1834
 [#1841]: https://github.com/neilotoole/sq/issues/1841
 [#1843]: https://github.com/neilotoole/sq/issues/1843
+[#1846]: https://github.com/neilotoole/sq/issues/1846
 [#1847]: https://github.com/neilotoole/sq/pull/1847
 [#1854]: https://github.com/neilotoole/sq/issues/1854
+[#1859]: https://github.com/neilotoole/sq/issues/1859
 [#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
+[#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1915]: https://github.com/neilotoole/sq/issues/1915
+[#1918]: https://github.com/neilotoole/sq/pull/1918
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

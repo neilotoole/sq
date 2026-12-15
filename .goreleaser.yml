@@ -73,6 +73,24 @@ scoops:
     homepage: "https://sq.io"
     description: "sq data wrangler"
     license: MIT
+    post_install:
+      - "Write-Host"
+      - "Write-Host 'The neilotoole/sq Scoop bucket will stop receiving updates.' -ForegroundColor Yellow"
+      - "Write-Host 'After Scoop finishes, check the version in the main bucket.'"
+      - "Write-Host '  scoop update'"
+      - "Write-Host '  scoop cat main/sq'"
+      - 'Write-Host "Once main/sq lists version $($manifest.version) or newer, switch as follows."'
+      - "if ($global) {"
+      - "    Write-Host 'Run in PowerShell as Administrator.'"
+      - "    Write-Host '  scoop uninstall sq --global'"
+      - "    Write-Host '  scoop install main/sq --arch 64bit --global'"
+      - "} else {"
+      - "    Write-Host '  scoop uninstall sq'"
+      - "    Write-Host '  scoop install main/sq --arch 64bit'"
+      - "}"
+      - >-
+        Write-Host 'If "scoop bucket list" shows neilotoole/sq under the name "sq",
+        you can run "scoop bucket rm sq".'
     commit_author:
       name: neilotoole
       email: neilotoole@apache.org

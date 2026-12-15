@@ -1,0 +1,7 @@
+Usage:
+  sq config set driver.mysql.tinyint1-as bool
+
+How a signed TINYINT(1) column is read. MySQL stores BOOLEAN as TINYINT(1).
+bool: kind bool, and any non-zero value is true (as JDBC does). int: kind int.
+Default: bool. If this option is set, it overrides a tinyInt1IsBool parameter
+in the source location.

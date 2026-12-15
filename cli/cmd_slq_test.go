@@ -1,10 +1,12 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -1050,6 +1053,70 @@ func TestCmdSLQ_RenderSQL_ArgSubstitution(t *testing.T) {
 	require.Contains(t, got.SQL, "TOM")
 }
 
+func TestCmdSLQ_ArgLogging(t *testing.T) {
+	const (
+		canary = "slq_arg_log_canary"
+		value  = canary + " O'Brien"
+	)
+	for _, handle := range sakila.SQLEmbedded() {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			query := src.Handle + ".actor | .[0] | "
+			newRun := func(t *testing.T) (*testrun.TestRun, *bytes.Buffer) {
+				t.Helper()
+				var logs bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				return testrun.New(ctx, t, nil).Add(*src).Hush(), &logs
+			}
+
+			t.Run("execute", func(t *testing.T) {
+				tr, logs := newRun(t)
+				require.NoError(t, tr.Exec("--csv", "--no-header", "--arg", "label", value, query+"$label:label"))
+				require.Equal(t, [][]string{{value}}, tr.BindCSV())
+				require.Contains(t, logs.String(), `"msg":"Execute SQL query","src":{"handle":"`+src.Handle+`"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+
+			t.Run("failed_execution", func(t *testing.T) {
+				tr, logs := newRun(t)
+				err := tr.Exec("slq", "--arg", "label", value, query+"_sq_missing_function($label):label")
+				failure := "SQL query against " + src.Handle + " failed"
+				require.ErrorContains(t, err, failure)
+				require.NotContains(t, err.Error(), failure+": SELECT")
+				require.Contains(t, tr.ErrOut.String(), failure)
+				require.Contains(t, tr.ErrOut.String(), "sq_missing_function")
+				var found bool
+				for line := range bytes.Lines(logs.Bytes()) {
+					var record map[string]any
+					require.NoError(t, json.Unmarshal(line, &record))
+					if record["msg"] != "EXECUTION FAILED" {
+						continue
+					}
+					found = true
+					require.Equal(t, "slq", record["cmd"])
+					require.NotContains(t, record, "error")
+					require.NotContains(t, record, "stack")
+				}
+				require.True(t, found, "missing EXECUTION FAILED log record")
+				require.NotContains(t, logs.String(), canary)
+			})
+
+			t.Run("render_sql", func(t *testing.T) {
+				tr, logs := newRun(t)
+				require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "label", value, query+"$label:label"))
+				var got output.SQLPayload
+				require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+				require.Equal(t, value, got.Args["label"])
+				require.Contains(t, got.SQL, "'"+canary+" O''Brien'")
+				require.Contains(t, logs.String(), `"msg":"EXECUTE"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+		})
+	}
+}
+
 // TestCmdSLQ_RenderSQL_CrossSource verifies that a cross-source SLQ
 // (SQLite + CSV) renders against the synthetic join DB. Sources.Target
 // should be the @join_<uniq> handle, Inputs should list both user-named
@@ -1266,6 +1333,40 @@ func TestSLQ_DuckDB_DoesNotModifyMtime(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, statBefore.ModTime(), statAfter.ModTime(),
 		"DuckDB file mtime must not change after sq slq")
+}
+
+// TestCmdSLQ_FlagActiveSchema_ConfigCatalogIgnored verifies that a catalog in
+// the source's config doesn't make --src.schema fail on a driver without
+// catalogs (SQLite): SLQ ignores the catalog there, so the validation skips it.
+//
+// See: https://github.com/neilotoole/sq/issues/1777.
+func TestCmdSLQ_FlagActiveSchema_ConfigCatalogIgnored(t *testing.T) {
+	for _, catalog := range []string{"other", "default"} {
+		t.Run(catalog, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			src.Handle = "@sl3_cat"
+			src.Catalog = catalog
+
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			err := tr.Exec("slq", "@sl3_cat.actor | .[0:2]", "--src.schema", "main", "--json")
+			require.NoError(t, err)
+			require.Contains(t, tr.Out.String(), "actor_id")
+		})
+	}
+
+	// The schema is still validated when the catalog check is skipped.
+	t.Run("missing_schema", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+		src.Handle = "@sl3_cat"
+		src.Catalog = "other"
+
+		tr := testrun.New(th.Context, t, nil).Add(*src)
+		err := tr.Exec("slq", "@sl3_cat.actor | .[0:2]", "--src.schema", "does_not_exist", "--json")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "schema {does_not_exist} doesn't exist or not referenceable")
+	})
 }
 
 // TestSLQ_DuckDB_SrcSchema_DoesNotModifyMtime verifies that --src.schema's

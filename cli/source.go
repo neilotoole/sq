@@ -370,6 +370,13 @@ func activeSrcFromFlagsOrConfig(ru *run.Run) (*source.Source, error) {
 // DB. If both fields are empty, this is a no-op. This function is typically
 // used when the source's catalog or schema are modified, e.g. via [flag.ActiveSchema].
 //
+// The catalog is checked only if src's driver has Dialect().Catalog. On any
+// other driver (SQLite, rqlite, MySQL, Oracle, etc.) SLQ ignores the catalog
+// (see specifyTableFully in libsq), so a catalog from the source's config
+// has no effect, and must not make a valid --src.schema fail. The check is
+// skipped there, not rejected: if only the catalog is set, there is nothing
+// to verify, and the source isn't opened.
+//
 // The validation grip is opened read-only (via the mode argument, which
 // every caller passes as a read-only mode) and is NOT cached in
 // [driver.Grips]: schema/catalog existence checks are pure reads, and
@@ -394,6 +401,11 @@ func verifySourceCatalogSchema(ctx context.Context, ru *run.Run, src *source.Sou
 	if !ok {
 		return errz.Errorf("%s: driver %s does not support catalog/schema validation",
 			src.Handle, src.Type)
+	}
+
+	checkCatalog := src.Catalog != "" && sqlDrvr.Dialect().Catalog
+	if !checkCatalog && src.Schema == "" {
+		return nil
 	}
 
 	// This validation open is always read-only (a pure catalog/schema
@@ -423,7 +435,7 @@ func verifySourceCatalogSchema(ctx context.Context, ru *run.Run, src *source.Sou
 	}
 
 	var exists bool
-	if src.Catalog != "" {
+	if checkCatalog {
 		if exists, err = sqlDrvr.CatalogExists(ctx, db, src.Catalog); err != nil {
 			return err
 		}
