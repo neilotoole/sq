@@ -562,6 +562,32 @@ func showCreateTable(db sqlz.DB, tblName string) func(context.Context) (string, 
 	}
 }
 
+// scanThenSetExactDefaults runs scan, which reads a source's tables from the
+// catalog, then counts, which counts their rows, and retries the two with
+// doRetry. Once they have succeeded, it calls setTablesExactDefaults for the
+// columns scan returns, with the function showCreate returns for each table
+// to read its SHOW CREATE TABLE output.
+//
+// The SHOW CREATE TABLE reads are outside the scan's retry: a slow read can't
+// use up the budget the scan has to retry, such as a row count that fails
+// with too many connections, and a retried scan doesn't repeat reads that
+// have succeeded. Each read has its own retry budget.
+func scanThenSetExactDefaults(ctx context.Context, scan func() (map[string][]exactDefault, error),
+	counts func() error, showCreate func(tblName string) func(context.Context) (string, error),
+) error {
+	var cols map[string][]exactDefault
+	if err := doRetry(ctx, func() error {
+		var err error
+		if cols, err = scan(); err != nil {
+			return err
+		}
+		return counts()
+	}); err != nil {
+		return err
+	}
+	return setTablesExactDefaults(ctx, cols, showCreate)
+}
+
 // setTablesExactDefaults calls setExactDefaults for each table in cols, a
 // map of table name to the table's columns for which needsShowCreateDefault
 // is true, reading each table's SHOW CREATE TABLE output with the function
@@ -570,8 +596,7 @@ func showCreateTable(db sqlz.DB, tblName string) func(context.Context) (string, 
 // Each table's read has its own retry budget (see doRetry), so that a slow
 // catalog scan before it, or the reads of other tables, don't use up the
 // time it has to retry. A failure that outlasts the budget is returned as a
-// *retriedError, which the retry around the source's catalog scan doesn't
-// repeat.
+// *retriedError, which a retry around this one doesn't repeat.
 func setTablesExactDefaults(ctx context.Context, cols map[string][]exactDefault,
 	showCreate func(tblName string) func(context.Context) (string, error),
 ) error {
@@ -625,10 +650,15 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 	showCreate, err := readShowCreate(ctx)
 	if err != nil {
 		switch {
+		case context.Cause(ctx) != nil:
+			// ctx ended during the read. Whatever the read returned, such
+			// as a generic context.Canceled, or an error that's otherwise
+			// tolerated, ctx's cause is what ended it.
+			return context.Cause(ctx)
 		case hasErrCode(err, errNumTableNotExist):
 			log.Debug("Table dropped before its column defaults were read", lga.Table, tblName)
 			return nil
-		case isErrTooManyConnections(err), ctx.Err() != nil,
+		case isErrTooManyConnections(err),
 			errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			return err
 		default:
@@ -665,25 +695,45 @@ func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) 
 	return nil
 }
 
-// tableCharsetRx matches the default character set in the table options of
-// a table's SHOW CREATE TABLE output, which precedes its COMMENT, so that no
-// quoted text comes before it.
-var tableCharsetRx = regexp.MustCompile(`^\n\)[^'"]*? DEFAULT CHARSET=([0-9A-Za-z_]+)`)
-
-// columnCharsetRx matches the character set in a column's definition.
-var columnCharsetRx = regexp.MustCompile(` CHARACTER SET ([0-9A-Za-z_]+)`)
-
 // tableCharset returns the default character set in showCreate, a table's
-// SHOW CREATE TABLE output, or empty if it has none.
+// SHOW CREATE TABLE output, or empty if it has none. It's read from the table
+// options after the column list, outside quotes, so that a COMMENT, or a
+// TABLESPACE name, can't be mistaken for it.
 func tableCharset(showCreate string) string {
-	i := strings.LastIndex(showCreate, "\n)")
-	if i < 0 {
+	// The column list ends at the first line, outside quotes, that starts
+	// with a closing parenthesis.
+	i := nextUnquoted(showCreate, 0, func(c byte) bool { return c == '(' })
+	for i < len(showCreate) && !strings.HasPrefix(showCreate[i:], "\n)") {
+		i = nextUnquoted(showCreate, i+1, func(c byte) bool { return c == '\n' })
+	}
+	if i >= len(showCreate) {
 		return ""
 	}
-	if sm := tableCharsetRx.FindStringSubmatch(showCreate[i:]); sm != nil {
-		return sm[1]
+	return wordAfter(showCreate[i:], " DEFAULT CHARSET=")
+}
+
+// columnCharset returns the character set that def, a column's definition
+// from SHOW CREATE TABLE after its type, names before its DEFAULT clause, or
+// empty if it names none.
+func columnCharset(def string) string {
+	return wordAfter(def[:defaultIndex(def)], " CHARACTER SET ")
+}
+
+// wordAfter returns the character set name that follows kw in s, where kw
+// starts with a space and is outside quotes, or empty if kw isn't found.
+func wordAfter(s, kw string) string {
+	i := indexUnquoted(s, kw)
+	if i >= len(s) {
+		return ""
 	}
-	return ""
+	rest := s[i+len(kw):]
+	end := strings.IndexFunc(rest, func(r rune) bool {
+		return r != '_' && (r < '0' || r > '9') && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z')
+	})
+	if end < 0 {
+		end = len(rest)
+	}
+	return rest[:end]
 }
 
 // sameCharset reports whether a and b name the same character set, taking
@@ -734,10 +784,7 @@ func (c exactDefault) defAgrees(def, tblCharset string) bool {
 		return false
 	}
 
-	var charset string
-	if sm := columnCharsetRx.FindStringSubmatch(rest[:defaultIndex(rest)]); sm != nil {
-		charset = sm[1]
-	}
+	charset := columnCharset(rest)
 	if c.dataType == "binary" || c.dataType == "varbinary" {
 		return charset == ""
 	}
@@ -775,6 +822,9 @@ func (c exactDefault) agrees(b []byte, isHex bool) bool {
 	}
 
 	text := string(b)
+	if isHex && strings.EqualFold(c.charset, "gb18030") {
+		return gb18030Match(b, c.catalog)
+	}
 	if isHex && !strings.HasPrefix(c.charset, "utf8") {
 		var ok bool
 		if text, ok = decodeCharset(b, c.charset); !ok {
@@ -784,52 +834,149 @@ func (c exactDefault) agrees(b []byte, isHex bool) bool {
 	if !utf8.ValidString(text) {
 		return false
 	}
+	if !holdsNonBMP(c.charset) && bmpText(text) != text {
+		// A column in the catalog's character set can't have this default.
+		// Under the ANSI sql_mode, SHOW CREATE TABLE doesn't write the
+		// character set the table now has (see defAgrees).
+		return false
+	}
 	return catalogMatch(text, c.catalog)
+}
+
+// holdsNonBMP reports whether the character set charset can hold a
+// character outside the Basic Multilingual Plane.
+func holdsNonBMP(charset string) bool {
+	switch strings.ToLower(charset) {
+	case "utf8mb4", "utf16", "utf16le", "utf32", "gb18030":
+		return true
+	default:
+		return false
+	}
 }
 
 // catalogMatch reports whether text, a default from SHOW CREATE TABLE,
 // matches catalog, its information_schema value, which has a question mark
-// for each character of text outside the Basic Multilingual Plane. A U+FFFD
-// in text, from decodeCharset for a gb18030 sequence that Go decodes
-// differently than MySQL, such as A8BC (ḿ), matches any character: the
-// default is reported as hex, so the decoded text is only compared.
+// for each character of text outside the Basic Multilingual Plane.
 func catalogMatch(text, catalog string) bool {
+	return bmpText(text) == catalog
+}
+
+// gb18030Overrides holds the gb18030 characters that MySQL decodes
+// differently than Go's decoder, by their bytes, with MySQL's character.
+// Go's decoder follows GB18030 as the WHATWG Encoding Standard has it. From
+// the encoding of every BMP character on MySQL 8.4.13, these three differ in
+// both directions, and Go doesn't decode MySQL's private-use characters,
+// U+E000 to U+E864, at all (see gb18030UserDefined and gb18030Unmapped).
+var gb18030Overrides = map[string]rune{
+	"\xA8\xBC":         0x1E3F, // ḿ: U+FFFD in Go.
+	"\x81\x35\xF4\x37": 0xE7C7, // U+1E3F in Go.
+	"\xA3\xA0":         0xE5E5, // U+3000 in Go.
+}
+
+// gb18030UserDefined returns the character MySQL decodes seq, a two-byte
+// gb18030 sequence, as, and true, if seq is in one of GB18030's three
+// user-defined areas, which map to U+E000 to U+E765 in order, and which Go's
+// decoder decodes as U+FFFD:
+//
+//   - AAA1 to AFFE: U+E000 to U+E233.
+//   - F8A1 to FEFE: U+E234 to U+E4C5.
+//   - A140 to A7A0, without a 7F second byte: U+E4C6 to U+E765.
+func gb18030UserDefined(seq []byte) (rune, bool) {
+	if len(seq) != 2 {
+		return 0, false
+	}
+	b1, b2 := rune(seq[0]), rune(seq[1])
+	switch {
+	case b1 >= 0xAA && b1 <= 0xAF && b2 >= 0xA1 && b2 <= 0xFE:
+		return 0xE000 + (b1-0xAA)*94 + (b2 - 0xA1), true
+	case b1 >= 0xF8 && b1 <= 0xFE && b2 >= 0xA1 && b2 <= 0xFE:
+		return 0xE234 + (b1-0xF8)*94 + (b2 - 0xA1), true
+	case b1 >= 0xA1 && b1 <= 0xA7 && b2 >= 0x40 && b2 <= 0xA0 && b2 != 0x7F:
+		if b2 > 0x7F {
+			b2--
+		}
+		return 0xE4C6 + (b1-0xA1)*96 + (b2 - 0x40), true
+	default:
+		return 0, false
+	}
+}
+
+// gb18030Unmapped reports whether r is one of the other characters that
+// MySQL encodes in gb18030 as a sequence Go's decoder decodes as U+FFFD:
+// private-use characters, U+E766 to U+E864, at sequences outside the
+// user-defined areas (see gb18030UserDefined), such as A2AB for U+E766.
+func gb18030Unmapped(r rune) bool {
+	return r >= 0xE766 && r <= 0xE864
+}
+
+// gb18030Match reports whether b, a gb18030 default from SHOW CREATE TABLE,
+// matches catalog, its information_schema value, as catalogMatch does for
+// text. Each gb18030 character is decoded as MySQL decodes it (see
+// gb18030Overrides and gb18030UserDefined). Another sequence Go can't decode
+// matches only one of MySQL's other private-use characters (see
+// gb18030Unmapped), and a U+FFFD that Go decodes from its own sequence,
+// 84 31 A4 37, matches only U+FFFD.
+func gb18030Match(b []byte, catalog string) bool {
 	cat := []rune(catalog)
-	i := 0
-	for _, r := range text {
-		if i == len(cat) {
+	n := 0
+	for i := 0; i < len(b); {
+		size := 1
+		switch c := b[i]; {
+		case c < 0x80:
+		case c == 0x80 || c == 0xFF:
+			return false
+		case i+1 < len(b) && b[i+1] >= 0x30 && b[i+1] <= 0x39:
+			size = 4
+		default:
+			size = 2
+		}
+		if i+size > len(b) || n == len(cat) {
 			return false
 		}
-		switch {
-		case r > 0xFFFF:
-			if cat[i] != '?' {
+		seq := b[i : i+size]
+		i += size
+
+		r, ok := gb18030Overrides[string(seq)]
+		if !ok {
+			text, err := simplifiedchinese.GB18030.NewDecoder().Bytes(seq)
+			runes := []rune(string(text))
+			if err != nil || len(runes) != 1 {
 				return false
 			}
-		case r == utf8.RuneError:
-		case r != cat[i]:
+			r = runes[0]
+			if r == utf8.RuneError && string(seq) != "\x84\x31\xA4\x37" {
+				var ok bool
+				if r, ok = gb18030UserDefined(seq); !ok {
+					// One of MySQL's other private-use characters, which
+					// this matches without telling them apart.
+					if !gb18030Unmapped(cat[n]) {
+						return false
+					}
+					n++
+					continue
+				}
+			}
+		}
+		if r > 0xFFFF {
+			r = '?'
+		}
+		if r != cat[n] {
 			return false
 		}
-		i++
+		n++
 	}
-	return i == len(cat)
+	return n == len(cat)
 }
 
 // decodeCharset returns b, a value in the character set charset, as UTF-8
 // text, and true if b is valid in charset and charset is one that SHOW CREATE
 // TABLE writes a string default in as hex: one that can hold a character
-// outside the Basic Multilingual Plane, other than UTF-8. Those are utf16,
-// utf16le, utf32 and gb18030, and ucs2, which can't, is included.
+// outside the Basic Multilingual Plane, other than UTF-8 and gb18030 (see
+// gb18030Match). Those are utf16, utf16le and utf32, and ucs2, which can't,
+// is included.
 func decodeCharset(b []byte, charset string) (string, bool) {
 	var units []uint16
 	switch strings.ToLower(charset) {
-	case "gb18030":
-		// The decoder writes U+FFFD for a sequence it can't map: see
-		// catalogMatch.
-		text, err := simplifiedchinese.GB18030.NewDecoder().Bytes(b)
-		if err != nil {
-			return "", false
-		}
-		return string(text), true
 	case "ucs2":
 		if len(b)%2 != 0 {
 			return "", false
@@ -993,10 +1140,15 @@ func nextUnquoted(s string, i int, stop func(byte) bool) int {
 // CREATE TABLE, of its DEFAULT clause, with its leading space, or len(def) if
 // it has none. The keyword is matched outside quotes.
 func defaultIndex(def string) int {
-	const kw = " DEFAULT "
-	i := nextUnquoted(def, 0, func(c byte) bool { return c == ' ' })
-	for i < len(def) && !strings.HasPrefix(def[i:], kw) {
-		i = nextUnquoted(def, i+1, func(c byte) bool { return c == ' ' })
+	return indexUnquoted(def, " DEFAULT ")
+}
+
+// indexUnquoted returns the index in s of kw, which starts with a space,
+// outside quotes (see nextUnquoted), or len(s) if there's none.
+func indexUnquoted(s, kw string) int {
+	i := nextUnquoted(s, 0, func(c byte) bool { return c == ' ' })
+	for i < len(s) && !strings.HasPrefix(s[i:], kw) {
+		i = nextUnquoted(s, i+1, func(c byte) bool { return c == ' ' })
 	}
 	return i
 }

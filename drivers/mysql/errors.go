@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/go-sql-driver/mysql"
@@ -77,14 +78,30 @@ func isErrTooManyConnections(err error) bool {
 		return true
 	}
 	if myErr, ok := errors.AsType[*mysql.MySQLError](err); ok && myErr.Number == errNumUserLimitReached {
-		// "User 'u' has exceeded the 'max_user_connections' resource (...)".
-		// The resource is read from the last such phrase, after the user
-		// name, which can be anything.
-		const phrase = " has exceeded the '"
-		i := strings.LastIndex(myErr.Message, phrase)
-		return i >= 0 && strings.HasPrefix(myErr.Message[i+len(phrase):], "max_user_connections' ")
+		return userLimitResource(myErr.Message) == "max_user_connections"
 	}
 	return false
+}
+
+// userLimitResource returns the resource named in msg, the message of an
+// ER_USER_LIMIT_REACHED (1226) error, such as max_user_connections, or
+// max_questions on MySQL and max_queries_per_hour on MariaDB for an hourly
+// limit. The message is in the server's lc_messages language, such as
+// "User 'u' has exceeded the 'max_questions' resource (current value: 1)"
+// or "Benutzer 'u' hat die Ressourcenbeschränkung 'max_questions'
+// überschritten (aktueller Wert: 1)". In every language MySQL 8.4 and
+// MariaDB 12 have, the user name is quoted first and the resource last, so
+// the resource is the last quoted text, whatever the user name holds.
+func userLimitResource(msg string) string {
+	end := strings.LastIndexByte(msg, '\'')
+	if end <= 0 {
+		return ""
+	}
+	start := strings.LastIndexByte(msg[:end], '\'')
+	if start < 0 {
+		return ""
+	}
+	return msg[start+1 : end]
 }
 
 // retriedError is a retryable error that doRetry has given up retrying, so
@@ -96,6 +113,12 @@ type retriedError struct {
 // Unwrap returns the error that was retried.
 func (e *retriedError) Unwrap() error {
 	return e.error
+}
+
+// Format implements fmt.Formatter, formatting the error that was retried,
+// so that %+v prints its stack trace (see errz).
+func (e *retriedError) Format(s fmt.State, verb rune) {
+	_, _ = fmt.Fprintf(s, fmt.FormatString(s, verb), e.error)
 }
 
 // isRetryable reports whether doRetry retries err: a too-many-connections

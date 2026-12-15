@@ -749,11 +749,15 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, srv 
 
 	if !noSchema {
 		g.Go(func() error {
-			return doRetry(gCtx, func() error {
-				var err error
-				md.Tables, err = getAllTblMetas(gCtx, db, srv, tinyInt1Bool)
-				return err
-			})
+			return scanThenSetExactDefaults(gCtx,
+				func() (map[string][]exactDefault, error) {
+					var err error
+					var exactCols map[string][]exactDefault
+					md.Tables, exactCols, err = getAllTblMetas(gCtx, db, srv, tinyInt1Bool)
+					return exactCols, err
+				},
+				func() error { return setTableRowCounts(gCtx, db, md.Tables) },
+				func(tblName string) func(context.Context) (string, error) { return showCreateTable(db, tblName) })
 		})
 	}
 
@@ -899,11 +903,16 @@ func getDBProperties(ctx context.Context, db sqlz.DB) (map[string]any, error) {
 	return m, nil
 }
 
-// getAllTblMetas returns Table for each table/view in db. srv is the server's
-// version, or the zero value if unknown. If tinyInt1Bool is true, a signed
-// TINYINT(1) column is kind bool (see OptTinyint1As).
+// getAllTblMetas returns Table for each table/view in db, without its row
+// count (see setTableRowCounts). srv is the server's version, or the zero
+// value if unknown. If tinyInt1Bool is true, a signed TINYINT(1) column is
+// kind bool (see OptTinyint1As).
+//
+// It also returns, by table name, the columns whose default_value is to be
+// set by setTablesExactDefaults. That's left to the caller, after the scan
+// and the row counts have succeeded: see scanThenSetExactDefaults.
 func getAllTblMetas(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1Bool bool,
-) ([]*metadata.Table, error) {
+) ([]*metadata.Table, map[string][]exactDefault, error) {
 	log := lg.FromContext(ctx)
 
 	// GENERATION_EXPRESSION was added to information_schema.COLUMNS in MySQL 5.7.6.
@@ -969,13 +978,13 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 	hasGenExpr := true
 	if err != nil {
 		if !hasErrCode(err, errNumUnknownColumn) {
-			return nil, errw(err)
+			return nil, nil, errw(err)
 		}
 		// MySQL < 5.7.6: GENERATION_EXPRESSION column is absent. Use legacy query.
 		hasGenExpr = false
 		rows, err = db.QueryContext(ctx, queryLegacy)
 		if err != nil {
-			return nil, errw(err)
+			return nil, nil, errw(err)
 		}
 	}
 	defer sqlz.CloseRows(log, rows)
@@ -983,7 +992,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 	for rows.Next() {
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, nil, ctx.Err()
 		default:
 		}
 
@@ -1005,7 +1014,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		}
 		dest = append(dest, &colCollation)
 		if err = rows.Scan(dest...); err != nil {
-			return nil, errw(err)
+			return nil, nil, errw(err)
 		}
 
 		progress.Incr(ctx, 1)
@@ -1043,7 +1052,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 
 		col.Nullable, err = stringz.ParseBool(colNullable.String)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		m.dataType, m.columnType, m.extra = colBaseType.String, colColumnType.String, colExtra.String
@@ -1068,13 +1077,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 
 	err = rows.Err()
 	if err != nil {
-		return nil, errw(err)
-	}
-
-	err = setTablesExactDefaults(ctx, exactCols,
-		func(tblName string) func(context.Context) (string, error) { return showCreateTable(db, tblName) })
-	if err != nil {
-		return nil, err
+		return nil, nil, errw(err)
 	}
 
 	// tblMetas may contain nil elements if we failed to get the row
@@ -1085,24 +1088,25 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		return item == nil
 	})
 
+	return tblMetas, exactCols, nil
+}
+
+// setTableRowCounts sets the RowCount of each table in tblMetas.
+func setTableRowCounts(ctx context.Context, db sqlz.DB, tblMetas []*metadata.Table) error {
 	tblNames := make([]string, 0, len(tblMetas))
 	for i := range tblMetas {
-		if tblMetas[i] != nil {
-			tblNames = append(tblNames, tblMetas[i].Name)
-		}
+		tblNames = append(tblNames, tblMetas[i].Name)
 	}
 
-	// We still need to populate table row counts.
-	var mTblRowCounts map[string]int64
-	if mTblRowCounts, err = getTableRowCountsBatch(ctx, db, tblNames); err != nil {
-		return nil, err
+	mTblRowCounts, err := getTableRowCountsBatch(ctx, db, tblNames)
+	if err != nil {
+		return err
 	}
 
 	for i := range tblMetas {
 		tblMetas[i].RowCount = mTblRowCounts[tblMetas[i].Name]
 	}
-
-	return tblMetas, nil
+	return nil
 }
 
 // getTableRowCountsBatch invokes getTableRowCounts, but batches tblNames
