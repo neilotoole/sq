@@ -144,7 +144,7 @@ func completeHandleFlag(includeActive bool) completionFunc {
 func completeCatalog(srcArgPos int) completionFunc {
 	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		log, ru := lg.From(cmd), getRun(cmd)
-		if err := preRun(cmd, ru); err != nil {
+		if err := preRun(cmd, ru, true); err != nil {
 			lg.Unexpected(log, err)
 			return nil, cobra.ShellCompDirectiveError
 		}
@@ -235,56 +235,19 @@ func completeHandleOrGroup(cmd *cobra.Command, args []string, toComplete string)
 // completes the "table select" segment (that is, the @HANDLE.NAME)
 // segment.
 func completeSLQ(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	// completionArgs removes complete "--arg NAME VALUE" bindings before
-	// an explicit slq. For any remaining pairs, cobra takes NAME as the
-	// flag value and counts VALUE as a positional argument. Count those
-	// extra positionals so we can skip them.
-	//
-	// For both "--arg NAME:VALUE" and "--arg=NAME:VALUE", pflag consumes
-	// the whole binding. A colon distinguishes these bindings from a bare
-	// NAME, which must be an identifier.
-	//
-	// Cobra traverses the arg list once per positional during completion (to
-	// check each intermediate word), and StringArray is cumulative, so vals may
-	// contain duplicate entries. Deduplicate before counting. This relies on
-	// each space-form pair having a distinct NAME; genuinely duplicate keys
-	// (e.g. "--arg x A --arg x B", itself a misuse warned about at exec time)
-	// undercount, at worst suppressing completion of a following query word.
-	spaceFormArgCount := 0
-	if vals, _ := cmd.Flags().GetStringArray(flag.Arg); len(vals) > 0 {
-		seen := make(map[string]struct{}, len(vals))
-		for _, v := range vals {
-			if _, dup := seen[v]; dup {
-				continue
-			}
-			seen[v] = struct{}{}
-			if !strings.Contains(v, ":") {
-				spaceFormArgCount++
-			}
-		}
-	}
-
-	// Fewer positionals than expected VALUEs: we're still in the VALUE slot.
-	if len(args) < spaceFormArgCount {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	// Strip the fake positionals. If any real args remain, there is already a
-	// complete query positional and nothing more to suggest.
-	realArgs := args[spaceFormArgCount:]
-	if len(realArgs) != 0 {
+	if len(args) != 0 {
 		return nil, cobra.ShellCompDirectiveError
 	}
 
 	c := &handleTableCompleter{}
-	return c.complete(cmd, realArgs, toComplete)
+	return c.complete(cmd, args, toComplete)
 }
 
 // completeDriverType is a completionFunc that suggests drivers.
 func completeDriverType(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 	ru := getRun(cmd)
 	if ru.Grips == nil {
-		if err := preRun(cmd, ru); err != nil {
+		if err := preRun(cmd, ru, true); err != nil {
 			lg.Unexpected(lg.From(cmd), err)
 			return nil, cobra.ShellCompDirectiveError
 		}
@@ -480,7 +443,7 @@ func (c activeSchemaCompleter) complete(cmd *cobra.Command, args []string, toCom
 	const baseDirective = cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveKeepOrder
 
 	log, ru := lg.From(cmd), getRun(cmd)
-	if err := preRun(cmd, ru); err != nil {
+	if err := preRun(cmd, ru, true); err != nil {
 		lg.Unexpected(log, err)
 		return nil, cobra.ShellCompDirectiveError
 	}
@@ -680,7 +643,7 @@ func (c *handleTableCompleter) complete(cmd *cobra.Command, args []string,
 	toComplete string,
 ) ([]string, cobra.ShellCompDirective) {
 	ru := getRun(cmd)
-	if err := preRun(cmd, ru); err != nil {
+	if err := preRun(cmd, ru, true); err != nil {
 		lg.Unexpected(lg.From(cmd), err)
 		return nil, cobra.ShellCompDirectiveError
 	}

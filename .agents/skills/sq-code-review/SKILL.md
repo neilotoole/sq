@@ -32,7 +32,7 @@ follows is repo knowledge that is invisible in a diff.
 | **`godot`**                 | A comment block whose last line does not end with a period.                                                                                                                         |
 | **`require` over `assert`** | New test code uses `assert.*` without needing to report several independent failures in one run.                                                                                    |
 | **Skipped flaky test**      | A `t.Skip` is added because a test sometimes fails. See [Flaky tests](#flaky-tests).                                                                                                |
-| **AI attribution**          | A commit message or PR description contains "Generated with", a co-author trailer, or any Claude / AI attribution.                                                                  |
+| **AI attribution**          | Contributor-supplied credit is dropped. AI attribution is optional.                                                                                                                 |
 | **Generated fixtures**      | `site/static/testdata/` is edited by hand. See [Generated fixtures](#generated-fixtures).                                                                                           |
 | **`errz`**                  | New code creates or returns an error with `fmt.Errorf` or `errors.New` (outside a package-level sentinel), or returns an external library's error unwrapped. See [Errors](#errors). |
 | **`context.Value`**         | A value that changes what a function returns is passed through `context.Value` to avoid changing a signature or interface. Thread it as a parameter.                                |

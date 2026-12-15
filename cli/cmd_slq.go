@@ -540,22 +540,51 @@ func extractFlagArgsValues(cmd *cobra.Command) (map[string]string, error) {
 
 // preprocessFlagArgVars rewrites "--arg name value" as "--arg name:value"
 // before cobra parses the query flags. cmd is the root command for an
-// implicit query, or slq when the user named it explicitly.
-func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) {
+// implicit query, or slq when the user named it explicitly. Completion
+// keeps the flag with an empty value so Cobra diagnostics cannot expose
+// the binding. The word being completed cannot finish a binding.
+func preprocessFlagArgVars(cmd *cobra.Command, args []string, completing bool) ([]string, error) {
 	const flg = "--" + flag.Arg
-	if !slices.Contains(args, flg) {
+	const emptyBinding = flg + "="
+	if !slices.ContainsFunc(args, func(arg string) bool {
+		return arg == flg || completing && strings.HasPrefix(arg, emptyBinding)
+	}) {
 		return args, nil
 	}
 
+	var word string
+	if completing {
+		args, word = args[:len(args)-1], args[len(args)-1]
+	}
 	var firstErr error
-	rez := make([]string, 0, len(args))
+	rez := make([]string, 0, len(args)+1)
 	for i := 0; i < len(args); {
-		switch args[i] {
-		case "--":
-			return append(rez, args[i:]...), firstErr
-		case flg:
+		arg := args[i]
+		switch {
+		case arg == "--":
+			rez = append(rez, args[i:]...)
+			if completing {
+				rez = append(rez, word)
+			}
+			return rez, firstErr
+		case completing && strings.HasPrefix(arg, emptyBinding):
+			rez = append(rez, emptyBinding)
+			i++
+		case arg == flg:
+			n := leadingFlagArgCount(cmd.Flags(), args[i:])
+			if completing {
+				rez = append(rez, emptyBinding)
+				if i+n > len(args) {
+					// Complete the free-form binding, even when the
+					// unfinished word looks like a flag or source.
+					return rez, firstErr
+				}
+				i += n
+				continue
+			}
+
 			// A joined name:value already fits in one flag value.
-			if i+1 < len(args) && strings.Contains(args[i+1], ":") {
+			if n == 2 {
 				rez = append(rez, args[i:i+2]...)
 				i += 2
 				continue
@@ -575,7 +604,7 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 		default:
 			// Another flag's value can itself be "--arg" or "--".
 			n := 1
-			if i+1 < len(args) && flagArgCount(cmd.Flags(), args[i]) == 2 {
+			if i+1 < len(args) && flagArgCount(cmd.Flags(), arg) == 2 {
 				n++
 			}
 			rez = append(rez, args[i:i+n]...)
@@ -583,6 +612,12 @@ func preprocessFlagArgVars(cmd *cobra.Command, args []string) ([]string, error) 
 		}
 	}
 
+	if completing {
+		if strings.HasPrefix(word, emptyBinding) {
+			word = emptyBinding
+		}
+		rez = append(rez, word)
+	}
 	return rez, firstErr
 }
 
