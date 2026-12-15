@@ -282,6 +282,8 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   redacted output, including the JSON and YAML `location` field. This also applies to existing
   sources with explicit handles. ClickHouse parse errors omit credentials, and default port
   logs show the handle and port without the connection URL.
+- [#1561]: Short source locations exposed `token` and `access_token` values in keyword connection
+  strings. Both values are now masked when displayed.
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when

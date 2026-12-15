@@ -342,6 +342,156 @@ func TestShort(t *testing.T) {
 	}
 }
 
+func TestShort_NonURLTokenAssignments(t *testing.T) {
+	testCases := []struct {
+		name        string
+		loc         string
+		want        string
+		wantLiteral string
+	}{
+		{
+			name: "standalone token",
+			loc:  "token=synthetic",
+			want: "token=xxxxx",
+		},
+		{
+			name: "leading access token",
+			loc:  "Access_Token=synthetic;Server=db.example",
+			want: "Access_Token=xxxxx;Server=db.example",
+		},
+		{
+			name: "semicolon-separated tokens",
+			loc:  "Server=db.example;TOKEN=synthetic/part;access_token=example;Database=sq",
+			want: "Server=db.example;TOKEN=xxxxx;access_token=xxxxx;Database=sq",
+		},
+		{
+			name: "unquoted multiword tokens",
+			loc:  "Server=db;token=synthetic first&second value;access_token=synthetic third value;Database=sq",
+			want: "Server=db;token=xxxxx;access_token=xxxxx;Database=sq",
+		},
+		{
+			name: "space-separated fields with a quoted token",
+			loc:  "host=db.example access_token='synthetic part' dbname=sq",
+			want: "host=db.example access_token=xxxxx dbname=sq",
+		},
+		{
+			name:        "ampersand inside a space-separated value",
+			loc:         "token='${env:TOKEN}' host=db application_name=R&D",
+			want:        "token='${env:TOKEN}' host=db application_name=R&D",
+			wantLiteral: "token=xxxxx host=db application_name=R&D",
+		},
+		{
+			name: "ampersand inside a space-separated value before another field",
+			loc:  "host=db application_name=R&D token=synthetic",
+			want: "host=db application_name=R&D token=xxxxx",
+		},
+		{
+			name: "ampersand-separated assignments with a literal ampersand",
+			loc:  "Server=db&Application Name=R&D&token=synthetic&access_token=example",
+			want: "Server=db&Application Name=R&D&token=xxxxx&access_token=xxxxx",
+		},
+		{
+			name: "ampersand before a multiword key",
+			loc:  "token=synthetic value&Application Name=report",
+			want: "token=xxxxx&Application Name=report",
+		},
+		{
+			name: "delimiters inside token values",
+			loc:  `Server=db.example;token={synthetic;part};access_token="example;part";Database=sq`,
+			want: "Server=db.example;token=xxxxx;access_token=xxxxx;Database=sq",
+		},
+		{
+			name: "escaped braces and quotes inside fields",
+			loc: `Server=db;token={synthetic}};tail};Application Name={report}};token=preview};` +
+				`access_token="example"";tail";label='test\';token=preview'`,
+			want: `Server=db;token=xxxxx;Application Name={report}};token=preview};` +
+				`access_token=xxxxx;label='test\';token=preview'`,
+		},
+		{
+			name:        "whole and partial placeholders",
+			loc:         "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=synthetic${env:DB_TOKEN}",
+			want:        "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=xxxxx",
+			wantLiteral: "Server=${env:DB_HOST};token=xxxxx;access_token=xxxxx",
+		},
+		{
+			name:        "quoted and braced placeholders",
+			loc:         `Server=db;token='${env:DB_TOKEN}';access_token="${env:ACCESS_TOKEN}";token={${env:BRACED_TOKEN}}`,
+			want:        `Server=db;token='${env:DB_TOKEN}';access_token="${env:ACCESS_TOKEN}";token={${env:BRACED_TOKEN}}`,
+			wantLiteral: "Server=db;token=xxxxx;access_token=xxxxx;token=xxxxx",
+		},
+		{
+			name:        "braced placeholder before another braced field",
+			loc:         "Server=db;token={${env:TOKEN}};Application Name={report};Database=sq",
+			want:        "Server=db;token={${env:TOKEN}};Application Name={report};Database=sq",
+			wantLiteral: "Server=db;token=xxxxx;Application Name={report};Database=sq",
+		},
+		{
+			name: "escaped brace after a placeholder",
+			loc:  "Server=db;token={${env:TOKEN}}};synthetic tail};Application Name={report}",
+			want: "Server=db;token=xxxxx;Application Name={report}",
+		},
+		{
+			name: "token text inside an unrelated braced field",
+			loc:  "Server=db;Application Name={report token=preview;access_token=example};Database=sq;token=synthetic",
+			want: "Server=db;Application Name={report token=preview;access_token=example};Database=sq;token=xxxxx",
+		},
+		{
+			name: "token text inside an unrelated quoted field",
+			loc:  "host=db application_name='report; token=preview' access_token=synthetic dbname=sq",
+			want: "host=db application_name='report; token=preview' access_token=xxxxx dbname=sq",
+		},
+		{
+			name: "filename",
+			loc:  "report;token=summary.csv",
+			want: "report;token=summary.csv",
+		},
+		{
+			name: "filename with a space before token",
+			loc:  "weekly report token=summary.csv",
+			want: "weekly report token=summary.csv",
+		},
+		{
+			name: "relative path",
+			loc:  "reports/archive;access_token=summary.csv",
+			want: "archive;access_token=summary.csv",
+		},
+		{
+			name: "relative path with an equals sign in the directory",
+			loc:  "year=2026/archive;token=summary.csv",
+			want: "archive;token=summary.csv",
+		},
+		{
+			name: "relative path with semicolon-separated assignments in the directory",
+			loc:  "year=2026;month=12/archive;token=summary.csv",
+			want: "archive;token=summary.csv",
+		},
+		{
+			name: "connection field with a path value",
+			loc:  "Setting=custom;Server=/tmp/socket;token=synthetic;Database=sq",
+			want: "socket;token=xxxxx;Database=sq",
+		},
+		{
+			name: "HTTP URL",
+			loc:  "https://example.test/report;token=summary.csv?access_token=synthetic",
+			want: "report;token=summary.csv",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.wantLiteral == "" {
+				tc.wantLiteral = tc.want
+			}
+			t.Run("template", func(t *testing.T) {
+				require.Equal(t, tc.want, location.Short(tc.loc))
+			})
+			t.Run("literal", func(t *testing.T) {
+				require.Equal(t, tc.wantLiteral, location.ShortLiteral(tc.loc))
+			})
+		})
+	}
+}
+
 // TestShort_Placeholders verifies that Short gives a location with a
 // ${scheme:path} placeholder the same short form as a literal value:
 // a placeholder in the password position is dropped like a password,

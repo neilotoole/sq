@@ -262,6 +262,12 @@ func short(loc string, sentinels []string) string {
 			return name
 		}
 
+		// Mask token assignments before filepath.Base can split their values
+		// on a slash.
+		if strings.Contains(loc, "=") {
+			loc = maskShortDSNTokens(loc, sentinels)
+		}
+
 		// It's not an HTTP URL. If it has a scheme separator, it's likely
 		// a URL with an unknown driver scheme (not a filepath); redact
 		// best-effort rather than mangle it via filepath.Base, which would
@@ -353,6 +359,114 @@ func short(loc string, sentinels []string) string {
 	sb.WriteRune('/')
 	sb.WriteString(db)
 	return sb.String()
+}
+
+const keywordDSNWord = `[a-zA-Z_][a-zA-Z0-9_.-]*`
+
+// keywordDSNKey matches a field's key, including names such as "Application Name".
+var keywordDSNKey = regexp.MustCompile(`^\s*(` + keywordDSNWord + `(?:[ \t]+[a-zA-Z0-9_.-]+)*)\s*=\s*`)
+
+// keywordDSNWrappedValue matches quoted and braced values, which can contain
+// field separators. A literal ${scheme:path} inside braces consumes its own
+// closing brace before the scanner considers escaped braces.
+const keywordDSNWrappedValue = `(?:'(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:\$\{[a-z][a-z0-9]*:[^}]+\}|}}|[^}])*\})`
+
+const keywordDSNWhitespace = " \t\r\n\f"
+
+var (
+	keywordDSNValuePrefix = regexp.MustCompile(`^` + keywordDSNWrappedValue)
+	keywordDSNSeparators  = regexp.MustCompile(`=\s*` + keywordDSNWrappedValue + `|[;&]`)
+	keywordDSNSingleKey   = regexp.MustCompile(`^\s*` + keywordDSNWord + `\s*=`)
+)
+
+// keywordDSNValueEnd returns the end of a field value and of its wrapped prefix, if any.
+func keywordDSNValueEnd(s, separators string) (end, wrappedEnd int) {
+	if wrapped := keywordDSNValuePrefix.FindStringIndex(s); wrapped != nil {
+		wrappedEnd = wrapped[1]
+	}
+	for offset := wrappedEnd; offset < len(s); {
+		i := strings.IndexAny(s[offset:], separators)
+		if i < 0 {
+			break
+		}
+		end = offset + i
+		if separators != "&" || keywordDSNKey.MatchString(s[end+1:]) {
+			return end, wrappedEnd
+		}
+		offset = end + 1
+	}
+	return len(s), wrappedEnd
+}
+
+// keywordDSNDelimiter selects the field separator from outside wrapped values.
+func keywordDSNDelimiter(loc string, firstValue int) string {
+	spaceEnd, _ := keywordDSNValueEnd(loc[firstValue:], keywordDSNWhitespace)
+	spaceEnd += firstValue
+	spaceAssignment := keywordDSNKey.MatchString(loc[spaceEnd:])
+	separators := keywordDSNWhitespace
+	for _, m := range keywordDSNSeparators.FindAllStringIndex(loc, -1) {
+		switch loc[m[0]] {
+		case ';':
+			return ";"
+		case '&':
+			next := loc[m[1]:]
+			// After a space-separated field, require a single-word key so
+			// the ampersand in "R&D token=..." stays inside R&D.
+			if keywordDSNKey.MatchString(next) &&
+				(!spaceAssignment || m[0] < spaceEnd || keywordDSNSingleKey.MatchString(next)) {
+				separators = "&"
+			}
+		}
+	}
+	return separators
+}
+
+// maskShortDSNTokens masks token assignments in keyword connection strings.
+func maskShortDSNTokens(loc string, sentinels []string) string {
+	firstKey := keywordDSNKey.FindStringIndex(loc)
+	if firstKey == nil {
+		return loc
+	}
+	separators := keywordDSNDelimiter(loc, firstKey[1])
+	pathCandidate := true
+	var spans [][2]int
+	for rest := loc; rest != ""; {
+		m := keywordDSNKey.FindStringSubmatchIndex(rest)
+		if m == nil {
+			break
+		}
+		key := strings.ToLower(rest[m[2]:m[3]])
+		tail := rest[m[1]:]
+		end, wrappedEnd := keywordDSNValueEnd(tail, separators)
+		value := strings.TrimRight(tail[:end], keywordDSNWhitespace)
+		pathCandidate = pathCandidate && wrappedEnd == 0 && !isKeywordDSNPathKey(key)
+		if pathCandidate && strings.ContainsAny(value, `/\`) {
+			// Directories can contain several assignments before the slash.
+			return loc
+		}
+		content := value
+		if wrappedEnd > 0 && wrappedEnd == len(value) {
+			content = value[1 : len(value)-1]
+		}
+		if (key == "token" || key == "access_token") && value != "" && !isOnlySentinels(content, sentinels) {
+			start := len(loc) - len(tail)
+			spans = append(spans, [2]int{start, start + len(value)})
+		}
+		rest = strings.TrimLeft(tail[end:], separators+keywordDSNWhitespace)
+	}
+	return maskSpans(loc, spans)
+}
+
+// isKeywordDSNPathKey reports whether key identifies a connection field
+// even when its value resembles part of a path.
+func isKeywordDSNPathKey(key string) bool {
+	switch key {
+	case "access_token", "data source", "database", "dbname", "driver", "dsn", "host",
+		"passwd", "password", "pwd", "pw", "server", "socket", "token", "url":
+		return true
+	default:
+		return false
+	}
 }
 
 // shortFileName masks credential-shaped text in a file's base name for
