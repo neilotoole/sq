@@ -50,6 +50,10 @@ type colRef struct {
 	result int
 
 	kind refKind
+
+	// rowNumAlias marks an inferred input column that could instead be
+	// a rownum() alias on MySQL and MariaDB.
+	rowNumAlias bool
 }
 
 // resolver decides what the column selectors of a query's order_by, group_by
@@ -504,8 +508,8 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 // written before the query's projection: the name is a column that the
 // projection reads, if that's known. Otherwise it's a result column first.
 //
-// A query can't group by an aggregate, or by rownum(), which numbers the
-// groups. So a group_by name that's the alias of one, as customer_id is in
+// A query can't group by an aggregate or a window function. So a group_by
+// name that's the alias of one, as customer_id is in
 //
 //	.payment | max(.staff_id):customer_id, count | group_by(.customer_id)
 //
@@ -545,11 +549,23 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 		}
 	}
 
-	if !having && (result >= 0 && readsManyRows(r.qm.Cols[result]) || result < 0 && r.onlyAggregatesTake(name)) {
-		result = -1
-		if !known {
-			col, known = r.loneInputCol(name)
+	if !having && result < 0 {
+		result = r.aggregateNamedFold(name)
+	}
+	if !having && result >= 0 && readsManyRows(r.qm.Cols[result]) {
+		if known {
+			return colRef{kind: refInput, input: col}
 		}
+		in, ok := r.loneInputCol(name)
+		if !ok {
+			return colRef{}
+		}
+
+		// MySQL and MariaDB can bind the name to a rownum() alias if the
+		// table has no such column (#1922). They ignore case, so leave
+		// the name unqualified only if it matches a single result column.
+		rowNumAlias := !aggregates(r.qm.Cols[result]) && !r.collides(result)
+		return colRef{kind: refInput, input: in, rowNumAlias: rowNumAlias}
 	}
 
 	switch {
@@ -578,21 +594,21 @@ func aggregates(col ast.ResultColumn) bool {
 	return ast.HasFunc(col, (*ast.FuncNode).IsAggregate)
 }
 
-// onlyAggregatesTake returns true if a result column has the name, in any
-// case, and every result column that does holds an aggregate function or
-// rownum(): see readsManyRows and takesName.
-func (r *resolver) onlyAggregatesTake(name string) bool {
-	found := false
-	for _, col := range r.qm.Cols {
+// aggregateNamedFold returns the index of a result column named name in
+// any case, or -1 if none matches or any match lacks both an aggregate
+// function and rownum(). See groupRef.
+func (r *resolver) aggregateNamedFold(name string) int {
+	result := -1
+	for i, col := range r.qm.Cols {
 		if !strings.EqualFold(naturalName(col), name) {
 			continue
 		}
 		if !readsManyRows(col) {
-			return false
+			return -1
 		}
-		found = true
+		result = i
 	}
-	return found
+	return result
 }
 
 // havingKeyRef returns what name, a name without a table in the query's

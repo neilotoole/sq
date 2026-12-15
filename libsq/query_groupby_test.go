@@ -125,9 +125,32 @@ func TestQuery_groupby(t *testing.T) {
 			wantRecCount: 2,
 		},
 		{
-			// A query can't group by rownum() either, which numbers the
-			// groups: customer_id is the table's column, though rownum()
-			// takes its name.
+			// MySQL and MariaDB implement rownum() with a session variable.
+			// GROUP BY can name its alias (#1922).
+			name:         "group_by/rownum-alias",
+			in:           `@sakila | .actor | rownum():rn | group_by(.rn) | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellInt(0, 0, 1), assertSinkCellInt(1, 0, 2), assertSinkCellInt(2, 0, 3),
+			},
+		},
+		{
+			name:         "group_by/rownum-alias-and-column",
+			in:           `@sakila | .actor | rownum():rn, .first_name | group_by(.rn, .first_name) | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+		},
+		{
+			// MySQL and MariaDB match aliases case-insensitively, including
+			// when the projection reads all columns of a subquery.
+			name:         "group_by/rownum-alias-after-range",
+			in:           `@sakila | .actor | .[1:6] | rownum():RN | group_by(.rn)`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 5,
+		},
+		{
+			// customer_id is the table's column, though rownum() takes its name.
 			name:         "group_by/name-of-rownum-alias",
 			in:           `@sakila | .payment | rownum():customer_id, count:n | group_by(.customer_id) | order_by(.n-) | .[0:2]`,
 			wantRecCount: 2,

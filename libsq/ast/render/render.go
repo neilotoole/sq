@@ -518,6 +518,11 @@ type Renderer struct {
 	// column, though the query groups by that very expression.
 	HavingAlias bool
 
+	// GroupByRowNumAlias allows GROUP BY to name a rownum() alias.
+	// MySQL and MariaDB implement rownum() with a session variable.
+	// A window function can't be a group key.
+	GroupByRowNumAlias bool
+
 	// DistinctOrderByPosition uses the select list position for a renamed
 	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against
 	// the projected columns, where the source name may no longer be visible.
