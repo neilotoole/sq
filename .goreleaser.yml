@@ -76,10 +76,21 @@ scoops:
     post_install:
       - "Write-Host"
       - "Write-Host 'The neilotoole/sq Scoop bucket will stop receiving updates.' -ForegroundColor Yellow"
-      - "Write-Host 'When Scoop finishes, run these commands to switch to the main bucket.'"
-      - "Write-Host '  scoop uninstall sq'"
-      - "Write-Host '  scoop bucket rm sq'"
-      - "Write-Host '  scoop install sq'"
+      - "Write-Host 'After Scoop finishes, check the version in the main bucket.'"
+      - "Write-Host '  scoop update'"
+      - "Write-Host '  scoop info main/sq'"
+      - "Write-Host 'Once main/sq has your installed version or newer, switch to it as follows.'"
+      - "if ($global) {"
+      - "    Write-Host 'Run in PowerShell as Administrator.'"
+      - "    Write-Host '  scoop uninstall sq --global'"
+      - "    Write-Host '  scoop install main/sq --global'"
+      - "} else {"
+      - "    Write-Host '  scoop uninstall sq'"
+      - "    Write-Host '  scoop install main/sq'"
+      - "}"
+      - >-
+        Write-Host 'If "scoop bucket list" shows neilotoole/sq under the name "sq",
+        you can run "scoop bucket rm sq".'
     commit_author:
       name: neilotoole
       email: neilotoole@apache.org
