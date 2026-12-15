@@ -790,6 +790,10 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 	inner := &subqueryInfo{kinds: p.rc.ResultColumnKinds, names: qm.Inner.resultNames()}
 	p.rc.ResultColumnKinds = nil
 
+	// The inner SELECT's fragments have been consumed. The outer SELECT attaches its
+	// own after rendering the FROM clause, including any joins.
+	p.rc.Fragments = nil
+
 	// The subquery is aliased with the name or alias of its left table, so
 	// that a selector such as ".actor.first_name" still refers to it.
 	alias := sc.Alias
