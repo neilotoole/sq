@@ -94,25 +94,66 @@ func completionFlagSet(target *cobra.Command) *pflag.FlagSet {
 	probe.SetOutput(io.Discard)
 	probe.ParseErrorsAllowlist = pflag.ParseErrorsAllowlist(target.FParseErrWhitelist)
 	target.Flags().VisitAll(func(f *pflag.Flag) {
-		// Only parsing matters, so the initial values can be zero.
-		switch f.Value.Type() {
-		case "bool":
-			probe.BoolP(f.Name, f.Shorthand, false, "")
-		case "duration":
-			probe.DurationP(f.Name, f.Shorthand, 0, "")
-		case "int":
-			probe.IntP(f.Name, f.Shorthand, 0, "")
-		case "string":
-			probe.StringP(f.Name, f.Shorthand, "", "")
-		case "stringArray":
-			probe.StringArrayP(f.Name, f.Shorthand, nil, "")
-		default:
-			// Treat unsupported types as unknown flags during validation.
+		add := probeFlags[f.Value.Type()]
+		if add == nil {
+			// Type alone can't describe a custom setter or the layouts for
+			// a time flag. Leave these out to avoid calling the live setter.
 			return
 		}
+		add(probe, f)
 		probe.Lookup(f.Name).NoOptDefVal = f.NoOptDefVal
 	})
 	return probe
+}
+
+// Cobra inherits pflag.CommandLine, so an application embedding sq can use
+// more flag types than sq itself. Use pflag's own parsers for each type.
+var probeFlags = map[string]func(*pflag.FlagSet, *pflag.Flag){
+	"bool":           probeFlag((*pflag.FlagSet).BoolP),
+	"boolSlice":      probeFlag((*pflag.FlagSet).BoolSliceP),
+	"bytesBase64":    probeFlag((*pflag.FlagSet).BytesBase64P),
+	"bytesHex":       probeFlag((*pflag.FlagSet).BytesHexP),
+	"count":          func(fs *pflag.FlagSet, f *pflag.Flag) { fs.CountP(f.Name, f.Shorthand, "") },
+	"duration":       probeFlag((*pflag.FlagSet).DurationP),
+	"durationSlice":  probeFlag((*pflag.FlagSet).DurationSliceP),
+	"float32":        probeFlag((*pflag.FlagSet).Float32P),
+	"float32Slice":   probeFlag((*pflag.FlagSet).Float32SliceP),
+	"float64":        probeFlag((*pflag.FlagSet).Float64P),
+	"float64Slice":   probeFlag((*pflag.FlagSet).Float64SliceP),
+	"int":            probeFlag((*pflag.FlagSet).IntP),
+	"int8":           probeFlag((*pflag.FlagSet).Int8P),
+	"int16":          probeFlag((*pflag.FlagSet).Int16P),
+	"int32":          probeFlag((*pflag.FlagSet).Int32P),
+	"int64":          probeFlag((*pflag.FlagSet).Int64P),
+	"intSlice":       probeFlag((*pflag.FlagSet).IntSliceP),
+	"int32Slice":     probeFlag((*pflag.FlagSet).Int32SliceP),
+	"int64Slice":     probeFlag((*pflag.FlagSet).Int64SliceP),
+	"ip":             probeFlag((*pflag.FlagSet).IPP),
+	"ipMask":         probeFlag((*pflag.FlagSet).IPMaskP),
+	"ipNet":          probeFlag((*pflag.FlagSet).IPNetP),
+	"ipNetSlice":     probeFlag((*pflag.FlagSet).IPNetSliceP),
+	"ipSlice":        probeFlag((*pflag.FlagSet).IPSliceP),
+	"string":         probeFlag((*pflag.FlagSet).StringP),
+	"stringArray":    probeFlag((*pflag.FlagSet).StringArrayP),
+	"stringSlice":    probeFlag((*pflag.FlagSet).StringSliceP),
+	"stringToInt":    probeFlag((*pflag.FlagSet).StringToIntP),
+	"stringToInt64":  probeFlag((*pflag.FlagSet).StringToInt64P),
+	"stringToString": probeFlag((*pflag.FlagSet).StringToStringP),
+	"uint":           probeFlag((*pflag.FlagSet).UintP),
+	"uint8":          probeFlag((*pflag.FlagSet).Uint8P),
+	"uint16":         probeFlag((*pflag.FlagSet).Uint16P),
+	"uint32":         probeFlag((*pflag.FlagSet).Uint32P),
+	"uint64":         probeFlag((*pflag.FlagSet).Uint64P),
+	"uintSlice":      probeFlag((*pflag.FlagSet).UintSliceP),
+}
+
+// probeFlag adapts a pflag constructor to register a fresh value. Only parsing
+// matters for validation, so the initial value can be zero.
+func probeFlag[T any](register func(*pflag.FlagSet, string, string, T, string) *T) func(*pflag.FlagSet, *pflag.Flag) {
+	return func(fs *pflag.FlagSet, f *pflag.Flag) {
+		var zero T
+		register(fs, f.Name, f.Shorthand, zero, "")
+	}
 }
 
 // completionFlagArgs mirrors Cobra's checkIfFlagCompletion. A flag that

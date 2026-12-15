@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -559,6 +560,41 @@ func TestCompleteAllCobraRequestCmds(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+// Cobra inherits pflag.CommandLine from applications that embed sq (#1932).
+func TestCompleteHostFlags(t *testing.T) {
+	// This test replaces a process-wide flag set, so it must run serially.
+	original := pflag.CommandLine
+	t.Cleanup(func() { pflag.CommandLine = original })
+
+	for _, mode := range []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd} {
+		t.Run(mode, func(t *testing.T) {
+			debugFile := filepath.Join(tu.TempDir(t), "completion.log")
+			t.Setenv("BASH_COMP_DEBUG_FILE", debugFile)
+			pflag.CommandLine = pflag.NewFlagSet("host", pflag.ContinueOnError)
+			pflag.CommandLine.Uint("host-workers", 0, "")
+			pflag.CommandLine.StringSliceP("host-tags", "T", nil, "")
+
+			complete := func(args ...string) completion {
+				t.Helper()
+				tr := testrun.New(t.Context(), t, nil)
+				require.NoError(t, tr.Exec(append([]string{mode, "inspect"}, args...)...))
+				return parseCompletion(tr)
+			}
+
+			want := complete("--log.level=D")
+			require.Contains(t, want.values, "DEBUG")
+			require.Equal(t, want, complete("--host-workers=2", "--log.level=D"))
+			require.Equal(t, want, complete("-T", "one,two", "--log.level=D"))
+
+			got := complete("--host-workers=invalid", "--log.level=D")
+			require.Empty(t, got.values)
+			debugLog, err := os.ReadFile(debugFile)
+			require.NoError(t, err)
+			require.Contains(t, string(debugLog), "invalid value for --host-workers")
+		})
 	}
 }
 

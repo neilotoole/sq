@@ -36,11 +36,24 @@ func TestCompletionFlagSet(t *testing.T) {
 	check(newCommandTree(&run.Run{}))
 }
 
+func TestCompletionProbeFlagTypes(t *testing.T) {
+	t.Parallel()
+
+	// Check the registry against pflag's type names, including types only
+	// used by applications embedding sq.
+	fs := pflag.NewFlagSet("host", pflag.ContinueOnError)
+	for typ, register := range probeFlags {
+		register(fs, &pflag.Flag{Name: typ})
+		require.Equal(t, typ, fs.Lookup(typ).Value.Type())
+	}
+}
+
 func TestCheckCompletionFlags(t *testing.T) {
 	t.Parallel()
 
 	root := &cobra.Command{Use: "sq"}
 	mono := root.PersistentFlags().BoolP("monochrome", "M", false, "")
+	workers := root.PersistentFlags().Uint("host-workers", 3, "")
 	cmd := &cobra.Command{Use: "slq"}
 	root.AddCommand(cmd)
 	args := cmd.Flags().StringArray("arg", nil, "")
@@ -50,6 +63,9 @@ func TestCheckCompletionFlags(t *testing.T) {
 	limit := cmd.Flags().Int("limit", 0, "")
 
 	require.Empty(t, checkCompletionFlags(cmd, []string{"-M", "--arg=a", "--arg=b", "--limit=1"}, ""))
+	require.Empty(t, checkCompletionFlags(cmd, []string{"--host-workers", "2"}, ""))
+	require.Equal(t, uint(3), *workers)
+	require.False(t, root.PersistentFlags().Changed("host-workers"))
 	require.Equal(t, "invalid value for --limit", checkCompletionFlags(cmd, []string{"--limit=x"}, ""))
 	require.Equal(t, []string{"original"}, *args)
 	require.True(t, cmd.Flags().Changed("arg"))
