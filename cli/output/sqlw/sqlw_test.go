@@ -217,8 +217,9 @@ func TestYAMLWriter_InvalidUTF8(t *testing.T) {
 			payload := samplePayload()
 			// On Unix, command-line arguments can contain malformed UTF-8.
 			payload.Args = map[string]string{
-				"plain":  "a\xff\xfez",
-				"quoted": "a\xffz # note",
+				"plain":     "a\xff\xfez",
+				"quoted":    "a\xffz # note",
+				"extra\xff": "one",
 			}
 			payload.SLQ = ".actor | .first_name == \"a\xffz # note\""
 			payload.SQL = "SELECT * FROM actor WHERE first_name = 'a\xffz # note'"
@@ -227,12 +228,27 @@ func TestYAMLWriter_InvalidUTF8(t *testing.T) {
 			require.True(t, utf8.ValidString(plain), "YAML: %q", plain)
 			var got output.SQLPayload
 			require.NoError(t, goccy.Unmarshal([]byte(plain), &got))
-			require.Equal(t, map[string]string{"plain": "a\uFFFD\uFFFDz", "quoted": "a\uFFFDz # note"}, got.Args)
+			require.Equal(t, map[string]string{
+				"plain":       "a\uFFFD\uFFFDz",
+				"quoted":      "a\uFFFDz # note",
+				"extra\uFFFD": "one",
+			}, got.Args)
 			require.Equal(t, ".actor | .first_name == \"a\uFFFDz # note\"", got.SLQ)
 			require.Equal(t, "SELECT * FROM actor WHERE first_name = 'a\uFFFDz # note'", got.SQL)
 			require.Equal(t, "a\xffz # note", payload.Args["quoted"])
 		})
 	}
+}
+
+func TestYAMLWriter_DuplicateNormalizedArgNames(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	p := samplePayload()
+	p.Args = map[string]string{"a\xff #": "one", "a\uFFFD #": "two"}
+	err := sqlw.NewYAMLWriter(&buf, newMonochromePrinting()).Render(p)
+	require.ErrorContains(t, err, "duplicate SQL argument name after UTF-8 normalization")
+	require.Empty(t, buf.String())
 }
 
 func TestJSONWriter_Color(t *testing.T) {

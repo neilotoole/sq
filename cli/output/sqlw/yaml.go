@@ -2,7 +2,6 @@ package sqlw
 
 import (
 	"io"
-	"maps"
 	"unicode/utf8"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -26,9 +25,16 @@ type YAMLWriter struct {
 func (w *YAMLWriter) Render(p output.SQLPayload) error {
 	// Replace malformed input bytes before YAML quoting can turn them into
 	// escapes that decode as different characters.
-	p.Args = maps.Clone(p.Args)
-	for name, value := range p.Args {
-		p.Args[name] = validUTF8(value)
+	if len(p.Args) > 0 {
+		args := make(map[string]string, len(p.Args))
+		for name, value := range p.Args {
+			name = validUTF8(name)
+			if _, exists := args[name]; exists {
+				return errz.New("duplicate SQL argument name after UTF-8 normalization")
+			}
+			args[name] = validUTF8(value)
+		}
+		p.Args = args
 	}
 	p.SLQ = validUTF8(p.SLQ)
 	p.SQL = validUTF8(p.SQL)
