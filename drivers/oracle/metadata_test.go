@@ -162,7 +162,9 @@ func TestInspectColumnDefaults_Oracle(t *testing.T) {
 
 	tbl := stringz.UniqTableName("decl_defaults")
 	view := stringz.UniqTableName("defaults_view")
-	literal := "'" + strings.Repeat("é", 1500) + "'"
+	// Each literal fits Oracle's 4000-byte limit. The complete default
+	// exceeds that limit and uses ASCII so its size is independent of charset.
+	literal := "'" + strings.Repeat("x", 3000) + "'"
 	longExpr := "(LENGTH(" + literal + ") + LENGTH(" + literal + "))"
 	const backslashLiteral = `'one\two'`
 	_, err := db.ExecContext(th.Context, "CREATE TABLE "+tbl+" ("+
@@ -237,7 +239,7 @@ func TestInspectColumnDefaults_Oracle(t *testing.T) {
 	require.False(t, empty.Valid)
 	require.Equal(t, `one\two`, backslash)
 	require.Equal(t, "it's  ", quoted)
-	require.Equal(t, 3000, length)
+	require.Equal(t, 6000, length)
 }
 
 // TestInspectBaseType_Sakila_Oracle verifies that inspecting the Sakila
