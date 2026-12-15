@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/sqlite3"
+	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -173,10 +174,10 @@ func TestRecordMetadata(t *testing.T) {
 				sqlite3.RTypeNullTime,
 			},
 			colsMeta: []*metadata.Column{
-				{Name: "actor_id", Position: 0, PrimaryKey: true, AutoIncrement: true, BaseType: "INTEGER", ColumnType: "INTEGER", Kind: kind.Int, Nullable: false},
-				{Name: "first_name", Position: 1, BaseType: "VARCHAR(45)", ColumnType: "VARCHAR(45)", Kind: kind.Text, Nullable: false},
-				{Name: "last_name", Position: 2, BaseType: "VARCHAR(45)", ColumnType: "VARCHAR(45)", Kind: kind.Text, Nullable: false},
-				{Name: "last_update", Position: 3, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false, DefaultValue: "CURRENT_TIMESTAMP"},
+				{Name: "actor_id", Position: 1, PrimaryKey: true, AutoIncrement: true, BaseType: "INTEGER", ColumnType: "INTEGER", Kind: kind.Int, Nullable: false},
+				{Name: "first_name", Position: 2, BaseType: "VARCHAR", ColumnType: "VARCHAR(45)", TypeParams: &sqlz.TypeParams{Length: new(int64(45))}, Kind: kind.Text, Nullable: false},
+				{Name: "last_name", Position: 3, BaseType: "VARCHAR", ColumnType: "VARCHAR(45)", TypeParams: &sqlz.TypeParams{Length: new(int64(45))}, Kind: kind.Text, Nullable: false},
+				{Name: "last_update", Position: 4, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false, DefaultValue: "CURRENT_TIMESTAMP"},
 			},
 		},
 		{
@@ -186,9 +187,9 @@ func TestRecordMetadata(t *testing.T) {
 			colKinds:  []kind.Kind{kind.Int, kind.Int, kind.Datetime},
 			scanTypes: []reflect.Type{sqlz.RTypeNullInt64, sqlz.RTypeNullInt64, sqlite3.RTypeNullTime},
 			colsMeta: []*metadata.Column{
-				{Name: "actor_id", Position: 0, PrimaryKey: true, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
-				{Name: "film_id", Position: 1, PrimaryKey: true, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
-				{Name: "last_update", Position: 2, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false},
+				{Name: "actor_id", Position: 1, PrimaryKey: true, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
+				{Name: "film_id", Position: 2, PrimaryKey: true, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
+				{Name: "last_update", Position: 3, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false},
 			},
 		},
 		{
@@ -201,13 +202,13 @@ func TestRecordMetadata(t *testing.T) {
 				sqlz.RTypeNullInt64, sqlz.RTypeNullDecimal, sqlite3.RTypeNullTime, sqlite3.RTypeNullTime,
 			},
 			colsMeta: []*metadata.Column{
-				{Name: "payment_id", Position: 0, PrimaryKey: true, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
-				{Name: "customer_id", Position: 1, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
-				{Name: "staff_id", Position: 2, BaseType: "SMALLINT", ColumnType: "SMALLINT", Kind: kind.Int, Nullable: false},
-				{Name: "rental_id", Position: 3, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: true, DefaultValue: "NULL"},
-				{Name: "amount", Position: 4, BaseType: "DECIMAL(5,2)", ColumnType: "DECIMAL(5,2)", Kind: kind.Decimal, Nullable: false},
-				{Name: "payment_date", Position: 5, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false},
-				{Name: "last_update", Position: 6, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false},
+				{Name: "payment_id", Position: 1, PrimaryKey: true, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
+				{Name: "customer_id", Position: 2, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: false},
+				{Name: "staff_id", Position: 3, BaseType: "SMALLINT", ColumnType: "SMALLINT", Kind: kind.Int, Nullable: false},
+				{Name: "rental_id", Position: 4, BaseType: "INT", ColumnType: "INT", Kind: kind.Int, Nullable: true, DefaultValue: "NULL"},
+				{Name: "amount", Position: 5, BaseType: "DECIMAL", ColumnType: "DECIMAL(5,2)", TypeParams: &sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}, Kind: kind.Decimal, Nullable: false},
+				{Name: "payment_date", Position: 6, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false},
+				{Name: "last_update", Position: 7, BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP", Kind: kind.Datetime, Nullable: false},
 			},
 		},
 	}
@@ -564,6 +565,8 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	price INTEGER NOT NULL CHECK (price > 0),
 	discount INTEGER NOT NULL DEFAULT 0,
+	dash_type "weird--type",
+	block_type "foo/*bar*/baz",
 	net INTEGER GENERATED ALWAYS AS (price - discount) STORED,
 	CONSTRAINT chk_discount CHECK (discount < price)
 )`,
@@ -628,6 +631,8 @@ func assertWidgetTable(t *testing.T, md *metadata.Table) {
 	require.Equal(t, "price - discount", colByName["net"].GeneratedExpr)
 	require.False(t, colByName["price"].Generated)
 	require.False(t, colByName["price"].AutoIncrement)
+	require.Equal(t, "weird--type", colByName["dash_type"].BaseType)
+	require.Equal(t, "foo/*bar*/baz", colByName["block_type"].BaseType)
 
 	// Two CHECK constraints: one column-level (unnamed), one named table-level.
 	require.Len(t, md.CheckConstraints, 2)
@@ -650,6 +655,134 @@ func assertWidgetTable(t *testing.T, md *metadata.Table) {
 	require.Equal(t, []string{"INSERT"}, trg.Events)
 	require.NotEmpty(t, trg.Definition)
 	require.Nil(t, trg.Enabled, "SQLite triggers have no enabled state")
+}
+
+func TestInspect_DefaultReplay(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct{ name, columns, want string }{
+		{"empty_name", `"" INTEGER DEFAULT (1 + 6)`, "(1 + 6)"},
+		{"untyped_line_comment", "a DEFAULT (7 -- comment\n)", "(7 -- comment\n)"},
+		// The bundled grammar predates digit separators. The other default
+		// forces the parser fallback for the table.
+		{
+			"line_comment", "n INTEGER DEFAULT (1 + 6 -- comment\rmore\n), x INTEGER DEFAULT 1_2",
+			"(1 + 6 -- comment\rmore\n)",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			src := th.Add(&source.Source{
+				Handle:   "@default_replay",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + tu.TempFile(t, "default_replay.db"),
+			})
+			grip := th.Open(src)
+			ctx := th.Context
+			db, err := grip.DB(ctx)
+			require.NoError(t, err)
+
+			_, err = db.ExecContext(ctx, "CREATE TABLE original ("+tc.columns+")")
+			require.NoError(t, err)
+			tbl, err := grip.TableMetadata(ctx, "original")
+			require.NoError(t, err)
+			got := tbl.Columns[0].DefaultValue
+			require.Equal(t, tc.want, got)
+
+			decl := strings.TrimSpace("n " + tbl.Columns[0].ColumnType)
+			_, err = db.ExecContext(ctx, "CREATE TABLE replay ("+decl+" DEFAULT "+got+")")
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, "INSERT INTO replay DEFAULT VALUES")
+			require.NoError(t, err)
+			var value int
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT n FROM replay").Scan(&value))
+			require.Equal(t, 7, value)
+			tbl, err = grip.TableMetadata(ctx, "replay")
+			require.NoError(t, err)
+			require.Equal(t, got, tbl.Columns[0].DefaultValue)
+
+			srcMeta, err := grip.SourceMetadata(ctx, false)
+			require.NoError(t, err)
+			require.Equal(t, got, srcMeta.Table("original").Columns[0].DefaultValue)
+			require.Equal(t, got, srcMeta.Table("replay").Columns[0].DefaultValue)
+		})
+	}
+}
+
+func TestInspect_CommentedTypeReplay(t *testing.T) {
+	t.Parallel()
+	for _, handle := range []string{sakila.SL3, sakila.RQ} {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			var src *source.Source
+			if handle == sakila.SL3 {
+				src = th.Add(&source.Source{
+					Handle:   "@commented_types",
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + tu.TempFile(t, "commented_types.db"),
+				})
+			} else {
+				src = th.Source(handle)
+			}
+			grip := th.Open(src)
+			ctx := th.Context
+			db, err := grip.DB(ctx)
+			require.NoError(t, err)
+			suffix := stringz.Uniq8()
+			digits, unicode, replay, view := "digits_"+suffix, "unicode_"+suffix, "replay_"+suffix, "type_view_"+suffix
+			t.Cleanup(func() {
+				_, err := db.ExecContext(ctx, fmt.Sprintf("DROP VIEW IF EXISTS %q", view))
+				require.NoError(t, err)
+				for _, name := range []string{digits, unicode, replay} {
+					_, err := db.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %q", name))
+					require.NoError(t, err)
+				}
+			})
+
+			const decl = `a VARCHAR /* max */ (16), b "VARCHAR /* max */ (16)", c VARCHAR /* INT */ (16)`
+			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (%s, extra INT DEFAULT 1_000)", digits, decl))
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (%s, é INT)", unicode, decl))
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE VIEW %q AS SELECT a, b FROM %q", view, digits))
+			require.NoError(t, err)
+
+			srcMeta, err := grip.SourceMetadata(ctx, false)
+			require.NoError(t, err)
+			for _, name := range []string{digits, unicode} {
+				md, err := grip.TableMetadata(ctx, name)
+				require.NoError(t, err)
+				require.Equal(t, md.Columns, srcMeta.Table(name).Columns)
+				require.Equal(t, "VARCHAR", md.Column("a").BaseType)
+				require.Equal(t, &sqlz.TypeParams{Length: new(int64(16))}, md.Column("a").TypeParams)
+				require.Equal(t, "VARCHAR /* max */ (16)", md.Column("a").ColumnType)
+				require.Equal(t, md.Column("a").ColumnType, md.Column("b").BaseType)
+				require.Nil(t, md.Column("b").TypeParams)
+			}
+			viewMeta, err := grip.TableMetadata(ctx, view)
+			require.NoError(t, err)
+			require.Equal(t, viewMeta.Columns, srcMeta.Table(view).Columns)
+			for _, col := range viewMeta.Columns {
+				require.Equal(t, "VARCHAR /* max */ (16)", col.BaseType)
+				require.Nil(t, col.TypeParams)
+			}
+
+			col := srcMeta.Table(digits).Column("c")
+			require.Equal(t, "VARCHAR /* INT */ (16)", col.ColumnType)
+			canonical := sqlparser.RebuildColumnType(col.BaseType, col.TypeParams)
+			require.Equal(t, "VARCHAR(16)", canonical)
+			_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (raw %s, rebuilt %s)", replay, col.ColumnType, canonical))
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %q VALUES ('007', '007')", replay))
+			require.NoError(t, err)
+			var rawKind, rawValue, rebuiltKind, rebuiltValue string
+			query := fmt.Sprintf("SELECT typeof(raw), quote(raw), typeof(rebuilt), quote(rebuilt) FROM %q", replay)
+			require.NoError(t, db.QueryRowContext(ctx, query).Scan(&rawKind, &rawValue, &rebuiltKind, &rebuiltValue))
+			require.Equal(t, []string{"integer", "7", "text", "'007'"}, []string{rawKind, rawValue, rebuiltKind, rebuiltValue})
+		})
+	}
 }
 
 func TestTableMetadata_CaseInsensitiveName(t *testing.T) {
@@ -1024,10 +1157,10 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	for _, stmt := range []string{
 		`CREATE TABLE t_single (v)`,
 		`INSERT INTO t_single VALUES (1), (2)`,
-		`CREATE TABLE t_multi (id INTEGER PRIMARY KEY, a, label TEXT, b, "c ""q""", d)`,
-		`INSERT INTO t_multi VALUES (1, 'hello', 'lbl', 3.5, X'CAFE', NULL)`,
+		`CREATE TABLE t_multi (id INTEGER PRIMARY KEY, a, label TEXT, b, "c ""q""", d DEFAULT null)`,
+		`INSERT INTO t_multi (id, a, label, b, "c ""q""") VALUES (1, 'hello', 'lbl', 3.5, X'CAFE')`,
 		`CREATE TABLE t_empty (x, y)`,
-		`CREATE VIEW v_untyped AS SELECT 42 AS n, 'ok' AS s`,
+		`CREATE VIEW v_untyped AS SELECT 42 AS n, 'ok' AS s, a FROM t_multi`,
 		`CREATE VIRTUAL TABLE vt_fts USING fts4(title, body)`,
 		`INSERT INTO vt_fts VALUES ('hello', 'world')`,
 	} {
@@ -1045,9 +1178,10 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 	}
 
 	type wantCol struct {
-		name     string
-		baseType string
-		kind     kind.Kind
+		name         string
+		baseType     string
+		defaultValue string
+		kind         kind.Kind
 	}
 
 	wantTables := map[string]struct {
@@ -1059,7 +1193,7 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 			tableType: sqlz.TableTypeTable,
 			rowCount:  2,
 			cols: []wantCol{
-				{name: "v", baseType: "integer", kind: kind.Int},
+				{name: "v", kind: kind.Int},
 			},
 		},
 		"t_multi": {
@@ -1067,11 +1201,11 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 			rowCount:  1,
 			cols: []wantCol{
 				{name: "id", baseType: "INTEGER", kind: kind.Int},
-				{name: "a", baseType: "text", kind: kind.Text},
+				{name: "a", kind: kind.Text},
 				{name: "label", baseType: "TEXT", kind: kind.Text},
-				{name: "b", baseType: "real", kind: kind.Float},
-				{name: `c "q"`, baseType: "blob", kind: kind.Bytes},
-				{name: "d", baseType: "null", kind: kind.Unknown},
+				{name: "b", kind: kind.Float},
+				{name: `c "q"`, kind: kind.Bytes},
+				{name: "d", defaultValue: "null", kind: kind.Unknown},
 			},
 		},
 		"t_empty": {
@@ -1086,16 +1220,17 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 			tableType: sqlz.TableTypeView,
 			rowCount:  1,
 			cols: []wantCol{
-				{name: "n", baseType: "integer", kind: kind.Int},
-				{name: "s", baseType: "text", kind: kind.Text},
+				{name: "n", kind: kind.Int},
+				{name: "s", kind: kind.Text},
+				{name: "a", baseType: "BLOB", kind: kind.Bytes},
 			},
 		},
 		"vt_fts": {
 			tableType: sqlz.TableTypeVirtual,
 			rowCount:  1,
 			cols: []wantCol{
-				{name: "title", baseType: "text", kind: kind.Text},
-				{name: "body", baseType: "text", kind: kind.Text},
+				{name: "title", kind: kind.Text},
+				{name: "body", kind: kind.Text},
 			},
 		},
 	}
@@ -1112,6 +1247,8 @@ func TestMetadata_UntypedColumn_MaxOpenOne(t *testing.T) {
 			require.Equal(t, wc.name, col.Name, "%s: %s col %d name", label, got.Name, i)
 			require.Equal(t, wc.baseType, col.BaseType, "%s: %s.%s BaseType", label, got.Name, wc.name)
 			require.Equal(t, wc.baseType, col.ColumnType, "%s: %s.%s ColumnType", label, got.Name, wc.name)
+			require.Equal(t, wc.defaultValue, col.DefaultValue, "%s: %s.%s DefaultValue", label, got.Name, wc.name)
+			require.Equal(t, int64(i+1), col.Position, "%s: %s.%s Position", label, got.Name, wc.name)
 			require.Equal(t, wc.kind, col.Kind, "%s: %s.%s Kind", label, got.Name, wc.name)
 		}
 	}

@@ -1,7 +1,7 @@
-Show help.
+Show help for sq or a command, such as sq help config keyring.
 
 Usage:
-  sq help
+  sq help [command]
 
 Global Flags:
       --config string              Load config from here

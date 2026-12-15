@@ -681,6 +681,14 @@ func TestSource_LogValue(t *testing.T) {
 	require.Equal(t, "sch", got[lga.Schema])
 	require.NotContains(t, got[lga.Loc], "tibsqlpw",
 		"location attr must be redacted")
+
+	remote := &source.Source{
+		Handle:   "@remote",
+		Type:     drivertype.CSV,
+		Location: "hTtPs://alice:secret@example.test:8443/token/data.csv?sig=secret#fragment",
+	}
+	require.Equal(t, "https://example.test:8443", logAttrs(remote)[lga.Loc])
+	require.Equal(t, "@remote|csv|https://example.test:8443", remote.String())
 }
 
 func TestSource_Clone(t *testing.T) {

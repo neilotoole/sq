@@ -131,7 +131,7 @@ func (s *Source) LogValue() slog.Value {
 	attrs := make([]slog.Attr, 3, 5)
 	attrs[0] = slog.String(lga.Handle, s.Handle)
 	attrs[1] = slog.String(lga.Driver, string(s.Type))
-	attrs[2] = slog.String(lga.Loc, s.RedactedLocation())
+	attrs[2] = slog.String(lga.Loc, location.RedactForDiagnostics(s.Location, s.SecretsResolved))
 	if s.Catalog != "" {
 		attrs = append(attrs, slog.String(lga.Catalog, s.Catalog))
 	}
@@ -154,7 +154,7 @@ func (s *Source) String() string {
 	if s == nil {
 		return "<nil>"
 	}
-	return fmt.Sprintf("%s|%s|%s", s.Handle, s.Type, s.RedactedLocation())
+	return fmt.Sprintf("%s|%s|%s", s.Handle, s.Type, location.RedactForDiagnostics(s.Location, s.SecretsResolved))
 }
 
 // ShortLocation returns a short location string. For example, the

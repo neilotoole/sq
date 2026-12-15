@@ -9,7 +9,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/typetest"
@@ -60,6 +62,10 @@ var sl3Config = typetest.Config{
 	Cases:             sl3TypeCases,
 	Literal:           sl3Literal,
 	DefaultExpr:       sl3DefaultExpr,
+	DefaultRoundTrip:  true,
+	Rebuild: func(f typetest.TypeFields) string {
+		return sqlparser.RebuildColumnType(f.BaseType, f.TypeParams)
+	},
 }
 
 // sl3TypeCases are the SQLite column-type cases, one per type declaration.
@@ -74,6 +80,9 @@ var sl3TypeCases = []typetest.Case{
 		WithWantDefault("127"),
 	typetest.NewCase("bigint", "BIGINT", fixt.IntZ, int64(math.MaxInt64), "BIGINT", "BIGINT", kind.Int).
 		WithWantDefault("9223372036854775807"),
+	typetest.NewCase("unsigned_big_int", "UNSIGNED BIG INT", fixt.IntZ, int64(7), "UNSIGNED BIG INT",
+		"UNSIGNED BIG INT", kind.Int).
+		WithWantDefault("7"),
 	typetest.NewCase("boolean", "BOOLEAN", fixt.BoolZ, fixt.Bool, "BOOLEAN", "BOOLEAN", kind.Bool).
 		WithWantDefault("TRUE"),
 	typetest.NewCase("real", "REAL", fixt.FloatZ, fixt.Float, "REAL", "REAL", kind.Float).
@@ -84,16 +93,38 @@ var sl3TypeCases = []typetest.Case{
 		WithWantDefault("7.7"),
 	typetest.NewCase("numeric", "NUMERIC", fixt.DecimalZ, fixt.Decimal, "NUMERIC", "NUMERIC", kind.Decimal).
 		WithWantDefault("77.77"),
-	typetest.NewCase("decimal_10_5", "DECIMAL(10,5)", fixt.DecimalZ, fixt.Decimal, "DECIMAL(10,5)",
+	typetest.NewCase("decimal_10_5", "DECIMAL(10,5)", fixt.DecimalZ, fixt.Decimal, "DECIMAL",
 		"DECIMAL(10,5)", kind.Decimal).
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(5))}).
+		WithWantDefault("77.77"),
+	typetest.NewCase("decimal_padded", "DECIMAL(05,+02)", fixt.DecimalZ, fixt.Decimal, "DECIMAL",
+		"DECIMAL(05,+02)", kind.Decimal).
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}).
+		WithWantRebuiltColumnType("DECIMAL(5,2)").
+		WithWantDefault("77.77"),
+	typetest.NewCase("decimal_0_0", "DECIMAL(0,0)", fixt.DecimalZ, fixt.Decimal, "DECIMAL",
+		"DECIMAL(0,0)", kind.Decimal).
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(0)), Scale: new(int64(0))}).
+		WithWantDefault("77.77"),
+	typetest.NewCase("numeric_5", "NUMERIC(5)", fixt.DecimalZ, fixt.Decimal, "NUMERIC", "NUMERIC(5)", kind.Decimal).
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(5))}).
 		WithWantDefault("77.77"),
 
 	typetest.NewCase("text", "TEXT", fixt.TextZ, fixt.Text, "TEXT", "TEXT", kind.Text).
 		WithWantDefault("'seven'"),
-	typetest.NewCase("varchar_16", "VARCHAR(16)", fixt.TextZ, "0123456789abcdef", "VARCHAR(16)", "VARCHAR(16)",
+	typetest.NewCase("varchar_16", "VARCHAR(16)", fixt.TextZ, "0123456789abcdef", "VARCHAR", "VARCHAR(16)",
 		kind.Text).
+		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(16))}).
 		WithWantDefault("'0123456789abcdef'"),
-	typetest.NewCase("char_10", "CHAR(10)", fixt.TextZ, fixt.Text, "CHAR(10)", "CHAR(10)", kind.Text).
+	// The rebuild checks the parsed type fields. SQLite uses the original
+	// declaration, including the comment, for affinity.
+	typetest.NewCase("varchar_commented", "VARCHAR /* INT */ (16)", fixt.IntZ, int64(7),
+		"VARCHAR", "VARCHAR /* INT */ (16)", kind.Int).
+		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(16))}).
+		WithWantRebuiltColumnType("VARCHAR(16)").
+		WithWantDefault("7"),
+	typetest.NewCase("char_10", "CHAR(10)", fixt.TextZ, fixt.Text, "CHAR", "CHAR(10)", kind.Text).
+		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(10))}).
 		WithWantDefault("'seven'"),
 	typetest.NewCase("clob", "CLOB", fixt.TextZ, fixt.Text, "CLOB", "CLOB", kind.Text).
 		WithWantDefault("'seven'"),
@@ -132,25 +163,28 @@ var sl3TypeCases = []typetest.Case{
 	// define. Both take any value: here an integer in row 1 and the text
 	// "seven" in rows 2 and 3.
 	//
-	// candidate issue (#1388): the untyped column's base_type and column_type are
-	// "integer", taken from its first stored value, though it has no declared
-	// type; its kind is int, yet a text value reads back as text. WIDGET has
-	// no kind in inspect, but its query result kind is int, taken from the
-	// first value.
-	//
-	// The Defaulted columns hold the text default 'seven' in every row, so
-	// for them that first value makes the type text instead.
-	typetest.NewCase("untyped", "", fixt.IntZ, fixt.Text, "integer", "integer", kind.Int).
+	// Untyped columns keep their empty declarations. Their kind comes from
+	// the first value, which is 'seven' for the Defaulted variant.
+	typetest.NewCase("untyped", "", fixt.IntZ, fixt.Text, "", "", kind.Int).
 		WithWantDefault("'seven'").
-		WithPerVariant(typetest.PerVariant{Defaulted: typetest.Want{
-			BaseType: typetest.Is("text"), ColumnType: typetest.Is("text"), Kind: typetest.Is(kind.Text),
-		}}),
+		WithPerVariant(typetest.PerVariant{Defaulted: typetest.Want{Kind: typetest.Is(kind.Text)}}),
 	typetest.NewCase("widget", "WIDGET", fixt.IntZ, fixt.Text, "WIDGET", "WIDGET", kind.Unknown).
 		WithKnownKindMismatch(kind.Int, "#1388").
 		WithWantDefault("'seven'").
 		WithPerVariant(typetest.PerVariant{
 			Defaulted: typetest.Want{KindMismatch: typetest.KnownKindMismatch(kind.Text, "#1388")},
 		}),
+
+	typetest.NewCase("whatever", "WHATEVER(7, 2)", fixt.TextZ, fixt.Text, "WHATEVER", "WHATEVER(7, 2)", kind.Unknown).
+		WithRebuildExempt("free-form type arguments have no type_params fields (#1365)").
+		WithKnownKindMismatch(kind.Text, "#1388").
+		WithWantDefault("'seven'"),
+
+	typetest.NewCase("parenthesized_name", `" (INTEGER)(7)"`, fixt.TextZ, fixt.Text,
+		" (INTEGER)", " (INTEGER)(7)", kind.Unknown).
+		WithRebuildExempt("free-form type arguments have no type_params fields (#1365)").
+		WithKnownKindMismatch(kind.Text, "#1388").
+		WithWantDefault("'seven'"),
 
 	// A value that doesn't match the declared type: SQLite stores the text
 	// "seven" in an INTEGER column as text, and querying the column then
@@ -180,17 +214,24 @@ var sl3TypeCases = []typetest.Case{
 		WithWantDefault("CURRENT_TIME"),
 	typetest.NewExprCase("expr_datetime_now", "TEXT", "(datetime('now'))", typetest.NotNullOf[string](),
 		"TEXT", "TEXT", kind.Text).
-		WithWantDefault("datetime('now')"),
+		WithWantDefault("(datetime('now'))"),
 	typetest.NewExprCase("expr_random", "INTEGER", "(random())", typetest.NotNullOf[int64](),
 		"INTEGER", "INTEGER", kind.Int).
-		WithWantDefault("random()"),
+		WithWantDefault("(random())"),
 	typetest.NewExprCase("expr_randomblob", "BLOB", "(randomblob(4))", typetest.NotNullOf[[]byte](),
 		"BLOB", "BLOB", kind.Bytes).
-		WithWantDefault("randomblob(4)"),
+		WithWantDefault("(randomblob(4))"),
 	typetest.NewExprCase("expr_seven", "INTEGER", "(1 + 6)", int64(7), "INTEGER", "INTEGER", kind.Int).
-		WithWantDefault("1 + 6"),
+		WithWantDefault("(1 + 6)"),
 	typetest.NewExprCase("expr_lower", "TEXT", "(lower('SEVEN'))", "seven", "TEXT", "TEXT", kind.Text).
-		WithWantDefault("lower('SEVEN')"),
+		WithWantDefault("(lower('SEVEN'))"),
+
+	typetest.NewExprCase("expr_empty", "TEXT", "''", "", "TEXT", "TEXT", kind.Text).
+		WithWantDefault("''"),
+	typetest.NewExprCase("expr_apostrophe", "TEXT", "'it''s'", "it's", "TEXT", "TEXT", kind.Text).
+		WithWantDefault("'it''s'"),
+	typetest.NewExprCase("expr_nested", "INTEGER", "((7))", int64(7), "INTEGER", "INTEGER", kind.Int).
+		WithWantDefault("((7))"),
 
 	// Identity, sequences and generated columns.
 	// An INTEGER PRIMARY KEY is an alias for the rowid, numbered by SQLite

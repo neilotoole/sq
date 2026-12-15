@@ -506,9 +506,13 @@ func decimalConv(col, typ string, precision, scale int) func(any) (any, error) {
 
 // decimalFits reports whether d, rounded half up to scale, as Databricks'
 // CAST rounds it, fits DECIMAL(precision,scale): that is, whether its
-// integer part has at most precision-scale digits.
+// integer part has at most precision-scale digits. Databricks allows scales
+// from 0 to 38.
 func decimalFits(d decimal.Decimal, precision, scale int) bool {
-	intPart := d.Round(int32(scale)).Abs().Truncate(0) //nolint:gosec // Scale is at most 38.
+	if scale < 0 || scale > 38 {
+		return false
+	}
+	intPart := d.Round(int32(scale)).Abs().Truncate(0)
 	digits := 0
 	if !intPart.IsZero() {
 		digits = len(intPart.BigInt().String())

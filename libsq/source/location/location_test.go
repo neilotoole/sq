@@ -3,6 +3,7 @@ package location_test
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -78,6 +79,9 @@ func TestTypeOf(t *testing.T) {
 		{loc: "sqlite3:///path/to/sakila.db", want: location.TypeSQL},
 		{loc: "http://acme.com/data.csv", want: location.TypeHTTP},
 		{loc: "https://acme.com/data.csv", want: location.TypeHTTP},
+		{loc: "HTTP://acme.com/data.csv", want: location.TypeHTTP},
+		{loc: "hTtPs://acme.com/data.csv", want: location.TypeHTTP},
+		{loc: "http:data.csv", want: location.TypeFile},
 		{loc: "/path/to/data.xlsx", want: location.TypeFile},
 		{loc: "relative/data.csv", want: location.TypeFile},
 	}
@@ -87,6 +91,17 @@ func TestTypeOf(t *testing.T) {
 			require.Equal(t, tc.want, location.TypeOf(tc.loc))
 		})
 	}
+}
+
+func TestParse_HTTPInvalidPortOmitsCredentials(t *testing.T) {
+	const sig = "SqRemoteCanary1816"
+	const oversizedPort = "999999999999999999999999"
+	loc := "hTtPs://example.test:" + oversizedPort + "/data.csv?sig=" + sig
+	_, err := location.Parse(loc)
+	require.ErrorIs(t, err, strconv.ErrRange)
+	require.ErrorContains(t, err, "invalid HTTP port")
+	require.NotContains(t, err.Error(), oversizedPort)
+	require.NotContains(t, err.Error(), sig)
 }
 
 func TestType_IsURL(t *testing.T) {
@@ -221,6 +236,39 @@ func TestWithPassword(t *testing.T) {
 					"username should not have been modified")
 			}
 		})
+	}
+}
+
+func TestAmbiguousUserinfo(t *testing.T) {
+	for _, loc := range []string{
+		"https://alice:1234/PasswordTail@host.csv",
+		"https://alice:1234/PasswordTail%40host.csv",
+		"https://alice:1234/PasswordTail?contact=team%40host",
+		"https://alice:1234/PasswordTail?contact=team@host",
+		"https://alice:pw@example.test:8443/report@home.csv?contact=team",
+		"https://alice:pw@example.test:8443/report.csv?contact=team#tail@host",
+		"postgres://alice:1234/PasswordTail#tail@db.test/sakila",
+	} {
+		require.True(t, location.HasAmbiguousUserinfo(loc))
+		require.Equal(t, "xxxxx", location.Short(loc))
+		require.Equal(t, "xxxxx", location.ShortLiteral(loc))
+		require.Equal(t, "xxxxx", location.Redact(loc))
+		require.Equal(t, "xxxxx", location.RedactLiteral(loc))
+	}
+
+	for _, loc := range []string{
+		"https://example.test/report@home.csv",
+		"https://[2001:db8::1]/report@home.csv",
+		"https://[2001:db8::1]:8443/report@home.csv",
+		"https://reader@[2001:db8::1]/report@home.csv",
+		"https://reader@[2001:db8::1]:8443/report@home.csv",
+		"https://alice:${file:/dir/pw}@example.test/report.csv",
+		"https://alice:pw@example.test:8443/report.csv?contact=team%40host",
+		"https://alice:pw@example.test:8443/report.csv?contact=team@host",
+	} {
+		require.False(t, location.HasAmbiguousUserinfo(loc), loc)
+		require.NotEqual(t, "xxxxx", location.Short(loc), loc)
+		require.NotEqual(t, "xxxxx", location.Redact(loc), loc)
 	}
 }
 

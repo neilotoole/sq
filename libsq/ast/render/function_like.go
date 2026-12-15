@@ -117,7 +117,7 @@ func parseLikeColArg(rc *Context, fn *ast.FuncNode) (colSQL string, rhsChild ast
 		)
 	}
 	colNode := unwrapExpr(children[0])
-	colSQL, err = renderSelectorNode(rc.Dialect, colNode)
+	colSQL, err = renderSelectorNode(rc, colNode)
 	if err != nil {
 		return "", nil, errz.Wrapf(err,
 			"%s() first argument must be a column selector", fn.FuncName())
@@ -191,7 +191,7 @@ func ParseLikePatternArgs(rc *Context, fn *ast.FuncNode) (colSQL, rhsSQL string,
 		return colSQL, quoteString(rc, val), nil
 	}
 
-	rhsSQL, err = renderSelectorNode(rc.Dialect, rhsNode)
+	rhsSQL, err = renderSelectorNode(rc, rhsNode)
 	if err != nil {
 		return "", "", errz.Wrapf(err,
 			"%s() second argument must be a string literal or column selector",

@@ -10,16 +10,18 @@ columns:
 - name: film_id
   position: 1
   primary_key: true
-  base_type: int4
+  base_type: integer
   column_type: integer
   kind: int
   nullable: false
-  default_value: nextval('film_film_id_seq'::regclass)
+  default_value: nextval('public.film_film_id_seq'::regclass)
 - name: title
   position: 2
   primary_key: false
-  base_type: varchar
-  column_type: character varying
+  base_type: character varying
+  column_type: character varying(255)
+  type_params:
+    length: 255
   kind: text
   nullable: false
 - name: description
@@ -32,28 +34,32 @@ columns:
 - name: release_year
   position: 4
   primary_key: false
-  base_type: int4
-  column_type: integer
+  base_type: year
+  type_schema: public
+  column_type: public.year
+  underlying_type:
+    base_type: integer
+    column_type: integer
   kind: int
   nullable: true
 - name: language_id
   position: 5
   primary_key: false
-  base_type: int2
+  base_type: smallint
   column_type: smallint
   kind: int
   nullable: false
 - name: original_language_id
   position: 6
   primary_key: false
-  base_type: int2
+  base_type: smallint
   column_type: smallint
   kind: int
   nullable: true
 - name: rental_duration
   position: 7
   primary_key: false
-  base_type: int2
+  base_type: smallint
   column_type: smallint
   kind: int
   nullable: false
@@ -62,14 +68,17 @@ columns:
   position: 8
   primary_key: false
   base_type: numeric
-  column_type: numeric
+  column_type: numeric(4,2)
+  type_params:
+    precision: 4
+    scale: 2
   kind: decimal
   nullable: false
   default_value: "4.99"
 - name: length
   position: 9
   primary_key: false
-  base_type: int2
+  base_type: smallint
   column_type: smallint
   kind: int
   nullable: true
@@ -77,7 +86,10 @@ columns:
   position: 10
   primary_key: false
   base_type: numeric
-  column_type: numeric
+  column_type: numeric(5,2)
+  type_params:
+    precision: 5
+    scale: 2
   kind: decimal
   nullable: false
   default_value: "19.99"
@@ -85,15 +97,16 @@ columns:
   position: 11
   primary_key: false
   base_type: mpaa_rating
-  column_type: USER-DEFINED
+  type_schema: public
+  column_type: public.mpaa_rating
   kind: unknown
   nullable: true
-  default_value: "'G'::mpaa_rating"
+  default_value: "'G'::public.mpaa_rating"
 - name: special_features
   position: 12
   primary_key: false
   base_type: _text
-  column_type: ARRAY
+  column_type: text[]
   kind: unknown
   nullable: true
 - name: last_update

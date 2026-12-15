@@ -335,14 +335,13 @@ type Want struct {
 
 	// RebuildExempt, if set, says why the column's type is outside the
 	// type_params vocabulary, so that Config.Rebuild isn't checked on it, or
-	// on its underlying_type: an enum, array, composite or interval (the
-	// spec's D7), or a free-form SQLite name such as WHATEVER(7, 2). An
-	// exempt column needn't fail the rebuild: a bare Postgres interval, for
-	// one, rebuilds anyway. It must cite the issue that tracks the gap, such
-	// as #681 for intervals, so that the exempt list stays tied to work that
-	// would remove it, or #1365 for a gap D7 accepts for good, such as a
-	// free-form SQLite name. It can't be set with RebuiltColumnType. See
-	// DiffRebuild.
+	// on its underlying_type: an enum's value list, an array, a composite or
+	// an interval's fields (the spec's D7), or a free-form SQLite name such
+	// as WHATEVER(7, 2). An exempt column needn't fail the rebuild. It must
+	// cite the issue that tracks the gap, such as #1835 for interval fields,
+	// so that the exempt list stays tied to work that would remove it, or
+	// #1365 for a gap D7 accepts for good, such as a free-form SQLite name.
+	// It can't be set with RebuiltColumnType. See DiffRebuild.
 	RebuildExempt Opt[string]
 
 	// Default is the expected default_value. Defaults to "" (no default).

@@ -2,6 +2,7 @@ package duckdb_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -489,6 +491,146 @@ func TestInspect_ViewDefinition(t *testing.T) {
 		require.NotEmpty(t, viewTbl.ViewDefinition)
 		require.Contains(t, viewTbl.ViewDefinition, "SELECT")
 	})
+}
+
+// TestInspect_ResolvedTypes checks named types and a generated decimal on
+// both inspect paths. A view exposes the resolved types of its expressions.
+func TestInspect_ResolvedTypes(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := testh.MakeDuckDBSource("@types", ":memory:")
+	th.Add(src)
+	grip := th.Open(src)
+	db := th.OpenDB(src)
+	for _, stmt := range []string{
+		`CREATE TYPE amount_type AS DECIMAL(8,0)`,
+		`CREATE TYPE label_type AS VARCHAR`,
+		`CREATE TYPE status_type AS ENUM ('new', 'it''s ready')`,
+		`CREATE TABLE t (
+			amount amount_type DEFAULT 7,
+			label label_type,
+			status status_type,
+			doubled DECIMAL(8,0) GENERATED ALWAYS AS (amount * 2)
+		)`,
+		`CREATE VIEW v AS SELECT amount, label, status, doubled FROM t`,
+	} {
+		_, err := db.ExecContext(th.Context, stmt)
+		require.NoError(t, err, "%s", stmt)
+	}
+
+	dec := &sqlz.TypeParams{Precision: new(int64(8)), Scale: new(int64(0))}
+	wantView := []*metadata.Column{
+		{
+			Name: "amount", Position: 1, Nullable: true, BaseType: "DECIMAL", ColumnType: "DECIMAL(8,0)",
+			TypeParams: dec, Kind: kind.Decimal,
+		},
+		{Name: "label", Position: 2, Nullable: true, BaseType: "VARCHAR", ColumnType: "VARCHAR", Kind: kind.Text},
+		{
+			Name: "status", Position: 3, Nullable: true, BaseType: "ENUM",
+			ColumnType: "ENUM('new', 'it''s ready')", Kind: kind.Text,
+		},
+		{
+			Name: "doubled", Position: 4, Nullable: true, BaseType: "DECIMAL", ColumnType: "DECIMAL(8,0)",
+			TypeParams: dec, Kind: kind.Decimal,
+		},
+	}
+	wantTable := make([]*metadata.Column, len(wantView))
+	for i, col := range wantView {
+		wantTable[i] = col.Clone()
+	}
+	wantTable[0].DefaultValue = "7"
+	wantTable[3].Generated = true
+	wantTable[3].GeneratedExpr = "CAST((amount * 2) AS DECIMAL(8, 0))"
+
+	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name string
+		want []*metadata.Column
+	}{
+		{name: "t", want: wantTable},
+		{name: "v", want: wantView},
+	} {
+		tableMeta, err := grip.TableMetadata(th.Context, tc.name)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, tableMeta.Columns, "TableMetadata %s", tc.name)
+		fromSource := srcMeta.Table(tc.name)
+		require.NotNil(t, fromSource)
+		require.Equal(t, tc.want, fromSource.Columns, "SourceMetadata %s", tc.name)
+	}
+}
+
+// TestInspect_GeometryTypeFields checks scalar and list geometry metadata
+// on both inspect paths.
+func TestInspect_GeometryTypeFields(t *testing.T) {
+	th := testh.New(t)
+	src := testh.MakeDuckDBSource("@shapes", ":memory:")
+	th.Add(src)
+	grip := th.Open(src)
+	_, err := th.OpenDB(src).ExecContext(th.Context, `CREATE TABLE shapes (
+		a GEOMETRY,
+		b GEOMETRY('OGC:CRS84'),
+		c GEOMETRY('OGC:CRS84')[]
+	)`)
+	require.NoError(t, err)
+
+	want := []*metadata.Column{
+		{Name: "a", Position: 1, Nullable: true, BaseType: "GEOMETRY", ColumnType: "GEOMETRY", Kind: kind.Unknown},
+		{
+			Name: "b", Position: 2, Nullable: true, BaseType: "GEOMETRY",
+			ColumnType: "GEOMETRY('OGC:CRS84')", Kind: kind.Unknown,
+		},
+		{
+			Name: "c", Position: 3, Nullable: true, BaseType: "GEOMETRY('OGC:CRS84')[]",
+			ColumnType: "GEOMETRY('OGC:CRS84')[]", Kind: kind.Text,
+		},
+	}
+	t.Run("table", func(t *testing.T) {
+		tableMeta, err := grip.TableMetadata(th.Context, "shapes")
+		require.NoError(t, err)
+		require.Equal(t, want, tableMeta.Columns)
+	})
+	t.Run("source", func(t *testing.T) {
+		srcMeta, err := grip.SourceMetadata(th.Context, false)
+		require.NoError(t, err)
+		tableMeta := srcMeta.Table("shapes")
+		require.NotNil(t, tableMeta)
+		require.Equal(t, want, tableMeta.Columns)
+	})
+}
+
+// TestInspect_DefaultNull checks that explicit DEFAULT NULL survives
+// redeclaration through both metadata paths. Its column has to be nullable,
+// while the typetest harness declares defaulted columns NOT NULL.
+func TestInspect_DefaultNull(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := testh.MakeDuckDBSource("@null_default", ":memory:")
+	th.Add(src)
+	grip := th.Open(src)
+	db := th.OpenDB(src)
+	_, err := db.ExecContext(th.Context, "CREATE TABLE defaults (bare VARCHAR, explicit VARCHAR DEFAULT NULL)")
+	require.NoError(t, err)
+
+	original, err := grip.TableMetadata(th.Context, "defaults")
+	require.NoError(t, err)
+	require.Empty(t, original.Column("bare").DefaultValue)
+	explicit := original.Column("explicit")
+	require.Equal(t, "NULL", explicit.DefaultValue)
+	_, err = db.ExecContext(th.Context, fmt.Sprintf("CREATE TABLE redeclared (explicit %s DEFAULT %s)",
+		explicit.ColumnType, explicit.DefaultValue))
+	require.NoError(t, err)
+
+	redeclared, err := grip.TableMetadata(th.Context, "redeclared")
+	require.NoError(t, err)
+	require.Equal(t, "NULL", redeclared.Column("explicit").DefaultValue)
+	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	require.Empty(t, srcMeta.Table("defaults").Column("bare").DefaultValue)
+	require.Equal(t, "NULL", srcMeta.Table("defaults").Column("explicit").DefaultValue)
+	require.Equal(t, "NULL", srcMeta.Table("redeclared").Column("explicit").DefaultValue)
 }
 
 // pkColumnNames returns the names of columns where PrimaryKey is true.

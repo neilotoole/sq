@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 func TestExtractTableDDLInfo_Checks(t *testing.T) {
@@ -61,6 +62,102 @@ func TestExtractTableDDLInfo_Malformed(t *testing.T) {
 		_, err := sqlparser.ExtractTableDDLInfo(stmt)
 		require.Error(t, err, stmt)
 	}
+}
+
+func TestApplyTableDDLInfo_Defaults(t *testing.T) {
+	ddl := `CREATE TABLE t (
+		"" INTEGER DEFAULT (1 + 6),
+		"á" TEXT DEFAULT ( lower('SEVEN') ),
+		n INT DEFAULT (1 + 6 -- keep this comment
+		),
+		m INT DEFAULT (1) DEFAULT 2,
+		fixed TEXT DEFAULT (datetime(2461363.82)),
+		changed TEXT DEFAULT (lower('OLD'))
+	)`
+	table := &metadata.Table{Columns: []*metadata.Column{
+		{Name: "", DefaultValue: "1 + 6"},
+		{Name: "á", DefaultValue: "lower('SEVEN')"},
+		{Name: "n", DefaultValue: "1 + 6 -- keep this comment"},
+		{Name: "m", DefaultValue: "2"},
+		{Name: "fixed", DefaultValue: "datetime(2461363.82)"},
+		{Name: "changed", DefaultValue: "lower('NEW')"},
+	}}
+	require.NoError(t, sqlparser.ApplyTableDDLInfo(ddl, table))
+	require.Equal(t, "(1 + 6)", table.Columns[0].DefaultValue)
+	require.Equal(t, "( lower('SEVEN') )", table.Columns[1].DefaultValue)
+	require.Equal(t, "(1 + 6 -- keep this comment\n\t\t)", table.Columns[2].DefaultValue)
+	require.Equal(t, "2", table.Columns[3].DefaultValue)
+	require.Equal(t, "(datetime(2461363.82))", table.Columns[4].DefaultValue)
+	require.Equal(t, "(lower('NEW'))", table.Columns[5].DefaultValue)
+}
+
+func TestApplyTableDDLInfo_DefaultFallback(t *testing.T) {
+	for _, tc := range []struct{ catalog, want string }{
+		{"", ""},
+		{"null", "null"},
+		{"''", "''"},
+		{"'it''s'", "'it''s'"},
+		{"'a\rb'", "'a\rb'"},
+		{"'a\fb'", "'a\fb'"},
+		{"x'00Ff'", "x'00Ff'"},
+		{"current_timestamp", "current_timestamp"},
+		{"- /* sign */ 7", "- /* sign */ 7"},
+		{"- /* sign */\f7", "- /* sign */\f7"},
+		{"0x12_34", "0x12_34"},
+		{"café", "café"},
+		{"lower('SEVEN')", "(lower('SEVEN'))"},
+		{"1 + 6 -- end", "(1 + 6 -- end\n)"},
+		{"1 + 6 -- comment\rmore", "(1 + 6 -- comment\rmore\n)"},
+		{"1 -- comment\rmore\n + 6", "(1 -- comment\rmore\n + 6)"},
+		{"7 /* end */", "(7 /* end */)"},
+		{"(7)", "((7))"},
+	} {
+		col := &metadata.Column{DefaultValue: tc.catalog}
+		table := &metadata.Table{Columns: []*metadata.Column{col}}
+		require.Error(t, sqlparser.ApplyTableDDLInfo("NOT A CREATE TABLE", table))
+		require.Equal(t, tc.want, col.DefaultValue, "catalog default %q", tc.catalog)
+	}
+}
+
+func TestApplyTableDDLInfo_UnparsedDefault(t *testing.T) {
+	ddl := "CREATE TABLE t(a DEFAULT (7 -- comment\n))"
+	col := &metadata.Column{Name: "a", DefaultValue: "7 -- comment"}
+	md := &metadata.Table{Columns: []*metadata.Column{col}}
+	require.NoError(t, sqlparser.ApplyTableDDLInfo(ddl, md))
+	require.Equal(t, "(7 -- comment\n)", col.DefaultValue)
+}
+
+func TestApplyTableDDLInfo_ConcurrentDefaultChange(t *testing.T) {
+	// The earlier pragma read saw DEFAULT (1 + 6). The later DDL read saw
+	// a replacement table with a bare default.
+	col := &metadata.Column{Name: "a", DefaultValue: "1 + 6"}
+	md := &metadata.Table{Columns: []*metadata.Column{col}}
+	require.NoError(t, sqlparser.ApplyTableDDLInfo("CREATE TABLE t(a INT DEFAULT 7)", md))
+	require.Equal(t, "(1 + 6)", col.DefaultValue)
+}
+
+func TestApplyTableDDLInfo_MultilineQuotedParts(t *testing.T) {
+	ddl := `CREATE TABLE t (
+		"first
+last" "type--name
+part" DEFAULT (7) CONSTRAINT "check
+name" CHECK (x <> 'a
+b'),
+		x TEXT AS ('a
+b')
+	)`
+	col := &metadata.Column{
+		Name: "first\nlast", ColumnType: "type--name\npart", BaseType: "type--name\npart", DefaultValue: "7",
+	}
+	generated := &metadata.Column{Name: "x", Generated: true}
+	md := &metadata.Table{Columns: []*metadata.Column{col, generated}}
+	require.NoError(t, sqlparser.ApplyTableDDLInfo(ddl, md))
+	require.Equal(t, "(7)", col.DefaultValue)
+	require.Equal(t, "type--name\npart", col.BaseType)
+	require.Equal(t, "'a\nb'", generated.GeneratedExpr)
+	require.Len(t, md.CheckConstraints, 1)
+	require.Equal(t, "check\nname", md.CheckConstraints[0].Name)
+	require.Equal(t, "x <> 'a\nb'", md.CheckConstraints[0].Clause)
 }
 
 func TestExtractTriggerTimingEvents(t *testing.T) {
