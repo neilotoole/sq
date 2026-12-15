@@ -262,6 +262,13 @@ func short(loc string, sentinels []string) string {
 			return name
 		}
 
+		// Mask token assignments before filepath.Base can split their values
+		// on a slash. Require a leading keyword assignment so a filename
+		// such as report;token=summary.csv keeps its name.
+		if strings.Contains(loc, "=") {
+			loc = maskShortDSNTokens(loc, sentinels)
+		}
+
 		// It's not an HTTP URL. If it has a scheme separator, it's likely
 		// a URL with an unknown driver scheme (not a filepath); redact
 		// best-effort rather than mangle it via filepath.Base, which would
@@ -353,6 +360,32 @@ func short(loc string, sentinels []string) string {
 	sb.WriteRune('/')
 	sb.WriteString(db)
 	return sb.String()
+}
+
+// keywordDSNPrefix matches the first key and equals sign of a connection
+// string, including keys with spaces such as "Application Name".
+var keywordDSNPrefix = regexp.MustCompile(`^\s*[a-zA-Z_][a-zA-Z0-9_]*(?:[ \t]+[a-zA-Z0-9_]+)*\s*=`)
+
+// shortDSNTokenValue captures the value of a token or access_token
+// assignment. Quoted and braced values can contain field separators.
+var shortDSNTokenValue = regexp.MustCompile(`(?i)(?:^\s*|[;&\s])(?:access_)?token\s*=\s*` +
+	`('(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:}}|[^}])*\}|[^;&\s]+)`)
+
+// maskShortDSNTokens masks token assignments in keyword connection strings.
+func maskShortDSNTokens(loc string, sentinels []string) string {
+	firstKey := keywordDSNPrefix.FindStringIndex(loc)
+	if firstKey == nil {
+		return loc
+	}
+	var spans [][2]int
+	for _, m := range shortDSNTokenValue.FindAllStringSubmatchIndex(loc, -1) {
+		// A match starting inside the first key is part of that key.
+		if m[0] > 0 && m[0] < firstKey[1] || isOnlySentinels(loc[m[2]:m[3]], sentinels) {
+			continue
+		}
+		spans = append(spans, [2]int{m[2], m[3]})
+	}
+	return maskSpans(loc, spans)
 }
 
 // shortFileName masks credential-shaped text in a file's base name for

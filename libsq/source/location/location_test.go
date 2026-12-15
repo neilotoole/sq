@@ -342,6 +342,81 @@ func TestShort(t *testing.T) {
 	}
 }
 
+func TestShort_NonURLTokenAssignments(t *testing.T) {
+	testCases := []struct {
+		name        string
+		loc         string
+		want        string
+		wantLiteral string
+	}{
+		{
+			name: "standalone token",
+			loc:  "token=synthetic",
+			want: "token=xxxxx",
+		},
+		{
+			name: "leading access token",
+			loc:  "Access_Token=synthetic;Server=db.example",
+			want: "Access_Token=xxxxx;Server=db.example",
+		},
+		{
+			name: "semicolon-separated tokens",
+			loc:  "Server=db.example;TOKEN=synthetic/part;access_token=example;Database=sq",
+			want: "Server=db.example;TOKEN=xxxxx;access_token=xxxxx;Database=sq",
+		},
+		{
+			name: "space-separated fields with a quoted token",
+			loc:  "host=db.example access_token='synthetic part' dbname=sq",
+			want: "host=db.example access_token=xxxxx dbname=sq",
+		},
+		{
+			name: "delimiters inside token values",
+			loc:  `Server=db.example;token={synthetic;part};access_token="example;part";Database=sq`,
+			want: "Server=db.example;token=xxxxx;access_token=xxxxx;Database=sq",
+		},
+		{
+			name:        "whole and partial placeholders",
+			loc:         "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=synthetic${env:DB_TOKEN}",
+			want:        "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=xxxxx",
+			wantLiteral: "Server=${env:DB_HOST};token=xxxxx;access_token=xxxxx",
+		},
+		{
+			name: "filename",
+			loc:  "report;token=summary.csv",
+			want: "report;token=summary.csv",
+		},
+		{
+			name: "filename with a space before token",
+			loc:  "weekly report token=summary.csv",
+			want: "weekly report token=summary.csv",
+		},
+		{
+			name: "relative path",
+			loc:  "reports/archive;access_token=summary.csv",
+			want: "archive;access_token=summary.csv",
+		},
+		{
+			name: "HTTP URL",
+			loc:  "https://example.test/report;token=summary.csv?access_token=synthetic",
+			want: "report;token=summary.csv",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.wantLiteral == "" {
+				tc.wantLiteral = tc.want
+			}
+			t.Run("template", func(t *testing.T) {
+				require.Equal(t, tc.want, location.Short(tc.loc))
+			})
+			t.Run("literal", func(t *testing.T) {
+				require.Equal(t, tc.wantLiteral, location.ShortLiteral(tc.loc))
+			})
+		})
+	}
+}
+
 // TestShort_Placeholders verifies that Short gives a location with a
 // ${scheme:path} placeholder the same short form as a literal value:
 // a placeholder in the password position is dropped like a password,
