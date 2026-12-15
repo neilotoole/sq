@@ -949,6 +949,10 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 			want: "app=reader:xxxxx@tcp/db",
 		},
 		{
+			loc:  "app=reader:synthetic/part?token=sample@tcp/db",
+			want: "app=reader:xxxxx@tcp/db",
+		},
+		{
 			loc:  "alice:synthetic/part@unix/db",
 			want: "alice:xxxxx@unix/db",
 		},
@@ -1017,6 +1021,7 @@ func TestRedact_RelativeSQLitePath(t *testing.T) {
 	const nested = "exports/password=2026/summary.db"
 	const team = "team@example.org/password=2026/summary.db"
 	const explicit = "./" + team
+	const explicitWithAmpersand = "./team@example.org/R&D/password=2026/summary.db"
 	testCases := []struct {
 		loc  string
 		want string
@@ -1026,6 +1031,8 @@ func TestRedact_RelativeSQLitePath(t *testing.T) {
 		{loc: team, want: team},
 		{loc: explicit, want: explicit},
 		{loc: explicit + "?_auth_pass=sample", want: explicit + "?_auth_pass=xxxxx"},
+		{loc: explicitWithAmpersand, want: explicitWithAmpersand},
+		{loc: explicitWithAmpersand + "?token=sample", want: explicitWithAmpersand + "?token=xxxxx"},
 		{loc: nested + "?_auth_pass=sample", want: nested + "?_auth_pass=xxxxx"},
 		{loc: "sqlite3://" + path, want: "sqlite3://" + path},
 		{loc: "sqlite3://" + path + "@tcp/db", want: "sqlite3://" + path + "@tcp/db"},
@@ -1060,6 +1067,16 @@ func TestRedact_LocationForms(t *testing.T) {
 			want: "Server=db.example:3306;Password=xxxxx;Database=orders",
 		},
 		{
+			name: "keyword token with a port",
+			loc:  "Server=db.example:3306;Token=sample/path@tcp/db",
+			want: "Server=db.example:3306;Token=xxxxx",
+		},
+		{
+			name: "keyword token with an address-shaped value",
+			loc:  "Server=db.example:3306;Token=sample@tcp/db",
+			want: "Server=db.example:3306;Token=xxxxx",
+		},
+		{
 			name: "Windows drive path",
 			loc:  "C:/exports/actor@tcp/report.csv?token=sample",
 			want: "C:/exports/actor@tcp/report.csv?token=xxxxx",
@@ -1073,6 +1090,11 @@ func TestRedact_LocationForms(t *testing.T) {
 			name: "bare SQLite Windows drive path",
 			loc:  "sqlite3:C:/exports/actor@tcp()/report.db",
 			want: "sqlite3:C:/exports/actor@tcp()/report.db",
+		},
+		{
+			name: "bare SQLite Windows drive path with a transport-shaped directory",
+			loc:  "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=sample",
+			want: "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=xxxxx",
 		},
 		{
 			name: "bare SQLite filename",

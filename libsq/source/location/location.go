@@ -920,8 +920,16 @@ func redactRaw(loc string, sentinels []string) string {
 	if loc == "" {
 		return loc
 	}
+	scheme, rest, hasColon := strings.Cut(loc, ":")
+	fileDB := hasColon && isFileDBScheme(scheme)
+	bareFileDB := fileDB && !strings.HasPrefix(rest, "//")
+	// A file DB scheme followed by a drive root identifies an opaque path.
+	// Other bare file DB schemes can also be native MySQL usernames.
+	if bareFileDB && windowsDriveRoot.MatchString(rest) {
+		return maskSecretQueryParams(loc, sentinels)
+	}
 	if !hasURLScheme(loc) {
-		if redacted, ok := redactMySQLDSN(loc, sentinels); ok {
+		if redacted, ok := redactSchemelessDSN(loc, sentinels); ok {
 			return redacted
 		}
 	}
@@ -929,13 +937,12 @@ func redactRaw(loc string, sentinels []string) string {
 		return "xxxxx"
 	}
 
-	scheme, rest, hasColon := strings.Cut(loc, ":")
 	var redacted string
 	switch {
-	case hasColon && isFileDBScheme(scheme) && !strings.HasPrefix(rest, "//"):
+	case bareFileDB:
 		// In a bare file DB location the filename is opaque.
 		redacted = loc
-	case strings.HasPrefix(loc, "/"), hasColon && isFileDBScheme(scheme):
+	case strings.HasPrefix(loc, "/"), fileDB:
 		// File-style locations have no userinfo, but a "user:password@"
 		// in the path is masked: it is likely a DSN that was mistaken for
 		// a relative file path and absolutized, such as
@@ -1022,11 +1029,11 @@ var mysqlDSNTransport = regexp.MustCompile(`^(?:tcp|unix|(?:tcp[46]?|unix)\(.*\)
 // windowsDriveRoot matches a Windows drive root on any host OS.
 var windowsDriveRoot = regexp.MustCompile(`^[a-zA-Z]:[/\\]`)
 
-// redactMySQLDSN masks credentials in a native MySQL DSN.
-// The last slash introduces the database name and the
-// last '@' before it ends userinfo. The query starts after the database
-// separator, and '#' is an ordinary byte in both the password and query.
-func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
+// redactSchemelessDSN handles native MySQL syntax and overlapping keyword
+// DSNs. In native MySQL syntax, the last slash introduces the database
+// name and the last '@' before it ends userinfo. The query starts after
+// the database separator, and '#' is ordinary password and query data.
+func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
 	dbStart := strings.LastIndexByte(loc, '/') + 1
 	if dbStart == 0 {
 		return "", false
@@ -1040,26 +1047,22 @@ func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
 	if !ok || password == "" || strings.ContainsAny(user, "/?#@") {
 		return "", false
 	}
-	// A one-letter username and a leading slash in the password look
-	// like a Windows drive root. Only a nonempty transport address
-	// resolves the ambiguity. Both tcp and tcp() use the default address.
-	drivePath := windowsDriveRoot.MatchString(loc) ||
-		(isFileDBScheme(user) && windowsDriveRoot.MatchString(password))
-	if drivePath && (!strings.HasSuffix(addr, ")") || strings.HasSuffix(addr, "()")) {
+	// A drive root can also be a one-letter username and a slash-leading
+	// password. Without a file DB prefix, prefer the DSN interpretation
+	// only with a nonempty transport address. Both tcp and tcp() use
+	// the default address.
+	if windowsDriveRoot.MatchString(loc) && (!strings.HasSuffix(addr, ")") || strings.HasSuffix(addr, "()")) {
 		return "", false
 	}
-	// Leave assignments to the keyword redactor if userinfo overlaps the
-	// start of a value it would mask. Include the colon, which can itself
-	// be the first byte of a keyword value. The colon may also separate
-	// a server and port before a later password field.
-	if strings.Contains(user, "=") {
-		prefix := loc[:len(user)+1]
-		if redactRawDSNPw.MatchString(prefix) || len(redactRawSecretQueryValueSpans(prefix, 0, nil)) > 0 {
-			return "", false
-		}
-		if _, fields, found := strings.Cut(password, ";"); found && redactRawDSNPw.MatchString(fields) {
-			return "", false
-		}
+	// When a leading assignment also looks like a username, recognized
+	// secret fields take precedence. Keep the field boundaries even if
+	// a server's port separator also looks like a password separator.
+	if hasKeywordDSNSecret(loc[:at], len(user)) {
+		spans := slices.DeleteFunc(redactRawUserinfoSpans(loc), func(span [2]int) bool {
+			return span[0] == len(user)+1
+		})
+		spans = append(spans, redactKeywordValueSpans(loc, 0, sentinels)...)
+		return maskSecretQueryParams(maskSpans(loc, spans), sentinels), true
 	}
 
 	db, query, hasQuery := strings.Cut(loc[dbStart:], "?")
@@ -1068,6 +1071,34 @@ func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
 		redacted += "?" + replaceSecretQueryValues(query, "xxxxx", sentinels)
 	}
 	return redacted, true
+}
+
+// hasKeywordDSNSecret reports whether a native-looking userinfo starts
+// with an assignment and contains a recognizable secret field. After
+// the colon, broader secret keys require a semicolon field boundary.
+// A question mark or ampersand can be part of the native password.
+func hasKeywordDSNSecret(userinfo string, colon int) bool {
+	if !strings.Contains(userinfo[:colon], "=") {
+		return false
+	}
+	if len(redactKeywordValueSpans(userinfo[:colon+1], 0, nil)) > 0 {
+		return true
+	}
+	_, fields, _ := strings.Cut(userinfo[colon+1:], ";")
+	if redactRawDSNPw.MatchString(fields) {
+		return true
+	}
+	for field := range strings.SplitSeq(fields, ";") {
+		key, value, _ := strings.Cut(field, "=")
+		key = strings.TrimSpace(key)
+		if decoded, err := url.QueryUnescape(key); err == nil {
+			key = decoded
+		}
+		if value != "" && IsSecretQueryParam(key) {
+			return true
+		}
+	}
+	return false
 }
 
 // redactRawDSNPw masks "PWD=value" / "password=value" style key/value
@@ -1116,8 +1147,7 @@ var redactRawQueryKey = regexp.MustCompile(`[?&;]([^=?&;#]+)=`)
 // redactBestEffortDisplay.
 func redactBestEffort(loc string) string {
 	spans := redactRawUserinfoSpans(loc)
-	spans = append(spans, redactRawSecretQueryValueSpans(loc, 0, nil)...)
-	spans = append(spans, redactRawDSNPasswordSpans(loc, 0, nil)...)
+	spans = append(spans, redactKeywordValueSpans(loc, 0, nil)...)
 	return maskSpans(loc, spans)
 }
 
@@ -1142,23 +1172,23 @@ func redactBestEffort(loc string) string {
 func redactBestEffortDisplay(loc string, sentinels []string) string {
 	spans := redactRawUserinfoSpans(loc)
 	if !hasURLScheme(loc) {
-		spans = append(spans, redactRawSecretQueryValueSpans(loc, 0, sentinels)...)
 		pathEnd := strings.IndexAny(loc, "?#")
 		if pathEnd < 0 {
 			pathEnd = len(loc)
 		}
 		base := loc[:pathEnd]
-		dsnStart := 0
-		// A relative path can have an assignment in a directory or
-		// filename. Only treat it as a path if a separator precedes the
-		// first assignment and there are no connection string delimiters.
-		// An @ alone can be part of a directory name. Userinfo with
-		// a password also has a colon. Always check the suffix for secrets.
-		if sep := strings.IndexAny(base, `/\`); sep > 0 &&
-			strings.IndexByte(base, '=') > sep && !strings.ContainsAny(base, ":;&") {
-			dsnStart = pathEnd
+		assignmentStart := 0
+		if sep := strings.IndexAny(base, `/\`); sep > 0 {
+			// Dot-prefixed paths can contain connection string delimiters.
+			// Otherwise require a separator before the first assignment
+			// and no DSN delimiters. In either case scan the query suffix.
+			first := base[:sep]
+			if first == "." || first == ".." ||
+				(strings.IndexByte(base, '=') > sep && !strings.ContainsAny(base, ":;&")) {
+				assignmentStart = pathEnd
+			}
 		}
-		spans = append(spans, redactRawDSNPasswordSpans(loc[dsnStart:], dsnStart, sentinels)...)
+		spans = append(spans, redactKeywordValueSpans(loc[assignmentStart:], assignmentStart, sentinels)...)
 		return maskSpans(loc, spans)
 	}
 
@@ -1173,6 +1203,13 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 		spans = append(spans, urlSecretQueryValueSpans(query, len(beforeQuery)+1, sentinels)...)
 	}
 	return maskSpans(loc, spans)
+}
+
+// redactKeywordValueSpans finds both secret parameters and password
+// assignments in the original text so a mask cannot hide another match.
+func redactKeywordValueSpans(s string, offset int, sentinels []string) [][2]int {
+	spans := redactRawSecretQueryValueSpans(s, offset, sentinels)
+	return append(spans, redactRawDSNPasswordSpans(s, offset, sentinels)...)
 }
 
 // urlSecretQueryValueSpans returns the value span of each secret pair in
