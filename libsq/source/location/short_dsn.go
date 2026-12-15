@@ -25,7 +25,7 @@ func shortDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool
 		drivertype.SQLite, drivertype.DuckDB:
 		return "", false
 	case drivertype.Pg:
-		return renderDSN(loc, scanPostgres(loc), sentinels), true
+		return renderDSN(loc, scanPostgres(loc, sentinels), sentinels), true
 	case drivertype.MSSQL:
 		return shortSQLServer(loc, sentinels), true
 	case drivertype.MySQL, drivertype.None, drivertype.Rqlite, drivertype.ClickHouse,
@@ -56,9 +56,16 @@ func shortSQLServer(loc string, sentinels []string) string {
 
 func renderDSN(loc string, fields []dsnField, sentinels []string) string {
 	if len(fields) == 0 {
+		if isOnlySentinels(strings.TrimSpace(loc), sentinels) {
+			return loc
+		}
 		return "xxxxx"
 	}
-	return maskSpans(loc, candidateSpans(loc, fields, nil, sentinels))
+	var spans [][2]int
+	for _, f := range fields {
+		spans = append(spans, fieldSpans(loc, f, sentinels)...)
+	}
+	return maskSpans(loc, spans)
 }
 
 const pgSpace = " \t\n\r\v\f"
@@ -66,9 +73,21 @@ const pgSpace = " \t\n\r\v\f"
 // scanPostgres follows pgx keyword/value syntax. Only single quotes
 // delimit a quoted value. The next key can start immediately after the
 // closing quote. A backslash escapes the next byte in either form.
-func scanPostgres(loc string) []dsnField {
+func scanPostgres(loc string, sentinels []string) []dsnField {
 	var fields []dsnField
 	for rest := strings.TrimLeft(loc, pgSpace); rest != ""; {
+		// A template can supply a whole group of options. Skip only
+		// standalone placeholders, then parse the remaining fields.
+		if len(sentinels) > 0 {
+			n := strings.IndexAny(rest, pgSpace)
+			if n < 0 {
+				n = len(rest)
+			}
+			if isOnlySentinels(rest[:n], sentinels) {
+				rest = strings.TrimLeft(rest[n:], pgSpace)
+				continue
+			}
+		}
 		key, value, ok := strings.Cut(rest, "=")
 		key = strings.TrimRight(key, pgSpace)
 		if !ok || key == "" || strings.ContainsAny(key, pgSpace) {
@@ -230,7 +249,7 @@ func shortUnknownDSN(loc string, sentinels []string) (string, bool) {
 		return "", false
 	}
 
-	pg := scanPostgres(loc)
+	pg := scanPostgres(loc, sentinels)
 	fields := scanDelimited(loc, keywordSyntax)
 
 	// A lone key can absorb the entire input as its value in either
@@ -258,21 +277,21 @@ func shortUnknownDSN(loc string, sentinels []string) (string, bool) {
 		}
 	}
 
-	spans := candidateSpans(loc, fields, pg, sentinels)
-	spans = append(spans, candidateSpans(loc, pg, fields, sentinels)...)
+	spans := candidateSpans(loc, fields, pg, sentinels, false)
+	spans = append(spans, candidateSpans(loc, pg, fields, sentinels, true)...)
 	if strings.Contains(loc, ";") {
-		// ADO reads single quotes and braces literally. Cover actual
-		// SQL Server password keys even inside a mixed-format label.
-		for _, f := range scanADO(loc) {
-			switch f.key {
-			case "password", "pwd", "change password":
-				spans = append(spans, fieldSpans(loc, f, sentinels)...)
-			}
-		}
+		spans = append(spans, semicolonSpans(loc, sentinels)...)
 	}
 	masked := maskSpans(loc, spans)
-	if len(pg) > 0 || strings.Contains(masked, "://") {
+	if strings.Contains(masked, "://") {
 		return masked, true
+	}
+	// An equals sign on either side of a space can also occur in
+	// a path such as "year=2026/month=12 report=annual.csv".
+	for _, f := range pg {
+		if f.wrapped || isDSNKey(f.key) {
+			return masked, true
+		}
 	}
 	// Preserve historical basename shortening for an unquoted path
 	// such as Server=/tmp/socket. Never split inside a quoted field.
@@ -291,9 +310,34 @@ func (f dsnField) pgPassword() bool {
 	return f.key == "password" || f.key == "sslpassword"
 }
 
+// semicolonSpans covers secrets that a mixed-separator parse can miss.
+func semicolonSpans(loc string, sentinels []string) [][2]int {
+	var spans [][2]int
+	// An unquoted token can include "&key=value". Keep both
+	// interpretations so a quoted value after '&' is covered too.
+	if strings.Contains(loc, "&") {
+		semi := keywordSyntax
+		semi.separators = ";"
+		for _, f := range scanDelimited(loc, semi) {
+			if IsSecretQueryParam(f.key) {
+				spans = append(spans, fieldSpans(loc, f, sentinels)...)
+			}
+		}
+	}
+	// ADO reads single quotes and braces literally. Cover actual
+	// SQL Server password keys even inside a mixed-format label.
+	for _, f := range scanADO(loc) {
+		switch f.key {
+		case "password", "pwd", "change password":
+			spans = append(spans, unknownFieldSpans(loc, f, sentinels)...)
+		}
+	}
+	return spans
+}
+
 // candidateSpans merges two complete parses. A token-like label inside
 // a wrapped value is ordinary text. A driver password always wins.
-func candidateSpans(loc string, fields, other []dsnField, sentinels []string) [][2]int {
+func candidateSpans(loc string, fields, other []dsnField, sentinels []string, postgres bool) [][2]int {
 	var spans [][2]int
 	for _, f := range fields {
 		for len(other) > 0 && other[0].end <= f.start {
@@ -304,13 +348,26 @@ func candidateSpans(loc string, fields, other []dsnField, sentinels []string) []
 			if o.wrapped && (o.start < f.start || o.start == f.start && !f.wrapped) {
 				continue
 			}
-			if !f.wrapped && f.start == o.start && f.end > o.end && IsSecretQueryParam(o.key) {
+			// When both parsers see a token at the same offset, take
+			// its delimited value. Spaces can be part of the token.
+			if postgres && !f.wrapped && f.start == o.start && IsSecretQueryParam(o.key) {
 				continue
 			}
 		}
-		spans = append(spans, fieldSpans(loc, f, sentinels)...)
+		spans = append(spans, unknownFieldSpans(loc, f, sentinels)...)
 	}
 	return spans
+}
+
+// Without a driver, a quote or brace may enclose additional text
+// that a different parser reads as separate fields.
+func unknownFieldSpans(loc string, f dsnField, sentinels []string) [][2]int {
+	if !f.wrapped && IsSecretQueryParam(f.key) {
+		if m := keywordSyntax.wrapper.FindStringIndex(loc[f.start:]); m != nil {
+			f.end = max(f.end, f.start+m[1])
+		}
+	}
+	return fieldSpans(loc, f, sentinels)
 }
 
 // A failed parse alone is insufficient evidence. A filename such as
@@ -339,13 +396,16 @@ func isDSNKey(key string) bool {
 }
 
 func looksLikeDSN(loc string, fields []dsnField) bool {
+	quoted := false
 	for _, f := range fields {
 		if isDSNKey(f.key) {
 			return true
 		}
-		if !f.wrapped && strings.ContainsAny(loc[f.start:f.end], `/\`) {
+		quoted = quoted || f.wrapped
+		if !quoted && strings.ContainsAny(loc[f.start:f.end], `/\`) {
 			// An unquoted directory such as year=2026/ can precede
-			// a filename containing token=.
+			// a filename containing token=. A preceding quoted field
+			// establishes a boundary, so keep looking for DSN keys.
 			return false
 		}
 	}
@@ -366,13 +426,6 @@ func fieldSpans(loc string, f dsnField, sentinels []string) [][2]int {
 		if f.start == f.end || isOnlySentinels(content, sentinels) {
 			return nil
 		}
-		// A space inside a quoted token can introduce a plausible
-		// PostgreSQL field. Cover the entire enclosing token as well.
-		if !f.wrapped {
-			if m := keywordSyntax.wrapper.FindStringIndex(loc[f.start:]); m != nil {
-				f.end = max(f.end, f.start+m[1])
-			}
-		}
 		return [][2]int{{f.start, f.end}}
 	}
 
@@ -383,6 +436,11 @@ func fieldSpans(loc string, f dsnField, sentinels []string) [][2]int {
 			return [][2]int{{start, end}}
 		}
 		spans = append(redactRawUserinfoSpans(content), urlDisplaySpans(content, sentinels)...)
+		// In a connection field, the URL can also carry semicolon-
+		// delimited parameters ahead of its query or fragment.
+		path, _, _ := strings.Cut(content, "?")
+		path, _, _ = strings.Cut(path, "#")
+		spans = append(spans, redactRawSecretQueryValueSpans(path, 0, sentinels)...)
 	case strings.Contains(content, "://"):
 		// JDBC properties use semicolon-separated assignments.
 		spans = append(redactRawUserinfoSpans(content), redactKeywordValueSpans(content, 0, sentinels)...)

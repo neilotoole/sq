@@ -224,8 +224,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
-- [#1963]: Short source locations now preserve quoted connection fields containing slashes or
-  escaped quotes while masking credentials.
+- [#1963]: [`sq ls`](https://sq.io/docs/cmd/ls) now keeps quoted connection fields containing
+  slashes or escaped quotes and masks credentials in embedded connection strings. On Windows,
+  short locations also keep the server name in SQL Server instances such as `db\SQLEXPRESS`.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver

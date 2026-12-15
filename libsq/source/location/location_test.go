@@ -371,6 +371,31 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			want: "Server=db;token=xxxxx;access_token=xxxxx;Database=sq",
 		},
 		{
+			name: "leading token with a space",
+			loc:  "token=abc def;Server=db",
+			want: "token=xxxxx;Server=db",
+		},
+		{
+			name: "leading token containing a space and assignment",
+			loc:  "token=example part=synthetic;Server=db",
+			want: "token=xxxxx;Server=db",
+		},
+		{
+			name: "ampersand assignment inside a semicolon-delimited token",
+			loc:  "Server=db;token=aaa&part=synthetic;Database=sq",
+			want: "Server=db;token=xxxxx;Database=sq",
+		},
+		{
+			name: "quoted token after an ambiguous ampersand",
+			loc:  `Server=db;token=aaa&access_token="synthetic;part=tail";Database=sq`,
+			want: "Server=db;token=xxxxx;Database=sq",
+		},
+		{
+			name: "semicolon inside an ampersand-delimited label",
+			loc:  `Server=db&token=aaa&Application Name="report;preview"&access_token=synthetic`,
+			want: `Server=db&token=xxxxx&Application Name="report;preview"&access_token=xxxxx`,
+		},
+		{
 			name: "space-separated fields with a quoted token",
 			loc:  "host=db.example access_token='synthetic part' dbname=sq",
 			want: "host=db.example access_token=xxxxx dbname=sq",
@@ -447,6 +472,22 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			name: "native MySQL password with slash in a field",
 			loc:  `DSN="reader:synthetic/part@tcp(localhost:3306)/reports"`,
 			want: `DSN="reader:xxxxx@tcp(localhost:3306)/reports"`,
+		},
+		{
+			name: "embedded MySQL email username",
+			loc:  `DSN="alice@example.com:synthetic/part@tcp(db:3306)/reports"`,
+			want: `DSN="alice@example.com:xxxxx@tcp(db:3306)/reports"`,
+		},
+		{
+			name: "token in an embedded URL path",
+			loc:  `URL="https://example.test/report;access_token=synthetic"`,
+			want: `URL="https://example.test/report;access_token=xxxxx"`,
+		},
+		{
+			name:        "embedded URL path and query tokens",
+			loc:         `URL="https://db/report;token=${env:TOKEN}?access_token=synthetic&mode=ro#top"`,
+			want:        `URL="https://db/report;token=${env:TOKEN}?access_token=xxxxx&mode=ro#top"`,
+			wantLiteral: `URL="https://db/report;token=xxxxx?access_token=xxxxx&mode=ro#top"`,
 		},
 		{
 			name: "password in an embedded URL path",
@@ -633,6 +674,16 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			want: "archive;token=summary.csv",
 		},
 		{
+			name: "relative path resembling PostgreSQL fields",
+			loc:  filepath.Join("year=2026", "month=12 report=annual.csv"),
+			want: "month=12 report=annual.csv",
+		},
+		{
+			name: "PostgreSQL socket path",
+			loc:  "host=/tmp/socket dbname=reports password=synthetic",
+			want: "host=/tmp/socket dbname=reports password=xxxxx",
+		},
+		{
 			name: "relative path with semicolon-separated assignments in the directory",
 			loc:  "year=2026;month=12/archive;token=summary.csv",
 			want: "archive;token=summary.csv",
@@ -661,6 +712,11 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			name: "connection field with a path value",
 			loc:  "Setting=custom;Server=/tmp/socket;token=synthetic;Database=sq",
 			want: "socket;token=xxxxx;Database=sq",
+		},
+		{
+			name: "quoted field before an unquoted path and token",
+			loc:  `Application Name="quarterly";Log Path=/var/report;token=synthetic;Server=db`,
+			want: "report;token=xxxxx;Server=db",
 		},
 		{
 			name: "HTTP URL",
@@ -1407,6 +1463,11 @@ func TestRedact_LocationForms(t *testing.T) {
 		loc  string
 		want string
 	}{
+		{
+			name: "MySQL email username",
+			loc:  "alice@example.com:synthetic/part@tcp(db:3306)/reports",
+			want: "alice@example.com:xxxxx@tcp(db:3306)/reports",
+		},
 		{
 			name: "keyword DSN",
 			loc:  "Server=example.test;Password=sample:part/tail@tcp/report;Database=orders",

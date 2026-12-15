@@ -44,6 +44,11 @@ func TestShortForDriver_Password(t *testing.T) {
 			`synthetic"`, `host=db application_name="report password=xxxxx`,
 		},
 		{
+			"pg double quote before database", drivertype.Pg,
+			`host=db password="synthetic dbname=reports application_name=worker"`,
+			`"synthetic`, `host=db password=xxxxx dbname=reports application_name=worker"`,
+		},
+		{
 			"pg escaped whitespace", drivertype.Pg,
 			`host=/tmp/socket password=synthetic\ tail dbname=sq`,
 			"synthetic tail", `host=/tmp/socket password=xxxxx dbname=sq`,
@@ -59,6 +64,16 @@ func TestShortForDriver_Password(t *testing.T) {
 			`synthetic";tail`, `Server=db;App Name="report;Password=preview";Pwd=xxxxx`,
 		},
 		{
+			"ado brace before encryption setting", drivertype.MSSQL,
+			`Server=db;Password={synthetic;Encrypt=disable;App Name=demo};Database=sq`,
+			"{synthetic", `Server=db;Password=xxxxx;Encrypt=disable;App Name=demo};Database=sq`,
+		},
+		{
+			"ado named instance", drivertype.MSSQL,
+			`Server=db\SQLEXPRESS;Password=synthetic;Database=reports`,
+			"synthetic", `Server=db\SQLEXPRESS;Password=xxxxx;Database=reports`,
+		},
+		{
 			"odbc braces", drivertype.MSSQL,
 			`odbc:server=db;App Name={report;Password=preview};Password={synthetic}};tail}`,
 			"synthetic};tail", `odbc:server=db;App Name={report;Password=preview};Password=xxxxx`,
@@ -67,6 +82,11 @@ func TestShortForDriver_Password(t *testing.T) {
 			"mysql slash", drivertype.MySQL,
 			`reader:synthetic/part@tcp(localhost:3306)/reports?token=hidden`,
 			"synthetic/part", `reader:xxxxx@tcp(localhost:3306)/reports?token=xxxxx`,
+		},
+		{
+			"mysql email username", drivertype.MySQL,
+			`alice@example.com:synthetic/part@tcp(db:3306)/reports`,
+			"synthetic/part", `alice@example.com:xxxxx@tcp(db:3306)/reports`,
 		},
 		{
 			"mysql keyword username", drivertype.MySQL,
@@ -101,6 +121,45 @@ func TestShortForDriver_Password(t *testing.T) {
 				require.Equal(t, tc.want, location.ShortForDriver(tc.loc, tc.typ, literal))
 				require.NotContains(t, location.ShortForDriver(tc.loc, drivertype.None, literal), "synthetic")
 			}
+		})
+	}
+}
+
+func TestShortForDriver_Template(t *testing.T) {
+	tests := []struct {
+		name      string
+		typ       drivertype.Type
+		loc, want string
+	}{
+		{
+			"pg leading fragment", drivertype.Pg,
+			`${env:PG_DSN} sslmode=disable`, `${env:PG_DSN} sslmode=disable`,
+		},
+		{
+			"pg trailing fragment", drivertype.Pg,
+			`host=${env:PGHOST} ${env:PGOPTS}`, `host=${env:PGHOST} ${env:PGOPTS}`,
+		},
+		{
+			"pg fragment before password", drivertype.Pg,
+			`host=db ${env:PGOPTS} password=synthetic`, `host=db ${env:PGOPTS} password=xxxxx`,
+		},
+		{
+			"pg URL with query", drivertype.Pg,
+			`${env:DATABASE_URL}?sslmode=require&password=synthetic`,
+			`${env:DATABASE_URL}?sslmode=require&password=xxxxx`,
+		},
+		{
+			"odbc fragment", drivertype.MSSQL,
+			`odbc:${env:ODBC_DSN}`, `odbc:${env:ODBC_DSN}`,
+		},
+		{
+			"odbc fragment before password", drivertype.MSSQL,
+			`odbc:${env:ODBC_DSN};Password=synthetic`, `odbc:${env:ODBC_DSN};Password=xxxxx`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, location.ShortForDriver(tc.loc, tc.typ, false))
 		})
 	}
 }

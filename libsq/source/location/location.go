@@ -214,7 +214,7 @@ func hasIPv6Host(authority string) bool {
 // A URL with ambiguous userinfo is masked in full.
 //
 // Locations consisting of a ${scheme:path} placeholder are returned
-// verbatim — they aren't filesystem paths or URLs and must not be run
+// verbatim. They aren't filesystem paths or URLs and must not be run
 // through filepath.Base/dburl.Parse (which would, for example, slice
 // ${file:/abs/path/pg.dsn} down to "pg.dsn}").
 //
@@ -244,8 +244,10 @@ func ShortForDriver(loc string, typ drivertype.Type, literal bool) string {
 		return short(loc, typ, nil)
 	}
 	return withPlaceholdersPreserved(loc, func(s string, sentinels []string) string {
-		if isOnlySentinels(s, sentinels) {
-			return s
+		// A placeholder can supply the URL while the template adds
+		// literal query parameters.
+		if base, _, _ := strings.Cut(s, "?"); isOnlySentinels(base, sentinels) {
+			return maskSecretQueryParams(s, sentinels)
 		}
 		return short(s, typ, sentinels)
 	})
@@ -1092,8 +1094,10 @@ func mysqlDSNBounds(loc string) (colon, at, dbStart int, ok bool) {
 	if at < 0 || !mysqlDSNTransport.MatchString(addr[at+1:]) {
 		return 0, 0, 0, false
 	}
+	// The username itself may be an email address. Only the final
+	// '@' before the transport separates userinfo from the address.
 	user, password, ok := strings.Cut(addr[:at], ":")
-	if !ok || password == "" || strings.ContainsAny(user, "/?#@") {
+	if !ok || password == "" || strings.ContainsAny(user, "/?#") {
 		return 0, 0, 0, false
 	}
 	// A drive root can also be a one-letter username and a slash-leading
