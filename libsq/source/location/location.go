@@ -361,36 +361,74 @@ func short(loc string, sentinels []string) string {
 	return sb.String()
 }
 
+const keywordDSNWord = `[a-zA-Z_][a-zA-Z0-9_.-]*`
+
 // keywordDSNKey matches a field's key, including names such as "Application Name".
-var keywordDSNKey = regexp.MustCompile(`^\s*([a-zA-Z_][a-zA-Z0-9_.-]*(?:[ \t]+[a-zA-Z0-9_.-]+)*)\s*=\s*`)
+var keywordDSNKey = regexp.MustCompile(`^\s*(` + keywordDSNWord + `(?:[ \t]+[a-zA-Z0-9_.-]+)*)\s*=\s*`)
 
 // keywordDSNWrappedValue matches quoted and braced values, which can contain
-// field separators.
-const keywordDSNWrappedValue = `(?:'(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:}}|[^}])*\})`
+// field separators. A literal ${scheme:path} inside braces consumes its own
+// closing brace before the scanner considers escaped braces.
+const keywordDSNWrappedValue = `(?:'(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:\$\{[a-z][a-z0-9]*:[^}]+\}|}}|[^}])*\})`
+
+const keywordDSNWhitespace = " \t\r\n\f"
 
 var (
 	keywordDSNValuePrefix = regexp.MustCompile(`^` + keywordDSNWrappedValue)
 	keywordDSNSeparators  = regexp.MustCompile(`=\s*` + keywordDSNWrappedValue + `|[;&]`)
+	keywordDSNSingleKey   = regexp.MustCompile(`^\s*` + keywordDSNWord + `\s*=`)
 )
+
+// keywordDSNValueEnd returns the end of a field value and of its wrapped prefix, if any.
+func keywordDSNValueEnd(s, separators string) (end, wrappedEnd int) {
+	if wrapped := keywordDSNValuePrefix.FindStringIndex(s); wrapped != nil {
+		wrappedEnd = wrapped[1]
+	}
+	for offset := wrappedEnd; offset < len(s); {
+		i := strings.IndexAny(s[offset:], separators)
+		if i < 0 {
+			break
+		}
+		end = offset + i
+		if separators != "&" || keywordDSNKey.MatchString(s[end+1:]) {
+			return end, wrappedEnd
+		}
+		offset = end + 1
+	}
+	return len(s), wrappedEnd
+}
+
+// keywordDSNDelimiter selects the field separator from outside wrapped values.
+func keywordDSNDelimiter(loc string, firstValue int) string {
+	spaceEnd, _ := keywordDSNValueEnd(loc[firstValue:], keywordDSNWhitespace)
+	spaceEnd += firstValue
+	spaceAssignment := keywordDSNKey.MatchString(loc[spaceEnd:])
+	separators := keywordDSNWhitespace
+	for _, m := range keywordDSNSeparators.FindAllStringIndex(loc, -1) {
+		switch loc[m[0]] {
+		case ';':
+			return ";"
+		case '&':
+			next := loc[m[1]:]
+			// After a space-separated field, require a single-word key so
+			// the ampersand in "R&D token=..." stays inside R&D.
+			if keywordDSNKey.MatchString(next) &&
+				(!spaceAssignment || m[0] < spaceEnd || keywordDSNSingleKey.MatchString(next)) {
+				separators = "&"
+			}
+		}
+	}
+	return separators
+}
 
 // maskShortDSNTokens masks token assignments in keyword connection strings.
 func maskShortDSNTokens(loc string, sentinels []string) string {
-	if !keywordDSNKey.MatchString(loc) {
+	firstKey := keywordDSNKey.FindStringIndex(loc)
+	if firstKey == nil {
 		return loc
 	}
-	// Semicolon- and ampersand-delimited values can contain unquoted spaces.
-	const whitespace = " \t\r\n\f"
-	separators := whitespace
-	for _, m := range keywordDSNSeparators.FindAllStringIndex(loc, -1) {
-		if loc[m[0]] == ';' {
-			separators = ";"
-			break
-		}
-		if loc[m[0]] == '&' {
-			separators = "&"
-		}
-	}
-
+	separators := keywordDSNDelimiter(loc, firstKey[1])
+	pathCandidate := true
 	var spans [][2]int
 	for rest := loc; rest != ""; {
 		m := keywordDSNKey.FindStringSubmatchIndex(rest)
@@ -399,17 +437,11 @@ func maskShortDSNTokens(loc string, sentinels []string) string {
 		}
 		key := strings.ToLower(rest[m[2]:m[3]])
 		tail := rest[m[1]:]
-		wrappedEnd := 0
-		if wrapped := keywordDSNValuePrefix.FindStringIndex(tail); wrapped != nil {
-			wrappedEnd = wrapped[1]
-		}
-		end := len(tail)
-		if i := strings.IndexAny(tail[wrappedEnd:], separators); i >= 0 {
-			end = wrappedEnd + i
-		}
-		value := strings.TrimRight(tail[:end], whitespace)
-		if rest == loc && wrappedEnd == 0 && strings.ContainsAny(value, `/\`) && !isKeywordDSNPathKey(key) {
-			// A path such as year=2026/archive can start with an assignment.
+		end, wrappedEnd := keywordDSNValueEnd(tail, separators)
+		value := strings.TrimRight(tail[:end], keywordDSNWhitespace)
+		pathCandidate = pathCandidate && wrappedEnd == 0 && !isKeywordDSNPathKey(key)
+		if pathCandidate && strings.ContainsAny(value, `/\`) {
+			// Directories can contain several assignments before the slash.
 			return loc
 		}
 		content := value
@@ -420,7 +452,7 @@ func maskShortDSNTokens(loc string, sentinels []string) string {
 			start := len(loc) - len(tail)
 			spans = append(spans, [2]int{start, start + len(value)})
 		}
-		rest = strings.TrimLeft(tail[end:], separators+whitespace)
+		rest = strings.TrimLeft(tail[end:], separators+keywordDSNWhitespace)
 	}
 	return maskSpans(loc, spans)
 }
