@@ -389,21 +389,31 @@ func errBinaryFormatToTerminal(fm format.Format, fileOutputSet, stdoutIsTerminal
 // resolveSource looks up the handle, active source or piped input for execution.
 func (req inspectRequest) resolveSource(ctx context.Context, ru *run.Run) (*source.Source, error) {
 	coll := ru.Config.Collection
-	if req.handle != "" {
-		return coll.Get(req.handle)
+
+	// Piped data is the @stdin source, and the active source, whether or not
+	// an argument is given, as for the query command. Previously inspect
+	// read stdin only without an argument, so @stdin couldn't be named
+	// ("unknown source @stdin"), and with an argument the piped data, and
+	// --ingest.driver with it, were silently ignored. See #1709.
+	stdinSrc, err := checkStdinSource(ctx, ru)
+	if err != nil {
+		return nil, err
 	}
-	if req.table == "" {
-		// With no arguments, piped input takes precedence over the active source.
-		src, err := checkStdinSource(ctx, ru)
-		if err != nil {
+	if stdinSrc != nil {
+		if err = coll.Add(stdinSrc); err != nil {
 			return nil, err
 		}
-		if src != nil {
-			if err = coll.Add(src); err != nil {
-				return nil, err
-			}
-			return coll.SetActive(src.Handle, false)
+		// Set the stdin pipe data source as the active source,
+		// as it's commonly the only data source the user is acting upon.
+		if _, err = coll.SetActive(stdinSrc.Handle, false); err != nil {
+			return nil, err
 		}
+	}
+
+	// An argument such as @sakila or @sakila.actor names the source; one such
+	// as .actor uses the active source, which is @stdin when data is piped in.
+	if req.handle != "" {
+		return coll.Get(req.handle)
 	}
 
 	src := coll.Active()
