@@ -599,6 +599,22 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 // There's special handling for a SQLite db on stdin: the input is copied to
 // a temp file, and a Source returned with handle @stdin, but with the location
 // set to the temp file path.
+// readsStdin reports whether the driver of type typ can read piped input:
+// a document driver, which ingests it, or SQLite or DuckDB, whose database
+// file checkStdinSource copies to a temp file. A client/server driver reads
+// from a server, not from stdin: with --ingest.driver postgres, piped input
+// failed as "cannot parse `@stdin`: failed to parse as keyword/value" (#1709).
+func readsStdin(reg *driver.Registry, typ drivertype.Type) bool {
+	if typ == drivertype.SQLite || typ == drivertype.DuckDB {
+		return true
+	}
+	drvr, err := reg.DriverFor(typ)
+	if err != nil {
+		return false
+	}
+	return !drvr.DriverMetadata().IsSQL
+}
+
 func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) {
 	f := ru.Stdin
 	fi, err := f.Stat()
@@ -626,6 +642,12 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 		typ = drivertype.Type(val)
 		if ru.DriverRegistry.ProviderFor(typ) == nil {
 			return nil, errz.Errorf("unknown driver type: %s", typ)
+		}
+		if !readsStdin(ru.DriverRegistry, typ) {
+			return nil, errz.Errorf(
+				"--%s: driver {%s} can't read piped input: use a document driver such as csv or json, or %s or %s",
+				flag.IngestDriver, typ, drivertype.SQLite, drivertype.DuckDB,
+			)
 		}
 	}
 
