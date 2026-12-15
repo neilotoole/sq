@@ -237,6 +237,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   short locations also keep the server name in SQL Server instances such as `db\SQLEXPRESS`.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
+- [#1809]: `sq sql --readonly` with data piped on stdin, and no `--src`, failed when the
+  configured active source conflicted with `--readonly`, such as a DuckDB source with
+  `access_mode=READ_WRITE`. The query runs against the piped data, so it now succeeds.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
   without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
   "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
@@ -2777,6 +2780,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1797]: https://github.com/neilotoole/sq/issues/1797
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
+[#1809]: https://github.com/neilotoole/sq/issues/1809
 [#1814]: https://github.com/neilotoole/sq/issues/1814
 [#1815]: https://github.com/neilotoole/sq/pull/1815
 [#1816]: https://github.com/neilotoole/sq/issues/1816

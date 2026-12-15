@@ -26,17 +26,36 @@ import (
 )
 
 // peekActiveSrc returns the source that determineSources will resolve as
-// active, without opening any connection or mutating the collection.
-// Returns nil if neither --src nor the collection's active source yields
-// a known handle, or if the flag-named handle doesn't exist. Intended
+// active, without opening any connection, reading stdin or mutating the
+// collection. Returns nil if neither --src nor the collection's active source
+// yields a known handle, or if the flag-named handle doesn't exist. Also
+// returns nil if --src isn't given and stdin has input: determineSources then
+// makes @stdin the active source, which isn't in the collection yet. Intended
 // for preflight checks (e.g. --readonly + URL access_mode conflict
 // detection) that must run before any pre-open inside determineSources.
-func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
-	if h, _ := cmd.Flags().GetString(flag.ActiveSrc); h != "" {
+// Stdin is checked again when determineSources reads it, so a caller that
+// needs to know the active source for sure checks it again after that.
+func peekActiveSrc(ru *run.Run) *source.Source {
+	coll := ru.Config.Collection
+	if cmdFlagChanged(ru.Cmd, flag.ActiveSrc) {
+		h, _ := ru.Cmd.Flags().GetString(flag.ActiveSrc)
 		s, _ := coll.Get(h)
 		return s
 	}
+	if ru.Stdin != nil {
+		// On a stat error, peek at the configured source, as before.
+		// checkStdinSource reports the error, if nothing fails first.
+		if fi, err := ru.Stdin.Stat(); err == nil && stdinHasInput(fi) {
+			return nil
+		}
+	}
 	return coll.Active()
+}
+
+// stdinHasInput reports whether fi, the stat of stdin, shows piped or
+// redirected input. checkStdinSource reads stdin as a source only if so.
+func stdinHasInput(fi os.FileInfo) bool {
+	return os.ModeNamedPipe&fi.Mode() > 0 || fi.Size() > 0
 }
 
 // checkWritable returns a driver.FeatureUnavailableError if the
@@ -562,8 +581,9 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 
 // checkStdinSource checks if there's stdin data (on pipe/redirect). If there
 // is, that pipe is inspected, and if it has recognizable input, a new source
-// instance with handle @stdin is constructed and returned. If the pipe has no
-// data (size is zero), then (nil,nil) is returned.
+// instance with handle @stdin is constructed and returned. If stdin is neither
+// a pipe nor a redirect of a non-empty file (see stdinHasInput), then
+// (nil,nil) is returned. An empty pipe is read, and fails type detection.
 //
 // There's special handling for a SQLite db on stdin: the input is copied to
 // a temp file, and a Source returned with handle @stdin, but with the location
@@ -578,13 +598,13 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 	mode := fi.Mode()
 	log := lg.FromContext(ctx).With(lga.File, fi.Name(), lga.Size, fi.Size(), "mode", mode.String())
 	switch {
-	case os.ModeNamedPipe&mode > 0:
-		log.Info("Detected stdin pipe via os.ModeNamedPipe")
-	case fi.Size() > 0:
-		log.Info("Detected stdin redirect via size > 0")
-	default:
+	case !stdinHasInput(fi):
 		log.Info("No stdin data detected")
 		return nil, nil //nolint:nilnil
+	case os.ModeNamedPipe&mode > 0:
+		log.Info("Detected stdin pipe via os.ModeNamedPipe")
+	default:
+		log.Info("Detected stdin redirect via size > 0")
 	}
 
 	// If we got this far, we have input from pipe or redirect.
