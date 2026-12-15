@@ -73,6 +73,13 @@ scoops:
     homepage: "https://sq.io"
     description: "sq data wrangler"
     license: MIT
+    post_install:
+      - "Write-Host"
+      - "Write-Host 'The neilotoole/sq Scoop bucket will stop receiving updates.' -ForegroundColor Yellow"
+      - "Write-Host 'When Scoop finishes, run these commands to switch to the main bucket.'"
+      - "Write-Host '  scoop uninstall sq'"
+      - "Write-Host '  scoop bucket rm sq'"
+      - "Write-Host '  scoop install sq'"
     commit_author:
       name: neilotoole
       email: neilotoole@apache.org
