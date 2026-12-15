@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -343,6 +344,8 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		case pprofile.OptMode.Key():
 			// REVISIT: We really need a generic mechanism for this.
 			return pprofile.Modes(), cobra.ShellCompDirectiveNoFileComp
+		case mysql.OptTinyint1As.Key():
+			a = mysql.Tinyint1AsValues()
 		}
 
 	case LogLevelOpt:

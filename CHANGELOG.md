@@ -789,6 +789,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   log, with the level from config used instead.
 - [#1790]: `sq db exec` logged connection strings and SQL when running or printing the `psql`
   command. Those log entries now show only the tool name.
+- [#1791]: SLQ queries using [`--arg`](https://sq.io/docs/query#predefined-variables) wrote argument
+  values to the log in rendered SQL. Log entries for these queries now omit the rendered SQL and
+  command error details. If a query fails to start, sq still prints the driver error to stderr
+  but no longer appends the rendered SQL. `--render-sql` still prints the complete SQL.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2719,6 +2723,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1790]: https://github.com/neilotoole/sq/issues/1790
+[#1791]: https://github.com/neilotoole/sq/issues/1791
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805

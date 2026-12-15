@@ -12,6 +12,8 @@ columns:
   primary_key: true
   base_type: smallint
   column_type: smallint unsigned
+  type_params:
+    unsigned: true
   kind: int
   nullable: false
   auto_increment: true
@@ -20,6 +22,8 @@ columns:
   primary_key: false
   base_type: varchar
   column_type: varchar(45)
+  type_params:
+    length: 45
   kind: text
   nullable: false
   collation: utf8mb4_0900_ai_ci
@@ -28,6 +32,8 @@ columns:
   primary_key: false
   base_type: varchar
   column_type: varchar(45)
+  type_params:
+    length: 45
   kind: text
   nullable: false
   collation: utf8mb4_0900_ai_ci
