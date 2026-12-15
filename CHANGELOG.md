@@ -241,6 +241,11 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously
   worked with `NO_BACKSLASH_ESCAPES` can now fail with error 1064 (see [#1915]).
+- [#1746]: On MySQL and MariaDB, a source whose location names no database, such as
+  `mysql://sakila:p_ssW0rd@localhost:3306/`, failed in `sq inspect`: `--catalogs` with
+  `sql: no rows in result set`, and `--overview` and `--schemata` with
+  `converting NULL to string is unsupported`. With no database selected, the source now has no
+  current schema, its catalog is `def`, and `sq inspect` lists the server's schemas.
 - [#1893]: Restored source and schema suggestions after `--arg NAME VALUE`,
   including when the value began with a dash. Fixed command routing for grouped
   short flags such as `-Mo out`. [`sq help`](https://sq.io/docs/cmd/help) accepted
@@ -2717,6 +2722,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1711]: https://github.com/neilotoole/sq/issues/1711
 [#1736]: https://github.com/neilotoole/sq/issues/1736
 [#1740]: https://github.com/neilotoole/sq/pull/1740
+[#1746]: https://github.com/neilotoole/sq/issues/1746
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758

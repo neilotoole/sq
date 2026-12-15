@@ -3,6 +3,7 @@ package mysql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -227,14 +228,16 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 	return nil
 }
 
-// CurrentSchema implements driver.SQLDriver.
+// CurrentSchema implements driver.SQLDriver. It returns the empty string when
+// no database is selected, as for a location that names none, such as
+// mysql://user@localhost:3306/: DATABASE() is then NULL.
 func (d *driveri) CurrentSchema(ctx context.Context, db sqlz.DB) (string, error) {
-	var name string
+	var name sql.NullString
 	if err := db.QueryRowContext(ctx, `SELECT DATABASE()`).Scan(&name); err != nil {
 		return "", errw(err)
 	}
 
-	return name, nil
+	return name.String, nil
 }
 
 // ListSchemas implements driver.SQLDriver.
@@ -317,11 +320,16 @@ ORDER BY SCHEMA_NAME`
 
 // CurrentCatalog implements driver.SQLDriver. Although MySQL doesn't really
 // support catalogs, we return the value found in INFORMATION_SCHEMA.SCHEMATA,
-// i.e. "def".
+// i.e. "def". When no database is selected, as for a location that names
+// none, the lookup by the current database finds no row, and "def", the only
+// catalog name MySQL and MariaDB use, is returned.
 func (d *driveri) CurrentCatalog(ctx context.Context, db sqlz.DB) (string, error) {
 	var catalog string
-
-	if err := db.QueryRowContext(ctx, selectCatalog).Scan(&catalog); err != nil {
+	err := db.QueryRowContext(ctx, selectCatalog).Scan(&catalog)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return catalogDef, nil
+	case err != nil:
 		return "", errw(err)
 	}
 	return catalog, nil
@@ -379,7 +387,7 @@ func (d *driveri) ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error
 // CatalogExists implements driver.SQLDriver. It returns true if catalog is "def",
 // and false otherwise, nothing that MySQL doesn't really support catalogs.
 func (d *driveri) CatalogExists(_ context.Context, _ sqlz.DB, catalog string) (bool, error) {
-	return catalog == "def", nil
+	return catalog == catalogDef, nil
 }
 
 // AlterTableRename implements driver.SQLDriver.
@@ -796,6 +804,10 @@ func doRetry(ctx context.Context, fn func() error) error {
 func tblfmt[T string | tablefq.T](tbl T) string {
 	return tablefq.Format(tbl, stringz.BacktickQuote)
 }
+
+// catalogDef is the only catalog name that MySQL and MariaDB use: the value
+// of INFORMATION_SCHEMA.SCHEMATA.CATALOG_NAME for every schema.
+const catalogDef = "def"
 
 const selectCatalog = `SELECT CATALOG_NAME FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = DATABASE() LIMIT 1`
 
