@@ -5,13 +5,16 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/go-sql-driver/mysql"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 func nullInt(n int64) sql.NullInt64 { return sql.NullInt64{Int64: n, Valid: true} }
@@ -272,8 +275,61 @@ func TestColumnDefault(t *testing.T) {
 			name: "mariadb_10_2_7_no_default_nullable", dataType: "varchar", def: nullStr("NULL"),
 			srv: serverVersion{semver: "v10.2.7", mariaDB: true},
 		},
-		// With the version unknown, the server is taken to be MySQL.
-		{name: "unknown_version", dataType: "varchar", def: nullStr("NULL"), srv: serverVersion{}, want: "'NULL'"},
+		// With the version unknown, the catalog's value is reported as is.
+		{name: "unknown_version", dataType: "varchar", def: nullStr("NULL"), srv: serverVersion{}, want: "NULL"},
+		{
+			name: "unknown_version_mariadb_string", dataType: "varchar", def: nullStr("'a'"),
+			srv: serverVersion{}, want: "'a'",
+		},
+		{name: "unknown_version_hex", dataType: "varbinary", def: nullStr("0x61"), srv: serverVersion{}, want: "0x61"},
+		{
+			name: "unknown_version_expr", dataType: "varchar", def: nullStr(`_utf8mb4\'a\'`), extra: gen,
+			srv: serverVersion{}, want: `_utf8mb4\'a\'`,
+		},
+		// MySQL 8.4 and 9 present an expression default's bytes as Latin-1
+		// characters: the expression's é (C3 A9) is stored as Ã© (C3 83 C2 A9).
+		{
+			name: "mysql_expr_cafe", dataType: "varchar", extra: gen, srv: my,
+			def: nullStr("_utf8mb4\\'caf\u00c3\u00a9\\'"), want: "(_utf8mb4'café')",
+		},
+		{
+			name: "mysql_expr_concat", dataType: "varchar", extra: gen, srv: my,
+			def:  nullStr(latin1Text("concat(_utf8mb4\\'café\\',_utf8mb4\\'日本\\')")),
+			want: "(concat(_utf8mb4'café',_utf8mb4'日本'))",
+		},
+		{
+			name: "mysql_expr_lemon", dataType: "varchar", extra: gen, srv: my,
+			def: nullStr(latin1Text("_utf8mb4\\'a🍋b\\'")), want: "(_utf8mb4'a🍋b')",
+		},
+		{
+			name: "mysql_expr_question_mark", dataType: "varchar", extra: gen, srv: my,
+			def: nullStr("_utf8mb4\\'a?b\\'"), want: "(_utf8mb4'a?b')",
+		},
+		// _latin1'café' from a utf8mb4 connection: the literal's bytes are
+		// C3 A9, which are Ã© in Latin-1.
+		{
+			name: "mysql_expr_latin1_intro", dataType: "varchar", extra: gen, srv: my,
+			def: nullStr(latin1Text("_latin1\\'café\\'")), want: "(_latin1'café')",
+		},
+		// ('café') from a latin1 connection: the literal's byte E9 isn't
+		// UTF-8, so it's written as hex.
+		{
+			name: "mysql_expr_latin1_conn", dataType: "varchar", extra: gen, srv: my,
+			def: nullStr("_latin1\\'caf\u00e9\\'"), want: "(_latin1 X'636166E9')",
+		},
+		// A catalog that didn't re-encode the expression: 日 can't be a byte.
+		{
+			name: "mysql_expr_not_reencoded", dataType: "varchar", extra: gen, srv: my,
+			def: nullStr("_utf8mb4\\'日本\\'"), want: "(_utf8mb4'日本')",
+		},
+		// Reversed, é would be the byte E9, which isn't UTF-8 in a _utf8mb4
+		// literal, so the catalog's text is kept.
+		{
+			name: "mysql_expr_not_reencoded_latin", dataType: "varchar", extra: gen, srv: my,
+			def: nullStr("_utf8mb4\\'café\\'"), want: "(_utf8mb4'café')",
+		},
+		{name: "mysql_literal_cafe", dataType: "varchar", def: nullStr("café"), srv: my, want: "'café'"},
+		{name: "mysql_literal_nihon", dataType: "varchar", def: nullStr("日本"), srv: my, want: "'日本'"},
 	}
 
 	for _, tc := range testCases {
@@ -352,11 +408,93 @@ func TestTinyInt1Bool(t *testing.T) {
 	}
 }
 
-// TestBinaryDefaultBytes checks the default bytes binaryDefaultBytes reads
-// from SHOW CREATE TABLE output, as MySQL 8.4 and 9 write it. It needs no
-// database.
-func TestBinaryDefaultBytes(t *testing.T) {
-	const showCreate = "CREATE TABLE `pb` (\n" +
+// latin1Text returns s with each of its bytes written as the Latin-1
+// character with that code, as MySQL 8.4 and 9 present an expression
+// default's bytes in information_schema (see catalogExpr).
+func latin1Text(s string) string {
+	r := make([]rune, len(s))
+	for i := 0; i < len(s); i++ {
+		r[i] = rune(s[i])
+	}
+	return string(r)
+}
+
+// TestExprFromBytes checks how exprFromBytes writes an expression default's
+// bytes as text. It needs no database.
+func TestExprFromBytes(t *testing.T) {
+	testCases := []struct {
+		name, in, want string
+		wantOK         bool
+	}{
+		{name: "ascii", in: "uuid()", want: "uuid()", wantOK: true},
+		{name: "utf8", in: "_utf8mb4'a🍋b'", want: "_utf8mb4'a🍋b'", wantOK: true},
+		{name: "latin1", in: "_latin1'caf\xe9'", want: "_latin1 X'636166E9'", wantOK: true},
+		{
+			name: "latin1_escapes", in: `concat(_latin1'\'\\` + "\xe9', _utf8mb4'é')",
+			want: "concat(_latin1 X'275CE9', _utf8mb4'é')", wantOK: true,
+		},
+		{name: "binary", in: "_binary'\xff'", want: "_binary X'FF'", wantOK: true},
+		{name: "utf8_invalid", in: "_utf8mb4'caf\xe9'"},
+		{name: "no_introducer", in: "'caf\xe9'"},
+		{name: "outside_literal", in: "caf\xe9"},
+		{name: "identifier", in: "`caf\xe9`"},
+		{name: "unterminated", in: "_latin1'caf\xe9"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := exprFromBytes(tc.in)
+			require.Equal(t, tc.wantOK, ok)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestNeedsShowCreateDefault checks which columns' defaults the loaders read
+// from SHOW CREATE TABLE. It needs no database.
+func TestNeedsShowCreateDefault(t *testing.T) {
+	my := serverVersion{semver: "v8.4.13"}
+	my57 := serverVersion{semver: "v5.7.44"}
+	maria := serverVersion{semver: "v12.3.4", mariaDB: true}
+	const gen = "DEFAULT_GENERATED"
+	testCases := []struct {
+		name, dataType, extra string
+		def                   sql.NullString
+		srv                   serverVersion
+		want                  bool
+	}{
+		{name: "varbinary", dataType: "varbinary", def: nullStr("0x61"), srv: my, want: true},
+		{name: "binary", dataType: "binary", def: nullStr("0x"), srv: my, want: true},
+		{name: "varbinary_no_default", dataType: "varbinary", srv: my},
+		{name: "varbinary_expr", dataType: "varbinary", def: nullStr("uuid()"), extra: gen, srv: my},
+		{name: "varchar_question_mark", dataType: "varchar", def: nullStr("a?b"), srv: my, want: true},
+		{name: "char_question_mark", dataType: "char", def: nullStr("?"), srv: my, want: true},
+		{name: "enum_question_mark", dataType: "enum", def: nullStr("a?"), srv: my, want: true},
+		{name: "varchar", dataType: "varchar", def: nullStr("café"), srv: my},
+		{name: "varchar_expr", dataType: "varchar", def: nullStr("_utf8mb4\\'a?\\'"), extra: gen, srv: my},
+		{name: "int", dataType: "int", def: nullStr("7"), srv: my},
+		{name: "mysql57", dataType: "varchar", def: nullStr("a?b"), srv: my57},
+		{name: "mysql57_binary", dataType: "varbinary", def: nullStr("a"), srv: my57},
+		{name: "mariadb", dataType: "varchar", def: nullStr("'a?b'"), srv: maria},
+		{name: "unknown_version", dataType: "varbinary", def: nullStr("0x61")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &colTypeMeta{dataType: tc.dataType, colDefault: tc.def, extra: tc.extra}
+			require.Equal(t, tc.want, needsShowCreateDefault(m, tc.srv))
+		})
+	}
+}
+
+// showCreateDefault returns the bytes of column col's literal default in
+// showCreate, as setExactDefaults reads them.
+func showCreateDefault(showCreate, col string) (b []byte, isHex, ok bool) {
+	return literalDefault(showCreateColumnDefs(showCreate)[col])
+}
+
+// TestShowCreateDefault checks the default bytes read from SHOW CREATE TABLE
+// output, as MySQL 8.4 and 9 write it. It needs no database.
+func TestShowCreateDefault(t *testing.T) {
+	const showCreate = "CREATE TABLE `p(\nb` (\n" +
 		"  `a` binary(4) NOT NULL DEFAULT 'a\\0b\\0',\n" +
 		"  `b` varbinary(5) DEFAULT '\\0a',\n" +
 		"  `c` varbinary(5) DEFAULT '',\n" +
@@ -365,48 +503,164 @@ func TestBinaryDefaultBytes(t *testing.T) {
 		"  `f` varbinary(8) DEFAULT 'it''s' COMMENT 'DEFAULT ''x''',\n" +
 		"  `g` binary(2) DEFAULT NULL,\n" +
 		"  `h` varbinary(4) DEFAULT 'x' /*!80023 INVISIBLE */,\n" +
-		"  `we``ird` varbinary(4) DEFAULT 'w'\n" +
+		"  `we``ird` varbinary(4) DEFAULT 'w',\n" +
+		"  `a\nb` varbinary(4) DEFAULT 0x610062,\n" +
+		"  `a` varbinary(4) DEFAULT 'dup',\n" +
+		"  `s` varchar(10) DEFAULT 0x61F09F8D8B62,\n" +
+		"  `t` varchar(10) DEFAULT 'a?b',\n" +
+		"  `u` enum('x DEFAULT ''y''','a?') CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT 'a?',\n" +
+		"  PRIMARY KEY (`a`)\n" +
 		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
 
 	testCases := []struct {
-		col    string
-		want   []byte
-		wantOK bool
+		col           string
+		want          []byte
+		wantHex, isOK bool
 	}{
-		{"a", []byte("a\x00b\x00"), true},
-		{"b", []byte("\x00a"), true},
-		{"c", nil, true},
-		{"d", []byte{0xff, 0x00, 0x27}, true},
-		{"e", []byte("\\\n\r\x1a"), true},
-		{"f", []byte("it's"), true},
-		{"g", nil, false},
-		{"h", []byte("x"), true},
-		{"we`ird", []byte("w"), true},
-		{"missing", nil, false},
+		{col: "a", want: []byte("a\x00b\x00"), isOK: true},
+		{col: "b", want: []byte("\x00a"), isOK: true},
+		{col: "c", want: nil, isOK: true},
+		{col: "d", want: []byte{0xff, 0x00, 0x27}, wantHex: true, isOK: true},
+		{col: "e", want: []byte("\\\n\r\x1a"), isOK: true},
+		{col: "f", want: []byte("it's"), isOK: true},
+		{col: "g"},
+		{col: "h", want: []byte("x"), isOK: true},
+		{col: "we`ird", want: []byte("w"), isOK: true},
+		{col: "a\nb", want: []byte("a\x00b"), wantHex: true, isOK: true},
+		{col: "s", want: []byte("a🍋b"), wantHex: true, isOK: true},
+		{col: "t", want: []byte("a?b"), isOK: true},
+		{col: "u", want: []byte("a?"), isOK: true},
+		{col: "missing"},
+		{col: "p(\nb"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.col, func(t *testing.T) {
-			got, ok := binaryDefaultBytes(showCreate, tc.col)
-			require.Equal(t, tc.wantOK, ok)
+			got, isHex, ok := showCreateDefault(showCreate, tc.col)
+			require.Equal(t, tc.isOK, ok)
+			require.Equal(t, tc.wantHex, isHex)
 			require.Equal(t, string(tc.want), string(got))
 		})
 	}
 }
 
-// TestBinaryDefaultBytes_quoting checks that binaryDefaultBytes finds a
-// column whose name SHOW CREATE TABLE writes in double quotes (the ANSI_QUOTES
-// sql_mode) or bare (sql_quote_show_create off). It needs no database.
-func TestBinaryDefaultBytes_quoting(t *testing.T) {
+// TestShowCreateDefault_quoting checks that a column is found whose name
+// SHOW CREATE TABLE writes in double quotes (the ANSI_QUOTES sql_mode) or
+// bare (sql_quote_show_create off). It needs no database.
+func TestShowCreateDefault_quoting(t *testing.T) {
 	const ansi = "CREATE TABLE \"q1\" (\n  \"a b\" varbinary(3) DEFAULT 'a\\0b',\n" +
-		"  \"c\" varbinary(3) DEFAULT x'610062'\n)"
-	const bare = "CREATE TABLE q1 (\n  `a b` varbinary(3) DEFAULT 'a\\0b',\n  c varbinary(3) DEFAULT 0x610062\n)"
+		"  \"c\" varbinary(3) DEFAULT x'610062',\n  \"d\"\"\n\" varbinary(3) DEFAULT 'a\\0b'\n)"
+	const bare = "CREATE TABLE q1 (\n  `a b` varbinary(3) DEFAULT 'a\\0b',\n  c varbinary(3) DEFAULT 0x610062,\n" +
+		"  `d\"\n` varbinary(3) DEFAULT 'a\\0b'\n)"
 	for _, showCreate := range []string{ansi, bare} {
-		for _, col := range []string{"a b", "c"} {
-			got, ok := binaryDefaultBytes(showCreate, col)
+		for _, col := range []string{"a b", "c", "d\"\n"} {
+			got, _, ok := showCreateDefault(showCreate, col)
 			require.True(t, ok, col)
 			require.Equal(t, "a\x00b", string(got), col)
 		}
 	}
+}
+
+// TestSetExactDefaults checks the default_value setExactDefaults sets from
+// SHOW CREATE TABLE, and how it handles a failure to read it. It needs no
+// database.
+func TestSetExactDefaults(t *testing.T) {
+	const showCreate = "CREATE TABLE `t` (\n" +
+		"  `bin` varbinary(4) DEFAULT 0x610062,\n" +
+		"  `bin_empty` varbinary(4) DEFAULT '',\n" +
+		"  `lemon` varchar(10) DEFAULT 0x61F09F8D8B62,\n" +
+		"  `lemon_utf16` varchar(10) CHARACTER SET utf16 DEFAULT 0x0061D83CDF4B0062,\n" +
+		"  `qmark` varchar(10) DEFAULT 'a?b',\n" +
+		"  `bad` varchar(10) DEFAULT NULL\n" +
+		") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+
+	newCols := func() []exactDefault {
+		return []exactDefault{
+			{col: &metadata.Column{Name: "bin", DefaultValue: "0x61"}, dataType: "varbinary"},
+			{col: &metadata.Column{Name: "bin_empty", DefaultValue: "''"}, dataType: "varbinary"},
+			{col: &metadata.Column{Name: "lemon", DefaultValue: "'a?b'"}, dataType: "varchar", charset: "utf8mb4"},
+			{
+				col:      &metadata.Column{Name: "lemon_utf16", DefaultValue: "'a?b'"},
+				dataType: "varchar", charset: "utf16",
+			},
+			{col: &metadata.Column{Name: "qmark", DefaultValue: "'a?b'"}, dataType: "varchar", charset: "utf8mb4"},
+			{col: &metadata.Column{Name: "bad", DefaultValue: "'x?'"}, dataType: "varchar", charset: "utf8mb4"},
+		}
+	}
+	catalog := []string{"0x61", "''", "'a?b'", "'a?b'", "'a?b'", "'x?'"}
+
+	defaults := func(cols []exactDefault) []string {
+		vals := make([]string, len(cols))
+		for i, c := range cols {
+			vals[i] = c.col.DefaultValue
+		}
+		return vals
+	}
+
+	t.Run("ok", func(t *testing.T) {
+		cols := newCols()
+		err := setExactDefaults(context.Background(), func(context.Context) (string, error) {
+			return showCreate, nil
+		}, "t", cols)
+		require.NoError(t, err)
+		require.Equal(t, []string{"0x610062", "''", "'a🍋b'", "0x0061D83CDF4B0062", "'a?b'", "'x?'"},
+			defaults(cols))
+	})
+
+	errCases := []struct {
+		name    string
+		err     error
+		wantErr bool
+	}{
+		{name: "table_dropped", err: errw(&mysql.MySQLError{Number: errNumTableNotExist})},
+		{name: "access_denied", err: errw(&mysql.MySQLError{Number: 1142})},
+		{name: "too_many_connections", err: errw(&mysql.MySQLError{Number: errNumConCount}), wantErr: true},
+	}
+	for _, tc := range errCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cols := newCols()
+			err := setExactDefaults(context.Background(), func(context.Context) (string, error) {
+				return "", tc.err
+			}, "t", cols)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.True(t, isErrTooManyConnections(err))
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, catalog, defaults(cols))
+		})
+	}
+
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		cols := newCols()
+		err := setExactDefaults(ctx, func(ctx context.Context) (string, error) {
+			return "", errz.Err(ctx.Err())
+		}, "t", cols)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Equal(t, catalog, defaults(cols))
+	})
+
+	// The table path retries a transient failure with doRetry, as
+	// getTableMetadata does.
+	t.Run("retry", func(t *testing.T) {
+		cols := newCols()
+		var calls int
+		readShowCreate := func(context.Context) (string, error) {
+			calls++
+			if calls == 1 {
+				return "", errw(&mysql.MySQLError{Number: errNumConCount})
+			}
+			return showCreate, nil
+		}
+		ctx := options.NewContext(context.Background(), options.Options{})
+		err := doRetry(ctx, func() error { return setExactDefaults(ctx, readShowCreate, "t", cols) })
+		require.NoError(t, err)
+		require.Equal(t, 2, calls)
+		require.Equal(t, "0x610062", cols[0].col.DefaultValue)
+		require.Equal(t, "'a🍋b'", cols[2].col.DefaultValue)
+	})
 }
 
 // TestParseStringLiteral checks the escapes parseStringLiteral reads. It

@@ -209,13 +209,18 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?`
 		tblMeta.Size = &tblSize.Int64
 	}
 
-	var binDefaultCols []*metadata.Column
-	tblMeta.Columns, binDefaultCols, err = getColumnMetadata(ctx, db, srv, tinyInt1Bool, tblMeta.Name)
+	var exactCols []exactDefault
+	tblMeta.Columns, exactCols, err = getColumnMetadata(ctx, db, srv, tinyInt1Bool, tblMeta.Name)
 	if err != nil {
 		return nil, err
 	}
-	if tblMeta.TableType == sqlz.TableTypeTable {
-		setExactBinaryDefaults(ctx, db, tblMeta.Name, binDefaultCols)
+	if tblMeta.TableType == sqlz.TableTypeTable && len(exactCols) > 0 {
+		readShowCreate := showCreateTable(db, tblMeta.Name)
+		if err = doRetry(ctx, func() error {
+			return setExactDefaults(ctx, readShowCreate, tblMeta.Name, exactCols)
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	// For views, load only the view definition.
@@ -597,11 +602,11 @@ ORDER BY kcu.TABLE_NAME, rc.CONSTRAINT_NAME, kcu.ORDINAL_POSITION`
 
 // getColumnMetadata returns column metadata for tblName. srv is the server's
 // version, or the zero value if unknown. If tinyInt1Bool is true, a signed
-// TINYINT(1) column is kind bool (see OptTinyint1As). binDefaultCols holds
-// the columns whose default_value, if tblName is a base table, is to be set
-// by setExactBinaryDefaults.
+// TINYINT(1) column is kind bool (see OptTinyint1As). exactCols holds the
+// columns whose default_value, if tblName is a base table, is to be set by
+// setExactDefaults.
 func getColumnMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1Bool bool, tblName string,
-) (cols, binDefaultCols []*metadata.Column, err error) {
+) (cols []*metadata.Column, exactCols []exactDefault, err error) {
 	log := lg.FromContext(ctx)
 
 	// generation_expression was added to information_schema.columns in MySQL 5.7.6.
@@ -612,7 +617,7 @@ func getColumnMetadata(ctx context.Context, db sqlz.DB, srv serverVersion, tinyI
 	// datetime_precision since 5.6.4; no guard needed.
 	const query = `SELECT column_name, data_type, column_type, ordinal_position, column_default,
        is_nullable, column_key, column_comment, extra,
-       character_maximum_length, numeric_precision, numeric_scale, datetime_precision,
+       character_maximum_length, numeric_precision, numeric_scale, datetime_precision, character_set_name,
        COALESCE(generation_expression, '') AS generation_expression,
        COALESCE(collation_name, '') AS collation_name
 FROM information_schema.columns cols
@@ -621,7 +626,7 @@ ORDER BY cols.ordinal_position ASC`
 
 	const queryLegacy = `SELECT column_name, data_type, column_type, ordinal_position, column_default,
        is_nullable, column_key, column_comment, extra,
-       character_maximum_length, numeric_precision, numeric_scale, datetime_precision,
+       character_maximum_length, numeric_precision, numeric_scale, datetime_precision, character_set_name,
        COALESCE(collation_name, '') AS collation_name
 FROM information_schema.columns cols
 WHERE cols.TABLE_SCHEMA = DATABASE() AND cols.TABLE_NAME = ?
@@ -646,11 +651,13 @@ ORDER BY cols.ordinal_position ASC`
 		col := &metadata.Column{}
 		var isNullable, colKey, collationName string
 		var generationExpr string
+		var charset sql.NullString
 		var m colTypeMeta
 
 		dest := []any{
 			&col.Name, &m.dataType, &m.columnType, &col.Position, &m.colDefault, &isNullable, &colKey,
 			&col.Comment, &m.extra, &m.charMaxLength, &m.numericPrecision, &m.numericScale, &m.datetimePrecision,
+			&charset,
 		}
 		if hasGenExpr {
 			dest = append(dest, &generationExpr)
@@ -670,9 +677,10 @@ ORDER BY cols.ordinal_position ASC`
 			col.PrimaryKey = true
 		}
 
+		m.charset = charset.String
 		setTypeFields(ctx, col, &m, srv, tinyInt1Bool)
-		if needsExactBinaryDefault(&m, srv) {
-			binDefaultCols = append(binDefaultCols, col)
+		if needsShowCreateDefault(&m, srv) {
+			exactCols = append(exactCols, m.exactDefault(col))
 		}
 
 		if strings.Contains(strings.ToLower(m.extra), "auto_increment") {
@@ -685,7 +693,7 @@ ORDER BY cols.ordinal_position ASC`
 		cols = append(cols, col)
 	}
 
-	return cols, binDefaultCols, errw(rows.Err())
+	return cols, exactCols, errw(rows.Err())
 }
 
 // getSourceMetadata is the implementation of driver.Grip.SourceMetadata.
@@ -910,6 +918,7 @@ func getAllTblMetas(ctx context.Context, db sqlz.DB, srv serverVersion, tinyInt1
        c.COLUMN_NAME, c.ORDINAL_POSITION, c.COLUMN_KEY, c.DATA_TYPE, c.COLUMN_TYPE,
        c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLUMN_COMMENT, c.EXTRA,
        c.CHARACTER_MAXIMUM_LENGTH, c.NUMERIC_PRECISION, c.NUMERIC_SCALE, c.DATETIME_PRECISION,
+       c.CHARACTER_SET_NAME,
        COALESCE(c.GENERATION_EXPRESSION, '') AS generation_expression,
        COALESCE(c.COLLATION_NAME, '') AS collation_name
 FROM information_schema.TABLES t
@@ -925,6 +934,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
        c.COLUMN_NAME, c.ORDINAL_POSITION, c.COLUMN_KEY, c.DATA_TYPE, c.COLUMN_TYPE,
        c.IS_NULLABLE, c.COLUMN_DEFAULT, c.COLUMN_COMMENT, c.EXTRA,
        c.CHARACTER_MAXIMUM_LENGTH, c.NUMERIC_PRECISION, c.NUMERIC_SCALE, c.DATETIME_PRECISION,
+       c.CHARACTER_SET_NAME,
        COALESCE(c.COLLATION_NAME, '') AS collation_name
 FROM information_schema.TABLES t
          LEFT JOIN information_schema.COLUMNS c
@@ -952,9 +962,9 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		curTblSize                            sql.NullInt64
 		curTblMeta                            *metadata.Table
 
-		// binDefaultCols holds, by table, the columns whose default_value
-		// is to be set by setExactBinaryDefaults.
-		binDefaultCols = map[*metadata.Table][]*metadata.Column{}
+		// exactCols holds, by table, the columns whose default_value is set by
+		// setExactDefaults, whose retryable error getSourceMetadata retries.
+		exactCols = map[*metadata.Table][]exactDefault{}
 	)
 
 	rows, err := db.QueryContext(ctx, query)
@@ -982,7 +992,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		var (
 			colName, colNullable, colKey                     sql.NullString
 			colBaseType, colColumnType, colComment, colExtra sql.NullString
-			colGenExpr, colCollation                         sql.NullString
+			colGenExpr, colCollation, colCharset             sql.NullString
 			m                                                colTypeMeta
 		)
 		var colPosition sql.NullInt64
@@ -990,7 +1000,7 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		dest := []any{
 			&schema, &curTblName, &curTblType, &curTblComment, &curTblSize, &colName, &colPosition,
 			&colKey, &colBaseType, &colColumnType, &colNullable, &m.colDefault, &colComment, &colExtra,
-			&m.charMaxLength, &m.numericPrecision, &m.numericScale, &m.datetimePrecision,
+			&m.charMaxLength, &m.numericPrecision, &m.numericScale, &m.datetimePrecision, &colCharset,
 		}
 		if hasGenExpr {
 			dest = append(dest, &colGenExpr)
@@ -1039,9 +1049,10 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		}
 
 		m.dataType, m.columnType, m.extra = colBaseType.String, colColumnType.String, colExtra.String
+		m.charset = colCharset.String
 		setTypeFields(ctx, col, &m, srv, tinyInt1Bool)
-		if needsExactBinaryDefault(&m, srv) && curTblMeta.TableType == sqlz.TableTypeTable {
-			binDefaultCols[curTblMeta] = append(binDefaultCols[curTblMeta], col)
+		if needsShowCreateDefault(&m, srv) && curTblMeta.TableType == sqlz.TableTypeTable {
+			exactCols[curTblMeta] = append(exactCols[curTblMeta], m.exactDefault(col))
 		}
 		if strings.Contains(colKey.String, "PRI") {
 			col.PrimaryKey = true
@@ -1062,8 +1073,10 @@ ORDER BY c.TABLE_NAME ASC, c.ORDINAL_POSITION ASC`
 		return nil, errw(err)
 	}
 
-	for tbl, cols := range binDefaultCols {
-		setExactBinaryDefaults(ctx, db, tbl.Name, cols)
+	for tbl, cols := range exactCols {
+		if err = setExactDefaults(ctx, showCreateTable(db, tbl.Name), tbl.Name, cols); err != nil {
+			return nil, err
+		}
 	}
 
 	// tblMetas may contain nil elements if we failed to get the row

@@ -86,6 +86,25 @@ MySQL has no UUID type, so a UUID stored as `CHAR(36)` is kind `text`, and one s
 `BINARY(16)` is kind `bytes`. When `sq` creates a table with a `uuid` column, e.g. on `--insert`
 into a new table, it uses `CHAR(36)`.
 
+## Column defaults
+
+`sq inspect` reports a column's `default_value` as SQL that can follow `DEFAULT` in a column
+definition, such as `'café'` or `(concat(_utf8mb4'café',_utf8mb4'日本'))`. MySQL 8 and later can't
+hold some defaults exactly in `information_schema`, so `sq` reads those from `SHOW CREATE TABLE`:
+a `BINARY` or `VARBINARY` default, and a string default with a character outside the Basic
+Multilingual Plane, such as an emoji. An expression default whose string literal isn't UTF-8,
+because it was written over a connection with another character set, is reported with that
+literal in hex, such as `(_latin1 X'636166E9')`.
+
+Some servers keep no exact copy of a default:
+
+- MySQL 5.x and MariaDB report a character outside the Basic Multilingual Plane in a string
+  default as `?`. The stored default is unaffected.
+- MySQL 5.x and MariaDB 10.x lose the bytes of a `BINARY` or `VARBINARY` default that aren't
+  valid UTF-8.
+- On MySQL 8 and later, a view's `BINARY` or `VARBINARY` column reports its default only up to
+  the first NUL byte.
+
 ## MariaDB
 
 On MariaDB, some column fields read differently from MySQL, because `sq inspect` reports them as

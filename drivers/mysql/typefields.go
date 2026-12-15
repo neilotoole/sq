@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/mod/semver"
 
@@ -30,6 +31,10 @@ type colTypeMeta struct {
 
 	// extra is EXTRA, such as auto_increment or DEFAULT_GENERATED.
 	extra string
+
+	// charset is CHARACTER_SET_NAME, such as utf8mb4, or empty for a type
+	// that has none.
+	charset string
 
 	// colDefault is COLUMN_DEFAULT.
 	colDefault sql.NullString
@@ -226,13 +231,17 @@ var currentTimestampRx = regexp.MustCompile(`^CURRENT_TIMESTAMP(\(\d+\))?$`)
 // writes as SHOW CREATE TABLE does, except that a number stays bare (see
 // mysqlDefault).
 //
-// If srv is unknown (the zero value), the server is taken to be MySQL, as
-// elsewhere in the driver; on MariaDB, a string default is then quoted again.
+// If srv is unknown (the zero value), the two forms can't be told apart, and
+// the catalog's value is reported as is, without quoting a string or
+// rewriting a hex literal.
 func columnDefault(m *colTypeMeta, srv serverVersion) string {
 	if !m.colDefault.Valid {
 		return ""
 	}
 	def := m.colDefault.String
+	if srv.semver == "" {
+		return def
+	}
 	if srv.mariaDB && semver.Compare(srv.semver, "v10.2.7") >= 0 {
 		if def == "NULL" {
 			return ""
@@ -242,15 +251,21 @@ func columnDefault(m *colTypeMeta, srv serverVersion) string {
 	return mysqlDefault(m, srv)
 }
 
+// isDefaultGenerated reports whether extra, a column's EXTRA, marks its
+// default as an expression, as MySQL 8.0.13 and later do.
+func isDefaultGenerated(extra string) bool {
+	return strings.Contains(strings.ToUpper(extra), "DEFAULT_GENERATED")
+}
+
 // mysqlDefault returns the default_value of m's column on MySQL, or on
 // MariaDB before 10.2.7, whose COLUMN_DEFAULT is not NULL. See columnDefault.
 //
 //   - An expression default (EXTRA has DEFAULT_GENERATED, from MySQL
-//     8.0.13) is stored with a backslash before each backslash and single
-//     quote, and without the parentheses MySQL requires around it: DEFAULT
-//     (uuid()) is stored as uuid(). The escaping is undone, once, and the
-//     parentheses put back, except around CURRENT_TIMESTAMP, with or without
-//     a precision, which SHOW CREATE TABLE writes bare.
+//     8.0.13) is stored escaped and re-encoded (see catalogExpr), and
+//     without the parentheses MySQL requires around it: DEFAULT (uuid()) is
+//     stored as uuid(). The parentheses are put back, except around
+//     CURRENT_TIMESTAMP, with or without a precision, which SHOW CREATE TABLE
+//     writes bare.
 //   - CURRENT_TIMESTAMP on a DATETIME or TIMESTAMP column, before MySQL
 //     8.0.13 marked it DEFAULT_GENERATED, stays bare. Such a column can't
 //     have the string CURRENT_TIMESTAMP as a default.
@@ -259,16 +274,19 @@ func columnDefault(m *colTypeMeta, srv serverVersion) string {
 //     literal, but only up to its first NUL byte: BINARY(4) DEFAULT
 //     0x610062 is stored as 0x61, and a value that starts with NUL as 0x,
 //     which isn't SQL. The loaders replace such a default with its exact
-//     bytes (see needsExactBinaryDefault and setExactBinaryDefaults). Until then, or for a view's
-//     column, the stored hex stays, and a bare 0x is reported as the
-//     empty string literal.
+//     bytes (see needsShowCreateDefault and setExactDefaults). Until then, or
+//     for a view's column, the stored hex stays, and a bare 0x is reported
+//     as the empty string literal.
 //   - Any other default, a string, date or time, is quoted and escaped as a
 //     string literal (see quoteLiteral). That includes a BINARY or
-//     VARBINARY value on MySQL 5.x, which stores its raw bytes.
+//     VARBINARY value on MySQL 5.x, which stores its raw bytes. On MySQL 8
+//     and later, the loaders replace a string default that has a question
+//     mark, which may stand for a character the catalog can't hold (see
+//     needsShowCreateDefault).
 func mysqlDefault(m *colTypeMeta, srv serverVersion) string {
 	def := m.colDefault.String
-	if strings.Contains(strings.ToUpper(m.extra), "DEFAULT_GENERATED") {
-		expr := unescapeCatalogExpr(def)
+	if isDefaultGenerated(m.extra) {
+		expr := catalogExpr(def)
 		if currentTimestampRx.MatchString(expr) {
 			return expr
 		}
@@ -284,7 +302,7 @@ func mysqlDefault(m *colTypeMeta, srv serverVersion) string {
 		"decimal", "float", "double", "year", "bit":
 		return def
 	case "binary", "varbinary":
-		if storesBinaryDefaultAsHex(srv) && strings.HasPrefix(def, "0x") {
+		if isMySQL8(srv) && strings.HasPrefix(def, "0x") {
 			if def == "0x" {
 				return "''"
 			}
@@ -292,6 +310,107 @@ func mysqlDefault(m *colTypeMeta, srv serverVersion) string {
 		}
 	}
 	return quoteLiteral(def)
+}
+
+// catalogExpr returns the text of an expression default from s, its
+// COLUMN_DEFAULT on MySQL 8.0.13 or later.
+//
+// MySQL stores an expression default as the bytes the client sent, with a
+// character set introducer before each string literal, such as
+// _utf8mb4'café'. The catalog escapes that text (see unescapeCatalogExpr),
+// and presents each of its bytes as the Latin-1 character with that code:
+// the two bytes of é, C3 A9, become Ã and ©, which are stored in four bytes.
+// MySQL 8.4 and 9 do this, and SHOW CREATE TABLE has no better copy: it
+// writes a character outside the Basic Multilingual Plane, such as 🍋, as
+// question marks.
+//
+// catalogExpr undoes the escaping, then turns each character back into the
+// byte it came from (see latin1Bytes and exprFromBytes). If the text has a
+// character that can't have come from a byte, or the bytes aren't valid for
+// the character sets the expression names, the catalog didn't re-encode the
+// expression, and its unescaped text is returned.
+func catalogExpr(s string) string {
+	expr := unescapeCatalogExpr(s)
+	raw, ok := latin1Bytes(expr)
+	if !ok {
+		return expr
+	}
+	if fixed, ok := exprFromBytes(raw); ok {
+		return fixed
+	}
+	return expr
+}
+
+// latin1Bytes returns the bytes whose Latin-1 (ISO 8859-1) characters are
+// s, and false if s isn't valid UTF-8 or has a character above U+00FF.
+func latin1Bytes(s string) (string, bool) {
+	if !utf8.ValidString(s) {
+		return "", false
+	}
+	b := make([]byte, 0, len(s))
+	for _, r := range s {
+		if r > 0xFF {
+			return "", false
+		}
+		b = append(b, byte(r)) //nolint:gosec // r is at most 0xFF.
+	}
+	return string(b), true
+}
+
+// introducerRx matches a character set introducer, such as _latin1, at the
+// end of the text before a string literal.
+var introducerRx = regexp.MustCompile(`(?:^|[^0-9A-Za-z_$])_([0-9A-Za-z]+)\s*$`)
+
+// exprFromBytes returns raw, an expression default's bytes (see
+// catalogExpr), as UTF-8 text, and false if raw can't be the bytes of such
+// an expression.
+//
+// Valid UTF-8 is returned as is: MySQL reads it, over a utf8mb4 connection,
+// as the same bytes. Otherwise, each string literal that isn't valid UTF-8
+// must follow an introducer for a character set other than UTF-8, such as
+// _latin1'caf\xE9' from a latin1 connection, and is rewritten as a hex
+// literal with the same introducer, _latin1 X'636166E9', which holds the same
+// bytes. Any other invalid byte, such as in a _utf8mb4 literal, means raw
+// didn't come from the catalog's re-encoding.
+func exprFromBytes(raw string) (string, bool) {
+	if utf8.ValidString(raw) {
+		return raw, true
+	}
+	var sb strings.Builder
+	sb.Grow(len(raw) * 2)
+	for i := 0; i < len(raw); {
+		switch raw[i] {
+		case '`', '"':
+			end := quotedEnd(raw, i)
+			sb.WriteString(raw[i:end])
+			i = end
+		case '\'':
+			end := quotedEnd(raw, i)
+			lit := raw[i:end]
+			i = end
+			if utf8.ValidString(lit) {
+				sb.WriteString(lit)
+				continue
+			}
+			sm := introducerRx.FindStringSubmatch(sb.String())
+			if sm == nil || strings.HasPrefix(strings.ToLower(sm[1]), "utf8") {
+				return "", false
+			}
+			b, ok := parseStringLiteral(lit)
+			if !ok {
+				return "", false
+			}
+			sb.WriteString(" X'" + strings.ToUpper(hex.EncodeToString(b)) + "'")
+		default:
+			sb.WriteByte(raw[i])
+			i++
+		}
+	}
+	out := sb.String()
+	if !utf8.ValidString(out) {
+		return "", false
+	}
+	return out, true
 }
 
 // unescapeCatalogExpr undoes the escaping MySQL applies to an expression
@@ -347,146 +466,275 @@ func quoteLiteral(s string) string {
 	return sb.String()
 }
 
-// storesBinaryDefaultAsHex reports whether server srv stores a BINARY or
-// VARBINARY column's literal default in information_schema as a hex literal
-// truncated at its first NUL byte, as MySQL 8.4 and 9 do. MySQL 5.7 stores
-// the raw bytes, NULs included. The version of the change in the 8.0 series
-// isn't known, so every 8.x server is taken to store hex; if an early 8.0
-// server stores raw bytes, needsExactBinaryDefault still recovers them.
-// MariaDB, from 10.2.7, stores a quoted or hex literal of the whole value.
-func storesBinaryDefaultAsHex(srv serverVersion) bool {
+// isMySQL8 reports whether srv is MySQL 8 or later, and not MariaDB.
+//
+// Such a server stores a BINARY or VARBINARY column's literal default in
+// information_schema as a hex literal truncated at its first NUL byte, as
+// MySQL 8.4 and 9 do. MySQL 5.7 stores the raw bytes, NULs included. The
+// version of the change in the 8.0 series isn't known, so every 8.x server
+// is taken to store hex; if an early 8.0 server stores raw bytes,
+// setExactDefaults still recovers them. MariaDB, from 10.2.7, stores a
+// quoted or hex literal of the whole value.
+//
+// Such a server also writes a string default's character that information_schema can't
+// hold, one outside the Basic Multilingual Plane, as a question mark, while
+// SHOW CREATE TABLE writes the whole default as a hex literal. MySQL 5.x and
+// MariaDB write the question mark in both.
+func isMySQL8(srv serverVersion) bool {
 	return !srv.mariaDB && semver.Compare(srv.semver, "v8.0.0") >= 0
 }
 
-// needsExactBinaryDefault reports whether m's column, in a base table on
-// server srv, has a literal BINARY or VARBINARY default that the catalog may
-// have truncated (see storesBinaryDefaultAsHex), so that the loaders must
-// read its exact bytes with setExactBinaryDefaults.
-func needsExactBinaryDefault(m *colTypeMeta, srv serverVersion) bool {
-	return (m.dataType == "binary" || m.dataType == "varbinary") &&
-		m.colDefault.Valid &&
-		!strings.Contains(strings.ToUpper(m.extra), "DEFAULT_GENERATED") &&
-		storesBinaryDefaultAsHex(srv)
+// needsShowCreateDefault reports whether m's column, in a base table on
+// server srv, has a literal default that the catalog may have stored
+// inexactly, so that the loaders must read it from SHOW CREATE TABLE with
+// setExactDefaults. On MySQL 8 and later (see isMySQL8), that's a BINARY or
+// VARBINARY default, and a string default with a question mark.
+func needsShowCreateDefault(m *colTypeMeta, srv serverVersion) bool {
+	if !isMySQL8(srv) || !m.colDefault.Valid || isDefaultGenerated(m.extra) {
+		return false
+	}
+	switch m.dataType {
+	case "binary", "varbinary":
+		return true
+	case "char", "varchar", "enum", "set":
+		return strings.Contains(m.colDefault.String, "?")
+	default:
+		return false
+	}
 }
 
-// setExactBinaryDefaults sets the default_value of each column in cols, the
-// columns of base table tblName in the current database for which
-// needsExactBinaryDefault is true, to its default's exact bytes: as a hex
-// literal (0x61006200), or as the empty string literal if the default is
-// empty. A BINARY column's
-// default includes its NUL padding, as an insert of it does.
+// exactDefault is a column whose default_value setExactDefaults reads from
+// SHOW CREATE TABLE.
+type exactDefault struct {
+	col *metadata.Column
+
+	// dataType is the column's DATA_TYPE.
+	dataType string
+
+	// charset is the column's CHARACTER_SET_NAME.
+	charset string
+}
+
+// exactDefault returns col, whose catalog row is m, as an exactDefault.
+func (m *colTypeMeta) exactDefault(col *metadata.Column) exactDefault {
+	return exactDefault{col: col, dataType: m.dataType, charset: m.charset}
+}
+
+// showCreateTable returns a function that reads base table tblName's
+// SHOW CREATE TABLE output from db.
+func showCreateTable(db sqlz.DB, tblName string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		var name, showCreate string
+		err := db.QueryRowContext(ctx, "SHOW CREATE TABLE "+stringz.BacktickQuote(tblName)).
+			Scan(&name, &showCreate)
+		return showCreate, errw(err)
+	}
+}
+
+// setExactDefaults sets the default_value of each column in cols, the
+// columns of base table tblName for which needsShowCreateDefault is true, to
+// its default as SHOW CREATE TABLE writes it, which readShowCreate reads
+// once for the table.
 //
-// The bytes come from the table's SHOW CREATE TABLE, read once for the
-// table, which writes such a default exactly: as a hex literal, or as a
-// quoted string literal (see binaryDefaultBytes). DEFAULT(col) over an outer
-// join, which gives a row whether or not the table has any, would also read
-// them, but only for a nullable column: it's NULL for a NOT NULL one.
+// SHOW CREATE TABLE writes a BINARY or VARBINARY default exactly: as a hex
+// literal, or as a quoted string literal (see literalDefault). It's reported
+// as a hex literal (0x61006200), or as the empty string literal if empty. A
+// BINARY column's default includes its NUL padding, as an insert of it does.
+// It writes a string default as a quoted literal, or as a hex literal if the
+// default has a character its output can't hold. A hex string default is
+// reported as a quoted literal if its column's character set is UTF-8, and
+// as is otherwise. DEFAULT(col) over an outer join, which gives a row
+// whether or not the table has any, would also read a default exactly, but
+// only for a nullable column: it's NULL for a NOT NULL one.
 //
-// If SHOW CREATE TABLE fails, as it does if the table has been dropped since
-// its columns were read, or a column's default can't be read from its output,
-// the column keeps the default_value it has. The output is in the
-// connection's character set: a location that sets a charset other than
-// utf8mb4 can change the bytes of a quoted literal.
-func setExactBinaryDefaults(ctx context.Context, db sqlz.DB, tblName string, cols []*metadata.Column) {
+// If the table has been dropped since its columns were read, or a column's
+// default can't be read from the output, the column keeps the default_value
+// it has. If the read fails because the server has too many connections, or
+// ctx is done, the error is returned, so that the caller can retry it rather
+// than report an inexact default. Any other error is logged, and the columns
+// keep their values. The output is in the connection's character set: a
+// location that sets a charset other than utf8mb4 can change the bytes of a
+// quoted literal.
+func setExactDefaults(ctx context.Context, readShowCreate func(context.Context) (string, error),
+	tblName string, cols []exactDefault,
+) error {
 	if len(cols) == 0 {
-		return
+		return nil
 	}
 
 	log := lg.FromContext(ctx)
-	var name, showCreate string
-	err := db.QueryRowContext(ctx, "SHOW CREATE TABLE "+stringz.BacktickQuote(tblName)).Scan(&name, &showCreate)
+	showCreate, err := readShowCreate(ctx)
 	if err != nil {
-		if hasErrCode(err, errNumTableNotExist) {
-			log.Debug("Table dropped before its binary defaults were read", lga.Table, tblName)
-			return
+		switch {
+		case hasErrCode(err, errNumTableNotExist):
+			log.Debug("Table dropped before its column defaults were read", lga.Table, tblName)
+			return nil
+		case isErrTooManyConnections(err), ctx.Err() != nil:
+			return err
+		default:
+			// The exact defaults only correct the catalog's values, so a
+			// failure to read them doesn't fail the inspect.
+			log.Warn("Cannot read column defaults from SHOW CREATE TABLE",
+				lga.Table, tblName, lga.Err, err)
+			return nil
 		}
-		// The exact bytes only correct the catalog's value, so a failure to
-		// read them doesn't fail the inspect.
-		log.Warn("Cannot read binary column defaults from SHOW CREATE TABLE",
-			lga.Table, tblName, lga.Err, errw(err))
-		return
 	}
 
-	for _, col := range cols {
-		b, ok := binaryDefaultBytes(showCreate, col.Name)
+	defs := showCreateColumnDefs(showCreate)
+	for _, c := range cols {
+		b, isHex, ok := literalDefault(defs[c.col.Name])
 		if !ok {
-			log.Warn("Cannot read binary column default from SHOW CREATE TABLE",
-				lga.Table, tblName, lga.Col, col.Name)
+			log.Warn("Cannot read column default from SHOW CREATE TABLE",
+				lga.Table, tblName, lga.Col, c.col.Name)
 			continue
 		}
-		if len(b) == 0 {
-			col.DefaultValue = "''"
-			continue
-		}
-		col.DefaultValue = "0x" + strings.ToUpper(hex.EncodeToString(b))
+		c.col.DefaultValue = exactDefaultValue(c, b, isHex)
 	}
+	return nil
 }
 
-// binaryDefaultBytes returns the bytes of column col's literal default in
-// showCreate, a table's SHOW CREATE TABLE output, and false if col isn't
-// found or has no literal default. SHOW CREATE TABLE writes a BINARY or
-// VARBINARY default as a hex literal (0xFF0027, or x'ff0027') if its bytes aren't valid
-// in the connection's character set, and otherwise as a quoted string literal
-// ('a\0b'), whose escapes parseStringLiteral undoes.
-func binaryDefaultBytes(showCreate, col string) ([]byte, bool) {
-	def, ok := showCreateColumnDef(showCreate, col)
-	if !ok {
-		return nil, false
+// exactDefaultValue returns the default_value for column c, whose default's
+// bytes are b, written as a hex literal in SHOW CREATE TABLE if isHex is
+// true. See setExactDefaults.
+func exactDefaultValue(c exactDefault, b []byte, isHex bool) string {
+	switch {
+	case c.dataType == "binary" || c.dataType == "varbinary":
+		if len(b) == 0 {
+			return "''"
+		}
+	case !isHex || (strings.HasPrefix(c.charset, "utf8") && utf8.Valid(b)):
+		return quoteLiteral(string(b))
 	}
-	// A binary column definition holds no quoted text before its DEFAULT
-	// clause: the type, then NULL or NOT NULL.
-	_, lit, ok := strings.Cut(def, " DEFAULT ")
-	if !ok {
-		return nil, false
+	return "0x" + strings.ToUpper(hex.EncodeToString(b))
+}
+
+// showCreateColumnDefs returns the column definitions in showCreate, a
+// table's SHOW CREATE TABLE output, by column name: what follows the name,
+// such as varchar(10) DEFAULT 'a'. SHOW CREATE TABLE quotes a name with
+// backticks, or with double quotes under the ANSI_QUOTES sql_mode, and with
+// sql_quote_show_create off leaves a name that needs no quoting bare.
+//
+// The output has a definition per line, but a quoted name can itself have a
+// newline, so the lines are split only at a newline outside quotes. Lines for
+// keys and constraints are included under their first word, which no column
+// can have as a bare name.
+func showCreateColumnDefs(showCreate string) map[string]string {
+	defs := map[string]string{}
+	isNewline := func(c byte) bool { return c == '\n' }
+	i := nextUnquoted(showCreate, 0, func(c byte) bool { return c == '(' })
+	for i < len(showCreate) {
+		end := nextUnquoted(showCreate, i+1, isNewline)
+		line := strings.TrimSpace(showCreate[i+1 : end])
+		i = end
+		if strings.HasPrefix(line, ")") {
+			break
+		}
+		line = strings.TrimSuffix(line, ",")
+		if line == "" {
+			continue
+		}
+
+		var name, def string
+		switch q := line[0]; q {
+		case '`', '"':
+			nameEnd := quotedEnd(line, 0)
+			if nameEnd > len(line) || line[nameEnd-1] != q {
+				continue
+			}
+			name = strings.ReplaceAll(line[1:nameEnd-1], string([]byte{q, q}), string(q))
+			def = line[nameEnd:]
+		default:
+			name, def, _ = strings.Cut(line, " ")
+		}
+		if _, ok := defs[name]; !ok {
+			defs[name] = strings.TrimSpace(def)
+		}
 	}
-	lit = strings.TrimPrefix(lit, "_binary")
+	return defs
+}
+
+// quotedEnd returns the index just after the quoted text that starts at
+// s[i], a single quote, double quote or backtick, or len(s) if it isn't
+// closed. A doubled quote character is part of the text, and so, in a
+// single-quoted string, is a character after a backslash.
+func quotedEnd(s string, i int) int {
+	q := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '\\':
+			if q == '\'' {
+				j++
+			}
+		case q:
+			if j+1 < len(s) && s[j+1] == q {
+				j++
+				continue
+			}
+			return j + 1
+		}
+	}
+	return len(s)
+}
+
+// nextUnquoted returns the index of the first byte of s from i that's outside
+// quotes (see quotedEnd) and for which stop is true, or len(s) if there's
+// none.
+func nextUnquoted(s string, i int, stop func(byte) bool) int {
+	for i < len(s) {
+		switch c := s[i]; {
+		case c == '\'' || c == '"' || c == '`':
+			i = quotedEnd(s, i)
+		case stop(c):
+			return i
+		default:
+			i++
+		}
+	}
+	return len(s)
+}
+
+// literalDefault returns the bytes of the literal default in def, a column's
+// definition from SHOW CREATE TABLE (see showCreateColumnDefs), and true for
+// isHex if the default is a hex literal (0xFF0027, or x'ff0027'), as SHOW
+// CREATE TABLE writes a value its output can't hold as text. Otherwise the
+// default is a quoted string literal ('a\0b'), whose escapes
+// parseStringLiteral undoes. ok is false if def has no literal default.
+func literalDefault(def string) (b []byte, isHex, ok bool) {
+	const kw = " DEFAULT "
+	i := nextUnquoted(def, 0, func(c byte) bool { return c == ' ' })
+	for i < len(def) && !strings.HasPrefix(def[i:], kw) {
+		i = nextUnquoted(def, i+1, func(c byte) bool { return c == ' ' })
+	}
+	if i >= len(def) {
+		return nil, false, false
+	}
+
+	var err error
+	lit := strings.TrimPrefix(def[i+len(kw):], "_binary")
 	if len(lit) > 2 && (lit[0] == 'x' || lit[0] == 'X') && lit[1] == '\'' {
-		// A hex string literal, x'610062'.
 		end := strings.IndexByte(lit[2:], '\'')
 		if end < 0 {
-			return nil, false
+			return nil, false, false
 		}
-		b, err := hex.DecodeString(lit[2 : 2+end])
-		if err != nil {
-			return nil, false
+		if b, err = hex.DecodeString(lit[2 : 2+end]); err != nil {
+			return nil, false, false
 		}
-		return b, true
+		return b, true, true
 	}
-	if rest, isHex := strings.CutPrefix(lit, "0x"); isHex {
+	if rest, found := strings.CutPrefix(lit, "0x"); found {
 		end := strings.IndexFunc(rest, func(r rune) bool {
 			return !strings.ContainsRune("0123456789abcdefABCDEF", r)
 		})
 		if end < 0 {
 			end = len(rest)
 		}
-		b, err := hex.DecodeString(rest[:end])
-		if err != nil {
-			return nil, false
+		if b, err = hex.DecodeString(rest[:end]); err != nil {
+			return nil, false, false
 		}
-		return b, true
+		return b, true, true
 	}
-	return parseStringLiteral(lit)
-}
-
-// showCreateColumnDef returns column col's definition in showCreate, a
-// table's SHOW CREATE TABLE output, after the column name, and false if col
-// isn't found. SHOW CREATE TABLE quotes a name with backticks, or with double
-// quotes under the ANSI_QUOTES sql_mode, and with sql_quote_show_create off
-// leaves a name that needs no quoting bare.
-func showCreateColumnDef(showCreate, col string) (string, bool) {
-	for _, name := range []string{
-		stringz.BacktickQuote(col),
-		`"` + strings.ReplaceAll(col, `"`, `""`) + `"`,
-		col,
-	} {
-		for line := range strings.SplitSeq(showCreate, "\n") {
-			rest, ok := strings.CutPrefix(strings.TrimSpace(line), name+" ")
-			if ok {
-				return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(rest), ",")), true
-			}
-		}
-	}
-	return "", false
+	b, ok = parseStringLiteral(lit)
+	return b, false, ok
 }
 
 // parseStringLiteral returns the bytes of the single-quoted MySQL string

@@ -68,7 +68,8 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 // serverVersionForMetadata returns the server's version for the metadata
 // loaders, which use it to tell MariaDB from MySQL. The version is normally
 // cached when the grip is opened. If it can't be determined, the loaders treat
-// the server as MySQL, so the error is logged rather than returned.
+// the server as MySQL, except that they report column defaults as the catalog
+// stores them, so the error is logged rather than returned.
 func (g *grip) serverVersionForMetadata(ctx context.Context) serverVersion {
 	srv, err := g.serverVersion(ctx)
 	if err != nil {
