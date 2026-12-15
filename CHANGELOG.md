@@ -771,6 +771,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   the log as invalid, and the level from config was used instead. An invalid level set the level
   to `info`, without reporting it. A valid level now applies, and an invalid one is reported in the
   log, with the level from config used instead.
+- [#1790]: `sq db exec` logged connection strings and SQL when running or printing the `psql`
+  command. Those log entries now show only the tool name.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2699,6 +2701,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1789]: https://github.com/neilotoole/sq/issues/1789
+[#1790]: https://github.com/neilotoole/sq/issues/1790
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
