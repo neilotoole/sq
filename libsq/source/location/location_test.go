@@ -923,6 +923,30 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 			want: "alice:xxxxx@unix(/tmp/mysql.sock)/db?token=xxxxx",
 		},
 		{
+			loc:  "alice:synthetic/part@/db?token=sample",
+			want: "alice:xxxxx@/db?token=xxxxx",
+		},
+		{
+			loc:  "alice:synthetic/part@tcp/db",
+			want: "alice:xxxxx@tcp/db",
+		},
+		{
+			loc:  "alice:synthetic/part@unix/db",
+			want: "alice:xxxxx@unix/db",
+		},
+		{
+			loc:  "sqlite:synthetic/part@/db",
+			want: "sqlite:xxxxx@/db",
+		},
+		{
+			loc:  "sqlite3:synthetic/part@tcp/db",
+			want: "sqlite3:xxxxx@tcp/db",
+		},
+		{
+			loc:  "duckdb:synthetic/part@tcp(localhost:3306)/db",
+			want: "duckdb:xxxxx@tcp(localhost:3306)/db",
+		},
+		{
 			loc:  "mysql://alice:SECRET%2Ftail@localhost:3306/db",
 			want: "mysql://alice:xxxxx@localhost:3306/db",
 		},
@@ -957,6 +981,29 @@ func TestRedact_BareSQLitePath(t *testing.T) {
 	require.Equal(t, loc, location.RedactLiteral(loc))
 	require.Equal(t, loc+"?_auth_pass=xxxxx&mode=ro",
 		location.Redact(loc+"?_auth_pass=sample&mode=ro"))
+}
+
+func TestRedact_RelativeSQLitePath(t *testing.T) {
+	const path = "exports/password=summary.db"
+	testCases := []struct {
+		loc  string
+		want string
+	}{
+		{loc: path, want: path},
+		{loc: "sqlite3://" + path, want: "sqlite3://" + path},
+		{loc: "sqlite3://" + path + "@tcp/db", want: "sqlite3://" + path + "@tcp/db"},
+		{loc: path + "?_auth_pass=sample&mode=ro", want: path + "?_auth_pass=xxxxx&mode=ro"},
+		{loc: path + "?mode=ro;password=sample", want: path + "?mode=ro;password=xxxxx"},
+		{loc: "Password=summary.db", want: "Password=xxxxx"},
+		{loc: "Password=exports/summary.db", want: "Password=xxxxx"},
+		{loc: "Server=host;Password=exports/summary.db", want: "Server=host;Password=xxxxx"},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.want, location.Redact(tc.loc))
+			require.Equal(t, tc.want, location.RedactLiteral(tc.loc))
+		})
+	}
 }
 
 // TestScheme verifies that Scheme returns only a scheme sq knows, and

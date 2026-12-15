@@ -365,7 +365,7 @@ func shortFileName(name string) string {
 		// A file name has no query, so redactBestEffort's query masking
 		// doesn't apply: it would turn "report;token=summary.csv" into
 		// "report;token=xxxxx".
-		spans := append(redactRawUserinfoSpans(name), redactRawDSNPasswordSpans(name, nil)...)
+		spans := append(redactRawUserinfoSpans(name), redactRawDSNPasswordSpans(name, 0, nil)...)
 		return maskSpans(name, spans)
 	}
 	return name
@@ -920,9 +920,7 @@ func redactRaw(loc string, sentinels []string) string {
 	if loc == "" {
 		return loc
 	}
-	scheme, _, hasColon := strings.Cut(loc, ":")
-	fileStyle := strings.HasPrefix(loc, "/") || hasColon && isFileDBScheme(scheme)
-	if !fileStyle && !hasURLScheme(loc) {
+	if !hasURLScheme(loc) {
 		if redacted, ok := redactMySQLDSN(loc, sentinels); ok {
 			return redacted
 		}
@@ -931,9 +929,10 @@ func redactRaw(loc string, sentinels []string) string {
 		return "xxxxx"
 	}
 
+	scheme, _, hasColon := strings.Cut(loc, ":")
 	var redacted string
 	switch {
-	case fileStyle:
+	case strings.HasPrefix(loc, "/"), hasColon && isFileDBScheme(scheme):
 		// File-style locations have no userinfo, but a "user:password@"
 		// in the path is masked: it is likely a DSN that was mistaken for
 		// a relative file path and absolutized, such as
@@ -1005,12 +1004,12 @@ var redactRawURLUserinfo = regexp.MustCompile(`(://)([^:/?#]*):[^/?#]+@`)
 // when anchored at "^".
 var redactRawUserinfo = regexp.MustCompile(`(^|[:/@])([^:/?@]*):[^:/?#]+@`)
 
-// mysqlDSNTransport matches the explicit TCP or socket address that
-// distinguishes a native MySQL DSN from a path with similar punctuation.
-var mysqlDSNTransport = regexp.MustCompile(`^(?:tcp[46]?|unix)\([^)]*\)$`)
+// mysqlDSNTransport matches native MySQL's default transport and TCP or
+// Unix transports, including those that use the default address.
+var mysqlDSNTransport = regexp.MustCompile(`^(?:tcp|unix|(?:tcp[46]?|unix)\([^)]*\))?$`)
 
-// redactMySQLDSN masks credentials in a native MySQL DSN with an explicit
-// transport address. The last slash introduces the database name and the
+// redactMySQLDSN masks credentials in a native MySQL DSN.
+// The last slash introduces the database name and the
 // last '@' before it ends userinfo. The query starts after the database
 // separator, and '#' is an ordinary byte in both the password and query.
 func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
@@ -1083,7 +1082,7 @@ var redactRawQueryKey = regexp.MustCompile(`[?&;]([^=?&;#]+)=`)
 func redactBestEffort(loc string) string {
 	spans := redactRawUserinfoSpans(loc)
 	spans = append(spans, redactRawSecretQueryValueSpans(loc, 0, nil)...)
-	spans = append(spans, redactRawDSNPasswordSpans(loc, nil)...)
+	spans = append(spans, redactRawDSNPasswordSpans(loc, 0, nil)...)
 	return maskSpans(loc, spans)
 }
 
@@ -1109,7 +1108,21 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 	spans := redactRawUserinfoSpans(loc)
 	if !hasURLScheme(loc) {
 		spans = append(spans, redactRawSecretQueryValueSpans(loc, 0, sentinels)...)
-		spans = append(spans, redactRawDSNPasswordSpans(loc, sentinels)...)
+		pathEnd := strings.IndexAny(loc, "?#")
+		if pathEnd < 0 {
+			pathEnd = len(loc)
+		}
+		base := loc[:pathEnd]
+		dsnStart := 0
+		// A directory followed by a filename such as "password=summary.db"
+		// can contain an assignment in its name. Check the suffix for
+		// secrets as usual, and scan the whole location if the base already
+		// contains userinfo or connection string delimiters.
+		if sep := strings.LastIndexAny(base, `/\`); sep > 0 &&
+			strings.IndexByte(base, '=') > sep && !strings.ContainsAny(base, ":@;&") {
+			dsnStart = pathEnd
+		}
+		spans = append(spans, redactRawDSNPasswordSpans(loc[dsnStart:], dsnStart, sentinels)...)
 		return maskSpans(loc, spans)
 	}
 
@@ -1211,16 +1224,16 @@ func redactRawSecretQueryValueSpans(s string, offset int, sentinels []string) []
 }
 
 // redactRawDSNPasswordSpans returns the value span of each
-// redactRawDSNPw match in loc, unless the value is made up entirely of
-// sentinels.
-func redactRawDSNPasswordSpans(loc string, sentinels []string) [][2]int {
+// redactRawDSNPw match in s, unless the value is made up entirely of
+// sentinels. The spans are offset by the position of s in the masked string.
+func redactRawDSNPasswordSpans(s string, offset int, sentinels []string) [][2]int {
 	var spans [][2]int
-	for _, m := range redactRawDSNPw.FindAllStringSubmatchIndex(loc, -1) {
+	for _, m := range redactRawDSNPw.FindAllStringSubmatchIndex(s, -1) {
 		// Group 1 is the "key=" prefix; the value is the rest.
-		if isOnlySentinels(strings.TrimSpace(loc[m[3]:m[1]]), sentinels) {
+		if isOnlySentinels(strings.TrimSpace(s[m[3]:m[1]]), sentinels) {
 			continue
 		}
-		spans = append(spans, [2]int{m[3], m[1]})
+		spans = append(spans, [2]int{offset + m[3], offset + m[1]})
 	}
 	return spans
 }
