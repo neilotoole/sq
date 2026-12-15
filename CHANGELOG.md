@@ -6,7 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
-
 Use 🫡 to thank contributors and issue reporters. Add the acknowledgment to the relevant entry
 using a linked GitHub handle, in the form `(🫡: [@username](https://github.com/username))`.
 
