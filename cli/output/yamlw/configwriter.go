@@ -15,7 +15,7 @@ var _ output.ConfigWriter = (*configWriter)(nil)
 
 // configWriter implements output.ConfigWriter.
 type configWriter struct {
-	p   printer.Printer
+	p   *printer.Printer
 	out io.Writer
 	pr  *output.Printing
 }

@@ -252,6 +252,11 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 // the code isn't really set up to execute different impls for different
 // driver versions. Although, this is probably something we need to face up to.
 func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
+	// A join's ON clause is rendered before the SELECT fragments are attached.
+	if rc.Fragments == nil {
+		return "", errz.New("rownum() cannot be used in a join predicate")
+	}
+
 	// We use a unique variable name to avoid collisions if there are
 	// multiple uses of rownum() in the same query.
 	variable := "@row_number_" + stringz.Uniq8()
