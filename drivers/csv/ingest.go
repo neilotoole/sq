@@ -8,6 +8,8 @@ import (
 	"errors"
 	"io"
 	"math"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -67,6 +69,31 @@ CR or LF.`,
 		string(drivertype.TSV),
 	)
 }
+
+// OptTextColumns names the CSV columns whose values are ingested as text,
+// without detecting their kind.
+var OptTextColumns = options.NewString(
+	"driver.csv.text-columns",
+	nil,
+	"",
+	nil,
+	"Ingest these CSV columns as text",
+	`Comma-separated names of CSV columns whose values are ingested as text,
+instead of detecting each column's kind. Use it for identifiers such as 001 or
+9876543210987654, which look like numbers but whose leading zeros or digits
+matter. The kinds of the other columns are still detected. An empty field in
+a named column is ingested per driver.csv.empty-as-null.
+
+A name is matched against the column names after ingest.column.rename is
+applied: the columns of data without a header row are named A, B, C, etc.
+Spaces around a name are ignored. A name that isn't a column is an error.
+
+  $ sq --driver.csv.text-columns=ExternalID '.data' < inventory.csv
+  $ sq config set --src @inventory driver.csv.text-columns ExternalID,Zip`,
+	options.TagSource,
+	options.TagIngestMutate,
+	string(drivertype.CSV),
+)
 
 // ingestCSV loads the src CSV data into destGrip.
 func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip driver.Grip) error {
@@ -182,6 +209,19 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		recs = nil
 	}
 
+	textCols, err := textColumns(header, OptTextColumns.Get(src.Options))
+	if err != nil {
+		return err
+	}
+	for _, i := range textCols {
+		// The column's values are inserted as they are, and it never widens.
+		kinds[i] = kind.Text
+		mungers[i] = nil
+		if detectors != nil {
+			detectors[i] = nil
+		}
+	}
+
 	// And now we need to create the dest table in scratchDB
 	tblDef := schema.NewTable(source.MonotableName, header, kinds)
 
@@ -213,6 +253,27 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		lga.Target, source.Target(destGrip.Source(), tblDef.Name),
 	)
 	return nil
+}
+
+// textColumns returns the index in header of each column named by names, a
+// comma-separated list, per OptTextColumns. It returns an error if a name
+// isn't in header.
+func textColumns(header []string, names string) ([]int, error) {
+	var cols []int
+	for name := range strings.SplitSeq(names, ",") {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+
+		i := slices.Index(header, name)
+		if i < 0 {
+			return nil, errz.Errorf("csv: {%s}: no column {%s}: columns are: %s",
+				OptTextColumns.Key(), name, strings.Join(header, ", "))
+		}
+		cols = append(cols, i)
+	}
+	return cols, nil
 }
 
 const (

@@ -202,6 +202,33 @@ func TestWidener_Munge(t *testing.T) {
 	})
 }
 
+// TestWidener_NilDetector verifies that a column without a detector keeps its
+// kind and its values, whatever they are, while a column with a detector
+// still widens.
+func TestWidener_NilDetector(t *testing.T) {
+	d := kind.NewDetector()
+	d.Sample("1")
+	k, fn, err := d.Detect()
+	require.NoError(t, err)
+	require.Equal(t, kind.Int, k)
+
+	w := kind.NewWidener([]kind.Kind{kind.Text, k}, []*kind.Detector{nil, d})
+	fns := []kind.MungeFunc{nil, fn}
+	for _, v := range []any{"1.5", "abc", "2025-01-01", "001"} {
+		got, err := w.Munge(fns, 0, v, v)
+		require.NoError(t, err)
+		require.Equal(t, v, got)
+	}
+	require.Empty(t, w.Changes())
+
+	_, err = w.Munge(fns, 1, "1.5", "1.5")
+	require.NoError(t, err)
+	changes := w.Changes()
+	require.Len(t, changes, 1)
+	require.Equal(t, 1, changes[0].Index)
+	require.Equal(t, kind.Int, changes[0].From)
+}
+
 // TestWidener_NumericBindings checks the native arguments for a scratch
 // column with ClickHouse's Decimal(18,4) range.
 func TestWidener_NumericBindings(t *testing.T) {
