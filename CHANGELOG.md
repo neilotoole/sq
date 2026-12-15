@@ -221,8 +221,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
-- [#1918]: Fixed a crash on MySQL and MariaDB when `rownum()` appeared in a join condition. sq now
-  reports an error.
+- [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
+  the query could crash, or silently return no matches when the join followed `unique` or a row range.
 - [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously

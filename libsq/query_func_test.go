@@ -379,6 +379,12 @@ func TestQuery_func_rownum(t *testing.T) {
 			wantErrContains: "rownum() cannot be used in a join predicate",
 		},
 		{
+			name:            "join_predicate_after_subquery",
+			in:              `@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor.actor_id == rownum()) | .actor.actor_id`,
+			onlyFor:         []drivertype.Type{drivertype.MySQL},
+			wantErrContains: "rownum() cannot be used in a join predicate",
+		},
+		{
 			name:    "plain",
 			in:      `@sakila | .actor | rownum()`,
 			wantSQL: `SELECT (row_number() OVER (ORDER BY 1)) AS "rownum()" FROM "actor"`,
