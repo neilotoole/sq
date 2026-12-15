@@ -104,6 +104,31 @@ Use the usual GitHub process to open a PR. Before you do so, please:
 - If the PR adds a **new driver type**, complete the
   [driver ship checklist](./docs/DRIVERS.md#driver-ship-checklist) (sq.io and `skills/sq/`).
 
+Work that must ship in the next release is labeled `next` by a maintainer; see
+[`docs/RELEASING.md`](./docs/RELEASING.md#the-next-label).
+
+### Check for work in progress
+
+Before starting work, check the issue's assignees, labels, and recent comments.
+Look for linked branches and pull requests under **Development** in the issue's
+right sidebar. Search open PRs for the same work, since some PRs may only mention
+the issue in their description.
+
+If the issue is assigned to someone else, has the `in-progress` label, or already
+has an open PR that addresses it, comment on the issue and ask whether someone is
+still working on it. Wait to start work or open a PR until the assignee, someone
+already working on the issue, or a maintainer confirms that your proposed work
+can proceed independently, or until a maintainer approves a handoff.
+
+If the work appears stalled, offer to help or take over. Taking over or opening a
+replacement PR requires maintainer approval of the handoff.
+
+### AI attribution
+
+If you used an AI tool for a contribution, we encourage a short note in the PR
+description naming the tool and what it helped with. Commit-level attribution,
+including `Co-authored-by` trailers, is welcome. Attribution is optional.
+
 ### Tests
 
 New functionality and bug fixes should come with automated tests in the existing Go

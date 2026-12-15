@@ -12,6 +12,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
+// quoteString doubles backslashes and single quotes in a ClickHouse string literal.
+func quoteString(s string) string {
+	return stringz.SingleQuote(strings.ReplaceAll(s, `\`, `\\`))
+}
+
 // tblfmt renders a table reference as a backtick-quoted identifier
 // suitable for use in ClickHouse SQL statements. It accepts either
 // a plain string table name or a [tablefq.T] fully-qualified table
@@ -83,7 +88,7 @@ func enquoteClickHouse(s string) string {
 //	kind.Bytes   -> String (binary data stored as String)
 //	kind.UUID    -> UUID
 //
-// This is the inverse of kindFromClickHouseType in metadata.go, though not
+// This is the inverse of clickHouseType.kind in typefields.go, though not
 // a perfect round-trip since multiple ClickHouse types map to single sq kinds.
 func dbTypeNameFromKind(knd kind.Kind) string {
 	switch knd {
@@ -295,7 +300,7 @@ func renderFuncContains(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "position(" + colSQL + ", " + stringz.SingleQuote(lit) + ") > 0", nil
+	return "position(" + colSQL + ", " + quoteString(lit) + ") > 0", nil
 }
 
 // renderFuncStartsWith renders SLQ's startswith(col, "lit") using
@@ -306,7 +311,7 @@ func renderFuncStartsWith(rc *render.Context, fn *ast.FuncNode) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return "startsWith(" + colSQL + ", " + stringz.SingleQuote(lit) + ")", nil
+	return "startsWith(" + colSQL + ", " + quoteString(lit) + ")", nil
 }
 
 // renderFuncEndsWith renders SLQ's endswith(col, "lit") using ClickHouse's
@@ -317,7 +322,7 @@ func renderFuncEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "endsWith(" + colSQL + ", " + stringz.SingleQuote(lit) + ")", nil
+	return "endsWith(" + colSQL + ", " + quoteString(lit) + ")", nil
 }
 
 // renderFuncIContains renders SLQ's icontains(col, "lit") using
@@ -328,7 +333,7 @@ func renderFuncIContains(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "positionCaseInsensitive(" + colSQL + ", " + stringz.SingleQuote(lit) + ") > 0", nil
+	return "positionCaseInsensitive(" + colSQL + ", " + quoteString(lit) + ") > 0", nil
 }
 
 // renderFuncIStartsWith uses startsWith over lower() of both arguments,
@@ -346,7 +351,7 @@ func renderFuncIStartsWith(rc *render.Context, fn *ast.FuncNode) (string, error)
 	if lit == "" {
 		return "length(" + colSQL + ") >= 0", nil
 	}
-	return "startsWith(lower(" + colSQL + "), lower(" + stringz.SingleQuote(lit) + "))", nil
+	return "startsWith(lower(" + colSQL + "), lower(" + quoteString(lit) + "))", nil
 }
 
 // renderFuncIEndsWith uses endsWith over lower() of both arguments, with
@@ -359,7 +364,7 @@ func renderFuncIEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if lit == "" {
 		return "length(" + colSQL + ") >= 0", nil
 	}
-	return "endsWith(lower(" + colSQL + "), lower(" + stringz.SingleQuote(lit) + "))", nil
+	return "endsWith(lower(" + colSQL + "), lower(" + quoteString(lit) + "))", nil
 }
 
 // renderFuncILike uses ClickHouse's native ILIKE rather than the

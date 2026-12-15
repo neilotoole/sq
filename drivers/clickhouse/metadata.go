@@ -3,7 +3,9 @@ package clickhouse
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"math/big"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -125,79 +127,112 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	return md, nil
 }
 
-// getTablesMetadata returns metadata for all tables and views in the specified
-// database by querying the system.tables catalog table.
-//
-// For each table/view, it retrieves:
+// tableRow is a row of system.tables, as a metadata scan reads it: the values
+// of tableRowCols.
+type tableRow struct {
+	name         string
+	engine       string
+	sortingKey   string
+	partitionKey string
+	engineFull   string
+	totalRows    sql.NullInt64
+	totalBytes   sql.NullInt64
+}
+
+// tableRowCols is the columns of system.tables that a tableRow holds, in the
+// order of tableRow.dest:
 //   - name: Table name
 //   - engine: ClickHouse engine type (MergeTree, View, MaterializedView, etc.)
 //   - total_rows: Row count (may be approximate for some engines)
 //   - total_bytes: Storage size in bytes
 //   - sorting_key, partition_key, engine_full: the table's layout (see
-//     buildLayout)
-//
-// Views (engine "View" or "MaterializedView") are included with TableType set
-// to sqlz.TableTypeView. All other engines are considered tables.
-//
-// If column metadata retrieval fails for a table, a warning is logged and the
-// table is skipped (not included in the result).
-func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
-	const query = `
-		SELECT
-			name,
-			engine,
-			total_rows,
-			total_bytes,
-			sorting_key,
-			partition_key,
-			engine_full
-		FROM system.tables
-		WHERE database = ?
-		ORDER BY name
-	`
+//     buildLayout).
+const tableRowCols = `name, engine, total_rows, total_bytes, sorting_key, partition_key, engine_full`
 
+// dest returns the destinations of a scan of tableRowCols into r.
+func (r *tableRow) dest() []any {
+	return []any{
+		&r.name, &r.engine, &r.totalRows, &r.totalBytes,
+		&r.sortingKey, &r.partitionKey, &r.engineFull,
+	}
+}
+
+// table returns the metadata of the table that r lists in database dbName,
+// with its columns, which it reads from system.columns, and its layout.
+//
+// Views (engine "View" or "MaterializedView") have TableType set to
+// sqlz.TableTypeView. All other engines are considered tables.
+func (r *tableRow) table(ctx context.Context, db sqlz.DB, dbName string) (*metadata.Table, error) {
+	tbl := &metadata.Table{
+		Name:        r.name,
+		FQName:      dbName + "." + r.name,
+		DBTableType: r.engine,
+		TableType:   tableTypeFromEngine(r.engine),
+		RowCount:    r.totalRows.Int64,
+	}
+
+	if r.totalBytes.Valid {
+		bytes := r.totalBytes.Int64
+		tbl.Size = &bytes
+	}
+
+	cols, err := getColumnsMetadata(ctx, db, dbName, r.name)
+	if err != nil {
+		return nil, err
+	}
+	tbl.Columns = cols
+	tbl.Layout = buildLayout(lg.FromContext(ctx), r.name, r.sortingKey, r.partitionKey, r.engineFull, cols)
+	return tbl, nil
+}
+
+// getTablesMetadata returns metadata for all tables and views in the specified
+// database, including their columns, by querying the system.tables and
+// system.columns catalog tables.
+//
+// It reads and closes the rows of system.tables before it reads any table's
+// columns, so that it needs only one connection: with conn.max-open 1, a
+// columns query run while those rows are open would wait forever for a
+// second connection.
+//
+// A table that's dropped during the scan, after the listing read it and
+// before its columns are read, is omitted: see readListedTable.
+func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metadata.Table, error) {
+	const query = `SELECT ` + tableRowCols + ` FROM system.tables WHERE database = ? ORDER BY name`
+
+	log := lg.FromContext(ctx)
 	rows, err := db.QueryContext(ctx, query, dbName)
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
 
-	var tables []*metadata.Table
+	var tblRows []tableRow
 	for rows.Next() {
-		var tblName, engine, sortingKey, partitionKey, engineFull string
-		var totalRows, totalBytes sql.NullInt64
-
-		if err = rows.Scan(&tblName, &engine, &totalRows, &totalBytes,
-			&sortingKey, &partitionKey, &engineFull); err != nil {
+		var row tableRow
+		if err = rows.Scan(row.dest()...); err != nil {
+			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
-
-		tblMeta := &metadata.Table{
-			Name:        tblName,
-			FQName:      dbName + "." + tblName,
-			DBTableType: engine,
-			TableType:   tableTypeFromEngine(engine),
-			RowCount:    totalRows.Int64,
-		}
-
-		if totalBytes.Valid {
-			bytes := totalBytes.Int64
-			tblMeta.Size = &bytes
-		}
-
-		// Get column metadata for this table.
-		cols, colErr := getColumnsMetadata(ctx, db, dbName, tblName)
-		if colErr != nil {
-			return nil, errz.Wrapf(colErr, "get column metadata for %s.%s", dbName, tblName)
-		}
-		tblMeta.Columns = cols
-		tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
-
-		tables = append(tables, tblMeta)
+		tblRows = append(tblRows, row)
 	}
 
-	if err = rows.Err(); err != nil {
+	err = rows.Err()
+	sqlz.CloseRows(log, rows)
+	if err != nil {
 		return nil, errw(err)
+	}
+
+	var tables []*metadata.Table
+	for _, row := range tblRows {
+		tblMeta, ok, tblErr := readListedTable(ctx, db, dbName, row)
+		if tblErr != nil {
+			return nil, errz.Wrapf(tblErr, "get metadata for table %s.%s", dbName, row.name)
+		}
+		if !ok {
+			log.Warn("Table vanished during metadata scan; omitting", lga.Table, row.name)
+			continue
+		}
+
+		tables = append(tables, tblMeta)
 	}
 
 	return tables, nil
@@ -210,7 +245,10 @@ func getTablesMetadata(ctx context.Context, db sqlz.DB, dbName string) ([]*metad
 //   - dbName: Database name. If empty, uses currentDatabase().
 //   - tblName: Table name to retrieve metadata for.
 //
-// Returns an error if the table does not exist or cannot be queried.
+// Returns an error if the table does not exist or cannot be queried. The error
+// is a driver.NotExistError if the table doesn't exist, including when it's
+// dropped after the lookup found it and before its columns are read: see
+// readListedTable.
 func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (*metadata.Table, error) {
 	// If dbName is empty, use currentDatabase().
 	if dbName == "" {
@@ -220,50 +258,21 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 		}
 	}
 
-	const queryTable = `
-		SELECT
-			name,
-			engine,
-			total_rows,
-			total_bytes,
-			sorting_key,
-			partition_key,
-			engine_full
-		FROM system.tables
-		WHERE database = ? AND name = ?
-	`
-
-	var tableName, engine, sortingKey, partitionKey, engineFull string
-	var totalRows, totalBytes sql.NullInt64
-
-	err := db.QueryRowContext(ctx, queryTable, dbName, tblName).Scan(
-		&tableName, &engine, &totalRows, &totalBytes,
-		&sortingKey, &partitionKey, &engineFull,
-	)
-	if err != nil {
-		return nil, errw(err)
-	}
-
-	tblMeta := &metadata.Table{
-		Name:        tblName,
-		FQName:      dbName + "." + tblName,
-		DBTableType: engine,
-		TableType:   tableTypeFromEngine(engine),
-		RowCount:    totalRows.Int64,
-	}
-
-	if totalBytes.Valid {
-		bytes := totalBytes.Int64
-		tblMeta.Size = &bytes
-	}
-
-	// Get column metadata.
-	cols, err := getColumnsMetadata(ctx, db, dbName, tblName)
+	row, ok, err := readTableRow(ctx, db, dbName, tblName)
 	if err != nil {
 		return nil, err
 	}
-	tblMeta.Columns = cols
-	tblMeta.Layout = buildLayout(lg.FromContext(ctx), tblName, sortingKey, partitionKey, engineFull, cols)
+	if !ok {
+		return nil, errTableNotFound(dbName, tblName)
+	}
+
+	tblMeta, ok, err := readListedTable(ctx, db, dbName, row)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, errTableNotFound(dbName, tblName)
+	}
 
 	// Enrich with view definition or check constraints.
 	if tblMeta.TableType == sqlz.TableTypeView {
@@ -283,7 +292,82 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string) (
 	return tblMeta, nil
 }
 
-// getColumnsMetadata returns metadata for all columns in a table by querying
+// errTableNotFound returns the driver.NotExistError for table tblName, which
+// system.tables doesn't list in database dbName.
+func errTableNotFound(dbName, tblName string) error {
+	return driver.NewNotExistError(
+		errz.Errorf("table {%s} not found in database {%s}", tblName, dbName), tblName,
+	)
+}
+
+// readTableRow returns the row of system.tables for table tblName of database
+// dbName. It reports ok false, and no error, if there's none. The lookup
+// matches the name exactly, as ClickHouse resolves it.
+func readTableRow(ctx context.Context, db sqlz.DB, dbName, tblName string,
+) (row tableRow, ok bool, err error) {
+	const query = `SELECT ` + tableRowCols + ` FROM system.tables WHERE database = ? AND name = ?`
+
+	err = db.QueryRowContext(ctx, query, dbName, tblName).Scan(row.dest()...)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return tableRow{}, false, nil
+	case err != nil:
+		return tableRow{}, false, errw(err)
+	}
+	return row, true, nil
+}
+
+// readListedTable returns the metadata of the table that row lists in
+// database dbName, with its columns. It reports ok false, and no error, if
+// system.tables stopped listing the table after row was read, and before its
+// columns were.
+//
+// A metadata scan reads system.tables and system.columns in separate queries,
+// so another session can drop the table between the two. system.columns then
+// has no rows for it, and the scan would return a table with no columns. A
+// table that exists has at least one column, so if readListedTable finds no
+// columns, it reads the table again, once: its row of system.tables, and then
+// its columns.
+//
+//   - If system.tables no longer lists the table, it's gone: it was dropped,
+//     or it was renamed or detached, which take its name out of system.tables
+//     as a drop does.
+//   - Otherwise the table is returned as the second read found it. A table
+//     that was dropped and re-created under the same name, as by DROP TABLE IF
+//     EXISTS followed by CREATE TABLE, has the new table's engine and columns,
+//     rather than the old table's engine and no columns.
+//   - If the second read finds no columns either, the table is returned with
+//     none. A table can be listed and have no rows in system.columns. For
+//     example, system.tables lists a table that the user has any privilege
+//     on, but system.columns lists only the columns that the user has a
+//     privilege on, so a user granted only SHOW TABLES on a table sees the
+//     table and none of its columns.
+//
+// The queries aren't atomic, so the second read narrows the gap, but doesn't
+// close it. A table that's dropped and re-created before its columns are
+// first read is returned with the new table's columns, but with row's engine,
+// row count, size and layout. The second read has the same gap between its
+// two queries: a table that's dropped in it is returned with no columns, and
+// one that's dropped and re-created in it, with the columns of a table newer
+// than its row.
+func readListedTable(ctx context.Context, db sqlz.DB, dbName string, row tableRow,
+) (tbl *metadata.Table, ok bool, err error) {
+	if tbl, err = row.table(ctx, db, dbName); err != nil {
+		return nil, false, err
+	}
+	if len(tbl.Columns) > 0 {
+		return tbl, true, nil
+	}
+
+	if row, ok, err = readTableRow(ctx, db, dbName, row.name); err != nil || !ok {
+		return nil, false, err
+	}
+	if tbl, err = row.table(ctx, db, dbName); err != nil {
+		return nil, false, err
+	}
+	return tbl, true, nil
+}
+
 // getTableColumnNames returns the names of the table's columns in ordinal
 // order, querying system.columns scoped to currentDatabase().
 func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]string, error) {
@@ -311,7 +395,9 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]str
 	return names, nil
 }
 
-// the system.columns catalog table.
+// getColumnsMetadata returns metadata for all columns in a table by querying
+// the system.columns catalog table. It returns no columns, and no error, for
+// a table that doesn't exist.
 //
 // For each column, it retrieves:
 //   - name: Column name
@@ -321,9 +407,8 @@ func getTableColumnNames(ctx context.Context, db sqlz.DB, tblName string) ([]str
 //   - default_expression: Default value expression
 //   - comment: Column comment
 //
-// The Kind field is derived from the ClickHouse type using kindFromClickHouseType.
-// The Nullable field is determined using isNullableType, which checks if the
-// outermost type wrapper is Nullable.
+// system.columns provides the native spelling used by SHOW CREATE TABLE.
+// Inspect keeps that expression and derives the structured fields from it.
 //
 // Note: ClickHouse doesn't have traditional primary keys. The PrimaryKey field
 // is always set to false. The ORDER BY clause in MergeTree tables defines
@@ -359,24 +444,24 @@ func getColumnsMetadata(ctx context.Context, db sqlz.DB, dbName, tblName string)
 			return nil, errw(err)
 		}
 
+		typ := parseClickHouseType(colType)
 		col := &metadata.Column{
-			Name:         colName,
-			Position:     int64(position),
-			BaseType:     baseTypeFromClickHouseType(colType),
-			Kind:         kindFromClickHouseType(colType),
-			ColumnType:   colType,
-			DefaultValue: defaultExpression.String,
-			// Use isNullableType (not isNullableTypeUnwrapped) because system.columns
-			// reports the declared type directly. If a column is declared as
-			// LowCardinality(Nullable(T)), that's what we get, and the column metadata
-			// should reflect the declared nullability, not the unwrapped form.
-			Nullable: isNullableType(colType),
-			Comment:  comment.String,
+			Name:       colName,
+			Position:   int64(position),
+			BaseType:   typ.baseType(),
+			Kind:       typ.kind(),
+			ColumnType: colType,
+			TypeParams: typ.typeParams(),
+			Nullable:   typ.nullable,
+			Comment:    comment.String,
 		}
-
-		// ClickHouse doesn't have traditional primary keys in the SQL sense
-		// The ORDER BY clause defines sort order, not uniqueness
-		col.PrimaryKey = false
+		switch defaultKind.String {
+		case "DEFAULT", "EPHEMERAL":
+			col.DefaultValue = defaultExpression.String
+		case "MATERIALIZED", "ALIAS":
+			col.Generated = true
+			col.GeneratedExpr = defaultExpression.String
+		}
 
 		cols = append(cols, col)
 	}
@@ -711,212 +796,30 @@ func extractViewSelectFromCHDDL(ddl string) string {
 	return ""
 }
 
-// Type prefix lengths for ClickHouse wrapper types.
-const (
-	// nullablePrefixLen is the length of the "Nullable(" prefix string.
-	nullablePrefixLen = len("Nullable(")
-
-	// lowCardinalityPrefixLen is the length of the "LowCardinality(" prefix string.
-	lowCardinalityPrefixLen = len("LowCardinality(")
-)
-
-// isNullableType checks if a ClickHouse type string has Nullable as its
-// outermost wrapper. It returns true for "Nullable(String)" but false for
-// "LowCardinality(Nullable(String))" because the outer wrapper is LowCardinality.
-//
-// Use this function when reading from system.columns, where the type string
-// reflects the declared schema type. In system.columns, a column declared as
-// "Nullable(String)" will have exactly that type string, making direct prefix
-// matching correct.
-//
-// For query result processing where the ClickHouse driver may report types like
-// "LowCardinality(Nullable(String))", use isNullableTypeUnwrapped instead.
-func isNullableType(typeName string) bool {
-	return len(typeName) > nullablePrefixLen && typeName[:nullablePrefixLen] == "Nullable("
-}
-
-// isNullableTypeUnwrapped checks if a ClickHouse type is nullable after
-// stripping any LowCardinality wrapper. It returns true for both "Nullable(T)"
-// and "LowCardinality(Nullable(T))".
-//
-// ClickHouse's LowCardinality is a storage optimization that can wrap Nullable
-// types. When processing query results via sql.ColumnType.DatabaseTypeName(),
-// the driver reports the full type including LowCardinality. For example, a
-// column declared as "LowCardinality(Nullable(String))" will be reported with
-// that exact type string.
-//
-// The standard sql.ColumnType.Nullable() method may not correctly report
-// nullability for ClickHouse types, so we must detect it from the type name.
-// This function handles both patterns:
-//   - "Nullable(String)" -> true
-//   - "LowCardinality(Nullable(String))" -> true
-//   - "LowCardinality(String)" -> false
-//   - "String" -> false
-//
-// Use this function in recordMetaFromColumnTypes when processing query results.
-// For schema metadata from system.columns, use isNullableType instead.
-func isNullableTypeUnwrapped(typeName string) bool {
-	// Strip LowCardinality wrapper if present.
-	if len(typeName) > lowCardinalityPrefixLen+1 && typeName[:lowCardinalityPrefixLen] == "LowCardinality(" {
-		typeName = typeName[lowCardinalityPrefixLen : len(typeName)-1]
-	}
-
-	return isNullableType(typeName)
-}
-
-// baseTypeFromClickHouseType strips wrapper types (LowCardinality, Nullable)
-// from a ClickHouse type string and returns the unwrapped base type.
-//
-// Examples:
-//   - "Nullable(UInt16)" -> "UInt16"
-//   - "LowCardinality(Nullable(String))" -> "String"
-//   - "LowCardinality(String)" -> "String"
-//   - "String" -> "String"
-func baseTypeFromClickHouseType(chType string) string {
-	// Strip LowCardinality wrapper if present. Must be done first since
-	// LowCardinality can wrap Nullable: LowCardinality(Nullable(String)).
-	if len(chType) > lowCardinalityPrefixLen+1 && chType[:lowCardinalityPrefixLen] == "LowCardinality(" {
-		chType = chType[lowCardinalityPrefixLen : len(chType)-1]
-	}
-
-	// Strip Nullable wrapper if present. After stripping LowCardinality above,
-	// we can use isNullableType which checks for direct Nullable(...) prefix.
-	if isNullableType(chType) {
-		chType = chType[nullablePrefixLen : len(chType)-1]
-	}
-
-	return chType
-}
-
-// kindFromClickHouseType maps ClickHouse type names to sq kind.Kind values.
-// It handles wrapped types like LowCardinality(T) and Nullable(T) by
-// first calling [baseTypeFromClickHouseType] to strip those wrappers,
-// then matching the resulting base type.
-//
-// Matching strategy:
-//
-// The function uses a two-tier approach. Bare type names (e.g. "DateTime",
-// "Int64") are matched exactly via a switch statement for performance.
-// Parameterized types that ClickHouse reports with parenthesized arguments
-// are matched via [strings.HasPrefix] in the default branch. This is
-// necessary because ClickHouse's system.columns table reports these types
-// with their full parameterization, not as bare names:
-//
-//   - DateTime64(3), DateTime64(6,'UTC'), DateTime('Europe/Berlin')
-//   - FixedString(10), FixedString(255)
-//   - Decimal(18,4), Decimal128(10)
-//   - Array(String), Array(Array(Int32))
-//
-// The prefix-based matching in the default branch is ordered so that
-// "DateTime" is checked first (to catch DateTime64(N) and DateTime('tz')
-// variants that didn't match the exact switch cases).
-//
-// Type mapping:
-//
-//	ClickHouse Type                  -> sq Kind
-//	---------------------------------------------------
-//	Int8, Int16, Int32, Int64        -> kind.Int
-//	UInt8, UInt16, UInt32, UInt64    -> kind.Int
-//	Float32, Float64                 -> kind.Float
-//	String                           -> kind.Text
-//	FixedString(N)                   -> kind.Text
-//	Bool                             -> kind.Bool
-//	Date, Date32                     -> kind.Date
-//	DateTime, DateTime64             -> kind.Datetime
-//	DateTime('tz'), DateTime64(N)    -> kind.Datetime
-//	DateTime64(N,'tz')               -> kind.Datetime
-//	UUID                             -> kind.UUID
-//	Decimal(P,S)                     -> kind.Decimal
-//	Array(T)                         -> kind.Text (serialized as CSV text)
-//	Unknown types                    -> kind.Text (safe fallback)
-//
-// Wrappers are stripped before mapping:
-//   - LowCardinality(Nullable(String)) -> "String" -> kind.Text
-//   - Nullable(Int64) -> "Int64" -> kind.Int
-func kindFromClickHouseType(chType string) kind.Kind {
-	chType = baseTypeFromClickHouseType(chType)
-
-	switch chType {
-	case "UInt8", "UInt16", "UInt32", "UInt64":
-		return kind.Int
-	case "Int8", "Int16", "Int32", "Int64":
-		return kind.Int
-	case "Float32", "Float64":
-		return kind.Float
-	case "String":
-		return kind.Text
-	case "Bool":
-		return kind.Bool
-	case "Date", "Date32":
-		return kind.Date
-	case "DateTime", "DateTime64":
-		return kind.Datetime
-	case "UUID":
-		return kind.UUID
-	default:
-		// Check for DateTime/DateTime64 with parameters, e.g.
-		// DateTime('UTC'), DateTime64(3), DateTime64(6,'UTC').
-		if strings.HasPrefix(chType, "DateTime") {
-			return kind.Datetime
-		}
-		// Check for FixedString(N) types - ClickHouse returns "FixedString(10)" not "FixedString".
-		if strings.HasPrefix(chType, "FixedString") {
-			return kind.Text
-		}
-		// Check for Decimal types.
-		if strings.HasPrefix(chType, "Decimal") {
-			return kind.Decimal
-		}
-		// Check for Array types.
-		if strings.HasPrefix(chType, "Array") {
-			return kind.Text // Arrays serialized as text for now
-		}
-		// Default to text for unknown types.
-		return kind.Text
-	}
-}
-
-// recordMetaFromColumnTypes creates record metadata from SQL column types
-// returned by a query. This metadata is used to properly scan and transform
-// query results into sq records.
-//
-// For each column, it:
-//  1. Gets the database type name from sql.ColumnType.DatabaseTypeName()
-//  2. Maps the ClickHouse type to an sq kind using kindFromClickHouseType
-//  3. Determines nullability using isNullableTypeUnwrapped (handles
-//     LowCardinality(Nullable(T)) patterns)
-//  4. Sets the appropriate scan type based on kind and nullability
-//
-// The function uses isNullableTypeUnwrapped rather than isNullableType because
-// the ClickHouse driver reports full type strings like
-// "LowCardinality(Nullable(String))" where Nullable is not the outermost
-// wrapper. See isNullableTypeUnwrapped documentation for details.
+// recordMetaFromColumnTypes builds metadata and selects scan destinations
+// for columns returned by a query.
 func recordMetaFromColumnTypes(ctx context.Context, colTypes []*sql.ColumnType) (record.Meta, error) {
 	sColTypeData := make([]*record.ColumnTypeData, len(colTypes))
 	ogColNames := make([]string, len(colTypes))
 	for i, colType := range colTypes {
-		dbTypeName := colType.DatabaseTypeName()
-		knd := kindFromClickHouseType(dbTypeName)
+		typ := parseClickHouseType(colType.DatabaseTypeName())
+		knd := typ.kind()
 		colTypeData := record.NewColumnTypeData(colType, knd)
 
-		// The ClickHouse driver's sql.ColumnType.Nullable() method may not correctly
-		// report nullability, so we detect it from DatabaseTypeName(). We use
-		// isNullableTypeUnwrapped (not isNullableType) because the driver reports
-		// full type strings like "LowCardinality(Nullable(String))" where Nullable
-		// is not the outermost wrapper. Without unwrapping, we'd incorrectly treat
-		// such columns as non-nullable, causing scan errors when NULL values appear.
-		if isNullableTypeUnwrapped(dbTypeName) {
+		// The Go driver only reports nullability for an outer Nullable.
+		if typ.nullable {
 			colTypeData.Nullable = true
 			colTypeData.HasNullable = true
 		}
-
 		setScanType(colTypeData, knd, colTypeData.Nullable)
 
-		// ClickHouse Array types need special handling. The driver returns slices
-		// (e.g., []string for Array(String)), but we've mapped them to kind.Text.
-		// Override the scan type to use any, which can accept slice values.
-		// The getNewRecordFunc will convert these to strings.
-		if strings.HasPrefix(dbTypeName, "Array") {
+		switch {
+		case typ.lowCardinality && typ.nullable && colType.ScanType() == reflect.TypeFor[*string]():
+			// LowCardinality(Nullable(String)) returns *string for non-NULL
+			// values. sql.NullString cannot scan it, so accept it as any.
+			colTypeData.ScanType = sqlz.RTypeAny
+		case typ.name == "Array":
+			// Accept the slice and let getNewRecordFunc turn it into text.
 			colTypeData.ScanType = sqlz.RTypeAny
 		}
 
@@ -1031,15 +934,20 @@ func getNewRecordFunc(rowMeta record.Meta) driver.NewRecordFunc {
 	}
 
 	return func(row []any) (record.Record, error) {
-		// Convert slice values (from Array columns) to strings. Only Array
-		// columns scan into *any (see recordMetaFromColumnTypes), so a value held
-		// in *any is always an array.
+		// Normalize the values that need an any scan destination.
 		for i, val := range row {
 			ptr, isAny := val.(*any)
 			if !isAny || ptr == nil || *ptr == nil {
 				continue
 			}
+			if str, ok := (*ptr).(*string); ok {
+				// LowCardinality(Nullable(String)) returns a pointer for a
+				// string and nil for a NULL.
+				*ptr = *str
+				continue
+			}
 
+			// The remaining any values come from Array columns.
 			if _, wide := (*ptr).([]*big.Int); wide && nullableElem[i] {
 				return nil, unsupported(i, *ptr)
 			}

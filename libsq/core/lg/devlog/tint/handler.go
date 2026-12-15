@@ -69,6 +69,7 @@ import (
 	"unicode"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 )
 
 // ANSI modes
@@ -314,10 +315,20 @@ func (h *handler) handleHTTPResponse(buf *buffer, resps []*http.Response) {
 		if resp == nil {
 			continue
 		}
-		b, _ := httputil.DumpResponse(resp, false)
+		// Dump a copy with masked headers: a header such as Set-Cookie or
+		// a redirect's Location can carry a credential (gh1561).
+		// The reason phrase in Status is the server's text, so it's
+		// dropped: DumpResponse then writes net/http's text for the code,
+		// such as "Not Found", or "status code 599" for a code it has no
+		// text for.
+		resp2 := *resp
+		resp2.Header = httpz.RedactHeader(resp.Header)
+		resp2.Trailer = httpz.RedactHeader(resp.Trailer)
+		resp2.Status = ""
+		b, _ := httputil.DumpResponse(&resp2, false)
 		b = bytes.TrimSpace(b)
 		if len(b) == 0 {
-			return
+			continue
 		}
 
 		buf.WriteByte('\n')
@@ -483,6 +494,16 @@ func (h *handler) appendAttr(buf *buffer, a slog.Attr, groupsPrefix string, grou
 
 	if a.Equal(slog.Attr{}) {
 		return
+	}
+
+	// A top-level *http.Response attr is dumped by handleHTTPResponse.
+	// One nested in a group or a logger's attrs gets here, and would
+	// otherwise print via fmt, with its headers and URL as is (gh1561).
+	switch v := a.Value.Any().(type) {
+	case *http.Response:
+		a.Value = httpz.ResponseLogValue(v)
+	case *http.Request:
+		a.Value = httpz.RequestLogValue(v)
 	}
 
 	if a.Value.Kind() == slog.KindGroup {

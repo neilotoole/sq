@@ -1,8 +1,10 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -10,13 +12,35 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
 // Export for testing.
 var (
 	GetTableColumnNames   = getTableColumnNames
 	IsErrRelationNotExist = isErrRelationNotExist
+	StableReadSetting     = stableReadSetting
+	WithEmptySearchPath   = withEmptySearchPath
 )
+
+func TestLogSearchPathChange_RedactsLiteralPassword(t *testing.T) {
+	const password = "${env:SYNTHETIC_PG_PASSWORD}"
+	src := &source.Source{
+		Location:        "postgres://alice@localhost/db?password=" + password,
+		Schema:          "reports",
+		SecretsResolved: true,
+	}
+	poolCfg, err := getPoolConfig(src, false)
+	require.NoError(t, err)
+	require.Equal(t, password, poolCfg.ConnConfig.Password)
+
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	logSearchPathChange(log, src, poolCfg.ConnString(), "public", `"reports", public`)
+
+	require.NotContains(t, logs.String(), "SYNTHETIC_PG_PASSWORD")
+	require.Contains(t, logs.String(), `conn="postgres://alice@localhost/db?password=xxxxx"`)
+}
 
 func TestPlaceholders(t *testing.T) {
 	testCases := []struct {
@@ -116,7 +140,7 @@ func TestIsErrTableNotFound(t *testing.T) {
 	t.Parallel()
 
 	require.True(t, isErrTableNotFound(errw(&pgconn.PgError{Code: errCodeRelationNotExist})))
-	require.True(t, isErrTableNotFound(driver.NewNotExistError(errz.Errorf("table {%s} not found", "tbl"))))
+	require.True(t, isErrTableNotFound(driver.NewNotExistError(errz.Errorf("table {%s} not found", "tbl"), "tbl")))
 
 	require.False(t, isErrTableNotFound(nil))
 	// A raw 42P01 that has NOT passed through errw is not matched: every db

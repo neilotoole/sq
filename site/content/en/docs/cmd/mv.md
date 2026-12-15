@@ -7,8 +7,12 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/mv
 ---
+
+`sq mv` moves or renames sources and groups. See [move](/docs/source#move) in the sources guide.
+
+## Reference
 
 {{< readfile file="mv.help.txt" code="true" lang="text" >}}

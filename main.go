@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"syscall"
 	"time"
 	_ "time/tzdata"
 
@@ -20,6 +21,12 @@ func main() {
 	defer func() {
 		cancelFn()
 		if err != nil {
+			if cli.IsStdoutBrokenPipe(err) {
+				// sq has cleaned up, and now exits the way it did before it
+				// handled a closed stdout.
+				exitBrokenPipe()
+			}
+
 			if code := errz.ExitCode(err); code > 0 {
 				os.Exit(code)
 			}
@@ -28,11 +35,23 @@ func main() {
 		}
 	}()
 
-	go func() {
-		// Listen for interrupt signal (Ctrl-C) and call cancelFn.
-		stopCh := make(chan os.Signal, 1)
-		signal.Notify(stopCh, os.Interrupt)
+	// When the reader of stdout goes away, as in "sq ... | head", the next
+	// write to stdout raises SIGPIPE. By default, the Go runtime then kills
+	// the process, so sq's cleanup never runs and its temp files stay behind.
+	// Asking for SIGPIPE makes the write fail with EPIPE instead, and that
+	// error ends the command normally. Nothing reads pipeCh: SIGPIPE also
+	// arrives for a broken pipe or socket elsewhere, which the code that did
+	// the write handles, so it must not cancel the run.
+	pipeCh := make(chan os.Signal, 1)
+	signal.Notify(pipeCh, syscall.SIGPIPE)
 
+	// Listen for interrupt (Ctrl-C) or SIGTERM (kill, timeout, docker stop)
+	// and call cancelFn. Notify is called here, not in the goroutine, so that
+	// the handler is in place before sq does anything that needs cleanup.
+	stopCh := make(chan os.Signal, 1)
+	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
 		<-stopCh
 
 		// The context cancellation should propagate down the stack,

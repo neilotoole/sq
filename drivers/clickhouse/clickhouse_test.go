@@ -11,6 +11,8 @@
 package clickhouse_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -139,6 +141,59 @@ func TestSmoke(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, len(sink.Recs))
 	t.Logf("ClickHouse version: %v", sink.Recs[0][0])
+}
+
+// TestStableRead_StoredOrder verifies, against ClickHouse, the columns that the
+// dialect's StableRead.StoredOrder returns for a table's engine: a table of each
+// engine has them, and ordered by them, its rows come back in the order the
+// table stores them, part by part (sq#1598).
+//
+// Each table gets twelve rows, each in its own part, in order of id. The name
+// of the tenth part sorts as text before that of the second, so the rows
+// wouldn't come back in this order if ordered by part name. If ClickHouse
+// merges parts during the test, a merged part holds its rows in the same
+// order.
+func TestStableRead_StoredOrder(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	engines := map[string]string{
+		"MergeTree":                    "MergeTree ORDER BY tuple()",
+		"ReplacingMergeTree":           "ReplacingMergeTree ORDER BY id",
+		"SummingMergeTree":             "SummingMergeTree ORDER BY id",
+		"AggregatingMergeTree":         "AggregatingMergeTree ORDER BY id",
+		"CollapsingMergeTree":          "CollapsingMergeTree(sign) ORDER BY id",
+		"VersionedCollapsingMergeTree": "VersionedCollapsingMergeTree(sign, ver) ORDER BY id",
+	}
+
+	th, src, drvr, _, _ := testh.NewWith(t, sakila.CH)
+	storedOrder := drvr.Dialect().StableRead.StoredOrder
+	require.NotNil(t, storedOrder)
+
+	for engine, engineClause := range engines {
+		t.Run(engine, func(t *testing.T) {
+			cols := storedOrder(engine)
+			require.NotEmpty(t, cols)
+
+			tbl := stringz.UniqTableName("sq1598_stored")
+			th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, sign Int8, ver UInt8) ENGINE = "+engineClause)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+			const rows = 12
+			want := make([]int64, rows)
+			for i := range rows {
+				want[i] = int64(i + 1)
+				th.ExecSQL(src, fmt.Sprintf("INSERT INTO `%s` VALUES (%d, 1, 1)", tbl, i+1))
+			}
+
+			sink, err := th.QuerySQL(src, nil, "SELECT id FROM `"+tbl+"` ORDER BY "+strings.Join(cols, ", "))
+			require.NoError(t, err)
+			got := make([]int64, len(sink.Recs))
+			for i, rec := range sink.Recs {
+				got[i] = rec[0].(int64)
+			}
+			require.Equal(t, want, got)
+		})
+	}
 }
 
 // TestDriver_CreateTable tests the CreateTable DDL operation. It verifies that:

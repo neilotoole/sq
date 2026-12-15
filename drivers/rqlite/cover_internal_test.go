@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rqlite/gorqlite"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
@@ -85,11 +86,63 @@ func TestErrWrapFunc(t *testing.T) {
 	require.NotNil(t, fn)
 	require.Nil(t, fn(nil))
 
-	notExist := fn(errors.New("no such table: actor"))
+	// gorqlite returns a SQL error from the server as StatementErrors.
+	notExist := fn(gorqlite.StatementErrors{errors.New("no such table: actor")})
 	require.Error(t, notExist)
-	require.True(t, errz.Has[*driver.NotExistError](notExist))
+	nfe, ok := errz.As[*driver.NotExistError](notExist)
+	require.True(t, ok)
+	require.Equal(t, "actor", nfe.Name)
+
+	// A qualified name, as for a table a view refers to, isn't recorded.
+	nfe, ok = errz.As[*driver.NotExistError](
+		fn(gorqlite.StatementErrors{errors.New("no such table: main.gone")}),
+	)
+	require.True(t, ok)
+	require.Empty(t, nfe.Name)
+
+	// Text outside a statement error, such as the body of an HTTP error
+	// response, isn't a missing table: the request may have failed.
+	for _, err := range []error{
+		errors.New("no such table: actor"),
+		errors.New("got: 503 Service Unavailable, message: no such table: actor"),
+		gorqlite.StatementErrors{errors.New("near \"x\": no such table: actor")},
+	} {
+		got := fn(err)
+		require.Error(t, got)
+		require.False(t, errz.Has[*driver.NotExistError](got), err.Error())
+	}
 
 	require.Error(t, fn(errors.New("boom")))
+}
+
+// TestBatchStatementError verifies the error for a failed statement in a
+// write batch. gorqlite puts the server's error for each statement in its
+// result, but on a failed request it puts the request's error there too, so
+// only a batch whose error is StatementErrors holds statement errors.
+func TestBatchStatementError(t *testing.T) {
+	stmtErr := errors.New("no such table: orders")
+	results := []gorqlite.WriteResult{{}, {Err: stmtErr}}
+
+	err := batchStatementError(results, gorqlite.StatementErrors{stmtErr}, 2)
+	require.ErrorContains(t, err, "statement 2/2 failed")
+	nfe, ok := errz.As[*driver.NotExistError](err)
+	require.True(t, ok, "got: %v", err)
+	require.Equal(t, "orders", nfe.Name)
+
+	// A failed request: the same text isn't a missing table.
+	httpErr := errors.New("got: 503 Service Unavailable, message: no such table: orders")
+	err = batchStatementError([]gorqlite.WriteResult{{Err: httpErr}}, httpErr, 2)
+	require.ErrorContains(t, err, "statement 1/2 failed")
+	require.False(t, errz.Has[*driver.NotExistError](err))
+
+	// A failed request whose text has the statement error's form: only a
+	// statement error from the server is a missing table.
+	plainErr := errors.New("no such table: orders")
+	err = batchStatementError([]gorqlite.WriteResult{{Err: plainErr}}, plainErr, 2)
+	require.ErrorContains(t, err, "statement 1/2 failed")
+	require.False(t, errz.Has[*driver.NotExistError](err))
+
+	require.NoError(t, batchStatementError([]gorqlite.WriteResult{{}, {}}, nil, 2))
 }
 
 // TestRenderer verifies the SLQ function overrides are registered.

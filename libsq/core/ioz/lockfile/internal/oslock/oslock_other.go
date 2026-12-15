@@ -20,6 +20,17 @@ func TryLock(*os.File) error {
 	return errz.Err(errors.ErrUnsupported)
 }
 
+// TryRLock returns errors.ErrUnsupported: this platform has no file locking
+// that the package supports.
+func TryRLock(*os.File) error {
+	return errz.Err(errors.ErrUnsupported)
+}
+
+// Downgrade returns errors.ErrUnsupported.
+func Downgrade(*os.File) error {
+	return errz.Err(errors.ErrUnsupported)
+}
+
 // IsUnsupported reports whether err, from TryLock, means that file locking
 // isn't supported.
 func IsUnsupported(err error) bool {

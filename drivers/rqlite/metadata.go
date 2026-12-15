@@ -552,10 +552,13 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		defaultValue := &sql.NullString{}
 		pkValue := &sql.NullInt64{}
 		if err = rows.Scan(
-			&col.Position, &col.Name, &col.BaseType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex,
+			&col.Position, &col.Name, &col.ColumnType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex,
 		); err != nil {
 			return nil, errw(err)
 		}
+		// cid counts from 0, but Position counts from 1, as on the other
+		// drivers (gh1570).
+		col.Position++
 		if hidden == 1 {
 			// Virtual-table hidden column: excluded to match the
 			// user-visible column set pragma_table_info reports.
@@ -563,11 +566,11 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		}
 		col.Generated = hidden == 2 || hidden == 3
 		col.PrimaryKey = pkValue.Int64 > 0
-		col.ColumnType = col.BaseType
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = defaultValue.String
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		tblMeta.Columns = append(tblMeta.Columns, col)
 	}
 
@@ -717,11 +720,12 @@ ORDER BY m.name, p.cid
 		pkValue := &sql.NullInt64{}
 
 		if err = rows.Scan(
-			&curTblName, &curTblType, &col.Position, &col.Name, &col.BaseType,
+			&curTblName, &curTblType, &col.Position, &col.Name, &col.ColumnType,
 			&notnull, colDefault, pkValue, &hidden, &curTblIsVirtual, &curTblDDL, &noPKIndex,
 		); err != nil {
 			return nil, errw(err)
 		}
+		col.Position++ // cid counts from 0; see getTableMetadata.
 
 		if strings.HasPrefix(curTblName, "sqlite_") {
 			// Skip system tables such as sqlite_sequence.
@@ -757,11 +761,11 @@ ORDER BY m.name, p.cid
 		}
 		col.Generated = hidden == 2 || hidden == 3
 		col.PrimaryKey = pkValue.Int64 > 0
-		col.ColumnType = col.BaseType
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = colDefault.String
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		curTblMeta.Columns = append(curTblMeta.Columns, col)
 	}
 
@@ -981,41 +985,14 @@ WHERE name = ? AND type IN ('table','view') LIMIT 1`
 	return ddl, nil
 }
 
-// applyTableDDLMetadata parses a table's CREATE DDL to populate the
-// metadata SQLite exposes nowhere else: CHECK constraints, the
-// AUTOINCREMENT column flag, and generated-column expressions. Parse
-// failures are logged at debug level and swallowed so inspect never
-// fails on un-parseable DDL.
+// applyTableDDLMetadata supplements the pragma results with the table's DDL.
 func applyTableDDLMetadata(ctx context.Context, ddl string, tblMeta *metadata.Table) {
 	if ddl == "" {
 		return
 	}
-	log := lg.FromContext(ctx)
-
-	info, err := sqlparser.ExtractTableDDLInfo(ddl)
-	if err != nil {
-		log.Debug("rqlite: failed to parse table DDL; skipping CHECK constraints and column DDL info",
+	if err := sqlparser.ApplyTableDDLInfo(ddl, tblMeta); err != nil {
+		lg.FromContext(ctx).Debug("rqlite: failed to parse table DDL; skipping CHECK constraints and column DDL info",
 			lga.Table, tblMeta.Name, lga.Err, err)
-		return
-	}
-
-	for _, c := range info.Checks {
-		tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
-			Name:   c.Name,
-			Table:  tblMeta.Name,
-			Clause: c.Clause,
-		})
-	}
-
-	for _, col := range tblMeta.Columns {
-		colInfo, ok := info.Columns[col.Name]
-		if !ok {
-			continue
-		}
-		col.AutoIncrement = colInfo.AutoIncrement
-		if col.Generated && colInfo.GeneratedExpr != "" {
-			col.GeneratedExpr = colInfo.GeneratedExpr
-		}
 	}
 }
 

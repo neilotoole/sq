@@ -264,10 +264,10 @@ func TestQuery_expr_literal(t *testing.T) {
 			// actor_id*-1 is out of range.
 			name:    "multiplication/negative-operand",
 			in:      `@sakila | .actor | (2*-1):n`,
-			wantSQL: `SELECT (2*-1) AS "n" FROM "actor"`,
+			wantSQL: `SELECT (2*(-1)) AS "n" FROM "actor"`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT (2*-1) AS `n` FROM `actor`",
-				drivertype.ClickHouse: "SELECT (2*-1) AS `n` FROM `actor`",
+				drivertype.MySQL:      "SELECT (2*(-1)) AS `n` FROM `actor`",
+				drivertype.ClickHouse: "SELECT (2*(-1)) AS `n` FROM `actor`",
 			},
 			sinkFns: []SinkTestFunc{
 				assertSinkColInt(0, -2),

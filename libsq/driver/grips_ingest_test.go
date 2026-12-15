@@ -38,7 +38,8 @@ func TestGrips_OpenIngest_stdinCacheDir(t *testing.T) {
 
 	src := &source.Source{Handle: source.StdinHandle, Type: drivertype.CSV, Location: source.StdinHandle}
 	for i := range 2 {
-		_, err = gs.OpenIngest(ctx, src, false, func(context.Context, driver.Grip) error {
+		var g driver.Grip
+		g, err = gs.OpenIngest(ctx, src, false, func(context.Context, driver.Grip) error {
 			require.Len(t, dbPaths, i+1)
 			lockPath := filepath.Join(filepath.Dir(dbPaths[i]), "pid.lock")
 			require.True(t, lockfiletest.Held(t, lockPath),
@@ -46,6 +47,11 @@ func TestGrips_OpenIngest_stdinCacheDir(t *testing.T) {
 			return nil
 		})
 		require.NoError(t, err)
+		// Each grip holds its cache dir's lock until it's closed. Keep it
+		// open for the rest of the test, as the second ingest must not
+		// disturb the first's cache DB, but close it before the temp dirs
+		// are removed: on Windows, the open lock file can't be.
+		t.Cleanup(func() { require.NoError(t, g.Close()) })
 	}
 
 	require.NotEqual(t, filepath.Dir(dbPaths[0]), filepath.Dir(dbPaths[1]),

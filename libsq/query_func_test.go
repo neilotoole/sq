@@ -82,6 +82,7 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MySQL:      "SELECT CAST(sum(`actor_id`) AS DECIMAL(65, 30)) AS `sum(.actor_id)` FROM `actor`",
 				drivertype.MSSQL:      `SELECT sum(CAST("actor_id" AS DECIMAL(38, 6))) AS "sum(.actor_id)" FROM "actor"`,
 				drivertype.ClickHouse: "SELECT CAST(sum(`actor_id`) AS Nullable(Decimal(38, 6))) AS `sum(.actor_id)` FROM `actor`",
+				drivertype.Databricks: "SELECT CAST(sum(`actor_id`) AS DECIMAL(38, 6)) AS `sum(.actor_id)` FROM `actor`",
 				drivertype.Oracle:     `SELECT CAST(sum("ACTOR_ID") AS NUMBER(38, 6)) AS "SUM(.ACTOR_ID)" FROM "ACTOR"`,
 			},
 			wantRecCount: 1,
@@ -104,6 +105,7 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MySQL:      "SELECT CAST(sum(`amount`) AS DECIMAL(65, 30)) AS `sum(.amount)` FROM `payment`",
 				drivertype.MSSQL:      `SELECT sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment"`,
 				drivertype.ClickHouse: "SELECT CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment`",
+				drivertype.Databricks: "SELECT CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment`",
 				drivertype.Oracle:     `SELECT CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT"`,
 			},
 			wantRecCount: 1,
@@ -371,6 +373,18 @@ func TestQuery_func_catalog(t *testing.T) {
 func TestQuery_func_rownum(t *testing.T) {
 	testCases := []queryTestCase{
 		{
+			name:            "join_predicate",
+			in:              `@sakila | .actor | join(.film_actor, .actor.actor_id == rownum()) | .actor.actor_id`,
+			onlyFor:         []drivertype.Type{drivertype.MySQL},
+			wantErrContains: "rownum() cannot be used in a join predicate",
+		},
+		{
+			name:            "join_predicate_after_subquery",
+			in:              `@sakila | .actor | .actor_id | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor.actor_id == rownum()) | .actor.actor_id`,
+			onlyFor:         []drivertype.Type{drivertype.MySQL},
+			wantErrContains: "rownum() cannot be used in a join predicate",
+		},
+		{
 			name:    "plain",
 			in:      `@sakila | .actor | rownum()`,
 			wantSQL: `SELECT (row_number() OVER (ORDER BY 1)) AS "rownum()" FROM "actor"`,
@@ -437,6 +451,83 @@ func TestQuery_func_rownum(t *testing.T) {
 				assertSinkColName(0, "rownum()"),
 				assertSinkCellValue(0, 0, int64(1)),
 				assertSinkCellValue(199, 0, int64(200)),
+			},
+		},
+		{
+			// The order_by names the alias of a result column. A window
+			// doesn't see the result columns' aliases, so it sorts on the
+			// column that the alias selects. MySQL's rownum() is a session
+			// variable, which doesn't follow the query's order: see #1652.
+			name:    "alias_orderby",
+			in:      `@sakila | .actor | .actor_id:id, rownum():rn | order_by(.id-) | .[0:3]`,
+			wantSQL: `SELECT "actor_id" AS "id", (row_number() OVER (ORDER BY "actor_id" DESC)) AS "rn" FROM "actor" ORDER BY "id" DESC LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.ClickHouse: "SELECT `actor_id` AS `id`, (row_number() OVER (ORDER BY `actor_id` DESC)) AS `rn` FROM `actor` ORDER BY `id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT "actor_id" AS "id", (row_number() OVER (ORDER BY "actor_id" DESC)) AS "rn" FROM "actor" ORDER BY "id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT "ACTOR_ID" AS "ID", (row_number() OVER (ORDER BY "ACTOR_ID" DESC)) AS "RN" FROM "ACTOR" ORDER BY "ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "200"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(2, 0, "198"), assertSinkCellString(2, 1, "3"),
+			},
+		},
+		{
+			// The order_by names a constant alone. A window leaves a constant
+			// out, since an integer there is a column's position, and falls
+			// back to its default ordering.
+			name:    "constant_alias_orderby",
+			in:      `@sakila | .actor | 1:g, rownum():rn | order_by(.g) | .[0:3]`,
+			wantSQL: `SELECT 1 AS "g", (row_number() OVER (ORDER BY 1)) AS "rn" FROM "actor" ORDER BY "g" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.MySQL:      "",
+				drivertype.ClickHouse: "SELECT 1 AS `g`, (row_number() OVER (ORDER BY 1)) AS `rn` FROM `actor` ORDER BY `g` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT 1 AS "g", (row_number() OVER (ORDER BY (SELECT NULL))) AS "rn" FROM "actor" ORDER BY "g" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT 1 AS "G", (row_number() OVER (ORDER BY 1)) AS "RN" FROM "ACTOR" ORDER BY "G" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(2, 0, "1"), assertSinkCellString(2, 1, "3"),
+			},
+		},
+		{
+			// As above, for the alias of a computed column: the window sorts
+			// on its expression. See #1653.
+			name:    "computed_alias_orderby",
+			in:      `@sakila | .actor | 1000-.actor_id:k, rownum():rn | order_by(.k) | .[0:3]`,
+			wantSQL: `SELECT 1000-"actor_id" AS "k", (row_number() OVER (ORDER BY (1000-"actor_id"))) AS "rn" FROM "actor" ORDER BY "k" LIMIT 3 OFFSET 0`,
+			override: driverMap{
+				drivertype.ClickHouse: "SELECT 1000-`actor_id` AS `k`, (row_number() OVER (ORDER BY (1000-`actor_id`))) AS `rn` FROM `actor` ORDER BY `k` LIMIT 3 OFFSET 0",
+				drivertype.MSSQL:      `SELECT 1000-"actor_id" AS "k", (row_number() OVER (ORDER BY (1000-"actor_id"))) AS "rn" FROM "actor" ORDER BY "k" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle:     `SELECT 1000-"ACTOR_ID" AS "K", (row_number() OVER (ORDER BY (1000-"ACTOR_ID"))) AS "RN" FROM "ACTOR" ORDER BY "K" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "800"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(2, 0, "802"), assertSinkCellString(2, 1, "3"),
+			},
+		},
+		{
+			// As above, with the order_by before the projection.
+			name: "computed_alias_orderby_before",
+			in:   `@sakila | .actor | order_by(.k) | 1000-.actor_id:k, rownum():rn | .[0:3]`,
+			onlyFor: []drivertype.Type{
+				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
+				drivertype.MSSQL, drivertype.ClickHouse, drivertype.Oracle,
+			},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "800"), assertSinkCellString(0, 1, "1"),
+				assertSinkCellString(2, 0, "802"), assertSinkCellString(2, 1, "3"),
 			},
 		},
 		{
