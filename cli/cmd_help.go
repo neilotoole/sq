@@ -29,8 +29,13 @@ func completeHelp(cmd *cobra.Command, args []string, toComplete string) ([]strin
 
 	var candidates []string
 	for _, child := range topic.Commands() {
-		if (child.IsAvailableCommand() || child == cmd) && strings.HasPrefix(child.Name(), toComplete) {
-			candidates = append(candidates, cobra.CompletionWithDesc(child.Name(), child.Short))
+		if !child.IsAvailableCommand() && child != cmd {
+			continue
+		}
+		for _, name := range append([]string{child.Name()}, child.Aliases...) {
+			if strings.HasPrefix(name, toComplete) {
+				candidates = append(candidates, cobra.CompletionWithDesc(name, child.Short))
+			}
 		}
 	}
 	return candidates, cobra.ShellCompDirectiveNoFileComp
