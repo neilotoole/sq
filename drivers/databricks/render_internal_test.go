@@ -36,6 +36,13 @@ func TestRenderFuncSum(t *testing.T) {
 	require.Equal(t, "CAST(sum(`actor_id`) AS DECIMAL(38, 6))", got)
 }
 
+// TestRenderFuncAvg checks that avg() casts its result to DOUBLE: Databricks'
+// avg() over a DECIMAL column returns a DECIMAL (#1934).
+func TestRenderFuncAvg(t *testing.T) {
+	require.Equal(t, "CAST(avg(`actor_id`) AS DOUBLE)", renderFunc(t, ".actor | avg(.actor_id)"))
+	require.Equal(t, "CAST(avg(`amount`) AS DOUBLE)", renderFunc(t, ".payment | avg(.amount)"))
+}
+
 // TestRenderStringLiteral checks that a string literal escapes a single
 // quote and a backslash with a backslash (see quoteString).
 func TestRenderStringLiteral(t *testing.T) {

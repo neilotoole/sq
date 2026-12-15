@@ -17,6 +17,11 @@ func newRenderer() *render.Renderer {
 	r.QuoteString = quoteString
 	r.DistinctOrderByPosition = true
 
+	// avg() returns a float across drivers (#594). Databricks' avg() returns
+	// DOUBLE over an integer column, but a DECIMAL over a DECIMAL one, so the
+	// result is cast to DOUBLE, as on Postgres and Oracle (#1934).
+	r.FunctionOverrides[ast.FuncNameAvg] = render.FuncOverrideCastResult("DOUBLE")
+
 	// sum() is harmonized to decimal across drivers (#839). Databricks'
 	// sum() returns BIGINT over an integer column and DOUBLE over a
 	// floating-point one, so the result is cast to a decimal, as on
