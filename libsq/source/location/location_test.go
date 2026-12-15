@@ -365,6 +365,11 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			want: "Server=db.example;TOKEN=xxxxx;access_token=xxxxx;Database=sq",
 		},
 		{
+			name: "unquoted multiword tokens",
+			loc:  "Server=db;token=synthetic first&second value;access_token=synthetic third value;Database=sq",
+			want: "Server=db;token=xxxxx;access_token=xxxxx;Database=sq",
+		},
+		{
 			name: "space-separated fields with a quoted token",
 			loc:  "host=db.example access_token='synthetic part' dbname=sq",
 			want: "host=db.example access_token=xxxxx dbname=sq",
@@ -381,6 +386,22 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			wantLiteral: "Server=${env:DB_HOST};token=xxxxx;access_token=xxxxx",
 		},
 		{
+			name:        "quoted and braced placeholders",
+			loc:         `Server=db;token='${env:DB_TOKEN}';access_token="${env:ACCESS_TOKEN}";token={${env:BRACED_TOKEN}}`,
+			want:        `Server=db;token='${env:DB_TOKEN}';access_token="${env:ACCESS_TOKEN}";token={${env:BRACED_TOKEN}}`,
+			wantLiteral: "Server=db;token=xxxxx;access_token=xxxxx;token=xxxxx",
+		},
+		{
+			name: "token text inside an unrelated braced field",
+			loc:  "Server=db;Application Name={report token=preview;access_token=example};Database=sq;token=synthetic",
+			want: "Server=db;Application Name={report token=preview;access_token=example};Database=sq;token=xxxxx",
+		},
+		{
+			name: "token text inside an unrelated quoted field",
+			loc:  "host=db application_name='report; token=preview' access_token=synthetic dbname=sq",
+			want: "host=db application_name='report; token=preview' access_token=xxxxx dbname=sq",
+		},
+		{
 			name: "filename",
 			loc:  "report;token=summary.csv",
 			want: "report;token=summary.csv",
@@ -394,6 +415,16 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			name: "relative path",
 			loc:  "reports/archive;access_token=summary.csv",
 			want: "archive;access_token=summary.csv",
+		},
+		{
+			name: "relative path with an equals sign in the directory",
+			loc:  "year=2026/archive;token=summary.csv",
+			want: "archive;token=summary.csv",
+		},
+		{
+			name: "connection field with a path value",
+			loc:  "Server=/tmp/socket;token=synthetic;Database=sq",
+			want: "socket;token=xxxxx;Database=sq",
 		},
 		{
 			name: "HTTP URL",

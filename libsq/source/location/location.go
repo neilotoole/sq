@@ -263,8 +263,7 @@ func short(loc string, sentinels []string) string {
 		}
 
 		// Mask token assignments before filepath.Base can split their values
-		// on a slash. Require a leading keyword assignment so a filename
-		// such as report;token=summary.csv keeps its name.
+		// on a slash.
 		if strings.Contains(loc, "=") {
 			loc = maskShortDSNTokens(loc, sentinels)
 		}
@@ -362,30 +361,80 @@ func short(loc string, sentinels []string) string {
 	return sb.String()
 }
 
-// keywordDSNPrefix matches the first key and equals sign of a connection
-// string, including keys with spaces such as "Application Name".
-var keywordDSNPrefix = regexp.MustCompile(`^\s*[a-zA-Z_][a-zA-Z0-9_]*(?:[ \t]+[a-zA-Z0-9_]+)*\s*=`)
+// keywordDSNKey matches a field's key, including names such as "Application Name".
+var keywordDSNKey = regexp.MustCompile(`^\s*([a-zA-Z_][a-zA-Z0-9_.-]*(?:[ \t]+[a-zA-Z0-9_.-]+)*)\s*=\s*`)
 
-// shortDSNTokenValue captures the value of a token or access_token
-// assignment. Quoted and braced values can contain field separators.
-var shortDSNTokenValue = regexp.MustCompile(`(?i)(?:^\s*|[;&\s])(?:access_)?token\s*=\s*` +
-	`('(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:}}|[^}])*\}|[^;&\s]+)`)
+// keywordDSNWrappedValue matches quoted and braced values, which can contain
+// field separators.
+const keywordDSNWrappedValue = `(?:'(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:}}|[^}])*\})`
+
+var (
+	keywordDSNValuePrefix = regexp.MustCompile(`^` + keywordDSNWrappedValue)
+	keywordDSNSeparators  = regexp.MustCompile(`=\s*` + keywordDSNWrappedValue + `|[;&]`)
+)
 
 // maskShortDSNTokens masks token assignments in keyword connection strings.
 func maskShortDSNTokens(loc string, sentinels []string) string {
-	firstKey := keywordDSNPrefix.FindStringIndex(loc)
-	if firstKey == nil {
+	if !keywordDSNKey.MatchString(loc) {
 		return loc
 	}
-	var spans [][2]int
-	for _, m := range shortDSNTokenValue.FindAllStringSubmatchIndex(loc, -1) {
-		// A match starting inside the first key is part of that key.
-		if m[0] > 0 && m[0] < firstKey[1] || isOnlySentinels(loc[m[2]:m[3]], sentinels) {
-			continue
+	// Semicolon- and ampersand-delimited values can contain unquoted spaces.
+	const whitespace = " \t\r\n\f"
+	separators := whitespace
+	for _, m := range keywordDSNSeparators.FindAllStringIndex(loc, -1) {
+		if loc[m[0]] == ';' {
+			separators = ";"
+			break
 		}
-		spans = append(spans, [2]int{m[2], m[3]})
+		if loc[m[0]] == '&' {
+			separators = "&"
+		}
+	}
+
+	var spans [][2]int
+	for rest := loc; rest != ""; {
+		m := keywordDSNKey.FindStringSubmatchIndex(rest)
+		if m == nil {
+			break
+		}
+		key := strings.ToLower(rest[m[2]:m[3]])
+		tail := rest[m[1]:]
+		wrappedEnd := 0
+		if wrapped := keywordDSNValuePrefix.FindStringIndex(tail); wrapped != nil {
+			wrappedEnd = wrapped[1]
+		}
+		end := len(tail)
+		if i := strings.IndexAny(tail[wrappedEnd:], separators); i >= 0 {
+			end = wrappedEnd + i
+		}
+		value := strings.TrimRight(tail[:end], whitespace)
+		if rest == loc && wrappedEnd == 0 && strings.ContainsAny(value, `/\`) && !isKeywordDSNPathKey(key) {
+			// A path such as year=2026/archive can start with an assignment.
+			return loc
+		}
+		content := value
+		if wrappedEnd > 0 && wrappedEnd == len(value) {
+			content = value[1 : len(value)-1]
+		}
+		if (key == "token" || key == "access_token") && value != "" && !isOnlySentinels(content, sentinels) {
+			start := len(loc) - len(tail)
+			spans = append(spans, [2]int{start, start + len(value)})
+		}
+		rest = strings.TrimLeft(tail[end:], separators+whitespace)
 	}
 	return maskSpans(loc, spans)
+}
+
+// isKeywordDSNPathKey reports whether key identifies a connection field
+// even when its value resembles part of a path.
+func isKeywordDSNPathKey(key string) bool {
+	switch key {
+	case "access_token", "data source", "database", "dbname", "driver", "dsn", "host",
+		"passwd", "password", "pwd", "pw", "server", "socket", "token", "url":
+		return true
+	default:
+		return false
+	}
 }
 
 // shortFileName masks credential-shaped text in a file's base name for
