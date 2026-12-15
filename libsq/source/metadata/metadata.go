@@ -497,8 +497,8 @@ type Column struct { //nolint:govet // field alignment
 	//	SQL Server  varchar(max)                 LengthMax
 	//	SQL Server  datetime2(7)                 DatetimePrecision 7
 	//	MySQL       int(5) unsigned zerofill     DisplayWidth 5, Unsigned, Zerofill
-	//	Postgres    timestamp(3) with time zone  DatetimePrecision 3, TimeZone "with"
-	//	ClickHouse  DateTime64(3, 'UTC')         DatetimePrecision 3, TZName "UTC"
+	//	Postgres    timestamp(3) with time zone  DatetimePrecision 3, TimeZone.Clause "with_time_zone"
+	//	ClickHouse  DateTime64(3, 'UTC')         DatetimePrecision 3, TimeZone.Name "UTC"
 	//	ClickHouse  LowCardinality(String)       LowCardinality
 	//	Postgres    integer                      nil
 	//
