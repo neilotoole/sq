@@ -510,7 +510,7 @@ type Renderer struct {
 
 	// GroupInput is set by drivers that must expand projected aliases in
 	// GROUP BY and HAVING. It checks whether a bare name binds to an input
-	// when a group_by before the projection could also name an alias.
+	// when a group key could also name an alias.
 	GroupInput func(ctx context.Context, db sqlz.Queryer, from, name string) (bool, error)
 
 	// PreRender is a set of hooks that are called before Render. It is a final

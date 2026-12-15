@@ -8,6 +8,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/oracle/orshared"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -19,6 +20,16 @@ import (
 // TestOracleGroupInputs checks how Oracle binds a group key when a
 // projected alias could hide an input column (#1913).
 func TestOracleGroupInputs(t *testing.T) {
+	t.Run("input hidden by a constant", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		sink, err := th.QuerySLQ(src.Handle+".payment | 1:staff_id, count:n | group_by(.staff_id) | order_by(.n)", nil)
+		require.NoError(t, err)
+		require.Len(t, sink.Recs, 2)
+		assertSinkCellString(0, 1, "7992")(t, sink)
+		assertSinkCellString(1, 1, "8057")(t, sink)
+	})
+
 	t.Run("known input", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)
@@ -67,16 +78,24 @@ func TestOracleGroupInputs(t *testing.T) {
 		src := th.Source(sakila.Ora)
 		// A separate lookup on the pool would wait for the connection
 		// already held by the query.
-		th.OpenDB(src).SetMaxOpenConns(1)
+		db := th.OpenDB(src)
+		db.SetMaxOpenConns(1)
 		ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
 		defer cancel()
 		th.Context = ctx
 		view := stringz.UniqTableName("group_view")
+		t.Cleanup(func() {
+			cleanupCtx, stop := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
+			defer stop()
+			_, err := db.ExecContext(cleanupCtx, "DROP VIEW "+view)
+			if !orshared.IsErrTableNotExist(err) {
+				require.NoError(t, err)
+			}
+		})
 		qc := &libsq.QueryContext{
-			Collection:    th.NewCollection(sakila.Ora),
-			Grips:         th.Grips(),
-			PreExecStmts:  []string{"CREATE VIEW " + view + " AS SELECT actor_id AS g FROM actor"},
-			PostExecStmts: []string{"DROP VIEW " + view},
+			Collection:   th.NewCollection(sakila.Ora),
+			Grips:        th.Grips(),
+			PreExecStmts: []string{"CREATE VIEW " + view + " AS SELECT actor_id AS g FROM actor"},
 		}
 		sink, err := execSLQ(th, qc, src.Handle+"."+view+" | group_by(.g) | 1:g, count:n")
 		require.NoError(t, err)

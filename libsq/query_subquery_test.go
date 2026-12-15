@@ -5457,6 +5457,18 @@ func TestQuery_subquery_joinDupCols(t *testing.T) {
 	}
 }
 
+// A cross-source join copies actor to a scratch table named a. Validate
+// .a.first_name against actor on the original source.
+func TestQuery_subquery_aliasedCrossSourceJoin(t *testing.T) {
+	th := testh.New(t)
+	src1, src2 := th.Source(sakila.SL3), th.Source(sakila.Duck)
+	query := fmt.Sprintf("%s.actor:a | join(%s.film_actor, .actor_id) | unique | .a.first_name",
+		src1.Handle, src2.Handle)
+	sink, err := th.QuerySLQ(query, nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, sakila.TblFilmActorCount)
+}
+
 // TestQuery_subquery_crossSourceJoin verifies that a cross-source join after
 // a subquery is rejected: the subquery runs against its own source, which
 // doesn't have the other source's table.

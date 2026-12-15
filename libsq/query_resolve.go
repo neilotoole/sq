@@ -560,7 +560,7 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 	}
 
 	switch {
-	case !having && beforeProj && r.groupInputs[name]:
+	case !having && r.groupInputs[name]:
 		return colRef{kind: refName}
 	case r.expandGroupAliases && result >= 0 && (!known || having && !beforeProj) && r.qm.Cols[result].Alias() != "":
 		return colRef{kind: refResult, result: result}

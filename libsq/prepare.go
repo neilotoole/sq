@@ -19,19 +19,28 @@ import (
 // that table's alias or name. See queryModel.Inner.
 const subqueryAlias = "sq_subquery"
 
+// outerQuery keeps the original source of the left table for validation.
+// Preparing a cross-source join renames that table in the query model.
+type outerQuery struct {
+	model      *queryModel
+	scope      *render.SubqueryCols
+	leftHandle string
+	leftTable  tablefq.T
+}
+
 // prepare opens the target and renders the query from the innermost
 // SELECT out. A group key that needs the database to resolve it waits
 // for the connection that will execute the query.
 func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
 	root := qm
-	// Capture each scope before a cross-source join can rename its tables.
-	type outerQuery struct {
-		model *queryModel
-		scope *render.SubqueryCols
-	}
 	var outer []outerQuery
 	for qm.Inner != nil {
-		outer = append(outer, outerQuery{qm, subqueryScope(qm)})
+		q := outerQuery{model: qm, scope: subqueryScope(qm)}
+		if q.scope.SelectsJoin && q.scope.LeftTable != "" {
+			left := qm.Inner.sourceTable()
+			q.leftHandle, q.leftTable = left.Handle(), left.Table()
+		}
+		outer = append(outer, q)
 		qm = qm.Inner
 	}
 
@@ -57,7 +66,7 @@ func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
 		}
 		for i := len(outer) - 1; i >= 0; i-- {
 			q := outer[i]
-			from, inner, err := p.renderFromSubquery(ctx, db, q.model, q.scope, query)
+			from, inner, err := p.renderFromSubquery(ctx, db, q, query)
 			if err != nil {
 				return "", err
 			}
@@ -82,18 +91,13 @@ func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
 // name either an input column or a projected alias.
 func (qm *queryModel) needsGroupInput() bool {
 	for ; qm != nil; qm = qm.Inner {
-		if !qm.groupBeforeProj {
+		if qm.GroupBy == nil {
 			continue
 		}
 		r := qm.resolver()
-		if r.inputsKnown() {
-			continue
-		}
 		r.expandGroupAliases = true
-		for _, sel := range bareSelectors(qm.GroupBy) {
-			if r.groupRef(sel, true, false).kind == refResult {
-				return true
-			}
+		if len(r.ambiguousGroupKeys()) > 0 {
+			return true
 		}
 	}
 	return false
@@ -661,24 +665,35 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 	return clause
 }
 
-// groupResolver checks the input names only when a group_by before
-// the projection could name either an input or an alias. For example, in
-// "unique | group_by(.id) | .actor_id:id, count", SELECT * might expose
-// an id column. If so, it takes precedence over the alias.
+// ambiguousGroupKeys returns the aliases that could hide input columns.
+// A direct table's columns take precedence in either clause order. For a
+// subquery, a group_by after the projection names the result column first.
+func (r *resolver) ambiguousGroupKeys() []string {
+	qm := r.qm
+	if qm.GroupBy == nil || r.inputsKnown() || (qm.Table == nil && !qm.groupBeforeProj) {
+		return nil
+	}
+	var names []string
+	for _, sel := range bareSelectors(qm.GroupBy) {
+		if r.groupRef(sel, qm.groupBeforeProj, false).kind == refResult && !slices.Contains(names, sel.ColName()) {
+			names = append(names, sel.ColName())
+		}
+	}
+	return names
+}
+
+// groupResolver checks whether each ambiguous key binds to an input
+// before expanding a projected alias.
 func (p *pipeline) groupResolver(ctx context.Context, db sqlz.DB, qm *queryModel) (*resolver, error) {
 	r := p.resolver(qm)
 	bind := p.rc.Renderer.GroupInput
 	r.expandGroupAliases = bind != nil
-	if bind == nil || !qm.groupBeforeProj || r.inputsKnown() || p.rc.Fragments.From == "" {
+	if bind == nil || p.rc.Fragments.From == "" {
 		return r, nil
 	}
 
 	r.groupInputs = make(map[string]bool)
-	for _, sel := range bareSelectors(qm.GroupBy) {
-		name := sel.ColName()
-		if _, checked := r.groupInputs[name]; checked || r.groupRef(sel, true, false).kind != refResult {
-			continue
-		}
+	for _, name := range r.ambiguousGroupKeys() {
 		input, err := bind(ctx, db, p.rc.Fragments.From, name)
 		if err != nil {
 			return nil, err
@@ -841,18 +856,16 @@ func (si *subqueryInfo) applyKinds(rc *render.Context, cols []ast.ResultColumn) 
 
 // renderFromSubquery builds the FROM clause for qm from its inner SELECT.
 // On return, p.rc.SubqueryCols describes the subquery's columns.
-func (p *pipeline) renderFromSubquery(ctx context.Context, db sqlz.DB, qm *queryModel,
-	sc *render.SubqueryCols, innerSQL string,
+func (p *pipeline) renderFromSubquery(ctx context.Context, db sqlz.DB, q outerQuery, innerSQL string,
 ) (string, *subqueryInfo, error) {
+	qm, sc := q.model, q.scope
 	if sc.SelectsJoin && sc.LeftTable != "" {
-		left := qm.Inner.sourceTable()
-		handle, table := left.Handle(), left.Table()
 		checked := map[string]error{}
 		sc.CheckLeftColumn = func(col string) error {
 			if err, ok := checked[col]; ok {
 				return err
 			}
-			err := p.checkTableColumn(ctx, db, handle, table, col)
+			err := p.checkTableColumn(ctx, db, q.leftHandle, q.leftTable, col)
 			checked[col] = err
 			return err
 		}
