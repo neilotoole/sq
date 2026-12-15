@@ -81,6 +81,11 @@ type Context struct {
 	// before a table's column. See also SubqueryCols.RowNumOrder.
 	RowNumRefs map[string]string
 
+	// MySQLRowNumWindow holds the window's ORDER BY for a SELECT that can
+	// use ROW_NUMBER() on MySQL or MariaDB. An empty clause means OVER ().
+	// A nil pointer selects the session-variable rendering.
+	MySQLRowNumWindow *string
+
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
 	// Populated by the pipeline from the grip's DBSemver.

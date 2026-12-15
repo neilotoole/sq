@@ -1841,8 +1841,13 @@ query sorts the rows after they've been numbered.
 
 Keep these limitations in mind when numbering rows.
 
-- On MySQL and MariaDB, numbering can happen before sorting
-  ([#1652](https://github.com/neilotoole/sq/issues/1652)).
+- On MySQL before 8.0.2, MariaDB before 10.2, and servers whose version sq can't determine,
+  the MySQL driver uses a session variable, so numbering can happen before sorting.
+- MySQL and MariaDB choose one numbering method per `SELECT`. A query level with grouping,
+  `having`, a direct `where(rownum() ...)` filter, an aggregate or proprietary projection
+  function, or a sort key matching a result name in a different case uses session variables.
+  A session-variable filter can select rows in read order. A later `SELECT` can number those
+  rows with a window. See [#1631](https://github.com/neilotoole/sq/issues/1631).
 - A sort expression such as `_random()` can run twice and give different values
   for numbering and display ([#1756](https://github.com/neilotoole/sq/issues/1756)).
 
