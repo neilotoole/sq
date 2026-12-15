@@ -335,10 +335,10 @@ func TestParseSemver(t *testing.T) {
 	}
 }
 
-// TestDeclaredColumnType verifies that the column type is built from the
+// TestInspectColumnType verifies that the column type is built from the
 // declared parameters in USER_TAB_COLS rather than from DATA_LENGTH, which is
 // often a storage size. See https://github.com/neilotoole/sq/issues/1286.
-func TestDeclaredColumnType(t *testing.T) {
+func TestInspectColumnType(t *testing.T) {
 	t.Parallel()
 
 	n := func(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: true} }
@@ -371,6 +371,7 @@ func TestDeclaredColumnType(t *testing.T) {
 		},
 		{"date", "DATE", null, null, n(0), n(7), nullStr, "DATE"},
 		{"number_bare", "NUMBER", null, null, n(0), n(22), nullStr, "NUMBER"},
+		{"number_int", "NUMBER", n(10), n(0), n(0), n(22), nullStr, "NUMBER(10,0)"},
 		{"number_ps", "NUMBER", n(10), n(2), n(0), n(22), nullStr, "NUMBER(10,2)"},
 		{"number_negative_scale", "NUMBER", n(10), n(-2), n(0), n(22), nullStr, "NUMBER(10,-2)"},
 		{"float", "FLOAT", n(126), null, n(0), n(22), nullStr, "FLOAT(126)"},
@@ -395,9 +396,9 @@ func TestDeclaredColumnType(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := declaredColumnType(tc.dataType, tc.precision, tc.scale,
+			got := inspectColumnType(tc.dataType, tc.precision, tc.scale,
 				tc.charLength, tc.dataLength, tc.charUsed)
-			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.want, got.ColumnType)
 		})
 	}
 }

@@ -50,13 +50,6 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		return
 	}
 
-	if IsStdoutBrokenPipe(err) {
-		// The reader of stdout went away, as in "sq ... | head". That's not
-		// something to report: the user closed the pipe on purpose.
-		log.Info("Stdout closed by reader", lga.Err, err)
-		return
-	}
-
 	cmdName := "unknown"
 	var cmd *cobra.Command
 	if ru != nil && ru.Cmd != nil {
@@ -64,8 +57,19 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		cmdName = ru.Cmd.Name()
 	}
 
-	log.Error("EXECUTION FAILED",
-		lga.Err, err, lga.Cmd, cmdName, lga.Stack, errz.Stacks(err))
+	logErr := commandErrorForLog(cmd, err)
+	if IsStdoutBrokenPipe(err) {
+		// The reader of stdout went away, as in "sq ... | head". That's not
+		// something to report: the user closed the pipe on purpose.
+		log.Info("Stdout closed by reader", lga.Err, logErr)
+		return
+	}
+
+	attrs := []any{lga.Cmd, cmdName}
+	if logErr != nil {
+		attrs = append(attrs, lga.Err, logErr, lga.Stack, errz.Stacks(logErr))
+	}
+	log.Error("EXECUTION FAILED", attrs...)
 
 	humanErr := humanizeError(err)
 	if ru != nil {
@@ -153,6 +157,15 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 	// the errOut writer; the pr == nil fallback above forces no color), so
 	// there's no need for a separate terminal check against os.Stderr.
 	pr.Error.Fprintln(errOut, "sq: "+humanErr.Error())
+}
+
+// commandErrorForLog omits errors from commands using --arg because even
+// the driver's own error text can include rendered SQL or argument values.
+func commandErrorForLog(cmd *cobra.Command, err error) error {
+	if cmdFlagChanged(cmd, flag.Arg) {
+		return nil
+	}
+	return err
 }
 
 // bootstrapIsFormatJSON is a last-gasp attempt to check if the user

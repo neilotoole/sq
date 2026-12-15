@@ -80,10 +80,9 @@ type Source struct { //nolint:govet // field alignment
 
 	// SecretsResolved indicates that Location holds resolved literal
 	// bytes rather than a placeholder template, mirroring
-	// [source.Source.SecretsResolved]. Drivers leave it false; the CLI
-	// inspect path sets it from the source so the --expand writer
-	// decorator can skip re-expanding an already-resolved location
-	// (which would double-unescape "$$"). Never persisted or serialized.
+	// [source.Source.SecretsResolved]. The metadata cache and the CLI
+	// inspect path carry it over from the source whose Location is used,
+	// for redaction and to prevent re-expansion. Never persisted or serialized.
 	SecretsResolved bool `json:"-" yaml:"-"`
 }
 
@@ -537,8 +536,7 @@ type Column struct { //nolint:govet // field alignment
 	// int, text or datetime, derived from the column's type.
 	Kind kind.Kind `json:"kind" yaml:"kind"`
 
-	// Nullable is true if the column accepts NULL. The ClickHouse driver
-	// reports a LowCardinality(Nullable(T)) column as not nullable (#1388).
+	// Nullable is true if the column accepts NULL.
 	Nullable bool `json:"nullable" yaml:"nullable"`
 
 	// DefaultValue is the column's default, as the driver reports it from the
@@ -551,9 +549,8 @@ type Column struct { //nolint:govet // field alignment
 	// omitted from output. A MySQL string default of '' is also empty, so it
 	// looks the same as no default.
 	//
-	// The Oracle driver doesn't report defaults yet, and on ClickHouse this
-	// also holds MATERIALIZED and ALIAS expressions (#1388). Drivers are
-	// moving to one definition (#1491).
+	// The Oracle driver doesn't report defaults yet. Drivers are moving to
+	// one definition (#1491).
 	DefaultValue string `json:"default_value,omitempty" yaml:"default_value,omitempty"`
 
 	// Comment is the column's comment, where the driver reports one.
@@ -569,8 +566,8 @@ type Column struct { //nolint:govet // field alignment
 
 	// Generated is true for a generated (computed) column, whose value the
 	// engine computes from an expression. GeneratedExpr holds that expression
-	// where the driver reports it. The ClickHouse driver doesn't set it for
-	// MATERIALIZED and ALIAS columns; see DefaultValue.
+	// where the driver reports it, including ClickHouse MATERIALIZED and ALIAS
+	// columns.
 	Generated bool `json:"generated,omitempty" yaml:"generated,omitempty"`
 
 	// GeneratedExpr is the expression of a generated column, as SQL text,

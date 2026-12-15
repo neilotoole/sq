@@ -109,14 +109,19 @@ Work that must ship in the next release is labeled `next` by a maintainer; see
 
 ### Check for work in progress
 
-Before starting work on an issue, check its labels, recent comments, and the
-**Development** section. Search open PRs for the same work, since some PRs may
-only mention the issue in their description.
+Before starting work, check the issue's assignees, labels, and recent comments.
+Look for linked branches and pull requests under **Development** in the issue's
+right sidebar. Search open PRs for the same work, since some PRs may only mention
+the issue in their description.
 
-If the issue has the `in-progress` label or an open PR already addresses it,
-hold off on opening another PR. If the work appears to have stalled, comment on
-the issue to ask whether anyone is still working on it and offer to help or take
-over. Wait for a maintainer to confirm the handoff before opening a replacement PR.
+If the issue is assigned to someone else, has the `in-progress` label, or already
+has an open PR that addresses it, comment on the issue and ask whether someone is
+still working on it. Wait to start work or open a PR until the assignee, someone
+already working on the issue, or a maintainer confirms that your proposed work
+can proceed independently, or until a maintainer approves a handoff.
+
+If the work appears stalled, offer to help or take over. Taking over or opening a
+replacement PR requires maintainer approval of the handoff.
 
 ### AI attribution
 

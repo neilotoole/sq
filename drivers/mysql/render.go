@@ -13,6 +13,27 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
+// quoteString renders a MySQL or MariaDB string with the connection's collation
+// and the coercibility of a literal. QUOTE always puts a backslash before the
+// embedded quote. Extracting that character keeps backslashes out of the SQL
+// literal syntax in both modes and lets a column's collation take precedence.
+func quoteString(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return stringz.SingleQuote(s)
+	}
+
+	parts := strings.Split(s, `\`)
+	for i, part := range parts {
+		if part == "" {
+			// CONCAT_WS must keep empty pieces even in MariaDB's EMPTY_STRING_IS_NULL mode.
+			parts[i] = "SPACE(0)"
+		} else {
+			parts[i] = stringz.SingleQuote(part)
+		}
+	}
+	return "CONCAT_WS(SUBSTRING(QUOTE(''''), 2, 1), " + strings.Join(parts, ", ") + ")"
+}
+
 func dbTypeNameFromKind(knd kind.Kind) string {
 	switch knd { //nolint:exhaustive // ignore kind.Unknown and kind.Null
 	case kind.Text:
@@ -231,6 +252,11 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 // the code isn't really set up to execute different impls for different
 // driver versions. Although, this is probably something we need to face up to.
 func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
+	// A join's ON clause is rendered before the SELECT fragments are attached.
+	if rc.Fragments == nil {
+		return "", errz.New("rownum() cannot be used in a join predicate")
+	}
+
 	// We use a unique variable name to avoid collisions if there are
 	// multiple uses of rownum() in the same query.
 	variable := "@row_number_" + stringz.Uniq8()

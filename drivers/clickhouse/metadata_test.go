@@ -26,46 +26,6 @@ import (
 
 var _ clickhouse.Provider // Ensure package is imported
 
-// TestBaseTypeFromClickHouseType tests unwrapping of ClickHouse type wrappers.
-func TestBaseTypeFromClickHouseType(t *testing.T) {
-	testCases := []struct {
-		chType   string
-		wantBase string
-	}{
-		// No wrappers.
-		{"String", "String"},
-		{"Int64", "Int64"},
-		{"UInt16", "UInt16"},
-		{"DateTime", "DateTime"},
-		{"FixedString(10)", "FixedString(10)"},
-		{"Decimal(18,4)", "Decimal(18,4)"},
-		{"Array(String)", "Array(String)"},
-
-		// Nullable wrapper.
-		{"Nullable(UInt16)", "UInt16"},
-		{"Nullable(String)", "String"},
-		{"Nullable(Int64)", "Int64"},
-		{"Nullable(DateTime)", "DateTime"},
-		{"Nullable(FixedString(10))", "FixedString(10)"},
-
-		// LowCardinality wrapper.
-		{"LowCardinality(String)", "String"},
-		{"LowCardinality(Int64)", "Int64"},
-
-		// LowCardinality(Nullable(...)) double wrapper.
-		{"LowCardinality(Nullable(String))", "String"},
-		{"LowCardinality(Nullable(Int64))", "Int64"},
-		{"LowCardinality(Nullable(Float64))", "Float64"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.chType, func(t *testing.T) {
-			got := clickhouse.BaseTypeFromClickHouseType(tc.chType)
-			require.Equal(t, tc.wantBase, got, "Type %s", tc.chType)
-		})
-	}
-}
-
 // TestKindFromClickHouseType tests type mapping from ClickHouse to sq kinds.
 func TestKindFromClickHouseType(t *testing.T) {
 	testCases := []struct {
@@ -132,73 +92,15 @@ func TestKindFromClickHouseType(t *testing.T) {
 
 		// Unknown types default to text
 		{"SomeUnknownType", kind.Text},
+		{"uint64", kind.Text},
+		{"DateTimeOther(3)", kind.Text},
+		{"DecimalOther(10, 2)", kind.Text},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.chType, func(t *testing.T) {
 			gotKind := clickhouse.KindFromClickHouseType(tc.chType)
 			require.Equal(t, tc.wantKind, gotKind, "Type %s", tc.chType)
-		})
-	}
-}
-
-// TestIsNullableType tests nullable type detection.
-func TestIsNullableType(t *testing.T) {
-	testCases := []struct {
-		typeName string
-		want     bool
-	}{
-		{"String", false},
-		{"Int64", false},
-		{"Nullable(String)", true},
-		{"Nullable(Int64)", true},
-		{"Nullable(DateTime)", true},
-		{"LowCardinality(String)", false},
-		{"LowCardinality(Nullable(String))", false}, // Outer wrapper is not Nullable
-		{"", false},
-		{"Nullabl", false}, // Too short
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.typeName, func(t *testing.T) {
-			got := clickhouse.IsNullableType(tc.typeName)
-			require.Equal(t, tc.want, got)
-		})
-	}
-}
-
-// TestIsNullableTypeUnwrapped tests nullable detection after stripping wrappers.
-// This is critical for LowCardinality(Nullable(T)) types where the outer wrapper
-// is not Nullable but the inner type is.
-func TestIsNullableTypeUnwrapped(t *testing.T) {
-	testCases := []struct {
-		typeName string
-		want     bool
-	}{
-		// Non-nullable types
-		{"String", false},
-		{"Int64", false},
-		{"LowCardinality(String)", false},
-		{"LowCardinality(Int64)", false},
-		{"", false},
-
-		// Nullable types (direct)
-		{"Nullable(String)", true},
-		{"Nullable(Int64)", true},
-		{"Nullable(DateTime)", true},
-
-		// Nullable types wrapped in LowCardinality - the key case this function handles
-		{"LowCardinality(Nullable(String))", true},
-		{"LowCardinality(Nullable(Int64))", true},
-		{"LowCardinality(Nullable(Float64))", true},
-		{"LowCardinality(Nullable(DateTime))", true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.typeName, func(t *testing.T) {
-			got := clickhouse.IsNullableTypeUnwrapped(tc.typeName)
-			require.Equal(t, tc.want, got,
-				"isNullableTypeUnwrapped(%q) = %v, want %v", tc.typeName, got, tc.want)
 		})
 	}
 }

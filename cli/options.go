@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
+	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
@@ -246,6 +247,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		csv.OptDelim,
 		csv.OptEmptyAsNull,
 		databricks.OptAnsiMode,
+		mysql.OptTinyint1As,
 		OptDebugTrackMemory,
 		pprofile.OptMode,
 		debugz.OptProgressDebugSleep,

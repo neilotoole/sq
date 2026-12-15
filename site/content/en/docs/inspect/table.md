@@ -343,6 +343,11 @@ Always present.
 
 SQLite and rqlite report empty strings in both type fields when the catalog reports no type.
 
+ClickHouse reports a provisional `base_type` for collections such as `Array(String)` and
+`Map(String, UInt8)`, and for JSON with typed paths such as `JSON(x UInt8)`. The type includes
+its arguments until the composite type fields are defined.
+[#1836](https://github.com/neilotoole/sq/issues/1836)
+
 ### `type_schema` {#column-type_schema}
 
 jq: `.columns[].type_schema` · string
@@ -419,9 +424,8 @@ jq: `.columns[].default_value` · string
 {.field-meta}
 
 The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. SQLite and
-rqlite include the parentheses required for expression defaults such as `(1 + 6)`. MySQL
-reports a string default without quotes, as `G` for `DEFAULT 'G'`. Not present when the column has
-no default.
+rqlite include the parentheses required for expression defaults such as `(1 + 6)`. Not present
+when the column has no default.
 
 ### `comment` {#column-comment}
 
@@ -458,6 +462,8 @@ columns:
     primary_key: true
     base_type: smallint
     column_type: smallint unsigned
+    type_params:
+      unsigned: true
     kind: int
     nullable: false
     auto_increment: true
