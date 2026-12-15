@@ -18,6 +18,21 @@ CREATE TABLE coltypes (
   col_tinyint_1 TINYINT(1) NOT NULL,
   col_tinyint_1_n TINYINT(1) NULL,
   col_tinyint_1_d TINYINT(1) DEFAULT 1 NOT NULL,
+  col_tinyint_1_nonzero TINYINT(1) NOT NULL,
+  col_tinyint_1_nonzero_n TINYINT(1) NULL,
+  col_tinyint_1_nonzero_d TINYINT(1) DEFAULT 2 NOT NULL,
+  col_boolean BOOLEAN NOT NULL,
+  col_boolean_n BOOLEAN NULL,
+  col_boolean_d BOOLEAN DEFAULT TRUE NOT NULL,
+  col_tinyint_1_unsigned TINYINT(1) UNSIGNED NOT NULL,
+  col_tinyint_1_unsigned_n TINYINT(1) UNSIGNED NULL,
+  col_tinyint_1_unsigned_d TINYINT(1) UNSIGNED DEFAULT 2 NOT NULL,
+  col_tinyint_1_zerofill TINYINT(1) ZEROFILL NOT NULL,
+  col_tinyint_1_zerofill_n TINYINT(1) ZEROFILL NULL,
+  col_tinyint_1_zerofill_d TINYINT(1) ZEROFILL DEFAULT 2 NOT NULL,
+  col_tinyint_2 TINYINT(2) NOT NULL,
+  col_tinyint_2_n TINYINT(2) NULL,
+  col_tinyint_2_d TINYINT(2) DEFAULT 2 NOT NULL,
   col_smallint SMALLINT NOT NULL,
   col_smallint_n SMALLINT NULL,
   col_smallint_d SMALLINT DEFAULT 32767 NOT NULL,
@@ -33,18 +48,24 @@ CREATE TABLE coltypes (
   col_int_24 INT(24) NOT NULL,
   col_int_24_n INT(24) NULL,
   col_int_24_d INT(24) DEFAULT 7 NOT NULL,
+  col_int_negative INT NOT NULL,
+  col_int_negative_n INT NULL,
+  col_int_negative_d INT DEFAULT -7 NOT NULL,
   col_int_unsigned INT UNSIGNED NOT NULL,
   col_int_unsigned_n INT UNSIGNED NULL,
   col_int_unsigned_d INT UNSIGNED DEFAULT 4294967295 NOT NULL,
+  col_int_zerofill INT(5) ZEROFILL NOT NULL,
+  col_int_zerofill_n INT(5) ZEROFILL NULL,
+  col_int_zerofill_d INT(5) ZEROFILL DEFAULT 7 NOT NULL,
   col_bigint BIGINT NOT NULL,
   col_bigint_n BIGINT NULL,
   col_bigint_d BIGINT DEFAULT 9223372036854775807 NOT NULL,
   col_bigint_unsigned BIGINT UNSIGNED NOT NULL,
   col_bigint_unsigned_n BIGINT UNSIGNED NULL,
   col_bigint_unsigned_d BIGINT UNSIGNED DEFAULT 18446744073709551615 NOT NULL,
-  col_bit_1 BIT(1) NOT NULL,
-  col_bit_1_n BIT(1) NULL,
-  col_bit_1_d BIT(1) DEFAULT 1 NOT NULL,
+  col_bit BIT NOT NULL,
+  col_bit_n BIT NULL,
+  col_bit_d BIT DEFAULT 1 NOT NULL,
   col_bit_64 BIT(64) NOT NULL,
   col_bit_64_n BIT(64) NULL,
   col_bit_64_d BIT(64) DEFAULT 7 NOT NULL,
@@ -57,12 +78,21 @@ CREATE TABLE coltypes (
   col_decimal_10 DECIMAL(10) NOT NULL,
   col_decimal_10_n DECIMAL(10) NULL,
   col_decimal_10_d DECIMAL(10) DEFAULT 9999999999 NOT NULL,
+  col_decimal_unsigned DECIMAL(5,2) UNSIGNED NOT NULL,
+  col_decimal_unsigned_n DECIMAL(5,2) UNSIGNED NULL,
+  col_decimal_unsigned_d DECIMAL(5,2) UNSIGNED DEFAULT 999.99 NOT NULL,
   col_float FLOAT NOT NULL,
   col_float_n FLOAT NULL,
   col_float_d FLOAT DEFAULT 7.7 NOT NULL,
+  col_double_7_4 DOUBLE(7,4) NOT NULL,
+  col_double_7_4_n DOUBLE(7,4) NULL,
+  col_double_7_4_d DOUBLE(7,4) DEFAULT 7.7 NOT NULL,
   col_double DOUBLE NOT NULL,
   col_double_n DOUBLE NULL,
   col_double_d DOUBLE DEFAULT 7.7 NOT NULL,
+  col_char CHAR NOT NULL,
+  col_char_n CHAR NULL,
+  col_char_d CHAR DEFAULT '7' NOT NULL,
   col_char_255 CHAR(255) NOT NULL,
   col_char_255_n CHAR(255) NULL,
   col_char_255_d CHAR(255) DEFAULT 'seven' NOT NULL,
@@ -72,6 +102,24 @@ CREATE TABLE coltypes (
   col_varchar_255 VARCHAR(255) NOT NULL,
   col_varchar_255_n VARCHAR(255) NULL,
   col_varchar_255_d VARCHAR(255) DEFAULT 'seven' NOT NULL,
+  col_varchar_quote VARCHAR(16) NOT NULL,
+  col_varchar_quote_n VARCHAR(16) NULL,
+  col_varchar_quote_d VARCHAR(16) DEFAULT 'it''s' NOT NULL,
+  col_varchar_backslash VARCHAR(16) NOT NULL,
+  col_varchar_backslash_n VARCHAR(16) NULL,
+  col_varchar_backslash_d VARCHAR(16) DEFAULT 'a\\b' NOT NULL,
+  col_varchar_control VARCHAR(16) NOT NULL,
+  col_varchar_control_n VARCHAR(16) NULL,
+  col_varchar_control_d VARCHAR(16) DEFAULT 'a\nb\rc\0d	e\Zf"' NOT NULL,
+  col_varchar_null_string VARCHAR(16) NOT NULL,
+  col_varchar_null_string_n VARCHAR(16) NULL,
+  col_varchar_null_string_d VARCHAR(16) DEFAULT 'NULL' NOT NULL,
+  col_varchar_number_string VARCHAR(16) NOT NULL,
+  col_varchar_number_string_n VARCHAR(16) NULL,
+  col_varchar_number_string_d VARCHAR(16) DEFAULT '5' NOT NULL,
+  col_varchar_empty VARCHAR(16) NOT NULL,
+  col_varchar_empty_n VARCHAR(16) NULL,
+  col_varchar_empty_d VARCHAR(16) DEFAULT '' NOT NULL,
   col_tinytext TINYTEXT NOT NULL,
   col_tinytext_n TINYTEXT NULL,
   col_tinytext_d TINYTEXT DEFAULT ('seven') NOT NULL,
@@ -87,9 +135,18 @@ CREATE TABLE coltypes (
   col_binary_64 BINARY(64) NOT NULL,
   col_binary_64_n BINARY(64) NULL,
   col_binary_64_d BINARY(64) DEFAULT X'736576656e' NOT NULL,
+  col_binary_nul BINARY(4) NOT NULL,
+  col_binary_nul_n BINARY(4) NULL,
+  col_binary_nul_d BINARY(4) DEFAULT X'00610062' NOT NULL,
   col_varbinary_64 VARBINARY(64) NOT NULL,
   col_varbinary_64_n VARBINARY(64) NULL,
   col_varbinary_64_d VARBINARY(64) DEFAULT X'736576656e' NOT NULL,
+  col_varbinary_nul VARBINARY(8) NOT NULL,
+  col_varbinary_nul_n VARBINARY(8) NULL,
+  col_varbinary_nul_d VARBINARY(8) DEFAULT X'6100' NOT NULL,
+  col_varbinary_empty VARBINARY(8) NOT NULL,
+  col_varbinary_empty_n VARBINARY(8) NULL,
+  col_varbinary_empty_d VARBINARY(8) DEFAULT X'' NOT NULL,
   col_tinyblob TINYBLOB NOT NULL,
   col_tinyblob_n TINYBLOB NULL,
   col_tinyblob_d TINYBLOB DEFAULT (X'736576656e') NOT NULL,
@@ -144,6 +201,7 @@ CREATE TABLE coltypes (
   col_expr_now_datetime_d DATETIME DEFAULT NOW() NOT NULL,
   col_expr_on_update_d TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP NOT NULL,
   col_expr_current_date_d DATE DEFAULT (CURRENT_DATE) NOT NULL,
+  col_expr_paren_current_timestamp_d DATETIME DEFAULT (CURRENT_TIMESTAMP) NOT NULL,
   col_expr_uuid_d CHAR(36) DEFAULT (UUID()) NOT NULL,
   col_expr_rand_d DOUBLE DEFAULT (RAND()) NOT NULL,
   col_expr_seven_d INT DEFAULT (1 + 6) NOT NULL,
@@ -155,7 +213,8 @@ CREATE TABLE coltypes (
   col_coll_bin VARCHAR(16) COLLATE utf8mb4_bin NOT NULL,
   col_coll_bin_n VARCHAR(16) COLLATE utf8mb4_bin NULL,
   col_coll_bin_d VARCHAR(16) COLLATE utf8mb4_bin DEFAULT 'seven' NOT NULL,
-  col_expr_uuid_to_bin_d BINARY(16) DEFAULT (UUID_TO_BIN(UUID())) NOT NULL
+  col_expr_uuid_to_bin_d BINARY(16) DEFAULT (UUID_TO_BIN(UUID())) NOT NULL,
+  col_expr_concat_d VARCHAR(16) DEFAULT (CONCAT('a\\b', 'x''y')) NOT NULL
 );
 
 INSERT INTO coltypes (
@@ -164,6 +223,16 @@ INSERT INTO coltypes (
   col_tinyint_n,
   col_tinyint_1,
   col_tinyint_1_n,
+  col_tinyint_1_nonzero,
+  col_tinyint_1_nonzero_n,
+  col_boolean,
+  col_boolean_n,
+  col_tinyint_1_unsigned,
+  col_tinyint_1_unsigned_n,
+  col_tinyint_1_zerofill,
+  col_tinyint_1_zerofill_n,
+  col_tinyint_2,
+  col_tinyint_2_n,
   col_smallint,
   col_smallint_n,
   col_mediumint,
@@ -174,14 +243,18 @@ INSERT INTO coltypes (
   col_int_11_n,
   col_int_24,
   col_int_24_n,
+  col_int_negative,
+  col_int_negative_n,
   col_int_unsigned,
   col_int_unsigned_n,
+  col_int_zerofill,
+  col_int_zerofill_n,
   col_bigint,
   col_bigint_n,
   col_bigint_unsigned,
   col_bigint_unsigned_n,
-  col_bit_1,
-  col_bit_1_n,
+  col_bit,
+  col_bit_n,
   col_bit_64,
   col_bit_64_n,
   col_decimal,
@@ -190,16 +263,34 @@ INSERT INTO coltypes (
   col_decimal_5_2_n,
   col_decimal_10,
   col_decimal_10_n,
+  col_decimal_unsigned,
+  col_decimal_unsigned_n,
   col_float,
   col_float_n,
+  col_double_7_4,
+  col_double_7_4_n,
   col_double,
   col_double_n,
+  col_char,
+  col_char_n,
   col_char_255,
   col_char_255_n,
   col_varchar_16,
   col_varchar_16_n,
   col_varchar_255,
   col_varchar_255_n,
+  col_varchar_quote,
+  col_varchar_quote_n,
+  col_varchar_backslash,
+  col_varchar_backslash_n,
+  col_varchar_control,
+  col_varchar_control_n,
+  col_varchar_null_string,
+  col_varchar_null_string_n,
+  col_varchar_number_string,
+  col_varchar_number_string_n,
+  col_varchar_empty,
+  col_varchar_empty_n,
   col_tinytext,
   col_tinytext_n,
   col_text,
@@ -210,8 +301,14 @@ INSERT INTO coltypes (
   col_longtext_n,
   col_binary_64,
   col_binary_64_n,
+  col_binary_nul,
+  col_binary_nul_n,
   col_varbinary_64,
   col_varbinary_64_n,
+  col_varbinary_nul,
+  col_varbinary_nul_n,
+  col_varbinary_empty,
+  col_varbinary_empty_n,
   col_tinyblob,
   col_tinyblob_n,
   col_blob,
@@ -257,6 +354,26 @@ INSERT INTO coltypes (
   0,
   -- col_tinyint_1_n
   0,
+  -- col_tinyint_1_nonzero
+  -1,
+  -- col_tinyint_1_nonzero_n
+  -1,
+  -- col_boolean
+  FALSE,
+  -- col_boolean_n
+  FALSE,
+  -- col_tinyint_1_unsigned
+  0,
+  -- col_tinyint_1_unsigned_n
+  0,
+  -- col_tinyint_1_zerofill
+  0,
+  -- col_tinyint_1_zerofill_n
+  0,
+  -- col_tinyint_2
+  0,
+  -- col_tinyint_2_n
+  0,
   -- col_smallint
   0,
   -- col_smallint_n
@@ -277,9 +394,17 @@ INSERT INTO coltypes (
   0,
   -- col_int_24_n
   0,
+  -- col_int_negative
+  0,
+  -- col_int_negative_n
+  0,
   -- col_int_unsigned
   0,
   -- col_int_unsigned_n
+  0,
+  -- col_int_zerofill
+  0,
+  -- col_int_zerofill_n
   0,
   -- col_bigint
   0,
@@ -289,9 +414,9 @@ INSERT INTO coltypes (
   0,
   -- col_bigint_unsigned_n
   0,
-  -- col_bit_1
+  -- col_bit
   0,
-  -- col_bit_1_n
+  -- col_bit_n
   0,
   -- col_bit_64
   0,
@@ -309,14 +434,26 @@ INSERT INTO coltypes (
   0,
   -- col_decimal_10_n
   0,
+  -- col_decimal_unsigned
+  0,
+  -- col_decimal_unsigned_n
+  0,
   -- col_float
   0,
   -- col_float_n
+  0,
+  -- col_double_7_4
+  0,
+  -- col_double_7_4_n
   0,
   -- col_double
   0,
   -- col_double_n
   0,
+  -- col_char
+  '',
+  -- col_char_n
+  '',
   -- col_char_255
   '',
   -- col_char_255_n
@@ -329,6 +466,30 @@ INSERT INTO coltypes (
   '',
   -- col_varchar_255_n
   '',
+  -- col_varchar_quote
+  '',
+  -- col_varchar_quote_n
+  '',
+  -- col_varchar_backslash
+  '',
+  -- col_varchar_backslash_n
+  '',
+  -- col_varchar_control
+  '',
+  -- col_varchar_control_n
+  '',
+  -- col_varchar_null_string
+  '',
+  -- col_varchar_null_string_n
+  '',
+  -- col_varchar_number_string
+  '',
+  -- col_varchar_number_string_n
+  '',
+  -- col_varchar_empty
+  'x',
+  -- col_varchar_empty_n
+  'x',
   -- col_tinytext
   '',
   -- col_tinytext_n
@@ -349,10 +510,22 @@ INSERT INTO coltypes (
   X'',
   -- col_binary_64_n
   X'',
+  -- col_binary_nul
+  X'',
+  -- col_binary_nul_n
+  X'',
   -- col_varbinary_64
   X'',
   -- col_varbinary_64_n
   X'',
+  -- col_varbinary_nul
+  X'',
+  -- col_varbinary_nul_n
+  X'',
+  -- col_varbinary_empty
+  X'78',
+  -- col_varbinary_empty_n
+  X'78',
   -- col_tinyblob
   X'',
   -- col_tinyblob_n
@@ -429,6 +602,16 @@ INSERT INTO coltypes (
   col_tinyint_n,
   col_tinyint_1,
   col_tinyint_1_n,
+  col_tinyint_1_nonzero,
+  col_tinyint_1_nonzero_n,
+  col_boolean,
+  col_boolean_n,
+  col_tinyint_1_unsigned,
+  col_tinyint_1_unsigned_n,
+  col_tinyint_1_zerofill,
+  col_tinyint_1_zerofill_n,
+  col_tinyint_2,
+  col_tinyint_2_n,
   col_smallint,
   col_smallint_n,
   col_mediumint,
@@ -439,14 +622,18 @@ INSERT INTO coltypes (
   col_int_11_n,
   col_int_24,
   col_int_24_n,
+  col_int_negative,
+  col_int_negative_n,
   col_int_unsigned,
   col_int_unsigned_n,
+  col_int_zerofill,
+  col_int_zerofill_n,
   col_bigint,
   col_bigint_n,
   col_bigint_unsigned,
   col_bigint_unsigned_n,
-  col_bit_1,
-  col_bit_1_n,
+  col_bit,
+  col_bit_n,
   col_bit_64,
   col_bit_64_n,
   col_decimal,
@@ -455,16 +642,34 @@ INSERT INTO coltypes (
   col_decimal_5_2_n,
   col_decimal_10,
   col_decimal_10_n,
+  col_decimal_unsigned,
+  col_decimal_unsigned_n,
   col_float,
   col_float_n,
+  col_double_7_4,
+  col_double_7_4_n,
   col_double,
   col_double_n,
+  col_char,
+  col_char_n,
   col_char_255,
   col_char_255_n,
   col_varchar_16,
   col_varchar_16_n,
   col_varchar_255,
   col_varchar_255_n,
+  col_varchar_quote,
+  col_varchar_quote_n,
+  col_varchar_backslash,
+  col_varchar_backslash_n,
+  col_varchar_control,
+  col_varchar_control_n,
+  col_varchar_null_string,
+  col_varchar_null_string_n,
+  col_varchar_number_string,
+  col_varchar_number_string_n,
+  col_varchar_empty,
+  col_varchar_empty_n,
   col_tinytext,
   col_tinytext_n,
   col_text,
@@ -475,8 +680,14 @@ INSERT INTO coltypes (
   col_longtext_n,
   col_binary_64,
   col_binary_64_n,
+  col_binary_nul,
+  col_binary_nul_n,
   col_varbinary_64,
   col_varbinary_64_n,
+  col_varbinary_nul,
+  col_varbinary_nul_n,
+  col_varbinary_empty,
+  col_varbinary_empty_n,
   col_tinyblob,
   col_tinyblob_n,
   col_blob,
@@ -522,6 +733,26 @@ INSERT INTO coltypes (
   1,
   -- col_tinyint_1_n
   1,
+  -- col_tinyint_1_nonzero
+  2,
+  -- col_tinyint_1_nonzero_n
+  2,
+  -- col_boolean
+  TRUE,
+  -- col_boolean_n
+  TRUE,
+  -- col_tinyint_1_unsigned
+  2,
+  -- col_tinyint_1_unsigned_n
+  2,
+  -- col_tinyint_1_zerofill
+  2,
+  -- col_tinyint_1_zerofill_n
+  2,
+  -- col_tinyint_2
+  2,
+  -- col_tinyint_2_n
+  2,
   -- col_smallint
   32767,
   -- col_smallint_n
@@ -542,10 +773,18 @@ INSERT INTO coltypes (
   7,
   -- col_int_24_n
   7,
+  -- col_int_negative
+  -7,
+  -- col_int_negative_n
+  -7,
   -- col_int_unsigned
   4294967295,
   -- col_int_unsigned_n
   4294967295,
+  -- col_int_zerofill
+  7,
+  -- col_int_zerofill_n
+  7,
   -- col_bigint
   9223372036854775807,
   -- col_bigint_n
@@ -554,9 +793,9 @@ INSERT INTO coltypes (
   18446744073709551615,
   -- col_bigint_unsigned_n
   18446744073709551615,
-  -- col_bit_1
+  -- col_bit
   1,
-  -- col_bit_1_n
+  -- col_bit_n
   1,
   -- col_bit_64
   7,
@@ -574,14 +813,26 @@ INSERT INTO coltypes (
   9999999999,
   -- col_decimal_10_n
   9999999999,
+  -- col_decimal_unsigned
+  999.99,
+  -- col_decimal_unsigned_n
+  999.99,
   -- col_float
   7.7,
   -- col_float_n
+  7.7,
+  -- col_double_7_4
+  7.7,
+  -- col_double_7_4_n
   7.7,
   -- col_double
   7.7,
   -- col_double_n
   7.7,
+  -- col_char
+  '7',
+  -- col_char_n
+  '7',
   -- col_char_255
   'seven',
   -- col_char_255_n
@@ -594,6 +845,30 @@ INSERT INTO coltypes (
   'seven',
   -- col_varchar_255_n
   'seven',
+  -- col_varchar_quote
+  'it''s',
+  -- col_varchar_quote_n
+  'it''s',
+  -- col_varchar_backslash
+  'a\\b',
+  -- col_varchar_backslash_n
+  'a\\b',
+  -- col_varchar_control
+  'a\nb\rc\0d	e\Zf"',
+  -- col_varchar_control_n
+  'a\nb\rc\0d	e\Zf"',
+  -- col_varchar_null_string
+  'NULL',
+  -- col_varchar_null_string_n
+  'NULL',
+  -- col_varchar_number_string
+  '5',
+  -- col_varchar_number_string_n
+  '5',
+  -- col_varchar_empty
+  '',
+  -- col_varchar_empty_n
+  '',
   -- col_tinytext
   'seven',
   -- col_tinytext_n
@@ -614,10 +889,22 @@ INSERT INTO coltypes (
   X'736576656e',
   -- col_binary_64_n
   X'736576656e',
+  -- col_binary_nul
+  X'00610062',
+  -- col_binary_nul_n
+  X'00610062',
   -- col_varbinary_64
   X'736576656e',
   -- col_varbinary_64_n
   X'736576656e',
+  -- col_varbinary_nul
+  X'6100',
+  -- col_varbinary_nul_n
+  X'6100',
+  -- col_varbinary_empty
+  X'',
+  -- col_varbinary_empty_n
+  X'',
   -- col_tinyblob
   X'736576656e',
   -- col_tinyblob_n
@@ -694,6 +981,16 @@ INSERT INTO coltypes (
   col_tinyint_n,
   col_tinyint_1,
   col_tinyint_1_n,
+  col_tinyint_1_nonzero,
+  col_tinyint_1_nonzero_n,
+  col_boolean,
+  col_boolean_n,
+  col_tinyint_1_unsigned,
+  col_tinyint_1_unsigned_n,
+  col_tinyint_1_zerofill,
+  col_tinyint_1_zerofill_n,
+  col_tinyint_2,
+  col_tinyint_2_n,
   col_smallint,
   col_smallint_n,
   col_mediumint,
@@ -704,14 +1001,18 @@ INSERT INTO coltypes (
   col_int_11_n,
   col_int_24,
   col_int_24_n,
+  col_int_negative,
+  col_int_negative_n,
   col_int_unsigned,
   col_int_unsigned_n,
+  col_int_zerofill,
+  col_int_zerofill_n,
   col_bigint,
   col_bigint_n,
   col_bigint_unsigned,
   col_bigint_unsigned_n,
-  col_bit_1,
-  col_bit_1_n,
+  col_bit,
+  col_bit_n,
   col_bit_64,
   col_bit_64_n,
   col_decimal,
@@ -720,16 +1021,34 @@ INSERT INTO coltypes (
   col_decimal_5_2_n,
   col_decimal_10,
   col_decimal_10_n,
+  col_decimal_unsigned,
+  col_decimal_unsigned_n,
   col_float,
   col_float_n,
+  col_double_7_4,
+  col_double_7_4_n,
   col_double,
   col_double_n,
+  col_char,
+  col_char_n,
   col_char_255,
   col_char_255_n,
   col_varchar_16,
   col_varchar_16_n,
   col_varchar_255,
   col_varchar_255_n,
+  col_varchar_quote,
+  col_varchar_quote_n,
+  col_varchar_backslash,
+  col_varchar_backslash_n,
+  col_varchar_control,
+  col_varchar_control_n,
+  col_varchar_null_string,
+  col_varchar_null_string_n,
+  col_varchar_number_string,
+  col_varchar_number_string_n,
+  col_varchar_empty,
+  col_varchar_empty_n,
   col_tinytext,
   col_tinytext_n,
   col_text,
@@ -740,8 +1059,14 @@ INSERT INTO coltypes (
   col_longtext_n,
   col_binary_64,
   col_binary_64_n,
+  col_binary_nul,
+  col_binary_nul_n,
   col_varbinary_64,
   col_varbinary_64_n,
+  col_varbinary_nul,
+  col_varbinary_nul_n,
+  col_varbinary_empty,
+  col_varbinary_empty_n,
   col_tinyblob,
   col_tinyblob_n,
   col_blob,
@@ -787,6 +1112,26 @@ INSERT INTO coltypes (
   1,
   -- col_tinyint_1_n
   NULL,
+  -- col_tinyint_1_nonzero
+  2,
+  -- col_tinyint_1_nonzero_n
+  NULL,
+  -- col_boolean
+  TRUE,
+  -- col_boolean_n
+  NULL,
+  -- col_tinyint_1_unsigned
+  2,
+  -- col_tinyint_1_unsigned_n
+  NULL,
+  -- col_tinyint_1_zerofill
+  2,
+  -- col_tinyint_1_zerofill_n
+  NULL,
+  -- col_tinyint_2
+  2,
+  -- col_tinyint_2_n
+  NULL,
   -- col_smallint
   32767,
   -- col_smallint_n
@@ -807,9 +1152,17 @@ INSERT INTO coltypes (
   7,
   -- col_int_24_n
   NULL,
+  -- col_int_negative
+  -7,
+  -- col_int_negative_n
+  NULL,
   -- col_int_unsigned
   4294967295,
   -- col_int_unsigned_n
+  NULL,
+  -- col_int_zerofill
+  7,
+  -- col_int_zerofill_n
   NULL,
   -- col_bigint
   9223372036854775807,
@@ -819,9 +1172,9 @@ INSERT INTO coltypes (
   18446744073709551615,
   -- col_bigint_unsigned_n
   NULL,
-  -- col_bit_1
+  -- col_bit
   1,
-  -- col_bit_1_n
+  -- col_bit_n
   NULL,
   -- col_bit_64
   7,
@@ -839,13 +1192,25 @@ INSERT INTO coltypes (
   9999999999,
   -- col_decimal_10_n
   NULL,
+  -- col_decimal_unsigned
+  999.99,
+  -- col_decimal_unsigned_n
+  NULL,
   -- col_float
   7.7,
   -- col_float_n
   NULL,
+  -- col_double_7_4
+  7.7,
+  -- col_double_7_4_n
+  NULL,
   -- col_double
   7.7,
   -- col_double_n
+  NULL,
+  -- col_char
+  '7',
+  -- col_char_n
   NULL,
   -- col_char_255
   'seven',
@@ -858,6 +1223,30 @@ INSERT INTO coltypes (
   -- col_varchar_255
   'seven',
   -- col_varchar_255_n
+  NULL,
+  -- col_varchar_quote
+  'it''s',
+  -- col_varchar_quote_n
+  NULL,
+  -- col_varchar_backslash
+  'a\\b',
+  -- col_varchar_backslash_n
+  NULL,
+  -- col_varchar_control
+  'a\nb\rc\0d	e\Zf"',
+  -- col_varchar_control_n
+  NULL,
+  -- col_varchar_null_string
+  'NULL',
+  -- col_varchar_null_string_n
+  NULL,
+  -- col_varchar_number_string
+  '5',
+  -- col_varchar_number_string_n
+  NULL,
+  -- col_varchar_empty
+  '',
+  -- col_varchar_empty_n
   NULL,
   -- col_tinytext
   'seven',
@@ -879,9 +1268,21 @@ INSERT INTO coltypes (
   X'736576656e',
   -- col_binary_64_n
   NULL,
+  -- col_binary_nul
+  X'00610062',
+  -- col_binary_nul_n
+  NULL,
   -- col_varbinary_64
   X'736576656e',
   -- col_varbinary_64_n
+  NULL,
+  -- col_varbinary_nul
+  X'6100',
+  -- col_varbinary_nul_n
+  NULL,
+  -- col_varbinary_empty
+  X'',
+  -- col_varbinary_empty_n
   NULL,
   -- col_tinyblob
   X'736576656e',

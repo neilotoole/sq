@@ -604,3 +604,7 @@ It is possible (and normal) to use both options.
 ### `driver.databricks.ansi-mode`
 
 {{< readfile file="../cmd/options/driver.databricks.ansi-mode.help.txt" code="true" lang="text" >}}
+
+### `driver.mysql.tinyint1-as`
+
+{{< readfile file="../cmd/options/driver.mysql.tinyint1-as.help.txt" code="true" lang="text" >}}
