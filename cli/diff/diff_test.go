@@ -53,6 +53,30 @@ func TestDiff_Data_ReadOnly(t *testing.T) {
 		"sq diff --data must open the source read-only (no write lock)")
 }
 
+func TestDiff_OverviewRedactsResolvedLocation(t *testing.T) {
+	const password = "${env:SYNTHETIC_DIFF_PASSWORD}"
+	t.Setenv("SQ_TEST_DIFF_LOCATION", "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_a.db")+"?_auth_pass="+password)
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Hush().Add(
+		source.Source{
+			Handle:   "@test_a",
+			Type:     drivertype.SQLite,
+			Location: "${env:SQ_TEST_DIFF_LOCATION}",
+		},
+		source.Source{
+			Handle:   "@test_b",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+		},
+	)
+
+	err := tr.Exec("diff", "--overview", "@test_a", "@test_b")
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.Contains(t, tr.Out.String(), "?_auth_pass=xxxxx")
+	require.NotContains(t, tr.Out.String(), password)
+}
+
 func TestSchemaDiff(t *testing.T) {
 	th := testh.New(t)
 

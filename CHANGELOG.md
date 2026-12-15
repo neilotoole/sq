@@ -237,6 +237,8 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   escapes.
 - [#1859]: sq now masks passwords containing slashes in MySQL DSNs. Redacting a location no
   longer reads files when given a relative path.
+- [#1561]: Fixed redaction of resolved connection strings in PostgreSQL and SQL Server debug
+  logs and in [`sq diff --overview`](https://sq.io/docs/diff).
 - [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously

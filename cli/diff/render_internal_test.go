@@ -20,6 +20,23 @@ func TestRenderSourceMeta2YAML_DBSemver(t *testing.T) {
 	require.NotContains(t, got2, "db_semver")
 }
 
+func TestRenderSourceMeta2YAML_LocationRedaction(t *testing.T) {
+	const loc = "postgres://alice@localhost/db?password=${env:SYNTHETIC_PASSWORD}"
+
+	t.Run("template", func(t *testing.T) {
+		got, err := renderSourceMeta2YAML(&metadata.Source{Location: loc})
+		require.NoError(t, err)
+		require.Contains(t, got, "location: "+loc+"\n")
+	})
+
+	t.Run("resolved", func(t *testing.T) {
+		got, err := renderSourceMeta2YAML(&metadata.Source{Location: loc, SecretsResolved: true})
+		require.NoError(t, err)
+		require.Contains(t, got, "location: postgres://alice@localhost/db?password=xxxxx\n")
+		require.NotContains(t, got, "SYNTHETIC_PASSWORD")
+	})
+}
+
 // TestDiff_UnknownRowCount checks that when either table of a pair has a row
 // count of -1, which means unknown, row_count is omitted from both sides'
 // renders, and that a known zero is kept.
