@@ -419,6 +419,67 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			want: `Server=db;Password=xxxxx;Application Name="report/preview";token=xxxxx`,
 		},
 		{
+			name: "semicolon inside a PostgreSQL password",
+			loc:  `host=db password=synthetic;suffix application_name='report/preview'`,
+			want: `host=db password=xxxxx application_name='report/preview'`,
+		},
+		{
+			name: "PostgreSQL password before the first space",
+			loc:  `password=synthetic;suffix host=db application_name='report/preview'`,
+			want: `password=xxxxx host=db application_name='report/preview'`,
+		},
+		{
+			name: "semicolon and ampersand in a PostgreSQL password",
+			loc:  `host=db connect_timeout=10 password=synthetic;part&more=tail dbname=sq`,
+			want: `host=db connect_timeout=10 password=xxxxx dbname=sq`,
+		},
+		{
+			name: "escaped space inside a PostgreSQL password",
+			loc:  `host=db password=synthetic\ tail application_name='report/preview'`,
+			want: `host=db password=xxxxx application_name='report/preview'`,
+		},
+		{
+			name: "escaped backslash before the next PostgreSQL field",
+			loc:  `host=db password=synthetic\\ application_name='report/preview' access_token=example`,
+			want: `host=db password=xxxxx application_name='report/preview' access_token=xxxxx`,
+		},
+		{
+			name: "server and application name resemble userinfo across fields",
+			loc:  `Server=tcp:db;App Name="owner@company/report";Password=synthetic`,
+			want: `Server=tcp:db;App Name="owner@company/report";Password=xxxxx`,
+		},
+		{
+			name: "space and equals sign inside a SQL Server database name",
+			loc:  "Database=report period=Q4;Server=db;Password=synthetic",
+			want: "Database=report period=Q4;Server=db;Password=xxxxx",
+		},
+		{
+			name: "password text inside an application name",
+			loc:  `Server=db;App Name="report password=preview/private";Password="synthetic; suffix"`,
+			want: `Server=db;App Name="report password=preview/private";Password=xxxxx`,
+		},
+		{
+			name: "inline credentials within a field",
+			loc:  `Server=db;App Name="report/preview";Url="https://reader:synthetic@db/path?token=example"`,
+			want: `Server=db;App Name="report/preview";Url="https://reader:xxxxx@db/path?token=xxxxx"`,
+		},
+		{
+			name: "password in a JDBC URL field",
+			loc:  `Url="jdbc:sqlserver://db;databaseName=sq;password=synthetic"`,
+			want: `Url="jdbc:sqlserver://db;databaseName=sq;password=xxxxx"`,
+		},
+		{
+			name: "unparsed fields after a quoted path",
+			loc:  `Server=db;App Name="report/preview";Invalid;Password="synthetic; suffix"`,
+			want: "xxxxx",
+		},
+		{
+			name:        "password placeholder before a quoted path",
+			loc:         `host=db password='${env:DB_PASS}' application_name='report/preview'`,
+			want:        `host=db password='${env:DB_PASS}' application_name='report/preview'`,
+			wantLiteral: `host=db password=xxxxx application_name='report/preview'`,
+		},
+		{
 			name:        "whole and partial placeholders",
 			loc:         "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=synthetic${env:DB_TOKEN}",
 			want:        "Server=${env:DB_HOST};token=${file:/run/secrets/token};access_token=xxxxx",
@@ -475,6 +536,26 @@ func TestShort_NonURLTokenAssignments(t *testing.T) {
 			name: "relative path with semicolon-separated assignments in the directory",
 			loc:  "year=2026;month=12/archive;token=summary.csv",
 			want: "archive;token=summary.csv",
+		},
+		{
+			name: "relative path resembling a braced assignment",
+			loc:  filepath.Join("year={2026", "12};report.csv"),
+			want: "12};report.csv",
+		},
+		{
+			name: "relative path with braces and token text in the filename",
+			loc:  filepath.Join("year={2026", "12};report;token=summary.csv"),
+			want: "12};report;token=summary.csv",
+		},
+		{
+			name: "relative path resembling a quoted assignment",
+			loc:  filepath.Join("archive='2026", "report.csv'"),
+			want: "report.csv'",
+		},
+		{
+			name: "relative path with a connection key in the directory",
+			loc:  filepath.Join("server=reports", "annual;summary.csv"),
+			want: "annual;summary.csv",
 		},
 		{
 			name: "connection field with a path value",

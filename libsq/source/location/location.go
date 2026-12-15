@@ -261,9 +261,12 @@ func short(loc string, sentinels []string) string {
 		}
 
 		// Scan keyword fields before filepath.Base can split their values.
-		var keepWrappedFields bool
 		if strings.Contains(loc, "=") {
-			loc, keepWrappedFields = maskShortDSN(loc, sentinels)
+			var keepWhole bool
+			loc, keepWhole = maskShortDSN(loc, sentinels)
+			if keepWhole {
+				return loc
+			}
 		}
 
 		// It's not an HTTP URL. If it has a scheme separator, it's likely
@@ -274,10 +277,7 @@ func short(loc string, sentinels []string) string {
 			return redactBestEffortDisplay(loc, sentinels)
 		}
 
-		if !keepWrappedFields {
-			loc = filepath.Base(filepath.Clean(loc))
-		}
-		return shortFileName(loc)
+		return shortFileName(filepath.Base(filepath.Clean(loc)))
 	}
 
 	// It's a SQL driver.
@@ -376,6 +376,9 @@ var (
 	keywordDSNValuePrefix = regexp.MustCompile(`^` + keywordDSNWrappedValue)
 	keywordDSNSeparators  = regexp.MustCompile(`=\s*` + keywordDSNWrappedValue + `|[;&]`)
 	keywordDSNSingleKey   = regexp.MustCompile(`^\s*` + keywordDSNWord + `\s*=`)
+	keywordDSNPostgresKey = regexp.MustCompile(
+		`(?i)^\s*(?:host|hostaddr|user|port|dbname|password|sslmode|application_name)\s*=`,
+	)
 )
 
 // keywordDSNValueEnd returns the end of a field value and of its wrapped prefix, if any.
@@ -383,12 +386,22 @@ func keywordDSNValueEnd(s, separators string) (end, wrappedEnd int) {
 	if wrapped := keywordDSNValuePrefix.FindStringIndex(s); wrapped != nil {
 		wrappedEnd = wrapped[1]
 	}
+	stops := separators
+	if separators == keywordDSNWhitespace {
+		// In a PostgreSQL keyword value a backslash quotes the next byte,
+		// including a space or another backslash.
+		stops += `\`
+	}
 	for offset := wrappedEnd; offset < len(s); {
-		i := strings.IndexAny(s[offset:], separators)
+		i := strings.IndexAny(s[offset:], stops)
 		if i < 0 {
 			break
 		}
 		end = offset + i
+		if s[end] == '\\' {
+			offset = end + 2
+			continue
+		}
 		if separators != "&" || keywordDSNKey.MatchString(s[end+1:]) {
 			return end, wrappedEnd
 		}
@@ -399,9 +412,26 @@ func keywordDSNValueEnd(s, separators string) (end, wrappedEnd int) {
 
 // keywordDSNDelimiter selects the field separator from outside wrapped values.
 func keywordDSNDelimiter(loc string, firstValue int) string {
-	spaceEnd, _ := keywordDSNValueEnd(loc[firstValue:], keywordDSNWhitespace)
+	spaceEnd, wrappedEnd := keywordDSNValueEnd(loc[firstValue:], keywordDSNWhitespace)
 	spaceEnd += firstValue
-	spaceAssignment := keywordDSNKey.MatchString(loc[spaceEnd:])
+	// Once a space introduces the next key, punctuation in later values
+	// belongs to those values, as in "host=db password=one;two".
+	nextField := loc[spaceEnd:]
+	if keywordDSNSingleKey.MatchString(nextField) {
+		first := loc[firstValue+wrappedEnd : spaceEnd]
+		i := strings.LastIndexAny(first, ";&")
+		nextIsPG := keywordDSNPostgresKey.MatchString(nextField)
+		if i < 0 && (keywordDSNPostgresKey.MatchString(loc) || nextIsPG) {
+			return keywordDSNWhitespace
+		}
+		// Punctuation can occur in the first value ("password=a;b host=db").
+		// An earlier assignment or trailing separator already establishes
+		// a different delimiter.
+		if nextIsPG && i+1 < len(first) && !strings.Contains(first, "=") {
+			return keywordDSNWhitespace
+		}
+	}
+	spaceAssignment := keywordDSNKey.MatchString(nextField)
 	separators := keywordDSNWhitespace
 	for _, m := range keywordDSNSeparators.FindAllStringIndex(loc, -1) {
 		switch loc[m[0]] {
@@ -420,64 +450,95 @@ func keywordDSNDelimiter(loc string, firstValue int) string {
 	return separators
 }
 
-// maskShortDSN masks token assignments in keyword connection strings. If a
-// wrapped value contains a path separator, it also masks other secret fields
-// and tells the caller to keep the whole string.
+// maskShortDSN masks credentials within each keyword field. A complete DSN
+// can be displayed directly unless an unquoted path needs shortening.
 func maskShortDSN(loc string, sentinels []string) (masked string, keepWhole bool) {
 	firstKey := keywordDSNKey.FindStringIndex(loc)
 	if firstKey == nil {
 		return loc, false
 	}
 	separators := keywordDSNDelimiter(loc, firstKey[1])
-	pathCandidate := true
-	var tokenSpans, otherSecretSpans [][2]int
+	var isDSN, wrappedPath bool
+	var spans [][2]int
 	for rest := loc; rest != ""; {
 		m := keywordDSNKey.FindStringSubmatchIndex(rest)
 		if m == nil {
-			break
+			// A directory such as "server=reports" can precede a filename
+			// containing a semicolon.
+			plainPath := !wrappedPath && len(spans) == 0 && strings.ContainsAny(loc, `/\`)
+			if !isDSN || plainPath {
+				return loc, false
+			}
+			// We cannot safely display the unparsed fields of a connection string.
+			return "xxxxx", true
 		}
 		key := strings.ToLower(rest[m[2]:m[3]])
 		tail := rest[m[1]:]
 		end, wrappedEnd := keywordDSNValueEnd(tail, separators)
 		value := strings.TrimRight(tail[:end], keywordDSNWhitespace)
-		pathCandidate = pathCandidate && wrappedEnd == 0 && !isKeywordDSNPathKey(key)
-		if pathCandidate && strings.ContainsAny(value, `/\`) {
+		wrapped := wrappedEnd > 0 && wrappedEnd == len(value)
+		isDSN = isDSN || isKeywordDSNPathKey(key)
+		hasPath := strings.ContainsAny(value, `/\`)
+		if !isDSN && hasPath && !wrapped {
 			// Directories can contain several assignments before the slash.
 			return loc, false
 		}
-		wrapped := wrappedEnd > 0 && wrappedEnd == len(value)
-		content := value
-		if wrapped {
-			content = value[1 : len(value)-1]
-		}
-		isToken := key == "token" || key == "access_token"
-		maskValue := value != "" && !isOnlySentinels(content, sentinels)
-		if wrapped && (!isToken || !maskValue) && strings.ContainsAny(content, `/\`) {
-			keepWhole = true
-		}
-		if maskValue {
-			start := len(loc) - len(tail)
-			span := [2]int{start, start + len(value)}
-			switch {
-			case isToken:
-				tokenSpans = append(tokenSpans, span)
-			case IsSecretQueryParam(key):
-				otherSecretSpans = append(otherSecretSpans, span)
-			}
-		}
+		wrappedPath = wrappedPath || wrapped && hasPath
+		start := len(loc) - len(tail)
+		spans = append(spans, shortDSNValueSpans(key, value, start, wrapped, sentinels)...)
 		rest = strings.TrimLeft(tail[end:], separators+keywordDSNWhitespace)
 	}
-	if keepWhole {
-		tokenSpans = append(tokenSpans, otherSecretSpans...)
+	if !isDSN {
+		// A path such as year={2026/12} can look like a wrapped value.
+		return loc, false
 	}
-	return maskSpans(loc, tokenSpans), keepWhole
+	masked = maskSpans(loc, spans)
+	return masked, wrappedPath || strings.Contains(masked, "://") || !strings.ContainsAny(masked, `/\`)
+}
+
+// shortDSNValueSpans confines userinfo and URL query matches to one value.
+// For example, the colon in "Server=tcp:db" and the @ in an application
+// name cannot be part of the same userinfo.
+func shortDSNValueSpans(key, value string, start int, wrapped bool, sentinels []string) [][2]int {
+	content := value
+	if wrapped {
+		content = value[1 : len(value)-1]
+	}
+	if IsSecretQueryParam(key) {
+		if value == "" || isOnlySentinels(content, sentinels) {
+			return nil
+		}
+		return [][2]int{{start, start + len(value)}}
+	}
+	if wrapped {
+		start++
+	}
+	var spans [][2]int
+	if strings.Contains(content, "@") {
+		spans = redactRawUserinfoSpans(content)
+		for i := range spans {
+			spans[i][0] += start
+			spans[i][1] += start
+		}
+	}
+	if hasURLScheme(content) {
+		head, _, _ := strings.Cut(content, "#")
+		base, query, _ := strings.Cut(head, "?")
+		spans = append(spans, urlSecretQueryValueSpans(query, start+len(base)+1, sentinels)...)
+	} else if strings.Contains(content, "://") || !wrapped && strings.ContainsAny(content, ";&") {
+		// JDBC properties and mixed delimiters can introduce additional
+		// assignments inside a value.
+		spans = append(spans, redactKeywordValueSpans(content, start, sentinels)...)
+	}
+	return spans
 }
 
 // isKeywordDSNPathKey reports whether key identifies a connection field
 // even when its value resembles part of a path.
 func isKeywordDSNPathKey(key string) bool {
 	switch key {
-	case "access_token", "data source", "database", "dbname", "driver", "dsn", "host",
+	case "access_token", "app name", "application name", "application_name", "data source",
+		"database", "dbname", "driver", "dsn", "host",
 		"passwd", "password", "pwd", "pw", "server", "socket", "token", "url":
 		return true
 	default:
@@ -485,8 +546,8 @@ func isKeywordDSNPathKey(key string) bool {
 	}
 }
 
-// shortFileName masks credential-shaped text in a short location for
-// display. The mask only runs when the location actually contains a
+// shortFileName masks credential-shaped text in a file's base name for
+// display. The mask only runs when the name actually contains a
 // credential-shaped byte ('@' or '='), so ordinary filenames skip the
 // regex entirely. This keeps the common Short() path cheap while still
 // masking a pathological name that embeds userinfo, e.g. "user:pw@x.db".
