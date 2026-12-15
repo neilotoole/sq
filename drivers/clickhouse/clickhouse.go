@@ -38,7 +38,7 @@
 //
 //   - Type System: ClickHouse has distinct signed (Int8-64) and unsigned (UInt8-64)
 //     integer types, nullable wrappers (Nullable(T)), and storage optimizations
-//     (LowCardinality(T)). See the metadata.go file for type mapping details.
+//     (LowCardinality(T)). See typefields.go for type mapping details.
 //
 // # Driver Registration
 //
@@ -61,6 +61,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -76,7 +77,6 @@ import (
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
-	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -92,22 +92,23 @@ const (
 )
 
 // locationWithDefaultPort returns the location string with the default port
-// added if no port is specified. The second return value is true if the port
-// was added. Unlike some other database drivers (e.g. pgx for Postgres),
-// clickhouse-go does not apply a default port automatically.
+// added if no port is specified. The second return value is the port added,
+// or zero if none was added. The clickhouse-go driver does not apply a
+// default port automatically.
 //
 // The default port depends on whether TLS is enabled:
 //   - Non-secure (default): 9000
 //   - Secure (secure=true): 9440
-func locationWithDefaultPort(loc string) (string, bool, error) {
+func locationWithDefaultPort(loc string) (string, int, error) {
 	u, err := url.Parse(loc)
 	if err != nil {
-		return "", false, errz.Wrapf(err, "parse clickhouse location")
+		// Both the URL and the underlying parse error can quote credentials.
+		return "", 0, errz.Wrap(httpz.RedactURLError(err), "parse clickhouse location")
 	}
 
 	if u.Port() != "" {
 		// Port already specified, return as-is
-		return loc, false, nil
+		return loc, 0, nil
 	}
 
 	// Determine the appropriate default port based on secure parameter
@@ -118,7 +119,7 @@ func locationWithDefaultPort(loc string) (string, bool, error) {
 
 	// No port specified, add the default port
 	u.Host = u.Hostname() + ":" + strconv.Itoa(port)
-	return u.String(), true, nil
+	return u.String(), port, nil
 }
 
 // Provider is the ClickHouse implementation of driver.Provider.
@@ -522,6 +523,7 @@ func placeholders(numCols, numRows int) string {
 // is required.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
+	r.QuoteString = quoteString
 	r.FunctionNames[ast.FuncNameSchema] = "currentDatabase"
 	r.FunctionNames[ast.FuncNameCatalog] = "currentDatabase"
 	r.FunctionOverrides[ast.FuncNameContains] = renderFuncContains
@@ -573,7 +575,7 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 // The returned grip should be closed when no longer needed to release
 // the database connection.
 func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
-	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
+	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src.Handle)
 
 	db, err := d.doOpen(ctx, src)
 	if err != nil {
@@ -608,13 +610,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, err
 	}
 
-	if portAdded {
+	if portAdded != 0 {
 		log.Debug(
 			"Applied default ClickHouse port at connection time",
 			lga.Src, src.Handle,
-			lga.Before, location.Redact(src.Location),
-			lga.After, location.Redact(loc),
-			lga.Default, defaultPort,
+			lga.Default, portAdded,
 		)
 	}
 
@@ -659,13 +659,11 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 		return nil, errw(err)
 	}
 
-	if portAdded {
+	if portAdded != 0 {
 		d.log.Debug(
 			"Applied default ClickHouse port to source location",
 			lga.Src, src.Handle,
-			lga.Before, location.Redact(src.Location),
-			lga.After, location.Redact(loc),
-			lga.Default, defaultPort,
+			lga.Default, portAdded,
 		)
 		src = src.Clone()
 		src.Location = loc

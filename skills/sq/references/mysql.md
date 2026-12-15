@@ -10,9 +10,22 @@
   [sakiladb/mysql](https://github.com/sakiladb/mysql) and
   [sakiladb/mariadb](https://github.com/sakiladb/mariadb) images.
 - MariaDB versions before 10.11: not tested.
-- On MariaDB, `sq inspect` reports a column's `default_value` as SQL (`'seven'`,
-  `current_timestamp()`), integer column types with their display width (`int(11)`), and a
+- On MariaDB, `sq inspect` reports a function default in MariaDB's spelling
+  (`current_timestamp()`), integer column types with their display width (`int(11)`), and a
   `JSON` column as `longtext`.
+- MySQL 5.x, MySQL 8 before 8.0.33, and MariaDB report an emoji or other character outside the
+  Basic Multilingual Plane in a string column's `default_value` as `?`; MySQL 8.0.33 and later
+  report it exactly.
+
+## `BOOLEAN` and `TINYINT(1)`
+
+MySQL stores `BOOLEAN` as `TINYINT(1)`. `sq` reads a signed `TINYINT(1)` column as kind `bool`
+(`0` is `false`, any other value `true`), in query results and `sq inspect`. To read the stored
+integers, set `driver.mysql.tinyint1-as` to `int`, for one source or globally:
+
+```shell
+sq config set --src @sakila_my driver.mysql.tinyint1-as int
+```
 
 ## Add a source
 

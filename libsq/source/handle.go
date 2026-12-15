@@ -170,8 +170,8 @@ var handleTypeAliases = map[string]string{
 
 // SuggestHandle suggests a handle based on location and type.
 // If typ is TypeNone, the type will be inferred from loc.
-// The takenFn is used to determine if a suggested handle
-// is free to be used (e.g. "@csv/sakila" -> "@csv/sakila1", etc).
+// If the name could include part of a URL password, use "source".
+// The active group and uniqueness suffix apply in either case.
 //
 // If the base name (derived from loc) contains illegal handle runes,
 // those are replaced with underscore. If the handle starts with
@@ -185,6 +185,23 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	// dependent (defeats placeholder portability).
 	if name, ok := suggestNameFromPlaceholder(loc); ok {
 		return finalizeSuggestedHandle(coll, name), nil
+	}
+
+	if location.HasAmbiguousUserinfo(loc) {
+		// An explicit driver can skip detection, so validate the URL even
+		// when we won't use its name. A digit also fits a port placeholder.
+		masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "1" })
+		if err != nil {
+			return "", errz.New("parse location: invalid placeholder")
+		}
+		if _, err = location.Parse(masked); err != nil {
+			if location.TypeOf(loc) == location.TypeHTTP {
+				return "", err
+			}
+			// A driver parse error can include the ambiguous location.
+			return "", errz.New("parse location: invalid URL")
+		}
+		return finalizeSuggestedHandle(coll, "source"), nil
 	}
 
 	locFields, err := location.Parse(loc)

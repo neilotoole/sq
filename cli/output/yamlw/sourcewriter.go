@@ -13,7 +13,7 @@ import (
 var _ output.SourceWriter = (*sourceWriter)(nil)
 
 type sourceWriter struct {
-	p   printer.Printer
+	p   *printer.Printer
 	out io.Writer
 	pr  *output.Printing
 }

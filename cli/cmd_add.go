@@ -69,8 +69,11 @@ note the "\?" in the unquoted location below.
 A significant advantage of not quoting LOCATION is that sq provides extensive
 shell completion when inputting the location value.
 
-If flag --handle is omitted, sq will generate a handle based
-on LOCATION and the source driver type.
+If you omit --handle, sq normally generates a handle from LOCATION
+and the source driver type. If the handle could include part of a
+URL password, sq uses a generic handle such as @source or @source2.
+If logging is enabled, sq also logs a warning. Logging is off by
+default. Use --handle to choose your own handle.
 
 It's a security hazard to expose the data source password via
 the LOCATION string. If flag --password (-p) is set, sq prompt the
@@ -250,16 +253,9 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 	loc = location.Abs(loc)
-	var typ drivertype.Type
-
-	var handle string
-	if cmdFlagChanged(cmd, flag.Handle) {
-		handle, _ = cmd.Flags().GetString(flag.Handle)
-	} else {
-		handle, err = source.SuggestHandle(ru.Config.Collection, typ, loc)
-		if err != nil {
-			return errz.Wrap(err, "unable to suggest a handle: use --handle flag")
-		}
+	handle, err := handleForAdd(cmd, cfg.Collection, loc)
+	if err != nil {
+		return err
 	}
 
 	if err = source.ValidHandle(handle); err != nil {
@@ -278,18 +274,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	// at an external store. sq does not own the value: --store (which
 	// selects where sq writes the secret) is meaningless here. Reject
 	// early with a clear message.
-	//
-	// Detect placeholders via ExtractRefs rather than a "${"-substring
-	// scan so that a literal "${" in the URL (e.g. an escaped
-	// "$${env:X}" or a password containing "${") does not flip the
-	// branch. ExtractRefs returns an error for malformed placeholders;
-	// surface that immediately rather than letting downstream resolve
-	// produce a less-clear parse error.
-	refs, err := secret.ExtractRefs(loc)
+	hasPlaceholder, err := hasLocationPlaceholder(loc)
 	if err != nil {
-		return errz.Wrapf(err, "parse placeholders in location")
+		return err
 	}
-	hasPlaceholder := len(refs) > 0
 	if hasPlaceholder {
 		if cmdFlagChanged(cmd, flag.AddStore) {
 			return errz.Errorf("--%s is not supported when the location is a ${...} placeholder", flag.AddStore)
@@ -308,7 +296,8 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if typ, err = resolveDriverType(ctx, ru, cmd, handle, loc, hasPlaceholder); err != nil {
+	typ, err := resolveDriverType(ctx, ru, cmd, handle, loc, hasPlaceholder)
+	if err != nil {
 		return err
 	}
 
@@ -424,6 +413,37 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	}
 
 	return ru.Writers.Source.Added(ru.Config.Collection, src)
+}
+
+// handleForAdd honors --handle and warns when the URL needs a generic handle.
+func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (string, error) {
+	if cmdFlagChanged(cmd, flag.Handle) {
+		handle, _ := cmd.Flags().GetString(flag.Handle)
+		return handle, nil
+	}
+	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+	if err != nil {
+		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
+	}
+	if location.HasAmbiguousUserinfo(loc) {
+		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
+			lga.Handle, handle)
+	}
+	return handle, nil
+}
+
+// hasLocationPlaceholder distinguishes a placeholder from an escaped
+// literal such as "$${env:X}". A syntax error can quote part of a remote
+// URL, including a token in its path or query.
+func hasLocationPlaceholder(loc string) (bool, error) {
+	refs, err := secret.ExtractRefs(loc)
+	if err != nil {
+		if location.TypeOf(loc) == location.TypeHTTP {
+			return false, errz.New("parse placeholders in remote location: invalid syntax")
+		}
+		return false, errz.Wrap(err, "parse placeholders in location")
+	}
+	return len(refs) > 0, nil
 }
 
 // resolveSecretStore returns the secret-storage mode to use for the
@@ -671,25 +691,19 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				location.Redact(loc), flag.AddDriver, flag.SkipVerify)
+				location.RedactForDiagnostics(loc, false), flag.AddDriver, flag.SkipVerify)
 		}
-		// Driver inference from a resolved URL is scheme-based —
-		// location.Parse handles every URL-shaped DSN sq supports. We
-		// deliberately do NOT route through ru.Files.DetectType for
-		// URL DSNs: DetectType binds its `loc` argument to a logger
-		// attribute and embeds it in fallback error messages, both
-		// of which would leak the plaintext resolved DSN (including
-		// password) into debug logs and stderr.
+		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
-			// Error and placeholder path are safe to echo (caller typed
-			// them); the resolved value is not, so it is never included.
+			// Show a generic error with the redacted template.
+			shown := location.RedactForDiagnostics(loc, false)
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
 					"compose the placeholder into a DSN (e.g. postgres://alice:%s@db/sakila), "+
 					"or pass --%s",
-				location.Redact(loc), location.Redact(loc), flag.AddDriver,
+				shown, shown, flag.AddDriver,
 			)
 		}
 		return typ, nil
@@ -703,12 +717,10 @@ func resolveDriverType(
 	typ, err := ru.Files.DetectType(ctx, handle, interpreted)
 	if err != nil {
 		if interpreted != loc {
-			// Detection ran on the interpreted bytes; surface the typed
-			// form too, or the error cites a path the user never typed.
-			// Redact: loc may be a DSN with inline credentials.
+			// Explain the interpretation without quoting the location,
+			// which may be a DSN with inline credentials.
 			return "", errz.Wrapf(err,
-				"location %s contains %q, which sq interpreted as an escaped literal '$'",
-				location.Redact(loc), "$$")
+				"location contains %q, which sq interpreted as an escaped literal '$'", "$$")
 		}
 		return "", err
 	}
@@ -752,11 +764,7 @@ func driverTypeFromResolved(
 	if fields.DriverType != drivertype.None {
 		return fields.DriverType, nil
 	}
-	// Non-URL: a file path, or a DSN that isn't URL-shaped, such as
-	// "alice:pw@tcp(host)/db". DetectType's own log entries record loc
-	// only as its scheme, or for a remote loc, its scheme, host and port.
-	// Its error can hold loc, so the caller doesn't show it. A remote loc
-	// still reaches the log through Source.LogValue (gh1816).
+	// Fall back to file detection for locations without a driver scheme.
 	return ru.Files.DetectType(ctx, handle, resolved)
 }
 
@@ -788,7 +796,7 @@ func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc str
 ) {
 	if !isURLLocation(loc) {
 		return loc, "", errz.Errorf("--%s %s requires a URL location (got %q)",
-			flag.AddStore, flag.AddStoreKeyring, location.Redact(loc))
+			flag.AddStore, flag.AddStoreKeyring, location.RedactForDiagnostics(loc, false))
 	}
 	if len(passwd) == 0 && !urlHasPassword(loc) {
 		return loc, "", errz.Errorf(
