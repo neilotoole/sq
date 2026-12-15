@@ -959,18 +959,6 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 	return poolCfg, nil
 }
 
-// configParseError keeps the connection string out of both the message and
-// the error chain. Even pgx's redacted text can include part of a password
-// after an unescaped @. Only return fixed diagnostics for parse failures.
-func configParseError(err error) error {
-	// pgx does not expose a typed port error. Keep the existing diagnostic
-	// without copying any text from the parser.
-	if strings.HasSuffix(err.Error(), ": invalid port") {
-		return errz.New("invalid PostgreSQL connection string: invalid port")
-	}
-	return errz.New("invalid PostgreSQL connection string")
-}
-
 // doRetry executes fn with retry on isErrTooManyConnections.
 func doRetry(ctx context.Context, fn func() error) error {
 	maxRetryInterval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))

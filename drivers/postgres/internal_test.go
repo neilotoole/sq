@@ -53,7 +53,9 @@ func TestGetPoolConfig_ParseError(t *testing.T) {
 		want string
 	}{
 		{"invalid port", base + ":bad/db", "invalid port"},
-		{"invalid pool size", base + "/db?pool_max_conns=bad", "PostgreSQL connection string"},
+		{"invalid pool size", base + "/db?pool_max_conns=bad", "pool_max_conns"},
+		{"invalid timeout", base + "/db?connect_timeout=bad", "connect_timeout"},
+		{"invalid URL", base + "/db%xx", "invalid PostgreSQL connection string"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := &source.Source{Handle: "@test", Location: tc.loc, SecretsResolved: true}
@@ -71,6 +73,14 @@ func TestGetPoolConfig_ParseError(t *testing.T) {
 			require.NotContains(t, logs.String(), "SYNTHETIC_SUFFIX")
 		})
 	}
+}
+
+func TestGetPoolConfig_InvalidSSLModeEnvar(t *testing.T) {
+	t.Setenv("PGSSLMODE", "SYNTHETIC_SSL_MODE")
+	_, err := getPoolConfig(&source.Source{Location: "postgres://alice@localhost/db"}, false)
+	require.ErrorContains(t, err, "sslmode")
+	require.NotContains(t, fmt.Sprintf("%+v", err), "SYNTHETIC_SSL_MODE")
+	require.Nil(t, errors.Unwrap(err))
 }
 
 func TestPlaceholders(t *testing.T) {
