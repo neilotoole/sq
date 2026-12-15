@@ -89,7 +89,9 @@ func TestMetadataWriter_DBProperties_MalformedUTF8(t *testing.T) {
 	const wantKey = "a\uFFFD\uFFFD\tz"
 	const inputValue = "a\xff\tb\n"
 	const wantValue = "a\uFFFD\tb\n"
-	props := map[string]any{inputKey: inputValue, "ordinary": "ok"}
+	const quotedInput = "a\xff\tb # note"
+	const quotedWant = "a\uFFFD\tb # note"
+	props := map[string]any{inputKey: inputValue, quotedInput: quotedInput, "ordinary": "ok"}
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 	var monochrome bytes.Buffer
@@ -101,7 +103,7 @@ func TestMetadataWriter_DBProperties_MalformedUTF8(t *testing.T) {
 	stripped := colorz.Strip(colored.Bytes())
 	require.Equal(t, monochrome.Bytes(), stripped)
 
-	want := map[string]string{wantKey: wantValue, "ordinary": "ok"}
+	want := map[string]string{wantKey: wantValue, quotedWant: quotedWant, "ordinary": "ok"}
 	for _, data := range [][]byte{monochrome.Bytes(), stripped} {
 		for _, decode := range yamlDecoders {
 			var got map[string]string
@@ -115,10 +117,15 @@ func TestMetadataWriter_DBProperties_MalformedUTF8(t *testing.T) {
 func TestMetadataWriter_DBProperties_NormalizedKeyCollision(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		base string
 		key  string
-	}{{"valid_key", "a\uFFFD\tb"}, {"malformed_key", "a\xfe\tb"}} {
+	}{
+		{"valid_key", "a\xff\tb", "a\uFFFD\tb"},
+		{"malformed_key", "a\xff\tb", "a\xfe\tb"},
+		{"quoted_key", "a\xff # note", "a\uFFFD # note"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			props := map[string]any{"nested": map[string]string{"a\xff\tb": "one", tc.key: "two"}}
+			props := map[string]any{"nested": map[string]string{tc.base: "one", tc.key: "two"}}
 			for _, color := range []bool{false, true} {
 				var buf bytes.Buffer
 				pr := output.NewPrinting()

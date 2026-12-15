@@ -111,14 +111,26 @@ func checkNormalizedKeys(n *ast.MappingNode) error {
 	keys := make(map[string]string, len(n.Values))
 	for _, entry := range n.Values {
 		if key, ok := entry.Key.(*ast.StringNode); ok {
-			normalized := normalizeUTF8(key.Value)
-			if original, exists := keys[normalized]; exists && original != key.Value {
+			value, _ := scalarText(key)
+			normalized := normalizeUTF8(value)
+			if original, exists := keys[normalized]; exists && original != value {
 				return errz.New("duplicate YAML mapping key after UTF-8 normalization")
 			}
-			keys[normalized] = key.Value
+			keys[normalized] = value
 		}
 	}
 	return nil
+}
+
+// scalarText unwraps strings the encoder has already quoted using strconv.Quote.
+// Parsed YAML double-quoted nodes already hold the decoded value.
+func scalarText(n *ast.StringNode) (value string, prequoted bool) {
+	if n.Token.Type == token.StringType && strings.HasPrefix(n.Value, `"`) {
+		if value, err := strconv.Unquote(n.Value); err == nil {
+			return value, true
+		}
+	}
+	return n.Value, false
 }
 
 // normalizeUTF8 replaces each malformed byte before quoting can turn it into
@@ -131,11 +143,12 @@ func normalizeUTF8(s string) string {
 }
 
 func quoteScalar(n *ast.StringNode, forceQuote bool) {
-	n.Value = normalizeUTF8(n.Value)
+	value, prequoted := scalarText(n)
+	n.Value = normalizeUTF8(value)
 	// goccy can leave controls in plain or block scalars. CR must also
 	// be escaped to keep YAML's line-break normalization from changing it.
 	// A single LF needs quotes because an empty clipped block decodes as empty.
-	if forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) {
+	if prequoted || forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) {
 		n.Token.Type = token.DoubleQuoteType
 	}
 }
