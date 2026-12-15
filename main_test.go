@@ -70,6 +70,124 @@ func sqTempDirs(t *testing.T, tmpDir string) []string {
 	return matches
 }
 
+func TestCompletionFlagDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	const secret = "synthetic-completion-secret"
+	for _, mode := range []string{"__complete", "__completeNoDesc"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			for _, tc := range []struct {
+				name string
+				args []string
+				want string
+			}{
+				{
+					name: "invalid_value",
+					args: []string{
+						"config", "keyring", "create", "synthetic/key", secret,
+						"--monochrome=" + secret, "",
+					},
+					want: "invalid value for --monochrome",
+				},
+				{
+					name: "unknown_flag",
+					args: []string{
+						"--monochrome", "add", "postgres://user:" + secret + "@example.invalid/db",
+						"--" + secret + "=value", "",
+					},
+					want: "unknown flag",
+				},
+				{
+					name: "unknown_flag_at_cursor",
+					args: []string{"add", "--" + secret + "=value"},
+					want: "unknown flag",
+				},
+				{
+					name: "missing_value",
+					args: []string{"add", "postgres://user:" + secret + "@example.invalid/db", "--driver", "-"},
+					want: "missing value for --driver",
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+
+					tmpDir := tu.TempDir(t)
+					debugFile := filepath.Join(tmpDir, "completion.log")
+					cmd := newSQCmd(t, tmpDir, "", append([]string{mode}, tc.args...)...)
+					cmd.Env = append(cmd.Env, "BASH_COMP_DEBUG_FILE="+debugFile)
+					var stderr bytes.Buffer
+					cmd.Stderr = &stderr
+					out, err := cmd.Output()
+					require.NoError(t, err, stderr.String())
+					require.Equal(t, ":0\n", string(out))
+					debugLog, err := os.ReadFile(debugFile)
+					require.NoError(t, err)
+					for _, diagnostic := range []string{stderr.String(), string(debugLog)} {
+						require.NotContains(t, diagnostic, secret)
+						require.NotContains(t, diagnostic, "synthetic/key")
+						require.Contains(t, diagnostic, tc.want)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCompletionFlagDiagnostics_success(t *testing.T) {
+	t.Parallel()
+
+	for mode, candidate := range map[string]string{
+		"__complete":       "inspect\tInspect data source schema and stats",
+		"__completeNoDesc": "inspect",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+
+			tmpDir := tu.TempDir(t)
+			debugFile := filepath.Join(tmpDir, "completion.log")
+			complete := func(args ...string) string {
+				t.Helper()
+				cmd := newSQCmd(t, tmpDir, "", append([]string{mode}, args...)...)
+				cmd.Env = append(cmd.Env, "BASH_COMP_DEBUG_FILE="+debugFile, "SQ_COMPLETION_DESCRIPTIONS=true")
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				out, err := cmd.Output()
+				require.NoError(t, err, stderr.String())
+				require.Equal(t, "Completion ended with directive: ShellCompDirectiveNoFileComp\n", stderr.String())
+				choices, ok := strings.CutSuffix(string(out), ":4\n")
+				require.True(t, ok, "stdout: %q", out)
+				return choices
+			}
+
+			require.Equal(t, candidate+"\n", complete("--monochrome=true", "insp"))
+			separate := complete("add", "--driver", "po")
+			require.Contains(t, strings.Split(separate, "\n"), "postgres")
+			require.Equal(t, separate, complete("add", "--driver=po"))
+			require.Empty(t, complete("help", "--", "--synthetic-operand=value"))
+			require.NoFileExists(t, debugFile)
+		})
+	}
+}
+
+func TestCompletionFlagDiagnostics_normalCLI(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := tu.TempDir(t)
+	debugFile := filepath.Join(tmpDir, "completion.log")
+	cmd := newSQCmd(t, tmpDir, "", "version", "--monochrome=invalid-bool")
+	cmd.Env = append(cmd.Env, "BASH_COMP_DEBUG_FILE="+debugFile)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	_, err := cmd.Output()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	require.Equal(t, 1, exitErr.ExitCode())
+	require.Contains(t, stderr.String(), `invalid argument "invalid-bool" for "-M, --monochrome" flag`)
+	require.NoFileExists(t, debugFile)
+}
+
 // TestBrokenPipe verifies that when the reader of sq's stdout goes away, as in
 // "sq ... | head", sq removes its temp dir, prints nothing, and is killed by
 // SIGPIPE, the same exit that the shell saw before sq handled SIGPIPE.

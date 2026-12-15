@@ -91,6 +91,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		}
 		args = completionArgs(rootCmd, routingArgs)
 		bootstrapArgs = args[1:]
+		rootCmd.PersistentPreRun = guardCompletionDiagnostics
 	} else {
 		routingArgs = normalizeLeadingShortFlags(rootCmd, args)
 		// Combine --arg NAME VALUE before a bootstrap flag reader can
