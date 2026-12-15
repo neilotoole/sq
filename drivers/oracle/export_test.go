@@ -13,3 +13,6 @@ package oracle
 // the noSchema=true branch, which the exported grip.SourceMetadata path does
 // not reach.
 var GetSourceMetadata = getSourceMetadata
+
+// FormatColumnType exposes the rebuild rule to the column-type harness.
+var FormatColumnType = formatColumnType

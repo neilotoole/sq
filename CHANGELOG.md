@@ -225,6 +225,10 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
   "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
   ignore the config catalog on those drivers, so the flag now skips the catalog check there.
+- [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
+  MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
+  and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously
+  worked with `NO_BACKSLASH_ESCAPES` can now fail with error 1064 (see [#1915]).
 - [#1893]: Restored source and schema suggestions after `--arg NAME VALUE`,
   including when the value began with a dash. Fixed command routing for grouped
   short flags such as `-Mo out`. [`sq help`](https://sq.io/docs/cmd/help) accepted
@@ -775,6 +779,8 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   the log as invalid, and the level from config was used instead. An invalid level set the level
   to `info`, without reporting it. A valid level now applies, and an invalid one is reported in the
   log, with the level from config used instead.
+- [#1790]: `sq db exec` logged connection strings and SQL when running or printing the `psql`
+  command. Those log entries now show only the tool name.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2704,6 +2710,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1781]: https://github.com/neilotoole/sq/issues/1781
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1789]: https://github.com/neilotoole/sq/issues/1789
+[#1790]: https://github.com/neilotoole/sq/issues/1790
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
@@ -2717,7 +2724,9 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1841]: https://github.com/neilotoole/sq/issues/1841
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1847]: https://github.com/neilotoole/sq/pull/1847
+[#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
+[#1915]: https://github.com/neilotoole/sq/issues/1915
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

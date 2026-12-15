@@ -716,7 +716,7 @@ func TestGate(t *testing.T) {
 	t.Run("once", func(t *testing.T) {
 		var g gate
 		var builds atomic.Int32
-		mk := func() (*Fixture, error) { //nolint:unparam // The gate's constructor signature.
+		mk := func() (*Fixture, error) {
 			builds.Add(1)
 			return newTestFixture(t, newFakeBackend()), nil
 		}
