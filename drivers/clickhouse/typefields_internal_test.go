@@ -10,6 +10,7 @@ import (
 
 func TestClickHouseTypeFields(t *testing.T) {
 	const tuple = "Tuple(`a,(b)` Array(Nullable(Decimal(9, 0))), \"d)\" Enum8('don\\'t,)' = 1))"
+	const typedJSON = "JSON(max_dynamic_paths=17, `path,with)paren` Tuple(UInt8, String), SKIP skip_me)"
 	tests := []struct {
 		native   string
 		base     string
@@ -30,6 +31,12 @@ func TestClickHouseTypeFields(t *testing.T) {
 		},
 		{"Array(LowCardinality(Nullable(String)))", "Array(LowCardinality(Nullable(String)))", nil, false},
 		{tuple, tuple, nil, false},
+		{"JSON", "JSON", nil, false},
+		{"JSON(x UInt8)", "JSON(x UInt8)", nil, false},
+		{"JSON(x String)", "JSON(x String)", nil, false},
+		{typedJSON, typedJSON, nil, false},
+		{"JSON(max_dynamic_paths=17, max_dynamic_types=8, SKIP REGEXP 'x,y')", "JSON", nil, false},
+		{"Dynamic(max_types=8)", "Dynamic", nil, false},
 		{"LowCardinality(Enum8('don''t,)' = 1))", "Enum8", &sqlz.TypeParams{LowCardinality: true}, false},
 		{"Nullable(Enum16('a,(b)' = 1, 'don\\'t' = 2))", "Enum16", nil, true},
 		{"AggregateFunction(quantile(0.99), UInt64)", "AggregateFunction", nil, false},

@@ -344,7 +344,8 @@ Always present.
 SQLite and rqlite report empty strings in both type fields when the catalog reports no type.
 
 ClickHouse reports a provisional `base_type` for collections such as `Array(String)` and
-`Map(String, UInt8)`. The type includes its arguments until the collection fields are defined.
+`Map(String, UInt8)`, and for JSON with typed paths such as `JSON(x UInt8)`. The type includes
+its arguments until the composite type fields are defined.
 [#1836](https://github.com/neilotoole/sq/issues/1836)
 
 ### `type_schema` {#column-type_schema}

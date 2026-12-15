@@ -131,3 +131,48 @@ func TestTypeFieldsEphemeralDefault(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(8), sink.Result())
 }
+
+func TestTypeFieldsJSON(t *testing.T) {
+	tu.SkipShort(t, true)
+	th := testh.New(t)
+	src := th.Source(sakila.CH)
+	tbl := stringz.UniqTableName("type_fields_json")
+	th.ExecSQL(src, "CREATE TABLE "+tbl+" (plain JSON, uint_doc JSON(x UInt8), string_doc JSON(x String)) ENGINE = Memory")
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+	serverVer, err := th.Open(src).DBSemver(th.Context)
+	require.NoError(t, err)
+	tableMD, err := th.TableMetadata(src, tbl)
+	require.NoError(t, err)
+	sourceMD, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+	sourceTable := sourceMD.Table(tbl)
+	require.NotNil(t, sourceTable)
+
+	const typedPaths = "typed JSON paths have no type_params fields (#1836)"
+	cases := []struct {
+		name, native, rebuildExempt string
+	}{
+		{"plain", "JSON", ""},
+		{"uint_doc", "JSON(x UInt8)", typedPaths},
+		{"string_doc", "JSON(x String)", typedPaths},
+	}
+	for _, path := range []struct {
+		name  string
+		table *metadata.Table
+	}{
+		{"TableMetadata", tableMD},
+		{"SourceMetadata", sourceTable},
+	} {
+		for _, tc := range cases {
+			got := path.table.Column(tc.name)
+			require.NotNil(t, got, "%s: %s", path.name, tc.name)
+			want := typetest.Column{
+				Name: tc.name, Case: &typetest.Case{Decl: tc.native},
+				BaseType: tc.native, ColumnType: tc.native, Kind: kind.Text, RebuildExempt: tc.rebuildExempt,
+			}
+			require.Empty(t, typetest.DiffMeta(path.name, serverVer, got, want))
+			require.Empty(t, typetest.DiffRebuild(path.name, serverVer, chRebuild, got, want))
+		}
+	}
+}

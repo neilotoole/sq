@@ -50,9 +50,35 @@ func (t clickHouseType) baseType() string {
 	case "Array", "Map", "Nested", "Tuple", "Variant":
 		// Keep the old base_type for collections and composites until #1836.
 		return t.unwrapped
-	default:
-		return t.name
+	case "JSON":
+		if hasTypedJSONPath(t.args) {
+			return t.unwrapped
+		}
 	}
+	return t.name
+}
+
+// hasTypedJSONPath reports whether the catalog's JSON arguments declare a
+// typed path, which keeps its prior base_type under #1836.
+func hasTypedJSONPath(args string) bool {
+	for args != "" {
+		arg := args
+		args = ""
+		if comma := chExprEnd(arg, 0, true); comma >= 0 {
+			arg, args = arg[:comma], strings.TrimSpace(arg[comma+1:])
+		}
+		if strings.HasPrefix(arg, "SKIP ") {
+			continue
+		}
+		if key, _, ok := strings.Cut(arg, "="); ok {
+			switch strings.TrimSpace(key) {
+			case "max_dynamic_paths", "max_dynamic_types":
+				continue
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func (t clickHouseType) typeParams() *sqlz.TypeParams {
