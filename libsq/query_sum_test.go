@@ -32,6 +32,9 @@ func TestQuery_sum_floatColumn(t *testing.T) {
 			tu.SkipShort(t, true)
 
 			th, src, drvr, _, db := testh.NewWith(t, handle)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The table below is created and filled directly.
+			}
 
 			// ClickHouse batch INSERT requires the transaction-wrapped insert
 			// pipeline (NewBatchInsert), not the bare PrepareInsertStmt used here,

@@ -110,6 +110,12 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		unlock()
 	}()
 
+	// The downloader reads its options, such as OptDownloadCache, from ctx
+	// alone. Merge src's own options in, as the rest of Files reads them
+	// (see CachedBackingSourceOnDisk), so that the downloader agrees with it
+	// on whether the download is kept on disk.
+	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), src.Options))
+
 	dldr, err := fs.downloaderFor(ctx, src)
 	if err != nil {
 		return "", nil, err

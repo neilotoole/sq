@@ -22,28 +22,28 @@ tables:
   row_count: 200
   columns:
   - name: actor_id
-    position: 0
+    position: 1
     primary_key: false
     base_type: INTEGER
     column_type: INTEGER
     kind: int
     nullable: true
   - name: first_name
-    position: 1
-    primary_key: false
-    base_type: TEXT
-    column_type: TEXT
-    kind: text
-    nullable: true
-  - name: last_name
     position: 2
     primary_key: false
     base_type: TEXT
     column_type: TEXT
     kind: text
     nullable: true
-  - name: last_update
+  - name: last_name
     position: 3
+    primary_key: false
+    base_type: TEXT
+    column_type: TEXT
+    kind: text
+    nullable: true
+  - name: last_update
+    position: 4
     primary_key: false
     base_type: DATETIME
     column_type: DATETIME

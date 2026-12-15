@@ -402,11 +402,14 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		var noPKIndex bool
 		defaultValue := &sql.NullString{}
 		pkValue := &sql.NullInt64{}
-		err = rows.Scan(&col.Position, &col.Name, &col.BaseType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex)
+		err = rows.Scan(&col.Position, &col.Name, &col.ColumnType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex)
 		if err != nil {
 			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
+		// cid counts from 0, but Position counts from 1, as on the other
+		// drivers (gh1570).
+		col.Position++
 
 		if hidden == 1 {
 			// Virtual-table hidden column: excluded from inspect to match
@@ -416,12 +419,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		col.Generated = hidden == 2 || hidden == 3
 
 		col.PrimaryKey = pkValue.Int64 > 0 // pkVal can be 0,1,2 etc.
-		col.ColumnType = col.BaseType
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = defaultValue.String
-		if col.BaseType != "" {
-			col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		if col.ColumnType != "" {
+			col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		}
 
 		tblMeta.Columns = append(tblMeta.Columns, col)
@@ -798,7 +801,7 @@ ORDER BY m.name, p.cid
 			&curTblType,
 			&col.Position,
 			&col.Name,
-			&col.BaseType,
+			&col.ColumnType,
 			&notnull,
 			colDefault,
 			pkValue,
@@ -811,6 +814,7 @@ ORDER BY m.name, p.cid
 			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
+		col.Position++ // cid counts from 0; see getTableMetadata.
 
 		if strings.HasPrefix(curTblName, "sqlite_") {
 			// Skip system table "sqlite_sequence" etc.
@@ -851,12 +855,12 @@ ORDER BY m.name, p.cid
 		col.Generated = hidden == 2 || hidden == 3
 
 		col.PrimaryKey = pkValue.Int64 > 0 // pkVal can be 0,1,2 etc.
-		col.ColumnType = col.BaseType
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = colDefault.String
-		if col.BaseType != "" {
-			col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		if col.ColumnType != "" {
+			col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		}
 
 		curTblMeta.Columns = append(curTblMeta.Columns, col)
@@ -1110,45 +1114,14 @@ WHERE name = ? AND type IN ('table','view') LIMIT 1`
 	return ddl, nil
 }
 
-// applyTableDDLMetadata parses a table's CREATE DDL to populate the
-// metadata SQLite exposes nowhere else: CHECK constraints, the
-// AUTOINCREMENT column flag, and generated-column expressions. Parse
-// failures are logged at debug level and swallowed; the column and
-// constraint metadata already gathered via pragmas stays intact, and
-// inspect never fails on un-parseable DDL.
+// applyTableDDLMetadata supplements the pragma results with the table's DDL.
 func applyTableDDLMetadata(ctx context.Context, ddl string, tblMeta *metadata.Table) {
 	if ddl == "" {
 		return
 	}
-	log := lg.FromContext(ctx)
-
-	info, err := sqlparser.ExtractTableDDLInfo(ddl)
-	if err != nil {
-		log.Debug("sqlite3: failed to parse table DDL; skipping CHECK constraints and column DDL info",
+	if err := sqlparser.ApplyTableDDLInfo(ddl, tblMeta); err != nil {
+		lg.FromContext(ctx).Debug("sqlite3: failed to parse table DDL; skipping CHECK constraints and column DDL info",
 			lga.Table, tblMeta.Name, lga.Err, err)
-		return
-	}
-
-	for _, c := range info.Checks {
-		tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
-			Name:   c.Name,
-			Table:  tblMeta.Name,
-			Clause: c.Clause,
-		})
-	}
-
-	for _, col := range tblMeta.Columns {
-		colInfo, ok := info.Columns[col.Name]
-		if !ok {
-			continue
-		}
-		col.AutoIncrement = colInfo.AutoIncrement
-		// Only attach an expression to a column the pragma already
-		// flagged as generated, so a stray AS-clause parse can't
-		// mislabel an ordinary column.
-		if col.Generated && colInfo.GeneratedExpr != "" {
-			col.GeneratedExpr = colInfo.GeneratedExpr
-		}
 	}
 }
 
@@ -1241,14 +1214,14 @@ WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE ORDER BY name`
 	return triggers, nil
 }
 
-// populateUntypedColumns infers BaseType, ColumnType, and Kind for any column
+// populateUntypedColumns infers Kind for any column
 // in tblMeta with no declared type (such as untyped table columns, view
 // expressions, and virtual tables) via a single query. Callers must close any
 // open rows on db first so this does not deadlock when conn.max-open is 1.
 func populateUntypedColumns(ctx context.Context, db sqlz.DB, tblMeta *metadata.Table) error {
 	var untyped []*metadata.Column
 	for _, col := range tblMeta.Columns {
-		if col.BaseType == "" {
+		if col.ColumnType == "" {
 			untyped = append(untyped, col)
 		}
 	}
@@ -1261,9 +1234,7 @@ func populateUntypedColumns(ctx context.Context, db sqlz.DB, tblMeta *metadata.T
 		return err
 	}
 	for i, col := range untyped {
-		col.BaseType = colTypes[i]
-		col.ColumnType = col.BaseType
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		col.Kind = kindFromDBTypeName(ctx, col.Name, colTypes[i], nil)
 		progress.Incr(ctx, 1)
 	}
 	return nil

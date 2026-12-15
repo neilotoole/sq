@@ -101,7 +101,7 @@ func (w *RecordWriterAdapter) Open(ctx context.Context, cancelFn context.CancelF
 				// The flushTimer has expired, time to flush.
 				err = w.rw.Flush(ctx)
 				if err != nil {
-					w.addErrs(err)
+					w.fail(err)
 					return
 				}
 				lastFlushN = recN
@@ -112,7 +112,7 @@ func (w *RecordWriterAdapter) Open(ctx context.Context, cancelFn context.CancelF
 				if rec == nil { // no more results on recCh, it has been closed
 					err = w.rw.Close(ctx)
 					if err != nil {
-						w.addErrs()
+						w.fail(err)
 					}
 					return
 				}
@@ -123,7 +123,7 @@ func (w *RecordWriterAdapter) Open(ctx context.Context, cancelFn context.CancelF
 				// but we'll worry about that if benchmarking shows it'll matter.
 				writeErr := w.rw.WriteRecords(ctx, []record.Record{rec})
 				if writeErr != nil {
-					w.addErrs(writeErr)
+					w.fail(writeErr)
 					return
 				}
 
@@ -133,7 +133,7 @@ func (w *RecordWriterAdapter) Open(ctx context.Context, cancelFn context.CancelF
 				if w.FlushAfterN >= 0 && (recN-lastFlushN >= w.FlushAfterN) {
 					err = w.rw.Flush(ctx)
 					if err != nil {
-						w.addErrs(err)
+						w.fail(err)
 						return
 					}
 					lastFlushN = recN
@@ -179,5 +179,16 @@ func (w *RecordWriterAdapter) addErrs(errs ...error) {
 			w.errs = append(w.errs, err)
 			w.errCh <- err
 		}
+	}
+}
+
+// fail handles err as addErrs does, then cancels the query that feeds w. The
+// query may be blocked waiting for its next row, and so wouldn't otherwise
+// see err until that row arrives, if ever: for example, when the reader of
+// sq's stdout went away.
+func (w *RecordWriterAdapter) fail(err error) {
+	w.addErrs(err)
+	if w.cancelFn != nil {
+		w.cancelFn()
 	}
 }

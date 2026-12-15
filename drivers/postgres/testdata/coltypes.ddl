@@ -31,6 +31,9 @@ CREATE TABLE coltypes (
   col_numeric_10 NUMERIC(10) NOT NULL,
   col_numeric_10_n NUMERIC(10) NULL,
   col_numeric_10_d NUMERIC(10) DEFAULT 9999999999 NOT NULL,
+  col_numeric_5_neg2 NUMERIC(5,-2) NOT NULL,
+  col_numeric_5_neg2_n NUMERIC(5,-2) NULL,
+  col_numeric_5_neg2_d NUMERIC(5,-2) DEFAULT 9999900 NOT NULL,
   col_real REAL NOT NULL,
   col_real_n REAL NULL,
   col_real_d REAL DEFAULT 7.7 NOT NULL,
@@ -67,6 +70,9 @@ CREATE TABLE coltypes (
   col_bit_varying BIT VARYING(255) NOT NULL,
   col_bit_varying_n BIT VARYING(255) NULL,
   col_bit_varying_d BIT VARYING(255) DEFAULT '1001' NOT NULL,
+  col_varbit VARBIT NOT NULL,
+  col_varbit_n VARBIT NULL,
+  col_varbit_d VARBIT DEFAULT '1001' NOT NULL,
   col_date DATE NOT NULL,
   col_date_n DATE NULL,
   col_date_d DATE DEFAULT '2017-07-07' NOT NULL,
@@ -91,6 +97,12 @@ CREATE TABLE coltypes (
   col_interval INTERVAL NOT NULL,
   col_interval_n INTERVAL NULL,
   col_interval_d INTERVAL DEFAULT '7 seconds' NOT NULL,
+  col_interval_3 INTERVAL(3) NOT NULL,
+  col_interval_3_n INTERVAL(3) NULL,
+  col_interval_3_d INTERVAL(3) DEFAULT '7.123 seconds' NOT NULL,
+  col_interval_ds_3 INTERVAL DAY TO SECOND(3) NOT NULL,
+  col_interval_ds_3_n INTERVAL DAY TO SECOND(3) NULL,
+  col_interval_ds_3_d INTERVAL DAY TO SECOND(3) DEFAULT '7.123 seconds' NOT NULL,
   col_box BOX NOT NULL,
   col_box_n BOX NULL,
   col_box_d BOX DEFAULT '(0,0), (7,7)' NOT NULL,
@@ -154,6 +166,12 @@ CREATE TABLE coltypes (
   col_int4range INT4RANGE NOT NULL,
   col_int4range_n INT4RANGE NULL,
   col_int4range_d INT4RANGE DEFAULT '[1,7)' NOT NULL,
+  col_domain_year public.year NOT NULL,
+  col_domain_year_n public.year NULL,
+  col_domain_year_d public.year DEFAULT 2155 NOT NULL,
+  col_enum_mpaa_rating public.mpaa_rating NOT NULL,
+  col_enum_mpaa_rating_n public.mpaa_rating NULL,
+  col_enum_mpaa_rating_d public.mpaa_rating DEFAULT 'NC-17' NOT NULL,
   col_expr_now_d TIMESTAMPTZ DEFAULT now() NOT NULL,
   col_expr_current_timestamp_3_d TIMESTAMPTZ(3) DEFAULT CURRENT_TIMESTAMP(3) NOT NULL,
   col_expr_localtimestamp_d TIMESTAMP DEFAULT LOCALTIMESTAMP NOT NULL,
@@ -163,6 +181,9 @@ CREATE TABLE coltypes (
   col_expr_current_user_d TEXT DEFAULT current_user NOT NULL,
   col_expr_seven_d INTEGER DEFAULT (1 + 6) NOT NULL,
   col_expr_lower_d TEXT DEFAULT lower('SEVEN') NOT NULL,
+  col_expr_empty_d TEXT DEFAULT '' NOT NULL,
+  col_expr_quote_d TEXT DEFAULT 'it''s' NOT NULL,
+  col_expr_backslash_d TEXT DEFAULT 'a\b' NOT NULL,
   col_gen_int_s_g INTEGER GENERATED ALWAYS AS (row_id * 2) STORED,
   col_gen_text_s_g TEXT GENERATED ALWAYS AS ('g' || row_id::text) STORED,
   col_gen_int_v_g INTEGER GENERATED ALWAYS AS (row_id * 2) VIRTUAL,
@@ -188,6 +209,8 @@ INSERT INTO coltypes (
   col_numeric_5_2_n,
   col_numeric_10,
   col_numeric_10_n,
+  col_numeric_5_neg2,
+  col_numeric_5_neg2_n,
   col_real,
   col_real_n,
   col_double_precision,
@@ -212,6 +235,8 @@ INSERT INTO coltypes (
   col_bit_8_n,
   col_bit_varying,
   col_bit_varying_n,
+  col_varbit,
+  col_varbit_n,
   col_date,
   col_date_n,
   col_timestamp,
@@ -228,6 +253,10 @@ INSERT INTO coltypes (
   col_timetz_n,
   col_interval,
   col_interval_n,
+  col_interval_3,
+  col_interval_3_n,
+  col_interval_ds_3,
+  col_interval_ds_3_n,
   col_box,
   col_box_n,
   col_circle,
@@ -270,6 +299,10 @@ INSERT INTO coltypes (
   col_text_array_n,
   col_int4range,
   col_int4range_n,
+  col_domain_year,
+  col_domain_year_n,
+  col_enum_mpaa_rating,
+  col_enum_mpaa_rating_n,
   col_coll_c,
   col_coll_c_n
 ) VALUES (
@@ -305,6 +338,10 @@ INSERT INTO coltypes (
   0,
   -- col_numeric_10_n
   0,
+  -- col_numeric_5_neg2
+  0,
+  -- col_numeric_5_neg2_n
+  0,
   -- col_real
   0,
   -- col_real_n
@@ -353,6 +390,10 @@ INSERT INTO coltypes (
   '0',
   -- col_bit_varying_n
   '0',
+  -- col_varbit
+  '0',
+  -- col_varbit_n
+  '0',
   -- col_date
   '1989-11-09',
   -- col_date_n
@@ -384,6 +425,14 @@ INSERT INTO coltypes (
   -- col_interval
   '0 seconds',
   -- col_interval_n
+  '0 seconds',
+  -- col_interval_3
+  '0 seconds',
+  -- col_interval_3_n
+  '0 seconds',
+  -- col_interval_ds_3
+  '0 seconds',
+  -- col_interval_ds_3_n
   '0 seconds',
   -- col_box
   '(0,0), (0,0)',
@@ -469,6 +518,14 @@ INSERT INTO coltypes (
   'empty',
   -- col_int4range_n
   'empty',
+  -- col_domain_year
+  1901,
+  -- col_domain_year_n
+  1901,
+  -- col_enum_mpaa_rating
+  'G',
+  -- col_enum_mpaa_rating_n
+  'G',
   -- col_coll_c
   '',
   -- col_coll_c_n
@@ -492,6 +549,8 @@ INSERT INTO coltypes (
   col_numeric_5_2_n,
   col_numeric_10,
   col_numeric_10_n,
+  col_numeric_5_neg2,
+  col_numeric_5_neg2_n,
   col_real,
   col_real_n,
   col_double_precision,
@@ -516,6 +575,8 @@ INSERT INTO coltypes (
   col_bit_8_n,
   col_bit_varying,
   col_bit_varying_n,
+  col_varbit,
+  col_varbit_n,
   col_date,
   col_date_n,
   col_timestamp,
@@ -532,6 +593,10 @@ INSERT INTO coltypes (
   col_timetz_n,
   col_interval,
   col_interval_n,
+  col_interval_3,
+  col_interval_3_n,
+  col_interval_ds_3,
+  col_interval_ds_3_n,
   col_box,
   col_box_n,
   col_circle,
@@ -574,6 +639,10 @@ INSERT INTO coltypes (
   col_text_array_n,
   col_int4range,
   col_int4range_n,
+  col_domain_year,
+  col_domain_year_n,
+  col_enum_mpaa_rating,
+  col_enum_mpaa_rating_n,
   col_coll_c,
   col_coll_c_n
 ) VALUES (
@@ -609,6 +678,10 @@ INSERT INTO coltypes (
   9999999999,
   -- col_numeric_10_n
   9999999999,
+  -- col_numeric_5_neg2
+  9999900,
+  -- col_numeric_5_neg2_n
+  9999900,
   -- col_real
   7.7,
   -- col_real_n
@@ -657,6 +730,10 @@ INSERT INTO coltypes (
   '1001',
   -- col_bit_varying_n
   '1001',
+  -- col_varbit
+  '1001',
+  -- col_varbit_n
+  '1001',
   -- col_date
   '2017-07-07',
   -- col_date_n
@@ -689,6 +766,14 @@ INSERT INTO coltypes (
   '7 seconds',
   -- col_interval_n
   '7 seconds',
+  -- col_interval_3
+  '7.123 seconds',
+  -- col_interval_3_n
+  '7.123 seconds',
+  -- col_interval_ds_3
+  '7.123 seconds',
+  -- col_interval_ds_3_n
+  '7.123 seconds',
   -- col_box
   '(0,0), (7,7)',
   -- col_box_n
@@ -773,6 +858,14 @@ INSERT INTO coltypes (
   '[1,7)',
   -- col_int4range_n
   '[1,7)',
+  -- col_domain_year
+  2155,
+  -- col_domain_year_n
+  2155,
+  -- col_enum_mpaa_rating
+  'NC-17',
+  -- col_enum_mpaa_rating_n
+  'NC-17',
   -- col_coll_c
   'seven',
   -- col_coll_c_n
@@ -796,6 +889,8 @@ INSERT INTO coltypes (
   col_numeric_5_2_n,
   col_numeric_10,
   col_numeric_10_n,
+  col_numeric_5_neg2,
+  col_numeric_5_neg2_n,
   col_real,
   col_real_n,
   col_double_precision,
@@ -820,6 +915,8 @@ INSERT INTO coltypes (
   col_bit_8_n,
   col_bit_varying,
   col_bit_varying_n,
+  col_varbit,
+  col_varbit_n,
   col_date,
   col_date_n,
   col_timestamp,
@@ -836,6 +933,10 @@ INSERT INTO coltypes (
   col_timetz_n,
   col_interval,
   col_interval_n,
+  col_interval_3,
+  col_interval_3_n,
+  col_interval_ds_3,
+  col_interval_ds_3_n,
   col_box,
   col_box_n,
   col_circle,
@@ -878,6 +979,10 @@ INSERT INTO coltypes (
   col_text_array_n,
   col_int4range,
   col_int4range_n,
+  col_domain_year,
+  col_domain_year_n,
+  col_enum_mpaa_rating,
+  col_enum_mpaa_rating_n,
   col_coll_c,
   col_coll_c_n
 ) VALUES (
@@ -912,6 +1017,10 @@ INSERT INTO coltypes (
   -- col_numeric_10
   9999999999,
   -- col_numeric_10_n
+  NULL,
+  -- col_numeric_5_neg2
+  9999900,
+  -- col_numeric_5_neg2_n
   NULL,
   -- col_real
   7.7,
@@ -961,6 +1070,10 @@ INSERT INTO coltypes (
   '1001',
   -- col_bit_varying_n
   NULL,
+  -- col_varbit
+  '1001',
+  -- col_varbit_n
+  NULL,
   -- col_date
   '2017-07-07',
   -- col_date_n
@@ -992,6 +1105,14 @@ INSERT INTO coltypes (
   -- col_interval
   '7 seconds',
   -- col_interval_n
+  NULL,
+  -- col_interval_3
+  '7.123 seconds',
+  -- col_interval_3_n
+  NULL,
+  -- col_interval_ds_3
+  '7.123 seconds',
+  -- col_interval_ds_3_n
   NULL,
   -- col_box
   '(0,0), (7,7)',
@@ -1076,6 +1197,14 @@ INSERT INTO coltypes (
   -- col_int4range
   '[1,7)',
   -- col_int4range_n
+  NULL,
+  -- col_domain_year
+  2155,
+  -- col_domain_year_n
+  NULL,
+  -- col_enum_mpaa_rating
+  'NC-17',
+  -- col_enum_mpaa_rating_n
   NULL,
   -- col_coll_c
   'seven',

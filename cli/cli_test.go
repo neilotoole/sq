@@ -50,6 +50,149 @@ func TestConfigWriteOnFreshInstall(t *testing.T) {
 	require.Equal(t, "3m33s\n", buf.String())
 }
 
+// TestExecute_FlagArgBootstrap uses Execute because ExecuteWith receives
+// a run whose config has already been loaded.
+func TestExecute_FlagArgBootstrap(t *testing.T) {
+	t.Setenv(config.EnvarConfigDir, tu.TempDir(t))
+	t.Setenv(config.EnvarLogEnabled, "false")
+	logPath := filepath.Join(tu.TempDir(t), "sq.log")
+	t.Setenv(config.EnvarLogPath, logPath)
+	stdin, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stdin.Close()) })
+
+	// Only the explicitly selected config produces JSON.
+	cfgDir := tu.TempDir(t)
+	exec := func(t *testing.T, args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), stdin, &stdout, &stderr, args)
+		require.NoError(t, err, stderr.String())
+		return stdout.String()
+	}
+	exec(t, "--config", cfgDir, "config", "set", "format", "json")
+
+	for _, value := range []string{"--config", "--help", "--debug.pprof", "--log=true"} {
+		t.Run(value, func(t *testing.T) {
+			want := fmt.Sprintf(`[{"$name":%q}]`, value)
+			require.JSONEq(t, want, exec(t, "--config", cfgDir, "slq", "--arg", "name", value, "$name"))
+			require.JSONEq(t, want, exec(t, "--config", cfgDir, "--arg", "name", value, "$name"))
+			require.NoFileExists(t, logPath)
+		})
+	}
+
+	require.JSONEq(t, `[{"$name":"--"}]`, exec(t, "slq", "--arg", "name", "--", "--config", cfgDir, "$name"))
+
+	t.Run("config_after_invalid_key", func(t *testing.T) {
+		// A fallback config error must not hide the invalid key.
+		fallback := tu.TempDir(t)
+		t.Setenv(config.EnvarConfigDir, fallback)
+		require.NoError(t, os.WriteFile(filepath.Join(fallback, "sq.yml"), []byte("options: ["), 0o600))
+
+		for _, args := range [][]string{
+			{"--arg", "bad.key", "VALUE", "--config", cfgDir, ".data"},
+			{"slq", "--arg", "bad.key", "--log=true", "--config", cfgDir, "--arg", "other.key", "VALUE", "--", ".data"},
+		} {
+			var stdout, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), stdin, &stdout, &stderr, args)
+			require.ErrorContains(t, err, "invalid --arg key: bad.key")
+			require.JSONEq(t, `{"error":"invalid --arg key: bad.key"}`, stderr.String())
+			require.NoFileExists(t, logPath)
+		}
+	})
+}
+
+func TestCmdX(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("x"))
+	require.Contains(t, tr.OutString(), "Run hidden dev/test commands")
+
+	tr = testrun.New(context.Background(), t, nil)
+	require.ErrorContains(t, tr.Exec("x", "lock-configg"), `unknown command "lock-configg"`)
+}
+
+func TestExecute_groupedOutputFlag(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
+	require.NoError(t, tr.Exec("-Mo", "out", "inspect", sakila.SL3))
+	require.Empty(t, tr.OutString())
+	inspectOut, err := os.ReadFile("out")
+	require.NoError(t, err)
+	require.Contains(t, string(inspectOut), sakila.SL3)
+
+	for _, args := range [][]string{
+		nil,
+		{"--arg", "name", "-M"},
+		{"--arg", "name:-M"},
+		{"--arg=name:-M"},
+	} {
+		tr = testrun.New(th.Context, t, nil)
+		args = append(args, "-Mo", "completion", "1+2", "--json")
+		require.NoError(t, tr.Exec(args...), "args: %q", args)
+		require.Empty(t, tr.OutString())
+		queryOut, err := os.ReadFile("completion")
+		require.NoError(t, err)
+		require.JSONEq(t, `[{"1+2":3}]`, string(queryOut))
+	}
+}
+
+func TestExecute_groupedShorthandUsesCommandFlags(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	require.NoError(t, os.WriteFile("db", []byte("keep"), 0o600))
+
+	th := testh.New(t)
+	for _, args := range [][]string{
+		{"-co", "db", "exec"},
+		{"-c", "-Mo", "db", "exec"},
+	} {
+		tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3))
+		require.ErrorContains(t, tr.Exec(args...), "db exec:", "args: %q", args)
+		out, err := os.ReadFile("db")
+		require.NoError(t, err)
+		require.Equal(t, "keep", string(out))
+	}
+}
+
+func TestCmdHelp_topic(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	for _, topic := range [][]string{nil, {"inspect"}, {"config", "keyring"}, {"config", "set"}} {
+		want := testrun.New(th.Context, t, nil)
+		require.NoError(t, want.Exec(append(topic, "--help")...))
+		got := testrun.New(th.Context, t, nil)
+		require.NoError(t, got.Exec(append([]string{"help"}, topic...)...))
+		require.Equal(t, want.OutString(), got.OutString())
+	}
+
+	tr := testrun.New(th.Context, t, nil)
+	require.ErrorContains(t, tr.Exec("help", "inspect", "unknown"), "unknown help topic")
+}
+
+func TestCmdHelp_unusableTempDir(t *testing.T) {
+	dir := tu.TempDir(t)
+	tempFile := filepath.Join(dir, "temp-file")
+	require.NoError(t, os.WriteFile(tempFile, nil, 0o600))
+	t.Setenv("TMPDIR", tempFile)
+	t.Setenv("TMP", tempFile)
+	t.Setenv("TEMP", tempFile)
+	t.Setenv(config.EnvarConfig, dir)
+	t.Setenv(config.EnvarLogEnabled, "false")
+
+	var want, got, stderr bytes.Buffer
+	require.NoError(t, cli.Execute(t.Context(), os.Stdin, &want, &stderr, []string{"inspect", "--help"}), stderr.String())
+	require.NoError(t, cli.Execute(t.Context(), os.Stdin, &got, &stderr, []string{"help", "inspect"}), stderr.String())
+	require.Equal(t, want.String(), got.String())
+
+	args := []string{"help", "unknown", "--error.format", "json"}
+	require.ErrorContains(t, cli.Execute(t.Context(), os.Stdin, &got, &stderr, args), "unknown help topic")
+	require.JSONEq(t, `{"error":"unknown help topic \"unknown\""}`, stderr.String())
+}
+
 func TestSmoke(t *testing.T) {
 	t.Parallel()
 	// Execute a bunch of smoke test cases.
@@ -133,7 +276,6 @@ func TestCreateTable_bytes(t *testing.T) {
 			data := []any{fixt.GopherFilename, fBytes}
 
 			require.Equal(t, int64(1), th.CreateTable(true, src, tblDef, data))
-			t.Log(src.Location)
 			th.DropTable(src, tablefq.From(tblDef.Name))
 		})
 	}

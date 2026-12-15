@@ -17,9 +17,9 @@ Subdirectories add their own conventions on top of these rules:
 ## About `sq`
 
 `sq` is a command-line data wrangler providing jq-style access to structured
-data sources (eight SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
-Server, MySQL, ClickHouse and Oracle; and document formats like CSV, JSON and
-Excel). User
+data sources (nine SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
+Server, MySQL, ClickHouse, Oracle and Databricks; and document formats like
+CSV, JSON and Excel). User
 docs live at
 [sq.io](https://sq.io).
 
@@ -80,9 +80,11 @@ of failing the `Format` CI job. Bypass the hook for one commit with
 
 Driver integration tests for the seven client/server engines (Postgres, MySQL,
 MariaDB, SQL Server, ClickHouse, Oracle and rqlite) require the `sakiladb/*` Docker
-images to be reachable. Use `make test-short` or `go test -short ./...` to skip
-them. The embedded engines, SQLite and DuckDB, use in-repo fixtures and always
-run.
+images to be reachable. Databricks is hosted, not a container: its tests need a
+workspace, named by the `SQ_TEST_SRC__SAKILA_DBX` envar, and skip without it (see
+[`docs/SAKILA.md`](./docs/SAKILA.md#databricks)). Use `make test-short` or
+`go test -short ./...` to skip them. The embedded engines, SQLite and DuckDB,
+use in-repo fixtures and always run.
 
 ## Conventions
 
@@ -329,7 +331,9 @@ checklist (merge `master`, run `make all`).
 
 Write commit messages in the imperative mood, focused on _what_ changed and
 _why_. Keep the subject line under ~70 characters; use the body for detail.
-Do not add AI / Claude attribution text to commits or PRs.
+Follow the [contributor guide on AI attribution](./CONTRIBUTING.md#ai-attribution).
+Preserve contributor-supplied credit when editing PR descriptions or preparing
+squash commit messages.
 
 ## Drivers
 

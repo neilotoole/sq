@@ -256,11 +256,12 @@ CREATE TABLE all_typed (id INTEGER, name TEXT);`)
 	require.NoError(t, populateUntypedColumns(ctx, cdb, multiMeta))
 	require.Equal(t, 1, cdb.queryRowCalls, "expected one query for all untyped columns")
 	require.Equal(t, "INTEGER", multiMeta.Columns[0].BaseType)
-	require.Equal(t, "text", multiMeta.Columns[1].BaseType)
+	require.Empty(t, multiMeta.Columns[1].BaseType)
+	require.Empty(t, multiMeta.Columns[1].ColumnType)
 	require.Equal(t, kind.Text, multiMeta.Columns[1].Kind)
-	require.Equal(t, "integer", multiMeta.Columns[2].BaseType)
+	require.Empty(t, multiMeta.Columns[2].BaseType)
 	require.Equal(t, kind.Int, multiMeta.Columns[2].Kind)
-	require.Equal(t, "real", multiMeta.Columns[3].BaseType)
+	require.Empty(t, multiMeta.Columns[3].BaseType)
 	require.Equal(t, kind.Float, multiMeta.Columns[3].Kind)
 
 	cdb.queryRowCalls = 0
@@ -355,7 +356,7 @@ CREATE VIEW "" AS SELECT x + 0 AS z FROM base;`
 			names = append(names, tbl.Name)
 		}
 		require.Equal(t, []string{"", "base", "keep", "vb"}, names)
-		require.Equal(t, "text", tbls[2].Columns[0].BaseType)
+		require.Empty(t, tbls[2].Columns[0].BaseType)
 		require.Equal(t, kind.Text, tbls[2].Columns[0].Kind)
 	})
 

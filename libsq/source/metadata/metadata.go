@@ -237,7 +237,11 @@ type Table struct { //nolint:govet // field alignment
 	// comparable across engines. Empty for tables.
 	ViewDefinition string `json:"view_definition,omitempty" yaml:"view_definition,omitempty"`
 
-	// RowCount is the number of rows in the table.
+	// RowCount is the number of rows in the table. A value of -1 means
+	// the count is unknown: the driver didn't count the rows, for example
+	// because counting them would be too costly, or the count failed. The
+	// text table output shows an unknown count as an empty cell, the
+	// Markdown and HTML summaries omit it, and JSON and YAML output -1.
 	RowCount int64 `json:"row_count" yaml:"row_count"`
 
 	// Size is the physical size of the table in bytes. For a view, this
@@ -424,10 +428,7 @@ type Column struct { //nolint:govet // field alignment
 	Name string `json:"name" yaml:"name"`
 
 	// Position is the column's ordinal position in its table. It counts from
-	// 1, except on SQLite and rqlite, where it counts from 0. A document
-	// source, such as CSV or XLSX, gets the positions of the database it's
-	// ingested into: SQLite by default, so it counts from 0 too, unless the
-	// scratch source is set to a database that counts from 1. See #1570.
+	// 1 on every driver, including document sources such as CSV or XLSX.
 	Position int64 `json:"position" yaml:"position"`
 
 	// PrimaryKey is true if the column is part of the table's primary key.

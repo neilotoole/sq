@@ -15,50 +15,50 @@ func TestLocationWithDefaultPort(t *testing.T) {
 		name      string
 		input     string
 		wantLoc   string
-		wantAdded bool
+		wantAdded int
 		wantErr   bool
 	}{
 		{
 			name:      "no_port_non_secure",
 			input:     "clickhouse://user:pass@localhost/mydb",
 			wantLoc:   "clickhouse://user:pass@localhost:9000/mydb",
-			wantAdded: true,
+			wantAdded: 9000,
 		},
 		{
 			name:      "no_port_secure",
 			input:     "clickhouse://user:pass@localhost/mydb?secure=true",
 			wantLoc:   "clickhouse://user:pass@localhost:9440/mydb?secure=true",
-			wantAdded: true,
+			wantAdded: 9440,
 		},
 		{
 			name:      "explicit_port",
 			input:     "clickhouse://user:pass@localhost:19000/mydb",
 			wantLoc:   "clickhouse://user:pass@localhost:19000/mydb",
-			wantAdded: false,
+			wantAdded: 0,
 		},
 		{
 			name:      "explicit_default_port",
 			input:     "clickhouse://user:pass@localhost:9000/mydb",
 			wantLoc:   "clickhouse://user:pass@localhost:9000/mydb",
-			wantAdded: false,
+			wantAdded: 0,
 		},
 		{
 			name:      "no_port_with_database_param",
 			input:     "clickhouse://user:pass@localhost?database=mydb",
 			wantLoc:   "clickhouse://user:pass@localhost:9000?database=mydb",
-			wantAdded: true,
+			wantAdded: 9000,
 		},
 		{
 			name:      "no_port_secure_false",
 			input:     "clickhouse://user:pass@localhost/mydb?secure=false",
 			wantLoc:   "clickhouse://user:pass@localhost:9000/mydb?secure=false",
-			wantAdded: true,
+			wantAdded: 9000,
 		},
 		{
 			name:      "no_port_multiple_params",
 			input:     "clickhouse://user:pass@localhost/mydb?compress=true&secure=true",
 			wantLoc:   "clickhouse://user:pass@localhost:9440/mydb?compress=true&secure=true",
-			wantAdded: true,
+			wantAdded: 9440,
 		},
 		{
 			name:    "invalid_url",
