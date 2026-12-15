@@ -216,13 +216,21 @@ func TestYAMLWriter_InvalidUTF8(t *testing.T) {
 			var buf bytes.Buffer
 			payload := samplePayload()
 			// On Unix, command-line arguments can contain malformed UTF-8.
-			payload.Args["name"] = "a\xff\xfez"
+			payload.Args = map[string]string{
+				"plain":  "a\xff\xfez",
+				"quoted": "a\xffz # note",
+			}
+			payload.SLQ = ".actor | .first_name == \"a\xffz # note\""
+			payload.SQL = "SELECT * FROM actor WHERE first_name = 'a\xffz # note'"
 			require.NoError(t, sqlw.NewYAMLWriter(&buf, pr).Render(payload))
 			plain := stripANSI(buf.String())
 			require.True(t, utf8.ValidString(plain), "YAML: %q", plain)
 			var got output.SQLPayload
 			require.NoError(t, goccy.Unmarshal([]byte(plain), &got))
-			require.Equal(t, "a\uFFFD\uFFFDz", got.Args["name"])
+			require.Equal(t, map[string]string{"plain": "a\uFFFD\uFFFDz", "quoted": "a\uFFFDz # note"}, got.Args)
+			require.Equal(t, ".actor | .first_name == \"a\uFFFDz # note\"", got.SLQ)
+			require.Equal(t, "SELECT * FROM actor WHERE first_name = 'a\uFFFDz # note'", got.SQL)
+			require.Equal(t, "a\xffz # note", payload.Args["quoted"])
 		})
 	}
 }
