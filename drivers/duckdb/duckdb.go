@@ -799,7 +799,9 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	if err != nil {
 		return nil, err
 	}
-	if g.src.Catalog != "" && !identEqualFold(g.src.Catalog, catalog) {
+	// A query against the source names the catalog override only together
+	// with a schema override; without one, it reads the source's database.
+	if g.src.Catalog != "" && g.src.Schema != "" && !identEqualFold(g.src.Catalog, catalog) {
 		// The lookup and its schema mapping assume the source's own
 		// database. A query against the source names the catalog override,
 		// which is something else: another database, or a schema, which
@@ -815,8 +817,11 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	if err != nil {
 		return nil, err
 	}
-	countName := tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}.
-		Render(g.drvr.Dialect().Enquote)
+	countTbl := tablefq.T{Schema: g.src.Schema, Table: tblName}
+	if g.src.Schema != "" {
+		countTbl.Catalog = g.src.Catalog
+	}
+	countName := countTbl.Render(g.drvr.Dialect().Enquote)
 	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, countName)
 	// The lookup searches only non-internal tables and views, so it misses
 	// an internal view such as duckdb_tables, which a query finds.
@@ -826,7 +831,8 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 // lookupSchema returns the schema that TableMetadata searches: the source's
 // schema override, as a query against the source applies it, or else the
 // current schema. A catalog override doesn't change it: TableMetadata has
-// already checked that the override names the source's database.
+// already checked that the override names the source's database, or there's
+// no schema override, and a query ignores the catalog.
 func (g *grip) lookupSchema(ctx context.Context) (string, error) {
 	if g.src.Schema == "" {
 		return g.drvr.CurrentSchema(ctx, g.db)

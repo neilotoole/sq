@@ -1116,7 +1116,15 @@ func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
 		}
 
 		tfq := tbl.Table()
-		if src.Catalog != "" {
+		if src.Schema != "" {
+			tfq.Schema = src.Schema
+		}
+		// The catalog qualifies the name only together with a schema: a
+		// two-part name is SCHEMA.TABLE on Postgres and SQL Server, so a
+		// catalog without a schema would be read as the schema (#1769).
+		// Those drivers connect to the database the catalog names, so the
+		// name doesn't need it to reach that database.
+		if src.Catalog != "" && tfq.Schema != "" {
 			// Only some drivers (e.g. Postgres) can qualify a table name
 			// with a catalog. On the others (e.g. MySQL, Oracle) the
 			// catalog would render as part of the name, and the query
@@ -1128,9 +1136,6 @@ func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
 			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok && sqlDrvr.Dialect().Catalog {
 				tfq.Catalog = src.Catalog
 			}
-		}
-		if src.Schema != "" {
-			tfq.Schema = src.Schema
 		}
 		tbl.SetTable(tfq)
 	}

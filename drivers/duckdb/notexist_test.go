@@ -141,11 +141,13 @@ func TestTableMetadata_SchemaOverrideIsDefault(t *testing.T) {
 
 // TestTableMetadata_OtherCatalog verifies that TableMetadata doesn't describe
 // a table in the source's database when the source's catalog override names
-// something else. A query against the source reads the table by that catalog,
-// so TableMetadata reports what the query finds: not found if the query fails
-// as not found, else an error, but never the table in the source's database.
-// The file is named in non-ASCII case to check that the catalog is matched to
-// the database ignoring only ASCII case, as DuckDB does.
+// something else, with a schema override. A query against the source reads
+// the table by that catalog, so TableMetadata reports what the query finds:
+// not found if the query fails as not found, else an error, but never the
+// table in the source's database. Without a schema override, a query leaves
+// the catalog out and reads the source's database (#1769), and so does
+// TableMetadata. The file is named in non-ASCII case to check that the
+// catalog is matched to the database ignoring only ASCII case, as DuckDB does.
 func TestTableMetadata_OtherCatalog(t *testing.T) {
 	dbPath := filepath.Join(tu.TempDir(t), "äcase.duckdb")
 	rawDB, err := sql.Open("duckdb", dbPath)
@@ -162,13 +164,9 @@ CREATE TABLE main.orders (id INTEGER)`)
 		wantNotExist    bool
 	}{
 		// No such catalog: the query fails as not found.
-		{"bogus", "", true},
 		{"bogus", "reporting", true},
 		// DuckDB doesn't fold non-ASCII case, so this isn't the database.
-		{"Äcase", "", true},
-		// DuckDB reads "reporting"."orders" as a table in schema reporting,
-		// which TableMetadata doesn't look up.
-		{"reporting", "", false},
+		{"Äcase", "reporting", true},
 	} {
 		src := &source.Source{
 			Handle:   "@other_catalog_" + strconv.Itoa(i),
@@ -184,15 +182,31 @@ CREATE TABLE main.orders (id INTEGER)`)
 		require.Nil(t, md, "%+v", tc)
 		require.Equal(t, tc.wantNotExist, errz.Has[*driver.NotExistError](err), "%+v: %v", tc, err)
 	}
+
+	for i, catalog := range []string{"bogus", "Äcase", "reporting"} {
+		src := &source.Source{
+			Handle:   "@other_catalog_only_" + strconv.Itoa(i),
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + dbPath,
+			Catalog:  catalog,
+		}
+		th.Add(src)
+
+		md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
+		require.NoError(t, err, "catalog %q", catalog)
+		require.Equal(t, "main.orders", md.FQName, "catalog %q", catalog)
+	}
 }
 
 // TestTableMetadata_CatalogNamedLikeSchema verifies TableMetadata on a
-// database that has a schema of the same name. With only one of a catalog
-// override and a schema override, a query against the source names the table
-// as "clash"."t", which DuckDB can't resolve, whether or not the table exists.
-// So TableMetadata fails too, and not as not found, rather than describing a
-// table the query can't read. With both overrides, TableMetadata describes the
-// table in that schema, row count included.
+// database that has a schema of the same name. With only a schema override, a
+// query against the source names the table as "clash"."t", which DuckDB can't
+// resolve, whether or not the table exists. So TableMetadata fails too, and
+// not as not found, rather than describing a table the query can't read. With
+// only a catalog override, a query leaves the catalog out (#1769) and reads
+// the table in the default schema, as TableMetadata does. With both
+// overrides, TableMetadata describes the table in that schema, row count
+// included.
 func TestTableMetadata_CatalogNamedLikeSchema(t *testing.T) {
 	dbPath := filepath.Join(tu.TempDir(t), "clash.duckdb")
 	rawDB, err := sql.Open("duckdb", dbPath)
@@ -206,8 +220,6 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 
 	th := testh.New(t)
 	for i, tc := range []struct{ catalog, schema, table string }{
-		{"clash", "", "does_not_exist"},
-		{"clash", "", "t1"},
 		{"", "clash", "orders"},
 		{"", "clash", "does_not_exist"},
 	} {
@@ -226,6 +238,20 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 	}
 
 	src := &source.Source{
+		Handle:   "@clash_catalog_only",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://" + dbPath,
+		Catalog:  "clash",
+	}
+	th.Add(src)
+	grip := openReadOnly(t, th, src)
+	md, err := grip.TableMetadata(th.Context, "t1")
+	require.NoError(t, err)
+	require.Equal(t, "main.t1", md.FQName)
+	_, err = grip.TableMetadata(th.Context, "does_not_exist")
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+	src = &source.Source{
 		Handle:   "@clash_both",
 		Type:     drivertype.DuckDB,
 		Location: "duckdb://" + dbPath,
@@ -233,7 +259,7 @@ CREATE TABLE clash.main.t1 (id INTEGER)`)
 		Schema:   "clash",
 	}
 	th.Add(src)
-	md, err := openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
+	md, err = openReadOnly(t, th, src).TableMetadata(th.Context, "orders")
 	require.NoError(t, err)
 	require.Equal(t, "clash.orders", md.FQName)
 	require.Equal(t, int64(2), md.RowCount)

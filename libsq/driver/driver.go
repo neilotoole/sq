@@ -524,11 +524,11 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 	if !errz.Has[*NotExistError](lookupErr) {
 		return lookupErr
 	}
-	// Name the table as a query against src does: with a catalog override
-	// and no schema override, that's catalog.table. A dialect without
-	// catalogs leaves the catalog out.
+	// Name the table as a query against src does: the catalog override
+	// applies only with a schema override, and only on a dialect with
+	// catalogs.
 	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
-	if drvr.Dialect().Catalog {
+	if src.Schema != "" && drvr.Dialect().Catalog {
 		tbl.Catalog = src.Catalog
 	}
 	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
