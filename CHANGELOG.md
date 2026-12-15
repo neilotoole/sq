@@ -221,6 +221,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 
 ### Fixed
 
+- [#1702]: Fixed [`sq inspect --markdown`](https://sq.io/docs/inspect#--markdown) table of
+  contents links on GitHub for non-ASCII table names and headings that share an anchor.
+  (🫡: [@pfalor](https://github.com/pfalor))
 - [`sq slq`](https://sq.io/docs/cmd/sq) and `sq` now accept the same forms of `--arg` before
   or after a query. Previously `sq slq --arg name TOM` failed with `invalid --arg value`.
   You can also put `--arg name TOM` before `slq`. After `--`, `sq` now treats `--arg` as query
@@ -2681,6 +2684,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1691]: https://github.com/neilotoole/sq/issues/1691
 [#1699]: https://github.com/neilotoole/sq/issues/1699
 [#1701]: https://github.com/neilotoole/sq/issues/1701
+[#1702]: https://github.com/neilotoole/sq/issues/1702
 [#1703]: https://github.com/neilotoole/sq/issues/1703
 [#1706]: https://github.com/neilotoole/sq/issues/1706
 [#1711]: https://github.com/neilotoole/sq/issues/1711

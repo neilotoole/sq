@@ -15,6 +15,8 @@ import (
 	"unicode"
 
 	"github.com/shopspring/decimal"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
@@ -188,17 +190,18 @@ func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table, anchors []strin
 
 // mdAnchor returns the anchor GitHub generates for a heading, given the
 // text the heading shows (for a table, see oneLine and codeSpanText), before
-// GitHub numbers repeated anchors (see headingSlugger). As github-slugger
-// does, it lower-cases the text, keeps letters, marks and numbers in any
-// script, connector punctuation such as "_", and "-", turns each space into
-// a hyphen, and drops everything else. For ordinary snake_case identifiers
-// this is just the name.
+// GitHub numbers repeated anchors (see headingSlugger). It keeps alphabetic
+// characters, marks, decimal digits, connector punctuation, and hyphens,
+// and turns spaces into hyphens.
 func mdAnchor(text string) string {
+	// GitHub uses context-independent lowercase mappings. This preserves the
+	// combining dot in lowercase İ and maps Σ to σ even at the end of a word.
+	lower := cases.Lower(language.Und, cases.HandleFinalSigma(false))
 	var b strings.Builder
-	for _, r := range strings.ToLower(text) {
+	for _, r := range lower.String(text) {
 		switch {
-		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsNumber(r),
-			unicode.Is(unicode.Pc, r), r == '-':
+		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsDigit(r),
+			unicode.In(r, unicode.Nl, unicode.Other_Alphabetic, unicode.Pc), r == '-':
 			b.WriteRune(r)
 		case r == ' ':
 			b.WriteByte('-')

@@ -823,6 +823,53 @@ func TestMetadataWriter_tocAnchorGitHubRules(t *testing.T) {
 	require.Contains(t, buf.String(), "\n"+wantTOC+"\n")
 }
 
+func TestMetadataWriter_tocAnchorUnicode(t *testing.T) {
+	tests := []struct {
+		name    string
+		tables  []string
+		wantTOC string
+	}{
+		{
+			name:    "superscript collision",
+			tables:  []string{"Orders²", "Orders"},
+			wantTOC: "[`Orders`](#orders) · [`Orders²`](#orders-1)",
+		},
+		{
+			name:    "dotted capital I",
+			tables:  []string{"İzmir", "izmir"},
+			wantTOC: "[`izmir`](#izmir) · [`İzmir`](#i\u0307zmir)",
+		},
+		{
+			name:    "Greek capital sigma at end of word",
+			tables:  []string{"ΗΣ", "ησ"},
+			wantTOC: "[`ΗΣ`](#ησ) · [`ησ`](#ησ-1)",
+		},
+		{
+			name:    "alphabetic symbol and digits",
+			tables:  []string{"Ⓔ٢Ⅳ"},
+			wantTOC: "[`Ⓔ٢Ⅳ`](#ⓔ٢ⅳ)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &metadata.Source{
+				Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+				Schema: "main", TableCount: int64(len(tt.tables)),
+			}
+			for _, name := range tt.tables {
+				src.Tables = append(src.Tables, &metadata.Table{
+					Name: name, TableType: "table",
+					Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+				})
+			}
+			buf := &bytes.Buffer{}
+			w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+			require.NoError(t, w.SourceMetadata(src, true))
+			require.Contains(t, buf.String(), "\n"+tt.wantTOC+"\n", "TOC links")
+		})
+	}
+}
+
 // TestMetadataWriter_inlineSyntaxEscaped verifies that link, image and code
 // span syntax is escaped in sq inspect text that goes through escapeMarkdown,
 // such as the table comment and a check constraint clause.
