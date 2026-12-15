@@ -1116,6 +1116,16 @@ func TestRedact_LocationForms(t *testing.T) {
 			want: "sqlite3:C:/exports/actor@tcp(backup)/report.db?_auth_pass=xxxxx",
 		},
 		{
+			name: "bare SQLite absolute path",
+			loc:  "sqlite3:/exports/actor@tcp(backup)/report.db",
+			want: "sqlite3:/exports/actor@tcp(backup)/report.db",
+		},
+		{
+			name: "bare DuckDB absolute path with query",
+			loc:  "duckdb:/exports/actor@tcp(backup)/report.db?token=sample&mode=ro",
+			want: "duckdb:/exports/actor@tcp(backup)/report.db?token=xxxxx&mode=ro",
+		},
+		{
 			name: "bare SQLite dot-relative path",
 			loc:  "sqlite3:./exports/actor@tcp(backup)/report.db",
 			want: "sqlite3:./exports/actor@tcp(backup)/report.db",

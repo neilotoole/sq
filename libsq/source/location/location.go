@@ -923,10 +923,9 @@ func redactRaw(loc string, sentinels []string) string {
 	scheme, rest, hasColon := strings.Cut(loc, ":")
 	fileDB := hasColon && isFileDBScheme(scheme)
 	bareFileDB := fileDB && !strings.HasPrefix(rest, "//")
-	// A drive root or dot-relative prefix after a file DB scheme identifies
-	// an opaque path. Otherwise a bare file DB scheme can also be a native
-	// MySQL username.
-	if bareFileDB && (windowsDriveRoot.MatchString(rest) || hasDotRelativePrefix(rest)) {
+	// An absolute or dot-relative path after a file DB scheme is opaque.
+	// Otherwise the scheme can also be a native MySQL username.
+	if bareFileDB && (strings.HasPrefix(rest, "/") || windowsDriveRoot.MatchString(rest) || hasDotRelativePrefix(rest)) {
 		return maskSecretQueryParams(loc, sentinels)
 	}
 	if !hasURLScheme(loc) {
