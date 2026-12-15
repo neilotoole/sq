@@ -242,6 +242,68 @@ func TestInspectColumnDefaults_Oracle(t *testing.T) {
 	require.Equal(t, 6000, length)
 }
 
+// TestInspectDefaultComments_Oracle checks that replay preserves the column
+// definition after a line comment and that quoting survives both inspect paths.
+func TestInspectDefaultComments_Oracle(t *testing.T) {
+	th, src, _, grip, db := testh.NewWith(t, sakila.Ora)
+
+	const quoted = "'it''s -- literal  '"
+	const block = "8 /* -- block */"
+	const multiline = "'first\n-- second'"
+	const alternative = "q'[that's -- literal]'"
+	tbl := stringz.UniqTableName("default_comments")
+	_, err := db.ExecContext(th.Context, "CREATE TABLE "+tbl+" ("+
+		"a NUMBER DEFAULT 7 -- seven\n    NOT NULL, "+
+		"quoted VARCHAR2(40) DEFAULT "+quoted+" , "+
+		"block_n NUMBER DEFAULT "+block+"   NOT NULL, "+
+		"multiline VARCHAR2(40) DEFAULT "+multiline+" , "+
+		"alternative VARCHAR2(40) DEFAULT "+alternative+" )")
+	require.NoError(t, err)
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+	tableMeta, err := grip.TableMetadata(th.Context, strings.ToUpper(tbl))
+	require.NoError(t, err)
+	sourceMeta, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+	for _, path := range []struct {
+		name string
+		md   *metadata.Table
+	}{
+		{"table", tableMeta},
+		{"source", sourceMeta.Table(strings.ToUpper(tbl))},
+	} {
+		t.Run(path.name, func(t *testing.T) {
+			require.NotNil(t, path.md)
+			a := findColumn(t, path.md, "a")
+			require.Equal(t, quoted, findColumn(t, path.md, "quoted").DefaultValue)
+			require.Equal(t, block, findColumn(t, path.md, "block_n").DefaultValue)
+			require.Equal(t, multiline, findColumn(t, path.md, "multiline").DefaultValue)
+			require.Equal(t, alternative, findColumn(t, path.md, "alternative").DefaultValue)
+
+			replay := stringz.UniqTableName("comment_replay")
+			_, err := db.ExecContext(th.Context, "CREATE TABLE "+replay+" (a "+a.ColumnType+
+				" DEFAULT "+a.DefaultValue+" NOT NULL, b NUMBER\n)")
+			require.NoError(t, err)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(replay)) })
+
+			replayed, err := grip.TableMetadata(th.Context, strings.ToUpper(replay))
+			require.NoError(t, err)
+			require.False(t, findColumn(t, replayed, "a").Nullable)
+			require.NotNil(t, replayed.Column("B"))
+
+			_, err = db.ExecContext(th.Context, "INSERT INTO "+replay+" (a, b) VALUES (NULL, 2)")
+			require.ErrorContains(t, err, "ORA-01400")
+			_, err = db.ExecContext(th.Context, "INSERT INTO "+replay+" (b) VALUES (1)")
+			require.NoError(t, err)
+			var gotA, gotB int
+			require.NoError(t, db.QueryRowContext(th.Context, "SELECT a, b FROM "+replay).Scan(&gotA, &gotB))
+			require.Equal(t, 7, gotA)
+			require.Equal(t, 1, gotB)
+			require.Equal(t, "7 -- seven\n", a.DefaultValue)
+		})
+	}
+}
+
 // TestInspectBaseType_Sakila_Oracle verifies that inspecting the Sakila
 // source sets base_type on every column of every Sakila table and view, as
 // the type name without parameters. It reads the existing schema and creates

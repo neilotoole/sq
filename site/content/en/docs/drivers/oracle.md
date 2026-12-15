@@ -188,9 +188,12 @@ also appear as fields in `type_params`.
 The `VARCHAR2(45)` row assumes the default `NLS_LENGTH_SEMANTICS` of `BYTE`. On a database whose
 default is `CHAR`, the same declaration is reported as `VARCHAR2(45 CHAR)`.
 
-`default_value` is the SQL expression from `USER_TAB_COLS.DATA_DEFAULT` with trailing whitespace
-trimmed. It includes explicit `DEFAULT NULL` when Oracle records it. Identity columns have
-`identity: true`, and virtual columns report their expression in `generated_expr`.
+`default_value` is the SQL expression from `USER_TAB_COLS.DATA_DEFAULT`. sq trims trailing
+whitespace and keeps the line ending that terminates a trailing SQL line comment. It includes
+explicit `DEFAULT NULL` when Oracle records it. For `DEFAULT ON NULL`, it reports the expression
+alone. Reconstructing the `ON NULL` clause is tracked in [#745](https://github.com/neilotoole/sq/issues/745).
+Identity columns have `identity: true`, and virtual columns report their expression in
+`generated_expr`.
 
 ### SQL rendering
 

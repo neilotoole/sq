@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"unicode"
 
 	"golang.org/x/mod/semver"
 
@@ -1162,7 +1161,7 @@ ORDER BY c.column_id`
 		} else if !col.Identity {
 			// Identity columns have an internal sequence in DATA_DEFAULT.
 			// GET_DDL omits that sequence call from the declaration.
-			col.DefaultValue = strings.TrimRightFunc(dataDefault.String, unicode.IsSpace)
+			col.DefaultValue = trimColumnDefault(dataDefault.String)
 		}
 
 		cols = append(cols, col)
