@@ -4,11 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"golang.org/x/mod/semver"
 
@@ -1079,9 +1079,8 @@ func getColumnsMetadata(ctx context.Context, db *sql.DB, tblName string) ([]*met
 	// HIDDEN_COLUMN = 'NO' restricts the result to the user-declared
 	// columns that USER_TAB_COLUMNS would have returned.
 	//
-	// DATA_DEFAULT is a LONG column; for a virtual column it holds the
-	// generation expression (mapped to GeneratedExpr below). go-ora reads
-	// it cleanly, so no TO_LOB/CLOB cast is needed.
+	// go-ora reads the full DATA_DEFAULT LONG. DATA_DEFAULT_VC is unavailable
+	// on older servers and can truncate expressions to 4000 bytes.
 	const query = `SELECT
     c.column_name,
     c.data_type,
@@ -1136,22 +1135,19 @@ ORDER BY c.column_id`
 			return nil, errw(err)
 		}
 
-		fullTypeName := declaredColumnType(dataType, dataPrecision, dataScale,
+		typeInfo := inspectColumnType(dataType, dataPrecision, dataScale,
 			charLength, dataLength, charUsed)
 		if dataType == "VECTOR" {
 			hasVector = true
 		}
 
 		col := &metadata.Column{
-			Name:     colName,
-			Position: int64(columnID),
-			// BaseType is the type name without length, precision or
-			// scale. DATA_TYPE already omits them for most types, but
-			// datetime and interval types carry their precision in it,
-			// e.g. TIMESTAMP(6) WITH TIME ZONE.
-			BaseType:   stripTypeParams(dataType),
-			Kind:       kindFromDBTypeName(lg.FromContext(ctx), colName, fullTypeName),
-			ColumnType: fullTypeName,
+			Name:       colName,
+			Position:   int64(columnID),
+			BaseType:   typeInfo.BaseType,
+			Kind:       kindFromBaseType(lg.FromContext(ctx), colName, typeInfo.BaseType, typeInfo.TypeParams),
+			ColumnType: typeInfo.ColumnType,
+			TypeParams: typeInfo.TypeParams,
 			Nullable:   nullable == "Y",
 			Comment:    comment.String,
 			PrimaryKey: pkCols[colName],
@@ -1161,12 +1157,12 @@ ORDER BY c.column_id`
 			Generated: virtualCol == "YES",
 			Collation: collation.String,
 		}
-		// DATA_DEFAULT holds the generation expression for a virtual
-		// (generated) column; for ordinary columns it is the DEFAULT
-		// clause, which sq does not surface for Oracle, so only capture
-		// it as GeneratedExpr when the column is virtual.
 		if col.Generated {
 			col.GeneratedExpr = strings.TrimSpace(dataDefault.String)
+		} else if !col.Identity {
+			// Identity columns have an internal sequence in DATA_DEFAULT.
+			// GET_DDL omits that sequence call from the declaration.
+			col.DefaultValue = strings.TrimRightFunc(dataDefault.String, unicode.IsSpace)
 		}
 
 		cols = append(cols, col)
@@ -1233,61 +1229,6 @@ WHERE table_name = :1
 		}
 	}
 	return nil
-}
-
-// declaredColumnType returns the column type as declared, built from the
-// USER_TAB_COLS fields. DATA_LENGTH is the storage length in bytes for types
-// such as NUMBER and BLOB, so those stay bare. RAW(n) and UROWID(n) declare
-// that length, so they keep it. Datetime and interval types already carry
-// their parameters in DATA_TYPE, for example TIMESTAMP(6) WITH TIME ZONE.
-// VECTOR is returned bare; see applyVectorColumnTypes.
-//
-// CHAR and VARCHAR2 lengths are reported bare for byte semantics, and with
-// a CHAR qualifier for character semantics: VARCHAR2(45) and
-// VARCHAR2(45 CHAR). This matches the DDL that DBMS_METADATA.GET_DDL
-// generates on a database with the default NLS_LENGTH_SEMANTICS of BYTE. A
-// bare length therefore always means bytes, whatever the database's setting.
-func declaredColumnType(dataType string, dataPrecision, dataScale, charLength,
-	dataLength sql.NullInt64, charUsed sql.NullString,
-) string {
-	switch {
-	case strings.Contains(dataType, "("):
-		return dataType
-	case (dataType == "NCHAR" || dataType == "NVARCHAR2") && charLength.Valid:
-		// National character types always use character semantics, and
-		// their declared form takes no BYTE/CHAR qualifier.
-		return fmt.Sprintf("%s(%d)", dataType, charLength.Int64)
-	case isOracleCharacterType(dataType) && charLength.Valid:
-		if charUsed.String == "C" {
-			return fmt.Sprintf("%s(%d CHAR)", dataType, charLength.Int64)
-		}
-		return fmt.Sprintf("%s(%d)", dataType, charLength.Int64)
-	case dataPrecision.Valid:
-		if dataScale.Valid && dataScale.Int64 != 0 {
-			return fmt.Sprintf("%s(%d,%d)", dataType, dataPrecision.Int64, dataScale.Int64)
-		}
-		if dataPrecision.Int64 > 0 {
-			return fmt.Sprintf("%s(%d)", dataType, dataPrecision.Int64)
-		}
-	case dataType == "NUMBER" && dataScale.Valid:
-		// INTEGER, and NUMBER(*,s) generally, has a scale but no
-		// precision. Unconstrained NUMBER has neither, so the scale is
-		// what tells the two apart.
-		return fmt.Sprintf("NUMBER(*,%d)", dataScale.Int64)
-	case (dataType == "RAW" || dataType == "UROWID") &&
-		dataLength.Valid && dataLength.Int64 > 0:
-		return fmt.Sprintf("%s(%d)", dataType, dataLength.Int64)
-	}
-	return dataType
-}
-
-func isOracleCharacterType(dataType string) bool {
-	switch dataType {
-	case "CHAR", "VARCHAR", "VARCHAR2":
-		return true
-	default:
-		return false
-	}
 }
 
 // getOraclePKColumnNames returns the primary-key column names for
