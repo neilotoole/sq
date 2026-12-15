@@ -270,6 +270,39 @@ func TestYAMLWriter_ArgumentScalarFidelity(t *testing.T) {
 	}
 }
 
+func TestYAMLWriter_ArgumentKeyLength(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		key      string
+		explicit bool
+	}{
+		{"below_limit", strings.Repeat("a", 1018) + "\tb", false},
+		{"at_limit", strings.Repeat("é", 1019) + "\tb", false},
+		{"above_limit", strings.Repeat("a", 1020) + "\tb", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := samplePayload()
+			payload.Args[tc.key] = "first line\nsecond line\n"
+			var monochrome bytes.Buffer
+			require.NoError(t, sqlw.NewYAMLWriter(&monochrome, newMonochromePrinting()).Render(payload))
+			var colored bytes.Buffer
+			require.NoError(t, sqlw.NewYAMLWriter(&colored, newColorPrinting()).Render(payload))
+			stripped := stripANSI(colored.String())
+			require.Equal(t, monochrome.String(), stripped)
+			require.Contains(t, colored.String(), "\x1b[")
+
+			for _, data := range [][]byte{monochrome.Bytes(), []byte(stripped)} {
+				for _, decode := range []func([]byte, any) error{ioz.UnmarshallYAML, yamlv3.Unmarshal} {
+					var got output.SQLPayload
+					require.NoError(t, decode(data, &got))
+					require.Equal(t, payload, got)
+				}
+			}
+			require.Equal(t, tc.explicit, strings.Contains(monochrome.String(), "\n  ? "))
+		})
+	}
+}
+
 func TestJSONWriter_Color(t *testing.T) {
 	t.Parallel()
 

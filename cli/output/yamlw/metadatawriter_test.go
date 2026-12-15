@@ -84,6 +84,53 @@ func TestMetadataWriter_DefaultValue(t *testing.T) {
 
 var yamlDecoders = []func([]byte, any) error{ioz.UnmarshallYAML, yamlv3.Unmarshal}
 
+func TestMetadataWriter_DBProperties_MalformedUTF8(t *testing.T) {
+	const inputKey = "a\xff\xfe\tz"
+	const wantKey = "a\uFFFD\uFFFD\tz"
+	const inputValue = "a\xff\tb\n"
+	const wantValue = "a\uFFFD\tb\n"
+	props := map[string]any{inputKey: inputValue, "ordinary": "ok"}
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	var monochrome bytes.Buffer
+	require.NoError(t, yamlw.NewMetadataWriter(&monochrome, pr).DBProperties(props))
+
+	pr.EnableColor(true)
+	var colored bytes.Buffer
+	require.NoError(t, yamlw.NewMetadataWriter(&colored, pr).DBProperties(props))
+	stripped := colorz.Strip(colored.Bytes())
+	require.Equal(t, monochrome.Bytes(), stripped)
+
+	want := map[string]string{wantKey: wantValue, "ordinary": "ok"}
+	for _, data := range [][]byte{monochrome.Bytes(), stripped} {
+		for _, decode := range yamlDecoders {
+			var got map[string]string
+			require.NoError(t, decode(data, &got), "YAML: %q", data)
+			require.Equal(t, want, got, "YAML: %q", data)
+		}
+	}
+	require.Regexp(t, `\x1b\[[0-9;]+mordinary\x1b\[0m:`, colored.String())
+}
+
+func TestMetadataWriter_DBProperties_NormalizedKeyCollision(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		key  string
+	}{{"valid_key", "a\uFFFD\tb"}, {"malformed_key", "a\xfe\tb"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			props := map[string]any{"nested": map[string]string{"a\xff\tb": "one", tc.key: "two"}}
+			for _, color := range []bool{false, true} {
+				var buf bytes.Buffer
+				pr := output.NewPrinting()
+				pr.EnableColor(color)
+				err := yamlw.NewMetadataWriter(&buf, pr).DBProperties(props)
+				require.ErrorContains(t, err, "duplicate YAML mapping key after UTF-8 normalization")
+				require.Empty(t, buf.String())
+			}
+		})
+	}
+}
+
 func checkDefaultValue(t *testing.T, want, got, rendered string) {
 	t.Helper()
 	require.Equal(t, want, got, "want bytes % x, got % x in YAML %q", want, got, rendered)
@@ -142,6 +189,7 @@ func TestMetadataWriter_DBProperties_ScalarFidelity(t *testing.T) {
 		{"trailing_tab", "hello\t"},
 		{"cr", "a\r"},
 		{"repeated_cr", "a\r\r"},
+		{"single_lf", "\n"},
 		{"lf", "a\nb\n\n"},
 		{"crlf", "a\r\nb\r\n\r\n"},
 		{"mixed", "a\nb\r\r"},

@@ -56,11 +56,15 @@ func writeYAML(out io.Writer, p *printer.Printer, v any) error {
 		return errz.Err(err)
 	}
 
-	ast.Walk(scalarQuoter{}, node)
+	var quoter scalarQuoter
+	ast.Walk(&quoter, node)
+	if quoter.err != nil {
+		return quoter.err
+	}
 	var plain printer.Printer
 	b := plain.PrintNode(node)
 	if !utf8.Valid(b) {
-		// Match the lexer's replacement of each malformed UTF-8 byte with U+FFFD.
+		// Repair malformed UTF-8 outside string scalars as well.
 		b = []byte(string(bytes.Runes(b)))
 	}
 	if p != nil {
@@ -71,23 +75,77 @@ func writeYAML(out io.Writer, p *printer.Printer, v any) error {
 	return errz.Err(err)
 }
 
-type scalarQuoter struct{}
+type scalarQuoter struct {
+	err error
+}
 
-func (q scalarQuoter) Visit(node ast.Node) ast.Visitor {
+const maxImplicitKeyRunes = 1024
+
+func (q *scalarQuoter) Visit(node ast.Node) ast.Visitor {
+	if q.err != nil {
+		return nil
+	}
 	switch n := node.(type) {
+	case *ast.MappingNode:
+		q.err = checkNormalizedKeys(n)
 	case *ast.MappingValueNode:
-		// A multiline key cannot use the literal style in a simple mapping.
-		if key, ok := n.Key.(*ast.StringNode); ok && strings.ContainsRune(key.Value, '\n') {
-			key.Token.Type = token.DoubleQuoteType
+		if key, ok := n.Key.(*ast.StringNode); ok {
+			// A multiline key cannot use the literal style in a simple mapping.
+			quoteScalar(key, strings.ContainsRune(key.Value, '\n'))
+			if utf8.RuneCountInString(key.String()) > maxImplicitKeyRunes {
+				n.Key = explicitKey{key}
+				// goccy uses the column of the quoted key to detect the
+				// indentation of a literal value after an explicit key.
+				if value, ok := n.Value.(*ast.StringNode); ok && strings.ContainsRune(value.Value, '\n') {
+					value.Token.Type = token.DoubleQuoteType
+				}
+			}
 		}
 	case *ast.StringNode:
-		// goccy can leave controls in plain or block scalars. CR must also
-		// be escaped to keep YAML's line-break normalization from changing it.
-		if strings.ContainsFunc(n.Value, needsYAMLEscape) {
-			n.Token.Type = token.DoubleQuoteType
-		}
+		quoteScalar(n, false)
 	}
 	return q
+}
+
+func checkNormalizedKeys(n *ast.MappingNode) error {
+	keys := make(map[string]string, len(n.Values))
+	for _, entry := range n.Values {
+		if key, ok := entry.Key.(*ast.StringNode); ok {
+			normalized := normalizeUTF8(key.Value)
+			if original, exists := keys[normalized]; exists && original != key.Value {
+				return errz.New("duplicate YAML mapping key after UTF-8 normalization")
+			}
+			keys[normalized] = key.Value
+		}
+	}
+	return nil
+}
+
+// normalizeUTF8 replaces each malformed byte before quoting can turn it into
+// a hex escape that YAML decodes as a different character.
+func normalizeUTF8(s string) string {
+	if !utf8.ValidString(s) {
+		return string([]rune(s))
+	}
+	return s
+}
+
+func quoteScalar(n *ast.StringNode, forceQuote bool) {
+	n.Value = normalizeUTF8(n.Value)
+	// goccy can leave controls in plain or block scalars. CR must also
+	// be escaped to keep YAML's line-break normalization from changing it.
+	// A single LF needs quotes because an empty clipped block decodes as empty.
+	if forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) {
+		n.Token.Type = token.DoubleQuoteType
+	}
+}
+
+// explicitKey moves the delimiter that goccy appends onto its own line.
+type explicitKey struct{ *ast.StringNode }
+
+func (k explicitKey) String() string {
+	indent := strings.Repeat(" ", k.Token.Position.Column-1)
+	return "? " + k.StringNode.String() + "\n" + indent
 }
 
 func needsYAMLEscape(r rune) bool {
@@ -102,7 +160,8 @@ func needsYAMLEscape(r rune) bool {
 }
 
 func colorizeYAML(p *printer.Printer, b []byte) []byte {
-	tokens := lexer.Tokenize(string(b))
+	source := string(b)
+	tokens := lexer.Tokenize(source)
 	if colored := printYAMLColors(p, tokens, b); colored != nil {
 		return colored
 	}
@@ -115,10 +174,29 @@ func colorizeYAML(p *printer.Printer, b []byte) []byte {
 			}
 		}
 	}
+	restoreMappingWhitespace(tokens, source)
 	if colored := printYAMLColors(p, tokens, b); colored != nil {
 		return colored
 	}
 	return b
+}
+
+// restoreMappingWhitespace replaces line breaks and indentation that the
+// lexer can omit before the indicators of an explicit mapping entry.
+func restoreMappingWhitespace(tokens token.Tokens, source string) {
+	for _, tk := range tokens {
+		if tk.Type == token.MappingKeyType || tk.Type == token.MappingValueType {
+			afterSpace := strings.TrimLeft(source, " \t\n")
+			if strings.HasPrefix(afterSpace, tk.Origin) {
+				tk.Origin = source[:len(source)-len(afterSpace)+len(tk.Origin)]
+			}
+		}
+		rest, ok := strings.CutPrefix(source, tk.Origin)
+		if !ok {
+			return
+		}
+		source = rest
+	}
 }
 
 func printYAMLColors(p *printer.Printer, tokens token.Tokens, b []byte) []byte {
