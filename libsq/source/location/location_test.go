@@ -2,12 +2,14 @@ package location_test
 
 import (
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/xo/dburl"
 
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
@@ -979,6 +981,17 @@ func TestRedact_SchemelessMySQL(t *testing.T) {
 
 func TestRedact_RelativeFilename(t *testing.T) {
 	t.Chdir(tu.TempDir(t))
+	stat, openFile := dburl.Stat, dburl.OpenFile
+	t.Cleanup(func() { dburl.Stat, dburl.OpenFile = stat, openFile })
+	dburl.Stat = func(name string) (os.FileInfo, error) {
+		t.Fatalf("redaction called dburl.Stat(%q)", name)
+		return nil, os.ErrInvalid
+	}
+	dburl.OpenFile = func(name string) (fs.File, error) {
+		t.Fatalf("redaction called dburl.OpenFile(%q)", name)
+		return nil, os.ErrInvalid
+	}
+
 	const name = "report.csv"
 	require.Equal(t, name, location.Redact(name))
 	// SQLite's header made dburl rewrite this relative filename with a scheme.
@@ -998,12 +1011,15 @@ func TestRedact_BareSQLitePath(t *testing.T) {
 func TestRedact_RelativeSQLitePath(t *testing.T) {
 	const path = "exports/password=summary.db"
 	const nested = "exports/password=2026/summary.db"
+	const explicit = "./team@example.org/password=2026/summary.db"
 	testCases := []struct {
 		loc  string
 		want string
 	}{
 		{loc: path, want: path},
 		{loc: nested, want: nested},
+		{loc: explicit, want: explicit},
+		{loc: explicit + "?_auth_pass=sample", want: explicit + "?_auth_pass=xxxxx"},
 		{loc: nested + "?_auth_pass=sample", want: nested + "?_auth_pass=xxxxx"},
 		{loc: "sqlite3://" + path, want: "sqlite3://" + path},
 		{loc: "sqlite3://" + path + "@tcp/db", want: "sqlite3://" + path + "@tcp/db"},
@@ -1036,6 +1052,11 @@ func TestRedact_LocationForms(t *testing.T) {
 			name: "Windows drive path",
 			loc:  "C:/exports/actor@tcp/report.csv?token=sample",
 			want: "C:/exports/actor@tcp/report.csv?token=xxxxx",
+		},
+		{
+			name: "Windows drive path with empty transport address",
+			loc:  "C:/exports/actor@tcp()/report.csv?token=sample",
+			want: "C:/exports/actor@tcp()/report.csv?token=xxxxx",
 		},
 		{
 			name: "bare SQLite filename",

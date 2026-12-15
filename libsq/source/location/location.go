@@ -1037,9 +1037,10 @@ func redactMySQLDSN(loc string, sentinels []string) (string, bool) {
 		return "", false
 	}
 	// A one-letter username and a leading slash in the password look
-	// like a Windows drive root. An explicit transport address resolves
-	// the ambiguity. Keep paths such as C:/exports/actor@tcp/report.csv.
-	if windowsDriveRoot.MatchString(loc) && !strings.HasSuffix(addr, ")") {
+	// like a Windows drive root. Only a nonempty transport address
+	// resolves the ambiguity. Both tcp and tcp() use the default address.
+	if windowsDriveRoot.MatchString(loc) &&
+		(!strings.HasSuffix(addr, ")") || strings.HasSuffix(addr, "()")) {
 		return "", false
 	}
 	user, password, ok := strings.Cut(addr[:at], ":")
@@ -1145,9 +1146,13 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 		// A relative path can have an assignment in a directory or
 		// filename. Only treat it as a path if a separator precedes the
 		// first assignment and there are no connection string delimiters.
+		// An explicit relative path can include an @ in a directory name.
 		// Always check the suffix for secrets.
+		explicitPath := strings.HasPrefix(base, "./") || strings.HasPrefix(base, "../") ||
+			strings.HasPrefix(base, ".\\") || strings.HasPrefix(base, "..\\")
 		if sep := strings.IndexAny(base, `/\`); sep > 0 &&
-			strings.IndexByte(base, '=') > sep && !strings.ContainsAny(base, ":@;&") {
+			strings.IndexByte(base, '=') > sep && !strings.ContainsAny(base, ":;&") &&
+			(explicitPath || !strings.Contains(base, "@")) {
 			dsnStart = pathEnd
 		}
 		spans = append(spans, redactRawDSNPasswordSpans(loc[dsnStart:], dsnStart, sentinels)...)
