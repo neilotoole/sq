@@ -68,19 +68,10 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 
 	p.skipRepeatedOrderTerms(qm)
 
-	// sc is non-nil if qm reads from a subquery.
-	sc := p.rc.SubqueryCols
-	switch {
-	case !qm.numbersRows():
-	case sc != nil:
-		sc.RowNumOrder = p.rowNumOrder(qm)
-	case qm.OrderBy != nil:
-		// The window of rownum() sorts on the same columns as the ORDER BY:
-		// see renderOrderBy.
-		if p.rc.RowNumRefs, err = p.clauseRefs(qm, isInner, clauseWindow); err != nil {
-			return "", err
-		}
+	if err = p.prepareRowNumWindow(qm, isInner); err != nil {
+		return "", err
 	}
+	sc := p.rc.SubqueryCols
 
 	if isInner {
 		// The query that reads from this subquery refers to its columns by
@@ -576,21 +567,96 @@ func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
 }
 
+// prepareRowNumWindow resolves window ordering before rendering the projection.
+// MySQL and MariaDB commit to a window for the entire SELECT only after the
+// ordering has been rendered successfully.
+func (p *pipeline) prepareRowNumWindow(qm *queryModel, isInner bool) error {
+	if !qm.numbersRows() {
+		return nil
+	}
+	rc := p.rc
+	mysql := rc.Dialect.Type == drivertype.MySQL
+	if mysql && !mysqlRowNumWindowEligible(qm) {
+		return nil
+	}
+	if sc := rc.SubqueryCols; sc != nil {
+		order, ok := p.rowNumOrder(qm)
+		if !ok {
+			return nil
+		}
+		sc.RowNumOrder = order
+	} else if qm.OrderBy != nil {
+		refs, err := p.clauseRefs(qm, isInner, clauseWindow)
+		if err != nil {
+			if mysql {
+				return nil
+			}
+			return err
+		}
+		rc.RowNumRefs = refs
+	}
+	if mysql {
+		over, err := render.RowNumOver(rc, "")
+		if err == nil {
+			rc.MySQLRowNumWindow = &over
+		}
+	}
+	return nil
+}
+
+// mysqlRowNumWindowEligible reports whether qm's row numbers are confined to
+// a projection with no grouping or opaque functions. MySQL can bind a bare
+// ORDER BY name to a result alias with different casing, so leave those SELECTs
+// on the session variable too.
+func mysqlRowNumWindowEligible(qm *queryModel) bool {
+	if qm.GroupBy != nil || qm.Having != nil {
+		return false
+	}
+	if qm.Where != nil && ast.HasFunc(qm.Where, func(fn *ast.FuncNode) bool {
+		return fn.FuncName() == ast.FuncNameRowNum
+	}) {
+		return false
+	}
+	for _, col := range qm.Cols {
+		if ast.HasFunc(col, func(fn *ast.FuncNode) bool {
+			return fn.IsAggregate() || fn.IsProprietary()
+		}) {
+			return false
+		}
+	}
+	if qm.OrderBy == nil || qm.sortsOnInnerCols() {
+		return true
+	}
+	for _, term := range qm.OrderBy.Terms() {
+		col, ok := term.Selector().(*ast.ColSelectorNode)
+		if !ok {
+			continue
+		}
+		name := col.ColName()
+		for _, result := range qm.Cols {
+			if alias := naturalName(result); alias != name && strings.EqualFold(alias, name) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // rowNumOrder returns the ORDER BY clause of the window of rownum() in qm,
 // which reads from a subquery. The window sorts on qm's ordering, or else on
 // the subquery's ordering, if qm can't sort on that: see
-// queryModel.rowNumCols. The clause is empty if there's neither, or if qm's
-// ordering can't be rendered there.
-func (p *pipeline) rowNumOrder(qm *queryModel) string {
+// queryModel.rowNumCols. The clause is empty if there's neither. It returns
+// false if the ordering can't be rendered in the window.
+func (p *pipeline) rowNumOrder(qm *queryModel) (string, bool) {
 	switch {
 	case qm.sortsOnInnerCols():
-		return render.OrderByCols(p.rc, qm.orderCols)
+		return render.OrderByCols(p.rc, qm.orderCols), true
 	case qm.OrderBy == nil && len(qm.rowNumCols) > 0:
 		// The query can't sort on the subquery's ordering, but the window
 		// can.
-		return render.OrderByCols(p.rc, qm.rowNumCols)
+		return render.OrderByCols(p.rc, qm.rowNumCols), true
 	case qm.OrderBy == nil:
-		return ""
+		return "", true
 	}
 
 	// The window applies before the projection: it sorts on the columns that
@@ -602,17 +668,13 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 
 	refs, err := p.clauseRefs(qm, false, clauseWindow)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	p.rc.ColRefs = refs
 	defer func() { p.rc.ColRefs = nil }()
 
 	clause, err := p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
-	if err != nil {
-		// The subquery doesn't select the ordering's columns.
-		return ""
-	}
-	return clause
+	return clause, err == nil
 }
 
 // renderGroupBy renders qm's GROUP BY. A group_by that precedes the
@@ -794,6 +856,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 	// over by subqueryInfo.applyKinds.
 	inner := &subqueryInfo{kinds: p.rc.ResultColumnKinds, names: qm.Inner.resultNames()}
 	p.rc.ResultColumnKinds = nil
+	p.rc.Fragments, p.rc.MySQLRowNumWindow = nil, nil
 
 	// The subquery is aliased with the name or alias of its left table, so
 	// that a selector such as ".actor.first_name" still refers to it.

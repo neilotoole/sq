@@ -1,9 +1,11 @@
 package libsq_test
 
 import (
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -466,7 +468,7 @@ func TestQuery_func_rownum(t *testing.T) {
 			in:      `@sakila | .actor | .actor_id:id, rownum():rn | order_by(.id-) | .[0:3]`,
 			wantSQL: `SELECT "actor_id" AS "id", (row_number() OVER (ORDER BY "actor_id" DESC)) AS "rn" FROM "actor" ORDER BY "id" DESC LIMIT 3 OFFSET 0`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT `actor_id` AS `id`, (row_number() OVER (ORDER BY `actor_id` DESC)) AS `rn` FROM `actor` ORDER BY `id` DESC LIMIT 3 OFFSET 0",
+				drivertype.MySQL:      "SELECT `actor_id` AS `id`, CAST(row_number() OVER (ORDER BY `actor_id` DESC) AS SIGNED) AS `rn` FROM `actor` ORDER BY `id` DESC LIMIT 3 OFFSET 0",
 				drivertype.ClickHouse: "SELECT `actor_id` AS `id`, (row_number() OVER (ORDER BY `actor_id` DESC)) AS `rn` FROM `actor` ORDER BY `id` DESC LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT "actor_id" AS "id", (row_number() OVER (ORDER BY "actor_id" DESC)) AS "rn" FROM "actor" ORDER BY "id" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT "ACTOR_ID" AS "ID", (row_number() OVER (ORDER BY "ACTOR_ID" DESC)) AS "RN" FROM "ACTOR" ORDER BY "ID" DESC OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
@@ -508,7 +510,7 @@ func TestQuery_func_rownum(t *testing.T) {
 			in:      `@sakila | .actor | 1000-.actor_id:k, rownum():rn | order_by(.k) | .[0:3]`,
 			wantSQL: `SELECT 1000-"actor_id" AS "k", (row_number() OVER (ORDER BY (1000-"actor_id"))) AS "rn" FROM "actor" ORDER BY "k" LIMIT 3 OFFSET 0`,
 			override: driverMap{
-				drivertype.MySQL:      "SELECT 1000-`actor_id` AS `k`, (row_number() OVER (ORDER BY (1000-`actor_id`))) AS `rn` FROM `actor` ORDER BY `k` LIMIT 3 OFFSET 0",
+				drivertype.MySQL:      "SELECT 1000-`actor_id` AS `k`, CAST(row_number() OVER (ORDER BY (1000-`actor_id`)) AS SIGNED) AS `rn` FROM `actor` ORDER BY `k` LIMIT 3 OFFSET 0",
 				drivertype.ClickHouse: "SELECT 1000-`actor_id` AS `k`, (row_number() OVER (ORDER BY (1000-`actor_id`))) AS `rn` FROM `actor` ORDER BY `k` LIMIT 3 OFFSET 0",
 				drivertype.MSSQL:      `SELECT 1000-"actor_id" AS "k", (row_number() OVER (ORDER BY (1000-"actor_id"))) AS "rn" FROM "actor" ORDER BY "k" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 				drivertype.Oracle:     `SELECT 1000-"ACTOR_ID" AS "K", (row_number() OVER (ORDER BY (1000-"ACTOR_ID"))) AS "RN" FROM "ACTOR" ORDER BY "K" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
@@ -544,7 +546,7 @@ func TestQuery_func_rownum(t *testing.T) {
 			in:           `@sakila | .actor | rownum():rn, .actor_id | order_by(.rn-) | .[0:3]`,
 			onlyFor:      []drivertype.Type{drivertype.MySQL},
 			beforeRun:    skipWithoutMySQLRowNumWindow,
-			wantSQL:      "SELECT (row_number() OVER ()) AS `rn`, `actor_id` FROM `actor` ORDER BY `rn` DESC LIMIT 3 OFFSET 0",
+			wantSQL:      "SELECT CAST(row_number() OVER () AS SIGNED) AS `rn`, `actor_id` FROM `actor` ORDER BY `rn` DESC LIMIT 3 OFFSET 0",
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellInt(0, 0, 200), assertSinkCellInt(1, 0, 199), assertSinkCellInt(2, 0, 198),
@@ -555,11 +557,31 @@ func TestQuery_func_rownum(t *testing.T) {
 			in:           `@sakila | .actor | rownum():rn, .actor_id | order_by(.rn, .actor_id-) | .[0:3]`,
 			onlyFor:      []drivertype.Type{drivertype.MySQL},
 			beforeRun:    skipWithoutMySQLRowNumWindow,
-			wantSQL:      "SELECT (row_number() OVER (ORDER BY `actor_id` DESC)) AS `rn`, `actor_id` FROM `actor` ORDER BY `rn`, `actor_id` DESC LIMIT 3 OFFSET 0",
+			wantSQL:      "SELECT CAST(row_number() OVER (ORDER BY `actor_id` DESC) AS SIGNED) AS `rn`, `actor_id` FROM `actor` ORDER BY `rn`, `actor_id` DESC LIMIT 3 OFFSET 0",
 			wantRecCount: 3,
 			sinkFns: []SinkTestFunc{
 				assertSinkCellInt(0, 0, 1), assertSinkCellInt(0, 1, 200),
 				assertSinkCellInt(2, 0, 3), assertSinkCellInt(2, 1, 198),
+			},
+		},
+		{
+			name:         "own_alias_orderby_case_fold",
+			in:           `@sakila | .actor | rownum():RN, .actor_id | order_by(.rn) | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellInt(0, 0, 1), assertSinkCellInt(2, 0, 3),
+			},
+		},
+		{
+			name:         "signed_arithmetic",
+			in:           `@sakila | .actor | rownum()-2 | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
+			wantSQL:      "SELECT CAST(row_number() OVER () AS SIGNED)-2 AS `rownum()-2` FROM `actor` LIMIT 3 OFFSET 0",
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellInt(0, 0, -1), assertSinkCellInt(2, 0, 1),
 			},
 		},
 		{
@@ -569,10 +591,41 @@ func TestQuery_func_rownum(t *testing.T) {
 			wantRecCount: 3,
 		},
 		{
+			name:         "where_and_projection",
+			in:           `@sakila | .actor | where(rownum() <= 3) | rownum():rn, .actor_id | order_by(.actor_id-)`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			beforeRun:    skipWithoutMySQLRowNumWindow,
+			wantRecCount: 3,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellInt(0, 0, 1), assertSinkCellInt(0, 1, 200),
+				assertSinkCellInt(1, 0, 2), assertSinkCellInt(1, 1, 199),
+				assertSinkCellInt(2, 0, 3), assertSinkCellInt(2, 1, 198),
+			},
+		},
+		{
+			name:            "join_predicate",
+			in:              `@sakila | .actor | join(.film_actor, .actor.actor_id == rownum()) | .actor.actor_id`,
+			onlyFor:         []drivertype.Type{drivertype.MySQL},
+			wantErrContains: "rownum() cannot be used in a join predicate",
+		},
+		{
 			name:         "direct_having",
 			in:           `@sakila | .actor | .actor_id | group_by(.actor_id) | having(rownum() <= 3)`,
 			onlyFor:      []drivertype.Type{drivertype.MySQL},
 			wantRecCount: 3,
+		},
+		{
+			name:         "having_alias",
+			in:           `@sakila | .actor | .first_name, (rownum()+0):rn | group_by(.first_name) | having(.rn > 0) | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+		},
+		{
+			name:         "direct_group_by",
+			in:           `@sakila | .actor | group_by(rownum()) | count:n | .[0:3]`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkColInt(0, 1)},
 		},
 		{
 			name:         "aggregate_argument",
@@ -580,6 +633,30 @@ func TestQuery_func_rownum(t *testing.T) {
 			onlyFor:      []drivertype.Type{drivertype.MySQL},
 			wantRecCount: 1,
 			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "20100")},
+		},
+		{
+			name:         "proprietary_aggregate_argument",
+			in:           `@sakila | .actor | where(.actor_id <= 3) | _group_concat(rownum()):rn`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1,2,3")},
+		},
+		{
+			name:         "proprietary_bit_xor_argument",
+			in:           `@sakila | .actor | _bit_xor(rownum()):x`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "200")},
+		},
+		{
+			name:         "grouped_orderby_aggregate_with_rownum",
+			in:           `@sakila | .payment | .staff_id, sum(rownum()*0+1):n, rownum():rn | group_by(.staff_id) | order_by(.n-, .staff_id-)`,
+			onlyFor:      []drivertype.Type{drivertype.MySQL},
+			wantRecCount: 2,
+			sinkFns: []SinkTestFunc{
+				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "8057"), assertSinkCellString(0, 2, "1"),
+				assertSinkCellString(1, 0, "2"), assertSinkCellString(1, 1, "7992"), assertSinkCellString(1, 2, "2"),
+			},
 		},
 		{
 			name:    "double_invocation",
@@ -604,6 +681,50 @@ func TestQuery_func_rownum(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			execQueryTestCase(t, tc)
+		})
+	}
+}
+
+func TestSLQ2SQL_mysqlRowNumSelectModes(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			th.Source(handle)
+			coll := th.NewCollection(handle)
+			_, err := coll.SetActive(handle, false)
+			require.NoError(t, err)
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			skipWithoutMySQLRowNumWindow(queryTestCase{}, th, qc)
+
+			for _, tc := range []struct {
+				name, query       string
+				windows, counters int
+			}{
+				{
+					name:     "one_select",
+					query:    `.actor | where(rownum() <= 3) | rownum():rn, .actor_id | order_by(.actor_id-)`,
+					counters: 2,
+				},
+				{
+					name:     "window_outside_counter",
+					query:    `.actor | where(rownum() <= 10) | .[5:8] | rownum():rn, .actor_id`,
+					windows:  1,
+					counters: 1,
+				},
+				{
+					name:     "counter_outside_window",
+					query:    `.actor | rownum():rn, .actor_id | .[5:8] | where(rownum() <= 3)`,
+					windows:  1,
+					counters: 1,
+				},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					got, err := libsq.SLQ2SQL(th.Context, qc, handle+" | "+tc.query)
+					require.NoError(t, err)
+					require.Equal(t, tc.windows, strings.Count(got.SQL, "row_number() OVER ("), got.SQL)
+					require.Equal(t, tc.counters, strings.Count(got.SQL, ":="), got.SQL)
+				})
+			}
 		})
 	}
 }

@@ -211,16 +211,14 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 	return buf.String(), nil
 }
 
-// renderFuncRowNum renders rownum() as a window function on MySQL 8.0.2+
-// and MariaDB 10.2+ where the SQL clause permits it. For direct filters,
-// aggregate arguments, and older or unknown versions it uses a session variable.
-func renderFuncRowNum(rc *render.Context, fn *ast.FuncNode) (string, error) {
-	if supportsRowNumber(rc.DBSemver) && !rowNumNeedsSessionVar(fn) {
-		over, err := render.RowNumOver(rc, "")
-		if err != nil {
-			return "", err
-		}
-		return "(row_number() OVER (" + over + "))", nil
+// renderFuncRowNum uses signed window numbers for eligible SELECTs on MySQL
+// 8.0.2+ and MariaDB 10.2+. Other SELECTs use a session variable.
+func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
+	if over := rc.MySQLRowNumWindow; over != nil && supportsRowNumber(rc.DBSemver) {
+		return "CAST(row_number() OVER (" + *over + ") AS SIGNED)", nil
+	}
+	if rc.Fragments == nil {
+		return "", errz.New("rownum() cannot be used in a join predicate")
 	}
 
 	// We use a unique variable name to avoid collisions if there are
@@ -231,22 +229,6 @@ func renderFuncRowNum(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	rc.Fragments.PostExecStmts = append(rc.Fragments.PostExecStmts, "SET "+variable+" = NULL;")
 
 	return "(" + variable + ":=" + variable + " + 1)", nil
-}
-
-// rowNumNeedsSessionVar reports whether fn is used directly in a filter or
-// inside a portable aggregate. MySQL and MariaDB reject window functions there.
-func rowNumNeedsSessionVar(fn *ast.FuncNode) bool {
-	for node := fn.Parent(); node != nil; node = node.Parent() {
-		switch n := node.(type) {
-		case *ast.WhereNode, *ast.HavingNode:
-			return true
-		case *ast.FuncNode:
-			if n.IsAggregate() {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // supportsRowNumber reports whether server version v supports ROW_NUMBER().

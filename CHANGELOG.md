@@ -293,8 +293,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   SQLite, and failed on Postgres, SQL Server and Oracle. This query now numbers rows in the order of
   `k` on those databases. See the [`rownum()` limitations](https://sq.io/docs/query#rownum)
   for the MySQL driver's session-variable fallback and for nondeterministic sort expressions.
-- [#1652]: On MySQL 8.0.2+ and MariaDB 10.2+, SLQ `rownum()` now numbers rows in `order_by` order.
-  Direct filters and arguments to SLQ aggregates still use a session variable.
+- [#1652]: On MySQL 8.0.2+ and MariaDB 10.2+, SLQ `rownum()` now follows `order_by` when it can
+  use a window function. Each `SELECT` uses one numbering method. Queries that group rows or
+  filter directly on `rownum()` keep the session-variable behavior for that `SELECT`.
 - [#1606]: An SLQ `order_by` or `having`, or a `group_by` that follows its projection, on a result
   column whose name differs from another result column's only in case used the other column on
   some databases, and failed on others. For example,

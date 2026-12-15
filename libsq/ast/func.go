@@ -167,6 +167,7 @@ func (v *parseTreeVisitor) VisitFuncElement(ctx *slq.FuncElementContext) any {
 func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 	node := &FuncNode{fnName: ctx.FuncName().GetText()}
 	if node.fnName[0] == '_' {
+		node.proprietary = true
 		node.fnName = node.fnName[1:]
 	}
 
