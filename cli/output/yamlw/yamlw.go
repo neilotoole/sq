@@ -56,6 +56,11 @@ func writeYAML(out io.Writer, p *printer.Printer, v any) error {
 		// Match the lexer's replacement of each malformed UTF-8 byte with U+FFFD.
 		b = []byte(string(bytes.Runes(b)))
 	}
+	if bytes.HasSuffix(b, []byte("\r\n")) {
+		// The marshaler's final LF can combine with a block scalar's trailing
+		// CR. Keep the extra line break that YAML would otherwise lose.
+		b = append(b, '\n')
+	}
 
 	if p != nil {
 		// The lexer can drop parts of escapes from the token text. Only use

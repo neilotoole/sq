@@ -106,3 +106,15 @@ func TestMetadataWriter_DBProperties_BlockScalar(t *testing.T) {
 	require.NoError(t, ioz.UnmarshallYAML(plain, &got))
 	require.Equal(t, details, got["details"])
 }
+
+func TestMetadataWriter_DBProperties_TrailingCarriageReturns(t *testing.T) {
+	var buf bytes.Buffer
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	w := yamlw.NewMetadataWriter(&buf, pr)
+	require.NoError(t, w.DBProperties(map[string]any{"details": "first line\r\r"}))
+	var got map[string]string
+	require.NoError(t, ioz.UnmarshallYAML(buf.Bytes(), &got))
+	// YAML normalizes line endings. Both line breaks belong to the scalar.
+	require.Equal(t, "first line\n\n", got["details"])
+}
