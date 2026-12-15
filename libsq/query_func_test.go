@@ -373,6 +373,12 @@ func TestQuery_func_catalog(t *testing.T) {
 func TestQuery_func_rownum(t *testing.T) {
 	testCases := []queryTestCase{
 		{
+			name:            "join_predicate",
+			in:              `@sakila | .actor | join(.film_actor, .actor.actor_id == rownum()) | .actor.actor_id`,
+			onlyFor:         []drivertype.Type{drivertype.MySQL},
+			wantErrContains: "rownum() cannot be used in a join predicate",
+		},
+		{
 			name:    "plain",
 			in:      `@sakila | .actor | rownum()`,
 			wantSQL: `SELECT (row_number() OVER (ORDER BY 1)) AS "rownum()" FROM "actor"`,
