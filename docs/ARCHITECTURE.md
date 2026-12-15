@@ -376,8 +376,9 @@ Each SQL driver maps types in both directions:
    covers every resolvable `Kind`: an engine with no native equivalent gets a deliberate
    substitute. `Unknown` and `Null` are the exceptions, covered in the gaps below.
 
-ClickHouse uses `kindFromClickHouseType`, SQLite and rqlite export `DBTypeForKind` (the sqlite3
-one is called by other packages), and Databricks uses `dbTypeForKind`. The
+ClickHouse parses the native type and uses `clickHouseType.kind` for inspect and query results.
+SQLite and rqlite export `DBTypeForKind` (the sqlite3 one is called by other packages), and
+Databricks uses `dbTypeForKind`. The
 [file reference](#file-reference) says where each lives. Alongside the reverse mapping, most
 drivers keep a `createTblKindDefaults` map supplying the `DEFAULT` clause per `Kind`, because the
 sensible default is dialect-specific (Postgres uses `DEFAULT 'epoch'::date` for `kind.Date`;
@@ -558,14 +559,14 @@ For examples, see the [Query Guide](https://sq.io/docs/query/#segment-order). Th
 `Dialect` is always the `driveri.Dialect` method in the listed file. Paths in the last two columns
 are relative to the driver's package directory.
 
-| Driver     | Dialect                            | DBType→Kind                             | Kind→DBType                       |
-| ---------- | ---------------------------------- | --------------------------------------- | --------------------------------- |
-| SQLite     | `drivers/sqlite3/sqlite3.go`       | `metadata.go`, `kindFromDBTypeName`     | `metadata.go`, `DBTypeForKind`    |
-| rqlite     | `drivers/rqlite/rqlite.go`         | `metadata.go`, `kindFromDBTypeName`     | `metadata.go`, `DBTypeForKind`    |
-| DuckDB     | `drivers/duckdb/render.go`         | `metadata.go`, `kindFromDBTypeName`     | `alter.go`, `dbTypeNameFromKind`  |
-| PostgreSQL | `drivers/postgres/postgres.go`     | `metadata.go`, `kindFromDBTypeName`     | `render.go`, `dbTypeNameFromKind` |
-| SQL Server | `drivers/sqlserver/sqlserver.go`   | `metadata.go`, `kindFromDBTypeName`     | `render.go`, `dbTypeNameFromKind` |
-| MySQL      | `drivers/mysql/mysql.go`           | `metadata.go`, `kindFromDBTypeName`     | `render.go`, `dbTypeNameFromKind` |
-| ClickHouse | `drivers/clickhouse/clickhouse.go` | `metadata.go`, `kindFromClickHouseType` | `render.go`, `dbTypeNameFromKind` |
-| Oracle     | `drivers/oracle/oracle.go`         | `render.go`, `kindFromDBTypeName`       | `render.go`, `dbTypeNameFromKind` |
-| Databricks | `drivers/databricks/databricks.go` | `metadata.go`, `kindFromDBTypeName`     | `ddl.go`, `dbTypeForKind`         |
+| Driver     | Dialect                            | DBType→Kind                            | Kind→DBType                       |
+| ---------- | ---------------------------------- | -------------------------------------- | --------------------------------- |
+| SQLite     | `drivers/sqlite3/sqlite3.go`       | `metadata.go`, `kindFromDBTypeName`    | `metadata.go`, `DBTypeForKind`    |
+| rqlite     | `drivers/rqlite/rqlite.go`         | `metadata.go`, `kindFromDBTypeName`    | `metadata.go`, `DBTypeForKind`    |
+| DuckDB     | `drivers/duckdb/render.go`         | `metadata.go`, `kindFromDBTypeName`    | `alter.go`, `dbTypeNameFromKind`  |
+| PostgreSQL | `drivers/postgres/postgres.go`     | `metadata.go`, `kindFromDBTypeName`    | `render.go`, `dbTypeNameFromKind` |
+| SQL Server | `drivers/sqlserver/sqlserver.go`   | `metadata.go`, `kindFromDBTypeName`    | `render.go`, `dbTypeNameFromKind` |
+| MySQL      | `drivers/mysql/mysql.go`           | `metadata.go`, `kindFromDBTypeName`    | `render.go`, `dbTypeNameFromKind` |
+| ClickHouse | `drivers/clickhouse/clickhouse.go` | `typefields.go`, `clickHouseType.kind` | `render.go`, `dbTypeNameFromKind` |
+| Oracle     | `drivers/oracle/oracle.go`         | `render.go`, `kindFromDBTypeName`      | `render.go`, `dbTypeNameFromKind` |
+| Databricks | `drivers/databricks/databricks.go` | `metadata.go`, `kindFromDBTypeName`    | `ddl.go`, `dbTypeForKind`         |

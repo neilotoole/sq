@@ -252,8 +252,8 @@ package clickhouse
 // BuildCreateTableStmt).
 
 var (
-    KindFromClickHouseType = kindFromClickHouseType
-    BuildCreateTableStmt   = buildCreateTableStmt
+    TableTypeFromEngine  = tableTypeFromEngine
+    BuildCreateTableStmt = buildCreateTableStmt
 )
 ```
 
@@ -263,11 +263,18 @@ Then import and use these in your `*_test.go` files:
 // metadata_test.go
 package clickhouse_test
 
-import "github.com/neilotoole/sq/drivers/clickhouse"
+import (
+    "testing"
 
-func TestKindFromClickHouseType(t *testing.T) {
-    got := clickhouse.KindFromClickHouseType("String")
-    require.Equal(t, kind.Text, got)
+    "github.com/stretchr/testify/require"
+
+    "github.com/neilotoole/sq/drivers/clickhouse"
+    "github.com/neilotoole/sq/libsq/core/sqlz"
+)
+
+func TestTableTypeFromEngine(t *testing.T) {
+    got := clickhouse.TableTypeFromEngine("MergeTree")
+    require.Equal(t, sqlz.TableTypeTable, got)
 }
 ```
 
@@ -366,38 +373,14 @@ type system. Key considerations:
   `LowCardinality(T)` (ClickHouse). Your type mapping function must unwrap
   these to determine the underlying kind.
 - **Parameterized types**: Types like `Decimal(18,4)`, `FixedString(255)`, or
-  `VARCHAR(100)` need prefix matching, not exact string comparison.
+  `VARCHAR(100)` must be matched by their base name. ClickHouse parses its native
+  type expression to find that name and report any supported parameters.
 - **Unrecognized types**: return `kind.Unknown` and log a warning naming the
   type and column. Eight of the nine SQL drivers return `kind.Unknown` (DuckDB
   without the warning); ClickHouse is the exception, falling back to `kind.Text`
   because its unrecognized types are usually composites it serializes as text
   anyway. Prefer `kind.Unknown`: it tells the rest of `sq` that the kind was not
   resolved, whereas `kind.Text` asserts something that may be wrong.
-
-Example pattern for handling wrapped types (simplified from ClickHouse's
-`baseTypeFromClickHouseType` and `kindFromClickHouseType`):
-
-```go
-func kindFromDBTypeName(log *slog.Logger, colName, dbType string) kind.Kind {
-    // Strip the wrappers: LowCardinality(Nullable(String)) -> String.
-    for _, wrapper := range []string{"LowCardinality(", "Nullable("} {
-        if strings.HasPrefix(dbType, wrapper) {
-            dbType = strings.TrimSuffix(strings.TrimPrefix(dbType, wrapper), ")")
-        }
-    }
-
-    switch {
-    case dbType == "String", strings.HasPrefix(dbType, "FixedString"):
-        return kind.Text
-    case strings.HasPrefix(dbType, "Int"), strings.HasPrefix(dbType, "UInt"):
-        return kind.Int
-    // ... etc
-    default:
-        log.Warn("Unknown database column type", "column", colName, "type", dbType)
-        return kind.Unknown
-    }
-}
-```
 
 #### Column-type tests
 
