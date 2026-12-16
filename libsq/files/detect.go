@@ -34,7 +34,8 @@ import (
 type TypeDetectFunc func(ctx context.Context, newRdrFn NewReaderFunc) (
 	detected drivertype.Type, score float32, err error)
 
-// AddDriverDetectors adds driver type detectors.
+// AddDriverDetectors adds driver type detectors. If detectors tie for the
+// highest score, the first registered detector wins.
 func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -155,7 +156,9 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 		score float32
 	}
 
-	resultCh := make(chan result, len(fs.detectFns))
+	// Each detector writes only to its own slot, so that ties can be broken
+	// by detectFns order rather than by goroutine completion order.
+	results := make([]result, len(fs.detectFns))
 
 	select {
 	case <-ctx.Done():
@@ -164,7 +167,7 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	}
 
 	g, gCtx := errgroup.WithContext(ctx)
-	for _, detectFn := range fs.detectFns {
+	for i, detectFn := range fs.detectFns {
 		g.Go(func() error {
 			select {
 			case <-gCtx.Done():
@@ -178,7 +181,7 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 			}
 
 			if gScore > 0 {
-				resultCh <- result{typ: gTyp, score: gScore}
+				results[i] = result{typ: gTyp, score: gScore}
 			}
 			return nil
 		})
@@ -202,10 +205,11 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 		}
 		return drivertype.None, false, err
 	}
-	close(resultCh)
 
+	// On a tie, the first detector in detectFns wins, because only a
+	// strictly higher score replaces the current best.
 	var highestScore float32
-	for res := range resultCh {
+	for _, res := range results {
 		if res.score > highestScore {
 			highestScore = res.score
 			typ = res.typ
