@@ -41,7 +41,9 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 
 	listed := tableListingPair(cfg, src1, table1, src2, table2)
 	concurrency := cfg.Concurrency
-	if elems.Data {
+	// The data differ uses one connection per side. With separate pools,
+	// keep the configured concurrency so a data error can cancel a schema lookup.
+	if elems.Data && src1.Handle == src2.Handle {
 		if concurrency, err = dataConcurrency(concurrency, cfg.Run.Grips.IsSQLSource, src1, src2); err != nil {
 			// With one available connection, only a one-sided diff can stream.
 			// Confirm the missing side before starting the other side's query.

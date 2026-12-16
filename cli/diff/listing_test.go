@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/tuning"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -312,13 +313,23 @@ func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
 // fetch is interrupted, and the diff returns the failure, rather than waiting
 // for the fetch, or reporting the interrupted fetch as the error. See #1563.
 //
-// With --all, the schema and data differs run concurrently. The left source
-// has no table v, so the schema differ fetches the left source's table names,
-// which stalls until the fetch's context is canceled. The right source's v is
-// a SQLite view whose second row fails with an integer overflow: reading its
-// metadata succeeds, but its data query fails at once, which cancels the diff.
+// With --all, the schema and data differs run concurrently. The schema
+// differ can fetch the left source's table names, which stalls until its
+// context is canceled. The right source's v is a SQLite view whose second
+// row fails with an integer overflow and cancels the diff.
 func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
-	const stall = 10 * time.Second
+	t.Run("missing_table", func(t *testing.T) {
+		testExecTableDiffInterruptedListing(t, "v", 0)
+	})
+	t.Run("peer_with_one_connection", func(t *testing.T) {
+		// sqlite_schema is queryable without table metadata of its own, so
+		// the schema differ must fall back to listing the tables.
+		testExecTableDiffInterruptedListing(t, "sqlite_schema", 1)
+	})
+}
+
+func testExecTableDiffInterruptedListing(t *testing.T, leftTable string, rightMaxOpen int) {
+	t.Helper()
 
 	dir := tu.TempDir(t)
 	th := testh.New(t)
@@ -340,8 +351,9 @@ func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
 		"INSERT INTO t VALUES (1), (2)",
 		"CREATE VIEW v AS SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM t",
 	)
+	srcB.Options = options.Options{driver.OptConnMaxOpen.Key(): rightMaxOpen}
 
-	ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
 	defer cancel()
 
 	ru := th.Run()
@@ -363,21 +375,15 @@ func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
 
 	diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
 		if handle == srcA.Handle {
-			select {
-			case <-ctx.Done():
-				return nil, errz.Err(context.Cause(ctx))
-			case <-time.After(stall):
-			}
+			<-ctx.Done()
+			return nil, errz.Err(context.Cause(ctx))
 		}
 		return ru.MDCache.TableNames(ctx, handle)
 	})
 
-	start := time.Now()
-	_, err := diff.ExecTableDiff(ctx, cfg, srcA, "v", srcB, "v")
-	elapsed := time.Since(start)
+	_, err := diff.ExecTableDiff(ctx, cfg, srcA, leftTable, srcB, "v")
 	require.NoError(t, ctx.Err(), "diff must complete, not block")
 	require.Error(t, err)
-	require.Less(t, elapsed, stall/2, "the diff must not wait for the stalled fetch")
 	require.Contains(t, err.Error(), "integer overflow")
 	require.NotContains(t, err.Error(), "listing the tables")
 	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)

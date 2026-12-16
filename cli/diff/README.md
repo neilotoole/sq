@@ -463,13 +463,14 @@ Changes to this package must preserve these:
 - **Data diffs stay within the sources' connection limits.** Each table data diff holds one
   connection on each side until it finishes, so table diffs that each hold one connection, and
   wait for another, can use up a source's `conn.max-open` and wait forever
-  ([#1610](https://github.com/neilotoole/sq/issues/1610)). So `ExecSourceDiff` and `ExecTableDiff`
-  pass `diffdoc.Execute` the concurrency from `dataConcurrency`, which caps it at the lowest
-  `conn.max-open` above 0 of the SQL database sources, or half that when both sides are the same
-  source. A new path that runs data differs must do the same, and a table data diff mustn't take a
-  second connection on either side. With one connection for both sides, `ExecSourceDiff` checks
-  the limit when it has tables to compare. `ExecTableDiff` probes for a missing table before
-  starting the data diff so it can stream the other side with the available connection.
+  ([#1610](https://github.com/neilotoole/sq/issues/1610)). `ExecSourceDiff` caps concurrency at the
+  lowest positive `conn.max-open` of the SQL database sources, or half that when both sides are
+  the same source. `ExecTableDiff` applies the cap when both sides share a pool. With separate
+  pools, it keeps the configured concurrency so a data query error can cancel a schema lookup.
+  With one connection for both sides, `ExecSourceDiff` checks the limit when it has tables to
+  compare. `ExecTableDiff` probes for a missing table before starting the data diff so it can
+  stream the other side with the available connection. A table data diff can hold one connection
+  per side at a time.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI runs the race detector on master merges and nightly,
