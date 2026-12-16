@@ -629,10 +629,10 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 		return rows, nil
 	}
 
-	if rc := query.rc; rc != nil && rc.Renderer.QueryError != nil {
-		err = rc.Renderer.QueryError(rc, query.text, err)
-	}
 	handle := grip.Source().Handle
+	if rc := query.rc; rc != nil && rc.Renderer.QueryError != nil {
+		err = rc.Renderer.QueryError(rc, handle, query.text, err)
+	}
 	if query.hideSQL {
 		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
 	} else {

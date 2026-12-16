@@ -346,6 +346,23 @@ GROUP BY "customer_id" HAVING sum("amount") > 180 AND sum("amount") < 195
 ORDER BY "customer_id"
 ```
 
+#### Oracle before 23ai
+
+On older Oracle versions, `group_by` and `having` can't refer to an alias defined in the
+same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
+```
+
+For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
+subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
+outer query. This uses the query's one allowed row range.
+
+```shell
+$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
+```
+
 ### `order_by`
 
 Use `order_by` to sort results.

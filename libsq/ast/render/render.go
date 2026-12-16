@@ -100,11 +100,12 @@ type Context struct {
 	Dialect dialect.Dialect
 }
 
-// GroupAlias pairs a quoted result alias with the rendered GROUP BY or
-// HAVING clause that names it in the same SELECT.
+// GroupAlias identifies a possible reference to a quoted SELECT alias
+// within the byte range [Start, End) of a GROUP BY or HAVING clause.
 type GroupAlias struct {
 	Identifier string
-	Clause     string
+	Clause     string // "GROUP BY" or "HAVING".
+	Start, End int
 }
 
 // SubqueryCols describes the columns of a subquery that a query reads from.
@@ -425,11 +426,13 @@ func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
 	return name, true, nil
 }
 
+const fromSubqueryPrefix = "FROM ("
+
 // FromSubquery renders a FROM clause that reads from rc.Subquery, aliased
 // as alias. The alias is rendered without AS: Oracle rejects AS before a
 // table alias.
 func FromSubquery(rc *Context, alias string) string {
-	return "FROM (" + rc.Subquery + ") " + rc.Dialect.Enquote(alias)
+	return fromSubqueryPrefix + rc.Subquery + ") " + rc.Dialect.Enquote(alias)
 }
 
 // Renderer is a set of functions for rendering ast elements into SQL.
@@ -519,7 +522,7 @@ type Renderer struct {
 
 	// QueryError can add context to a database error starting the rendered
 	// SLQ query. It must preserve the original error and keep SQL private.
-	QueryError func(rc *Context, sql string, err error) error
+	QueryError func(rc *Context, handle, sql string, err error) error
 
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
@@ -599,6 +602,11 @@ type Fragments struct {
 	Having   string
 	OrderBy  string
 	Range    string
+
+	// Quoted SELECT aliases that may be referenced by each clause.
+	// Only used for QueryError diagnostics.
+	GroupByAliases, HavingAliases []string
+
 	// PreExecStmts are statements that are executed before the query.
 	// These can be used for edge-case behavior, such as setting up
 	// variables in the session.
@@ -613,7 +621,7 @@ type Fragments struct {
 }
 
 // doRender renders the supplied fragments into a SQL query.
-func doRender(_ *Context, f *Fragments) (string, error) {
+func doRender(rc *Context, f *Fragments) (string, error) {
 	sb := strings.Builder{}
 
 	sb.WriteString("SELECT")
@@ -633,6 +641,14 @@ func doRender(_ *Context, f *Fragments) (string, error) {
 
 	if f.From != "" {
 		sb.WriteRune(sp)
+		// Inner SELECTs render first. Shift their clause offsets to their
+		// position inside this SELECT's FROM, including any trailing joins.
+		if rc != nil && strings.HasPrefix(f.From, fromSubqueryPrefix) {
+			for i := range rc.GroupAliases {
+				rc.GroupAliases[i].Start += sb.Len() + len(fromSubqueryPrefix)
+				rc.GroupAliases[i].End += sb.Len() + len(fromSubqueryPrefix)
+			}
+		}
 		sb.WriteString(f.From)
 	}
 
@@ -643,11 +659,21 @@ func doRender(_ *Context, f *Fragments) (string, error) {
 
 	if f.GroupBy != "" {
 		sb.WriteRune(sp)
+		for _, id := range f.GroupByAliases {
+			rc.GroupAliases = append(rc.GroupAliases, GroupAlias{
+				Identifier: id, Clause: "GROUP BY", Start: sb.Len(), End: sb.Len() + len(f.GroupBy),
+			})
+		}
 		sb.WriteString(f.GroupBy)
 	}
 
 	if f.Having != "" {
 		sb.WriteRune(sp)
+		for _, id := range f.HavingAliases {
+			rc.GroupAliases = append(rc.GroupAliases, GroupAlias{
+				Identifier: id, Clause: "HAVING", Start: sb.Len(), End: sb.Len() + len(f.Having),
+			})
+		}
 		sb.WriteString(f.Having)
 	}
 

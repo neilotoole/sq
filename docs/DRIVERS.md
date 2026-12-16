@@ -559,6 +559,12 @@ These are optional, and only some drivers need them:
   ([#769](https://github.com/neilotoole/sq/issues/769)). rqlite implements it.
 - **`errz.WithHuman`**: gives an error a one-line message that the CLI shows instead of the full
   error chain ([#772](https://github.com/neilotoole/sq/issues/772)). rqlite uses it.
+- **[`driver.FeatureUnavailableError`](../libsq/driver/feature.go)**: when the driver knows why a
+  feature is unavailable, return this error via `errz.Err`. Include the source handle, any known
+  server version and the original error, if any. Use `errz.WithHuman` on the cause only for details
+  safe to show to the user. Callers can test `errors.Is(err, errors.ErrUnsupported)` or inspect the
+  reason with `errors.As`. Oracle uses `Renderer.QueryError` to check the server version and the
+  position of an invalid identifier in rendered SLQ. The Oracle error code alone is ambiguous.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.FunctionResultKinds`**, with the `hints` argument of `SQLDriver.RecordMeta`: pins

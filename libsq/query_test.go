@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -251,9 +252,9 @@ type queryTestCase struct {
 	// unless wantErrBelowMinVersion is set. MariaDB reports its own version.
 	minDBVersion map[drivertype.Type]string
 
-	// wantErrBelowMinVersion lists required substrings of the execution
-	// error on servers older than minDBVersion.
-	wantErrBelowMinVersion []string
+	// wantErrBelowMinVersion checks a version-specific feature error
+	// on servers older than minDBVersion.
+	wantErrBelowMinVersion func(*testing.T, *driver.FeatureUnavailableError)
 
 	// skipExec indicates that the resulting query should not be executed.
 	// Some SLQ inputs we wantSQL to test don't actually have corresponding
@@ -287,15 +288,19 @@ func checkQueryResult(t *testing.T, th *testh.Helper, tc queryTestCase, src *sou
 	t.Helper()
 	minVer, ok := tc.minDBVersion[src.Type]
 	older := ok && !th.DBSemverAtLeast(src.Handle, minVer)
-	if older && len(tc.wantErrBelowMinVersion) == 0 {
+	if older && tc.wantErrBelowMinVersion == nil {
 		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type, minVer)
 	}
 
 	sink, err := th.QuerySLQ(in, tc.args)
 	if older {
-		for _, part := range tc.wantErrBelowMinVersion {
-			require.ErrorContains(t, err, part)
-		}
+		var fe *driver.FeatureUnavailableError
+		require.ErrorAs(t, err, &fe)
+		require.Equal(t, driver.ReasonVersion, fe.Reason)
+		require.Equal(t, src.Handle, fe.Handle)
+		require.Equal(t, src.Type, fe.Driver)
+		require.Equal(t, minVer, fe.MinDBSemver)
+		tc.wantErrBelowMinVersion(t, fe)
 		return
 	}
 	require.NoError(t, err)

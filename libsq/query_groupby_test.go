@@ -1,6 +1,7 @@
 package libsq_test
 
 import (
+	"errors"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/drivers/oracle/orshared"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -17,9 +19,9 @@ func TestOracleGroupAliasHint(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.Ora)
 	query := src.Handle + ".payment | .customer_id, count:n | group_by(.customer_id) | "
-	var human errz.HumanReadable
+	var fe *driver.FeatureUnavailableError
 
-	// The suggested workaround keeps the filter before the range.
+	// Repeating the aggregate keeps the filter before the range.
 	sink, err := th.QuerySLQ(query+"having(_count(*) > 40) | order_by(.customer_id) | .[0:3] | .customer_id", nil)
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 3)
@@ -27,29 +29,71 @@ func TestOracleGroupAliasHint(t *testing.T) {
 		assertSinkCellString(i, 0, id)(t, sink)
 	}
 
-	_, err = th.QuerySLQ(query+"having(.missing > 40)", nil)
-	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
-	require.NotErrorAs(t, err, &human)
+	// Project a computed key into a subquery, then group on its column.
+	computed := src.Handle + ".payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)"
+	sink, err = th.QuerySLQ(computed+" | order_by(.k)", nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 24)
+	assertSinkCellString(0, 1, "15")(t, sink)
+
+	for _, q := range []string{
+		query + "having(.missing > 40)",
+		src.Handle + ".payment | count:staff_id | group_by(.staff_id) | having(.staff_id > 0 && .staff_id.missing > 10)",
+	} {
+		_, err = th.QuerySLQ(q, nil)
+		require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier), "%s: %v", q, err)
+		require.NotErrorAs(t, err, &fe, q)
+	}
 
 	if th.DBSemverAtLeast(src.Handle, "v23.0.0") {
 		return
 	}
 
+	// A known aggregate takes an input column. On 26ai Oracle instead
+	// reports a nested aggregate, ORA-00935.
+	_, err = th.QuerySLQ(query+"having(sum(.n) > 40)", nil)
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
+	require.NotErrorAs(t, err, &fe)
+
 	// Keep the driver error available and don't include bound values.
+	version, err := th.Open(src).DBSemver(th.Context)
+	require.NoError(t, err)
 	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]string{"limit": "123456789"})
 	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
-	require.ErrorAs(t, err, &human)
-	require.Contains(t, human.HumanError(), `ORA-00904: "N"`)
-	require.Contains(t, human.HumanError(), "having(_count(*) > 40)")
-	require.Contains(t, human.HumanError(), "issues/1913")
-	require.NotContains(t, human.HumanError(), "123456789")
+	require.ErrorIs(t, err, errors.ErrUnsupported)
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, "Oracle", fe.DBMS)
+	require.Equal(t, version, fe.DBSemver)
+	require.Equal(t, "v23.0.0", fe.MinDBSemver)
+	msg := errz.HumanMessage(err)
+	require.Contains(t, msg, src.Handle)
+	require.Contains(t, msg, `ORA-00904: "N"`)
+	require.Contains(t, msg, "SELECT aliases in HAVING: requires Oracle 23.0.0 or later")
+	require.NotContains(t, msg, "123456789")
 	require.NotContains(t, err.Error(), "123456789")
 
-	// The same error in raw SQL doesn't call for an SLQ suggestion.
+	for _, q := range []string{
+		query + "having(.N > 40)",
+		query + "having(_abs(.n) > 40)",
+		src.Handle + `.payment | .customer_id, count:n, "HAVING \"N\" > 40":txt | group_by(.customer_id) | having(.n > 40)`,
+		src.Handle + ".payment | 1:g, 2:G, count:n | group_by(.g) | having(.n > 40)",
+	} {
+		_, err = th.QuerySLQ(q, nil)
+		require.ErrorAs(t, err, &fe, q)
+		require.Equal(t, "SELECT aliases in HAVING", fe.Feature, q)
+	}
+
+	_, err = th.QuerySLQ(src.Handle+".payment | .amount + .staff_id:k, count:n | group_by(.k)", nil)
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, "SELECT aliases in GROUP BY", fe.Feature)
+	require.NotContains(t, fe.HumanError(), "group_by(")
+	require.NotContains(t, fe.HumanError(), "https://")
+
+	// Raw SQL doesn't pass through the SLQ renderer.
 	_, err = th.QuerySQL(src, th.OpenDB(src),
 		`SELECT customer_id, count(*) AS n FROM payment GROUP BY customer_id HAVING "N" > 40`)
 	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
-	require.NotErrorAs(t, err, &human)
+	require.NotErrorAs(t, err, &fe)
 }
 
 //nolint:exhaustive,lll

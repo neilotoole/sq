@@ -626,9 +626,8 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 		sc.PreferAliases = false
 		defer func() { sc.PreferAliases = prefer }()
 	}
-	sql, err := p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
-	p.recordGroupAliases(qm, qm.GroupBy, sql)
-	return sql, err
+	p.rc.Fragments.GroupByAliases = p.groupAliases(qm, qm.GroupBy, isInner)
+	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
 }
 
 // renderHaving renders qm's HAVING. Its names are resolved as those of the
@@ -646,31 +645,73 @@ func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
 		sc.PreferAliases = false
 		defer func() { sc.PreferAliases = prefer }()
 	}
-	sql, err := p.rc.Renderer.Having(p.rc, qm.Having)
-	p.recordGroupAliases(qm, qm.Having, sql)
-	return sql, err
+	p.rc.Fragments.HavingAliases = p.groupAliases(qm, qm.Having, isInner)
+	return p.rc.Renderer.Having(p.rc, qm.Having)
 }
 
-// recordGroupAliases keeps possible alias references for error reporting.
-// The database decides whether a bare name actually binds to an input.
-func (p *pipeline) recordGroupAliases(qm *queryModel, node ast.Node, clause string) {
+// groupAliases collects possible alias references for error reporting only.
+// Unlike bareSelectors it includes scalar function arguments, but aggregate
+// arguments still refer to input rows. If the same name occurs in both
+// contexts we can't safely classify it from the clause alone.
+func (p *pipeline) groupAliases(qm *queryModel, node ast.Node, isInner bool) []string {
 	rc := p.rc
-	if rc.Renderer.QueryError == nil || clause == "" {
-		return
+	if rc.Renderer.QueryError == nil {
+		return nil
 	}
-	for _, sel := range bareSelectors(node) {
-		name := sel.ColName()
-		id := rc.Dialect.Enquote(name)
-		if ref, ok := rc.ColRefs[name]; ok && ref != id {
+	quote := rc.Dialect.Enquote
+	var renamed map[int]string
+	if isInner {
+		renamed = qm.renamedResultCols()
+	}
+	candidates := make(map[string]bool)
+	for i, col := range qm.Cols {
+		if col.Alias() == "" {
 			continue
 		}
-		for _, col := range qm.Cols {
-			if col.Alias() == name && selectorColName(col) != name && strings.Contains(clause, id) {
-				rc.GroupAliases = append(rc.GroupAliases, render.GroupAlias{Identifier: id, Clause: clause})
-				break
-			}
+		name := col.Alias()
+		if alias, ok := renamed[i]; ok {
+			name = alias
+		}
+		if id := quote(name); id != quote(selectorColName(col)) {
+			candidates[id] = false
 		}
 	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	var visit func(ast.Node, bool, bool)
+	visit = func(n ast.Node, inFunc, aggregate bool) {
+		switch n := n.(type) {
+		case *ast.FuncNode:
+			inFunc = true
+			aggregate = aggregate || n.IsAggregate()
+		case *ast.ColSelectorNode:
+			id := quote(n.ColName())
+			// A resolved reference can expand to an expression, a
+			// qualified column or nothing. Function arguments ignore it.
+			if ref, ok := rc.ColRefs[n.ColName()]; ok && !inFunc && ref != id {
+				return
+			}
+			if aggregate {
+				delete(candidates, id)
+			} else if _, ok := candidates[id]; ok {
+				candidates[id] = true
+			}
+			return
+		}
+		for _, child := range n.Children() {
+			visit(child, inFunc, aggregate)
+		}
+	}
+	visit(node, false, false)
+	var ids []string
+	for id, used := range candidates {
+		if used {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // subqueryScope returns a description of the columns of qm.Inner, the
