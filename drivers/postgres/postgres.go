@@ -909,7 +909,7 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
 	poolCfg, err := pgxpool.ParseConfig(src.Location)
 	if err != nil {
-		return nil, errw(err)
+		return nil, configParseError(err)
 	}
 
 	if src.Catalog != "" && src.Catalog != poolCfg.ConnConfig.Database {
@@ -922,14 +922,14 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		// persisted back to config)?
 		var u *dburl.URL
 		if u, err = dburl.Parse(src.Location); err != nil {
-			return nil, errw(err)
+			return nil, configParseError(err)
 		}
 
 		u.Path = src.Catalog
 		connStr := u.String()
 		poolCfg, err = pgxpool.ParseConfig(connStr)
 		if err != nil {
-			return nil, errw(err)
+			return nil, configParseError(err)
 		}
 	}
 
@@ -943,7 +943,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		if srcTimeout > 0 || poolCfg.ConnConfig.ConnectTimeout != srcTimeout {
 			var u *dburl.URL
 			if u, err = dburl.Parse(poolCfg.ConnString()); err != nil {
-				return nil, errw(err)
+				return nil, configParseError(err)
 			}
 
 			q := u.Query()
@@ -951,7 +951,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 			u.RawQuery = q.Encode()
 			poolCfg, err = pgxpool.ParseConfig(u.String())
 			if err != nil {
-				return nil, errw(err)
+				return nil, configParseError(err)
 			}
 		}
 	}
