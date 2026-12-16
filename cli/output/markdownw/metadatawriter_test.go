@@ -849,6 +849,12 @@ func TestMetadataWriter_tocAnchorUnicode(t *testing.T) {
 			tables:  []string{"Ⓔ٢Ⅳ"},
 			wantTOC: "[`Ⓔ٢Ⅳ`](#ⓔ٢ⅳ)",
 		},
+		{
+			name:   "join controls keep anchors distinct",
+			tables: []string{"orders", "Order\u200Cs", "Order\u200Ds"},
+			wantTOC: "[`Order\u200Cs`](#order\u200Cs) · [`Order\u200Ds`](#order\u200Ds) · " +
+				"[`orders`](#orders)",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -191,8 +191,8 @@ func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table, anchors []strin
 // mdAnchor returns the anchor GitHub generates for a heading, given the
 // text the heading shows (for a table, see oneLine and codeSpanText), before
 // GitHub numbers repeated anchors (see headingSlugger). It keeps alphabetic
-// characters, marks, decimal digits, connector punctuation, and hyphens,
-// and turns spaces into hyphens.
+// characters, marks, decimal digits, connector punctuation, join controls,
+// and hyphens. It turns spaces into hyphens.
 func mdAnchor(text string) string {
 	// GitHub uses context-independent lowercase mappings. This preserves the
 	// combining dot in lowercase İ and maps Σ to σ even at the end of a word.
@@ -201,7 +201,7 @@ func mdAnchor(text string) string {
 	for _, r := range lower.String(text) {
 		switch {
 		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsDigit(r),
-			unicode.In(r, unicode.Nl, unicode.Other_Alphabetic, unicode.Pc), r == '-':
+			unicode.In(r, unicode.Nl, unicode.Other_Alphabetic, unicode.Pc, unicode.Join_Control), r == '-':
 			b.WriteRune(r)
 		case r == ' ':
 			b.WriteByte('-')
