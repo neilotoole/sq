@@ -821,6 +821,10 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   values to the log in rendered SQL. Log entries for these queries now omit the rendered SQL and
   command error details. If a query fails to start, sq still prints the driver error to stderr
   but no longer appends the rendered SQL. `--render-sql` still prints the complete SQL.
+- [#1764]: Fixed intermittent CSV detection for piped TSV data containing commas, such as
+  addresses. When CSV and TSV look equally likely, sq checks more rows and prefers the delimiter
+  with a consistent column count. If the scores still tie, it always chooses CSV.
+  (🫡: [@JuanMCanchala](https://github.com/JuanMCanchala))
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2745,6 +2749,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
+[#1764]: https://github.com/neilotoole/sq/issues/1764
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
 [#1777]: https://github.com/neilotoole/sq/issues/1777

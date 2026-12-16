@@ -651,7 +651,9 @@ Key considerations:
   with magic bytes (as XLSX has) can be far more decisive than CSV, which has to guess from
   structure. See [`csv/detect_type.go`](../drivers/csv/detect_type.go). Register the detectors
   with `Files.AddDriverDetectors` next to the provider, in both `FinishRunInit` and the test
-  harness's `Helper.init` in [`testh.go`](../testh/testh.go).
+  harness's `Helper.init` in [`testh.go`](../testh/testh.go). The CSV driver registers one
+  detector for both delimiters so it can compare a larger sample when its initial scores tie
+  at high confidence.
 - **Column kind detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
   Types are detected from a sample of the data (`ingest.sample-size` rows), so
