@@ -321,7 +321,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)
-	ru.Files.AddDriverDetectors(csv.DetectCSV, csv.DetectTSV)
+	ru.Files.AddDriverDetectors(csv.DetectCSVOrTSV)
 
 	jsonp := &json.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.JSON, jsonp)

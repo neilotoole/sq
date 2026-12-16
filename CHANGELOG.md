@@ -224,6 +224,17 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1792]: Fixed opening a configured scratch database whose location contains a secret
+  placeholder such as `${env:SCRATCH_DSN}`. (🫡: [@MentalOfCrow](https://github.com/MentalOfCrow))
+- [#1507]: Fixed hostname resolution in Homebrew builds of `sq` on macOS and Linux. On macOS,
+  `sq` now honors per-domain DNS settings, such as those used by VPNs. On Linux, `sq` can use
+  Name Service Switch (NSS) modules that glibc can load. Homebrew removed the `netgo` build tag in
+  [Homebrew/homebrew-core#332313](https://github.com/Homebrew/homebrew-core/pull/332313).
+  To get the fix on an existing `0.56.1` installation, run `brew update` followed by
+  `brew reinstall sq` to install the rebuilt bottle.
+- [#1963]: [`sq ls`](https://sq.io/docs/cmd/ls) now keeps quoted connection fields containing
+  slashes or escaped quotes and masks credentials in embedded connection strings. On Windows,
+  short locations also keep the server name in SQL Server instances such as `db\SQLEXPRESS`.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
@@ -237,12 +248,17 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   escapes.
 - [#1859]: sq now masks passwords containing slashes in MySQL DSNs. Redacting a location no
   longer reads files when given a relative path.
+- [#1561]: PostgreSQL connection string parse errors no longer show part of a password
+  containing an unescaped `@`.
 - [#1561]: Fixed redaction of resolved connection strings in PostgreSQL and SQL Server debug
   logs and in [`sq diff --overview`](https://sq.io/docs/diff).
 - [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously
   worked with `NO_BACKSLASH_ESCAPES` can now fail with error 1064 (see [#1915]).
+- [#1814]: Getting the size of a remote source could hang when the download's only reader had
+  closed before the download finished. It now fails at once, since no reader is left to finish
+  the download. (🫡: [@jaden2dev](https://github.com/jaden2dev))
 - [#1893]: Restored source and schema suggestions after `--arg NAME VALUE`,
   including when the value began with a dash. Fixed command routing for grouped
   short flags such as `-Mo out`. [`sq help`](https://sq.io/docs/cmd/help) accepted
@@ -267,6 +283,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   query reads. Before, it applied to the active source, and the query silently read the other
   source's default schema. If such a query reads more than one source, the flag is rejected
   as ambiguous.
+- [#1828]: When a download of a remote source was canceled, a response that arrived after the
+  cancellation could be reported as a success if the HTTP header timer hadn't fired yet. `sq` now
+  discards such a response and returns the cancellation's cause.
 - [#1834]: Shell completion failed when a global flag came before the command, as in
   `sq --config ~/.config/sq-work inspect @<TAB>`, which offered no completions. With only global
   flags before it, `sq --config ~/.config/sq-work <TAB>` now offers command names, as `sq <TAB>`
@@ -788,6 +807,7 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   including cookies. Those entries now show only the URL's scheme, host and port, and mask cookies
   and URL-valued headers. The errors shown when a download fails, or when `sq` can't determine the
   file's type, show the URL the same way.
+  (🫡: [@iefken](https://github.com/iefken))
 - [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
   location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
   resolves the reference first, as the other commands do.
@@ -801,6 +821,10 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   values to the log in rendered SQL. Log entries for these queries now omit the rendered SQL and
   command error details. If a query fails to start, sq still prints the driver error to stderr
   but no longer appends the rendered SQL. `--render-sql` still prints the complete SQL.
+- [#1764]: Fixed intermittent CSV detection for piped TSV data containing commas, such as
+  addresses. When CSV and TSV look equally likely, sq checks more rows and prefers the delimiter
+  with a consistent column count. If the scores still tie, it always chooses CSV.
+  (🫡: [@JuanMCanchala](https://github.com/JuanMCanchala))
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2676,6 +2700,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1503]: https://github.com/neilotoole/sq/issues/1503
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
+[#1507]: https://github.com/neilotoole/sq/issues/1507
 [#1514]: https://github.com/neilotoole/sq/issues/1514
 [#1518]: https://github.com/neilotoole/sq/issues/1518
 [#1534]: https://github.com/neilotoole/sq/issues/1534
@@ -2724,6 +2749,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
+[#1764]: https://github.com/neilotoole/sq/issues/1764
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
 [#1777]: https://github.com/neilotoole/sq/issues/1777
@@ -2732,13 +2758,16 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1790]: https://github.com/neilotoole/sq/issues/1790
 [#1791]: https://github.com/neilotoole/sq/issues/1791
+[#1792]: https://github.com/neilotoole/sq/issues/1792
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
+[#1814]: https://github.com/neilotoole/sq/issues/1814
 [#1815]: https://github.com/neilotoole/sq/pull/1815
 [#1816]: https://github.com/neilotoole/sq/issues/1816
 [#1825]: https://github.com/neilotoole/sq/issues/1825
 [#1826]: https://github.com/neilotoole/sq/issues/1826
+[#1828]: https://github.com/neilotoole/sq/issues/1828
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1832]: https://github.com/neilotoole/sq/issues/1832
 [#1834]: https://github.com/neilotoole/sq/issues/1834
@@ -2752,6 +2781,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1915]: https://github.com/neilotoole/sq/issues/1915
 [#1918]: https://github.com/neilotoole/sq/pull/1918
+[#1963]: https://github.com/neilotoole/sq/issues/1963
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

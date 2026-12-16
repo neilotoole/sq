@@ -56,7 +56,7 @@ func Test_isCSV(t *testing.T) {
 			cr := csv.NewReader(&crFilterReader{r: strings.NewReader(tc.input)})
 			cr.Comma = tc.delim
 
-			got := isCSV(context.Background(), cr)
+			got := isCSV(context.Background(), cr, initialSampleRows)
 			require.Equal(t, tc.want, got)
 		})
 	}
@@ -185,10 +185,37 @@ func TestDetectType_BOM(t *testing.T) {
 				return io.NopCloser(strings.NewReader(tc.input)), nil
 			}
 
-			gotType, gotScore, err := detectType(context.Background(), tc.typ, newRdrFn)
+			gotType, gotScore, err := detectType(context.Background(), tc.typ, newRdrFn, initialSampleRows)
 			require.NoError(t, err)
 			require.Equal(t, tc.typ, gotType)
 			require.Equal(t, scoreYes, gotScore)
 		})
 	}
+}
+
+// TestDetectType_TSVWithCommas verifies that a TSV whose values contain
+// commas is detected as TSV, not CSV (#1764). Comma splits the header into
+// one field and the data rows into three, which must score below the
+// consistent three fields per row that tab gives.
+func TestDetectType_TSVWithCommas(t *testing.T) {
+	t.Parallel()
+
+	const input = "street\tcity\tzip\n" +
+		"1 Main St, Apt 2\tSpringfield, IL\t62701\n" +
+		"5 Oak Ave, Unit 3\tPortland, OR\t97201\n" +
+		"9 Elm Rd, Suite 4\tAustin, TX\t73301\n"
+
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+
+	ctx := context.Background()
+	_, csvScore, err := DetectCSV(ctx, newRdrFn)
+	require.NoError(t, err)
+	gotType, tsvScore, err := DetectTSV(ctx, newRdrFn)
+	require.NoError(t, err)
+
+	require.Equal(t, drivertype.TSV, gotType)
+	require.Equal(t, scoreYes, tsvScore)
+	require.Less(t, csvScore, tsvScore, "CSV must score below TSV")
 }
