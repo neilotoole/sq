@@ -3,7 +3,6 @@ package oracle
 import (
 	"errors"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -11,6 +10,7 @@ import (
 	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/drivers/oracle/orshared"
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -70,12 +70,21 @@ func groupAliasAt(sql string, pos int, clause render.GroupClause) bool {
 		start, end := span[0], span[1]
 		token := sql[start:end]
 		if start == pos {
-			if !slices.Contains(clause.Aliases, token) || start > 0 && sql[start-1] == '.' ||
+			col := clause.Aliases[token]
+			if col == nil || start > 0 && sql[start-1] == '.' ||
 				end < len(sql) && sql[end] == '.' {
 				return false
 			}
+			// Window expressions are invalid in both clauses. GROUP BY
+			// also rejects aggregates, including native ones such as STDDEV.
+			if ast.HasFunc(col, func(fn *ast.FuncNode) bool {
+				return strings.EqualFold(fn.FuncName(), ast.FuncNameRowNum) ||
+					clause.Name == "GROUP BY" && !scalarCall(fn.FuncName())
+			}) {
+				return false
+			}
 			if clause.Name == "GROUP BY" {
-				// Oracle only accepts a standalone alias as a grouping key.
+				// Limit the diagnostic to standalone grouping keys.
 				return len(calls) == 0 && (start == len("GROUP BY ") || strings.HasSuffix(sql[:start], ", ")) &&
 					(end == len(sql) || strings.HasPrefix(sql[end:], ", "))
 			}
@@ -102,8 +111,8 @@ func groupAliasAt(sql string, pos int, clause render.GroupClause) bool {
 	return false
 }
 
-// scalarCall permits grouping parentheses and known scalar calls in
-// HAVING. Unknown functions may be native or user-defined aggregates.
+// scalarCall permits grouping parentheses and known scalar calls.
+// Unknown functions may be native or user-defined aggregates.
 func scalarCall(name string) bool {
 	switch strings.ToLower(name) {
 	case "", "abs", "ceil", "floor", "round", "trunc", "mod", "power", "sqrt", "sign",

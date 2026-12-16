@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 )
 
@@ -30,7 +31,10 @@ func TestGroupAliasAt(t *testing.T) {
 	} {
 		before, after, found := strings.Cut(tc.sql, "@")
 		require.True(t, found)
-		clause := render.GroupClause{Name: "HAVING", Aliases: []string{`"K"`}}
+		clause := render.GroupClause{
+			Name:    "HAVING",
+			Aliases: map[string]ast.ResultColumn{`"K"`: &ast.ExprElementNode{}},
+		}
 		if strings.HasPrefix(before, "GROUP BY") {
 			clause.Name = "GROUP BY"
 		}

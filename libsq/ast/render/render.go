@@ -101,10 +101,11 @@ type Context struct {
 }
 
 // GroupClause records the byte range [Start, End) of a rendered clause
-// and the quoted aliases projected by that SELECT.
+// and the projection of that SELECT. Aliases maps final quoted names to
+// result columns. A nil entry means the name is ambiguous or isn't an alias.
 type GroupClause struct {
+	Aliases    map[string]ast.ResultColumn
 	Name       string // "GROUP BY" or "HAVING".
-	Aliases    []string
 	Start, End int
 }
 
@@ -606,8 +607,8 @@ type Fragments struct {
 	OrderBy  string
 	Range    string
 
-	// selectAliases holds the quoted SELECT aliases for QueryError.
-	selectAliases []string
+	// selectAliases supplies GroupClause.Aliases for QueryError.
+	selectAliases map[string]ast.ResultColumn
 
 	// PreExecStmts are statements that are executed before the query.
 	// These can be used for edge-case behavior, such as setting up

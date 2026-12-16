@@ -73,12 +73,13 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 		if renamed, ok := rc.ColAliases[i]; ok {
 			alias = renamed
 		}
+		var id string
 		if alias != "" {
-			id := rc.Dialect.Enquote(alias)
+			id = rc.Dialect.Enquote(alias)
 			vals[i] += " AS " + id
-			if rc.Renderer.QueryError != nil && rc.Fragments != nil && isGroupAlias(rc, col, id) {
-				rc.Fragments.selectAliases = append(rc.Fragments.selectAliases, id)
-			}
+		}
+		if rc.Renderer.QueryError != nil && rc.Fragments != nil {
+			recordSelectAlias(rc, col, id)
 		}
 	}
 
@@ -86,16 +87,27 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 	return text, nil
 }
 
-// isGroupAlias reports whether id is a candidate for a GROUP BY or HAVING
-// alias diagnostic. A selector retaining its input name needs no alias
-// support. A window expression can't be used in either clause even by alias.
-func isGroupAlias(rc *Context, col ast.ResultColumn, id string) bool {
-	if col.Alias() == "" || id == rc.Dialect.Enquote(selectorColName(col)) {
-		return false
+// recordSelectAlias counts names after subquery renaming and dialect case
+// folding. Even a selector retaining its input name can make an alias ambiguous.
+func recordSelectAlias(rc *Context, col ast.ResultColumn, id string) {
+	var input string
+	if name := selectorColName(col); name != "" {
+		input = rc.Dialect.Enquote(name)
 	}
-	return !ast.HasFunc(col, func(fn *ast.FuncNode) bool {
-		return strings.EqualFold(fn.FuncName(), ast.FuncNameRowNum)
-	})
+	if id == "" {
+		id = input
+		if id == "" {
+			return
+		}
+	}
+	f := rc.Fragments
+	if f.selectAliases == nil {
+		f.selectAliases = make(map[string]ast.ResultColumn)
+	}
+	if _, seen := f.selectAliases[id]; seen || col.Alias() == "" || id == input {
+		col = nil
+	}
+	f.selectAliases[id] = col
 }
 
 // selectorColName returns the column name of a column selector.
