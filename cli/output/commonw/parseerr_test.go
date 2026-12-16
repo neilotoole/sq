@@ -1015,6 +1015,137 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 	}
 }
 
+// TestRenderParseError_VariationSelectors verifies the caret around a
+// character followed by a variation selector. An emoji presentation sequence,
+// such as U+2764 U+FE0F (❤️), is two columns wide, though its base character
+// alone is one. With the text variation selector U+FE0E, or with neither, the
+// character is one column wide. go-runewidth v0.0.32 changed the emoji
+// presentation sequence from one column to two, and these cases pin that
+// width wherever the caret code measures text: the indent before the span,
+// the span itself, the tab stops, and a span that starts with a mark. See
+// #1956.
+func TestRenderParseError_VariationSelectors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		input     string
+		span      ast.Span
+		echo      string // the input line, less the indent
+		caretLine string
+	}{
+		{
+			// 10 one-column runes and the two-column emoji.
+			name:      "emoji presentation before the span",
+			input:     "@q | .\"❤️\", )",
+			span:      ast.Span{Start: 12, Stop: 12},
+			echo:      "@q | .\"❤️\", )",
+			caretLine: "  " + strings.Repeat(" ", 12) + "~",
+		},
+		{
+			name:      "no selector before the span",
+			input:     "@q | .\"❤\", )",
+			span:      ast.Span{Start: 11, Stop: 11},
+			echo:      "@q | .\"❤\", )",
+			caretLine: "  " + strings.Repeat(" ", 11) + "~",
+		},
+		{
+			// The selector is a rune of its own, but takes no column.
+			name:      "text presentation before the span",
+			input:     "@q | .\"❤︎\", )",
+			span:      ast.Span{Start: 12, Stop: 12},
+			echo:      "@q | .\"❤︎\", )",
+			caretLine: "  " + strings.Repeat(" ", 11) + "~",
+		},
+		{
+			// The lexer reports the emoji and its selector as one token.
+			name:      "emoji presentation is the span",
+			input:     "@q | .❤️",
+			span:      ast.Span{Start: 6, Stop: 7},
+			echo:      "@q | .❤️",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~~",
+		},
+		{
+			name:      "emoji presentation inside the span",
+			input:     "@q | .\"a❤️b\"",
+			span:      ast.Span{Start: 6, Stop: 11},
+			echo:      "@q | .\"a❤️b\"",
+			caretLine: "  " + strings.Repeat(" ", 6) + strings.Repeat("~", 6),
+		},
+		{
+			name:      "no selector is the span",
+			input:     "@q | .❤",
+			span:      ast.Span{Start: 6, Stop: 6},
+			echo:      "@q | .❤",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~",
+		},
+		{
+			name:      "text presentation is the span",
+			input:     "@q | .❤︎",
+			span:      ast.Span{Start: 6, Stop: 7},
+			echo:      "@q | .❤︎",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~",
+		},
+		{
+			// U+FE0F is a nonspacing mark, so a span that starts with it is
+			// marked from the character it's drawn with, across both columns.
+			name:      "span starting at the emoji selector",
+			input:     "@q | .❤️",
+			span:      ast.Span{Start: 7, Stop: 7},
+			echo:      "@q | .❤️",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~~",
+		},
+		{
+			// The text before the tab is 10 columns, so the tab advances to
+			// column 12.
+			name:      "tab after emoji presentation",
+			input:     "@x | .\"❤️\"\t, )",
+			span:      ast.Span{Start: 13, Stop: 13},
+			echo:      "@x | .\"❤️\"  , )",
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			// The text before the tab is 9 columns, so the tab advances to
+			// column 12.
+			name:      "tab after no selector",
+			input:     "@x | .\"❤\"\t, )",
+			span:      ast.Span{Start: 12, Stop: 12},
+			echo:      "@x | .\"❤\"   , )",
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			// The span is the acute accent alone. It and the selector are
+			// both marks drawn with the heart, so the caret steps back to
+			// the heart and covers the two columns of the whole character.
+			name:      "combining mark after emoji presentation",
+			input:     "@q | .\"❤️́\"",
+			span:      ast.Span{Start: 9, Stop: 9},
+			echo:      "@q | .\"❤️́\"",
+			caretLine: "  " + strings.Repeat(" ", 7) + "~~",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			span := tt.span
+			pe := &ast.ParseError{
+				Input:  tt.input,
+				Issues: []ast.ParseIssue{{Line: 1, Span: &span, Token: "x", Msg: "unexpected 'x'"}},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, "  "+tt.echo, lines[2])
+			require.Equal(t, tt.caretLine, lines[3])
+		})
+	}
+}
+
 // TestRenderParseError_EOFCaret_LineLengths verifies the end-of-input caret
 // across many line lengths. The EOF span's exclusive stop sits one rune past
 // the end of the line, so slicing the line with it reads out of bounds. That
