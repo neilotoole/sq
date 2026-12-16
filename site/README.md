@@ -1,7 +1,5 @@
 # sq.io website
 
-[![Netlify Status](https://api.netlify.com/api/v1/badges/7caea069-2a8d-4f0b-bafe-b053bbc5eb08/deploy-status)](https://app.netlify.com/)
-
 This directory is the source for the [sq.io](https://sq.io) website inside the
 [sq](https://github.com/neilotoole/sq) monorepo (`site/`). It hosts documentation for the
 [`sq`](https://github.com/neilotoole/sq) CLI.
@@ -29,6 +27,10 @@ git clone https://github.com/neilotoole/sq.git && cd sq/site
 ```
 
 ### 2. Install dependencies
+
+On Windows, use Windows Subsystem for Linux (WSL) or the
+[dev container](../docs/DEVELOPER.md#dev-container). The lychee installer supports
+Linux and macOS only.
 
 From this directory (`site/`), use the **Makefile** (recommended) or Bun directly:
 
