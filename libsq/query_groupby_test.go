@@ -110,6 +110,7 @@ func TestOracleGroupAliasPosition(t *testing.T) {
 		rows          int
 	}{
 		{".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .k > 0)", "HAVING", 2},
+		{".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.n > 1)", "HAVING", 2},
 		{"1:k, 2:K, .staff_id | group_by(.K, .staff_id) | .[0:] | .k", "GROUP BY", 2},
 		{`.customer_id, count:n, "FROM \"A\"                  AS \"B\"":txt | group_by(.customer_id) | ` +
 			"having(.n > 40) | .[0:3] | .customer_id", "HAVING", 3},
@@ -137,6 +138,25 @@ func TestOracleGroupAliasPosition(t *testing.T) {
 		}
 		var fe *driver.FeatureUnavailableError
 		require.NotErrorAs(t, err, &fe, q)
+	}
+}
+
+// A SELECT alias can't make a window function legal in HAVING, even on
+// versions that support aliases there.
+func TestOracleGroupAliasWindow(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	wantCode := orshared.ErrCodeInvalidIdentifier
+	if th.DBSemverAtLeast(src.Handle, "v23.0.0") {
+		wantCode = 30483 // Window functions are not allowed here.
+	}
+	for _, expr := range []string{"rownum()", "rownum() + 1"} {
+		q := src.Handle + ".payment | .staff_id, " + expr + ":rn, count:n | group_by(.staff_id) | having(.rn > 1)"
+		_, err := th.QuerySLQ(q, nil)
+		require.True(t, orshared.HasErrCode(err, wantCode), "%s: %v", q, err)
+		var fe *driver.FeatureUnavailableError
+		require.NotErrorAs(t, err, &fe, q)
+		require.NotErrorIs(t, err, errors.ErrUnsupported, q)
 	}
 }
 

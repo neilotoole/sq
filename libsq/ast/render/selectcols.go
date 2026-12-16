@@ -76,9 +76,7 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 		if alias != "" {
 			id := rc.Dialect.Enquote(alias)
 			vals[i] += " AS " + id
-			// A selector retaining its input name needs no alias support.
-			if rc.Renderer.QueryError != nil && rc.Fragments != nil && col.Alias() != "" &&
-				id != rc.Dialect.Enquote(selectorColName(col)) {
+			if rc.Renderer.QueryError != nil && rc.Fragments != nil && isGroupAlias(rc, col, id) {
 				rc.Fragments.selectAliases = append(rc.Fragments.selectAliases, id)
 			}
 		}
@@ -86,6 +84,18 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 
 	text := strings.Join(vals, ", ")
 	return text, nil
+}
+
+// isGroupAlias reports whether id is a candidate for a GROUP BY or HAVING
+// alias diagnostic. A selector retaining its input name needs no alias
+// support. A window expression can't be used in either clause even by alias.
+func isGroupAlias(rc *Context, col ast.ResultColumn, id string) bool {
+	if col.Alias() == "" || id == rc.Dialect.Enquote(selectorColName(col)) {
+		return false
+	}
+	return !ast.HasFunc(col, func(fn *ast.FuncNode) bool {
+		return strings.EqualFold(fn.FuncName(), ast.FuncNameRowNum)
+	})
 }
 
 // selectorColName returns the column name of a column selector.
