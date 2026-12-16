@@ -303,6 +303,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   logs show the handle and port without the connection URL.
 - [#1561]: Short source locations exposed `token` and `access_token` values in keyword connection
   strings. Both values are now masked when displayed.
+- [#1702]: Fixed [`sq inspect --markdown`](https://sq.io/docs/inspect#--markdown) table of
+  contents links on GitHub for non-ASCII table names and headings that share an anchor.
+  (🫡: [@pfalor](https://github.com/pfalor))
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
@@ -2741,6 +2744,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1691]: https://github.com/neilotoole/sq/issues/1691
 [#1699]: https://github.com/neilotoole/sq/issues/1699
 [#1701]: https://github.com/neilotoole/sq/issues/1701
+[#1702]: https://github.com/neilotoole/sq/issues/1702
 [#1703]: https://github.com/neilotoole/sq/issues/1703
 [#1706]: https://github.com/neilotoole/sq/issues/1706
 [#1711]: https://github.com/neilotoole/sq/issues/1711
