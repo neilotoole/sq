@@ -16,6 +16,11 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 
 ## Unreleased
 
+> [!IMPORTANT]
+> This release includes several breaking changes (☢️). In particular, [`sq inspect`](https://sq.io/docs/inspect) reports changes to column metadata, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require changes to their syntax.
+>
+> If you use `sq` in scripts or other tools, review the breaking changes below before upgrading.
+
 ### Added
 
 - 🐥 **[Databricks SQL](https://sq.io/docs/drivers/databricks) driver** ([#698]). The beta driver connects to a warehouse with a personal access token. [`sq add`](https://sq.io/docs/cmd/add) accepts a Go DSN or JDBC URL. You can query, join, inspect, diff and export data, manage tables and run SQL with [`sq sql`](https://sq.io/docs/cmd/sql).
