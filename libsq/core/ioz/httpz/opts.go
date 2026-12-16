@@ -135,7 +135,8 @@ func OptRequestTimeout(timeout time.Duration) TripFunc {
 		return NopTripFunc
 	}
 	return func(next http.RoundTripper, req *http.Request) (*http.Response, error) {
-		ctx, cancelFn := context.WithCancelCause(req.Context())
+		parent := req.Context()
+		ctx, cancelFn := context.WithCancelCause(parent)
 
 		// armed gates the header-timeout cancellation. The timer cancels the
 		// context only if it fires while still armed, i.e. before RoundTrip has
@@ -205,19 +206,16 @@ func OptRequestTimeout(timeout time.Duration) TripFunc {
 			return nil, context.Cause(ctx)
 		}
 
-		// The timer is disarmed and can no longer cancel the context. Any
-		// cancellation observed now comes from the parent context.
-		if err == nil && ctx.Err() != nil {
-			// The parent was canceled, but RoundTrip still returned a response
-			// (e.g. a RoundTripper that ignores its context). The timer only
-			// catches this if its callback ran before RoundTrip returned, which
-			// isn't guaranteed on a loaded machine, so check here. The response is
-			// unusable: its body reads through the canceled context.
-			if resp != nil && resp.Body != nil {
-				_ = resp.Body.Close()
+		if err == nil {
+			// Check the parent directly. Its cancellation may still be
+			// propagating to the context used by RoundTrip.
+			if cause := context.Cause(parent); cause != nil {
+				cancelFn(cause)
+				if resp != nil && resp.Body != nil {
+					_ = resp.Body.Close()
+				}
+				return nil, errz.Err(cause)
 			}
-			cancelFn(context.Canceled)
-			return nil, context.Cause(ctx)
 		}
 
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

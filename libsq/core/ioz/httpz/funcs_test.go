@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/testh/tu"
@@ -444,6 +445,48 @@ func TestOptRequestTimeout_parentCancelHeaderTimerNotFired(t *testing.T) {
 	for _, r := range records {
 		require.NotContains(t, r.Message, "not received within timeout")
 	}
+}
+
+func TestOptRequestTimeout_parentCanceledBeforeChild(t *testing.T) {
+	t.Parallel()
+
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	ctx := delayedCancelContext{Context: parent, release: release}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+	require.NoError(t, err)
+
+	body := &closeTracker{Reader: strings.NewReader("x")}
+	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		cancel()
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		require.NoError(t, req.Context().Err(), "cancellation is still propagating to the child")
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})
+
+	resp, err := httpz.OptRequestTimeout(time.Hour)(rt, req)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotEmpty(t, errz.Stacks(err))
+	require.Nil(t, resp)
+	require.True(t, body.closed)
+}
+
+// delayedCancelContext lets the parent be canceled before its child is notified.
+type delayedCancelContext struct {
+	context.Context
+	release <-chan struct{}
+}
+
+// Value hides the underlying context so Go propagates cancellation via AfterFunc.
+func (c delayedCancelContext) Value(any) any { return nil }
+
+func (c delayedCancelContext) AfterFunc(f func()) func() bool {
+	return context.AfterFunc(c.Context, func() {
+		<-c.release
+		f()
+	})
 }
 
 // closeTracker is an io.ReadCloser that records whether Close was called.
