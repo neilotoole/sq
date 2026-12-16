@@ -256,6 +256,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   MariaDB, and ClickHouse. The fix works with or without `NO_BACKSLASH_ESCAPES` on MySQL
   and MariaDB. On MySQL, a `JSON_VALUE()` path containing a backslash that previously
   worked with `NO_BACKSLASH_ESCAPES` can now fail with error 1064 (see [#1915]).
+- [#1814]: Getting the size of a remote source could hang when the download's only reader had
+  closed before the download finished. It now fails at once, since no reader is left to finish
+  the download. (🫡: [@jaden2dev](https://github.com/jaden2dev))
 - [#1893]: Restored source and schema suggestions after `--arg NAME VALUE`,
   including when the value began with a dash. Fixed command routing for grouped
   short flags such as `-Mo out`. [`sq help`](https://sq.io/docs/cmd/help) accepted
@@ -2754,6 +2757,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
+[#1814]: https://github.com/neilotoole/sq/issues/1814
 [#1815]: https://github.com/neilotoole/sq/pull/1815
 [#1816]: https://github.com/neilotoole/sq/issues/1816
 [#1825]: https://github.com/neilotoole/sq/issues/1825
