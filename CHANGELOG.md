@@ -578,6 +578,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
   response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
   response other than `200` that an earlier version cached is no longer used.
+- [#1797]: When [`sq add`](https://sq.io/docs/cmd/add) reads a remote file to detect its type, it
+  now reports the initial download error. Previously, a failed request could trigger several
+  concurrent downloads of the same file. (🫡: [@khoipn21](https://github.com/khoipn21))
 - [#1789]: Once [`sq version`](https://sq.io/docs/cmd/version) had checked for a newer version,
   `sq` stopped removing empty dirs from its cache dir, so they piled up until the whole cache was
   cleared with `sq cache clear`. For example, after `sq cache clear @grp/data`, the empty dir of the
@@ -2564,6 +2567,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1785]: https://github.com/neilotoole/sq/issues/1785
 [#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1795]: https://github.com/neilotoole/sq/pull/1795
+[#1797]: https://github.com/neilotoole/sq/issues/1797
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1815]: https://github.com/neilotoole/sq/pull/1815
