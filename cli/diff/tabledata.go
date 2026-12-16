@@ -48,7 +48,18 @@ func differsForAllTableData(ctx context.Context, cfg *Config, src1, src2 *source
 		return nil, nil
 	}
 
-	concurrency, err := dataConcurrency(cfg.Concurrency, cfg.Run.Grips.IsSQLSource, src1, src2)
+	leftDB, left, err := cfg.readPool(ctx, src1)
+	if err != nil {
+		return nil, err
+	}
+	rightDB, right := leftDB, left
+	if src1.Handle != src2.Handle {
+		rightDB, right, err = cfg.readPool(ctx, src2)
+		if err != nil {
+			return nil, err
+		}
+	}
+	concurrency, err := dataConcurrency(cfg.Concurrency, src1.Handle, leftDB == rightDB, left, right)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +163,7 @@ type tableListing struct {
 // [listedPresent] and [listedAbsent].
 type sideListing struct {
 	// fetch fetches the listing. It's nil if the listing is already known.
-	fetch func(ctx context.Context, connReady func()) (listing, error)
+	fetch func(ctx context.Context, allowPeer func()) (listing, error)
 
 	// err is the error from fetching the source's table names, if l is
 	// [listingUnknown].
@@ -173,8 +184,9 @@ type sideListing struct {
 // The listings of a source diff, in which each side's table names are known.
 // They're never fetched, so they can be shared.
 var (
-	listedPresent = &sideListing{l: listingPresent}
-	listedAbsent  = &sideListing{l: listingAbsent}
+	listedPresent   = &sideListing{l: listingPresent}
+	listedAbsent    = &sideListing{l: listingAbsent}
+	confirmedAbsent = &sideListing{l: listingAbsent, confirmedMissing: true}
 )
 
 // get returns the side's listing, fetching it with ctx if it isn't known yet,
@@ -186,10 +198,10 @@ var (
 // ctx: see [errInterrupted]. That result isn't kept, since it says nothing
 // about the source.
 func (s *sideListing) get(ctx context.Context) (listing, error) {
-	return s.getWithConn(ctx, nil)
+	return s.getWithPeer(ctx, nil)
 }
 
-func (s *sideListing) getWithConn(ctx context.Context, connReady func()) (listing, error) {
+func (s *sideListing) getWithPeer(ctx context.Context, allowPeer func()) (listing, error) {
 	if s.fetch == nil {
 		return s.l, s.err
 	}
@@ -199,7 +211,7 @@ func (s *sideListing) getWithConn(ctx context.Context, connReady func()) (listin
 	if s.fetched {
 		return s.l, s.err
 	}
-	l, err := s.fetch(ctx, connReady)
+	l, err := s.fetch(ctx, allowPeer)
 	if ctx.Err() != nil {
 		return listingUnknown, errz.Err(context.Cause(ctx))
 	}
@@ -222,8 +234,9 @@ type probeVerification struct {
 	once        sync.Once
 }
 
-// start gives the catalog lookup first use of the shared connection. Once it
-// has the connection or can run independently, peer work can start.
+// start gives the catalog lookup first use of the shared pool, including any
+// retries after a disconnect. An independent lookup can let peer work start
+// sooner.
 func (p *probeVerification) start(ctx context.Context, wg *sync.WaitGroup,
 	cancel context.CancelCauseFunc,
 ) <-chan struct{} {
@@ -233,9 +246,9 @@ func (p *probeVerification) start(ctx context.Context, wg *sync.WaitGroup,
 	p.once.Do(func() {
 		wg.Go(func() {
 			defer close(p.done)
-			connReady := sync.OnceFunc(func() { close(p.ready) })
-			defer connReady()
-			l, _ := p.side.getWithConn(ctx, connReady)
+			allowPeer := sync.OnceFunc(func() { close(p.ready) })
+			defer allowPeer()
+			l, _ := p.side.getWithPeer(ctx, allowPeer)
 			if l != listingAbsent && ctx.Err() == nil {
 				cancel(wrapNotExist(ctx, p.side.probeErr, p.table, p.side))
 			}
@@ -278,7 +291,11 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed t
 	)
 
 	differ := diffdoc.NewDiffer(doc, func(ctx context.Context, cancelFn func(error)) {
-		cfg.diffTableData(ctx, cancelFn, td1, td2, listed, doc, streamLimit)
+		reads, limit := listed, streamLimit
+		if limit != nil && cfg.probeUnlistedSide(ctx, td1, td2, &reads) {
+			limit = nil
+		}
+		cfg.diffTableData(ctx, cancelFn, td1, td2, reads, doc, limit)
 		if doc.Err() != nil {
 			cancelFn(doc.Err())
 		}

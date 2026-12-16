@@ -47,10 +47,8 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 		name string
 		// maxOpen is conn.max-open for each source. Zero leaves it unset.
 		maxOpen int
-		// baseMaxOpen is conn.max-open in base config. Zero leaves it unset.
-		// Drivers apply only a source's own conn.max-open to its pool, so a
-		// base config value doesn't limit the diff. When #1687 is fixed, the
-		// base config value will count, and this case will expect an error.
+		// baseMaxOpen is conn.max-open in base config. Drivers do not apply
+		// it to their pools yet. See #1687.
 		baseMaxOpen int
 		// sameSrc diffs the source @left against itself, rather than against
 		// @right.
@@ -59,6 +57,9 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 		// CSV source is queried through a separate cache database, which
 		// its conn.max-open doesn't limit, so the limit doesn't apply.
 		csv bool
+		// rightRuntimeLimit sets the right connection pool limit through
+		// database/sql instead of the source options.
+		rightRuntimeLimit bool
 		// tables diffs these tables of @left against those of the other
 		// source, by name: each is the left table name, then the right. If
 		// tables is nil, the whole sources are diffed.
@@ -79,6 +80,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 		{name: "same_source_all_tables_max_open_2", maxOpen: 2, sameSrc: true},
 		{name: "same_source_all_tables_max_open_3", maxOpen: 3, sameSrc: true},
 		{name: "two_sources_all_tables_max_open_1", maxOpen: 1},
+		{name: "two_sources_runtime_max_open_1", maxOpen: 1, rightRuntimeLimit: true},
 		{name: "csv_same_source_max_open_1", maxOpen: 1, sameSrc: true, csv: true, tables: []string{"data", "data"}},
 	}
 
@@ -93,42 +95,18 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 			// reports differences.
 			const rows = 200
 			tables := []string{"t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"}
-			newSrc := func(handle string, shift int) *source.Source {
-				src := &source.Source{
-					Handle:   handle,
-					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
-				}
-				for i, tbl := range tables {
-					th.ExecSQL(src, "CREATE TABLE "+tbl+" (v INTEGER)")
-					th.ExecSQL(src, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
-INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
-				}
-				return src
-			}
-			newCSVSrc := func(handle string) *source.Source {
-				var sb strings.Builder
-				sb.WriteString("v\n")
-				for i := range rows {
-					sb.WriteString(strconv.Itoa(i) + "\n")
-				}
-				loc := filepath.Join(dir, strings.TrimPrefix(handle, "@")+".csv")
-				require.NoError(t, os.WriteFile(loc, []byte(sb.String()), 0o600))
-				return &source.Source{Handle: handle, Type: drivertype.CSV, Location: loc}
-			}
-
 			var left *source.Source
 			if tc.csv {
-				left = newCSVSrc("@left")
+				left = newCSVDiffSource(t, dir, "@left", rows)
 			} else {
-				left = newSrc("@left", 0)
+				left = newSQLiteDiffSource(th, dir, "@left", tables, rows, 0)
 			}
 			right := left
 			if !tc.sameSrc {
-				right = newSrc("@right", 10)
+				right = newSQLiteDiffSource(th, dir, "@right", tables, rows, 10)
 			}
 			for _, src := range []*source.Source{left, right} {
-				if tc.maxOpen > 0 {
+				if tc.maxOpen > 0 && (src != right || !tc.rightRuntimeLimit) {
 					src.Options = options.Options{driver.OptConnMaxOpen.Key(): tc.maxOpen}
 				}
 			}
@@ -153,6 +131,13 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
 			require.NoError(t, ru.Config.Collection.Add(left))
 			if right != left {
 				require.NoError(t, ru.Config.Collection.Add(right))
+			}
+			if tc.rightRuntimeLimit {
+				grip, err := ru.Grips.Open(ctx, right, driver.ModeReadOnly)
+				require.NoError(t, err)
+				db, err := grip.DB(ctx)
+				require.NoError(t, err)
+				db.SetMaxOpenConns(tc.maxOpen)
 			}
 			out := &bytes.Buffer{}
 			ru.Out = out
@@ -217,6 +202,32 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
 			}
 		})
 	}
+}
+
+func newSQLiteDiffSource(th *testh.Helper, dir, handle string, tables []string, rows, shift int) *source.Source {
+	src := &source.Source{
+		Handle:   handle,
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, strings.TrimPrefix(handle, "@")+".db"),
+	}
+	for i, tbl := range tables {
+		th.ExecSQL(src, "CREATE TABLE "+tbl+" (v INTEGER)")
+		th.ExecSQL(src, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < ?)
+INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
+	}
+	return src
+}
+
+func newCSVDiffSource(t *testing.T, dir, handle string, rows int) *source.Source {
+	t.Helper()
+	var sb strings.Builder
+	sb.WriteString("v\n")
+	for i := range rows {
+		sb.WriteString(strconv.Itoa(i) + "\n")
+	}
+	loc := filepath.Join(dir, strings.TrimPrefix(handle, "@")+".csv")
+	require.NoError(t, os.WriteFile(loc, []byte(sb.String()), 0o600))
+	return &source.Source{Handle: handle, Type: drivertype.CSV, Location: loc}
 }
 
 // A data query error must cancel overview and schema work even when one source
@@ -301,6 +312,8 @@ func TestExecSourceDiff_ConnMaxOpen_CancelsHunkWriter(t *testing.T) {
 	}
 	th.ExecSQL(left, "CREATE TABLE a (v INTEGER)")
 	th.ExecSQL(left, "INSERT INTO a VALUES (1)")
+	th.ExecSQL(left, "CREATE TABLE z_error (x INTEGER)")
+	th.ExecSQL(left, "INSERT INTO z_error VALUES (1), (2)")
 	th.ExecSQL(right, "CREATE TABLE a (v INTEGER)")
 	th.ExecSQL(right, "INSERT INTO a VALUES (2)")
 	// The count delays the metadata for z_error. Its data query fails at

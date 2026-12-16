@@ -13,9 +13,9 @@ sides are tables of the same source. Raise it to diff many tables faster, if the
 databases can serve that many queries at once, or lower it to reduce the load
 on them.
 
-When both SQL database sources have a positive conn.max-open, a data diff
-("sq diff --data" or "--all") can stream at most the lower limit's number of
-table pairs at once. When both sides share a source, the diff can stream at
-most half that source's positive limit. A comparison fails if it needs two
-connections to a source whose conn.max-open is 1. A table can still be compared
-with a missing table from the same source.
+A data diff ("sq diff --data" or "--all") uses the lower positive connection
+pool limit for concurrent table pairs, or half the limit when both sides share
+a pool. An unlimited embedded pool lets the peer pool govern its own reads.
+Remote sources can also have connection limits on a server or proxy. A
+comparison fails if it needs two connections from a pool whose limit is 1.
+A table can still be compared with a missing table from the same source.

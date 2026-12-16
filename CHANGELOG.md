@@ -592,9 +592,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   now exits 2, whatever the size of the tables. This also applies when comparing a source with
   itself if it has tables to compare. A comparison with one missing table can still run with one
   connection. Diffing two whole sources, such as `sq diff @a @b --data`, could also hang when both
-  sources' `conn.max-open` were lower than the number of tables compared at once. When both SQL
-  sources have a positive `conn.max-open`, the diff now uses the lower limit for concurrent data
-  reads. It uses half the limit when both sides are the same source.
+  sources' connection limits were lower than the number of tables compared at once. The diff
+  now bounds concurrent two-sided reads using the live pool limits, or half the limit when both
+  sides share one pool.
 - [#1534]: A SQLite or rqlite table or view whose name starts with `sqlite`, in any case, followed
   by more characters, such as `SQLiteInfo` or `sqlite1data`, was left out of the source's table
   list. `sq diff @a @b --data` skipped it, and reported no differences when its rows differed. Shell

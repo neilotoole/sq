@@ -463,14 +463,17 @@ Changes to this package must preserve these:
 - **Data diffs stay within the sources' connection limits.** Each table data diff holds one
   connection on each side until its reads finish. When both pools are bounded, table diffs that
   each hold one connection and wait for another can fill both pools and wait forever
-  ([#1610](https://github.com/neilotoole/sq/issues/1610)). `ExecSourceDiff` caps the number of table
-  pairs streaming their rows at the lower positive `conn.max-open` when both SQL sources have a
-  limit, or half the limit when both sides share a source. A pair frees its slot when both reads
-  finish, while its rendering can continue. Metadata work uses the configured concurrency, so a
-  data query error can cancel a stalled lookup. `ExecTableDiff` also keeps the configured
+  ([#1610](https://github.com/neilotoole/sq/issues/1610)). `ExecSourceDiff` uses the lower positive
+  pool limit for paired reads, or half the limit when both sides share a pool. An unlimited
+  embedded pool lets the other pool govern its own reads. Remote pools can have limits on a
+  server or proxy. Verified one-sided reads can stream independently of the pair limit. A pair
+  frees its slot when both reads finish, while its rendering can continue. Metadata work uses
+  the configured concurrency, so a data query error can cancel a stalled lookup.
+  `ExecTableDiff` also keeps the configured
   concurrency. With one connection for both sides, `ExecSourceDiff` checks the limit when it has
   tables to compare. `ExecTableDiff` probes for a table whose read fails as not found. If it needs
-  the catalog to verify that error, the lookup gets first use of the shared connection. It
+  the catalog to verify that error, the lookup gets first use of the shared pool, including any
+  bad-connection retries. It
   publishes the one-sided data diff only after confirming the table is missing.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this

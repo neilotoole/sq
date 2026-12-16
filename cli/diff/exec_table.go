@@ -44,7 +44,11 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	// There is only one data differ. Check whether a shared pool can serve
 	// both reads, then let the schema and data differs run concurrently.
 	if elems.Data && src1.Handle == src2.Handle {
-		if _, err = dataConcurrency(cfg.Concurrency, ru.Grips.IsSQLSource, src1, src2); err != nil {
+		_, pool, poolErr := cfg.readPool(ctx, src1)
+		if poolErr != nil {
+			return false, poolErr
+		}
+		if pool.maxOpen == 1 {
 			// With one available connection, probe for a side whose read
 			// fails before starting the other side's stream.
 			missing, probeErr := probeMissingTable(ctx, cfg, td1, td2, &listed)
@@ -52,7 +56,7 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 				return false, probeErr
 			}
 			if !missing {
-				return false, err
+				return false, errNeedsTwoConnections(src1.Handle)
 			}
 		}
 	}
@@ -132,8 +136,8 @@ func tableListingPair(cfg *Config, src1 *source.Source, table1 string,
 // says about table the first time it's needed, with the context of the
 // differ that needs it.
 func newSideListing(cfg *Config, src *source.Source, table string) *sideListing {
-	return &sideListing{fetch: func(ctx context.Context, connReady func()) (listing, error) {
-		return tableListingOf(ctx, cfg, src, table, connReady)
+	return &sideListing{fetch: func(ctx context.Context, allowPeer func()) (listing, error) {
+		return tableListingOf(ctx, cfg, src, table, allowPeer)
 	}}
 }
 
@@ -141,9 +145,9 @@ func newSideListing(cfg *Config, src *source.Source, table string) *sideListing 
 // [tableListingPair]. If src's table names can't be fetched, it returns
 // [listingUnknown] and the error.
 func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string,
-	connReady func(),
+	allowPeer func(),
 ) (listing, error) {
-	names, err := cfg.tableNames(ctx, src.Handle, connReady)
+	names, err := cfg.tableNames(ctx, src.Handle, allowPeer)
 	if err != nil {
 		lg.FromContext(ctx).Warn("Diff: could not fetch table names; table listing is unknown",
 			lga.Src, src.Handle, lga.Table, table, lga.Err, err)
