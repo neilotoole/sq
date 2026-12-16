@@ -19,9 +19,9 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 > [!IMPORTANT]
 > This release includes several breaking changes (☢️). [`sq inspect`](https://sq.io/docs/inspect) reports column metadata differently, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require syntax changes.
 >
-> This release is part of a longer-term effort to [improve how `sq` translates SLQ into SQL][#1622], with a focus on correctness and performance. Further changes are likely over the next several releases. If you rely on [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql), expect some churn in the generated SQL, even when query results stay the same.
+> This release is part of a longer-term effort to [improve how `sq` translates SLQ into SQL][#1622], with a focus on correctness and performance. Further changes are likely over the next several releases. Even if your SLQ queries remain unchanged, the generated SQL may change, potentially affecting both query results and performance.
 >
-> **Before upgrading**, review the breaking changes below, particularly if you use `sq` in scripts or other tools. Changes to the generated SQL can affect both query results and performance. Compare the generated SQL and query results with those of your current version. For performance-sensitive workflows, benchmark representative queries against your own data.
+> **Before upgrading**, review the breaking changes below, particularly if you use `sq` in scripts or other tools. Use [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) to compare the generated SQL across versions, and verify that your queries produce the expected results. For performance-sensitive workflows, benchmark representative queries against your own data.
 
 ### Added
 
