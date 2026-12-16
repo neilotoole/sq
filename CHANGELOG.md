@@ -24,7 +24,7 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 ### Added
 
 - 🐥 **[Databricks SQL](https://sq.io/docs/drivers/databricks) driver** ([#698]). The beta driver connects to a warehouse with a personal access token. [`sq add`](https://sq.io/docs/cmd/add) accepts a Go DSN. You can query, join, inspect, diff and export data, manage tables and run SQL with [`sq sql`](https://sq.io/docs/cmd/sql).
-  - [`--insert`](https://sq.io/docs/output#insert) keeps rows written before a failure and reports how many it wrote. Writes to `ARRAY`, `MAP`, `STRUCT`, `VARIANT`, `GEOMETRY` and `GEOGRAPHY` columns aren't supported.
+  - [`--insert`](https://sq.io/docs/output#insert) keeps rows written before a failure and reports how many it wrote. Writes to `ARRAY`, `MAP`, `STRUCT`, `VARIANT`, `GEOMETRY` and `GEOGRAPHY` columns aren't supported yet.
 - **[UUID columns](https://sq.io/docs/detect#uuid-detection)** ([#1483], [#1388]). `sq` detects UUIDs in CSV, TSV, JSON and Excel files and stores them in lowercase. New tables use native UUID types on Postgres, SQL Server, DuckDB and ClickHouse. SQL Server and DuckDB UUIDs now read back as canonical text.
   - ☢️ [`sq inspect`](https://sq.io/docs/inspect) and JSON output can now report `kind` as `uuid` where they reported `text` or `unknown`. Check scripts that read this field. Copying invalid UUIDs from a [SQLite](https://sq.io/docs/drivers/sqlite#uuid) or rqlite column declared `UUID` to a new table with a native UUID column can now fail.
 - **SLQ expressions** ([#1497], [#1540]). You can use unary `+` and `-` on expressions such as `-.amount` or `-sum(.amount)`, and write [`count(*)`](https://sq.io/docs/query#count) as in SQL.
