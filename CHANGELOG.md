@@ -224,6 +224,8 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1792]: Fixed opening a configured scratch database whose location contains a secret
+  placeholder such as `${env:SCRATCH_DSN}`. (🫡: [@MentalOfCrow](https://github.com/MentalOfCrow))
 - [#1963]: [`sq ls`](https://sq.io/docs/cmd/ls) now keeps quoted connection fields containing
   slashes or escaped quotes and masks credentials in embedded connection strings. On Windows,
   short locations also keep the server name in SQL Server instances such as `db\SQLEXPRESS`.
@@ -2738,6 +2740,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1790]: https://github.com/neilotoole/sq/issues/1790
 [#1791]: https://github.com/neilotoole/sq/issues/1791
+[#1792]: https://github.com/neilotoole/sq/issues/1792
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805

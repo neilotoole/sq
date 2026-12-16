@@ -291,7 +291,9 @@ func TestGrips_ScratchSourceSecretsResolved(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, fs.Close()) })
 
-	resolver := &captureResolver{value: "sqlite3:///tmp/scratch.db"}
+	scratchDir := tu.TempDir(t, "scratch")
+	scratchDSN := "sqlite3://" + filepath.ToSlash(filepath.Join(scratchDir, "scratch.db"))
+	resolver := &captureResolver{value: scratchDSN}
 	reg := secret.NewRegistry()
 	reg.Register("keyring", resolver)
 
@@ -305,18 +307,23 @@ func TestGrips_ScratchSourceSecretsResolved(t *testing.T) {
 
 	_, err = gs.OpenEphemeral(ctx)
 	require.NoError(t, err)
-	_, err = gs.OpenJoin(ctx, &source.Source{Handle: "@a", Type: drivertype.SQLite, Location: "sqlite3:///tmp/a.db"})
+	_, err = gs.OpenJoin(ctx, &source.Source{
+		Handle:   "@a",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(scratchDir, "a.db")),
+	})
 	require.NoError(t, err)
 
 	csvPath := filepath.Join(tu.TempDir(t, "csv"), "data.csv")
 	csvSrc := &source.Source{Handle: "@csv", Type: drivertype.CSV, Location: csvPath}
 	require.NoError(t, os.WriteFile(csvSrc.Location, []byte("a\n1\n"), 0o600))
-	_, err = gs.OpenIngest(ctx, csvSrc, false, func(context.Context, driver.Grip) error { return nil })
+	ingestGrip, err := gs.OpenIngest(ctx, csvSrc, false, func(context.Context, driver.Grip) error { return nil })
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ingestGrip.Close()) })
 
 	require.Equal(t, 3, drvr.openCount())
 	for _, open := range drvr.opens {
-		require.Equal(t, "sqlite3:///tmp/scratch.db", open.loc,
+		require.Equal(t, scratchDSN, open.loc,
 			"the driver must receive the resolved scratch location")
 	}
 
