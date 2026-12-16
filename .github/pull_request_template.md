@@ -19,7 +19,7 @@ explain your change (e.g., documentation-only changes or internal refactoring).
 
 See https://github.com/neilotoole/sq/blob/master/docs/EXAMPLE_PR.md -->
 
-### Before (`sq` vX.Y.Z)
+### Before (vX.Y.Z)
 
 <!-- Replace vX.Y.Z with the actual version or commit. -->
 
@@ -39,7 +39,7 @@ For documentation-only changes, describe how you verified them.
 
 ## Suggested CHANGELOG entry
 
-<!-- Your PR must not include any edits to CHANGELOG.md.
+<!-- Contributor PRs must not include any edits to CHANGELOG.md.
 Instead, write your suggested CHANGELOG entry in the PR description below this comment.
 At release time, maintainers will use your suggestion to write the CHANGELOG.md entry.
 

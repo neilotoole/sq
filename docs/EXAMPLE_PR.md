@@ -34,7 +34,7 @@ To reproduce from the repository root, run
 `sq add drivers/sqlite3/testdata/sakila.db --handle @sakila`.
 The excerpts show only the column names and positions.
 
-### Before (`sq` v0.56.1)
+### Before (v0.56.1)
 
 ```shell
 $ sq inspect @sakila.actor -y
@@ -73,8 +73,16 @@ columns:
 ## How did you check it?
 
 I compared the full YAML for both builds. Only the four positions changed.
-`TestRecordMetadata`, `TestGrip_TableMetadata` and `TestGrip_SourceMetadata` passed
-with `go test -short`. I didn't run the live rqlite tests.
+
+I ran the updated regression tests from the repository root with and without the fix.
+
+```shell
+go test -short -count=1 ./drivers/sqlite3 ./libsq/driver \
+  -run '^(TestRecordMetadata|TestGrip_TableMetadata|TestGrip_SourceMetadata)$'
+```
+
+Without the fix, all three tests failed on SQLite because the first column had position 0
+instead of 1. With the fix, all three passed. I didn't run the live rqlite tests.
 
 ## Suggested CHANGELOG entry
 

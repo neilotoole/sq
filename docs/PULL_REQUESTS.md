@@ -5,18 +5,17 @@
 ### Check for work in progress
 
 A recent merge may already solve the problem. If someone else is working on a similar
-change, coordinating early helps you avoid duplicating each other's work.
+change, coordinating early can save you both time.
 
 - **Search for similar work.** Check open PRs and recent merges, even if you don't have
   an issue number.
 - **Check the issue.** If there's a related issue, review its assignees, labels and recent
   comments. Look under **Development** in the sidebar for linked branches and PRs.
-- **Coordinate with other contributors.** If the issue is assigned to someone else, labeled
-  `in-progress` or covered by an open PR, ask in an issue comment whether the work is still
-  active. Before starting, wait for the assignee, someone working on the issue or a maintainer
-  to confirm you can proceed independently.
-- **Offer to help if work stalls.** Comment on the issue or existing PR to offer help or ask
-  to take over. Wait for maintainer approval before taking over or submitting a replacement PR.
+- **Coordinate with other contributors.** If someone appears to be working on the same problem,
+  consider commenting on the issue or PR to see how you might collaborate. If the work appears
+  stalled, offer to help or take it over.
+- **Explain any overlap.** If you submit a PR that overlaps with an existing PR, link to it
+  and briefly explain how your approach differs or builds on the existing work.
 
 ### Set up your development environment
 

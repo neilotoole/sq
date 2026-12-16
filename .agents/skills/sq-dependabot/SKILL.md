@@ -126,15 +126,18 @@ because the PR's own checks do not cover them:
 ## 4. Open the PR
 
 Use the title `Bump Dependabot dependencies (<date>)`. Leave `CHANGELOG.md` unchanged.
-Follow the [PR guidelines](../../../docs/PULL_REQUESTS.md#submitting-a-pr). Include a table for each
-ecosystem, the validation results and a
+Follow the [PR guidelines](../../../docs/PULL_REQUESTS.md#submitting-a-pr) and the
+[PR template](../../../.github/pull_request_template.md). Include a table for each ecosystem,
+report the checks you ran and adjust the
 [suggested CHANGELOG entry](../../../docs/PULL_REQUESTS.md#pr-description)
-in the PR body. Replace the example reason below if a bump changes what users see.
+if a bump changes what users see. Check each box only after completing that step.
 
 ```markdown
+## What changes and why?
+
 Rolls up the N open Dependabot PRs into one change.
 
-## Go modules
+### Go modules
 
 | Module                           | From   | To     | Supersedes |
 | -------------------------------- | ------ | ------ | ---------- |
@@ -143,18 +146,18 @@ Rolls up the N open Dependabot PRs into one change.
 
 `go mod tidy` drops the indirect `kr/pretty`, which `q` 1.1.0 no longer pulls in.
 
-## Site dev dependencies
+### Site dev dependencies
 
 | Package | From | To | Supersedes |
 | ------- | ---- | -- | ---------- |
 
 `bun.lock` was regenerated with the pinned Bun (`BUN_VERSION` in `netlify.toml`).
 
-## Not included
+### Not included
 
 - #1505 (`netlify-cli` 27.20.1 to 27.21.0): deploy preview fails at install; stays open.
 
-## Validation
+## How did you check it?
 
 - `make test-short`: pass
 - `make lint`: pass
@@ -164,6 +167,14 @@ Rolls up the N open Dependabot PRs into one change.
 ## Suggested CHANGELOG entry
 
 None (dependency updates with no user-visible changes).
+
+## Checklist
+
+- [ ] I read the [pull request guidelines].
+- [ ] I checked open and recently merged PRs for similar work and explained any overlap above.
+- [ ] I reviewed the whole diff and can explain the change and respond to feedback.
+
+[pull request guidelines]: https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md
 ```
 
 ## 5. Merge and close
