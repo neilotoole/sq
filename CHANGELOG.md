@@ -17,9 +17,11 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 ## Unreleased
 
 > [!IMPORTANT]
-> This release includes several breaking changes (☢️). In particular, [`sq inspect`](https://sq.io/docs/inspect) reports changes to column metadata, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require changes to their syntax. The same SLQ query may now generate different SQL, so [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) output may change even when the query results stay the same.
+> This release includes several breaking changes (☢️). [`sq inspect`](https://sq.io/docs/inspect) reports column metadata differently, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require syntax changes.
 >
-> If you use `sq` in scripts or other tools, review the breaking changes below before upgrading.
+> We're [reworking how `sq` translates SLQ into SQL][#1622] to improve correctness and performance. This release includes some of that work, with more changes likely over the next several releases. If you rely on [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql), expect some churn in the generated SQL, even when query results stay the same.
+>
+> **Before upgrading**, review the breaking changes below, particularly if you use `sq` in scripts or other tools. Changes to the generated SQL can affect both query results and performance. Compare the generated SQL and query results with those of your current version. For performance-sensitive workflows, benchmark representative queries against your own data.
 
 ### Added
 
@@ -32,11 +34,10 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 
 ### Changed
 
-- ☢️ **SLQ pipeline order** ([#1583], [#1604], [#1606], [#1653]). SLQ uses [subqueries](https://sq.io/docs/query#subqueries) to apply `unique` and row ranges before later steps. On Sakila, `.actor | .first_name | unique | count` now counts 128 distinct names. It used to count all 200 actors.
-  - Before a range or `unique`, select all columns you'll need later. After a range, a second selection can read aliases from the first. Use one column list to avoid name conflicts.
-  - When a computed column reuses an input column's or group key's name, put `order_by` after the selection to sort on the result. Match the alias's case exactly. `rownum()` now follows the sort order of aliased results.
-  - Qualify columns from a [join after a subquery](https://sq.io/docs/query#joins-after-a-subquery). Put cross-source joins before any step that requires a subquery.
-  - Some SLQ queries involving `unique` or row ranges now generate subqueries. On large datasets, these queries can be significantly slower, depending on the database driver and query structure. [Further work][#1622] on the SLQ query planner will address both correctness and [performance][#1977].
+- ☢️ **SLQ pipeline order** ([#1583], [#1604], [#1606], [#1653]). SLQ now uses [subqueries](https://sq.io/docs/query#subqueries) to apply `unique` and row ranges before later steps. On Sakila, `.actor | .first_name | unique | count` now counts 128 distinct names instead of all 200 actors. Depending on the driver and query, subqueries can be [significantly slower on large datasets][#1977].
+  - Before a range or `unique`, select every column you'll need later. After a range, a second selection can use aliases from the first.
+  - To sort by a computed column that shares a name with an input column or group key, put `order_by` after the selection and match the alias's case. `rownum()` now follows that sort order.
+  - Qualify columns in [joins after a subquery](https://sq.io/docs/query#joins-after-a-subquery). Put cross-source joins before any step that requires a subquery.
 - ☢️ **SLQ syntax** ([#1497], [#1540], [#1584]). SLQ rejects extra tokens and second statements.
   - Omit spaces around selector dots and alias colons, and before sort direction suffixes. Write `@sakila.actor`, `.actor.first_name:name` and `order_by(.actor_id-)`. Start a `#` comment on a new line or after whitespace.
   - Only `count` accepts `*` among built-ins. Write `rownum()`, `schema()` and `catalog()`.
