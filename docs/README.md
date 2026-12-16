@@ -24,7 +24,8 @@ See the [`sq` user documentation](https://sq.io).
 
 ## Testing, CI and releases
 
-- **[Sakila](./SAKILA.md)** covers test datasets, database fixtures and Docker images.
+- **[Test databases (Sakila)](./SAKILA.md)** covers the sample dataset, database fixtures
+  and Docker images used in `sq` tests.
 - **[Continuous integration](./CI.md)** covers GitHub Actions, integration tests and
   release automation.
 - **[Releasing](./RELEASING.md)** explains how to prepare the CHANGELOG, cut releases and publish
