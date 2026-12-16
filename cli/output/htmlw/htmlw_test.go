@@ -98,3 +98,39 @@ func TestRecordWriter_NullAfterValue(t *testing.T) {
 `
 	require.Contains(t, buf.String(), wantRow)
 }
+
+// TestRecordWriterFunc_Null verifies that a NULL cell is distinguishable from
+// an empty-string cell when a NULL text is set, that the default is unchanged,
+// and that the NULL text is HTML-escaped like other cell text.
+func TestRecordWriterFunc_Null(t *testing.T) {
+	testCases := []struct {
+		name     string
+		nullText string
+		want     string
+	}{
+		{name: "default", nullText: "", want: "      <td></td>\n"},
+		{name: "text", nullText: "(null)", want: "      <td>(null)</td>\n"},
+		{name: "escaped", nullText: "<null>", want: "      <td>&lt;null&gt;</td>\n"},
+	}
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "name", Kind: kind.Text}, ""),
+	}
+	recs := []record.Record{{int64(1), ""}, {int64(2), nil}}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			w := htmlw.NewRecordWriterFunc(tc.nullText)(buf, output.NewPrinting())
+			require.NoError(t, w.Open(ctx, recMeta))
+			require.NoError(t, w.WriteRecords(ctx, recs))
+			require.NoError(t, w.Close(ctx))
+
+			const wantEmpty = "    <tr>\n      <td>1</td>\n      <td></td>\n    </tr>\n"
+			require.Contains(t, buf.String(), wantEmpty)
+			require.Contains(t, buf.String(), "    <tr>\n      <td>2</td>\n"+tc.want+"    </tr>\n")
+		})
+	}
+}

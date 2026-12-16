@@ -28,18 +28,30 @@ import (
 
 // RecordWriter implements output.RecordWriter.
 type RecordWriter struct {
-	out     io.Writer
-	pr      *output.Printing
-	buf     *bytes.Buffer
-	recMeta record.Meta
-	mu      sync.Mutex
+	out io.Writer
+	pr  *output.Printing
+	buf *bytes.Buffer
+	// nullText is the already-escaped text printed for a NULL cell.
+	nullText string
+	recMeta  record.Meta
+	mu       sync.Mutex
 }
 
 var _ output.NewRecordWriterFunc = NewRecordWriter
 
-// NewRecordWriter returns a writer instance.
+// NewRecordWriter returns a writer instance that prints a NULL cell as
+// an empty cell.
 func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
 	return &RecordWriter{out: out, pr: pr}
+}
+
+// NewRecordWriterFunc returns an output.NewRecordWriterFunc whose writers
+// print nullText in a NULL cell. The text is escaped like any other cell text.
+// If nullText is empty, the writers are equivalent to NewRecordWriter.
+func NewRecordWriterFunc(nullText string) output.NewRecordWriterFunc {
+	return func(out io.Writer, pr *output.Printing) output.RecordWriter {
+		return &RecordWriter{out: out, pr: pr, nullText: escapeMarkdown(nullText)}
+	}
 }
 
 // Open implements output.RecordWriter.
@@ -84,8 +96,8 @@ func (w *RecordWriter) writeRecord(rec record.Record) error {
 	for i, field := range rec {
 		w.buf.WriteString("| ")
 
-		// Declared per field, so that a nil field renders as empty, and not as
-		// the previous field's value.
+		// Declared per field, so that a nil field renders as the configured
+		// NULL text (empty by default), and not as the previous field's value.
 		var s string
 
 		switch val := field.(type) {
@@ -94,7 +106,7 @@ func (w *RecordWriter) writeRecord(rec record.Record) error {
 			s = escapeMarkdown(fmt.Sprintf("%v", val))
 
 		case nil:
-			// nil is rendered as empty string, which this cell already is
+			s = w.nullText
 		case int64:
 			s = strconv.FormatInt(val, 10)
 		case string:

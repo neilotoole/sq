@@ -168,3 +168,36 @@ func TestRecordWriter_NullAfterValue(t *testing.T) {
 	require.NoError(t, w.Close(ctx))
 	require.Equal(t, want, buf.String())
 }
+
+// TestRecordWriterFunc_Null verifies that a NULL cell is distinguishable from
+// an empty-string cell when a NULL text is set, that the default is unchanged,
+// and that the NULL text is escaped like other cell text.
+func TestRecordWriterFunc_Null(t *testing.T) {
+	testCases := []struct {
+		name     string
+		nullText string
+		want     string
+	}{
+		{name: "default", nullText: "", want: "| 1 |  |\n| 2 |  |\n"},
+		{name: "text", nullText: "(null)", want: "| 1 |  |\n| 2 | (null) |\n"},
+		{name: "escaped", nullText: "a|b<null>", want: "| 1 |  |\n| 2 | a&vert;b&lt;null&gt; |\n"},
+	}
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "name", Kind: kind.Text}, ""),
+	}
+	recs := []record.Record{{int64(1), ""}, {int64(2), nil}}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			w := markdownw.NewRecordWriterFunc(tc.nullText)(buf, output.NewPrinting())
+			require.NoError(t, w.Open(ctx, recMeta))
+			require.NoError(t, w.WriteRecords(ctx, recs))
+			require.NoError(t, w.Close(ctx))
+			require.Equal(t, "| id | name |\n| --- | --- |\n"+tc.want, buf.String())
+		})
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/xlsxw"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/testh/tu"
@@ -22,7 +23,7 @@ func TestRecordWriters_KindUUID(t *testing.T) {
 	const uuid = "01234567-89ab-cdef-0123-456789abcdef"
 
 	for _, f := range format.All() {
-		newFn := getRecordWriterFunc(f)
+		newFn := getRecordWriterFunc(f, options.Options{})
 		if newFn == nil {
 			continue
 		}
