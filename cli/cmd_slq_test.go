@@ -1900,3 +1900,44 @@ func TestCmdSLQ_Insert_Self(t *testing.T) {
 		})
 	}
 }
+
+// TestCmdSQL_NullText verifies that --format.markdown.null and
+// --format.html.null set the text printed for a NULL cell, and that the
+// default output doesn't distinguish NULL from an empty string.
+func TestCmdSQL_NullText(t *testing.T) {
+	t.Parallel()
+
+	const query = `SELECT 1 AS id, '' AS name UNION ALL SELECT 2, NULL`
+
+	testCases := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"markdown_default", []string{"--markdown"}, "| 2 |  |\n"},
+		{"markdown_null", []string{"--markdown", "--format.markdown.null=(null)"}, "| 2 | (null) |\n"},
+		{"markdown_null_escaped", []string{"--markdown", "--format.markdown.null=a|b"}, "| 2 | a&vert;b |\n"},
+		{"html_default", []string{"--html"}, "      <td>2</td>\n      <td></td>\n"},
+		{"html_null", []string{"--html", "--format.html.null=<null>"}, "      <td>2</td>\n      <td>&lt;null&gt;</td>\n"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			require.NoError(t, tr.Exec(append([]string{"sql"}, append(tc.args, query)...)...))
+
+			out := tr.OutString() + "\n" // OutString is trimmed.
+			require.Contains(t, out, tc.want)
+			if strings.HasPrefix(tc.name, "markdown") {
+				// The empty-string row never changes.
+				require.Contains(t, out, "| 1 |  |\n")
+			} else {
+				require.Contains(t, out, "      <td>1</td>\n      <td></td>\n")
+			}
+		})
+	}
+}
