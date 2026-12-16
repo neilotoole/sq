@@ -222,6 +222,9 @@ type queryTestCase struct {
 	// not tested (but is still executed).
 	wantSQL string
 
+	// oraclePre23SQL overrides the expected SQL on Oracle before 23.
+	oraclePre23SQL string
+
 	// beforeRun is called just before the query is executed. It's an
 	// opportunity to modify the query context before execution.
 	beforeRun func(tc queryTestCase, th *testh.Helper, qc *libsq.QueryContext)
@@ -276,6 +279,19 @@ type queryTestCase struct {
 	//
 	// Thus the field must be empty, or have at least two elements.
 	repeatReplace []string
+}
+
+// sqlForVersion adjusts the expected SQL for older servers.
+func (tc queryTestCase) sqlForVersion(th *testh.Helper, src *source.Source, want string) string {
+	if tc.oraclePre23SQL != "" && src.Type == drivertype.Oracle &&
+		!th.DBSemverAtLeast(src.Handle, "v23.0.0") {
+		return tc.oraclePre23SQL
+	}
+	if tc.mysqlAvgVersionSQL && src.Type == drivertype.MySQL &&
+		!th.DBSemverAtLeast(src.Handle, "v8.0.17") {
+		return "" // avg renders (avg(...) + 0e0) below 8.0.17; render is unit-tested elsewhere.
+	}
+	return want
 }
 
 // skipExecBelowMinDBVersion skips the rest of the test if src's server is
@@ -391,10 +407,7 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 			th := testh.New(t)
 
-			if tc.mysqlAvgVersionSQL && src.Type == drivertype.MySQL &&
-				!th.DBSemverAtLeast(src.Handle, "v8.0.17") {
-				want = "" // avg renders (avg(...) + 0e0) below 8.0.17; render is unit-tested elsewhere.
-			}
+			want = tc.sqlForVersion(th, src, want)
 
 			qc := &libsq.QueryContext{
 				Collection: coll,

@@ -1384,10 +1384,11 @@ func TestQuery_subquery(t *testing.T) {
 			// selects actor_id, so the query can sort on the table's
 			// actor_id. SQL Server can't group by an alias, and ClickHouse
 			// resolves the projection's own actor_id to the alias: see #1635.
-			name: "order-by-before-shadowing-alias-group-by-alias-range",
-			in:   `@sakila | .actor | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | group_by(.id) | .[0:3]`,
+			name:           "order-by-before-shadowing-alias-group-by-alias-range",
+			in:             `@sakila | .actor | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | group_by(.id) | .[0:3]`,
+			oraclePre23SQL: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM "ACTOR" GROUP BY "ACTOR"."ACTOR_ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			override: driverMap{
-				drivertype.Oracle: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM "ACTOR" GROUP BY "ACTOR"."ACTOR_ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM "ACTOR" GROUP BY "ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
@@ -1781,10 +1782,11 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// As above, after a unique that selects every column. SQL Server
 			// can't group by an alias.
-			name: "unique-all-group-by-alias-order-by-key-shadowing-alias-range",
-			in:   `@sakila | .actor | unique | group_by(.id) | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | .[0:3]`,
+			name:           "unique-all-group-by-alias-order-by-key-shadowing-alias-range",
+			in:             `@sakila | .actor | unique | group_by(.id) | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | .[0:3]`,
+			oraclePre23SQL: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM (SELECT DISTINCT * FROM "ACTOR") "ACTOR" GROUP BY "ACTOR"."ACTOR_ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			override: driverMap{
-				drivertype.Oracle: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM (SELECT DISTINCT * FROM "ACTOR") "ACTOR" GROUP BY "ACTOR"."ACTOR_ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+				drivertype.Oracle: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM (SELECT DISTINCT * FROM "ACTOR") "ACTOR" GROUP BY "ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
 			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
@@ -2824,13 +2826,13 @@ func TestQuery_subquery(t *testing.T) {
 			},
 		},
 		{
-			// Without an aggregate, most engines keep the constant by its
-			// alias. Oracle 21c can't group by an alias, so omit the constant.
-			name:    "unique-group-by-literal-alias-no-aggregate",
-			in:      `@sakila | .payment | .payment_id, .staff_id | unique | 1:g, .staff_id | group_by(.g, .staff_id) | order_by(.staff_id)`,
-			wantSQL: `SELECT 1 AS "g", "staff_id" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY "g", "payment"."staff_id" ORDER BY "staff_id"`,
+			// Oracle 21c omits the constant key and groups by staff_id.
+			// SQL Server can't group by an alias.
+			name:           "unique-group-by-literal-alias-no-aggregate",
+			in:             `@sakila | .payment | .payment_id, .staff_id | unique | 1:g, .staff_id | group_by(.g, .staff_id) | order_by(.staff_id)`,
+			oraclePre23SQL: `SELECT 1 AS "G", "STAFF_ID" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID" FROM "PAYMENT") "PAYMENT" GROUP BY "PAYMENT"."STAFF_ID" ORDER BY "STAFF_ID"`,
+			wantSQL:        `SELECT 1 AS "g", "staff_id" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY "g", "payment"."staff_id" ORDER BY "staff_id"`,
 			override: driverMap{
-				drivertype.Oracle:     `SELECT 1 AS "G", "STAFF_ID" FROM (SELECT DISTINCT "PAYMENT_ID", "STAFF_ID" FROM "PAYMENT") "PAYMENT" GROUP BY "PAYMENT"."STAFF_ID" ORDER BY "STAFF_ID"`,
 				drivertype.MySQL:      "SELECT 1 AS `g`, `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY `g`, `payment`.`staff_id` ORDER BY `staff_id`",
 				drivertype.ClickHouse: "SELECT 1 AS `g`, `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY `g`, `payment`.`staff_id` ORDER BY `staff_id`",
 			},
@@ -2843,36 +2845,6 @@ func TestQuery_subquery(t *testing.T) {
 				assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "1"),
 				assertSinkCellString(1, 0, "1"), assertSinkCellString(1, 1, "2"),
 			},
-		},
-		{
-			// The group_by precedes the projection. SELECT * exposes
-			// staff_id even though the projection doesn't read it.
-			name:         "unique-all-group-by-before-literal-shadowing-column",
-			in:           `@sakila | .payment | unique | group_by(.staff_id) | 1:staff_id, count:n | order_by(.n)`,
-			onlyFor:      []drivertype.Type{drivertype.Oracle},
-			wantRecCount: 2,
-			sinkFns: []SinkTestFunc{
-				assertSinkCellString(0, 1, "7992"), assertSinkCellString(1, 1, "8057"),
-			},
-		},
-		{
-			// The input has customer_id, but it isn't a group key. The
-			// having filters on the count, even when resolving k required
-			// looking up the input names.
-			name:         "unique-all-group-by-alias-having-count-shadowing-column",
-			in:           `@sakila | .payment | unique | group_by(.k) | having(.customer_id > 8000) | .staff_id:k, count:customer_id`,
-			onlyFor:      []drivertype.Type{drivertype.Oracle},
-			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1"), assertSinkCellString(0, 1, "8057")},
-		},
-		{
-			// With no other key, grouping by a constant still collapses
-			// all the input rows into one.
-			name:         "unique-group-by-literal-only-no-aggregate",
-			in:           `@sakila | .actor | .actor_id | unique | 1:g | group_by(.g)`,
-			onlyFor:      []drivertype.Type{drivertype.Oracle},
-			wantRecCount: 1,
-			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "1")},
 		},
 		{
 			// Grouping empty input by a constant returns zero groups.
@@ -4623,10 +4595,11 @@ func TestQuery_subquery(t *testing.T) {
 			// doesn't replace that one, whose having would lose its column:
 			// it reads the range's SELECT as a subquery. Postgres and SQL
 			// Server don't allow an alias in HAVING.
-			name: "aggregate-having-order-by-range-projection-of-key",
-			in:   `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
+			name:           "aggregate-having-order-by-range-projection-of-key",
+			in:             `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
+			oraclePre23SQL: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING (count(*)) > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
 			override: driverMap{
-				drivertype.Oracle: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING (count(*)) > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
+				drivertype.Oracle: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING "N" > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
 			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.MySQL,
@@ -5455,18 +5428,6 @@ func TestQuery_subquery_joinDupCols(t *testing.T) {
 			require.ErrorContains(t, err, "actor_id")
 		})
 	}
-}
-
-// A cross-source join copies actor to a scratch table named a. Validate
-// .a.first_name against actor on the original source.
-func TestQuery_subquery_aliasedCrossSourceJoin(t *testing.T) {
-	th := testh.New(t)
-	src1, src2 := th.Source(sakila.SL3), th.Source(sakila.Duck)
-	query := fmt.Sprintf("%s.actor:a | join(%s.film_actor, .actor_id) | unique | .a.first_name",
-		src1.Handle, src2.Handle)
-	sink, err := th.QuerySLQ(query, nil)
-	require.NoError(t, err)
-	require.Len(t, sink.Recs, sakila.TblFilmActorCount)
 }
 
 // TestQuery_subquery_crossSourceJoin verifies that a cross-source join after

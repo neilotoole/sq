@@ -3,7 +3,6 @@ package libsq
 import (
 	"context"
 	"database/sql"
-	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -43,10 +42,6 @@ type pipeline struct {
 	// then because the target DB to use is calculated during pipeline.prepare,
 	// based on the input query and other context.
 	rc *render.Context
-
-	// renderOnConn finishes SQL that needs to bind group keys after
-	// the caller's setup statements have run on the query connection.
-	renderOnConn func(sqlz.DB) (string, error)
 
 	// query is the SLQ query
 	query string
@@ -118,6 +113,12 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error) {
 	log := lg.FromContext(ctx)
 	hideSQL := len(p.qc.Args) > 0
+	if hideSQL {
+		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source())
+	} else {
+		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source(), lga.SQL, p.targetSQL)
+	}
+
 	errw := p.targetGrip.SQLDriver().ErrWrapFunc()
 
 	// TODO: The tasks might like to be executed in parallel. However,
@@ -130,27 +131,17 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 	}
 
 	var conn sqlz.DB
-	var sqlConn *sql.Conn
-	cleanupPending := len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0
-	if cleanupPending || len(p.qc.TxStmts) > 0 || p.renderOnConn != nil {
-		// Keep the connection until after rollback. Session settings can
-		// survive a rollback when setup or cleanup fails.
-		db, err := p.targetGrip.DB(ctx)
-		if err != nil {
-			return errw(err)
-		}
-		if sqlConn, err = db.Conn(ctx); err != nil {
-			return errw(err)
-		}
-		defer func() { closeQueryConn(log, sqlConn, retErr, cleanupPending) }()
-		conn = sqlConn
-	}
-
-	if len(p.qc.TxStmts) > 0 {
+	switch {
+	case len(p.qc.TxStmts) > 0:
 		// The TxStmts, any PreExecStmts and PostExecStmts, and the query all
 		// run in one transaction, which is rolled back when execute returns
 		// (see rollbackQueryTx). If ctx is canceled, such as when sq diff
 		// stops early, database/sql rolls the transaction back itself.
+		db, err := p.targetGrip.DB(ctx)
+		if err != nil {
+			return errw(err)
+		}
+
 		// sq doesn't make the transaction read-only, even for a read-only
 		// command such as sq diff: a query that runs outside a transaction
 		// can lock rows, as a view defined with SELECT ... FOR SHARE does,
@@ -163,7 +154,7 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 		// a transaction. A server default, such as Postgres's
 		// default_transaction_read_only, can still make the transaction
 		// read-only.
-		tx, err := sqlConn.BeginTx(ctx, nil)
+		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return errw(err)
 		}
@@ -177,24 +168,28 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 			}
 		}
 		conn = tx
-	} else {
+	case len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0:
+		// If there's pre/post exec work to do, we need to
+		// obtain a connection from the pool. We are responsible
+		// for closing these resources.
+		db, err := p.targetGrip.DB(ctx)
+		if err != nil {
+			return errw(err)
+		}
+		defer lg.WarnIfCloseError(log, lgm.CloseDB, db)
+
+		var sqlConn *sql.Conn
+		if sqlConn, err = db.Conn(ctx); err != nil {
+			return errw(err)
+		}
+		conn = sqlConn
+		defer func() { closeQueryConn(log, sqlConn, retErr) }()
+
 		for _, stmt := range p.qc.PreExecStmts {
-			if _, err := conn.ExecContext(ctx, stmt); err != nil {
+			if _, err = conn.ExecContext(ctx, stmt); err != nil {
 				return errw(err)
 			}
 		}
-	}
-
-	if p.renderOnConn != nil {
-		var err error
-		if p.targetSQL, err = p.renderOnConn(conn); err != nil {
-			return err
-		}
-	}
-	if hideSQL {
-		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source())
-	} else {
-		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source(), lga.SQL, p.targetSQL)
 	}
 
 	// Pass any result-column kind hints recorded during rendering (e.g.
@@ -215,25 +210,17 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 				return errw(err)
 			}
 		}
-		// Even a successful query can leave session state behind when
-		// setup had no corresponding cleanup.
-		cleanupPending = false
 	}
 
 	return nil
 }
 
-// closeQueryConn releases the query connection unless leaked rows would
-// block its release. Discard a session whose cleanup did not complete.
-func closeQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error, discard bool) {
+// closeQueryConn closes conn, the connection that QuerySQL ran on, unless
+// queryErr contains a *RowsLeakedError. Then the query's rows were left open
+// on conn, and conn.Close would block forever, so conn isn't closed.
+func closeQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
 	if errz.Has[*RowsLeakedError](queryErr) {
 		log.Warn("Not closing connection: query left rows open")
-		return
-	}
-	if discard {
-		// Returning ErrBadConn from Raw tells database/sql to close the
-		// underlying connection instead of giving it to the next borrower.
-		_ = conn.Raw(func(any) error { return sqldriver.ErrBadConn })
 		return
 	}
 	lg.WarnIfCloseError(log, lgm.CloseConn, conn)

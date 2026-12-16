@@ -2,14 +2,12 @@
 package render
 
 import (
-	"context"
 	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
-	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
@@ -508,10 +506,9 @@ type Renderer struct {
 	// full, such as `actor`.`actor_id`, to a result column of that name.
 	NoMergeHint func(rc *Context, alias string) string
 
-	// GroupInput is set by drivers that must expand projected aliases in
-	// GROUP BY and HAVING. It checks whether a bare name binds to an input
-	// when a group key could also name an alias.
-	GroupInput func(ctx context.Context, db sqlz.Queryer, from, name string) (bool, error)
+	// ExpandGroupAliases reports whether GROUP BY and HAVING need expressions
+	// for aliases that the database would otherwise resolve (Oracle before 23).
+	ExpandGroupAliases func(dbSemver string) bool
 
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.

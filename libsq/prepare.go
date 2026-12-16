@@ -10,7 +10,6 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
-	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
@@ -19,103 +18,49 @@ import (
 // that table's alias or name. See queryModel.Inner.
 const subqueryAlias = "sq_subquery"
 
-// outerQuery keeps the original source of the left table for validation.
-// Preparing a cross-source join renames that table in the query model.
-type outerQuery struct {
-	model      *queryModel
-	scope      *render.SubqueryCols
-	leftHandle string
-	leftTable  tablefq.T
-}
-
-// prepare opens the target and renders the query from the innermost
-// SELECT out. A group key that needs the database to resolve it waits
-// for the connection that will execute the query.
+// prepare prepares the pipeline to execute queryModel.
+// When this method returns, targetGrip and targetSQL will be set,
+// as will any tasks (which may be empty). The tasks must be executed
+// against targetGrip before targetSQL is executed (the pipeline.execute
+// method does this work).
 func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
-	root := qm
-	var outer []outerQuery
-	for qm.Inner != nil {
-		q := outerQuery{model: qm, scope: subqueryScope(qm)}
-		if q.scope.SelectsJoin && q.scope.LeftTable != "" {
-			left := qm.Inner.sourceTable()
-			q.leftHandle, q.leftTable = left.Handle(), left.Table()
-		}
-		outer = append(outer, q)
-		qm = qm.Inner
-	}
-
-	var from string
-	var openErr error
-	switch {
-	case qm.Table == nil:
-		openErr = p.prepareNoTable(ctx, qm)
-	case len(qm.Joins) > 0:
-		jc := &joinClause{leftTbl: qm.Table, joins: qm.Joins}
-		from, p.targetGrip, openErr = p.prepareFromJoin(ctx, jc)
-	default:
-		from, p.targetGrip, openErr = p.prepareFromTable(ctx, qm.Table)
-	}
-	if openErr != nil {
-		return openErr
-	}
-
-	renderSQL := func(db sqlz.DB) (string, error) {
-		query, err := p.renderModel(ctx, db, qm, from, nil, len(outer) > 0)
-		if err != nil {
-			return "", err
-		}
-		for i := len(outer) - 1; i >= 0; i-- {
-			q := outer[i]
-			from, inner, err := p.renderFromSubquery(ctx, db, q, query)
-			if err != nil {
-				return "", err
-			}
-			query, err = p.renderModel(ctx, db, q.model, from, inner, i > 0)
-			if err != nil {
-				return "", err
-			}
-		}
-		return query, nil
-	}
-
-	// Validate the whole query before setup can change the database. Keep
-	// ambiguous keys by name until the query connection can bind them.
-	// The second render starts with the original context and scopes.
-	if p.rc.Renderer.GroupInput != nil && root.needsGroupInput() {
-		initial := *p.rc
-		p.renderOnConn = func(db sqlz.DB) (string, error) {
-			p.rc = &initial
-			return renderSQL(db)
-		}
-	}
 	var err error
-	p.targetSQL, err = renderSQL(nil)
+	p.targetSQL, err = p.renderModel(ctx, qm, false)
 	return err
 }
 
-// needsGroupInput reports whether any SELECT has a group key that could
-// name either an input column or a projected alias.
-func (qm *queryModel) needsGroupInput() bool {
-	for ; qm != nil; qm = qm.Inner {
-		if qm.GroupBy == nil {
-			continue
+// renderModel renders qm into a SQL query. If qm reads from a subquery
+// (qm.Inner), that subquery is rendered first, as the FROM clause. If isInner
+// is true, qm is itself rendered as a subquery.
+func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool) (string, error) {
+	var (
+		err   error
+		inner *subqueryInfo
+	)
+
+	frags := &render.Fragments{}
+
+	// After this switch, p.rc will be set.
+	switch {
+	case qm.Inner != nil:
+		if frags.From, inner, err = p.renderFromSubquery(ctx, qm); err != nil {
+			return "", err
 		}
-		r := qm.resolver()
-		r.expandGroupAliases = true
-		if len(r.ambiguousGroupKeys()) > 0 {
-			return true
+	case qm.Table == nil:
+		if err = p.prepareNoTable(ctx, qm); err != nil {
+			return "", err
+		}
+	case len(qm.Joins) > 0:
+		jc := &joinClause{leftTbl: qm.Table, joins: qm.Joins}
+		if frags.From, p.targetGrip, err = p.prepareFromJoin(ctx, jc); err != nil {
+			return "", err
+		}
+	default:
+		if frags.From, p.targetGrip, err = p.prepareFromTable(ctx, qm.Table); err != nil {
+			return "", err
 		}
 	}
-	return false
-}
 
-// renderModel renders one SELECT. If isInner is true, another SELECT
-// reads it as a subquery.
-func (p *pipeline) renderModel(ctx context.Context, db sqlz.DB, qm *queryModel, from string,
-	inner *subqueryInfo, isInner bool,
-) (string, error) {
-	var err error
-	frags := &render.Fragments{From: from}
 	p.rc.Fragments = frags
 	p.rc.OrderBy = qm.OrderBy
 	rndr := p.rc.Renderer
@@ -131,7 +76,7 @@ func (p *pipeline) renderModel(ctx context.Context, db sqlz.DB, qm *queryModel, 
 	case qm.OrderBy != nil:
 		// The window of rownum() sorts on the same columns as the ORDER BY:
 		// see renderOrderBy.
-		if p.rc.RowNumRefs, err = p.clauseRefs(p.resolver(qm), isInner, clauseWindow); err != nil {
+		if p.rc.RowNumRefs, err = p.clauseRefs(qm, isInner, clauseWindow); err != nil {
 			return "", err
 		}
 	}
@@ -184,20 +129,14 @@ func (p *pipeline) renderModel(ctx context.Context, db sqlz.DB, qm *queryModel, 
 		}
 	}
 
-	var groups *resolver
-	if qm.GroupBy != nil || qm.Having != nil {
-		if groups, err = p.groupResolver(ctx, db, qm); err != nil {
-			return "", err
-		}
-	}
 	if qm.GroupBy != nil {
-		if frags.GroupBy, err = p.renderGroupBy(groups, isInner); err != nil {
+		if frags.GroupBy, err = p.renderGroupBy(qm, isInner); err != nil {
 			return "", err
 		}
 	}
 
 	if qm.Having != nil {
-		if frags.Having, err = p.renderHaving(groups, isInner); err != nil {
+		if frags.Having, err = p.renderHaving(qm, isInner); err != nil {
 			return "", err
 		}
 	}
@@ -225,11 +164,8 @@ func (p *pipeline) renderModel(ctx context.Context, db sqlz.DB, qm *queryModel, 
 		return "", err
 	}
 
-	// Collect setup and cleanup only on the initial render.
-	if db == nil {
-		p.qc.PreExecStmts = append(p.qc.PreExecStmts, frags.PreExecStmts...)
-		p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
-	}
+	p.qc.PreExecStmts = append(p.qc.PreExecStmts, frags.PreExecStmts...)
+	p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
 
 	return sql, nil
 }
@@ -359,8 +295,7 @@ func (p *pipeline) resolver(qm *queryModel) *resolver {
 // selectors without a table: what each refers to is decided by the resolver.
 // A name that the resolver can't place has no reference, and renders as any
 // other selector does.
-func (p *pipeline) clauseRefs(r *resolver, isInner bool, clause clauseKind) (map[string]string, error) {
-	qm := r.qm
+func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (map[string]string, error) {
 	var sels []*ast.ColSelectorNode
 	switch clause {
 	case clauseOrderBy, clauseWindow:
@@ -374,6 +309,7 @@ func (p *pipeline) clauseRefs(r *resolver, isInner bool, clause clauseKind) (map
 	case clauseHaving:
 		sels = bareSelectors(qm.Having)
 	}
+	r := p.resolver(qm)
 	refs := map[string]string{}
 	seen := map[string]bool{}
 	for _, sel := range sels {
@@ -390,7 +326,7 @@ func (p *pipeline) clauseRefs(r *resolver, isInner bool, clause clauseKind) (map
 		case clauseGroupBy:
 			ref = r.groupRef(sel, qm.groupBeforeProj, false)
 		case clauseHaving:
-			ref = r.havingRef(sel, p.rc.Dialect.Enquote)
+			ref = r.groupRef(sel, qm.havingBeforeProj, true)
 		}
 
 		rendered, ok, err := p.renderRef(r, isInner, clause, name, ref)
@@ -434,11 +370,17 @@ func (p *pipeline) clauseRefs(r *resolver, isInner bool, clause clauseKind) (map
 // out too: its alias could be bound to a column that the query reads, which
 // GROUP BY binds a name to first. If all keys are omitted, renderModel adds a
 // HAVING condition to keep the group only when there are input rows. A
-// projection without an aggregate keeps the constant by its alias unless
-// the database can't group by an alias.
+// projection without an aggregate keeps its GROUP BY and names the constant
+// by its alias, unless the database can't group by the alias and another
+// key keeps the GROUP BY.
 func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name string, ref colRef,
 ) (rendered string, ok bool, err error) {
 	enquote := p.rc.Dialect.Enquote
+	expand := p.rc.Renderer.ExpandGroupAliases
+	expandAlias := (clause == clauseGroupBy || clause == clauseHaving) && expand != nil && expand(p.rc.DBSemver)
+	if expandAlias {
+		ref = r.groupAlias(clause, name, ref)
+	}
 	switch ref.kind {
 	case refInput:
 		if r.sc == nil && len(r.qm.Joins) == 0 && !r.shadows(name) {
@@ -481,7 +423,7 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			case clauseOrderBy, clauseWindow:
 				return "", true, nil
 			case clauseGroupBy:
-				if r.expandGroupAliases || slices.ContainsFunc(r.qm.Cols, aggregates) {
+				if slices.ContainsFunc(r.qm.Cols, aggregates) || expandAlias && r.redundantGroupConstant(alias) {
 					return "", true, nil
 				}
 				return enquote(alias), true, nil
@@ -605,7 +547,7 @@ func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 		return render.OrderByCols(p.rc, cols), nil
 	}
 
-	refs, err := p.clauseRefs(p.resolver(qm), isInner, clauseOrderBy)
+	refs, err := p.clauseRefs(qm, isInner, clauseOrderBy)
 	if err != nil {
 		return "", err
 	}
@@ -659,7 +601,7 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 	sc.Qualify, sc.PreferAliases = qualifyResolved(qm, sc), false
 	defer func() { sc.Qualify, sc.PreferAliases = qualify, prefer }()
 
-	refs, err := p.clauseRefs(p.resolver(qm), false, clauseWindow)
+	refs, err := p.clauseRefs(qm, false, clauseWindow)
 	if err != nil {
 		return ""
 	}
@@ -674,56 +616,11 @@ func (p *pipeline) rowNumOrder(qm *queryModel) string {
 	return clause
 }
 
-// ambiguousGroupKeys returns the aliases that could hide input columns.
-// A direct table's columns take precedence in either clause order. For a
-// subquery, a group_by after the projection names the result column first.
-func (r *resolver) ambiguousGroupKeys() []string {
-	qm := r.qm
-	if qm.GroupBy == nil || r.inputsKnown() || (qm.Table == nil && !qm.groupBeforeProj) {
-		return nil
-	}
-	var names []string
-	for _, sel := range bareSelectors(qm.GroupBy) {
-		if r.groupRef(sel, qm.groupBeforeProj, false).kind == refResult && !slices.Contains(names, sel.ColName()) {
-			names = append(names, sel.ColName())
-		}
-	}
-	return names
-}
-
-// groupResolver checks whether each ambiguous key binds to an input
-// before expanding a projected alias.
-func (p *pipeline) groupResolver(ctx context.Context, db sqlz.DB, qm *queryModel) (*resolver, error) {
-	r := p.resolver(qm)
-	bind := p.rc.Renderer.GroupInput
-	r.expandGroupAliases = bind != nil
-	if bind == nil || p.rc.Fragments.From == "" {
-		return r, nil
-	}
-
-	r.groupInputs = make(map[string]bool)
-	for _, name := range r.ambiguousGroupKeys() {
-		if db == nil {
-			// Preserve the bare name for validation and for SQL previews
-			// where the table has yet to be created.
-			r.groupInputs[name] = true
-			continue
-		}
-		input, err := bind(ctx, db, p.rc.Fragments.From, name)
-		if err != nil {
-			return nil, err
-		}
-		r.groupInputs[name] = input
-	}
-	return r, nil
-}
-
-// renderGroupBy renders the GROUP BY. A group_by that precedes the
+// renderGroupBy renders qm's GROUP BY. A group_by that precedes the
 // projection groups the columns that the projection reads, and names a
 // result column only if no column that it reads has that name.
-func (p *pipeline) renderGroupBy(r *resolver, isInner bool) (string, error) {
-	qm := r.qm
-	refs, err := p.clauseRefs(r, isInner, clauseGroupBy)
+func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
+	refs, err := p.clauseRefs(qm, isInner, clauseGroupBy)
 	if err != nil {
 		return "", err
 	}
@@ -738,11 +635,10 @@ func (p *pipeline) renderGroupBy(r *resolver, isInner bool) (string, error) {
 	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
 }
 
-// renderHaving renders the HAVING. Its names are resolved as those of the
+// renderHaving renders qm's HAVING. Its names are resolved as those of the
 // GROUP BY are: see renderGroupBy.
-func (p *pipeline) renderHaving(r *resolver, isInner bool) (string, error) {
-	qm := r.qm
-	refs, err := p.clauseRefs(r, isInner, clauseHaving)
+func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
+	refs, err := p.clauseRefs(qm, isInner, clauseHaving)
 	if err != nil {
 		return "", err
 	}
@@ -869,26 +765,30 @@ func (si *subqueryInfo) applyKinds(rc *render.Context, cols []ast.ResultColumn) 
 	}
 }
 
-// renderFromSubquery builds the FROM clause for qm from its inner SELECT.
-// On return, p.rc.SubqueryCols describes the subquery's columns.
-func (p *pipeline) renderFromSubquery(ctx context.Context, db sqlz.DB, q outerQuery, innerSQL string,
-) (string, *subqueryInfo, error) {
-	qm, sc := q.model, q.scope
-	if p.renderOnConn != nil && db == nil {
-		// Keep validation's aliases and ordering local to this pass.
-		// Setup may create the left table, so defer its column checks.
-		scope := *sc
-		sc = &scope
-	} else if sc.SelectsJoin && sc.LeftTable != "" {
+// renderFromSubquery renders qm.Inner, and returns the FROM clause, which
+// reads from it as a subquery, and joins any of qm.Joins to it. On return,
+// p.rc.SubqueryCols describes the subquery's columns.
+func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (string, *subqueryInfo, error) {
+	// The scope is built before rendering the subquery: rendering a
+	// cross-source join can rename its tables.
+	sc := subqueryScope(qm)
+	if sc.SelectsJoin && sc.LeftTable != "" {
+		left := qm.Inner.sourceTable()
+		handle, table := left.Handle(), left.Table()
 		checked := map[string]error{}
 		sc.CheckLeftColumn = func(col string) error {
 			if err, ok := checked[col]; ok {
 				return err
 			}
-			err := p.checkTableColumn(ctx, db, q.leftHandle, q.leftTable, col)
+			err := p.checkTableColumn(ctx, handle, table, col)
 			checked[col] = err
 			return err
 		}
+	}
+
+	innerSQL, err := p.renderModel(ctx, qm.Inner, true)
+	if err != nil {
+		return "", nil, err
 	}
 
 	// The kinds recorded while rendering the subquery's columns are carried
@@ -931,7 +831,7 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, db sqlz.DB, q outerQu
 // checkTableColumn binds a qualified column against the columns exposed by
 // SELECT * from its original table. The join subquery exposes columns from
 // both tables under the same alias.
-func (p *pipeline) checkTableColumn(ctx context.Context, db sqlz.DB, handle string, tbl tablefq.T, col string) error {
+func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tablefq.T, col string) error {
 	src, err := p.qc.Collection.Get(handle)
 	if err != nil {
 		return err
@@ -940,12 +840,12 @@ func (p *pipeline) checkTableColumn(ctx context.Context, db sqlz.DB, handle stri
 	if err != nil {
 		return err
 	}
-	if db == nil || grip != p.targetGrip {
-		if db, err = grip.DB(ctx); err != nil {
-			return err
-		}
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return err
 	}
 	enquote := grip.SQLDriver().Dialect().Enquote
+	//nolint:gosec // The driver quotes the column and each part of the table name.
 	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + tbl.Render(enquote) + ") sq_left WHERE 1 = 0"
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {

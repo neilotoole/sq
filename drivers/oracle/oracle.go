@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	_ "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
+	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
@@ -162,8 +163,10 @@ func placeholders(numCols, numRows int) string {
 // Renderer implements driver.SQLDriver.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
-	r.GroupInput = groupInput
 	r.Range = renderRowRange
+	r.ExpandGroupAliases = func(version string) bool {
+		return semver.Compare(version, "v23.0.0") < 0
+	}
 	r.PreRender = append(r.PreRender, preRenderOracle)
 
 	const oracleSchemaFrag = `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`

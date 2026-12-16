@@ -68,8 +68,8 @@ type colRef struct {
 // same decision tells a query that reads from this one which result column
 // holds an ordering: see queryModel.orderResultCols.
 //
-// A table's columns aren't generally known. See inputColOf and, for an
-// ambiguous group key on Oracle, pipeline.groupResolver.
+// sq doesn't look up a table's columns, so a name isn't always known to be a
+// column: see inputColOf.
 type resolver struct {
 	qm *queryModel
 
@@ -77,15 +77,9 @@ type resolver struct {
 	// from tables.
 	sc *render.SubqueryCols
 
-	// Input column names for an ambiguous group key. See pipeline.groupResolver.
-	groupInputs map[string]bool
-
 	// names holds the names of qm's result columns, by position: see
 	// queryModel.resultNames.
 	names []string
-
-	// See render.Renderer.GroupInput.
-	expandGroupAliases bool
 }
 
 // resolver returns a resolver for qm.
@@ -308,11 +302,7 @@ func (r *resolver) groupKeyInput(key ast.Node) (inputCol, bool) {
 		return ref.input, true
 	case refResult:
 		return r.inputOfResult(ref.result)
-	case refName:
-		if r.groupInputs[sel.ColName()] {
-			return r.loneInputCol(sel.ColName())
-		}
-	case refUnknown:
+	case refUnknown, refName:
 	}
 
 	for i, col := range r.qm.Cols {
@@ -539,8 +529,7 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 //	.payment | unique | group_by(.k) | .customer_id:k, count
 //
 // where payment's columns aren't known, the GROUP BY leaves it to the
-// database, unless the database can't bind an alias there. In that case
-// the clause uses the result expression when no input column is known.
+// database, as a single SELECT does.
 //
 // A having filters the groups, so a name of it that isn't a result column's
 // is a group key: see havingKeyRef. Any other name that could be either is a
@@ -564,10 +553,6 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 	}
 
 	switch {
-	case !having && r.groupInputs[name]:
-		return colRef{kind: refName}
-	case r.expandGroupAliases && result >= 0 && (!known || having && !beforeProj) && r.qm.Cols[result].Alias() != "":
-		return colRef{kind: refResult, result: result}
 	case r.sc == nil && known:
 		return colRef{kind: refInput, input: col}
 	case r.sc == nil && result >= 0 && (having || !beforeProj) && r.collides(result):
@@ -587,79 +572,69 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 	}
 }
 
-// havingRef gives a direct Oracle table's grouped inputs precedence over
-// projection aliases. Compare the identifiers as the driver renders them:
-// .staff_id and .STAFF_ID both name "STAFF_ID" on Oracle.
-func (r *resolver) havingRef(sel *ast.ColSelectorNode, enquote func(string) string) colRef {
-	// Keep a group key resolved by its exact spelling. Folding case
-	// first can make a qualified column ambiguous across a join.
-	ref := r.groupRef(sel, r.qm.havingBeforeProj, true)
-	if !r.expandGroupAliases || r.sc != nil || r.qm.GroupBy == nil || ref.kind == refInput {
+// groupAlias resolves names normally left to the database on versions that
+// can't bind a GROUP BY or HAVING to a select-list alias (#1913).
+func (r *resolver) groupAlias(clause clauseKind, name string, ref colRef) colRef {
+	qm := r.qm
+	if ref.kind != refUnknown && ref.kind != refName {
+		return ref
+	}
+	if qm.GroupBy == nil || len(qm.Joins) != 0 || r.sc != nil && r.sc.SelectsJoin {
+		return ref
+	}
+	i := r.resultNamed(name)
+	if i < 0 || qm.Cols[i].Alias() == "" || r.collides(i) {
 		return ref
 	}
 
-	// When SLQ distinguishes two aliases by case, keep the exact
-	// alias unless the projection also reads a grouped input of that name.
-	if ref.kind == refResult && r.collides(ref.result) {
-		if _, known := r.inputColOf(sel); !known {
+	keys := qm.GroupBy.Children()
+	if clause == clauseGroupBy {
+		// A directly selected column must itself be grouped. With another
+		// key, the alias could instead name a different input column.
+		if len(keys) != 1 || selectorColName(keys[0]) != name {
 			return ref
 		}
-	}
-
-	name := enquote(sel.ColName())
-	var match colRef
-	for _, key := range r.qm.GroupBy.Children() {
-		for _, col := range r.groupingColumns(key) {
-			if enquote(selectorColName(col)) != name {
-				continue
+		if _, ok := r.inputOfResult(i); !ok {
+			return ref
+		}
+	} else {
+		// A bare name outside a function can refer to a grouped column.
+		// Leave complex keys and function arguments to the database.
+		fn, ok := qm.Cols[i].(*ast.FuncNode)
+		if !ok || !fn.IsAggregate() || ast.HasFunc(qm.Having, func(*ast.FuncNode) bool { return true }) {
+			return ref
+		}
+		for _, key := range keys {
+			in, known := r.groupKeyInput(key)
+			if !known || strings.EqualFold(in.name, name) || strings.EqualFold(selectorColName(key), name) {
+				return ref
 			}
-			input, known := r.inputColOf(col)
-			if !known || match.kind == refInput && enquote(match.input.tbl) != enquote(input.tbl) {
-				// Leave a name that could refer to either side of a join
-				// for the database to resolve.
-				return colRef{kind: refName}
-			}
-			match = colRef{kind: refInput, input: input}
 		}
 	}
-	if match.kind == refInput {
-		return match
-	}
-	return ref
+	return colRef{kind: refResult, result: i}
 }
 
-// groupingColumns returns the selectors grouped by key. ROLLUP and CUBE
-// group their individual arguments. A scalar function such as floor groups
-// only the value of the function.
-func (r *resolver) groupingColumns(key ast.Node) []ast.Node {
-	if bare, ok := key.(*ast.ColSelectorNode); ok {
-		// A key can select the input under another name, as in
-		// ".staff_id:k, count:staff_id | group_by(.k)".
-		if ref := r.groupRef(bare, r.qm.groupBeforeProj, false); ref.kind == refResult {
-			key = r.qm.Cols[ref.result]
+// redundantGroupConstant reports whether a constant alias can't name an
+// input column and another key will keep the GROUP BY in the SQL.
+func (r *resolver) redundantGroupConstant(alias string) bool {
+	if r.sc == nil || r.sc.Cols == nil || len(r.qm.Joins) != 0 {
+		return false
+	}
+	for _, name := range r.qm.Inner.resultNames() {
+		if name == "" || strings.EqualFold(name, alias) {
+			return false
 		}
 	}
-	if selectorColName(key) != "" {
-		return []ast.Node{key}
-	}
-	fn, ok := key.(*ast.FuncNode)
-	if !ok || !strings.EqualFold(fn.FuncName(), "rollup") && !strings.EqualFold(fn.FuncName(), "cube") {
-		return nil
-	}
-	var cols []ast.Node
-	for _, arg := range fn.Children() {
-		for {
-			expr, ok := arg.(*ast.ExprNode)
-			if !ok || len(expr.Children()) != 1 {
-				break
-			}
-			arg = expr.Children()[0]
+	hasInput := false
+	for _, key := range r.qm.GroupBy.Children() {
+		if selectorColName(key) == "" {
+			return false
 		}
-		if selectorColName(arg) != "" {
-			cols = append(cols, arg)
+		if _, ok := r.groupKeyInput(key); ok {
+			hasInput = true
 		}
 	}
-	return cols
+	return hasInput
 }
 
 // aggregates returns true if the result column col holds an aggregate

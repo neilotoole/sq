@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/neilotoole/sq/drivers/oracle/orshared"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -250,26 +249,6 @@ var oracleTableAliasASRE = regexp.MustCompile(
 // rules.
 func stripOracleTableAliasAS(s string) string {
 	return oracleTableAliasASRE.ReplaceAllString(s, "$1$2")
-}
-
-// groupInput tests the exact identifier in the query's FROM scope. SELECT *
-// omits invisible columns, and a quoted lowercase name doesn't bind to the
-// uppercase identifier that sq renders.
-func groupInput(ctx context.Context, db sqlz.Queryer, from, name string) (bool, error) {
-	query := "SELECT " + enquoteOracle(name) + " " + stripOracleTableAliasAS(from) + " WHERE 1 = 0"
-	rows, err := db.QueryContext(ctx, query)
-	if hasErrCode(err, orshared.ErrCodeInvalidIdentifier) {
-		return false, nil
-	}
-	if hasErrCode(err, orshared.ErrCodeAmbiguousColumn) {
-		// Multiple inputs expose this name. Leave it in the SQL so a
-		// preview can show the ambiguity and Oracle can report it on execution.
-		return true, nil
-	}
-	if err != nil {
-		return false, errw(err)
-	}
-	return true, errw(rows.Close())
 }
 
 // preRenderOracle adapts the rendered fragments for Oracle's dialect:
