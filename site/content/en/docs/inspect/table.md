@@ -57,7 +57,7 @@ size: 425984
 columns:
   # Column name.
   - name: film_id
-    # Position in the table. Counts from 1, or from 0 on SQLite and rqlite.
+    # Position in the table, counting from 1.
     position: 1
     # True if the column is part of the primary key.
     primary_key: true
@@ -339,6 +339,14 @@ Always present.
 | MySQL      | `tinyint unsigned`       | `tinyint`   |
 | ClickHouse | `LowCardinality(String)` | `String`    |
 | Postgres   | `public.year`            | `year`      |
+| SQLite     | `DECIMAL(5,2)`           | `DECIMAL`   |
+
+SQLite and rqlite report empty strings in both type fields when the catalog reports no type.
+
+ClickHouse reports a provisional `base_type` for collections such as `Array(String)` and
+`Map(String, UInt8)`, and for JSON with typed paths such as `JSON(x UInt8)`. The type includes
+its arguments until the composite type fields are defined.
+[#1836](https://github.com/neilotoole/sq/issues/1836)
 
 ### `type_schema` {#column-type_schema}
 
@@ -415,9 +423,9 @@ jq: `.columns[].nullable` · boolean
 jq: `.columns[].default_value` · string
 {.field-meta}
 
-The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. MySQL
-reports a string default without quotes, as `G` for `DEFAULT 'G'`. Not present when the column has
-no default.
+The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. SQLite and
+rqlite include the parentheses required for expression defaults such as `(1 + 6)`. Not present
+when the column has no default.
 
 ### `comment` {#column-comment}
 
@@ -454,6 +462,8 @@ columns:
     primary_key: true
     base_type: smallint
     column_type: smallint unsigned
+    type_params:
+      unsigned: true
     kind: int
     nullable: false
     auto_increment: true

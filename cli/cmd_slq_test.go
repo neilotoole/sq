@@ -1,10 +1,12 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +23,8 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/source"
@@ -517,6 +521,143 @@ func TestCmdSLQ_FlagArgForms(t *testing.T) {
 	}
 }
 
+func TestCmdSLQ_StringLiteralAndArg(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range sakila.SQLAll() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle)
+			const name = `O'Neil's "notes"`
+			const path = `\\server\books\café\`
+			const mixed = `C:\books\'Summer Notes'`
+			query := src.Handle + `.actor | .[0] | ` +
+				stringz.EncodeStringLiteral(name) + `:literal_name, ` +
+				stringz.EncodeStringLiteral(path) + `:literal_path, ` +
+				stringz.EncodeStringLiteral(mixed) + `:literal_mixed, ` +
+				`$name:arg_name, $path:arg_path, $mixed:arg_mixed`
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec("--csv", "--no-header", "--arg", "name", name,
+				"--arg", "path", path, "--arg", "mixed", mixed, query))
+			require.Equal(t, [][]string{{name, path, mixed, name, path, mixed}}, tr.BindCSV())
+		})
+	}
+}
+
+func TestCmdSLQ_StringComparison(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria, sakila.CH} {
+		t.Run(handle, func(t *testing.T) {
+			th, src, drvr, _, db := testh.NewWith(t, handle)
+			ctx := th.Context
+			// Keep the temporary fixture and all comparisons on the same session.
+			conn, err := db.Conn(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+
+			tbl := stringz.UniqSuffix("test_slq_string")
+			const path = `C:\Books\'Café Notes'`
+			const other = `C:\Books\Other`
+			value := path
+			ddl := "CREATE TEMPORARY TABLE " + tbl + " (path String) ENGINE = Memory"
+			args := []any{path, other}
+			filter := ""
+			if src.Type == drivertype.MySQL {
+				ddl = "CREATE TEMPORARY TABLE " + tbl + " (" +
+					"path VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, " +
+					"path_bin VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin) ENGINE = MEMORY"
+				value = strings.ToLower(path)
+				args = []any{path, path, other, other}
+				// The differently cased value must obey each column's collation.
+				filter = ` && .path_bin != $path`
+			}
+			_, err = conn.ExecContext(ctx, ddl)
+			require.NoError(t, err)
+			placeholders := drvr.Dialect().Placeholders(len(args)/2, 2)
+			_, err = conn.ExecContext(ctx, "INSERT INTO "+tbl+" VALUES "+placeholders, args...)
+			require.NoError(t, err)
+
+			query := src.Handle + "." + tbl + ` | where(.path == ` +
+				stringz.EncodeStringLiteral(value) + ` && .path == $path` + filter + `) | .path`
+			tr := testrun.New(ctx, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "path", value, query))
+			var rendered output.SQLPayload
+			tr.Bind(&rendered)
+
+			check := func(t *testing.T) {
+				t.Helper()
+				rows, err := conn.QueryContext(ctx, rendered.SQL)
+				require.NoError(t, err)
+				paths, err := sqlz.RowsScanColumn[string](ctx, rows)
+				require.NoError(t, err)
+				require.Equal(t, []string{path}, paths)
+			}
+			if src.Type != drivertype.MySQL {
+				check(t)
+				return
+			}
+
+			literalQuery := src.Handle + "." + tbl + ` | .[0] | ("C:\\Books" == $path):same`
+			require.NoError(t, tr.Reset().Exec("--render-sql", "--json", "--arg", "path", `c:\books`, literalQuery))
+			var literalComparison output.SQLPayload
+			tr.Bind(&literalComparison)
+
+			for _, mode := range []struct{ name, value string }{
+				{"backslash_escapes", ""},
+				{"no_backslash_escapes", "NO_BACKSLASH_ESCAPES"},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					_, err := conn.ExecContext(ctx, "SET SESSION sql_mode = ?", mode.value)
+					require.NoError(t, err)
+					for _, collation := range []string{"utf8mb4_bin", "utf8mb4_unicode_ci"} {
+						t.Run(collation, func(t *testing.T) {
+							_, err := conn.ExecContext(ctx, "SET SESSION collation_connection = ?", collation)
+							require.NoError(t, err)
+							var sqlMode, connCollation string
+							require.NoError(t, conn.QueryRowContext(ctx,
+								"SELECT @@SESSION.sql_mode, @@SESSION.collation_connection").Scan(&sqlMode, &connCollation))
+							require.Equal(t, mode.value, sqlMode)
+							require.Equal(t, collation, connCollation)
+
+							var same bool
+							require.NoError(t, conn.QueryRowContext(ctx, literalComparison.SQL).Scan(&same))
+							require.Equal(t, collation == "utf8mb4_unicode_ci", same)
+							check(t)
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCmdSLQ_StringLiteralAndArg_MariaDBEmptyStringIsNull(t *testing.T) {
+	th, src, _, _, db := testh.NewWith(t, sakila.Maria)
+	if !th.DBSemverAtLeast(sakila.Maria, "v10.3.3") {
+		t.Skip("EMPTY_STRING_IS_NULL requires MariaDB 10.3.3 or later")
+	}
+	ctx := th.Context
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, "SET SESSION sql_mode = 'EMPTY_STRING_IS_NULL,NO_BACKSLASH_ESCAPES'")
+	require.NoError(t, err)
+	var emptyIsNull bool
+	require.NoError(t, conn.QueryRowContext(ctx, "SELECT '' IS NULL").Scan(&emptyIsNull))
+	require.True(t, emptyIsNull)
+
+	const path = `\\server\books\\`
+	query := src.Handle + `.actor | .[0] | ` + stringz.EncodeStringLiteral(path) + `:literal_path, $path:arg_path`
+	tr := testrun.New(ctx, t, nil).Add(*src).Hush()
+	require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "path", path, query))
+	var rendered output.SQLPayload
+	tr.Bind(&rendered)
+	var got [2]string
+	require.NoError(t, conn.QueryRowContext(ctx, rendered.SQL).Scan(&got[0], &got[1]))
+	require.Equal(t, [2]string{path, path}, got)
+}
+
 func TestCmdSLQ_FlagArgAfterDoubleDash(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{"--json"}, {"slq", "--json"}} {
@@ -912,6 +1053,70 @@ func TestCmdSLQ_RenderSQL_ArgSubstitution(t *testing.T) {
 	require.Contains(t, got.SQL, "TOM")
 }
 
+func TestCmdSLQ_ArgLogging(t *testing.T) {
+	const (
+		canary = "slq_arg_log_canary"
+		value  = canary + " O'Brien"
+	)
+	for _, handle := range sakila.SQLEmbedded() {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			query := src.Handle + ".actor | .[0] | "
+			newRun := func(t *testing.T) (*testrun.TestRun, *bytes.Buffer) {
+				t.Helper()
+				var logs bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				return testrun.New(ctx, t, nil).Add(*src).Hush(), &logs
+			}
+
+			t.Run("execute", func(t *testing.T) {
+				tr, logs := newRun(t)
+				require.NoError(t, tr.Exec("--csv", "--no-header", "--arg", "label", value, query+"$label:label"))
+				require.Equal(t, [][]string{{value}}, tr.BindCSV())
+				require.Contains(t, logs.String(), `"msg":"Execute SQL query","src":{"handle":"`+src.Handle+`"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+
+			t.Run("failed_execution", func(t *testing.T) {
+				tr, logs := newRun(t)
+				err := tr.Exec("slq", "--arg", "label", value, query+"_sq_missing_function($label):label")
+				failure := "SQL query against " + src.Handle + " failed"
+				require.ErrorContains(t, err, failure)
+				require.NotContains(t, err.Error(), failure+": SELECT")
+				require.Contains(t, tr.ErrOut.String(), failure)
+				require.Contains(t, tr.ErrOut.String(), "sq_missing_function")
+				var found bool
+				for line := range bytes.Lines(logs.Bytes()) {
+					var record map[string]any
+					require.NoError(t, json.Unmarshal(line, &record))
+					if record["msg"] != "EXECUTION FAILED" {
+						continue
+					}
+					found = true
+					require.Equal(t, "slq", record["cmd"])
+					require.NotContains(t, record, "error")
+					require.NotContains(t, record, "stack")
+				}
+				require.True(t, found, "missing EXECUTION FAILED log record")
+				require.NotContains(t, logs.String(), canary)
+			})
+
+			t.Run("render_sql", func(t *testing.T) {
+				tr, logs := newRun(t)
+				require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "label", value, query+"$label:label"))
+				var got output.SQLPayload
+				require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+				require.Equal(t, value, got.Args["label"])
+				require.Contains(t, got.SQL, "'"+canary+" O''Brien'")
+				require.Contains(t, logs.String(), `"msg":"EXECUTE"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+		})
+	}
+}
+
 // TestCmdSLQ_RenderSQL_CrossSource verifies that a cross-source SLQ
 // (SQLite + CSV) renders against the synthetic join DB. Sources.Target
 // should be the @join_<uniq> handle, Inputs should list both user-named
@@ -1128,6 +1333,40 @@ func TestSLQ_DuckDB_DoesNotModifyMtime(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, statBefore.ModTime(), statAfter.ModTime(),
 		"DuckDB file mtime must not change after sq slq")
+}
+
+// TestCmdSLQ_FlagActiveSchema_ConfigCatalogIgnored verifies that a catalog in
+// the source's config doesn't make --src.schema fail on a driver without
+// catalogs (SQLite): SLQ ignores the catalog there, so the validation skips it.
+//
+// See: https://github.com/neilotoole/sq/issues/1777.
+func TestCmdSLQ_FlagActiveSchema_ConfigCatalogIgnored(t *testing.T) {
+	for _, catalog := range []string{"other", "default"} {
+		t.Run(catalog, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			src.Handle = "@sl3_cat"
+			src.Catalog = catalog
+
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			err := tr.Exec("slq", "@sl3_cat.actor | .[0:2]", "--src.schema", "main", "--json")
+			require.NoError(t, err)
+			require.Contains(t, tr.Out.String(), "actor_id")
+		})
+	}
+
+	// The schema is still validated when the catalog check is skipped.
+	t.Run("missing_schema", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+		src.Handle = "@sl3_cat"
+		src.Catalog = "other"
+
+		tr := testrun.New(th.Context, t, nil).Add(*src)
+		err := tr.Exec("slq", "@sl3_cat.actor | .[0:2]", "--src.schema", "does_not_exist", "--json")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "schema {does_not_exist} doesn't exist or not referenceable")
+	})
 }
 
 // TestSLQ_DuckDB_SrcSchema_DoesNotModifyMtime verifies that --src.schema's

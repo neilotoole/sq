@@ -49,19 +49,75 @@ sq add 'mysql://sakila:p_ssW0rd@localhost/sakila'
 | `row_count` | live `` SELECT COUNT(*) FROM `tbl` ``                           |
 | `size`      | `(DATA_LENGTH + INDEX_LENGTH)` from `information_schema.TABLES` |
 
+## `BOOLEAN` and `TINYINT(1)`
+
+MySQL stores `BOOLEAN` as `TINYINT(1)`. By default, `sq` reads a signed `TINYINT(1)` column as kind
+`bool`, in query results and in `sq inspect` alike: `0` is `false`, and any other value is
+`true`, as JDBC reads it. A `TINYINT(1) UNSIGNED` or `TINYINT(1) ZEROFILL` column is kind `int`.
+
+```shell
+$ sq '@sakila_my.flags | .id, .flag'
+id  flag
+1   false
+2   true
+3   true
+4   true
+5   NULL
+```
+
+To read the stored integers instead, set
+[`driver.mysql.tinyint1-as`](/docs/config#drivermysqltinyint1-as) to `int`, for one source or for
+all of them:
+
+```shell
+$ sq config set --src @sakila_my driver.mysql.tinyint1-as int
+$ sq '@sakila_my.flags | .id, .flag'
+id  flag
+1   0
+2   1
+3   2
+4   -1
+5   NULL
+```
+
 ## UUID
 
 MySQL has no UUID type, so a UUID stored as `CHAR(36)` is kind `text`, and one stored as
 `BINARY(16)` is kind `bytes`. When `sq` creates a table with a `uuid` column, e.g. on `--insert`
 into a new table, it uses `CHAR(36)`.
 
+## Column defaults
+
+`sq inspect` reports a column's `default_value` as SQL that can follow `DEFAULT` in a column
+definition, such as `'café'` or `(concat(_utf8mb4'café',_utf8mb4'日本'))`. MySQL 8 and later can't
+hold some defaults exactly in `information_schema`, so `sq` reads those from `SHOW CREATE TABLE`:
+a `BINARY` or `VARBINARY` default, and a string default with a character outside the Basic
+Multilingual Plane, such as an emoji. An expression default whose string literal isn't UTF-8,
+because it was written over a connection with another character set, is reported with that
+literal in hex, such as `(_latin1 X'636166E9')`.
+
+Some servers keep no exact copy of a default:
+
+- MySQL 5.x, MySQL 8 before 8.0.33, and MariaDB report a character outside the Basic
+  Multilingual Plane in a string default as `?`. The stored default is unaffected.
+- MySQL 5.x and MariaDB 10.x lose the bytes of a `BINARY` or `VARBINARY` default that aren't
+  valid UTF-8.
+- On MySQL 8 and later, a view's `BINARY` or `VARBINARY` column reports its default only up to
+  the first NUL byte.
+
+`default_value` assumes the default `sql_mode`, as `SHOW CREATE TABLE` does: a backslash in a
+string default is escaped as `\\`, which a server running with `NO_BACKSLASH_ESCAPES` reads as two
+backslashes. `sq` reads `SHOW CREATE TABLE` in `utf8mb4`, whatever `charset` the location sets.
+With a `charset` other than `utf8mb4`, other defaults, like all text `sq` reads, come from
+`information_schema` in that character set.
+
 ## MariaDB
 
 On MariaDB, some column fields read differently from MySQL, because `sq inspect` reports them as
 MariaDB does:
 
-- `default_value` is the default as SQL: a string or date default is quoted, such as `'seven'`,
-  and a function default is in MariaDB's spelling, such as `current_timestamp()`.
+- `default_value` is a function default in MariaDB's spelling, such as `current_timestamp()`,
+  without the parentheses MySQL requires around an expression default, such as `(uuid())`.
 - A `UUID` column is kind `uuid` in `sq inspect`, but kind `text` in query results. When `sq`
   creates a table with a `uuid` column, it uses `CHAR(36)`.
 - `column_type` includes an integer column's display width, such as `int(11)`.

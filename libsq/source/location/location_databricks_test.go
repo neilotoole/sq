@@ -238,6 +238,21 @@ func TestShort_Databricks(t *testing.T) {
 			want: host + "/0123456789abcdef?catalog=cat1",
 		},
 		{
+			name: "escaped_catalog_keeps_literal_digits",
+			loc:  "databricks://token:${env:PAT}@h.example:443/sql/1.0/warehouses/wh?catalog=)99900000000009999",
+			want: "h.example/wh?catalog=%2999900000000009999",
+		},
+		{
+			name: "escaped_catalog_with_invalid_schema",
+			loc:  "databricks://token:${env:PAT}@h.example:443/sql/1.0/warehouses/wh?catalog=)99%3900000000009999&schema=%zz",
+			want: "h.example/wh?catalog=%2999900000000009999",
+		},
+		{
+			name: "catalog_placeholder",
+			loc:  "databricks://token:${env:PAT}@h.example:443/sql/1.0/warehouses/wh?catalog=qa)${env:CATALOG}",
+			want: "h.example/wh?catalog=qa%29${env:CATALOG}",
+		},
+		{
 			name: "raw_semicolon",
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=main&schema=qa;east",
 			want: host + "/0123456789abcdef?catalog=main&schema=qa%3Beast",
