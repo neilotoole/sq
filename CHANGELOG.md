@@ -17,7 +17,7 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 ## Unreleased
 
 > [!IMPORTANT]
-> This release includes several breaking changes (☢️). In particular, [`sq inspect`](https://sq.io/docs/inspect) reports changes to column metadata, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require changes to their syntax.
+> This release includes several breaking changes (☢️). In particular, [`sq inspect`](https://sq.io/docs/inspect) reports changes to column metadata, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require changes to their syntax. The same SLQ query may now generate different SQL, so [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) output may change even when the query results stay the same.
 >
 > If you use `sq` in scripts or other tools, review the breaking changes below before upgrading.
 
