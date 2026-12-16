@@ -17,9 +17,11 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 ## Unreleased
 
 > [!IMPORTANT]
-> This release includes several breaking changes (☢️). In particular, [`sq inspect`](https://sq.io/docs/inspect) reports changes to column metadata, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require changes to their syntax. The same SLQ query may now generate different SQL, so [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) output may change even when the query results stay the same.
+> This release includes several breaking changes (☢️). [`sq inspect`](https://sq.io/docs/inspect) reports column metadata differently, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require syntax changes.
 >
-> If you use `sq` in scripts or other tools, review the breaking changes below before upgrading.
+> This release is part of a longer-term effort to [improve how `sq` translates SLQ into SQL][#1622], with a focus on correctness and performance. Further changes are likely over the next several releases. Even if your SLQ queries remain unchanged, the generated SQL may change, potentially affecting both query results and performance.
+>
+> **Before upgrading**, review the breaking changes below, particularly if you use `sq` in scripts or other tools. Use [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) to compare the generated SQL across versions, and verify that your queries produce the expected results. For performance-sensitive workflows, benchmark representative queries against your own data.
 
 ### Added
 
@@ -32,10 +34,10 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 
 ### Changed
 
-- ☢️ **SLQ pipeline order** ([#1583], [#1604], [#1606], [#1653]). SLQ uses [subqueries](https://sq.io/docs/query#subqueries) to apply `unique` and row ranges before later steps. On Sakila, `.actor | .first_name | unique | count` now counts 128 distinct names. It used to count all 200 actors.
-  - Before a range or `unique`, select all columns you'll need later. After a range, a second selection can read aliases from the first. Use one column list to avoid name conflicts.
-  - When a computed column reuses an input column's or group key's name, put `order_by` after the selection to sort on the result. Match the alias's case exactly. `rownum()` now follows the sort order of aliased results.
-  - Qualify columns from a [join after a subquery](https://sq.io/docs/query#joins-after-a-subquery). Put cross-source joins before any step that requires a subquery.
+- ☢️ **SLQ pipeline order** ([#1583], [#1604], [#1606], [#1653]). SLQ now uses [subqueries](https://sq.io/docs/query#subqueries) to apply `unique` and row ranges before later steps. On Sakila, `.actor | .first_name | unique | count` now counts 128 distinct names instead of all 200 actors. Depending on the driver and query, subqueries can be [significantly slower on large datasets][#1977].
+  - Before a range or `unique`, select every column you'll need later. After a range, a second selection can use aliases from the first.
+  - To sort by a computed column that shares a name with an input column or group key, put `order_by` after the selection and match the alias's case. `rownum()` now follows that sort order.
+  - Qualify columns in [joins after a subquery](https://sq.io/docs/query#joins-after-a-subquery). Put cross-source joins before any step that requires a subquery.
 - ☢️ **SLQ syntax** ([#1497], [#1540], [#1584]). SLQ rejects extra tokens and second statements.
   - Omit spaces around selector dots and alias colons, and before sort direction suffixes. Write `@sakila.actor`, `.actor.first_name:name` and `order_by(.actor_id-)`. Start a `#` comment on a new line or after whitespace.
   - Only `count` accepts `*` among built-ins. Write `rownum()`, `schema()` and `catalog()`.
@@ -1983,6 +1985,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1601]: https://github.com/neilotoole/sq/issues/1601
 [#1602]: https://github.com/neilotoole/sq/issues/1602
 [#1610]: https://github.com/neilotoole/sq/issues/1610
+[#1622]: https://github.com/neilotoole/sq/issues/1622
 [#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
 [#1643]: https://github.com/neilotoole/sq/issues/1643
@@ -2044,6 +2047,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1918]: https://github.com/neilotoole/sq/pull/1918
 [#1956]: https://github.com/neilotoole/sq/issues/1956
 [#1963]: https://github.com/neilotoole/sq/issues/1963
+[#1977]: https://github.com/neilotoole/sq/issues/1977
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
