@@ -67,9 +67,9 @@ func dataConcurrency(concurrency int, isSQL func(*source.Source) bool, src1, src
 // the data diff can query the other side with the available connection.
 func probeMissingTable(ctx context.Context, cfg *Config, td1, td2 source.Table, listed tableListing) (bool, error) {
 	for _, candidate := range []struct {
-		table   source.Table
 		listing *sideListing
-	}{{td1, listed.left}, {td2, listed.right}} {
+		table   source.Table
+	}{{listed.left, td1}, {listed.right, td2}} {
 		qc := run.NewQueryContext(cfg.Run, nil)
 		qc.AccessMode = driver.ModeReadOnly
 		// Use a false predicate because some databases require a positive

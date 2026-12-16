@@ -135,10 +135,6 @@ type tableListing struct {
 // once: see [tableListingPair]. In a source diff, they're already known: see
 // [listedPresent] and [listedAbsent].
 type sideListing struct {
-	// confirmedMissing means a probe found that this side's table does not
-	// exist. It is set before starting the diff, which can skip this query.
-	confirmedMissing bool
-
 	// fetch fetches the listing. It's nil if the listing is already known.
 	fetch func(ctx context.Context) (listing, error)
 
@@ -149,6 +145,10 @@ type sideListing struct {
 	mu      sync.Mutex
 	fetched bool
 	l       listing
+
+	// confirmedMissing means a probe found that this side's table does not
+	// exist. It is set before starting the diff, which can skip this query.
+	confirmedMissing bool
 }
 
 // The listings of a source diff, in which each side's table names are known.
