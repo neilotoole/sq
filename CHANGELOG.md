@@ -226,6 +226,12 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 - [#1792]: Fixed opening a configured scratch database whose location contains a secret
   placeholder such as `${env:SCRATCH_DSN}`. (🫡: [@MentalOfCrow](https://github.com/MentalOfCrow))
+- [#1507]: Fixed hostname resolution in Homebrew builds of `sq` on macOS and Linux. On macOS,
+  `sq` now honors per-domain DNS settings, such as those used by VPNs. On Linux, `sq` can use
+  Name Service Switch (NSS) modules that glibc can load. Homebrew removed the `netgo` build tag in
+  [Homebrew/homebrew-core#332313](https://github.com/Homebrew/homebrew-core/pull/332313).
+  To get the fix on an existing `0.56.1` installation, run `brew update` followed by
+  `brew reinstall sq` to install the rebuilt bottle.
 - [#1963]: [`sq ls`](https://sq.io/docs/cmd/ls) now keeps quoted connection fields containing
   slashes or escaped quotes and masks credentials in embedded connection strings. On Windows,
   short locations also keep the server name in SQL Server instances such as `db\SQLEXPRESS`.
@@ -2687,6 +2693,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1503]: https://github.com/neilotoole/sq/issues/1503
 [#1505]: https://github.com/neilotoole/sq/issues/1505
 [#1506]: https://github.com/neilotoole/sq/issues/1506
+[#1507]: https://github.com/neilotoole/sq/issues/1507
 [#1514]: https://github.com/neilotoole/sq/issues/1514
 [#1518]: https://github.com/neilotoole/sq/issues/1518
 [#1534]: https://github.com/neilotoole/sq/issues/1534
