@@ -595,6 +595,12 @@ func (r *resolver) havingRef(sel *ast.ColSelectorNode, enquote func(string) stri
 		return r.groupRef(sel, r.qm.havingBeforeProj, true)
 	}
 
+	// When two aliases differ only in case, SLQ can distinguish them
+	// even though Oracle renders them and the group key identically.
+	if i := r.resultNamed(sel.ColName()); i >= 0 && r.collides(i) {
+		return r.groupRef(sel, r.qm.havingBeforeProj, true)
+	}
+
 	name := enquote(sel.ColName())
 	var match colRef
 	for _, key := range r.qm.GroupBy.Children() {

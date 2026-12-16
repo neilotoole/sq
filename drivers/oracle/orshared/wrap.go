@@ -17,6 +17,7 @@ import (
 const (
 	ErrCodeTableNotFound     = 942 // ORA-00942: table or view does not exist
 	ErrCodeInvalidIdentifier = 904 // ORA-00904: invalid identifier
+	ErrCodeAmbiguousColumn   = 918 // ORA-00918: column ambiguously defined
 
 	// ErrCodeNotAllowedHere is ORA-04044: procedure, function, package, or
 	// type is not allowed here. A query gets it for a name, in place of a

@@ -261,6 +261,11 @@ func groupInput(ctx context.Context, db sqlz.Queryer, from, name string) (bool, 
 	if hasErrCode(err, orshared.ErrCodeInvalidIdentifier) {
 		return false, nil
 	}
+	if hasErrCode(err, orshared.ErrCodeAmbiguousColumn) {
+		// Multiple inputs expose this name. Leave it in the SQL so a
+		// preview can show the ambiguity and Oracle can report it on execution.
+		return true, nil
+	}
 	if err != nil {
 		return false, errw(err)
 	}

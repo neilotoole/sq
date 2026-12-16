@@ -44,7 +44,7 @@ func ExecuteCopyTasksFanIn(ctx context.Context, tasks []*JoinCopyTask) error {
 
 // CloseQueryConn is exported for testing.
 func CloseQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
-	closeQueryConn(log, conn, queryErr)
+	closeQueryConn(log, conn, queryErr, false)
 }
 
 // ExecutePipeline is exported for testing. It executes query against grip

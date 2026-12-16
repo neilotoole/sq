@@ -224,9 +224,6 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
-- [#1913]: On Oracle 21c, SLQ queries that refer to a projected alias in `group_by` or `having`
-  could fail with `ORA-00904`. For example, `having(.n > 40)` now filters on the count in a
-  query that selects `count:n`.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
@@ -235,6 +232,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   ignore the config catalog on those drivers, so the flag now skips the catalog check there.
 - [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
   the query could crash, or silently return no matches when the join followed `unique` or a row range.
+- [#1913]: On Oracle 21c, SLQ queries that refer to a projected alias in `group_by` or `having`
+  could fail with `ORA-00904`. For example, `having(.n > 40)` now filters on the count in a
+  query that selects `count:n`.
 - [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve
   control characters in strings. Some strings previously changed value or contained invalid YAML
   escapes.

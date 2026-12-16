@@ -20,6 +20,74 @@ import (
 // TestOracleGroupInputs checks how Oracle binds a group key when a
 // projected alias could hide an input column (#1913).
 func TestOracleGroupInputs(t *testing.T) {
+	t.Run("having distinguishes aliases by case", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		query := src.Handle + ".payment | count:staff_id, max(.payment_id):STAFF_ID | group_by(.staff_id)"
+		for _, tc := range []struct{ filter, count string }{
+			{".staff_id > 8000", "8057"},
+			{".STAFF_ID > 16046", "7992"},
+		} {
+			sink, err := th.QuerySLQ(query+" | having("+tc.filter+")", nil)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1, tc.filter)
+			assertSinkCellString(0, 0, tc.count)(t, sink)
+		}
+	})
+
+	t.Run("preview preserves ambiguous join key", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		qc := &libsq.QueryContext{Collection: th.NewCollection(sakila.Ora), Grips: th.Grips()}
+		query := src.Handle + ".payment | join(.customer, .payment.customer_id == .customer.customer_id)" +
+			" | 1:customer_id, count:n | group_by(.customer_id)"
+		preview, err := libsq.SLQ2SQL(th.Context, qc, query)
+		require.NoError(t, err)
+		require.Contains(t, preview.SQL, `GROUP BY "CUSTOMER_ID"`)
+		_, err = execSLQ(th, qc, query)
+		require.ErrorContains(t, err, "ORA-00918")
+	})
+
+	t.Run("failed queries leave a clean session", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		db := th.OpenDB(src)
+		db.SetMaxOpenConns(1)
+		ctx, cancel := context.WithTimeout(th.Context, 30*time.Second)
+		defer cancel()
+		th.Context = ctx
+		// PDBADMIN has no payment table. ALTER SESSION survives rollback.
+		const (
+			group = ".payment | .customer_id:cid, count:n | group_by(.cid)"
+			reset = "ALTER SESSION SET CURRENT_SCHEMA = SAKILA"
+		)
+		for _, tc := range []struct {
+			name, query, post, wantErr string
+			tx                         []string
+		}{
+			{"binding", group, reset, "ORA-00942", nil},
+			{"binding in transaction", group, reset, "ORA-00942", []string{"SELECT 1 FROM DUAL"}},
+			{"execution", ".payment | count", reset, "ORA-00942", nil},
+			{"cleanup", ".dual | count", "INVALID RESET", "ORA-00900", nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				qc := &libsq.QueryContext{
+					Collection:    th.NewCollection(sakila.Ora),
+					Grips:         th.Grips(),
+					TxStmts:       tc.tx,
+					PreExecStmts:  []string{"ALTER SESSION SET CURRENT_SCHEMA = PDBADMIN"},
+					PostExecStmts: []string{tc.post},
+				}
+				_, err := execSLQ(th, qc, src.Handle+tc.query)
+				require.ErrorContains(t, err, tc.wantErr)
+				var schema string
+				err = db.QueryRowContext(ctx, "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL").Scan(&schema)
+				require.NoError(t, err)
+				require.Equal(t, "SAKILA", schema)
+			})
+		}
+	})
+
 	t.Run("input hidden by a constant", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)
