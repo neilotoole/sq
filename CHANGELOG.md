@@ -274,6 +274,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   query reads. Before, it applied to the active source, and the query silently read the other
   source's default schema. If such a query reads more than one source, the flag is rejected
   as ambiguous.
+- [#1828]: When a download of a remote source was canceled, a response that arrived after the
+  cancellation could be reported as a success if the HTTP header timer hadn't fired yet. `sq` now
+  discards such a response and returns the cancellation's cause.
 - [#1834]: Shell completion failed when a global flag came before the command, as in
   `sq --config ~/.config/sq-work inspect @<TAB>`, which offered no completions. With only global
   flags before it, `sq --config ~/.config/sq-work <TAB>` now offers command names, as `sq <TAB>`
@@ -2748,6 +2751,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1816]: https://github.com/neilotoole/sq/issues/1816
 [#1825]: https://github.com/neilotoole/sq/issues/1825
 [#1826]: https://github.com/neilotoole/sq/issues/1826
+[#1828]: https://github.com/neilotoole/sq/issues/1828
 [#1830]: https://github.com/neilotoole/sq/pull/1830
 [#1832]: https://github.com/neilotoole/sq/issues/1832
 [#1834]: https://github.com/neilotoole/sq/issues/1834
