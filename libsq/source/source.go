@@ -165,10 +165,7 @@ func (s *Source) ShortLocation() string {
 	if s == nil {
 		return ""
 	}
-	if s.SecretsResolved {
-		return location.ShortLiteral(s.Location)
-	}
-	return location.Short(s.Location)
+	return location.ShortForDriver(s.Location, s.Type, s.SecretsResolved)
 }
 
 // Group returns the source's group. If s is in the root group,

@@ -224,6 +224,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1963]: [`sq ls`](https://sq.io/docs/cmd/ls) now keeps quoted connection fields containing
+  slashes or escaped quotes and masks credentials in embedded connection strings. On Windows,
+  short locations also keep the server name in SQL Server instances such as `db\SQLEXPRESS`.
 - [#1846]: When Cobra cannot parse flags for the command being completed, sq now reports
   the error on stderr and in `BASH_COMP_DEBUG_FILE` without echoing the arguments.
 - [#1777]: `--src.schema SCHEMA` failed when the source's config had a `catalog`, on a driver
@@ -237,6 +240,8 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   escapes.
 - [#1859]: sq now masks passwords containing slashes in MySQL DSNs. Redacting a location no
   longer reads files when given a relative path.
+- [#1561]: PostgreSQL connection string parse errors no longer show part of a password
+  containing an unescaped `@`.
 - [#1561]: Fixed redaction of resolved connection strings in PostgreSQL and SQL Server debug
   logs and in [`sq diff --overview`](https://sq.io/docs/diff).
 - [#1860]: Fixed how sq quotes backslashes in SLQ strings and `--arg` values on MySQL,
@@ -791,6 +796,7 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   including cookies. Those entries now show only the URL's scheme, host and port, and mask cookies
   and URL-valued headers. The errors shown when a download fails, or when `sq` can't determine the
   file's type, show the URL the same way.
+  (🫡: [@iefken](https://github.com/iefken))
 - [#1561]: [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate) failed for a source whose
   location holds a secret reference, such as `${keyring:pg/prod}` or `${env:PG_DSN}`. It now
   resolves the reference first, as the other commands do.
@@ -2756,6 +2762,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1915]: https://github.com/neilotoole/sq/issues/1915
 [#1918]: https://github.com/neilotoole/sq/pull/1918
+[#1963]: https://github.com/neilotoole/sq/issues/1963
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
