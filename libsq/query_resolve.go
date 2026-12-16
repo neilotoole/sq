@@ -591,14 +591,19 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 // projection aliases. Compare the identifiers as the driver renders them:
 // .staff_id and .STAFF_ID both name "STAFF_ID" on Oracle.
 func (r *resolver) havingRef(sel *ast.ColSelectorNode, enquote func(string) string) colRef {
-	if !r.expandGroupAliases || r.sc != nil || r.qm.GroupBy == nil {
-		return r.groupRef(sel, r.qm.havingBeforeProj, true)
+	// Keep a group key resolved by its exact spelling. Folding case
+	// first can make a qualified column ambiguous across a join.
+	ref := r.groupRef(sel, r.qm.havingBeforeProj, true)
+	if !r.expandGroupAliases || r.sc != nil || r.qm.GroupBy == nil || ref.kind == refInput {
+		return ref
 	}
 
-	// When two aliases differ only in case, SLQ can distinguish them
-	// even though Oracle renders them and the group key identically.
-	if i := r.resultNamed(sel.ColName()); i >= 0 && r.collides(i) {
-		return r.groupRef(sel, r.qm.havingBeforeProj, true)
+	// When SLQ distinguishes two aliases by case, keep the exact
+	// alias unless the projection also reads a grouped input of that name.
+	if ref.kind == refResult && r.collides(ref.result) {
+		if _, known := r.inputColOf(sel); !known {
+			return ref
+		}
 	}
 
 	name := enquote(sel.ColName())
@@ -620,7 +625,7 @@ func (r *resolver) havingRef(sel *ast.ColSelectorNode, enquote func(string) stri
 	if match.kind == refInput {
 		return match
 	}
-	return r.groupRef(sel, r.qm.havingBeforeProj, true)
+	return ref
 }
 
 // groupingColumns returns the selectors grouped by key. ROLLUP and CUBE

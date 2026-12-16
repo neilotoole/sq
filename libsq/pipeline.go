@@ -215,9 +215,11 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 				return errw(err)
 			}
 		}
+		// Even a successful query can leave session state behind when
+		// setup had no corresponding cleanup.
+		cleanupPending = false
 	}
 
-	cleanupPending = false
 	return nil
 }
 

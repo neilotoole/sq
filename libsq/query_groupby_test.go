@@ -35,6 +35,28 @@ func TestOracleGroupInputs(t *testing.T) {
 		}
 	})
 
+	t.Run("known grouped column precedes colliding aliases", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		query := src.Handle + ".payment | max(.staff_id):STAFF_ID, count:staff_id" +
+			" | group_by(.staff_id) | having(.staff_id == 2)"
+		sink, err := th.QuerySLQ(query, nil)
+		require.NoError(t, err)
+		require.Len(t, sink.Recs, 1)
+		assertSinkCellString(0, 1, "7992")(t, sink)
+	})
+
+	t.Run("exact group key spelling distinguishes join inputs", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.Ora)
+		query := src.Handle + ".payment | join(.customer, .payment.customer_id == .customer.customer_id)" +
+			" | count:n | group_by(.payment.customer_id, .customer.CUSTOMER_ID) | having(.customer_id == 2)"
+		sink, err := th.QuerySLQ(query, nil)
+		require.NoError(t, err)
+		require.Len(t, sink.Recs, 1)
+		assertSinkCellString(0, 0, "27")(t, sink)
+	})
+
 	t.Run("preview preserves ambiguous join key", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)
@@ -48,7 +70,7 @@ func TestOracleGroupInputs(t *testing.T) {
 		require.ErrorContains(t, err, "ORA-00918")
 	})
 
-	t.Run("failed queries leave a clean session", func(t *testing.T) {
+	t.Run("session state after setup", func(t *testing.T) {
 		th := testh.New(t)
 		src := th.Source(sakila.Ora)
 		db := th.OpenDB(src)
@@ -69,17 +91,25 @@ func TestOracleGroupInputs(t *testing.T) {
 			{"binding in transaction", group, reset, "ORA-00942", []string{"SELECT 1 FROM DUAL"}},
 			{"execution", ".payment | count", reset, "ORA-00942", nil},
 			{"cleanup", ".dual | count", "INVALID RESET", "ORA-00900", nil},
+			{"success without reset", ".dual | count", "", "", nil},
+			{"success with reset", ".dual | count", reset, "", nil},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				qc := &libsq.QueryContext{
-					Collection:    th.NewCollection(sakila.Ora),
-					Grips:         th.Grips(),
-					TxStmts:       tc.tx,
-					PreExecStmts:  []string{"ALTER SESSION SET CURRENT_SCHEMA = PDBADMIN"},
-					PostExecStmts: []string{tc.post},
+					Collection:   th.NewCollection(sakila.Ora),
+					Grips:        th.Grips(),
+					TxStmts:      tc.tx,
+					PreExecStmts: []string{"ALTER SESSION SET CURRENT_SCHEMA = PDBADMIN"},
+				}
+				if tc.post != "" {
+					qc.PostExecStmts = []string{tc.post}
 				}
 				_, err := execSLQ(th, qc, src.Handle+tc.query)
-				require.ErrorContains(t, err, tc.wantErr)
+				if tc.wantErr == "" {
+					require.NoError(t, err)
+				} else {
+					require.ErrorContains(t, err, tc.wantErr)
+				}
 				var schema string
 				err = db.QueryRowContext(ctx, "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') FROM DUAL").Scan(&schema)
 				require.NoError(t, err)
