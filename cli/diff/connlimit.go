@@ -3,28 +3,25 @@ package diff
 import (
 	"context"
 
-	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
-// dataConcurrency returns the maximum number of differs that a diff with
-// --data of src1 and src2 can run at once, given concurrency, the configured
-// maximum (see [Config.Concurrency]). The result follows the same convention:
-// zero means sequential execution, and a negative value means no limit.
+// dataConcurrency returns the maximum number of table pairs whose data can be
+// streamed concurrently for src1 and src2, given the configured [Config.Concurrency].
+// The result follows the same convention: zero means sequential execution, and
+// a negative value means no limit.
 //
 // A table data diff runs a query on each side at once, and each query holds
 // its connection until the query finishes. A query can't finish before the
 // diff reads its records, and the diff reads both sides in step, so each
 // table diff needs both of its connections at the same time. If a source's
 // connections are limited by conn.max-open, table diffs that each hold one
-// connection, and wait for another, can use up a source's connections, and
-// wait forever. So the diff runs only as many differs at once as every table
-// diff can get both its connections for: up to conn.max-open, or half of
-// conn.max-open if src1 and src2 are the same source, whose table diffs take
-// two connections from it. The other differs, such as the schema diff, hold a
-// connection only briefly, so they don't need one reserved.
+// connection and wait for another can use up a source's connections and wait
+// forever. A diff therefore streams up to conn.max-open table pairs, or half
+// that if both reads use the same pool. Metadata queries run under the
+// configured concurrency and release their connections independently.
 //
 // If src1 and src2 are the same source, and its conn.max-open is 1, the
 // result is zero with an error. A caller can still run a one-sided diff
@@ -70,8 +67,7 @@ func probeMissingTable(ctx context.Context, cfg *Config, td1, td2 source.Table, 
 		listing *sideListing
 		table   source.Table
 	}{{listed.left, td1}, {listed.right, td2}} {
-		qc := run.NewQueryContext(cfg.Run, nil)
-		qc.AccessMode = driver.ModeReadOnly
+		qc := cfg.newDataQueryContext(nil)
 		// Use a false predicate because some databases require a positive
 		// count in their row limit clause.
 		_, hasRow, err := probeQuery(ctx, qc, dataQuery(candidate.table, nil)+" | where(1 == 0)")

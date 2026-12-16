@@ -219,6 +219,39 @@ INSERT INTO `+tbl+` SELECT i + ? FROM seq`, rows, shift+min(i, 1))
 	}
 }
 
+// A data query error must cancel overview and schema work even when one source
+// has only one connection. The slow view sorts first, so a table's metadata
+// lookup must also run outside the connection limit for streams.
+func TestDiff_All_ConnMaxOpen_CancelsMetadata(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+	left := source.Source{
+		Handle:   "@left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+	}
+	right := source.Source{
+		Handle:   "@right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+	}
+	th.ExecSQL(&left, `CREATE VIEW a_slow AS
+WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 1000000000)
+SELECT i FROM seq`)
+	th.ExecSQL(&right, "CREATE TABLE b_values (v INTEGER)")
+	th.ExecSQL(&right, "INSERT INTO b_values VALUES (1), (2)")
+	th.ExecSQL(&right, `CREATE VIEW z_error AS
+SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM b_values`)
+	right.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
+
+	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	defer cancel()
+	tr := testrun.New(ctx, t, nil).Hush().Add(left, right)
+	err := tr.Exec("diff", "--all", "--stop", "0", left.Handle, right.Handle)
+	require.NoError(t, ctx.Err(), "data query error must cancel the ongoing metadata queries")
+	require.ErrorContains(t, err, "integer overflow")
+}
+
 func TestDiff_Data_ConnMaxOpenOne(t *testing.T) {
 	dir := tu.TempDir(t)
 	th := testh.New(t)

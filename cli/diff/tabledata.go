@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/neilotoole/tailbuf"
 
 	"github.com/neilotoole/sq/cli/run"
@@ -42,11 +44,24 @@ func differsForAllTableData(ctx context.Context, cfg *Config, src1, src2 *source
 	}
 
 	tblNames, listings := sourceTableListings(tbls1, tbls2)
+	if len(tblNames) == 0 {
+		return nil, nil
+	}
+
+	concurrency, err := dataConcurrency(cfg.Concurrency, cfg.Run.Grips.IsSQLSource, src1, src2)
+	if err != nil {
+		return nil, err
+	}
+	var streamLimit *semaphore.Weighted
+	if concurrency > 0 && (cfg.Concurrency < 0 || concurrency < cfg.Concurrency) {
+		streamLimit = semaphore.NewWeighted(int64(concurrency))
+	}
+
 	differs = make([]*diffdoc.Differ, len(tblNames))
 	for i, tblName := range tblNames {
 		td1 := source.Table{Handle: src1.Handle, Name: tblName}
 		td2 := source.Table{Handle: src2.Handle, Name: tblName}
-		differs[i] = differForTableData(cfg, true, td1, td2, listings[i])
+		differs[i] = differForTableData(cfg, true, td1, td2, listings[i], streamLimit)
 	}
 
 	return differs, nil
@@ -202,7 +217,9 @@ func errInterrupted(ctx context.Context) error {
 	return errz.Err(context.Cause(ctx))
 }
 
-func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed tableListing) *diffdoc.Differ {
+func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed tableListing,
+	streamLimit *semaphore.Weighted,
+) *diffdoc.Differ {
 	var cmdTitle diffdoc.Title
 	if title {
 		if cfg.StopAfter > 0 {
@@ -219,7 +236,7 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed t
 	)
 
 	differ := diffdoc.NewDiffer(doc, func(ctx context.Context, cancelFn func(error)) {
-		diffTableData(ctx, cancelFn, cfg, td1, td2, listed, doc)
+		cfg.diffTableData(ctx, cancelFn, td1, td2, listed, doc, streamLimit)
 		if doc.Err() != nil {
 			cancelFn(doc.Err())
 		}
@@ -242,8 +259,9 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed t
 // Else a listed table whose query fails as not found on both sides would
 // compare as two empty sides, and diff would report no differences for data it
 // never compared.
-func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
-	cfg *Config, td1, td2 source.Table, listed tableListing, doc *diffdoc.HunkDoc,
+func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
+	td1, td2 source.Table, listed tableListing, doc *diffdoc.HunkDoc,
+	streamLimit *semaphore.Weighted,
 ) {
 	log := lg.FromContext(ctx).With(lga.Left, td1.String(), lga.Right, td2.String())
 	log.Info("Diffing table data")
@@ -285,18 +303,6 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	var txStmts1, txStmts2 []string
 	var unsortedErr1, unsortedErr2 error
 
-	// Each query gets its own QueryContext: the query pipeline appends to the
-	// QueryContext's PreExecStmts and PostExecStmts while preparing the query,
-	// so sharing one between two concurrent queries is a data race.
-	newQC := func(txStmts []string) *libsq.QueryContext {
-		qc := run.NewQueryContext(cfg.Run, nil)
-		// diff only reads source data; open the source grips read-only so the
-		// pipeline's opens don't take a write lock (e.g. on DuckDB files).
-		qc.AccessMode = driver.ModeReadOnly
-		qc.TxStmts = txStmts
-		return qc
-	}
-
 	if pkColNames == nil {
 		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
 		var mdErr1, mdErr2 error
@@ -325,10 +331,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// the database can tell: see resultColumns.
 		var names1, names2 []string
 		if sr1.OrderByColumns && md1 != nil {
-			names1, unsortedErr1 = sortedColumns(ctx, newQC(nil), td1)
+			names1, unsortedErr1 = sortedColumns(ctx, cfg.newDataQueryContext(nil), td1)
 		}
 		if sr2.OrderByColumns && md2 != nil {
-			names2, unsortedErr2 = sortedColumns(ctx, newQC(nil), td2)
+			names2, unsortedErr2 = sortedColumns(ctx, cfg.newDataQueryContext(nil), td2)
 		}
 
 		var terms1, terms2 []orderTerm
@@ -340,6 +346,17 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			query2, sorted2 = orderedDataQuery(td2, terms2), true
 		}
 		txStmts1, txStmts2 = sr1.TxStmts, sr2.TxStmts
+	}
+
+	// Reserve capacity for both reads before starting either. Metadata
+	// preparation runs before acquiring capacity, so a different table's
+	// data query can start and cancel a slow lookup.
+	if streamLimit != nil {
+		if err := streamLimit.Acquire(ctx, 1); err != nil {
+			doc.Seal(errz.Err(err))
+			return
+		}
+		defer streamLimit.Release(1)
 	}
 
 	bar := progress.FromContext(ctx).NewUnitCounter(
@@ -403,11 +420,12 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			return
 		}
 
+		qc := cfg.newDataQueryContext(txStmts)
 		var err error
 		if unsortedErr != nil {
-			err = readUnsorted(dbCtx, newQC(txStmts), q, td, unsortedErr, rs)
+			err = readUnsorted(dbCtx, qc, q, td, unsortedErr, rs)
 		} else {
-			err = execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
+			err = execDataQuery(dbCtx, qc, q, sorted, td, rs)
 		}
 		switch {
 		case err == nil:
@@ -513,6 +531,16 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// diffTableData returns once the goroutines are done (see the deferred
 	// wg.Wait above). The caller doesn't need to wait for that before reading
 	// doc: doc.Read blocks until the diff is written to doc and doc is sealed.
+}
+
+// newDataQueryContext creates a read-only context for one query. The pipeline
+// mutates the context while preparing the query, so concurrent queries need
+// separate contexts. Read-only mode avoids write locks on sources like DuckDB.
+func (cfg *Config) newDataQueryContext(txStmts []string) *libsq.QueryContext {
+	qc := run.NewQueryContext(cfg.Run, nil)
+	qc.AccessMode = driver.ModeReadOnly
+	qc.TxStmts = txStmts
+	return qc
 }
 
 // wrapNotExist adds context to err, the error from the data query for td, if

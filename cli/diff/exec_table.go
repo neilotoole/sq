@@ -40,11 +40,10 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	)
 
 	listed := tableListingPair(cfg, src1, table1, src2, table2)
-	concurrency := cfg.Concurrency
-	// The data differ uses one connection per side. With separate pools,
-	// keep the configured concurrency so a data error can cancel a schema lookup.
+	// There is only one data differ. Check whether a shared pool can serve
+	// both reads, then let the schema and data differs run concurrently.
 	if elems.Data && src1.Handle == src2.Handle {
-		if concurrency, err = dataConcurrency(concurrency, cfg.Run.Grips.IsSQLSource, src1, src2); err != nil {
+		if _, err = dataConcurrency(cfg.Concurrency, ru.Grips.IsSQLSource, src1, src2); err != nil {
 			// With one available connection, only a one-sided diff can stream.
 			// Confirm the missing side before starting the other side's query.
 			missing, probeErr := probeMissingTable(ctx, cfg, td1, td2, listed)
@@ -99,11 +98,11 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	}
 
 	if elems.Data {
-		differ := differForTableData(cfg, false, td1, td2, listed)
+		differ := differForTableData(cfg, false, td1, td2, listed, nil)
 		differs = append(differs, differ)
 	}
 
-	return diffdoc.Execute(ctx, ru.Out, concurrency, differs)
+	return diffdoc.Execute(ctx, ru.Out, cfg.Concurrency, differs)
 }
 
 // tableListingPair returns what src1's metadata says about table1, and what

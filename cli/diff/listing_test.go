@@ -319,16 +319,19 @@ func TestExecTableDiff_HealthyFetchesNoTableNames(t *testing.T) {
 // row fails with an integer overflow and cancels the diff.
 func TestExecTableDiff_InterruptedListingReturnsCause(t *testing.T) {
 	t.Run("missing_table", func(t *testing.T) {
-		testExecTableDiffInterruptedListing(t, "v", 0)
+		testExecTableDiffInterruptedListing(t, "v", 0, false)
 	})
 	t.Run("peer_with_one_connection", func(t *testing.T) {
 		// sqlite_schema is queryable without table metadata of its own, so
 		// the schema differ must fall back to listing the tables.
-		testExecTableDiffInterruptedListing(t, "sqlite_schema", 1)
+		testExecTableDiffInterruptedListing(t, "sqlite_schema", 1, false)
+	})
+	t.Run("shared_pool_with_two_connections", func(t *testing.T) {
+		testExecTableDiffInterruptedListing(t, "sqlite_schema", 2, true)
 	})
 }
 
-func testExecTableDiffInterruptedListing(t *testing.T, leftTable string, rightMaxOpen int) {
+func testExecTableDiffInterruptedListing(t *testing.T, leftTable string, rightMaxOpen int, sameSource bool) {
 	t.Helper()
 
 	dir := tu.TempDir(t)
@@ -345,21 +348,26 @@ func testExecTableDiffInterruptedListing(t *testing.T, leftTable string, rightMa
 		}
 		return src
 	}
-	srcA := newSrc("@stall_a", "CREATE TABLE keep (v INTEGER)")
 	srcB := newSrc("@stall_b",
 		"CREATE TABLE t (v INTEGER)",
 		"INSERT INTO t VALUES (1), (2)",
 		"CREATE VIEW v AS SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM t",
 	)
 	srcB.Options = options.Options{driver.OptConnMaxOpen.Key(): rightMaxOpen}
+	srcA := srcB
+	if !sameSource {
+		srcA = newSrc("@stall_a", "CREATE TABLE keep (v INTEGER)")
+	}
 
 	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
 	defer cancel()
 
 	ru := th.Run()
 	require.NoError(t, cli.FinishRunInit(ctx, ru))
-	require.NoError(t, ru.Config.Collection.Add(srcA))
 	require.NoError(t, ru.Config.Collection.Add(srcB))
+	if !sameSource {
+		require.NoError(t, ru.Config.Collection.Add(srcA))
+	}
 	ru.Out = &bytes.Buffer{}
 
 	pr := output.NewPrinting()
