@@ -221,12 +221,13 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 - [#1830]: `sq` handles SIGTERM, as sent by `kill`, `timeout` or `docker stop`, the same as Ctrl-C:
   it cancels the command, removes its temp files, prints `sq: canceled` and exits 1. It previously
   exited at once, without a message.
-- [#1956]: In [text](https://sq.io/docs/output#text) output, a symbol that has an emoji form and
-  is one column wide on its own, such as ❤ or ☺, now counts as two columns wide when it is followed
-  by the emoji variation selector U+FE0F, as in ❤️ or ☺️, when table columns are lined up. This is
-  how terminals such as iTerm2 and Ghostty draw it. It counted as one column before. Terminal.app
-  and the VS Code terminal still draw it one column wide, so in those, the columns after such a
-  value are out of line by one column for each such emoji in it.
+- [#1956]: In [text](https://sq.io/docs/output#text) output, when table columns are lined up, a
+  symbol that has an emoji form and is one column wide on its own, such as ❤ or ☺, now counts as two
+  columns wide when it is followed by the emoji variation selector U+FE0F, as in ❤️ or ☺️. It
+  counted as one column before. iTerm2, Ghostty and the IntelliJ terminal draw it two columns wide,
+  so columns now line up there. Terminal.app, the VS Code terminal and Orca draw it one column wide,
+  so in those, the columns after such a value are out of line by one column for each such emoji in
+  it.
 
 ### Fixed
 
