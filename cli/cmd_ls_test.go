@@ -69,6 +69,31 @@ func TestBug520_LsShowsPassword(t *testing.T) {
 	}
 }
 
+func TestLs_ShortConnectionStrings(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(t.Context(), t, nil).Add(
+		source.Source{
+			Handle: "@mysqlfield", Type: drivertype.MSSQL,
+			Location: `Server=db;DSN="alice@example.com:synthetic/part@tcp(db:3306)/reports"`,
+		},
+		source.Source{
+			Handle: "@urlfield", Type: drivertype.MSSQL,
+			Location: `Server=db;URL="https://example.test/report;access_token=synthetic"`,
+		},
+		source.Source{
+			Handle: "@pg", Type: drivertype.Pg,
+			Location: `${env:PG_DSN} password=synthetic dbname=reports`,
+		},
+	)
+	require.NoError(t, tr.Exec("ls"))
+	got := tr.OutString()
+	require.NotContains(t, got, "synthetic")
+	require.Contains(t, got, `DSN="alice@example.com:xxxxx@tcp(db:3306)/reports"`)
+	require.Contains(t, got, `URL="https://example.test/report;access_token=xxxxx"`)
+	require.Contains(t, got, `${env:PG_DSN} password=xxxxx dbname=reports`)
+}
+
 // TestRevealFlagConfigPrecedence tests
 // https://github.com/neilotoole/sq/issues/785: an explicitly set
 // --reveal or --no-redact flag overrides config secrets.reveal in both
