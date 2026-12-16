@@ -36,6 +36,7 @@ For several people, list their linked handles after `🫡:` in the entry's last 
   - Before a range or `unique`, select all columns you'll need later. After a range, a second selection can read aliases from the first. Use one column list to avoid name conflicts.
   - When a computed column reuses an input column's or group key's name, put `order_by` after the selection to sort on the result. Match the alias's case exactly. `rownum()` now follows the sort order of aliased results.
   - Qualify columns from a [join after a subquery](https://sq.io/docs/query#joins-after-a-subquery). Put cross-source joins before any step that requires a subquery.
+  - Some SLQ queries involving `unique` or row ranges now generate subqueries. On large datasets, these queries can be significantly slower, depending on the database driver and query structure. [Further work][#1622] on the SLQ query planner will address both correctness and [performance][#1977].
 - ☢️ **SLQ syntax** ([#1497], [#1540], [#1584]). SLQ rejects extra tokens and second statements.
   - Omit spaces around selector dots and alias colons, and before sort direction suffixes. Write `@sakila.actor`, `.actor.first_name:name` and `order_by(.actor_id-)`. Start a `#` comment on a new line or after whitespace.
   - Only `count` accepts `*` among built-ins. Write `rownum()`, `schema()` and `catalog()`.
@@ -1983,6 +1984,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1601]: https://github.com/neilotoole/sq/issues/1601
 [#1602]: https://github.com/neilotoole/sq/issues/1602
 [#1610]: https://github.com/neilotoole/sq/issues/1610
+[#1622]: https://github.com/neilotoole/sq/issues/1622
 [#1636]: https://github.com/neilotoole/sq/issues/1636
 [#1637]: https://github.com/neilotoole/sq/issues/1637
 [#1643]: https://github.com/neilotoole/sq/issues/1643
@@ -2044,6 +2046,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1918]: https://github.com/neilotoole/sq/pull/1918
 [#1956]: https://github.com/neilotoole/sq/issues/1956
 [#1963]: https://github.com/neilotoole/sq/issues/1963
+[#1977]: https://github.com/neilotoole/sq/issues/1977
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
