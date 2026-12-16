@@ -221,6 +221,11 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 - [#1830]: `sq` handles SIGTERM, as sent by `kill`, `timeout` or `docker stop`, the same as Ctrl-C:
   it cancels the command, removes its temp files, prints `sq: canceled` and exits 1. It previously
   exited at once, without a message.
+- [#1956]: In [text](https://sq.io/docs/output#text) output, an emoji written with the emoji
+  variation selector U+FE0F, such as ❤️ or ☺️, now counts as two columns wide when table columns
+  are lined up, as terminals such as iTerm2 and Ghostty draw it. It counted as one column before.
+  Terminal.app and the VS Code terminal still draw it one column wide, so in those, the columns
+  after such a value are one column out of line.
 
 ### Fixed
 
@@ -2785,6 +2790,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1915]: https://github.com/neilotoole/sq/issues/1915
 [#1918]: https://github.com/neilotoole/sq/pull/1918
+[#1956]: https://github.com/neilotoole/sq/issues/1956
 [#1963]: https://github.com/neilotoole/sq/issues/1963
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
