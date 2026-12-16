@@ -1058,7 +1058,8 @@ func TestRenderParseError_VariationSelectors(t *testing.T) {
 			caretLine: "  " + strings.Repeat(" ", 11) + "~",
 		},
 		{
-			// The lexer reports the emoji and its selector as one token.
+			// The lexer rejects the emoji and its selector as one run, so
+			// the issue's span covers both.
 			name:      "emoji presentation is the span",
 			input:     "@q | .❤️",
 			span:      ast.Span{Start: 6, Stop: 7},
@@ -1096,21 +1097,22 @@ func TestRenderParseError_VariationSelectors(t *testing.T) {
 			caretLine: "  " + strings.Repeat(" ", 6) + "~~",
 		},
 		{
-			// The text before the tab is 10 columns, so the tab advances to
-			// column 12.
+			// The text before the tab is 12 columns, so the tab advances to
+			// column 16. Were the emoji one column, the tab would advance
+			// to column 12, and the caret would move with it.
 			name:      "tab after emoji presentation",
-			input:     "@x | .\"❤️\"\t, )",
-			span:      ast.Span{Start: 13, Stop: 13},
-			echo:      "@x | .\"❤️\"  , )",
-			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+			input:     "@xyz | .\"❤️\"\t, )",
+			span:      ast.Span{Start: 15, Stop: 15},
+			echo:      "@xyz | .\"❤️\"    , )",
+			caretLine: "  " + strings.Repeat(" ", 18) + "~",
 		},
 		{
-			// The text before the tab is 9 columns, so the tab advances to
-			// column 12.
-			name:      "tab after no selector",
-			input:     "@x | .\"❤\"\t, )",
-			span:      ast.Span{Start: 12, Stop: 12},
-			echo:      "@x | .\"❤\"   , )",
+			// The text before the tab is 10 runes but 9 columns, so the tab
+			// advances to column 12 by three spaces.
+			name:      "tab after text presentation",
+			input:     "@x | .\"❤︎\"\t, )",
+			span:      ast.Span{Start: 13, Stop: 13},
+			echo:      "@x | .\"❤︎\"   , )",
 			caretLine: "  " + strings.Repeat(" ", 14) + "~",
 		},
 		{
