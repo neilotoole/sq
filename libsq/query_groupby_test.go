@@ -4,9 +4,53 @@ import (
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/oracle/orshared"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
+
+func TestOracleGroupAliasHint(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	query := src.Handle + ".payment | .customer_id, count:n | group_by(.customer_id) | "
+	var human errz.HumanReadable
+
+	// The suggested workaround keeps the filter before the range.
+	sink, err := th.QuerySLQ(query+"having(_count(*) > 40) | order_by(.customer_id) | .[0:3] | .customer_id", nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 3)
+	for i, id := range []string{"75", "144", "148"} {
+		assertSinkCellString(i, 0, id)(t, sink)
+	}
+
+	_, err = th.QuerySLQ(query+"having(.missing > 40)", nil)
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
+	require.NotErrorAs(t, err, &human)
+
+	if th.DBSemverAtLeast(src.Handle, "v23.0.0") {
+		return
+	}
+
+	// Keep the driver error available and don't include bound values.
+	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]string{"limit": "123456789"})
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
+	require.ErrorAs(t, err, &human)
+	require.Contains(t, human.HumanError(), `ORA-00904: "N"`)
+	require.Contains(t, human.HumanError(), "having(_count(*) > 40)")
+	require.Contains(t, human.HumanError(), "issues/1913")
+	require.NotContains(t, human.HumanError(), "123456789")
+	require.NotContains(t, err.Error(), "123456789")
+
+	// The same error in raw SQL doesn't call for an SLQ suggestion.
+	_, err = th.QuerySQL(src, th.OpenDB(src),
+		`SELECT customer_id, count(*) AS n FROM payment GROUP BY customer_id HAVING "N" > 40`)
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
+	require.NotErrorAs(t, err, &human)
+}
 
 //nolint:exhaustive,lll
 func TestQuery_groupby(t *testing.T) {

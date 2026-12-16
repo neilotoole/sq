@@ -626,7 +626,9 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 		sc.PreferAliases = false
 		defer func() { sc.PreferAliases = prefer }()
 	}
-	return p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
+	sql, err := p.rc.Renderer.GroupBy(p.rc, qm.GroupBy)
+	p.recordGroupAliases(qm, qm.GroupBy, sql)
+	return sql, err
 }
 
 // renderHaving renders qm's HAVING. Its names are resolved as those of the
@@ -644,7 +646,31 @@ func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
 		sc.PreferAliases = false
 		defer func() { sc.PreferAliases = prefer }()
 	}
-	return p.rc.Renderer.Having(p.rc, qm.Having)
+	sql, err := p.rc.Renderer.Having(p.rc, qm.Having)
+	p.recordGroupAliases(qm, qm.Having, sql)
+	return sql, err
+}
+
+// recordGroupAliases keeps possible alias references for error reporting.
+// The database decides whether a bare name actually binds to an input.
+func (p *pipeline) recordGroupAliases(qm *queryModel, node ast.Node, clause string) {
+	rc := p.rc
+	if rc.Renderer.QueryError == nil || clause == "" {
+		return
+	}
+	for _, sel := range bareSelectors(node) {
+		name := sel.ColName()
+		id := rc.Dialect.Enquote(name)
+		if ref, ok := rc.ColRefs[name]; ok && ref != id {
+			continue
+		}
+		for _, col := range qm.Cols {
+			if col.Alias() == name && selectorColName(col) != name && strings.Contains(clause, id) {
+				rc.GroupAliases = append(rc.GroupAliases, render.GroupAlias{Identifier: id, Clause: clause})
+				break
+			}
+		}
+	}
 }
 
 // subqueryScope returns a description of the columns of qm.Inner, the

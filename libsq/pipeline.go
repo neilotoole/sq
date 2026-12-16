@@ -200,7 +200,8 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 		hints = p.rc.ResultColumnKinds
 	}
 
-	if err := querySQL(ctx, p.targetGrip, conn, recw, hints, sqlQuery{text: p.targetSQL, hideSQL: hideSQL}); err != nil {
+	query := sqlQuery{rc: p.rc, text: p.targetSQL, hideSQL: hideSQL}
+	if err := querySQL(ctx, p.targetGrip, conn, recw, hints, query); err != nil {
 		return err
 	}
 

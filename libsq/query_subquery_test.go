@@ -33,6 +33,10 @@ func assertSinkCellString(rowi, coli int, want string) SinkTestFunc {
 //
 //nolint:exhaustive,lll
 func TestQuery_subquery(t *testing.T) {
+	// Oracle added SELECT aliases in GROUP BY and HAVING in 23ai.
+	// Earlier releases must return the diagnostic for #1913.
+	groupAliasMinVersion := map[drivertype.Type]string{drivertype.Oracle: "v23.0.0"}
+
 	testCases := []queryTestCase{
 		{
 			name:    "unique-count",
@@ -1384,8 +1388,13 @@ func TestQuery_subquery(t *testing.T) {
 			// selects actor_id, so the query can sort on the table's
 			// actor_id. SQL Server can't group by an alias, and ClickHouse
 			// resolves the projection's own actor_id to the alias: see #1635.
-			name: "order-by-before-shadowing-alias-group-by-alias-range",
-			in:   `@sakila | .actor | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | group_by(.id) | .[0:3]`,
+			name:                   "order-by-before-shadowing-alias-group-by-alias-range",
+			in:                     `@sakila | .actor | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | group_by(.id) | .[0:3]`,
+			minDBVersion:           groupAliasMinVersion,
+			wantErrBelowMinVersion: []string{`ORA-00904: "ID"`, "does not support SELECT aliases in GROUP BY"},
+			override: driverMap{
+				drivertype.Oracle: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM "ACTOR" GROUP BY "ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
 				drivertype.MySQL, drivertype.Oracle,
@@ -1778,8 +1787,13 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// As above, after a unique that selects every column. SQL Server
 			// can't group by an alias.
-			name: "unique-all-group-by-alias-order-by-key-shadowing-alias-range",
-			in:   `@sakila | .actor | unique | group_by(.id) | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | .[0:3]`,
+			name:                   "unique-all-group-by-alias-order-by-key-shadowing-alias-range",
+			in:                     `@sakila | .actor | unique | group_by(.id) | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | .[0:3]`,
+			minDBVersion:           groupAliasMinVersion,
+			wantErrBelowMinVersion: []string{`ORA-00904: "ID"`, "does not support SELECT aliases in GROUP BY"},
+			override: driverMap{
+				drivertype.Oracle: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM (SELECT DISTINCT * FROM "ACTOR") "ACTOR" GROUP BY "ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
 				drivertype.MySQL, drivertype.Oracle,
@@ -2821,9 +2835,11 @@ func TestQuery_subquery(t *testing.T) {
 			// The projection doesn't aggregate: only the GROUP BY groups the
 			// rows, so it keeps the constant, by its alias, as it always has.
 			// SQL Server can't group by an alias.
-			name:    "unique-group-by-literal-alias-no-aggregate",
-			in:      `@sakila | .payment | .payment_id, .staff_id | unique | 1:g, .staff_id | group_by(.g, .staff_id) | order_by(.staff_id)`,
-			wantSQL: `SELECT 1 AS "g", "staff_id" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY "g", "payment"."staff_id" ORDER BY "staff_id"`,
+			name:                   "unique-group-by-literal-alias-no-aggregate",
+			in:                     `@sakila | .payment | .payment_id, .staff_id | unique | 1:g, .staff_id | group_by(.g, .staff_id) | order_by(.staff_id)`,
+			minDBVersion:           groupAliasMinVersion,
+			wantErrBelowMinVersion: []string{`ORA-00904: "G"`, "does not support SELECT aliases in GROUP BY"},
+			wantSQL:                `SELECT 1 AS "g", "staff_id" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY "g", "payment"."staff_id" ORDER BY "staff_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1 AS `g`, `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY `g`, `payment`.`staff_id` ORDER BY `staff_id`",
 				drivertype.ClickHouse: "SELECT 1 AS `g`, `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY `g`, `payment`.`staff_id` ORDER BY `staff_id`",
@@ -4587,8 +4603,13 @@ func TestQuery_subquery(t *testing.T) {
 			// doesn't replace that one, whose having would lose its column:
 			// it reads the range's SELECT as a subquery. Postgres and SQL
 			// Server don't allow an alias in HAVING.
-			name: "aggregate-having-order-by-range-projection-of-key",
-			in:   `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
+			name:                   "aggregate-having-order-by-range-projection-of-key",
+			in:                     `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
+			minDBVersion:           groupAliasMinVersion,
+			wantErrBelowMinVersion: []string{`ORA-00904: "N"`, "does not support SELECT aliases in HAVING"},
+			override: driverMap{
+				drivertype.Oracle: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING "N" > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
+			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.MySQL,
 				drivertype.ClickHouse, drivertype.Oracle,

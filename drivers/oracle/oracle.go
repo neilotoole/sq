@@ -163,6 +163,7 @@ func placeholders(numCols, numRows int) string {
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
 	r.Range = renderRowRange
+	r.QueryError = queryError
 	r.PreRender = append(r.PreRender, preRenderOracle)
 
 	const oracleSchemaFrag = `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`

@@ -81,6 +81,10 @@ type Context struct {
 	// before a table's column. See also SubqueryCols.RowNumOrder.
 	RowNumRefs map[string]string
 
+	// GroupAliases records possible alias references for QueryError across
+	// all SELECTs of this query, including subqueries.
+	GroupAliases []GroupAlias
+
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
 	// Populated by the pipeline from the grip's DBSemver.
@@ -94,6 +98,13 @@ type Context struct {
 
 	// Dialect is the driver dialect.
 	Dialect dialect.Dialect
+}
+
+// GroupAlias pairs a quoted result alias with the rendered GROUP BY or
+// HAVING clause that names it in the same SELECT.
+type GroupAlias struct {
+	Identifier string
+	Clause     string
 }
 
 // SubqueryCols describes the columns of a subquery that a query reads from.
@@ -505,6 +516,10 @@ type Renderer struct {
 	// has merged a subquery, it can bind a column that the query names in
 	// full, such as `actor`.`actor_id`, to a result column of that name.
 	NoMergeHint func(rc *Context, alias string) string
+
+	// QueryError can add context to a database error starting the rendered
+	// SLQ query. It must preserve the original error and keep SQL private.
+	QueryError func(rc *Context, sql string, err error) error
 
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
