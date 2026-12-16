@@ -1,0 +1,8 @@
+Usage:
+  sq config set driver.databricks.ansi-mode true
+
+Set the Databricks ansi_mode session setting. When true, the default, an
+invalid cast or an arithmetic overflow is an error. When false, the warehouse
+returns NULL for an invalid cast, such as CAST('abc' AS INT), and lets an
+integer overflow wrap around. If this option is set, it overrides an
+ansi_mode parameter in the source location.

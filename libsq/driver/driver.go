@@ -270,6 +270,69 @@ type SQLDriver interface {
 	DBSemver(ctx context.Context, db sqlz.DB) (string, error)
 }
 
+// ExecErrClass classifies the error of a batch insert's statement
+// execution, by what it says about the batch's rows. See
+// ExecErrClassifier.
+type ExecErrClass int
+
+const (
+	// ExecErrLocal is a failure before the statement was submitted, such as
+	// sq's own value conversion. None of the batch's rows were written.
+	ExecErrLocal ExecErrClass = iota
+
+	// ExecErrRejected is a statement that the server reported as failed.
+	// None of the batch's rows were written.
+	ExecErrRejected
+
+	// ExecErrUnconfirmed is any other failure after the statement was
+	// submitted, such as a transport error, a lost status, or a
+	// cancellation mid-statement. The batch's rows may or may not have been
+	// written.
+	ExecErrUnconfirmed
+)
+
+// ExecErrClassifier classifies err, the error of a batch insert's
+// statement. Arg submitted reports whether the statement was handed to the
+// database driver for execution, so that the server may have received it.
+// A classifier should be conservative: when in doubt about a submitted
+// statement, the answer is ExecErrUnconfirmed.
+//
+// The batch inserter calls the classifier only for a destination without
+// real transactions (see dialect.Dialect.TxSupport). With a transaction,
+// the rollback discards every batch, whatever the class.
+type ExecErrClassifier func(err error, submitted bool) ExecErrClass
+
+// ExecErrClassifierProvider is an optional interface that a SQLDriver
+// implements to classify its batch insert errors, since what an error says
+// about the server's state is driver-specific. Without it, or if it returns
+// nil, DefaultExecErrClassifier is used.
+type ExecErrClassifierProvider interface {
+	// ExecErrClassifier returns the driver's classifier.
+	ExecErrClassifier() ExecErrClassifier
+}
+
+// DefaultExecErrClassifier is the ExecErrClassifier for a driver that
+// supplies none: a failure after submission is ExecErrUnconfirmed, and one
+// before it is ExecErrLocal.
+func DefaultExecErrClassifier(_ error, submitted bool) ExecErrClass {
+	if submitted {
+		return ExecErrUnconfirmed
+	}
+	return ExecErrLocal
+}
+
+// ExecErrClassifierFor returns the ExecErrClassifier of drvr if it implements
+// ExecErrClassifierProvider and supplies one, or else
+// DefaultExecErrClassifier.
+func ExecErrClassifierFor(drvr SQLDriver) ExecErrClassifier {
+	if p, ok := drvr.(ExecErrClassifierProvider); ok {
+		if c := p.ExecErrClassifier(); c != nil {
+			return c
+		}
+	}
+	return DefaultExecErrClassifier
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's
@@ -328,6 +391,11 @@ type Metadata struct {
 	// drivers. An embedded SQL driver is exactly an [IsSQL] driver with no
 	// network endpoint.
 	IsEmbeddedSQL bool `json:"is_embedded_sql" yaml:"is_embedded_sql"`
+
+	// ReadOnly is true if sq's own write operations on the driver's sources
+	// return an error wrapping errors.ErrUnsupported. No bundled driver is
+	// read-only, so the field isn't shown in "sq driver ls" output.
+	ReadOnly bool `json:"-" yaml:"-"`
 
 	// DefaultPort is the default port that a driver connects on. A
 	// value <= 0 indicates not applicable.

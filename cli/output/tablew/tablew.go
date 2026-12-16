@@ -80,10 +80,6 @@ func (t *table) renderResultCell(knd kind.Kind, val any) string {
 	case bool:
 		return t.sprintBool(val)
 	case time.Time:
-		if val.IsZero() {
-			return t.sprintNull()
-		}
-
 		var s string
 		switch knd { //nolint:exhaustive
 		default:

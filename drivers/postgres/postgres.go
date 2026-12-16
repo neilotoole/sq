@@ -113,7 +113,64 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
+}
+
+// stableReadTxStmts make a sequential scan of a table start at the table's
+// first block, and run without parallel workers, so that two reads of the
+// table return its rows in the same order:
+//
+//   - With synchronize_seqscans on (the default), a scan of a table larger
+//     than a quarter of shared_buffers can start where an earlier scan of the
+//     same table stopped, or join a concurrent scan. A session with the setting
+//     off neither uses nor records the shared scan position.
+//   - The planner can choose a parallel sequential scan, whose workers return
+//     rows in whatever order they read them. It rarely does for a plain read of
+//     a whole table, but a server tuned for parallel queries can.
+//
+// Each setting lasts until the end of the transaction, and is set only if
+// the server has it (see stableReadSetting). See dialect.StableRead and
+// sq#1598.
+//
+// DISCARD PLANS then makes the server plan the query under the settings. In
+// its default query mode, pgx keeps each query as a prepared statement on its
+// connection, and the server keeps the plan of a prepared statement that has no parameters, even
+// when a setting changes. Without DISCARD PLANS, a connection that read the
+// table before, outside the transaction, would read it again with that plan,
+// parallel workers included. The plan made under the settings stays cached
+// after the transaction ends: a later read of the table on the server
+// connection can run without parallel workers, until the server plans it
+// again, and a pooler such as PgBouncer can give that connection to another
+// client.
+//
+// The settings cover a sequential scan of a table, not every query:
+//
+//   - They don't choose the plan. If the planner reads the table another way,
+//     the rows come back in that plan's order: with enable_seqscan off, a
+//     table that has an index on all its columns is read by an index-only
+//     scan, in the index's order.
+//   - A view can still return its rows in a different order each time: a
+//     UNION ALL over postgres_fdw foreign tables on different foreign servers,
+//     with async_capable set, returns each table's rows as they arrive.
+var stableReadTxStmts = []string{
+	stableReadSetting("synchronize_seqscans", "off"),
+	stableReadSetting("max_parallel_workers_per_gather", "0"),
+	"DISCARD PLANS",
+}
+
+// stableReadSetting returns a statement that sets the server setting name to
+// value until the end of the transaction, as SET LOCAL does, so that the
+// setting can't stay on a pooled connection or affect other sessions.
+//
+// Unlike SET LOCAL, which fails with "unrecognized configuration parameter"
+// if the server doesn't have the setting, the statement then does nothing:
+// it sets the setting from its row in pg_settings, and there is none. Not
+// every server has every setting: PostgreSQL 9.5 has no
+// max_parallel_workers_per_gather.
+func stableReadSetting(name, value string) string {
+	return "SELECT pg_catalog.set_config(name, " + stringz.SingleQuote(value) +
+		", true) FROM pg_catalog.pg_settings WHERE name = " + stringz.SingleQuote(name)
 }
 
 func placeholders(numCols, numRows int) string {
@@ -196,13 +253,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 				newSearchPath += ", " + oldSearchPath
 			}
 
-			log.Debug("Setting default schema (search_path) on Postgres DB connection",
-				lga.Src, src,
-				lga.Conn, location.Redact(poolCfg.ConnString()),
-				lga.Catalog, src.Catalog,
-				lga.Schema, src.Schema,
-				lga.Old, oldSearchPath,
-				lga.New, newSearchPath)
+			logSearchPathChange(log, src, poolCfg.ConnString(), oldSearchPath, newSearchPath)
 
 			_, err = conn.Exec(ctx, "SET search_path TO "+newSearchPath)
 			return errw(err)
@@ -215,6 +266,16 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
+}
+
+func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
+	log.Debug("Setting default schema (search_path) on Postgres DB connection",
+		lga.Src, src,
+		lga.Conn, location.RedactLiteral(connString),
+		lga.Catalog, src.Catalog,
+		lga.Schema, src.Schema,
+		lga.Old, oldSearchPath,
+		lga.New, newSearchPath)
 }
 
 // ValidateSource implements driver.Driver.
@@ -848,7 +909,7 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
 	poolCfg, err := pgxpool.ParseConfig(src.Location)
 	if err != nil {
-		return nil, errw(err)
+		return nil, configParseError(err)
 	}
 
 	if src.Catalog != "" && src.Catalog != poolCfg.ConnConfig.Database {
@@ -861,14 +922,14 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		// persisted back to config)?
 		var u *dburl.URL
 		if u, err = dburl.Parse(src.Location); err != nil {
-			return nil, errw(err)
+			return nil, configParseError(err)
 		}
 
 		u.Path = src.Catalog
 		connStr := u.String()
 		poolCfg, err = pgxpool.ParseConfig(connStr)
 		if err != nil {
-			return nil, errw(err)
+			return nil, configParseError(err)
 		}
 	}
 
@@ -882,7 +943,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		if srcTimeout > 0 || poolCfg.ConnConfig.ConnectTimeout != srcTimeout {
 			var u *dburl.URL
 			if u, err = dburl.Parse(poolCfg.ConnString()); err != nil {
-				return nil, errw(err)
+				return nil, configParseError(err)
 			}
 
 			q := u.Query()
@@ -890,7 +951,7 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 			u.RawQuery = q.Encode()
 			poolCfg, err = pgxpool.ParseConfig(u.String())
 			if err != nil {
-				return nil, errw(err)
+				return nil, configParseError(err)
 			}
 		}
 	}

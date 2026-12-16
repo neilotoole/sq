@@ -459,6 +459,34 @@ func TestCollection_RenameGroup_rejectsNestingUnderHandle(t *testing.T) {
 	require.Error(t, err, "renaming group g to prod/sub nests its sources under handle @prod")
 }
 
+// TestCollection_Rename_rejectsReservedHandles verifies that sq mv can't
+// produce a reserved handle, or a handle whose top-level group is named
+// after one: a source @stdin/archive makes every piped command fail,
+// because the @stdin source then clashes with group "stdin".
+func TestCollection_Rename_rejectsReservedHandles(t *testing.T) {
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(newSource("@x")))
+	require.NoError(t, coll.Add(newSource("@g/y")))
+
+	_, err := coll.RenameSource("@x", source.StdinHandle)
+	require.Error(t, err)
+
+	_, err = coll.RenameSource("@x", "@stdin/archive")
+	require.Error(t, err)
+
+	_, err = coll.MoveHandleToGroup("@x", "stdin")
+	require.Error(t, err)
+
+	_, err = coll.RenameGroup("g", "stdin")
+	require.Error(t, err)
+
+	require.ElementsMatch(t, []string{"@x", "@g/y"}, coll.Handles())
+
+	// A group named after a reserved handle is fine below the top level.
+	_, err = coll.RenameSource("@x", "@g/stdin/x")
+	require.NoError(t, err)
+}
+
 func TestCollection_RenameGroup(t *testing.T) {
 	coll := &source.Collection{}
 
@@ -653,6 +681,14 @@ func TestSource_LogValue(t *testing.T) {
 	require.Equal(t, "sch", got[lga.Schema])
 	require.NotContains(t, got[lga.Loc], "tibsqlpw",
 		"location attr must be redacted")
+
+	remote := &source.Source{
+		Handle:   "@remote",
+		Type:     drivertype.CSV,
+		Location: "hTtPs://alice:secret@example.test:8443/token/data.csv?sig=secret#fragment",
+	}
+	require.Equal(t, "https://example.test:8443", logAttrs(remote)[lga.Loc])
+	require.Equal(t, "@remote|csv|https://example.test:8443", remote.String())
 }
 
 func TestSource_Clone(t *testing.T) {
@@ -731,6 +767,30 @@ func TestSource_String(t *testing.T) {
 }
 
 func TestSource_ShortLocation(t *testing.T) {
+	t.Run("driver syntax", func(t *testing.T) {
+		const loc = "password=synthetic;Database=reports"
+		src := &source.Source{Location: loc, Type: drivertype.Pg}
+		require.Equal(t, "password=xxxxx", src.ShortLocation())
+		src.Type = drivertype.MSSQL
+		require.Equal(t, "password=xxxxx;Database=reports", src.ShortLocation())
+		src.Type = drivertype.None
+		require.Equal(t, "password=xxxxx", src.ShortLocation())
+	})
+
+	t.Run("document filename", func(t *testing.T) {
+		src := &source.Source{Location: "server=west;token=summary.csv", Type: drivertype.CSV}
+		require.Equal(t, src.Location, src.ShortLocation())
+		src.Location = "year={2026/12};token=summary.csv"
+		require.Equal(t, "12};token=summary.csv", src.ShortLocation())
+	})
+
+	t.Run("resolved keyword password", func(t *testing.T) {
+		src := &source.Source{Location: `host=db password='${env:PASS}'`, Type: drivertype.Pg}
+		require.Equal(t, src.Location, src.ShortLocation())
+		src.SecretsResolved = true
+		require.Equal(t, "host=db password=xxxxx", src.ShortLocation())
+	})
+
 	t.Run("nil_source", func(t *testing.T) {
 		var src *source.Source
 		got := src.ShortLocation()
@@ -952,6 +1012,18 @@ func TestReservedHandles(t *testing.T) {
 	require.Contains(t, handles, source.ActiveHandle)
 	require.Contains(t, handles, source.ScratchHandle)
 	require.Contains(t, handles, source.JoinHandle)
+}
+
+func TestIsReservedHandle(t *testing.T) {
+	for _, h := range source.ReservedHandles() {
+		require.True(t, source.IsReservedHandle(h), h)
+	}
+	require.True(t, source.IsReservedHandle("@stdin/archive"))
+	require.True(t, source.IsReservedHandle("@active/sub/db"))
+
+	require.False(t, source.IsReservedHandle("@sakila"))
+	require.False(t, source.IsReservedHandle("@stdinx"))
+	require.False(t, source.IsReservedHandle("@prod/stdin"))
 }
 
 func TestCollection_Clone(t *testing.T) {

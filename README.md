@@ -1,10 +1,13 @@
 # sq data wrangler
 
+[![Latest release](https://img.shields.io/github/v/release/neilotoole/sq?label=release)](https://github.com/neilotoole/sq/releases/latest)
+[![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
 [![Go Reference](https://pkg.go.dev/badge/github.com/neilotoole/sq.svg)](https://pkg.go.dev/github.com/neilotoole/sq)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/neilotoole/sq/blob/master/LICENSE)
+[![Discussions](https://img.shields.io/badge/Discussions-181717?logo=github&logoColor=white)](https://github.com/neilotoole/sq/discussions)
 ![Main pipeline](https://github.com/neilotoole/sq/actions/workflows/main.yml/badge.svg)
 [![codecov](https://codecov.io/gh/neilotoole/sq/graph/badge.svg)](https://codecov.io/gh/neilotoole/sq)
-[![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
+[![OpenSSF Best Practices](https://img.shields.io/cii/percentage/6857?label=OpenSSF)](https://www.bestpractices.dev/projects/6857)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/neilotoole/sq/blob/master/LICENSE)
 
 `sq` is a command line tool that provides [jq](https://jqlang.org)-style access to
 structured data sources: SQL databases, or document formats like CSV or Excel.
@@ -42,21 +45,22 @@ implementation. To view the installed/supported drivers:
 
 ```shell
 $ sq driver ls
-DRIVER      DESCRIPTION
-sqlite3     SQLite
-rqlite      rqlite
-duckdb      DuckDB
-postgres    PostgreSQL
-sqlserver   Microsoft SQL Server
-mysql       MySQL
-clickhouse  ClickHouse
-oracle      Oracle
-csv         Comma-Separated Values
-tsv         Tab-Separated Values
-json        JSON
-jsona       JSON Array: LF-delimited JSON arrays
-jsonl       JSON Lines: LF-delimited JSON objects
-xlsx        Microsoft Excel XLSX
+DRIVER      DESCRIPTION                            USER-DEFINED  DOC
+sqlite3     SQLite                                 false         https://github.com/mattn/go-sqlite3
+rqlite      rqlite                                 false         https://rqlite.io
+duckdb      DuckDB                                 false         https://duckdb.org
+postgres    PostgreSQL                             false         https://github.com/jackc/pgx
+sqlserver   Microsoft SQL Server                   false         https://github.com/microsoft/go-mssqldb
+mysql       MySQL                                  false         https://github.com/go-sql-driver/mysql
+clickhouse  ClickHouse                             false         https://github.com/ClickHouse/clickhouse-go
+oracle      Oracle                                 false         https://github.com/sijms/go-ora
+databricks  Databricks SQL                         false         https://github.com/databricks/databricks-sql-go
+csv         Comma-Separated Values                 false         https://en.wikipedia.org/wiki/Comma-separated_values
+tsv         Tab-Separated Values                   false         https://en.wikipedia.org/wiki/Tab-separated_values
+json        JSON                                   false         https://en.wikipedia.org/wiki/JSON
+jsona       JSON Array: LF-delimited JSON arrays   false         https://en.wikipedia.org/wiki/JSON
+jsonl       JSON Lines: LF-delimited JSON objects  false         https://en.wikipedia.org/wiki/JSON_streaming#Line-delimited_JSON
+xlsx        Microsoft Excel XLSX                   false         https://en.wikipedia.org/wiki/Microsoft_Excel
 ```
 
 ## Install
@@ -105,17 +109,6 @@ scoop install sq
 Other package managers carry `sq` too, maintained by others. They can lag behind the latest
 release; see [Other packages](https://sq.io/docs/install#other-packages) on the install page.
 
-### Source
-
-Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
-`go install` needs the SQLite build tags, and its binary reports version `v0.0.0-dev`; use
-`make install` from a clone with its tags for a version-stamped build.
-
-```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions" \
-  github.com/neilotoole/sq@latest
-```
-
 ### Docker
 
 The [`ghcr.io/neilotoole/sq`](https://github.com/neilotoole/sq/pkgs/container/sq)
@@ -149,6 +142,19 @@ $ kubectl exec -it sq-shell -- zsh
 ```
 
 See other [install options](https://sq.io/docs/install/).
+
+<a name="source"></a>
+
+### Build from source
+
+Prefer a package manager above or a [release binary](https://github.com/neilotoole/sq/releases).
+To build `sq` yourself, check the [platform requirements](https://sq.io/docs/install#source).
+
+```shell
+git clone https://github.com/neilotoole/sq && cd sq && make install
+```
+
+`make install` sets the SQLite build tags and stamps the version from the clone's release tags.
 
 ## Agent skills
 

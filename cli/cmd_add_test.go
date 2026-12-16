@@ -1,8 +1,10 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -264,6 +267,11 @@ func TestCmdAdd(t *testing.T) {
 		{
 			loc:        proj.Abs(sakila.PathCSVActor),
 			handle:     source.JoinHandle, // reserved handle
+			wantAddErr: true,
+		},
+		{
+			loc:        proj.Abs(sakila.PathCSVActor),
+			handle:     "@stdin/archive", // group named after a reserved handle
 			wantAddErr: true,
 		},
 	}
@@ -810,6 +818,66 @@ func TestCmdAdd_Placeholder_ResolveFails(t *testing.T) {
 		"error should explicitly say --skip-verify is not enough on its own")
 }
 
+func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
+	const (
+		canary   = "SqRemoteCanary1816"
+		validURL = "hTtPs://example.test/data.csv?sig=" + canary
+		badURL   = "hTtPs://example.test:badport/data.csv?sig=" + canary
+	)
+	t.Setenv("SQ_TEST_REMOTE_ADD_PROVIDED", "value")
+	for _, tc := range []struct {
+		name, loc, wantMsg string
+		args               []string
+	}{
+		{
+			name:    "parse",
+			loc:     badURL,
+			wantMsg: "parse location: invalid HTTP URL",
+		},
+		{
+			name:    "invalid_placeholder",
+			loc:     validURL + "&arg=${" + canary + "}",
+			wantMsg: "parse placeholders in remote location",
+		},
+		{
+			name:    "resolve",
+			loc:     validURL + "&arg=${unregistered:ref}",
+			wantMsg: "unknown secret scheme",
+		},
+		{
+			name:    "infer_after_resolving",
+			loc:     badURL + "&arg=${env:SQ_TEST_REMOTE_ADD_PROVIDED}",
+			wantMsg: "could not infer driver",
+			args:    []string{"--handle", "@remote"},
+		},
+		{
+			name:    "escaped_dollar",
+			loc:     badURL + "&arg=$$",
+			wantMsg: "escaped literal",
+			args:    []string{"--handle", "@remote"},
+		},
+		{
+			name:    "keyring",
+			loc:     badURL,
+			wantMsg: "requires a URL location",
+			args:    []string{"--handle", "@remote", "--driver", "csv", "--store", "keyring"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			err := tr.Exec(append([]string{"add", tc.loc}, tc.args...)...)
+			require.ErrorContains(t, err, tc.wantMsg)
+			require.Contains(t, tr.ErrOut.String(), tc.wantMsg)
+			require.Contains(t, log.String(), "EXECUTION FAILED")
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
+}
+
 // TestCmdAdd_Placeholder_SkipVerifyWithDriverWorks verifies that
 // --skip-verify combined with --driver succeeds for a placeholder
 // Location AND does NOT touch the resolver (the env var is
@@ -1045,12 +1113,9 @@ func TestCmdAdd_SQLiteLocation_RawDollarDollar(t *testing.T) {
 		"escaped sqlite form must pass the check and the add-time ping")
 }
 
-// TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm verifies
-// that when neither the typed nor the interpreted path exists and
-// driver detection fails, the error mentions the typed form and the
-// '$$' interpretation, not just the interpreted path the user never
-// typed.
-func TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm(t *testing.T) {
+// TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape verifies that
+// a detection failure still explains the '$$' interpretation.
+func TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape(t *testing.T) {
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
 
@@ -1060,7 +1125,128 @@ func TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm(t *testing.T) {
 		"--handle", "@nofile_dollar", "--skip-verify")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "$$",
-		"detection failure must surface the '$$' interpretation, not only the interpreted path")
+		"detection failure must explain the '$$' interpretation")
+}
+
+func TestCmdAdd_AmbiguousURL(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	const loc = "http://alice:1234/" + canary + "@host.csv"
+	for _, format := range []string{"", "--verbose", "--json", "--yaml"} {
+		t.Run(format, func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			args := []string{"add", "--skip-verify", loc}
+			if format != "" {
+				args = append(args, format)
+			}
+			require.NoError(t, tr.Exec(args...))
+			src, err := tr.Run.Config.Collection.Get("@source")
+			require.NoError(t, err)
+			require.Equal(t, loc, src.Location)
+			require.Contains(t, tr.Out.String(), "@source")
+			require.Contains(t, log.String(), "level=WARN")
+			require.Contains(t, log.String(), "Using a generic handle")
+			require.NotContains(t, tr.Out.String(), canary)
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
+}
+
+func TestCmdAdd_AmbiguousURLInvalidPort(t *testing.T) {
+	for _, port := range []string{"badport", "65536"} {
+		t.Run(port, func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil)
+			loc := "https://example.test:" + port + "/report@home.csv"
+			err := tr.Exec("add", "--driver", "csv", "--skip-verify", loc)
+			require.ErrorContains(t, err, "parse location")
+			require.NotContains(t, err.Error(), "report@home")
+			require.Empty(t, tr.Run.Config.Collection.Handles())
+		})
+	}
+}
+
+func TestCmdAdd_AmbiguousURLExplicitHandle(t *testing.T) {
+	var log bytes.Buffer
+	ctx := lg.NewContext(context.Background(),
+		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("add", "--skip-verify", "--handle", "@reports",
+		"https://example.test:8443/report@home.csv"))
+	require.Equal(t, []string{"@reports"}, tr.Run.Config.Collection.Handles())
+	require.NotContains(t, log.String(), "Using a generic handle")
+
+	require.NoError(t, tr.Reset().Exec("ls", "--json"))
+	require.Contains(t, tr.Out.String(), "@reports")
+	require.Contains(t, tr.Out.String(), "xxxxx")
+	require.NotContains(t, tr.Out.String(), "report@home.csv")
+}
+
+func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
+	const path = "/report@home.csv"
+	var requested atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		requested.Store(true)
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("id,name\n1,alice\n"))
+	}))
+	defer srv.Close()
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("add", srv.URL+path))
+	require.True(t, requested.Load())
+	require.Equal(t, []string{"@source"}, tr.Run.Config.Collection.Handles())
+}
+
+func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
+	const canary = "SqAddCanary1561"
+
+	for _, tc := range []struct {
+		name, path, wantMsg string
+		setup               func(string) error
+	}{
+		{name: "missing_file", path: "host=db password=" + canary, wantMsg: "detect: open"},
+		{name: "escaped_dollar", path: "user/" + canary + "$$@db/service", wantMsg: "escaped literal"},
+		{
+			name:    "unknown_type",
+			path:    "server=db;password=" + canary,
+			wantMsg: "unable to determine driver type",
+			setup:   func(loc string) error { return os.WriteFile(loc, nil, 0o600) },
+		},
+		{
+			name:    "directory",
+			path:    "server=db;password=" + canary,
+			wantMsg: "detect:",
+			setup:   func(loc string) error { return os.Mkdir(loc, 0o700) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loc := filepath.Join(tu.TempDir(t), tc.path)
+			if tc.setup != nil {
+				require.NoError(t, tc.setup(loc))
+			}
+
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			err := tr.Exec("add", loc)
+			require.Error(t, err)
+			if tc.setup == nil {
+				require.ErrorIs(t, err, os.ErrNotExist)
+			}
+			require.Contains(t, tr.ErrOut.String(), tc.wantMsg)
+			require.Contains(t, log.String(), "EXECUTION FAILED")
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
 }
 
 // newRqliteMockHandlerForCLI returns an HTTP handler that satisfies gorqlite's

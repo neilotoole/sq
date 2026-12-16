@@ -5,6 +5,30 @@ dev, and the dev container. What happens once a pull request is open is in [`CI.
 [`CONTRIBUTING.md`](../CONTRIBUTING.md) covers the surrounding contributor process (opening
 issues and PRs).
 
+## Build prerequisites
+
+These tools cover building or installing the `sq` binary with `make build` or `make install`.
+For code generation, linting, testing, and site development, see the
+[contributor tooling guide](../CONTRIBUTING.md#tooling).
+
+- [Go](https://go.dev/dl/) at the version named in [`go.mod`](../go.mod) or later.
+- Git, GNU Make, and standard shell tools such as `grep` and `sed`.
+- A C toolchain with CGo enabled (`go env CGO_ENABLED` should print `1`).
+  - On macOS, install the Xcode Command Line Tools (`xcode-select --install`).
+  - On Linux, install `gcc` and the `libstdc++` development files (`build-essential` on Debian
+    and Ubuntu). Use glibc compatible with the bundled DuckDB library on both the build and
+    runtime systems.
+  - On Windows x64, install `mingw-w64-ucrt-x86_64-gcc` and build in the
+    [MSYS2 UCRT64 shell](https://www.msys2.org/docs/environments/).
+
+The Go DuckDB driver bundles libraries for macOS and Linux on amd64 and arm64, and for Windows
+on amd64. Other targets, including Windows ARM64, need
+[explicit DuckDB linking](https://github.com/duckdb/duckdb-go/blob/v2.20001.0/README.md#linking-duckdb).
+
+Clone the repository with its release tags. The Makefile stamps the binary at link time using
+the nearest reachable `vX.Y.Z` release tag. If no release tag is reachable, as in a `--no-tags`
+clone or a shallow clone that stops before the last release tag, `sq version` reports `v0.0.0-dev`.
+
 ## Local development
 
 The [`Makefile`](../Makefile) is the canonical developer entry point. `make help`

@@ -20,22 +20,23 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/c2h5oh/datasize"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
-	"github.com/neilotoole/sq/cli/cobraz"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -53,30 +54,19 @@ const (
 	msgEmptyQueryString = "query string is empty"
 )
 
-// Execute builds a Run using ctx and default
-// settings, and invokes ExecuteWith.
+// Execute builds a Run using ctx and default settings and executes args.
 func Execute(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args []string) error {
-	ru, log, err := newRun(ctx, stdin, stdout, stderr, args)
-	if err != nil {
-		// This may be unnecessary, but we are extra-paranoid about
-		// closing ru before exiting the program.
-		if closeErr := ru.Close(); closeErr != nil && log != nil {
-			log.Error("Failed to close run", lga.Err, closeErr)
-		}
-		if ru.LogCloser != nil {
-			_ = ru.LogCloser()
-		}
-		PrintError(ctx, ru, err)
-		return err
-	}
-
-	ctx = lg.NewContext(ctx, log)
-	return ExecuteWith(ctx, ru, args)
+	ru := &run.Run{Stdin: stdin, Stdout: stdout, Stderr: stderr}
+	return execute(ctx, ru, args, true)
 }
 
-// ExecuteWith invokes the cobra CLI framework, ultimately
-// resulting in a command being executed. This function always closes ru.
-func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
+// ExecuteWith invokes the cobra CLI framework with an initialized run.
+// This function always closes ru.
+func ExecuteWith(ctx context.Context, ru *run.Run, args []string) error {
+	return execute(ctx, ru, args, false)
+}
+
+func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (err error) {
 	defer func() {
 		if ru != nil && ru.LogCloser != nil {
 			_ = ru.LogCloser()
@@ -89,9 +79,40 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		}
 	}()
 
-	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), ru.Config.Options))
+	rootCmd := newCommandTree(ru)
+	rawArgs := args
+	completion := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
+	routingArgs := args
+	var argErr error
+	var bootstrapArgs []string
+	if completion {
+		if len(args) > 1 {
+			routingArgs = slices.Concat(args[:1], normalizeLeadingShortFlags(rootCmd, args[1:len(args)-1]), args[len(args)-1:])
+		}
+		args = completionArgs(rootCmd, routingArgs)
+		bootstrapArgs = args[1:]
+		rootCmd.PersistentPreRun = guardCompletionDiagnostics
+	} else {
+		routingArgs = normalizeLeadingShortFlags(rootCmd, args)
+		// Combine --arg NAME VALUE before a bootstrap flag reader can
+		// interpret VALUE as a flag such as --config.
+		args, argErr = prepareArgs(rootCmd, routingArgs)
+		bootstrapArgs = args
+	}
 	log := lg.FromContext(ctx)
-	log.Info("EXECUTE", "args", strings.Join(args, " "))
+	if bootstrap {
+		log, err = initRun(ctx, ru, bootstrapArgs)
+		if err != nil {
+			if closeErr := ru.Close(); closeErr != nil && log != nil {
+				log.Error("Failed to close run", lga.Err, closeErr)
+			}
+			return err
+		}
+		ctx = lg.NewContext(ctx, log)
+	}
+
+	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), ru.Config.Options))
+	log.Info("EXECUTE", "cmd", logCommand(rootCmd, routingArgs), "argc", len(rawArgs))
 	log.Info("Build info", "build", buildinfo.Get())
 	log.Info(
 		"Config", "config_version", ru.Config.Version,
@@ -117,107 +138,64 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		}()
 	}
 
+	if argErr != nil {
+		lg.WarnIfCloseError(log, "Problem closing run", ru)
+		return argErr
+	}
+
 	var pprofDone func()
-	if pprofDone, err = maybeStartPprof(ctx, args); err != nil {
+	if pprofDone, err = maybeStartPprof(ctx, bootstrapArgs); err != nil {
 		return err
 	} else if pprofDone != nil {
 		defer pprofDone()
 	}
 
-	rootCmd := newCommandTree(ru)
-
-	// The following is a workaround for the fact that cobra doesn't
-	// currently (as of 2017, so yeah, "currently") support executing
-	// the root command with arbitrary args. That is to say, if you execute:
-	//
-	//   $ sq @sakila_sl3.actor
-	//
-	// then cobra will look for a command named "@sakila_sl3.actor",
-	// and when it doesn't find such a command, it returns
-	// an "unknown command" error.
-
-	switch {
-	case len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd):
-		// Look for `sq __complete X` or `sq __completeNoDesc X`
-		if !OptShellCompletionLog.Get(options.FromContext(ctx)) {
-			log.Debug("Discarding shell completion logging",
-				lga.Opt, OptShellCompletionLog.Key(), lga.Val, false)
-			ctx = lg.NewContext(ctx, lg.Discard())
-		}
-
-		if hasMatchingChildCommand(rootCmd, args[1]) {
-			// If there is a matching child command, we let rootCmd
-			// handle it, as per normal.
-			rootCmd.SetArgs(args)
-		} else {
-			// There's no command matching the first argument
-			// to "__complete" / "__completeNoDesc".
-			// Therefore, we assume that we want to perform completion
-			// for the "slq" command (which is the pseudo-root command).
-			effectiveArgs := append([]string{args[0], "slq"}, args[1:]...)
-			rootCmd.SetArgs(effectiveArgs)
-		}
-	case len(args) > 0 && args[0] == cobraz.ShellCompGenScriptsCmd:
-		// Look for `sq completion [bash|zsh|X]`, which is cobra's built-in cmd
-		// to generate shell completion scripts. This is NOT the same cmd as the
-		// cobra.ShellCompRequestCmd ("__complete") which actually returns
-		// completion values. The cobraz.ShellCompGenScriptsCmd cmd won't be in the
-		// command tree (the call to rootCmd.Find below won't return it), so we need
-		// to look specifically for its name in the args, and when found, we
-		// let rootCmd take over, which will eventually find that built-in cmd.
-		rootCmd.SetArgs(args)
-	default:
-		var cmd *cobra.Command
-		cmd, _, err = rootCmd.Find(args)
-		if err != nil {
-			// This err will be the "unknown command" error.
-			// cobra still returns cmd though. It should be
-			// the root cmd.
-			if cmd == nil || cmd.Name() != rootCmd.Name() {
-				lg.WarnIfCloseError(log, "Problem closing run", ru)
-				// Not sure if this can happen anymore? Can prob delete?
-				panic(fmt.Sprintf("bad cobra cmd state: %v", cmd))
-			}
-
-			// If we have args [sq, arg1, arg2] then we redirect
-			// to the "slq" command by modifying args to
-			// look like: [query, arg1, arg2] -- noting that SetArgs
-			// doesn't want the first args element.
-			effectiveArgs := append([]string{"slq"}, args...)
-			if effectiveArgs, err = preprocessFlagArgVars(effectiveArgs); err != nil {
-				lg.WarnIfCloseError(log, "Problem closing run", ru)
-				return err
-			}
-			rootCmd.SetArgs(effectiveArgs)
-		} else {
-			if cmd.Name() == rootCmd.Name() {
-				// Not sure why we have two paths to this, but it appears
-				// that we've found the root cmd again, so again
-				// we redirect to "slq" cmd.
-				effectiveArgs := append([]string{"slq"}, args...)
-				if effectiveArgs, err = preprocessFlagArgVars(effectiveArgs); err != nil {
-					lg.WarnIfCloseError(log, "Problem closing run", ru)
-					return err
-				}
-				rootCmd.SetArgs(effectiveArgs)
-			} else {
-				// It's just a normal command like "sq ls" or such.
-
-				// Explicitly set the args on rootCmd as this makes
-				// cobra happy when this func is executed via tests.
-				// Haven't explored the reason why.
-				rootCmd.SetArgs(args)
-			}
-		}
+	if completion && !OptShellCompletionLog.Get(options.FromContext(ctx)) {
+		log.Debug("Discarding shell completion logging",
+			lga.Opt, OptShellCompletionLog.Key(), lga.Val, false)
+		ctx = lg.NewContext(ctx, lg.Discard())
 	}
 
+	rootCmd.SetArgs(args)
 	rootCmd.SetContext(ctx)
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
 	err = rootCmd.ExecuteContext(ctx)
+	if outErr := outWriteErr(ru, rootCmd); outErr != nil {
+		switch {
+		case err == nil:
+			// The command succeeded only because a writer ignored a failed
+			// write.
+			err = errz.Wrap(outErr, "write output")
+		case brokenPipeEndsProcess && IsStdoutBrokenPipe(outErr):
+			// A closed stdout, as in "sq ... | head", takes precedence over
+			// the command's own error: before sq handled SIGPIPE, that failed
+			// write ended the process, so no later error was seen.
+			log.Info("Command error replaced by closed stdout", lga.Err, commandErrorForLog(ru.Cmd, err))
+			err = errz.Wrap(outErr, "write output")
+		}
+	}
 	lg.WarnIfCloseError(log, "Problem closing run", ru)
 
 	return err
+}
+
+// prepareArgs routes an implicit query to slq and converts each query
+// variable to a single flag value.
+func prepareArgs(root *cobra.Command, args []string) ([]string, error) {
+	cmd, err := findCommand(root, args)
+	if err != nil && cmd != root {
+		return args, err
+	}
+
+	// An unknown command at the root is a query, as are args that select
+	// the root itself.
+	if cmd == root {
+		args = append([]string{"slq"}, args...)
+	} else if cmd.Name() != "slq" {
+		return args, nil
+	}
+	return preprocessFlagArgVars(cmd, args, false)
 }
 
 // cobraMu exists because cobra relies upon package-level
@@ -232,8 +210,22 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 
 	rootCmd = newRootCmd()
 	rootCmd.DisableAutoGenTag = true
-	rootCmd.SetOut(ru.Out)
+	out := ru.Out
+	if out == nil && ru.Stdout != nil {
+		// ru.Out is set later, by preRun, but cobra writes help and completion
+		// output without running preRun. Record its write errors too, for
+		// outWriteErr.
+		out = newErrRecorder(ru.Stdout)
+	}
+	rootCmd.SetOut(out)
 	rootCmd.SetErr(ru.ErrOut)
+
+	// sq prints errors itself, via PrintError. addCmd silences each of sq's
+	// commands, but cobra adds some of its own, such as "completion", and
+	// would print their errors and usage text before PrintError does.
+	// Silencing the root silences those too.
+	rootCmd.SilenceErrors = true
+	rootCmd.SilenceUsage = true
 	rootCmd.Flags().SortFlags = false
 	rootCmd.PersistentFlags().SortFlags = false
 
@@ -314,18 +306,212 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, xCmd, newXLockConfigCmd())
 	addCmd(ru, xCmd, newXProgressCmd())
 
+	// Cobra adds its built-in "completion" command, which generates shell
+	// completion scripts, when rootCmd executes. Add it now, so that it's in
+	// the command tree when ExecuteWith looks for the command that the args
+	// invoke, as in "sq --config X completion bash".
+	rootCmd.InitDefaultCompletionCmd()
+
 	return rootCmd
+}
+
+// completionArgs routes a completion request and clears SLQ binding values.
+// The first arg is cobra's completion command.
+func completionArgs(root *cobra.Command, args []string) []string {
+	if len(args) == 1 {
+		return append(args[:1:1], "slq")
+	}
+
+	finalArgs, word := args[1:len(args)-1], args[len(args)-1]
+	cmd, err := findCommand(root, finalArgs)
+	if err == nil && cmd == root && onlyGlobalFlags(root, finalArgs) && hasMatchingChildCommand(root, word) {
+		return args
+	}
+
+	commandArgs := args[1:]
+	if err != nil || cmd == root {
+		cmd = root
+		commandArgs = append([]string{"slq"}, commandArgs...)
+	}
+	commandArgs, _ = preprocessFlagArgVars(cmd, commandArgs, true)
+	return append(args[:1:1], commandArgs...)
+}
+
+// onlyGlobalFlags reports whether args consists only of root's persistent
+// (global) flags and their values, such as "--config X -v". It returns false
+// for any other arg, including "--", a flag that only the query command
+// accepts, such as "--json" or "--arg", and a positional arg.
+func onlyGlobalFlags(root *cobra.Command, args []string) bool {
+	for i := 0; i < len(args); {
+		n := flagArgCount(root.PersistentFlags(), args[i])
+		if n == 0 {
+			return false
+		}
+		i += n
+	}
+	return true
+}
+
+// flagArgCount returns the number of args a recognized flag consumes,
+// including the flag itself, or zero for an unknown flag or a positional arg.
+func flagArgCount(flags *pflag.FlagSet, arg string) int {
+	switch {
+	case arg == "--", !strings.HasPrefix(arg, "-"), arg == "-":
+		return 0
+	case strings.HasPrefix(arg, "--"):
+		name, _, hasVal := strings.Cut(arg[2:], "=")
+		f := flags.Lookup(name)
+		if f == nil {
+			return 0
+		}
+		if !hasVal && f.NoOptDefVal == "" {
+			return 2
+		}
+	default:
+		// A shorthand can take the rest of the arg as its value (-oFILE),
+		// or the next arg if it ends the group (-Mo FILE).
+		shorthands := arg[1:]
+		for j := range len(shorthands) {
+			f := flags.ShorthandLookup(shorthands[j : j+1])
+			if f == nil {
+				return 0
+			}
+			if j+1 < len(shorthands) && shorthands[j+1] == '=' {
+				return 1
+			}
+			if f.NoOptDefVal == "" {
+				if j == len(shorthands)-1 {
+					return 2
+				}
+				return 1
+			}
+		}
+	}
+	return 1
+}
+
+// normalizeLeadingShortFlags makes shorthand values explicit for Cobra
+// command lookup and completion. Use the selected command's flag arity so a
+// token such as "-Mo" can remain the value of another flag, as in db exec -c.
+func normalizeLeadingShortFlags(root *cobra.Command, args []string) []string {
+	if !slices.ContainsFunc(args, isGroupedShortFlag) {
+		return args
+	}
+	cmd, _ := findCommand(root, args)
+
+	var normalized []string
+	start := 0
+	for i := 0; i < len(args); {
+		arg := args[i]
+		flags := cmd.Flags()
+		n := leadingFlagArgCount(flags, args[i:])
+		if n == 0 && cmd != root {
+			// Cobra may have mistaken a grouped flag's value for a
+			// command, such as "completion" in "-Mo completion 1+2".
+			flags = root.Flags()
+			n = leadingFlagArgCount(flags, args[i:])
+		}
+		if n == 0 || n > len(args)-i {
+			break
+		}
+
+		switch {
+		case n == 2 && isGroupedShortFlag(arg):
+			normalized = append(normalized, args[start:i]...)
+			normalized = append(normalized, arg[:len(arg)-1], "-"+arg[len(arg)-1:])
+			start = i + 1
+		case n == 2 && len(arg) == 2 && arg[0] == '-' && isGroupedShortFlag(args[i+1]):
+			// A value like "-Mo" must stay attached to its flag so
+			// Cobra does not try to complete the value of "-o".
+			normalized = append(normalized, args[start:i]...)
+			normalized = append(normalized, arg+"="+args[i+1])
+			start = i + 2
+		case n == 1 && isGroupedShortFlag(arg):
+			if joined := joinShortFlagValue(flags, arg); joined != arg {
+				normalized = append(normalized, args[start:i]...)
+				normalized = append(normalized, joined)
+				start = i + 1
+			}
+		}
+		i += n
+	}
+	if normalized != nil {
+		return append(normalized, args[start:]...)
+	}
+	return args
+}
+
+func isGroupedShortFlag(arg string) bool {
+	return len(arg) > 2 && arg[0] == '-' && arg[1] != '-'
+}
+
+// joinShortFlagValue adds "=" before an attached value in a recognized
+// shorthand group, such as "-co" becoming "-c=o".
+func joinShortFlagValue(flags *pflag.FlagSet, arg string) string {
+	for i := 1; i < len(arg)-1; i++ {
+		if arg[i+1] == '=' {
+			break
+		}
+		if flags.ShorthandLookup(arg[i:i+1]).NoOptDefVal == "" {
+			return arg[:i+1] + "=" + arg[i+1:]
+		}
+	}
+	return arg
+}
+
+func leadingFlagArgCount(flags *pflag.FlagSet, args []string) int {
+	const argFlag = "--" + flag.Arg
+	switch {
+	case strings.HasPrefix(args[0], argFlag+"="):
+		return 1
+	case args[0] == argFlag:
+		if len(args) > 1 && strings.Contains(args[1], ":") {
+			return 2
+		}
+		return 3
+	default:
+		return flagArgCount(flags, args[0])
+	}
+}
+
+// findCommand locates the command invoked by args. It skips
+// leading "--arg NAME VALUE" bindings because cobra would take VALUE for
+// the command. Only slq accepts --arg, so for any other child command
+// cobra must also find that command in the original args.
+func findCommand(root *cobra.Command, args []string) (*cobra.Command, error) {
+	const flg = "--" + flag.Arg
+	rawArgs := args
+	if slices.Contains(args, flg) {
+		flags := root.LocalFlags()
+		trimmed := make([]string, 0, len(args))
+		for len(args) > 0 {
+			// Leave the command and its arguments intact. A flag before
+			// the command can itself take "--arg" or "--" as its value.
+			n := leadingFlagArgCount(flags, args)
+			if n == 0 || n > len(args) {
+				break
+			}
+			if args[0] != flg || n != 3 {
+				trimmed = append(trimmed, args[:n]...)
+			}
+			args = args[n:]
+		}
+		args = append(trimmed, args...)
+	}
+
+	cmd, _, err := root.Find(args)
+	if err == nil && cmd != root && cmd.Name() != "slq" && len(args) != len(rawArgs) {
+		if rawCmd, _, rawErr := root.Find(rawArgs); rawErr != nil || rawCmd != cmd {
+			return root, errz.Errorf("flag --%s comes before command %q", flag.Arg, cmd.Name())
+		}
+	}
+	return cmd, errz.Err(err)
 }
 
 // hasMatchingChildCommand returns true if s is a full or prefix
 // match for any of cmd's children. For example, if cmd has
 // children [inspect, ls, rm], then "insp" or "ls" would return true.
-// Note that there's special handling for cobraz.ShellCompGenScriptsCmd.
 func hasMatchingChildCommand(cmd *cobra.Command, s string) bool {
-	if strings.HasPrefix(cobraz.ShellCompGenScriptsCmd, s) { //nolint:gocritic // argOrder
-		return true
-	}
-
 	for _, child := range cmd.Commands() {
 		if strings.HasPrefix(child.Name(), s) {
 			return true
@@ -350,7 +536,7 @@ func addCmd(ru *run.Run, parentCmd, cmd *cobra.Command) *cobra.Command {
 	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
 		ru.Cmd = cmd
 		ru.Args = args
-		return preRun(cmd, ru)
+		return preRun(cmd, ru, false)
 	}
 
 	runE := cmd.RunE
