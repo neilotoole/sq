@@ -224,6 +224,8 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1792]: Fixed opening a configured scratch database whose location contains a secret
+  placeholder such as `${env:SCRATCH_DSN}`. (🫡: [@MentalOfCrow](https://github.com/MentalOfCrow))
 - [#1507]: Fixed hostname resolution in Homebrew builds of `sq` on macOS and Linux. On macOS,
   `sq` now honors per-domain DNS settings, such as those used by VPNs. On Linux, `sq` can use
   Name Service Switch (NSS) modules that glibc can load. Homebrew removed the `netgo` build tag in
@@ -2745,6 +2747,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1790]: https://github.com/neilotoole/sq/issues/1790
 [#1791]: https://github.com/neilotoole/sq/issues/1791
+[#1792]: https://github.com/neilotoole/sq/issues/1792
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
