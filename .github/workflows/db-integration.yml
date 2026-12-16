@@ -59,6 +59,8 @@ env:
   SAKILADB_REGISTRY: ghcr.io/sakiladb
 
 jobs:
+  # Both checkouts default to the triggering event's commit. For coverage,
+  # db-scheduled.yml shares that commit with the full-suite job.
   setup:
     runs-on: ubuntu-24.04
     outputs:
@@ -230,5 +232,6 @@ jobs:
           files: ./coverage.out
           flags: db-${{ matrix.engine }}
           name: ${{ matrix.engine }}-${{ matrix.tag }}
+          override_commit: ${{ github.sha }}
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false

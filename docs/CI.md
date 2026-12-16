@@ -31,10 +31,10 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Dev Container               | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch                            | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                                            |
 | Dependency Review           | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`                                       | Flags risky dependency changes                                        | nothing (advisory)                                 |
 | DB integration              | `db-integration.yml`        | `workflow_call`, dispatch                                                              | One job per engine:version, `go test ./...` against a live container  | callers decide                                     |
-| DB integration (scheduled)  | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch                                 | Every engine at bookends nightly, every version weekly, with coverage | nothing                                            |
+| DB integration (scheduled)  | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch                                 | Full-suite coverage plus DB bookends nightly and every version weekly | nothing                                            |
 | DB integration (PR)         | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                                           | That engine's bookends, or every engine's for machinery changes       | nothing (advisory)                                 |
 | DB integration (Databricks) | `db-databricks.yml`         | PR on the Databricks driver and more, nightly except Monday, `workflow_call`, dispatch | Tests against a hosted workspace; see [Databricks](#databricks)       | release (as `db-release-databricks`); else nothing |
-| Coverage                    | `coverage.yml`              | nightly 09:37 UTC, dispatch                                                            | Full suite with coverage, uploaded to Codecov                         | nothing                                            |
+| Coverage                    | `coverage.yml`              | `workflow_call` from `db-scheduled.yml`                                                | Full suite with coverage, uploaded to Codecov                         | nothing                                            |
 | Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                            |
 | CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                  | Go security analysis                                                  | nothing                                            |
 | CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                    | JavaScript security analysis for the site                             | nothing                                            |
@@ -98,16 +98,15 @@ All times UTC.
 | Time                      | Workflow                    | What                                                                          |
 | ------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
 | 02:41 Sunday              | Fuzz                        | each `libsq` fuzz target for five minutes                                     |
-| 04:00 daily except Monday | DB integration (scheduled)  | every engine at bookends, with coverage to Codecov                            |
+| 04:00 daily except Monday | DB integration (scheduled)  | full-suite coverage plus DB coverage at the version bookends                  |
 | 04:30 daily except Monday | DB integration (Databricks) | the Databricks tests against the hosted workspace                             |
-| 05:00 Monday              | DB integration (scheduled)  | every engine at every version, with coverage; also calls the Databricks tests |
+| 05:00 Monday              | DB integration (scheduled)  | full-suite coverage plus DB coverage at every version, and Databricks tests   |
 | 06:23 Tuesday             | Dev Container               | build image; run gen, lint, `-short` tests                                    |
 | 07:00 daily               | Site data (nightly)         | refresh `site/data/github.toml`, commit if changed                            |
 | 07:15 daily               | Site Links (nightly)        | lychee external link crawl                                                    |
 | 08:41 Wednesday           | Test install.sh             | every `install.sh` case, against the package repos as they are now            |
 | 08:53 Thursday            | Repology check              | downstream packages behind the latest release; updates the tracking issue     |
 | 09:17 daily               | Main Pipeline               | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux |
-| 09:37 daily               | Coverage                    | full suite with coverage to Codecov                                           |
 | 10:36 daily               | CodeQL                      | Go analysis                                                                   |
 | 11:00 Friday              | CodeQL site                 | JavaScript analysis                                                           |
 
@@ -141,16 +140,16 @@ flowchart LR
 
 ### Manual dispatch
 
-| Workflow                       | Inputs                                                       | Use it to                                                                              |
-| ------------------------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Main Pipeline                  | none                                                         | run the full suite against a branch                                                    |
-| DB integration (scheduled)     | `mode: bookends \| all`                                      | every engine, at bookends or every version                                             |
-| DB integration                 | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
-| Coverage, CodeQL, Test Install | none                                                         | on demand                                                                              |
-| Test install.sh                | none                                                         | test a branch's `install.sh`                                                           |
-| Repology check                 | none                                                         | check downstream packages, e.g. a few days after a release                             |
-| Site Publish (dispatch)        | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
-| Site data, Site Links          | none                                                         | on demand                                                                              |
+| Workflow                   | Inputs                                                       | Use it to                                                                              |
+| -------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Main Pipeline              | none                                                         | run the full suite against a branch                                                    |
+| DB integration (scheduled) | `mode: bookends \| all`                                      | run both coverage suites, with DB legs at bookends or every supported version          |
+| DB integration             | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
+| CodeQL, Test Install       | none                                                         | on demand                                                                              |
+| Test install.sh            | none                                                         | test a branch's `install.sh`                                                           |
+| Repology check             | none                                                         | check downstream packages, e.g. a few days after a release                             |
+| Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
+| Site data, Site Links      | none                                                         | on demand                                                                              |
 
 Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Every job
 in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a release tag;
@@ -229,6 +228,7 @@ flowchart LR
     setup["setup<br/>build-db-matrix.sh → dedup-db-matrix.sh"] --> test["test (matrix)<br/>one job per engine:tag<br/>service container → wait healthy → go test ./..."]
   end
   sched["db-scheduled.yml<br/>cron or dispatch"] -->|selection| dbi
+  sched --> cov["coverage.yml<br/>full suite with coverage"]
   pr["db-pr.yml<br/>select job"] -->|selection| dbi
   rel["main.yml<br/>db-release"] -->|selection| dbi
   disp["db-integration.yml<br/>dispatch inputs"] --> dbi
@@ -515,17 +515,23 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
 
 ## Coverage
 
-The Codecov figure (the README badge) merges two sets of uploads, both with `-coverpkg=./...`:
+[`db-scheduled.yml`](../.github/workflows/db-scheduled.yml) calls both coverage workflows in
+parallel. Both check out the triggering event's commit and use its SHA for their Codecov uploads.
+Codecov merges the reports for the README badge, and both suites use `-coverpkg=./...`.
 
-| Source                                                  | Flag          | Measures                                                    |
-| ------------------------------------------------------- | ------------- | ----------------------------------------------------------- |
-| `coverage.yml`, 09:37 UTC                               | `nightly`     | the full suite with no external engine, so their tests skip |
-| `db-integration.yml` legs, called by `db-scheduled.yml` | `db-<engine>` | the full suite against one live engine, per leg             |
+| Source                    | Flag          | Measures                                                    |
+| ------------------------- | ------------- | ----------------------------------------------------------- |
+| `coverage.yml`            | `nightly`     | the full suite with no external engine, so their tests skip |
+| `db-integration.yml` legs | `db-<engine>` | the full suite against one live engine, per leg             |
 
-Neither alone is the real number: most server-driver code is exercised only by tests that skip
-without their engine. The two upload at different times, often to different master commits, so
-`carryforward` in [`codecov.yml`](../codecov.yml) fills in each flag a commit didn't receive from
-the nearest ancestor that did. The PR and release calls of `db-integration.yml` don't upload.
+To run both suites manually, dispatch `db-scheduled.yml` with `mode=bookends` (the default) or
+`mode=all`. The caller queues overlapping runs on the same ref, up to 100 pending, and lets the
+active run finish. This moves concurrency control from the standalone coverage suite to the whole
+scheduled workflow. The two coverage workflows run as sibling jobs within that group. The Monday
+Databricks call still uses its separate group and runs without coverage instrumentation.
+
+`carryforward` in [`codecov.yml`](../codecov.yml) remains a fallback for missing flags. The PR
+and release calls of `db-integration.yml` run the suite without coverage instrumentation.
 
 `codecov.yml` ignores the generated ANTLR parsers (`drivers/sqlite3/sqlparser/sqlite`,
 `libsq/ast/internal/slq`), which would otherwise be a third of all measured lines. Coverage is
@@ -629,9 +635,8 @@ Netlify CLI only; Netlify's own git integration is disabled. Both publish workfl
 - `db-integration.yml`'s `setup` fails on an empty selection rather than skipping, so a caller
   that might select nothing (`db-pr.yml`) must guard the call with an `if`.
 - A `uses:` job can carry `if:` and `needs:` but not `steps:`; put logic in a preceding job.
-- A called workflow sees no repository secrets unless the caller passes them, so
-  `secrets.CODECOV_TOKEN` is empty in `db-integration.yml` unless the `uses:` job has a
-  `secrets:` block, as `db-scheduled.yml` does.
+- A called workflow sees no repository secrets unless the caller passes them. `db-scheduled.yml`
+  passes `CODECOV_TOKEN` explicitly to both `coverage.yml` and `db-integration.yml`.
 - `github.event.inputs.<name>` is empty on a cron trigger, so a workflow with two schedules
   tells them apart by matching `github.event.schedule` against the cron string, as
   `db-scheduled.yml` does for its weekly run.
@@ -645,7 +650,7 @@ Netlify CLI only; Netlify's own git integration is disabled. Both publish workfl
 | `FURY_TOKEN`                            | `publish`                                                                                                       | Gemfury upload                                                                           |
 | `AUR_PRIVATE_KEY`                       | `publish`                                                                                                       | AUR package push                                                                         |
 | `GITHUB_TOKEN` (built in)               | `docker-publish`, `docker-publish-hub`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; PR file listing; site data fetch; Repology tracking issue        |
-| `CODECOV_TOKEN`                         | `coverage`; `db-integration.yml`, passed in by `db-scheduled.yml`                                               | Codecov upload                                                                           |
+| `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                        | Codecov upload                                                                           |
 | `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                      | production deploy                                                                        |
 | `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                         | push the data commit to master                                                           |
 | `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`                                                                                            | Docker Hub login: image push and attestation referrers                                   |

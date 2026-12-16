@@ -760,6 +760,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
   response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
   response other than `200` that an earlier version cached is no longer used.
+- [#1797]: Fixed a bug where a failed download during [`sq add`](https://sq.io/docs/cmd/add) file
+  type detection could trigger concurrent downloads of the same remote file.
+  (🫡: [@khoipn21](https://github.com/khoipn21))
 - [#1789]: Once [`sq version`](https://sq.io/docs/cmd/version) had checked for a newer version,
   `sq` stopped removing empty dirs from its cache dir, so they piled up until the whole cache was
   cleared with `sq cache clear`. For example, after `sq cache clear @grp/data`, the empty dir of the
@@ -829,6 +832,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   values to the log in rendered SQL. Log entries for these queries now omit the rendered SQL and
   command error details. If a query fails to start, sq still prints the driver error to stderr
   but no longer appends the rendered SQL. `--render-sql` still prints the complete SQL.
+- [#1854]: `sq diff` reported usage errors with exit status 1, which signals a difference.
+  It now exits 2 for errors, including unknown flags, invalid flag values, the wrong number of
+  arguments, and conflicting flags. (🫡: [@PohpeDJH](https://github.com/PohpeDJH))
 - [#1764]: Fixed intermittent CSV detection for piped TSV data containing commas, such as
   addresses. When CSV and TSV look equally likely, sq checks more rows and prefers the delimiter
   with a consistent column count. If the scores still tie, it always chooses CSV.
@@ -2769,6 +2775,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1791]: https://github.com/neilotoole/sq/issues/1791
 [#1792]: https://github.com/neilotoole/sq/issues/1792
 [#1795]: https://github.com/neilotoole/sq/pull/1795
+[#1797]: https://github.com/neilotoole/sq/issues/1797
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
 [#1814]: https://github.com/neilotoole/sq/issues/1814
@@ -2784,6 +2791,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1843]: https://github.com/neilotoole/sq/issues/1843
 [#1846]: https://github.com/neilotoole/sq/issues/1846
 [#1847]: https://github.com/neilotoole/sq/pull/1847
+[#1854]: https://github.com/neilotoole/sq/issues/1854
 [#1859]: https://github.com/neilotoole/sq/issues/1859
 [#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
