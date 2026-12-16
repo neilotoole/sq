@@ -7,18 +7,12 @@ name: Coverage
 # pipeline's `test-nix` job with whole-tree coverage only slowed it down, and
 # because `test-nix` gates `publish` and `docker-publish`, that cost sat on the
 # release critical path. This workflow runs the full suite once with coverage
-# on ubuntu and uploads to Codecov, on its own nightly schedule, independent of
-# the main pipeline's timing and of releases.
+# on Ubuntu and uploads to Codecov alongside the DB matrix in db-scheduled.yml.
 on:
-  schedule:
-    - cron: "37 9 * * *" # Nightly; offset from the main pipeline's 09:17 run.
-
-  # Allows this workflow to be manually triggered from the Actions tab.
-  workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  workflow_call:
+    secrets:
+      CODECOV_TOKEN:
+        required: true
 
 env:
   TPARSE_VERSION: v0.18.0
@@ -28,6 +22,7 @@ jobs:
   coverage:
     runs-on: ubuntu-24.04
     steps:
+      # Checkout defaults to the caller's event commit.
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -85,5 +80,6 @@ jobs:
         with:
           files: ./coverage.out
           flags: nightly
+          override_commit: ${{ github.sha }}
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false

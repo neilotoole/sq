@@ -241,6 +241,9 @@ func (c *Cache) fetchSourceMeta(ctx context.Context, handle string) (*metadata.S
 	if err != nil {
 		return nil, err
 	}
+	if src := grip.Source(); md != nil && src != nil && src.SecretsResolved && md.Location == src.Location {
+		md.SecretsResolved = true
+	}
 	return md, nil
 }
 

@@ -15,6 +15,7 @@ func newRenderer() *render.Renderer {
 	r.FunctionNames[ast.FuncNameSchema] = "current_schema"
 	r.FunctionNames[ast.FuncNameCatalog] = "current_catalog"
 	r.QuoteString = quoteString
+	r.DistinctOrderByPosition = true
 
 	// sum() is harmonized to decimal across drivers (#839). Databricks'
 	// sum() returns BIGINT over an integer column and DOUBLE over a

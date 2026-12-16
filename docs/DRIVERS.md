@@ -56,10 +56,9 @@ service instead. Databricks is the first: see
 
 **Getting started:** Examine an existing driver implementation as a reference.
 
-For a client/server SQL driver, [`postgres`](../drivers/postgres) is the most conventional template.
-The [extension guide](./ARCHITECTURE.md#extension-guide) in ARCHITECTURE.md walks through the
-[`oracle`](../drivers/oracle) driver step by step, with real code, and is the best place to see
-how a driver works around engine quirks. For an embedded SQL driver, see
+For a client/server SQL driver, [`postgres`](../drivers/postgres) is the most conventional template,
+and [`oracle`](../drivers/oracle) is the best place to see how a driver works around engine
+quirks. For an embedded SQL driver, see
 [`duckdb`](../drivers/duckdb), which also shows how `driver.AccessMode` is used to open a file
 read-only versus read-write. For a hosted engine, see [`databricks`](../drivers/databricks).
 
@@ -85,8 +84,7 @@ documentation as incomplete work. This is what keeps [sq.io](https://sq.io),
 Most of these touchpoints aren't enforced by the compiler or by a failing test, which is how
 past drivers shipped without some of them. Work through the list.
 
-1. **Driver package**: `drivers/{driver}/` (see
-   [ARCHITECTURE.md](./ARCHITECTURE.md#extension-guide)).
+1. **Driver package**: `drivers/{driver}/` (see [Package structure](#package-structure)).
 2. **Driver type**: constant in
    [`libsq/source/drivertype/drivertype.go`](../libsq/source/drivertype/drivertype.go),
    plus a matching `typeCases` entry in
@@ -98,13 +96,18 @@ past drivers shipped without some of them. Work through the list.
    test harness. Without the second, no test can open the source.
 4. **Location parsing**, in
    [`libsq/source/location/location.go`](../libsq/source/location/location.go):
-   - Add the scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`.
+   - Add the URL scheme to `dbSchemes`. It feeds `IsSQL` and `Scheme`. Add a scheme to
+     `fileDBSchemes` only if its bare `scheme:path` form names a database file.
+     Network drivers use `scheme://...`.
    - For a scheme that [xo/dburl](https://github.com/xo/dburl) knows, add a case to `Parse`'s
      `switch fields.Scheme` that sets the driver type and database name.
    - For a scheme that dburl doesn't know (as with `rqlite` and `databricks`), dburl can't parse
      or format the location, so add a bypass in each place it's used: in `Parse`, in `short`
-     (which `Short` calls), in `redactRaw`, and in `parseSourceLoc` in
+     (which `Short` calls), and in `parseSourceLoc` in
      [`cli/complete_location_suggestions.go`](../cli/complete_location_suggestions.go).
+   - `redactRaw` handles file DB paths separately and uses `net/url` for network URLs,
+     including SQL schemes in `dbSchemes` and registered dburl aliases. Check that
+     `Redact` and `RedactLiteral` handle the new driver's location syntax.
    - Add any new secret-bearing query parameter to `IsSecretQueryParam`, which drives masking,
      redaction and completion's secret stripping.
    - Every path that returns a parse error must redact credentials from the location it reports
@@ -254,8 +257,8 @@ package clickhouse
 // BuildCreateTableStmt).
 
 var (
-    KindFromClickHouseType = kindFromClickHouseType
-    BuildCreateTableStmt   = buildCreateTableStmt
+    TableTypeFromEngine  = tableTypeFromEngine
+    BuildCreateTableStmt = buildCreateTableStmt
 )
 ```
 
@@ -265,11 +268,18 @@ Then import and use these in your `*_test.go` files:
 // metadata_test.go
 package clickhouse_test
 
-import "github.com/neilotoole/sq/drivers/clickhouse"
+import (
+    "testing"
 
-func TestKindFromClickHouseType(t *testing.T) {
-    got := clickhouse.KindFromClickHouseType("String")
-    require.Equal(t, kind.Text, got)
+    "github.com/stretchr/testify/require"
+
+    "github.com/neilotoole/sq/drivers/clickhouse"
+    "github.com/neilotoole/sq/libsq/core/sqlz"
+)
+
+func TestTableTypeFromEngine(t *testing.T) {
+    got := clickhouse.TableTypeFromEngine("MergeTree")
+    require.Equal(t, sqlz.TableTypeTable, got)
 }
 ```
 
@@ -368,38 +378,14 @@ type system. Key considerations:
   `LowCardinality(T)` (ClickHouse). Your type mapping function must unwrap
   these to determine the underlying kind.
 - **Parameterized types**: Types like `Decimal(18,4)`, `FixedString(255)`, or
-  `VARCHAR(100)` need prefix matching, not exact string comparison.
+  `VARCHAR(100)` must be matched by their base name. ClickHouse parses its native
+  type expression to find that name and report any supported parameters.
 - **Unrecognized types**: return `kind.Unknown` and log a warning naming the
   type and column. Eight of the nine SQL drivers return `kind.Unknown` (DuckDB
   without the warning); ClickHouse is the exception, falling back to `kind.Text`
   because its unrecognized types are usually composites it serializes as text
   anyway. Prefer `kind.Unknown`: it tells the rest of `sq` that the kind was not
   resolved, whereas `kind.Text` asserts something that may be wrong.
-
-Example pattern for handling wrapped types (simplified from ClickHouse's
-`baseTypeFromClickHouseType` and `kindFromClickHouseType`):
-
-```go
-func kindFromDBTypeName(log *slog.Logger, colName, dbType string) kind.Kind {
-    // Strip the wrappers: LowCardinality(Nullable(String)) -> String.
-    for _, wrapper := range []string{"LowCardinality(", "Nullable("} {
-        if strings.HasPrefix(dbType, wrapper) {
-            dbType = strings.TrimSuffix(strings.TrimPrefix(dbType, wrapper), ")")
-        }
-    }
-
-    switch {
-    case dbType == "String", strings.HasPrefix(dbType, "FixedString"):
-        return kind.Text
-    case strings.HasPrefix(dbType, "Int"), strings.HasPrefix(dbType, "UInt"):
-        return kind.Int
-    // ... etc
-    default:
-        log.Warn("Unknown database column type", "column", colName, "type", dbType)
-        return kind.Unknown
-    }
-}
-```
 
 #### Column-type tests
 
@@ -431,29 +417,41 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
 - **Placeholders**: `?` positional (SQLite, rqlite, MySQL, ClickHouse, Databricks),
   `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
 - **ExecModeFor**: Decides whether `sq sql` runs a statement as a query or as an exec. It must be
-  set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`;
-  Databricks has its own, for statements the default doesn't know.
+  set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`.
+  Databricks has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements
+  that return rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query
+  mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
+  by its literal statement.
 - **Ops**: The rendering of SLQ operators. Every driver uses `dialect.DefaultOps()`.
 - **Joins**: The join types the engine supports. Every driver uses `jointype.All()` except MySQL,
   which has no full outer join.
 - **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB
   and Databricks set it.
+- **CatalogConnect**: PostgreSQL, SQL Server and Databricks connect to the catalog selected
+  by `--src.schema CATALOG.`. Leave the table unqualified so the default schema applies.
+  These drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the
+  source database, so it still needs the catalog in the table name.
+  See [#1840](https://github.com/neilotoole/sq/issues/1840).
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
   ClickHouse's own batch inserter reads it as rows per batch instead.
 - **IntBool**: Whether the database uses integers (0/1) for boolean values.
   Set by MySQL (`TINYINT(1)`) and Oracle (`NUMBER(1,0)`).
 - **SingleWriter**: Set when the engine permits only one write transaction at a
-  time. SQLite sets it; nothing else does.
+  time. SQLite sets it; nothing else does. Without it, concurrent table copies (such as those
+  populating a cross-source join DB) contend on the file lock and fail with "database is
+  locked" ([#975](https://github.com/neilotoole/sq/issues/975)).
 - **IsRowsAffectedUnsupported** and **CountSubmittedRows**: see [Rows affected](#rows-affected).
 - **TxSupport**: see [Transactions and writes](#transactions-and-writes).
 - **StableRead**: Set when a plain read of a table can return its rows in a
   different order each time, as with parallel or shared scans. `sq diff --data`
   pairs the rows of keyless tables by position, so it needs a repeatable order.
   PostgreSQL sets `TxStmts`, which turn off `synchronize_seqscans` and parallel
-  scans for the read's transaction, and ClickHouse sets `OrderByColumns`,
+  scans for the read's transaction (this covers a sequential scan of a table, but not every
+  view), and ClickHouse, which reads a table's parts in parallel, sets `OrderByColumns`,
   `Unsortable`, `SortType` and `StoredOrder`. See
-  [#1598](https://github.com/neilotoole/sq/issues/1598).
+  [#1598](https://github.com/neilotoole/sq/issues/1598) and the
+  [`sq diff` internals](../cli/diff/README.md#stable-reads).
 
 See the
 [dialect comparison table](./ARCHITECTURE.md#dialect-comparison-table) in
@@ -471,8 +469,10 @@ cross-source copies. How it writes depends on `Dialect.TxSupport`:
 | `TxNone`        | `BeginTx` fails                             | Databricks                                          |
 
 With `TxFull`, `DBWriter` writes in a transaction, and rolls it back on failure. Otherwise it
-writes through one connection, never claims a rollback, and a failure returns a
-`libsq.PartialWriteError` that says how many rows were written. A client whose `BeginTx` is a
+writes through one pinned connection, never claims a rollback, and a failure returns a
+`libsq.PartialWriteError` that says what was written:
+`insert into <tbl>: N rows written[; M rows in an unconfirmed batch][; the table may have been
+created by this command]: <cause>`. A client whose `BeginTx` is a
 silent no-op, as clickhouse-go's and gorqlite's are, must set `TxNoOp`, or a failed write would
 be reported as rolled back when it wasn't.
 
@@ -564,16 +564,18 @@ These are optional, and only some drivers need them:
   ([#769](https://github.com/neilotoole/sq/issues/769)). rqlite implements it.
 - **`errz.WithHuman`**: gives an error a one-line message that the CLI shows instead of the full
   error chain ([#772](https://github.com/neilotoole/sq/issues/772)). rqlite uses it.
-- **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver ls`), and `IsEmbeddedSQL`
-  for SQLite and DuckDB.
+- **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
+  ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
 - **`Renderer.FunctionResultKinds`**, with the `hints` argument of `SQLDriver.RecordMeta`: pins
   the result kind of an SLQ function whose SQL type the engine reports loosely
   ([#844](https://github.com/neilotoole/sq/issues/844),
   [#848](https://github.com/neilotoole/sq/issues/848)). SQLite, rqlite, DuckDB and Oracle use
   them.
 - **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value or a LIKE pattern.
-  The default doubles single quotes. An engine that reads a backslash in a string literal as an
-  escape needs its own: Databricks has one.
+  The default doubles single quotes. ClickHouse and Databricks escape backslashes. MySQL and
+  MariaDB join quoted pieces with a backslash supplied by `QUOTE()` to preserve the connection
+  collation in both backslash modes. MySQL native functions with literal-only arguments, such as
+  the path in `JSON_VALUE()`, reject the resulting expression when the value contains a backslash.
 
 #### SLQ rendering
 
@@ -599,10 +601,8 @@ fields, never the client's message text.
 
 #### Database-specific quirks
 
-Document any database-specific behaviors that affect driver implementation:
+Document any database-specific behaviors that affect driver implementation, such as:
 
-- **Transaction support**: Some databases (e.g., ClickHouse, Databricks) don't support
-  traditional ACID transactions. See [Transactions and writes](#transactions-and-writes).
 - **DDL requirements**: ClickHouse's MergeTree engine requires an `ORDER BY`
   clause, and nullable columns cannot be used in the sorting key.
 - **Update syntax**: Some databases use non-standard UPDATE syntax (e.g.,
@@ -637,14 +637,29 @@ A hosted engine, such as Databricks, has no docker image, so its tests need a di
 ### Non-SQL drivers
 
 Non-SQL (document) drivers handle file-based data sources like CSV, JSON, and
-Excel files. These drivers implement only `driver.Driver`, not `driver.SQLDriver`.
+Excel files. These drivers implement only `driver.Driver`, not `driver.SQLDriver`: they have no
+`Dialect` and no Kind→DB-type mapping of their own, since the scratch database they ingest into
+supplies those. [`csv`](../drivers/csv) is the simplest complete example.
 
 Key considerations:
 
-- **Ingest pattern**: Document drivers typically "ingest" data into a scratch
-  SQLite database for query execution. See
-  [`csv/ingest.go`](../drivers/csv/ingest.go) for an example.
-- **Type detection**: Implement heuristics to detect column types from data
+- **Provider**: a document `Provider` takes an `Ingester` and `Files` in addition to the logger,
+  and one provider can serve several types (the CSV provider serves `csv` and `tsv`, so its
+  `driveri` carries its type). Set `driver.Metadata.Monotable` for a format that holds a single
+  table, as CSV does and an XLSX workbook doesn't.
+- **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
+  which manages the scratch database (SQLite) and the ingest cache, and returns a `Grip` on the
+  scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
+  [`csv/ingest.go`](../drivers/csv/ingest.go).
+- **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It
+  returns a type plus a confidence score, so that competing detectors can be ranked. A format
+  with magic bytes (as XLSX has) can be far more decisive than CSV, which has to guess from
+  structure. See [`csv/detect_type.go`](../drivers/csv/detect_type.go). Register the detectors
+  with `Files.AddDriverDetectors` next to the provider, in both `FinishRunInit` and the test
+  harness's `Helper.init` in [`testh.go`](../testh/testh.go). The CSV driver registers one
+  detector for both delimiters so it can compare a larger sample when its initial scores tie
+  at high confidence.
+- **Column kind detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
   Types are detected from a sample of the data (`ingest.sample-size` rows), so
   pass every row to a [`kind.Widener`](../libsq/core/kind/widen.go) built from

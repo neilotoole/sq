@@ -51,22 +51,6 @@ source, it is highly recommended to manually install shell completion. For instr
 sq completion --help
 ```
 
-## Source
-
-Requires [Go](https://go.dev/dl/). The build tags enable the SQLite features that `sq` needs.
-Without them, FTS5 tables cannot be read, and the SQLite math functions are missing.
-
-```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions" \
-  github.com/neilotoole/sq@latest
-```
-
-A binary installed this way reports its version as `v0.0.0-dev`, so `sq version` always shows that
-an update is available. To get a stamped version, build with `make install` from a clone with its
-tags, which sets the build tags and the version ldflags. If no release tag is reachable from the
-checked-out commit, as in a clone made with `--no-tags` or a shallow clone that stops before the
-last release tag, the build also reports `v0.0.0-dev`.
-
 ## Binaries
 
 Pre-built binaries are available from [GitHub releases](https://github.com/neilotoole/sq/releases).
@@ -206,6 +190,26 @@ $ kubectl run sq-shell --image ghcr.io/neilotoole/sq
 # Shell into the pod.
 $ kubectl exec -it sq-shell -- zsh
 ```
+
+<a id="source"></a>
+
+## Build from source
+
+Install Go, Git, GNU Make, and a C toolchain with CGo enabled. See the
+[build prerequisites](https://github.com/neilotoole/sq/blob/master/docs/DEVELOPER.md#build-prerequisites)
+for platform setup.
+
+```shell
+git clone https://github.com/neilotoole/sq && cd sq && make install
+```
+
+`make install` puts `sq` in the Go bin directory (`GOBIN` or `GOPATH/bin`). To build without
+installing, use `make build`, which writes `dist/sq`.
+
+### Why not `go install ...@latest`?
+
+A plain `go install github.com/neilotoole/sq@latest` omits the SQLite build tags that enable
+FTS5 and math functions such as `sqrt`. The resulting binary reports version `v0.0.0-dev`.
 
 ## Agent Skills
 

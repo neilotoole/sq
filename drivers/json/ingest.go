@@ -425,18 +425,35 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 // fieldValAllowed samples val with detector, and returns true if the column
 // col keeps its kind (see kind.WidenKind). A Text column is sampled too: it may
 // have been created from a sample of only nulls, which decides nothing.
+//
+// When col keeps its kind and matches detector's detected kind, col's entry in
+// p.curSchema.colMungeFns is updated from detector, so that a narrowed time
+// layout or newly acquired munge func (such as a bool column seeing its first
+// string value) is applied to val and subsequent rows.
 func (p *processor) fieldValAllowed(detector *kind.Detector, col *schema.Column, val any) bool {
 	if val == nil || col == nil {
 		return true
 	}
 
 	detector.Sample(val)
-	k, _, err := detector.Detect()
+	k, mungeFn, err := detector.Detect()
 	if err != nil {
 		return false
 	}
 
-	return kind.WidenKind(col.Kind, k) == col.Kind
+	if kind.WidenKind(col.Kind, k) != col.Kind {
+		return false
+	}
+
+	if k == col.Kind && p.curSchema != nil {
+		if mungeFn != nil {
+			p.curSchema.colMungeFns[col] = mungeFn
+		} else {
+			delete(p.curSchema.colMungeFns, col)
+		}
+	}
+
+	return true
 }
 
 // getColDef returns the schema.Column, or nil if not existing.
@@ -564,12 +581,7 @@ func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDrive
 }
 
 // mungeColVal applies the munge func (if any) that schma holds for column
-// colName of tblDef to val, but only for a kind.UUID column, whose munge
-// func returns the lowercase form of the UUID. Values of other kinds are
-// returned unchanged: the Date, Time and Datetime munge funcs parse only
-// the layout of the last sampled value, so applying them would fail the
-// ingest of a column with mixed layouts. A JSON null (nil val) is returned
-// as nil.
+// colName of tblDef to val. A JSON null (nil val) is returned as nil.
 func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val any) (any, error) {
 	if val == nil {
 		return nil, nil //nolint:nilnil
@@ -580,10 +592,6 @@ func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val 
 		// No column definition: leave the value alone, and let the insert
 		// report the missing column.
 		return val, nil //nolint:nilerr
-	}
-
-	if colDef.Kind != kind.UUID {
-		return val, nil
 	}
 
 	mungeFn, ok := schma.colMungeFns[colDef]

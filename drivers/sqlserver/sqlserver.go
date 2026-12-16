@@ -243,7 +243,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 			"Using catalog as database in connection string",
 			lga.Src, src,
 			lga.Catalog, src.Catalog,
-			lga.Conn, location.Redact(loc),
+			lga.Conn, location.RedactLiteral(loc),
 		)
 	}
 

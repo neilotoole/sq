@@ -33,15 +33,17 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 		return kindFromOracleNumber(dbTypeName)
 	}
 
-	// Strip parameter parens so e.g. "VARCHAR2(91)" or
-	// "TIMESTAMP(6) WITH TIME ZONE" match their bare form below.
-	dbTypeName = stripTypeParams(dbTypeName)
+	return kindFromBaseType(log, colName, stripTypeParams(dbTypeName), nil)
+}
 
-	switch dbTypeName {
+// kindFromBaseType classifies an Oracle type. Only NUMBER needs parameters to
+// determine its kind. Query results may use the go-ora names for the same type.
+func kindFromBaseType(log *slog.Logger, colName, baseType string, p *sqlz.TypeParams) kind.Kind {
+	switch baseType {
 	case "NUMBER":
-		// No precision/scale info available in the type name alone.
-		// Callers with access to precision/scale (e.g. via ColumnType.DecimalSize()
-		// or data dictionary columns) should refine this to kind.Int when appropriate.
+		if p != nil && p.Precision != nil && p.Scale != nil {
+			return refineBareNumberKind(*p.Precision, *p.Scale, true)
+		}
 		return kind.Decimal
 	case "VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "VARCHAR", "LONG", "LONGVARCHAR":
 		return kind.Text
@@ -73,7 +75,7 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 	default:
 		if log != nil {
 			log.Warn("Unknown Oracle column type",
-				"db_type", dbTypeName,
+				"db_type", baseType,
 				"column", colName,
 				"defaulting_to", kind.Unknown)
 		}
@@ -114,18 +116,19 @@ func kindFromOracleNumber(typeName string) kind.Kind {
 	parts := strings.SplitN(inner, ",", 2)
 
 	precision, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
-	if err != nil || precision <= 0 || precision > 19 {
+	if err != nil {
 		return kind.Decimal
 	}
 
+	var scale int64
 	if len(parts) == 2 {
-		scale, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
-		if err != nil || scale != 0 {
+		scale, err = strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+		if err != nil {
 			return kind.Decimal
 		}
 	}
 
-	return kind.Int
+	return refineBareNumberKind(precision, scale, true)
 }
 
 // oracleScaleFloating is the Oracle wire-protocol sentinel for "no scale

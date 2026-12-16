@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"errors"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,6 +203,39 @@ func TestPlanFor_Refused(t *testing.T) {
 			require.True(t, isBindError(err))
 		})
 	}
+}
+
+func TestDecimalFits(t *testing.T) {
+	maxFraction := "0." + strings.Repeat("9", 38)
+	for _, tc := range []struct {
+		name      string
+		value     string
+		precision int
+		scale     int
+		want      bool
+	}{
+		{"below_min_scale", "0", 1, -1, false},
+		{"min_scale", "9.4", 1, 0, true},
+		{"min_scale_rounds_out_of_range", "9.5", 1, 0, false},
+		{"max_scale", maxFraction, 38, 38, true},
+		{"max_scale_rounds_out_of_range", maxFraction + "5", 38, 38, false},
+		{"above_max_scale", "0", 39, 39, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := decimal.RequireFromString(tc.value)
+			require.Equal(t, tc.want, decimalFits(d, tc.precision, tc.scale))
+		})
+	}
+
+	t.Run("reject_wrapping_scale", func(t *testing.T) {
+		if strconv.IntSize != 64 {
+			t.Skip("scale 1 << 32 requires a 64-bit int")
+		}
+
+		scale := 1
+		scale <<= 32
+		require.False(t, decimalFits(decimal.NewFromInt(7), 1, scale))
+	})
 }
 
 func TestBindPlan_Convert(t *testing.T) {

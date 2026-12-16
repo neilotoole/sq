@@ -681,6 +681,14 @@ func TestSource_LogValue(t *testing.T) {
 	require.Equal(t, "sch", got[lga.Schema])
 	require.NotContains(t, got[lga.Loc], "tibsqlpw",
 		"location attr must be redacted")
+
+	remote := &source.Source{
+		Handle:   "@remote",
+		Type:     drivertype.CSV,
+		Location: "hTtPs://alice:secret@example.test:8443/token/data.csv?sig=secret#fragment",
+	}
+	require.Equal(t, "https://example.test:8443", logAttrs(remote)[lga.Loc])
+	require.Equal(t, "@remote|csv|https://example.test:8443", remote.String())
 }
 
 func TestSource_Clone(t *testing.T) {
@@ -759,6 +767,30 @@ func TestSource_String(t *testing.T) {
 }
 
 func TestSource_ShortLocation(t *testing.T) {
+	t.Run("driver syntax", func(t *testing.T) {
+		const loc = "password=synthetic;Database=reports"
+		src := &source.Source{Location: loc, Type: drivertype.Pg}
+		require.Equal(t, "password=xxxxx", src.ShortLocation())
+		src.Type = drivertype.MSSQL
+		require.Equal(t, "password=xxxxx;Database=reports", src.ShortLocation())
+		src.Type = drivertype.None
+		require.Equal(t, "password=xxxxx", src.ShortLocation())
+	})
+
+	t.Run("document filename", func(t *testing.T) {
+		src := &source.Source{Location: "server=west;token=summary.csv", Type: drivertype.CSV}
+		require.Equal(t, src.Location, src.ShortLocation())
+		src.Location = "year={2026/12};token=summary.csv"
+		require.Equal(t, "12};token=summary.csv", src.ShortLocation())
+	})
+
+	t.Run("resolved keyword password", func(t *testing.T) {
+		src := &source.Source{Location: `host=db password='${env:PASS}'`, Type: drivertype.Pg}
+		require.Equal(t, src.Location, src.ShortLocation())
+		src.SecretsResolved = true
+		require.Equal(t, "host=db password=xxxxx", src.ShortLocation())
+	})
+
 	t.Run("nil_source", func(t *testing.T) {
 		var src *source.Source
 		got := src.ShortLocation()

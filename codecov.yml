@@ -1,19 +1,16 @@
 # Codecov configuration.
 # See https://docs.codecov.com/docs/codecov-yaml for all options.
 #
-# Coverage is uploaded from two places, and Codecov merges the uploads:
+# db-scheduled.yml runs both coverage workflows in parallel on the same commit:
 #
-#   - .github/workflows/coverage.yml runs the full suite on ubuntu nightly and
-#     tags the upload with the "nightly" flag. External DB engine tests skip
-#     there, because no engine is running.
-#   - .github/workflows/db-integration.yml, when called by db-scheduled.yml,
-#     uploads each engine leg with a "db-<engine>" flag (e.g. "db-postgres").
+#   - .github/workflows/coverage.yml runs the full suite on Ubuntu and tags
+#     the upload with the "nightly" flag. External DB tests skip there.
+#   - .github/workflows/db-integration.yml uploads each engine leg with a
+#     "db-<engine>" flag (e.g. "db-postgres").
 #     These cover the server-driver code paths that "nightly" cannot reach.
 #
-# The uploads run at different times, so they can land on different master
-# commits; carryforward fills in a flag a commit did not receive from its
-# nearest ancestor that did. Checks are informational so they report status
-# without blocking PR merges.
+# Codecov merges the reports on the event commit. Carryforward is a fallback
+# for missing flags. Checks are informational so they never block PR merges.
 
 coverage:
   status:

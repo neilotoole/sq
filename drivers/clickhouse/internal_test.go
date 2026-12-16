@@ -15,7 +15,7 @@
 //
 //	dbTypeNameFromKind   -> DbTypeNameFromKind
 //	buildCreateTableStmt -> BuildCreateTableStmt
-//	kindFromClickHouseType -> KindFromClickHouseType
+//	tableTypeFromEngine   -> TableTypeFromEngine
 //
 // This is a common Go testing pattern that maintains encapsulation while
 // enabling thorough testing of internal behavior.
@@ -26,6 +26,7 @@ import (
 	"context"
 	"database/sql"
 	sqldriver "database/sql/driver"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -38,6 +39,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -55,16 +57,15 @@ var (
 
 // metadata.go exports.
 var (
-	BaseTypeFromClickHouseType = baseTypeFromClickHouseType
-	KindFromClickHouseType     = kindFromClickHouseType
-	IsNullableType             = isNullableType
-	IsNullableTypeUnwrapped    = isNullableTypeUnwrapped
-	TableTypeFromEngine        = tableTypeFromEngine
-	ConvertArrayToString       = convertArrayToString
-	ResolveQualifiedColNames   = resolveQualifiedColNames
-	GetTablesMetadata          = getTablesMetadata
-	GetTableMetadata           = getTableMetadata
+	TableTypeFromEngine      = tableTypeFromEngine
+	ConvertArrayToString     = convertArrayToString
+	ResolveQualifiedColNames = resolveQualifiedColNames
+	GetTablesMetadata        = getTablesMetadata
+	GetTableMetadata         = getTableMetadata
 )
+
+// KindFromClickHouseType maps a native type expression to a kind.
+func KindFromClickHouseType(native string) kind.Kind { return parseClickHouseType(native).kind() }
 
 // TableRowCols is the column list of the queries that read a table's row of
 // system.tables.
@@ -521,10 +522,36 @@ func TestParseSemver(t *testing.T) {
 	}
 }
 
+// TestInvalidLocation_OmitsCredentials checks the URL, the quoted parse
+// error cause and the opening debug log. No server is contacted.
+func TestInvalidLocation_OmitsCredentials(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	d := &driveri{log: log}
+	src := &source.Source{
+		Handle:   "@ch",
+		Type:     Type,
+		Location: "clickhouse://alice:ChCanaryPassword@localhost:ChCanaryPort/sakila?sig=ChCanarySignature",
+	}
+
+	_, validationErr := d.ValidateSource(src)
+	_, openErr := d.Open(lg.NewContext(context.Background(), log), src, driver.ModeReadOnly)
+	for _, err := range []error{validationErr, openErr} {
+		require.ErrorContains(t, err, "parse clickhouse location")
+		require.ErrorContains(t, err, "invalid port")
+	}
+	for _, msg := range []string{
+		validationErr.Error(), fmt.Sprintf("%+v", validationErr),
+		openErr.Error(), fmt.Sprintf("%+v", openErr), buf.String(),
+	} {
+		require.NotContains(t, msg, "ChCanary")
+		require.NotContains(t, msg, "clickhouse://")
+	}
+	require.Contains(t, buf.String(), src.Handle)
+}
+
 // TestValidateSource_DoesNotLogPassword verifies that applying the default
-// ClickHouse port does not emit the source location's inline password to the
-// log. ValidateSource logs the before/after locations, and an inline password
-// survives locationWithDefaultPort, so both values must be redacted.
+// ClickHouse port keeps credentials in the connection URL and out of the log.
 //
 // See CodeQL go/clear-text-logging alerts 992 and 993.
 func TestValidateSource_DoesNotLogPassword(t *testing.T) {
@@ -538,13 +565,16 @@ func TestValidateSource_DoesNotLogPassword(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@ch",
 		Type:     Type,
-		Location: "clickhouse://alice:" + passwd + "@localhost/sakila",
+		Location: "clickhouse://alice:" + passwd + "@localhost/sakila?secure=true&sig=FakeSignature",
 	}
 
 	got, err := d.ValidateSource(src)
 	require.NoError(t, err)
-	// Sanity check: the default port was applied, so the log call ran.
-	require.Contains(t, got.Location, ":9000")
+	require.Equal(t, "clickhouse://alice:"+passwd+"@localhost:9440/sakila?secure=true&sig=FakeSignature", got.Location)
+	require.Contains(t, buf.String(), src.Handle)
+	require.Contains(t, buf.String(), `"default":9440`)
+	require.NotContains(t, buf.String(), "clickhouse://")
+	require.NotContains(t, buf.String(), "FakeSignature")
 	require.NotContains(t, buf.String(), passwd, "password leaked to log")
 }
 
@@ -564,7 +594,7 @@ func TestDoOpen_DoesNotLogPassword(t *testing.T) {
 	src := &source.Source{
 		Handle:   "@ch",
 		Type:     Type,
-		Location: "clickhouse://alice:" + passwd + "@localhost/sakila",
+		Location: "clickhouse://alice:" + passwd + "@localhost/sakila?sig=FakeSignature",
 	}
 
 	// sql.Open is lazy, so this does not contact a server.
@@ -574,6 +604,9 @@ func TestDoOpen_DoesNotLogPassword(t *testing.T) {
 	}
 	require.NoError(t, err)
 	require.Contains(t, buf.String(), "Applied default ClickHouse port at connection time")
+	require.Contains(t, buf.String(), `"default":9000`)
+	require.NotContains(t, buf.String(), "clickhouse://")
+	require.NotContains(t, buf.String(), "FakeSignature")
 	require.NotContains(t, buf.String(), passwd, "password leaked to log")
 }
 

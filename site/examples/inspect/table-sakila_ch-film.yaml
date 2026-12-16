@@ -60,8 +60,11 @@ columns:
 - name: rental_rate
   position: 8
   primary_key: false
-  base_type: Decimal(4, 2)
+  base_type: Decimal
   column_type: Decimal(4, 2)
+  type_params:
+    precision: 4
+    scale: 2
   kind: decimal
   nullable: false
   default_value: "4.99"
@@ -75,8 +78,11 @@ columns:
 - name: replacement_cost
   position: 10
   primary_key: false
-  base_type: Decimal(5, 2)
+  base_type: Decimal
   column_type: Decimal(5, 2)
+  type_params:
+    precision: 5
+    scale: 2
   kind: decimal
   nullable: false
   default_value: "19.99"
@@ -85,6 +91,8 @@ columns:
   primary_key: false
   base_type: String
   column_type: LowCardinality(String)
+  type_params:
+    low_cardinality: true
   kind: text
   nullable: false
   default_value: "'G'"
