@@ -224,9 +224,8 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
-- [#1702]: Fixed [`sq inspect --markdown`](https://sq.io/docs/inspect#--markdown) table of
-  contents links on GitHub for non-ASCII table names and headings that share an anchor.
-  (🫡: [@pfalor](https://github.com/pfalor))
+- [#1792]: Fixed opening a configured scratch database whose location contains a secret
+  placeholder such as `${env:SCRATCH_DSN}`. (🫡: [@MentalOfCrow](https://github.com/MentalOfCrow))
 - [#1963]: [`sq ls`](https://sq.io/docs/cmd/ls) now keeps quoted connection fields containing
   slashes or escaped quotes and masks credentials in embedded connection strings. On Windows,
   short locations also keep the server name in SQL Server instances such as `db\SQLEXPRESS`.
@@ -292,6 +291,9 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   logs show the handle and port without the connection URL.
 - [#1561]: Short source locations exposed `token` and `access_token` values in keyword connection
   strings. Both values are now masked when displayed.
+- [#1702]: Fixed [`sq inspect --markdown`](https://sq.io/docs/inspect#--markdown) table of
+  contents links on GitHub for non-ASCII table names and headings that share an anchor.
+  (🫡: [@pfalor](https://github.com/pfalor))
 - [#1758], [#1805]: `sq inspect`, `sq diff`, and other commands that read metadata hung when
   [`conn.max-open`](https://sq.io/docs/config#connmax-open) was `1`: on SQLite for a table, view,
   or virtual table with an untyped column, on DuckDB for any table, and on ClickHouse when
@@ -2742,6 +2744,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1789]: https://github.com/neilotoole/sq/issues/1789
 [#1790]: https://github.com/neilotoole/sq/issues/1790
 [#1791]: https://github.com/neilotoole/sq/issues/1791
+[#1792]: https://github.com/neilotoole/sq/issues/1792
 [#1795]: https://github.com/neilotoole/sq/pull/1795
 [#1803]: https://github.com/neilotoole/sq/issues/1803
 [#1805]: https://github.com/neilotoole/sq/issues/1805
