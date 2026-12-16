@@ -64,7 +64,9 @@ See the [example PR](./EXAMPLE_PR.md) for a before-and-after comparison,
 test results and a suggested CHANGELOG entry.
 
 - [Check for overlapping work](#check-for-work-in-progress) again before submitting your PR.
-- Merge the latest `master` into your branch with `git merge origin/master`.
+- Make sure your branch merges cleanly into the latest `master` on
+  [neilotoole/sq](https://github.com/neilotoole/sq). Resolve any merge conflicts before
+  submitting your PR.
 - Add tests for any new functionality or bug fix (see [Tests](#tests)).
 - Run the [relevant checks](#tests) and report the results.
 - Follow the [PR template](../.github/pull_request_template.md), including when using the CLI.

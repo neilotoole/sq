@@ -72,9 +72,10 @@ Beyond the Keep a Changelog baseline:
     - 🫡: [@khoipn21](https://github.com/khoipn21), [@jaden2dev](https://github.com/jaden2dev)
   ```
 
-- **Link to sq.io docs** for commands, flags, and config options
-  (e.g. ``[`config.option`](https://sq.io/docs/config#configoption)``); use
-  backticks for bare commands (`` `sq add` ``) and flags (`` `--verbose` ``).
+- **Link to sq.io documentation.** Link the first mention of each `sq` command
+  (e.g. [`sq inspect`](https://sq.io/docs/inspect)) in a release section to its documentation
+  on sq.io. Repeat links where they help readers navigate, especially in longer release notes.
+  Link flags and configuration options where helpful.
 - **Version links** at the bottom compare against the previous tag
   (`[vX.Y.Z]: https://github.com/neilotoole/sq/compare/vA.B.C...vX.Y.Z`); the
   first release in a sequence links to its release tag
@@ -136,13 +137,30 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    `gen:inspect-examples` needs the sakiladb containers. If either changes any file, merge those
    changes, and any `/docs/inspect/*` snippet updates they call for, before tagging.
-3. **Writes the release notes.** [Collect and check the PR suggestions](#unreleased-section).
+3. **Finalizes the CHANGELOG.** [Collect and check the PR suggestions](#unreleased-section).
    Group related changes, highlight breaking changes and credit contributors and reporters.
    Add any upgrade instructions users need. Follow the [entry conventions](#sq-conventions).
-   Finalize the version heading and comparison link, then preview the result with
-   `scripts/release-notes.sh vX.Y.Z`. Merge the update to `CHANGELOG.md` before tagging.
-4. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
-   message is the version:
+   Set the version heading and comparison link, then merge the `CHANGELOG.md` update into
+   `master`.
+4. **Verifies the release commit.** After the merge, update local `master` from the repository
+   root and check which commit you're about to tag.
+
+   ```shell
+   git switch master
+   git pull --ff-only origin master
+   git status --short --branch
+   git log -1 --oneline
+   ```
+
+   Confirm that the working tree is clean and `HEAD` includes the merged CHANGELOG update.
+   Review any commits that landed afterward. If the notes need changes, merge those changes
+   and repeat this step. Preview the release notes and check that they cover what will ship.
+
+   ```shell
+   scripts/release-notes.sh vX.Y.Z
+   ```
+
+5. **Tags the verified commit and pushes the tag.** Use the version as the tag message.
 
    ```shell
    git tag -a vX.Y.Z -m vX.Y.Z
@@ -153,7 +171,7 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    To ship an urgent fix from the last release instead of `master`, see
    [Patch releases](#patch-releases).
-5. **Removes `next` from what shipped**, once the release is published. A closed item keeps the
+6. **Removes `next` from what shipped**, once the release is published. A closed item keeps the
    label until the release that contains it, so only the items in this tag lose it: each merged
    PR whose merge commit is in the tag, and the issues it closed. To list those PRs:
 
@@ -166,8 +184,8 @@ Releases are cut by pushing a `v*` tag. A maintainer:
    ```
 
 The GitHub release body is generated from the version's CHANGELOG section by
-[`scripts/release-notes.sh`](../scripts/release-notes.sh). To preview it, run
-`scripts/release-notes.sh vX.Y.Z`. The tag run fails early if the section is missing or uses an
+[`scripts/release-notes.sh`](../scripts/release-notes.sh).
+The tag run fails early if the section is missing or uses an
 `[#N]` reference with no link definition at the bottom of `CHANGELOG.md`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**

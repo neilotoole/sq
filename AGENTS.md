@@ -233,8 +233,8 @@ example, "honors" not "honours", "color" not "colour", "behavior" not
 
 ### Terminology
 
-- **`sq`**. Always lowercase. Format the project name and CLI executable as inline code in
-  Markdown, including in headings.
+- **`sq`**. Always lowercase. In repository documentation and on sq.io, format the project
+  name and CLI executable as inline code, including in headings.
 - **Envar** (one word) for an environment variable, not "env var", "env-var",
   or "environment variable". Capitalize as "Envar" in headings and table
   headers, "envar" in running prose.

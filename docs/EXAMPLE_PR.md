@@ -25,9 +25,12 @@ Fixes [#1570](https://github.com/neilotoole/sq/issues/1570).
 - [#1575](https://github.com/neilotoole/sq/issues/1575) tracks the `sq inspect` field
   reference, which needs to describe the new numbering.
 
-`sq inspect` numbers columns from 0 on SQLite, rqlite and document sources such as CSV.
+`sq inspect` numbers columns from 0 on SQLite and rqlite. This also affects document
+sources such as CSV when using the default SQLite scratch database.
+
 Other drivers start at 1, so `sq diff --schema` can report a position change for every
 column even when two tables have the same schema.
+
 This PR makes all drivers start at 1.
 
 To reproduce from the repository root, run
@@ -87,7 +90,8 @@ instead of 1. With the fix, all three passed. I didn't run the live rqlite tests
 ## Suggested CHANGELOG entry
 
 **Breaking change.** `sq inspect` now counts column positions from 1 instead of 0
-on SQLite, rqlite and document sources.
+on SQLite and rqlite. This also affects document sources that use either as their
+scratch database.
 
 ## Checklist
 

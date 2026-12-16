@@ -30,6 +30,10 @@ git clone https://github.com/neilotoole/sq.git && cd sq/site
 
 ### 2. Install dependencies
 
+On Windows, use Windows Subsystem for Linux (WSL) or the
+[dev container](../docs/DEVELOPER.md#dev-container). The lychee installer supports
+Linux and macOS only.
+
 From this directory (`site/`), use the **Makefile** (recommended) or Bun directly:
 
 ```bash

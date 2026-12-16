@@ -46,8 +46,9 @@ Other tools depend on the task.
   Docker (for example, [Docker Desktop](https://www.docker.com/products/docker-desktop/))
   and follow the [Sakila setup guide](./SAKILA.md#running-external-engines-locally).
   You can run `make test-short` without Docker.
-- **Website.** Run `make deps` in [`site/`](../site/README.md). Bun downloads the pinned
-  Hugo and lychee binaries. You don't need a Rust toolchain.
+- **Website.** On Windows, use WSL or the [dev container](#dev-container). Run `make deps`
+  in [`site/`](../site/README.md) to install the pinned Hugo and lychee binaries.
+  You don't need a Rust toolchain.
 
 ## Local development
 

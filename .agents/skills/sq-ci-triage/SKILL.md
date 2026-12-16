@@ -288,9 +288,9 @@ Every one of these is a hard requirement.
   Describe a user-visible fix in the PR body. For a CI-only or test-only fix, give a reason
   such as `None (CI only)`. Leave `CHANGELOG.md` unchanged.
 - **`make fmt && make lint`** before pushing, always.
-- **PR body** states the failing run link, the mechanism, why this fix addresses that mechanism,
-  and the dispatch runs that demonstrate it. If a related issue exists, link it rather than
-  restating it.
+- **PR body.** Follow the [PR template](../../../.github/pull_request_template.md), including
+  the checklist. Link to the failing CI run, explain the cause of the failure and how the fix
+  addresses it, and link to the workflow runs that demonstrate the fix. Link to any related issues.
 - **Re-check prior art immediately before opening.** Minutes matter here: PR #1145 was opened ten
   minutes after the PR that superseded it, while that PR was still open, and that PR merged
   nine minutes later.
