@@ -171,12 +171,12 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 	case len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0:
 		// If there's pre/post exec work to do, we need to
 		// obtain a connection from the pool. We are responsible
-		// for closing these resources.
+		// for closing that connection, but not the pool, which
+		// belongs to the grip.
 		db, err := p.targetGrip.DB(ctx)
 		if err != nil {
 			return errw(err)
 		}
-		defer lg.WarnIfCloseError(log, lgm.CloseDB, db)
 
 		var sqlConn *sql.Conn
 		if sqlConn, err = db.Conn(ctx); err != nil {
