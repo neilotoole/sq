@@ -1058,8 +1058,8 @@ func TestRenderParseError_VariationSelectors(t *testing.T) {
 			caretLine: "  " + strings.Repeat(" ", 11) + "~",
 		},
 		{
-			// The lexer rejects the emoji and its selector as one run, so
-			// the issue's span covers both.
+			// The lexer rejects the heart and then the selector, and the
+			// parser reports the two as one issue whose span covers both.
 			name:      "emoji presentation is the span",
 			input:     "@q | .❤️",
 			span:      ast.Span{Start: 6, Stop: 7},

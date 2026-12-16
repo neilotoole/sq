@@ -45,7 +45,7 @@ func TestRecordWriter_ZeroTime(t *testing.T) {
 // characters wider than one column: an emoji presentation sequence (❤️, the
 // heart with U+FE0F), CJK characters, and a joined emoji (👩‍💻), each two
 // columns per character. The heart alone, or with the text variation selector
-// U+FE0E, is one column. The widest cell of each column has a width that
+// U+FE0E, is one column. The widest cell of columns a and b has a width that
 // differs from its rune count, so that a column sized by runes fails too: 日本
 // in column a, two runes and four columns, and 日❤️ in column b, three runes
 // and four columns. Were ❤️ one column, as before go-runewidth v0.0.32, 日❤️
