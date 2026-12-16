@@ -17,7 +17,7 @@ func TestFeatureUnavailableError(t *testing.T) {
 		reason driver.FeatureUnavailableReason
 		want   string
 	}{
-		{driver.ReasonUnsupported, "unsupported on MariaDB 10.6.1"},
+		{driver.ReasonDBMS, "unsupported on MariaDB 10.6.1"},
 		{driver.ReasonVersion, "requires MariaDB 10.7.0 or later (running MariaDB 10.6.1)"},
 		{driver.ReasonMissingExtension, "extension example is unavailable on MariaDB 10.6.1"},
 		{driver.ReasonDisabled, "disabled on MariaDB 10.6.1"},
@@ -63,4 +63,31 @@ func TestFeatureUnavailableError_cause(t *testing.T) {
 	require.ErrorIs(t, err, errors.ErrUnsupported)
 	require.EqualError(t, err, "query failed: "+want+": private details")
 	require.Equal(t, want+"\nsafe details", errz.HumanMessage(err))
+}
+
+func TestFeatureUnavailableError_versionBounds(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, minVer, maxVer, actual, want string
+	}{
+		{"removed", "", "v16.0.0", "v16.0.0", "requires Postgres before 16.0.0 (running Postgres 16.0.0)"},
+		{
+			"bounded", "v12.0.0", "v16.0.0", "v17.2.0",
+			"requires Postgres 12.0.0 or later, but before 16.0.0 (running Postgres 17.2.0)",
+		},
+		{"unknown server", "", "v16.0.0", "", "requires Postgres before 16.0.0"},
+		{"unknown bounds", "", "", "v16.0.0", "unavailable on Postgres 16.0.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fe := &driver.FeatureUnavailableError{
+				Driver: drivertype.Pg, DBMS: "Postgres", Feature: "Example",
+				Reason: driver.ReasonVersion, DBSemver: tc.actual,
+				MinDBSemver: tc.minVer, MaxDBSemver: tc.maxVer,
+			}
+			require.EqualError(t, fe, "Example: "+tc.want)
+			require.Equal(t, fe.Error(), fe.HumanError())
+			require.ErrorIs(t, fe, errors.ErrUnsupported)
+		})
+	}
 }

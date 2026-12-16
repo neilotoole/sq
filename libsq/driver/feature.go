@@ -12,9 +12,9 @@ import (
 type FeatureUnavailableReason string
 
 const (
-	// ReasonUnsupported means the DBMS does not support the feature.
-	ReasonUnsupported FeatureUnavailableReason = "unsupported"
-	// ReasonVersion means the server predates the required version.
+	// ReasonDBMS means the DBMS does not support the feature.
+	ReasonDBMS FeatureUnavailableReason = "dbms"
+	// ReasonVersion means the server version is outside the supported range.
 	ReasonVersion FeatureUnavailableReason = "version"
 	// ReasonMissingExtension means a required extension or plugin is unavailable.
 	ReasonMissingExtension FeatureUnavailableReason = "missing_extension"
@@ -43,8 +43,11 @@ type FeatureUnavailableError struct {
 	DBMS string
 	// DBSemver is the actual version from SQLDriver.DBSemver, if known.
 	DBSemver string
-	// MinDBSemver is the minimum canonical semver for ReasonVersion.
+	// MinDBSemver and MaxDBSemver bound the supported versions for
+	// ReasonVersion. The minimum is inclusive and the maximum exclusive.
+	// Each is a canonical semver or empty for an unbounded end.
 	MinDBSemver string
+	MaxDBSemver string
 	// Extension names the extension or plugin for ReasonMissingExtension.
 	Extension string
 }
@@ -74,10 +77,11 @@ func (e *FeatureUnavailableError) HumanError() string {
 }
 
 func (e *FeatureUnavailableError) description() string {
-	subject := e.Feature
+	var prefix string
 	if e.Handle != "" {
-		subject = e.Handle + ": " + subject
+		prefix = e.Handle + ": "
 	}
+	subject := prefix + e.Feature
 	product := e.DBMS
 	if product == "" {
 		product = e.Driver.String()
@@ -89,13 +93,23 @@ func (e *FeatureUnavailableError) description() string {
 
 	switch e.Reason {
 	case ReasonVersion:
-		if e.MinDBSemver != "" {
-			msg := subject + ": requires " + product + " " + strings.TrimPrefix(e.MinDBSemver, "v") + " or later"
-			if e.DBSemver != "" {
-				msg += " (running " + server + ")"
-			}
-			return msg
+		minVer := strings.TrimPrefix(e.MinDBSemver, "v")
+		maxVer := strings.TrimPrefix(e.MaxDBSemver, "v")
+		msg := subject + ": requires " + product
+		switch {
+		case minVer != "" && maxVer != "":
+			msg += " " + minVer + " or later, but before " + maxVer
+		case minVer != "":
+			msg += " " + minVer + " or later"
+		case maxVer != "":
+			msg += " before " + maxVer
+		default:
+			return subject + ": unavailable on " + server
 		}
+		if e.DBSemver != "" {
+			msg += " (running " + server + ")"
+		}
+		return msg
 	case ReasonMissingExtension:
 		if e.Extension != "" {
 			return subject + ": extension " + e.Extension + " is unavailable on " + server
@@ -105,9 +119,28 @@ func (e *FeatureUnavailableError) description() string {
 	case ReasonEdition:
 		return subject + ": unavailable in this edition of " + server
 	case ReasonDriver:
+		if e.Feature == featureWrites {
+			return prefix + "driver {" + e.Driver.String() + "} is read-only"
+		}
 		return subject + ": unsupported by the sq " + e.Driver.String() + " driver"
-	case ReasonUnsupported:
+	case ReasonDBMS:
 		return subject + ": unsupported on " + server
 	}
 	return subject + ": unavailable on " + server
+}
+
+const featureWrites = "writes"
+
+// CheckWritable returns a [FeatureUnavailableError] if the driver is
+// read-only. It checks only driver metadata, without opening the source.
+func (md Metadata) CheckWritable(handle string) error {
+	if !md.ReadOnly {
+		return nil
+	}
+	return errz.Err(&FeatureUnavailableError{
+		Driver:  md.Type,
+		Handle:  handle,
+		Feature: featureWrites,
+		Reason:  ReasonDriver,
+	})
 }
