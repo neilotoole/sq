@@ -445,9 +445,10 @@ The gaps that table papers over:
    `configureEmptyKeepMunge` in `drivers/csv/ingest.go` and `mungeColVal` in
    `drivers/json/ingest.go`.
 5. **Header row detection**: CSV and XLSX compare the kinds of the first row with those of the
-   rest (`calcKindHash` in `drivers/csv/detect_header.go`, `uuidAsText` in
-   `drivers/xlsx/detect.go`). A kind that free text can't be mistaken for may need to count as
-   `Text` there.
+   rest (`headerDetectKind` in `drivers/csv/detect_header.go`, `normalizeHeaderKinds` in
+   `drivers/xlsx/detect.go`). A kind that differs from a compatible value kind without indicating a
+   header (such as `UUID` with `Text`, or `Int`, `Float` and `Decimal` with each other) may need to
+   be normalized there.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
    `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 7. **Insert munging**: `DefaultInsertMungeFunc` and `mungeSetZeroValue` in

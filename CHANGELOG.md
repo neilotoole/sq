@@ -224,6 +224,11 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
 
 ### Fixed
 
+- [#1760]: Header detection for CSV, TSV and Excel sources treated the first row of headerless
+  numeric data as a header when its values differed from later rows between whole numbers, decimals
+  or scientific notation (for example, `3,1` over `4,1.5`). Numeric kinds (`int`, `float`,
+  `decimal`) are now treated as equivalent when detecting whether a header row is present, so the
+  first data row is no longer lost.
 - [#1792]: Fixed opening a configured scratch database whose location contains a secret
   placeholder such as `${env:SCRATCH_DSN}`. (🫡: [@MentalOfCrow](https://github.com/MentalOfCrow))
 - [#1507]: Fixed hostname resolution in Homebrew builds of `sq` on macOS and Linux. On macOS,
@@ -2753,6 +2758,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
+[#1760]: https://github.com/neilotoole/sq/issues/1760
 [#1764]: https://github.com/neilotoole/sq/issues/1764
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
