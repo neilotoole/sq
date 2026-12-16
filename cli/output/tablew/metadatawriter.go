@@ -38,13 +38,21 @@ func NewMetadataWriter(out io.Writer, pr *output.Printing) output.MetadataWriter
 
 // DriverMetadata implements output.MetadataWriter.
 func (w *mdWriter) DriverMetadata(drvrs []driver.Metadata) error {
-	headers := []string{"DRIVER", "DESCRIPTION", "USER-DEFINED", "DOC"}
+	verbose := w.tbl.pr.Verbose
+	headers := []string{"DRIVER", "DESCRIPTION"}
+	if verbose {
+		headers = append(headers, "USER-DEFINED", "DOC")
+		w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Bool.SprintFunc())
+	}
 	w.tbl.tblImpl.SetHeader(headers)
-	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Bool.SprintFunc())
 
-	var rows [][]string
+	rows := make([][]string, 0, len(drvrs))
 	for _, md := range drvrs {
-		row := []string{string(md.Type), md.Description, strconv.FormatBool(md.UserDefined), md.Doc}
+		row := make([]string, 0, len(headers))
+		row = append(row, string(md.Type), md.Description)
+		if verbose {
+			row = append(row, strconv.FormatBool(md.UserDefined), md.Doc)
+		}
 		rows = append(rows, row)
 	}
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
