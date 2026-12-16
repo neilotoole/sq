@@ -50,14 +50,14 @@ Classify by `headRefName`, never by title. A title such as "bump
 golangci-lint-action" matches a `go` filter but is an Actions PR. Check the
 prefixes in this order, because the first two overlap the ones after them:
 
-| Branch prefix                  | Ecosystem                         | Reference                             |
-| ------------------------------ | --------------------------------- | ------------------------------------- |
-| `dependabot/go_modules/tools/` | Go tool module (`tools/<name>`)   | [gomod.md](references/gomod.md)       |
-| `dependabot/bun/site/`         | sq.io site (`site/bun.lock`)      | [site.md](references/site.md)         |
-| `dependabot/go_modules/`       | Go, the sq module (`go.mod`)      | [gomod.md](references/gomod.md)       |
-| `dependabot/bun/`              | Root dev tooling (dprint, Biome)  | [bun-root.md](references/bun-root.md) |
-| `dependabot/docker/`           | Dev container, published sq image | [docker.md](references/docker.md)     |
-| `dependabot/github_actions/`   | Workflow `uses:` pins             | [actions.md](references/actions.md)   |
+| Branch prefix                  | Ecosystem                           | Reference                             |
+| ------------------------------ | ----------------------------------- | ------------------------------------- |
+| `dependabot/go_modules/tools/` | Go tool module (`tools/<name>`)     | [gomod.md](references/gomod.md)       |
+| `dependabot/bun/site/`         | sq.io site (`site/bun.lock`)        | [site.md](references/site.md)         |
+| `dependabot/go_modules/`       | Go, the `sq` module (`go.mod`)      | [gomod.md](references/gomod.md)       |
+| `dependabot/bun/`              | Root dev tooling (dprint, Biome)    | [bun-root.md](references/bun-root.md) |
+| `dependabot/docker/`           | Dev container, published `sq` image | [docker.md](references/docker.md)     |
+| `dependabot/github_actions/`   | Workflow `uses:` pins               | [actions.md](references/actions.md)   |
 
 For each PR, read its ecosystem reference and record the version change, the
 bump type (patch, minor, major), and the risk level the reference gives.
@@ -88,7 +88,7 @@ same lockfile from a different base.
 
 | Ecosystem | Apply                                                                                                                                                                                                                     |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Go, sq    | `go get <module>@<version> && go mod tidy`                                                                                                                                                                                |
+| Go, `sq`  | `go get <module>@<version> && go mod tidy`                                                                                                                                                                                |
 | Go, tool  | `cd tools/<name> && go get <module>@<version> && go mod tidy`                                                                                                                                                             |
 | Bun, site | If Dependabot changed the `package.json` specifier, set the same one, then `cd site && bun install`. If it changed only `bun.lock`, run `cd site && bun update <package>`; a plain `bun install` keeps the locked version |
 | Bun, root | Same, at the repo root                                                                                                                                                                                                    |
@@ -125,10 +125,11 @@ because the PR's own checks do not cover them:
 
 ## 4. Open the PR
 
-Title: `Bump Dependabot dependencies (<date>)`. No `CHANGELOG.md` entry unless
-a bump changes something users see.
-
-The body has one table per ecosystem, then the validation list:
+Use the title `Bump Dependabot dependencies (<date>)`. Leave `CHANGELOG.md` unchanged.
+Follow the [PR guidelines](../../../CONTRIBUTING.md#submitting-a-pr). Include a table for each
+ecosystem, the validation results and a
+[suggested CHANGELOG entry](../../../CONTRIBUTING.md#pr-description)
+in the PR body. Replace the example reason below if a bump changes what users see.
 
 ```markdown
 Rolls up the N open Dependabot PRs into one change.
@@ -159,6 +160,10 @@ Rolls up the N open Dependabot PRs into one change.
 - `make lint`: pass
 - `site/` `make ci`: pass
 - DB integration, mysql + mariadb bookends: <run link>
+
+## Suggested CHANGELOG entry
+
+None (dependency updates with no user-visible changes).
 ```
 
 ## 5. Merge and close

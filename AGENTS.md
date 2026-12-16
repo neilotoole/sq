@@ -29,9 +29,10 @@ Before making non-trivial changes, read the document most relevant to your
 task:
 
 - [`README.md`](./README.md): project overview and user-facing intro.
-- [`CONTRIBUTING.md`](./CONTRIBUTING.md): full contributor guide (tooling,
-  `Makefile` usage, driver implementation patterns, test handles,
-  `CHANGELOG.md` format).
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md) covers opening issues, testing and
+  [PR requirements](./CONTRIBUTING.md#submitting-a-pr).
+- [`docs/EXAMPLE_PR.md`](./docs/EXAMPLE_PR.md) shows a completed PR with before-and-after
+  output, test results and a suggested CHANGELOG entry.
 - [`docs/README.md`](./docs/README.md): index of the contributor docs under
   [`docs/`](./docs).
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md): Mermaid ERD of core types
@@ -40,8 +41,8 @@ task:
   structure, type mapping, the driver ship checklist).
 - [`docs/GRAMMAR.md`](./docs/GRAMMAR.md): SLQ query language grammar guide
   (companion to [`grammar/SLQ.g4`](./grammar/SLQ.g4)).
-- [`docs/DEVELOPER.md`](./docs/DEVELOPER.md): the local development loop
-  (`Makefile` targets, inner loop, git hooks).
+- [`docs/DEVELOPER.md`](./docs/DEVELOPER.md) covers prerequisites, development tools,
+  Makefile targets, Git hooks and the dev container.
 - [`docs/CI.md`](./docs/CI.md): how CI works (what runs on a PR, nightly, and
   on a release tag; the DB integration matrix; the release path).
 - [`docs/SAKILA.md`](./docs/SAKILA.md): the Sakila test dataset (`sakiladb`
@@ -51,8 +52,7 @@ task:
 
 ## Common commands
 
-This project uses a `Makefile` as its canonical developer entry point (see
-[`CONTRIBUTING.md`](./CONTRIBUTING.md#general-advice) for why).
+Use the [`Makefile`](./Makefile) for [local development](./docs/DEVELOPER.md#local-development).
 
 `make help` (the default target) lists every target with a one-line
 description; each target is documented inline in the `Makefile`.
@@ -175,7 +175,7 @@ proof that a fix works, and where a fix belongs.
 ### Error handling
 
 Use [`libsq/core/errz`](./libsq/core/errz) for every error produced inside
-sq. `errz` wrappers attach a stack trace at the call site, which the CLI's
+`sq`. `errz` wrappers attach a stack trace at the call site, which the CLI's
 debug output and `%+v` formatting rely on (errz errors implement
 `fmt.Formatter`). `errors.Is` / `errors.As` continue to work because `errz`
 exposes `Unwrap`.
@@ -194,7 +194,7 @@ Sentinels (e.g. `secret.ErrNotFound`, `errz.ErrStop`) intentionally stay on
 program startup, which is meaningless. Wrap them with `errz` at the point
 they're returned.
 
-Errors crossing into sq from external libraries (stdlib, third-party
+Errors crossing into `sq` from external libraries (stdlib, third-party
 packages) MUST be wrapped at the boundary so the stack trace anchors at the
 sq-side caller, not deep inside the external code.
 
@@ -212,7 +212,7 @@ interface change. `context.Value` is for request-scoped metadata
 (cancellation, deadlines, trace/logging IDs), not for data a function needs
 to compute its result. If a value materially affects what a function returns
 or does, thread it as an explicit parameter (or field), even when that means
-changing an exported signature or a driver-interface method. sq is pre-v1.0.0,
+changing an exported signature or a driver-interface method. `sq` is pre-v1.0.0,
 so such changes are acceptable and expected; reach for the cleaner API rather
 than working around the old one.
 
@@ -233,9 +233,14 @@ example, "honors" not "honours", "color" not "colour", "behavior" not
 
 ### Terminology
 
+- **`sq`**. Always lowercase. Format the project name and CLI executable as inline code in
+  Markdown, including in headings.
 - **Envar** (one word) for an environment variable, not "env var", "env-var",
   or "environment variable". Capitalize as "Envar" in headings and table
   headers, "envar" in running prose.
+- **CHANGELOG** for `sq`'s release history, as in "Suggested CHANGELOG entry".
+  Use `CHANGELOG.md` for the file and lowercase "changelog" for the general concept.
+  Preserve the capitalization of names such as Keep a Changelog.
 
 ### Prose style (no AI-isms)
 
@@ -283,16 +288,14 @@ JSON) file you touch before committing.
 
 ### `CHANGELOG.md`
 
-See [`docs/RELEASING.md`](./docs/RELEASING.md) for the full format.
-In short: work-in-progress goes under an `## Unreleased` section at the top
-with `Added` / `Changed` / `Fixed` subsections, and the first reference to
-an `sq` command in a release section links to its `sq.io` documentation.
-**Site-only** changes under `site/` do not require CHANGELOG entries.
+Leave `CHANGELOG.md` unchanged in contributor PRs. Put the
+[suggested entry](./CONTRIBUTING.md#pr-description) in the PR description.
+Maintainers write the entries when [preparing a release](./docs/RELEASING.md#release-procedure).
 
 ### Generated site docs
 
 Some sq.io content is generated from `sq` itself. Regenerate it in the same PR as the change
-that affects it, the same way a user-visible change gets its `CHANGELOG.md` entry:
+that affects it.
 
 | Change                                                                                                                                                                               | Regenerate                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
@@ -326,8 +329,10 @@ Examples: `feature/upgrade-gofumpt`, `fix/gh914-nightly-link-check`,
 
 ### Commits and pull requests
 
-See [`CONTRIBUTING.md`](./CONTRIBUTING.md#opening-a-pr) for the PR pre-flight
-checklist (merge `master`, run `make all`).
+Before submitting a PR, read the [PR guidelines](./CONTRIBUTING.md#submitting-a-pr)
+and the [example PR](./docs/EXAMPLE_PR.md).
+Follow the [PR template](./.github/pull_request_template.md) even when supplying the body
+directly with `gh pr create` or another tool.
 
 Write commit messages in the imperative mood, focused on _what_ changed and
 _why_. Keep the subject line under ~70 characters; use the body for detail.
@@ -376,10 +381,17 @@ When you change anything under `skills/sq/`, bump `version` in both
 updates an installed plugin only when its version changes, so without a bump, users
 keep the old skill.
 
-Claude Code discovers the same tree via [`.claude/skills`](.claude/skills)
-(symlink to `.agents/skills`). Cursor and Codex load `.agents/skills/`
-directly. On Windows, if symlinks are unavailable, use WSL or duplicate the
-tree as documented in [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+### Agent setup
+
+Claude Code reads `AGENTS.md` directly from version 2.1.277 onward. If you keep a
+gitignored `CLAUDE.local.md`, set **Project instructions** to `claude-md-and-agents-md`
+in `/config` so Claude Code also reads `AGENTS.md`.
+
+Cursor and Codex load [`.agents/skills/`](.agents/skills/) directly. Claude Code uses
+[`.claude/skills`](.claude/skills), a symlink to the same directory. On Windows, if
+symlinks are unavailable, use WSL,
+[install the skills with `npx skills`](#installing-and-verifying-skills-npx-skills) or copy
+`.agents/skills` to `.claude/skills`.
 
 ### Skills in this repo
 
@@ -390,7 +402,7 @@ tree as documented in [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 | [`sq-ci-triage`](.agents/skills/sq-ci-triage/)     | CI is red and you intend to act on it: triage order, proof, and where a fix belongs.    |
 
 `sq-dependabot` covers every entry in [`.github/dependabot.yml`](.github/dependabot.yml):
-`gomod` (the sq module and the `tools/*` modules), both `bun` manifests (`/` dev tooling and
+`gomod` (the `sq` module and the `tools/*` modules), both `bun` manifests (`/` dev tooling and
 `/site`), `docker` and `github-actions`.
 
 Invoke explicitly when your agent supports it (e.g. `/sq-dependabot` in Cursor or
@@ -421,11 +433,6 @@ npx skills add . --skill sq-dependabot -y
 
 The `-l` / `--list` flag prints discoverable skills and descriptions without
 installing. Use `-y` to skip prompts in CI or scripts.
-
-**In-repo discovery (no install):** Cursor and Codex load
-[`.agents/skills/`](.agents/skills/) from the working tree. Claude Code also
-reads [`.claude/skills`](.claude/skills) when the symlink to `.agents/skills`
-is present.
 
 Optional: set `DISABLE_TELEMETRY=1` to opt out of anonymous Skills CLI
 telemetry ([docs](https://skills.sh/docs/cli)).

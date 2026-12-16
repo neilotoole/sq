@@ -1,9 +1,8 @@
 # Releasing & CHANGELOG
 
-How `sq` releases are cut, and the conventions for
-[`CHANGELOG.md`](../CHANGELOG.md). Updating the changelog at release time is a
-**maintainer** task; as a PR author you generally only add an entry under
-`## Unreleased` (and often not even that; see **Scope** below).
+Maintainers update [`CHANGELOG.md`](../CHANGELOG.md) when preparing a release.
+Contributors [suggest entries in PR descriptions](../CONTRIBUTING.md#pr-description)
+and leave the file unchanged.
 
 ## CHANGELOG conventions
 
@@ -12,16 +11,18 @@ How `sq` releases are cut, and the conventions for
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html); see that spec for
 the baseline format.
 
-**Scope:** Entries describe the **`sq` CLI and core libraries** (what ships in
-the release binary). Changes that **only** touch [`site/`](../site) (the sq.io
-Hugo site) do **not** need a CHANGELOG entry unless a maintainer wants a
-release-note line tied to the `sq` product.
+**Scope.** Cover changes to the `sq` CLI and core libraries that affect users.
+Site-only changes need no entry.
 
 ### Unreleased section
 
-Work-in-progress accumulates under an `## Unreleased` section at the top of the
-file, with `Added` / `Changed` / `Fixed` subsections in that order (omit the
-ones you don't use):
+When preparing a release, collect the suggested entries from PRs included in the release.
+Compare them with the commits since the last release, including direct commits, reverts
+and follow-ups. Check what actually ships and fill in missing notes. Fold fixes to a feature
+that has never shipped into its original entry.
+
+Create or update `## Unreleased` at the top of the file. Use the following subsection order
+and omit empty subsections.
 
 ```markdown
 ## Unreleased
@@ -35,12 +36,11 @@ ones you don't use):
 ## [v0.48.5] - 2025-01-19
 ```
 
-Add entries under `## Unreleased` as CLI and library changes land. At release
-time a maintainer renames it to `## [vX.Y.Z] - YYYY-MM-DD`, drops empty
-subsections, and adds the version comparison link. The `## Unreleased` section
-should not exist when there is no work-in-progress.
+When the notes are ready, replace `## Unreleased` with `## [vX.Y.Z] - YYYY-MM-DD` and add
+the version comparison link. Leave out `## Unreleased` between releases unless there are
+notes in progress.
 
-### sq conventions
+### `sq` conventions
 
 Beyond the Keep a Changelog baseline:
 
@@ -83,9 +83,9 @@ Beyond the Keep a Changelog baseline:
 
 ## The `next` label
 
-The [`next`](https://github.com/neilotoole/sq/labels/next) label marks issues and PRs that must
-ship in the next release. A release isn't tagged while an item labeled `next` is still open. The
-maintainer can drop an item from the release; dropping it means removing the label.
+Maintainers use the [`next`](https://github.com/neilotoole/sq/labels/next) label to identify
+issues and PRs targeted for the next release. Before tagging a release, maintainers review
+any remaining open items and either complete them or remove the label to defer them.
 
 An item gets `next` if it is one of:
 
@@ -96,19 +96,19 @@ An item gets `next` if it is one of:
   released, or it changes user-facing behavior (flags, output, errors, config) along with another
   `next` item, so the changes ship together.
 
-The label goes on both the issue and the PR that closes it. Contributor PRs and drafts can carry
-it: labeling one commits the maintainer to reviewing or finishing it for the release. A PR that is
-merely small and ready doesn't need the label, since it ships anyway, and neither does a docs-only
-change.
+Apply the label to both the issue and the PR that closes it. Maintainers can label contributor
+PRs and drafts if they plan to review or finish them for the next release. A PR being small
+and ready to merge isn't enough to warrant the label. Docs-only changes don't need it either.
 
-A tracking issue gets `next` only when all of it must ship. Its sub-issues are labeled on their own
-merits: docs that follow the release, for example, don't get the label.
+Apply `next` to a tracking issue only if the entire scope is targeted for the next release.
+Consider each sub-issue separately. For example, leave the label off documentation planned
+for a later release.
 
 Between releases, the label's state says where an item stands:
 
 | State          | Meaning                                   |
 | -------------- | ----------------------------------------- |
-| Open, `next`   | Must be done before the next release      |
+| Open, `next`   | Targeted for the next release             |
 | Closed, `next` | On `master`, waiting for the next release |
 
 An item closed without shipping, such as one closed as not planned or as a duplicate, loses the
@@ -118,13 +118,14 @@ label when it's closed.
 
 Releases are cut by pushing a `v*` tag. A maintainer:
 
-1. **Checks the `next` items.** No issue or PR labeled `next` may still be open:
+1. **Reviews open issues and PRs labeled [`next`](#the-next-label).**
 
    ```shell
    gh search issues --repo neilotoole/sq --label next --state open --include-prs
    ```
 
-   Finish each one, or drop it from the release by removing the label.
+   Complete each item or remove the label to defer it. Before tagging, rerun the command
+   to confirm that no open items still carry the label.
 2. **Regenerates the generated site docs** from a build of `master`, so sq.io matches the release.
    With that build first on `PATH` (`make build` writes it to `dist/sq`), run in `site/`:
 
@@ -135,9 +136,11 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    `gen:inspect-examples` needs the sakiladb containers. If either changes any file, merge those
    changes, and any `/docs/inspect/*` snippet updates they call for, before tagging.
-3. **Finalizes the CHANGELOG**: renames `## Unreleased` to
-   `## [vX.Y.Z] - YYYY-MM-DD`, drops empty subsections, and adds the version
-   comparison link at the bottom (per the conventions above).
+3. **Writes the release notes.** [Collect and check the PR suggestions](#unreleased-section).
+   Group related changes, highlight breaking changes and credit contributors and reporters.
+   Add any upgrade instructions users need. Follow the [entry conventions](#sq-conventions).
+   Finalize the version heading and comparison link, then preview the result with
+   `scripts/release-notes.sh vX.Y.Z`. Merge the update to `CHANGELOG.md` before tagging.
 4. **Tags and pushes** `vX.Y.Z` on `master`, as an annotated tag whose
    message is the version:
 
@@ -219,11 +222,11 @@ gh release upload vX.Y.Z install.sh --clobber -R neilotoole/sq
 
 ### No prereleases
 
-sq does not cut prerelease tags (`-rc.1`, `-dev` and the like). Every release tag is a plain
+`sq` does not cut prerelease tags (`-rc.1`, `-dev` and the like). Every release tag is a plain
 `vX.Y.Z`, and CI is not set up for anything else. For example, the Docker jobs verify the image
 signature against a `vX.Y.Z` tag identity, so a prerelease tag would fail `docker-publish`, and
 the per-platform GoReleaser builds take the version from the tags at `HEAD`, so a prerelease and
-a final tag on the same commit could ship binaries stamped with the wrong version. If sq ever
+a final tag on the same commit could ship binaries stamped with the wrong version. If `sq` ever
 starts doing prereleases, rework CI for them first, in its own issue and PR.
 
 ### Docker images
@@ -306,7 +309,7 @@ A security fix differs in several places, including before step 1 and after step
    tag is never repaired in place. Rerun a flaky job (as `db-release / test oracle:23` was for
    v0.56.1); after a real failure, fix it and cut the next patch release.
 6. **Bring the fix and the CHANGELOG section to `master`**, so the next release includes both.
-   Put the patch's section below `## Unreleased` and above the previous release.
+   Put the patch's section above the previous release and below `## Unreleased` if present.
 
 ### The tag runs its own workflows
 

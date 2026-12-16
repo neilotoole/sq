@@ -15,8 +15,8 @@ metadata:
 
 # sq-code-review
 
-Review conventions for [`sq`](https://github.com/neilotoole/sq). The canonical
-source is [`AGENTS.md`](../../../AGENTS.md); this is the reviewer-facing subset.
+Review code against [`AGENTS.md`](../../../AGENTS.md) and PR descriptions against the
+[PR guidelines](../../../CONTRIBUTING.md#submitting-a-pr).
 
 Spend review effort on what a general-purpose reviewer would miss. Ordinary Go
 correctness and nil handling are already covered without this skill. What
@@ -44,7 +44,7 @@ prose.
 
 ## Errors
 
-Every error produced inside sq goes through
+Every error produced inside `sq` goes through
 [`libsq/core/errz`](../../../libsq/core/errz), which attaches the stack trace
 the CLI's debug output relies on.
 
@@ -81,8 +81,11 @@ A change can be correct and still unfinished. Flag:
   `cli/output/*/metadatawriter.go`) without regenerated
   `site/examples/inspect/*.yaml` (`bun run gen:inspect-examples` in `site/`),
   or with `/docs/inspect/*` snippets that no longer match those files.
-- **User-visible behavior with no `CHANGELOG.md` entry**, or an entry that
-  describes internals instead of the outcome. See [Other conventions](#other-conventions).
+- **A contributor PR that edits `CHANGELOG.md`.** Ask the author to put the
+  [suggested entry](../../../CONTRIBUTING.md#pr-description) in the PR body.
+  When the body is available, check that it describes the user-visible change and flags
+  breaking changes, or explains why no entry is needed. A diff alone cannot tell you whether
+  the author supplied a suggestion. Never flag an unchanged `CHANGELOG.md` on a contributor PR.
 
 ## What lint does and does not catch
 
@@ -135,12 +138,10 @@ Editing a Sakila fixture also changes documented query output, so check whether
 
 ## Other conventions
 
-- **CHANGELOG.** Work in progress goes under `## Unreleased`. Changes confined
-  to `site/` need no entry. Entries describe what users see, not Go API names
-  or mechanics. The first mention of an `sq` command in a release section links
-  to its sq.io page. A feature that has never shipped gets no Changed or Fixed
-  entry; fold it into its Added bullet.
-- **No prereleases.** sq never cuts prerelease tags (`-rc.1`, `-dev`), and CI is
+- **Release PRs.** Maintainers edit `CHANGELOG.md` when preparing a release.
+  Check those edits against the [release conventions](../../../docs/RELEASING.md#sq-conventions),
+  including the first link to each `sq` command, contributor credit and breaking changes.
+- **No prereleases.** `sq` never cuts prerelease tags (`-rc.1`, `-dev`), and CI is
   not built for them (see `docs/RELEASING.md`, "No prereleases"). A finding that
   only triggers on a prerelease tag is not a defect; don't report it.
 - **Markdown.** Wrap at 100 characters where feasible; `dprint` formats it.

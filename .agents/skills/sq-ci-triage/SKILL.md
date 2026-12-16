@@ -282,8 +282,10 @@ Every one of these is a hard requirement.
 - **Branch name** follows [`AGENTS.md`](../../../AGENTS.md#git-branch-naming): `fix/` for a bug
   fix, `chore/` for CI and tooling, plus `gh<ISSUE>-` when an issue exists. Not `feature/` for a
   fix, and not an opaque automation suffix.
-- **`CHANGELOG.md`** gets an entry under `## Unreleased` for a user-visible fix. A test-only or
-  CI-only change does not.
+- **Suggested CHANGELOG entry.** Follow the
+  [PR guidelines](../../../CONTRIBUTING.md#pr-description).
+  Describe a user-visible fix in the PR body. For a CI-only or test-only fix, give a reason
+  such as `None (CI only)`. Leave `CHANGELOG.md` unchanged.
 - **`make fmt && make lint`** before pushing, always.
 - **PR body** states the failing run link, the mechanism, why this fix addresses that mechanism,
   and the dispatch runs that demonstrate it. If a related issue exists, link it rather than

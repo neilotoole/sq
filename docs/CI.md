@@ -1,6 +1,6 @@
 # CI
 
-How sq's continuous integration works, for two readers: contributors who want to know what
+How `sq`'s continuous integration works, for two readers: contributors who want to know what
 runs on their pull request and what a release does, and maintainers who need to change it.
 The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release procedure is in
 [`RELEASING.md`](./RELEASING.md).
@@ -54,6 +54,13 @@ is advisory, since master has no required status checks (see [What gates what](#
 ## What runs when
 
 ### On a pull request
+
+> [!NOTE]
+> **First-time contributors.** If you submit a PR from a fork and haven't yet had a commit
+> or PR merged into `sq`, GitHub Actions waits for a maintainer with write access to
+> [approve the workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks).
+> You don't need to do anything while approval is pending. Workflow approval and PR
+> review are separate steps.
 
 ```mermaid
 flowchart TD
@@ -338,7 +345,7 @@ using the fixture described in [SAKILA.md](./SAKILA.md#databricks).
   [`scripts/assert-go-test-leaves.sh`](../scripts/assert-go-test-leaves.sh) reads the
   `go test -json` output and fails unless named leaf tests pass. It prints only test names and
   actions, since test output can contain secrets.
-- **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, sq's `databricks://` location
+- **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, `sq`'s `databricks://` location
   (`databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`) with no query string, since the
   workflow appends `?catalog=`. The token is scoped to `sql` and `unity-catalog` only, so it
   can't create tokens, run jobs or call the Secrets API.
@@ -354,14 +361,14 @@ tag triggers.
 ### Why six GoReleaser configs
 
 Each platform builds on its own runner (`macos-15`, `windows-2022`, `ubuntu-24.04` with a
-cross-compiler for arm64), using a per-platform config that only builds the CGO binary with sq's
+cross-compiler for arm64), using a per-platform config that only builds the CGO binary with `sq`'s
 SQLite tags. `publish` downloads the four artifact sets and runs `.goreleaser.yml`, whose
 `builder: prebuilt` picks them up and produces the archives, checksums, packages and channel
 pushes. `docker-publish` runs `.goreleaser-docker.yml` (`dockers_v2`) against the two linux
 artifact sets. GoReleaser Pro is used (`GORELEASER_KEY`). `make goreleaser-verify-config`
 validates all six configs locally.
 
-The release itself is `draft: false`, `prerelease: auto`, but sq doesn't cut prerelease tags (see
+The release itself is `draft: false`, `prerelease: auto`, but `sq` doesn't cut prerelease tags (see
 [No prereleases](./RELEASING.md#no-prereleases)).
 
 ### Release notes
@@ -479,7 +486,7 @@ amd64 only). `docker pull` the image first to test the current one.
 Most packages of `sq` are maintained by others, and catch up with a release days to months later.
 [`repology.yml`](../.github/workflows/repology.yml) runs
 [`scripts/repology-check.sh`](../scripts/repology-check.sh) weekly
-([#1559](https://github.com/neilotoole/sq/issues/1559)). It compares sq's
+([#1559](https://github.com/neilotoole/sq/issues/1559)). It compares `sq`'s
 [Repology](https://repology.org/api/v1/project/sq) entry with our releases, using
 [`.github/repology.json`](../.github/repology.json), the list of repositories to track.
 
@@ -508,7 +515,7 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
 - **CodeQL** (`codeql.yml`, `codeql-site.yml`): results land in the repository's Security tab.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
-- **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the sq module and the
+- **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the `sq` module and the
   `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
   pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.
 - **Release image provenance**: see [Channels](#channels).
