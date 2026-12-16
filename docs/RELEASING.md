@@ -36,6 +36,14 @@ and omit empty subsections.
 ## [v0.48.5] - 2025-01-19
 ```
 
+**Optional preamble.** For larger releases, or when several changes benefit from additional
+context, consider adding a short preamble immediately below the release heading, before the
+first subsection. Use it to highlight significant themes, explain related changes or draw
+attention to breaking changes and upgrade considerations. A GitHub `[!IMPORTANT]` or `[!NOTE]`
+callout works well here.
+
+Most releases won't need a preamble.
+
 When the notes are ready, replace `## Unreleased` with `## [vX.Y.Z] - YYYY-MM-DD` and add
 the version comparison link. Leave out `## Unreleased` between releases unless there are
 notes in progress.

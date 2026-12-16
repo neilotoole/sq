@@ -93,13 +93,6 @@ make install     # build + install sq into the Go bin dir
 Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay out of the dev loop
 (`-short`) but still run in the nightly and release suites (see [`CI.md`](./CI.md)).
 
-### Testing shared databases
-
-To check whether a test leaves tables behind or changes row counts on a shared database,
-set `SQ_TEST_DIFFDB=true` and run the tests serially. See the
-[database change detection guide](../testh/diffdb/README.md) for the command and the
-checks it performs.
-
 ### Checking `sq` on other platforms
 
 [`scripts/compat/`](../scripts/compat/README.md) has manual scripts for checking a built `sq`
