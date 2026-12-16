@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"slices"
@@ -40,7 +39,7 @@ func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
 	return coll.Active()
 }
 
-// checkWritable returns an error wrapping errors.ErrUnsupported if the
+// checkWritable returns a driver.FeatureUnavailableError if the
 // driver for src is read-only (driver.Metadata.ReadOnly). It consults only
 // the driver metadata from dp, so it opens no grip and makes no network
 // call. sq's write commands (--insert, "tbl copy", "tbl drop" and
@@ -53,10 +52,7 @@ func checkWritable(dp driver.Provider, src *source.Source) error {
 		return err
 	}
 
-	if md := drvr.DriverMetadata(); md.ReadOnly {
-		return errz.Wrapf(errors.ErrUnsupported, "%s: driver {%s} is read-only", src.Handle, md.Type)
-	}
-	return nil
+	return drvr.DriverMetadata().CheckWritable(src.Handle)
 }
 
 // checkInsertDestWritable invokes checkWritable for the destination source

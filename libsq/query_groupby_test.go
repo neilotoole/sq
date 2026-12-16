@@ -1,12 +1,202 @@
 package libsq_test
 
 import (
+	"errors"
+	"net/url"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/oracle/orshared"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
+
+func TestOracleGroupAliasHint(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	query := src.Handle + ".payment | .customer_id, count:n | group_by(.customer_id) | "
+	var fe *driver.FeatureUnavailableError
+
+	// Repeating the aggregate keeps the filter before the range.
+	sink, err := th.QuerySLQ(query+"having(_count(*) > 40) | order_by(.customer_id) | .[0:3] | .customer_id", nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 3)
+	for i, id := range []string{"75", "144", "148"} {
+		assertSinkCellString(i, 0, id)(t, sink)
+	}
+
+	// Project a computed key into a subquery, then group on its column.
+	computed := src.Handle + ".payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)"
+	sink, err = th.QuerySLQ(computed+" | order_by(.k)", nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 24)
+	assertSinkCellString(0, 1, "15")(t, sink)
+
+	for _, q := range []string{
+		query + "having(.missing > 40)",
+		src.Handle + ".payment | count:staff_id | group_by(.staff_id) | having(.staff_id > 0 && .staff_id.missing > 10)",
+	} {
+		_, err = th.QuerySLQ(q, nil)
+		require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier), "%s: %v", q, err)
+		require.NotErrorAs(t, err, &fe, q)
+	}
+
+	if th.DBSemverAtLeast(src.Handle, "v23.0.0") {
+		return
+	}
+
+	// A known aggregate takes an input column. On 26ai Oracle instead
+	// reports a nested aggregate, ORA-00935.
+	_, err = th.QuerySLQ(query+"having(sum(.n) > 40)", nil)
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
+	require.NotErrorAs(t, err, &fe)
+
+	// Keep the driver error available and don't include bound values.
+	version, err := th.Open(src).DBSemver(th.Context)
+	require.NoError(t, err)
+	_, err = th.QuerySLQ(query+"having(.n > $limit)", map[string]string{"limit": "123456789"})
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
+	require.ErrorIs(t, err, errors.ErrUnsupported)
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, "Oracle", fe.DBMS)
+	require.Equal(t, version, fe.DBSemver)
+	require.Equal(t, "v23.0.0", fe.MinDBSemver)
+	msg := errz.HumanMessage(err)
+	require.Contains(t, msg, src.Handle)
+	require.Contains(t, msg, `ORA-00904: "N"`)
+	require.Contains(t, msg, "SELECT aliases in HAVING: requires Oracle 23.0.0 or later")
+	require.NotContains(t, msg, "123456789")
+	require.NotContains(t, err.Error(), "123456789")
+
+	for _, q := range []string{
+		query + "having(.N > 40)",
+		query + "having(_abs(.n) > 40)",
+		src.Handle + `.payment | .customer_id, count:n, "HAVING \"N\" > 40":txt | group_by(.customer_id) | having(.n > 40)`,
+		src.Handle + ".payment | 1:g, 2:G, count:n | group_by(.g) | having(.n > 40)",
+	} {
+		_, err = th.QuerySLQ(q, nil)
+		require.ErrorAs(t, err, &fe, q)
+		require.Equal(t, "SELECT aliases in HAVING", fe.Feature, q)
+	}
+
+	_, err = th.QuerySLQ(src.Handle+".payment | .amount + .staff_id:k, count:n | group_by(.k)", nil)
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, "SELECT aliases in GROUP BY", fe.Feature)
+	require.NotContains(t, fe.HumanError(), "group_by(")
+	require.NotContains(t, fe.HumanError(), "https://")
+
+	// Raw SQL doesn't pass through the SLQ renderer.
+	_, err = th.QuerySQL(src, th.OpenDB(src),
+		`SELECT customer_id, count(*) AS n FROM payment GROUP BY customer_id HAVING "N" > 40`)
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
+	require.NotErrorAs(t, err, &fe)
+}
+
+// TestOracleGroupAliasPosition checks the exact occurrence rejected by
+// Oracle, including repeated names, subquery renaming and quoted text.
+func TestOracleGroupAliasPosition(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	current := th.DBSemverAtLeast(src.Handle, "v23.0.0")
+	payment := src.Handle + ".payment | "
+	for _, tc := range []struct {
+		query, clause string
+		rows          int
+	}{
+		{".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .k > 0)", "HAVING", 2},
+		{".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.n > 1)", "HAVING", 2},
+		{"_abs(.staff_id):k, count:n | group_by(.k)", "GROUP BY", 2},
+		{"1:k, 2:K, .staff_id | group_by(.K, .staff_id) | .[0:] | .k", "GROUP BY", 2},
+		{`.customer_id, count:n, "FROM \"A\"                  AS \"B\"":txt | group_by(.customer_id) | ` +
+			"having(.n > 40) | .[0:3] | .customer_id", "HAVING", 3},
+	} {
+		sink, err := th.QuerySLQ(payment+tc.query, nil)
+		if current {
+			require.NoError(t, err, tc.query)
+			require.Len(t, sink.Recs, tc.rows)
+			continue
+		}
+		var fe *driver.FeatureUnavailableError
+		require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier), tc.query)
+		require.ErrorAs(t, err, &fe, tc.query)
+		require.Equal(t, "SELECT aliases in "+tc.clause, fe.Feature)
+	}
+
+	for _, q := range []string{
+		".amount + .staff_id:k, count:n | group_by(_abs(.k))",
+		".customer_id, count:n | group_by(.customer_id) | having(_stddev(.n) > 40)",
+	} {
+		_, err := th.QuerySLQ(payment+q, nil)
+		require.Error(t, err, q)
+		if !current {
+			require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier), q)
+		}
+		var fe *driver.FeatureUnavailableError
+		require.NotErrorAs(t, err, &fe, q)
+	}
+}
+
+// Newer versions resolve the name but still reject these queries.
+func TestOracleGroupAliasInvalid(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	current := th.DBSemverAtLeast(src.Handle, "v23.0.0")
+	for _, tc := range []struct {
+		query string
+		code  int
+	}{
+		{".staff_id, rownum():rn, count:n | group_by(.staff_id) | having(.rn > 1)", 30483},
+		{".staff_id, rownum() + 1:rn, count:n | group_by(.staff_id) | having(.rn > 1)", 30483},
+		{".amount | .[0:] | count:n | group_by(.n)", 934},
+		{".amount | .[0:] | sum(.amount) + 1:n | group_by(.n)", 934},
+		{"_stddev(.amount):n | group_by(.n)", 934},
+		{"1:g, 2:G | group_by(.g)", 960},
+		{"1:g, 2:G, 3:g | group_by(.g)", 960},
+		{"1:g, rownum():G | group_by(.g)", 960},
+		{".staff_id, count:n, sum(.amount):n | group_by(.staff_id) | having(.N > 40)", 960},
+	} {
+		q := src.Handle + ".payment | " + tc.query
+		wantCode := orshared.ErrCodeInvalidIdentifier
+		if current {
+			wantCode = tc.code
+		}
+		_, err := th.QuerySLQ(q, nil)
+		require.True(t, orshared.HasErrCode(err, wantCode), "%s: %v", q, err)
+		var fe *driver.FeatureUnavailableError
+		require.NotErrorAs(t, err, &fe, q)
+		require.NotErrorIs(t, err, errors.ErrUnsupported, q)
+	}
+}
+
+func TestOracleGroupAliasCharset(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora).Clone()
+	src.Handle = "@win1252"
+	u, err := url.Parse(src.Location)
+	require.NoError(t, err)
+	params := u.Query()
+	params.Set("CHARSET", "WE8MSWIN1252")
+	u.RawQuery = params.Encode()
+	src.Location = u.String()
+	th.Add(src)
+
+	// The prefix is 20 bytes shorter on the wire. Oracle's offset for
+	// MISSING lands on STAFF_ID in the UTF-8 SQL.
+	prefix := strings.Repeat("\u00c3\u00a9", 10)
+	q := src.Handle + `.payment | count:staff_id, "` + prefix + `":txt | group_by(.staff_id) | ` +
+		"having(.staff_id > 10 && .missing > 10)"
+	_, err = th.QuerySLQ(q, nil)
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier), "%v", err)
+	require.ErrorContains(t, err, "MISSING")
+	var fe *driver.FeatureUnavailableError
+	require.NotErrorAs(t, err, &fe)
+}
 
 //nolint:exhaustive,lll
 func TestQuery_groupby(t *testing.T) {
