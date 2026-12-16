@@ -1,7 +1,8 @@
 <!-- Write a short, descriptive PR title in the imperative mood.
 For example, "Fix integer precision loss when reading JSON files". -->
 
-<!-- Before submitting, see https://github.com/neilotoole/sq/blob/master/CONTRIBUTING.md#submitting-a-pr
+<!-- Before submitting, see
+https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md#submitting-a-pr
 For vulnerabilities, use https://github.com/neilotoole/sq/security/advisories/new instead. -->
 
 ## What changes and why?
@@ -48,8 +49,8 @@ If no entry is needed, write "None" and briefly explain why. -->
 
 ## Checklist
 
-- [ ] I read the [PR guidelines] in `CONTRIBUTING.md`.
+- [ ] I read the [pull request guidelines].
 - [ ] I checked open and recently merged PRs for similar work and explained any overlap above.
 - [ ] I reviewed the whole diff and can explain the change and respond to feedback.
 
-[PR guidelines]: https://github.com/neilotoole/sq/blob/master/CONTRIBUTING.md#submitting-a-pr
+[pull request guidelines]: https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md

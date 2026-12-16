@@ -19,11 +19,11 @@ metadata:
 
 # sq-ci-triage
 
-Triage procedure for a red CI run on [`sq`](https://github.com/neilotoole/sq). Policy lives in
-[`AGENTS.md`](../../../AGENTS.md), especially [Flaky tests](../../../AGENTS.md#flaky-tests) and
-[Git branch naming](../../../AGENTS.md#git-branch-naming). How CI is wired is in
-[`docs/CI.md`](../../../docs/CI.md). This skill is the operational layer: what to check, in what
-order, and what to do with the answer.
+Triage procedure for a red CI run on [`sq`](https://github.com/neilotoole/sq).
+Follow the [flaky test policy](../../../AGENTS.md#flaky-tests) and
+[branch naming conventions](../../../docs/PULL_REQUESTS.md#git-branch-naming).
+See [`docs/CI.md`](../../../docs/CI.md) for how CI works. This skill explains what to check,
+in what order, and what to do with the results.
 
 It exists because of a measured failure mode. Between 2026-06-21 and 2026-09-16, thirteen
 autofix PRs were opened against this repo and none merged.
@@ -279,11 +279,12 @@ Every one of these is a hard requirement.
   a broken documentation link.
 - **No drive-by anything.** No dependency bumps, no reformatting, no unrelated doc edits. A stale
   `netlify-cli` bump swept into PR #1110 was still being cited when it was closed a month later.
-- **Branch name** follows [`AGENTS.md`](../../../AGENTS.md#git-branch-naming): `fix/` for a bug
-  fix, `chore/` for CI and tooling, plus `gh<ISSUE>-` when an issue exists. Not `feature/` for a
-  fix, and not an opaque automation suffix.
+- **Branch name.** Follow the
+  [branch naming conventions](../../../docs/PULL_REQUESTS.md#git-branch-naming).
+  Use `fix/` for a bug fix or `chore/` for CI and tooling. Include `gh<ISSUE>-` when an issue
+  exists. Avoid `feature/` for a fix and opaque automation suffixes.
 - **Suggested CHANGELOG entry.** Follow the
-  [PR guidelines](../../../CONTRIBUTING.md#pr-description).
+  [PR guidelines](../../../docs/PULL_REQUESTS.md#pr-description).
   Describe a user-visible fix in the PR body. For a CI-only or test-only fix, give a reason
   such as `None (CI only)`. Leave `CHANGELOG.md` unchanged.
 - **`make fmt && make lint`** before pushing, always.

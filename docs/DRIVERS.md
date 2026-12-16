@@ -184,7 +184,7 @@ past drivers shipped without some of them. Work through the list.
     - Run `make fmt` to format the markdown (or `make fmt-check` to verify);
       `skills/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
 13. **Suggested CHANGELOG entry.** In the
-    [PR description](../CONTRIBUTING.md#pr-description), name the new driver and
+    [PR description](./PULL_REQUESTS.md#pr-description), name the new driver and
     describe what users can do with it. Mention any preview status or important limitations.
     Leave `CHANGELOG.md` to the release maintainer.
 

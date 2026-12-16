@@ -8,7 +8,7 @@
 > Use it as a guide when preparing your own PR. Adapt the level of detail to the change
 > you're making.
 >
-> See also the [PR guidelines](../CONTRIBUTING.md#submitting-a-pr),
+> See also the [PR guidelines](./PULL_REQUESTS.md),
 > [PR template](../.github/pull_request_template.md) and
 > [contributor documentation](./README.md).
 
@@ -83,8 +83,8 @@ on SQLite, rqlite and document sources.
 
 ## Checklist
 
-- [x] I read the [PR guidelines] in `CONTRIBUTING.md`.
+- [x] I read the [pull request guidelines].
 - [x] I checked open and recently merged PRs for similar work and explained any overlap above.
 - [x] I reviewed the whole diff and can explain the change and respond to feedback.
 
-[PR guidelines]: https://github.com/neilotoole/sq/blob/master/CONTRIBUTING.md#submitting-a-pr
+[pull request guidelines]: https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md

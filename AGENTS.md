@@ -29,8 +29,8 @@ Before making non-trivial changes, read the document most relevant to your
 task:
 
 - [`README.md`](./README.md): project overview and user-facing intro.
-- [`CONTRIBUTING.md`](./CONTRIBUTING.md) covers opening issues, testing and
-  [PR requirements](./CONTRIBUTING.md#submitting-a-pr).
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md) explains how to open an issue or get started on a PR.
+- [`docs/PULL_REQUESTS.md`](./docs/PULL_REQUESTS.md) covers preparing, testing and submitting a PR.
 - [`docs/EXAMPLE_PR.md`](./docs/EXAMPLE_PR.md) shows a completed PR with before-and-after
   output, test results and a suggested CHANGELOG entry.
 - [`docs/README.md`](./docs/README.md): index of the contributor docs under
@@ -289,7 +289,7 @@ JSON) file you touch before committing.
 ### `CHANGELOG.md`
 
 Leave `CHANGELOG.md` unchanged in contributor PRs. Put the
-[suggested entry](./CONTRIBUTING.md#pr-description) in the PR description.
+[suggested entry](./docs/PULL_REQUESTS.md#pr-description) in the PR description.
 Maintainers write the entries when [preparing a release](./docs/RELEASING.md#release-procedure).
 
 ### Generated site docs
@@ -304,39 +304,17 @@ that affects it.
 
 Both are run again before each release; see [`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).
 
-### Git branch naming
-
-Choose a prefix by change type:
-
-- `feature/`: new capability or enhancement
-- `fix/`: bug fix
-- `chore/`: maintenance, deps, CI, tooling, docs-only housekeeping
-
-No linked GitHub issue:
-
-```text
-{prefix}{short-kebab-description}
-```
-
-Linked GitHub issue:
-
-```text
-{prefix}gh{ISSUE_NUMBER}-{short-kebab-description}
-```
-
-Examples: `feature/upgrade-gofumpt`, `fix/gh914-nightly-link-check`,
-`chore/gh928-update-gofumpt`.
-
 ### Commits and pull requests
 
-Before submitting a PR, read the [PR guidelines](./CONTRIBUTING.md#submitting-a-pr)
+Follow the [branch naming conventions](./docs/PULL_REQUESTS.md#git-branch-naming)
+and [commit message guidelines](./docs/PULL_REQUESTS.md#commit-messages).
+
+Before submitting a PR, read the [PR guidelines](./docs/PULL_REQUESTS.md#submitting-a-pr)
 and the [example PR](./docs/EXAMPLE_PR.md).
 Follow the [PR template](./.github/pull_request_template.md) even when supplying the body
 directly with `gh pr create` or another tool.
 
-Write commit messages in the imperative mood, focused on _what_ changed and
-_why_. Keep the subject line under ~70 characters; use the body for detail.
-Follow the [contributor guide on AI attribution](./CONTRIBUTING.md#ai-attribution).
+Follow the [AI attribution guidelines](./docs/PULL_REQUESTS.md#ai-attribution).
 Preserve contributor-supplied credit when editing PR descriptions or preparing
 squash commit messages.
 

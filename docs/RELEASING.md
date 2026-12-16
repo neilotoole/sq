@@ -1,7 +1,7 @@
 # Releasing & CHANGELOG
 
 Maintainers update [`CHANGELOG.md`](../CHANGELOG.md) when preparing a release.
-Contributors [suggest entries in PR descriptions](../CONTRIBUTING.md#pr-description)
+Contributors [suggest entries in PR descriptions](./PULL_REQUESTS.md#pr-description)
 and leave the file unchanged.
 
 ## CHANGELOG conventions

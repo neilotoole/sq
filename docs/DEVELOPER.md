@@ -3,7 +3,7 @@
 This guide covers building, testing and developing `sq` locally. You can install the tools
 on your machine or use the [dev container](#dev-container).
 
-[`CONTRIBUTING.md`](../CONTRIBUTING.md) explains how to open issues and PRs.
+See the [pull request guidelines](./PULL_REQUESTS.md) before starting work on a PR.
 [`CI.md`](./CI.md) describes the checks that run on GitHub.
 
 ## Build prerequisites
@@ -87,7 +87,7 @@ make install     # build + install sq into the Go bin dir
    CI runs it on master merges and nightly, not on PRs (see [`CI.md`](./CI.md#main-pipeline)).
 5. To run the full local pipeline, use `make all`. It generates code, formats, lints,
    tests, builds and installs `sq`. Before opening a PR, follow the
-   [testing guidelines](../CONTRIBUTING.md#tests) and report what you ran.
+   [testing guidelines](./PULL_REQUESTS.md#tests) and report what you ran.
 
 Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay out of the dev loop
 (`-short`) but still run in the nightly and release suites (see [`CI.md`](./CI.md)).

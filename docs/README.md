@@ -7,8 +7,8 @@ See the [`sq` user documentation](https://sq.io).
 
 ## Getting started
 
-- **[Contributing](../CONTRIBUTING.md)** explains how to open an issue, check for work in
-  progress and submit a PR.
+- **[Pull requests](./PULL_REQUESTS.md)** explains how to check for overlapping work,
+  prepare your changes and submit a PR.
 - **[Example PR](./EXAMPLE_PR.md)** shows before-and-after output, test results and a suggested
   CHANGELOG entry.
 - **[Agent instructions](../AGENTS.md)** explain repository conventions for AI coding assistants.

@@ -16,7 +16,7 @@ metadata:
 # sq-code-review
 
 Review code against [`AGENTS.md`](../../../AGENTS.md) and PR descriptions against the
-[PR guidelines](../../../CONTRIBUTING.md#submitting-a-pr).
+[PR guidelines](../../../docs/PULL_REQUESTS.md#submitting-a-pr).
 
 Spend review effort on what a general-purpose reviewer would miss. Ordinary Go
 correctness and nil handling are already covered without this skill. What
@@ -82,7 +82,7 @@ A change can be correct and still unfinished. Flag:
   `site/examples/inspect/*.yaml` (`bun run gen:inspect-examples` in `site/`),
   or with `/docs/inspect/*` snippets that no longer match those files.
 - **A contributor PR that edits `CHANGELOG.md`.** Ask the author to put the
-  [suggested entry](../../../CONTRIBUTING.md#pr-description) in the PR body.
+  [suggested entry](../../../docs/PULL_REQUESTS.md#pr-description) in the PR body.
   When the body is available, check that it describes the user-visible change and flags
   breaking changes, or explains why no entry is needed. A diff alone cannot tell you whether
   the author supplied a suggestion. Never flag an unchanged `CHANGELOG.md` on a contributor PR.

@@ -126,9 +126,9 @@ because the PR's own checks do not cover them:
 ## 4. Open the PR
 
 Use the title `Bump Dependabot dependencies (<date>)`. Leave `CHANGELOG.md` unchanged.
-Follow the [PR guidelines](../../../CONTRIBUTING.md#submitting-a-pr). Include a table for each
+Follow the [PR guidelines](../../../docs/PULL_REQUESTS.md#submitting-a-pr). Include a table for each
 ecosystem, the validation results and a
-[suggested CHANGELOG entry](../../../CONTRIBUTING.md#pr-description)
+[suggested CHANGELOG entry](../../../docs/PULL_REQUESTS.md#pr-description)
 in the PR body. Replace the example reason below if a bump changes what users see.
 
 ```markdown
