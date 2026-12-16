@@ -50,9 +50,15 @@ type Config struct {
 }
 
 // tableNames returns the table names of the source with handle.
-func (cfg *Config) tableNames(ctx context.Context, handle string) ([]string, error) {
+func (cfg *Config) tableNames(ctx context.Context, handle string, connReady func()) ([]string, error) {
 	if cfg.tableNamesFn != nil {
+		if connReady != nil {
+			connReady()
+		}
 		return cfg.tableNamesFn(ctx, handle)
+	}
+	if connReady != nil {
+		return cfg.Run.MDCache.TableNamesWithConn(ctx, handle, connReady)
 	}
 	return cfg.Run.MDCache.TableNames(ctx, handle)
 }

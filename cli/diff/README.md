@@ -461,16 +461,17 @@ Changes to this package must preserve these:
   tables, or for another mode such as `--schema` with `--data`, still returns only once any write of
   an earlier diff to its output has returned.)
 - **Data diffs stay within the sources' connection limits.** Each table data diff holds one
-  connection on each side until it finishes, so table diffs that each hold one connection, and
-  wait for another, can use up a source's `conn.max-open` and wait forever
+  connection on each side until its reads finish. When both pools are bounded, table diffs that
+  each hold one connection and wait for another can fill both pools and wait forever
   ([#1610](https://github.com/neilotoole/sq/issues/1610)). `ExecSourceDiff` caps the number of table
-  pairs streaming their rows at the lowest positive `conn.max-open` of the SQL database sources,
-  or half that when both sides are the same source. Metadata queries run under the configured
-  concurrency, so a data query error can cancel a stalled metadata query. `ExecTableDiff` keeps
-  the configured concurrency for schema and data work on its single table pair. With one
-  connection for both sides, `ExecSourceDiff` checks the limit when it has tables to compare.
-  `ExecTableDiff` probes for a missing table before starting the data diff so it can stream the
-  other side with the available connection.
+  pairs streaming their rows at the lower positive `conn.max-open` when both SQL sources have a
+  limit, or half the limit when both sides share a source. A pair frees its slot when both reads
+  finish, while its rendering can continue. Metadata work uses the configured concurrency, so a
+  data query error can cancel a stalled lookup. `ExecTableDiff` also keeps the configured
+  concurrency. With one connection for both sides, `ExecSourceDiff` checks the limit when it has
+  tables to compare. `ExecTableDiff` probes for a table whose read fails as not found. If it needs
+  the catalog to verify that error, the lookup gets first use of the shared connection. It
+  publishes the one-sided data diff only after confirming the table is missing.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI runs the race detector on master merges and nightly,

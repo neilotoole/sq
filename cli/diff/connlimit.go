@@ -16,16 +16,16 @@ import (
 // A table data diff runs a query on each side at once, and each query holds
 // its connection until the query finishes. A query can't finish before the
 // diff reads its records, and the diff reads both sides in step, so each
-// table diff needs both of its connections at the same time. If a source's
-// connections are limited by conn.max-open, table diffs that each hold one
-// connection and wait for another can use up a source's connections and wait
-// forever. A diff therefore streams up to conn.max-open table pairs, or half
-// that if both reads use the same pool. Metadata queries run under the
-// configured concurrency and release their connections independently.
+// table diff needs both connections at the same time. If both pools have a
+// connection limit, table diffs that each hold one connection and wait for
+// another can fill both pools and wait forever. The lower limit bounds how
+// many pairs may stream. When both reads share a pool, each pair needs two
+// connections from it. A single bounded pool among two distinct pools can
+// limit its own queries without making the pairs wait on each other.
 //
 // If src1 and src2 are the same source, and its conn.max-open is 1, the
-// result is zero with an error. A caller can still run a one-sided diff
-// sequentially if [probeMissingTable] confirms a missing side.
+// result is zero with an error. A caller can still run a one-sided diff if
+// [probeMissingTable] finds a side whose data query cannot start.
 //
 // isSQL reports whether a source's driver is a SQL driver: see connMaxOpen.
 func dataConcurrency(concurrency int, isSQL func(*source.Source) bool, src1, src2 *source.Source) (int, error) {
@@ -40,11 +40,8 @@ func dataConcurrency(concurrency int, isSQL func(*source.Source) bool, src1, src
 				src1.Handle, driver.OptConnMaxOpen.Key())
 		}
 		n = max1 / 2
-	} else {
-		n = max1
-		if max2 > 0 && (n == 0 || max2 < n) {
-			n = max2
-		}
+	} else if max1 > 0 && max2 > 0 {
+		n = min(max1, max2)
 	}
 
 	switch {
@@ -60,9 +57,9 @@ func dataConcurrency(concurrency int, isSQL func(*source.Source) bool, src1, src
 // probeMissingTable checks for a missing side before a one-connection diff.
 // A catalog miss alone leaves open the possibility of a queryable relation
 // such as SQLite's sqlite_schema. Read no rows so the probe can release its
-// connection before the data diff starts. After finding one missing side,
-// the data diff can query the other side with the available connection.
-func probeMissingTable(ctx context.Context, cfg *Config, td1, td2 source.Table, listed tableListing) (bool, error) {
+// connection before the data diff starts. Save a not-found error for the
+// data differ to classify if it does not identify the requested table.
+func probeMissingTable(ctx context.Context, cfg *Config, td1, td2 source.Table, listed *tableListing) (bool, error) {
 	for _, candidate := range []struct {
 		listing *sideListing
 		table   source.Table
@@ -74,11 +71,22 @@ func probeMissingTable(ctx context.Context, cfg *Config, td1, td2 source.Table, 
 		if err == nil || hasRow {
 			continue
 		}
-		if notFoundAbsent(ctx, err, candidate.table, candidate.listing) {
-			candidate.listing.confirmedMissing = true
-			return true, nil
+		nfe, ok := errz.As[*driver.NotExistError](err)
+		if !ok {
+			return false, err
 		}
-		return false, wrapNotExist(ctx, err, candidate.table, candidate.listing)
+		if notExistNamesTable(nfe, candidate.table) {
+			candidate.listing.confirmedMissing = true
+		} else {
+			candidate.listing.probeErr = err
+			listed.probe = &probeVerification{
+				side:  candidate.listing,
+				ready: make(chan struct{}),
+				done:  make(chan struct{}),
+				table: candidate.table,
+			}
+		}
+		return true, nil
 	}
 	return false, nil
 }

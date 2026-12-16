@@ -13,9 +13,9 @@ sides are tables of the same source. Raise it to diff many tables faster, if the
 databases can serve that many queries at once, or lower it to reduce the load
 on them.
 
-A SQL database source whose conn.max-open is above 0 can lower this limit for a
-data diff ("sq diff --data" or "--all"). Each table data query holds a connection
-until it's done, so the diff compares at most conn.max-open tables at once, or
-half that when both sides are tables of the same source. A comparison fails if
-it needs two connections to a source whose conn.max-open is 1. A table can still
-be compared with a missing table from the same source.
+When both SQL database sources have a positive conn.max-open, a data diff
+("sq diff --data" or "--all") can stream at most the lower limit's number of
+table pairs at once. When both sides share a source, the diff can stream at
+most half that source's positive limit. A comparison fails if it needs two
+connections to a source whose conn.max-open is 1. A table can still be compared
+with a missing table from the same source.

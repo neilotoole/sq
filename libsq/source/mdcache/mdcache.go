@@ -3,6 +3,7 @@ package mdcache
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"sync/atomic"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/neilotoole/oncecache"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -110,6 +113,12 @@ func (c *Cache) TableNames(ctx context.Context, handle string) ([]string, error)
 	return c.tblNames.Get(ctx, handle)
 }
 
+// TableNamesWithConn fetches table names directly and calls connReady once it
+// has a connection for the catalog query.
+func (c *Cache) TableNamesWithConn(ctx context.Context, handle string, connReady func()) ([]string, error) {
+	return c.listTableNames(ctx, handle, connReady)
+}
+
 // DBProperties returns the DB properties for the source. The returned value is the
 // internal cache entry, so the caller MUST NOT modify it.
 func (c *Cache) DBProperties(ctx context.Context, handle string) (map[string]any, error) {
@@ -156,7 +165,7 @@ func (c *Cache) DBPropertiesPair(ctx context.Context,
 
 // db is a convenience method that gets the sqlz.DB and driver.SQLDriver for
 // src.
-func (c *Cache) db(ctx context.Context, src *source.Source) (sqlz.DB, driver.SQLDriver, error) {
+func (c *Cache) db(ctx context.Context, src *source.Source) (*sql.DB, driver.SQLDriver, error) {
 	grip, err := c.grips.Open(ctx, src, driver.ModeReadOnly)
 	if err != nil {
 		return nil, nil, err
@@ -191,6 +200,10 @@ func (c *Cache) fetchDBProps(ctx context.Context, handle string) (map[string]any
 }
 
 func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, error) {
+	return c.listTableNames(ctx, handle, nil)
+}
+
+func (c *Cache) listTableNames(ctx context.Context, handle string, connReady func()) ([]string, error) {
 	src, err := c.coll.Get(handle)
 	if err != nil {
 		return nil, err
@@ -200,11 +213,21 @@ func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, e
 	if err != nil {
 		return nil, err
 	}
+	var queryDB sqlz.DB = db
+	if connReady != nil {
+		conn, connErr := db.Conn(ctx)
+		if connErr != nil {
+			return nil, errz.Err(connErr)
+		}
+		defer lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
+		queryDB = conn
+		connReady()
+	}
 
 	// A not-found error isn't reported as an empty list: the source exists, so
 	// the error is for the catalog query, and an empty list would present every
 	// table as absent.
-	tbls, err := drvr.ListTableNames(ctx, db, "", true, true)
+	tbls, err := drvr.ListTableNames(ctx, queryDB, "", true, true)
 	if err != nil {
 		return nil, err
 	}

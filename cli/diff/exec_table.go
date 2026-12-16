@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -44,9 +45,9 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	// both reads, then let the schema and data differs run concurrently.
 	if elems.Data && src1.Handle == src2.Handle {
 		if _, err = dataConcurrency(cfg.Concurrency, ru.Grips.IsSQLSource, src1, src2); err != nil {
-			// With one available connection, only a one-sided diff can stream.
-			// Confirm the missing side before starting the other side's query.
-			missing, probeErr := probeMissingTable(ctx, cfg, td1, td2, listed)
+			// With one available connection, probe for a side whose read
+			// fails before starting the other side's stream.
+			missing, probeErr := probeMissingTable(ctx, cfg, td1, td2, &listed)
 			if probeErr != nil {
 				return false, probeErr
 			}
@@ -92,7 +93,10 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 			diffdoc.Titlef(cfg.Colors, "sq diff --schema %s %s", td1.String(), td2.String()),
 			getBufFactory(cfg),
 		)
-		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, _ func(error)) {
+		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, cancel func(error)) {
+			var wg sync.WaitGroup
+			defer wg.Wait()
+			listed.probe.start(ctx, &wg, cancel)
 			diffTableSchema(ctx, cfg, elems.RowCount, td1, td2, listed, doc)
 		}))
 	}
@@ -128,16 +132,18 @@ func tableListingPair(cfg *Config, src1 *source.Source, table1 string,
 // says about table the first time it's needed, with the context of the
 // differ that needs it.
 func newSideListing(cfg *Config, src *source.Source, table string) *sideListing {
-	return &sideListing{fetch: func(ctx context.Context) (listing, error) {
-		return tableListingOf(ctx, cfg, src, table)
+	return &sideListing{fetch: func(ctx context.Context, connReady func()) (listing, error) {
+		return tableListingOf(ctx, cfg, src, table, connReady)
 	}}
 }
 
 // tableListingOf reports what src's metadata says about table: see
 // [tableListingPair]. If src's table names can't be fetched, it returns
 // [listingUnknown] and the error.
-func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string) (listing, error) {
-	names, err := cfg.tableNames(ctx, src.Handle)
+func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string,
+	connReady func(),
+) (listing, error) {
+	names, err := cfg.tableNames(ctx, src.Handle, connReady)
 	if err != nil {
 		lg.FromContext(ctx).Warn("Diff: could not fetch table names; table listing is unknown",
 			lga.Src, src.Handle, lga.Table, table, lga.Err, err)

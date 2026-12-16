@@ -20,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -395,6 +396,104 @@ func testExecTableDiffInterruptedListing(t *testing.T, leftTable string, rightMa
 	require.Contains(t, err.Error(), "integer overflow")
 	require.NotContains(t, err.Error(), "listing the tables")
 	require.False(t, errz.IsErrContext(err), "want the cause, not a context error: %v", err)
+}
+
+type signalingHunkWriter struct {
+	diff.RecordHunkWriter
+	started chan<- struct{}
+}
+
+func (w signalingHunkWriter) WriteHunk(ctx context.Context, h *diffdoc.Hunk,
+	left, right record.Meta, pairs []record.Pair,
+) {
+	select {
+	case w.started <- struct{}{}:
+	default:
+	}
+	w.RecordHunkWriter.WriteHunk(ctx, h, left, right, pairs)
+}
+
+func TestExecTableDiff_ConnMaxOpenOne_ProbeLookup(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "source.duckdb")
+	db, err := sql.Open("duckdb", path)
+	require.NoError(t, err)
+	for _, stmt := range []string{
+		"CREATE TABLE t (v VARCHAR)",
+		"INSERT INTO t VALUES ('1'), ('bad')",
+		"CREATE VIEW bad AS SELECT CAST(v AS INTEGER) AS x FROM t",
+		"CREATE TABLE present AS SELECT i AS x FROM range(2048) AS t(i)",
+	} {
+		_, err = db.ExecContext(th.Context, stmt)
+		require.NoError(t, err)
+	}
+	require.NoError(t, db.Close())
+
+	src := &source.Source{
+		Handle:   "@s",
+		Type:     drivertype.DuckDB,
+		Location: "duckdb://" + path,
+		Options:  options.Options{driver.OptConnMaxOpen.Key(): 1},
+	}
+	newConfig := func(ctx context.Context, t *testing.T) (*diff.Config, *bytes.Buffer) {
+		t.Helper()
+		ru := testh.New(t).Run()
+		require.NoError(t, cli.FinishRunInit(ctx, ru))
+		require.NoError(t, ru.Config.Collection.Add(src))
+		out := &bytes.Buffer{}
+		ru.Out = out
+		pr := output.NewPrinting()
+		pr.EnableColor(false)
+		return &diff.Config{
+			Run:              ru,
+			Modes:            &diff.Modes{Data: true},
+			Lines:            3,
+			HunkMaxSize:      1,
+			RecordHunkWriter: diff.NewRecordHunkWriterAdapter(pr, tablew.NewRecordWriter, 3),
+			Colors:           pr.Diff,
+			Concurrency:      tuning.OptErrgroupLimit.Default(),
+		}, out
+	}
+	// DuckDB does not attach the missing table's name to the error, so the
+	// probe's result needs a catalog lookup before it can be treated as empty.
+	t.Run("peer_error_cancels_lookup", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+		defer cancel()
+		cfg, out := newConfig(ctx, t)
+		diff.SetTableNamesFunc(cfg, func(ctx context.Context, _ string) ([]string, error) {
+			<-ctx.Done()
+			return nil, errz.Err(context.Cause(ctx))
+		})
+
+		_, err := diff.ExecTableDiff(ctx, cfg, src, "missing", src, "bad")
+		require.NoError(t, ctx.Err(), "data query error must cancel the catalog lookup")
+		require.ErrorContains(t, err, "Conversion Error")
+		require.Empty(t, out.String())
+	})
+	t.Run("peer_read_can_finish_before_lookup", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+		defer cancel()
+		ctx = options.NewContext(ctx, options.Options{tuning.OptRecBufSize.Key(): 16})
+		cfg, out := newConfig(ctx, t)
+		started := make(chan struct{}, 1)
+		cfg.RecordHunkWriter = signalingHunkWriter{RecordHunkWriter: cfg.RecordHunkWriter, started: started}
+		// Let the peer take the only connection before listing the catalog.
+		// The peer must be able to drain rows so the catalog can use it next.
+		diff.SetTableNamesFunc(cfg, func(ctx context.Context, handle string) ([]string, error) {
+			select {
+			case <-started:
+				return cfg.Run.MDCache.TableNames(ctx, handle)
+			case <-ctx.Done():
+				return nil, errz.Err(context.Cause(ctx))
+			}
+		})
+
+		hasDiffs, err := diff.ExecTableDiff(ctx, cfg, src, "missing", src, "present")
+		require.NoError(t, ctx.Err(), "the peer read must release the connection for the catalog lookup")
+		require.NoError(t, err)
+		require.True(t, hasDiffs)
+		requireHasDiffLine(t, out.String(), "+", "2047", "last row of the one-sided diff")
+	})
 }
 
 // TestExecTableDiff_StopQueryErrorNotDelayed verifies that with --stop, a data

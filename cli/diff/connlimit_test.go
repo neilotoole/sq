@@ -252,6 +252,88 @@ SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM b
 	require.ErrorContains(t, err, "integer overflow")
 }
 
+func TestDiff_Data_ConnMaxOpen_OneCappedSource(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+	left := source.Source{
+		Handle:   "@left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+	}
+	right := source.Source{
+		Handle:   "@right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+	}
+	th.ExecSQL(&left, "PRAGMA user_version = 1")
+	left.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
+	// Counting rows for metadata can skip the slow expression. Reading the
+	// second row stalls, so the error from z_error must be able to cancel it.
+	th.ExecSQL(&right, `CREATE VIEW a_slow AS SELECT 1 AS x
+UNION ALL SELECT (WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 1000000000)
+SELECT sum(i) FROM seq)`)
+	th.ExecSQL(&right, `CREATE VIEW z_error AS
+WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 3000000)
+SELECT CASE WHEN i = 2 THEN abs(-9223372036854775807 - 1) ELSE i END AS x FROM seq`)
+
+	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	defer cancel()
+	tr := testrun.New(ctx, t, nil).Hush().Add(left, right)
+	err := tr.Exec("diff", "--data", "--stop", "0", left.Handle, right.Handle)
+	require.NoError(t, ctx.Err(), "one capped pool must not stall a query against the other source")
+	require.ErrorContains(t, err, "integer overflow")
+}
+
+func TestExecSourceDiff_ConnMaxOpen_CancelsHunkWriter(t *testing.T) {
+	dir := tu.TempDir(t)
+	th := testh.New(t)
+	left := &source.Source{
+		Handle:   "@left",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "left.db"),
+		Options:  options.Options{driver.OptConnMaxOpen.Key(): 1},
+	}
+	right := &source.Source{
+		Handle:   "@right",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(dir, "right.db"),
+		Options:  options.Options{driver.OptConnMaxOpen.Key(): 1},
+	}
+	th.ExecSQL(left, "CREATE TABLE a (v INTEGER)")
+	th.ExecSQL(left, "INSERT INTO a VALUES (1)")
+	th.ExecSQL(right, "CREATE TABLE a (v INTEGER)")
+	th.ExecSQL(right, "INSERT INTO a VALUES (2)")
+	// The count delays the metadata for z_error. Its data query fails at
+	// the second row, while the completed reads of a wait on their renderer.
+	th.ExecSQL(right, `CREATE VIEW z_error AS
+WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 3000000)
+SELECT CASE WHEN i = 2 THEN abs(-9223372036854775807 - 1) ELSE i END AS x FROM seq`)
+
+	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	defer cancel()
+	ru := th.Run()
+	require.NoError(t, cli.FinishRunInit(ctx, ru))
+	require.NoError(t, ru.Config.Collection.Add(left))
+	require.NoError(t, ru.Config.Collection.Add(right))
+	ru.Out = &bytes.Buffer{}
+	_, _, err := ru.MDCache.TableMetaPair(ctx,
+		source.Table{Handle: left.Handle, Name: "a"}, source.Table{Handle: right.Handle, Name: "a"})
+	require.NoError(t, err)
+
+	cfg := &diff.Config{
+		Run:              ru,
+		Modes:            &diff.Modes{Data: true},
+		Lines:            3,
+		HunkMaxSize:      cli.OptDiffHunkMaxSize.Default(),
+		RecordHunkWriter: blockedHunkWriter{},
+		Colors:           diffdoc.NewColors(),
+		Concurrency:      tuning.OptErrgroupLimit.Default(),
+	}
+	_, err = diff.ExecSourceDiff(ctx, cfg, left, right)
+	require.NoError(t, ctx.Err(), "data query error must cancel the other table's renderer")
+	require.ErrorContains(t, err, "integer overflow")
+}
+
 func TestDiff_Data_ConnMaxOpenOne(t *testing.T) {
 	dir := tu.TempDir(t)
 	th := testh.New(t)
@@ -271,6 +353,9 @@ func TestDiff_Data_ConnMaxOpenOne(t *testing.T) {
 	th.ExecSQL(&src, `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 2048)
 INSERT INTO present SELECT printf('row-%04d', i) FROM seq`)
 	th.ExecSQL(&src, "CREATE VIEW broken AS SELECT * FROM dropped")
+	th.ExecSQL(&src, `CREATE VIEW slow AS
+WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 1000000000)
+SELECT i FROM seq`)
 	empty.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
 	src.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
 
@@ -301,6 +386,14 @@ INSERT INTO present SELECT printf('row-%04d', i) FROM seq`)
 		},
 		{
 			name: "listed_broken_view", mode: "--data", left: "@s.broken", right: "@s.missing",
+			wantExit: 2, wantErr: "matches a table in source metadata, but its query failed",
+		},
+		{
+			name: "broken_view_before_slow_peer", mode: "--data", left: "@s.broken", right: "@s.slow",
+			wantExit: 2, wantErr: "matches a table in source metadata, but its query failed",
+		},
+		{
+			name: "broken_view_before_slow_schema", mode: "--all", left: "@s.broken", right: "@s.slow",
 			wantExit: 2, wantErr: "matches a table in source metadata, but its query failed",
 		},
 	}
