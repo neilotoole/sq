@@ -578,9 +578,9 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
   `download: @remote: unexpected HTTP status: 404 Not Found`, and nothing is cached. Only a `200`
   response is accepted now, so a `203` from a transforming proxy, for example, fails too. A
   response other than `200` that an earlier version cached is no longer used.
-- [#1797]: When [`sq add`](https://sq.io/docs/cmd/add) reads a remote file to detect its type, it
-  now reports the initial download error. Previously, a failed request could trigger several
-  concurrent downloads of the same file. (🫡: [@khoipn21](https://github.com/khoipn21))
+- [#1797]: Fixed a bug where a failed download during [`sq add`](https://sq.io/docs/cmd/add) file
+  type detection could trigger concurrent downloads of the same remote file.
+  (🫡: [@khoipn21](https://github.com/khoipn21))
 - [#1789]: Once [`sq version`](https://sq.io/docs/cmd/version) had checked for a newer version,
   `sq` stopped removing empty dirs from its cache dir, so they piled up until the whole cache was
   cleared with `sq cache clear`. For example, after `sq cache clear @grp/data`, the empty dir of the

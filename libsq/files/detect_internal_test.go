@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -44,8 +45,8 @@ func TestDetectType_failedDownload(t *testing.T) {
 				if err != nil {
 					return drivertype.None, 0, err
 				}
-				data, err := io.ReadAll(r)
-				if closeErr := r.Close(); err == nil {
+				data, err := errz.Return(io.ReadAll(r))
+				if closeErr := errz.Err(r.Close()); err == nil {
 					err = closeErr
 				}
 				if err != nil || string(data) != body {
