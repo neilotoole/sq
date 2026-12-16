@@ -213,8 +213,8 @@ func hasIPv6Host(authority string) bool {
 // base name (data.xlsx) for a file, or for a DSN, user@host[:port]/db.
 // A URL with ambiguous userinfo is masked in full.
 //
-// Locations that start with a ${scheme:path} placeholder are returned
-// verbatim — they aren't filesystem paths or URLs and must not be run
+// Locations consisting of a ${scheme:path} placeholder are returned
+// verbatim. They aren't filesystem paths or URLs and must not be run
 // through filepath.Base/dburl.Parse (which would, for example, slice
 // ${file:/abs/path/pg.dsn} down to "pg.dsn}").
 //
@@ -224,10 +224,7 @@ func hasIPv6Host(authority string) bool {
 // restored afterwards. A placeholder in the password position is dropped
 // along with the password (gh1478).
 func Short(loc string) string {
-	if strings.HasPrefix(loc, "${") {
-		return loc
-	}
-	return withPlaceholdersPreserved(loc, short)
+	return ShortForDriver(loc, drivertype.None, false)
 }
 
 // ShortLiteral is like Short, but for a location that holds literal text
@@ -236,20 +233,35 @@ func Short(loc string) string {
 // ${scheme:path} placeholder is treated as literal text, so credentials
 // in it are masked like any others.
 func ShortLiteral(loc string) string {
-	return short(loc, nil)
+	return ShortForDriver(loc, drivertype.None, true)
+}
+
+// ShortForDriver renders a location using the source driver's connection
+// string syntax. Use drivertype.None if the driver is unknown. Set literal
+// for a location whose placeholders have already been resolved.
+func ShortForDriver(loc string, typ drivertype.Type, literal bool) string {
+	if literal {
+		return short(loc, typ, nil)
+	}
+	return withPlaceholdersPreserved(loc, func(s string, sentinels []string) string {
+		// A placeholder can supply the URL while the template adds
+		// literal query parameters.
+		if base, _, _ := strings.Cut(s, "?"); isOnlySentinels(base, sentinels) {
+			return maskSecretQueryParams(s, sentinels)
+		}
+		return short(s, typ, sentinels)
+	})
 }
 
 // short implements Short and ShortLiteral. If loc's placeholders have
 // been swapped for sentinels (see withPlaceholdersPreserved), sentinels
 // holds them, so the best-effort fallback can keep a secret value made
 // up entirely of placeholders, as Redact does.
-func short(loc string, sentinels []string) string {
+func short(loc string, typ drivertype.Type, sentinels []string) string {
 	if hasAmbiguousUserinfo(loc) {
 		return "xxxxx"
 	}
 	if !IsSQL(loc) {
-		// NOT a SQL location, must be a document (local filepath or URL).
-
 		// Let's check if it's http
 		u, ok := isHTTP(loc)
 		if ok {
@@ -262,10 +274,10 @@ func short(loc string, sentinels []string) string {
 			return name
 		}
 
-		// Mask token assignments before filepath.Base can split their values
-		// on a slash.
-		if strings.Contains(loc, "=") {
-			loc = maskShortDSNTokens(loc, sentinels)
+		if !hasURLScheme(loc) {
+			if display, ok := shortDSN(loc, typ, sentinels); ok {
+				return display
+			}
 		}
 
 		// It's not an HTTP URL. If it has a scheme separator, it's likely
@@ -276,9 +288,7 @@ func short(loc string, sentinels []string) string {
 			return redactBestEffortDisplay(loc, sentinels)
 		}
 
-		// True filepath.
-		loc = filepath.Clean(loc)
-		return shortFileName(filepath.Base(loc))
+		return shortFileName(filepath.Base(filepath.Clean(loc)))
 	}
 
 	// It's a SQL driver.
@@ -359,114 +369,6 @@ func short(loc string, sentinels []string) string {
 	sb.WriteRune('/')
 	sb.WriteString(db)
 	return sb.String()
-}
-
-const keywordDSNWord = `[a-zA-Z_][a-zA-Z0-9_.-]*`
-
-// keywordDSNKey matches a field's key, including names such as "Application Name".
-var keywordDSNKey = regexp.MustCompile(`^\s*(` + keywordDSNWord + `(?:[ \t]+[a-zA-Z0-9_.-]+)*)\s*=\s*`)
-
-// keywordDSNWrappedValue matches quoted and braced values, which can contain
-// field separators. A literal ${scheme:path} inside braces consumes its own
-// closing brace before the scanner considers escaped braces.
-const keywordDSNWrappedValue = `(?:'(?:\\.|''|[^'\\])*'|"(?:""|[^"])*"|\{(?:\$\{[a-z][a-z0-9]*:[^}]+\}|}}|[^}])*\})`
-
-const keywordDSNWhitespace = " \t\r\n\f"
-
-var (
-	keywordDSNValuePrefix = regexp.MustCompile(`^` + keywordDSNWrappedValue)
-	keywordDSNSeparators  = regexp.MustCompile(`=\s*` + keywordDSNWrappedValue + `|[;&]`)
-	keywordDSNSingleKey   = regexp.MustCompile(`^\s*` + keywordDSNWord + `\s*=`)
-)
-
-// keywordDSNValueEnd returns the end of a field value and of its wrapped prefix, if any.
-func keywordDSNValueEnd(s, separators string) (end, wrappedEnd int) {
-	if wrapped := keywordDSNValuePrefix.FindStringIndex(s); wrapped != nil {
-		wrappedEnd = wrapped[1]
-	}
-	for offset := wrappedEnd; offset < len(s); {
-		i := strings.IndexAny(s[offset:], separators)
-		if i < 0 {
-			break
-		}
-		end = offset + i
-		if separators != "&" || keywordDSNKey.MatchString(s[end+1:]) {
-			return end, wrappedEnd
-		}
-		offset = end + 1
-	}
-	return len(s), wrappedEnd
-}
-
-// keywordDSNDelimiter selects the field separator from outside wrapped values.
-func keywordDSNDelimiter(loc string, firstValue int) string {
-	spaceEnd, _ := keywordDSNValueEnd(loc[firstValue:], keywordDSNWhitespace)
-	spaceEnd += firstValue
-	spaceAssignment := keywordDSNKey.MatchString(loc[spaceEnd:])
-	separators := keywordDSNWhitespace
-	for _, m := range keywordDSNSeparators.FindAllStringIndex(loc, -1) {
-		switch loc[m[0]] {
-		case ';':
-			return ";"
-		case '&':
-			next := loc[m[1]:]
-			// After a space-separated field, require a single-word key so
-			// the ampersand in "R&D token=..." stays inside R&D.
-			if keywordDSNKey.MatchString(next) &&
-				(!spaceAssignment || m[0] < spaceEnd || keywordDSNSingleKey.MatchString(next)) {
-				separators = "&"
-			}
-		}
-	}
-	return separators
-}
-
-// maskShortDSNTokens masks token assignments in keyword connection strings.
-func maskShortDSNTokens(loc string, sentinels []string) string {
-	firstKey := keywordDSNKey.FindStringIndex(loc)
-	if firstKey == nil {
-		return loc
-	}
-	separators := keywordDSNDelimiter(loc, firstKey[1])
-	pathCandidate := true
-	var spans [][2]int
-	for rest := loc; rest != ""; {
-		m := keywordDSNKey.FindStringSubmatchIndex(rest)
-		if m == nil {
-			break
-		}
-		key := strings.ToLower(rest[m[2]:m[3]])
-		tail := rest[m[1]:]
-		end, wrappedEnd := keywordDSNValueEnd(tail, separators)
-		value := strings.TrimRight(tail[:end], keywordDSNWhitespace)
-		pathCandidate = pathCandidate && wrappedEnd == 0 && !isKeywordDSNPathKey(key)
-		if pathCandidate && strings.ContainsAny(value, `/\`) {
-			// Directories can contain several assignments before the slash.
-			return loc
-		}
-		content := value
-		if wrappedEnd > 0 && wrappedEnd == len(value) {
-			content = value[1 : len(value)-1]
-		}
-		if (key == "token" || key == "access_token") && value != "" && !isOnlySentinels(content, sentinels) {
-			start := len(loc) - len(tail)
-			spans = append(spans, [2]int{start, start + len(value)})
-		}
-		rest = strings.TrimLeft(tail[end:], separators+keywordDSNWhitespace)
-	}
-	return maskSpans(loc, spans)
-}
-
-// isKeywordDSNPathKey reports whether key identifies a connection field
-// even when its value resembles part of a path.
-func isKeywordDSNPathKey(key string) bool {
-	switch key {
-	case "access_token", "data source", "database", "dbname", "driver", "dsn", "host",
-		"passwd", "password", "pwd", "pw", "server", "socket", "token", "url":
-		return true
-	default:
-		return false
-	}
 }
 
 // shortFileName masks credential-shaped text in a file's base name for
@@ -1154,26 +1056,11 @@ func hasDotRelativePrefix(loc string) bool {
 // name and the last '@' before it ends userinfo. The query starts after
 // the database separator, and '#' is ordinary password and query data.
 func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
-	dbStart := strings.LastIndexByte(loc, '/') + 1
-	if dbStart == 0 {
+	colon, at, dbStart, ok := mysqlDSNBounds(loc)
+	if !ok {
 		return "", false
 	}
-	addr := loc[:dbStart-1]
-	at := strings.LastIndexByte(addr, '@')
-	if at < 0 || !mysqlDSNTransport.MatchString(addr[at+1:]) {
-		return "", false
-	}
-	user, password, ok := strings.Cut(addr[:at], ":")
-	if !ok || password == "" || strings.ContainsAny(user, "/?#@") {
-		return "", false
-	}
-	// A drive root can also be a one-letter username and a slash-leading
-	// password. Without a file DB prefix, prefer the DSN interpretation
-	// only with a nonempty transport address. Both tcp and tcp() use
-	// the default address.
-	if windowsDriveRoot.MatchString(loc) && (!strings.HasSuffix(addr, ")") || strings.HasSuffix(addr, "()")) {
-		return "", false
-	}
+	user := loc[:colon]
 	// Preserve keyword field boundaries even if a server's port
 	// separator also looks like a password separator.
 	if hasKeywordDSNFields(loc[:at], len(user)) {
@@ -1184,12 +1071,43 @@ func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
 		return maskSecretQueryParams(maskSpans(loc, spans), sentinels), true
 	}
 
-	db, query, hasQuery := strings.Cut(loc[dbStart:], "?")
-	redacted := user + ":xxxxx" + loc[at:dbStart] + db
-	if hasQuery {
-		redacted += "?" + replaceSecretQueryValues(query, "xxxxx", sentinels)
+	return maskSpans(loc, mysqlDSNSpans(loc, colon, at, dbStart, sentinels)), true
+}
+
+func mysqlDSNSpans(loc string, colon, at, dbStart int, sentinels []string) [][2]int {
+	spans := [][2]int{{colon + 1, at}}
+	if base, query, ok := strings.Cut(loc[dbStart:], "?"); ok {
+		spans = append(spans, urlSecretQueryValueSpans(query, dbStart+len(base)+1, sentinels)...)
 	}
-	return redacted, true
+	return spans
+}
+
+// mysqlDSNBounds returns the password delimiters and database offset
+// for a native MySQL DSN, including passwords containing slashes.
+func mysqlDSNBounds(loc string) (colon, at, dbStart int, ok bool) {
+	dbStart = strings.LastIndexByte(loc, '/') + 1
+	if dbStart == 0 {
+		return 0, 0, 0, false
+	}
+	addr := loc[:dbStart-1]
+	at = strings.LastIndexByte(addr, '@')
+	if at < 0 || !mysqlDSNTransport.MatchString(addr[at+1:]) {
+		return 0, 0, 0, false
+	}
+	// The username itself may be an email address. Only the final
+	// '@' before the transport separates userinfo from the address.
+	user, password, ok := strings.Cut(addr[:at], ":")
+	if !ok || password == "" || strings.ContainsAny(user, "/?#") {
+		return 0, 0, 0, false
+	}
+	// A drive root can also be a one-letter username and a slash-leading
+	// password. Without a file DB prefix, prefer the DSN interpretation
+	// only with a nonempty transport address. Both tcp and tcp() use
+	// the default address.
+	if windowsDriveRoot.MatchString(loc) && (!strings.HasSuffix(addr, ")") || strings.HasSuffix(addr, "()")) {
+		return 0, 0, 0, false
+	}
+	return len(user), at, dbStart, true
 }
 
 // hasKeywordDSNFields distinguishes keyword DSNs from native MySQL
@@ -1306,6 +1224,13 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 		return maskSpans(loc, spans)
 	}
 
+	return maskSpans(loc, append(spans, urlDisplaySpans(loc, sentinels)...))
+}
+
+// urlDisplaySpans finds password assignments in the URL path and secret
+// query values. The same rules apply to URLs embedded in a DSN field.
+func urlDisplaySpans(loc string, sentinels []string) [][2]int {
+	var spans [][2]int
 	head, _, _ := strings.Cut(loc, "#")
 	beforeQuery, query, hasQuery := strings.Cut(head, "?")
 	for _, m := range redactRawURLPathDSNPw.FindAllStringSubmatchIndex(beforeQuery, -1) {
@@ -1316,7 +1241,7 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 	if hasQuery {
 		spans = append(spans, urlSecretQueryValueSpans(query, len(beforeQuery)+1, sentinels)...)
 	}
-	return maskSpans(loc, spans)
+	return spans
 }
 
 // redactKeywordValueSpans finds both secret parameters and password
