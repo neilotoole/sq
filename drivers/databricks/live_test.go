@@ -150,7 +150,7 @@ func TestLive_InspectSource(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &md))
 	require.Equal(t, sakila.DBX, md.Handle)
 	require.Equal(t, drivertype.Databricks, md.Driver)
-	require.Equal(t, "Databricks SQL", md.DBProduct)
+	require.Equal(t, "Databricks", md.DBProduct)
 	require.NotEmpty(t, md.DBVersion)
 	require.True(t, strings.HasPrefix(md.DBSemver, "v"), md.DBSemver)
 	require.Equal(t, catalog, md.Catalog)

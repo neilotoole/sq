@@ -39,7 +39,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		Location:  src.RedactedLocation(),
 		Driver:    src.Type,
 		DBDriver:  Type,
-		DBProduct: dbProduct,
+		DBProduct: productName,
 		DBVersion: sess.version,
 		Catalog:   sess.catalog,
 		Schema:    sess.schema,
@@ -94,9 +94,6 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	return tbls[0], nil
 }
 
-// dbProduct is the value of metadata.Source.DBProduct.
-const dbProduct = "Databricks SQL"
-
 // session holds facts about the current session.
 type session struct {
 	catalog string
@@ -105,8 +102,8 @@ type session struct {
 	version string
 }
 
-// getSession returns the current session's catalog, schema, user and
-// Databricks SQL version.
+// getSession returns the current session's catalog, schema, user and warehouse
+// version.
 func getSession(ctx context.Context, db sqlz.DB) (*session, error) {
 	const query = `SELECT current_catalog(), current_schema(), current_user(), current_version().dbsql_version`
 	sess := &session{}
@@ -709,7 +706,7 @@ func queryShowNames(ctx context.Context, db sqlz.DB, query, nameCol string) ([]s
 	return names, nil
 }
 
-// getDBSemver returns the Databricks SQL version as a semver, such as
+// getDBSemver returns the warehouse version as a semver, such as
 // "v2026.48.0" for dbsql_version "2026.48".
 func getDBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 	ver, err := queryString(ctx, db, `SELECT current_version().dbsql_version`)
