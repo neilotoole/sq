@@ -241,8 +241,10 @@ using a linked GitHub handle, in the form `(🫡: [@username](https://github.com
   without catalogs (SQLite, rqlite, MySQL, MariaDB, ClickHouse and Oracle), with an error such as
   "catalog mechanism not supported" or "catalog {other} doesn't exist or not referenceable". Queries
   ignore the config catalog on those drivers, so the flag now skips the catalog check there.
-- [#1913]: On Oracle before 23ai, an `ORA-00904` error that points to a SELECT alias in
-  `group_by` or `having` now reports the running and required Oracle versions.
+- [#1913]: On Oracle before 23ai, when `sq` identifies a rejected SELECT alias in `group_by` or
+  `having`, it reports the running and required versions alongside `ORA-00904`. Oracle queries
+  also preserve text such as `FROM "A" AS "B"` in string literals inside subqueries. Previously,
+  `sq` could remove the `AS` from the string when rendering table aliases.
 - [#1918]: On MySQL and MariaDB, `rownum()` in a join condition now reports an error. Previously
   the query could crash, or silently return no matches when the join followed `unique` or a row range.
 - [#1904]: [`sq inspect --yaml`](https://sq.io/docs/inspect) and `sq --render-sql --yaml` now preserve

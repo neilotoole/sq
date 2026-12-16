@@ -16,13 +16,7 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 
 	vals := make([]string, len(cols))
 	for i, col := range cols {
-		// aliasFrag holds the "AS alias" fragment (if applicable).
-		// For example: "@sakila | .actor | .first_name:given_name" becomes
-		// "SELECT first_name AS given_name FROM actor".
-		var aliasFrag string
-		if col.Alias() != "" {
-			aliasFrag = " AS " + rc.Dialect.Enquote(col.Alias())
-		}
+		alias := col.Alias()
 
 		switch col := col.(type) {
 		case *ast.ColSelectorNode, *ast.TblColSelectorNode:
@@ -32,13 +26,13 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 
 			// A selector of a subquery column whose name differs, because
 			// the subquery aliased it, keeps the selector's name.
-			if aliasFrag == "" {
+			if alias == "" {
 				name, ok, rerr := subqueryColName(rc, col)
 				if rerr != nil {
 					return "", rerr
 				}
 				if colName := selectorColName(col); ok && name != colName {
-					aliasFrag = " AS " + rc.Dialect.Enquote(colName)
+					alias = colName
 				}
 			}
 		case *ast.FuncNode:
@@ -76,11 +70,18 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 			vals[i] = col.Text() // for now, we just return the raw text
 		}
 
-		if alias, ok := rc.ColAliases[i]; ok {
-			aliasFrag = " AS " + rc.Dialect.Enquote(alias)
+		if renamed, ok := rc.ColAliases[i]; ok {
+			alias = renamed
 		}
-
-		vals[i] += aliasFrag
+		if alias != "" {
+			id := rc.Dialect.Enquote(alias)
+			vals[i] += " AS " + id
+			// A selector retaining its input name needs no alias support.
+			if rc.Renderer.QueryError != nil && rc.Fragments != nil && col.Alias() != "" &&
+				id != rc.Dialect.Enquote(selectorColName(col)) {
+				rc.Fragments.selectAliases = append(rc.Fragments.selectAliases, id)
+			}
+		}
 	}
 
 	text := strings.Join(vals, ", ")

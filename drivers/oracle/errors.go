@@ -2,7 +2,10 @@ package oracle
 
 import (
 	"errors"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	goora "github.com/sijms/go-ora/v2/network"
 	"golang.org/x/mod/semver"
@@ -26,26 +29,24 @@ func queryError(rc *render.Context, handle, sql string, err error) error {
 		return err
 	}
 
-	// ErrPos is a zero-based byte offset into the complete statement,
-	// even when the clause belongs to an inner SELECT.
+	// ErrPos counts bytes in the connection's character set. Without
+	// knowing that encoding a non-ASCII prefix can put the offset on a
+	// different identifier in the UTF-8 SQL. Keep that error unchanged.
 	pos := ora.ErrPos()
-	if pos <= 0 || pos >= len(sql) || sql[pos-1] == '.' {
+	if pos <= 0 || pos >= len(sql) || utf8.RuneCountInString(sql[:pos]) != pos {
 		return err
 	}
-	for _, alias := range rc.GroupAliases {
-		end := pos + len(alias.Identifier)
-		if pos < alias.Start || end > alias.End || !strings.HasPrefix(sql[pos:], alias.Identifier) {
+	for _, clause := range rc.GroupClauses {
+		if pos < clause.Start || pos >= clause.End {
 			continue
 		}
-		// A qualifier in "T"."COL" or a prefix of an escaped identifier
-		// such as "T""COL" isn't a reference to "T".
-		if end < len(sql) && (sql[end] == '.' || sql[end] == '"') {
-			continue
+		if !groupAliasAt(sql[clause.Start:clause.End], pos-clause.Start, clause) {
+			return err
 		}
 		return errz.Err(&driver.FeatureUnavailableError{
 			Driver:      drivertype.Oracle,
 			Handle:      handle,
-			Feature:     "SELECT aliases in " + alias.Clause,
+			Feature:     "SELECT aliases in " + clause.Name,
 			Reason:      driver.ReasonVersion,
 			DBMS:        "Oracle",
 			DBSemver:    rc.DBSemver,
@@ -54,6 +55,64 @@ func queryError(rc *render.Context, handle, sql string, err error) error {
 		})
 	}
 	return err
+}
+
+// clauseToken matches quoted literals and identifiers (including doubled
+// quotes), function calls and parentheses in a clause rendered by sq.
+// The renderer puts no space between a function name and its opening paren.
+var clauseToken = regexp.MustCompile(`'(?:[^']|'')*'|"(?:[^"]|"")*"|[a-zA-Z0-9_$#]*\(|\)`)
+
+// groupAliasAt checks just the occurrence Oracle rejected. A name can
+// appear both as an aggregate input and as an alias in the same HAVING.
+func groupAliasAt(sql string, pos int, clause render.GroupClause) bool {
+	var calls []string
+	for _, span := range clauseToken.FindAllStringIndex(sql, -1) {
+		start, end := span[0], span[1]
+		token := sql[start:end]
+		if start == pos {
+			if !slices.Contains(clause.Aliases, token) || start > 0 && sql[start-1] == '.' ||
+				end < len(sql) && sql[end] == '.' {
+				return false
+			}
+			if clause.Name == "GROUP BY" {
+				// Oracle only accepts a standalone alias as a grouping key.
+				return len(calls) == 0 && (start == len("GROUP BY ") || strings.HasSuffix(sql[:start], ", ")) &&
+					(end == len(sql) || strings.HasPrefix(sql[end:], ", "))
+			}
+			for _, name := range calls {
+				if !scalarCall(name) {
+					return false
+				}
+			}
+			return true
+		}
+		if start > pos {
+			return false
+		}
+		switch token[len(token)-1] {
+		case '(':
+			calls = append(calls, token[:len(token)-1])
+		case ')':
+			if len(calls) == 0 {
+				return false
+			}
+			calls = calls[:len(calls)-1]
+		}
+	}
+	return false
+}
+
+// scalarCall permits grouping parentheses and known scalar calls in
+// HAVING. Unknown functions may be native or user-defined aggregates.
+func scalarCall(name string) bool {
+	switch strings.ToLower(name) {
+	case "", "abs", "ceil", "floor", "round", "trunc", "mod", "power", "sqrt", "sign",
+		"lower", "upper", "length", "substr", "trim", "ltrim", "rtrim", "replace",
+		"coalesce", "nullif", "nvl", "nvl2", "greatest", "least", "to_char", "to_number", "cast":
+		return true
+	default:
+		return false
+	}
 }
 
 // errw wraps Oracle errors, converting them to SQ error types.

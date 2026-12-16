@@ -164,6 +164,7 @@ func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
 	r.Range = renderRowRange
 	r.QueryError = queryError
+	r.OmitTableAliasAS = true
 	r.PreRender = append(r.PreRender, preRenderOracle)
 
 	const oracleSchemaFrag = `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`

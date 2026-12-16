@@ -81,9 +81,9 @@ type Context struct {
 	// before a table's column. See also SubqueryCols.RowNumOrder.
 	RowNumRefs map[string]string
 
-	// GroupAliases records possible alias references for QueryError across
-	// all SELECTs of this query, including subqueries.
-	GroupAliases []GroupAlias
+	// GroupClauses records the scope of each GROUP BY and HAVING for
+	// QueryError, including clauses in subqueries.
+	GroupClauses []GroupClause
 
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
@@ -100,11 +100,11 @@ type Context struct {
 	Dialect dialect.Dialect
 }
 
-// GroupAlias identifies a possible reference to a quoted SELECT alias
-// within the byte range [Start, End) of a GROUP BY or HAVING clause.
-type GroupAlias struct {
-	Identifier string
-	Clause     string // "GROUP BY" or "HAVING".
+// GroupClause records the byte range [Start, End) of a rendered clause
+// and the quoted aliases projected by that SELECT.
+type GroupClause struct {
+	Name       string // "GROUP BY" or "HAVING".
+	Aliases    []string
 	Start, End int
 }
 
@@ -528,6 +528,9 @@ type Renderer struct {
 	// opportunity to customize f before rendering. It is nil by default.
 	PreRender []func(rc *Context, f *Fragments) error
 
+	// OmitTableAliasAS omits AS before table aliases in FROM and JOIN.
+	OmitTableAliasAS bool
+
 	// HavingAlias is true if a HAVING names a result column that's an
 	// expression by its alias, where it would otherwise hold the expression.
 	// It's false by default. MySQL and MariaDB need it: a HAVING there reads
@@ -603,9 +606,8 @@ type Fragments struct {
 	OrderBy  string
 	Range    string
 
-	// Quoted SELECT aliases that may be referenced by each clause.
-	// Only used for QueryError diagnostics.
-	GroupByAliases, HavingAliases []string
+	// selectAliases holds the quoted SELECT aliases for QueryError.
+	selectAliases []string
 
 	// PreExecStmts are statements that are executed before the query.
 	// These can be used for edge-case behavior, such as setting up
@@ -644,9 +646,9 @@ func doRender(rc *Context, f *Fragments) (string, error) {
 		// Inner SELECTs render first. Shift their clause offsets to their
 		// position inside this SELECT's FROM, including any trailing joins.
 		if rc != nil && strings.HasPrefix(f.From, fromSubqueryPrefix) {
-			for i := range rc.GroupAliases {
-				rc.GroupAliases[i].Start += sb.Len() + len(fromSubqueryPrefix)
-				rc.GroupAliases[i].End += sb.Len() + len(fromSubqueryPrefix)
+			for i := range rc.GroupClauses {
+				rc.GroupClauses[i].Start += sb.Len() + len(fromSubqueryPrefix)
+				rc.GroupClauses[i].End += sb.Len() + len(fromSubqueryPrefix)
 			}
 		}
 		sb.WriteString(f.From)
@@ -659,9 +661,9 @@ func doRender(rc *Context, f *Fragments) (string, error) {
 
 	if f.GroupBy != "" {
 		sb.WriteRune(sp)
-		for _, id := range f.GroupByAliases {
-			rc.GroupAliases = append(rc.GroupAliases, GroupAlias{
-				Identifier: id, Clause: "GROUP BY", Start: sb.Len(), End: sb.Len() + len(f.GroupBy),
+		if len(f.selectAliases) > 0 {
+			rc.GroupClauses = append(rc.GroupClauses, GroupClause{
+				Name: "GROUP BY", Aliases: f.selectAliases, Start: sb.Len(), End: sb.Len() + len(f.GroupBy),
 			})
 		}
 		sb.WriteString(f.GroupBy)
@@ -669,9 +671,9 @@ func doRender(rc *Context, f *Fragments) (string, error) {
 
 	if f.Having != "" {
 		sb.WriteRune(sp)
-		for _, id := range f.HavingAliases {
-			rc.GroupAliases = append(rc.GroupAliases, GroupAlias{
-				Identifier: id, Clause: "HAVING", Start: sb.Len(), End: sb.Len() + len(f.Having),
+		if len(f.selectAliases) > 0 {
+			rc.GroupClauses = append(rc.GroupClauses, GroupClause{
+				Name: "HAVING", Aliases: f.selectAliases, Start: sb.Len(), End: sb.Len() + len(f.Having),
 			})
 		}
 		sb.WriteString(f.Having)

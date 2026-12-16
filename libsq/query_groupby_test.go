@@ -2,6 +2,8 @@ package libsq_test
 
 import (
 	"errors"
+	"net/url"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -93,6 +95,72 @@ func TestOracleGroupAliasHint(t *testing.T) {
 	_, err = th.QuerySQL(src, th.OpenDB(src),
 		`SELECT customer_id, count(*) AS n FROM payment GROUP BY customer_id HAVING "N" > 40`)
 	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier))
+	require.NotErrorAs(t, err, &fe)
+}
+
+// TestOracleGroupAliasPosition checks the exact occurrence rejected by
+// Oracle, including repeated names, subquery renaming and quoted text.
+func TestOracleGroupAliasPosition(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	current := th.DBSemverAtLeast(src.Handle, "v23.0.0")
+	payment := src.Handle + ".payment | "
+	for _, tc := range []struct {
+		query, clause string
+		rows          int
+	}{
+		{".staff_id:k, count:n | group_by(.staff_id) | having(sum(.k) > 2 && .k > 0)", "HAVING", 2},
+		{"1:k, 2:K, .staff_id | group_by(.K, .staff_id) | .[0:] | .k", "GROUP BY", 2},
+		{`.customer_id, count:n, "FROM \"A\"                  AS \"B\"":txt | group_by(.customer_id) | ` +
+			"having(.n > 40) | .[0:3] | .customer_id", "HAVING", 3},
+	} {
+		sink, err := th.QuerySLQ(payment+tc.query, nil)
+		if current {
+			require.NoError(t, err, tc.query)
+			require.Len(t, sink.Recs, tc.rows)
+			continue
+		}
+		var fe *driver.FeatureUnavailableError
+		require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier), tc.query)
+		require.ErrorAs(t, err, &fe, tc.query)
+		require.Equal(t, "SELECT aliases in "+tc.clause, fe.Feature)
+	}
+
+	for _, q := range []string{
+		".amount + .staff_id:k, count:n | group_by(_abs(.k))",
+		".customer_id, count:n | group_by(.customer_id) | having(_stddev(.n) > 40)",
+	} {
+		_, err := th.QuerySLQ(payment+q, nil)
+		require.Error(t, err, q)
+		if !current {
+			require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier), q)
+		}
+		var fe *driver.FeatureUnavailableError
+		require.NotErrorAs(t, err, &fe, q)
+	}
+}
+
+func TestOracleGroupAliasCharset(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora).Clone()
+	src.Handle = "@win1252"
+	u, err := url.Parse(src.Location)
+	require.NoError(t, err)
+	params := u.Query()
+	params.Set("CHARSET", "WE8MSWIN1252")
+	u.RawQuery = params.Encode()
+	src.Location = u.String()
+	th.Add(src)
+
+	// The prefix is 20 bytes shorter on the wire. Oracle's offset for
+	// MISSING lands on STAFF_ID in the UTF-8 SQL.
+	prefix := strings.Repeat("\u00c3\u00a9", 10)
+	q := src.Handle + `.payment | count:staff_id, "` + prefix + `":txt | group_by(.staff_id) | ` +
+		"having(.staff_id > 10 && .missing > 10)"
+	_, err = th.QuerySLQ(q, nil)
+	require.True(t, orshared.HasErrCode(err, orshared.ErrCodeInvalidIdentifier), "%v", err)
+	require.ErrorContains(t, err, "MISSING")
+	var fe *driver.FeatureUnavailableError
 	require.NotErrorAs(t, err, &fe)
 }
 

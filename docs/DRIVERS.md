@@ -563,10 +563,15 @@ These are optional, and only some drivers need them:
   feature is unavailable, return this error via `errz.Err`. Include the source handle, any known
   server version and the original error, if any. Use `errz.WithHuman` on the cause only for details
   safe to show to the user. Callers can test `errors.Is(err, errors.ErrUnsupported)` or inspect the
-  reason with `errors.As`. Oracle uses `Renderer.QueryError` to check the server version and the
-  position of an invalid identifier in rendered SLQ. The Oracle error code alone is ambiguous.
+  reason with `errors.As`. Use `ReasonDriver` for an operation the sq driver lacks and `ReasonDBMS`
+  for one the engine lacks. For `ReasonVersion`, `MinDBSemver` is inclusive and `MaxDBSemver` is
+  exclusive. Leave either bound empty if it doesn't apply. Oracle uses `Renderer.QueryError` to
+  check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
+  error code alone is ambiguous.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
+- **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.
+  Rendering aliases directly keeps quoted text and nested queries intact.
 - **`Renderer.FunctionResultKinds`**, with the `hints` argument of `SQLDriver.RecordMeta`: pins
   the result kind of an SLQ function whose SQL type the engine reports loosely
   ([#844](https://github.com/neilotoole/sq/issues/844),

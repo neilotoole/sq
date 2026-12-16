@@ -37,7 +37,7 @@ var oracleTableAliasASRE = regexp.MustCompile(
 
 // oracleSQL returns s with every double-quoted identifier uppercased inside the
 // quotes (matching drivers/oracle.enquoteOracle) and the AS keyword removed
-// from table-alias positions (matching drivers/oracle.preRenderOracle).
+// from table-alias positions (matching render.Renderer.OmitTableAliasAS).
 func oracleSQL(s string) string {
 	s = oracleDoubleQuotedRE.ReplaceAllStringFunc(s, func(m string) string {
 		inner := m[1 : len(m)-1]
