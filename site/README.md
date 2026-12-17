@@ -255,8 +255,10 @@ Regenerate them in the same PR as any change to a command's flags, usage or help
 
 The `gen:inspect-examples` script (`./examples/inspect/generate.sh`) regenerates the full
 `sq inspect` output files in `examples/inspect/`, which the `/docs/inspect/*` reference pages link
-to from each YAML example. It needs the sakiladb Postgres, MySQL, SQL Server and ClickHouse
-containers, and runs `sq` from `PATH`, or the binary named by `SQ`.
+to from each YAML example. It runs `sq` from `PATH` or the binary named by `SQ`. Start the
+sakiladb Postgres, MySQL and SQL Server containers first. The script uses Docker and `jq` to
+start its own ClickHouse container. It creates the time zone examples in that container and a
+temporary DuckDB file, then removes both.
 
 Regenerate them in the same PR as any change to what `sq inspect` outputs, then update any page
 snippet that no longer matches its file.

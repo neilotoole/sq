@@ -561,8 +561,7 @@ exactly one field.
 | `clause` | string | `with_time_zone` for `WITH TIME ZONE`, or `with_local_time_zone` for Oracle's `WITH LOCAL TIME ZONE`. |
 | `name`   | string | The zone argument of ClickHouse `DateTime` or `DateTime64`, with case preserved.                      |
 
-For example, a DuckDB `TIMESTAMPTZ` and a ClickHouse `DateTime64` with a named zone give
-these column fields.
+DuckDB reports the SQL clause for a `TIMESTAMPTZ` column.
 
 <!-- dprint-ignore -->
 ```yaml
@@ -572,6 +571,15 @@ these column fields.
   type_params:
     time_zone:
       clause: with_time_zone
+```
+
+See the [full DuckDB output](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-duck-payment.yaml).
+
+ClickHouse reports the zone name for a `DateTime64` column. The fractional-second precision
+stays alongside `time_zone`, even when it is zero.
+
+<!-- dprint-ignore -->
+```yaml
 - name: received_at
   base_type: DateTime64
   column_type: DateTime64(0, 'America/Denver')
@@ -580,6 +588,8 @@ these column fields.
     time_zone:
       name: America/Denver
 ```
+
+See the [full ClickHouse output](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_ch-events.yaml).
 
 The field describes the declaration. Postgres `timestamp(3) without time zone` reports only
 `datetime_precision: 3`. SQL Server `datetimeoffset` and MySQL `timestamp` also omit `time_zone`,
