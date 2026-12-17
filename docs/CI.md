@@ -345,6 +345,15 @@ using the fixture described in [SAKILA.md](./SAKILA.md#databricks).
   [`scripts/assert-go-test-leaves.sh`](../scripts/assert-go-test-leaves.sh) reads the
   `go test -json` output and fails unless named leaf tests pass. It prints only test names and
   actions, since test output can contain secrets.
+- **Failures:** the raw test output is never printed or uploaded. `dbxfixture failures` prints each
+  failed test's name, elapsed time and error text. If a test binary times out or exits early (for
+  example, on a panic in a goroutine), it also prints the tests that were still running, as
+  `UNFINISHED`. It redacts the token, the workspace host, the warehouse ID, and the workspace ID if
+  it's in the secret's path. In error text, it also redacts URLs and email addresses. It leaves out
+  all other output, such as log lines and panics. A failure after 10 to 15 seconds suggests a
+  stalled connection: `conn.open-timeout` defaults to 10 seconds, and the check for a stopped
+  warehouse that follows can take 5 more. The workspace's query history shows whether the test's
+  query was received.
 - **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, `sq`'s `databricks://` location
   (`databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`) with no query string, since the
   workflow appends `?catalog=`. The token is scoped to `sql` and `unity-catalog` only, so it
