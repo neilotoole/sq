@@ -47,9 +47,6 @@ const (
 var (
 	decimal = regexp.MustCompile(`^-*\d*\.?\d*$`)
 	percent = regexp.MustCompile(`^-*\d*\.?\d*$%$`)
-
-	// A cell containing only ANSI sequences and whitespace needs no padding.
-	blankColoredCell = regexp.MustCompile("^(?:" + ansi.String() + `[\s\p{Z}\v\x{85}]*)+$`)
 )
 
 // Border struct
@@ -484,11 +481,6 @@ func (t *Table) printRows(ctx context.Context) error {
 	return nil
 }
 
-func blankCell(text string) bool {
-	text = strings.TrimSpace(text)
-	return text == "" || (text[0] == '\x1b' && blankColoredCell.MatchString(text))
-}
-
 func (t *Table) printRow(columns [][]string, colKey int) {
 	// Get Maximum Height
 	max := t.rs[colKey]
@@ -502,14 +494,15 @@ func (t *Table) printRow(columns [][]string, colKey int) {
 		}
 	}
 
+	var styles []spaceStyle
+	if max > 1 && t.align == AlignLeft {
+		styles = make([]spaceStyle, len(columns))
+	}
 	for x := range max {
-		// Each physical line ends at its last nonblank cell. Earlier cells
-		// still need padding to keep the columns aligned.
 		total := len(columns)
+		var last string
 		if t.align == AlignLeft {
-			for total > 0 && blankCell(columns[total-1][x]) {
-				total--
-			}
+			total, last = lineEnd(columns, x, styles)
 		}
 
 		for y := range total {
@@ -527,12 +520,10 @@ func (t *Table) printRow(columns [][]string, colKey int) {
 			case AlignRight:
 				fmt.Fprintf(t.out, "%s", PadLeft(text, Space, t.cs[y]))
 			case AlignLeft:
-				cellContent := text
 				if y != total-1 {
-					cellContent = PadRight(text, Space, t.cs[y])
-					fmt.Fprintf(t.out, tran("%s  "), cellContent)
+					fmt.Fprintf(t.out, tran("%s  "), PadRight(text, Space, t.cs[y]))
 				} else {
-					fmt.Fprint(t.out, tran(strings.TrimRightFunc(cellContent, unicode.IsSpace)))
+					fmt.Fprint(t.out, tran(last))
 				}
 
 			default:
@@ -546,11 +537,8 @@ func (t *Table) printRow(columns [][]string, colKey int) {
 		// Trailing cells can change or reset the style of subsequent lines.
 		// Emit their ANSI sequences in order, without any spaces.
 		for _, col := range columns[total:] {
-			if !strings.Contains(col[x], "\x1b") {
-				continue
-			}
-			for _, seq := range ansi.FindAllString(col[x], -1) {
-				fmt.Fprint(t.out, seq)
+			if seqs := stripSpaces(col[x]); seqs != "" {
+				fmt.Fprint(t.out, seqs)
 			}
 		}
 		fmt.Fprintln(t.out)

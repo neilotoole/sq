@@ -16,6 +16,17 @@ import (
 	"github.com/neilotoole/sq/testh"
 )
 
+func renderRecords(t *testing.T, pr *output.Printing, meta record.Meta, recs []record.Record) string {
+	t.Helper()
+	var buf bytes.Buffer
+	w := tablew.NewRecordWriter(&buf, pr)
+	ctx := t.Context()
+	require.NoError(t, w.Open(ctx, meta))
+	require.NoError(t, w.WriteRecords(ctx, recs))
+	require.NoError(t, w.Close(ctx))
+	return buf.String()
+}
+
 func TestRecordWriter_TrailingSpaces(t *testing.T) {
 	meta := testh.NewRecordMeta(
 		[]string{"a", "b", "c"},
@@ -51,18 +62,12 @@ func TestRecordWriter_TrailingSpaces(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pr := output.NewPrinting()
 			pr.EnableColor(tc.color)
-			var buf bytes.Buffer
-			w := tablew.NewRecordWriter(&buf, pr)
-			ctx := t.Context()
-			require.NoError(t, w.Open(ctx, meta))
-			require.NoError(t, w.WriteRecords(ctx, recs))
-			require.NoError(t, w.Close(ctx))
-			got := buf.Bytes()
+			got := renderRecords(t, pr, meta, recs)
 			if tc.color {
-				require.Contains(t, buf.String(), "\x1b[")
-				got = colorz.Strip(got)
+				require.Contains(t, got, "\x1b[")
+				got = string(colorz.Strip([]byte(got)))
 			}
-			require.Equal(t, want, string(got))
+			require.Equal(t, want, got)
 		})
 	}
 }
@@ -89,13 +94,48 @@ func TestRecordWriter_TrailingANSI(t *testing.T) {
 		pr.String.Sprint("c") + "   " + pr.String.Sprint("value\n") + "\n" +
 		pr.String.Sprint("d") + pr.String.Sprint("") + "\n"
 
-	var buf bytes.Buffer
-	w := tablew.NewRecordWriter(&buf, pr)
-	ctx := t.Context()
-	require.NoError(t, w.Open(ctx, meta))
-	require.NoError(t, w.WriteRecords(ctx, recs))
-	require.NoError(t, w.Close(ctx))
-	require.Equal(t, want, buf.String())
+	require.Equal(t, want, renderRecords(t, pr, meta, recs))
+}
+
+func TestRecordWriter_StyledSpaces(t *testing.T) {
+	const (
+		swatch  = "\x1b[41m    \x1b[0m"
+		inverse = "\x1b[7m  \x1b[27m"
+		rgb     = "\x1b[48;2;0;7;49m   \x1b[49m"
+	)
+	meta := testh.NewRecordMeta([]string{"a", "b"}, []kind.Kind{kind.Text, kind.Text})
+	recs := []record.Record{
+		{"label  ", ""},
+		{"swatch", swatch},
+		{"inverse", inverse + "  "},
+		{"rgb", rgb},
+		{"text", "\x1b[31mred  \x1b[0m"},
+		{"block", "\x1b[41mA\n    \x1b[49m  "},
+		{"index", "\x1b[38;5;41mtext  \x1b[0m"},
+	}
+	for _, tc := range []struct {
+		name  string
+		color bool
+	}{
+		{"plain", false},
+		{"color", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := output.NewPrinting()
+			pr.EnableColor(tc.color)
+			pr.ShowHeader = false
+			s := pr.String.Sprint
+			want := s("label") + s("") + "\n" +
+				s("swatch") + "   " + s(swatch) + "\n" +
+				s("inverse") + "  " + s(inverse) + "\n" +
+				s("rgb") + "      " + s(rgb) + "\n" +
+				s("text") + "     " + s("\x1b[31mred\x1b[0m") + "\n" +
+				s("block") + "    " + s("\x1b[41mA\n"+"         "+"    \x1b[49m") + "\n" +
+				s("index") + "    " + s("\x1b[38;5;41mtext\x1b[0m") + "\n"
+
+			require.Equal(t, want, renderRecords(t, pr, meta, recs))
+		})
+	}
 }
 
 // TestRecordWriter_ZeroTime verifies that a zero time.Time renders as its
