@@ -32,12 +32,15 @@ On Windows, use Windows Subsystem for Linux (WSL) or the
 [dev container](../docs/DEVELOPER.md#dev-container). The lychee installer supports
 Linux and macOS only.
 
-From this directory (`site/`), use the **Makefile** (recommended) or Bun directly:
+From this directory (`site/`), use the **Makefile**:
 
 ```bash
 make deps
-# same as: bun install
 ```
+
+`make deps` checks for Bun 1.4 or later, then runs `bun install`. An older Bun can't read
+`bun.lock` and drops the `overrides` in `package.json`, so check your version before running
+`bun install` directly.
 
 ### 3. Make changes and test locally
 

@@ -79,22 +79,36 @@ check_header:
 	@$(LOGGER) log_info "Checking required dependencies"
 	@echo ""
 
-# Check that Bun is installed, at BUN_MIN_VERSION or later. Bun doesn't enforce the "engines"
-# entry in package.json, and an older Bun can't read bun.lock: it re-resolves without the
-# lockfile and drops the nested overrides.
-BUN_MIN_VERSION := 1.4
+# Check if Bun is installed
 check_bun:
 	@if command -v bun >/dev/null 2>&1; then \
 		BUN_VERSION=$$(bun --version); \
-		if ! ./scripts/check-min-version.sh "$$BUN_VERSION" "$(BUN_MIN_VERSION)"; then \
-			$(LOGGER) log_error "Bun $$BUN_VERSION is installed, but the site requires Bun $(BUN_MIN_VERSION) or later."; \
-			exit 1; \
-		fi; \
 		$(LOGGER) log_info_dim "Bun $$BUN_VERSION is installed."; \
 	else \
 		$(LOGGER) log_error "Bun is not installed. Install: curl -fsSL https://bun.sh/install | bash"; \
 		exit 1; \
 	fi
+
+# Check that the host's Bun is BUN_MIN_VERSION or later, for targets that install with it.
+# Bun doesn't enforce the "engines" entry in package.json, and an older Bun can't read bun.lock:
+# it ignores the lockfile, re-resolves, and drops the nested overrides. The Docker targets use
+# check_bun instead, because the image installs with its own Bun.
+BUN_MIN_VERSION := 1.4
+.PHONY: check_bun_version
+check_bun_version:
+	@if ! command -v bun >/dev/null 2>&1; then \
+		$(LOGGER) log_error "Bun is not installed. Install: curl -fsSL https://bun.sh/install | bash"; \
+		exit 1; \
+	fi; \
+	if ! BUN_VERSION=$$(bun --version); then \
+		$(LOGGER) log_error "bun --version failed."; \
+		exit 1; \
+	fi; \
+	if ! ./scripts/check-min-version.sh "$$BUN_VERSION" "$(BUN_MIN_VERSION)"; then \
+		$(LOGGER) log_error "Bun $$BUN_VERSION is installed, but the site requires Bun $(BUN_MIN_VERSION) or later."; \
+		exit 1; \
+	fi; \
+	$(LOGGER) log_info_dim "Bun $$BUN_VERSION is installed."
 
 # Check if Hugo is installed (via node_modules or system)
 check_hugo:

@@ -21,10 +21,8 @@ for the `sq` CLI tool, uses the Doks theme and Bun tooling, and is deployed on N
 ### Local Development
 
 ```bash
-# Install dependencies (includes Hugo via hugo-installer)
+# Install dependencies (includes Hugo via hugo-installer). Checks for Bun 1.4+ first.
 make deps
-# or
-bun install
 
 # Start local dev server at http://localhost:1313
 # Note: May take 1+ minute to start, be patient
@@ -305,8 +303,9 @@ Important note for readers.
 
 - **Hugo version:** Extended version required (specified in package.json otherDependencies)
 - **Bun version:** Requires Bun 1.4+. Bun 1.4 writes a `bun.lock` format that earlier versions
-  can't read; an older Bun re-resolves without it and drops the nested `overrides`. Bun doesn't
-  enforce `engines` in `package.json`, so `make deps` and `make deps-links` check the version.
+  can't read; an older Bun ignores the lockfile, re-resolves, and drops the nested `overrides`.
+  Bun doesn't enforce `engines` in `package.json`, so `make deps`, `make deps-links` and
+  `make check` check the version.
 - **Build time:** Initial local server start can take 1+ minute
 - **Command help:** The `gen:cmd-help` script requires the `sq` CLI installed locally
 - **Module cache:** Run `bun install` if Hugo module issues occur
