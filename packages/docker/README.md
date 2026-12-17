@@ -1,23 +1,24 @@
-# `sq` Docker image
+# `sq` Docker images
 
 The `sq` Docker image is based on Alpine Linux.
 
-The image is published to both
+Both variants are published to
 [GitHub Container Registry](https://github.com/neilotoole/sq/pkgs/container/sq)
 (`ghcr.io/neilotoole/sq`) and [Docker Hub](https://hub.docker.com/r/neilotoole/sq)
-(`neilotoole/sq`). The two are the same multi-arch image (amd64 and arm64),
-cosign-signed, carrying SLSA build provenance and an SPDX SBOM.
+(`neilotoole/sq`). Each variant supports amd64 and arm64, is cosign-signed,
+and has SLSA build provenance and a separate SPDX SBOM for each architecture.
+
+| Variant | Version tag example | Latest verified release |
+| ------- | ------------------- | ----------------------- |
+| Slim    | `v0.57.0`           | `latest`                |
+| Full    | `v0.57.0-full`      | `full`                  |
 
 ## Included tools
 
-| Purpose          | Tools                                                                                                                    |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Data wrangling   | `sq`, `jq`, Mike Farah's `yq`                                                                                            |
-| Database clients | `sqlite3`, `psql`, MySQL/MariaDB client, SQL Server tools (`sqlcmd`, `bcp`), `duckdb`, `clickhouse-client`, `databricks` |
-| File transfers   | `curl`, `wget`                                                                                                           |
-| Shells           | Bash and Zsh with Oh My Zsh                                                                                              |
-| Editors          | Vim, Nano                                                                                                                |
-| Utilities        | Git, GnuPG, GNU coreutils                                                                                                |
+| Variant | Included tools                                                                                                                                |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Slim    | `sq` with all its drivers, `jq`, `yq`, `sqlite3`, Bash, Zsh with Oh My Zsh, Nano, BusyBox `vi`, Git, GnuPG, `curl`, `wget`, and GNU coreutils |
+| Full    | Everything in slim, plus Vim, `psql`, the MySQL/MariaDB client, `sqlcmd`, `bcp`, `duckdb`, `clickhouse-client`, and `databricks`              |
 
 Both Bash and Zsh have tab completion for `sq`.
 
@@ -28,6 +29,9 @@ Both Bash and Zsh have tab completion for `sq`.
 ```shell
 # Shell into a one-time container.
 $ docker run -it ghcr.io/neilotoole/sq zsh
+
+# Use the additional clients in the full image.
+$ docker run -it ghcr.io/neilotoole/sq:full zsh
 
 # Start container named "sq-shell" detached (in the background).
 $ docker run -d --name sq-shell ghcr.io/neilotoole/sq
@@ -55,8 +59,8 @@ sq inspect --yaml @sakila | yq '.tables[].name'
 
 ### Query files with `duckdb`
 
-The image includes the [DuckDB CLI for Alpine](https://duckdb.org/docs/stable/dev/building/linux)
-on amd64 and arm64. From a shell in the image, open a database or query a Parquet file.
+The full image includes the [DuckDB CLI for Alpine](https://duckdb.org/docs/stable/dev/building/linux)
+on amd64 and arm64. From a shell in the full image, open a database or query a Parquet file.
 
 ```shell
 duckdb -readonly data.duckdb
@@ -78,6 +82,10 @@ The bundled amd64 client requires x86-64-v3, including AVX2. The bundled arm64
 client needs a newer CPU than ARMv8.0 cores such as the Cortex-A72 in a Raspberry
 Pi 4. On older hosts or VMs without the required CPU features, use a compatible
 ClickHouse client build or query ClickHouse through `sq`.
+
+The full image also includes MariaDB Connector/C as part of ClickHouse.
+See [the source notice](./clickhouse-sources.md) for the license and for
+downloading the corresponding source and build instructions from either registry.
 
 ### List Databricks SQL warehouses
 

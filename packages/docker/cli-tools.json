@@ -1,4 +1,11 @@
 {
+  "yq": {
+    "version": "4.54.1-r1",
+    "sha256": {
+      "amd64": "5cee3afc3b36d3ada92d9420117b3c9f87f2aaebff76a44581dbfc026dae0aaf",
+      "arm64": "7b9247504a55007b95e9522718f2e95e0443d6f9411e20c157e86e2e4e5166bb"
+    }
+  },
   "duckdb": {
     "version": "2.0.1",
     "sha256": {
@@ -15,6 +22,8 @@
   },
   "clickhouse": {
     "version": "26.11.21.36",
+    "revision": "cdf307afdd103888017b98e9a287c81f5a48f838",
+    "mariadb_revision": "b3c09ab333c2ef9277291e721871a2bafca6e8bf",
     "sha512": {
       "amd64": "bc7c217ed756031a99d6c50314e060f9f5632de654db7c8166385fc865d37b358fe229510808e2b5270a8dc5f46c5ef8e98fb9a17b39143abe6be952665a8a1a",
       "arm64": "832cf7e134a73362ccd8477a1f00055f030a017df894d2adfc7922ae497e986763241918a9f34e9992becc925953e0ccb0078127133245c18c4c8f1f436d270c"

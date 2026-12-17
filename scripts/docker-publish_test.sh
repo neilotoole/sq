@@ -77,6 +77,7 @@ cat >"$tmp/bin/goreleaser" <<STUB
 #!/usr/bin/env bash
 tmp="$tmp"
 echo "\$* ENV SQ_DOCKER_IMAGE=\${SQ_DOCKER_IMAGE-} GORELEASER_CURRENT_TAG=\${GORELEASER_CURRENT_TAG-}" >>"\$tmp/calls.goreleaser"
+echo "\${SQ_DOCKER_TAG-} \${SQ_DOCKER_VARIANT-}" >>"\$tmp/calls.variant"
 n=\$(wc -l <"\$tmp/calls.goreleaser" | tr -d ' ')
 if [ ! -f "\$tmp/gr.\$n" ]; then
   echo "stub goreleaser: no behavior for call \$n" >&2
@@ -587,6 +588,50 @@ test_reuse_label_version_mismatch() {
   reuse_run --tag v0.57.0
   assert_eq 1 "$rc" "version mismatch: exit"
   assert_eq 0 "$(call_count gh)" "version mismatch: gh calls"
+}
+
+test_publish_full_uses_release_and_image_tags() {
+  reset
+  queue regctl regctl-head-missing-ghcr.txt
+  gr_ok 1 "$aaa"
+  queue_text regctl 0 "$aaa"
+  run_script publish --image "$img" --tag v0.57.0-full \
+    --commit d538255aedd1965497f4e43f84abe6905a79eabb \
+    --signer-workflow neilotoole/sq/.github/workflows/main.yml
+  assert_eq 0 "$rc" "full build: exit"
+  assert_eq "v0.57.0-full full" "$(cat "$tmp/calls.variant")" "full build: target"
+  grep -q 'GORELEASER_CURRENT_TAG=v0.57.0$' "$tmp/calls.goreleaser" ||
+    fail "full build did not use the bare release tag"
+}
+
+test_reuse_full_checks_variant_and_provenance() {
+  reset
+  queue_text regctl 0 'd538255aedd1965497f4e43f84abe6905a79eabb 0.56.0 slim'
+  reuse_run --tag v0.56.0-full
+  assert_eq 1 "$rc" "full reuse with slim label: exit"
+  assert_eq 0 "$(call_count gh)" "full reuse with slim label: gh calls"
+  reset
+  queue_text regctl 0 'd538255aedd1965497f4e43f84abe6905a79eabb 0.56.0 full'
+  queue gh gh-verify-pass.txt
+  reuse_run --tag v0.56.0-full
+  assert_eq 0 "$rc" "full reuse: exit"
+  grep -q -- '--source-ref refs/tags/v0.56.0 ' "$tmp/calls.gh" ||
+    fail "full reuse did not verify the bare release ref"
+}
+
+test_full_promotion_leaves_latest_alone() {
+  reset
+  printf 'v0.56.0\nv0.57.0\n' > "$tmp/tags"
+  queue regctl regctl-head-missing-ghcr.txt
+  queue_text regctl 0 ""
+  queue_text regctl 0 "$aaa"
+  run_script promote-latest --image "$img" --tag v0.57.0-full --digest "$aaa" --tags-file "$tmp/tags"
+  assert_eq 0 "$rc" "full promotion: exit"
+  assert_eq promoted "$(cat "$tmp/out")" "full promotion: stdout"
+  grep -q "${img}:full " "$tmp/calls.regctl" || fail "full promotion did not target :full"
+  if grep -q "${img}:latest " "$tmp/calls.regctl"; then
+    fail "full promotion touched :latest"
+  fi
 }
 
 test_reuse_policy_failures() {
@@ -1118,6 +1163,9 @@ tests=(
   test_reuse_rejects_malformed_digest
   test_reuse_label_revision_mismatch
   test_reuse_label_version_mismatch
+  test_publish_full_uses_release_and_image_tags
+  test_reuse_full_checks_variant_and_provenance
+  test_full_promotion_leaves_latest_alone
   test_reuse_policy_failures
   test_reuse_policy_ref
   test_reuse_policy_workflow

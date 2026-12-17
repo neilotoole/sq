@@ -416,42 +416,42 @@ older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`                              | `AUR_PRIVATE_KEY`                                                           |
 | `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish`, `docker-publish-hub` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
 
-`docker-publish` builds one multi-platform index of `linux/amd64` and `linux/arm64` and pushes it
-to `ghcr.io/neilotoole/sq:<tag>`, with no per-architecture tags and no buildx attestation
-manifests. It signs the index with keyless cosign (hence `id-token: write`), attests SLSA build
-provenance and an SPDX SBOM against its digest (hence `attestations: write`), verifies them with
-`gh attestation verify` and `cosign verify`, and only then promotes `latest`. It holds no Docker
-Hub credentials. `docker-publish-hub`, the only job that does, copies the image by digest to
-`docker.io/neilotoole/sq:<tag>`, so both registries serve the same index digest, then signs,
-attests, verifies and promotes `latest` the same way. Each job has its own global concurrency
-group, so overlapping releases write to a registry one at a time.
+On a release tag such as `v0.57.0`, `docker-publish` builds two multi-platform
+indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.
+The slim variant uses `v0.57.0` and `latest`. The full variant uses `v0.57.0-full`
+and `full`. Each release leg signs the index with keyless cosign, attests SLSA build
+provenance against the index, and scans each platform digest with Syft. It attests
+each platform's SPDX SBOM to that platform digest. `docker-publish-hub` copies both
+indexes by digest to `docker.io/neilotoole/sq`, signs them, and attests the same
+platform SBOMs. Only the Docker Hub job holds Docker Hub credentials.
 
-All registry reads and writes go through
-[`scripts/docker-publish.sh`](../scripts/docker-publish.sh), which fails closed:
+Each registry serializes updates to the floating tag for a variant.
+[`scripts/docker-publish.sh`](../scripts/docker-publish.sh) enforces these rules:
 
-- A version tag is built or copied only when a lookup confirms it's missing, and is never
-  overwritten. A rerun reuses an existing tag that is this release's image, and fails on one that
-  isn't.
-- `latest` moves only after that registry's verification passes, only for the highest `vX.Y.Z`
-  tag, and only if the registry's current `latest` isn't newer, so a rerun of an older release
-  can't roll it back. A failed lookup or an unreadable current `latest` leaves it alone and
-  fails the step.
-- The version tag is public as soon as the push completes, before verification. `latest` has no
-  such window.
+- A version tag is built or copied only when a lookup confirms it is missing.
+  Reruns reuse the image for that release and variant. Conflicting tags fail the job.
+- `latest` and `full` move only after verification, only for the highest `vX.Y.Z`
+  Git tag, and only if the current floating tag is absent or points at an image
+  of that release or an older one.
+- Version tags become public when pushed. Floating tags move after verification.
 
-These guarantees hold for tags cut after the move to `dockers_v2`; rerunning an older tag runs
-that tag's own, older workflow.
+ClickHouse's `<release>-full-source` companion is required on each registry before
+publishing the corresponding full image there. It contains the tagged ClickHouse
+source, its pinned submodules, and instructions for rebuilding with the MariaDB
+connector. Keep each source tag available while its full image is available.
+Use the [source notice](../packages/docker/clickhouse-sources.md) to locate it.
 
-The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downloads archives
-using the versions and checksums in [`cli-tools.json`](../packages/docker/cli-tools.json).
-The release job uses the same pins to add the standalone ClickHouse and DuckDB packages to the
-SPDX SBOM before attesting it. The Docker build compares the DuckDB version reported by `sq`
-with the standalone CLI on each architecture and fails if they differ. The release canary
-checks file compatibility separately.
+The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downloads
+full-image archives using the versions and checksums in
+[`cli-tools.json`](../packages/docker/cli-tools.json). The release job uses the
+same pins to add the standalone ClickHouse and DuckDB packages to the full
+platform SBOMs before attesting them. The full build compares the DuckDB version
+reported by `sq` with the standalone CLI. The release canary checks file compatibility.
 
-PR lint checks the DuckDB CLI pin against the engine version encoded in `go.mod`. When updating
-`duckdb-go`, including in a Dependabot PR, update the Docker CLI archive pins and notices in
-the same PR if the engine version changes.
+PR lint uses `go list -m` to compare the Docker DuckDB pin with the selected Go
+wrapper and both Linux engine modules. When updating a DuckDB dependency,
+including in a Dependabot PR, update the CLI archive pins and notices if the
+engine version changes.
 
 When changing an archive pin, use the tagged GitHub release digests for Databricks and DuckDB
 or the upstream SHA-512 files for ClickHouse. Refresh the versioned [notices](../packages/docker/licenses/)
@@ -461,9 +461,12 @@ runtime license texts, and embedded asset licenses. For DuckDB, review the tagge
 licenses, the bundled extensions, and their data licenses. The build requires a notice file
 matching each selected version.
 
-The image uses Alpine's `yq-go` package and requires a notice file matching its installed
-package revision. When Alpine updates the APK, use `go version -m` on the new `yq` executables
-from both architectures to refresh the module and Go runtime notices.
+Both variants install Alpine's signed `yq-go` APK from the
+[checked-in mirror](../packages/docker/apk/). Update both APKs and their SHA-256
+pins together. Use `go version -m` on the new executables from both architectures
+to refresh the module and Go runtime notices for that package revision. When
+bumping ClickHouse, update its source and connector revisions as well as the
+binary versions and SHA-512 pins.
 
 ### `test-install`, the post-publish canary
 
@@ -472,8 +475,9 @@ from each channel (the Docker image from both registries; `install.sh` on Ubuntu
 Alpine, Arch via pacman and yay, Void Linux and Nix; Windows Scoop) and checks that `sq version`
 reports the tag. The `install.sh` jobs run the copy attached to the tag's release (see
 [`install.sh`](./RELEASING.md#installsh)). The Docker legs run on native amd64 and arm64 runners
-and also check that `sqlcmd`, `clickhouse-client`, and `databricks` start, `yq` parses YAML, and the
-DuckDB CLI can read a database that `sq` creates. Void, Nix and Scoop only check that `sq` runs,
+and check both variants. They verify `yq` and `sqlite3` in each, and check
+that the full image's clients start and its DuckDB CLI can read a database that
+`sq` creates. Void, Nix and Scoop only check that `sq` runs,
 since their packages are updated by others after a release. Homebrew (a homebrew-core formula)
 and the deprecated `neilotoole/sq` Scoop bucket aren't tested.
 

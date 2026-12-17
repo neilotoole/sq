@@ -48,15 +48,21 @@ jobs:
       matrix:
         registry: ${{ fromJSON(inputs.registry != '' && format('["{0}"]', inputs.registry) || '["ghcr.io","docker.io"]') }}
         runner: [ubuntu-latest, ubuntu-24.04-arm]
+        variant: [slim, full]
     steps:
       - name: Test Docker image
         shell: bash
         env:
           REF_NAME: ${{ github.ref_name }}
           REGISTRY: ${{ matrix.registry }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           set -euo pipefail
-          image="${REGISTRY}/neilotoole/sq:${REF_NAME}"
+          tag="$REF_NAME"
+          if [ "$VARIANT" = full ]; then
+            tag="$tag-full"
+          fi
+          image="${REGISTRY}/neilotoole/sq:$tag"
           # Pull explicitly so a missing/unpullable image fails here clearly.
           docker pull "$image"
           # entrypoint.sh exec's its args, so pass the full `sq version` command.
@@ -66,17 +72,28 @@ jobs:
             exit 1
           fi
           echo "OK: Docker image $image reports $got"
-          # The image also ships Microsoft's SQL Server tools, installed by
-          # packages/docker/alpine-mssql-tools-install.sh. Check that sqlcmd
-          # is present and runs. Quote '-?' so the shell doesn't glob it.
-          docker run --rm "$image" sqlcmd '-?' > /dev/null
-          echo "OK: Docker image $image runs sqlcmd"
           yaml_name="$(printf 'name: sq\n' | docker run --rm -i "$image" yq -er '.name')"
           if [ "$yaml_name" != sq ]; then
             echo "Expected yq to extract sq from YAML but got: $yaml_name"
             exit 1
           fi
           echo "OK: Docker image $image runs yq"
+          [ "$(docker run --rm "$image" sqlite3 :memory: 'SELECT 42')" = 42 ]
+          if [ "$VARIANT" = slim ]; then
+            docker run --rm --network none "$image" sh -ec '
+              for tool in vim psql mysql sqlcmd duckdb clickhouse-client databricks; do
+                if command -v "$tool"; then
+                  echo "Unexpected tool in slim image: $tool" >&2
+                  exit 1
+                fi
+              done
+            '
+            exit 0
+          fi
+          docker run --rm "$image" sqlcmd '-?' > /dev/null
+          docker run --rm "$image" vim --version > /dev/null
+          docker run --rm "$image" psql --version
+          docker run --rm "$image" mysql --version
           docker run --rm --network none "$image" sh -ec '
             sq add --handle @smoke duckdb:///tmp/smoke.duckdb
             sq sql --src @smoke "CREATE TABLE smoke AS SELECT 42 AS n"

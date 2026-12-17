@@ -1,10 +1,20 @@
-# duckdb-go encodes the engine version as v2.MMmmPP.x.
-($go_mod | capture("(?m)^[ \\t]*(?:require[ \\t]+)?github\\.com/duckdb/duckdb-go/v2[ \\t]+v2\\.(?<engine>[0-9]+)\\.[0-9]+[ \\t]*(?://[^\\n]*)?$").engine
-    // error("Unable to read the DuckDB engine version from go.mod")) as $encoded
-| ($encoded | tonumber) as $number
-| "\(($number / 10000) | floor).\((($number / 100) | floor) % 100).\($number % 100)" as $engine
-| if .duckdb.version == $engine then
-    "DuckDB CLI pin matches the embedded engine version \($engine)"
+# Read the versions selected by go list -m, including both Linux static engines.
+def engine($path; $prefix):
+    (map(select(.Path == $path)) | first // error("Missing module \($path)")) as $module
+    | if $module.Replace then error("Cannot verify replacement module for \($path)") else $module end
+    | (.Version | capture("^v\($prefix)[.](?<engine>[0-9]+)[.][0-9]+$").engine
+        // error("Unexpected version for \($path): \($module.Version)"))
+    | tonumber
+    | "\((. / 10000) | floor).\(((. / 100) | floor) % 100).\(. % 100)";
+
+$pins[0].duckdb.version as $pin
+| [
+    engine("github.com/duckdb/duckdb-go/v2"; "2"),
+    engine("go.duckdb.org/libduckdb/linux-amd64"; "0"),
+    engine("go.duckdb.org/libduckdb/linux-arm64"; "0")
+  ] as $engines
+| if all($engines[]; . == $pin) then
+    "DuckDB CLI and both Linux engines match version \($pin)"
   else
-    error("go.mod embeds DuckDB \($engine), but the Docker CLI is pinned to \(.duckdb.version)")
+    error("DuckDB CLI \($pin) disagrees with the wrapper, linux-amd64, or linux-arm64 versions \($engines)")
   end

@@ -117,23 +117,26 @@ resolve_once() {
 # and version labels of REF's linux/amd64 image config. Returns 1 on error or
 # if either label is empty.
 read_labels() {
-  local ref="$1" out rc=0 revision version err
+  local ref="$1" out rc=0 revision version variant err
   err="$(mktemp)"
   out="$("$REGCTL" image config --platform linux/amd64 "$ref" \
-    --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}}' 2>"$err")" || rc=$?
+    --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.version"}} {{with index .Config.Labels "io.sq.variant"}}{{.}}{{end}}' 2>"$err")" || rc=$?
   if [ "$rc" -ne 0 ]; then
     log "reading labels of $ref failed (exit $rc): $out$(cat "$err")"
     rm -f "$err"
     return 1
   fi
   rm -f "$err"
-  read -r revision version <<<"$out" || true
+  read -r revision version variant <<<"$out" || true
   if [ -z "$revision" ] || [ -z "$version" ]; then
     log "labels of $ref are missing or empty: [$out]"
     return 1
   fi
   echo "revision=$revision"
   echo "version=$version"
+  if [ -n "$variant" ]; then
+    echo "variant=$variant"
+  fi
 }
 
 # parse_flags FLAG...: sets F_IMAGE, F_TAG, F_COMMIT, F_SIGNER, F_SOURCE_REF,
@@ -159,7 +162,7 @@ parse_flags() {
     esac
     shift 2
   done
-  [ -z "$F_SOURCE_REF" ] && F_SOURCE_REF="refs/tags/$F_TAG"
+  [ -z "$F_SOURCE_REF" ] && F_SOURCE_REF="refs/tags/${F_TAG%-full}"
   return 0
 }
 
@@ -206,7 +209,7 @@ confirm_digest() {
 # policy failure and error aren't distinguished since both stop.
 run_reuse_check() {
   local image="$1" tag="$2" digest="$3" commit="$4" signer="$5" source_ref="$6"
-  local labels revision version out rc=0
+  local labels revision version variant expected_version out rc=0
   if [ -z "${GH_TOKEN:-}" ]; then
     log "reuse-check requires GH_TOKEN"
     return 1
@@ -218,8 +221,17 @@ run_reuse_check() {
     log "$image@$digest has revision label $revision, want $commit"
     return 1
   fi
-  if [ "$version" != "${tag#v}" ]; then
-    log "$image@$digest has version label $version, want ${tag#v}"
+  expected_version="${tag#v}"
+  expected_version="${expected_version%-full}"
+  if [ "$version" != "$expected_version" ]; then
+    log "$image@$digest has version label $version, want $expected_version"
+    return 1
+  fi
+  variant="$(sed -n 's/^variant=//p' <<<"$labels")"
+  if [[ "$tag" == *-full ]]; then
+    [ "$variant" = full ] || { log "$image@$digest lacks the full variant label"; return 1; }
+  elif [ -n "$variant" ] && [ "$variant" != slim ]; then
+    log "$image@$digest is labeled $variant, want slim"
     return 1
   fi
   out="$("$GH" attestation verify "oci://$image@$digest" \
@@ -279,7 +291,8 @@ cmd_publish() {
     usage
   fi
   [ -z "$F_DIGEST" ] || usage
-  local ref="$F_IMAGE:$F_TAG" attempts="$DOCKER_PUBLISH_ATTEMPTS" n res digest
+  local ref="$F_IMAGE:$F_TAG" attempts="$DOCKER_PUBLISH_ATTEMPTS" n res digest variant=slim
+  [[ "$F_TAG" == *-full ]] && variant=full
   for ((n = 1; n <= attempts; n++)); do
     if ! res="$(resolve_once "$ref")"; then
       [ "$n" -lt "$attempts" ] && backoff "$n"
@@ -292,7 +305,8 @@ cmd_publish() {
       return 0
     fi
     # Confirmed missing: build and push.
-    if SQ_DOCKER_IMAGE="$F_IMAGE" GORELEASER_CURRENT_TAG="$F_TAG" \
+    if SQ_DOCKER_IMAGE="$F_IMAGE" SQ_DOCKER_TAG="$F_TAG" SQ_DOCKER_VARIANT="$variant" \
+      GORELEASER_CURRENT_TAG="${F_TAG%-full}" \
       "$GORELEASER" release --clean -f .goreleaser-docker.yml >&2; then
       digest="$(artifact_digest)" || return 1
       confirm_digest "$ref" "$digest" $((attempts - n)) || return 1
@@ -363,6 +377,10 @@ release_tags() {
 promote_once() {
   local image="$1" tag="$2" digest="$3" tags_file="$4" left="$5"
   local tags top res cur labels version ref="$1:latest"
+  if [[ "$tag" == *-full ]]; then
+    ref="$image:full"
+    tag="${tag%-full}"
+  fi
   if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     echo "skipped: not a release tag"
     return 0
@@ -395,7 +413,7 @@ promote_once() {
       return 1
     fi
     if [ "$(printf '%s\n%s\n' "$version" "${tag#v}" | sort -V | tail -n 1)" != "${tag#v}" ]; then
-      echo "skipped: registry latest is newer"
+      echo "skipped: registry ${ref##*:} is newer"
       return 0
     fi
   fi
@@ -426,7 +444,7 @@ cmd_promote_latest() {
     esac
     [ "$n" -lt "$attempts" ] && backoff "$n"
   done
-  log "giving up on $F_IMAGE:latest after $attempts attempt(s)"
+  log "giving up promoting $F_IMAGE:$F_TAG after $attempts attempt(s)"
   return 1
 }
 

@@ -11,11 +11,6 @@ packaging_dir=$(cd "$(dirname "$0")" && pwd)
 pins="$packaging_dir/cli-tools.json"
 licenses="$packaging_dir/licenses"
 
-# Install the notices for the exact yq-go package selected by Alpine.
-yq_package=$(apk info --installed --verbose yq-go)
-install -Dm644 "$licenses/yq-go.txt" /usr/share/licenses/yq-go/LICENSE
-install -m644 "$licenses/$yq_package.NOTICES.txt" /usr/share/licenses/yq-go/THIRD-PARTY-NOTICES
-
 download_verified() {
     url=$1
     archive=$2
@@ -64,3 +59,5 @@ mv "$clickhouse_package/usr/bin/clickhouse" /usr/local/bin/clickhouse
 ln -s clickhouse /usr/local/bin/clickhouse-client
 install -Dm644 "$clickhouse_docs/LICENSE" /usr/share/licenses/clickhouse/LICENSE
 install -m644 "$clickhouse_docs/AUTHORS" /usr/share/licenses/clickhouse/AUTHORS
+install -m644 "$licenses/clickhouse-mariadb-LGPL-2.1.txt" /usr/share/licenses/clickhouse/MariaDB-COPYING.LIB
+install -m644 "$packaging_dir/clickhouse-sources.md" /usr/share/licenses/clickhouse/SOURCE.md

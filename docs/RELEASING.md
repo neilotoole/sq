@@ -257,13 +257,14 @@ starts doing prereleases, rework CI for them first, in its own issue and PR.
 
 ### Docker images
 
-The image and its `latest` handling are described in [`CI.md`](./CI.md#channels). If a release
+The slim and full images and their floating tags (`latest` and `full`) are
+described in [`CI.md`](./CI.md#channels). If a release
 fails:
 
 - **Rerun the failed jobs** for a transient failure (a registry timeout, a rate limit). A rerun
   resumes where the job stopped, and reuses a version tag that already holds this release's
   image rather than rebuilding it. A Docker Hub failure reruns `docker-publish-hub` alone. Until
-  it succeeds, `latest` on ghcr.io and Docker Hub can differ.
+  it succeeds, `latest` and `full` on ghcr.io and Docker Hub can differ.
 - **Cut a patch release** if the failure persists, or if the image under a version tag is wrong.
   A published version tag is never repaired in place.
 

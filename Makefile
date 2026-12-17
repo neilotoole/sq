@@ -199,6 +199,7 @@ lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
 	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/test-install-sh.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/fuzz.sh scripts/repology-check.sh scripts/repology-check_test.sh scripts/assert-go-test-leaves.sh scripts/assert-go-test-leaves_test.sh
 	@shellcheck packages/docker/alpine-cli-tools-install.sh packages/docker/check-duckdb.sh scripts/docker-sbom_test.sh
+	@shellcheck packages/docker/alpine-yq-install.sh packages/docker/configure-oh-my-zsh.sh packages/docker/build-clickhouse-from-source.sh scripts/check-duckdb-pin.sh scripts/publish-clickhouse-source.sh scripts/verify-docker-release.sh
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh
@@ -206,7 +207,7 @@ lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
 	@bash scripts/docker-sbom_test.sh
 	@bash scripts/repology-check_test.sh
 	@bash scripts/assert-go-test-leaves_test.sh
-	@jq -er --rawfile go_mod go.mod -f scripts/check-duckdb-pin.jq packages/docker/cli-tools.json
+	@bash scripts/check-duckdb-pin.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
 	@# Static analysis for site JS (replaces eslint).
