@@ -438,7 +438,9 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				tc.beforeRun(tc, th, qc)
 			}
 
-			gotRes, gotErr := libsq.SLQ2SQL(th.Context, qc, in)
+			// Rendering may add setup and cleanup statements to its context.
+			renderQC := *qc
+			gotRes, gotErr := libsq.SLQ2SQL(th.Context, &renderQC, in)
 			if tc.wantErr || tc.wantErrContains != "" {
 				require.Error(t, gotErr)
 				if tc.wantErrContains != "" {
