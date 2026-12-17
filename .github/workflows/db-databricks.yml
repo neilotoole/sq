@@ -133,8 +133,10 @@ jobs:
           BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
         run: |
           # The shared suites run against the workspace too. test.json holds
-          # test output, so it is never printed or uploaded: only test names
-          # and actions are. The -timeout is about twice the first CI run's
+          # test output, so it is never printed or uploaded as is: dbxfixture
+          # prints each failed test's name, time and error text, with the
+          # token, host, warehouse ID and URLs redacted, and no other output
+          # (gh #1992). The -timeout is about twice the first CI run's
           # test time (about 5 minutes, build included). The step timeout
           # covers the compile and catalog build plus the test timeout.
           set +e
@@ -142,7 +144,7 @@ jobs:
             ./drivers/databricks/... ./libsq/... ./cli/... > test.json
           rc=$?
           set -e
-          jq -R -r 'fromjson? // empty | select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' test.json || true
+          "$RUNNER_TEMP/dbxfixture" failures test.json || true
           # A parent passes when all its children skip, so also require
           # named leaves to have passed.
           arc=0
