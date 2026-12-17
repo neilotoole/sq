@@ -59,10 +59,13 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 - ☢️ **SQLite database creation** ([#1560], [#1599]). Read-only commands now fail if the database file is missing. This includes the schema check for `--src.schema`, even on a write. Create the file first with [`sq add`](https://sq.io/docs/cmd/add). A query that fails before returning its first row no longer creates a separate SQLite or DuckDB destination file with `--insert`.
 - **Errors and cancellation** ([#1636], [#1643], [#1830]). Text output shows the first SLQ syntax error by default. JSON still lists them all. Each process uses its own temporary directory. SIGTERM now cancels the command, cleans up temporary files and exits 1, like Ctrl-C.
   - Fixed cleanup after failed cross-source joins on Windows and failed or canceled Excel imports ([#1463], [#1506]). Closing a pipe early, as with `head`, now cleans up temporary files without changing `sq`'s exit status.
+- ☢️ **[Docker images](https://sq.io/docs/install#docker)** ([#1986], [#1987]). The `:latest` and version tags (e.g. `:v0.57.0`) now pull the **slim** image. Both slim and full images include all `sq` drivers, `jq`, `yq` and `sqlite3`.
+  - If you rely on Vim, `psql`, the MySQL/MariaDB client, `sqlcmd` or `bcp`, switch to the **full** image (`:full` or `:v0.57.0-full`). It also includes new DuckDB, ClickHouse and Databricks clients.
+  - Both variants use Alpine 3.24 and are available on Docker Hub and GHCR. Per-architecture tags are gone.
+  - The MariaDB client now supports MySQL 8 and later. It requires TLS and verifies server certificates by default.
 - **Installation and distribution** ([#1442], [#1446], [#1457], [#1459]).
   - [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the latest release's installer. Fixed package selection and signature checks on Linux and made Nix installs persistent ([#1444]).
   - On [Windows](https://sq.io/docs/install#windows), switch from the deprecated `neilotoole/sq` Scoop bucket with `scoop uninstall sq`, `scoop bucket rm sq`, then `scoop install sq`.
-  - Pull the [container image](https://github.com/neilotoole/sq/pkgs/container/sq) with `:vX.Y.Z` or `:latest`. Per-architecture tags are gone. The image uses Alpine 3.24 and newer database clients. The MariaDB client can now connect to MySQL 8 and later. It requires TLS and verifies server certificates by default.
   - ☢️ `make build` and `make install` now build SQLite without ICU, matching the release binaries. `upper()`, `lower()` and `LIKE` handle ASCII case only. `REGEXP` is unavailable ([#1518]).
   - Fixed builds with older Xcode or without Git tags, and hostname resolution in [Homebrew builds](https://github.com/Homebrew/homebrew-core/pull/332313) on macOS and Linux ([#1500], [#1503], [#1507]).
 
@@ -2062,6 +2065,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1982]: https://github.com/neilotoole/sq/pull/1982
 [#1984]: https://github.com/neilotoole/sq/pull/1984
 [#1985]: https://github.com/neilotoole/sq/pull/1985
+[#1986]: https://github.com/neilotoole/sq/issues/1986
+[#1987]: https://github.com/neilotoole/sq/pull/1987
 [#1995]: https://github.com/neilotoole/sq/pull/1995
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
