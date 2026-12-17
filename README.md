@@ -193,16 +193,13 @@ release binaries, and [building from source](https://sq.io/docs/install#source).
 
 ## Try it
 
-> [!NOTE]
-> On Windows PowerShell 5.1, use `curl.exe` instead of `curl` in the examples below.
-
 Pipe a sample CSV file into `sq` to see its columns and row count.
 
 ```shell
 curl -fsSL https://sq.io/testdata/actor.csv | sq inspect
 ```
 
-Now select the first three actors. `sq` treats the CSV file as a table named `data`.
+Now select the first three rows from `actor.csv`. `sq` treats the file as a table named `data`.
 
 ```shell
 curl -fsSL https://sq.io/testdata/actor.csv | sq '.data | .first_name, .last_name | .[0:3]'
