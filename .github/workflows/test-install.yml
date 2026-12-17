@@ -39,14 +39,15 @@ jobs:
     # must be pullable and report this exact version. The pulls are anonymous
     # (no docker login) by design: the image is meant to be public, so a
     # 401/manifest-unknown here also catches an accidental visibility
-    # regression, a real failure worth surfacing. One leg per registry, and
-    # fail-fast off, so a failure on one registry still reports the other.
-    runs-on: ubuntu-latest
+    # regression, a real failure worth surfacing. Run each registry check on
+    # native amd64 and arm64 runners.
+    runs-on: ${{ matrix.runner }}
     if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'packages'
     strategy:
       fail-fast: false
       matrix:
         registry: ${{ fromJSON(inputs.registry != '' && format('["{0}"]', inputs.registry) || '["ghcr.io","docker.io"]') }}
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - name: Test Docker image
         shell: bash
@@ -70,6 +71,25 @@ jobs:
           # is present and runs. Quote '-?' so the shell doesn't glob it.
           docker run --rm "$image" sqlcmd '-?' > /dev/null
           echo "OK: Docker image $image runs sqlcmd"
+          yaml_name="$(printf 'name: sq\n' | docker run --rm -i "$image" yq -er '.name')"
+          if [ "$yaml_name" != sq ]; then
+            echo "Expected yq to extract sq from YAML but got: $yaml_name"
+            exit 1
+          fi
+          echo "OK: Docker image $image runs yq"
+          docker run --rm --network none "$image" sh -ec '
+            sq add --handle @smoke duckdb:///tmp/smoke.duckdb
+            sq sql --src @smoke "CREATE TABLE smoke AS SELECT 42 AS n"
+            result="$(duckdb -batch -readonly -csv -noheader /tmp/smoke.duckdb -c "SELECT n FROM smoke")"
+            if [ "$result" != 42 ]; then
+              echo "Expected DuckDB to read 42 from the database created by sq but got: $result"
+              exit 1
+            fi
+          '
+          echo "OK: Docker image $image runs duckdb on a database created by sq"
+          docker run --rm --network none "$image" clickhouse-client --version
+          docker run --rm --network none "$image" databricks warehouses list --help > /dev/null
+          echo "OK: Docker image $image runs the ClickHouse and Databricks clients"
 
   # Disabling macos-install-sh for now, because install.sh uses the brew core sq
   # formula. The brew core formula is updated by the brew maintainers after the

@@ -442,16 +442,22 @@ All registry reads and writes go through
 These guarantees hold for tags cut after the move to `dockers_v2`; rerunning an older tag runs
 that tag's own, older workflow.
 
+The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) pins the ClickHouse,
+Databricks, and DuckDB archives and verifies their checksums. When updating a pin, refresh the
+checksums for both architectures. Keep the DuckDB CLI version aligned with the DuckDB engine in
+[`go.mod`](../go.mod) so the CLI can open files created by `sq`.
+
 ### `test-install`, the post-publish canary
 
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
 from each channel (the Docker image from both registries; `install.sh` on Ubuntu, Fedora, Rocky,
 Alpine, Arch via pacman and yay, Void Linux and Nix; Windows Scoop) and checks that `sq version`
 reports the tag. The `install.sh` jobs run the copy attached to the tag's release (see
-[`install.sh`](./RELEASING.md#installsh)). The Docker legs also check that the image's `sqlcmd`
-runs. Void, Nix and Scoop only check that `sq` runs, since their packages are updated by others
-after a release. Homebrew (a homebrew-core formula) and the deprecated `neilotoole/sq` Scoop
-bucket aren't tested.
+[`install.sh`](./RELEASING.md#installsh)). The Docker legs run on native amd64 and arm64 runners
+and also check that `sqlcmd`, `clickhouse-client`, and `databricks` start, `yq` parses YAML, and the
+DuckDB CLI can read a database that `sq` creates. Void, Nix and Scoop only check that `sq` runs,
+since their packages are updated by others after a release. Homebrew (a homebrew-core formula)
+and the deprecated `neilotoole/sq` Scoop bucket aren't tested.
 
 `main.yml` calls it three times: `test-install` (every package channel) after `publish`,
 `test-install-docker-ghcr` after `docker-publish`, and `test-install-docker-hub` after

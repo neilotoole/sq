@@ -66,8 +66,11 @@ dockers_v2:
     flags:
       - --provenance=false
     extra_files:
+      - packages/docker/alpine-cli-tools-install.sh
       - packages/docker/alpine-mssql-tools-install.sh
       - packages/docker/configure-oh-my-zsh.sh
+      - packages/docker/licenses/duckdb.txt
+      - packages/docker/licenses/yq-go.txt
       - packages/docker/sq.zsh-theme
       - packages/docker/entrypoint.sh
 

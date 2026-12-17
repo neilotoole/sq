@@ -1,7 +1,8 @@
 FROM alpine:3.25
 
-# Set by buildx per platform (for example linux/arm64).
+# Set by buildx for the target platform and architecture.
 ARG TARGETPLATFORM
+ARG TARGETARCH
 
 LABEL org.opencontainers.image.source='https://github.com/neilotoole/sq'
 LABEL org.opencontainers.image.description='sq data wrangler, on Alpine Linux'
@@ -11,9 +12,17 @@ WORKDIR /root
 
 # mysql-client is MariaDB's client. mariadb-connector-c provides its auth
 # plugins, including caching_sha2_password, the default on MySQL 8.0 and later.
+# DuckDB's musl CLI links libstdc++.
 RUN apk add --update --no-cache curl gnupg wget bash bash-completion zsh \
-    tzdata git jq coreutils utmps vim nano \
+    tzdata git jq yq-go coreutils utmps vim nano libstdc++ \
     sqlite postgresql-client mysql-client mariadb-connector-c
+
+# Alpine's yq-go package omits the upstream license.
+COPY packages/docker/licenses/yq-go.txt /usr/share/licenses/yq-go/LICENSE
+
+RUN --mount=type=bind,source=packages/docker/alpine-cli-tools-install.sh,target=/tmp/install-cli-tools.sh \
+    sh /tmp/install-cli-tools.sh "$TARGETARCH"
+COPY packages/docker/licenses/duckdb.txt /usr/share/licenses/duckdb/LICENSE
 
 # This Dockerfile is built by GoReleaser (see .goreleaser-docker.yml). GoReleaser
 # assembles a build context containing the freshly-built sq binary for each
