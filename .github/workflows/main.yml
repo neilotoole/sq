@@ -370,7 +370,8 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           # actionlint doesn't know concurrency.queue yet; see
           # https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
-          "$RUNNER_TEMP/actionlint" -shellcheck "$GITHUB_WORKSPACE/.devcontainer/shellcheck.sh" -color -ignore 'unexpected key "queue" for "concurrency" section'
+          shellcheck_bin="$(.devcontainer/shellcheck.sh --print-path)"
+          "$RUNNER_TEMP/actionlint" -shellcheck "$shellcheck_bin" -color -ignore 'unexpected key "queue" for "concurrency" section'
 
       - name: Test shell scripts
         run: |

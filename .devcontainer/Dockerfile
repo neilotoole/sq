@@ -24,10 +24,10 @@ COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx
 
 # Preinstall the ShellCheck release that the Makefile and CI use. The vscode
-# user can also cache another pinned release when switching branches.
+# user's home keeps the cache writable when Dev Containers remaps the UID.
 COPY shellcheck.sh /usr/local/bin/shellcheck
-ENV SQ_SHELLCHECK_CACHE_DIR=/opt/sq-shellcheck
-RUN shellcheck --version && chown vscode:vscode "${SQ_SHELLCHECK_CACHE_DIR}"
+ENV SQ_SHELLCHECK_CACHE_DIR=/home/vscode/.local/share/sq/shellcheck
+RUN shellcheck --version && chown -R vscode:vscode "${SQ_SHELLCHECK_CACHE_DIR}"
 
 # Docker Desktop reports a bind mount's root directory as owned by root for
 # about the first second after the container starts, so git's ownership check

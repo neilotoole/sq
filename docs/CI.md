@@ -630,9 +630,11 @@ Production deploys go through GitHub Actions and the Netlify CLI. Both publish w
   install it (`brew install actionlint`) and run this from the repo root:
 
   ```bash
-  actionlint -shellcheck "$PWD/.devcontainer/shellcheck.sh" -ignore 'unexpected key "queue" for "concurrency" section'
+  shellcheck_bin="$(.devcontainer/shellcheck.sh --print-path)"
+  actionlint -shellcheck "$shellcheck_bin" -ignore 'unexpected key "queue" for "concurrency" section'
   ```
 
+  `--print-path` installs ShellCheck before actionlint starts its parallel checks.
   Without the `-ignore`, actionlint fails on the `concurrency.queue` keys, which it doesn't
   support yet.
 - dprint formats YAML. Run `bunx dprint fmt .github/workflows/<file>` before committing; the

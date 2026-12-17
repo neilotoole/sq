@@ -78,4 +78,14 @@ if [[ ! -x "${bin_dir}/${binary}" ]]; then
   trap - EXIT
 fi
 
+if [[ "${1:-}" == --print-path ]]; then
+  if [[ "$target" == windows.* ]]; then
+    cygpath -am "${bin_dir}/${binary}"
+  else
+    bin_dir="$(cd "$bin_dir" && pwd)"
+    printf '%s/%s\n' "$bin_dir" "$binary"
+  fi
+  exit
+fi
+
 exec "${bin_dir}/${binary}" "$@"
