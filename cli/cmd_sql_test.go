@@ -1340,6 +1340,18 @@ func TestSQL_DocumentSource_QueryAllowed(t *testing.T) {
 					extra = []string{"--readonly"}
 				}
 				require.Equal(t, "200", documentActorCount(t, tr, src.Handle, extra...))
+
+				// Semicolons inside string literals and comments don't make
+				// a statement multi-statement, so these queries still run.
+				tr = tr.Reset()
+				require.Equal(t, "a;b",
+					documentActorQuery(t, tr, src.Handle, "SELECT 'a;b' AS s", extra...))
+				tr = tr.Reset()
+				require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
+					"SELECT 1 AS n -- ; DELETE FROM data", extra...))
+				tr = tr.Reset()
+				require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
+					"SELECT 1 AS n /* ; DELETE FROM data */", extra...))
 			})
 		}
 	}
@@ -1398,12 +1410,12 @@ func TestSQL_DocumentSource_RejectsWrites(t *testing.T) {
 	}
 }
 
-// TestSQL_DocumentSource_CTEWritesDoNotMutateCache verifies the defence in
+// TestSQL_DocumentSource_CTEWritesDoNotMutateCache verifies the defense in
 // depth for statements that the dialect classifier treats as queries because
 // they begin with WITH, but that are actually DML (SQLite supports
-// "WITH ... DELETE/INSERT/UPDATE"). The document-source cache connection is
-// opened with SQLite's query_only pragma for such queries, so the write fails
-// and the cached rows stay intact.
+// "WITH ... DELETE/INSERT/UPDATE"). Document-source queries run on a SQLite
+// connection opened with mode=ro, so the write fails and the cached rows stay
+// intact.
 func TestSQL_DocumentSource_CTEWritesDoNotMutateCache(t *testing.T) {
 	t.Parallel()
 
@@ -1436,6 +1448,60 @@ func TestSQL_DocumentSource_CTEWritesDoNotMutateCache(t *testing.T) {
 				require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
 					"SELECT count(*) FROM data WHERE actor_id = 1"))
 			})
+		}
+	}
+}
+
+// TestSQL_DocumentSource_MultiStatementRejected is the regression test for
+// the multi-statement bypass: go-sqlite3 executes every statement in a
+// semicolon-separated string, so a leading SELECT previously allowed a
+// trailing statement to turn off PRAGMA query_only and then write the cache.
+// Document sources must reject multi-statement input and leave the cache
+// unchanged, both normally and with --readonly.
+func TestSQL_DocumentSource_MultiStatementRejected(t *testing.T) {
+	t.Parallel()
+
+	stmts := map[string]string{
+		"select_delete": "SELECT 1; DELETE FROM data WHERE actor_id = 1",
+		"select_insert": "SELECT 1; INSERT INTO data " +
+			"(actor_id, first_name, last_name, last_update) " +
+			"VALUES (9999, 'MALLORY', 'X', '2026-01-01T00:00:00Z')",
+		"select_drop_table": "SELECT 1; DROP TABLE data",
+		"query_only_off_delete": "SELECT 1; PRAGMA query_only = OFF; " +
+			"DELETE FROM data WHERE actor_id = 1",
+		"query_only_fn_delete": "SELECT 1; PRAGMA query_only(OFF); " +
+			"DELETE FROM data WHERE actor_id = 1",
+	}
+
+	for _, name := range []string{"csv", "json"} {
+		for _, mode := range []string{"default", "readonly"} {
+			for stmtName, stmt := range stmts {
+				t.Run(name+"/"+mode+"/"+stmtName, func(t *testing.T) {
+					t.Parallel()
+
+					th := testh.New(t)
+					src := documentActorSources(t, th)[name]
+					tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+
+					require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+
+					args := []string{"sql", "--src", src.Handle}
+					if mode == "readonly" {
+						args = append(args, "--readonly")
+					}
+					args = append(args, stmt)
+					tr = tr.Reset()
+					err := tr.Exec(args...)
+					require.Error(t, err, "multi-statement input must be rejected for document sources")
+					require.Contains(t, err.Error(), "multiple statements")
+
+					tr = tr.Reset()
+					require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+					tr = tr.Reset()
+					require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
+						"SELECT count(*) FROM data WHERE actor_id = 1"))
+				})
+			}
 		}
 	}
 }

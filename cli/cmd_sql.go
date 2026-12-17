@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -178,12 +179,16 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	// A document source (CSV, JSON, XLSX, etc.) is ingested into a backing
 	// SQL cache, but it is read-only as a source: sq sql must not execute
 	// DML/DDL against that cache, since it would change later query results
-	// even though the document itself is untouched. Reject non-query
-	// statements before opening the grip, so no cache is created or
-	// modified. The dialect check after open below also catches any
-	// source-specific classification after the backing grip is known.
+	// even though the document itself is untouched. Reject multiple
+	// statements and non-query statements before opening the grip, so no
+	// cache is created or modified. The dialect check after open below also
+	// catches any source-specific classification after the backing grip is
+	// known.
 	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
 	if !isSQLSource {
+		if len(splitSQLStatements(stmt)) > 1 {
+			return errDocumentSourceMultipleStatements(fromSrc, stmt)
+		}
 		execMode, err := dialect.DefaultExecModeFor(stmt)
 		if err != nil {
 			return err
@@ -232,51 +237,54 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	// This is a query, use QuerySQL
 	recw := output.NewRecordWriterAdapter(ctx, ru.Writers.Record)
-	var (
-		queryDB sqlz.DB
-		conn    *sql.Conn
-	)
+	var queryDB sqlz.DB
 	if !isSQLSource && grip.SQLDriver().Dialect().Type == drivertype.SQLite {
-		// Defence in depth for the document ingest cache: the dialect
-		// classifier returns ExecModeQuery for any statement beginning with
-		// WITH, including SQLite DML such as "WITH cte AS (...) DELETE ...".
-		// Run the query on a dedicated connection with SQLite's query_only
-		// pragma set, so even a misclassified write fails at the database
-		// without mutating the cache.
-		db, dbErr := grip.DB(ctx)
+		// Defense in depth for the document ingest cache: run the query on a
+		// separate SQLite connection opened with mode=ro, rather than the
+		// read-write backing grip. User SQL cannot toggle a read-only file
+		// connection the way it can PRAGMA query_only, so even a query the
+		// dialect classifier misclassifies (such as WITH-prefixed DML) cannot
+		// write the cache.
+		roDB, dbErr := openDocumentCacheReadOnly(ctx, grip)
 		if dbErr != nil {
 			return dbErr
 		}
-		var connErr error
-		conn, connErr = db.Conn(ctx)
-		if connErr != nil {
-			return connErr
-		}
-		if _, pragmaErr := conn.ExecContext(ctx, "PRAGMA query_only = ON"); pragmaErr != nil {
-			_ = conn.Close()
-			return pragmaErr
-		}
-		defer func() {
-			// If the query left rows open (see QuerySQL), conn was set to nil
-			// and must not be closed: closing would block forever.
-			if conn == nil {
-				return
-			}
-			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA query_only = OFF")
-			_ = conn.Close()
-		}()
-		queryDB = conn
+		defer func() { _ = roDB.Close() }()
+		queryDB = roDB
 	}
 
 	err = libsq.QuerySQL(ctx, grip, queryDB, recw, nil, stmt)
 	if err != nil {
-		if conn != nil && errz.Has[*libsq.RowsLeakedError](err) {
-			conn = nil
-		}
 		return err
 	}
 	_, err = recw.Wait() // Stop for the writer to finish processing
 	return err
+}
+
+// openDocumentCacheReadOnly opens a new SQLite connection to grip's backing
+// ingest cache DB in read-only mode. The caller must close the returned DB.
+func openDocumentCacheReadOnly(ctx context.Context, grip driver.Grip) (*sql.DB, error) {
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var path string
+	err = db.QueryRowContext(ctx,
+		"SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
+	if err != nil {
+		return nil, errz.Wrapf(err, "get ingest cache path for %s", grip.Source().Handle)
+	}
+	if path == "" {
+		return nil, errz.Errorf("get ingest cache path for %s: empty database path", grip.Source().Handle)
+	}
+
+	roDB, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(path)+"?mode=ro")
+	if err != nil {
+		return nil, errz.Wrapf(err, "open read-only ingest cache for %s", grip.Source().Handle)
+	}
+	roDB.SetMaxOpenConns(1)
+	return roDB, nil
 }
 
 // errDocumentSourceReadOnly returns the error for a non-query statement
@@ -288,6 +296,122 @@ func errDocumentSourceReadOnly(src *source.Source, stmt string) error {
 	return errz.Errorf(
 		"sql: document source %s (%s) is read-only: only queries are supported; refusing statement %q",
 		src.Handle, src.Type, stmt)
+}
+
+// errDocumentSourceMultipleStatements returns the error for multi-statement
+// SQL input against a document source.
+func errDocumentSourceMultipleStatements(src *source.Source, stmt string) error {
+	return errz.Errorf(
+		"sql: document source %s (%s) is read-only: multiple statements are not supported; refusing %q",
+		src.Handle, src.Type, stmt)
+}
+
+// splitSQLStatements splits text into statements at top-level semicolons,
+// ignoring semicolons inside string literals, quoted identifiers, and
+// comments. Empty or comment-only segments are omitted. It is used to refuse
+// multi-statement input for document sources; the returned statements are
+// only counted, not executed.
+func splitSQLStatements(text string) []string {
+	var (
+		stmts   []string
+		start   int
+		hasCode bool
+	)
+	flush := func(end int) {
+		if hasCode {
+			stmts = append(stmts, strings.TrimSpace(text[start:end]))
+		}
+		hasCode = false
+	}
+	for i := 0; i < len(text); {
+		switch text[i] {
+		case '\'', '"', '`':
+			hasCode = true
+			i = skipSQLQuoted(text, i, text[i])
+		case '[':
+			hasCode = true
+			i = skipSQLBracket(text, i)
+		case '-':
+			if i+1 < len(text) && text[i+1] == '-' {
+				i = skipSQLLineComment(text, i+2)
+				continue
+			}
+			hasCode = true
+			i++
+		case '/':
+			if i+1 < len(text) && text[i+1] == '*' {
+				i = skipSQLBlockComment(text, i+2)
+				continue
+			}
+			hasCode = true
+			i++
+		case ';':
+			flush(i)
+			i++
+			start = i
+		default:
+			if !isSQLSpace(text[i]) {
+				hasCode = true
+			}
+			i++
+		}
+	}
+	flush(len(text))
+	return stmts
+}
+
+// skipSQLQuoted returns the index just past the quoted token starting at i,
+// where quote is the opening quote byte. Doubled quote bytes are escapes.
+func skipSQLQuoted(s string, i int, quote byte) int {
+	for i++; i < len(s); {
+		if s[i] != quote {
+			i++
+			continue
+		}
+		i++
+		if i < len(s) && s[i] == quote {
+			i++
+			continue
+		}
+		return i
+	}
+	return i
+}
+
+// skipSQLBracket returns the index just past the bracketed identifier
+// starting at i.
+func skipSQLBracket(s string, i int) int {
+	for i++; i < len(s); i++ {
+		if s[i] == ']' {
+			return i + 1
+		}
+	}
+	return i
+}
+
+// skipSQLLineComment returns the index of the newline ending the -- comment
+// that starts before i, or len(s) if there is none.
+func skipSQLLineComment(s string, i int) int {
+	for i < len(s) && s[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+// skipSQLBlockComment returns the index just past the */ ending the /*
+// comment that starts before i, or len(s) if it is unterminated.
+func skipSQLBlockComment(s string, i int) int {
+	for i+1 < len(s) {
+		if s[i] == '*' && s[i+1] == '/' {
+			return i + 2
+		}
+		i++
+	}
+	return len(s)
+}
+
+func isSQLSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
 // execSQLInsert executes the SQL and inserts resulting records
