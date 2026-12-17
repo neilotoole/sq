@@ -469,11 +469,10 @@ with the standalone CLI. The release canary checks file compatibility.
 The images are first built for a release on the tag, so
 [`docker-smoke.yml`](../.github/workflows/docker-smoke.yml) builds them on a PR that touches
 `packages/docker/**`, `.goreleaser-docker.yml`, the Linux GoReleaser configs, or the workflow and
-its scripts. It builds `sq` from the PR commit with the release's Linux GoReleaser configs, as a
-snapshot with the OSS distribution. It also runs GoReleaser Pro's `goreleaser check`, which needs
-no key, on `.goreleaser-docker.yml`.
-Then, like `docker-publish`, it uses Buildx on an amd64 runner, with `linux/arm64` under QEMU.
-One job per variant and platform runs
+its scripts. It builds `sq` from the PR merge commit with the release's Linux GoReleaser configs,
+as a snapshot with the OSS distribution. It also runs GoReleaser Pro's `goreleaser check`, which
+needs no key, on `.goreleaser-docker.yml`. Then, like `docker-publish`, it uses Buildx on an
+amd64 runner, with `linux/arm64` under QEMU. One job per variant and platform runs
 [`scripts/docker-smoke-build.sh`](../scripts/docker-smoke-build.sh), which assembles the build
 context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target
 and loads it into the runner. The script hardcodes the config's flags, platforms, build args and
