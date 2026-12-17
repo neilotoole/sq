@@ -97,10 +97,10 @@ func (t clickHouseType) typeParams() *sqlz.TypeParams {
 		// four Decimal32/64/128/256 aliases.
 		params.Precision, params.Scale = typeInt(first), typeInt(second)
 	case "DateTime":
-		params.TZName = typeTimeZone(first)
+		params.TimeZone.Name = typeTimeZone(first)
 	case "DateTime64":
 		params.DatetimePrecision = typeInt(first)
-		params.TZName = typeTimeZone(second)
+		params.TimeZone.Name = typeTimeZone(second)
 	case "Time64":
 		params.DatetimePrecision = typeInt(first)
 	}
