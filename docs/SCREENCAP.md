@@ -55,6 +55,10 @@ and a bundled copy of
 It leaves your Ghostty config file, shell startup files, and command history alone.
 You run the commands and [take the screenshot](#take-a-screenshot) yourself.
 
+Finish any running commands or recordings before closing the capture window. Ghostty
+closes it without asking for confirmation and quits the dedicated instance when you
+close its last window.
+
 Specify the actual number of columns you want. With 6 pt of horizontal padding on a 2×
 Retina display, Ghostty 1.4.0 opens one column wider than requested. The launcher accounts
 for this on the main display. If the shell reports a different size, resize the window

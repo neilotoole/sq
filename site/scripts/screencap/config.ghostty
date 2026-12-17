@@ -5,6 +5,8 @@ adjust-cell-height = 9%
 window-padding-x = 6
 # Use the size requested by the launcher even after a previous capture.
 window-save-state = never
+confirm-close-surface = false
+quit-after-last-window-closed = true
 working-directory = home
 title = ~
 macos-titlebar-proxy-icon = hidden
