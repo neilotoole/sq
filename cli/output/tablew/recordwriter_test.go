@@ -10,10 +10,62 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/testh"
 )
+
+func TestRecordWriter_TrailingSpaces(t *testing.T) {
+	meta := testh.NewRecordMeta(
+		[]string{"a", "b", "c"},
+		[]kind.Kind{kind.Text, kind.Text, kind.Text},
+	)
+	recs := []record.Record{
+		{"wide", "text", "end"},
+		{"x", "y", ""},
+		{"z", "", "  "},
+		{"", "", ""},
+		{"a", "", "b"},
+		{"p\nq", "r", "s"},
+		{"t", "u\nv", "w"},
+	}
+	const want = "a     b     c\n" +
+		"wide  text  end\n" +
+		"x     y\n" +
+		"z\n" +
+		"\n" +
+		"a           b\n" +
+		"p     r     s\n" +
+		"q\n" +
+		"t     u     w\n" +
+		"      v\n"
+
+	for _, tc := range []struct {
+		name  string
+		color bool
+	}{
+		{"plain", false},
+		{"color", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := output.NewPrinting()
+			pr.EnableColor(tc.color)
+			var buf bytes.Buffer
+			w := tablew.NewRecordWriter(&buf, pr)
+			ctx := t.Context()
+			require.NoError(t, w.Open(ctx, meta))
+			require.NoError(t, w.WriteRecords(ctx, recs))
+			require.NoError(t, w.Close(ctx))
+			got := buf.Bytes()
+			if tc.color {
+				require.Contains(t, buf.String(), "\x1b[")
+				got = colorz.Strip(got)
+			}
+			require.Equal(t, want, string(got))
+		})
+	}
+}
 
 // TestRecordWriter_ZeroTime verifies that a zero time.Time renders as its
 // value, not as NULL. A driver that returns TIME as a time.Time on 0001-01-01,

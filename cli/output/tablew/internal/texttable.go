@@ -47,6 +47,10 @@ const (
 var (
 	decimal = regexp.MustCompile(`^-*\d*\.?\d*$`)
 	percent = regexp.MustCompile(`^-*\d*\.?\d*$%$`)
+
+	// Match a color code and its reset around whitespace. A lone code
+	// can start or end a color span across multiple lines.
+	blankColoredCell = regexp.MustCompile("^" + ansi.String() + `[\s\p{Z}\v\x{85}]*` + ansi.String() + "$")
 )
 
 // Border struct
@@ -481,11 +485,14 @@ func (t *Table) printRows(ctx context.Context) error {
 	return nil
 }
 
-// Print Row Information
+func blankCell(text string) bool {
+	text = strings.TrimSpace(text)
+	return text == "" || (text[0] == '\x1b' && blankColoredCell.MatchString(text))
+}
+
 func (t *Table) printRow(columns [][]string, colKey int) {
 	// Get Maximum Height
 	max := t.rs[colKey]
-	total := len(columns)
 
 	// Pad Each Height
 	for i, line := range columns {
@@ -497,6 +504,15 @@ func (t *Table) printRow(columns [][]string, colKey int) {
 	}
 
 	for x := range max {
+		// Each physical line ends at its last nonblank cell. Earlier cells
+		// still need padding to keep the columns aligned.
+		total := len(columns)
+		if t.align == AlignLeft {
+			for total > 0 && blankCell(columns[total-1][x]) {
+				total--
+			}
+		}
+
 		for y := range total {
 			// Check if border is set
 			fmt.Fprint(t.out, ConditionString(!t.borders.Left && y == 0, Empty, t.pColumn))
