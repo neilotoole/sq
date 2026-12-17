@@ -125,21 +125,23 @@ The nightly DB runs skip Monday, because the weekly run is a superset of them.
 flowchart LR
   tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
-  lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish]
+  lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
   docker --> hub[docker-publish-hub]
   docker --> tidg[test-install-docker-ghcr]
   hub --> tidh[test-install-docker-hub]
+  dfull --> hfull[docker-publish-hub-full]
+  dfull --> tfg[test-install-docker-ghcr-full]
+  hfull --> tfh[test-install-docker-hub-full]
   publish -. GitHub release published .-> sp["Site Publish (release)"]
   tag --> cq[CodeQL]
 ```
 
 - `publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
   pushes to every package [channel](#channels).
-- `docker-publish` is a sibling of `publish`, not downstream of it, so the image ships with the
-  release rather than being withheld by an unrelated failure. It doesn't wait for the darwin and
-  windows binary builds, which it doesn't consume. `docker-publish-hub` then copies the exact image
-  to Docker Hub, so a Docker Hub failure leaves the ghcr.io image published.
+- Both Docker publishers run alongside `publish` and consume the Linux binaries.
+  Each has its own Docker Hub mirror job. A failure in one variant's publisher or
+  mirror leaves the other variant's jobs eligible to run.
 - The [`test-install`](#test-install-the-post-publish-canary) jobs check the published artifacts
   and gate nothing.
 - The site auto-publishes on the `release: published` event, but only for a `v`-prefixed tag that
@@ -482,10 +484,10 @@ that the full image's clients start and its DuckDB CLI can read a database that
 since their packages are updated by others after a release. Homebrew (a homebrew-core formula)
 and the deprecated `neilotoole/sq` Scoop bucket aren't tested.
 
-`main.yml` calls it three times: `test-install` (every package channel) after `publish`,
-`test-install-docker-ghcr` after `docker-publish`, and `test-install-docker-hub` after
-`docker-publish-hub`. The full variant has its own publish, mirror, and canary
-jobs. A failure on one variant cannot skip the other variant's canaries or the package checks
+`main.yml` calls it five times. The `test-install` job checks the package channels
+after `publish`. Each registry and variant has its own Docker call after its
+publisher or mirror job. A failure on one variant cannot skip the other
+variant's canaries or the package checks
 ([#1439](https://github.com/neilotoole/sq/issues/1439)), and each check runs as soon as what it
 checks is live. A red `test-install` job is a live incident to fix forward, not a held release. A
 manual dispatch runs every job.

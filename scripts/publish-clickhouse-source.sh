@@ -25,9 +25,15 @@ bundle() {
 
   cp packages/docker/clickhouse-relink.md "$parent/README.md"
   cp packages/docker/build-clickhouse-from-source.sh "$parent/"
-  printf 'ClickHouse %s %s\n%s\n' "$version" "$revision" "$submodules" > "$parent/revisions.txt"
-  tar -C "$parent" --exclude=.git -czf "$archive" \
-    README.md build-clickhouse-from-source.sh revisions.txt ClickHouse
+  {
+    printf 'ClickHouse %s %s\n' "$version" "$revision"
+    awk '{ print $1, $2 }' <<<"$submodules"
+  } > "$parent/revisions.txt"
+  # Keep the same registry layer when an sq release reuses these build inputs.
+  LC_ALL=C tar -C "$parent" --exclude=.git --sort=name --format=gnu \
+    --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' -cf - \
+    README.md build-clickhouse-from-source.sh revisions.txt ClickHouse |
+    gzip -n > "$archive"
 }
 
 # A local bundle check can use an already populated checkout.

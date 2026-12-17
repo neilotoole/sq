@@ -2,7 +2,8 @@
 
 The ClickHouse client in the full `sq` image statically links MariaDB Connector/C.
 MariaDB Connector/C is licensed under the GNU Lesser General Public License.
-See [MariaDB-COPYING.LIB](./MariaDB-COPYING.LIB) for the license.
+See `/usr/share/licenses/clickhouse/MariaDB-COPYING.LIB` in the image or the
+[upstream license](https://github.com/ClickHouse/mariadb-connector-c/blob/b3c09ab333c2ef9277291e721871a2bafca6e8bf/COPYING.LIB).
 
 The corresponding source and build instructions for the amd64 and arm64 binaries
 are published alongside each full image. For example, for image tag `v0.57.0-full`,

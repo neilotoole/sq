@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run from the extracted archive root on Linux with Clang 23, lld, CMake and Ninja.
+# Run from the extracted archive root. See README.md for the build prerequisites.
 set -euo pipefail
 
 case "${1:-$(uname -m)}" in
@@ -10,6 +10,12 @@ esac
 
 source_dir="$(pwd)/ClickHouse"
 build_dir="$(pwd)/build-$arch"
+
+# The archive has no Git metadata. The upstream license helper accepts the
+# source root, so pass it explicitly instead of relying on git rev-parse.
+# shellcheck disable=SC2016  # Match the upstream shell variable literally.
+sed -i 's|^\${ROOT_PATH}/utils/list-licenses/list-licenses.sh |"${ROOT_PATH}/utils/list-licenses/list-licenses.sh" "$ROOT_PATH" |' \
+  "$source_dir/src/Storages/System/StorageSystemLicenses.sh"
 
 # Use the same static musl toolchain and MariaDB integration as the release.
 # Build without the optional upstream PGO/BOLT profiles or split debug files.
