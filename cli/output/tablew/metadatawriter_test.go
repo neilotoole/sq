@@ -13,6 +13,20 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
+func TestMetadataWriter_CatalogColorReset(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	pr.ShowHeader = false
+	var buf bytes.Buffer
+	w := NewMetadataWriter(&buf, pr)
+	// The continuation line needs the column formatter's reset even though
+	// the only content from the catalog name is a background change.
+	require.NoError(t, w.Catalogs("", []string{"one\n\x1b[41m", "next  \x1b[31m"}))
+	want := pr.String.Sprint("one") + "\n" + pr.String.Sprint("\x1b[41m") + "\n" +
+		pr.String.Sprint("next\x1b[31m") + "\n"
+	require.Equal(t, want, buf.String())
+}
+
 // TestSourceMetadata_nilSize verifies that a source whose driver doesn't
 // report a size renders "-" in the SIZE column rather than "0.0B" (gh744).
 func TestSourceMetadata_nilSize(t *testing.T) {

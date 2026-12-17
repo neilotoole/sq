@@ -9,10 +9,9 @@ import (
 // lineEnd returns the number of columns to print and the trimmed final cell.
 // Styles follow the order in which the terminal receives the cells, including
 // changes that carry across columns and line breaks.
-func (t *Table) lineEnd(columns [][]string, line int) (total int, last string) {
+func (t *Table) lineEnd(line []string) (total int, last string) {
 	var end int
-	for i, col := range columns {
-		text := col[line]
+	for i, text := range line {
 		if n := t.scanCell(text); n > 0 {
 			total, last, end = i+1, text, n
 		}
@@ -79,7 +78,7 @@ func (style spaceStyle) apply(seq string) spaceStyle {
 			// Skip the color index or RGB components. Their numeric
 			// values can coincide with style codes.
 			mode, args, _ := strings.Cut(rest, ";")
-			if mode == "2" {
+			if n, _ := strconv.Atoi(mode); n == 2 {
 				_, args, _ = strings.Cut(args, ";")
 				_, args, _ = strings.Cut(args, ";")
 			}
@@ -96,8 +95,8 @@ func (style spaceStyle) apply(seq string) spaceStyle {
 	}
 }
 
-// scanCell tracks the terminal style and returns the byte offset after the
-// last visible character.
+// scanCell tracks the terminal style and returns the byte offset past which
+// whitespace can be trimmed.
 func (t *Table) scanCell(text string) int {
 	if !strings.Contains(text, "\x1b") {
 		if t.style == 0 {
@@ -123,6 +122,11 @@ func (t *Table) scanCell(text string) int {
 			break
 		}
 		if !t.StripANSI {
+			// Erase in Line acts at the cursor. Preserve all preceding
+			// spacing and cursor movement, including a carriage return.
+			if strings.HasSuffix(seq, "K") {
+				end = pos + len(part) + len(seq)
+			}
 			t.style = t.style.apply(seq)
 		}
 		pos += len(part) + len(seq)

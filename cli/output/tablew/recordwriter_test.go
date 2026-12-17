@@ -143,6 +143,39 @@ func TestRecordWriter_StyledSpaces(t *testing.T) {
 	}
 }
 
+func TestRecordWriter_ANSILineEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name, value string
+	}{
+		{"carriage_return_before_erase", "X\r\x1b[K"},
+		{"spaces_before_erase", "X  \x1b[0K"},
+		{"zero_padded_rgb_mode", "\x1b[48;02;255;0;0m  \x1b[0m"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			pr.ShowHeader = false
+			meta := testh.NewRecordMeta([]string{"a"}, []kind.Kind{kind.Text})
+			got := renderRecords(t, pr, meta, []record.Record{{tc.value}})
+			require.Equal(t, tc.value+"\n", got)
+		})
+	}
+}
+
+func TestRecordWriter_BackgroundFromHeader(t *testing.T) {
+	const header = "\x1b[41ma"
+	meta := testh.NewRecordMeta([]string{header}, []kind.Kind{kind.Text})
+	recs := []record.Record{{"B  \x1b[49m"}}
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	require.Equal(t, header+"\nB  \x1b[49m\n", renderRecords(t, pr, meta, recs))
+
+	// With color enabled the header formatter resets the background.
+	pr.EnableColor(true)
+	want := pr.Header.Sprint(header) + "\n" + pr.String.Sprint("B\x1b[49m") + "\n"
+	require.Equal(t, want, renderRecords(t, pr, meta, recs))
+}
+
 func TestRecordWriter_BackgroundAcrossColumns(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
