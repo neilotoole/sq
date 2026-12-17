@@ -31,6 +31,9 @@ on:
 env:
   INSTALL_SH_URL: https://github.com/neilotoole/sq/releases/download/${{ github.ref_name }}/install.sh
 
+permissions:
+  contents: read
+
 jobs:
   docker:
     # Smoke-test the just-published image on ghcr.io, Docker Hub, or both

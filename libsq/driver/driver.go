@@ -393,8 +393,9 @@ type Metadata struct {
 	IsEmbeddedSQL bool `json:"is_embedded_sql" yaml:"is_embedded_sql"`
 
 	// ReadOnly is true if sq's own write operations on the driver's sources
-	// return an error wrapping errors.ErrUnsupported. No bundled driver is
-	// read-only, so the field isn't shown in "sq driver ls" output.
+	// return a [FeatureUnavailableError] matching [errors.ErrUnsupported].
+	// See [Metadata.CheckWritable]. No bundled driver is read-only, so
+	// the field isn't shown in "sq driver ls" output.
 	ReadOnly bool `json:"-" yaml:"-"`
 
 	// DefaultPort is the default port that a driver connects on. A

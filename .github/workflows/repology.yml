@@ -29,12 +29,14 @@ concurrency:
 
 permissions:
   contents: read
-  issues: write
 
 jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # Keep the tracking issue up to date.
     steps:
       - uses: actions/checkout@v7
       - name: Check Repology

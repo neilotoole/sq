@@ -18,6 +18,7 @@ import (
 )
 
 func TestQuery_join_args(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:          "error/missing-predicate",
@@ -54,6 +55,7 @@ func TestQuery_join_args(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_join_inner(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:         "n1/equals-no-alias",
@@ -154,6 +156,7 @@ func TestQuery_join_inner(t *testing.T) {
 //
 //nolint:lll
 func TestQuery_join_multi_source(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name: "n1/equals-no-alias",
@@ -258,6 +261,7 @@ func TestQuery_join_multi_source(t *testing.T) {
 //
 //nolint:exhaustive,lll
 func TestQuery_join_others(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "left_join",
@@ -541,6 +545,7 @@ func TestQuery_join_cross_source_case_insensitive_collision(t *testing.T) {
 //
 //nolint:exhaustive,lll
 func TestQuery_table_alias(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "table-alias",

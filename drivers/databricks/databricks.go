@@ -32,7 +32,10 @@ const (
 	// Type is the Databricks driver type.
 	Type = drivertype.Databricks
 
-	// defaultPort is the default port of a Databricks SQL warehouse (HTTPS).
+	// productName appears in both the driver listing and source metadata.
+	productName = "Databricks"
+
+	// defaultPort is the HTTPS port for SQL warehouses on Databricks.
 	defaultPort = 443
 )
 
@@ -97,7 +100,7 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 func (d *driveri) DriverMetadata() driver.Metadata {
 	return driver.Metadata{
 		Type:        Type,
-		Description: "Databricks SQL",
+		Description: productName,
 		Doc:         "https://github.com/databricks/databricks-sql-go",
 		IsSQL:       true,
 		DefaultPort: defaultPort,

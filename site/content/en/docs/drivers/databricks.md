@@ -8,11 +8,10 @@ toc: true
 url: /docs/drivers/databricks
 ---
 
-The `sq` Databricks driver implements connectivity for
-[Databricks SQL](https://www.databricks.com/product/databricks-sql) warehouses, and the
-[Unity Catalog](https://docs.databricks.com/aws/en/data-governance/unity-catalog/) data behind
-them. It uses [`databricks-sql-go`](https://github.com/databricks/databricks-sql-go), the official
-Go driver, which talks to the warehouse over HTTPS.
+The `sq` Databricks driver connects to [SQL warehouses](https://www.databricks.com/product/databricks-sql)
+to query [Unity Catalog](https://docs.databricks.com/aws/en/data-governance/unity-catalog/) data.
+It uses [`databricks-sql-go`](https://github.com/databricks/databricks-sql-go), the official Go
+driver, which talks to the warehouse over HTTPS.
 
 {{< alert icon="🐥" >}}
 The Databricks driver is in beta. Databricks has no transactions for `sq` to use, so a write that
@@ -251,7 +250,7 @@ before the `--insert`, for example with `sq tbl copy --data=false`.
 
 ```shell
 $ sq inspect -v @sakila_dbx.actor_copy
-NAME        TYPE   ROWS  COLS  NAME         TYPE           PK  AUTO  FK  INDEXES  UNIQUE CONSTRAINTS
+NAME        TYPE   ROWS  COLS  NAME         TYPE           PK  AUTO  FK  INDEXES  UNIQUE
 actor_copy  table  3     4     actor_id     bigint
                                first_name   string
                                last_name    string
@@ -273,7 +272,7 @@ If your table is not on the required protocol version it will be upgraded. Colum
 `sq` doesn't enable column mapping, or any other table feature. Likewise, a table needs the
 `timestampNtz` feature to hold a `TIMESTAMP_NTZ` column, and the `timeType` feature to hold a
 `TIME` column. A table created with such a column has the feature, but adding such a column to a
-table without the feature fails. `TIME` is in beta on Databricks, and needs Databricks SQL or
+table without the feature fails. `TIME` is in beta on Databricks and requires a SQL warehouse or
 Databricks Runtime 18 LTS or later.
 
 ### Values
@@ -560,7 +559,7 @@ A materialized view is reported with type `materialized_view`, and counts as a v
 | `catalog`    | `current_catalog()`                            |
 | `schema`     | `current_schema()`                             |
 | `user`       | `current_user()`                               |
-| `db_product` | `Databricks SQL`                               |
+| `db_product` | `Databricks` followed by `db_version`          |
 | `db_version` | `current_version().dbsql_version`              |
 | `size`       | not reported: `information_schema` has no size |
 
@@ -620,7 +619,7 @@ Unset the envar, or set it to `warn` or a less verbose level, to avoid the line.
 
 ## Tested versions
 
-- Tested in CI against a serverless SQL warehouse on AWS, running Databricks SQL 2026.48, with
+- Tested in CI against a serverless SQL warehouse on AWS running version 2026.48, with
   `databricks-sql-go` v2.1.0.
 - Pro and classic warehouses aren't tested in CI.
 - Real-Time warehouses aren't supported: they don't accept the protocol the driver uses, and

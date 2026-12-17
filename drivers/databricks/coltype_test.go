@@ -48,7 +48,7 @@ func TestColumnTypes(t *testing.T) {
 // TestColumnTypesDDL checks that testdata/coltypes.ddl matches the case
 // table. See typetest.CheckDDL.
 func TestColumnTypesDDL(t *testing.T) {
-	typetest.CheckDDL(t, "testdata/coltypes.ddl", "Databricks SQL 2026",
+	typetest.CheckDDL(t, "testdata/coltypes.ddl", "Databricks 2026",
 		typetest.DDLTable{Name: "coltypes", Config: dbxConfig})
 }
 

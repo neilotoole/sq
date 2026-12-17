@@ -62,6 +62,28 @@ To see the SQL that `sq` generates for a query, without executing it, add the
 [`--render-sql`](/docs/cmd/sq#render-sql) flag.
 {{< /alert >}}
 
+### Multiline queries and comments
+
+SLQ supports comments in both single-line and multiline queries. Use `#` to add a comment
+at the end of a line or on a line of its own.
+
+```shell
+sq '@sakila_pg.actor | .[0:2]  # First two actors'
+```
+
+For longer queries, you can split the query across multiple lines and annotate individual segments.
+
+```shell
+sq '@sakila_pg                  # Select the data source
+    | .actor                    # Select the table
+    | where(.actor_id < 10)     # Keep actors with IDs below 10
+    | .first_name, .last_name   # Select the columns to display
+    | .[0:3]                    # Return the first three rows'
+```
+
+Leave a space or tab before an inline comment. A `#` inside a string literal or quoted identifier
+is treated as ordinary text.
+
 ## Shorthand
 
 For a single-table query, you can concatenate the handle and table name.
@@ -330,8 +352,11 @@ Use `having` to filter results after grouping. It must always be preceded
 by [`group_by`](#group_by).
 
 ```shell
-$ sq '.payment | .customer_id, sum(.amount) |
-group_by(.customer_id) | having(sum(.amount) > 180 && sum(.amount) < 195) | order_by(.customer_id)'
+$ sq '.payment
+    | .customer_id, sum(.amount)
+    | group_by(.customer_id)                            # Total by customer
+    | having(sum(.amount) > 180 && sum(.amount) < 195)  # Filter the totals
+    | order_by(.customer_id)'
 customer_id  sum(.amount)
 137          194.61
 178          194.61
@@ -344,6 +369,23 @@ That renders to something like:
 SELECT "customer_id", sum("amount") AS "sum(.amount)" FROM "payment"
 GROUP BY "customer_id" HAVING sum("amount") > 180 AND sum("amount") < 195
 ORDER BY "customer_id"
+```
+
+#### Oracle before 23ai
+
+On older Oracle versions, `group_by` and `having` can't refer to an alias defined in the
+same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
+```
+
+For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
+subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
+outer query. This uses the query's one allowed row range.
+
+```shell
+$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
 ```
 
 ### `order_by`
@@ -828,7 +870,11 @@ $ sq '.actor
 joined with a table in `@sakila/pg12`:
 
 ```shell
-$ cat actor.csv | sq '@stdin.data | join(@sakila/pg12.film_actor, .actor_id) | order_by(.data.actor_id, .film_id) | .first_name, .last_name, .film_id | .[0:3]'
+$ cat actor.csv | sq '@stdin.data
+    | join(@sakila/pg12.film_actor, .actor_id)  # Match CSV actors to films
+    | order_by(.data.actor_id, .film_id)        # Sort by the CSV actor ID
+    | .first_name, .last_name, .film_id
+    | .[0:3]'
 first_name  last_name  film_id
 PENELOPE    GUINESS    1
 PENELOPE    GUINESS    23
