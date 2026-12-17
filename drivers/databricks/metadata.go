@@ -39,7 +39,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 		Location:  src.RedactedLocation(),
 		Driver:    src.Type,
 		DBDriver:  Type,
-		DBProduct: productName,
+		DBProduct: productName + " " + sess.version,
 		DBVersion: sess.version,
 		Catalog:   sess.catalog,
 		Schema:    sess.schema,

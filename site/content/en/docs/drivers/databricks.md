@@ -559,7 +559,7 @@ A materialized view is reported with type `materialized_view`, and counts as a v
 | `catalog`    | `current_catalog()`                            |
 | `schema`     | `current_schema()`                             |
 | `user`       | `current_user()`                               |
-| `db_product` | `Databricks`                                   |
+| `db_product` | `Databricks` followed by `db_version`          |
 | `db_version` | `current_version().dbsql_version`              |
 | `size`       | not reported: `information_schema` has no size |
 
