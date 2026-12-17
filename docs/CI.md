@@ -652,7 +652,7 @@ test, and seed it from that table. The script and the workflow pick it up withou
 ## Site CI
 
 The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
-on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the capture launcher.
+on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the site's shell scripts.
 Production deploys go through GitHub Actions and the Netlify CLI only. Netlify's own git integration
 is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 [`site/README.md`](../site/README.md) and [`site/AGENTS.md`](../site/AGENTS.md).

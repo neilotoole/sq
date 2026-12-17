@@ -4,7 +4,7 @@ Classify every `site/` bump before deciding whether it joins the roll-up.
 
 ## T0: trivial
 
-- Patch bumps to dev-only helpers (`shx`, `serve`, `watch`, `exec-bin`)
+- Patch bumps to dev-only helpers (`shx`, `serve`, `exec-bin`)
 - Lockfile-only churn with an identical resolved tree (rare; check the diff)
 
 **Validation:** `make ci`; Netlify preview green.

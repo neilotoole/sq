@@ -32,12 +32,15 @@ On Windows, use Windows Subsystem for Linux (WSL) or the
 [dev container](../docs/DEVELOPER.md#dev-container). The lychee installer supports
 Linux and macOS only.
 
-From this directory (`site/`), use the **Makefile** (recommended) or Bun directly:
+From this directory (`site/`), use the **Makefile**:
 
 ```bash
 make deps
-# same as: bun install
 ```
+
+`make deps` checks for Bun 1.4 or later, then runs `bun install`. An older Bun can't read
+`bun.lock` and drops the `overrides` in `package.json`, so check your version before running
+`bun install` directly.
 
 ### 3. Make changes and test locally
 
@@ -216,20 +219,20 @@ Prefer **`make`** from this directory for install, test, and production build (s
 In **Common.make**, `make build` builds the **Docker** image, not the Hugo site;
 use **`make site-build`** for a normal production build to `public/`.
 
-| Make target                  | Bun equivalent              | Description                                           |
-| ---------------------------- | --------------------------- | ----------------------------------------------------- |
-| `make check`                 | —                           | Verify Bun, Hugo, Netlify CLI, jq, curl               |
-| `make check-netlify`         | —                           | `make check` + `checkenv` on `.env`                   |
-| `make deps`                  | `bun install`               | Install dependencies and pinned Hugo/lychee binaries  |
-| `make deps-links`            | (sequence)                  | Install only dependencies needed by link checks       |
-| `make site-local`            | `bun scripts/dev-server.js` | Hugo dev server                                       |
-| `make screencap-terminal`    | (script)                    | Open Ghostty for screenshots and recordings on macOS  |
-| `make smoke-test`            | (script)                    | Docker smoke checks (`validate-build.sh --start`)     |
-| `make site-test`             | `bun run test:ci`           | Stable linters + internal link check                  |
-| `make site-test-full`        | `bun run test:full`         | Full linters + external link crawl                    |
-| `make site-build`            | `bun run build`             | Production site → `public/`                           |
-| `make ci`                    | (sequence below)            | `deps`, then `site-test`, then `site-build` (CI)      |
-| `make site-netlify-validate` | —                           | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
+| Make target                  | Bun equivalent                       | Description                                           |
+| ---------------------------- | ------------------------------------ | ----------------------------------------------------- |
+| `make check`                 | —                                    | Verify Bun, Hugo, Netlify CLI, jq, curl               |
+| `make check-netlify`         | —                                    | `make check` + `checkenv` on `.env`                   |
+| `make deps`                  | (Bun 1.4+ check, then `bun install`) | Install dependencies and pinned Hugo/lychee binaries  |
+| `make deps-links`            | (sequence)                           | Install only dependencies needed by link checks       |
+| `make site-local`            | `bun scripts/dev-server.js`          | Hugo dev server                                       |
+| `make screencap-terminal`    | (script)                             | Open Ghostty for screenshots and recordings on macOS  |
+| `make smoke-test`            | (script)                             | Docker smoke checks (`validate-build.sh --start`)     |
+| `make site-test`             | `bun run test:ci`                    | Stable linters + internal link check                  |
+| `make site-test-full`        | `bun run test:full`                  | Full linters + external link crawl                    |
+| `make site-build`            | `bun run build`                      | Production site → `public/`                           |
+| `make ci`                    | (sequence below)                     | `deps`, then `site-test`, then `site-build` (CI)      |
+| `make site-netlify-validate` | —                                    | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
 
 See [Terminal screenshots and recordings](./scripts/screencap/README.md) for the Ghostty setup,
 window sizes, and capture instructions.
@@ -323,7 +326,7 @@ If you see this problem:
 Error: Error building site: "content/en/_index.md:9:1": failed to extract shortcode: template for shortcode "asciicast" not found
 ```
 
-It probably means that the hugo module cache is out of whack. Run `bun install` and try again.
+It probably means that the hugo module cache is out of whack. Run `make deps` and try again.
 
 ## Documentation
 

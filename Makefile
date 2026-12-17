@@ -251,8 +251,10 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/verify-docker-release.sh
 
 .PHONY: lint-shell-site
-lint-shell-site: ## Check the site's capture launcher with the pinned ShellCheck release.
-	@.devcontainer/shellcheck.sh site/scripts/screencap/screencap-terminal.sh
+lint-shell-site: ## Check the site's shell scripts with the pinned ShellCheck release.
+	@.devcontainer/shellcheck.sh \
+		site/scripts/check-min-version.sh \
+		site/scripts/screencap/screencap-terminal.sh
 
 # ---- Release tooling (local checks; CI runs the real release) -------------
 
