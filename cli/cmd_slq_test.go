@@ -959,6 +959,47 @@ See: https://github.com/neilotoole/sq/issues/437`,
 	}
 }
 
+// TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase checks that a catalog-only
+// override switches databases even when the source URL names one in its query.
+func TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase(t *testing.T) {
+	const fixtureEnv = "SQ_TEST_POSTGRES_CATALOG_OVERRIDE_LOCATION"
+	for _, param := range []string{"dbname", "database"} {
+		t.Run(param, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Pg).Clone()
+			_, uri, ok := strings.Cut(src.Location, "://")
+			require.True(t, ok, "PostgreSQL Sakila fixture requires a connection URL")
+			// Skip userinfo before looking for a query delimiter. pgx
+			// accepts a literal ? in userinfo before the first @.
+			if i := strings.IndexAny(uri, "@/"); i >= 0 && uri[i] == '@' {
+				uri = uri[i+1:]
+			}
+			sep := "?"
+			if _, rawQuery, found := strings.Cut(uri, "?"); found {
+				sep = ""
+				if rawQuery != "" && !strings.HasSuffix(rawQuery, "&") {
+					sep = "&"
+				}
+			}
+			// pgx uses the last database setting. Escape literal hashes
+			// so the location redactor sees them as part of the value.
+			loc := strings.ReplaceAll(src.Location, "#", "%23") + sep + param + "=sakila"
+			t.Setenv(fixtureEnv, loc)
+			src.Location = "${env:" + fixtureEnv + "}"
+			src.SecretsResolved = false
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+
+			require.NoError(t, tr.Exec("--csv", "-H", ".actor | count"))
+			require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+			require.NoError(t, tr.Reset().Exec("--csv", "-H", "--src.schema", "postgres.", "catalog()"))
+			require.Equal(t, "postgres", tr.OutString())
+			err := tr.Reset().Exec("--src.schema", "postgres.", ".actor | count")
+			require.Error(t, err)
+			require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		})
+	}
+}
+
 // TestCmdSLQ_RenderSQL_Text verifies that --render-sql with the default
 // (text) format prints the rendered SQL without executing it.
 func TestCmdSLQ_RenderSQL_Text(t *testing.T) {

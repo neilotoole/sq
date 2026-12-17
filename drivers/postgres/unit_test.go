@@ -253,3 +253,49 @@ func TestGetPoolConfig(t *testing.T) {
 	_, err = getPoolConfig(&source.Source{Handle: "@h", Type: drivertype.Pg, Location: "://bad"}, false)
 	require.Error(t, err)
 }
+
+func TestGetPoolConfig_CatalogOverrideURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, location, wantAppName string
+	}{
+		{
+			name:        "query_aliases",
+			location:    pgLoc + "?%64bname=original&database=original&application_name=sq+catalog%20override",
+			wantAppName: "sq+catalog override",
+		},
+		{
+			name:        "hostless",
+			location:    "postgres://alice@/sakila?host=localhost&dbname=sakila&application_name=hostless",
+			wantAppName: "hostless",
+		},
+		{
+			name:        "literal_hash",
+			location:    pgLoc + "?sslmode=disable&dbname=original#archive&application_name=sq#catalog",
+			wantAppName: "sq#catalog",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &source.Source{Location: tc.location, Catalog: "other_db"}
+			for _, includeConnTimeout := range []bool{false, true} {
+				cfg, err := getPoolConfig(src, includeConnTimeout)
+				require.NoError(t, err)
+				require.Equal(t, "other_db", cfg.ConnConfig.Database)
+				require.Equal(t, "localhost", cfg.ConnConfig.Host)
+				require.Equal(t, tc.wantAppName, cfg.ConnConfig.RuntimeParams["application_name"])
+			}
+		})
+	}
+}
+
+func TestGetPoolConfig_PathlessURLTimeout(t *testing.T) {
+	src := &source.Source{
+		Location: "postgres://localhost?dbname=sakila&application_name=sq@cli",
+		Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+	}
+	cfg, err := getPoolConfig(src, true)
+	require.NoError(t, err)
+	require.Equal(t, "localhost", cfg.ConnConfig.Host)
+	require.Equal(t, "sakila", cfg.ConnConfig.Database)
+	require.Equal(t, "sq@cli", cfg.ConnConfig.RuntimeParams["application_name"])
+	require.Equal(t, 7*time.Second, cfg.ConnConfig.ConnectTimeout)
+}

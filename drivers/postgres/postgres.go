@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -913,50 +914,50 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 		return nil, configParseError(err)
 	}
 
-	if src.Catalog != "" && src.Catalog != poolCfg.ConnConfig.Database {
-		// The catalog differs from the database in the connection string.
-		// OOTB, Postgres doesn't support cross-database references. So,
-		// we'll need to change the connection string to use the catalog
-		// as the database. Note that we don't modify src.Location, but it's
-		// not entirely clear if that's the correct approach. Are there any
-		// downsides to modifying it (as long as the modified Location is not
-		// persisted back to config)?
-		var u *dburl.URL
-		if u, err = dburl.Parse(src.Location); err != nil {
-			return nil, configParseError(err)
-		}
-
-		u.Path = src.Catalog
-		connStr := u.String()
-		poolCfg, err = pgxpool.ParseConfig(connStr)
-		if err != nil {
-			return nil, configParseError(err)
-		}
+	setCatalog := src.Catalog != "" && src.Catalog != poolCfg.ConnConfig.Database
+	timeout := driver.OptConnOpenTimeout.Get(src.Options)
+	setTimeout := includeConnTimeout && (timeout > 0 || poolCfg.ConnConfig.ConnectTimeout != timeout)
+	if !setCatalog && !setTimeout {
+		return poolCfg, nil
 	}
 
-	if includeConnTimeout {
-		srcTimeout := driver.OptConnOpenTimeout.Get(src.Options)
-		// Only set connect_timeout if it's non-zero and differs from the
-		// already-configured value.
-		// REVISIT: We should actually always set it, otherwise the user's
-		// envar PGCONNECT_TIMEOUT may override it?
-
-		if srcTimeout > 0 || poolCfg.ConnConfig.ConnectTimeout != srcTimeout {
-			var u *dburl.URL
-			if u, err = dburl.Parse(poolCfg.ConnString()); err != nil {
-				return nil, configParseError(err)
-			}
-
-			q := u.Query()
-			q.Set("connect_timeout", strconv.Itoa(int(srcTimeout.Seconds())))
-			u.RawQuery = q.Encode()
-			poolCfg, err = pgxpool.ParseConfig(u.String())
-			if err != nil {
-				return nil, configParseError(err)
-			}
-		}
+	// pgx reads a literal # as data. Escape it before the generic URL parser
+	// can treat the rest of the connection string as a fragment.
+	u, err := dburl.Parse(strings.ReplaceAll(src.Location, "#", "%23"))
+	if err != nil {
+		return nil, configParseError(err)
+	}
+	switch {
+	case setCatalog:
+		u.Path = "/" + src.Catalog
+	case u.Path == "":
+		// libpq looks for the userinfo separator up to the first slash.
+		// Delimit the authority so an @ in the query stays in its value.
+		u.Path = "/"
 	}
 
+	// pgx gives both database query spellings precedence over the path.
+	// Filter the raw query to preserve libpq parameter order and escapes.
+	var params []string
+	for param := range strings.SplitSeq(u.RawQuery, "&") {
+		if param == "" {
+			continue
+		}
+		key, _, _ := strings.Cut(param, "=")
+		key, _ = url.PathUnescape(strings.Trim(key, " "))
+		if (setCatalog && (key == "dbname" || key == "database")) || (setTimeout && key == "connect_timeout") {
+			continue
+		}
+		params = append(params, param)
+	}
+	if setTimeout {
+		params = append(params, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
+	}
+	u.RawQuery = strings.Join(params, "&")
+	poolCfg, err = pgxpool.ParseConfig(u.String())
+	if err != nil {
+		return nil, configParseError(err)
+	}
 	return poolCfg, nil
 }
 
