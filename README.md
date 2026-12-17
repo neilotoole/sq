@@ -93,7 +93,7 @@ erDiagram
 Paste the contents of `film_actor.mmd` into a `mermaid` code block in a README, issue, or pull
 request. Conveniently, GitHub
 [renders the diagram](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)
-automatically.
+automatically, as you can see above.
 
 You can also export the diagram as a standalone [SVG](https://sq.io/docs/inspect#svg-erd) or
 [PNG](https://sq.io/docs/inspect#png-erd) image.
@@ -133,18 +133,36 @@ Actor 201 appears only in staging.
 
 ## Data sources
 
-- **Databases** include [Postgres](https://sq.io/docs/drivers/postgres),
-  [MySQL](https://sq.io/docs/drivers/mysql), [MariaDB](https://sq.io/docs/drivers/mysql#mariadb),
-  [SQLite](https://sq.io/docs/drivers/sqlite),
-  [DuckDB](https://sq.io/docs/drivers/duckdb), [SQL Server](https://sq.io/docs/drivers/sqlserver),
-  [Oracle](https://sq.io/docs/drivers/oracle), [ClickHouse](https://sq.io/docs/drivers/clickhouse),
-  [Databricks](https://sq.io/docs/drivers/databricks), and
-  [rqlite](https://sq.io/docs/drivers/rqlite).
-- **File types** include [CSV](https://sq.io/docs/drivers/csv),
-  [TSV](https://sq.io/docs/drivers/csv#delimiters), [Excel (XLSX)](https://sq.io/docs/drivers/xlsx),
-  [JSON](https://sq.io/docs/drivers/json#json),
-  [JSON Lines](https://sq.io/docs/drivers/json#json-lines),
-  and [JSONA](https://sq.io/docs/drivers/json#json-array).
+Use the same SLQ syntax to query a database table, an Excel worksheet, or a CSV file.
+
+<table>
+  <tr>
+    <th scope="row" align="left">Databases</th>
+    <td>
+      <a href="https://sq.io/docs/drivers/postgres">Postgres</a>,
+      <a href="https://sq.io/docs/drivers/mysql">MySQL</a>,
+      <a href="https://sq.io/docs/drivers/mysql#mariadb">MariaDB</a>,
+      <a href="https://sq.io/docs/drivers/sqlite">SQLite</a>,
+      <a href="https://sq.io/docs/drivers/duckdb">DuckDB</a>,
+      <a href="https://sq.io/docs/drivers/sqlserver">SQL Server</a>,
+      <a href="https://sq.io/docs/drivers/oracle">Oracle</a>,
+      <a href="https://sq.io/docs/drivers/clickhouse">ClickHouse</a>,
+      <a href="https://sq.io/docs/drivers/databricks">Databricks</a>,
+      <a href="https://sq.io/docs/drivers/rqlite">rqlite</a>
+    </td>
+  </tr>
+  <tr>
+    <th scope="row" align="left">File&nbsp;types</th>
+    <td>
+      <a href="https://sq.io/docs/drivers/csv">CSV</a>,
+      <a href="https://sq.io/docs/drivers/csv#delimiters">TSV</a>,
+      <a href="https://sq.io/docs/drivers/xlsx">Excel (XLSX)</a>,
+      <a href="https://sq.io/docs/drivers/json#json">JSON</a>,
+      <a href="https://sq.io/docs/drivers/json#json-lines">JSON Lines</a>,
+      <a href="https://sq.io/docs/drivers/json#json-array">JSONA</a>
+    </td>
+  </tr>
+</table>
 
 Learn how to [add and manage data sources](https://sq.io/docs/source), or see the
 [driver guide](https://sq.io/docs/drivers) for connection details and driver-specific options.
