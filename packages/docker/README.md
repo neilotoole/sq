@@ -74,9 +74,10 @@ clickhouse client --host clickhouse.example.com --secure --port 9440 \
   --user myuser --password --query 'SELECT version()'
 ```
 
-The bundled arm64 client needs a newer CPU than ARMv8.0 cores such as the
-Cortex-A72 in a Raspberry Pi 4. On those hosts, use a separate ARMv8.0 build
-of the ClickHouse client or query ClickHouse through `sq`.
+The bundled amd64 client requires x86-64-v3, including AVX2. The bundled arm64
+client needs a newer CPU than ARMv8.0 cores such as the Cortex-A72 in a Raspberry
+Pi 4. On older hosts or VMs without the required CPU features, use a compatible
+ClickHouse client build or query ClickHouse through `sq`.
 
 ### List Databricks SQL warehouses
 
@@ -93,3 +94,4 @@ The license covers use with Databricks services and sets terms for redistributio
 
 Third-party notices for Databricks and DuckDB are included under
 `/usr/share/licenses/databricks-cli/` and `/usr/share/licenses/duckdb/`.
+The `yq` notices are under `/usr/share/licenses/yq-go/`.

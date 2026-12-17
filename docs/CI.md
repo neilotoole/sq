@@ -449,6 +449,10 @@ SPDX SBOM before attesting it. The Docker build compares the DuckDB version repo
 with the standalone CLI on each architecture and fails if they differ. The release canary
 checks file compatibility separately.
 
+PR lint checks the DuckDB CLI pin against the engine version encoded in `go.mod`. When updating
+`duckdb-go`, including in a Dependabot PR, update the Docker CLI archive pins and notices in
+the same PR if the engine version changes.
+
 When changing an archive pin, use the tagged GitHub release digests for Databricks and DuckDB
 or the upstream SHA-512 files for ClickHouse. Refresh the versioned [notices](../packages/docker/licenses/)
 when updating Databricks or DuckDB. For Databricks, use `go version -m` on both Linux binaries
@@ -456,6 +460,10 @@ to identify the linked module versions, then include the upstream `NOTICE`, modu
 runtime license texts, and embedded asset licenses. For DuckDB, review the tagged source
 licenses, the bundled extensions, and their data licenses. The build requires a notice file
 matching each selected version.
+
+The image uses Alpine's `yq-go` package and requires a notice file matching its installed
+package revision. When Alpine updates the APK, use `go version -m` on the new `yq` executables
+from both architectures to refresh the module and Go runtime notices.
 
 ### `test-install`, the post-publish canary
 

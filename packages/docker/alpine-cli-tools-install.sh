@@ -11,6 +11,11 @@ packaging_dir=$(cd "$(dirname "$0")" && pwd)
 pins="$packaging_dir/cli-tools.json"
 licenses="$packaging_dir/licenses"
 
+# Install the notices for the exact yq-go package selected by Alpine.
+yq_package=$(apk info --installed --verbose yq-go)
+install -Dm644 "$licenses/yq-go.txt" /usr/share/licenses/yq-go/LICENSE
+install -m644 "$licenses/$yq_package.NOTICES.txt" /usr/share/licenses/yq-go/THIRD-PARTY-NOTICES
+
 download_verified() {
     url=$1
     archive=$2

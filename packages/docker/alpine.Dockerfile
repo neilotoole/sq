@@ -17,9 +17,6 @@ RUN apk add --update --no-cache curl gnupg wget bash bash-completion zsh \
     tzdata git jq yq-go coreutils utmps vim nano libstdc++ \
     sqlite postgresql-client mysql-client mariadb-connector-c
 
-# Alpine's yq-go package omits the upstream license.
-COPY packages/docker/licenses/yq-go.txt /usr/share/licenses/yq-go/LICENSE
-
 RUN --mount=type=bind,source=packages/docker,target=/tmp/docker-packaging \
     sh /tmp/docker-packaging/alpine-cli-tools-install.sh "$TARGETARCH"
 

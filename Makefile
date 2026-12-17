@@ -206,6 +206,7 @@ lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
 	@bash scripts/docker-sbom_test.sh
 	@bash scripts/repology-check_test.sh
 	@bash scripts/assert-go-test-leaves_test.sh
+	@jq -er --rawfile go_mod go.mod -f scripts/check-duckdb-pin.jq packages/docker/cli-tools.json
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
 	@# Static analysis for site JS (replaces eslint).
