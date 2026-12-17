@@ -225,6 +225,12 @@ Two separate runners produce Lighthouse scores, and they only agree if kept alig
 When bumping that plugin, move the override with it, or local numbers stop predicting preview
 numbers.
 
+The other `overrides` entries force patched versions of packages that would otherwise resolve to
+versions with known vulnerabilities (#1964). `tar-fs` and `ws` come from the Puppeteer that
+Lighthouse 9 pins exactly, and `semver` from `hugo-installer` and `netlify-cli`. Each stays within
+the major version its dependents ask for. When a dependency bump makes one unnecessary (check with
+`bun why <package>`), remove it, or it can hold back a later fix.
+
 The harness runs `node_modules/.bin/lighthouse`. Do not switch it back to `bunx lighthouse`: bunx
 prefers the local binary but silently falls back to the registry's latest from any other
 directory, and the versions are not interchangeable. The same page scored SEO 93 under 9.6.3 and

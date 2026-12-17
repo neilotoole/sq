@@ -68,17 +68,18 @@
     "lazysizes": "^5.3",
     "netlify-cli": "^27.29.0",
     "netlify-plugin-submit-sitemap": "^0.4.0",
-    "node-fetch": "^3.3.1",
     "nord": "^0.2.1",
     "postcss": "^8.5",
     "postcss-cli": "^12",
     "purgecss-whitelister": "^2.4",
     "serve": "^14.2.8",
-    "shx": "^0.4.0",
-    "watch": "^1.0.2"
+    "shx": "^0.4.0"
   },
   "overrides": {
-    "lighthouse": "9.6.8"
+    "lighthouse": "9.6.8",
+    "semver": "^7.5.2",
+    "tar-fs": "^2.1.4",
+    "ws": "^8.23.0"
   },
   "otherDependencies": {
     "hugo": "0.139.2",

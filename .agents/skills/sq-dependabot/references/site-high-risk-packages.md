@@ -37,6 +37,9 @@ stage.
   `lighthouse` to 9.6.8 through `overrides`, so `make site-lighthouse` runs what
   Netlify runs. Move the override to match, or it silently holds the plugin on
   the older Lighthouse. Scores are not comparable across Lighthouse majors.
+- `site/package.json` also overrides `semver`, `tar-fs` and `ws` to patched versions. After a
+  `netlify-cli`, `hugo-installer` or Lighthouse plugin bump, check with
+  `cd site && bun why <package>` whether each override is still needed.
 - `netlify-plugin-submit-sitemap`: aimed at production, but its hooks still run
   on previews; watch the build log.
 
