@@ -287,6 +287,63 @@ func TestGetPoolConfig_CatalogOverrideURL(t *testing.T) {
 	}
 }
 
+func TestGetPoolConfig_CatalogSearchPath(t *testing.T) {
+	t.Setenv("PGOPTIONS", "")
+	for _, tc := range []struct {
+		name, query, catalog, schema, wantPath, wantOptions string
+	}{
+		{"direct", "search_path=reports", "other", "", "", ""},
+		{"same_database", "search_path=reports", "sakila", "", "", ""},
+		{"options", "options=-c%20search_path%3Dreports", "other", "", "", ""},
+		{
+			"mixed", "search_path=reports&options=-c%20work_mem%3D4MB%20-c%20search_path%3Dreports" +
+				"%20-c%20statement_timeout%3D5000",
+			"sakila", "", "", "-c work_mem=4MB -c statement_timeout=5000",
+		},
+		{
+			"escaped", "options=-capplication_name%3Dmy%5C%20app%2B%26%20-csearch_path%3Dreports%20--search-path%3Dother",
+			"other", "", "", "-capplication_name=my\\ app+&",
+		},
+		{"repeated", "options=-csearch_path%3Done&options=-c%20SEARCH_PATH%3Dtwo", "other", "", "", ""},
+		{"no_override", "search_path=reports&options=-c%20search_path%3Dextra", "", "", "reports", "-c search_path=extra"},
+		{
+			"explicit_schema", "search_path=reports&options=-c%20search_path%3Dextra",
+			"other", "public", "reports", "-c search_path=extra",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &source.Source{Location: pgLoc + "?" + tc.query, Catalog: tc.catalog, Schema: tc.schema}
+			for _, includeConnTimeout := range []bool{false, true} {
+				cfg, err := getPoolConfig(src, includeConnTimeout)
+				require.NoError(t, err)
+				params := cfg.ConnConfig.RuntimeParams
+				if tc.wantPath == "" {
+					require.NotContains(t, params, "search_path")
+				} else {
+					require.Equal(t, tc.wantPath, params["search_path"])
+				}
+				require.Equal(t, tc.wantOptions, params["options"])
+			}
+		})
+	}
+}
+
+func TestGetPoolConfig_SameCatalogUserinfo(t *testing.T) {
+	src := &source.Source{Location: "postgres://alice:p?ss@localhost/sakila?search_path=reports", Catalog: "sakila"}
+	cfg, err := getPoolConfig(src, false)
+	require.NoError(t, err)
+	require.Equal(t, "p?ss", cfg.ConnConfig.Password)
+	require.NotContains(t, cfg.ConnConfig.RuntimeParams, "search_path")
+}
+
+func TestGetPoolConfig_CatalogKeepsPGOptions(t *testing.T) {
+	const opts = "-c search_path=reports"
+	t.Setenv("PGOPTIONS", opts)
+	cfg, err := getPoolConfig(&source.Source{Location: pgLoc, Catalog: "other"}, false)
+	require.NoError(t, err)
+	require.Equal(t, opts, cfg.ConnConfig.RuntimeParams["options"])
+}
+
 func TestGetPoolConfig_PathlessURLTimeout(t *testing.T) {
 	src := &source.Source{
 		Location: "postgres://localhost?dbname=sakila&application_name=sq@cli",

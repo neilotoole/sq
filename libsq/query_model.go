@@ -1125,11 +1125,10 @@ func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
 			if err != nil {
 				return err
 			}
-			// With a catalog and no schema (--src.schema=CATALOG.), the
-			// table goes in the catalog's default schema. A driver that
-			// connects to the catalog already resolves an unqualified name
-			// there, and a two-part catalog.table name would be read as
-			// schema.table, so the catalog is dropped too. See sq#1840.
+			// With a catalog-only override (--src.schema=CATALOG.), let
+			// drivers connected to that catalog resolve the unqualified
+			// name using the connection's default schema lookup. They
+			// would read catalog.table as schema.table. See sq#1840.
 			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok {
 				dia := sqlDrvr.Dialect()
 				if dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {

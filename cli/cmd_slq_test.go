@@ -925,8 +925,8 @@ See: https://github.com/neilotoole/sq/issues/437`,
 				got = tr.BindCSV()
 				require.Equal(t, tc.altCatalog, got[0][0])
 
-				// Test --src.schema (catalog part only): the table is in
-				// the catalog's default schema. See:
+				// With a catalog-only override, the connection's default
+				// schema lookup finds actor. See:
 				// https://github.com/neilotoole/sq/issues/1840
 				require.NoError(t, tr.Reset().Exec(
 					"--csv", "-H",
@@ -993,9 +993,29 @@ func TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase(t *testing.T) {
 			require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
 			require.NoError(t, tr.Reset().Exec("--csv", "-H", "--src.schema", "postgres.", "catalog()"))
 			require.Equal(t, "postgres", tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "postgres.", "schema()"))
+			defaultSchema := tr.OutString()
 			err := tr.Reset().Exec("--src.schema", "postgres.", ".actor | count")
 			require.Error(t, err)
 			require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+			// A location can select a different schema directly or via
+			// startup options. A catalog-only override clears either one,
+			// even when the database stays the same.
+			path := "search_path=information_schema"
+			if param == "database" {
+				path = "options=-c%20search_path%3Dinformation_schema"
+			}
+			t.Setenv(fixtureEnv, loc+"&"+path)
+			require.NoError(t, tr.Reset().Exec("-H", "schema()"))
+			require.Equal(t, "information_schema", tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "sakila.", ".actor | count"))
+			require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "postgres.", "schema()"))
+			require.Equal(t, defaultSchema, tr.OutString())
+			require.NoError(t, tr.Reset().Exec("sql", "--csv", "-H", "--src.schema", "sakila.public",
+				"SELECT current_schema(), (current_schemas(false))[2]"))
+			require.Equal(t, "public,information_schema", tr.OutString())
 		})
 	}
 }
