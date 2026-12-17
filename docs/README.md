@@ -30,3 +30,5 @@ See the [`sq` user documentation](https://sq.io).
   release automation.
 - **[Releasing](./RELEASING.md)** explains how to prepare the CHANGELOG, cut releases and publish
   patches.
+- **[CPE dictionary entries](./CPE.md)** explains how to check for and request NIST CPE entries
+  for new releases.
