@@ -84,7 +84,7 @@ require (
 	// future.
 	github.com/xo/usql v0.21.6
 	github.com/xuri/excelize/v2 v2.11.1
-	github.com/zalando/go-keyring v0.2.9-0.20260616202443-860ea660ec62
+	github.com/zalando/go-keyring v0.2.9
 	go.uber.org/atomic v1.12.0
 	go.uber.org/goleak v1.3.0
 	golang.org/x/exp v0.0.0-20261109185158-a52e3aef5920
