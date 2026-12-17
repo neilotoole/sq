@@ -197,7 +197,7 @@ func TestIndexEntriesByColumn_TagMatrix(t *testing.T) {
 	}, got["nickname"], "plain non-unique secondary index always present and untagged")
 }
 
-// TestUniqueNamesByColumn pins the UNIQUE CONSTRAINTS column's
+// TestUniqueNamesByColumn pins the UNIQUE column's
 // per-column rendering: each composite UC's name shows under every
 // member column.
 func TestUniqueNamesByColumn(t *testing.T) {
@@ -497,7 +497,7 @@ func TestPrintTablesVerbose_AutoPopulationMarkers(t *testing.T) {
 // alongside [indexEntriesByColumn] / [formatIdxCell]. It pins:
 //
 //   - the header row order (NAME / TYPE / ROWS / COLS / NAME / TYPE /
-//     PK / AUTO / FK / INDEXES / UNIQUE CONSTRAINTS) so a header reorder or
+//     PK / AUTO / FK / INDEXES / UNIQUE) so a header reorder or
 //     rename in the writer surfaces as a test failure rather than as
 //     a silent CLI UX regression.
 //   - the UC-backing index rendering (parens-wrap, surviving even
@@ -544,22 +544,12 @@ func TestPrintTablesVerbose_GoldenLayout(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	require.GreaterOrEqual(t, len(lines), 4, "expected header + 3 column rows: got %q", out)
 
-	// lines[0] is the header row with this writer. The columns are
-	// whitespace-padded in declaration order, so an in-order substring
-	// search is enough to pin the layout.
-	header := lines[0]
-	wantHeaders := []string{
+	// Compare every heading, ignoring padding between columns.
+	require.Equal(t, []string{
 		"NAME", "TYPE", "ROWS", "COLS",
 		"NAME", "TYPE", "PK", "AUTO", "FK",
-		"INDEXES", "UNIQUE CONSTRAINTS",
-	}
-	pos := 0
-	for _, h := range wantHeaders {
-		idx := strings.Index(header[pos:], h)
-		require.NotEqual(t, -1, idx,
-			"header %q not found in expected position in row %q", h, header)
-		pos += idx + len(h)
-	}
+		"INDEXES", "UNIQUE",
+	}, strings.Fields(lines[0]))
 
 	// Locate the per-column rows. The "id" row is the table's leading
 	// row (starts with "demo"); the "email" and "nickname" rows are
@@ -584,15 +574,15 @@ func TestPrintTablesVerbose_GoldenLayout(t *testing.T) {
 	// regression that double-wraps the name (e.g. "((demo_email_key))")
 	// — a substring-only Contains check would silently pass on that.
 	require.Equal(t, 1, strings.Count(emailRow, "(demo_email_key)"),
-		"UC-backing index name must render exactly once parens-wrapped to mark it as secondary to UNIQUE CONSTRAINTS")
+		"UC-backing index name must render exactly once parens-wrapped to mark it as secondary to UNIQUE")
 	require.Contains(t, emailRow, "idx_email_solo",
 		"standalone unique index must appear in INDEXES")
 	require.NotContains(t, emailRow, "(idx_email_solo)",
 		"standalone unique index must NOT be parens-wrapped — only UC-backing entries get that styling")
 	// The UC name must appear at least twice: once parens-wrapped in
-	// the INDEXES cell, and once bare in the UNIQUE CONSTRAINTS cell.
+	// the INDEXES cell, and once bare in the UNIQUE cell.
 	require.GreaterOrEqual(t, strings.Count(emailRow, "demo_email_key"), 2,
-		"the UC name must appear in both the INDEXES (wrapped) and UNIQUE CONSTRAINTS (bare) cells")
+		"the UC name must appear in both the INDEXES (wrapped) and UNIQUE (bare) cells")
 }
 
 // TestTableWriter_UnknownRowCount checks that a row count of -1, which means

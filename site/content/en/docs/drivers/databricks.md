@@ -251,7 +251,7 @@ before the `--insert`, for example with `sq tbl copy --data=false`.
 
 ```shell
 $ sq inspect -v @sakila_dbx.actor_copy
-NAME        TYPE   ROWS  COLS  NAME         TYPE           PK  AUTO  FK  INDEXES  UNIQUE CONSTRAINTS
+NAME        TYPE   ROWS  COLS  NAME         TYPE           PK  AUTO  FK  INDEXES  UNIQUE
 actor_copy  table  3     4     actor_id     bigint
                                first_name   string
                                last_name    string
