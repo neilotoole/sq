@@ -279,7 +279,7 @@ Include terminal recordings using the asciicast shortcode:
 - `poster="npt:0:20"` sets cover image at 20 seconds
 - Usually do NOT set `autoPlay="true"`
 
-**Module cache issue:** If you see "shortcode 'asciicast' not found", run `bun install` to
+**Module cache issue:** If you see "shortcode 'asciicast' not found", run `make deps` to
 refresh Hugo modules.
 
 ### Alerts
@@ -308,6 +308,6 @@ Important note for readers.
   `make check` check the version.
 - **Build time:** Initial local server start can take 1+ minute
 - **Command help:** The `gen:cmd-help` script requires the `sq` CLI installed locally
-- **Module cache:** Run `bun install` if Hugo module issues occur
+- **Module cache:** Run `make deps` if Hugo module issues occur
 - **Lockfile:** Project uses `bun.lock` (text-based lockfile, introduced in Bun 1.2+) for
   dependency management

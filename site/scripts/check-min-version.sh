@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Exit 0 if version $1 is at least $2, comparing major and minor only.
-# Exit 1 if it's older, and 2 for bad arguments or a version that doesn't start with
-# MAJOR or MAJOR.MINOR. Anything after the minor, such as a patch or a pre-release suffix,
-# is ignored.
+# Exit 1 if it's older, and 2 for bad arguments or a version that isn't MAJOR or
+# MAJOR.MINOR, optionally followed (after the minor) by a patch or pre-release suffix that
+# starts with ".", "-" or "+". Each number has at most 9 digits.
 # Usage: check-min-version.sh 1.4.5 1.4
 
 set -euo pipefail
@@ -12,7 +12,7 @@ if [[ $# -ne 2 ]]; then
   exit 2
 fi
 
-re='^([0-9]+)(\.([0-9]+))?([.+-]|$)'
+re='^([0-9]{1,9})(\.([0-9]{1,9})([.+-][0-9A-Za-z.+-]*)?)?$'
 
 if ! [[ $1 =~ $re ]]; then
   echo "can't parse version: $1" >&2
