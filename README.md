@@ -214,8 +214,8 @@ Use [`--insert`](https://sq.io/docs/output#insert) to write query results direct
 | Docker           | `docker run -it --rm neilotoole/sq zsh`                      |
 | Kubernetes       | `kubectl run sq-shell -it --rm --image=neilotoole/sq -- zsh` |
 
-The Docker and Kubernetes commands start an interactive shell with `sq`, `jq`, and other useful
-tools preinstalled.
+The Docker and Kubernetes commands start an interactive shell with `sq`, `jq`, database clients,
+and [other tools](./packages/docker/README.md#included-tools) preinstalled.
 
 <a name="source"></a>
 <a name="build-from-source"></a>
@@ -225,13 +225,15 @@ release binaries, and [building from source](https://sq.io/docs/install#source).
 
 ## Try it
 
-Pipe a sample CSV file into `sq` to see its columns and row count.
+Assuming you've [installed `sq`](#install) (`brew install sq` on macOS), pipe a sample CSV file
+into it to see its columns and row count.
 
 ```shell
 curl -fsSL https://sq.io/testdata/actor.csv | sq inspect
 ```
 
-Now select the first three rows from `actor.csv`. `sq` treats the file as a table named `data`.
+Now select the first three rows from `actor.csv`. Note that `sq` treats the file as a table
+named `data`.
 
 ```shell
 curl -fsSL https://sq.io/testdata/actor.csv | sq '.data | .first_name, .last_name | .[0:3]'
