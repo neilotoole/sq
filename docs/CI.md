@@ -442,10 +442,20 @@ All registry reads and writes go through
 These guarantees hold for tags cut after the move to `dockers_v2`; rerunning an older tag runs
 that tag's own, older workflow.
 
-The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) pins the ClickHouse,
-Databricks, and DuckDB archives and verifies their checksums. When updating a pin, refresh the
-checksums for both architectures. Keep the DuckDB CLI version aligned with the DuckDB engine in
-[`go.mod`](../go.mod) so the CLI can open files created by `sq`.
+The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downloads archives
+using the versions and checksums in [`cli-tools.json`](../packages/docker/cli-tools.json).
+The release job uses the same pins to add the standalone ClickHouse and DuckDB packages to the
+SPDX SBOM before attesting it. The Docker build compares the DuckDB version reported by `sq`
+with the standalone CLI on each architecture and fails if they differ. The release canary
+checks file compatibility separately.
+
+When changing an archive pin, use the tagged GitHub release digests for Databricks and DuckDB
+or the upstream SHA-512 files for ClickHouse. Refresh the versioned [notices](../packages/docker/licenses/)
+when updating Databricks or DuckDB. For Databricks, use `go version -m` on both Linux binaries
+to identify the linked module versions, then include the upstream `NOTICE`, module and Go
+runtime license texts, and embedded asset licenses. For DuckDB, review the tagged source
+licenses, the bundled extensions, and their data licenses. The build requires a notice file
+matching each selected version.
 
 ### `test-install`, the post-publish canary
 

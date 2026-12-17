@@ -20,9 +20,8 @@ RUN apk add --update --no-cache curl gnupg wget bash bash-completion zsh \
 # Alpine's yq-go package omits the upstream license.
 COPY packages/docker/licenses/yq-go.txt /usr/share/licenses/yq-go/LICENSE
 
-RUN --mount=type=bind,source=packages/docker/alpine-cli-tools-install.sh,target=/tmp/install-cli-tools.sh \
-    sh /tmp/install-cli-tools.sh "$TARGETARCH"
-COPY packages/docker/licenses/duckdb.txt /usr/share/licenses/duckdb/LICENSE
+RUN --mount=type=bind,source=packages/docker,target=/tmp/docker-packaging \
+    sh /tmp/docker-packaging/alpine-cli-tools-install.sh "$TARGETARCH"
 
 # This Dockerfile is built by GoReleaser (see .goreleaser-docker.yml). GoReleaser
 # assembles a build context containing the freshly-built sq binary for each
@@ -47,6 +46,10 @@ RUN chmod +x /usr/local/bin/sq \
     && mkdir -p /etc/bash_completion.d/ \
     && sq completion bash > /etc/bash_completion.d/sq \
     && echo "source /etc/bash/bash_completion.sh" >> /etc/bash/bashrc
+
+# Reject an engine/CLI version mismatch before either platform image is published.
+RUN --network=none --mount=type=bind,source=packages/docker/check-duckdb.sh,target=/tmp/check-duckdb.sh \
+    sh /tmp/check-duckdb.sh
 
 # Configure zsh.
 COPY packages/docker/sq.zsh-theme ./sq.zsh-theme

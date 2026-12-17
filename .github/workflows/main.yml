@@ -360,6 +360,7 @@ jobs:
       - name: shellcheck
         run: |
           shellcheck ./install.sh scripts/test-install-sh.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/repology-check.sh scripts/repology-check_test.sh scripts/assert-go-test-leaves.sh scripts/assert-go-test-leaves_test.sh
+          shellcheck packages/docker/alpine-cli-tools-install.sh packages/docker/check-duckdb.sh scripts/docker-sbom_test.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH), the release notes generator, the docker-publish
           # script, the Repology check (stubs gh) and the Databricks leaf assertion.
@@ -367,6 +368,7 @@ jobs:
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
           bash scripts/docker-publish_test.sh
+          bash scripts/docker-sbom_test.sh
           bash scripts/repology-check_test.sh
           bash scripts/assert-go-test-leaves_test.sh
 
@@ -794,6 +796,13 @@ jobs:
           # so that upload failed the v0.56.0 run (#1439). The SBOM is attested
           # to the image below instead.
           upload-release-assets: false
+
+      - name: Add standalone database clients to the SBOM
+        run: |
+          set -euo pipefail
+          jq -e --slurpfile cli_tools packages/docker/cli-tools.json \
+            -f scripts/docker-sbom.jq sbom.spdx.json > sbom.complete.spdx.json
+          mv sbom.complete.spdx.json sbom.spdx.json
 
       # docker-publish-hub downloads this artifact by ID and attests the same
       # SBOM to the Docker Hub image.

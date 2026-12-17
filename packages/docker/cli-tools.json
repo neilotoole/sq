@@ -1,0 +1,23 @@
+{
+  "duckdb": {
+    "version": "2.0.1",
+    "sha256": {
+      "amd64": "a4b71ca703c143b1ee198a1d2d4c49778fc6660157098782acb94973a3ebcea1",
+      "arm64": "70b9c629688ba8a76e15021b4b9e2ee5687e04d835d2d2f14367ea698bcca913"
+    }
+  },
+  "databricks": {
+    "version": "1.31.0",
+    "sha256": {
+      "amd64": "995659818ef0d55b6f7727927237b7ae0eed403e1fb93e723697e28118dbc18b",
+      "arm64": "b8986af38fe873d0c025ff587b98d5eca6943ba0511e025018e849ac2cb7bbc8"
+    }
+  },
+  "clickhouse": {
+    "version": "26.11.21.36",
+    "sha512": {
+      "amd64": "bc7c217ed756031a99d6c50314e060f9f5632de654db7c8166385fc865d37b358fe229510808e2b5270a8dc5f46c5ef8e98fb9a17b39143abe6be952665a8a1a",
+      "arm64": "832cf7e134a73362ccd8477a1f00055f030a017df894d2adfc7922ae497e986763241918a9f34e9992becc925953e0ccb0078127133245c18c4c8f1f436d270c"
+    }
+  }
+}

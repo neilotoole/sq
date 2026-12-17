@@ -74,6 +74,10 @@ clickhouse client --host clickhouse.example.com --secure --port 9440 \
   --user myuser --password --query 'SELECT version()'
 ```
 
+The bundled arm64 client needs a newer CPU than ARMv8.0 cores such as the
+Cortex-A72 in a Raspberry Pi 4. On those hosts, use a separate ARMv8.0 build
+of the ClickHouse client or query ClickHouse through `sq`.
+
 ### List Databricks SQL warehouses
 
 Configure credentials for your workspace before running warehouse commands.
@@ -86,3 +90,6 @@ databricks warehouses list
 The image includes the Databricks CLI license at `/usr/share/licenses/databricks-cli/LICENSE`.
 The license covers use with Databricks services and sets terms for redistribution.
 [Databricks CLI license](https://github.com/databricks/cli/blob/v1.31.0/LICENSE)
+
+Third-party notices for Databricks and DuckDB are included under
+`/usr/share/licenses/databricks-cli/` and `/usr/share/licenses/duckdb/`.
