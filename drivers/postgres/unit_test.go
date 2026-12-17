@@ -295,6 +295,11 @@ func TestGetPoolConfig_CatalogSearchPath(t *testing.T) {
 		{"direct", "search_path=reports", "other", "", "", ""},
 		{"same_database", "search_path=reports", "sakila", "", "", ""},
 		{"options", "options=-c%20search_path%3Dreports", "other", "", "", ""},
+		{"escaped_equals", "options=-c%20search_path%5C%3Dreports", "other", "", "", ""},
+		{
+			"escaped_name", "options=-%5Cc%20search%5C_path%3Dreports%20-c%20work_mem%5C%3D4MB",
+			"other", "", "", "-c work_mem\\=4MB",
+		},
 		{
 			"mixed", "search_path=reports&options=-c%20work_mem%3D4MB%20-c%20search_path%3Dreports" +
 				"%20-c%20statement_timeout%3D5000",

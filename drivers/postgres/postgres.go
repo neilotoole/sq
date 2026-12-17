@@ -995,9 +995,13 @@ func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config
 	return poolCfg, nil
 }
 
-// Postgres splits startup options on unescaped whitespace. Preserve
-// backslash escapes in the arguments we pass through.
-var startupArg = regexp.MustCompile(`(?s)(?:\\.|[^\\[:space:]])+`)
+// Postgres splits startup options on unescaped whitespace, then removes
+// backslash escapes. Decode only for matching so other arguments keep
+// their original escapes.
+var (
+	startupArg    = regexp.MustCompile(`(?s)(?:\\.|[^\\[:space:]])+`)
+	startupEscape = regexp.MustCompile(`(?s)\\(.)`)
+)
 
 // withoutSearchPath removes search_path assignments from a URL's options.
 func withoutSearchPath(opts string) string {
@@ -1005,13 +1009,14 @@ func withoutSearchPath(opts string) string {
 	keep := args[:0]
 	for i := 0; i < len(args); i++ {
 		start := i
+		arg := startupEscape.ReplaceAllString(args[i], "$1")
 		var setting string
 		switch {
-		case args[i] == "-c" && i+1 < len(args):
+		case arg == "-c" && i+1 < len(args):
 			i++
-			setting = args[i]
-		case strings.HasPrefix(args[i], "-c"), strings.HasPrefix(args[i], "--"):
-			setting = args[i][2:]
+			setting = startupEscape.ReplaceAllString(args[i], "$1")
+		case strings.HasPrefix(arg, "-c"), strings.HasPrefix(arg, "--"):
+			setting = arg[2:]
 		}
 		name, _, ok := strings.Cut(setting, "=")
 		if ok && (strings.EqualFold(name, "search_path") || strings.EqualFold(name, "search-path")) {

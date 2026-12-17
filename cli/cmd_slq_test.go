@@ -1004,7 +1004,8 @@ func TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase(t *testing.T) {
 			// even when the database stays the same.
 			path := "search_path=information_schema"
 			if param == "database" {
-				path = "options=-c%20search_path%3Dinformation_schema"
+				// Postgres unescapes the backslash before the equals sign.
+				path = "options=-c%20search_path%5C%3Dinformation_schema"
 			}
 			t.Setenv(fixtureEnv, loc+"&"+path)
 			require.NoError(t, tr.Reset().Exec("-H", "schema()"))
