@@ -38,11 +38,12 @@ On macOS, run `brew install oven-sh/bun/bun`. The `make init` target uses Bun to
 
 Other tools depend on the task.
 
-- **Linting.** `make lint` and CI use [ShellCheck 0.12.0](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0).
-  Run `make lint-shell` to check just the shell scripts. On the first run,
+- **Linting.** `make lint` and CI use
+  [ShellCheck 0.12.0](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0).
+  On macOS and Linux, run `make lint-shell` to check just the shell scripts. On the first run,
   [the ShellCheck launcher](../.devcontainer/shellcheck.sh) downloads the release with `curl`,
   verifies its SHA-256, and caches the binary under `cache/shellcheck/`. The dev container
-  preinstalls the same release. In MSYS2 on Windows, install `unzip` to extract the release archive.
+  preinstalls the same release.
 - **Code generation.** `make gen` uses Java to run [ANTLR](https://www.antlr.org) and
   regenerate the [SLQ parser](./GRAMMAR.md). On macOS, run `brew install java`.
 - **Database integration tests.** To run the `sakiladb/*` containers locally, install

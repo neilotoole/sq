@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Run the same ShellCheck release locally, in CI, and in the dev container.
+# Keep this launcher in .devcontainer/ so the Dockerfile can COPY it from its build context.
 
 set -euo pipefail
 
 version=0.12.0
 platform="$(uname -s):$(uname -m)"
-binary=shellcheck
 
 # SHA-256 digests of the assets on the upstream GitHub release.
 case "$platform" in
@@ -25,11 +25,6 @@ case "$platform" in
     target=linux.x86_64
     checksum=11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
     ;;
-  MINGW*:x86_64 | MSYS*:x86_64 | UCRT*:x86_64)
-    target=windows.x86_64
-    checksum=42c9b96f4fe8a066c2895af28eb6ddfc95cc90ec17d0b7ddb8ced40237418507
-    binary=shellcheck.exe
-    ;;
   *)
     echo "No pinned ShellCheck binary for $platform." >&2
     exit 1
@@ -40,13 +35,8 @@ release="shellcheck-v${version}"
 cache_dir="${SQ_SHELLCHECK_CACHE_DIR:-$(dirname "${BASH_SOURCE[0]}")/../cache/shellcheck}"
 bin_dir="${cache_dir}/${release}/${target}"
 
-if [[ ! -x "${bin_dir}/${binary}" ]]; then
-  if [[ "$target" == windows.* ]]; then
-    archive="${release}.zip"
-  else
-    archive="${release}.${target}.tar.gz"
-  fi
-
+if [[ ! -x "${bin_dir}/shellcheck" ]]; then
+  archive="${release}.${target}.tar.gz"
   mkdir -p "$bin_dir"
   # Keep the temporary binary on the same filesystem for an atomic rename.
   tmp_dir="$(mktemp -d "${bin_dir}/install.XXXXXX")"
@@ -67,25 +57,17 @@ if [[ ! -x "${bin_dir}/${binary}" ]]; then
     exit 1
   fi
 
-  if [[ "$target" == windows.* ]]; then
-    unzip -p "${tmp_dir}/${archive}" "$binary" > "${tmp_dir}/${binary}"
-  else
-    tar -xOzf "${tmp_dir}/${archive}" "${release}/${binary}" > "${tmp_dir}/${binary}"
-  fi
-  chmod +x "${tmp_dir}/${binary}"
-  mv -f "${tmp_dir}/${binary}" "${bin_dir}/${binary}"
+  tar -xOzf "${tmp_dir}/${archive}" "${release}/shellcheck" > "${tmp_dir}/shellcheck"
+  chmod +x "${tmp_dir}/shellcheck"
+  mv -f "${tmp_dir}/shellcheck" "${bin_dir}/shellcheck"
   rm -rf "$tmp_dir"
   trap - EXIT
 fi
 
 if [[ "${1:-}" == --print-path ]]; then
-  if [[ "$target" == windows.* ]]; then
-    cygpath -am "${bin_dir}/${binary}"
-  else
-    bin_dir="$(cd "$bin_dir" && pwd)"
-    printf '%s/%s\n' "$bin_dir" "$binary"
-  fi
+  bin_dir="$(cd "$bin_dir" && pwd)"
+  printf '%s/shellcheck\n' "$bin_dir"
   exit
 fi
 
-exec "${bin_dir}/${binary}" "$@"
+exec "${bin_dir}/shellcheck" "$@"

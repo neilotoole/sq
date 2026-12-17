@@ -27,7 +27,9 @@ RUN ln -s bun /usr/local/bin/bunx
 # user's home keeps the cache writable when Dev Containers remaps the UID.
 COPY shellcheck.sh /usr/local/bin/shellcheck
 ENV SQ_SHELLCHECK_CACHE_DIR=/home/vscode/.local/share/sq/shellcheck
-RUN shellcheck --version && chown -R vscode:vscode "${SQ_SHELLCHECK_CACHE_DIR}"
+USER vscode
+RUN shellcheck --version
+USER root
 
 # Docker Desktop reports a bind mount's root directory as owned by root for
 # about the first second after the container starts, so git's ownership check
