@@ -16,11 +16,11 @@ command-line tools.
 Explore an unfamiliar schema, join a CSV file to a Postgres table, or load an Excel worksheet
 into SQLite.
 
-_`sq` is the lovechild of SQL+jq_
+_`sq` is the ergonomic lovechild of SQL+jq_
 
 **[CHANGELOG](./CHANGELOG.md) · [Install](#install) · [Try it](#try-it) ·
 [Data sources](#data-sources) · [Output options](#output-options) ·
-[Documentation](https://sq.io/docs/overview) ·
+[Docs](https://sq.io/docs/overview) ·
 [Tutorial](https://sq.io/docs/tutorial) · [Contributing](./CONTRIBUTING.md)**
 
 ## Query data
@@ -44,7 +44,7 @@ How did we know there was an `actor` table, or which columns to select?
 
 [`sq inspect`](https://sq.io/docs/inspect) reveals the structure of a data source, whether it's
 a Postgres database, an Excel workbook, or a CSV file. Specify a table to see its columns.
-Add `-v` (`--verbose`) to see data types, keys, and indexes.
+Add `-v` ([`--verbose`](https://sq.io/docs/inspect#--verbose)) to see data types, keys, and indexes.
 
 ![sq inspect shows 200 rows and four columns in actor. Adding -v reveals types, the actor_id primary key, and the last_name index.](site/static/images/repo/sq_inspect_actor.png)
 
@@ -79,11 +79,6 @@ actors to films.
 sq inspect @sakila/pg.film_actor --format mermaid-erd > film_actor.mmd
 ```
 
-Paste the contents of `film_actor.mmd` into a `mermaid` code block in a README, issue, or pull
-request. Conveniently,
-[GitHub renders the diagram](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)
-automatically.
-
 ```mermaid
 erDiagram
     film_actor {
@@ -95,12 +90,17 @@ erDiagram
     film ||--o{ film_actor : "film_actor_film_id_fkey"
 ```
 
-You can also generate standalone [SVG](https://sq.io/docs/inspect#svg-erd) and
-[PNG](https://sq.io/docs/inspect#png-erd) images.
+Paste the contents of `film_actor.mmd` into a `mermaid` code block in a README, issue, or pull
+request. Conveniently, GitHub
+[renders the diagram](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)
+automatically.
+
+You can also export the diagram as a standalone [SVG](https://sq.io/docs/inspect#svg-erd) or
+[PNG](https://sq.io/docs/inspect#png-erd) image.
 
 Generate complete schema documentation in [Markdown](https://sq.io/docs/inspect#markdown)
-or [HTML](https://sq.io/docs/inspect#html), including ERDs, column definitions, keys,
-indexes, and constraints. See [example HTML output](https://sq.io/examples/sakila.html) for the
+or [HTML](https://sq.io/docs/inspect#html), including ERDs, table and column definitions,
+keys, indexes, and constraints. See [example HTML output](https://sq.io/examples/sakila.html) for the
 `@sakila/pg` Postgres data source.
 
 ```shell
