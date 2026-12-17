@@ -45,7 +45,7 @@ tags_file=""
 nvd_file=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --json | --tags | --nvd) [ $# -ge 2 ] && [ -n "$2" ] || usage ;;
+    --json | --tags | --nvd) if [ $# -lt 2 ] || [ -z "$2" ]; then usage; fi ;;
     *) usage ;;
   esac
   case "$1" in
