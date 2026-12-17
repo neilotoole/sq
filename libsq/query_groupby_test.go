@@ -200,6 +200,7 @@ func TestOracleGroupAliasCharset(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_groupby(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "group_by/single-term",

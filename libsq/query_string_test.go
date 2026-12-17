@@ -76,6 +76,7 @@ func TestQuery_string_backslashes(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_contains(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Case-sensitive: uppercase 'AN' matches several sakila first_names
@@ -301,6 +302,7 @@ func TestQuery_string_contains(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_startswith(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: uppercase prefix "GU" matches 3 sakila last_names
@@ -380,6 +382,7 @@ func TestQuery_string_startswith(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_endswith(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: uppercase suffix "SON" matches 9 sakila last_names
@@ -464,6 +467,7 @@ func TestQuery_string_endswith(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_icontains(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: lowercase pattern matches 2 ANGELA rows in
@@ -570,6 +574,7 @@ func TestQuery_string_icontains(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_istartswith(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: lowercase prefix matches 3 sakila last_names
@@ -658,6 +663,7 @@ func TestQuery_string_istartswith(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_iendswith(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: lowercase suffix matches 9 sakila last_names
@@ -777,6 +783,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_like(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Basic wildcard prefix matches 4 PENELOPE rows on all CS
@@ -1042,6 +1049,7 @@ func TestQuery_string_like(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_ilike(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: lowercase wildcard pattern matches 4 PENELOPEs

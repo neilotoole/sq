@@ -317,11 +317,17 @@ type SinkTestFunc func(t testing.TB, sink *testh.RecordSink)
 
 // execQueryTestCase is called by test functions to execute
 // a queryTestCase.
+//
+// It runs the test case in parallel with others, because a test case against a
+// hosted engine such as Databricks spends most of its time on network round
+// trips. Call it at most once per t, from a subtest of a parallel test. A test
+// case must not write to its source, or to state that other test cases use.
 func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 	if tc.skip {
 		t.Skip()
 	}
 	t.Helper()
+	t.Parallel()
 
 	switch len(tc.repeatReplace) {
 	case 0:

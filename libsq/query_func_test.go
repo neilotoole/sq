@@ -18,6 +18,7 @@ const infoSchema = "information_schema"
 //
 //nolint:exhaustive
 func TestQuery_func(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "max",
@@ -142,6 +143,7 @@ func TestQuery_func(t *testing.T) {
 }
 
 func TestQuery_func_schema(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:         "sqlserver-default",
@@ -262,6 +264,7 @@ func TestQuery_func_schema(t *testing.T) {
 }
 
 func TestQuery_func_catalog(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:         "sqlserver-default",
@@ -371,6 +374,7 @@ func TestQuery_func_catalog(t *testing.T) {
 
 //nolint:lll,exhaustive
 func TestQuery_func_rownum(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:            "join_predicate",
