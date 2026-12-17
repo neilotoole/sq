@@ -1263,11 +1263,7 @@ func urlSecretQueryValueSpans(query string, offset int, sentinels []string) [][2
 	for _, pair := range strings.Split(query, "&") {
 		k, v, ok := strings.Cut(pair, "=")
 		if ok && v != "" && !isOnlySentinels(v, sentinels) {
-			key := strings.Trim(k, " ")
-			if decoded, err := url.QueryUnescape(key); err == nil {
-				key = decoded
-			}
-			if IsSecretQueryParam(key) {
+			if IsSecretQueryParam(unescapeQueryKey(k)) {
 				valStart := pairStart + len(k) + 1
 				spans = append(spans, [2]int{valStart, valStart + len(v)})
 			}
@@ -1510,11 +1506,7 @@ func replaceSecretQueryValues(query, newValue string, sentinels []string) string
 		if !ok || v == "" {
 			continue
 		}
-		key, err := url.QueryUnescape(k)
-		if err != nil {
-			key = k
-		}
-		if !IsSecretQueryParam(key) {
+		if !IsSecretQueryParam(unescapeQueryKey(k)) {
 			continue
 		}
 		if isOnlySentinels(v, sentinels) {
@@ -1523,6 +1515,15 @@ func replaceSecretQueryValues(query, newValue string, sentinels []string) string
 		pairs[i] = k + "=" + newValue
 	}
 	return strings.Join(pairs, "&")
+}
+
+// unescapeQueryKey trims raw spaces before decoding, as Postgres does.
+func unescapeQueryKey(key string) string {
+	key = strings.Trim(key, " ")
+	if decoded, err := url.QueryUnescape(key); err == nil {
+		return decoded
+	}
+	return key
 }
 
 // isOnlySentinels reports whether s is non-empty and composed entirely
