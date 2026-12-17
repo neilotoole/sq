@@ -216,8 +216,9 @@ Use [`--insert`](https://sq.io/docs/output#insert) to write query results direct
 | Docker           | `docker run -it --rm neilotoole/sq zsh`                      |
 | Kubernetes       | `kubectl run sq-shell -it --rm --image=neilotoole/sq -- zsh` |
 
-The Docker and Kubernetes commands start an interactive shell with `sq`, `jq`, database clients,
-and [other tools](./packages/docker/README.md#included-tools) preinstalled.
+The Docker and Kubernetes commands start an interactive shell with `sq`, `jq`, `yq`, `sqlite3`,
+and [other tools](./packages/docker/README.md#included-tools). Use `neilotoole/sq:full` for Vim
+and the additional standalone database clients.
 
 <a name="source"></a>
 <a name="build-from-source"></a>
