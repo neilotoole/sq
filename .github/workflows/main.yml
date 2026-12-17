@@ -355,7 +355,8 @@ jobs:
       - name: Lint GH workflow files
         env:
           # Dependabot doesn't track these. When bumping the version, take the
-          # linux_amd64 checksum from the release's checksums.txt.
+          # linux_amd64 checksum from the release's
+          # actionlint_<version>_checksums.txt.
           ACTIONLINT_VERSION: 1.7.12
           ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
         run: |

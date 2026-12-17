@@ -625,13 +625,17 @@ Netlify CLI only; Netlify's own git integration is disabled. Both publish workfl
 
 ### Changing a workflow
 
-- `lint` runs actionlint over every workflow file on every PR. Install it locally
-  (`brew install actionlint`) to get the same check before pushing.
+- `lint` runs actionlint over every workflow file on every PR. To run the same check before pushing,
+  install it (`brew install actionlint`) and run
+  `actionlint -ignore 'unexpected key "queue" for "concurrency" section'`. Without the `-ignore`,
+  actionlint fails on the `concurrency.queue` keys, which it doesn't support yet.
 - dprint formats YAML. Run `bunx dprint fmt .github/workflows/<file>` before committing; the
   `pre-commit` hook will otherwise reject it.
 - Every workflow sets `permissions: contents: read` at the top level. Grant any other scope on the
   job that needs it, not on the whole workflow. A job-level block replaces the top-level one, so
-  list `contents: read` there too if the job checks out the repo.
+  list `contents: read` there too if the job checks out the repo or reads it through the API. A job
+  that calls a reusable workflow can't pass on more than its own permissions, so if a called job
+  needs a new scope, grant it on the calling job as well. Otherwise the run fails when it starts.
 - `lint` downloads a pinned actionlint release and checks its SHA-256. Dependabot doesn't track it,
   so bump the version and checksum together in `main.yml`.
 - Third-party actions are pinned to a commit SHA with a version comment; GitHub-owned actions
