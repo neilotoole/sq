@@ -132,7 +132,7 @@ JSON
 )"
 actual="$(yq -o=json 'del(.dockers_v2[0].dockerfile, .dockers_v2[0].extra_files, .dockers_v2[0].images, .dockers_v2[0].tags) | sort_keys(..)' "$config")"
 if [ "$actual" != "$modeled" ]; then
-  echo "$config changed settings that $0 reproduces; update the script to match." >&2
+  echo "$config differs from the config that $0 expects; update the script to match." >&2
   diff <(printf '%s\n' "$modeled") <(printf '%s\n' "$actual") >&2 || true
   exit 1
 fi

@@ -475,8 +475,8 @@ needs no key, on `.goreleaser-docker.yml`. Then, like `docker-publish`, it uses 
 amd64 runner, with `linux/arm64` under QEMU. One job per variant and platform runs
 [`scripts/docker-smoke-build.sh`](../scripts/docker-smoke-build.sh), which assembles the build
 context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target
-and loads it into the runner. The script reproduces the rest of the config, such as the binary
-paths, build flags and platforms, by hand rather than rendering GoReleaser's templates. It fails on
+and loads it into the runner. The script reproduces or tracks the rest of the config, such as the
+binary paths, build flags and platforms, rather than rendering GoReleaser's templates. It fails on
 any change to that config other than image names and tags, so update both together. The job then
 runs the canary's checks in [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh)
 against it. The workflow has a read-only token and pushes nothing. It catches a failed pinned
