@@ -231,7 +231,7 @@ use **`make site-build`** for a normal production build to `public/`.
 | `make ci`                    | (sequence below)            | `deps`, then `site-test`, then `site-build` (CI)      |
 | `make site-netlify-validate` | —                           | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
 
-See [Terminal screenshots and recordings](../docs/SCREENCAP.md) for the Ghostty setup,
+See [Terminal screenshots and recordings](./scripts/screencap/README.md) for the Ghostty setup,
 window sizes, and capture instructions.
 
 Other **package.json** scripts (call with `bun run …`):
