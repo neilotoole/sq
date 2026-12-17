@@ -40,21 +40,31 @@ func TestDumpCatalogCmd(t *testing.T) {
 }
 
 func TestDumpCatalogCmd_RedactsResolvedPassword(t *testing.T) {
-	const password = "${env:TEST_LITERAL_PASSWORD}"
-	src := toolSrc()
-	src.Location = "postgres://alice@localhost:5432/original?dbname=original&password=" + password
-	src.Catalog = "selected"
-	src.SecretsResolved = true
+	for _, tc := range []struct {
+		name     string
+		key      string
+		password string
+	}{
+		{"literal_reference", "password", "${env:TEST_LITERAL_PASSWORD}"},
+		{"padded_key", " password ", "pass;word"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := toolSrc()
+			src.Location = "postgres://alice@localhost:5432/original?dbname=original&" + tc.key + "=" + tc.password
+			src.Catalog = "selected"
+			src.SecretsResolved = true
 
-	cmd, err := DumpCatalogCmd(src, &ToolParams{})
-	require.NoError(t, err)
-	cfg, err := pgxpool.ParseConfig(cmd.Args[len(cmd.Args)-1])
-	require.NoError(t, err)
-	require.Equal(t, "selected", cfg.ConnConfig.Database)
-	require.Equal(t, password, cfg.ConnConfig.Password)
-	logged := cmd.LogValue().String()
-	require.NotContains(t, logged, password)
-	require.Contains(t, logged, "password=xxxxx")
+			cmd, err := DumpCatalogCmd(src, &ToolParams{})
+			require.NoError(t, err)
+			cfg, err := pgxpool.ParseConfig(cmd.Args[len(cmd.Args)-1])
+			require.NoError(t, err)
+			require.Equal(t, "selected", cfg.ConnConfig.Database)
+			require.Equal(t, tc.password, cfg.ConnConfig.Password)
+			logged := cmd.LogValue().String()
+			require.NotContains(t, logged, tc.password)
+			require.Contains(t, logged, tc.key+"=xxxxx")
+		})
+	}
 }
 
 func TestRestoreCatalogCmd(t *testing.T) {

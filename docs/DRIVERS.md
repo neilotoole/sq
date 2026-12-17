@@ -427,9 +427,10 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   which has no full outer join.
 - **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB
   and Databricks set it.
-- **CatalogConnect**: PostgreSQL, SQL Server and Databricks connect to the catalog selected
-  by `--src.schema CATALOG.`. Leave the table unqualified so the connection's default schema
-  applies, including any `search_path` configured in a PostgreSQL location.
+- **CatalogConnect**: Postgres, SQL Server and Databricks connect to the catalog selected
+  by `--src.schema CATALOG.`. The table stays unqualified when the source has no schema override,
+  so the connection's default schema applies, including any `search_path` configured in a
+  Postgres location. A schema override already set on the source still applies.
   These drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the
   source database, so it still needs the catalog in the table name.
   See [#1840](https://github.com/neilotoole/sq/issues/1840).
