@@ -158,7 +158,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 		"AUTO",
 		"FK",
 		"INDEXES",
-		"UNIQUE CONSTRAINTS",
+		"UNIQUE",
 	}
 	w.tbl.tblImpl.SetHeader(headers)
 	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.String.SprintFunc())
@@ -198,7 +198,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 	// comma-joined cell. UC-backing entries are wrapped in parens and
 	// styled with [Printing.Subdued] (italic + faint) so they read as
 	// secondary citizens: still visible, but visually deemphasized
-	// because UNIQUE CONSTRAINTS already names the same thing. PK
+	// because UNIQUE already names the same thing. PK
 	// filtering happens upstream in [indexEntriesByColumn]; nothing
 	// to do here for PK-backing entries.
 	formatIdxCell := func(entries []indexEntry) string {
@@ -340,11 +340,9 @@ func formatFKRefs(fks []*metadata.ForeignKey) string {
 	return strings.Join(parts, ", ")
 }
 
-// indexEntry is a single entry in the INDEXES column. The backing
-// flag signals that the index merely backs a UNIQUE constraint
-// already listed under UNIQUE CONSTRAINTS — the renderer mutes those
-// entries (parens + [Printing.Subdued]) so they read as secondary
-// citizens without being hidden entirely.
+// indexEntry represents an index in the INDEXES column. If the index
+// backs a constraint listed under UNIQUE, the renderer puts the index
+// name in parentheses and uses [Printing.Subdued].
 type indexEntry struct {
 	name    string
 	backing bool

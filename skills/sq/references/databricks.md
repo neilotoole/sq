@@ -1,11 +1,11 @@
 # Databricks (`databricks` driver)
 
-[Databricks SQL](https://www.databricks.com/product/databricks-sql) warehouses (Unity Catalog
-data). Driver type in `sq driver ls`: **`databricks`**.
+Connects to [SQL warehouses](https://www.databricks.com/product/databricks-sql) on Databricks to
+query Unity Catalog data. Driver type in `sq driver ls`: **`databricks`**.
 
 **Canonical docs:** [Databricks driver](https://sq.io/docs/drivers/databricks/)
 
-Tested in CI against a serverless SQL warehouse on AWS (Databricks SQL 2026.48), with
+Tested in CI against a serverless SQL warehouse on AWS running version 2026.48, with
 `databricks-sql-go` v2.1.0. Real-Time warehouses aren't supported.
 
 ## Beta
@@ -27,7 +27,7 @@ sends the statement to the warehouse as is, DDL and DML included.
   limit`.
 - **Tables `--insert` creates** are typed by kind: `text`, `uuid`, `null` and `unknown` as `STRING`;
   `int` `BIGINT`; `float` `DOUBLE`; `decimal` `DECIMAL(38,9)`; `bool` `BOOLEAN`; `datetime`
-  `TIMESTAMP_NTZ`; `date` `DATE`; `time` `TIME` (beta on Databricks, needs Databricks SQL or
+  `TIMESTAMP_NTZ`; `date` `DATE`; `time` `TIME` (beta on Databricks, needs a SQL warehouse or
   Databricks Runtime 18 LTS or later); `bytes` `BINARY`. No constraints, defaults, table properties
   or column mapping, so the warehouse won't rename their columns. To keep native types, create the
   table first (e.g. `sq tbl copy --data=false`).
