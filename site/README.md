@@ -126,6 +126,8 @@ Create a PR in [`neilotoole/sq`](https://github.com/neilotoole/sq/pulls) with yo
 
 ## Content Style Guide
 
+Follow the [repository terminology](../AGENTS.md#terminology) when writing for sq.io.
+
 ### Alerts
 
 Use Hugo alert shortcodes to highlight important information:
