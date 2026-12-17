@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
@@ -14,10 +15,12 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 func newSQLCmd() *cobra.Command {
@@ -170,24 +173,46 @@ func execSQL(cmd *cobra.Command, args []string) error {
 // the count of affected rows from the statement execution.
 func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcMode driver.AccessMode) error {
 	args := ru.Args
+	stmt := args[0]
+
+	// A document source (CSV, JSON, XLSX, etc.) is ingested into a backing
+	// SQL cache, but it is read-only as a source: sq sql must not execute
+	// DML/DDL against that cache, since it would change later query results
+	// even though the document itself is untouched. Reject non-query
+	// statements before opening the grip, so no cache is created or
+	// modified. The dialect check after open below also catches any
+	// source-specific classification after the backing grip is known.
+	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
+	if !isSQLSource {
+		execMode, err := dialect.DefaultExecModeFor(stmt)
+		if err != nil {
+			return err
+		}
+		if execMode != dialect.ExecModeQuery {
+			return errDocumentSourceReadOnly(fromSrc, stmt)
+		}
+	}
+
 	grip, err := ru.Grips.Open(ctx, fromSrc, srcMode)
 	if err != nil {
 		return err
 	}
 
-	sql := args[0]
-
 	// Detect if this is a query (SELECT) or statement (CREATE, INSERT, etc.)
-	execMode, err := grip.SQLDriver().Dialect().ExecModeFor(sql)
+	execMode, err := grip.SQLDriver().Dialect().ExecModeFor(stmt)
 	if err != nil {
 		return err
 	}
 	lg.FromContext(ctx).Debug("Determined SQL exec mode for SQL input", lga.Mode, execMode)
 
 	if execMode != dialect.ExecModeQuery {
+		if !isSQLSource {
+			return errDocumentSourceReadOnly(fromSrc, stmt)
+		}
+
 		// ExecModeExec: use DB.Exec (returns affected count, not rows)
 		start := time.Now()
-		affected, execErr := libsq.ExecSQL(ctx, grip, nil, sql)
+		affected, execErr := libsq.ExecSQL(ctx, grip, nil, stmt)
 		elapsed := time.Since(start)
 		if execErr != nil {
 			return execErr
@@ -207,12 +232,62 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	// This is a query, use QuerySQL
 	recw := output.NewRecordWriterAdapter(ctx, ru.Writers.Record)
-	err = libsq.QuerySQL(ctx, grip, nil, recw, nil, sql)
+	var (
+		queryDB sqlz.DB
+		conn    *sql.Conn
+	)
+	if !isSQLSource && grip.SQLDriver().Dialect().Type == drivertype.SQLite {
+		// Defence in depth for the document ingest cache: the dialect
+		// classifier returns ExecModeQuery for any statement beginning with
+		// WITH, including SQLite DML such as "WITH cte AS (...) DELETE ...".
+		// Run the query on a dedicated connection with SQLite's query_only
+		// pragma set, so even a misclassified write fails at the database
+		// without mutating the cache.
+		db, dbErr := grip.DB(ctx)
+		if dbErr != nil {
+			return dbErr
+		}
+		var connErr error
+		conn, connErr = db.Conn(ctx)
+		if connErr != nil {
+			return connErr
+		}
+		if _, pragmaErr := conn.ExecContext(ctx, "PRAGMA query_only = ON"); pragmaErr != nil {
+			_ = conn.Close()
+			return pragmaErr
+		}
+		defer func() {
+			// If the query left rows open (see QuerySQL), conn was set to nil
+			// and must not be closed: closing would block forever.
+			if conn == nil {
+				return
+			}
+			_, _ = conn.ExecContext(context.WithoutCancel(ctx), "PRAGMA query_only = OFF")
+			_ = conn.Close()
+		}()
+		queryDB = conn
+	}
+
+	err = libsq.QuerySQL(ctx, grip, queryDB, recw, nil, stmt)
 	if err != nil {
+		if conn != nil && errz.Has[*libsq.RowsLeakedError](err) {
+			conn = nil
+		}
 		return err
 	}
 	_, err = recw.Wait() // Stop for the writer to finish processing
 	return err
+}
+
+// errDocumentSourceReadOnly returns the error for a non-query statement
+// attempted against a document source such as CSV or JSON. Document
+// sources are ingested into a backing SQL cache for querying, but writes
+// to that cache are rejected: they would not modify the source document,
+// and would make later query results differ from the document's contents.
+func errDocumentSourceReadOnly(src *source.Source, stmt string) error {
+	return errz.Errorf(
+		"sql: document source %s (%s) is read-only: only queries are supported; refusing statement %q",
+		src.Handle, src.Type, stmt)
 }
 
 // execSQLInsert executes the SQL and inserts resulting records

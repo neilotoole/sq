@@ -59,7 +59,10 @@ func checkWritable(dp driver.Provider, src *source.Source) error {
 // named by the --insert flag of ru.Cmd, if the flag is set. The query
 // commands call it before determineSources, which with --src.schema opens
 // the source the flag applies to, so that a read-only destination is
-// refused before any source is opened. If the flag's value doesn't parse, or names an unknown
+// refused before any source is opened. A document source (CSV, JSON, XLSX,
+// etc.) is also refused: its backing ingest cache is query-only, so
+// inserting into it would mutate later query results without touching the
+// source document. If the flag's value doesn't parse, or names an unknown
 // source, it returns nil: the caller reports that error when it handles the
 // flag.
 func checkInsertDestWritable(ru *run.Run) error {
@@ -75,7 +78,17 @@ func checkInsertDestWritable(ru *run.Run) error {
 	if err != nil {
 		return nil //nolint:nilerr // The caller reports the unknown handle.
 	}
-	return checkWritable(ru.DriverRegistry, destSrc)
+
+	drvr, err := ru.DriverRegistry.DriverFor(destSrc.Type)
+	if err != nil {
+		return err
+	}
+	if md := drvr.DriverMetadata(); !md.IsSQL {
+		return errz.Errorf(
+			"--%s: destination %s: document source driver {%s} is read-only and cannot be written to",
+			flag.Insert, destSrc.Handle, destSrc.Type)
+	}
+	return drvr.DriverMetadata().CheckWritable(destSrc.Handle)
 }
 
 // determineSources figures out what the active source is
