@@ -8,7 +8,8 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
-func TestQuery_string_backslashes(t *testing.T) {
+func TestQuery_string_backslashes(t *testing.T) { //nolint:tparallel // execQueryTestCase calls t.Parallel.
+	t.Parallel()
 	const join = "CONCAT_WS(SUBSTRING(QUOTE(''''), 2, 1), "
 	const mysqlFrom = "SELECT * FROM (SELECT " + join + "'C:', 'Books', SPACE(0))" +
 		" AS `path` FROM `actor` LIMIT 1 OFFSET 0) `actor` WHERE "

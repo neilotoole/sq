@@ -66,9 +66,10 @@ jobs:
     # Larger than the sum of the step timeouts, so that a slow step cannot
     # pre-empt the teardown step.
     #
-    # As of 2026-12-17, the test step takes 7 to 13 minutes. Most of that is
-    # network round trips, so it depends on how far the runner is from the
-    # workspace (gh #1992).
+    # The test step took 7 to 13 minutes before the libsq query tests ran in
+    # parallel (gh #1996), and about 7 minutes after, on a runner with 97 ms
+    # latency to the workspace. Most of the time is network round trips, so
+    # it depends on how far the runner is from the workspace (gh #1992).
     timeout-minutes: 50
     env:
       CATALOG: sq_test_run_gh${{ github.run_id }}_${{ github.run_attempt }}
@@ -137,10 +138,11 @@ jobs:
           # test output, so it is never printed or uploaded as is: dbxfixture
           # prints each failed test's name, time and error text, redacted,
           # and no other output (gh #1992). See docs/CI.md, "Databricks".
-          # The -timeout applies to each package's tests. The libsq tests are
-          # the slowest, at 11 minutes or more on a distant runner. The step
-          # timeout is longer, to also cover the compile and to leave time to
-          # print the failures if a package times out.
+          # The -timeout applies to each package's tests. It allows for a
+          # distant runner: the libsq tests took 11 minutes or more before
+          # they ran in parallel (gh #1996). The step timeout is longer, to
+          # also cover the compile and to leave time to print the failures if
+          # a package times out.
           set +e
           go test -json -count=1 -timeout 20m -tags "$BUILD_TAGS" \
             ./drivers/databricks/... ./libsq/... ./cli/... > test.json
