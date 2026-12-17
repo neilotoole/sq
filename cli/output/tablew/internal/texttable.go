@@ -48,9 +48,8 @@ var (
 	decimal = regexp.MustCompile(`^-*\d*\.?\d*$`)
 	percent = regexp.MustCompile(`^-*\d*\.?\d*$%$`)
 
-	// Match a color code and its reset around whitespace. A lone code
-	// can start or end a color span across multiple lines.
-	blankColoredCell = regexp.MustCompile("^" + ansi.String() + `[\s\p{Z}\v\x{85}]*` + ansi.String() + "$")
+	// A cell containing only ANSI sequences and whitespace needs no padding.
+	blankColoredCell = regexp.MustCompile("^(?:" + ansi.String() + `[\s\p{Z}\v\x{85}]*)+$`)
 )
 
 // Border struct
@@ -544,9 +543,16 @@ func (t *Table) printRow(columns [][]string, colKey int) {
 				}
 			}
 		}
-		// Check if border is set
-		// Replace with space if not set
-		// fmt.Fragment(t.out, ConditionString(t.borders.Left, t.pColumn, Space))
+		// Trailing cells can change or reset the style of subsequent lines.
+		// Emit their ANSI sequences in order, without any spaces.
+		for _, col := range columns[total:] {
+			if !strings.Contains(col[x], "\x1b") {
+				continue
+			}
+			for _, seq := range ansi.FindAllString(col[x], -1) {
+				fmt.Fprint(t.out, seq)
+			}
+		}
 		fmt.Fprintln(t.out)
 	}
 

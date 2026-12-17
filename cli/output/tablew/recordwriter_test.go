@@ -67,6 +67,37 @@ func TestRecordWriter_TrailingSpaces(t *testing.T) {
 	}
 }
 
+// Check the raw output because stripping ANSI codes would hide a lost reset
+// or a color change that affects the next line.
+func TestRecordWriter_TrailingANSI(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	pr.ShowHeader = false
+	meta := testh.NewRecordMeta([]string{"a", "b"}, []kind.Kind{kind.Text, kind.Text})
+	const (
+		red   = "\x1b[31m"
+		reset = "\x1b[0m"
+	)
+	recs := []record.Record{
+		{"a", red + "warning\n" + reset},
+		{"bb", "start\n" + reset + "  " + red + "\nend"},
+		{"c", "value\n"},
+		{"d", "  "},
+	}
+	want := pr.String.Sprint("a") + "   " + pr.String.Sprint(red+"warning\n"+reset) + "\n" +
+		pr.String.Sprint("bb") + "  " + pr.String.Sprint("start\n"+reset+red+"\n    end") + "\n" +
+		pr.String.Sprint("c") + "   " + pr.String.Sprint("value\n") + "\n" +
+		pr.String.Sprint("d") + pr.String.Sprint("") + "\n"
+
+	var buf bytes.Buffer
+	w := tablew.NewRecordWriter(&buf, pr)
+	ctx := t.Context()
+	require.NoError(t, w.Open(ctx, meta))
+	require.NoError(t, w.WriteRecords(ctx, recs))
+	require.NoError(t, w.Close(ctx))
+	require.Equal(t, want, buf.String())
+}
+
 // TestRecordWriter_ZeroTime verifies that a zero time.Time renders as its
 // value, not as NULL. A driver that returns TIME as a time.Time on 0001-01-01,
 // such as DuckDB, returns midnight as the zero time.Time. A NULL value arrives
