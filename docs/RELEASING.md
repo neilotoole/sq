@@ -383,6 +383,8 @@ already public. Differences from the [procedure](#procedure):
   and publish it, requesting a CVE if you want one. GitHub deletes the temporary fork on
   publish, and later adds the advisory to the GitHub Advisory Database, which feeds Dependabot
   and the Go vulnerability database.
+- If the advisory has a CVE, check that the affected and patched versions are in the NIST CPE
+  dictionary, and request any that are missing. See [CPE dictionary entries](./CPE.md).
 
 A low-severity issue that doesn't warrant an advisory can be fixed in the open, in the next
 regular release, with a CHANGELOG `Fixed` entry.
