@@ -29,6 +29,9 @@ concurrency:
   cancel-in-progress: false
   queue: max
 
+permissions:
+  contents: read
+
 jobs:
   coverage:
     uses: ./.github/workflows/coverage.yml

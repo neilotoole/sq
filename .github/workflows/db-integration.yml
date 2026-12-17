@@ -58,6 +58,9 @@ env:
   # dedup-db-matrix.sh then both consume that ref, so the registry lives here only.
   SAKILADB_REGISTRY: ghcr.io/sakiladb
 
+permissions:
+  contents: read
+
 jobs:
   # Both checkouts default to the triggering event's commit. For coverage,
   # db-scheduled.yml shares that commit with the full-suite job.
