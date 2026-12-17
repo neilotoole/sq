@@ -44,7 +44,7 @@ How did we know there was an `actor` table, or which columns to select?
 
 [`sq inspect`](https://sq.io/docs/inspect) reveals the structure of a data source, whether it's
 a Postgres database, an Excel workbook, or a CSV file. Specify a table to see its columns.
-Add `-v` to see data types, keys, and indexes.
+Add `-v` (`--verbose`) to see data types, keys, and indexes.
 
 ![sq inspect shows 200 rows and four columns in actor. Adding -v reveals types, the actor_id primary key, and the last_name index.](site/static/images/repo/sq_inspect_actor.png)
 
@@ -61,11 +61,11 @@ sq inspect @sakila/pg.actor --json | jq '.columns[0]'
   "name": "actor_id",
   "position": 1,
   "primary_key": true,
-  "base_type": "int4",
+  "base_type": "integer",
   "column_type": "integer",
   "kind": "int",
   "nullable": false,
-  "default_value": "nextval('actor_actor_id_seq'::regclass)"
+  "default_value": "nextval('public.actor_actor_id_seq'::regclass)"
 }
 ```
 
@@ -271,7 +271,10 @@ Those ports form the basis of the [`sakiladb`](https://github.com/sakiladb) Dock
 we use to test `sq`.
 
 See [`go.mod`](https://github.com/neilotoole/sq/blob/master/go.mod) for the Go libraries
-that `sq` uses.
+that `sq` uses. Thanks also to the authors of
+[tablewriter](https://github.com/olekukonko/tablewriter),
+[contextio](https://github.com/dolmen-go/contextio), and [tint](https://github.com/lmittmann/tint),
+whose code we've adapted for `sq`.
 
 If you like `sq`, check out [csvkit](https://github.com/wireservice/csvkit),
 [DuckDB](https://github.com/duckdb/duckdb), [Miller](https://github.com/johnkerl/miller),
