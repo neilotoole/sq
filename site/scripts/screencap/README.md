@@ -3,38 +3,64 @@
 This guide is for maintainers creating terminal screenshots and recordings for
 [sq.io](https://sq.io), repository READMEs, and other project documentation.
 
-Use [Ghostty](https://ghostty.org/) on macOS so examples look consistent across the project. The
-[launcher](./screencap-terminal.sh) sets up the font, colors, prompt,
-and window size. You choose the `sq` build and data sources, run the example, and
-capture the result.
+The [launcher](./screencap-terminal.sh) opens [Ghostty](https://ghostty.org/) on macOS
+with the project's font, colors, prompt, and window size.
+
+## Quick start
+
+Run one of these commands from the repository root. For first-time setup, see
+[Prerequisites](#prerequisites).
+
+| Width                | Columns | When to use                                                   |
+| -------------------- | ------: | :------------------------------------------------------------ |
+| **Standard** (`STD`) |      80 | Default for readability on small screens.                     |
+| **Wide** (`WIDE`)    |     112 | For output that wraps at 80 columns, such as `sq inspect -v`. |
+
+**Standard (80×8)**
+
+```sh
+make -C site screencap-terminal
+```
+
+**Wide (112×10)**
+
+```sh
+make -C site screencap-terminal COLS=WIDE ROWS=10
+```
+
+[Adjust `ROWS`](#choose-the-window-size) to fit the example. Both widths default to 8 rows.
+
+In Ghostty, press Command-K to clear the terminal.
+
+- For a [screenshot](#take-a-screenshot), run the example and scroll back one row to hide
+  the final prompt. Press Shift-Command-4, then Space, and click the window.
+- For a [recording](#record-an-asciinema-demo), start asciinema before running the example.
 
 ## Prerequisites
 
 - macOS with Zsh at `/bin/zsh`.
 - Ghostty in `/Applications` or `~/Applications`. To install it with
   [Homebrew](https://formulae.brew.sh/cask/ghostty), run `brew install --cask ghostty`.
-- JetBrains Mono NL Regular (the version without ligatures).
+- JetBrains Mono NL Regular (the version without ligatures). Download the
+  [JetBrains Mono ZIP][jetbrains-mono] and install `fonts/ttf/JetBrainsMonoNL-Regular.ttf`.
 - `sq` on your `PATH`. For a [local build](../../../docs/DEVELOPER.md#local-development),
-  run `make build` from the repository root and use the `PATH` example below.
-- For recordings only, asciinema 3.
+  run `make build` from the repository root and [set `PATH`](#launch-the-capture-terminal).
+- For recordings only, [asciinema 3](https://github.com/asciinema/asciinema/releases/latest).
+  Install it with `brew install asciinema`.
+
+[jetbrains-mono]: https://github.com/JetBrains/JetBrainsMono/releases/download/v2.304/JetBrainsMono-2.304.zip
 
 ## Launch the capture terminal
 
-From the repository root, open an 80-column, 8-row window.
-
-```sh
-make -C site screencap-terminal
-```
-
-The capture shell inherits your `PATH` and, if set, `SQ_CONFIG`. To use the local build
-with your usual sources, run
+The capture shell inherits `PATH` and `SQ_CONFIG`. To use the local build with your
+usual sources, run this from the repository root.
 
 ```sh
 PATH="$PWD/dist:$PATH" make -C site screencap-terminal
 ```
 
-To use a separate configuration directory, set `SQ_CONFIG` too. Use an absolute path
-because the shell starts in your home directory.
+For a separate set of sources, set `SQ_CONFIG` to an absolute path. The shell starts
+in your home directory.
 
 ```sh
 PATH="$PWD/dist:$PATH" SQ_CONFIG="$HOME/sq-demo" make -C site screencap-terminal
@@ -49,80 +75,70 @@ sq version
 sq ls /
 ```
 
-Finish any running commands or recordings before closing the capture window. Ghostty
-closes it without asking for confirmation and quits the dedicated instance when you
-close its last window.
+Finish any commands or recordings before closing the window. Ghostty closes it
+without asking for confirmation.
 
 ## Choose the window size
 
-Start at **80 columns** so the text stays legible on small screens. Use **112 columns**
-when the example needs more room. Set `COLS` and `ROWS` when you launch Ghostty.
+`COLS` accepts `STD` or `WIDE` (case-insensitive), or a number such as `96`.
+For the [three-source join](../../static/images/repo/sq_join_multi_source.png),
+keep the standard width and set `ROWS=12`.
 
 ```sh
-make -C site screencap-terminal COLS=112 ROWS=10
+make -C site screencap-terminal COLS=STD ROWS=12
 ```
 
-Count one row for each line of the command and its output, including column headings.
-Between commands, press Return once at the empty prompt and count that `$` as a row.
-Leave the final prompt out of the frame. See the
+For screenshots, count each line of the command and its output, including headings.
+Between commands, press Return once and count the empty `$` prompt as one row.
+Exclude the final prompt. See the
 [README screenshot dimensions](#readme-screenshot-dimensions) for examples.
 
-**Leave line wrapping enabled.** If the output wraps, widen the terminal or choose a
-narrower example. With wrapping disabled, text can overwrite the last column. For
-example, at 80 columns in Ghostty, the final `E` in `UNIQUE` can overwrite the `K` in `FK`.
+If output wraps, switch to `WIDE` or shorten the example. Disabling wrapping can
+overwrite the last column.
 
 If the shell reports a different size, resize the window and run `stty size`.
 It prints rows first, so a 112-column, 10-row window reports `10 112`.
 
 ## Prepare the example
 
-- Use public sample data such as [Sakila](../../../docs/SAKILA.md). Group related sources under handles
-  such as `@sakila/pg` and `@sakila/excel`. Use a standalone handle such as `@film_csv` for
-  an independent file.
+- Use public sample data such as [Sakila](../../../docs/SAKILA.md). Group related sources
+  under handles like `@sakila/pg` and `@sakila/excel`. Use a standalone handle like
+  `@film_csv` for an independent file.
 - Run the example first. Check the commands and output against the surrounding text.
   Update any scripts that generate the example in the same PR.
 - Break long SLQ queries at pipes. Give each join its own line. Short stages such as
   `order_by(.title, .last_name) | .[9:15]` can share a line.
 
 > [!NOTE]
-> A code block's Copy button can include a trailing newline. If the cursor lands on a
-> blank line after you paste the command, press Backspace once before pressing Return.
-> Otherwise, a blank line appears between the command and its output.
+> A code block's Copy button can include a trailing newline. If you paste a command and
+> the cursor lands on a blank line, press Backspace once before pressing Return.
 
 ## Take a screenshot
 
 1. Clear the terminal and scrollback (Command-K).
 2. Run the example and scroll back one row to hide the final prompt and cursor.
    Check that the first command and the last line of output are both visible.
-3. Capture the focused window as a high-resolution PNG. Press Shift-Command-4,
-   then Space, then click the window. Keep the title bar, rounded corners, and shadow.
-   Preserve transparency so the screenshot works on light and dark backgrounds.
+3. Press Shift-Command-4, then Space, then click the focused Ghostty window.
+   Use the resulting PNG as-is, without cropping or resizing.
 4. Save screenshots for the [`sq` README](../../../README.md) in
    [`site/static/images/repo/`](../../static/images/repo/).
    Write alt text that explains what the example shows.
 
 ## Record an asciinema demo
 
-Use the same width, prompt, colors, and sample data. Allow enough rows for the longest
-step. The embedded player draws the terminal, so the window frame appears only in stills.
-
-Start the recorder inside the capture window. Its new shell inherits `ZDOTDIR` and
-loads the same prompt and syntax highlighting.
-
-With asciinema 3, this command fixes the width at 80 columns, uses the terminal's
-current height, and saves a local file in the same format as the existing
-[recordings](../../static/casts/).
+Allow enough rows for the longest step. Run this in Ghostty to record at the current
+window size in the same format as the [existing recordings](../../static/casts/).
 
 ```sh
-asciinema rec --window-size 80x --output-format asciicast-v2 demo.cast
+asciinema rec --output-format asciicast-v2 demo.cast
 ```
 
-Press Ctrl-D to finish, then run `asciinema play demo.cast` to review it.
+Run the example, press Ctrl-D to finish, then review it with `asciinema play demo.cast`.
 
-After reviewing the file, give it a descriptive name and put it in `site/static/casts/`.
-Follow the [embedding instructions](../../README.md#asciinema). Check every page that
-uses the recording. Adjust the poster frame, visible rows, speed, and idle time limit so
-readers can see the command and read the result before the next step.
+Give the file a descriptive name and put it in `site/static/casts/`.
+[Embed the recording](../../README.md#asciinema) and check each page that uses it.
+Adjust the poster frame, visible rows, and playback speed so readers have time to
+read each result.
 
 ## Before publishing
 
@@ -143,19 +159,15 @@ The [Ghostty configuration](./config.ghostty) uses the Nord theme,
 JetBrains Mono NL Regular at 18 pt, 9% extra cell height, and 6 pt of horizontal padding.
 Window restoration is disabled so each window opens at the requested size.
 
-With this padding on a 2× Retina display, Ghostty 1.4.0 opens one column wider than
-requested. The launcher accounts for this on the main display. Specify the actual
-number of columns you want.
+On a 2× Retina main display, the launcher compensates for an extra column in Ghostty 1.4.0.
 
 The [Zsh startup file](./zsh/.zshrc) sets a cyan `$` prompt and loads
 the bundled copy of
 [`zsh-syntax-highlighting`](./third_party/zsh-syntax-highlighting/README.vendor.md).
 The launcher leaves your Ghostty config file, shell startup files, and command history alone.
 
-The capture shell uses a UTF-8 locale and the usual home directory, user, temporary
-directory, and terminal settings. Other envars such as `SQ_LOG` and `NO_COLOR` stay out
-of the capture shell. If a source depends on additional envars, set them in the new
-window before recording.
+The capture shell uses UTF-8 and omits envars such as `SQ_LOG` and `NO_COLOR`.
+If a source needs additional envars, set them in the capture window before recording.
 
 ### Check Unicode alignment
 

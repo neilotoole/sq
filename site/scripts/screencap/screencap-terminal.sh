@@ -7,12 +7,19 @@ fail() {
     exit 1
 }
 
-cols=${COLS-80}
+cols=${COLS-STD}
+case "$cols" in
+    [Ss][Tt][Dd]) cols=80 ;;
+    [Ww][Ii][Dd][Ee]) cols=112 ;;
+esac
 rows=${ROWS-8}
-for size in "$cols" "$rows"; do
-    [[ $size =~ ^[1-9][0-9]{0,4}$ && $size -le 65535 ]] ||
-        fail "COLS and ROWS must be positive integers up to 65535."
-done
+
+valid_size() {
+    [[ $1 =~ ^[1-9][0-9]{0,4}$ && $1 -le 65535 ]]
+}
+
+valid_size "$cols" || fail "COLS must be STD, WIDE, or an integer from 1 to 65535."
+valid_size "$rows" || fail "ROWS must be an integer from 1 to 65535."
 
 [[ $OSTYPE == darwin* ]] || fail "This launcher requires macOS."
 [[ -x /bin/zsh ]] || fail "The capture shell requires Zsh at /bin/zsh."

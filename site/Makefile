@@ -115,7 +115,7 @@ site-local:
 	@$(LOGGER) log_indent log_dim "version + stars: committed data/github.toml (SQ_SITE_OFFLINE=0 to fetch latest)"
 	SQ_SITE_OFFLINE=$(SQ_SITE_OFFLINE) bun scripts/dev-server.js
 
-.PHONY: screencap-terminal ## Launch Ghostty for screenshots and recordings (macOS, COLS=80 ROWS=8)
+.PHONY: screencap-terminal ## Launch Ghostty on macOS (COLS=STD for 80 or WIDE for 112, ROWS=8)
 screencap-terminal:
 	@./scripts/screencap/screencap-terminal.sh
 
