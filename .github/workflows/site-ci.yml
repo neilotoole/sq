@@ -36,8 +36,9 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
 
-      - name: Check the capture launcher
-        run: shellcheck scripts/screencap/screencap-terminal.sh
+      - name: Check site shell scripts
+        working-directory: .
+        run: make lint-shell-site
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2

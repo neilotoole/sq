@@ -63,14 +63,14 @@ SQ_SITE_OFFLINE ?= 1
 # -----------------------------------------------------------------------------------------------------------
 
 .PHONY: deps ## Install dependencies (bun install)
-deps:
+deps: check_bun_version
 	@$(LOGGER) log_separator
 	@$(LOGGER) log_info "Installing site dependencies (bun install)"
 	bun install
 	@$(LOGGER) log_success "Dependencies installed"
 
 .PHONY: deps-links ## Install link-check dependencies without unrelated package lifecycle scripts
-deps-links:
+deps-links: check_bun_version
 	@$(LOGGER) log_separator
 	@$(LOGGER) log_info "Installing link-check dependencies"
 	bun install --frozen-lockfile --ignore-scripts
@@ -176,7 +176,7 @@ site-lighthouse:
 	log_indent log_dim "→ lighthouse-reports/desktop.report.html"
 
 .PHONY: check ## Verify Site CI / Dependabot tools (Bun, Hugo, lychee, Netlify CLI, jq, curl)
-check: check_header check_bun check_hugo check_lychee check_netlify_cli check_jq check_curl
+check: check_header check_bun_version check_hugo check_lychee check_netlify_cli check_jq check_curl
 	@echo ""
 	@$(LOGGER) log_success "Tooling check passed"
 

@@ -12,7 +12,7 @@ for the `sq` CLI tool, uses the Doks theme and Bun tooling, and is deployed on N
 **Tech Stack:**
 
 - Hugo 0.139.2+ (extended version) - static site generator
-- Bun 1.2+ - JavaScript runtime and package manager
+- Bun 1.4+ - JavaScript runtime and package manager
 - Doks theme (Hugo theme for documentation sites)
 - Netlify for hosting and CI/CD
 
@@ -21,10 +21,8 @@ for the `sq` CLI tool, uses the Doks theme and Bun tooling, and is deployed on N
 ### Local Development
 
 ```bash
-# Install dependencies (includes Hugo via hugo-installer)
+# Install dependencies (includes Hugo via hugo-installer). Checks for Bun 1.4+ first.
 make deps
-# or
-bun install
 
 # Start local dev server at http://localhost:1313
 # Note: May take 1+ minute to start, be patient
@@ -225,6 +223,16 @@ Two separate runners produce Lighthouse scores, and they only agree if kept alig
 When bumping that plugin, move the override with it, or local numbers stop predicting preview
 numbers.
 
+The other `overrides` entries force patched versions where a parent package pins a version with
+known vulnerabilities (#1964). `puppeteer-core` 13.7.0, which Lighthouse 9 uses, pins `ws` 8.5.0
+and `tar-fs` 2.1.1 exactly, and `hugo-installer` asks for `semver` `7.3.x`. Each override is
+nested under that parent and stays within the major version the parent asks for. Keep them
+nested: a top-level override applies to every copy of the package in the tree, including copies
+that need a different major version. The `puppeteer-core` key names version 13.7.0 because the
+Lighthouse plugin's newer Puppeteer also uses `puppeteer-core`; if Lighthouse moves to another
+version, the override stops applying. When a dependency bump makes one unnecessary (check with
+`bun why <package>`), remove it, or it can hold back a later fix.
+
 The harness runs `node_modules/.bin/lighthouse`. Do not switch it back to `bunx lighthouse`: bunx
 prefers the local binary but silently falls back to the registry's latest from any other
 directory, and the versions are not interchangeable. The same page scored SEO 93 under 9.6.3 and
@@ -271,7 +279,7 @@ Include terminal recordings using the asciicast shortcode:
 - `poster="npt:0:20"` sets cover image at 20 seconds
 - Usually do NOT set `autoPlay="true"`
 
-**Module cache issue:** If you see "shortcode 'asciicast' not found", run `bun install` to
+**Module cache issue:** If you see "shortcode 'asciicast' not found", run `make deps` to
 refresh Hugo modules.
 
 ### Alerts
@@ -294,9 +302,12 @@ Important note for readers.
 ## Important Notes
 
 - **Hugo version:** Extended version required (specified in package.json otherDependencies)
-- **Bun version:** Requires Bun 1.2+ (enforced in package.json engines)
+- **Bun version:** Requires Bun 1.4+. Bun 1.4 writes a `bun.lock` format that earlier versions
+  can't read; an older Bun ignores the lockfile, re-resolves, and drops the nested `overrides`.
+  Bun doesn't enforce `engines` in `package.json`, so `make deps`, `make deps-links` and
+  `make check` check the version.
 - **Build time:** Initial local server start can take 1+ minute
 - **Command help:** The `gen:cmd-help` script requires the `sq` CLI installed locally
-- **Module cache:** Run `bun install` if Hugo module issues occur
+- **Module cache:** Run `make deps` if Hugo module issues occur
 - **Lockfile:** Project uses `bun.lock` (text-based lockfile, introduced in Bun 1.2+) for
   dependency management

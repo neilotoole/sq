@@ -198,9 +198,10 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
   saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
-- `lint`: actionlint over the workflows; shellcheck over `install.sh` and the CI scripts, and the
-  hermetic tests of those scripts; the Go import-grouping check (`scripts/fmt-go-imports.sh`,
-  changed files only on a PR), which build, vet and golangci-lint don't catch; and golangci-lint.
+- `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
+  over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
+  the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
+  changed files only on a PR), and golangci-lint.
   On a `v*` tag it first generates the [release notes](#release-notes), so a bad CHANGELOG
   section fails within seconds.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
@@ -672,19 +673,26 @@ test, and seed it from that table. The script and the workflow pick it up withou
 ## Site CI
 
 The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
-on `site/**` changes and never deploys. Production deploys go through GitHub Actions and the
-Netlify CLI only; Netlify's own git integration is disabled. Both publish workflows call
-`site-publish-netlify.yml`. See [`site/README.md`](../site/README.md) and
-[`site/AGENTS.md`](../site/AGENTS.md).
+on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the site's shell scripts.
+Production deploys go through GitHub Actions and the Netlify CLI only. Netlify's own git integration
+is disabled. Both publish workflows call `site-publish-netlify.yml`. See
+[`site/README.md`](../site/README.md) and [`site/AGENTS.md`](../site/AGENTS.md).
 
 ## Maintainer guide
 
 ### Changing a workflow
 
 - `lint` runs actionlint over every workflow file on every PR. To run the same check before pushing,
-  install it (`brew install actionlint`) and run
-  `actionlint -ignore 'unexpected key "queue" for "concurrency" section'`. Without the `-ignore`,
-  actionlint fails on the `concurrency.queue` keys, which it doesn't support yet.
+  install it (`brew install actionlint`) and run this from the repo root:
+
+  ```bash
+  shellcheck_bin="$(.devcontainer/shellcheck.sh --print-path)"
+  actionlint -shellcheck "$shellcheck_bin" -ignore 'unexpected key "queue" for "concurrency" section'
+  ```
+
+  `--print-path` installs ShellCheck before actionlint starts its parallel checks.
+  Without the `-ignore`, actionlint fails on the `concurrency.queue` keys, which it doesn't
+  support yet.
 - dprint formats YAML. Run `bunx dprint fmt .github/workflows/<file>` before committing; the
   `pre-commit` hook will otherwise reject it.
 - Every workflow sets `permissions: contents: read` at the top level. Grant any other scope on the
@@ -694,6 +702,9 @@ Netlify CLI only; Netlify's own git integration is disabled. Both publish workfl
   needs a new scope, grant it on the calling job as well. Otherwise the run fails when it starts.
 - `lint` downloads a pinned actionlint release and checks its SHA-256. Dependabot doesn't track it,
   so bump the version and checksum together in `main.yml`.
+- Update the ShellCheck version and archive digests together in
+  [`.devcontainer/shellcheck.sh`](../.devcontainer/shellcheck.sh) and update the version in the
+  [development guide](./DEVELOPER.md#development-tools).
 - Third-party actions are pinned to a commit SHA with a version comment; GitHub-owned actions
   (`actions/*`, `github/codeql-action`) are pinned to a release tag. Dependabot bumps both. Keep
   new actions pinned the same way.
