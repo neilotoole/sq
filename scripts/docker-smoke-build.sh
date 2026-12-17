@@ -67,9 +67,10 @@ fi
 
 # The settings this script reproduces by hand: the docker build flags (the
 # --target template selects the variant), the platforms, the absence of
-# build args, and the prebuilt binary paths matched by the case above.
-modeled='{"flags":["--provenance=false","--target={{ envOrDefault \"SQ_DOCKER_VARIANT\" \"slim\" }}"],"platforms":["linux/amd64","linux/arm64"],"build_args":null,"path":"dist-linux/sq_linux_{{ .Arch }}{{ with .Amd64 }}_{{ . }}{{ end }}{{ with .Arm64 }}_{{ . }}{{ end }}/sq"}'
-actual="$(yq -o=json -I=0 '{"flags": .dockers_v2[0].flags, "platforms": .dockers_v2[0].platforms, "build_args": .dockers_v2[0].build_args, "path": .builds[0].prebuilt.path}' "$config")"
+# build args, and the prebuilt binary paths matched by the case above,
+# which depend on the path template and the goamd64 and goarm64 levels.
+modeled='{"flags":["--provenance=false","--target={{ envOrDefault \"SQ_DOCKER_VARIANT\" \"slim\" }}"],"platforms":["linux/amd64","linux/arm64"],"build_args":null,"path":"dist-linux/sq_linux_{{ .Arch }}{{ with .Amd64 }}_{{ . }}{{ end }}{{ with .Arm64 }}_{{ . }}{{ end }}/sq","goamd64":["v1"],"goarm64":null}'
+actual="$(yq -o=json -I=0 '{"flags": .dockers_v2[0].flags, "platforms": .dockers_v2[0].platforms, "build_args": .dockers_v2[0].build_args, "path": .builds[0].prebuilt.path, "goamd64": .builds[0].goamd64, "goarm64": .builds[0].goarm64}' "$config")"
 if [ "$actual" != "$modeled" ]; then
   echo "$config changed settings that $0 reproduces; update the script to match." >&2
   echo "Expected: $modeled" >&2

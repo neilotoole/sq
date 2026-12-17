@@ -39,7 +39,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                  | Go security analysis                                                  | nothing                                            |
 | CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                    | JavaScript security analysis for the site                             | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                              | Installs the published release on each channel                        | nothing (post-publish canary)                      |
-| Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, the image's GoReleaser configs and more, dispatch          | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
+| Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch      | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
 | Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                           | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                            |
 | Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                                    | Reports downstream packages behind the latest release                 | nothing                                            |
 | Site CI                     | `site-ci.yml`               | push/PR on `site/**`                                                                   | Lint and build the site (`make ci`)                                   | nothing                                            |
@@ -470,13 +470,15 @@ The images are first built for a release on the tag, so
 [`docker-smoke.yml`](../.github/workflows/docker-smoke.yml) builds them on a PR that touches
 `packages/docker/**`, `.goreleaser-docker.yml`, the Linux GoReleaser configs, or the workflow and
 its scripts. It builds `sq` from the PR commit with the release's Linux GoReleaser configs, as a
-snapshot with the OSS distribution, and runs `goreleaser check` on `.goreleaser-docker.yml`.
+snapshot with the OSS distribution. It also runs GoReleaser Pro's `goreleaser check`, which needs
+no key, on `.goreleaser-docker.yml`.
 Then, like `docker-publish`, it uses Buildx on an amd64 runner, with `linux/arm64` under QEMU.
 One job per variant and platform runs
 [`scripts/docker-smoke-build.sh`](../scripts/docker-smoke-build.sh), which assembles the build
 context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target
-and loads it into the runner. The script hardcodes the config's flags, platforms and binary
-paths rather than rendering its templates, and fails if they change, so update both together.
+and loads it into the runner. The script hardcodes the config's flags, platforms, build args and
+binary paths rather than rendering its templates, and fails if they change, so update both
+together.
 The job then runs the canary's checks in
 [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh) against it. The workflow has a
 read-only token and pushes nothing. It catches a failed pinned download, APK install or DuckDB
