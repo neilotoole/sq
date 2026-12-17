@@ -230,7 +230,9 @@ known vulnerabilities (#1964). `puppeteer-core` 13.7.0, which Lighthouse 9 uses,
 and `tar-fs` 2.1.1 exactly, and `hugo-installer` asks for `semver` `7.3.x`. Each override is
 nested under that parent and stays within the major version the parent asks for. Keep them
 nested: a top-level override applies to every copy of the package in the tree, including copies
-that need a different major version. When a dependency bump makes one unnecessary (check with
+that need a different major version. The `puppeteer-core` key names version 13.7.0 because the
+Lighthouse plugin's newer Puppeteer also uses `puppeteer-core`; if Lighthouse moves to another
+version, the override stops applying. When a dependency bump makes one unnecessary (check with
 `bun why <package>`), remove it, or it can hold back a later fix.
 
 The harness runs `node_modules/.bin/lighthouse`. Do not switch it back to `bunx lighthouse`: bunx
@@ -302,8 +304,9 @@ Important note for readers.
 ## Important Notes
 
 - **Hugo version:** Extended version required (specified in package.json otherDependencies)
-- **Bun version:** Requires Bun 1.4+ (enforced in package.json engines). Bun 1.4 writes a
-  `bun.lock` format that earlier versions can't read.
+- **Bun version:** Requires Bun 1.4+. Bun 1.4 writes a `bun.lock` format that earlier versions
+  can't read; an older Bun re-resolves without it and drops the nested `overrides`. Bun doesn't
+  enforce `engines` in `package.json`, so `make deps` and `make deps-links` check the version.
 - **Build time:** Initial local server start can take 1+ minute
 - **Command help:** The `gen:cmd-help` script requires the `sq` CLI installed locally
 - **Module cache:** Run `bun install` if Hugo module issues occur

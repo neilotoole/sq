@@ -63,14 +63,14 @@ SQ_SITE_OFFLINE ?= 1
 # -----------------------------------------------------------------------------------------------------------
 
 .PHONY: deps ## Install dependencies (bun install)
-deps:
+deps: check_bun
 	@$(LOGGER) log_separator
 	@$(LOGGER) log_info "Installing site dependencies (bun install)"
 	bun install
 	@$(LOGGER) log_success "Dependencies installed"
 
 .PHONY: deps-links ## Install link-check dependencies without unrelated package lifecycle scripts
-deps-links:
+deps-links: check_bun
 	@$(LOGGER) log_separator
 	@$(LOGGER) log_info "Installing link-check dependencies"
 	bun install --frozen-lockfile --ignore-scripts

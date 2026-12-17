@@ -37,7 +37,7 @@ stage.
   `lighthouse` to 9.6.8 through `overrides`, so `make site-lighthouse` runs what
   Netlify runs. Move the override to match, or it silently holds the plugin on
   the older Lighthouse. Scores are not comparable across Lighthouse majors.
-- `site/package.json` also overrides `ws` and `tar-fs` under `puppeteer-core`, and `semver`
+- `site/package.json` also overrides `ws` and `tar-fs` under `puppeteer-core@13.7.0`, and `semver`
   under `hugo-installer`, to patched versions. After a `hugo-installer` or Lighthouse plugin
   bump, check with `cd site && bun why <package>` whether each override is still needed. Keep
   overrides nested under the parent that needs them; see `site/AGENTS.md`.

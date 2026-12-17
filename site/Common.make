@@ -79,10 +79,17 @@ check_header:
 	@$(LOGGER) log_info "Checking required dependencies"
 	@echo ""
 
-# Check if Bun is installed
+# Check that Bun is installed, at BUN_MIN_VERSION or later. Bun doesn't enforce the "engines"
+# entry in package.json, and an older Bun can't read bun.lock: it re-resolves without the
+# lockfile and drops the nested overrides.
+BUN_MIN_VERSION := 1.4
 check_bun:
 	@if command -v bun >/dev/null 2>&1; then \
 		BUN_VERSION=$$(bun --version); \
+		if ! ./scripts/check-min-version.sh "$$BUN_VERSION" "$(BUN_MIN_VERSION)"; then \
+			$(LOGGER) log_error "Bun $$BUN_VERSION is installed, but the site requires Bun $(BUN_MIN_VERSION) or later."; \
+			exit 1; \
+		fi; \
 		$(LOGGER) log_info_dim "Bun $$BUN_VERSION is installed."; \
 	else \
 		$(LOGGER) log_error "Bun is not installed. Install: curl -fsSL https://bun.sh/install | bash"; \
