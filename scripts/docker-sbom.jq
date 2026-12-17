@@ -1,4 +1,4 @@
-# Add the standalone DuckDB and ClickHouse binaries and the connector built into ClickHouse.
+# Add the standalone DuckDB and ClickHouse binaries and ClickHouse's linked LGPL libraries.
 def github_package($name; $version; $repository; $ref; $license):
     if ($version | type) != "string" or $version == "" then
         error("Missing version pin for \($name)")
@@ -35,13 +35,17 @@ $cli_tools[0] as $pins
     cli_package("duckdb"; $pins.duckdb.version; "duckdb/duckdb"; "v\($pins.duckdb.version)"; "MIT"),
     $clickhouse
 ] as $bundled
-| $pins.clickhouse.mariadb_revision as $revision
-| if ($revision | type) != "string" or ($revision | test("^[0-9a-f]{40}$") | not) then
-    error("Expected a pinned MariaDB Connector/C Git revision")
-  else . end
-| "ClickHouse/mariadb-connector-c" as $repository
-| (github_package("mariadb-connector-c"; $pins.clickhouse.mariadb_version; $repository; $revision; "NOASSERTION")
-    | .downloadLocation = "git+https://github.com/\($repository).git@\($revision)") as $mariadb
+| [
+    $pins.clickhouse.lgpl_libraries | to_entries[]
+    | .key as $name | .value.revision as $revision
+    | if ($revision | type) != "string" or ($revision | test("^[0-9a-f]{40}$") | not) then
+        error("Expected a pinned ClickHouse Git revision for \($name)")
+      else . end
+    | "ClickHouse/\($name)" as $repository
+    | github_package($name; .value.version; $repository; $revision; "NOASSERTION")
+    | .downloadLocation = "git+https://github.com/\($repository).git@\($revision)"
+] as $linked
+| if ($linked | length) == 0 then error("Missing ClickHouse LGPL library pins") else . end
 | .SPDXID as $document
 | [.relationships[] | select(.spdxElementId == $document and .relationshipType == "DESCRIBES")
     | .relatedSpdxElement] as $images
@@ -51,5 +55,5 @@ $cli_tools[0] as $pins
   else
     reduce $bundled[] as $package (.; add_package($images[0]; "CONTAINS"; $package))
   end
-| add_package($clickhouse.SPDXID; "STATIC_LINK"; $mariadb)
-| if .packages | contains($bundled + [$mariadb]) then . else error("Missing bundled packages in the image SBOM") end
+| reduce $linked[] as $package (.; add_package($clickhouse.SPDXID; "STATIC_LINK"; $package))
+| if .packages | contains($bundled + $linked) then . else error("Missing bundled packages in the image SBOM") end

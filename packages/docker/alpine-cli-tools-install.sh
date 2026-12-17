@@ -59,5 +59,10 @@ mv "$clickhouse_package/usr/bin/clickhouse" /usr/local/bin/clickhouse
 ln -s clickhouse /usr/local/bin/clickhouse-client
 install -Dm644 "$clickhouse_docs/LICENSE" /usr/share/licenses/clickhouse/LICENSE
 install -m644 "$clickhouse_docs/AUTHORS" /usr/share/licenses/clickhouse/AUTHORS
-install -m644 "$licenses/clickhouse-mariadb-LGPL-2.1.txt" /usr/share/licenses/clickhouse/MariaDB-COPYING.LIB
+clickhouse_licenses=$(jq -er '.clickhouse.lgpl_libraries | to_entries[] | "\(.key)/\(.value.license_file)"' "$pins")
+while IFS= read -r license_path; do
+    install -Dm644 "$licenses/clickhouse/$license_path" "/usr/share/licenses/clickhouse/$license_path"
+done <<EOF
+$clickhouse_licenses
+EOF
 install -m644 "$packaging_dir/clickhouse-sources.md" /usr/share/licenses/clickhouse/SOURCE.md

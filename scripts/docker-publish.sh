@@ -19,8 +19,8 @@
 #                 Ensure DST:TAG is the image SRC@D and print D. Fails if DST:TAG
 #                 already resolves to another digest.
 #   promote-latest --image REPO --tag TAG --digest D [--tags-file FILE]
-#                 Move REPO:latest to REPO@D if TAG is a release tag, is the
-#                 highest release tag, and the registry's latest isn't newer.
+#                 Move REPO:latest (or REPO:full for a -full tag) to REPO@D if
+#                 TAG is for the highest release and the floating tag isn't newer.
 #                 Prints "promoted" or "skipped: <reason>" (both exit 0).
 #                 --tags-file (one tag per line) replaces git ls-remote.
 #

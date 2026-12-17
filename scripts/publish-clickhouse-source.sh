@@ -5,12 +5,14 @@ set -euo pipefail
 pins=packages/docker/cli-tools.json
 version=$(jq -er '.clickhouse.version' "$pins")
 revision=$(jq -er '.clickhouse.revision' "$pins")
-mariadb_revision=$(jq -er '.clickhouse.mariadb_revision' "$pins")
+linked_libraries=$(jq -er '
+  .clickhouse.lgpl_libraries | to_entries[] | [.key, .value.revision, .value.license_file] | @tsv
+' "$pins")
 packaging_revision=$(git rev-parse HEAD)
 
 bundle() (
   local checkout=$1 archive=$2
-  local parent submodules metadata temp_archive=""
+  local parent submodules metadata library library_revision license_file temp_archive=""
   parent=$(cd "$(dirname "$checkout")" && pwd -P)
   if [[ "${checkout##*/}" != ClickHouse || ! -d "$checkout" || -L "$checkout" ]]; then
     echo "Expected a ClickHouse checkout directory, without a symlink" >&2
@@ -23,8 +25,13 @@ bundle() (
     echo "ClickHouse checkout has missing or mismatched submodules" >&2
     return 1
   fi
-  test "$(git -C "$checkout/contrib/mariadb-connector-c" rev-parse HEAD)" = "$mariadb_revision"
-  cmp "$checkout/contrib/mariadb-connector-c/COPYING.LIB" packages/docker/licenses/clickhouse-mariadb-LGPL-2.1.txt
+  while IFS=$'\t' read -r library library_revision license_file; do
+    if [[ "$(git -C "$checkout/contrib/$library" rev-parse HEAD)" != "$library_revision" ]]; then
+      echo "ClickHouse $library submodule does not match pinned revision $library_revision" >&2
+      return 1
+    fi
+    cmp "$checkout/contrib/$library/$license_file" "packages/docker/licenses/clickhouse/$library/$license_file"
+  done <<< "$linked_libraries"
 
   metadata=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sq-clickhouse-metadata.XXXXXXXX")
   trap 'rm -rf -- "$metadata"; if [ -n "$temp_archive" ]; then rm -f -- "$temp_archive"; fi' EXIT

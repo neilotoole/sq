@@ -23,8 +23,28 @@
   "clickhouse": {
     "version": "26.11.21.36",
     "revision": "cdf307afdd103888017b98e9a287c81f5a48f838",
-    "mariadb_version": "3.4.10",
-    "mariadb_revision": "b3c09ab333c2ef9277291e721871a2bafca6e8bf",
+    "lgpl_libraries": {
+      "lemmagen-c": {
+        "version": "1.3.2",
+        "revision": "59537bdcf57bbed17913292cb4502d15657231f1",
+        "license_file": "LICENSE"
+      },
+      "libgsasl": {
+        "version": "1.8.0",
+        "revision": "2d16b4e0d9435bec4546875ef07d36383bb993a5",
+        "license_file": "LICENSE"
+      },
+      "libssh": {
+        "version": "0.12.2",
+        "revision": "c0083428b0c7f97f7b6a9c212d630c49b72a2d7a",
+        "license_file": "COPYING"
+      },
+      "mariadb-connector-c": {
+        "version": "3.4.10",
+        "revision": "b3c09ab333c2ef9277291e721871a2bafca6e8bf",
+        "license_file": "COPYING.LIB"
+      }
+    },
     "sha512": {
       "amd64": "bc7c217ed756031a99d6c50314e060f9f5632de654db7c8166385fc865d37b358fe229510808e2b5270a8dc5f46c5ef8e98fb9a17b39143abe6be952665a8a1a",
       "arm64": "832cf7e134a73362ccd8477a1f00055f030a017df894d2adfc7922ae497e986763241918a9f34e9992becc925953e0ccb0078127133245c18c4c8f1f436d270c"

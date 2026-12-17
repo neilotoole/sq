@@ -887,17 +887,16 @@ jobs:
     steps: *docker_ghcr_steps
 
   docker-publish-hub:
-    # Publish the image to Docker Hub. This is the only job that holds the
-    # Docker Hub credentials. It doesn't build: it copies the exact image that
-    # docker-publish pushed to ghcr.io, by digest, so both registries serve the
-    # same index digest. It signs and verifies the index, attests the platform
+    # The Docker Hub mirror jobs use Docker Hub credentials. Each copies its
+    # variant from ghcr.io by digest so both registries serve the same index.
+    # Each job signs and verifies the index, attests the platform
     # SBOMs, and promotes the floating tag under the same guard as ghcr.io.
     #
     # Reruns resume: the copy is skipped if Docker Hub already has the tag at
     # this digest, and fails rather than overwrite a tag that resolves to any
     # other digest. "Re-run failed jobs" uses the variant's uploaded metadata
-    # from docker-publish's successful attempt.
-    # test-install-docker-hub smoke-tests the image afterward.
+    # from the corresponding GHCR job's successful attempt. The matching
+    # test-install job smoke-tests the image afterward.
     #
     # Serialize updates to each variant's floating tag across releases.
     runs-on: ubuntu-24.04

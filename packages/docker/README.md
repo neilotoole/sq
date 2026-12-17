@@ -83,9 +83,8 @@ client needs a newer CPU than ARMv8.0 cores such as the Cortex-A72 in a Raspberr
 Pi 4. On older hosts or VMs without the required CPU features, use a compatible
 ClickHouse client build or query ClickHouse through `sq`.
 
-The full image also includes MariaDB Connector/C as part of ClickHouse.
-The [source notice][clickhouse-source] explains how to download the license,
-corresponding source, and build instructions from either registry.
+The [ClickHouse source notice][clickhouse-source] lists its statically linked LGPL libraries
+and their license files. It also gives the source and rebuild instructions for either registry.
 
 [clickhouse-source]: https://github.com/neilotoole/sq/blob/master/packages/docker/clickhouse-sources.md
 
