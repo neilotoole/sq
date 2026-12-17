@@ -39,6 +39,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                  | Go security analysis                                                  | nothing                                            |
 | CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                    | JavaScript security analysis for the site                             | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                              | Installs the published release on each channel                        | nothing (post-publish canary)                      |
+| Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, `.goreleaser-docker.yml` or its scripts, dispatch          | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
 | Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                           | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                            |
 | Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                                    | Reports downstream packages behind the latest release                 | nothing                                            |
 | Site CI                     | `site-ci.yml`               | push/PR on `site/**`                                                                   | Lint and build the site (`make ci`)                                   | nothing                                            |
@@ -73,6 +74,7 @@ flowchart TD
   PR -->|"site/**"| site[Site CI]
   PR -->|"site/**"| cqs[CodeQL site]
   PR -->|"install.sh or its test"| tis[Test install.sh]
+  PR -->|"packages/docker/**, .goreleaser-docker.yml or its scripts"| dsm[Docker Smoke]
   PR -->|"Repology check or its config"| rep["Repology check<br/>report only"]
 ```
 
@@ -156,6 +158,7 @@ flowchart LR
 | DB integration             | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
 | CodeQL, Test Install       | none                                                         | on demand                                                                              |
 | Test install.sh            | none                                                         | test a branch's `install.sh`                                                           |
+| Docker Smoke               | none                                                         | build and smoke-test a branch's Docker images                                          |
 | Repology check             | none                                                         | check downstream packages, e.g. a few days after a release                             |
 | Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
 | Site data, Site Links      | none                                                         | on demand                                                                              |
@@ -463,6 +466,19 @@ revisions of ClickHouse's statically linked LGPL libraries, including its copy o
 MariaDB Connector/C. The full build compares the DuckDB version reported by `sq`
 with the standalone CLI. The release canary checks file compatibility.
 
+The images are first built for a release on the tag, so
+[`docker-smoke.yml`](../.github/workflows/docker-smoke.yml) builds them on a PR that touches
+`packages/docker/**`, `.goreleaser-docker.yml` or the workflow's scripts. It builds `sq` from the
+PR commit with the release's Linux GoReleaser configs, as a snapshot with the OSS distribution.
+Then, like `docker-publish`, it uses Buildx on an amd64 runner, with `linux/arm64` under QEMU.
+One job per variant and platform runs
+[`scripts/docker-smoke-build.sh`](../scripts/docker-smoke-build.sh), which assembles the build
+context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target
+and loads it into the runner. The job then runs the canary's checks in
+[`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh) against it. The workflow has a
+read-only token and pushes nothing. It catches a failed pinned download, APK install or DuckDB
+version check before the tag. It doesn't cover signing, SBOMs or the registry steps.
+
 PR lint uses `go list -m` to compare the Docker DuckDB pin with the selected Go
 wrapper and both Linux engine modules. When updating a DuckDB dependency,
 including in a Dependabot PR, update the CLI archive pins and notices if the
@@ -490,7 +506,8 @@ from each channel (the Docker image from both registries; `install.sh` on Ubuntu
 Alpine, Arch via pacman and yay, Void Linux and Nix; Windows Scoop) and checks that `sq version`
 reports the tag. The `install.sh` jobs run the copy attached to the tag's release (see
 [`install.sh`](./RELEASING.md#installsh)). The Docker legs run on native amd64 and arm64 runners
-and check both variants. They verify `yq` and `sqlite3` in each, and check
+and check both variants with [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh),
+which `docker-smoke.yml` also runs on PRs. They verify `yq` and `sqlite3` in each, and check
 that the full image's clients start and its DuckDB CLI can read a database that
 `sq` creates. Void, Nix and Scoop only check that `sq` runs,
 since their packages are updated by others after a release. Homebrew (a homebrew-core formula)
