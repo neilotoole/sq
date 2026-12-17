@@ -8,11 +8,14 @@ revision=$(jq -er '.clickhouse.revision' "$pins")
 mariadb_revision=$(jq -er '.clickhouse.mariadb_revision' "$pins")
 packaging_revision=$(git rev-parse HEAD)
 
-bundle() {
+bundle() (
   local checkout=$1 archive=$2
-  local parent submodules
-  parent=$(cd "$(dirname "$checkout")" && pwd)
-  [[ "$checkout" == */ClickHouse || "$checkout" == ClickHouse ]]
+  local parent submodules metadata temp_archive=""
+  parent=$(cd "$(dirname "$checkout")" && pwd -P)
+  if [[ "${checkout##*/}" != ClickHouse || ! -d "$checkout" || -L "$checkout" ]]; then
+    echo "Expected a ClickHouse checkout directory, without a symlink" >&2
+    return 1
+  fi
   checkout="$parent/ClickHouse"
   test "$(git -C "$checkout" rev-parse HEAD)" = "$revision"
   submodules=$(git -C "$checkout" submodule status --recursive)
@@ -23,20 +26,24 @@ bundle() {
   test "$(git -C "$checkout/contrib/mariadb-connector-c" rev-parse HEAD)" = "$mariadb_revision"
   cmp "$checkout/contrib/mariadb-connector-c/COPYING.LIB" packages/docker/licenses/clickhouse-mariadb-LGPL-2.1.txt
 
-  cp packages/docker/clickhouse-relink.md "$parent/README.md"
-  cp packages/docker/build-clickhouse-from-source.sh "$parent/"
+  metadata=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sq-clickhouse-metadata.XXXXXXXX")
+  trap 'rm -rf -- "$metadata"; if [ -n "$temp_archive" ]; then rm -f -- "$temp_archive"; fi' EXIT
+  temp_archive=$(mktemp "$archive.tmp.XXXXXXXX")
+  cp packages/docker/clickhouse-relink.md "$metadata/README.md"
+  cp packages/docker/build-clickhouse-from-source.sh "$metadata/"
   {
     printf 'ClickHouse %s %s\n' "$version" "$revision"
     awk '{ print $1, $2 }' <<<"$submodules"
-  } > "$parent/revisions.txt"
+  } > "$metadata/revisions.txt"
   # Keep the same registry layer when an sq release reuses these build inputs.
-  LC_ALL=C tar -C "$parent" --exclude=.git --sort=name --format=gnu \
+  LC_ALL=C tar --exclude=.git --sort=name --format=gnu \
     --mtime=@0 --owner=0 --group=0 --numeric-owner --mode='u+rwX,go+rX,go-w' -cf - \
-    README.md build-clickhouse-from-source.sh revisions.txt ClickHouse |
-    gzip -n > "$archive"
-}
+    -C "$metadata" README.md build-clickhouse-from-source.sh revisions.txt \
+    -C "$parent" ClickHouse | gzip -n > "$temp_archive"
+  mv -f -- "$temp_archive" "$archive"
+)
 
-# A local bundle check can use an already populated checkout.
+# A local bundle check with GNU tar can use an already populated checkout.
 if [ "${1:-}" = --bundle ]; then
   bundle "$2" "$3"
   exit

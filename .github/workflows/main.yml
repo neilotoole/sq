@@ -757,12 +757,34 @@ jobs:
             --tag "$IMAGE_TAG" \
             --commit "$GITHUB_SHA" \
             --signer-workflow neilotoole/sq/.github/workflows/main.yml)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Image digest: $digest"
+
+      # Record provenance before lookups that can fail on a transient registry read.
+      - name: Attest provenance (ghcr.io)
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-name: ghcr.io/neilotoole/sq
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
+
+      - name: Sign (ghcr.io)
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/neilotoole/sq@${DIGEST}"
+
+      - name: Resolve platform manifests
+        id: platforms
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
           mkdir -p docker-release
           if [ "$DOCKER_VARIANT" = full ]; then
             mv "$RUNNER_TEMP/sq-source.digest" docker-release/source.digest
           fi
-          printf '%s\n' "$digest" > docker-release/index.digest
-          regctl manifest get "ghcr.io/neilotoole/sq@$digest" --format raw-body > "$RUNNER_TEMP/sq-index.json"
+          printf '%s\n' "$DIGEST" > docker-release/index.digest
+          regctl manifest get "ghcr.io/neilotoole/sq@$DIGEST" --format raw-body > "$RUNNER_TEMP/sq-index.json"
           for arch in amd64 arm64; do
             child="$(jq -er --arg arch "$arch" '
               [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)]
@@ -772,26 +794,6 @@ jobs:
             printf '%s\n' "$child" > "docker-release/$arch.digest"
             echo "$arch=$child" >> "$GITHUB_OUTPUT"
           done
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "Image digest: $digest"
-
-      - name: Sign (ghcr.io)
-        env:
-          DIGEST: ${{ steps.publish.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/neilotoole/sq@${DIGEST}"
-
-      # SLSA build provenance, attached to the image as an OCI referrer and
-      # recorded in this repo's GitHub attestation store. The final index
-      # digest is attested, rather than enabling buildx `--provenance` on the
-      # per-arch builds, so the image index holds only the two platform
-      # manifests.
-      - name: Attest provenance (ghcr.io)
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-name: ghcr.io/neilotoole/sq
-          subject-digest: ${{ steps.publish.outputs.digest }}
-          push-to-registry: true
-
       # Scan each manifest directly. An index scan selects only one platform.
       # Disable file metadata to keep the SPDX predicate below the size limit.
       - name: Generate amd64 SBOM
@@ -799,7 +801,7 @@ jobs:
           SYFT_FILE_METADATA_SELECTION: none
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ghcr.io/neilotoole/sq@${{ steps.publish.outputs.amd64 }}
+          image: ghcr.io/neilotoole/sq@${{ steps.platforms.outputs.amd64 }}
           format: spdx-json
           output-file: docker-release/amd64.spdx.json
           upload-artifact: false
@@ -810,7 +812,7 @@ jobs:
           SYFT_FILE_METADATA_SELECTION: none
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ghcr.io/neilotoole/sq@${{ steps.publish.outputs.arm64 }}
+          image: ghcr.io/neilotoole/sq@${{ steps.platforms.outputs.arm64 }}
           format: spdx-json
           output-file: docker-release/arm64.spdx.json
           upload-artifact: false
@@ -831,7 +833,7 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-name: ghcr.io/neilotoole/sq
-          subject-digest: ${{ steps.publish.outputs.amd64 }}
+          subject-digest: ${{ steps.platforms.outputs.amd64 }}
           predicate-type: https://spdx.dev/Document
           predicate-path: docker-release/amd64.spdx.json
           push-to-registry: true
@@ -840,7 +842,7 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-name: ghcr.io/neilotoole/sq
-          subject-digest: ${{ steps.publish.outputs.arm64 }}
+          subject-digest: ${{ steps.platforms.outputs.arm64 }}
           predicate-type: https://spdx.dev/Document
           predicate-path: docker-release/arm64.spdx.json
           push-to-registry: true
