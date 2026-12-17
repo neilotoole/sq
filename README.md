@@ -133,7 +133,7 @@ Actor 201 appears only in staging.
 
 ## Data sources
 
-Use the same SLQ syntax to query a database table, an Excel worksheet, or a CSV file.
+Use the same `sq` commands to inspect and query a database table, an Excel worksheet, or a CSV file.
 
 <table>
   <tr>
@@ -159,7 +159,7 @@ Use the same SLQ syntax to query a database table, an Excel worksheet, or a CSV 
       <a href="https://sq.io/docs/drivers/xlsx">Excel (XLSX)</a>,
       <a href="https://sq.io/docs/drivers/json#json">JSON</a>,
       <a href="https://sq.io/docs/drivers/json#json-lines">JSON Lines</a>,
-      <a href="https://sq.io/docs/drivers/json#json-array">JSONA</a>
+      <a href="https://sq.io/docs/drivers/json#json-array">JSON Array</a>
     </td>
   </tr>
 </table>
@@ -171,24 +171,38 @@ Learn how to [add and manage data sources](https://sq.io/docs/source), or see th
 
 By default, `sq` prints a [text table](https://sq.io/docs/output#text) in your terminal.
 Use `--format` to change the [output format](https://sq.io/docs/output) without changing the query.
-Common formats have shortcuts. Use `--json` or `-j` for `--format json`, and `--csv` or `-C` for
-`--format csv`.
+For example, `--format json`, `--json`, and `-j` all produce JSON.
 
-- **Open results in a spreadsheet** with [Excel (XLSX)](https://sq.io/docs/output#xlsx),
-  [CSV](https://sq.io/docs/output#csv), or [TSV](https://sq.io/docs/output#tsv).
-- **Send data to a script or pipeline** as [JSON](https://sq.io/docs/output#json),
-  [JSON Lines](https://sq.io/docs/output#jsonl), [JSONA](https://sq.io/docs/output#jsona),
-  [YAML](https://sq.io/docs/output#yaml), [XML](https://sq.io/docs/output#xml),
-  or [raw bytes](https://sq.io/docs/output#raw).
-- **Format query results** as a [Markdown](https://sq.io/docs/output#markdown)
-  or [HTML](https://sq.io/docs/output#html) table.
-- **Generate schema documentation** for a table or an entire data source in
-  [Markdown](https://sq.io/docs/inspect#markdown) or [HTML](https://sq.io/docs/inspect#html).
-- **Generate entity-relationship diagrams** (ERDs) in
-  [Mermaid](https://sq.io/docs/inspect#mermaid-erd), [SVG](https://sq.io/docs/inspect#svg-erd),
-  or [PNG](https://sq.io/docs/inspect#png-erd) format.
-- **Write results directly to a database table** with
-  [`--insert`](https://sq.io/docs/output#insert).
+<table>
+  <tr>
+    <th scope="row" align="left">Spreadsheets</th>
+    <td>
+      <a href="https://sq.io/docs/output#xlsx">Excel (XLSX)</a>,
+      <a href="https://sq.io/docs/output#csv">CSV</a>,
+      <a href="https://sq.io/docs/output#tsv">TSV</a>
+    </td>
+  </tr>
+  <tr>
+    <th scope="row" align="left">Scripts and pipelines</th>
+    <td>
+      <a href="https://sq.io/docs/output#json">JSON</a>,
+      <a href="https://sq.io/docs/output#jsonl">JSON Lines</a>,
+      <a href="https://sq.io/docs/output#jsona">JSON Array</a>,
+      <a href="https://sq.io/docs/output#yaml">YAML</a>,
+      <a href="https://sq.io/docs/output#xml">XML</a>,
+      <a href="https://sq.io/docs/output#raw">raw bytes</a>
+    </td>
+  </tr>
+  <tr>
+    <th scope="row" align="left">Formatted tables</th>
+    <td>
+      <a href="https://sq.io/docs/output#markdown">Markdown</a>,
+      <a href="https://sq.io/docs/output#html">HTML</a>
+    </td>
+  </tr>
+</table>
+
+Use [`--insert`](https://sq.io/docs/output#insert) to write query results directly to a database table.
 
 ## Install
 
