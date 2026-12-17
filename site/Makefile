@@ -11,7 +11,7 @@
 #   make site-test-full — full lint suite (bun run test:full; includes external link crawl)
 #   make site-build  — bun run build (Hugo → public/)
 #   make site-local  — local dev server (bun scripts/dev-server.js)
-#   make screencap-terminal — open Ghostty for screenshots and recordings (macOS)
+#   make screencap-terminal   Open Ghostty for screenshots and recordings (macOS)
 #   make check       — Bun, Hugo, lychee, Netlify CLI, jq, curl (Site CI / Dependabot)
 #   make check-netlify — make check + checkenv on .env (see .env.example)
 #   make ci          — deps, site-test, site-build, validate-artifact (matches GitHub Site CI)

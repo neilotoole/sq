@@ -8,27 +8,30 @@ with the project's font, colors, prompt, and window size.
 
 ## Quick start
 
-Run one of these commands from the repository root. For first-time setup, see
-[Prerequisites](#prerequisites).
+**Prefer Standard (80 columns) for screenshots and recordings.** At the same display width,
+text in a Wide screenshot appears about 25% smaller, making it harder to read on a phone.
+[Compare the two widths](#why-we-prefer-80-columns).
 
-| Width                | Columns | When to use                                                   |
-| -------------------- | ------: | :------------------------------------------------------------ |
-| **Standard** (`STD`) |      80 | Default for readability on small screens.                     |
-| **Wide** (`WIDE`)    |     112 | For output that wraps at 80 columns, such as `sq inspect -v`. |
-
-**Standard (80×8)**
+From the repository root, open a **Standard window (80×8)**. For first-time setup,
+see [Prerequisites](#prerequisites).
 
 ```sh
 make -C site screencap-terminal
 ```
 
-**Wide (112×10)**
+Use **Wide (112 columns)** only when essential output won't fit at 80 columns.
+For example, `sq inspect -v` needs a 112×10 window for the actor table.
 
 ```sh
 make -C site screencap-terminal COLS=WIDE ROWS=10
 ```
 
 [Adjust `ROWS`](#choose-the-window-size) to fit the example. Both widths default to 8 rows.
+
+> [!IMPORTANT]
+> **Rerun the Make target for each capture window.** Only the first window uses the
+> capture shell. Command-N, Command-T, and splits can open your usual shell with the
+> same colors but a different prompt, `sq` build, or set of sources.
 
 In Ghostty, press Command-K to clear the terminal.
 
@@ -80,7 +83,14 @@ without asking for confirmation.
 
 ## Choose the window size
 
+If a command is too long, break it across lines and increase `ROWS`. If the output wraps,
+try showing fewer columns or choosing a shorter example. Switch to `WIDE` only if you
+still need the extra space. Keep line wrapping enabled so text can't overwrite the last column.
+
 `COLS` accepts `STD` or `WIDE` (case-insensitive), or a number such as `96`.
+The minimum is 10 columns and 4 rows. Ghostty 1.4.0 needs 11 columns on a 2× Retina
+main display with this profile.
+
 For the [three-source join](../../static/images/repo/sq_join_multi_source.png),
 keep the standard width and set `ROWS=12`.
 
@@ -92,9 +102,6 @@ For screenshots, count each line of the command and its output, including headin
 Between commands, press Return once and count the empty `$` prompt as one row.
 Exclude the final prompt. See the
 [README screenshot dimensions](#readme-screenshot-dimensions) for examples.
-
-If output wraps, switch to `WIDE` or shorten the example. Disabling wrapping can
-overwrite the last column.
 
 If the shell reports a different size, resize the window and run `stty size`.
 It prints rows first, so a 112-column, 10-row window reports `10 112`.
@@ -164,7 +171,7 @@ On a 2× Retina main display, the launcher compensates for an extra column in Gh
 The [Zsh startup file](./zsh/.zshrc) sets a cyan `$` prompt and loads
 the bundled copy of
 [`zsh-syntax-highlighting`](./third_party/zsh-syntax-highlighting/README.vendor.md).
-The launcher leaves your Ghostty config file, shell startup files, and command history alone.
+The capture shell skips your personal startup files and saves no command history.
 
 The capture shell uses UTF-8 and omits envars such as `SQ_LOG` and `NO_COLOR`.
 If a source needs additional envars, set them in the capture window before recording.
@@ -189,6 +196,36 @@ printf '%b\n' '|abcd|' '|\u65e5\u672c|' '|\u2764abc|' \
 Ghostty before capturing. See [PR #1974](https://github.com/neilotoole/sq/pull/1974)
 for the emoji width tests.
 
+### Why we prefer 80 columns
+
+Compare `@sakila/pg.actor` on the first line of each screenshot. Both use an 18 pt font
+in Ghostty. The page scales the 112-column image down further to fit the same width.
+Select either screenshot to see it at full size.
+
+<table>
+  <tr>
+    <th width="50%">Standard (80 columns)</th>
+    <th width="50%">Wide (112 columns)</th>
+  </tr>
+  <tr>
+    <td valign="top">
+      <a href="../../static/images/repo/splash.png">
+        <img width="420" src="../../static/images/repo/splash.png"
+          alt="Standard. The actor query and its text and JSON Lines output fit in 80 columns.">
+      </a>
+    </td>
+    <td valign="top">
+      <a href="../../static/images/repo/sq_inspect_actor.png">
+        <img width="420" src="../../static/images/repo/sq_inspect_actor.png"
+          alt="Wide. The actor table details fit in 112 columns, but the text appears smaller.">
+      </a>
+    </td>
+  </tr>
+</table>
+
+The `sq inspect -v` example needs Wide to keep `idx_actor_last_name` under `INDEXES`
+and the `UNIQUE` heading on the same line as the other headings.
+
 ### README screenshot dimensions
 
 | README example                                                          | Columns | Rows |
@@ -198,8 +235,5 @@ for the emoji width tests.
 | [Join three sources](../../static/images/repo/sq_join_multi_source.png) |      80 |   12 |
 | [Compare tables](../../static/images/repo/sq_diff_table_data.png)       |      80 |   10 |
 
-In the example below, the first command and its output take three rows, the empty
-prompt takes one, and the verbose command and its output take six. At 112 columns,
-the index name and the `UNIQUE` heading both fit.
-
-![Two sq inspect commands show the actor table summary and verbose column details, separated by an empty prompt.](../../static/images/repo/sq_inspect_actor.png)
+In the Wide screenshot above, the first command and its output take three rows,
+the empty prompt takes one, and the verbose command and its output take six.

@@ -15,11 +15,11 @@ esac
 rows=${ROWS-8}
 
 valid_size() {
-    [[ $1 =~ ^[1-9][0-9]{0,4}$ && $1 -le 65535 ]]
+    [[ $1 =~ ^[1-9][0-9]{0,4}$ && $1 -ge $2 && $1 -le 65535 ]]
 }
 
-valid_size "$cols" || fail "COLS must be STD, WIDE, or an integer from 1 to 65535."
-valid_size "$rows" || fail "ROWS must be an integer from 1 to 65535."
+valid_size "$cols" 10 || fail "COLS must be STD, WIDE, or an integer from 10 to 65535."
+valid_size "$rows" 4 || fail "ROWS must be an integer from 4 to 65535."
 
 [[ $OSTYPE == darwin* ]] || fail "This launcher requires macOS."
 [[ -x /bin/zsh ]] || fail "The capture shell requires Zsh at /bin/zsh."
@@ -48,9 +48,11 @@ grep -Eq '^[[:space:]]*JetBrains Mono NL Regular$' <<< "$fonts" ||
 # With 6 pt padding on a 2x display, Ghostty 1.4.0 adds one column.
 # Check the resulting grid in .zshrc since the window can open on another display.
 width=$cols
-if [[ $("$ghostty" +version) == "Ghostty 1.4.0"$'\n'* && $cols -gt 1 ]]; then
+if [[ $("$ghostty" +version) == "Ghostty 1.4.0"$'\n'* ]]; then
     scale=$(/usr/bin/osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.mainScreen.backingScaleFactor') || scale=
     if [[ $scale == 2 ]]; then
+        # Ghostty clamps the adjusted width to at least 10 before adding a column.
+        (( cols > 10 )) || fail "Ghostty 1.4.0 on this display requires COLS of at least 11."
         width=$((cols - 1))
     fi
 fi
