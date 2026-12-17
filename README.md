@@ -31,15 +31,16 @@ object per line.
 
 ![An SLQ query selects two actors' names from Postgres and displays them as a table and as JSON Lines](site/static/images/repo/splash.png)
 
-Prefer SQL? [`sq sql`](https://sq.io/docs/cmd/sql) runs your database's native SQL.
+Prefer regular old SQL over this new-fangled `sq` syntax?
+[`sq sql`](https://sq.io/docs/cmd/sql) runs your database's native SQL.
 
 ## Inspect data sources
 
 How did we know there was an `actor` table, or which columns to select?
 
 [`sq inspect`](https://sq.io/docs/inspect) reveals the structure of a data source, whether it's
-a Postgres database, an Excel workbook or a CSV file. Zoom in on a table to see its columns,
-types and keys.
+a Postgres database, an Excel workbook or a CSV file. Specify a table to see its columns.
+Add `-v` to see data types, keys and indexes.
 
 ![sq inspect shows 200 rows and four columns in actor. Adding -v reveals types, the actor_id primary key and the last_name index.](site/static/images/repo/sq_inspect_actor.png)
 
@@ -75,7 +76,7 @@ sq inspect @sakila/pg.film_actor --format mermaid-erd > film_actor.mmd
 ```
 
 Paste the contents of `film_actor.mmd` into a `mermaid` code block in a README, issue or pull request.
-[GitHub renders the diagram](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)
+Conveniently, [GitHub renders the diagram](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)
 automatically.
 
 ```mermaid
@@ -94,14 +95,13 @@ You can also generate standalone [SVG](https://sq.io/docs/inspect#svg-erd) and
 
 Generate complete schema documentation in [Markdown](https://sq.io/docs/inspect#markdown)
 or [HTML](https://sq.io/docs/inspect#html), including ERDs, column definitions, keys,
-indexes and constraints.
+indexes and constraints. See [example HTML output](https://sq.io/examples/sakila.html) for the
+`@sakila/pg` Postgres data source.
 
 ```shell
 sq inspect @sakila/pg --markdown -o schema.md
 sq inspect @sakila/pg --html -o schema.html
 ```
-
-**[View the generated HTML documentation for Sakila](https://sq.io/examples/sakila.html)**
 
 ## Join data across sources
 
