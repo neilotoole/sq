@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"database/sql"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -279,7 +280,12 @@ func openDocumentCacheReadOnly(ctx context.Context, grip driver.Grip) (*sql.DB, 
 		return nil, errz.Errorf("get ingest cache path for %s: empty database path", grip.Source().Handle)
 	}
 
-	roDB, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(path)+"?mode=ro")
+	dsn := url.URL{
+		Scheme:   "file",
+		Path:     filepath.ToSlash(path),
+		RawQuery: "mode=ro",
+	}
+	roDB, err := sql.Open("sqlite3", dsn.String())
 	if err != nil {
 		return nil, errz.Wrapf(err, "open read-only ingest cache for %s", grip.Source().Handle)
 	}

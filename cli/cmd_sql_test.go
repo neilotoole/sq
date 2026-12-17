@@ -1357,6 +1357,21 @@ func TestSQL_DocumentSource_QueryAllowed(t *testing.T) {
 	}
 }
 
+// TestSQL_DocumentSource_CachePathSpecialChars verifies that the read-only
+// cache URI escapes the cache path. A cache directory containing '#' must not
+// truncate the path as a URI fragment, and a '%' sequence must not be decoded.
+func TestSQL_DocumentSource_CachePathSpecialChars(t *testing.T) {
+	specialDir := filepath.Join(tu.TempDir(t), "home#1%2F")
+	require.NoError(t, os.Mkdir(specialDir, 0o700))
+	t.Setenv("GOTMPDIR", specialDir)
+
+	th := testh.New(t)
+	src := documentActorSources(t, th)["csv"]
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	require.Contains(t, tr.Run.Files.CacheDir(), "home#1%2F")
+	require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+}
+
 // TestSQL_DocumentSource_RejectsWrites is the regression test for
 // https://github.com/neilotoole/sq/issues/1788: DML/DDL against a CSV or JSON
 // document source must fail before it can mutate the document's backing
