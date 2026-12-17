@@ -38,13 +38,16 @@ which the second check covers.
    scripts/cpe-check.sh --json sq-cpe.json
    ```
 
-   If it prints `No tag is missing.`, you're done until the next check.
+   If it prints `No tag is missing.`, you're done until the next check. The script then removes
+   `sq-cpe.json` if an earlier run left one, so an old submission can't be attached by mistake.
+   If it lists tags under `Only deprecated entries, needs review`, see
+   [Deprecated entries](#deprecated-entries).
 2. **Otherwise, send the email the script drafts.** With a tag missing, the script writes
    `sq-cpe.json` and prints a subject and body after its report. For example, after a v0.57.0
    release:
 
    ```text
-   The NIST CPE dictionary lists 115 of 116 sq tags under cpe:2.3:a:neilotoole:sq.
+   The NIST CPE dictionary has active entries for 115 of 116 sq tags under cpe:2.3:a:neilotoole:sq.
    Missing (1): v0.57.0
    Wrote 1 entry to sq-cpe.json.
 
@@ -78,9 +81,20 @@ the process, update this page and the script.
 
 The script compares the repository's `v*` tags with the dictionary, and prints which tags have no
 entry. It also lists entries that match no tag, and deprecated entries, so a mistake on either side
-gets noticed. A deprecated entry counts as present, since NIST deprecates an entry when it replaces
-it. The script needs `git`, `curl` and `jq`, and makes one request to the NVD API. The hermetic
+gets noticed. Names are compared without regard to case. The check fails, rather than reporting
+tags as missing, if the NVD response is empty, partial, for another product, or holds a name that
+isn't a full CPE 2.3 name. It also fails if no tag looks like `vX.Y.Z` or `vX.Y.Z-SUFFIX`. The
+script needs `git`, `curl` and `jq`, and makes one request to the NVD API. The hermetic
 `scripts/cpe-check_test.sh` runs in `make lint` and the `lint` job.
+
+### Deprecated entries
+
+A tag counts as present only if it has an active entry. NIST deprecates an entry when it replaces
+the name, and sometimes when the name was wrong. If a tag's only entries are deprecated, the script
+lists it under `Only deprecated entries, needs review`, prints no all-clear, and leaves it out of
+the submission. Look up the entry in the dictionary to see why it was deprecated. If it was
+replaced by a name the script doesn't match, nothing needs doing. Otherwise, email NIST about it,
+with links that support the version.
 
 ## The submission file
 
@@ -109,8 +123,8 @@ item of each array, so a file that passes it can still have bad entries. Titles 
 ## Elsewhere
 
 [`sq`'s OpenSSF Best Practices entry](https://www.bestpractices.dev/en/projects/6857/passing)
-has an optional CPE field for the name, `cpe:2.3:a:neilotoole:sq`. Update it if the name ever
-changes.
+has an optional CPE field, set to `cpe:2.3:a:neilotoole:sq:*:*:*:*:*:*:*:*` (any version). Update it
+if the name ever changes.
 
 The naming rules are in
 [NIST IR 7695, the naming specification](https://nvlpubs.nist.gov/nistpubs/Legacy/IR/nistir7695.pdf),
