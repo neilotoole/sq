@@ -448,8 +448,10 @@ The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downl
 full-image archives using the versions and checksums in
 [`cli-tools.json`](../packages/docker/cli-tools.json). The release job uses the
 same pins to add the standalone ClickHouse and DuckDB packages to the full
-platform SBOMs before attesting them. The full build compares the DuckDB version
-reported by `sq` with the standalone CLI. The release canary checks file compatibility.
+platform SBOMs before attesting them. These SBOMs record the version and source
+revision of ClickHouse's statically linked MariaDB Connector/C separately from
+Alpine's package. The full build compares the DuckDB version reported by `sq`
+with the standalone CLI. The release canary checks file compatibility.
 
 PR lint uses `go list -m` to compare the Docker DuckDB pin with the selected Go
 wrapper and both Linux engine modules. When updating a DuckDB dependency,
@@ -468,8 +470,8 @@ Both variants install Alpine's signed `yq-go` APK from the
 [checked-in mirror](../packages/docker/apk/). Update both APKs and their SHA-256
 pins together. Use `go version -m` on the new executables from both architectures
 to refresh the module and Go runtime notices for that package revision. When
-bumping ClickHouse, update its source and connector revisions as well as the
-binary versions and SHA-512 pins.
+bumping ClickHouse, update its source revision, its connector version and
+revision, and the binary version and SHA-512 pins.
 
 ### `test-install`, the post-publish canary
 
