@@ -352,6 +352,9 @@ jobs:
           scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: ShellCheck
+        run: make lint-shell
+
       - name: Lint GH workflow files
         env:
           # Dependabot doesn't track these. When bumping the version, take the
@@ -367,13 +370,11 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           # actionlint doesn't know concurrency.queue yet; see
           # https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
-          "$RUNNER_TEMP/actionlint" -color -ignore 'unexpected key "queue" for "concurrency" section'
+          shellcheck_bin="$(.devcontainer/shellcheck.sh --print-path)"
+          "$RUNNER_TEMP/actionlint" -shellcheck "$shellcheck_bin" -color -ignore 'unexpected key "queue" for "concurrency" section'
 
-      - name: shellcheck
+      - name: Test shell scripts
         run: |
-          shellcheck ./install.sh scripts/test-install-sh.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/repology-check.sh scripts/repology-check_test.sh scripts/cpe-check.sh scripts/cpe-check_test.sh scripts/assert-go-test-leaves.sh scripts/assert-go-test-leaves_test.sh
-          shellcheck packages/docker/alpine-cli-tools-install.sh packages/docker/check-duckdb.sh scripts/docker-sbom_test.sh
-          shellcheck packages/docker/alpine-yq-install.sh packages/docker/configure-oh-my-zsh.sh packages/docker/build-clickhouse-from-source.sh scripts/check-duckdb-pin.sh scripts/publish-clickhouse-source.sh scripts/verify-docker-release.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH), the release notes generator, the docker-publish
           # script, the Repology check (stubs gh), the CPE check and the Databricks leaf assertion.
