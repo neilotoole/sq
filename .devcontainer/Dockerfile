@@ -8,21 +8,26 @@ FROM oven/bun:1.4.5 AS bun
 
 FROM mcr.microsoft.com/devcontainers/go:2-1.27-trixie
 
-# Java runs the ANTLR tool behind `make gen`, and shellcheck is part of
-# `make lint`. The base image already has gcc (cgo, for SQLite and DuckDB), git,
-# jq and make.
+# Java runs the ANTLR tool behind `make gen`. The base image already has gcc
+# (cgo, for SQLite and DuckDB), git, jq and make.
 #
 # The base image also ships Sequoia's sq (an OpenPGP tool), which would answer
 # to `sq` until `make install` puts this repo's sq ahead of it on the PATH.
 # Nothing needs it: dpkg-dev only suggests it, and apt verifies signatures
 # with the separate sqv package.
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends default-jre-headless shellcheck \
+  && apt-get install -y --no-install-recommends default-jre-headless \
   && apt-get purge -y sq \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s bun /usr/local/bin/bunx
+
+# Preinstall the ShellCheck release that the Makefile and CI use. The vscode
+# user can also cache another pinned release when switching branches.
+COPY shellcheck.sh /usr/local/bin/shellcheck
+ENV SQ_SHELLCHECK_CACHE_DIR=/opt/sq-shellcheck
+RUN shellcheck --version && chown vscode:vscode "${SQ_SHELLCHECK_CACHE_DIR}"
 
 # Docker Desktop reports a bind mount's root directory as owned by root for
 # about the first second after the container starts, so git's ownership check
