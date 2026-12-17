@@ -44,6 +44,9 @@ on:
       - "bun.lock"
       - ".github/workflows/format.yml"
 
+permissions:
+  contents: read
+
 jobs:
   format:
     runs-on: ubuntu-latest

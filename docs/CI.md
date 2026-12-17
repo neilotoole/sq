@@ -347,6 +347,15 @@ using the fixture described in [SAKILA.md](./SAKILA.md#databricks).
   [`scripts/assert-go-test-leaves.sh`](../scripts/assert-go-test-leaves.sh) reads the
   `go test -json` output and fails unless named leaf tests pass. It prints only test names and
   actions, since test output can contain secrets.
+- **Failures:** the raw test output is never printed or uploaded. `dbxfixture failures` prints each
+  failed test's name, elapsed time and error text. If a test binary times out or exits early (for
+  example, on a panic in a goroutine), it also prints the tests that were still running, as
+  `UNFINISHED`. It redacts the token, the workspace host, the warehouse ID, and the workspace ID if
+  it's in the secret's path. In error text, it also redacts URLs and email addresses. It leaves out
+  all other output, such as log lines and panics. A failure after 10 to 15 seconds suggests a
+  stalled connection: `conn.open-timeout` defaults to 10 seconds, and the check for a stopped
+  warehouse that follows can take 5 more. The workspace's query history shows whether the test's
+  query was received.
 - **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, `sq`'s `databricks://` location
   (`databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`) with no query string, since the
   workflow appends `?catalog=`. The token is scoped to `sql` and `unity-catalog` only, so it
@@ -651,10 +660,19 @@ Netlify CLI only; Netlify's own git integration is disabled. Both publish workfl
 
 ### Changing a workflow
 
-- `lint` runs actionlint over every workflow file on every PR. Install it locally
-  (`brew install actionlint`) to get the same check before pushing.
+- `lint` runs actionlint over every workflow file on every PR. To run the same check before pushing,
+  install it (`brew install actionlint`) and run
+  `actionlint -ignore 'unexpected key "queue" for "concurrency" section'`. Without the `-ignore`,
+  actionlint fails on the `concurrency.queue` keys, which it doesn't support yet.
 - dprint formats YAML. Run `bunx dprint fmt .github/workflows/<file>` before committing; the
   `pre-commit` hook will otherwise reject it.
+- Every workflow sets `permissions: contents: read` at the top level. Grant any other scope on the
+  job that needs it, not on the whole workflow. A job-level block replaces the top-level one, so
+  list `contents: read` there too if the job checks out the repo or reads it through the API. A job
+  that calls a reusable workflow can't pass on more than its own permissions, so if a called job
+  needs a new scope, grant it on the calling job as well. Otherwise the run fails when it starts.
+- `lint` downloads a pinned actionlint release and checks its SHA-256. Dependabot doesn't track it,
+  so bump the version and checksum together in `main.yml`.
 - Third-party actions are pinned to a commit SHA with a version comment; GitHub-owned actions
   (`actions/*`, `github/codeql-action`) are pinned to a release tag. Dependabot bumps both. Keep
   new actions pinned the same way.

@@ -27,6 +27,9 @@ concurrency:
     ${{ github.ref != 'refs/heads/master'
         && !startsWith(github.ref, 'refs/tags/v') }}
 
+permissions:
+  contents: read
+
 jobs:
   analyze:
     name: Analyze

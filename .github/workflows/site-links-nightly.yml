@@ -11,6 +11,9 @@ defaults:
   run:
     working-directory: site
 
+permissions:
+  contents: read
+
 jobs:
   links:
     runs-on: ubuntu-latest

@@ -43,8 +43,10 @@ Prefer regular old SQL over this new-fangled `sq` syntax?
 How did we know there was an `actor` table, or which columns to select?
 
 [`sq inspect`](https://sq.io/docs/inspect) reveals the structure of a data source, whether it's
-a Postgres database, an Excel workbook, or a CSV file. Specify a table to see its columns.
-Add `-v` ([`--verbose`](https://sq.io/docs/inspect#--verbose)) to see data types, keys, and indexes.
+a Postgres database, an Excel workbook, or a CSV file. Use `sq inspect @sakila/pg` to inspect the
+entire data source, or `sq inspect @sakila/pg.actor` to focus on the `actor` table.
+Add `-v` ([`--verbose`](https://sq.io/docs/inspect#--verbose)) to see more detail, such as data
+types, keys, and indexes.
 
 ![sq inspect shows 200 rows and four columns in actor. Adding -v reveals types, the actor_id primary key, and the last_name index.](site/static/images/repo/sq_inspect_actor.png)
 
@@ -126,8 +128,8 @@ Add `--xlsx` to [export the results](https://sq.io/docs/output#xlsx) to a spread
 [`sq diff`](https://sq.io/docs/diff) compares entire data sources or individual tables.
 By default, it compares schemas and row counts. Add the `--data` flag to see which rows differ.
 
-The `actor` table's `last_name` value for actor 200 is TEMPLE in production and KELLY in staging.
-Actor 201 appears only in staging.
+The `actor` table's `last_name` value for actor `200` is `TEMPLE` in production and `KELLY` in staging.
+Actor `201` appears only in staging.
 
 ![sq diff --data compares production with staging and shows a changed last name and an extra row in staging](site/static/images/repo/sq_diff_table_data.png)
 
