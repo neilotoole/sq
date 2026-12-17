@@ -12,7 +12,7 @@ for the `sq` CLI tool, uses the Doks theme and Bun tooling, and is deployed on N
 **Tech Stack:**
 
 - Hugo 0.139.2+ (extended version) - static site generator
-- Bun 1.2+ - JavaScript runtime and package manager
+- Bun 1.4+ - JavaScript runtime and package manager
 - Doks theme (Hugo theme for documentation sites)
 - Netlify for hosting and CI/CD
 
@@ -225,10 +225,12 @@ Two separate runners produce Lighthouse scores, and they only agree if kept alig
 When bumping that plugin, move the override with it, or local numbers stop predicting preview
 numbers.
 
-The other `overrides` entries force patched versions of packages that would otherwise resolve to
-versions with known vulnerabilities (#1964). `tar-fs` and `ws` come from the Puppeteer that
-Lighthouse 9 pins exactly, and `semver` from `hugo-installer` and `netlify-cli`. Each stays within
-the major version its dependents ask for. When a dependency bump makes one unnecessary (check with
+The other `overrides` entries force patched versions where a parent package pins a version with
+known vulnerabilities (#1964). `puppeteer-core` 13.7.0, which Lighthouse 9 uses, pins `ws` 8.5.0
+and `tar-fs` 2.1.1 exactly, and `hugo-installer` asks for `semver` `7.3.x`. Each override is
+nested under that parent and stays within the major version the parent asks for. Keep them
+nested: a top-level override applies to every copy of the package in the tree, including copies
+that need a different major version. When a dependency bump makes one unnecessary (check with
 `bun why <package>`), remove it, or it can hold back a later fix.
 
 The harness runs `node_modules/.bin/lighthouse`. Do not switch it back to `bunx lighthouse`: bunx
@@ -300,7 +302,8 @@ Important note for readers.
 ## Important Notes
 
 - **Hugo version:** Extended version required (specified in package.json otherDependencies)
-- **Bun version:** Requires Bun 1.2+ (enforced in package.json engines)
+- **Bun version:** Requires Bun 1.4+ (enforced in package.json engines). Bun 1.4 writes a
+  `bun.lock` format that earlier versions can't read.
 - **Build time:** Initial local server start can take 1+ minute
 - **Command help:** The `gen:cmd-help` script requires the `sq` CLI installed locally
 - **Module cache:** Run `bun install` if Hugo module issues occur

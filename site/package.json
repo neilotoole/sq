@@ -2,7 +2,7 @@
   "name": "sq.io",
   "description": "Website for sq",
   "engines": {
-    "bun": ">=1.2"
+    "bun": ">=1.4"
   },
   "browserslist": [
     "defaults"
@@ -77,9 +77,13 @@
   },
   "overrides": {
     "lighthouse": "9.6.8",
-    "semver": "^7.5.2",
-    "tar-fs": "^2.1.4",
-    "ws": "^8.23.0"
+    "hugo-installer": {
+      "semver": "^7.8.6"
+    },
+    "puppeteer-core": {
+      "tar-fs": "^2.1.4",
+      "ws": "^8.23.0"
+    }
   },
   "otherDependencies": {
     "hugo": "0.139.2",
