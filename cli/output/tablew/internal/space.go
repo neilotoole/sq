@@ -7,28 +7,18 @@ import (
 )
 
 // lineEnd returns the number of columns to print and the trimmed final cell.
-// For multiline rows, track each column's style even when another column
-// extends farther to the right on this line.
-func lineEnd(columns [][]string, line int, styles []spaceStyle) (total int, last string) {
-	for i := len(columns) - 1; i >= 0; i-- {
-		text := columns[i][line]
-		var style spaceStyle
-		if styles != nil {
-			style = styles[i]
+// Styles follow the order in which the terminal receives the cells, including
+// changes that carry across columns and line breaks.
+func (t *Table) lineEnd(columns [][]string, line int) (total int, last string) {
+	var end int
+	for i, col := range columns {
+		text := col[line]
+		if n := t.scanCell(text); n > 0 {
+			total, last, end = i+1, text, n
 		}
-		end, next := style.scan(text)
-		if styles != nil {
-			styles[i] = next
-		}
-		if total == 0 && end > 0 {
-			total, last = i+1, text
-			if suffix := text[end:]; strings.IndexFunc(suffix, unicode.IsSpace) >= 0 {
-				last = text[:end] + stripSpaces(suffix)
-			}
-			if styles == nil {
-				break
-			}
-		}
+	}
+	if suffix := last[end:]; strings.IndexFunc(suffix, unicode.IsSpace) >= 0 {
+		last = last[:end] + stripSpaces(suffix)
 	}
 	return total, last
 }
@@ -52,12 +42,17 @@ func (style spaceStyle) apply(seq string) spaceStyle {
 	params := seq[2 : len(seq)-1]
 	for {
 		param, rest, more := strings.Cut(params, ";")
-		code, _ := strconv.Atoi(param) // An empty SGR parameter resets the style.
+		value, sub, colon := strings.Cut(param, ":")
+		code, _ := strconv.Atoi(value) // An empty SGR parameter resets the style.
 		switch code {
 		case 0:
 			style = 0
 		case 4, 21:
-			style |= underline
+			if sub == "0" {
+				style &^= underline
+			} else {
+				style |= underline
+			}
 		case 24:
 			style &^= underline
 		case 7:
@@ -77,6 +72,9 @@ func (style spaceStyle) apply(seq string) spaceStyle {
 		case 38, 48, 58:
 			if code == 48 {
 				style |= background
+			}
+			if colon {
+				break
 			}
 			// Skip the color index or RGB components. Their numeric
 			// values can coincide with style codes.
@@ -98,14 +96,14 @@ func (style spaceStyle) apply(seq string) spaceStyle {
 	}
 }
 
-// scan returns the byte offset after the last visible character and the
-// style that carries over to the next line of the cell.
-func (style spaceStyle) scan(text string) (int, spaceStyle) {
+// scanCell tracks the terminal style and returns the byte offset after the
+// last visible character.
+func (t *Table) scanCell(text string) int {
 	if !strings.Contains(text, "\x1b") {
-		if style == 0 {
+		if t.style == 0 {
 			text = strings.TrimRightFunc(text, unicode.IsSpace)
 		}
-		return len(text), style
+		return len(text)
 	}
 	end := 0
 	for pos := 0; pos < len(text); {
@@ -115,7 +113,7 @@ func (style spaceStyle) scan(text string) (int, spaceStyle) {
 			part, _, _ = strings.Cut(part, seq)
 		}
 		visible := part
-		if style == 0 {
+		if t.style == 0 {
 			visible = strings.TrimRightFunc(part, unicode.IsSpace)
 		}
 		if visible != "" {
@@ -124,10 +122,12 @@ func (style spaceStyle) scan(text string) (int, spaceStyle) {
 		if seq == "" {
 			break
 		}
-		style = style.apply(seq)
+		if !t.StripANSI {
+			t.style = t.style.apply(seq)
+		}
 		pos += len(part) + len(seq)
 	}
-	return end, style
+	return end
 }
 
 // stripSpaces keeps the ANSI sequences in a trailing run of whitespace.

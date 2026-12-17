@@ -85,6 +85,8 @@ type Table struct {
 	rowLine     bool
 	hdrLine     bool
 	hdrDisable  bool
+	style       spaceStyle
+	StripANSI   bool
 }
 
 // NewTable returns a new table that writes to writer.
@@ -490,19 +492,15 @@ func (t *Table) printRow(columns [][]string, colKey int) {
 		length := len(line)
 		pad := max - length
 		for range pad {
-			columns[i] = append(columns[i], "  ")
+			columns[i] = append(columns[i], "")
 		}
 	}
 
-	var styles []spaceStyle
-	if max > 1 && t.align == AlignLeft {
-		styles = make([]spaceStyle, len(columns))
-	}
 	for x := range max {
 		total := len(columns)
 		var last string
 		if t.align == AlignLeft {
-			total, last = lineEnd(columns, x, styles)
+			total, last = t.lineEnd(columns, x)
 		}
 
 		for y := range total {

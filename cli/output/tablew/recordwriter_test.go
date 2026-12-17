@@ -102,6 +102,7 @@ func TestRecordWriter_StyledSpaces(t *testing.T) {
 		swatch  = "\x1b[41m    \x1b[0m"
 		inverse = "\x1b[7m  \x1b[27m"
 		rgb     = "\x1b[48;2;0;7;49m   \x1b[49m"
+		colon   = "\x1b[48:2::255:0:0m   \x1b[0m"
 	)
 	meta := testh.NewRecordMeta([]string{"a", "b"}, []kind.Kind{kind.Text, kind.Text})
 	recs := []record.Record{
@@ -112,6 +113,8 @@ func TestRecordWriter_StyledSpaces(t *testing.T) {
 		{"text", "\x1b[31mred  \x1b[0m"},
 		{"block", "\x1b[41mA\n    \x1b[49m  "},
 		{"index", "\x1b[38;5;41mtext  \x1b[0m"},
+		{"colon", colon},
+		{"crlf", "\x1b[41mA\r\nB\x1b[49m"},
 	}
 	for _, tc := range []struct {
 		name  string
@@ -131,11 +134,24 @@ func TestRecordWriter_StyledSpaces(t *testing.T) {
 				s("rgb") + "      " + s(rgb) + "\n" +
 				s("text") + "     " + s("\x1b[31mred\x1b[0m") + "\n" +
 				s("block") + "    " + s("\x1b[41mA\n"+"         "+"    \x1b[49m") + "\n" +
-				s("index") + "    " + s("\x1b[38;5;41mtext\x1b[0m") + "\n"
+				s("index") + "    " + s("\x1b[38;5;41mtext\x1b[0m") + "\n" +
+				s("colon") + "    " + s(colon) + "\n" +
+				s("crlf") + "     " + s("\x1b[41mA\n         B\x1b[49m") + "\n"
 
 			require.Equal(t, want, renderRecords(t, pr, meta, recs))
 		})
 	}
+}
+
+func TestRecordWriter_BackgroundAcrossColumns(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	pr.ShowHeader = false
+	meta := testh.NewRecordMeta([]string{"a", "b"}, []kind.Kind{kind.Text, kind.Text})
+	recs := []record.Record{{"\x1b[41mA\nB  \x1b[49m", "C  \x1b[0m"}}
+	// The background from A still applies to C, whose reset takes effect before B.
+	const want = "\x1b[41mA     C  \x1b[0m\nB\x1b[49m\n"
+	require.Equal(t, want, renderRecords(t, pr, meta, recs))
 }
 
 // TestRecordWriter_ZeroTime verifies that a zero time.Time renders as its
