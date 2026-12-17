@@ -2,6 +2,15 @@
 
 ## Before starting work on a PR
 
+### Concurrent pull requests
+
+Until you've had three PRs merged into `sq`, you can have **up to three PRs open at a time**,
+including drafts. GitHub lifts the limit automatically after your third merge. Contributors
+with write access are exempt.
+
+This gives maintainers time to review your work and lets you apply feedback to later PRs.
+If you're planning a series of related changes, please discuss it with a maintainer first.
+
 ### Check for work in progress
 
 A recent merge may already solve the problem. If someone else is working on a similar
