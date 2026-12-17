@@ -32,8 +32,9 @@ func TestWriteFailures(t *testing.T) {
 	cfg, err := ParseLocation(failuresLoc)
 	require.NoError(t, err)
 
-	in := "# a build output line, not JSON\n" + testJSON(
+	in := "not JSON\n" + testJSON(
 		t,
+		testEvent{Action: "build-output", Output: "a.go:1:1: a compile error\n"},
 		testEvent{Action: "run", Package: pkg, Test: "TestA/dbx"},
 		testEvent{Action: "output", Package: pkg, Test: "TestA/dbx", Output: "    a.go:1: a log line\n"},
 		testEvent{
@@ -98,6 +99,69 @@ func TestWriteFailures_Redact(t *testing.T) {
 	require.Contains(t, got, `": EOF`, "the text around a URL is kept")
 	// A line that begins with "::" would be a GitHub Actions command.
 	require.Contains(t, got, "\n  | ::add-mask::x\n")
+}
+
+// TestWriteFailures_RedactPatterns covers text that the configured values
+// alone don't identify, in error text and in test names.
+func TestWriteFailures_RedactPatterns(t *testing.T) {
+	const routed = "databricks://token:dapis3cret@dbc-test.cloud.databricks.com:443" +
+		"/sql/1.0/warehouses/abc123%3Fo=7474000000000001"
+	cfg, err := ParseLocation(routed)
+	require.NoError(t, err)
+	require.Equal(t, "abc123", cfg.WarehouseID)
+
+	testCases := []struct {
+		name, in, want string
+	}{
+		{name: "url_quote", in: `Get "https://b.example/a'b?sig=S": EOF`, want: `Get "[url]": EOF`},
+		{name: "url_backtick", in: "Get \"https://b.example/a`b?sig=S\": EOF", want: `Get "[url]": EOF`},
+		{name: "email", in: "User `some.one+x@example.co.uk` can't", want: "User `[email]` can't"},
+		{name: "not_email", in: "testify@v1.11.1/a.go @sakila_dbx", want: "testify@v1.11.1/a.go @sakila_dbx"},
+		{name: "workflow_command", in: "x ##[error]y", want: "x ## [error]y"},
+		{name: "routed", in: "warehouses/abc123?o=7474000000000001: x", want: "warehouses/xxxxx: x"},
+		{name: "routed_encoded", in: "warehouses/ABC123%3Fo%3D7474000000000001: x", want: "warehouses/xxxxx: x"},
+		{name: "workspace_id", in: "org 7474000000000001 x", want: "org xxxxx x"},
+		{name: "token", in: "a dapis3cret b", want: "a xxxxx b"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := testJSON(
+				t,
+				testEvent{Action: "output", Package: "p", Test: tc.in, OutputType: "error", Output: tc.in + "\n"},
+				testEvent{Action: "fail", Package: "p", Test: tc.in},
+			)
+			var out bytes.Buffer
+			require.NoError(t, WriteFailures(&out, strings.NewReader(in), cfg))
+			require.Equal(t, "FAIL p "+tc.want+" (0.00s)\n  | "+tc.want+"\n", out.String())
+		})
+	}
+}
+
+// TestWriteFailures_Unfinished verifies the output for tests that have no
+// result because the test binary timed out.
+func TestWriteFailures_Unfinished(t *testing.T) {
+	cfg, err := ParseLocation(failuresLoc)
+	require.NoError(t, err)
+	in := testJSON(
+		t,
+		testEvent{Action: "run", Package: "p", Test: "TestDone"},
+		testEvent{Action: "pass", Package: "p", Test: "TestDone"},
+		testEvent{Action: "run", Package: "p", Test: "TestPaused"},
+		testEvent{Action: "pause", Package: "p", Test: "TestPaused"},
+		testEvent{Action: "run", Package: "p", Test: "TestResumed"},
+		testEvent{Action: "pause", Package: "p", Test: "TestResumed"},
+		testEvent{Action: "cont", Package: "p", Test: "TestResumed"},
+		testEvent{Action: "run", Package: "p", Test: "TestHang"},
+		testEvent{
+			Action: "output", Package: "p", Test: "TestHang", OutputType: "error",
+			Output: "    a.go:1: before the hang\n",
+		},
+		testEvent{Action: "output", Package: "p", Test: "TestHang", Output: "panic: test timed out after 4s\n"},
+		testEvent{Action: "fail", Package: "p", Elapsed: 4},
+	)
+	var out bytes.Buffer
+	require.NoError(t, WriteFailures(&out, strings.NewReader(in), cfg))
+	require.Equal(t, "UNFINISHED p TestResumed\nUNFINISHED p TestHang\n  |     a.go:1: before the hang\n", out.String())
 }
 
 // TestWriteFailures_NoConfig verifies that without a config, whose token it

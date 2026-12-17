@@ -16,8 +16,16 @@ import (
 // writes.
 const maxFailureText = 8 << 10
 
-// anyURLRe matches a URL, up to whitespace, a quote or an angle bracket.
-var anyURLRe = regexp.MustCompile("[A-Za-z][A-Za-z0-9+.-]*://[^\\s\"'`<>]+")
+var (
+	// anyURLRe matches a URL, up to whitespace, a double quote or an angle
+	// bracket. A single quote is legal in a URL, so it doesn't end the match:
+	// the rest of the URL could hold a signature.
+	anyURLRe = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"<>]+`)
+
+	// emailRe matches an email address. Its last part must be letters, so
+	// that a module version, such as testify@v1.11.1, isn't a match.
+	emailRe = regexp.MustCompile(`[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b`)
+)
 
 // testEvent is the part of a "go test -json" event that WriteFailures uses.
 // See "go doc test2json".
@@ -30,19 +38,36 @@ type testEvent struct {
 	Elapsed    float64
 }
 
+// testState is what WriteFailures knows of a test that hasn't finished.
+type testState struct {
+	pkg, test string
+
+	// text is the error text so far.
+	text strings.Builder
+
+	// paused is true while a parallel test waits for its turn to run.
+	paused bool
+}
+
 // WriteFailures reads "go test -json" output from r, and writes to w the
 // name, elapsed time and error text of each failed test. The error text is
 // what the test passed to Error or Fatal, which includes testify's
 // assertion messages. Other output, such as log lines and panics, is never
 // written.
 //
-// The error text is redacted for a public CI log: the access token, host and
-// warehouse ID of cfg are replaced, as is every URL, since a Cloud Fetch URL
-// is presigned. If cfg is nil, there's nothing to redact by, and only names
-// and times are written.
+// When a test binary times out or exits early, go test reports no result for
+// the tests that were running. WriteFailures writes each of those as
+// UNFINISHED, with its error text, if any, but no elapsed time.
+//
+// Names and error text are redacted for a public CI log: the access token,
+// host, warehouse ID and workspace ID of cfg are replaced, as are every URL,
+// since a Cloud Fetch URL is presigned, and every email address. If cfg is
+// nil, its values aren't known, and no error text is written.
 func WriteFailures(w io.Writer, r io.Reader, cfg *Config) error {
 	type key struct{ pkg, test string }
-	texts := map[key]*strings.Builder{}
+	states := map[key]*testState{}
+	var order []*testState // In the order the tests started.
+	redact := newRedactor(cfg)
 
 	br := bufio.NewReader(r)
 	for eof := false; !eof; {
@@ -52,50 +77,87 @@ func WriteFailures(w io.Writer, r io.Reader, cfg *Config) error {
 			return errz.Wrap(err, "read test output")
 		}
 
-		// Build output is interleaved as non-JSON lines: skip them.
+		// Skip package and build events, which name no test, and any line
+		// that isn't JSON.
 		var ev testEvent
-		if json.Unmarshal(line, &ev) == nil && ev.Test != "" {
-			k := key{pkg: ev.Package, test: ev.Test}
-			switch ev.Action {
-			case "output":
-				if cfg != nil && (ev.OutputType == "error" || ev.OutputType == "error-continue") {
-					if texts[k] == nil {
-						texts[k] = &strings.Builder{}
-					}
-					texts[k].WriteString(ev.Output)
-				}
-			case "fail":
-				var text string
-				if sb := texts[k]; sb != nil {
-					// Redact the joined text: go test can split a long line,
-					// and so a secret, between two events.
-					text = failureText(cfg, sb.String())
-				}
-				if _, err = fmt.Fprintf(w, "FAIL %s %s (%.2fs)\n%s", ev.Package, ev.Test, ev.Elapsed, text); err != nil {
-					return errz.Err(err)
-				}
-				delete(texts, k)
-			case "pass", "skip":
-				delete(texts, k)
-			default:
+		if json.Unmarshal(line, &ev) != nil || ev.Test == "" {
+			continue
+		}
+		k := key{pkg: ev.Package, test: ev.Test}
+		st := states[k]
+		if st == nil {
+			st = &testState{pkg: ev.Package, test: ev.Test}
+			states[k] = st
+			order = append(order, st)
+		}
+
+		switch ev.Action {
+		case "output":
+			if cfg != nil && (ev.OutputType == "error" || ev.OutputType == "error-continue") {
+				st.text.WriteString(ev.Output)
 			}
+		case "pause":
+			st.paused = true
+		case "cont":
+			st.paused = false
+		case "fail":
+			if _, err = fmt.Fprintf(w, "FAIL %s (%.2fs)\n%s",
+				redact(ev.Package+" "+ev.Test), ev.Elapsed, failureText(redact, st.text.String())); err != nil {
+				return errz.Err(err)
+			}
+			delete(states, k)
+		case "pass", "skip":
+			delete(states, k)
+		default:
+		}
+	}
+
+	for _, st := range order {
+		if states[key{pkg: st.pkg, test: st.test}] != st || (st.paused && st.text.Len() == 0) {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "UNFINISHED %s\n%s",
+			redact(st.pkg+" "+st.test), failureText(redact, st.text.String())); err != nil {
+			return errz.Err(err)
 		}
 	}
 	return nil
 }
 
-// failureText returns s redacted and capped at maxFailureText bytes. Each
-// line has a prefix, so that none can be read as a GitHub Actions workflow
-// command, which begins with "::".
-func failureText(cfg *Config, s string) string {
-	s = cfg.Redact(s)
-	s = anyURLRe.ReplaceAllString(s, "[url]")
-	for _, secret := range []string{cfg.Host, cfg.WarehouseID} {
-		if secret != "" {
-			s = regexp.MustCompile("(?i)"+regexp.QuoteMeta(secret)).ReplaceAllLiteralString(s, redactedToken)
+// newRedactor returns a func that redacts a string for a public CI log, as
+// described at WriteFailures. It also breaks up "##[", which GitHub Actions
+// accepts anywhere in a line as the start of a workflow command.
+func newRedactor(cfg *Config) func(string) string {
+	var res []*regexp.Regexp
+	if cfg != nil {
+		// The routing suffix, "?o=<workspace-id>", can follow the warehouse
+		// ID, decoded or percent-encoded.
+		res = append(res,
+			regexp.MustCompile(`(?i)`+regexp.QuoteMeta(cfg.WarehouseID)+`(?:(?:\?|%3f)o(?:=|%3d)[0-9]+)?`),
+			regexp.MustCompile(`(?i)`+regexp.QuoteMeta(cfg.Host)))
+		if _, workspaceID, _ := strings.Cut(cfg.HTTPPath, "?o="); workspaceID != "" {
+			res = append(res, regexp.MustCompile(regexp.QuoteMeta(workspaceID)))
 		}
 	}
 
+	return func(s string) string {
+		s = cfg.Redact(s)
+		s = anyURLRe.ReplaceAllString(s, "[url]")
+		s = emailRe.ReplaceAllString(s, "[email]")
+		for _, re := range res {
+			s = re.ReplaceAllLiteralString(s, redactedToken)
+		}
+		return strings.ReplaceAll(s, "##[", "## [")
+	}
+}
+
+// failureText returns a test's error text s, redacted and capped at
+// maxFailureText bytes. The caller passes the whole text, since go test can
+// split a long line, and so a secret, between two events. Each line gets a
+// prefix, so that none begins with "::", which starts a GitHub Actions
+// workflow command.
+func failureText(redact func(string) string, s string) string {
+	s = redact(s)
 	if len(s) > maxFailureText {
 		s = strings.ToValidUTF8(s[:maxFailureText], "") + "\n[truncated]"
 	}

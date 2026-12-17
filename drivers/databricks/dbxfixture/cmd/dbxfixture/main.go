@@ -19,9 +19,10 @@
 //	                        workflow masks: the prefix must be lowercase
 //	                        databricks://token: and the token unencoded.
 //	failures <test.json>    Print the name, elapsed time and error text of
-//	                        each failed test in "go test -json" output, with
-//	                        the token, host, warehouse ID and URLs redacted.
-//	                        If the envar isn't valid, print no error text.
+//	                        each failed test in "go test -json" output,
+//	                        redacted for a public log. Also print the tests
+//	                        left unfinished by a timeout. If the envar isn't
+//	                        valid, print no error text.
 //
 // Output never contains the access token.
 package main

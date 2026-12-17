@@ -134,9 +134,9 @@ jobs:
         run: |
           # The shared suites run against the workspace too. test.json holds
           # test output, so it is never printed or uploaded as is: dbxfixture
-          # prints each failed test's name, time and error text, with the
-          # token, host, warehouse ID and URLs redacted, and no other output
-          # (gh #1992). The -timeout is about twice the first CI run's
+          # prints each failed test's name, time and error text, redacted,
+          # and no other output (gh #1992). See docs/CI.md, "Databricks".
+          # The -timeout is about twice the first CI run's
           # test time (about 5 minutes, build included). The step timeout
           # covers the compile and catalog build plus the test timeout.
           set +e
