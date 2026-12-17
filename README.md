@@ -128,8 +128,8 @@ Add `--xlsx` to [export the results](https://sq.io/docs/output#xlsx) to a spread
 [`sq diff`](https://sq.io/docs/diff) compares entire data sources or individual tables.
 By default, it compares schemas and row counts. Add the `--data` flag to see which rows differ.
 
-The `actor` table's `last_name` value for actor 200 is TEMPLE in production and KELLY in staging.
-Actor 201 appears only in staging.
+The `actor` table's `last_name` value for actor `200` is `TEMPLE` in production and `KELLY` in staging.
+Actor `201` appears only in staging.
 
 ![sq diff --data compares production with staging and shows a changed last name and an extra row in staging](site/static/images/repo/sq_diff_table_data.png)
 
