@@ -18,6 +18,12 @@
 //	                        or token that differs from the text the
 //	                        workflow masks: the prefix must be lowercase
 //	                        databricks://token: and the token unencoded.
+//	failures <test.json>    Print the name, elapsed time and error text of
+//	                        each failed test in "go test -json" output,
+//	                        redacted for a public log. Also print the tests
+//	                        still running when a test binary timed out or
+//	                        exited early. If the envar isn't valid, print no
+//	                        error text.
 //
 // Output never contains the access token.
 package main
@@ -53,6 +59,7 @@ commands:
                           one still building is kept until it looks abandoned
   drop <name>             delete one fixture catalog
   check-env [--ci]        validate envar ` + dbxfixture.EnvVar + `
+  failures <test.json>    print each failed test's name, time and redacted error
 `
 
 func main() {
@@ -128,6 +135,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			cancel()
 		}
 
+	case "failures":
+		if len(rest) != 1 {
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		err = writeFailures(stdout, rest[0])
+
 	default:
 		fmt.Fprint(stderr, usage)
 		return 2
@@ -172,6 +186,23 @@ func checkEnv(ci bool) error {
 		}
 	}
 	return nil
+}
+
+// writeFailures prints the failed tests in the "go test -json" output in
+// file. Without a valid envar, it prints names and times only, and returns
+// the envar's error, if any.
+func writeFailures(stdout io.Writer, file string) error {
+	f, err := os.Open(file) //nolint:gosec // The path is the user's own argument.
+	if err != nil {
+		return errz.Err(err)
+	}
+	defer f.Close()
+
+	cfg, _, cfgErr := dbxfixture.LoadConfig()
+	if err = dbxfixture.WriteFailures(stdout, f, cfg); err != nil {
+		return err
+	}
+	return cfgErr
 }
 
 // newFixture returns a fixture for the configured workspace.

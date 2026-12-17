@@ -1,7 +1,5 @@
 # sq.io website
 
-[![Netlify Status](https://api.netlify.com/api/v1/badges/7caea069-2a8d-4f0b-bafe-b053bbc5eb08/deploy-status)](https://app.netlify.com/)
-
 This directory is the source for the [sq.io](https://sq.io) website inside the
 [sq](https://github.com/neilotoole/sq) monorepo (`site/`). It hosts documentation for the
 [`sq`](https://github.com/neilotoole/sq) CLI.
@@ -29,6 +27,10 @@ git clone https://github.com/neilotoole/sq.git && cd sq/site
 ```
 
 ### 2. Install dependencies
+
+On Windows, use Windows Subsystem for Linux (WSL) or the
+[dev container](../docs/DEVELOPER.md#dev-container). The lychee installer supports
+Linux and macOS only.
 
 From this directory (`site/`), use the **Makefile** (recommended) or Bun directly:
 
@@ -123,6 +125,8 @@ via `make site-test`, which is the **stable** lane.
 Create a PR in [`neilotoole/sq`](https://github.com/neilotoole/sq/pulls) with your changes under `site/`.
 
 ## Content Style Guide
+
+Follow the [repository terminology](../AGENTS.md#terminology) when writing for sq.io.
 
 ### Alerts
 
@@ -219,12 +223,16 @@ use **`make site-build`** for a normal production build to `public/`.
 | `make deps`                  | `bun install`               | Install dependencies and pinned Hugo/lychee binaries  |
 | `make deps-links`            | (sequence)                  | Install only dependencies needed by link checks       |
 | `make site-local`            | `bun scripts/dev-server.js` | Hugo dev server                                       |
+| `make screencap-terminal`    | (script)                    | Open Ghostty for screenshots and recordings on macOS  |
 | `make smoke-test`            | (script)                    | Docker smoke checks (`validate-build.sh --start`)     |
 | `make site-test`             | `bun run test:ci`           | Stable linters + internal link check                  |
 | `make site-test-full`        | `bun run test:full`         | Full linters + external link crawl                    |
 | `make site-build`            | `bun run build`             | Production site → `public/`                           |
 | `make ci`                    | (sequence below)            | `deps`, then `site-test`, then `site-build` (CI)      |
 | `make site-netlify-validate` | —                           | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
+
+See [Terminal screenshots and recordings](./scripts/screencap/README.md) for the Ghostty setup,
+window sizes, and capture instructions.
 
 Other **package.json** scripts (call with `bun run …`):
 

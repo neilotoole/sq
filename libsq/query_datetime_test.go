@@ -10,6 +10,7 @@ import (
 )
 
 func TestQuery_datetime(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:         "datetime/strftime/sqlite",

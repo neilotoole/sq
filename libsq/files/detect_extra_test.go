@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -293,4 +294,33 @@ func TestFiles_DetectType_LogOmitsLocation(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, buf.String(), "Failed to detect driver type")
 	require.NotContains(t, buf.String(), secret)
+}
+
+// TestFiles_DetectStdinType_TieBreak verifies that when detectors tie on
+// score, the one registered first wins, regardless of which finishes first.
+func TestFiles_DetectStdinType_TieBreak(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	f, err := os.Open(proj.Abs("drivers/csv/testdata/person_csv"))
+	require.NoError(t, err)
+	require.NoError(t, fs.AddStdin(ctx, f))
+
+	synctest.Test(t, func(t *testing.T) {
+		secondDone := make(chan struct{})
+		first := func(context.Context, files.NewReaderFunc) (drivertype.Type, float32, error) {
+			<-secondDone
+			// Wait for the other detector's goroutine to record its result.
+			synctest.Wait()
+			return drivertype.CSV, 0.9, nil
+		}
+		second := func(context.Context, files.NewReaderFunc) (drivertype.Type, float32, error) {
+			close(secondDone)
+			return drivertype.TSV, 0.9, nil
+		}
+		fs.AddDriverDetectors(first, second)
+
+		typ, detectErr := fs.DetectStdinType(ctx)
+		require.NoError(t, detectErr)
+		require.Equal(t, drivertype.CSV, typ)
+	})
 }

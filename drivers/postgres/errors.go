@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -22,6 +23,50 @@ func errw(err error) error {
 	default:
 		return errz.Err(err)
 	}
+}
+
+// configParseError returns a fixed diagnostic without retaining the parser
+// error. Even pgx's redacted message can show part of a password after an
+// unescaped @, and a wrapped cause can include an option value (#1561).
+func configParseError(err error) error {
+	const fallback = "invalid PostgreSQL connection string"
+	parseErr, ok := errors.AsType[*pgconn.ParseConfigError](err)
+	if !ok {
+		return errz.New(fallback)
+	}
+
+	// pgx keeps its reason private. Format a copy without the connection
+	// string and match only known reasons. Never echo the parser's text.
+	e := *parseErr
+	e.ConnString = ""
+	detail := strings.TrimPrefix(e.Error(), "cannot parse ``: ")
+	reason, _, _ := strings.Cut(detail, " (")
+	switch reason {
+	case "invalid port":
+		return errz.New("invalid PostgreSQL connection string: invalid port")
+	case "failed to configure TLS":
+		if detail == "failed to configure TLS (sslmode is invalid)" {
+			return errz.New("invalid PostgreSQL sslmode")
+		}
+		return errz.New("failed to configure PostgreSQL TLS")
+	case "failed to read service":
+		return errz.New("failed to read PostgreSQL service configuration")
+	case "pool_max_conns too small":
+		return errz.New("PostgreSQL pool_max_conns is too small")
+	}
+
+	for _, key := range []string{
+		"connect_timeout", "sslcertmode", "require_auth", "default_query_exec_mode",
+		"statement_cache_capacity", "description_cache_capacity", "pool_max_conns",
+		"pool_min_conns", "pool_min_idle_conns", "pool_max_conn_lifetime",
+		"pool_max_conn_idle_time", "pool_health_check_period", "pool_max_conn_lifetime_jitter",
+		"pool_ping_timeout",
+	} {
+		if reason == "cannot parse "+key || reason == "invalid "+key {
+			return errz.Errorf("invalid PostgreSQL setting: %s", key)
+		}
+	}
+	return errz.New(fallback)
 }
 
 const (

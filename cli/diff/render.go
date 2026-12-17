@@ -35,9 +35,14 @@ func renderSourceMeta2YAML(sm *metadata.Source) (string, error) {
 		ViewCount  int64           `json:"view_count" yaml:"view_count"`
 	}
 
+	redact := location.Redact
+	if sm.SecretsResolved {
+		redact = location.RedactLiteral
+	}
+
 	smr := &sourceMeta{
 		Handle:     sm.Handle,
-		Location:   location.Redact(sm.Location),
+		Location:   redact(sm.Location),
 		Name:       sm.Name,
 		FQName:     sm.FQName,
 		Schema:     sm.Schema,

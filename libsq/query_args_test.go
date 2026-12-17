@@ -10,6 +10,7 @@ import (
 
 //nolint:exhaustive
 func TestQuery_args(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "arg_value_string",

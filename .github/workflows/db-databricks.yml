@@ -66,9 +66,11 @@ jobs:
     # Larger than the sum of the step timeouts, so that a slow step cannot
     # pre-empt the teardown step.
     #
-    # The first CI run (2026-12-10) took about 6 minutes for the whole job,
-    # 5 of them in the test step.
-    timeout-minutes: 40
+    # The test step took 7 to 13 minutes before the libsq query tests ran in
+    # parallel (gh #1996), and about 7 minutes after, on a runner with 97 ms
+    # latency to the workspace. Most of the time is network round trips, so
+    # it depends on how far the runner is from the workspace (gh #1992).
+    timeout-minutes: 50
     env:
       CATALOG: sq_test_run_gh${{ github.run_id }}_${{ github.run_attempt }}
     steps:
@@ -127,22 +129,26 @@ jobs:
           fi
 
       - name: Test
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}?catalog=${{ env.CATALOG }}
           BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
         run: |
           # The shared suites run against the workspace too. test.json holds
-          # test output, so it is never printed or uploaded: only test names
-          # and actions are. The -timeout is about twice the first CI run's
-          # test time (about 5 minutes, build included). The step timeout
-          # covers the compile and catalog build plus the test timeout.
+          # test output, so it is never printed or uploaded as is: dbxfixture
+          # prints each failed test's name, time and error text, redacted,
+          # and no other output (gh #1992). See docs/CI.md, "Databricks".
+          # The -timeout applies to each package's tests. It allows for a
+          # distant runner: the libsq tests took 11 minutes or more before
+          # they ran in parallel (gh #1996). The step timeout is longer, to
+          # also cover the compile and to leave time to print the failures if
+          # a package times out.
           set +e
-          go test -json -count=1 -timeout 12m -tags "$BUILD_TAGS" \
+          go test -json -count=1 -timeout 20m -tags "$BUILD_TAGS" \
             ./drivers/databricks/... ./libsq/... ./cli/... > test.json
           rc=$?
           set -e
-          jq -R -r 'fromjson? // empty | select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' test.json || true
+          "$RUNNER_TEMP/dbxfixture" failures test.json || true
           # A parent passes when all its children skip, so also require
           # named leaves to have passed.
           arc=0
