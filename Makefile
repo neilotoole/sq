@@ -201,9 +201,11 @@ lint: deps lint-shell ## Run linters: golangci-lint, shellcheck, dprint check, b
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh
 	@bash scripts/docker-publish_test.sh
+	@bash scripts/docker-sbom_test.sh
 	@bash scripts/repology-check_test.sh
 	@bash scripts/cpe-check_test.sh
 	@bash scripts/assert-go-test-leaves_test.sh
+	@bash scripts/check-duckdb-pin.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
 	@# Static analysis for site JS (replaces eslint).
@@ -215,6 +217,11 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		.devcontainer/shellcheck.sh \
 		.githooks/pre-commit \
 		install.sh \
+		packages/docker/alpine-cli-tools-install.sh \
+		packages/docker/alpine-yq-install.sh \
+		packages/docker/build-clickhouse-from-source.sh \
+		packages/docker/check-duckdb.sh \
+		packages/docker/configure-oh-my-zsh.sh \
 		sakila-start-local.sh \
 		sakila-stop-local.sh \
 		scripts/assert-go-test-leaves.sh \
@@ -222,6 +229,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/build-db-matrix.sh \
 		scripts/build-db-matrix_test.sh \
 		scripts/check-darwin-minos.sh \
+		scripts/check-duckdb-pin.sh \
 		scripts/compat/build-bundle.sh \
 		scripts/compat/features.sh \
 		scripts/compat/run-gotests.sh \
@@ -231,13 +239,16 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/dedup-db-matrix_test.sh \
 		scripts/docker-publish.sh \
 		scripts/docker-publish_test.sh \
+		scripts/docker-sbom_test.sh \
 		scripts/fmt-go-imports.sh \
 		scripts/fuzz.sh \
+		scripts/publish-clickhouse-source.sh \
 		scripts/release-notes.sh \
 		scripts/release-notes_test.sh \
 		scripts/repology-check.sh \
 		scripts/repology-check_test.sh \
-		scripts/test-install-sh.sh
+		scripts/test-install-sh.sh \
+		scripts/verify-docker-release.sh
 
 .PHONY: lint-shell-site
 lint-shell-site: ## Check the site's capture launcher with the pinned ShellCheck release.

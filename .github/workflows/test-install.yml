@@ -3,11 +3,10 @@ name: Test Install
 on:
   workflow_call:
     inputs:
-      # Which install checks to run. main.yml calls this workflow four times,
-      # so a Docker failure can't skip the package checks (#1439):
+      # Each registry and variant gets a separate call. Package checks run
+      # independently of Docker publication (#1439):
       #   packages: every job except docker, after publish.
-      #   docker:   only the docker job, once per registry, each after that
-      #             registry's publish job.
+      #   docker:   only the docker job, after the matching publish job.
       # Empty (the default, and always on workflow_dispatch) runs every job.
       channels:
         type: string
@@ -16,6 +15,11 @@ on:
       # Which registry the docker job pulls from: ghcr.io or docker.io. Empty
       # (the default, and always on workflow_dispatch) checks both.
       registry:
+        type: string
+        required: false
+        default: ""
+      # A release job can test its own variant as soon as it is published.
+      variant:
         type: string
         required: false
         default: ""
@@ -42,23 +46,30 @@ jobs:
     # must be pullable and report this exact version. The pulls are anonymous
     # (no docker login) by design: the image is meant to be public, so a
     # 401/manifest-unknown here also catches an accidental visibility
-    # regression, a real failure worth surfacing. One leg per registry, and
-    # fail-fast off, so a failure on one registry still reports the other.
-    runs-on: ubuntu-latest
+    # regression, a real failure worth surfacing. Run each registry check on
+    # native amd64 and arm64 runners.
+    runs-on: ${{ matrix.runner }}
     if: startsWith(github.ref, 'refs/tags/v') && inputs.channels != 'packages'
     strategy:
       fail-fast: false
       matrix:
         registry: ${{ fromJSON(inputs.registry != '' && format('["{0}"]', inputs.registry) || '["ghcr.io","docker.io"]') }}
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        variant: ${{ fromJSON(inputs.variant != '' && format('["{0}"]', inputs.variant) || '["slim","full"]') }}
     steps:
       - name: Test Docker image
         shell: bash
         env:
           REF_NAME: ${{ github.ref_name }}
           REGISTRY: ${{ matrix.registry }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           set -euo pipefail
-          image="${REGISTRY}/neilotoole/sq:${REF_NAME}"
+          tag="$REF_NAME"
+          if [ "$VARIANT" = full ]; then
+            tag="$tag-full"
+          fi
+          image="${REGISTRY}/neilotoole/sq:$tag"
           # Pull explicitly so a missing/unpullable image fails here clearly.
           docker pull "$image"
           # entrypoint.sh exec's its args, so pass the full `sq version` command.
@@ -68,11 +79,41 @@ jobs:
             exit 1
           fi
           echo "OK: Docker image $image reports $got"
-          # The image also ships Microsoft's SQL Server tools, installed by
-          # packages/docker/alpine-mssql-tools-install.sh. Check that sqlcmd
-          # is present and runs. Quote '-?' so the shell doesn't glob it.
+          yaml_name="$(printf 'name: sq\n' | docker run --rm -i "$image" yq -er '.name')"
+          if [ "$yaml_name" != sq ]; then
+            echo "Expected yq to extract sq from YAML but got: $yaml_name"
+            exit 1
+          fi
+          echo "OK: Docker image $image runs yq"
+          [ "$(docker run --rm "$image" sqlite3 :memory: 'SELECT 42')" = 42 ]
+          if [ "$VARIANT" = slim ]; then
+            docker run --rm --network none "$image" sh -ec '
+              for tool in vim psql mysql sqlcmd duckdb clickhouse-client databricks; do
+                if command -v "$tool"; then
+                  echo "Unexpected tool in slim image: $tool" >&2
+                  exit 1
+                fi
+              done
+            '
+            exit 0
+          fi
           docker run --rm "$image" sqlcmd '-?' > /dev/null
-          echo "OK: Docker image $image runs sqlcmd"
+          docker run --rm "$image" vim --version > /dev/null
+          docker run --rm "$image" psql --version
+          docker run --rm "$image" mysql --version
+          docker run --rm --network none "$image" sh -ec '
+            sq add --handle @smoke duckdb:///tmp/smoke.duckdb
+            sq sql --src @smoke "CREATE TABLE smoke AS SELECT 42 AS n"
+            result="$(duckdb -batch -readonly -csv -noheader /tmp/smoke.duckdb -c "SELECT n FROM smoke")"
+            if [ "$result" != 42 ]; then
+              echo "Expected DuckDB to read 42 from the database created by sq but got: $result"
+              exit 1
+            fi
+          '
+          echo "OK: Docker image $image runs duckdb on a database created by sq"
+          docker run --rm --network none "$image" clickhouse-client --version
+          docker run --rm --network none "$image" databricks warehouses list --help > /dev/null
+          echo "OK: Docker image $image runs the ClickHouse and Databricks clients"
 
   # Disabling macos-install-sh for now, because install.sh uses the brew core sq
   # formula. The brew core formula is updated by the brew maintainers after the

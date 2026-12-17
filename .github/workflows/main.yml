@@ -382,6 +382,7 @@ jobs:
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
           bash scripts/docker-publish_test.sh
+          bash scripts/docker-sbom_test.sh
           bash scripts/repology-check_test.sh
           bash scripts/cpe-check_test.sh
           bash scripts/assert-go-test-leaves_test.sh
@@ -390,6 +391,9 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+
+      - name: Check Docker DuckDB version pin
+        run: bash scripts/check-duckdb-pin.sh
 
       - name: Check Go import formatting
         shell: bash
@@ -649,10 +653,8 @@ jobs:
           AUR_PRIVATE_KEY: ${{ secrets.AUR_PRIVATE_KEY }}
 
   docker-publish:
-    # Build the Docker image, push it to ghcr.io, then sign, attest, verify,
-    # and promote latest there. Docker Hub is handled by docker-publish-hub,
-    # which copies this exact image after this job succeeds; this job never
-    # touches Docker Hub and holds no Docker Hub credentials (#1457).
+    # Build each variant on ghcr.io. docker-publish-hub mirrors verified
+    # indexes and uses the same platform SBOMs.
     #
     # Runs as a sibling of `publish` (gated by the same lint/test jobs, plus
     # the linux binary builds it consumes), not behind test-install, so the
@@ -662,21 +664,14 @@ jobs:
     # + packages/docker/alpine.Dockerfile), so the image always matches this
     # exact release.
     #
-    # Every registry read and write goes through scripts/docker-publish.sh,
-    # which fails closed: a lookup that can't confirm a tag is missing never
-    # leads to a write, and a version tag is never overwritten. A rerun
-    # resumes: if the tag already exists, the script checks that it is this
-    # release's image (labels and provenance) and reuses it rather than
-    # building again. latest moves only after the image has verified, and
-    # only for the highest release tag. test-install-docker-ghcr smoke-tests
-    # the image afterward.
+    # The publishing script reuses a matching immutable version tag on
+    # retry. latest and full move only after verification and only for the
+    # highest release tag.
     #
-    # The concurrency group is global, not per ref, so overlapping releases
-    # write to ghcr.io one at a time and the latest guard sees a settled
-    # registry.
+    # Serialize updates to each variant's floating tag across releases.
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
-    needs:
+    needs: &docker_release_needs
       - lint
       - test-nix
       - test-windows-full
@@ -684,21 +679,19 @@ jobs:
       - binaries-linux-arm64
       - db-release
       - db-release-databricks
+    env:
+      DOCKER_VARIANT: slim
+      IMAGE_TAG: ${{ github.ref_name }}
     concurrency:
       group: docker-publish-ghcr
       cancel-in-progress: false
       queue: max
-    permissions:
+    permissions: &docker_ghcr_permissions
       contents: read
       packages: write
       id-token: write # cosign keyless signing via sigstore/fulcio.
       attestations: write # SLSA provenance + SBOM attestations.
-    outputs:
-      # The image index digest, which docker-publish-hub copies to Docker Hub.
-      digest: ${{ steps.publish.outputs.digest }}
-      # The SBOM, by artifact ID, so docker-publish-hub attests the same file.
-      sbom-artifact-id: ${{ steps.sbom-upload.outputs.artifact-id }}
-    steps:
+    steps: &docker_ghcr_steps
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -749,6 +742,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Publish the source artifact before the full image tag becomes public.
+      - name: Publish ClickHouse sources (ghcr.io)
+        if: env.DOCKER_VARIANT == 'full'
+        run: |
+          # The hosted runner needs room for both the checkout and archive.
+          # The Android and .NET SDKs are unused by this job.
+          if [ "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -lt $((20 * 1024 * 1024)) ]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet
+          fi
+          df -h "$RUNNER_TEMP"
+          bash scripts/publish-clickhouse-source.sh ghcr.io/neilotoole/sq "${IMAGE_TAG}-source" \
+            > "$RUNNER_TEMP/sq-source.digest"
+
       # Ensures ghcr.io/neilotoole/sq:<tag> exists and prints its digest:
       # builds and pushes it if the registry confirms it's missing, or reuses
       # it after a reuse check if a previous attempt already pushed it.
@@ -762,22 +768,13 @@ jobs:
           set -euo pipefail
           digest="$(scripts/docker-publish.sh publish \
             --image ghcr.io/neilotoole/sq \
-            --tag "$GITHUB_REF_NAME" \
+            --tag "$IMAGE_TAG" \
             --commit "$GITHUB_SHA" \
             --signer-workflow neilotoole/sq/.github/workflows/main.yml)"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Image digest: $digest"
 
-      - name: Sign (ghcr.io)
-        env:
-          DIGEST: ${{ steps.publish.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/neilotoole/sq@${DIGEST}"
-
-      # SLSA build provenance, attached to the image as an OCI referrer and
-      # recorded in this repo's GitHub attestation store. The final index
-      # digest is attested, rather than enabling buildx `--provenance` on the
-      # per-arch builds, so the image index holds only the two platform
-      # manifests.
+      # Record provenance before lookups that can fail on a transient registry read.
       - name: Attest provenance (ghcr.io)
         uses: actions/attest-build-provenance@v4
         with:
@@ -785,138 +782,154 @@ jobs:
           subject-digest: ${{ steps.publish.outputs.digest }}
           push-to-registry: true
 
-      # Software Bill of Materials. syft scans the linux/amd64 image (the
-      # runner's arch); both arches carry the same Alpine packages, so one SBOM
-      # is attested against the multi-arch index digest.
-      - name: Generate SBOM
-        # Strip per-file metadata. Syft's default file cataloging records
-        # metadata for every file in the image, which on a large image pushes
-        # the SPDX past actions/attest's 16 MiB predicate limit. This keeps the
-        # package inventory, which is what vulnerability scanners consume, and
-        # drops the heavy per-file data. sq's Alpine image is small enough to
-        # fit either way; it is set for correctness and headroom.
+      - name: Sign (ghcr.io)
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/neilotoole/sq@${DIGEST}"
+
+      - name: Resolve platform manifests
+        id: platforms
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p docker-release
+          if [ "$DOCKER_VARIANT" = full ]; then
+            mv "$RUNNER_TEMP/sq-source.digest" docker-release/source.digest
+          fi
+          printf '%s\n' "$DIGEST" > docker-release/index.digest
+          regctl manifest get "ghcr.io/neilotoole/sq@$DIGEST" --format raw-body > "$RUNNER_TEMP/sq-index.json"
+          for arch in amd64 arm64; do
+            child="$(jq -er --arg arch "$arch" '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)]
+              | if length == 1 then .[0].digest else error("Expected one manifest for " + $arch) end
+              | select(test("^sha256:[a-f0-9]{64}$"))
+            ' "$RUNNER_TEMP/sq-index.json")"
+            printf '%s\n' "$child" > "docker-release/$arch.digest"
+            echo "$arch=$child" >> "$GITHUB_OUTPUT"
+          done
+      # Scan each manifest directly. An index scan selects only one platform.
+      # Disable file metadata to keep the SPDX predicate below the size limit.
+      - name: Generate amd64 SBOM
         env:
           SYFT_FILE_METADATA_SELECTION: none
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ghcr.io/neilotoole/sq@${{ steps.publish.outputs.digest }}
+          image: ghcr.io/neilotoole/sq@${{ steps.platforms.outputs.amd64 }}
           format: spdx-json
-          output-file: sbom.spdx.json
-          # The step below uploads the SBOM under an attempt-specific name, so
-          # a rerun doesn't collide with the artifact of an earlier attempt.
+          output-file: docker-release/amd64.spdx.json
           upload-artifact: false
-          # The action defaults to attaching the SBOM to the GitHub release on
-          # a tag, which needs contents: write. This job has contents: read,
-          # so that upload failed the v0.56.0 run (#1439). The SBOM is attested
-          # to the image below instead.
           upload-release-assets: false
 
-      # docker-publish-hub downloads this artifact by ID and attests the same
-      # SBOM to the Docker Hub image.
-      - name: Upload SBOM
-        id: sbom-upload
-        uses: actions/upload-artifact@v7
+      - name: Generate arm64 SBOM
+        env:
+          SYFT_FILE_METADATA_SELECTION: none
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          name: docker-sbom-${{ github.run_attempt }}
-          path: sbom.spdx.json
-          if-no-files-found: error
+          image: ghcr.io/neilotoole/sq@${{ steps.platforms.outputs.arm64 }}
+          format: spdx-json
+          output-file: docker-release/arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
-      # Uses the unified actions/attest; actions/attest-sbom is deprecated, and
-      # its bundle did not verify as an OCI referrer.
-      - name: Attest SBOM (ghcr.io)
+      - name: Add standalone database clients to the full SBOMs
+        if: env.DOCKER_VARIANT == 'full'
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            sbom="docker-release/$arch.spdx.json"
+            jq -e --slurpfile cli_tools packages/docker/cli-tools.json \
+              -f scripts/docker-sbom.jq "$sbom" > "$sbom.tmp"
+            mv "$sbom.tmp" "$sbom"
+          done
+
+      - name: Attest amd64 SBOM (ghcr.io)
         uses: actions/attest@v4
         with:
           subject-name: ghcr.io/neilotoole/sq
-          subject-digest: ${{ steps.publish.outputs.digest }}
+          subject-digest: ${{ steps.platforms.outputs.amd64 }}
           predicate-type: https://spdx.dev/Document
-          predicate-path: sbom.spdx.json
+          predicate-path: docker-release/amd64.spdx.json
           push-to-registry: true
 
-      # Independently verify what was just pushed. A green attest step means
-      # "uploaded", not "verifiable", so gate the release on real verification.
-      # GitHub's attestation store is written synchronously and is the hard
-      # gate. The registry referrer, which the --bundle-from-oci reads below
-      # use, can lag briefly after push, so those reads are retried, as is the
-      # cosign signature read. The cosign identity is this workflow on a
-      # release tag.
+      - name: Attest arm64 SBOM (ghcr.io)
+        uses: actions/attest@v4
+        with:
+          subject-name: ghcr.io/neilotoole/sq
+          subject-digest: ${{ steps.platforms.outputs.arm64 }}
+          predicate-type: https://spdx.dev/Document
+          predicate-path: docker-release/arm64.spdx.json
+          push-to-registry: true
+
       - name: Verify (ghcr.io)
         env:
           GH_TOKEN: ${{ github.token }}
-          REGISTRY: ghcr.io
-          DIGEST: ${{ steps.publish.outputs.digest }}
-        run: |
-          set -euo pipefail
-          SPDX=https://spdx.dev/Document
-          # A registry's referrers listing can lag after a push (Docker Hub has
-          # lagged past 45s), so back off (5s doubling to 30s, about 3.5 minutes
-          # over 10 attempts).
-          retry() {
-            local n=0 delay=5
-            until "$@"; do
-              n=$((n + 1))
-              [ "$n" -ge 10 ] && return 1
-              echo "not ready (attempt $n), retrying in ${delay}s..." >&2
-              sleep "$delay"
-              delay=$((delay * 2 > 30 ? 30 : delay * 2))
-            done
-          }
-          image="$REGISTRY/neilotoole/sq@${DIGEST}"
-          ref="oci://$image"
-          gh attestation verify "$ref" --repo neilotoole/sq
-          gh attestation verify "$ref" --repo neilotoole/sq --predicate-type "$SPDX"
-          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci
-          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci --predicate-type "$SPDX"
-          retry cosign verify "$image" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp '^https://github\.com/neilotoole/sq/\.github/workflows/main\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
-            > /dev/null
-          echo "Verified signature, provenance + SBOM (store + referrer) on $image."
+        run: bash scripts/verify-docker-release.sh ghcr.io/neilotoole/sq docker-release
 
-      # Moves latest only if this is the highest release tag and the
-      # registry's latest isn't newer (see scripts/docker-publish.sh). Runs
-      # after verification, so latest never points at an unverified image.
-      - name: Promote latest (ghcr.io)
+      # Transfer exact digests and SBOMs to the matching Docker Hub job.
+      - name: Upload verified image metadata
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-release-${{ env.DOCKER_VARIANT }}
+          path: docker-release/
+          if-no-files-found: error
+          overwrite: true
+
+      # Promote only the verified newest release.
+      - name: Promote floating tag (ghcr.io)
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           set -euo pipefail
           scripts/docker-publish.sh promote-latest \
             --image ghcr.io/neilotoole/sq \
-            --tag "$GITHUB_REF_NAME" \
+            --tag "$IMAGE_TAG" \
             --digest "$DIGEST"
 
+  docker-publish-full:
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: *docker_release_needs
+    env:
+      DOCKER_VARIANT: full
+      IMAGE_TAG: ${{ format('{0}-full', github.ref_name) }}
+    concurrency:
+      group: docker-publish-ghcr-full
+      cancel-in-progress: false
+      queue: max
+    permissions: *docker_ghcr_permissions
+    steps: *docker_ghcr_steps
+
   docker-publish-hub:
-    # Publish the image to Docker Hub. This is the only job that holds the
-    # Docker Hub credentials. It doesn't build: it copies the exact image that
-    # docker-publish pushed to ghcr.io, by digest, so both registries serve the
-    # same index digest. Then it signs, attests and verifies that digest on
-    # Docker Hub, and promotes latest there under the same guard as ghcr.io.
-    # The two registries' latest tags can differ; the version tags can't.
+    # The Docker Hub mirror jobs use Docker Hub credentials. Each copies its
+    # variant from ghcr.io by digest so both registries serve the same index.
+    # Each job signs and verifies the index, attests the platform
+    # SBOMs, and promotes the floating tag under the same guard as ghcr.io.
     #
     # Reruns resume: the copy is skipped if Docker Hub already has the tag at
     # this digest, and fails rather than overwrite a tag that resolves to any
-    # other digest. "Re-run failed jobs" reruns this job alone, using
-    # docker-publish's outputs from its successful attempt.
-    # test-install-docker-hub smoke-tests the image afterward.
+    # other digest. "Re-run failed jobs" uses the variant's uploaded metadata
+    # from the corresponding GHCR job's successful attempt. The matching
+    # test-install job smoke-tests the image afterward.
     #
-    # Global concurrency group, so writes to Docker Hub are serialized across
-    # releases, as for docker-publish.
+    # Serialize updates to each variant's floating tag across releases.
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - docker-publish
+    env:
+      DOCKER_VARIANT: slim
+      IMAGE_TAG: ${{ github.ref_name }}
     concurrency:
       group: docker-publish-hub
       cancel-in-progress: false
       queue: max
-    permissions:
+    permissions: &docker_hub_permissions
       contents: read
       packages: read # Pull the source image from ghcr.io.
       id-token: write # cosign keyless signing via sigstore/fulcio.
       attestations: write # SLSA provenance + SBOM attestations.
-    env:
-      DIGEST: ${{ needs.docker-publish.outputs.digest }}
-    steps:
+    steps: &docker_hub_steps
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -950,6 +963,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Download verified image metadata
+        uses: actions/download-artifact@v8
+        with:
+          name: docker-release-${{ env.DOCKER_VARIANT }}
+          path: docker-release
+
+      - name: Read index and platform digests
+        run: |
+          set -euo pipefail
+          for item in index amd64 arm64; do
+            digest="$(cat "docker-release/$item.digest")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "${item^^}_DIGEST=$digest" >> "$GITHUB_ENV"
+          done
+
+      - name: Copy ClickHouse sources to Docker Hub
+        if: env.DOCKER_VARIANT == 'full'
+        run: |
+          set -euo pipefail
+          scripts/docker-publish.sh copy \
+            --src-image ghcr.io/neilotoole/sq \
+            --dst-image docker.io/neilotoole/sq \
+            --tag "${IMAGE_TAG}-source" \
+            --digest "$(cat docker-release/source.digest)"
+
       # Copies ghcr.io/neilotoole/sq@DIGEST to docker.io/neilotoole/sq:<tag>,
       # preserving the digest, and checks that the tag resolves to it.
       - name: Copy to Docker Hub
@@ -958,75 +996,49 @@ jobs:
           scripts/docker-publish.sh copy \
             --src-image ghcr.io/neilotoole/sq \
             --dst-image docker.io/neilotoole/sq \
-            --tag "$GITHUB_REF_NAME" \
-            --digest "$DIGEST"
+            --tag "$IMAGE_TAG" \
+            --digest "$INDEX_DIGEST"
 
       - name: Sign (docker.io)
-        run: cosign sign --yes "docker.io/neilotoole/sq@${DIGEST}"
+        run: cosign sign --yes "docker.io/neilotoole/sq@${INDEX_DIGEST}"
 
       - name: Attest provenance (docker.io)
         uses: actions/attest-build-provenance@v4
         with:
           subject-name: docker.io/neilotoole/sq
-          subject-digest: ${{ env.DIGEST }}
+          subject-digest: ${{ env.INDEX_DIGEST }}
           push-to-registry: true
 
-      # The SBOM that docker-publish generated and attested on ghcr.io.
-      - name: Download SBOM
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ needs.docker-publish.outputs.sbom-artifact-id }}
-          path: sbom
-
-      - name: Attest SBOM (docker.io)
+      - name: Attest amd64 SBOM (docker.io)
         uses: actions/attest@v4
         with:
           subject-name: docker.io/neilotoole/sq
-          subject-digest: ${{ env.DIGEST }}
+          subject-digest: ${{ env.AMD64_DIGEST }}
           predicate-type: https://spdx.dev/Document
-          predicate-path: sbom/sbom.spdx.json
+          predicate-path: docker-release/amd64.spdx.json
           push-to-registry: true
 
-      # Same checks as "Verify (ghcr.io)" in docker-publish.
+      - name: Attest arm64 SBOM (docker.io)
+        uses: actions/attest@v4
+        with:
+          subject-name: docker.io/neilotoole/sq
+          subject-digest: ${{ env.ARM64_DIGEST }}
+          predicate-type: https://spdx.dev/Document
+          predicate-path: docker-release/arm64.spdx.json
+          push-to-registry: true
+
       - name: Verify (docker.io)
         env:
           GH_TOKEN: ${{ github.token }}
-          REGISTRY: docker.io
-        run: |
-          set -euo pipefail
-          SPDX=https://spdx.dev/Document
-          # A registry's referrers listing can lag after a push (Docker Hub has
-          # lagged past 45s), so back off (5s doubling to 30s, about 3.5 minutes
-          # over 10 attempts).
-          retry() {
-            local n=0 delay=5
-            until "$@"; do
-              n=$((n + 1))
-              [ "$n" -ge 10 ] && return 1
-              echo "not ready (attempt $n), retrying in ${delay}s..." >&2
-              sleep "$delay"
-              delay=$((delay * 2 > 30 ? 30 : delay * 2))
-            done
-          }
-          image="$REGISTRY/neilotoole/sq@${DIGEST}"
-          ref="oci://$image"
-          gh attestation verify "$ref" --repo neilotoole/sq
-          gh attestation verify "$ref" --repo neilotoole/sq --predicate-type "$SPDX"
-          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci
-          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci --predicate-type "$SPDX"
-          retry cosign verify "$image" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp '^https://github\.com/neilotoole/sq/\.github/workflows/main\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
-            > /dev/null
-          echo "Verified signature, provenance + SBOM (store + referrer) on $image."
+        run: bash scripts/verify-docker-release.sh docker.io/neilotoole/sq docker-release
 
-      - name: Promote latest (docker.io)
+      - name: Promote floating tag (docker.io)
         run: |
           set -euo pipefail
           scripts/docker-publish.sh promote-latest \
             --image docker.io/neilotoole/sq \
-            --tag "$GITHUB_REF_NAME" \
-            --digest "$DIGEST"
+            --tag "$IMAGE_TAG" \
+            --digest "$INDEX_DIGEST"
 
       # Sync the image's README to the Docker Hub repository description. This
       # is cosmetic and runs after the image is already published, so a failure
@@ -1034,6 +1046,7 @@ jobs:
       # password or a token with description-write scope, which a push-only
       # token does not have. Check the run log to confirm the sync happened.
       - name: Sync README to Docker Hub description
+        if: env.DOCKER_VARIANT == 'slim'
         continue-on-error: true
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
         with:
@@ -1041,6 +1054,21 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
           repository: neilotoole/sq
           readme-filepath: ./packages/docker/README.md
+
+  docker-publish-hub-full:
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - docker-publish-full
+    env:
+      DOCKER_VARIANT: full
+      IMAGE_TAG: ${{ format('{0}-full', github.ref_name) }}
+    concurrency:
+      group: docker-publish-hub-full
+      cancel-in-progress: false
+      queue: max
+    permissions: *docker_hub_permissions
+    steps: *docker_hub_steps
 
   test-install:
     # Verify that install mechanisms work across the supported platforms. Runs
@@ -1068,6 +1096,7 @@ jobs:
     with:
       channels: docker
       registry: ghcr.io
+      variant: slim
 
   test-install-docker-hub:
     # The Docker Hub half of the Docker canary. Runs only if docker-publish-hub
@@ -1079,3 +1108,24 @@ jobs:
     with:
       channels: docker
       registry: docker.io
+      variant: slim
+
+  test-install-docker-ghcr-full:
+    needs:
+      - docker-publish-full
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker
+      registry: ghcr.io
+      variant: full
+
+  test-install-docker-hub-full:
+    needs:
+      - docker-publish-hub-full
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker
+      registry: docker.io
+      variant: full

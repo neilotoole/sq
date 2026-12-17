@@ -26,7 +26,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 
 | Workflow                    | File                        | Trigger                                                                                | Purpose                                                               | Gates                                              |
 | --------------------------- | --------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
-| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                               | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish`, `docker-publish-hub`  |
+| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                               | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish*`                       |
 | Format                      | `format.yml`                | push `master`/`develop` or PR touching formatted file types                            | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)                                 |
 | Dev Container               | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch                            | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                                            |
 | Dependency Review           | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`                                       | Flags risky dependency changes                                        | nothing (advisory)                                 |
@@ -125,21 +125,23 @@ The nightly DB runs skip Monday, because the weekly run is a superset of them.
 flowchart LR
   tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
-  lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish]
+  lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
   docker --> hub[docker-publish-hub]
   docker --> tidg[test-install-docker-ghcr]
   hub --> tidh[test-install-docker-hub]
+  dfull --> hfull[docker-publish-hub-full]
+  dfull --> tfg[test-install-docker-ghcr-full]
+  hfull --> tfh[test-install-docker-hub-full]
   publish -. GitHub release published .-> sp["Site Publish (release)"]
   tag --> cq[CodeQL]
 ```
 
 - `publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
   pushes to every package [channel](#channels).
-- `docker-publish` is a sibling of `publish`, not downstream of it, so the image ships with the
-  release rather than being withheld by an unrelated failure. It doesn't wait for the darwin and
-  windows binary builds, which it doesn't consume. `docker-publish-hub` then copies the exact image
-  to Docker Hub, so a Docker Hub failure leaves the ghcr.io image published.
+- Both Docker publishers run alongside `publish` and consume the Linux binaries.
+  Each has its own Docker Hub mirror job. A failure in one variant's publisher or
+  mirror leaves the other variant's jobs eligible to run.
 - The [`test-install`](#test-install-the-post-publish-canary) jobs check the published artifacts
   and gate nothing.
 - The site auto-publishes on the `release: published` event, but only for a `v`-prefixed tag that
@@ -201,8 +203,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   section fails within seconds.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
   [Why six GoReleaser configs](#why-six-goreleaser-configs)).
-- `db-release`, `db-release-databricks`, `publish`, `docker-publish`, `docker-publish-hub` and
-  the `test-install` jobs: see [Release](#release).
+- `db-release`, `db-release-databricks`, `publish`, and the `docker-publish*` and
+  `test-install*` jobs: see [Release](#release).
 
 Pinned tool versions live in the `env:` block at the top of `main.yml`. It sets `BUILD_TAGS` for
 `go build` and `go test`. `coverage.yml`, `db-integration.yml`, `db-databricks.yml` and `fuzz.yml`
@@ -293,7 +295,7 @@ No scheduled or PR selection uses `latest`, so a run doesn't change when sakilad
 | ------------ | ---------------------------------------------- | --------------------------- |
 | Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        |
 | Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             |
-| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             |
+| Release      | tag `v*`, gates package and image publication  | `{"*":["all"]}`             |
 | Driver PR    | paths `drivers/<engine>/**`                    | `{"<engine>":["bookends"]}` |
 | Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        |
 | Ad hoc       | dispatch                                       | as given                    |
@@ -374,8 +376,9 @@ Each platform builds on its own runner (`macos-15`, `windows-2022`, `ubuntu-24.0
 cross-compiler for arm64), using a per-platform config that only builds the CGO binary with `sq`'s
 SQLite tags. `publish` downloads the four artifact sets and runs `.goreleaser.yml`, whose
 `builder: prebuilt` picks them up and produces the archives, checksums, packages and channel
-pushes. `docker-publish` runs `.goreleaser-docker.yml` (`dockers_v2`) against the two linux
-artifact sets. GoReleaser Pro is used (`GORELEASER_KEY`). `make goreleaser-verify-config`
+pushes. `docker-publish` and `docker-publish-full` each run `.goreleaser-docker.yml`
+(`dockers_v2`) against the same two Linux artifact sets. GoReleaser Pro is used
+(`GORELEASER_KEY`). `make goreleaser-verify-config`
 validates all six configs locally.
 
 The release itself is `draft: false`, `prerelease: auto`, but `sq` doesn't cut prerelease tags (see
@@ -417,40 +420,69 @@ older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 
 ### Channels
 
-| Channel                                                                                                                                     | Config                       | Job                                    | Secret                                                                      |
-| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------- | --------------------------------------------------------------------------- |
-| GitHub release with archives and checksums                                                                                                  | `.goreleaser.yml` `release:` | `publish`                              | `GH_PAT`                                                                    |
-| Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`                              | `GH_PAT`                                                                    |
-| apk, deb, rpm, termux.deb, archlinux packages                                                                                               | `.goreleaser.yml` `nfpms:`   | `publish`                              |                                                                             |
-| Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`                              | `FURY_TOKEN`                                                                |
-| AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`                              | `AUR_PRIVATE_KEY`                                                           |
-| `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish`, `docker-publish-hub` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
+| Channel                                                                                                                                     | Config                       | Job               | Secret                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------- | --------------------------------------------------------------------------- |
+| GitHub release with archives and checksums                                                                                                  | `.goreleaser.yml` `release:` | `publish`         | `GH_PAT`                                                                    |
+| Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`         | `GH_PAT`                                                                    |
+| apk, deb, rpm, termux.deb, archlinux packages                                                                                               | `.goreleaser.yml` `nfpms:`   | `publish`         |                                                                             |
+| Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
+| AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`         | `AUR_PRIVATE_KEY`                                                           |
+| `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish*` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
 
-`docker-publish` builds one multi-platform index of `linux/amd64` and `linux/arm64` and pushes it
-to `ghcr.io/neilotoole/sq:<tag>`, with no per-architecture tags and no buildx attestation
-manifests. It signs the index with keyless cosign (hence `id-token: write`), attests SLSA build
-provenance and an SPDX SBOM against its digest (hence `attestations: write`), verifies them with
-`gh attestation verify` and `cosign verify`, and only then promotes `latest`. It holds no Docker
-Hub credentials. `docker-publish-hub`, the only job that does, copies the image by digest to
-`docker.io/neilotoole/sq:<tag>`, so both registries serve the same index digest, then signs,
-attests, verifies and promotes `latest` the same way. Each job has its own global concurrency
-group, so overlapping releases write to a registry one at a time.
+On a release tag such as `v0.57.0`, `docker-publish` and `docker-publish-full` build two multi-platform
+indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.
+The slim variant uses `v0.57.0` and `latest`. The full variant uses `v0.57.0-full`
+and `full`. Each release leg signs the index with keyless cosign, attests SLSA build
+provenance against the index, and scans each platform digest with Syft. It attests
+each platform's SPDX SBOM to that platform digest. `docker-publish-hub` mirrors
+slim to `docker.io/neilotoole/sq` by digest and `docker-publish-hub-full` mirrors
+full. Each mirror job signs its index and attests the same platform SBOMs.
+Only the mirror jobs use Docker Hub credentials.
 
-All registry reads and writes go through
-[`scripts/docker-publish.sh`](../scripts/docker-publish.sh), which fails closed:
+Each registry serializes updates to the floating tag for a variant.
+[`scripts/docker-publish.sh`](../scripts/docker-publish.sh) enforces these rules:
 
-- A version tag is built or copied only when a lookup confirms it's missing, and is never
-  overwritten. A rerun reuses an existing tag that is this release's image, and fails on one that
-  isn't.
-- `latest` moves only after that registry's verification passes, only for the highest `vX.Y.Z`
-  tag, and only if the registry's current `latest` isn't newer, so a rerun of an older release
-  can't roll it back. A failed lookup or an unreadable current `latest` leaves it alone and
-  fails the step.
-- The version tag is public as soon as the push completes, before verification. `latest` has no
-  such window.
+- A version tag is built or copied only when a lookup confirms it is missing.
+  Reruns reuse the image for that release and variant. Conflicting tags fail the job.
+- `latest` and `full` move only after verification, only for the highest `vX.Y.Z`
+  Git tag, and only if the current floating tag is absent or points at an image
+  of that release or an older one.
+- Version tags become public when pushed. Floating tags move after verification.
 
-These guarantees hold for tags cut after the move to `dockers_v2`; rerunning an older tag runs
-that tag's own, older workflow.
+ClickHouse's `<release>-full-source` companion is required on each registry before
+publishing the corresponding full image there. It contains the tagged ClickHouse
+source, its pinned submodules, and instructions for rebuilding with modified
+LGPL libraries. Keep each source tag available while its full image is available.
+Use the [source notice](../packages/docker/clickhouse-sources.md) to locate it.
+
+The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downloads
+full-image archives using the versions and checksums in
+[`cli-tools.json`](../packages/docker/cli-tools.json). The release job uses the
+same pins to add the standalone ClickHouse and DuckDB packages to the full
+platform SBOMs before attesting them. These SBOMs record the versions and source
+revisions of ClickHouse's statically linked LGPL libraries, including its copy of
+MariaDB Connector/C. The full build compares the DuckDB version reported by `sq`
+with the standalone CLI. The release canary checks file compatibility.
+
+PR lint uses `go list -m` to compare the Docker DuckDB pin with the selected Go
+wrapper and both Linux engine modules. When updating a DuckDB dependency,
+including in a Dependabot PR, update the CLI archive pins and notices if the
+engine version changes.
+
+When changing an archive pin, use the tagged GitHub release digests for Databricks and DuckDB
+or the upstream SHA-512 files for ClickHouse. Refresh the versioned [notices](../packages/docker/licenses/)
+when updating Databricks or DuckDB. For Databricks, use `go version -m` on both Linux binaries
+to identify the linked module versions, then include the upstream `NOTICE`, module and Go
+runtime license texts, and embedded asset licenses. For DuckDB, review the tagged source
+licenses, the bundled extensions, and their data licenses. The build requires a notice file
+matching each selected version.
+
+Both variants install Alpine's signed `yq-go` APK from the
+[checked-in mirror](../packages/docker/apk/). Update both APKs and their SHA-256
+pins together. Use `go version -m` on the new executables from both architectures
+to refresh the module and Go runtime notices for that package revision. When
+bumping ClickHouse, update its source and binary pins and check the
+`lgpl_libraries` pins and license files against the release's linked libraries.
 
 ### `test-install`, the post-publish canary
 
@@ -458,14 +490,17 @@ that tag's own, older workflow.
 from each channel (the Docker image from both registries; `install.sh` on Ubuntu, Fedora, Rocky,
 Alpine, Arch via pacman and yay, Void Linux and Nix; Windows Scoop) and checks that `sq version`
 reports the tag. The `install.sh` jobs run the copy attached to the tag's release (see
-[`install.sh`](./RELEASING.md#installsh)). The Docker legs also check that the image's `sqlcmd`
-runs. Void, Nix and Scoop only check that `sq` runs, since their packages are updated by others
-after a release. Homebrew (a homebrew-core formula) and the deprecated `neilotoole/sq` Scoop
-bucket aren't tested.
+[`install.sh`](./RELEASING.md#installsh)). The Docker legs run on native amd64 and arm64 runners
+and check both variants. They verify `yq` and `sqlite3` in each, and check
+that the full image's clients start and its DuckDB CLI can read a database that
+`sq` creates. Void, Nix and Scoop only check that `sq` runs,
+since their packages are updated by others after a release. Homebrew (a homebrew-core formula)
+and the deprecated `neilotoole/sq` Scoop bucket aren't tested.
 
-`main.yml` calls it three times: `test-install` (every package channel) after `publish`,
-`test-install-docker-ghcr` after `docker-publish`, and `test-install-docker-hub` after
-`docker-publish-hub`. So a Docker failure can't skip the package checks
+`main.yml` calls it five times. The `test-install` job checks the package channels
+after `publish`. Each registry and variant has its own Docker call after its
+publisher or mirror job. A failure on one variant cannot skip the other
+variant's canaries or the package checks
 ([#1439](https://github.com/neilotoole/sq/issues/1439)), and each check runs as soon as what it
 checks is live. A red `test-install` job is a live incident to fix forward, not a held release. A
 manual dispatch runs every job.
@@ -679,18 +714,18 @@ Production deploys go through GitHub Actions and the Netlify CLI. Both publish w
 
 ### Secrets inventory
 
-| Secret                                  | Used by                                                                                                         | For                                                                                      |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `GH_PAT`                                | `binaries-*`, `publish`                                                                                         | GoReleaser: release and bucket pushes                                                    |
-| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`                                                                       | GoReleaser Pro                                                                           |
-| `FURY_TOKEN`                            | `publish`                                                                                                       | Gemfury upload                                                                           |
-| `AUR_PRIVATE_KEY`                       | `publish`                                                                                                       | AUR package push                                                                         |
-| `GITHUB_TOKEN` (built in)               | `docker-publish`, `docker-publish-hub`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; PR file listing; site data fetch; Repology tracking issue        |
-| `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                        | Codecov upload                                                                           |
-| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                      | production deploy                                                                        |
-| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                         | push the data commit to master                                                           |
-| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`                                                                                            | Docker Hub login: image push and attestation referrers                                   |
-| `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                                             | Databricks workspace location with a scoped access token (see [Databricks](#databricks)) |
+| Secret                                  | Used by                                                                                    | For                                                                                      |
+| --------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| `GH_PAT`                                | `binaries-*`, `publish`                                                                    | GoReleaser: release and bucket pushes                                                    |
+| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`, `docker-publish-full`                           | GoReleaser Pro                                                                           |
+| `FURY_TOKEN`                            | `publish`                                                                                  | Gemfury upload                                                                           |
+| `AUR_PRIVATE_KEY`                       | `publish`                                                                                  | AUR package push                                                                         |
+| `GITHUB_TOKEN` (built in)               | `docker-publish*`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; PR file listing; site data fetch; Repology tracking issue        |
+| `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                   | Codecov upload                                                                           |
+| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                 | production deploy                                                                        |
+| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                    | push the data commit to master                                                           |
+| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`, `docker-publish-hub-full`                                            | Docker Hub login: image push and attestation referrers                                   |
+| `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                        | Databricks workspace location with a scoped access token (see [Databricks](#databricks)) |
 
 ### Adding a release channel
 
@@ -708,9 +743,9 @@ lock. Admin enforcement is off, so a maintainer can merge their own PR with
 ever made a required check, every PR that does not touch its paths would be blocked waiting for
 a check that never runs.
 
-The real gates are `needs:` edges on the release path: `publish` and `docker-publish` won't run
-unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes, `db-release`
-and `db-release-databricks` all succeed, and `docker-publish-hub` needs `docker-publish`.
+On the release path, `publish`, `docker-publish`, and `docker-publish-full` depend on
+`lint`, `test-nix`, `test-windows-full`, their respective `binaries-*` jobs, `db-release`,
+and `db-release-databricks`. Each Docker Hub mirror depends on the GHCR job for its variant.
 `test-race`, the `test-install` jobs and the site publish gate nothing.
 
 ## Troubleshooting

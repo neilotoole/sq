@@ -26,23 +26,25 @@ the fast local loop inside it. Green there is the proof.
 
 ## `packages/docker/alpine.Dockerfile`
 
-The published `neilotoole/sq` image. Its base is a minor-version tag
-(`alpine:3.24`), so Dependabot proposes the next Alpine branch.
+The published slim and full variants of `neilotoole/sq`. The Alpine base
+uses a minor-version tag, so Dependabot proposes the next branch.
 
-No PR job builds this image: GoReleaser builds it in `docker-publish` on a
-release tag, so a broken base fails the release, not the PR. The part most
-likely to break is
-[`alpine-mssql-tools-install.sh`](../../../../packages/docker/alpine-mssql-tools-install.sh)
-and the `apk add` list. Check both on the new base before rolling it up:
+Release jobs build the images from the Linux release binary. Before rolling up
+an Alpine bump, build both targets locally with the new base and test the
+vendored `yq` APK and the Microsoft SQL Server tools. Set `arch` to `amd64` or
+`arm64` and `sq_binary` to a matching Linux release binary.
 
 ```bash
-docker run --rm -v "$PWD/packages/docker:/s:ro" alpine:<new-tag> sh -c \
-  'apk add --no-cache -q curl gnupg wget bash bash-completion zsh tzdata git jq coreutils \
-     utmps vim nano sqlite postgresql-client mysql-client mariadb-connector-c \
-   && cd /tmp && bash /s/alpine-mssql-tools-install.sh >/dev/null 2>&1 \
-   && /opt/mssql-tools18/bin/sqlcmd "-?" >/dev/null && echo OK'
+context="$(mktemp -d)"
+mkdir -p "$context/linux/$arch" "$context/packages"
+cp "$sq_binary" "$context/linux/$arch/sq"
+cp -R packages/docker "$context/packages/"
+for variant in slim full; do
+  docker build --platform "linux/$arch" --target "$variant" \
+    -t "sq-alpine-check:$variant" -f packages/docker/alpine.Dockerfile "$context"
+  docker run --rm --platform "linux/$arch" "sq-alpine-check:$variant" yq --version
+done
+docker run --rm --platform "linux/$arch" sq-alpine-check:full sqlcmd '-?'
 ```
 
-The package list is the Dockerfile's `apk add` line; copy it again if the
-Dockerfile has changed. Record the
-result in the PR body. A failure means hold.
+Check both architectures. Record the result in the PR body. A failure means hold.

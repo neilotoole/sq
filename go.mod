@@ -33,8 +33,10 @@ require (
 	// newer DuckDB may not open in an older one, including other DuckDB clients
 	// on the user's machine), alter SQL semantics and type handling, and grow the
 	// sq binary. Before bumping, read the DuckDB release notes for the new engine
-	// version and run the DuckDB driver tests. The bindings modules must move in
-	// lockstep; "go get github.com/duckdb/duckdb-go/v2@<ver>" handles that.
+	// version and run the DuckDB driver tests. When the engine version changes,
+	// update the Docker CLI pin and license notices under packages/docker in the
+	// same change. Use "go get github.com/duckdb/duckdb-go/v2@<ver>" to update
+	// the bindings modules together.
 	github.com/duckdb/duckdb-go/v2 v2.20001.0
 	github.com/dustin/go-humanize v1.1.0
 	github.com/ecnepsnai/osquery v1.0.1
