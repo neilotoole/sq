@@ -21,6 +21,8 @@ See the [`sq` user documentation](https://sq.io).
 - **[Driver development](./DRIVERS.md)** covers implementing and testing data source drivers.
 - **[SLQ grammar](./GRAMMAR.md)** explains the query language, the parser and how to edit the grammar.
 - **[Website](../site/README.md)** covers developing, testing and publishing sq.io.
+- **[Terminal screenshots and recordings](./SCREENCAP.md)** explains how to prepare a
+  terminal and capture examples for the README and sq.io.
 
 ## Testing, CI and releases
 
