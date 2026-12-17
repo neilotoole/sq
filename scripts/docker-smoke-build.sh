@@ -13,9 +13,9 @@
 # that config: the Dockerfile it names, staged as Dockerfile at the root, the
 # binary at $TARGETPLATFORM/sq, and each of its extra_files at its repo path.
 # So a file that the Dockerfile needs but the config does not list fails here
-# as it would on a release tag. The script models the config's flags,
-# platforms and binary paths rather than rendering its templates, so it fails
-# if they change until it is updated to match.
+# as it would on a release tag. The rest of the build and image config is
+# reproduced by hand rather than by rendering GoReleaser's templates, so the
+# script fails if that config changes until it is updated to match.
 #
 # extra_files are copied from the working tree, including untracked files in
 # a listed directory. CI builds from a clean checkout, as the release does.
@@ -65,18 +65,67 @@ if [ "$(yq '.dockers_v2 | length' "$config")" != 1 ]; then
   exit 1
 fi
 
-# The settings this script reproduces by hand: the docker build flags (the
-# --target template selects the variant), the platforms, the absence of
-# build args, the single prebuilt sq build that the image selects (staged
-# as $TARGETPLATFORM/sq), and that build's binary paths matched by the case
-# above, which depend on the path template and the goamd64 and goarm64
-# levels.
-modeled='{"ids":["sq"],"builds":[{"id":"sq","binary":"sq"}],"flags":["--provenance=false","--target={{ envOrDefault \"SQ_DOCKER_VARIANT\" \"slim\" }}"],"platforms":["linux/amd64","linux/arm64"],"build_args":null,"path":"dist-linux/sq_linux_{{ .Arch }}{{ with .Amd64 }}_{{ . }}{{ end }}{{ with .Arm64 }}_{{ . }}{{ end }}/sq","goamd64":["v1"],"goarm64":null}'
-actual="$(yq -o=json -I=0 '{"ids": .dockers_v2[0].ids, "builds": [.builds[] | {"id": .id, "binary": .binary}], "flags": .dockers_v2[0].flags, "platforms": .dockers_v2[0].platforms, "build_args": .dockers_v2[0].build_args, "path": .builds[0].prebuilt.path, "goamd64": .builds[0].goamd64, "goarm64": .builds[0].goarm64}' "$config")"
+# The script reproduces the rest of the release's image build by hand: the
+# single prebuilt sq build that the image selects, staged as
+# $TARGETPLATFORM/sq from the binary paths matched by the case above, and
+# the docker flags (the --target template selects the variant), platforms
+# and settings such as sbom and build_args. The release's reuse check also
+# reads the labels (scripts/docker-publish.sh). So compare the whole build
+# and image config, except the fields read below and the image names and
+# tags, and fail on any change, including a new setting, until the script is
+# updated to match.
+modeled="$(
+  cat <<'JSON'
+{
+  "builds": [
+    {
+      "binary": "sq",
+      "builder": "prebuilt",
+      "goamd64": [
+        "v1"
+      ],
+      "goarch": [
+        "amd64",
+        "arm64"
+      ],
+      "goos": [
+        "linux"
+      ],
+      "id": "sq",
+      "prebuilt": {
+        "path": "dist-linux/sq_linux_{{ .Arch }}{{ with .Amd64 }}_{{ . }}{{ end }}{{ with .Arm64 }}_{{ . }}{{ end }}/sq"
+      }
+    }
+  ],
+  "docker": {
+    "flags": [
+      "--provenance=false",
+      "--target={{ envOrDefault \"SQ_DOCKER_VARIANT\" \"slim\" }}"
+    ],
+    "id": "sq",
+    "ids": [
+      "sq"
+    ],
+    "labels": {
+      "io.sq.variant": "{{ envOrDefault \"SQ_DOCKER_VARIANT\" \"slim\" }}",
+      "org.opencontainers.image.created": "{{ .Date }}",
+      "org.opencontainers.image.revision": "{{ .FullCommit }}",
+      "org.opencontainers.image.title": "sq",
+      "org.opencontainers.image.version": "{{ .Version }}"
+    },
+    "platforms": [
+      "linux/amd64",
+      "linux/arm64"
+    ],
+    "sbom": false
+  }
+}
+JSON
+)"
+actual="$(yq -o=json '{"builds": .builds, "docker": (.dockers_v2[0] | del(.dockerfile, .extra_files, .images, .tags))} | sort_keys(..)' "$config")"
 if [ "$actual" != "$modeled" ]; then
   echo "$config changed settings that $0 reproduces; update the script to match." >&2
-  echo "Expected: $modeled" >&2
-  echo "Actual:   $actual" >&2
+  diff <(printf '%s\n' "$modeled") <(printf '%s\n' "$actual") >&2 || true
   exit 1
 fi
 

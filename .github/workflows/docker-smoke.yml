@@ -4,7 +4,7 @@
 #
 # The release builds both platforms on an amd64 runner, with linux/arm64 under
 # QEMU (docker-publish in main.yml). This workflow does the same, from sq
-# binaries built from the PR commit with the release's Linux GoReleaser
+# binaries built from the PR merge commit with the release's Linux GoReleaser
 # configs. It loads each image into the runner and runs the release canary's
 # checks (scripts/docker-smoke-test.sh) against it. Nothing is pushed: the
 # token is read-only and publication stays in main.yml on release tags.
