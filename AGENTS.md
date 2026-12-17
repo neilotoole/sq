@@ -235,6 +235,8 @@ example, "honors" not "honours", "color" not "colour", "behavior" not
 
 - **`sq`**. Always lowercase. In repository documentation and on sq.io, format the project
   name and CLI executable as inline code, including in headings.
+- **Postgres**. Prefer "Postgres" to "PostgreSQL" in prose and headings. Preserve "PostgreSQL"
+  in official names, quotations, and literal output.
 - **Envar** (one word) for an environment variable, not "env var", "env-var",
   or "environment variable". Capitalize as "Envar" in headings and table
   headers, "envar" in running prose.

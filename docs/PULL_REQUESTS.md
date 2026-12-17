@@ -82,7 +82,7 @@ Describe what the whole PR accomplishes so readers can understand it without ope
 - `Fix integer precision loss when reading JSON files`
 - `Add support for SQLite vector columns`
 - `Use 1-based column positions for SQLite and rqlite`
-- `Document how to configure PostgreSQL connections`
+- `Document how to configure Postgres connections`
 
 Avoid generic titles such as `Bug fix`, `Update documentation` or `Fix #1234`.
 Put issue references in the [PR description](#pr-description).

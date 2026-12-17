@@ -18,19 +18,20 @@ into SQLite.
 
 _`sq` is the lovechild of SQL+jq_
 
-**[Install](#install) · [Try it](#try-it) · [Data sources](#data-sources) ·
-[Output options](#output-options) · [Documentation](https://sq.io/docs/overview) ·
+**[CHANGELOG](./CHANGELOG.md) · [Install](#install) · [Try it](#try-it) ·
+[Data sources](#data-sources) · [Output options](#output-options) ·
+[Documentation](https://sq.io/docs/overview) ·
 [Tutorial](https://sq.io/docs/tutorial) · [Contributing](./CONTRIBUTING.md)**
 
 ## Query data
 
-SLQ, the [query language](https://sq.io/docs/query) of `sq`, combines SQL with jq-style pipelines.
+_SLQ_, the [query language](https://sq.io/docs/query) of `sq`, combines SQL with jq-style pipelines.
 This query starts with the `actor` table in Postgres, selects the `first_name` and `last_name`
 columns, then takes two rows. Add [`--jsonl`](https://sq.io/docs/output#jsonl) to get one JSON
 object per line.
 
-The examples below use the [Sakila](https://github.com/sakiladb) sample database.
-Here, `@sakila/pg` is the [handle](https://sq.io/docs/source) for a Postgres instance of Sakila.
+In the examples below, `@sakila/pg` is the [handle](https://sq.io/docs/source) for a Postgres
+instance of [Sakila](https://github.com/sakiladb), a sample database.
 
 ![An SLQ query selects two actors' names from Postgres and displays them as a table and as JSON Lines](site/static/images/repo/splash.png)
 
@@ -132,7 +133,7 @@ Actor 201 appears only in staging.
 
 ## Data sources
 
-- **Databases** include [PostgreSQL](https://sq.io/docs/drivers/postgres),
+- **Databases** include [Postgres](https://sq.io/docs/drivers/postgres),
   [MySQL](https://sq.io/docs/drivers/mysql), [MariaDB](https://sq.io/docs/drivers/mysql#mariadb),
   [SQLite](https://sq.io/docs/drivers/sqlite),
   [DuckDB](https://sq.io/docs/drivers/duckdb), [SQL Server](https://sq.io/docs/drivers/sqlserver),
