@@ -42,7 +42,7 @@ tag=$2
 ref="$image:$tag"
 lookup=$(scripts/docker-publish.sh resolve "$ref")
 if [ "$lookup" = missing ]; then
-  workdir=$(mktemp -d)
+  workdir=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/sq-clickhouse.XXXXXXXX")
   trap 'rm -rf -- "$workdir"' EXIT
   git clone --single-branch --branch "v${version}-stable" --depth 1 \
     --filter=blob:none --also-filter-submodules \

@@ -64,8 +64,8 @@ updates:
   # - packages/docker/alpine.Dockerfile: the published sq image. Its Alpine base
   #   is a minor-version tag (e.g. alpine:3.24), so release builds pick up patch
   #   releases on their own, and Dependabot proposes the next Alpine branch. A
-  #   base bump changes the client tools shipped in the image; check that
-  #   packages/docker/alpine-mssql-tools-install.sh still installs on it.
+  #   base bump can affect tools in both variants. Check the vendored yq APK
+  #   and the SQL Server tools on the new base.
   # The two directories are separate entries so that only the shipped image's
   # PRs get the "packaging" label.
   - package-ecosystem: "docker"

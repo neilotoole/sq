@@ -657,7 +657,7 @@ jobs:
     # Serialize updates to each variant's floating tag across releases.
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
-    needs:
+    needs: &docker_release_needs
       - lint
       - test-nix
       - test-windows-full
@@ -665,22 +665,19 @@ jobs:
       - binaries-linux-arm64
       - db-release
       - db-release-databricks
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [slim, full]
     env:
-      IMAGE_TAG: ${{ matrix.variant == 'full' && format('{0}-full', github.ref_name) || github.ref_name }}
+      DOCKER_VARIANT: slim
+      IMAGE_TAG: ${{ github.ref_name }}
     concurrency:
-      group: docker-publish-ghcr-${{ matrix.variant }}
+      group: docker-publish-ghcr
       cancel-in-progress: false
       queue: max
-    permissions:
+    permissions: &docker_ghcr_permissions
       contents: read
       packages: write
       id-token: write # cosign keyless signing via sigstore/fulcio.
       attestations: write # SLSA provenance + SBOM attestations.
-    steps:
+    steps: &docker_ghcr_steps
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -733,11 +730,16 @@ jobs:
 
       # Publish the source artifact before the full image tag becomes public.
       - name: Publish ClickHouse sources (ghcr.io)
-        if: matrix.variant == 'full'
+        if: env.DOCKER_VARIANT == 'full'
         run: |
-          mkdir -p docker-release
+          # The hosted runner needs room for both the checkout and archive.
+          # The Android and .NET SDKs are unused by this job.
+          if [ "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -lt $((20 * 1024 * 1024)) ]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet
+          fi
+          df -h "$RUNNER_TEMP"
           bash scripts/publish-clickhouse-source.sh ghcr.io/neilotoole/sq "${IMAGE_TAG}-source" \
-            > docker-release/source.digest
+            > "$RUNNER_TEMP/sq-source.digest"
 
       # Ensures ghcr.io/neilotoole/sq:<tag> exists and prints its digest:
       # builds and pushes it if the registry confirms it's missing, or reuses
@@ -756,6 +758,9 @@ jobs:
             --commit "$GITHUB_SHA" \
             --signer-workflow neilotoole/sq/.github/workflows/main.yml)"
           mkdir -p docker-release
+          if [ "$DOCKER_VARIANT" = full ]; then
+            mv "$RUNNER_TEMP/sq-source.digest" docker-release/source.digest
+          fi
           printf '%s\n' "$digest" > docker-release/index.digest
           regctl manifest get "ghcr.io/neilotoole/sq@$digest" --format raw-body > "$RUNNER_TEMP/sq-index.json"
           for arch in amd64 arm64; do
@@ -812,7 +817,7 @@ jobs:
           upload-release-assets: false
 
       - name: Add standalone database clients to the full SBOMs
-        if: matrix.variant == 'full'
+        if: env.DOCKER_VARIANT == 'full'
         run: |
           set -euo pipefail
           for arch in amd64 arm64; do
@@ -849,7 +854,7 @@ jobs:
       - name: Upload verified image metadata
         uses: actions/upload-artifact@v7
         with:
-          name: docker-release-${{ matrix.variant }}
+          name: docker-release-${{ env.DOCKER_VARIANT }}
           path: docker-release/
           if-no-files-found: error
           overwrite: true
@@ -864,6 +869,20 @@ jobs:
             --image ghcr.io/neilotoole/sq \
             --tag "$IMAGE_TAG" \
             --digest "$DIGEST"
+
+  docker-publish-full:
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: *docker_release_needs
+    env:
+      DOCKER_VARIANT: full
+      IMAGE_TAG: ${{ format('{0}-full', github.ref_name) }}
+    concurrency:
+      group: docker-publish-ghcr-full
+      cancel-in-progress: false
+      queue: max
+    permissions: *docker_ghcr_permissions
+    steps: *docker_ghcr_steps
 
   docker-publish-hub:
     # Publish the image to Docker Hub. This is the only job that holds the
@@ -883,22 +902,19 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - docker-publish
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [slim, full]
     env:
-      IMAGE_TAG: ${{ matrix.variant == 'full' && format('{0}-full', github.ref_name) || github.ref_name }}
+      DOCKER_VARIANT: slim
+      IMAGE_TAG: ${{ github.ref_name }}
     concurrency:
-      group: docker-publish-hub-${{ matrix.variant }}
+      group: docker-publish-hub
       cancel-in-progress: false
       queue: max
-    permissions:
+    permissions: &docker_hub_permissions
       contents: read
       packages: read # Pull the source image from ghcr.io.
       id-token: write # cosign keyless signing via sigstore/fulcio.
       attestations: write # SLSA provenance + SBOM attestations.
-    steps:
+    steps: &docker_hub_steps
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -935,7 +951,7 @@ jobs:
       - name: Download verified image metadata
         uses: actions/download-artifact@v8
         with:
-          name: docker-release-${{ matrix.variant }}
+          name: docker-release-${{ env.DOCKER_VARIANT }}
           path: docker-release
 
       - name: Read index and platform digests
@@ -948,7 +964,7 @@ jobs:
           done
 
       - name: Copy ClickHouse sources to Docker Hub
-        if: matrix.variant == 'full'
+        if: env.DOCKER_VARIANT == 'full'
         run: |
           set -euo pipefail
           scripts/docker-publish.sh copy \
@@ -1015,7 +1031,7 @@ jobs:
       # password or a token with description-write scope, which a push-only
       # token does not have. Check the run log to confirm the sync happened.
       - name: Sync README to Docker Hub description
-        if: matrix.variant == 'slim'
+        if: env.DOCKER_VARIANT == 'slim'
         continue-on-error: true
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
         with:
@@ -1023,6 +1039,21 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
           repository: neilotoole/sq
           readme-filepath: ./packages/docker/README.md
+
+  docker-publish-hub-full:
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - docker-publish-full
+    env:
+      DOCKER_VARIANT: full
+      IMAGE_TAG: ${{ format('{0}-full', github.ref_name) }}
+    concurrency:
+      group: docker-publish-hub-full
+      cancel-in-progress: false
+      queue: max
+    permissions: *docker_hub_permissions
+    steps: *docker_hub_steps
 
   test-install:
     # Verify that install mechanisms work across the supported platforms. Runs
@@ -1050,6 +1081,7 @@ jobs:
     with:
       channels: docker
       registry: ghcr.io
+      variant: slim
 
   test-install-docker-hub:
     # The Docker Hub half of the Docker canary. Runs only if docker-publish-hub
@@ -1061,3 +1093,24 @@ jobs:
     with:
       channels: docker
       registry: docker.io
+      variant: slim
+
+  test-install-docker-ghcr-full:
+    needs:
+      - docker-publish-full
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker
+      registry: ghcr.io
+      variant: full
+
+  test-install-docker-hub-full:
+    needs:
+      - docker-publish-hub-full
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker
+      registry: docker.io
+      variant: full

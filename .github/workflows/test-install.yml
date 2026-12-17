@@ -3,11 +3,10 @@ name: Test Install
 on:
   workflow_call:
     inputs:
-      # Which install checks to run. main.yml calls this workflow four times,
-      # so a Docker failure can't skip the package checks (#1439):
+      # Each registry and variant gets a separate call. Package checks run
+      # independently of Docker publication (#1439):
       #   packages: every job except docker, after publish.
-      #   docker:   only the docker job, once per registry, each after that
-      #             registry's publish job.
+      #   docker:   only the docker job, after the matching publish job.
       # Empty (the default, and always on workflow_dispatch) runs every job.
       channels:
         type: string
@@ -16,6 +15,11 @@ on:
       # Which registry the docker job pulls from: ghcr.io or docker.io. Empty
       # (the default, and always on workflow_dispatch) checks both.
       registry:
+        type: string
+        required: false
+        default: ""
+      # A release job can test its own variant as soon as it is published.
+      variant:
         type: string
         required: false
         default: ""
@@ -48,7 +52,7 @@ jobs:
       matrix:
         registry: ${{ fromJSON(inputs.registry != '' && format('["{0}"]', inputs.registry) || '["ghcr.io","docker.io"]') }}
         runner: [ubuntu-latest, ubuntu-24.04-arm]
-        variant: [slim, full]
+        variant: ${{ fromJSON(inputs.variant != '' && format('["{0}"]', inputs.variant) || '["slim","full"]') }}
     steps:
       - name: Test Docker image
         shell: bash

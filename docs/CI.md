@@ -416,14 +416,15 @@ older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`                              | `AUR_PRIVATE_KEY`                                                           |
 | `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish`, `docker-publish-hub` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
 
-On a release tag such as `v0.57.0`, `docker-publish` builds two multi-platform
+On a release tag such as `v0.57.0`, `docker-publish` and `docker-publish-full` build two multi-platform
 indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.
 The slim variant uses `v0.57.0` and `latest`. The full variant uses `v0.57.0-full`
 and `full`. Each release leg signs the index with keyless cosign, attests SLSA build
 provenance against the index, and scans each platform digest with Syft. It attests
-each platform's SPDX SBOM to that platform digest. `docker-publish-hub` copies both
-indexes by digest to `docker.io/neilotoole/sq`, signs them, and attests the same
-platform SBOMs. Only the Docker Hub job holds Docker Hub credentials.
+each platform's SPDX SBOM to that platform digest. `docker-publish-hub` mirrors
+slim to `docker.io/neilotoole/sq` by digest and `docker-publish-hub-full` mirrors
+full. Each mirror job signs its index and attests the same platform SBOMs.
+Only the mirror jobs use Docker Hub credentials.
 
 Each registry serializes updates to the floating tag for a variant.
 [`scripts/docker-publish.sh`](../scripts/docker-publish.sh) enforces these rules:
@@ -483,7 +484,8 @@ and the deprecated `neilotoole/sq` Scoop bucket aren't tested.
 
 `main.yml` calls it three times: `test-install` (every package channel) after `publish`,
 `test-install-docker-ghcr` after `docker-publish`, and `test-install-docker-hub` after
-`docker-publish-hub`. So a Docker failure can't skip the package checks
+`docker-publish-hub`. The full variant has its own publish, mirror, and canary
+jobs. A failure on one variant cannot skip the other variant's canaries or the package checks
 ([#1439](https://github.com/neilotoole/sq/issues/1439)), and each check runs as soon as what it
 checks is live. A red `test-install` job is a live incident to fix forward, not a held release. A
 manual dispatch runs every job.

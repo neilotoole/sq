@@ -84,8 +84,10 @@ Pi 4. On older hosts or VMs without the required CPU features, use a compatible
 ClickHouse client build or query ClickHouse through `sq`.
 
 The full image also includes MariaDB Connector/C as part of ClickHouse.
-See [the source notice](./clickhouse-sources.md) for the license and for
-downloading the corresponding source and build instructions from either registry.
+The [source notice][clickhouse-source] explains how to download the license,
+corresponding source, and build instructions from either registry.
+
+[clickhouse-source]: https://github.com/neilotoole/sq/blob/master/packages/docker/clickhouse-sources.md
 
 ### List Databricks SQL warehouses
 
