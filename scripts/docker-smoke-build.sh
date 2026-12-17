@@ -10,9 +10,16 @@
 #
 # The release builds the images with GoReleaser's dockers_v2 from
 # .goreleaser-docker.yml. This script assembles the same build context from
-# that config: the Dockerfile it names, the binary at $TARGETPLATFORM/sq, and
-# each of its extra_files at its repo path. So a file that the Dockerfile
-# needs but the config does not list fails here as it would on a release tag.
+# that config: the Dockerfile it names, staged as Dockerfile at the root, the
+# binary at $TARGETPLATFORM/sq, and each of its extra_files at its repo path.
+# So a file that the Dockerfile needs but the config does not list fails here
+# as it would on a release tag. The script models the config's flags,
+# platforms and binary paths rather than rendering its templates, so it fails
+# if they change until it is updated to match.
+#
+# extra_files are copied from the working tree, including untracked files in
+# a listed directory. CI builds from a clean checkout, as the release does.
+#
 # Requires Docker Buildx and mikefarah yq. Building for a foreign platform
 # needs QEMU.
 set -euo pipefail
@@ -46,18 +53,37 @@ if [ ! -f "$bin" ]; then
   exit 1
 fi
 
-repo="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ "$(yq --version 2>/dev/null || true)" != *mikefarah* ]]; then
+  echo "Requires mikefarah yq: https://github.com/mikefarah/yq" >&2
+  exit 1
+fi
+
+repo="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 config="$repo/.goreleaser-docker.yml"
 if [ "$(yq '.dockers_v2 | length' "$config")" != 1 ]; then
   echo "Expected exactly one dockers_v2 entry in $config" >&2
   exit 1
 fi
+
+# The settings this script reproduces by hand: the docker build flags (the
+# --target template selects the variant), the platforms, the absence of
+# build args, and the prebuilt binary paths matched by the case above.
+modeled='{"flags":["--provenance=false","--target={{ envOrDefault \"SQ_DOCKER_VARIANT\" \"slim\" }}"],"platforms":["linux/amd64","linux/arm64"],"build_args":null,"path":"dist-linux/sq_linux_{{ .Arch }}{{ with .Amd64 }}_{{ . }}{{ end }}{{ with .Arm64 }}_{{ . }}{{ end }}/sq"}'
+actual="$(yq -o=json -I=0 '{"flags": .dockers_v2[0].flags, "platforms": .dockers_v2[0].platforms, "build_args": .dockers_v2[0].build_args, "path": .builds[0].prebuilt.path}' "$config")"
+if [ "$actual" != "$modeled" ]; then
+  echo "$config changed settings that $0 reproduces; update the script to match." >&2
+  echo "Expected: $modeled" >&2
+  echo "Actual:   $actual" >&2
+  exit 1
+fi
+
 dockerfile="$(yq -e '.dockers_v2[0].dockerfile' "$config")"
 extra_files="$(yq -e '.dockers_v2[0].extra_files[]' "$config")"
 
 context="$(mktemp -d)"
 trap 'rm -rf -- "$context"' EXIT
 
+cp "$repo/$dockerfile" "$context/Dockerfile"
 mkdir -p "$context/$platform"
 cp "$bin" "$context/$platform/sq"
 while IFS= read -r file; do
@@ -70,7 +96,7 @@ docker buildx build \
   --target "$variant" \
   --provenance=false \
   --label "io.sq.variant=$variant" \
-  --file "$repo/$dockerfile" \
+  --file "$context/Dockerfile" \
   --tag "$tag" \
   --load \
   "$context"

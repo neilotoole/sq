@@ -28,6 +28,7 @@ concurrency:
         && !startsWith(github.ref, 'refs/tags/v') }}
 
 env:
+  # Keep in sync with GORELEASER_VERSION in docker-smoke.yml.
   GORELEASER_VERSION: 2.20.3
   GOLANGCI_LINT_VERSION: v2.16.0
   TPARSE_VERSION: v0.18.0

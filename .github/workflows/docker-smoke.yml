@@ -14,6 +14,8 @@ on:
     paths:
       - "packages/docker/**"
       - ".goreleaser-docker.yml"
+      - ".goreleaser-linux-amd64.yml"
+      - ".goreleaser-linux-arm64.yml"
       - ".github/workflows/docker-smoke.yml"
       - "scripts/docker-smoke-build.sh"
       - "scripts/docker-smoke-test.sh"
@@ -26,12 +28,35 @@ concurrency:
   cancel-in-progress: true
 
 env:
+  # Keep in sync with GORELEASER_VERSION in main.yml.
   GORELEASER_VERSION: 2.20.3
 
 permissions:
   contents: read
 
 jobs:
+  config:
+    # The image jobs reproduce only the parts of .goreleaser-docker.yml that
+    # docker-smoke-build.sh models, so validate the whole file as the release
+    # will read it. `check` needs no GORELEASER_KEY.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          distribution: goreleaser-pro
+          version: ${{ env.GORELEASER_VERSION }}
+          install-only: true
+
+      - name: Check .goreleaser-docker.yml
+        run: goreleaser check -f .goreleaser-docker.yml
+
   binaries:
     # Same configs as main.yml's binaries-linux-* jobs, as a snapshot build.
     # The configs use no Pro features, so the OSS distribution builds them
@@ -73,10 +98,9 @@ jobs:
           name: dist-linux-${{ matrix.arch }}
           path: dist-linux
           if-no-files-found: error
-          retention-days: 1
 
   image:
-    name: image (${{ matrix.variant }}, ${{ matrix.platform }})
+    name: image (${{ matrix.variant }}, linux/${{ matrix.arch }})
     needs: binaries
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -84,20 +108,19 @@ jobs:
       fail-fast: false
       matrix:
         variant: [slim, full]
-        platform: [linux/amd64, linux/arm64]
+        arch: [amd64, arm64]
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      # Both artifacts go into one directory, as in docker-publish.
-      - name: Download Linux artifacts
+      # Only this leg's artifact, so metadata.json is its own build's.
+      - name: Download linux-${{ matrix.arch }} artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: dist-linux-*
+          name: dist-linux-${{ matrix.arch }}
           path: dist-linux
-          merge-multiple: true
 
       # The same actions and pins as docker-publish, which builds linux/arm64
       # under QEMU on its amd64 runner.
@@ -109,14 +132,14 @@ jobs:
 
       - name: Build image
         env:
-          PLATFORM: ${{ matrix.platform }}
+          PLATFORM: linux/${{ matrix.arch }}
           VARIANT: ${{ matrix.variant }}
         run: scripts/docker-smoke-build.sh dist-linux "$PLATFORM" "$VARIANT" "sq-smoke:$VARIANT"
 
       # DOCKER_DEFAULT_PLATFORM runs the linux/arm64 image under QEMU.
       - name: Smoke-test image
         env:
-          DOCKER_DEFAULT_PLATFORM: ${{ matrix.platform }}
+          DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
           VARIANT: ${{ matrix.variant }}
         run: |
           set -euo pipefail
