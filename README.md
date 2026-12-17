@@ -10,7 +10,7 @@
 [![Discussions](https://img.shields.io/badge/Discussions-181717?logo=github&logoColor=white)](https://github.com/neilotoole/sq/discussions)
 
 `sq` is a command-line data wrangler for SQL databases and file formats like
-CSV, Excel and JSON. It plays (and pipes) nicely with [jq](https://jqlang.org/) and other
+CSV, Excel, and JSON. It plays (and pipes) nicely with [jq](https://jqlang.org/) and other
 command-line tools.
 
 Explore an unfamiliar schema, join a CSV file to a Postgres table, or load an Excel worksheet
@@ -29,6 +29,9 @@ This query starts with the `actor` table in Postgres, selects the `first_name` a
 columns, then takes two rows. Add [`--jsonl`](https://sq.io/docs/output#jsonl) to get one JSON
 object per line.
 
+The examples below use the [Sakila](https://github.com/sakiladb) sample database.
+Here, `@sakila/pg` is the [handle](https://sq.io/docs/source) for a Postgres instance of Sakila.
+
 ![An SLQ query selects two actors' names from Postgres and displays them as a table and as JSON Lines](site/static/images/repo/splash.png)
 
 Prefer regular old SQL over this new-fangled `sq` syntax?
@@ -39,10 +42,10 @@ Prefer regular old SQL over this new-fangled `sq` syntax?
 How did we know there was an `actor` table, or which columns to select?
 
 [`sq inspect`](https://sq.io/docs/inspect) reveals the structure of a data source, whether it's
-a Postgres database, an Excel workbook or a CSV file. Specify a table to see its columns.
-Add `-v` to see data types, keys and indexes.
+a Postgres database, an Excel workbook, or a CSV file. Specify a table to see its columns.
+Add `-v` to see data types, keys, and indexes.
 
-![sq inspect shows 200 rows and four columns in actor. Adding -v reveals types, the actor_id primary key and the last_name index.](site/static/images/repo/sq_inspect_actor.png)
+![sq inspect shows 200 rows and four columns in actor. Adding -v reveals types, the actor_id primary key, and the last_name index.](site/static/images/repo/sq_inspect_actor.png)
 
 Use [`--json`](https://sq.io/docs/inspect#json) or [`--yaml`](https://sq.io/docs/inspect#yaml)
 to get machine-readable metadata. For example, pipe the JSON to [jq](https://jqlang.org/)
@@ -75,8 +78,9 @@ actors to films.
 sq inspect @sakila/pg.film_actor --format mermaid-erd > film_actor.mmd
 ```
 
-Paste the contents of `film_actor.mmd` into a `mermaid` code block in a README, issue or pull request.
-Conveniently, [GitHub renders the diagram](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)
+Paste the contents of `film_actor.mmd` into a `mermaid` code block in a README, issue, or pull
+request. Conveniently,
+[GitHub renders the diagram](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)
 automatically.
 
 ```mermaid
@@ -95,7 +99,7 @@ You can also generate standalone [SVG](https://sq.io/docs/inspect#svg-erd) and
 
 Generate complete schema documentation in [Markdown](https://sq.io/docs/inspect#markdown)
 or [HTML](https://sq.io/docs/inspect#html), including ERDs, column definitions, keys,
-indexes and constraints. See [example HTML output](https://sq.io/examples/sakila.html) for the
+indexes, and constraints. See [example HTML output](https://sq.io/examples/sakila.html) for the
 `@sakila/pg` Postgres data source.
 
 ```shell
@@ -106,12 +110,12 @@ sq inspect @sakila/pg --html -o schema.html
 ## Join data across sources
 
 Which films did each actor appear in? The actors are in Postgres, the cast lists are in an
-Excel workbook and the film titles are in a CSV file.
+Excel workbook, and the film titles are in a CSV file.
 
 One [cross-source query](https://sq.io/docs/query#cross-source-joins) joins all three
 on `actor_id` and `film_id`.
 
-![A single sq query joins Postgres, Excel and CSV to list actors alongside their film titles](site/static/images/repo/sq_join_multi_source.png)
+![A single sq query joins Postgres, Excel, and CSV to list actors alongside their film titles](site/static/images/repo/sq_join_multi_source.png)
 
 Add `--xlsx` to [export the results](https://sq.io/docs/output#xlsx) to a spreadsheet, or
 [`--insert`](https://sq.io/docs/output#insert) to write them directly to a database table.
@@ -133,11 +137,12 @@ Actor 201 appears only in staging.
   [SQLite](https://sq.io/docs/drivers/sqlite),
   [DuckDB](https://sq.io/docs/drivers/duckdb), [SQL Server](https://sq.io/docs/drivers/sqlserver),
   [Oracle](https://sq.io/docs/drivers/oracle), [ClickHouse](https://sq.io/docs/drivers/clickhouse),
-  [Databricks](https://sq.io/docs/drivers/databricks) and
+  [Databricks](https://sq.io/docs/drivers/databricks), and
   [rqlite](https://sq.io/docs/drivers/rqlite).
 - **File types** include [CSV](https://sq.io/docs/drivers/csv),
   [TSV](https://sq.io/docs/drivers/csv#delimiters), [Excel (XLSX)](https://sq.io/docs/drivers/xlsx),
-  [JSON](https://sq.io/docs/drivers/json#json), [JSON Lines](https://sq.io/docs/drivers/json#json-lines)
+  [JSON](https://sq.io/docs/drivers/json#json),
+  [JSON Lines](https://sq.io/docs/drivers/json#json-lines),
   and [JSONA](https://sq.io/docs/drivers/json#json-array).
 
 Learn how to [add and manage data sources](https://sq.io/docs/source), or see the
@@ -151,17 +156,17 @@ Common formats have shortcuts. Use `--json` or `-j` for `--format json`, and `--
 `--format csv`.
 
 - **Open results in a spreadsheet** with [Excel (XLSX)](https://sq.io/docs/output#xlsx),
-  [CSV](https://sq.io/docs/output#csv) or [TSV](https://sq.io/docs/output#tsv).
+  [CSV](https://sq.io/docs/output#csv), or [TSV](https://sq.io/docs/output#tsv).
 - **Send data to a script or pipeline** as [JSON](https://sq.io/docs/output#json),
   [JSON Lines](https://sq.io/docs/output#jsonl), [JSONA](https://sq.io/docs/output#jsona),
-  [YAML](https://sq.io/docs/output#yaml), [XML](https://sq.io/docs/output#xml)
+  [YAML](https://sq.io/docs/output#yaml), [XML](https://sq.io/docs/output#xml),
   or [raw bytes](https://sq.io/docs/output#raw).
 - **Format query results** as a [Markdown](https://sq.io/docs/output#markdown)
   or [HTML](https://sq.io/docs/output#html) table.
 - **Generate schema documentation** for a table or an entire data source in
   [Markdown](https://sq.io/docs/inspect#markdown) or [HTML](https://sq.io/docs/inspect#html).
 - **Generate entity-relationship diagrams** (ERDs) in
-  [Mermaid](https://sq.io/docs/inspect#mermaid-erd), [SVG](https://sq.io/docs/inspect#svg-erd)
+  [Mermaid](https://sq.io/docs/inspect#mermaid-erd), [SVG](https://sq.io/docs/inspect#svg-erd),
   or [PNG](https://sq.io/docs/inspect#png-erd) format.
 - **Write results directly to a database table** with
   [`--insert`](https://sq.io/docs/output#insert).
@@ -176,13 +181,19 @@ Common formats have shortcuts. Use `--json` or `-j` for `--format json`, and `--
 | Docker           | `docker run -it --rm neilotoole/sq zsh`                      |
 | Kubernetes       | `kubectl run sq-shell -it --rm --image=neilotoole/sq -- zsh` |
 
-The Docker and Kubernetes commands start an interactive shell with `sq`, `jq` and other useful
+The Docker and Kubernetes commands start an interactive shell with `sq`, `jq`, and other useful
 tools preinstalled.
 
-See the [installation guide](https://sq.io/docs/install) for other package managers, release
-binaries and building from source.
+<a name="source"></a>
+<a name="build-from-source"></a>
+
+See the [installation guide](https://sq.io/docs/install) for other package managers,
+release binaries, and [building from source](https://sq.io/docs/install#source).
 
 ## Try it
+
+> [!NOTE]
+> On Windows PowerShell 5.1, use `curl.exe` instead of `curl` in the examples below.
 
 Pipe a sample CSV file into `sq` to see its columns and row count.
 
@@ -208,14 +219,15 @@ with a CSV file.
 
 ## Documentation and community
 
-- [sq.io](https://sq.io) has more demos, a [cookbook](https://sq.io/docs/cookbook),
-  a [query guide](https://sq.io/docs/query) and the [command reference](https://sq.io/docs/cmd).
+- [sq.io](https://sq.io) has a lot more, including a [cookbook](https://sq.io/docs/cookbook),
+  a [query guide](https://sq.io/docs/query), and the [command reference](https://sq.io/docs/cmd).
 - [Agent skills](https://sq.io/docs/agent-skills) help coding assistants use `sq`.
 - Ask a question in [Discussions](https://github.com/neilotoole/sq/discussions) or
   see [`CHANGELOG.md`](./CHANGELOG.md) for what's new.
-- To report a bug, suggest a feature or submit a PR, start with
-  [Contributing to `sq`](./CONTRIBUTING.md). The [contributor docs](./docs/README.md)
-  cover development, testing and releases.
+- To report a bug, suggest a feature, or submit a PR, start with
+  [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+  The full ensemble of [contributor docs](./docs/README.md)
+  covers development, testing, and releases.
 
 ## Acknowledgements
 
@@ -227,13 +239,13 @@ Much gratitude to:
 - [@jamesainslie](https://github.com/jamesainslie): for keeping `sq` oriented towards the
   stately pleasure dome.
 - [@otoolep](https://github.com/otoolep): for [rqlite](https://rqlite.io/) and general
-  [Galway](https://en.wikipedia.org/wiki/County_Galway)-ness.
+  [Gaillimh](https://en.wikipedia.org/wiki/County_Galway)-ness.
 
 Special thanks to the folks who made `sq` available through various package managers.
 
 - [@gromgit](https://github.com/gromgit) ([Homebrew](https://formulae.brew.sh/formula/sq)),
   [@herbygillot](https://github.com/herbygillot)
-  ([MacPorts](https://ports.macports.org/port/sq/)) and
+  ([MacPorts](https://ports.macports.org/port/sq/)), and
   [@scillidan](https://github.com/scillidan)
   ([Scoop](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json)).
 - [@diegosouza](https://github.com/diegosouza)
@@ -241,7 +253,7 @@ Special thanks to the folks who made `sq` available through various package mana
   [@icp1994](https://github.com/icp1994)
   ([Void Linux](https://github.com/void-linux/void-packages/blob/master/srcpkgs/sq/template)),
   [Celeste](https://github.com/alpinelinux/aports/commit/1b440741b474ac897f26f2588f0665425220a167)
-  ([Alpine Linux](https://pkgs.alpinelinux.org/package/edge/community/x86_64/sq)) and
+  ([Alpine Linux](https://pkgs.alpinelinux.org/package/edge/community/x86_64/sq)), and
   [@ttyyls](https://github.com/ttyyls)
   ([Chimera Linux](https://github.com/chimera-linux/cports/blob/master/user/sq/template.py)).
 - [@RaitoBezarius](https://github.com/RaitoBezarius)
@@ -264,5 +276,5 @@ If you like `sq`, check out [csvkit](https://github.com/wireservice/csvkit),
 [DuckDB](https://github.com/duckdb/duckdb), [Miller](https://github.com/johnkerl/miller),
 [Nushell](https://github.com/nushell/nushell), [OctoSQL](https://github.com/cube2222/octosql),
 [q](https://github.com/harelba/q), [tbls](https://github.com/k1LoW/tbls),
-[TextQL](https://github.com/dinedal/textql), [usql](https://github.com/xo/usql)
+[TextQL](https://github.com/dinedal/textql), [usql](https://github.com/xo/usql),
 and [VisiData](https://github.com/saulpw/visidata).
