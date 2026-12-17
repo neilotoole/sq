@@ -60,9 +60,11 @@ type testState struct {
 // UNFINISHED, with its error text, if any, but no elapsed time.
 //
 // Names and error text are redacted for a public CI log: the access token,
-// host, warehouse ID and workspace ID of cfg are replaced, as are every URL,
-// since a Cloud Fetch URL is presigned, and every email address. If cfg is
-// nil, its values aren't known, and no error text is written.
+// host and warehouse ID of cfg are replaced, as is the workspace ID if cfg's
+// HTTP path has one. In error text, so are every URL, since a Cloud Fetch URL
+// is presigned, and every email address. Names keep theirs: they come from
+// the test source, and some tests differ only by the URL in their name. If
+// cfg is nil, its values aren't known, and no error text is written.
 func WriteFailures(w io.Writer, r io.Reader, cfg *Config) error {
 	type key struct{ pkg, test string }
 	states := map[key]*testState{}
@@ -106,7 +108,7 @@ func WriteFailures(w io.Writer, r io.Reader, cfg *Config) error {
 				return errz.Err(err)
 			}
 			delete(states, k)
-		case "pass", "skip":
+		case "pass", "skip", "bench":
 			delete(states, k)
 		default:
 		}
@@ -124,9 +126,10 @@ func WriteFailures(w io.Writer, r io.Reader, cfg *Config) error {
 	return nil
 }
 
-// newRedactor returns a func that redacts a string for a public CI log, as
-// described at WriteFailures. It also breaks up "##[", which GitHub Actions
-// accepts anywhere in a line as the start of a workflow command.
+// newRedactor returns a func that replaces the values of cfg that a public CI
+// log mustn't show, as described at WriteFailures. It also breaks up "##[",
+// which GitHub Actions accepts anywhere in a line as the start of a workflow
+// command.
 func newRedactor(cfg *Config) func(string) string {
 	var res []*regexp.Regexp
 	if cfg != nil {
@@ -142,8 +145,6 @@ func newRedactor(cfg *Config) func(string) string {
 
 	return func(s string) string {
 		s = cfg.Redact(s)
-		s = anyURLRe.ReplaceAllString(s, "[url]")
-		s = emailRe.ReplaceAllString(s, "[email]")
 		for _, re := range res {
 			s = re.ReplaceAllLiteralString(s, redactedToken)
 		}
@@ -151,12 +152,14 @@ func newRedactor(cfg *Config) func(string) string {
 	}
 }
 
-// failureText returns a test's error text s, redacted and capped at
-// maxFailureText bytes. The caller passes the whole text, since go test can
-// split a long line, and so a secret, between two events. Each line gets a
-// prefix, so that none begins with "::", which starts a GitHub Actions
-// workflow command.
+// failureText returns a test's error text s, redacted with redact, with URLs
+// and email addresses replaced too, and capped at maxFailureText bytes. The
+// caller passes the whole text, since go test can split a long line, and so a
+// secret, between two events. Each line gets a prefix, so that none begins
+// with "::", which starts a GitHub Actions workflow command.
 func failureText(redact func(string) string, s string) string {
+	s = anyURLRe.ReplaceAllString(s, "[url]")
+	s = emailRe.ReplaceAllString(s, "[email]")
 	s = redact(s)
 	if len(s) > maxFailureText {
 		s = strings.ToValidUTF8(s[:maxFailureText], "") + "\n[truncated]"

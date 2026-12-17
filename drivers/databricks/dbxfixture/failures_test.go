@@ -101,8 +101,8 @@ func TestWriteFailures_Redact(t *testing.T) {
 	require.Contains(t, got, "\n  | ::add-mask::x\n")
 }
 
-// TestWriteFailures_RedactPatterns covers text that the configured values
-// alone don't identify, in error text and in test names.
+// TestWriteFailures_RedactPatterns covers patterns in error text, and the
+// configured values in a location with a routing suffix.
 func TestWriteFailures_RedactPatterns(t *testing.T) {
 	const routed = "databricks://token:dapis3cret@dbc-test.cloud.databricks.com:443" +
 		"/sql/1.0/warehouses/abc123%3Fo=7474000000000001"
@@ -127,14 +127,33 @@ func TestWriteFailures_RedactPatterns(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			in := testJSON(
 				t,
-				testEvent{Action: "output", Package: "p", Test: tc.in, OutputType: "error", Output: tc.in + "\n"},
-				testEvent{Action: "fail", Package: "p", Test: tc.in},
+				testEvent{Action: "output", Package: "p", Test: "T", OutputType: "error", Output: tc.in + "\n"},
+				testEvent{Action: "fail", Package: "p", Test: "T"},
 			)
 			var out bytes.Buffer
 			require.NoError(t, WriteFailures(&out, strings.NewReader(in), cfg))
-			require.Equal(t, "FAIL p "+tc.want+" (0.00s)\n  | "+tc.want+"\n", out.String())
+			require.Equal(t, "FAIL p T (0.00s)\n  | "+tc.want+"\n", out.String())
 		})
 	}
+}
+
+// TestWriteFailures_RedactNames verifies that a test name is redacted of the
+// configured values, but keeps a URL, which can be all that tells two
+// subtests apart.
+func TestWriteFailures_RedactNames(t *testing.T) {
+	cfg, err := ParseLocation(testLoc)
+	require.NoError(t, err)
+	in := testJSON(
+		t,
+		testEvent{Action: "fail", Package: "p", Test: "T/https://h.example/x?a=1"},
+		testEvent{Action: "fail", Package: "p", Test: "T/" + testLoc + "?a=2"},
+		testEvent{Action: "fail", Package: "p", Test: "T/##[error]x"},
+	)
+	var out bytes.Buffer
+	require.NoError(t, WriteFailures(&out, strings.NewReader(in), cfg))
+	require.Equal(t, "FAIL p T/https://h.example/x?a=1 (0.00s)\n"+
+		"FAIL p T/databricks://token:xxxxx@xxxxx:443/sql/1.0/warehouses/xxxxx?a=2 (0.00s)\n"+
+		"FAIL p T/## [error]x (0.00s)\n", out.String())
 }
 
 // TestWriteFailures_Unfinished verifies the output for tests that have no
@@ -146,6 +165,7 @@ func TestWriteFailures_Unfinished(t *testing.T) {
 		t,
 		testEvent{Action: "run", Package: "p", Test: "TestDone"},
 		testEvent{Action: "pass", Package: "p", Test: "TestDone"},
+		testEvent{Action: "bench", Package: "p", Test: "BenchmarkDone"},
 		testEvent{Action: "run", Package: "p", Test: "TestPaused"},
 		testEvent{Action: "pause", Package: "p", Test: "TestPaused"},
 		testEvent{Action: "run", Package: "p", Test: "TestResumed"},

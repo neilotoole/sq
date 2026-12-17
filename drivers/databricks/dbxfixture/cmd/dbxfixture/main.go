@@ -21,8 +21,9 @@
 //	failures <test.json>    Print the name, elapsed time and error text of
 //	                        each failed test in "go test -json" output,
 //	                        redacted for a public log. Also print the tests
-//	                        left unfinished by a timeout. If the envar isn't
-//	                        valid, print no error text.
+//	                        still running when a test binary timed out or
+//	                        exited early. If the envar isn't valid, print no
+//	                        error text.
 //
 // Output never contains the access token.
 package main
