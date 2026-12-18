@@ -39,9 +39,10 @@ permissions:
 
 jobs:
   test-nix:
-    # macOS runs as two shards, because it's the job an ordinary PR waits on
-    # longest; Linux finishes in about the same time unsplit. See
-    # scripts/go-test-shard.sh for how packages are split.
+    # macOS runs as two shards, because unsplit it was the job an ordinary PR
+    # waited on longest (about 6 minutes). Linux stays unsplit: at 3.5 to 5
+    # minutes it is close to a macOS shard. See scripts/go-test-shard.sh for
+    # how packages are split.
     name: >-
       ${{ matrix.shards > 1
           && format('test-nix ({0} {1}/{2})', matrix.os, matrix.shard, matrix.shards)
@@ -129,7 +130,7 @@ jobs:
             echo "::error::Shard $SHARD of $SHARDS has no packages"
             exit 1
           fi
-          echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(wc -l < "$RUNNER_TEMP/packages.txt") packages"
+          echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(grep -c '' "$RUNNER_TEMP/packages.txt") packages"
 
           go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json \
             "${test_args[@]}" "${pkgs[@]}" | tee gotest.out.json
@@ -298,8 +299,8 @@ jobs:
     # pass -short: on Windows it cut the test step only from 6.0m to 5.7m
     # (measured on #1436).
     #
-    # Three shards, because the full Windows suite is the slowest job: about
-    # 11 minutes unsplit, about 5 to 7 split. See scripts/go-test-shard.sh
+    # Three shards, because the full Windows suite is the slowest job: 9 to
+    # 12.5 minutes unsplit, about 5 to 7 split. See scripts/go-test-shard.sh
     # for how packages are split. publish and docker-publish wait for every
     # shard.
     #

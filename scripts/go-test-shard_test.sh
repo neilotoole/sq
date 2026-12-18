@@ -2,7 +2,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
-shard() { "$here/go-test-shard.sh" "$@"; }
+# SHARD_BASH picks the bash that runs the script, so the script itself can be
+# tested under macOS's bash 3.2: SHARD_BASH=/bin/bash bash go-test-shard_test.sh.
+shard() { "${SHARD_BASH:-bash}" "$here/go-test-shard.sh" "$@"; }
 
 m=github.com/neilotoole/sq
 pkgs="$m

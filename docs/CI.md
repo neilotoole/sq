@@ -451,12 +451,12 @@ ld warn, and the warning fails the build. `-Wl,-no_warn_duplicate_libraries` sil
 harmless warning the build emits today. A future Xcode that adds another linker warning will also
 fail the build; silence that warning specifically.
 
-`scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary and checks against
-it twice: on every run, the `macos-15` leg of `test-nix` checks the config (each envar assigned
-exactly once, carrying the pin, plus `-Wl,-fatal_warnings`), so a Go upgrade that raises the
-minimum fails its own PR; and on a release tag, `binaries-darwin` checks every architecture slice
-of the built binaries. GitHub-hosted runners only go back to `macos-15`, so CI doesn't run `sq` on
-older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
+`scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary and checks against it
+twice: on every run, the first macOS shard of `test-nix` (`test-nix (macos-15 1/2)`) checks the
+config (each envar assigned exactly once, carrying the pin, plus `-Wl,-fatal_warnings`), so a Go
+upgrade that raises the minimum fails its own PR; and on a release tag, `binaries-darwin` checks
+every architecture slice of the built binaries. GitHub-hosted runners only go back to `macos-15`, so
+CI doesn't run `sq` on older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 
 ### Channels
 
