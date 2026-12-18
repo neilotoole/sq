@@ -8,7 +8,7 @@ The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release p
 ## The 30-second version
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
-  Windows smoke suite, a formatting gate, and a dependency review. Four to five minutes. One
+  Windows smoke suite, a formatting check, and a dependency review. Four to five minutes. One
   job, `ci-ok`, sums up lint and the Go test jobs, and it's the only required check.
 - Every merge to master also runs the suite under the race detector, which is too slow for the
   PR loop.
@@ -200,9 +200,9 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   `-count=1`, because the restored build cache holds test results. It doesn't gate `publish`,
   and the external engines' tests don't use `-race`.
 - `changes`: runs first on every event. On a PR it diffs against the base and sets two outputs:
-  whether the PR touches anything besides Markdown, `sq.json` and `site/**`, apart from files that
-  tests or lint read (if not, `lint`, `test-nix` and `test-windows-smoke` skip), and whether it runs
-  `test-windows-full`.
+  whether the PR touches anything besides Markdown, `sq.json` and `site/**` (if not, `lint`,
+  `test-nix` and `test-windows-smoke` skip), and whether it runs `test-windows-full`. Files that
+  tests or lint read always count as code: anything under `testdata/` and the site's shell scripts.
 - `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
@@ -215,8 +215,9 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
 - `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `test-nix`,
-  `test-windows-smoke` and `test-windows-full`, and fails if any of them failed or was
-  cancelled. A skipped job counts as passing.
+  `test-windows-smoke` and `test-windows-full`, and fails if any of them failed or was cancelled. A
+  skipped job counts as passing. It runs even when the run is cancelled, so a cancelled run leaves a
+  failed `ci-ok`, not a skipped one, which would count as passing.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
   the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,

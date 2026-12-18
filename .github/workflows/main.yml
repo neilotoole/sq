@@ -1,8 +1,9 @@
 name: Main Pipeline
 on:
   # No paths-ignore on pull_request: ci-ok, the required status check, must
-  # report on every PR. The changes job skips the build and test jobs on a PR
-  # that touches only Markdown, sq.json or site/.
+  # report on every PR. Instead, the changes job skips lint and the Go test
+  # jobs on a PR that touches only Markdown, sq.json or site/, apart from
+  # files that tests or lint read.
   pull_request:
   push:
     # No paths-ignore on push: master merges and release tags must always run
@@ -226,7 +227,7 @@ jobs:
     # Decides which jobs a PR runs. code is false when the PR touches only
     # Markdown, sq.json (the Scoop manifest, which the release updates) or
     # site/, and then lint, test-nix and test-windows-smoke skip.
-    # Files that tests read count as code; see the step below.
+    # Files that tests or lint read count as code; see the step below.
     #
     # windows_full decides whether a PR runs test-windows-full. It does when
     # the PR touches code where Windows-only bugs have slipped past the smoke
@@ -471,7 +472,11 @@ jobs:
     # Markdown or site-only PR, or test-windows-full on most PRs) still gets a
     # result, and jobs can be added or renamed without changing the settings.
     # A skipped job counts as passing; a failed or cancelled one fails ci-ok.
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    #
+    # always(), not !cancelled(): if the run is cancelled, ci-ok still runs
+    # and fails on the cancelled jobs. With !cancelled() it could end up
+    # skipped, and a skipped required check counts as passing.
+    if: ${{ always() && github.event_name == 'pull_request' }}
     needs: [changes, lint, test-nix, test-windows-smoke, test-windows-full]
     runs-on: ubuntu-24.04
     steps:

@@ -88,9 +88,9 @@ jobs:
 
       # Checks that release notes can be generated from the newest CHANGELOG.md
       # section (Unreleased, or the version being released): a missing [#N]
-      # link definition fails here instead of on the release tag. This
-      # workflow is the one that runs on a CHANGELOG-only PR, which main.yml
-      # skips.
+      # link definition fails here instead of on the release tag. On a
+      # CHANGELOG-only PR this is the only check that does: main.yml's
+      # changes job skips lint there.
       - name: Check CHANGELOG release notes
         shell: bash
         run: |
