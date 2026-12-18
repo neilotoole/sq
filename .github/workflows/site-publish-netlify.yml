@@ -38,7 +38,7 @@ jobs:
       url: https://sq.io
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
 
@@ -65,7 +65,7 @@ jobs:
       # restore node_modules from an older bun.lock, and installing over that can
       # leave nested dependencies missing (seen on a Netlify deploy preview).
       - name: Cache Bun download cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-site-bun-${{ hashFiles('site/bun.lock') }}
