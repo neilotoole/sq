@@ -64,7 +64,7 @@ gh run view --job <job-id> --log-failed    # the failing step's output
 
 Write down three things before going further:
 
-- The failing job name, exactly (`test-windows-full (2)`, `test-nix (macos-15 1/2)`,
+- The failing job name, exactly (`test-windows-full (2)`, `test-nix (macos-15, 1, 2)`,
   `run / test oracle:latest`).
 - The failing test's full name including subtest path, or the workflow step name when no test is
   involved.

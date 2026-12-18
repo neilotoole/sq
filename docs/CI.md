@@ -101,10 +101,11 @@ it.
 
 ### On merge to master
 
-Main Pipeline runs the same fast loop as on a PR, without cancel-on-push, plus `test-race`. Format,
-Site CI, CodeQL site, Test install.sh and Dev Container run if their paths changed. Nothing else
-runs: no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly schedule for
-everything expensive, trading "known good within a day" for a merge loop that stays minutes long.
+Main Pipeline runs the full fast loop, without cancel-on-push, plus `test-race`. Unlike on a PR, it
+doesn't skip lint and the Go jobs for docs-only changes. Format, Site CI, CodeQL site, Test
+install.sh and Dev Container run if their paths changed. Nothing else runs: no DB integration, no
+coverage, no CodeQL for Go. Master relies on the nightly schedule for everything expensive, trading
+"known good within a day" for a merge loop that stays minutes long.
 
 ### Nightly and weekly
 
@@ -187,9 +188,9 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
 - `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. It sets no
   `SQ_TEST_SRC__*` envar, so the external engines only run in
   [DB integration](#db-integration). Output goes through `tparse`. macOS is the slower platform,
-  so it runs as two jobs, `test-nix (macos-15 1/2)` and `(2/2)`, each testing a share of the
-  packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks the
-  [minimum macOS version](#minimum-macos-version) pin.
+  so it runs as two jobs, `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)`, each testing a share
+  of the packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks
+  the [minimum macOS version](#minimum-macos-version) pin.
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP fixtures are otherwise served from a
     local test server (`testh/fixtsrv`); the one test that uses a real remote host,
     `TestDownloader_liveNetwork`, skips via `tu.SkipNoNetwork` unless it's set. It's narrower
@@ -244,11 +245,11 @@ which takes its tags from the `Makefile`.
 
 The slowest test jobs run as several parallel jobs, each testing a share of the packages:
 
-| Job                 | Shards | Job names                                  |
-| ------------------- | ------ | ------------------------------------------ |
-| `test-windows-full` | 3      | `test-windows-full (1)` to `(3)`           |
-| `test-nix` on macOS | 2      | `test-nix (macos-15 1/2)` and `(2/2)`      |
-| `test-nix` on Linux | 1      | `test-nix (ubuntu-24.04)`, the whole suite |
+| Job                 | Shards | Job names                                          |
+| ------------------- | ------ | -------------------------------------------------- |
+| `test-windows-full` | 3      | `test-windows-full (1)` to `(3)`                   |
+| `test-nix` on macOS | 2      | `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)` |
+| `test-nix` on Linux | 1      | `test-nix (ubuntu-24.04, 1, 1)`, the whole suite   |
 
 [`scripts/go-test-shard.sh`](../scripts/go-test-shard.sh) decides which packages each shard tests,
 with the same rule for every platform; its header explains the rule. A new package needs no
@@ -467,7 +468,7 @@ harmless warning the build emits today. A future Xcode that adds another linker 
 fail the build; silence that warning specifically.
 
 `scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary and checks against it
-twice: on every run, the first macOS shard of `test-nix` (`test-nix (macos-15 1/2)`) checks the
+twice: on every run of `test-nix`, its first macOS shard (`test-nix (macos-15, 1, 2)`) checks the
 config (each envar assigned exactly once, carrying the pin, plus `-Wl,-fatal_warnings`), so a Go
 upgrade that raises the minimum fails its own PR; and on a release tag, `binaries-darwin` checks
 every architecture slice of the built binaries. GitHub-hosted runners only go back to `macos-15`, so
@@ -788,8 +789,9 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 
 ### Changing a workflow
 
-- `lint` runs actionlint over every workflow file on every PR. To run the same check before pushing,
-  install it (`brew install actionlint`) and run this from the repo root:
+- `lint` runs actionlint over every workflow file on every PR that changes code, which includes any
+  change to a workflow. To run the same check before pushing, install it (`brew install actionlint`)
+  and run this from the repo root:
 
   ```bash
   shellcheck_bin="$(.devcontainer/shellcheck.sh --print-path)"

@@ -43,10 +43,11 @@ jobs:
     # waited on longest (about 6 minutes). Linux stays unsplit: at 3.5 to 5
     # minutes it is close to a macOS shard. See scripts/go-test-shard.sh for
     # how packages are split.
-    name: >-
-      ${{ matrix.shards > 1
-          && format('test-nix ({0} {1}/{2})', matrix.os, matrix.shard, matrix.shards)
-          || format('test-nix ({0})', matrix.os) }}
+    #
+    # No custom job name: test-nix skips on a docs-only PR, and a skipped
+    # matrix job isn't expanded, so a name built from matrix values would show
+    # up unrendered. GitHub's default names list the matrix values, such as
+    # "test-nix (macos-15, 1, 2)".
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
     strategy:
@@ -147,8 +148,9 @@ jobs:
 
       # The release binaries' minimum macOS version is pinned in
       # .goreleaser-darwin.yml and must equal Go's own minimum. The release
-      # job checks the built binaries; this checks the pins on every PR, so a
-      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
+      # job checks the built binaries; this checks the pins on every PR that
+      # runs test-nix, so a Go upgrade that raises Go's minimum fails here, not
+      # at release (#1435).
       # Last, and run even if the tests fail, so neither result hides the other.
       - name: Check minimum macOS version pin
         if: ${{ !cancelled() && runner.os == 'macOS' && matrix.shard == 1 }}

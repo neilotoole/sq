@@ -32,7 +32,7 @@ func TestFiles_DetectType(t *testing.T) {
 	testCases := []struct {
 		loc      string
 		wantType drivertype.Type
-		wantErr  bool
+		wantErr  string // If non-empty, the error must contain it.
 	}{
 		{loc: proj.Abs(sakila.PathSL3), wantType: drivertype.SQLite},
 		{loc: proj.Abs("drivers/sqlite3/testdata/sakila_db"), wantType: drivertype.SQLite},
@@ -49,7 +49,10 @@ func TestFiles_DetectType(t *testing.T) {
 		{loc: proj.Abs("drivers/json/testdata/actor.json"), wantType: drivertype.JSON},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsona"), wantType: drivertype.JSONA},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsonl"), wantType: drivertype.JSONL},
-		{loc: proj.Abs(fixt.UndetectablePath), wantType: drivertype.None, wantErr: true},
+		{
+			loc: proj.Abs(fixt.UndetectablePath), wantType: drivertype.None,
+			wantErr: "unable to determine driver type",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -67,8 +70,8 @@ func TestFiles_DetectType(t *testing.T) {
 			fs.AddDriverDetectors(testh.DriverDetectors()...)
 
 			typ, err := fs.DetectType(ctx, "@test_"+stringz.Uniq8(), tc.loc)
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 			} else {
 				require.NoError(t, err)
 			}

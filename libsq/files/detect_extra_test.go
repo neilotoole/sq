@@ -146,7 +146,7 @@ func TestFiles_DetectType_Undetectable(t *testing.T) {
 	fs := testh.New(t).Files()
 
 	typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), proj.Abs(fixt.UndetectablePath))
-	require.Error(t, err)
+	require.ErrorContains(t, err, "unable to determine driver type")
 	require.Equal(t, drivertype.None, typ)
 }
 
