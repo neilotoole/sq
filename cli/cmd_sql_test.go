@@ -703,7 +703,7 @@ func TestCmdSQL_StdinQuery(t *testing.T) {
 			wantCount: sakila.TblActorCount,
 		},
 		{
-			fpath:   proj.Abs("README.md"),
+			fpath:   proj.Abs("libsq/files/testdata/undetectable.txt"),
 			wantErr: true,
 		},
 	}

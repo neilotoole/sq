@@ -268,15 +268,14 @@ jobs:
           changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
           # Everything except Markdown, sq.json and site/, but keeping files
-          # that tests read: anything under a testdata/ directory (fixtures,
-          # including the published copies in site/static/testdata/, and
-          # golden Markdown such as the release notes), the root README.md,
-          # which the file type detection tests use as an undetectable input,
-          # and the site's shell scripts, some of which lint checks with
-          # ShellCheck (matching them all saves tracking which).
+          # that tests or lint read: anything under a testdata/ directory
+          # (fixtures, including the published copies in site/static/testdata/,
+          # and golden Markdown such as the release notes), and the site's
+          # shell scripts, some of which lint checks with ShellCheck (matching
+          # them all saves tracking which).
           # windows_full is computed from this too, so a README.md under
           # drivers/ doesn't run the full Windows suite.
-          code_changed="$(awk '/(^|\/)testdata\// || /^README\.md$/ || /^site\/.*\.(sh|bash)$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
+          code_changed="$(awk '/(^|\/)testdata\// || /^site\/.*\.(sh|bash)$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
           if [ -z "$changed" ] || [ -n "$code_changed" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else

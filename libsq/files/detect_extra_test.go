@@ -144,7 +144,7 @@ func TestFiles_DetectType_Undetectable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	fs := testh.New(t).Files()
 
-	typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), proj.Abs("README.md"))
+	typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), proj.Abs("libsq/files/testdata/undetectable.txt"))
 	require.Error(t, err)
 	require.Equal(t, drivertype.None, typ)
 }
@@ -155,7 +155,7 @@ func TestFiles_DetectStdinType_Undetectable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	fs := testh.New(t).Files()
 
-	f, err := os.Open(proj.Abs("README.md"))
+	f, err := os.Open(proj.Abs("libsq/files/testdata/undetectable.txt"))
 	require.NoError(t, err)
 	require.NoError(t, fs.AddStdin(ctx, f)) // AddStdin closes f
 

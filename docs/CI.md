@@ -83,11 +83,10 @@ flowchart TD
 
 On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
 `site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
-exceptions are files that tests read: anything under a `testdata/` directory, including the
-published fixture copies in `site/static/testdata/`, the root `README.md`, which the file type
-detection tests use as input, and the shell scripts under `site/`, some of which `lint` checks with
-ShellCheck. Docs-only PRs still get Format, which runs on every Markdown, Go, JSON, YAML, TOML,
-SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
+exceptions are files that tests or lint read: anything under a `testdata/` directory, including the
+published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
+which `lint` checks with ShellCheck. Docs-only PRs still get Format, which runs on every Markdown,
+Go, JSON, YAML, TOML, SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
 
 Pushing again to a PR cancels its in-flight Main Pipeline and `db-pr.yml` runs. Master merges and
 release tags always run to completion. On master the concurrency group is keyed on the commit, not
