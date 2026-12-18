@@ -138,7 +138,13 @@ if [ "$actual" != "$modeled" ]; then
 fi
 
 dockerfile="$(yq -e '.dockers_v2[0].dockerfile' "$config")"
-# A missing or empty extra_files list means a self-contained Dockerfile.
+# A missing or empty extra_files list means a self-contained Dockerfile. An
+# empty entry passes goreleaser check but fails the release's staging.
+empty_entries="$(yq '[.dockers_v2[0].extra_files // [] | .[] | select(. == "")] | length' "$config")"
+if [ "$empty_entries" != 0 ]; then
+  echo "$config has an empty extra_files entry." >&2
+  exit 1
+fi
 extra_files="$(yq '.dockers_v2[0].extra_files // [] | .[]' "$config")"
 
 context="$(mktemp -d)"
@@ -148,6 +154,7 @@ cp "$repo/$dockerfile" "$context/Dockerfile"
 mkdir -p "$context/$platform"
 cp "$bin" "$context/$platform/sq"
 while IFS= read -r file; do
+  # The here-string gives one blank line when the list is empty.
   [ -n "$file" ] || continue
   mkdir -p "$context/$(dirname "$file")"
   cp -R "$repo/$file" "$context/$file"

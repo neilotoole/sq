@@ -478,12 +478,13 @@ with `linux/arm64` under QEMU. One job per variant and platform runs
 context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target and
 loads it into the runner. The script reproduces or tracks the rest of the config, such as the binary
 paths, build flags and platforms, rather than rendering GoReleaser's templates. It compares the
-whole config, excluding the Dockerfile path and `extra_files`, which it reads, and the image names
-and tags, with a copy embedded in the script, and fails if they differ. So when you change the rest
-of the config, update the embedded copy to match. The job then runs the canary's checks in
-[`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh) against it. The workflow has a
-read-only token and pushes nothing. It catches a failed pinned download, APK install or DuckDB
-version check before the tag. It doesn't cover signing, SBOMs or the registry steps.
+config with a copy embedded in the script and fails if they differ. The comparison ignores the image
+names and tags, and the Dockerfile path and `extra_files`, which the script reads. So when you
+change the rest of the config, update the script's build to match, then its embedded copy. The job
+then runs the canary's checks in [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh)
+against it. The workflow has a read-only token and pushes nothing. It catches a failed pinned
+download, APK install or DuckDB version check before the tag. It doesn't cover signing, SBOMs or the
+registry steps.
 
 PR lint uses `go list -m` to compare the Docker DuckDB pin with the selected Go
 wrapper and both Linux engine modules. When updating a DuckDB dependency,
