@@ -5,7 +5,8 @@ for it and the callers that need a type must return an error.
 
 The bare quotes around "prose" in the first line make the CSV and TSV
 parsers fail. The file also holds no commas and no tabs so a parser
-that got past the quotes would still find no fields. It is not JSON or
-XML or a spreadsheet or a database file.
+that got past the quotes would find only one field per line. That is
+too few to count as CSV or TSV. It is not JSON or XML or a spreadsheet
+or a database file.
 
 If you edit this file then run the tests that use it.
