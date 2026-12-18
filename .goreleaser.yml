@@ -44,7 +44,11 @@ archives:
       - CHANGELOG.md
       - completions/*
       - manpages/*
-      - skills/**
+      # The agent skill lives at plugins/sq/skills/sq so the Claude Code and
+      # Codex plugin installs copy only the skill. Archives keep skills/sq/,
+      # which the AUR package script below reads.
+      - src: plugins/sq/skills/sq/**
+        dst: skills/sq
 
 checksum:
   name_template: "checksums.txt"
@@ -137,11 +141,11 @@ nfpms:
         dst: /usr/share/man/man1/sq.1.gz
         file_info:
           mode: 0644
-      - src: ./skills/sq/SKILL.md
+      - src: ./plugins/sq/skills/sq/SKILL.md
         dst: /usr/share/doc/sq/skills/sq/SKILL.md
         file_info:
           mode: 0644
-      - src: ./skills/sq/references/*.md
+      - src: ./plugins/sq/skills/sq/references/*.md
         dst: /usr/share/doc/sq/skills/sq/references/
         file_info:
           mode: 0644
