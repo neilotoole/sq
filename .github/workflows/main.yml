@@ -250,7 +250,7 @@ jobs:
 
           changed="$(git diff --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
+          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|scripts/go-test-shard\.sh$)' <<< "$changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
@@ -270,6 +270,21 @@ jobs:
     # Every run is the full suite, PRs included. Unlike test-nix, a PR doesn't
     # pass -short: on Windows it cut the test step only from 6.0m to 5.7m
     # (measured on #1436).
+    #
+    # The suite is split across three runners by package (see
+    # scripts/go-test-shard.sh). Unsplit, the job took 9 to 12.5 minutes, and
+    # about half of the test step was compiling and linking the test binaries:
+    # with no tests run, go test still took 310s (run 50322809596). Split, each
+    # shard takes 4.5 to 7 minutes; in run 50328269626 the test steps took
+    # 184s, 182s and 146s. publish and docker-publish wait for every shard.
+    #
+    # No custom job name: a skipped matrix job isn't expanded, so a name built
+    # from matrix values would show up unrendered on every PR that skips it.
+    strategy:
+      # Let the other shards finish, so one failure doesn't hide another.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       # Copied from https://github.com/mattn/go-sqlite3/blob/master/.github/workflows/go.yaml#L73
       #    - uses: msys2/setup-msys2@v2
@@ -315,14 +330,26 @@ jobs:
       #        go test -tags '${{ env.BUILD_TAGS }}' -v ./...
       ##      shell: msys2 {0}
 
-      - name: "Go tests"
+      - name: "Go tests (shard ${{ matrix.shard }} of ${{ strategy.job-total }})"
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
         run: |
-          # set -e
+          set -euo pipefail
+          go list -tags '${{ env.BUILD_TAGS }}' ./... > "$RUNNER_TEMP/packages.txt"
+          bash scripts/go-test-shard.sh "$SHARD" "$SHARDS" < "$RUNNER_TEMP/packages.txt" > "$RUNNER_TEMP/shard.txt"
+          mapfile -t pkgs < "$RUNNER_TEMP/shard.txt"
+          # With no package arguments, go test would test only the root package.
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "::error::Shard $SHARD of $SHARDS has no packages"
+            exit 1
+          fi
+          echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(wc -l < "$RUNNER_TEMP/packages.txt") packages"
 
           # We send the Go test output to a file, so that "tparse" can
           # render pretty output below.
-          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json ./... > gotest.out.json
+          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json "${pkgs[@]}" > gotest.out.json
 
       - name: "Test output"
         if: always()
@@ -387,6 +414,7 @@ jobs:
           bash scripts/repology-check_test.sh
           bash scripts/cpe-check_test.sh
           bash scripts/assert-go-test-leaves_test.sh
+          bash scripts/go-test-shard_test.sh
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

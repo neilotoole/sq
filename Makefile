@@ -205,6 +205,7 @@ lint: deps lint-shell ## Run linters: golangci-lint, shellcheck, dprint check, b
 	@bash scripts/repology-check_test.sh
 	@bash scripts/cpe-check_test.sh
 	@bash scripts/assert-go-test-leaves_test.sh
+	@bash scripts/go-test-shard_test.sh
 	@bash scripts/check-duckdb-pin.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
@@ -246,6 +247,8 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/docker-smoke-test.sh \
 		scripts/fmt-go-imports.sh \
 		scripts/fuzz.sh \
+		scripts/go-test-shard.sh \
+		scripts/go-test-shard_test.sh \
 		scripts/publish-clickhouse-source.sh \
 		scripts/release-notes.sh \
 		scripts/release-notes_test.sh \

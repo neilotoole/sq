@@ -67,7 +67,7 @@ is advisory, since master has no required status checks (see [What gates what](#
 ```mermaid
 flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke"]
-  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete* or main.yml"| twf["Main Pipeline<br/>test-windows-full"]
+  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
@@ -127,7 +127,7 @@ The nightly DB runs skip Monday, because the weekly run is a superset of them.
 
 ```mermaid
 flowchart LR
-  tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
+  tag["push tag v*"] --> lint & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
   lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
@@ -198,12 +198,20 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
   touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
-  (`cli/complete*`) or `main.yml`. File handling is where Windows-only bugs have slipped past the
-  smoke suite ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the
-  file-locking tests, and path completion depends on the path separator
+  (`cli/complete*`), `main.yml` or `scripts/go-test-shard.sh`. File handling is where Windows-only
+  bugs have slipped past the smoke suite ([#1434](https://github.com/neilotoole/sq/issues/1434)),
+  which doesn't run the file-locking tests, and path completion depends on the path separator
   ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
   saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
+  The suite runs as three parallel jobs, `test-windows-full (1)` to `(3)`, each with a share of
+  the packages. [`scripts/go-test-shard.sh`](../scripts/go-test-shard.sh) gives the three slowest
+  packages (`libsq`, `cli` and `cli/diff`) a shard each, pins a few more to balance them, and
+  deals the rest round-robin, so a new package needs no listing. As one job it took 9 to 12.5
+  minutes. About half of its test step was compiling and linking the test binaries, and the split
+  spreads that work across the runners along with the tests. Split, each shard takes 4.5 to 7
+  minutes. To find a failing test, open the shard that failed; each shard's `Test output` step
+  lists only its own packages, and "Re-run failed jobs" reruns only the shards that failed.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
   the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
