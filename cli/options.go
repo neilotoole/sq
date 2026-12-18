@@ -247,6 +247,8 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		OptProgressMaxBars,
 		OptCompact,
 		OptHTMLEmbedAssets,
+		OptHTMLNull,
+		OptMarkdownNull,
 		OptPingCmdTimeout,
 		OptShellCompletionTimeout,
 		OptShellCompletionLog,

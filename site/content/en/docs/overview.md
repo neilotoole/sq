@@ -136,6 +136,8 @@ Flags:
   -y, --yaml                           Output YAML
   -c, --compact                        Compact instead of pretty-printed output
       --format.html.embed-assets       Embed assets (Mermaid.js) in HTML output for offline use
+      --format.html.null string        Text to print for a NULL cell in HTML output
+      --format.markdown.null string    Text to print for a NULL cell in Markdown output
       --format.datetime string         Timestamp format: constant such as RFC3339 or a strftime format (default "RFC3339")
       --format.datetime.number         Render numeric datetime value as number instead of string (default true)
       --format.date string             Date format: constant such as DateOnly or a strftime format (default "DateOnly")
