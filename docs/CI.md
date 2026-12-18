@@ -36,6 +36,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | DB integration (Databricks) | `db-databricks.yml`         | PR on the Databricks driver and more, nightly except Monday, `workflow_call`, dispatch | Tests against a hosted workspace; see [Databricks](#databricks)       | release (as `db-release-databricks`); else nothing |
 | Coverage                    | `coverage.yml`              | `workflow_call` from `db-scheduled.yml`                                                | Full suite with coverage, uploaded to Codecov                         | nothing                                            |
 | Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                            |
+| SLQ parse corpus            | `slq-corpus.yml`            | Mon 07:23 UTC, dispatch                                                                | Refreshes the [parse corpus](#slq-parse-corpus) through a PR          | nothing                                            |
 | CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                  | Go security analysis                                                  | nothing                                            |
 | CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                    | JavaScript security analysis for the site                             | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                              | Installs the published release on each channel                        | nothing (post-publish canary)                      |
@@ -113,6 +114,7 @@ All times UTC.
 | 06:23 Tuesday             | Dev Container               | build image; run gen, lint, `-short` tests                                    |
 | 07:00 daily               | Site data (nightly)         | refresh `site/data/github.toml`, commit if changed                            |
 | 07:15 daily               | Site Links (nightly)        | lychee external link crawl                                                    |
+| 07:23 Monday              | SLQ parse corpus            | refresh the corpus and open or update a PR if needed                          |
 | 08:41 Wednesday           | Test install.sh             | every `install.sh` case, against the package repos as they are now            |
 | 08:53 Thursday            | Repology check              | downstream packages behind the latest release; updates the tracking issue     |
 | 09:17 daily               | Main Pipeline               | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux |
@@ -163,6 +165,7 @@ flowchart LR
 | Test install.sh            | none                                                         | test a branch's `install.sh`                                                           |
 | Docker Smoke               | none                                                         | build and smoke-test a branch's Docker images                                          |
 | Repology check             | none                                                         | check downstream packages, e.g. a few days after a release                             |
+| SLQ parse corpus           | none                                                         | refresh the corpus from `master` on demand                                             |
 | Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
 | Site data, Site Links      | none                                                         | on demand                                                                              |
 
@@ -725,6 +728,17 @@ from then on it runs as a regression case in every `go test`.
 To add a target, put the `Fuzz*` function in the package that owns the parser, next to its table
 test, and seed it from that table. The script and the workflow pick it up without changes.
 
+## SLQ parse corpus
+
+[`slq-corpus.yml`](../.github/workflows/slq-corpus.yml) regenerates and tests
+[`slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json) on `master` every Monday and on manual
+dispatch. If it changes, the workflow opens or updates a PR from `chore/regenerate-slq-corpus`.
+Review new errors and changes to existing parse results before merging.
+
+Set the `SLQ_CORPUS_PR_TOKEN` Actions secret to a fine-grained personal access token scoped to
+`neilotoole/sq` with **Contents: Read and write** and **Pull requests: Read and write**. This token
+lets the workflow open the PR and lets the usual PR checks start automatically.
+
 ## Site CI
 
 The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
@@ -808,6 +822,7 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 | `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                         | Codecov upload                                                                                                      |
 | `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                       | production deploy                                                                                                   |
 | `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                          | push the data commit to master                                                                                      |
+| `SLQ_CORPUS_PR_TOKEN`                   | `slq-corpus.yml`                                                                                                 | open and update the [SLQ parse corpus refresh PR](#slq-parse-corpus)                                                |
 | `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`, `docker-publish-hub-full`                                                                  | Docker Hub login: image push and attestation referrers                                                              |
 | `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                                              | Databricks workspace location with a scoped access token (see [Databricks](#databricks))                            |
 
