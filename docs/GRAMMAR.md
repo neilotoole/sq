@@ -431,8 +431,8 @@ make gen
 
 You need Java, because ANTLR is Java-based, but no separate ANTLR install. On the first run,
 `tools/antlr4.sh` downloads the pinned ANTLR 4.13.0 JAR from Maven Central with `curl` and caches
-it under `cache/antlr/`. Every run verifies the cached JAR's SHA-256 and downloads it again if it
-doesn't match.
+it under `cache/antlr/`. Every run verifies the cached JAR's SHA-256 with `sha256sum` or `shasum`
+and downloads it again if it doesn't match.
 
 The generated files **must not be hand-edited**: they are wholly derived from `SLQ.g4` and are
 overwritten on the next regeneration.

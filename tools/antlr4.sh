@@ -48,7 +48,11 @@ if [[ ! -f "$jar" || "$(sha256 "$jar")" != "$checksum" ]]; then
   curl -fsSL --retry 3 -o "${tmp_dir}/${jar_name}" \
     "https://repo1.maven.org/maven2/org/antlr/antlr4/${version}/${jar_name}"
 
-  if [[ "$(sha256 "${tmp_dir}/${jar_name}")" != "$checksum" ]]; then
+  if ! actual_checksum="$(sha256 "${tmp_dir}/${jar_name}")"; then
+    echo "Couldn't compute the SHA-256 of ${jar_name}." >&2
+    exit 1
+  fi
+  if [[ "$actual_checksum" != "$checksum" ]]; then
     echo "ANTLR checksum mismatch for ${jar_name}." >&2
     exit 1
   fi

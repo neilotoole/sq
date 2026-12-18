@@ -80,8 +80,8 @@ module. [`grammar/generate.sh`](../grammar/generate.sh) and
 [`drivers/sqlite3/sqlparser/generate.sh`](../drivers/sqlite3/sqlparser/generate.sh) call it to
 regenerate the SLQ and SQLite parsers. On the first run it downloads the pinned ANTLR JAR from
 Maven Central with `curl` and caches it under `cache/antlr/`, so contributors need Java but no
-separate ANTLR install. Every run verifies the JAR's SHA-256 and downloads it again if it doesn't
-match. See
+separate ANTLR install. Every run verifies the JAR's SHA-256 with `sha256sum` or `shasum` and
+downloads it again if it doesn't match. See
 [`docs/GRAMMAR.md`](../docs/GRAMMAR.md#regenerating-the-parser).
 
 ## Usage
