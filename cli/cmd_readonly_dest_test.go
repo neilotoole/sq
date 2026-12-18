@@ -68,7 +68,7 @@ func useReadOnlyDriver(t *testing.T, tr *testrun.TestRun) *testrun.TestRun {
 }
 
 // TestCmd_ReadOnlyDestNoConnect verifies that sq's write commands refuse a
-// destination whose driver is read-only before opening it: the error wraps
+// destination whose driver is read-only before opening it: the error matches
 // errors.ErrUnsupported, and nothing connects to the destination's host,
 // which is a local listener that counts connections.
 func TestCmd_ReadOnlyDestNoConnect(t *testing.T) {

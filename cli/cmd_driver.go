@@ -27,9 +27,11 @@ func newDriverListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List installed drivers",
-		Long:  "List installed drivers.",
-		Args:  cobra.NoArgs,
-		RunE:  execDriverList,
+		Long: `List installed drivers.
+
+Use --verbose to show more driver details in text output.`,
+		Args: cobra.NoArgs,
+		RunE: execDriverList,
 	}
 
 	addTextFormatFlags(cmd)

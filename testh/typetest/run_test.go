@@ -91,7 +91,7 @@ var duckCases = []typetest.Case{
 	// always gives the same value.
 	typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time.Time](),
 		"TIMESTAMP", "TIMESTAMP WITH TIME ZONE", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}).
 		WithWantDefault("now()"),
 	typetest.NewExprCase("expr_seven", "INTEGER", "(1 + 6)", int64(7), "INTEGER", "INTEGER", kind.Int).
 		WithWantDefault("(1 + 6)"),
@@ -182,7 +182,7 @@ func TestRun_DuckDB(t *testing.T) {
 				return "exempt enum passed to the rule"
 			case p != nil && p.Precision != nil && p.Scale != nil:
 				return fmt.Sprintf("%s(%d,%d)", f.BaseType, *p.Precision, *p.Scale)
-			case p != nil && p.TimeZone == "with":
+			case p != nil && p.TimeZone.Clause == sqlz.WithTimeZone:
 				return f.BaseType + " WITH TIME ZONE"
 			default:
 				return f.BaseType

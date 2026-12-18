@@ -85,6 +85,8 @@ type Table struct {
 	rowLine     bool
 	hdrLine     bool
 	hdrDisable  bool
+	style       spaceStyle
+	StripANSI   bool
 }
 
 // NewTable returns a new table that writes to writer.
@@ -137,35 +139,21 @@ func (t *Table) SetHeaderTrans(trans textTransFunc) {
 	t.headerTrans = trans
 }
 
-func (t *Table) getCellTrans(row, col int) textTransFunc {
-	colTrans := t.getColTrans(col)
-	key := fmt.Sprintf("[%v][%v]", row, col)
-	cellTrans := t.cellTrans[key]
-
-	if cellTrans == nil {
-		cellTrans = func(val ...any) string {
-			return fmt.Sprint(val...)
+func (t *Table) formatCell(row, col int, text string) string {
+	if trans := t.colTrans[col]; trans != nil {
+		text = trans(text)
+	}
+	if len(t.cellTrans) > 0 {
+		if trans := t.cellTrans[fmt.Sprintf("[%v][%v]", row, col)]; trans != nil {
+			text = trans(text)
 		}
 	}
-
-	return func(val ...any) string {
-		return cellTrans(colTrans(val...))
-	}
-}
-
-func (t *Table) getColTrans(col int) textTransFunc {
-	trans := t.colTrans[col]
-	if trans != nil {
-		return trans
-	}
-
-	return func(val ...any) string {
-		return fmt.Sprint(val...)
-	}
+	return text
 }
 
 // RenderAll table output
 func (t *Table) RenderAll(ctx context.Context) error {
+	t.style = 0
 	if t.borders.Top {
 		t.printLine(true)
 	}
@@ -368,6 +356,7 @@ func (t *Table) printHeading() {
 		} else {
 			head = t.headerTrans(fmt.Sprintf("%s %s ", padFunc(h, Space, v), pad))
 		}
+		t.scanCell(head)
 		fmt.Fprint(t.out, head)
 
 	}
@@ -470,40 +459,49 @@ func (t *Table) printFooter() {
 }
 
 func (t *Table) printRows(ctx context.Context) error {
+	line := make([]string, len(t.cs))
 	for i, lines := range t.lines {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		default:
 		}
-		t.printRow(lines, i)
+		t.printRow(lines, i, line[:len(lines)])
 	}
 	return nil
 }
 
-// Print Row Information
-func (t *Table) printRow(columns [][]string, colKey int) {
+func (t *Table) printRow(columns [][]string, colKey int, line []string) {
 	// Get Maximum Height
 	max := t.rs[colKey]
-	total := len(columns)
 
 	// Pad Each Height
 	for i, line := range columns {
 		length := len(line)
 		pad := max - length
 		for range pad {
-			columns[i] = append(columns[i], "  ")
+			columns[i] = append(columns[i], "")
 		}
 	}
 
 	for x := range max {
+		total := len(columns)
+		var last string
+		if t.align == AlignLeft {
+			// Scan and emit the same formatted text. Even an empty cell
+			// can carry a reset supplied by the column formatter.
+			for y, col := range columns {
+				line[y] = t.formatCell(colKey, y, col[x])
+			}
+			total, last = t.lineEnd(line)
+		}
+
 		for y := range total {
 			// Check if border is set
 			fmt.Fprint(t.out, ConditionString(!t.borders.Left && y == 0, Empty, t.pColumn))
 
 			text := columns[y][x]
 
-			tran := t.getCellTrans(colKey, y)
 			// This would print alignment
 			// Default alignment  would use multiple configuration
 			switch t.align {
@@ -512,12 +510,10 @@ func (t *Table) printRow(columns [][]string, colKey int) {
 			case AlignRight:
 				fmt.Fprintf(t.out, "%s", PadLeft(text, Space, t.cs[y]))
 			case AlignLeft:
-				cellContent := text
 				if y != total-1 {
-					cellContent = PadRight(text, Space, t.cs[y])
-					fmt.Fprintf(t.out, tran("%s  "), cellContent)
+					fmt.Fprint(t.out, PadRight(line[y], Space, t.cs[y]), "  ")
 				} else {
-					fmt.Fprint(t.out, tran(strings.TrimRightFunc(cellContent, unicode.IsSpace)))
+					fmt.Fprint(t.out, last)
 				}
 
 			default:
@@ -528,9 +524,13 @@ func (t *Table) printRow(columns [][]string, colKey int) {
 				}
 			}
 		}
-		// Check if border is set
-		// Replace with space if not set
-		// fmt.Fragment(t.out, ConditionString(t.borders.Left, t.pColumn, Space))
+		// Trailing cells can change or reset the style of subsequent lines.
+		// Emit their ANSI sequences in order, without any spaces.
+		for _, cell := range line[total:] {
+			if seqs := stripSpaces(cell); seqs != "" {
+				fmt.Fprint(t.out, seqs)
+			}
+		}
 		fmt.Fprintln(t.out)
 	}
 
