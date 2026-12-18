@@ -4,14 +4,14 @@ Bumps to `uses:` pins under
 [`.github/workflows/`](../../../../.github/workflows/). Branches
 `dependabot/github_actions/<owner>/<action>-<version>`.
 
-Two pin styles are in use:
+Every action, GitHub-owned or third-party, is pinned by full commit SHA with
+a trailing tag comment, e.g. `actions/checkout@3d3c42e... # v7.0.1`. Dependabot
+moves the SHA and the comment together; confirm the new comment names the tag
+the new SHA points to:
 
-- **GitHub-owned actions** (`actions/*`, `github/codeql-action`) are pinned by
-  tag, e.g. `actions/checkout@v7`.
-- **Third-party actions** are pinned by full commit SHA with a trailing tag
-  comment, e.g. `docker/login-action@8aa5831... # v4`. Dependabot moves the SHA
-  and the comment together; confirm the new comment names the tag the new SHA
-  points to.
+```bash
+gh api repos/<owner>/<repo>/commits/<tag> --jq .sha
+```
 
 An action is often used in several workflows (`actions/checkout` in about two
 dozen places). The bump must change every use.
@@ -22,7 +22,7 @@ dozen places). The bump must change every use.
 | ------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | Low    | Patch or minor from a publisher already in the workflows (`actions/`, `docker/`, `golangci/`, `goreleaser/`, `github/`) | Roll up                                                                   |
 | Medium | Major (`v4` to `v5`); an action used only in release or publish jobs                                                    | Read the release notes; check `with:` inputs; roll up if they still match |
-| High   | New publisher; SHA and `# vX` comment disagree; a third-party action moving from a SHA to a tag or branch               | Hold; manual review                                                       |
+| High   | New publisher; SHA and `# vX` comment disagree; an action moving from a SHA to a tag or branch                          | Hold; manual review                                                       |
 
 A major bump can rename or remove `with:` inputs. Read the release notes and
 check every `with:` block that uses the action.

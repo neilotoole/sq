@@ -5,7 +5,9 @@
 # - Hugo listens on 8080 inside the container so all generated links use port 8080 (no 1313).
 # - Hugo modules (e.g. asciinema shortcode) are downloaded at build time so they work at run.
 # - At run, mount only content/layouts/assets/static/config for hot reload; no need to mount go.mod/go.sum.
-FROM oven/bun:1-debian
+#
+# Keep the Bun tag in sync with BUN_VERSION in netlify.toml.
+FROM oven/bun:1.4.5-debian@sha256:3dddea58e1f8f2240eca906b023fedb944f9a8352515a35309fd0c879fe00aaa
 
 ARG HUGO_VERSION=0.139.2
 

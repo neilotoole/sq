@@ -690,9 +690,14 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 - Update the ShellCheck version and archive digests together in
   [`.devcontainer/shellcheck.sh`](../.devcontainer/shellcheck.sh) and update the version in the
   [development guide](./DEVELOPER.md#development-tools).
-- Third-party actions are pinned to a commit SHA with a version comment; GitHub-owned actions
-  (`actions/*`, `github/codeql-action`) are pinned to a release tag. Dependabot bumps both. Keep
-  new actions pinned the same way.
+- Every action is pinned to a full commit SHA with a version comment, such as
+  `actions/checkout@<sha> # v7.0.1`, including GitHub-owned ones. A tag can be moved to other
+  code; a commit SHA can't. Dependabot moves the SHA and the comment together. Pin a new action the
+  same way: look up the commit with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
+- Dockerfile base images are pinned by tag and digest (`alpine:3.25@sha256:...`). Use the digest of
+  the multi-platform index, from `docker buildx imagetools inspect <image>:<tag>`, not a
+  single-platform one. Dependabot proposes a new digest when the image behind a tag is rebuilt, so
+  the published image picks up Alpine patch releases through those PRs, not on its own.
 - A change to `db-*.yml` (except `db-databricks.yml`, which is not part of the container
   matrix), the matrix scripts or `sakila-db.json` triggers `db-pr.yml` with every engine at
   bookends. `db-databricks.yml` runs on its own path filter, which includes all of those files.
