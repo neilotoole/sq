@@ -38,13 +38,21 @@ func NewMetadataWriter(out io.Writer, pr *output.Printing) output.MetadataWriter
 
 // DriverMetadata implements output.MetadataWriter.
 func (w *mdWriter) DriverMetadata(drvrs []driver.Metadata) error {
-	headers := []string{"DRIVER", "DESCRIPTION", "USER-DEFINED", "DOC"}
+	verbose := w.tbl.pr.Verbose
+	headers := []string{"DRIVER", "DESCRIPTION"}
+	if verbose {
+		headers = append(headers, "USER-DEFINED", "DOC")
+		w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Bool.SprintFunc())
+	}
 	w.tbl.tblImpl.SetHeader(headers)
-	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Bool.SprintFunc())
 
-	var rows [][]string
+	rows := make([][]string, 0, len(drvrs))
 	for _, md := range drvrs {
-		row := []string{string(md.Type), md.Description, strconv.FormatBool(md.UserDefined), md.Doc}
+		row := make([]string, 0, len(headers))
+		row = append(row, string(md.Type), md.Description)
+		if verbose {
+			row = append(row, strconv.FormatBool(md.UserDefined), md.Doc)
+		}
 		rows = append(rows, row)
 	}
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
@@ -150,7 +158,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 		"AUTO",
 		"FK",
 		"INDEXES",
-		"UNIQUE CONSTRAINTS",
+		"UNIQUE",
 	}
 	w.tbl.tblImpl.SetHeader(headers)
 	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.String.SprintFunc())
@@ -190,7 +198,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 	// comma-joined cell. UC-backing entries are wrapped in parens and
 	// styled with [Printing.Subdued] (italic + faint) so they read as
 	// secondary citizens: still visible, but visually deemphasized
-	// because UNIQUE CONSTRAINTS already names the same thing. PK
+	// because UNIQUE already names the same thing. PK
 	// filtering happens upstream in [indexEntriesByColumn]; nothing
 	// to do here for PK-backing entries.
 	formatIdxCell := func(entries []indexEntry) string {
@@ -332,11 +340,9 @@ func formatFKRefs(fks []*metadata.ForeignKey) string {
 	return strings.Join(parts, ", ")
 }
 
-// indexEntry is a single entry in the INDEXES column. The backing
-// flag signals that the index merely backs a UNIQUE constraint
-// already listed under UNIQUE CONSTRAINTS — the renderer mutes those
-// entries (parens + [Printing.Subdued]) so they read as secondary
-// citizens without being hidden entirely.
+// indexEntry represents an index in the INDEXES column. If the index
+// backs a constraint listed under UNIQUE, the renderer puts the index
+// name in parentheses and uses [Printing.Subdued].
 type indexEntry struct {
 	name    string
 	backing bool

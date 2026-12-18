@@ -14,7 +14,7 @@ import (
 	runewidth "github.com/mattn/go-runewidth"
 )
 
-var ansi = regexp.MustCompile("\033\\[(?:[0-9]{1,3}(?:;[0-9]{1,3})*)?[m|K]")
+var ansi = regexp.MustCompile(`\x1b\[[0-9;:]*[mK]`)
 
 // DisplayWidth returns display width
 func DisplayWidth(str string) int {

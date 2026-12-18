@@ -1,11 +1,13 @@
 #!/usr/bin/env sh
+set -eu
 
 # Install oh-my-zsh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)"
+installer=$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)
+sh -c "$installer"
 
 # Configure custom sq theme for oh-my-zsh
 mkdir -p ~/.oh-my-zsh/custom/themes/
-mv sq.zsh-theme ~/.oh-my-zsh/custom/themes/
+cp "$(dirname "$0")/sq.zsh-theme" ~/.oh-my-zsh/custom/themes/
 sed -i /ZSH_THEME=/s/robbyrussell/sq/g ~/.zshrc
 
 

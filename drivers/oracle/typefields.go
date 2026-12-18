@@ -41,9 +41,9 @@ func inspectColumnType(dataType string, dataPrecision, dataScale, charLength,
 		params.DatetimePrecision = oracleTypeParam(dataScale)
 		switch base {
 		case "TIMESTAMP WITH TIME ZONE":
-			params.TimeZone = "with"
+			params.TimeZone.Clause = sqlz.WithTimeZone
 		case "TIMESTAMP WITH LOCAL TIME ZONE":
-			params.TimeZone = "local"
+			params.TimeZone.Clause = sqlz.WithLocalTimeZone
 		}
 		base = "TIMESTAMP"
 	default:
@@ -91,10 +91,10 @@ func formatColumnType(base string, p *sqlz.TypeParams) string {
 	if p.DatetimePrecision != nil {
 		base += "(" + strconv.FormatInt(*p.DatetimePrecision, 10) + ")"
 	}
-	switch p.TimeZone {
-	case "with":
+	switch p.TimeZone.Clause {
+	case sqlz.WithTimeZone:
 		return base + " WITH TIME ZONE"
-	case "local":
+	case sqlz.WithLocalTimeZone:
 		return base + " WITH LOCAL TIME ZONE"
 	default:
 		return base

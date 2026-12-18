@@ -209,10 +209,17 @@ func (d *fakeSQLDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destT
 // transactions, and whose SQLDriver is a fakeSQLDriver reporting TxNone with
 // the given MaxBatchValues. The returned counter holds the number of
 // BeginTx calls.
+//
+// Without a transaction, each statement commits on its own, and SQLite syncs
+// the file on each commit by default. When the disk is busy, as in a full
+// go test ./... run, those syncs can take long enough that a test's ctx
+// expires before its first batch is written (gh1923). The tests don't depend
+// on durability, so the DB is opened with synchronous off, as sq's scratch
+// DB is.
 func newNoTxGrip(t *testing.T, maxBatchValues int) (*stubGrip, *fakeSQLDriver, *atomic.Int64) {
 	t.Helper()
 	begins := atomic.NewInt64(0)
-	dsn := filepath.Join(tu.TempDir(t), "notx.sqlite")
+	dsn := filepath.Join(tu.TempDir(t), "notx.sqlite") + "?_synchronous=OFF"
 	db := sql.OpenDB(&noTxConnector{t: t, dsn: dsn, begins: begins})
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	drvr := newFakeSQLDriver(t, dialect.TxNone, maxBatchValues)
@@ -295,6 +302,43 @@ func waitWithin(t *testing.T, w *libsq.DBWriter, d time.Duration) (int64, error)
 	}
 }
 
+// sendRecs sends the test records with ids [0, n) on recCh. If the writer
+// stops reading recCh, a plain send would block until the test binary times
+// out, without saying why. So sendRecs fails the test as soon as the writer
+// reports an error on errCh or closes errCh, or if the writer takes no record
+// for 10s.
+func sendRecs(t *testing.T, recCh chan<- record.Record, errCh <-chan error, n int) {
+	t.Helper()
+	const d = 10 * time.Second
+	failErr := func(i int, err error, ok bool) {
+		t.Helper()
+		if !ok {
+			t.Fatalf("writer stopped before taking record %d of %d", i, n)
+		}
+		t.Fatalf("writer failed before taking record %d of %d: %v", i, n, err)
+	}
+
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	for i := range n {
+		select {
+		case recCh <- noTxRecord(i):
+			timer.Reset(d)
+		case err, ok := <-errCh:
+			failErr(i, err, ok)
+		case <-timer.C:
+			// The writer may have failed just as the timer fired: select
+			// picks at random among ready cases.
+			select {
+			case err, ok := <-errCh:
+				failErr(i, err, ok)
+			default:
+			}
+			t.Fatalf("writer took no record for %s, at record %d of %d", d, i, n)
+		}
+	}
+}
+
 // TestDBWriter_NoTx_Success verifies that a DBWriter for a destination
 // without transactions writes every record, including a final short batch,
 // without beginning a transaction. The create hook runs on the pinned
@@ -311,11 +355,9 @@ func TestDBWriter_NoTx_Success(t *testing.T) {
 	ctx, logBuf := logCapture(ctx)
 
 	w := libsq.NewDBWriter("test", grip, noTxTbl, 16, libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl))
-	recCh, _, err := w.Open(ctx, cancel, noTxRecMeta())
+	recCh, errCh, err := w.Open(ctx, cancel, noTxRecMeta())
 	require.NoError(t, err)
-	for i := range numRecs {
-		recCh <- noTxRecord(i)
-	}
+	sendRecs(t, recCh, errCh, numRecs)
 	close(recCh)
 
 	written, err := waitWithin(t, w, 10*time.Second)
@@ -386,11 +428,9 @@ func TestDBWriter_NoTx_LateSourceFailure(t *testing.T) {
 	srcErr := errz.New("source read failed")
 
 	w := libsq.NewDBWriter("test", grip, noTxTbl, 16)
-	recCh, _, err := w.Open(ctx, func() { cancelCause(nil) }, noTxRecMeta())
+	recCh, errCh, err := w.Open(ctx, func() { cancelCause(nil) }, noTxRecMeta())
 	require.NoError(t, err)
-	for i := range numRecs {
-		recCh <- noTxRecord(i)
-	}
+	sendRecs(t, recCh, errCh, numRecs)
 
 	// Cancel only once the full batches are written, so that no batch is
 	// in flight: an Exec interrupted by the cancel may or may not have
@@ -514,11 +554,9 @@ func TestDBWriter_TxFull_Unchanged(t *testing.T) {
 		ctx, logBuf := logCapture(ctx)
 
 		w := libsq.NewDBWriter("test", grip, noTxTbl, 16)
-		recCh, _, err := w.Open(ctx, cancel, noTxRecMeta())
+		recCh, errCh, err := w.Open(ctx, cancel, noTxRecMeta())
 		require.NoError(t, err)
-		for i := range numRecs {
-			recCh <- noTxRecord(i)
-		}
+		sendRecs(t, recCh, errCh, numRecs)
 		close(recCh)
 
 		written, err := waitWithin(t, w, 10*time.Second)
@@ -1070,10 +1108,9 @@ func TestDBWriter_NoTx_BatchFailureCancelsSource(t *testing.T) {
 	require.NoError(t, err)
 
 	// Send exactly one batch, then nothing more, and don't close recCh: as a
-	// source query blocked waiting for its next row.
-	for i := range batchRows {
-		recCh <- noTxRecord(i)
-	}
+	// source query blocked waiting for its next row. The batch fails only
+	// once all of it is sent, so sendRecs doesn't take the error.
+	sendRecs(t, recCh, errCh, batchRows)
 
 	select {
 	case chErr := <-errCh:

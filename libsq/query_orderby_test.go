@@ -11,6 +11,7 @@ import (
 
 //nolint:exhaustive,lll
 func TestQuery_orderby(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "order_by/single-element",

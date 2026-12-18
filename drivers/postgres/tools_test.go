@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/source"
@@ -36,6 +37,34 @@ func TestDumpCatalogCmd(t *testing.T) {
 	require.True(t, slices.Contains(cmd.Args, "--format=custom"))
 	require.False(t, slices.Contains(cmd.Args, "--verbose"))
 	require.False(t, slices.Contains(cmd.Args, "--file"))
+}
+
+func TestDumpCatalogCmd_RedactsResolvedPassword(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		key      string
+		password string
+	}{
+		{"literal_reference", "password", "${env:TEST_LITERAL_PASSWORD}"},
+		{"padded_key", " password ", "pass;word"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := toolSrc()
+			src.Location = "postgres://alice@localhost:5432/original?dbname=original&" + tc.key + "=" + tc.password
+			src.Catalog = "selected"
+			src.SecretsResolved = true
+
+			cmd, err := DumpCatalogCmd(src, &ToolParams{})
+			require.NoError(t, err)
+			cfg, err := pgxpool.ParseConfig(cmd.Args[len(cmd.Args)-1])
+			require.NoError(t, err)
+			require.Equal(t, "selected", cfg.ConnConfig.Database)
+			require.Equal(t, tc.password, cfg.ConnConfig.Password)
+			logged := cmd.LogValue().String()
+			require.NotContains(t, logged, tc.password)
+			require.Contains(t, logged, tc.key+"=xxxxx")
+		})
+	}
 }
 
 func TestRestoreCatalogCmd(t *testing.T) {

@@ -198,6 +198,54 @@ func TestFilesize_downloadStream(t *testing.T) {
 	size, err := fs.Filesize(ctx, src)
 	require.NoError(t, err)
 	require.Equal(t, int64(len(streamBody)), size)
+
+	t.Run("nil_context", func(t *testing.T) {
+		var nilCtx context.Context
+		size, err := fs.Filesize(nilCtx, src)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(streamBody)), size)
+	})
+}
+
+// TestFilesize_downloadReaderClosedEarly verifies that Filesize fails at
+// once for a remote source whose download's only reader was closed before
+// the download finished, instead of waiting for a total that no reader is
+// left to produce.
+func TestFilesize_downloadReaderClosedEarly(t *testing.T) {
+	body := strings.Repeat("a,b\n1,2\n", 1<<17) // 1 MiB.
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srvr.Close)
+
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL + "/data.csv"}
+
+	r, err := fs.NewReader(ctx, src, true)
+	require.NoError(t, err)
+	_, err = io.ReadFull(r, make([]byte, 16))
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+
+	ctxSize, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, err = fs.Filesize(ctxSize, src)
+	require.ErrorContains(t, err, "finished before it was read to its end")
+	require.NotErrorIs(t, err, context.DeadlineExceeded)
+
+	t.Run("canceled", func(t *testing.T) {
+		ctx, cancel := context.WithCancelCause(ctx)
+		cause := errz.New("size request canceled")
+		cancel(cause)
+
+		// Both completion and cancellation are ready, so exercise both select paths.
+		for range 32 {
+			_, err := fs.Filesize(ctx, src)
+			require.ErrorIs(t, err, cause)
+		}
+	})
 }
 
 // TestFilesize_streamFails verifies that when the stream that Filesize gets

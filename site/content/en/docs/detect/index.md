@@ -126,8 +126,8 @@ actor_id,first_name,last_name,last_update
 And [inspect](/docs/inspect) that source:
 
 ```shell
-$ sq inspect -v  @actor.data
-NAME  TYPE   ROWS  COLS  NAME         TYPE      PK
+$ sq inspect -v @actor.data
+NAME  TYPE   ROWS  COLS  NAME         TYPE      PK  AUTO  FK  INDEXES  UNIQUE
 data  table  200   4     actor_id     INTEGER
                          first_name   TEXT
                          last_name    TEXT
@@ -143,11 +143,11 @@ For the equivalent Postgres source, note the different `TYPE` value:
 
 ```shell
 $ sq inspect @sakila_pg.actor -v
-NAME   TYPE   ROWS  COLS  NAME         TYPE               PK  AUTO  FK  INDEXES              UNIQUE CONSTRAINTS
-actor  table  200   4     actor_id     integer            pk
-                          first_name   character varying
-                          last_name    character varying                idx_actor_last_name
-                          last_update  timestamp
+NAME   TYPE   ROWS  COLS  NAME         TYPE                         PK  AUTO  FK  INDEXES              UNIQUE
+actor  table  200   4     actor_id     integer                      pk
+                          first_name   character varying(45)
+                          last_name    character varying(45)                      idx_actor_last_name
+                          last_update  timestamp without time zone
 ```
 
 In the CSV case, the `actor_id` column ultimately maps to SQLite `INTEGER`,

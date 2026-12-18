@@ -20,9 +20,9 @@ import (
 )
 
 // TestCmdDriverLs_ReadOnly verifies that "sq driver ls" doesn't show the
-// read-only flag in any format: no bundled driver is read-only, so the flag
-// stays internal. The test registers the test-only read-only driver, so a
-// leaked flag would show as true somewhere.
+// read-only flag in any format: the flag stays internal. The document
+// drivers are read-only, and the test also registers the test-only
+// read-only driver, so a leaked flag would show as true somewhere.
 func TestCmdDriverLs_ReadOnly(t *testing.T) {
 	ctx := context.Background()
 

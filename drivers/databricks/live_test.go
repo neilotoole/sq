@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +115,42 @@ func TestLive_QueryActor(t *testing.T) {
 	require.NotEmpty(t, rows[0]["last_update"])
 }
 
+// TestLive_CatalogOverride checks that an override switches from the configured
+// catalog to the Sakila fixture. Catalog-only selectors use the connection's
+// default schema, and the explicit schema case reads actor from sakila.
+// See https://github.com/neilotoole/sq/issues/1840.
+func TestLive_CatalogOverride(t *testing.T) {
+	// Only the fixture catalog needs to be accessible. Without the catalog
+	// override, the query would open the system catalog or fail to connect.
+	from := url.Values{"catalog": {"system"}, "schema": {"information_schema"}}
+
+	t.Run("slq_catalog_only", func(t *testing.T) {
+		tr, catalog := newLiveRunParams(t, testContext(t), from)
+		err := tr.Hush().Exec("--src.schema", catalog+".", "--render-sql", "--monochrome", ".actor")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.Equal(t, "SELECT * FROM `actor`", tr.OutString())
+
+		err = tr.Reset().Exec("--src.schema", catalog+".", "--csv", "-H", "catalog(), schema()")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.Equal(t, [][]string{{catalog, "default"}}, tr.BindCSV())
+	})
+
+	t.Run("slq_catalog_and_schema", func(t *testing.T) {
+		tr, catalog := newLiveRunParams(t, testContext(t), from)
+		err := tr.Hush().Exec("--src.schema", catalog+"."+dbxfixture.Schema, "--csv", "-H", ".actor | count")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+	})
+
+	t.Run("native_sql_catalog_only", func(t *testing.T) {
+		tr, catalog := newLiveRunParams(t, testContext(t), from)
+		err := tr.Hush().Exec("sql", "--src.schema", catalog+".", "--csv", "-H",
+			"SELECT current_catalog(), current_schema()")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.Equal(t, [][]string{{catalog, "default"}}, tr.BindCSV())
+	})
+}
+
 // TestLive_QueryNulls checks that NULL values scan: address.address2 has
 // NULLs.
 func TestLive_QueryNulls(t *testing.T) {
@@ -142,6 +179,90 @@ func TestLive_QueryDecimal(t *testing.T) {
 		"a decimal renders as a JSON number with --format.decimal=number")
 }
 
+func TestLive_QueryAvg(t *testing.T) {
+	testCases := []struct {
+		name  string
+		query string
+		want  map[string]any
+	}{
+		{
+			name:  "decimal",
+			query: ".payment | avg(.amount):mean, sum(.amount):total",
+			want:  map[string]any{"mean": json.Number("4.200667"), "total": "67416.51"},
+		},
+		{
+			name:  "forwarded_alias",
+			query: ".payment | avg(.amount):mean, sum(.amount):total | .[0:1] | .total, .mean:average",
+			want:  map[string]any{"total": "67416.51", "average": json.Number("4.200667")},
+		},
+		{
+			name:  "parenthesized",
+			query: ".payment | (avg(.amount)):mean",
+			want:  map[string]any{"mean": json.Number("4.200667")},
+		},
+		{
+			name:  "parenthesized_forwarded",
+			query: ".payment | ((avg(.amount))):mean | .[0:1] | ((.mean)):average",
+			want:  map[string]any{"average": json.Number("4.200667")},
+		},
+		{
+			name:  "empty",
+			query: ".payment | where(.payment_id < 0) | avg(.amount):mean",
+			want:  map[string]any{"mean": nil},
+		},
+		{
+			name:  "expression",
+			query: ".payment | avg(.amount) + 1:mean_plus_one",
+			want:  map[string]any{"mean_plus_one": "5.200667"},
+		},
+		{
+			name:  "day_time_interval",
+			query: ".actor | where(.actor_id <= 2) | avg(_make_dt_interval(.actor_id)):mean",
+			want:  map[string]any{"mean": "1 12:00:00.000000000"},
+		},
+		{
+			name:  "large_day_time_interval",
+			query: ".actor | where(.actor_id == 1) | avg(_make_dt_interval(200000, 0, 0, 0.000001)):mean | unique",
+			want:  map[string]any{"mean": "200000 00:00:00.000001000"},
+		},
+		{
+			name:  "year_month_interval",
+			query: ".actor | where(.actor_id <= 2) | avg(_make_ym_interval(.actor_id)):mean",
+			want:  map[string]any{"mean": "1-6"},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := execJSON(t, newLiveRun(t), sakila.DBX+tc.query)
+			require.Equal(t, []map[string]any{tc.want}, rows)
+		})
+	}
+}
+
+func TestLive_QueryAvgDistinct(t *testing.T) {
+	// These two DECIMAL averages are distinct before rounding to DOUBLE.
+	const grouped = ".actor | where(.actor_id <= 2) | group_by(.actor_id) | avg(9007199254740991.0 + .actor_id):mean"
+	t.Run("direct", func(t *testing.T) {
+		rows := execJSON(t, newLiveRun(t), sakila.DBX+grouped+" | unique")
+		require.Equal(t, []map[string]any{{"mean": json.Number("9007199254740992")}}, rows)
+	})
+	t.Run("forwarded_count", func(t *testing.T) {
+		rows := execJSON(t, newLiveRun(t), sakila.DBX+grouped+" | .[0:2] | ((.mean)):average | unique | count:n")
+		require.Equal(t, []map[string]any{{"n": json.Number("1")}}, rows)
+	})
+}
+
+func TestLive_QueryAvgProprietary(t *testing.T) {
+	rows := execJSON(t, newLiveRun(t), sakila.DBX+".payment | _avg(.amount):mean")
+	require.Equal(t, []map[string]any{{"mean": "4.200667"}}, rows)
+}
+
+func TestLive_QueryAvgNative(t *testing.T) {
+	const query = "SELECT avg(amount) AS mean, typeof(avg(amount)) AS mean_type FROM payment"
+	rows := execJSON(t, newLiveRun(t), "sql", "--src="+sakila.DBX, query)
+	require.Equal(t, []map[string]any{{"mean": "4.200667", "mean_type": "decimal(9,6)"}}, rows)
+}
+
 func TestLive_InspectSource(t *testing.T) {
 	tr, catalog := newLiveRunCatalog(t)
 	require.NoError(t, tr.Exec("inspect", sakila.DBX, "--json"))
@@ -150,8 +271,8 @@ func TestLive_InspectSource(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &md))
 	require.Equal(t, sakila.DBX, md.Handle)
 	require.Equal(t, drivertype.Databricks, md.Driver)
-	require.Equal(t, "Databricks SQL", md.DBProduct)
 	require.NotEmpty(t, md.DBVersion)
+	require.Equal(t, "Databricks "+md.DBVersion, md.DBProduct)
 	require.True(t, strings.HasPrefix(md.DBSemver, "v"), md.DBSemver)
 	require.Equal(t, catalog, md.Catalog)
 	require.Equal(t, dbxfixture.Schema, md.Schema)

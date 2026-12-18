@@ -8,7 +8,7 @@ import (
 // doFromTable renders a table selector to SQL.
 //
 //	.actor    -->  FROM "actor"
-//	.actor:a  -->  FROM "actor" "a"
+//	.actor:a  -->  FROM "actor" AS "a"
 func doFromTable(rc *Context, tblSel *ast.TblSelectorNode) (string, error) {
 	tbl := tblSel.Table()
 	if tbl.Table == "" {
@@ -18,8 +18,17 @@ func doFromTable(rc *Context, tblSel *ast.TblSelectorNode) (string, error) {
 	clause := "FROM " + tbl.Render(rc.Dialect.Enquote)
 	alias := tblSel.Alias()
 	if alias != "" {
-		clause += " AS " + rc.Dialect.Enquote(alias)
+		clause += " " + tableAlias(rc, alias)
 	}
 
 	return clause, nil
+}
+
+// tableAlias renders an alias for a table in FROM or JOIN.
+func tableAlias(rc *Context, name string) string {
+	alias := rc.Dialect.Enquote(name)
+	if rc.Renderer.OmitTableAliasAS {
+		return alias
+	}
+	return "AS " + alias
 }
