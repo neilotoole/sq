@@ -61,6 +61,24 @@ func (fn *FuncNode) IsAggregate() bool {
 	}
 }
 
+// IsDirectProjection reports whether fn is the whole result expression.
+// Parentheses around the function are transparent.
+func (fn *FuncNode) IsDirectProjection() bool {
+	for parent := fn.Parent(); parent != nil; parent = parent.Parent() {
+		switch parent := parent.(type) {
+		case *SegmentNode, *ExprElementNode:
+			return true
+		case *ExprNode:
+			if len(parent.Children()) != 1 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // HasFunc returns true if node, or any of its descendants, is a function
 // for which match returns true.
 func HasFunc(node Node, match func(fn *FuncNode) bool) bool {
@@ -168,6 +186,7 @@ func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 	node := &FuncNode{fnName: ctx.FuncName().GetText()}
 	if node.fnName[0] == '_' {
 		node.fnName = node.fnName[1:]
+		node.proprietary = true
 	}
 
 	node.ctx = ctx
