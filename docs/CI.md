@@ -36,6 +36,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | DB integration (Databricks) | `db-databricks.yml`         | PR on the Databricks driver and more, nightly except Monday, `workflow_call`, dispatch | Tests against a hosted workspace; see [Databricks](#databricks)       | release (as `db-release-databricks`); else nothing |
 | Coverage                    | `coverage.yml`              | `workflow_call` from `db-scheduled.yml`                                                | Full suite with coverage, uploaded to Codecov                         | nothing                                            |
 | Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                            |
+| SLQ parse corpus            | `slq-corpus.yml`            | Mon 07:23 UTC, dispatch                                                                | Refreshes the [parse corpus](#slq-parse-corpus) through a PR          | nothing                                            |
 | CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                  | Go security analysis                                                  | nothing                                            |
 | CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                    | JavaScript security analysis for the site                             | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                              | Installs the published release on each channel                        | nothing (post-publish canary)                      |
@@ -113,6 +114,7 @@ All times UTC.
 | 06:23 Tuesday             | Dev Container               | build image; run gen, lint, `-short` tests                                    |
 | 07:00 daily               | Site data (nightly)         | refresh `site/data/github.toml`, commit if changed                            |
 | 07:15 daily               | Site Links (nightly)        | lychee external link crawl                                                    |
+| 07:23 Monday              | SLQ parse corpus            | refresh the corpus and open or update a PR if needed                          |
 | 08:41 Wednesday           | Test install.sh             | every `install.sh` case, against the package repos as they are now            |
 | 08:53 Thursday            | Repology check              | downstream packages behind the latest release; updates the tracking issue     |
 | 09:17 daily               | Main Pipeline               | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux |
@@ -163,6 +165,7 @@ flowchart LR
 | Test install.sh            | none                                                         | test a branch's `install.sh`                                                           |
 | Docker Smoke               | none                                                         | build and smoke-test a branch's Docker images                                          |
 | Repology check             | none                                                         | check downstream packages, e.g. a few days after a release                             |
+| SLQ parse corpus           | none                                                         | refresh the corpus from `master` on demand                                             |
 | Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
 | Site data, Site Links      | none                                                         | on demand                                                                              |
 
@@ -233,10 +236,9 @@ cross-source coverage works: each leg runs {embedded} × {engine} in both direct
 ([#964](https://github.com/neilotoole/sq/issues/964),
 [#1143](https://github.com/neilotoole/sq/issues/1143)).
 
-A single runner can't host every engine plus a parallel `go test ./...` (one leg already deletes
-about 20 GB of preinstalled toolchains to fit), and a shared job couldn't name which engine
-failed. The price is that the engine-independent part of the suite runs once per leg. Wall clock,
-not aggregate compute, is what anyone waits on.
+A single runner can't host every engine plus a parallel `go test ./...`, and a shared job couldn't
+name which engine failed. The price is that the engine-independent part of the suite runs once per
+leg. Wall clock, not aggregate compute, is what anyone waits on.
 
 ```mermaid
 flowchart LR
@@ -307,9 +309,8 @@ No scheduled or PR selection uses `latest`, so a run doesn't change when sakilad
 | Ad hoc       | dispatch                                       | as given                    |
 
 Legs run in parallel with `fail-fast` off, so the wall clock of a run is its slowest leg plus
-queueing. Much of a leg is setup rather than tests: the disk cleanup (80 to 140 seconds), and for
-the largest images a pull of 80 to 110 seconds (Oracle) or 30 to 50 seconds (SQL Server). The
-job runs both in the background so that they overlap with each other and with the rest of the
+queueing. The largest images take a while to pull: 80 to 110 seconds for Oracle, 30 to 50 seconds
+for SQL Server. The job pulls in the background so that the pull overlaps with the rest of the
 setup.
 
 ### The `test` job, step by step
@@ -318,10 +319,12 @@ setup.
    `sakila-db`, in a background process. The pull is anonymous, so the images must be public, and
    it tries up to three times. The engine is not a `services:` container, because GitHub runs no
    step until a service container has been pulled and is healthy.
-2. `Free disk space (background)`: removes preinstalled toolchains (Android, CodeQL, .NET, GHC,
-   Swift) to reclaim inodes and about 20 GB, also in a background process.
+2. `Check disk space`: logs free space and inodes on `/`. Below 30 GB free, it removes
+   preinstalled toolchains (Android, CodeQL, .NET, GHC, Swift) and warns. A runner starts with
+   about 89 GB free, and the heaviest leg (Oracle, with coverage) peaks at about 18.5 GB used, so
+   the removal is a fallback for a runner image with less room.
 3. Checkout, Go setup and the DuckDB extension cache.
-4. `Wait for disk cleanup`, then `Build`.
+4. `Build`.
 5. `Wait for DB healthy`: waits up to ten minutes for the pull and `docker run` to finish, printing
    their log, then polls the container's Docker healthcheck for up to five minutes, failing at once
    if the container exits. An image without a `HEALTHCHECK` is not waited on. On timeout the step
@@ -725,6 +728,17 @@ from then on it runs as a regression case in every `go test`.
 To add a target, put the `Fuzz*` function in the package that owns the parser, next to its table
 test, and seed it from that table. The script and the workflow pick it up without changes.
 
+## SLQ parse corpus
+
+[`slq-corpus.yml`](../.github/workflows/slq-corpus.yml) regenerates and tests
+[`slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json) on `master` every Monday and on manual
+dispatch. If it changes, the workflow opens or updates a PR from `chore/regenerate-slq-corpus`.
+Review new errors and changes to existing parse results before merging.
+
+Set the `SLQ_CORPUS_PR_TOKEN` Actions secret to a fine-grained personal access token scoped to
+`neilotoole/sq` with **Contents: Read and write** and **Pull requests: Read and write**. This token
+lets the workflow open the PR and lets the usual PR checks start automatically.
+
 ## Site CI
 
 The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
@@ -808,6 +822,7 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 | `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                         | Codecov upload                                                                                                      |
 | `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                       | production deploy                                                                                                   |
 | `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                          | push the data commit to master                                                                                      |
+| `SLQ_CORPUS_PR_TOKEN`                   | `slq-corpus.yml`                                                                                                 | open and update the [SLQ parse corpus refresh PR](#slq-parse-corpus)                                                |
 | `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`, `docker-publish-hub-full`                                                                  | Docker Hub login: image push and attestation referrers                                                              |
 | `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                                              | Databricks workspace location with a scoped access token (see [Databricks](#databricks))                            |
 
@@ -843,10 +858,11 @@ and `db-release-databricks`. Each Docker Hub mirror depends on the GHCR job for 
   a `drivers/xlsx` test. Reproduce with `make test-race`, or `go test -race -run <Test> ./<pkg>/`.
 - **`Format` or the pre-commit hook fails.** Run `bunx dprint fmt` on the file. Do not chase
   markdownlint; dprint is the gate.
-- **A DB leg dies with "no space left on device".** The runner image has grown, and the `rm` list
-  in the `Free disk space (background)` step of `db-integration.yml` needs another directory. If
-  `Wait for disk cleanup` times out after five minutes instead, the `rm` was still running; its
-  log may be empty until the `rm` finishes.
+- **A DB leg dies with "no space left on device".** Compare the `Check disk space` log, which shows
+  both free space and free inodes, with the numbers in
+  [The `test` job, step by step](#the-test-job-step-by-step). If the runner started with much less
+  room, raise the threshold in that step or add a directory to its `rm` list. If it started with
+  about 89 GB and 18.4M inodes free, something in the job now writes far more than before.
 - **One DB leg is red and the rest are green.** Rerun that leg alone:
   `gh run rerun <run-id> --failed`. `fail-fast` is off, so the others are not affected.
 - **`Wait for DB healthy` fails.** The step prints the pull and start log first. "failed to pull

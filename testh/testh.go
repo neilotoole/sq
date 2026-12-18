@@ -1108,9 +1108,9 @@ func (h *Helper) skipUnlessWritable(src *source.Source) {
 }
 
 // skipIfReadOnly skips the test if src's driver is read-only, because sq's
-// writes to such a source return an unsupported error. No built-in driver
-// is read-only: the check is for a future read-only driver, and for the
-// test driver of ReadOnlyProvider.
+// writes to such a source return an unsupported error. The built-in
+// read-only drivers are the document drivers (CSV, JSON, XLSX and the
+// like); there's also the test driver of ReadOnlyProvider.
 func (h *Helper) skipIfReadOnly(src *source.Source) {
 	h.T.Helper()
 	drvr, err := h.Registry().DriverFor(src.Type)
@@ -1121,8 +1121,10 @@ func (h *Helper) skipIfReadOnly(src *source.Source) {
 }
 
 // ReadOnlyType is the driver type of the test-only read-only driver that
-// ReadOnlyProvider provides. No built-in driver is read-only, so tests of
-// sq's read-only handling (driver.Metadata.ReadOnly) use this one.
+// ReadOnlyProvider provides. The built-in read-only drivers are document
+// drivers, which have no SQL driver of their own, so tests of sq's
+// read-only handling of a SQL source (driver.Metadata.ReadOnly) use this
+// one.
 const ReadOnlyType drivertype.Type = "readonly_test"
 
 // ReadOnlyProvider is a driver.Provider for ReadOnlyType, for tests. Its

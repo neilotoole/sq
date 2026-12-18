@@ -145,12 +145,21 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    `gen:inspect-examples` needs the sakiladb containers. If either changes any file, merge those
    changes, and any `/docs/inspect/*` snippet updates they call for, before tagging.
-3. **Finalizes the CHANGELOG.** [Collect and check the PR suggestions](#unreleased-section).
+3. **Regenerates the SLQ parse corpus.** Review any open [weekly refresh PR](./CI.md#slq-parse-corpus).
+   To pick up queries added since the last refresh, run from the repository root on `master`:
+
+   ```shell
+   go test ./libsq/ast/ -run TestParse_Corpus -update
+   ```
+
+   Review the diff for [`slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json), paying particular
+   attention to new errors and changes to existing parse results. Merge any corpus update before tagging.
+4. **Finalizes the CHANGELOG.** [Collect and check the PR suggestions](#unreleased-section).
    Group related changes, highlight breaking changes and credit contributors and reporters.
    Add any upgrade instructions users need. Follow the [entry conventions](#sq-conventions).
    Set the version heading and comparison link, then merge the `CHANGELOG.md` update into
    `master`.
-4. **Verifies the release commit.** After the merge, update local `master` from the repository
+5. **Verifies the release commit.** After the merge, update local `master` from the repository
    root and check which commit you're about to tag.
 
    ```shell
@@ -168,7 +177,7 @@ Releases are cut by pushing a `v*` tag. A maintainer:
    scripts/release-notes.sh vX.Y.Z
    ```
 
-5. **Tags the verified commit and pushes the tag.** Use the version as the tag message.
+6. **Tags the verified commit and pushes the tag.** Use the version as the tag message.
 
    ```shell
    git tag -a vX.Y.Z -m vX.Y.Z
@@ -179,7 +188,7 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    To ship an urgent fix from the last release instead of `master`, see
    [Patch releases](#patch-releases).
-6. **Removes `next` from what shipped**, once the release is published. A closed item keeps the
+7. **Removes `next` from what shipped**, once the release is published. A closed item keeps the
    label until the release that contains it, so only the items in this tag lose it: each merged
    PR whose merge commit is in the tag, and the issues it closed. To list those PRs:
 

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/userdriver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -1589,24 +1591,94 @@ func TestSQL_DocumentSource_MultiStatementRejected(t *testing.T) {
 	}
 }
 
-// TestSQL_InsertDocumentDestRejected verifies that a document source cannot
-// be the destination of sq sql --insert: that would likewise mutate its
-// ingest cache without changing the document.
-func TestSQL_InsertDocumentDestRejected(t *testing.T) {
+// TestCmdSQL_Insert_FlagsNotAppliedToDest verifies that sq sql applies
+// option flags to the source it queries, but not to the --insert
+// destination (gh1811). See TestCmdSLQ_Insert_FlagsNotAppliedToDest.
+func TestCmdSQL_Insert_FlagsNotAppliedToDest(t *testing.T) {
 	t.Parallel()
 
+	ansiMode := databricks.OptAnsiMode
 	th := testh.New(t)
-	origin := th.Source(sakila.SL3)
-	dest := th.Source(sakila.CSVActor)
-	tr := testrun.New(th.Context, t, nil).Hush().Add(*origin).Add(*dest)
+	origin, dest := th.Source(sakila.SL3), th.Source(sakila.Duck)
+	destTbl := stringz.UniqSuffix("copy")
 
-	err := tr.Exec("sql", "--src", origin.Handle, "--insert="+dest.Handle+".data",
-		"SELECT 1 AS actor_id, 'MALLORY' AS first_name, 'X' AS last_name, '2026-01-01T00:00:00Z' AS last_update")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "--insert")
-	require.Contains(t, err.Error(), "document source")
-	require.Contains(t, err.Error(), "read-only")
+	tr := testrun.New(th.Context, t, nil).Add(*origin, *dest).Hush()
+	require.NoError(t, tr.Exec("sql", "--src", origin.Handle, "--"+ansiMode.Flag().Name+"=false",
+		"--insert="+dest.Handle+"."+destTbl, "SELECT actor_id FROM actor LIMIT 1"))
 
-	tr = tr.Reset()
-	require.Equal(t, "200", documentActorCount(t, tr, dest.Handle))
+	coll := tr.Run.Config.Collection
+	gotOrigin, err := coll.Get(origin.Handle)
+	require.NoError(t, err)
+	gotDest, err := coll.Get(dest.Handle)
+	require.NoError(t, err)
+	require.True(t, ansiMode.IsSet(gotOrigin.Options), "origin has the flag")
+	require.False(t, ansiMode.IsSet(gotDest.Options), "dest has the flag")
+}
+
+// TestInsertDocumentDestRejected verifies that a document source can't be
+// the destination of --insert, in sq sql or the query command: the document
+// drivers are read-only, as an insert would change only the source's ingest
+// cache, not the document (gh1788). The ingest flag cases are those of
+// gh1811, where the rows went to a different cache, or to none.
+func TestInsertDocumentDestRejected(t *testing.T) {
+	t.Parallel()
+
+	const sqlQuery = "SELECT 1 AS actor_id, 'MALLORY' AS first_name, 'X' AS last_name, " +
+		"'2026-01-01T00:00:00Z' AS last_update"
+
+	testCases := []struct {
+		name string
+		args func(origin, dest string) []string
+	}{
+		{
+			name: "sql",
+			args: func(origin, dest string) []string {
+				return []string{"sql", "--src", origin, "--insert=" + dest + ".data", sqlQuery}
+			},
+		},
+		{
+			name: "slq",
+			args: func(origin, dest string) []string {
+				return []string{origin + ".actor | .[0:1]", "--insert=" + dest + ".data"}
+			},
+		},
+		{
+			name: "slq_ingest_header_false",
+			args: func(origin, dest string) []string {
+				return []string{
+					origin + ".actor | .[0:1]", "--insert=" + dest + ".data",
+					"--" + driver.OptIngestHeader.Flag().Name + "=false",
+				}
+			},
+		},
+		{
+			name: "slq_no_cache",
+			args: func(origin, dest string) []string {
+				return []string{
+					origin + ".actor | .[0:1]", "--insert=" + dest + ".data",
+					"--" + driver.OptIngestCache.Flag().Name,
+				}
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			origin := th.Source(sakila.SL3)
+			dest := th.Source(sakila.CSVActor)
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin).Add(*dest)
+
+			err := tr.Exec(tc.args(origin.Handle, dest.Handle)...)
+			require.Error(t, err)
+			require.ErrorIs(t, err, errors.ErrUnsupported)
+			require.Contains(t, err.Error(), dest.Handle)
+			require.Contains(t, err.Error(), "read-only")
+
+			tr = tr.Reset()
+			require.Equal(t, "200", documentActorCount(t, tr, dest.Handle))
+		})
+	}
 }

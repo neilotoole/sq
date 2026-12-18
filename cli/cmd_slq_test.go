@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -63,6 +64,93 @@ func TestCmdSLQ_Insert_Create(t *testing.T) {
 	sink, err := th.QuerySQL(destSrc, nil, "select * from "+destTbl)
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActorCount, len(sink.Recs))
+}
+
+// TestCmdSLQ_Insert_FlagsNotAppliedToDest verifies that the query command
+// applies option flags to the sources that the query reads, but not to the
+// --insert destination, unless the query reads it too: the self-insert, and
+// a query with no handle when the destination is the active source
+// (gh1811). sq sql likewise applies flags only to the source it queries.
+func TestCmdSLQ_Insert_FlagsNotAppliedToDest(t *testing.T) {
+	ansiMode := databricks.OptAnsiMode
+	flagArg := "--" + ansiMode.Flag().Name + "=false"
+	active := source.ActiveHandle
+
+	testCases := []struct {
+		name string
+		// query returns the query, and insertHandle the handle given to
+		// --insert, given the origin and dest handles.
+		query        func(origin, dest string) string
+		insertHandle func(dest string) string
+		activeDest   bool
+		wantDest     bool
+	}{
+		{
+			name:  "other_dest",
+			query: func(origin, _ string) string { return origin + ".actor | .[0:1]" },
+		},
+		{
+			name:         "other_dest_insert_active_alias",
+			query:        func(origin, _ string) string { return origin + ".actor | .[0:1]" },
+			insertHandle: func(string) string { return active },
+			activeDest:   true,
+		},
+		{
+			name:     "self_insert",
+			query:    func(_, dest string) string { return dest + ".actor | .[0:1]" },
+			wantDest: true,
+		},
+		{
+			name:       "self_insert_query_active_alias",
+			query:      func(_, _ string) string { return active + ".actor | .[0:1]" },
+			activeDest: true,
+			wantDest:   true,
+		},
+		{
+			name:       "active_dest",
+			query:      func(_, _ string) string { return ".actor | .[0:1]" },
+			activeDest: true,
+			wantDest:   true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			origin, dest := th.Source(sakila.SL3), th.Source(sakila.Duck)
+			destTbl := stringz.UniqSuffix("copy")
+			insertHandle := dest.Handle
+			if tc.insertHandle != nil {
+				insertHandle = tc.insertHandle(dest.Handle)
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(*origin, *dest).Hush()
+			activeHandle := origin.Handle
+			if tc.activeDest {
+				activeHandle = dest.Handle
+			}
+			_, err := tr.Run.Config.Collection.SetActive(activeHandle, false)
+			require.NoError(t, err)
+
+			require.NoError(t, tr.Exec("slq", flagArg, "--insert="+insertHandle+"."+destTbl,
+				tc.query(origin.Handle, dest.Handle)))
+
+			sink, err := th.QuerySQL(dest, nil, "select * from "+destTbl)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+
+			gotDest, err := tr.Run.Config.Collection.Get(dest.Handle)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDest, ansiMode.IsSet(gotDest.Options), "dest has the flag")
+
+			if !tc.wantDest {
+				// The query reads the origin.
+				gotOrigin, err := tr.Run.Config.Collection.Get(origin.Handle)
+				require.NoError(t, err)
+				require.True(t, ansiMode.IsSet(gotOrigin.Options), "origin has the flag")
+			}
+		})
+	}
 }
 
 // TestCmdSLQ_Insert_MultipleSchemas is an end-to-end regression test for

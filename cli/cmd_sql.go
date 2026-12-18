@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -213,14 +214,14 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
 	if !isSQLSource {
 		if len(splitSQLStatements(stmt)) > 1 {
-			return errDocumentSourceMultipleStatements(fromSrc, stmt)
+			return errDocumentSourceMultipleStatements(fromSrc)
 		}
 		execMode, err := dialect.DefaultExecModeFor(stmt)
 		if err != nil {
 			return err
 		}
 		if execMode != dialect.ExecModeQuery {
-			return errDocumentSourceReadOnly(fromSrc, stmt)
+			return errDocumentSourceReadOnly(fromSrc)
 		}
 	}
 
@@ -238,7 +239,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	if execMode != dialect.ExecModeQuery {
 		if !isSQLSource {
-			return errDocumentSourceReadOnly(fromSrc, stmt)
+			return errDocumentSourceReadOnly(fromSrc)
 		}
 
 		// ExecModeExec: use DB.Exec (returns affected count, not rows)
@@ -305,12 +306,7 @@ func openDocumentCacheReadOnly(ctx context.Context, grip driver.Grip) (*sql.DB, 
 		return nil, errz.Errorf("get ingest cache path for %s: empty database path", grip.Source().Handle)
 	}
 
-	dsn := url.URL{
-		Scheme:   "file",
-		Path:     filepath.ToSlash(path),
-		RawQuery: "mode=ro",
-	}
-	roDB, err := sql.Open("sqlite3", dsn.String())
+	roDB, err := sql.Open("sqlite3", readOnlyFileURI(path))
 	if err != nil {
 		return nil, errz.Wrapf(err, "open read-only ingest cache for %s", grip.Source().Handle)
 	}
@@ -318,32 +314,42 @@ func openDocumentCacheReadOnly(ctx context.Context, grip driver.Grip) (*sql.DB, 
 	return roDB, nil
 }
 
+// readOnlyFileURI returns a SQLite "file:" URI that opens the database file
+// at path read-only. A Windows path such as C:\sq\cache.db gets a leading
+// slash, as in file:///C:/sq/cache.db?mode=ro. Without it, the URI is
+// file://C:/sq/cache.db, and SQLite rejects "C:" as the URI authority.
+func readOnlyFileURI(path string) string {
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	u := url.URL{Scheme: "file", Path: p, RawQuery: "mode=ro"}
+	return u.String()
+}
+
 // errDocumentSourceReadOnly returns the error for a non-query statement
 // attempted against a document source such as CSV or JSON. Document
 // sources are ingested into a backing SQL cache for querying, but writes
 // to that cache are rejected: they would not modify the source document,
 // and would make later query results differ from the document's contents.
-func errDocumentSourceReadOnly(src *source.Source, stmt string) error {
-	return errz.Errorf(
-		"sql: document source %s (%s) is read-only: only queries are supported; refusing statement %q",
-		src.Handle, src.Type, stmt,
-	)
+func errDocumentSourceReadOnly(src *source.Source) error {
+	return errz.Errorf("sql: document source %s (%s) is read-only: only queries are supported",
+		src.Handle, src.Type)
 }
 
 // errDocumentSourceMultipleStatements returns the error for multi-statement
 // SQL input against a document source.
-func errDocumentSourceMultipleStatements(src *source.Source, stmt string) error {
-	return errz.Errorf(
-		"sql: document source %s (%s) is read-only: multiple statements are not supported; refusing %q",
-		src.Handle, src.Type, stmt,
-	)
+func errDocumentSourceMultipleStatements(src *source.Source) error {
+	return errz.Errorf("sql: document source %s (%s) is read-only: multiple statements are not supported",
+		src.Handle, src.Type)
 }
 
 // splitSQLStatements splits text into statements at top-level semicolons,
-// ignoring semicolons inside string literals, quoted identifiers, and
-// comments. Empty or comment-only segments are omitted. It is used to refuse
-// multi-statement input for document sources; the returned statements are
-// only counted, not executed.
+// ignoring semicolons inside string literals (including dollar-quoted
+// strings such as $$a;b$$), quoted identifiers, and comments. Empty or
+// comment-only segments are omitted. It is used to refuse multi-statement
+// input for document sources; the returned statements are only counted, not
+// executed.
 func splitSQLStatements(text string) []string {
 	var (
 		stmts   []string
@@ -364,6 +370,15 @@ func splitSQLStatements(text string) []string {
 		case '[':
 			hasCode = true
 			i = skipSQLBracket(text, i)
+		case '$':
+			hasCode = true
+			if i > 0 && isSQLIdentByte(text[i-1]) {
+				// A $ inside an identifier, such as a$b, doesn't open a
+				// dollar-quoted string.
+				i++
+				continue
+			}
+			i = skipSQLDollarQuoted(text, i)
 		case '-':
 			if i+1 < len(text) && text[i+1] == '-' {
 				i = skipSQLLineComment(text, i+2)
@@ -420,6 +435,49 @@ func skipSQLBracket(s string, i int) int {
 		}
 	}
 	return i
+}
+
+// skipSQLDollarQuoted returns the index just past the dollar-quoted string
+// ($$...$$ or $tag$...$tag$) starting at i. DuckDB has dollar-quoted
+// strings, and the ingest cache can be DuckDB, if it's the scratch source.
+// SQLite, the default cache, doesn't: it reads $a as a parameter, so a
+// query that this treats as one statement then fails for its missing
+// argument, before it runs. If the $ at i doesn't open a dollar-quoted
+// string, such as the $1 of a positional parameter, it returns i+1.
+func skipSQLDollarQuoted(s string, i int) int {
+	j := i + 1
+	for j < len(s) && isSQLDollarTagByte(s[j], j == i+1) {
+		j++
+	}
+	if j >= len(s) || s[j] != '$' {
+		return i + 1
+	}
+	delim := s[i : j+1]
+	end := strings.Index(s[j+1:], delim)
+	if end < 0 {
+		return len(s)
+	}
+	return j + 1 + end + len(delim)
+}
+
+// isSQLDollarTagByte reports whether b can appear in the tag of a
+// dollar-quoted string. A tag follows the rules of an unquoted identifier,
+// except that it can't contain a $. Like an identifier, it can't start with
+// a digit. A byte of a non-ASCII UTF-8 character counts as a letter.
+func isSQLDollarTagByte(b byte, first bool) bool {
+	switch {
+	case b == '_', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= utf8.RuneSelf:
+		return true
+	case b >= '0' && b <= '9':
+		return !first
+	}
+	return false
+}
+
+// isSQLIdentByte reports whether b can appear in an unquoted identifier,
+// $ included, as in a$b.
+func isSQLIdentByte(b byte) bool {
+	return b == '$' || isSQLDollarTagByte(b, false)
 }
 
 // skipSQLLineComment returns the index of the newline ending the -- comment
