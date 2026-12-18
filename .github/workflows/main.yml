@@ -528,10 +528,10 @@ jobs:
     # A skipped job counts as passing; a failed or cancelled one fails ci-ok.
     #
     # !cancelled(), not always(): when a run is cancelled, such as by a newer
-    # push to the PR, GitHub marks ci-ok cancelled, which still blocks a
-    # merge. With always(), ci-ok would run and fail, leaving a failed check
-    # on the old commit, and automations that react to CI failures would
-    # pick it up.
+    # push to the PR, GitHub marks ci-ok cancelled, or it reports nothing if
+    # the run was still queued. Either way the required check isn't met. With
+    # always(), ci-ok would run and fail, leaving a failed ci-ok on the old
+    # commit for automations that react to CI failures to pick up.
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     needs: [changes, lint, test-nix, test-windows-smoke, test-windows-full]
     runs-on: ubuntu-24.04
