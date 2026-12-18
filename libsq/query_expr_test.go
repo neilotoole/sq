@@ -12,6 +12,7 @@ import (
 
 //nolint:exhaustive
 func TestQuery_expr_where(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "literal/string",
@@ -80,6 +81,7 @@ func TestQuery_expr_where(t *testing.T) {
 
 //nolint:exhaustive
 func TestQuery_expr_literal(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "table/col_and_literal",
@@ -447,6 +449,7 @@ func TestQuery_expr_literal(t *testing.T) {
 // type differ across drivers (#838), so a cross-driver value assertion is not
 // meaningful; the integer-division drivers would truncate to 7, not 7.25.
 func TestQuery_oracle_fractionalNumber(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:         "division",
@@ -465,6 +468,7 @@ func TestQuery_oracle_fractionalNumber(t *testing.T) {
 
 //nolint:exhaustive
 func TestQuery_expr_where_bool(t *testing.T) {
+	t.Parallel()
 	// Note that there's no actual field .actor.is_alive, thus we're only testing
 	// the query rendering, so skipExec=true. Unfortunately sakila doesn't have
 	// a table with a bool column, so it's not trivial to test the query execution

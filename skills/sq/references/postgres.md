@@ -1,12 +1,12 @@
-# PostgreSQL (`postgres` driver)
+# Postgres (`postgres` driver)
 
-[PostgreSQL](https://www.postgresql.org/) over a network connection. Driver implements all optional `sq` features.
+[Postgres](https://www.postgresql.org/) over a network connection. Driver implements all optional `sq` features.
 
 **Canonical docs:** [Postgres driver](https://sq.io/docs/drivers/postgres/)
 
 ## Supported versions
 
-PostgreSQL 9 through 18 are tested in CI, using the
+Postgres 9.6 and 10 through 18 are tested in CI, using the
 [sakiladb/postgres](https://github.com/sakiladb/postgres) images.
 
 ## Add a source
@@ -30,4 +30,4 @@ Default schema is `public`. To use another schema, add **`search_path`** to the 
 sq add -p 'postgres://user@localhost/dbname?search_path=customer'
 ```
 
-See [PostgreSQL search_path](https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-PATH).
+See [Postgres search_path](https://www.postgresql.org/docs/current/ddl-schemas.html#DDL-SCHEMAS-PATH).

@@ -48,6 +48,20 @@ archives:
 
 checksum:
   name_template: "checksums.txt"
+
+# Keyless cosign signature over checksums.txt, which lists every archive and
+# package, so it covers them all. The bundle holds the signature, the
+# short-lived certificate naming the release workflow, and the transparency log
+# entry. The publish job installs cosign and grants id-token: write for the
+# OIDC token. GoReleaser signs before it uploads anything, so a signing failure
+# stops the release before it's created. See "Signed release files" in
+# docs/CI.md.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
+    output: true
 snapshot:
   version_template: "{{ .Tag }}-snapshot"
 # No changelog config: the publish job passes the release notes, generated
@@ -100,7 +114,6 @@ nfpms:
       - apk
       - deb
       - rpm
-      - termux.deb
       - archlinux
     vendor: "neilotoole"
     maintainer: "neilotoole <neilotoole@apache.org>"

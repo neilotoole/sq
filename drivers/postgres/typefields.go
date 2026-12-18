@@ -196,9 +196,9 @@ const (
 //	varbit       bit varying        length
 //	numeric      numeric            precision, scale (which may be negative)
 //	timestamp    timestamp          datetime_precision
-//	timestamptz  timestamp          datetime_precision, time_zone "with"
+//	timestamptz  timestamp          datetime_precision, time_zone.clause "with_time_zone"
 //	time         time               datetime_precision
-//	timetz       time               datetime_precision, time_zone "with"
+//	timetz       time               datetime_precision, time_zone.clause "with_time_zone"
 //	interval     interval           datetime_precision
 //
 // A typmod of -1 declares no parameter, and that parameter is absent (D10):
@@ -267,15 +267,15 @@ func builtinTypeFields(t pgType) (baseType string, params *sqlz.TypeParams) {
 }
 
 // datetimeParams returns the type_params of a timestamp or time type with
-// typmod mod: its fractional-second precision, if declared, and time_zone
-// "with" if withTZ is true. It returns nil if neither is set.
+// typmod mod: its fractional-second precision, if declared, and the time zone
+// clause if withTZ is true. It returns nil if neither is set.
 func datetimeParams(withTZ bool, mod int64) *sqlz.TypeParams {
 	p := &sqlz.TypeParams{}
 	if mod >= 0 {
 		p.DatetimePrecision = new(mod)
 	}
 	if withTZ {
-		p.TimeZone = "with"
+		p.TimeZone.Clause = sqlz.WithTimeZone
 	}
 	if p.IsZero() {
 		return nil

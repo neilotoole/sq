@@ -160,8 +160,8 @@ also appear as fields in `type_params`.
 - `NUMBER(5)` reports `NUMBER(5,0)` with `precision: 5` and `scale: 0`. `INTEGER` is stored as
   `NUMBER(*,0)` and reports `precision_max: true` and `scale: 0`. An unconstrained `NUMBER` has
   no parameters. `FLOAT` reports its precision in bits as `binary_precision`.
-- `TIMESTAMP` reports `datetime_precision` and, for the time zone variants, `time_zone` of `with`
-  or `local`.
+- `TIMESTAMP` reports `datetime_precision`. For `WITH TIME ZONE`, `time_zone.clause` is
+  `with_time_zone`. For `WITH LOCAL TIME ZONE`, it is `with_local_time_zone`.
 - Types whose `DATA_LENGTH` is only a storage size, such as `DATE` and the LOB types, are
   reported without a length.
 - `VECTOR` columns use the form in `USER_TAB_COLS.VECTOR_INFO`, which includes the storage

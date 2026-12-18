@@ -94,7 +94,7 @@ minos() {
 
 failed=0
 
-if (cd "$root" && go build -tags "$tags" -ldflags "-s -w" -o "$tree/sq" .) > "$out/sq.build.log" 2>&1; then
+if (cd "$root" && go build -trimpath -tags "$tags" -ldflags "-s -w" -o "$tree/sq" .) > "$out/sq.build.log" 2>&1; then
   echo "built sq (minos $(minos "$tree/sq"))"
 else
   echo "BUILD FAILED sq (see $out/sq.build.log)"

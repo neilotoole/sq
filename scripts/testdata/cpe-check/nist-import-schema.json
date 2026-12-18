@@ -1,0 +1,79 @@
+{
+	"$schema": "http://json-schema.org/draft-04/schema#",
+	"type": "object",
+	"properties": {
+		"products": {
+			"type": "array",
+			"items": [
+				{
+					"type": "object",
+					"properties": {
+						"cpe": {
+							"type": "object",
+							"properties": {
+								"deprecated": {
+									"type": "boolean"
+								},
+								"cpeName": {
+									"type": "string"
+								},
+								"titles": {
+									"type": "array",
+									"items": [
+										{
+											"type": "object",
+											"properties": {
+												"title": {
+													"type": "string"
+												},
+												"lang": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"title",
+												"lang"
+											]
+										}
+									]
+								},
+								"refs": {
+									"type": "array",
+									"items": [
+										{
+											"type": "object",
+											"properties": {
+												"ref": {
+													"type": "string"
+												},
+												"type": {
+													"type": "string"
+												}
+											},
+											"required": [
+												"ref",
+												"type"
+											]
+										}
+									]
+								}
+							},
+							"required": [
+								"deprecated",
+								"cpeName",
+								"titles",
+								"refs"
+							]
+						}
+					},
+					"required": [
+						"cpe"
+					]
+				}
+			]
+		}
+	},
+	"required": [
+		"products"
+	]
+}

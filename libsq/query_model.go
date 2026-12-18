@@ -1125,8 +1125,15 @@ func specifyTableFully(qc *QueryContext, tbl *ast.TblSelectorNode) error {
 			if err != nil {
 				return err
 			}
-			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok && sqlDrvr.Dialect().Catalog {
-				tfq.Catalog = src.Catalog
+			// With a catalog-only override (--src.schema=CATALOG.), let
+			// drivers connected to that catalog resolve the unqualified
+			// name using the connection's default schema lookup. They
+			// would read catalog.table as schema.table. See sq#1840.
+			if sqlDrvr, ok := drvr.(driver.SQLDriver); ok {
+				dia := sqlDrvr.Dialect()
+				if dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
+					tfq.Catalog = src.Catalog
+				}
 			}
 		}
 		if src.Schema != "" {

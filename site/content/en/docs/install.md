@@ -165,13 +165,19 @@ The [`ghcr.io/neilotoole/sq`](https://github.com/neilotoole/sq/pkgs/container/sq
 image is preloaded with `sq` and a handful of related tools like `jq`. The same
 image is published to Docker Hub as
 [`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq). Both are cosign-signed
-and carry SLSA build provenance and an SPDX SBOM.
+and carry SLSA build provenance and an SPDX SBOM for each architecture. The
+default image includes `sq`, `jq`, `yq`, and `sqlite3`. Use the `:full` tag
+for the variant with Vim and the additional database clients. For a pinned
+release, append `-full` to its version tag.
 
 ### Local
 
 ```shell
 # Shell into a one-time container.
 $ docker run -it ghcr.io/neilotoole/sq zsh
+
+# Open a shell with Vim and the additional database clients.
+$ docker run -it ghcr.io/neilotoole/sq:full zsh
 
 # Start detached (background) container named "sq-shell".
 $ docker run -d --name sq-shell ghcr.io/neilotoole/sq

@@ -182,9 +182,8 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 
 	// A read-only destination must be refused before anything opens or
 	// touches the DB.
-	if md := w.destDrvr.DriverMetadata(); md.ReadOnly {
-		return nil, nil, errz.Wrapf(errors.ErrUnsupported, "%s: driver {%s} is read-only",
-			w.destSrc.Handle, md.Type)
+	if err := w.destDrvr.DriverMetadata().CheckWritable(w.destSrc.Handle); err != nil {
+		return nil, nil, err
 	}
 
 	var err error

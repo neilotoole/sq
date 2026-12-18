@@ -131,6 +131,7 @@ func (t *table) reset() {
 }
 
 func (t *table) setTableWriterOptions() {
+	t.tblImpl.StripANSI = t.pr.StripANSI
 	t.tblImpl.SetAlignment(internal.AlignLeft)
 	t.tblImpl.SetAutoWrapText(false)
 	t.tblImpl.SetBorder(false)

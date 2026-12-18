@@ -1,17 +1,40 @@
 package sqlserver
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"testing"
 
 	mssql "github.com/microsoft/go-mssqldb"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
+
+func TestDoOpen_CatalogLogRedactsLiteralPassword(t *testing.T) {
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := lg.NewContext(t.Context(), log)
+	src := &source.Source{
+		Location:        "sqlserver://sa@localhost?password=${env:SYNTHETIC_MSSQL_PASSWORD}",
+		Catalog:         "reports",
+		SecretsResolved: true,
+	}
+
+	drvr := &driveri{log: log}
+	db, err := drvr.doOpen(ctx, src)
+	require.NoError(t, err)
+	require.NoError(t, db.Close())
+
+	require.NotContains(t, logs.String(), "SYNTHETIC_MSSQL_PASSWORD")
+	require.Contains(t, logs.String(), `conn="sqlserver://sa:xxxxx@localhost?database=reports&`)
+}
 
 func Test_setTypeFields(t *testing.T) {
 	valid := func(v int64) sql.NullInt64 { return sql.NullInt64{Int64: v, Valid: true} }
