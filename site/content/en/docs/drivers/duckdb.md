@@ -63,8 +63,8 @@ needs network access once per DuckDB version; after that it is cached.
 Extensions outside that list (for example `spatial`, and community
 extensions) need an explicit `INSTALL` and `LOAD`, which is not supported
 through `sq sql` (it is designed for a single statement). A `LOAD` followed
-by another statement in the same call can run, but the rows of a query after
-the `LOAD` are discarded.
+by another statement in the same call can run. The rows of a query after the
+`LOAD` aren't printed, though `--insert` does write them.
 
 ```sql
 -- Query a Parquet file directly (statically linked)
