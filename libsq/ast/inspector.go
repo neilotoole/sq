@@ -88,33 +88,6 @@ func (in *Inspector) FindHandles() []string {
 	return lo.Uniq(handles)
 }
 
-// FindInputHandles returns the handles of the sources that the query reads,
-// in query order with duplicates removed: every handle that FindHandles
-// returns, plus activeHandle if a table selector names no handle, or if the
-// query names neither a table nor a handle: both of those read the active
-// source. A join target that names no handle reads the source of the
-// query's leftmost table, so it adds nothing. If activeHandle is empty,
-// it's never included. The result can include a handle that the query
-// names but doesn't read, such as @b in "@a.actor | @b"; it doesn't omit
-// one that the query reads. Handles are as written, so the caller resolves
-// an alias such as @active.
-func (in *Inspector) FindInputHandles(activeHandle string) []string {
-	handles := in.FindHandles()
-	if activeHandle == "" {
-		return handles
-	}
-
-	tbls := in.FindNodes(typeTblSelectorNode)
-	usesActive := slices.ContainsFunc(tbls, func(node Node) bool {
-		return node.(*TblSelectorNode).Handle() == ""
-	})
-
-	if usesActive || (len(tbls) == 0 && len(handles) == 0) {
-		handles = append(handles, activeHandle)
-	}
-	return lo.Uniq(handles)
-}
-
 // FindWhereClauses returns all the WHERE clauses in the AST.
 func (in *Inspector) FindWhereClauses() ([]*WhereNode, error) {
 	var nodes []*WhereNode

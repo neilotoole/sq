@@ -156,18 +156,18 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 }
 
 // insertDestAndInputHandles returns the handle of the --insert destination
-// of ru.Cmd, and the handles of the sources that the query in ru.Args reads,
-// given the collection's active source (see ast.Inspector.FindInputHandles).
-// The @active alias is resolved to the active source's handle. If --insert
-// isn't set, or its value or the query doesn't parse, it returns an empty
-// destHandle: the caller reports those errors later.
+// of ru.Cmd, and the handles of the sources that the query in ru.Args reads
+// (see newQuerySources), with the @active alias resolved to the active
+// source's handle. If --insert isn't set, or its value or the query doesn't
+// parse, it returns an empty destHandle: the caller reports those errors
+// later.
 func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []string) {
 	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
 		return "", nil
 	}
 	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
 	h, _, err := source.ParseTableHandle(insertTo)
-	if err != nil {
+	if err != nil || h == "" {
 		return "", nil
 	}
 
@@ -175,24 +175,28 @@ func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []s
 	if err != nil {
 		return "", nil
 	}
-	a, err := ast.Parse(lg.FromContext(ru.Cmd.Context()), query)
+	qs, err := newQuerySources(query)
 	if err != nil {
 		return "", nil
 	}
 
 	// Resolve each handle through the collection, so that the @active alias
-	// matches the source it names.
+	// matches the source it names. In qs.reads, "" is the active source.
 	coll := ru.Config.Collection
 	resolve := func(handle string) string {
+		if handle == "" {
+			return coll.ActiveHandle()
+		}
 		if src, err := coll.Get(handle); err == nil {
 			return src.Handle
 		}
 		return handle
 	}
 
-	inputHandles = ast.NewInspector(a).FindInputHandles(coll.ActiveHandle())
-	for i := range inputHandles {
-		inputHandles[i] = resolve(inputHandles[i])
+	for _, read := range qs.reads {
+		if read = resolve(read); read != "" {
+			inputHandles = append(inputHandles, read)
+		}
 	}
 	return resolve(h), inputHandles
 }
