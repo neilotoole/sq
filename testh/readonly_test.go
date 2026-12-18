@@ -2,7 +2,9 @@ package testh_test
 
 import (
 	"database/sql"
+	"io/fs"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -18,13 +20,6 @@ import (
 // database") and DuckDB ("... attached in read-only mode") return for a
 // write to a read-only database.
 const readOnlyErr = `(?i)read.?only`
-
-// readOnlyFileErr matches the errors for a write to a read-only file:
-// SQLite's "attempt to write a readonly database", and DuckDB refusing the
-// read-write open with "Permission denied" (EACCES on Linux and macOS) or
-// "Access is denied." (FormatMessage on Windows, which a non-English Windows
-// install translates).
-const readOnlyFileErr = `(?i)read.?only|permission denied|access is denied`
 
 // fixturePath returns the file path of src, a SQLite or DuckDB source.
 func fixturePath(t *testing.T, src *source.Source) string {
@@ -99,6 +94,16 @@ func TestOptReadOnly_BarePath(t *testing.T) {
 				t.Skip("root ignores the file mode, so the write would succeed")
 			}
 
+			// The file mode is what stops the write below, whatever the
+			// engine reports: opening the file for writing must fail with a
+			// permission error. This doesn't depend on the error text, which
+			// DuckDB localizes on Windows.
+			f, err := os.OpenFile(p, os.O_WRONLY, 0)
+			if err == nil {
+				_ = f.Close()
+			}
+			require.ErrorIs(t, err, fs.ErrPermission)
+
 			// Open the file directly, without the read-only parameters, and
 			// without sq. DuckDB refuses a read-write open of a read-only
 			// file; SQLite opens it and refuses the write. Either way, the
@@ -110,10 +115,23 @@ func TestOptReadOnly_BarePath(t *testing.T) {
 			}
 			require.Error(t, err, "a write to a shared fixture copy must fail")
 			t.Logf("write error: %v", err)
-			// Require the file mode to be the reason. Any error would also
-			// pass for a DuckDB configuration mismatch with a read-only
-			// handle still open, or a probe table that already exists.
-			require.Regexp(t, readOnlyFileErr, err.Error())
 		})
 	}
+}
+
+// TestOptReadOnly_Settings verifies that a shared fixture copy's location asks
+// for read-only access, independent of the file mode, which would otherwise
+// mask a missing location parameter in the write tests above.
+func TestOptReadOnly_Settings(t *testing.T) {
+	th := testh.New(t, testh.OptReadOnly())
+
+	var queryOnly int64
+	db := th.OpenDB(th.Source(sakila.SL3))
+	require.NoError(t, db.QueryRowContext(th.Context, "PRAGMA query_only").Scan(&queryOnly))
+	require.Equal(t, int64(1), queryOnly, "SQLite query_only")
+
+	var accessMode string
+	db = th.OpenDB(th.Source(sakila.Duck))
+	require.NoError(t, db.QueryRowContext(th.Context, "SELECT current_setting('access_mode')").Scan(&accessMode))
+	require.Equal(t, "read_only", strings.ToLower(accessMode), "DuckDB access_mode")
 }

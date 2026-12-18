@@ -34,7 +34,7 @@ var sharedFx struct {
 // The Helper uses the promise to avoid copying fixtures for every Helper.
 // Without the option, each Helper gets a fresh read-write copy of each
 // SQLite or DuckDB file source it loads with Source, and copying the Sakila
-// fixtures (about 28 MB) is most of the cost of a short test. With it, the
+// fixtures (about 28 MB) can be most of the cost of a short query test. With it, the
 // Helper uses one copy per test process. How the promise is used may change,
 // for example to open the original fixtures read-only with no copy at all;
 // tests that use the option needn't change.
@@ -92,6 +92,13 @@ func RunMain(m *testing.M) int {
 		if err := tu.RemoveAll(dir); err != nil {
 			fmt.Fprintf(os.Stderr, "testh: remove shared fixture copies: %v\n", err)
 		}
+
+		// Forget the removed copies, so that a TestMain that runs the tests
+		// again gets fresh ones.
+		sharedFx.mu.Lock()
+		sharedFx.dir = ""
+		sharedFx.paths = nil
+		sharedFx.mu.Unlock()
 	}
 	return code
 }

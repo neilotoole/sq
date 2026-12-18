@@ -469,7 +469,8 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	if src.Type == drivertype.DuckDB {
 		// DuckDB takes a process-exclusive lock on the file. Multiple parallel
 		// tests opening the same fixture cause "file in use" errors on Windows
-		// (POSIX is more forgiving). Copy the fixture per test, mirroring the
+		// (POSIX is more forgiving). Copy the fixture per test (or share one
+		// read-only copy per process under OptReadOnly), mirroring the
 		// SQLite pattern above.
 		//
 		// Skip when there is no on-disk file (e.g. duckdb://:memory: sources
@@ -608,8 +609,9 @@ const envDiffDB = "SQ_TEST_DIFFDB"
 // maybeDiffDB runs DiffDB on src if envDiffDB is true and src is one of the
 // shared container-backed test sources. Other sources, such as the per-test
 // copies of SQLite and DuckDB fixtures, are discarded after the test, so
-// tables a test leaves in them don't outlive it. Call Helper.DiffDB directly
-// to check one of those.
+// tables a test leaves in them don't outlive it. The read-only copies that
+// OptReadOnly shares can't be written at all. Call Helper.DiffDB directly to
+// check one of those.
 func (h *Helper) maybeDiffDB(src *source.Source) {
 	if !proj.BoolEnvar(envDiffDB) || !stringz.InSlice(externalHandles(), src.Handle) {
 		return
