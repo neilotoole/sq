@@ -94,7 +94,10 @@ func (in *Inspector) FindHandles() []string {
 // query names neither a table nor a handle: both of those read the active
 // source. A join target that names no handle reads the source of the
 // query's leftmost table, so it adds nothing. If activeHandle is empty,
-// it's never included.
+// it's never included. The result can include a handle that the query
+// names but doesn't read, such as @b in "@a.actor | @b"; it doesn't omit
+// one that the query reads. Handles are as written, so the caller resolves
+// an alias such as @active.
 func (in *Inspector) FindInputHandles(activeHandle string) []string {
 	handles := in.FindHandles()
 	if activeHandle == "" {

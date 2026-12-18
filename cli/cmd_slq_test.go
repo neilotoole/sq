@@ -74,22 +74,37 @@ func TestCmdSLQ_Insert_Create(t *testing.T) {
 func TestCmdSLQ_Insert_FlagsNotAppliedToDest(t *testing.T) {
 	ansiMode := databricks.OptAnsiMode
 	flagArg := "--" + ansiMode.Flag().Name + "=false"
+	active := source.ActiveHandle
 
 	testCases := []struct {
 		name string
-		// query returns the query, given the origin and dest handles.
-		query      func(origin, dest string) string
-		activeDest bool
-		wantDest   bool
+		// query returns the query, and insertHandle the handle given to
+		// --insert, given the origin and dest handles.
+		query        func(origin, dest string) string
+		insertHandle func(dest string) string
+		activeDest   bool
+		wantDest     bool
 	}{
 		{
 			name:  "other_dest",
 			query: func(origin, _ string) string { return origin + ".actor | .[0:1]" },
 		},
 		{
+			name:         "other_dest_insert_active_alias",
+			query:        func(origin, _ string) string { return origin + ".actor | .[0:1]" },
+			insertHandle: func(string) string { return active },
+			activeDest:   true,
+		},
+		{
 			name:     "self_insert",
 			query:    func(_, dest string) string { return dest + ".actor | .[0:1]" },
 			wantDest: true,
+		},
+		{
+			name:       "self_insert_query_active_alias",
+			query:      func(_, _ string) string { return active + ".actor | .[0:1]" },
+			activeDest: true,
+			wantDest:   true,
 		},
 		{
 			name:       "active_dest",
@@ -104,6 +119,10 @@ func TestCmdSLQ_Insert_FlagsNotAppliedToDest(t *testing.T) {
 			th := testh.New(t)
 			origin, dest := th.Source(sakila.SL3), th.Source(sakila.Duck)
 			destTbl := stringz.UniqSuffix("copy")
+			insertHandle := dest.Handle
+			if tc.insertHandle != nil {
+				insertHandle = tc.insertHandle(dest.Handle)
+			}
 
 			tr := testrun.New(th.Context, t, nil).Add(*origin, *dest).Hush()
 			activeHandle := origin.Handle
@@ -113,21 +132,23 @@ func TestCmdSLQ_Insert_FlagsNotAppliedToDest(t *testing.T) {
 			_, err := tr.Run.Config.Collection.SetActive(activeHandle, false)
 			require.NoError(t, err)
 
-			require.NoError(t, tr.Exec("slq", flagArg, "--insert="+dest.Handle+"."+destTbl,
+			require.NoError(t, tr.Exec("slq", flagArg, "--insert="+insertHandle+"."+destTbl,
 				tc.query(origin.Handle, dest.Handle)))
 
 			sink, err := th.QuerySQL(dest, nil, "select * from "+destTbl)
 			require.NoError(t, err)
 			require.Len(t, sink.Recs, 1)
 
-			coll := tr.Run.Config.Collection
-			gotOrigin, err := coll.Get(origin.Handle)
+			gotDest, err := tr.Run.Config.Collection.Get(dest.Handle)
 			require.NoError(t, err)
-			gotDest, err := coll.Get(dest.Handle)
-			require.NoError(t, err)
-
-			require.True(t, ansiMode.IsSet(gotOrigin.Options), "origin has the flag")
 			require.Equal(t, tc.wantDest, ansiMode.IsSet(gotDest.Options), "dest has the flag")
+
+			if !tc.wantDest {
+				// The query reads the origin.
+				gotOrigin, err := tr.Run.Config.Collection.Get(origin.Handle)
+				require.NoError(t, err)
+				require.True(t, ansiMode.IsSet(gotOrigin.Options), "origin has the flag")
+			}
 		})
 	}
 }

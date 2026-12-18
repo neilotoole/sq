@@ -158,8 +158,9 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 // insertDestAndInputHandles returns the handle of the --insert destination
 // of ru.Cmd, and the handles of the sources that the query in ru.Args reads,
 // given the collection's active source (see ast.Inspector.FindInputHandles).
-// If --insert isn't set, or its value or the query doesn't parse, it returns
-// an empty destHandle: the caller reports those errors later.
+// The @active alias is resolved to the active source's handle. If --insert
+// isn't set, or its value or the query doesn't parse, it returns an empty
+// destHandle: the caller reports those errors later.
 func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []string) {
 	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
 		return "", nil
@@ -179,7 +180,21 @@ func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []s
 		return "", nil
 	}
 
-	return h, ast.NewInspector(a).FindInputHandles(ru.Config.Collection.ActiveHandle())
+	// Resolve each handle through the collection, so that the @active alias
+	// matches the source it names.
+	coll := ru.Config.Collection
+	resolve := func(handle string) string {
+		if src, err := coll.Get(handle); err == nil {
+			return src.Handle
+		}
+		return handle
+	}
+
+	inputHandles = ast.NewInspector(a).FindInputHandles(coll.ActiveHandle())
+	for i := range inputHandles {
+		inputHandles[i] = resolve(inputHandles[i])
+	}
+	return resolve(h), inputHandles
 }
 
 // execSQLInsert executes the SLQ and inserts resulting records
