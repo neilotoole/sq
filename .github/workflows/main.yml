@@ -39,9 +39,21 @@ permissions:
 
 jobs:
   test-nix:
+    # macOS runs as two shards, because it's the job an ordinary PR waits on
+    # longest; Linux finishes in about the same time unsplit. See
+    # scripts/go-test-shard.sh for how packages are split.
+    name: >-
+      ${{ matrix.shards > 1
+          && format('test-nix ({0} {1}/{2})', matrix.os, matrix.shard, matrix.shards)
+          || format('test-nix ({0})', matrix.os) }}
     strategy:
+      # Let the other shards finish, so one failure doesn't hide another.
+      fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        include:
+          - { os: ubuntu-24.04, shard: 1, shards: 1 }
+          - { os: macos-15, shard: 1, shards: 2 }
+          - { os: macos-15, shard: 2, shards: 2 }
 
     runs-on: ${{ matrix.os }}
 
@@ -93,6 +105,9 @@ jobs:
 
       - name: "Go tests"
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
         run: |
           # pipefail so a `go test` failure isn't masked by the `| tee` below.
           set -eo pipefail
@@ -104,8 +119,20 @@ jobs:
             test_args=(-short)
           fi
 
+          go list -tags '${{ env.BUILD_TAGS }}' ./... > "$RUNNER_TEMP/packages.txt"
+          bash scripts/go-test-shard.sh "$SHARD" "$SHARDS" < "$RUNNER_TEMP/packages.txt" > "$RUNNER_TEMP/shard.txt"
+          # A read loop, not mapfile: the macOS runner's bash may be 3.2.
+          pkgs=()
+          while IFS= read -r pkg; do pkgs+=("$pkg"); done < "$RUNNER_TEMP/shard.txt"
+          # With no package arguments, go test would test only the root package.
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "::error::Shard $SHARD of $SHARDS has no packages"
+            exit 1
+          fi
+          echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(wc -l < "$RUNNER_TEMP/packages.txt") packages"
+
           go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json \
-            "${test_args[@]}" ./... | tee gotest.out.json
+            "${test_args[@]}" "${pkgs[@]}" | tee gotest.out.json
 
       - name: "Test output"
         if: always()
@@ -121,7 +148,7 @@ jobs:
       # Go upgrade that raises Go's minimum fails here, not at release (#1435).
       # Last, and run even if the tests fail, so neither result hides the other.
       - name: Check minimum macOS version pin
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && matrix.shard == 1 }}
         run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
 
   test-race:
@@ -271,12 +298,10 @@ jobs:
     # pass -short: on Windows it cut the test step only from 6.0m to 5.7m
     # (measured on #1436).
     #
-    # The suite is split across three runners by package (see
-    # scripts/go-test-shard.sh). Unsplit, the job took 9 to 12.5 minutes, and
-    # about half of the test step was compiling and linking the test binaries:
-    # with no tests run, go test still took 310s (run 50322809596). Split, each
-    # shard takes 4.5 to 7 minutes; in run 50328269626 the test steps took
-    # 184s, 182s and 146s. publish and docker-publish wait for every shard.
+    # Three shards, because the full Windows suite is the slowest job: about
+    # 11 minutes unsplit, about 5 to 7 split. See scripts/go-test-shard.sh
+    # for how packages are split. publish and docker-publish wait for every
+    # shard.
     #
     # No custom job name: a skipped matrix job isn't expanded, so a name built
     # from matrix values would show up unrendered on every PR that skips it.

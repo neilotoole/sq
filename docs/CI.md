@@ -66,7 +66,7 @@ is advisory, since master has no required status checks (see [What gates what](#
 
 ```mermaid
 flowchart TD
-  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke"]
+  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke"]
   PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
@@ -181,8 +181,10 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
 
 - `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. It sets no
   `SQ_TEST_SRC__*` envar, so the external engines only run in
-  [DB integration](#db-integration). Output goes through `tparse`. The `macos-15` leg also checks
-  the [minimum macOS version](#minimum-macos-version) pin.
+  [DB integration](#db-integration). Output goes through `tparse`. macOS is the slower platform,
+  so it runs as two jobs, `test-nix (macos-15 1/2)` and `(2/2)`, each testing a share of the
+  packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks the
+  [minimum macOS version](#minimum-macos-version) pin.
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP fixtures are otherwise served from a
     local test server (`testh/fixtsrv`); the one test that uses a real remote host,
     `TestDownloader_liveNetwork`, skips via `tu.SkipNoNetwork` unless it's set. It's narrower
@@ -204,14 +206,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
   saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
-  The suite runs as three parallel jobs, `test-windows-full (1)` to `(3)`, each with a share of
-  the packages. [`scripts/go-test-shard.sh`](../scripts/go-test-shard.sh) gives the three slowest
-  packages (`libsq`, `cli` and `cli/diff`) a shard each, pins a few more to balance them, and
-  deals the rest round-robin, so a new package needs no listing. As one job it took 9 to 12.5
-  minutes. About half of its test step was compiling and linking the test binaries, and the split
-  spreads that work across the runners along with the tests. Split, each shard takes 4.5 to 7
-  minutes. To find a failing test, open the shard that failed; each shard's `Test output` step
-  lists only its own packages, and "Re-run failed jobs" reruns only the shards that failed.
+  It runs as three jobs, `test-windows-full (1)` to `(3)`; see
+  [Sharded test jobs](#sharded-test-jobs).
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
   the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
@@ -228,6 +224,24 @@ Pinned tool versions live in the `env:` block at the top of `main.yml`. It sets 
 also define `BUILD_TAGS`. Keep the SQLite tags in all five workflows, the `Makefile`, and the four
 per-platform GoReleaser configs in sync. The source installation instructions use `make install`,
 which takes its tags from the `Makefile`.
+
+### Sharded test jobs
+
+The slowest test jobs run as several parallel jobs, each testing a share of the packages:
+
+| Job                 | Shards | Job names                                  |
+| ------------------- | ------ | ------------------------------------------ |
+| `test-windows-full` | 3      | `test-windows-full (1)` to `(3)`           |
+| `test-nix` on macOS | 2      | `test-nix (macos-15 1/2)` and `(2/2)`      |
+| `test-nix` on Linux | 1      | `test-nix (ubuntu-24.04)`, the whole suite |
+
+[`scripts/go-test-shard.sh`](../scripts/go-test-shard.sh) decides which packages each shard tests,
+with the same rule for every platform; its header explains the rule. A new package needs no
+listing. To change a platform's shard count, edit its matrix in `main.yml`.
+
+When a shard fails, open that job: its `Test output` step lists only its own packages. "Re-run
+failed jobs" reruns only the shards that failed. Jobs that need a sharded job, such as `publish`,
+wait for every shard.
 
 ## DB integration
 
