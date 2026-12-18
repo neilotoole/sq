@@ -105,7 +105,8 @@ func checkInsertDestWritable(ru *run.Run) error {
 	if md := drvr.DriverMetadata(); !md.IsSQL {
 		return errz.Errorf(
 			"--%s: destination %s: document source driver {%s} is read-only and cannot be written to",
-			flag.Insert, destSrc.Handle, destSrc.Type)
+			flag.Insert, destSrc.Handle, destSrc.Type,
+		)
 	}
 	return drvr.DriverMetadata().CheckWritable(destSrc.Handle)
 }

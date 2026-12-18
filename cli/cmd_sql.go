@@ -326,7 +326,8 @@ func openDocumentCacheReadOnly(ctx context.Context, grip driver.Grip) (*sql.DB, 
 func errDocumentSourceReadOnly(src *source.Source, stmt string) error {
 	return errz.Errorf(
 		"sql: document source %s (%s) is read-only: only queries are supported; refusing statement %q",
-		src.Handle, src.Type, stmt)
+		src.Handle, src.Type, stmt,
+	)
 }
 
 // errDocumentSourceMultipleStatements returns the error for multi-statement
@@ -334,7 +335,8 @@ func errDocumentSourceReadOnly(src *source.Source, stmt string) error {
 func errDocumentSourceMultipleStatements(src *source.Source, stmt string) error {
 	return errz.Errorf(
 		"sql: document source %s (%s) is read-only: multiple statements are not supported; refusing %q",
-		src.Handle, src.Type, stmt)
+		src.Handle, src.Type, stmt,
+	)
 }
 
 // splitSQLStatements splits text into statements at top-level semicolons,
