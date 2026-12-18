@@ -103,6 +103,28 @@ make install     # build + install sq into the Go bin dir
 Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay out of the dev loop
 (`-short`) but still run in the nightly and release suites (see [`CI.md`](./CI.md)).
 
+### Working in many worktrees
+
+Unless a build uses `-trimpath`, Go's build cache key includes each package's directory. So each
+git worktree compiles and caches its own copy of `sq`'s packages, and with many worktrees (one per
+coding agent, say) the cache at `$(go env GOCACHE)` can grow to hundreds of GB. Go only evicts
+entries after 5 days without use. Set `-trimpath` in your Go environment and the worktrees share
+entries:
+
+```bash
+go env -w GOFLAGS=-trimpath
+```
+
+Stack traces, log source locations and testify error traces then show module paths such as
+`github.com/neilotoole/sq/cli/run.go` instead of absolute paths. Debuggers can't match breakpoints,
+which IDEs set by absolute path, to a `-trimpath` binary, so turn it off for debug builds. An empty
+`GOFLAGS` doesn't override `go env -w`; pass `-trimpath=false` instead:
+
+- **Delve:** `dlv debug --build-flags=-trimpath=false` (the same for `dlv test`).
+- **VS Code:** `"buildFlags": "-trimpath=false"` in the `launch.json` configuration.
+- **GoLand:** add `-trimpath=false` to **Go tool arguments** in the run configuration, or in the Go
+  Build and Go Test configuration templates so that new configurations get it.
+
 ### Checking `sq` on other platforms
 
 [`scripts/compat/`](../scripts/compat/README.md) has manual scripts for checking a built `sq`
