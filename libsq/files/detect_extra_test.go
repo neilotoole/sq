@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
 )
 
@@ -144,7 +145,7 @@ func TestFiles_DetectType_Undetectable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	fs := testh.New(t).Files()
 
-	typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), proj.Abs("libsq/files/testdata/undetectable.txt"))
+	typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), proj.Abs(fixt.UndetectablePath))
 	require.Error(t, err)
 	require.Equal(t, drivertype.None, typ)
 }
@@ -155,7 +156,7 @@ func TestFiles_DetectStdinType_Undetectable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	fs := testh.New(t).Files()
 
-	f, err := os.Open(proj.Abs("libsq/files/testdata/undetectable.txt"))
+	f, err := os.Open(proj.Abs(fixt.UndetectablePath))
 	require.NoError(t, err)
 	require.NoError(t, fs.AddStdin(ctx, f)) // AddStdin closes f
 

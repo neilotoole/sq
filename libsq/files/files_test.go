@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -48,7 +49,7 @@ func TestFiles_DetectType(t *testing.T) {
 		{loc: proj.Abs("drivers/json/testdata/actor.json"), wantType: drivertype.JSON},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsona"), wantType: drivertype.JSONA},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsonl"), wantType: drivertype.JSONL},
-		{loc: proj.Abs("libsq/files/testdata/undetectable.txt"), wantType: drivertype.None, wantErr: true},
+		{loc: proj.Abs(fixt.UndetectablePath), wantType: drivertype.None, wantErr: true},
 	}
 
 	for _, tc := range testCases {
