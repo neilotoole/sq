@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/userdriver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -1588,6 +1589,30 @@ func TestSQL_DocumentSource_MultiStatementRejected(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestCmdSQL_Insert_FlagsNotAppliedToDest verifies that sq sql applies
+// option flags to the source it queries, but not to the --insert
+// destination (gh1811). See TestCmdSLQ_Insert_FlagsNotAppliedToDest.
+func TestCmdSQL_Insert_FlagsNotAppliedToDest(t *testing.T) {
+	t.Parallel()
+
+	ansiMode := databricks.OptAnsiMode
+	th := testh.New(t)
+	origin, dest := th.Source(sakila.SL3), th.Source(sakila.Duck)
+	destTbl := stringz.UniqSuffix("copy")
+
+	tr := testrun.New(th.Context, t, nil).Add(*origin, *dest).Hush()
+	require.NoError(t, tr.Exec("sql", "--src", origin.Handle, "--"+ansiMode.Flag().Name+"=false",
+		"--insert="+dest.Handle+"."+destTbl, "SELECT actor_id FROM actor LIMIT 1"))
+
+	coll := tr.Run.Config.Collection
+	gotOrigin, err := coll.Get(origin.Handle)
+	require.NoError(t, err)
+	gotDest, err := coll.Get(dest.Handle)
+	require.NoError(t, err)
+	require.True(t, ansiMode.IsSet(gotOrigin.Options), "origin has the flag")
+	require.False(t, ansiMode.IsSet(gotDest.Options), "dest has the flag")
 }
 
 // TestInsertDocumentDestRejected verifies that a document source can't be
