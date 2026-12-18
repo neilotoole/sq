@@ -226,7 +226,7 @@ jobs:
     # Decides which jobs a PR runs. code is false when the PR touches only
     # Markdown, sq.json (the Scoop manifest, which the release updates) or
     # site/, and then lint, test-nix and test-windows-smoke skip.
-    # site/static/testdata/ counts as code: a Go test reads it.
+    # Files that tests read count as code; see the step below.
     #
     # windows_full decides whether a PR runs test-windows-full. It does when
     # the PR touches code where Windows-only bugs have slipped past the smoke
@@ -263,14 +263,18 @@ jobs:
 
           # --no-renames lists both sides of a rename, so moving code into
           # site/ or to a .md name still counts as a code change.
-          # core.quotePath=false keeps non-ASCII paths unquoted for the greps.
+          # core.quotePath=false keeps non-ASCII paths unquoted for the
+          # matching below.
           changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          # Everything except Markdown, sq.json and site/, but keeping
-          # site/static/testdata/, which test/fixtures checks against the
-          # canonical fixtures. windows_full is computed from this too, so a
-          # README under drivers/ doesn't run the full Windows suite.
-          code_changed="$(awk '/^site\/static\/testdata\// || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
+          # Everything except Markdown, sq.json and site/, but keeping files
+          # that tests read: anything under a testdata/ directory (fixtures,
+          # including the published copies in site/static/testdata/, and
+          # golden Markdown such as the release notes), and the root
+          # README.md, which the file type detection tests use as an
+          # undetectable input. windows_full is computed from this too, so a
+          # README.md under drivers/ doesn't run the full Windows suite.
+          code_changed="$(awk '/(^|\/)testdata\// || /^README\.md$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
           if [ -z "$changed" ] || [ -n "$code_changed" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else

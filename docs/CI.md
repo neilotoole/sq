@@ -69,7 +69,7 @@ required check is Main Pipeline's `ci-ok`; every other workflow is advisory (see
 ```mermaid
 flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke → ci-ok"]
-  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete* or main.yml"| twf["Main Pipeline<br/>test-windows-full"]
+  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete* or main.yml (not Markdown)"| twf["Main Pipeline<br/>test-windows-full"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
@@ -83,9 +83,10 @@ flowchart TD
 
 On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
 `site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
-exception is `site/static/testdata/`, which a Go test checks against the canonical fixtures. Those
-PRs still get Format, which runs on every Markdown, Go, JSON, YAML, TOML, SCSS, CSS and JS
-change, and `site/**` changes get Site CI and CodeQL site.
+exceptions are files that tests read: anything under a `testdata/` directory, including the
+published fixture copies in `site/static/testdata/`, and the root `README.md`, which the file type
+detection tests use as input. Docs-only PRs still get Format, which runs on every Markdown, Go,
+JSON, YAML, TOML, SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
 
 Pushing again to a PR cancels its in-flight Main Pipeline and `db-pr.yml` runs. Master merges and
 release tags always run to completion. On master the concurrency group is keyed on the commit, not
@@ -200,15 +201,16 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   and the external engines' tests don't use `-race`.
 - `changes`: runs first on every event. On a PR it diffs against the base and sets two
   outputs: whether the PR touches anything besides Markdown, `sq.json` and `site/**`, apart from
-  `site/static/testdata/` (if not, `lint`, `test-nix` and `test-windows-smoke` skip), and whether
+  the files tests read (if not, `lint`, `test-nix` and `test-windows-smoke` skip), and whether
   it runs `test-windows-full`.
 - `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
   touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
-  (`cli/complete*`) or `main.yml`. File handling is where Windows-only bugs have slipped past the
-  smoke suite ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the
-  file-locking tests, and path completion depends on the path separator
+  (`cli/complete*`) or `main.yml`, Markdown aside (except under `testdata/`). File handling is where
+  Windows-only bugs have slipped past the smoke suite
+  ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the file-locking tests,
+  and path completion depends on the path separator
   ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
   saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
