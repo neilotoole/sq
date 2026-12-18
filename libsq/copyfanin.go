@@ -7,6 +7,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -145,10 +146,16 @@ func runCopyFanIn(ctx context.Context, readers []func(context.Context) error,
 // newJoinDestTableHook returns a DBWriter pre-write hook that creates the join
 // DB destination table destTbl from the incoming source record metadata. It is
 // shared by the fan-in writer and execCopyTable so the two copy paths create
-// join dest tables identically.
-func newJoinDestTableHook(destTbl tablefq.T) DBWriterPreWriteHook {
+// join dest tables identically. The optional kinds argument allows the fan-in
+// path to use the snapshot captured before row conversion can infer unknown
+// kinds.
+func newJoinDestTableHook(destTbl tablefq.T, kinds ...[]kind.Kind) DBWriterPreWriteHook {
 	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
-		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), recMeta.Kinds())
+		destKinds := recMeta.Kinds()
+		if len(kinds) > 0 {
+			destKinds = kinds[0]
+		}
+		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), destKinds)
 		if err := destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef); err != nil {
 			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
 		}
@@ -203,6 +210,10 @@ type copyBuffer struct {
 	// meta is the source record metadata, set in Open before metaReady closes.
 	meta record.Meta
 
+	// metaKinds is a snapshot of the field kinds captured in Open, before row
+	// conversion can infer kinds for fields whose source type is unknown.
+	metaKinds []kind.Kind
+
 	// bufSize is the capacity applied to recCh when Open allocates it.
 	bufSize int
 }
@@ -223,6 +234,7 @@ func (b *copyBuffer) Open(_ context.Context, cancelFn context.CancelFunc, recMet
 ) {
 	b.recCh = make(chan record.Record, b.bufSize)
 	b.meta = recMeta
+	b.metaKinds = recMeta.Kinds()
 	b.cancelFn = cancelFn
 	close(b.metaReady)
 	return b.recCh, b.errCh, nil
@@ -309,7 +321,7 @@ func writeCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) er
 	// fast (low-latency) sources, for a negligible memory saving.
 	bufSize := tuning.OptRecBufSize.Get(task.toGrip.Source().Options)
 	inserter := NewDBWriter("Copy records", task.toGrip, task.toTbl.Table, bufSize,
-		newJoinDestTableHook(task.toTbl))
+		newJoinDestTableHook(task.toTbl, buf.metaKinds))
 
 	// wCancel drives a rollback of the inserter's tx: DBWriter watches its ctx
 	// and rolls back when it's canceled.

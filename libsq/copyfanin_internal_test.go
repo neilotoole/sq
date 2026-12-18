@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 )
 
 // TestRunCopyFanIn_concurrentReadsSerialWrites verifies the core fan-in
@@ -184,4 +186,26 @@ func TestGroupTaskIndicesBySource(t *testing.T) {
 			require.Equal(t, tc.want, groupTaskIndicesBySource(tc.handles))
 		})
 	}
+}
+
+// TestCopyBuffer_OpenSnapshotsMetaKinds verifies that the kinds used to create
+// the destination table do not change when row conversion infers an unknown
+// source column's kind after Open.
+func TestCopyBuffer_OpenSnapshotsMetaKinds(t *testing.T) {
+	meta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{
+			Name: "x",
+			Kind: kind.Unknown,
+		}, ""),
+	}
+	buf := newCopyBuffer(1)
+	_, _, err := buf.Open(context.Background(), func() {}, meta)
+	require.NoError(t, err)
+
+	// Simulate row conversion inferring the kind of an untyped column.
+	record.SetKindIfUnknown(meta, 0, kind.Int)
+	require.Equal(t, []kind.Kind{kind.Int}, meta.Kinds())
+
+	// The table-creation hook receives this snapshot, not meta.Kinds().
+	require.Equal(t, []kind.Kind{kind.Unknown}, buf.metaKinds)
 }
