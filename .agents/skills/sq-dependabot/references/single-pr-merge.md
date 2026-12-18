@@ -51,4 +51,4 @@ CONFIRM_MERGE=1 PR=<n> MESSAGE="dependabot <package>" \
   placeholders.
 - **Merge blocked by review or permissions:** stop and report. A Dependabot PR
   can be approved by the maintainer. Use `--admin` only when the user asks and
-  the required checks are green.
+  the PR's checks are green, not only the required `ci-ok`.

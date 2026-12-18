@@ -2,7 +2,7 @@
 
 What runs on a PR that touches `site/`, and how to read the results.
 
-## Site CI (must pass)
+## Site CI (must pass, though not a required check)
 
 Workflow: [`.github/workflows/site-ci.yml`](../../../../.github/workflows/site-ci.yml),
 one `build` job. Locally, from `site/`:
@@ -19,6 +19,9 @@ root (dprint and Biome) and run in the separate
 that is what the deploy preview (Layer A) is for.
 
 ### Stable vs full link crawl
+
+Site CI is advisory to GitHub: only `ci-ok` is a required check, so GitHub allows
+the merge with Site CI red. Don't merge a site bump unless the internal links pass.
 
 | Step                | Command                    | Must pass before merge? |
 | ------------------- | -------------------------- | ----------------------- |

@@ -187,9 +187,9 @@ repo in Netlify if needed, and confirm deploy previews and the
 resolve.
 
 **Branch protection:** Site CI is advisory: don't merge a `site/` PR with it red, but
-don't make it a required check. It runs only on PRs that touch `site/**`, so as a required
-check it would block every other PR. The only required check is Main Pipeline's `ci-ok`;
-see [What gates what](../docs/CI.md#what-gates-what).
+don't make it a required check. It runs only on PRs that touch `site/**` or the site
+workflows, so as a required check it would block every other PR. The only required check
+is Main Pipeline's `ci-ok`; see [What gates what](../docs/CI.md#what-gates-what).
 
 ### Build-time data & nightly refresh
 

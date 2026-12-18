@@ -203,8 +203,9 @@ status first. Server-backed driver tests skip silently without their `SQ_TEST_SR
 
 A pull request runs the fast loop: `lint`, `test-nix` with `-short` on Linux and macOS,
 `test-windows-smoke`, `format`, dependency review, plus the touched driver's bookend legs. On a PR
-that touches only Markdown, `sq.json` or `site/`, `main.yml`'s `changes` job skips `lint` and the Go
-jobs, and `ci-ok` is green with no Go job run. These do **not** run on most PRs:
+that touches only Markdown, `sq.json` or `site/` (apart from anything under `testdata/` and the
+site's shell scripts), `main.yml`'s `changes` job skips `lint` and the Go jobs, and `ci-ok` is green
+with no Go job run. These do **not** run on most PRs:
 
 - `test-windows-full`, the full Windows suite, which is where most of this repo's flakes appear. It
   runs on a PR only when the PR touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`,
