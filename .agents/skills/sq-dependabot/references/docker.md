@@ -74,22 +74,9 @@ docker build -t sq-site-check site
 The published slim and full variants of `neilotoole/sq`. The Alpine base
 uses a minor-version tag, so Dependabot proposes the next branch.
 
-Release jobs build the images from the Linux release binary. Before rolling up
-an Alpine bump, build both targets locally with the new base and test the
-vendored `yq` APK and the Microsoft SQL Server tools. Set `arch` to `amd64` or
-`arm64` and `sq_binary` to a matching Linux release binary.
-
-```bash
-context="$(mktemp -d)"
-mkdir -p "$context/linux/$arch" "$context/packages"
-cp "$sq_binary" "$context/linux/$arch/sq"
-cp -R packages/docker "$context/packages/"
-for variant in slim full; do
-  docker build --platform "linux/$arch" --target "$variant" \
-    -t "sq-alpine-check:$variant" -f packages/docker/alpine.Dockerfile "$context"
-  docker run --rm --platform "linux/$arch" "sq-alpine-check:$variant" yq --version
-done
-docker run --rm --platform "linux/$arch" sq-alpine-check:full sqlcmd '-?'
-```
-
-Check both architectures. Record the result in the PR body. A failure means hold.
+The [Docker Smoke](../../../../.github/workflows/docker-smoke.yml) workflow
+runs on any PR that touches `packages/docker/**`. It builds both variants for
+amd64 and arm64 from `sq` built at the PR merge commit, then checks the vendored
+`yq` APK, `sqlite3`, the full image's clients (including the Microsoft SQL
+Server tools) and the DuckDB version check. Docker Smoke green on all its jobs
+is the proof. A failure means hold.

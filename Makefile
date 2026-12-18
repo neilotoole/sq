@@ -240,6 +240,8 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/docker-publish.sh \
 		scripts/docker-publish_test.sh \
 		scripts/docker-sbom_test.sh \
+		scripts/docker-smoke-build.sh \
+		scripts/docker-smoke-test.sh \
 		scripts/fmt-go-imports.sh \
 		scripts/fuzz.sh \
 		scripts/publish-clickhouse-source.sh \
