@@ -2,6 +2,15 @@
 
 ## Before starting work on a PR
 
+### Concurrent pull requests
+
+Until you've had three PRs merged into `sq`, you can have **up to three PRs open at a time**,
+including drafts. GitHub lifts the limit automatically after your third merge. Contributors
+with write access are exempt.
+
+This gives maintainers time to review your work and lets you apply feedback to later PRs.
+If you're planning a series of related changes, please discuss it with a maintainer first.
+
 ### Check for work in progress
 
 A recent merge may already solve the problem. If someone else is working on a similar
@@ -82,7 +91,7 @@ Describe what the whole PR accomplishes so readers can understand it without ope
 - `Fix integer precision loss when reading JSON files`
 - `Add support for SQLite vector columns`
 - `Use 1-based column positions for SQLite and rqlite`
-- `Document how to configure PostgreSQL connections`
+- `Document how to configure Postgres connections`
 
 Avoid generic titles such as `Bug fix`, `Update documentation` or `Fix #1234`.
 Put issue references in the [PR description](#pr-description).

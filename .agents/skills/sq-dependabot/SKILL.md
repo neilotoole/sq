@@ -3,7 +3,7 @@ name: sq-dependabot
 description: >-
   Use when handling Dependabot pull requests on neilotoole/sq in any ecosystem:
   Go modules (go.mod, tools/*), Bun (repo root or site/bun.lock), Dockerfiles
-  (.devcontainer, packages/docker) or GitHub Actions pins. Use for clearing the
+  (.devcontainer, site, packages/docker) or GitHub Actions pins. Use for clearing the
   weekly batch of dependency PRs, rolling bumps into one PR, or triaging a
   single failing Dependabot PR or Netlify deploy preview.
 license: MIT
@@ -50,14 +50,14 @@ Classify by `headRefName`, never by title. A title such as "bump
 golangci-lint-action" matches a `go` filter but is an Actions PR. Check the
 prefixes in this order, because the first two overlap the ones after them:
 
-| Branch prefix                  | Ecosystem                           | Reference                             |
-| ------------------------------ | ----------------------------------- | ------------------------------------- |
-| `dependabot/go_modules/tools/` | Go tool module (`tools/<name>`)     | [gomod.md](references/gomod.md)       |
-| `dependabot/bun/site/`         | sq.io site (`site/bun.lock`)        | [site.md](references/site.md)         |
-| `dependabot/go_modules/`       | Go, the `sq` module (`go.mod`)      | [gomod.md](references/gomod.md)       |
-| `dependabot/bun/`              | Root dev tooling (dprint, Biome)    | [bun-root.md](references/bun-root.md) |
-| `dependabot/docker/`           | Dev container, published `sq` image | [docker.md](references/docker.md)     |
-| `dependabot/github_actions/`   | Workflow `uses:` pins               | [actions.md](references/actions.md)   |
+| Branch prefix                  | Ecosystem                                 | Reference                             |
+| ------------------------------ | ----------------------------------------- | ------------------------------------- |
+| `dependabot/go_modules/tools/` | Go tool module (`tools/<name>`)           | [gomod.md](references/gomod.md)       |
+| `dependabot/bun/site/`         | sq.io site (`site/bun.lock`)              | [site.md](references/site.md)         |
+| `dependabot/go_modules/`       | Go, the `sq` module (`go.mod`)            | [gomod.md](references/gomod.md)       |
+| `dependabot/bun/`              | Root dev tooling (dprint, Biome)          | [bun-root.md](references/bun-root.md) |
+| `dependabot/docker/`           | Dev container, site, published `sq` image | [docker.md](references/docker.md)     |
+| `dependabot/github_actions/`   | Workflow `uses:` pins                     | [actions.md](references/actions.md)   |
 
 For each PR, read its ecosystem reference and record the version change, the
 bump type (patch, minor, major), and the risk level the reference gives.
@@ -92,8 +92,8 @@ same lockfile from a different base.
 | Go, tool  | `cd tools/<name> && go get <module>@<version> && go mod tidy`                                                                                                                                                             |
 | Bun, site | If Dependabot changed the `package.json` specifier, set the same one, then `cd site && bun install`. If it changed only `bun.lock`, run `cd site && bun update <package>`; a plain `bun install` keeps the locked version |
 | Bun, root | Same, at the repo root                                                                                                                                                                                                    |
-| Docker    | Edit the `FROM` tag                                                                                                                                                                                                       |
-| Actions   | Copy the new `uses:` ref (a tag, or a SHA plus its `# vX` comment) from the Dependabot diff to every place the action is used                                                                                             |
+| Docker    | Copy the whole `FROM` ref (`tag@sha256:...`) from the Dependabot diff; a new tag with the old digest still builds the old image                                                                                           |
+| Actions   | Copy the new `uses:` ref (a SHA plus its `# vX` comment) from the Dependabot diff to every place the action is used                                                                                                       |
 
 Before any `bun install`, check that `bun --version` equals `BUN_VERSION` in
 [`site/netlify.toml`](../../../site/netlify.toml). Another Bun version rewrites
@@ -220,7 +220,7 @@ whole sequence. Another PR on the same lockfile then needs
 
 - [gomod.md](references/gomod.md): Go modules, tool modules, DB driver dispatch
 - [bun-root.md](references/bun-root.md): root dev tooling (dprint, Biome)
-- [docker.md](references/docker.md): dev container and published image bases
+- [docker.md](references/docker.md): dev container, site and published image bases
 - [actions.md](references/actions.md): GitHub Actions pins
 - [site.md](references/site.md): sq.io site entry point (Netlify Layers A and B)
 - [site-risk-tiers.md](references/site-risk-tiers.md),

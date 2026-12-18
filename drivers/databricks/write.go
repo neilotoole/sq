@@ -344,6 +344,9 @@ func planFor(cols []destCol) (bindPlan, error) {
 // A string for a DATE, TIME or timestamp column goes as is, for the server to
 // parse. A type not listed, such as one the driver doesn't know, gets ?,
 // with the value as is.
+// See the [Databricks type rules] for how the server coerces values.
+//
+// [Databricks type rules]: https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-datatype-rules
 func bindFor(col destCol) (colBind, error) {
 	base := baseTypeName(col.FullType)
 	switch base {

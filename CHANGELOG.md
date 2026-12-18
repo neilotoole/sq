@@ -21,11 +21,12 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 >
 > This release is part of a longer-term effort to [improve how `sq` translates SLQ into SQL][#1622], with a focus on correctness and performance. Further changes are likely over the next several releases. Even if your SLQ queries remain unchanged, the generated SQL may change, potentially affecting both query results and performance.
 >
-> **Before upgrading**, review the breaking changes below, particularly if you use `sq` in scripts or other tools. Use [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) to compare the generated SQL across versions, and verify that your queries produce the expected results. For performance-sensitive workflows, benchmark representative queries against your own data.
+> **Before upgrading**, review the breaking changes below, particularly if you use `sq` in scripts or other tools. Use [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) to compare the generated SQL across versions, and verify that your queries produce the expected results. For performance-sensitive workflows, benchmark representative queries against your own data. If you query files, also check that inferred column types and converted values are what you expect.
 
 ### Added
 
-- 🐥 **[Databricks SQL](https://sq.io/docs/drivers/databricks) driver** ([#698]). The beta driver connects to a warehouse with a personal access token. You can query, join, inspect, diff and export data, manage tables and run SQL with [`sq sql`](https://sq.io/docs/cmd/sql).
+- 🐥 **[Databricks](https://sq.io/docs/drivers/databricks) driver** ([#698], [#1982]). The beta driver connects to a warehouse with a personal access token. You can query, join, inspect, diff and export data, manage tables and run SQL with [`sq sql`](https://sq.io/docs/cmd/sql).
+  - `sq inspect` reports `Databricks` followed by the warehouse version in `db_product`.
   - [`--insert`](https://sq.io/docs/output#insert) keeps rows written before a failure and reports how many it wrote. Writes to `ARRAY`, `MAP`, `STRUCT`, `VARIANT`, `GEOMETRY` and `GEOGRAPHY` columns aren't supported yet.
 - **[UUID columns](https://sq.io/docs/detect#uuid-detection)** ([#1483], [#1388]). `sq` detects UUIDs in CSV, TSV, JSON and Excel files and stores them in lowercase. New tables use native UUID types on Postgres, SQL Server, DuckDB and ClickHouse. SQL Server and DuckDB UUIDs now read back as canonical text.
   - ☢️ [`sq inspect`](https://sq.io/docs/inspect) and JSON output can now report `kind` as `uuid` where they reported `text` or `unknown`. Check scripts that read this field. Copying invalid UUIDs from a [SQLite](https://sq.io/docs/drivers/sqlite#uuid) or rqlite column declared `UUID` to a new table with a native UUID column can now fail.
@@ -41,35 +42,40 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 - ☢️ **SLQ syntax** ([#1497], [#1540], [#1584]). SLQ rejects extra tokens and second statements.
   - Omit spaces around selector dots and alias colons, and before sort direction suffixes. Write `@sakila.actor`, `.actor.first_name:name` and `order_by(.actor_id-)`. Start a `#` comment on a new line or after whitespace.
   - Only `count` accepts `*` among built-ins. Write `rownum()`, `schema()` and `catalog()`.
-- ☢️ **Sources and schemas** ([#1701], [#1748], [#1777], [#1803]). In an [SLQ join](https://sq.io/docs/query#cross-source-joins), tables without a handle now come from the leftmost table's source. To join another source, specify its handle. For example, use `@stdin.data` to join piped data.
-  - [`--src.schema`](https://sq.io/docs/source#source-override) applies to the source the query reads when it skips the active source. Ambiguous overrides fail. Supply a single schema without spaces around the dot, as in `--src.schema sakila.public`. Drivers without catalog support ignore the configured catalog. On ClickHouse, use `--src.schema` to select a database.
-- **[`sq diff --data`](https://sq.io/docs/diff#row-matching)** ([#947], [#1598], [#1847]) matches rows by primary key when both tables have a non-nullable integer primary key. One inserted row now shows as a single addition. The output says when rows are compared by position or `--stop` cuts the diff short. Times include fractional seconds by default.
+- ☢️ **Sources and schemas** ([#1701], [#1748], [#1777], [#1803]). In an [SLQ join](https://sq.io/docs/query#cross-source-joins), tables without a handle now come from the leftmost table's source instead of the active source. To read from the active source, specify its handle explicitly. For example, use `@stdin.data` to join piped data.
+  - [`--src.schema`](https://sq.io/docs/source#source-override) applies to the source the query reads when it skips the active source. Ambiguous overrides fail. Specify only one schema. To include a catalog, omit spaces around the dot, as in `--src.schema sakila.public`. Drivers without catalog support ignore the configured catalog. On ClickHouse, use `--src.schema` to select a database.
+- ☢️ **`sq diff` results and exit status** ([#1854]). `sq diff` now exits `2` for usage errors that previously returned `1`. Scripts should treat `0` as a match, `1` as differences and `2` as an error. (🫡: [@PohpeDJH](https://github.com/PohpeDJH))
+  - [`sq diff --data`](https://sq.io/docs/diff#row-matching) can now match rows by key when both tables have the same primary-key column names and every key column is a non-nullable integer ([#947], [#1598], [#1847]). With key matching, one inserted row shows as a single addition. Otherwise, `sq` compares rows by position and says so in the output. It also reports when `--stop` cuts the diff short. Times include fractional seconds by default.
   - Positional comparisons use a repeatable order on Postgres and ClickHouse. This can require a large sort on ClickHouse. The default limit is 16 tables at a time, adjustable with [`tuning.errgroup-limit`](https://sq.io/docs/config#tuningerrgroup-limit) ([#1586], [#1610]).
 - ☢️ **File ingestion** ([#1415], [#1481], [#1483], [#1485], [#1764]). `sq` re-ingests cached document sources on first use after upgrade, reusing cached downloads. It detects piped TSV more reliably and preserves large JSON integers in integer columns.
   - Columns can change type when later values don't fit the sampled type. Mixed date formats, non-finite numbers such as `NaN` and numbers with digit separators can produce text columns.
   - JSON and JSONL now convert dates, times and booleans as other formats do. For example, `2:30 PM` becomes `14:30:00`. Earlier values keep their converted form if a column later becomes text. Increase [`ingest.sample-size`](https://sq.io/docs/config#ingestsample-size) to include more values in type detection.
   - 🫡: [@lee3Q](https://github.com/lee3Q), [@emreocell](https://github.com/emreocell), [@JuanMCanchala](https://github.com/JuanMCanchala)
 - ☢️ **`sq inspect` column metadata** ([#947], [#1483], [#1520], [#1570]). Column `position` now starts at 1 on SQLite, rqlite and document sources, matching the other drivers. SQLite and rqlite report rowid aliases as non-nullable. Inspection took about a tenth as long on a 512-table database.
+  - To reduce line wrapping, `sq inspect -v` now uses `UNIQUE` instead of `UNIQUE CONSTRAINTS` in text output ([#1984]).
+- ☢️ **[`sq driver ls`](https://sq.io/docs/cmd/driver-ls)** ([#1980]). Text output now shows only `DRIVER` and `DESCRIPTION` by default. Use `--verbose` for the full table.
 - **Failed inserts** ([#698], [#1505], [#1841]). On ClickHouse and rqlite, `--insert` reports how many rows were written before a failure, any unconfirmed batch and whether it may have created the table. Written rows remain in place. Database errors appear once, without waiting for the next source row.
 - ☢️ **Config and cache locking** ([#1686], [#1691], [#1706], [#1789]). The config and ingest cache now require OS file locking. If you see `file locking not supported`, move them to a filesystem with lock support. [`sq cache clear`](https://sq.io/docs/cmd/cache-clear) waits up to [`cache.lock.timeout`](https://sq.io/docs/config#cachelocktimeout) in total for busy caches. Concurrent queries of the same remote source share downloads. `sq` also removes empty cache directories after a version check.
 - ☢️ **SQLite database creation** ([#1560], [#1599]). Read-only commands now fail if the database file is missing. This includes the schema check for `--src.schema`, even on a write. Create the file first with [`sq add`](https://sq.io/docs/cmd/add). A query that fails before returning its first row no longer creates a separate SQLite or DuckDB destination file with `--insert`.
 - **Errors and cancellation** ([#1636], [#1643], [#1830]). Text output shows the first SLQ syntax error by default. JSON still lists them all. Each process uses its own temporary directory. SIGTERM now cancels the command, cleans up temporary files and exits 1, like Ctrl-C.
-  - Fixed cleanup after failed cross-source joins on Windows and failed or canceled Excel imports ([#1463], [#1506]). Closing a pipe early, as with `head`, still exits 141 and now cleans up temporary files.
+  - Fixed cleanup after failed cross-source joins on Windows and failed or canceled Excel imports ([#1463], [#1506]). Closing a pipe early, as with `head`, now cleans up temporary files without changing `sq`'s exit status.
+- ☢️ **[Docker images](https://sq.io/docs/install#docker)** ([#1986], [#1987]). The `:latest` and version tags (e.g. `:v0.57.0`) now pull the **slim** image. Both slim and full images include all `sq` drivers, `jq`, `yq` and `sqlite3`.
+  - If you rely on Vim, `psql`, the MySQL/MariaDB client, `sqlcmd` or `bcp`, switch to the **full** image (`:full` or `:v0.57.0-full`). It also includes new DuckDB, ClickHouse and Databricks clients.
+  - Both variants use Alpine 3.24 and are available on Docker Hub and GHCR. Per-architecture tags are gone.
+  - The MariaDB client now supports MySQL 8 and later. It requires TLS and verifies server certificates by default.
 - **Installation and distribution** ([#1442], [#1446], [#1457], [#1459]).
   - [`sq.io/install.sh`](https://sq.io/docs/install#quick-install) now serves the latest release's installer. Fixed package selection and signature checks on Linux and made Nix installs persistent ([#1444]).
   - On [Windows](https://sq.io/docs/install#windows), switch from the deprecated `neilotoole/sq` Scoop bucket with `scoop uninstall sq`, `scoop bucket rm sq`, then `scoop install sq`.
-  - Pull the [container image](https://github.com/neilotoole/sq/pkgs/container/sq) with `:vX.Y.Z` or `:latest`. Per-architecture tags are gone. The image uses Alpine 3.24 and newer database clients. The MariaDB client can now connect to MySQL 8 and later. It requires TLS and verifies server certificates by default.
   - ☢️ `make build` and `make install` now build SQLite without ICU, matching the release binaries. `upper()`, `lower()` and `LIKE` handle ASCII case only. `REGEXP` is unavailable ([#1518]).
   - Fixed builds with older Xcode or without Git tags, and hostname resolution in [Homebrew builds](https://github.com/Homebrew/homebrew-core/pull/332313) on macOS and Linux ([#1500], [#1503], [#1507]).
 
 ### Fixed
 
-- **Credential exposure** ([#1537], [#1561], [#1816], [#1859], [#1963]). Fixed leaks of passwords and tokens in `sq add`, [`sq ls`](https://sq.io/docs/cmd/ls), `sq diff --overview`, connection errors and debug logs, including malformed URLs and quoted connection strings.
-  - `SQ_LOG_LEVEL` now takes effect ([#1740]). [Logs](https://sq.io/docs/config#logging) no longer record full command lines, keyring values, SQL from `sq db exec`, rendered SQL containing `--arg` values, signed download URLs or cookies ([#1561], [#1790], [#1791]). (🫡: [@iefken](https://github.com/iefken))
 - **SLQ expressions and functions** ([#1530], [#1579], [#1647], [#1654], [#1659], [#1685]). Fixed missing rows in comparisons with `null`, incorrect grouping of logical, arithmetic and bitwise expressions, and subtraction of negative numbers. Restored `count_unique`.
-  - Fixed quoting of names, strings and [`--arg`](https://sq.io/docs/query#predefined-variables) values ([#1487], [#1860], [#1913]). On MySQL, a `JSON_VALUE()` path containing a backslash can now fail with `NO_BACKSLASH_ESCAPES` ([#1915]).
+  - Fixed quoting of names, strings and [`--arg`](https://sq.io/docs/query#predefined-variables) values ([#1487], [#1860], [#1913]).
+  - **Known limitation**. On MySQL, `JSON_VALUE()` can fail with error `1064` if the path contains a backslash ([#1915]).
   - MySQL and MariaDB now reject `rownum()` in a join condition ([#1918]).
-- **`sq diff` results and exit status** ([#1498], [#1563], [#1568], [#1586], [#1602], [#1854]). Fixed cases where a failed read looked like a missing table, a difference or a match. Exit status is 0 for a match, 1 for differences and 2 for errors, including usage errors. (🫡: [@PohpeDJH](https://github.com/PohpeDJH))
+- **`sq diff` results** ([#1498], [#1563], [#1568], [#1586], [#1602]). Fixed cases where a failed read looked like a missing table, a difference or a match.
   - Fixed missed changes after time or decimal columns, changes in UTC offsets, false differences for `NaN` and inconsistent results across output formats ([#1775], [#1843], [#1847]).
   - Fixed hangs with missing tables or limited connections. Comparing two existing tables on one SQL source requires at least two connections ([#947], [#1610]).
 - **Schema inspection** ([#1018], [#1514], [#1534], [#1758], [#1795], [#1805], [#1815]). Fixed hangs with `conn.max-open=1` and failures when tables changed during inspection. SQLite and rqlite no longer omit user tables such as `SQLiteInfo`. Oracle now reports the database name as the catalog in `sq inspect --catalogs` and `--schemata` ([#1736]).
@@ -82,7 +88,14 @@ For several people, list their linked handles after `🫡:` in the entry's last 
   - Fixed parsing of empty queries and source handles. Syntax errors now pinpoint invalid characters, align with tabs and wide text, and display control characters as symbols ([#1542], [#1544], [#1560], [#1601], [#1648]).
 - **Output** ([#1699], [#1702], [#1703], [#1785]). [Markdown](https://sq.io/docs/output#markdown) and HTML now show `NULL` as an empty cell. Markdown escapes backslashes, brackets and backticks. Fixed broken tables, code blocks, links and unintended GitHub mentions in `sq inspect --markdown`. (🫡: [@pfalor](https://github.com/pfalor))
   - Text and YAML no longer show midnight or `0001-01-01` as `NULL`. Some invalid dates also display as `0001-01-01` ([#1825], [#1826], [#1832]). YAML preserves control characters. JSON writes invalid UTF-8 as `�` ([#1365], [#1904]).
+  - Text tables no longer pad blank cells at the end of a line, even when a value spans multiple lines ([#1985]).
   - Text tables now allow two columns for symbols with an emoji variation selector. This improves alignment in iTerm2 and Ghostty but can shift columns in terminals that draw them one column wide ([#1956]). Output write errors now cause the command to fail ([#1830]).
+
+### Security
+
+- **Credential exposure** ([#1537], [#1561], [#1816], [#1859], [#1963]). Fixed leaks of passwords and tokens in `sq add`, [`sq ls`](https://sq.io/docs/cmd/ls), `sq diff --overview`, connection errors and debug logs, including malformed URLs and quoted connection strings.
+  - `SQ_LOG_LEVEL` now takes effect ([#1740]). [Logs](https://sq.io/docs/config#logging) no longer record full command lines, keyring values, SQL from `sq db exec`, rendered SQL containing `--arg` values, signed download URLs or cookies ([#1561], [#1790], [#1791]). (🫡: [@iefken](https://github.com/iefken))
+- **Go dependencies** ([#1995]). Release binaries include security fixes from Go 1.27.5 and `golang.org/x/net` v0.64.0.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2048,6 +2061,13 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1956]: https://github.com/neilotoole/sq/issues/1956
 [#1963]: https://github.com/neilotoole/sq/issues/1963
 [#1977]: https://github.com/neilotoole/sq/issues/1977
+[#1980]: https://github.com/neilotoole/sq/pull/1980
+[#1982]: https://github.com/neilotoole/sq/pull/1982
+[#1984]: https://github.com/neilotoole/sq/pull/1984
+[#1985]: https://github.com/neilotoole/sq/pull/1985
+[#1986]: https://github.com/neilotoole/sq/issues/1986
+[#1987]: https://github.com/neilotoole/sq/pull/1987
+[#1995]: https://github.com/neilotoole/sq/pull/1995
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2

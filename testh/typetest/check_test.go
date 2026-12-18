@@ -106,6 +106,22 @@ func TestDiffMeta_Flags(t *testing.T) {
 	}
 }
 
+func TestDiffMeta_InvalidTimeZone(t *testing.T) {
+	for _, zone := range []sqlz.TimeZone{
+		{Clause: sqlz.WithTimeZone, Name: "UTC"},
+		{Clause: "local"},
+	} {
+		params := sqlz.TypeParams{TimeZone: zone}
+		underlying := &sqlz.TypeInfo{TypeParams: &params}
+		want := typetest.Column{Case: &typetest.Case{}, TypeParams: params, UnderlyingType: underlying}
+		got := &metadata.Column{TypeParams: &params, UnderlyingType: underlying}
+		msgs := typetest.DiffMeta("TableMetadata", "v1", got, want)
+		require.Len(t, msgs, 2)
+		require.Contains(t, msgs[0], ": type_params.time_zone:")
+		require.Contains(t, msgs[1], ": underlying_type.type_params.time_zone:")
+	}
+}
+
 func TestDiffMeta_TypeFields(t *testing.T) {
 	params := sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(0))}
 	underlying := sqlz.TypeInfo{

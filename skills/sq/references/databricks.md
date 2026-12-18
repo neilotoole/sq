@@ -1,11 +1,11 @@
 # Databricks (`databricks` driver)
 
-[Databricks SQL](https://www.databricks.com/product/databricks-sql) warehouses (Unity Catalog
-data). Driver type in `sq driver ls`: **`databricks`**.
+Connects to [SQL warehouses](https://www.databricks.com/product/databricks-sql) on Databricks to
+query Unity Catalog data. Driver type in `sq driver ls`: **`databricks`**.
 
 **Canonical docs:** [Databricks driver](https://sq.io/docs/drivers/databricks/)
 
-Tested in CI against a serverless SQL warehouse on AWS (Databricks SQL 2026.48), with
+Tested in CI against a serverless SQL warehouse on AWS running version 2026.48, with
 `databricks-sql-go` v2.1.0. Real-Time warehouses aren't supported.
 
 ## Beta
@@ -27,7 +27,7 @@ sends the statement to the warehouse as is, DDL and DML included.
   limit`.
 - **Tables `--insert` creates** are typed by kind: `text`, `uuid`, `null` and `unknown` as `STRING`;
   `int` `BIGINT`; `float` `DOUBLE`; `decimal` `DECIMAL(38,9)`; `bool` `BOOLEAN`; `datetime`
-  `TIMESTAMP_NTZ`; `date` `DATE`; `time` `TIME` (beta on Databricks, needs Databricks SQL or
+  `TIMESTAMP_NTZ`; `date` `DATE`; `time` `TIME` (beta on Databricks, needs a SQL warehouse or
   Databricks Runtime 18 LTS or later); `bytes` `BINARY`. No constraints, defaults, table properties
   or column mapping, so the warehouse won't rename their columns. To keep native types, create the
   table first (e.g. `sq tbl copy --data=false`).
@@ -77,15 +77,17 @@ connects to verify the source (starting a stopped warehouse); `--skip-verify` sk
 ## Auth and parameters
 
 - **PAT only.** OAuth and `~/.databrickscfg` profiles aren't supported, and the `authType`,
-  `clientId`, `clientSecret` and `accessToken` parameters are refused. `--store keyring` keeps the
-  PAT in the OS keyring.
-- **Strict parameter allowlist** (exact spelling). Driver: `catalog`, `schema`, `timeout`,
+  `clientId` (or `clientID`), `clientSecret` and `accessToken` parameters are refused.
+  `--store keyring` keeps the PAT in the OS keyring.
+- **Strict parameter allowlist** (exact spelling, except `timezone`, which matches in any case).
+  Driver: `catalog`, `schema`, `timeout`,
   `maxRows`, `useCloudFetch`, `maxDownloadThreads`, `userAgentEntry`, `enableTelemetry`,
   `telemetry_flush_interval`, `useArrowNativeDecimal`, `enableMetricViewMetadata`. Session
   settings: `timezone`, `ansi_mode`, `statement_timeout`, `use_cached_result`,
   `query_tags`. An unknown key fails with `databricks: unknown parameter`; the driver's kernel
   keys (`useKernel`, `warehouseId`, `tokenCache`, `enableGeoSpatialSupport`) fail with
-  `databricks: parameter <key> isn't supported`.
+  `databricks: parameter <key> isn't supported`. A `?o=<workspace-id>` routing key is accepted:
+  `sq add` moves it into the HTTP path.
 
 ## Notes
 

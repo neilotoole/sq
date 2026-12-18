@@ -149,7 +149,7 @@ var duckTypeCases = []typetest.Case{
 		WithWantDefault("'07:07:07'"),
 	typetest.NewCase("timetz", "TIMETZ", typetest.SQL("'00:00:00+00'::TIMETZ"), typetest.SQL("'07:07:07+00'::TIMETZ"),
 		"TIME", "TIME WITH TIME ZONE", kind.Time).
-		WithWantTypeParams(sqlz.TypeParams{TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}).
 		WithWantZero(typetest.TimeOfDay(0, 0, 0, 0)).
 		WithWantVal(typetest.TimeOfDay(7, 7, 7, 0)).
 		WithWantDefault("CAST('07:07:07+00' AS TIMETZ)"),
@@ -167,7 +167,7 @@ var duckTypeCases = []typetest.Case{
 		WithWantDefault("'2017-07-07 07:07:07'"),
 	typetest.NewCase("timestamptz", "TIMESTAMPTZ", fixt.DatetimeZ, fixt.Datetime, "TIMESTAMP",
 		"TIMESTAMP WITH TIME ZONE", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}).
 		WithWantDefault("'2017-07-07 07:07:07+00:00'"),
 	typetest.NewCase("interval", "INTERVAL", typetest.SQL("INTERVAL '0 seconds'"),
 		typetest.SQL("INTERVAL '1 year 2 months 3 days 04:05:06.789'"), "INTERVAL", "INTERVAL", kind.Text).
@@ -238,11 +238,11 @@ var duckTypeCases = []typetest.Case{
 	// its Go type, never against the clock. See typetest.NewExprCase.
 	typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time.Time](),
 		"TIMESTAMP", "TIMESTAMP WITH TIME ZONE", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}).
 		WithWantDefault("now()"),
 	typetest.NewExprCase("expr_current_timestamp", "TIMESTAMPTZ", "current_timestamp",
 		typetest.NotNullOf[time.Time](), "TIMESTAMP", "TIMESTAMP WITH TIME ZONE", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}).
 		WithWantDefault("current_timestamp"),
 	// A TIMESTAMP holds the local wall-clock time of the machine running the
 	// test, read back as UTC.
@@ -319,7 +319,7 @@ func duckRebuild(f typetest.TypeFields) string {
 		return f.BaseType
 	case p.Precision != nil && p.Scale != nil:
 		return fmt.Sprintf("%s(%d,%d)", f.BaseType, *p.Precision, *p.Scale)
-	case p.TimeZone == "with":
+	case p.TimeZone.Clause == sqlz.WithTimeZone:
 		return f.BaseType + " WITH TIME ZONE"
 	default:
 		return f.BaseType

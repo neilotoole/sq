@@ -34,6 +34,7 @@ func assertSinkCellString(rowi, coli int, want string) SinkTestFunc {
 //
 //nolint:exhaustive,lll
 func TestQuery_subquery(t *testing.T) {
+	t.Parallel()
 	// Oracle added SELECT aliases in GROUP BY and HAVING in 23ai.
 	// Earlier releases must return the diagnostic for #1913.
 	groupAliasMinVersion := map[drivertype.Type]string{drivertype.Oracle: "v23.0.0"}

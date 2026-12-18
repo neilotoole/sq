@@ -336,7 +336,9 @@ var pgTypeCases = []typetest.Case{
 		WithWantDefault("now()"),
 	typetest.NewExprCase("expr_current_timestamp_3", "TIMESTAMPTZ(3)", "CURRENT_TIMESTAMP(3)",
 		typetest.NotNullOf[time.Time](), "timestamp", "timestamp(3) with time zone", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(3)), TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{
+			DatetimePrecision: new(int64(3)), TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone},
+		}).
 		WithVersionOverrides(pgExprDefaultBefore10("('now'::text)::timestamp(3) with time zone")).
 		WithWantDefault("CURRENT_TIMESTAMP(3)"),
 	typetest.NewExprCase("expr_localtimestamp", "TIMESTAMP", "LOCALTIMESTAMP", typetest.NotNullOf[time.Time](),
@@ -430,7 +432,7 @@ func pgPrecScale(precision, scale int64) sqlz.TypeParams {
 
 func pgDatetimePrec(n int64) sqlz.TypeParams { return sqlz.TypeParams{DatetimePrecision: &n} }
 
-var pgWithTZ = sqlz.TypeParams{TimeZone: "with"}
+var pgWithTZ = sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}
 
 // pgArrayExempt is the rebuild exemption of an array column. Until
 // collection types are designed, an array's base_type is its internal name,
@@ -623,8 +625,8 @@ func TestPgLiteral(t *testing.T) {
 //     follow the name in parentheses: character varying(16), interval(3),
 //     numeric(5,2).
 //   - timestamp and time are followed by their time zone words, after the
-//     precision: with time zone if time_zone is with, and otherwise without
-//     time zone, as format_type() writes them.
+//     precision. Without a time_zone clause, format_type() prints
+//     "without time zone".
 //
 // The driver takes column_type from format_type() itself, so this rule
 // isn't the driver's code: the test checks the driver's fields against it,
@@ -651,7 +653,7 @@ func pgRebuild(f typetest.TypeFields) string {
 	}
 
 	if f.TypeSchema == "" && (f.BaseType == "timestamp" || f.BaseType == "time") {
-		if p.TimeZone == "with" {
+		if p.TimeZone.Clause == sqlz.WithTimeZone {
 			sb.WriteString(" with time zone")
 		} else {
 			sb.WriteString(" without time zone")
@@ -728,7 +730,10 @@ func TestPgRebuild(t *testing.T) {
 		{typetest.TypeFields{BaseType: "timestamp", TypeParams: new(pgWithTZ)}, "timestamp with time zone"},
 		{
 			typetest.TypeFields{
-				BaseType: "timestamp", TypeParams: &sqlz.TypeParams{DatetimePrecision: new(int64(3)), TimeZone: "with"},
+				BaseType: "timestamp",
+				TypeParams: &sqlz.TypeParams{
+					DatetimePrecision: new(int64(3)), TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone},
+				},
 			},
 			"timestamp(3) with time zone",
 		},

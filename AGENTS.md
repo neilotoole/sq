@@ -235,6 +235,8 @@ example, "honors" not "honours", "color" not "colour", "behavior" not
 
 - **`sq`**. Always lowercase. In repository documentation and on sq.io, format the project
   name and CLI executable as inline code, including in headings.
+- **Postgres**. Prefer "Postgres" to "PostgreSQL" in prose and headings. Preserve "PostgreSQL"
+  in official names, quotations, and literal output.
 - **Envar** (one word) for an environment variable, not "env var", "env-var",
   or "environment variable". Capitalize as "Envar" in headings and table
   headers, "envar" in running prose.
@@ -263,7 +265,9 @@ beat adjectives.
 
 ### Markdown
 
-- Wrap lines at 100 characters where feasible.
+- Wrap lines at 100 characters in Markdown files in the repo, where feasible. This doesn't
+  apply to GitHub PR, issue and comment bodies; see
+  [PR, issue and comment bodies](#pr-issue-and-comment-bodies).
 - Markdown is formatted by `dprint` (the `dprint-plugin-markdown` plugin), the
   same tool that formats the rest of the repo. Format any file you touch and
   verify before committing.
@@ -317,6 +321,18 @@ directly with `gh pr create` or another tool.
 Follow the [AI attribution guidelines](./docs/PULL_REQUESTS.md#ai-attribution).
 Preserve contributor-supplied credit when editing PR descriptions or preparing
 squash commit messages.
+
+#### PR, issue and comment bodies
+
+GitHub renders every newline in a PR, issue or comment body as a line break. Write each paragraph
+and list item on one line, without wrapping at 72, 80 or 100 columns. Break lines only between
+paragraphs, list items and table rows, and inside code blocks.
+
+Write the body to a file and pass it with `--body-file`. Don't reuse a wrapped commit message as
+the body (no `gh pr create --fill`). Before you post or edit a body, check that no paragraph is
+split across lines.
+
+Line-length rules apply to files in the repo and to commit messages, not to these bodies.
 
 ## Drivers
 

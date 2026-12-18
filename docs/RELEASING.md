@@ -244,7 +244,9 @@ the latest release:
 gh release upload vX.Y.Z install.sh --clobber -R neilotoole/sq
 ```
 
-`install.sh` isn't listed in `checksums.txt`, so replacing it doesn't leave a stale checksum.
+`install.sh` isn't listed in `checksums.txt`, so replacing it doesn't leave a stale checksum. For
+the same reason, the release's [signature and provenance](./CI.md#signed-release-files) don't
+cover it.
 
 ### No prereleases
 
@@ -257,13 +259,14 @@ starts doing prereleases, rework CI for them first, in its own issue and PR.
 
 ### Docker images
 
-The image and its `latest` handling are described in [`CI.md`](./CI.md#channels). If a release
+The slim and full images and their floating tags (`latest` and `full`) are
+described in [`CI.md`](./CI.md#channels). If a release
 fails:
 
 - **Rerun the failed jobs** for a transient failure (a registry timeout, a rate limit). A rerun
   resumes where the job stopped, and reuses a version tag that already holds this release's
-  image rather than rebuilding it. A Docker Hub failure reruns `docker-publish-hub` alone. Until
-  it succeeds, `latest` on ghcr.io and Docker Hub can differ.
+  image rather than rebuilding it. Rerun the failed Docker Hub job for the affected variant.
+  Until it succeeds, the registries can point that variant's floating tag at different releases.
 - **Cut a patch release** if the failure persists, or if the image under a version tag is wrong.
   A published version tag is never repaired in place.
 
@@ -383,6 +386,8 @@ already public. Differences from the [procedure](#procedure):
   and publish it, requesting a CVE if you want one. GitHub deletes the temporary fork on
   publish, and later adds the advisory to the GitHub Advisory Database, which feeds Dependabot
   and the Go vulnerability database.
+- If the advisory has a CVE, check that the affected and patched versions are in the NIST CPE
+  dictionary, and request any that are missing. See [CPE dictionary entries](./CPE.md).
 
 A low-severity issue that doesn't warrant an advisory can be fixed in the open, in the next
 regular release, with a CHANGELOG `Fixed` entry.
