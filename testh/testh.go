@@ -142,8 +142,8 @@ type Helper struct {
 	// createdTblsMu guards createdTbls.
 	createdTblsMu sync.Mutex
 
-	// sharedFixtures is set by OptSharedFixtures.
-	sharedFixtures bool
+	// readOnly is set by OptReadOnly.
+	readOnly bool
 }
 
 // New returns a new Helper. The helper's Close func will be
@@ -440,8 +440,8 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		srcPath, err := sqlite3.PathFromLocation(src)
 		require.NoError(t, err)
 
-		if h.sharedFixtures {
-			// One read-only copy per process; see OptSharedFixtures.
+		if h.readOnly {
+			// One read-only copy per process; see OptReadOnly.
 			src.Location = sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true"
 		} else {
 			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
@@ -477,8 +477,8 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		// connection so each test already gets its own.
 		srcPath, err := duckdb.PathFromLocation(src)
 		if err == nil {
-			if h.sharedFixtures {
-				// One read-only copy per process; see OptSharedFixtures.
+			if h.readOnly {
+				// One read-only copy per process; see OptReadOnly.
 				src.Location = duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY"
 			} else {
 				dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))

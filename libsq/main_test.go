@@ -7,8 +7,7 @@ import (
 	"github.com/neilotoole/sq/testh"
 )
 
-// TestMain removes the shared fixture copies that the query tests use (see
-// testh.OptSharedFixtures).
+// TestMain lets the query tests use testh.OptReadOnly.
 func TestMain(m *testing.M) {
-	os.Exit(testh.RunWithSharedFixtures(m))
+	os.Exit(testh.RunMain(m))
 }

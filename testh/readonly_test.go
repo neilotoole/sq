@@ -39,18 +39,18 @@ func fixturePath(t *testing.T, src *source.Source) string {
 	return p
 }
 
-// TestMain lets this package's tests use testh.OptSharedFixtures.
+// TestMain lets this package's tests use testh.OptReadOnly.
 func TestMain(m *testing.M) {
-	os.Exit(testh.RunWithSharedFixtures(m))
+	os.Exit(testh.RunMain(m))
 }
 
-// TestOptSharedFixtures_ReadOnly verifies that a shared fixture copy can be
+// TestOptReadOnly_WriteFails verifies that a shared fixture copy can be
 // read but not written, so that a test that writes fails instead of changing
 // the data that other tests in the process see.
-func TestOptSharedFixtures_ReadOnly(t *testing.T) {
+func TestOptReadOnly_WriteFails(t *testing.T) {
 	for _, handle := range []string{sakila.SL3, sakila.Duck} {
 		t.Run(handle, func(t *testing.T) {
-			th := testh.New(t, testh.OptSharedFixtures())
+			th := testh.New(t, testh.OptReadOnly())
 			src := th.Source(handle)
 			db := th.OpenDB(src)
 
@@ -65,13 +65,13 @@ func TestOptSharedFixtures_ReadOnly(t *testing.T) {
 	}
 }
 
-// TestOptSharedFixtures_OneCopy verifies that Helpers with OptSharedFixtures
+// TestOptReadOnly_OneCopy verifies that Helpers with OptReadOnly
 // share a fixture copy, and that a Helper without it gets its own.
-func TestOptSharedFixtures_OneCopy(t *testing.T) {
+func TestOptReadOnly_OneCopy(t *testing.T) {
 	for _, handle := range []string{sakila.SL3, sakila.Duck} {
 		t.Run(handle, func(t *testing.T) {
-			p1 := fixturePath(t, testh.New(t, testh.OptSharedFixtures()).Source(handle))
-			p2 := fixturePath(t, testh.New(t, testh.OptSharedFixtures()).Source(handle))
+			p1 := fixturePath(t, testh.New(t, testh.OptReadOnly()).Source(handle))
+			p2 := fixturePath(t, testh.New(t, testh.OptReadOnly()).Source(handle))
 			own := fixturePath(t, testh.New(t).Source(handle))
 			require.Equal(t, p1, p2)
 			require.NotEqual(t, p1, own)
@@ -79,14 +79,14 @@ func TestOptSharedFixtures_OneCopy(t *testing.T) {
 	}
 }
 
-// TestOptSharedFixtures_BarePath verifies that a shared fixture copy can't be
+// TestOptReadOnly_BarePath verifies that a shared fixture copy can't be
 // written even through a location that lacks the read-only parameters, such
 // as one a test builds from the file path: the file itself is read-only.
-func TestOptSharedFixtures_BarePath(t *testing.T) {
+func TestOptReadOnly_BarePath(t *testing.T) {
 	drvrs := map[string]string{sakila.SL3: "sqlite3", sakila.Duck: "duckdb"}
 	for handle, drvr := range drvrs {
 		t.Run(handle, func(t *testing.T) {
-			th := testh.New(t, testh.OptSharedFixtures())
+			th := testh.New(t, testh.OptReadOnly())
 			p := fixturePath(t, th.Source(handle))
 
 			info, err := os.Stat(p)

@@ -14,47 +14,57 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// sharedFx holds the per-process fixture copies made for OptSharedFixtures,
-// keyed by the original fixture path.
+// sharedFx holds the per-process fixture copies made for OptReadOnly, keyed
+// by the original fixture path.
 var sharedFx struct {
 	paths map[string]string
 	dir   string
 	mu    sync.Mutex
 
-	// active is set by RunWithSharedFixtures, which removes the copies when
-	// the test binary's tests are done.
+	// active is set by RunMain, which removes the copies when the test
+	// binary's tests are done.
 	active bool
 }
 
-// OptSharedFixtures makes the Helper use one read-only copy per test process
-// of each SQLite or DuckDB file source it loads (such as the Sakila
-// fixtures), instead of a fresh read-write copy per Helper. Copying the
-// Sakila fixtures is most of the cost of a short read-only test: about 28 MB
-// per Helper that loads both.
+// OptReadOnly declares that no test using the Helper writes to the sources it
+// loads. Writing to the scratch database, the ingest cache, temp dirs and so
+// on is fine: those are the harness's own working space, not the data under
+// test.
 //
-// The shared copies are read-only twice over: their locations open them
-// read-only (SQLite _query_only=true, DuckDB access_mode=READ_ONLY), and the
-// files themselves are read-only (mode 0400). So a test that writes fails
-// instead of changing the data other tests see, even if it opens the file
-// through a location built from the bare path. The exception is a test run
-// as root on Linux or macOS, which ignores the file mode.
+// The Helper uses the promise to skip copying fixtures. Without the option,
+// each Helper gets a fresh read-write copy of each SQLite or DuckDB file
+// source it loads, and copying the Sakila fixtures (about 28 MB) is most of
+// the cost of a short test. With it, the Helper uses one copy per test
+// process. How the promise is used may change, for example to open the
+// original fixtures read-only with no copy at all; tests that use the option
+// needn't change.
 //
-// The test package must run its tests through RunWithSharedFixtures, which
-// removes the copies at the end.
-func OptSharedFixtures() Option {
+// The promise is enforced where breaking it would affect other tests, which
+// today means the shared SQLite and DuckDB copies. They're read-only twice
+// over: their locations open them read-only (SQLite _query_only=true, DuckDB
+// access_mode=READ_ONLY), and the files themselves are read-only (mode
+// 0400). So a write fails instead of changing the data other tests see, even
+// through a location built from the bare file path. The exceptions are a test
+// run as root on Linux or macOS, which ignores the file mode, and external
+// sources such as Postgres, which aren't enforced.
+//
+// The test package must run its tests through RunMain.
+func OptReadOnly() Option {
 	return func(h *Helper) {
-		h.sharedFixtures = true
+		h.readOnly = true
 	}
 }
 
-// RunWithSharedFixtures runs m's tests, then removes the fixture copies made
-// for OptSharedFixtures, and returns m.Run's exit code. A test package that
-// uses OptSharedFixtures calls it from TestMain:
+// RunMain runs m's tests, cleans up after them, and returns m.Run's exit
+// code. It removes the fixture copies made for OptReadOnly. A test package
+// whose tests use OptReadOnly calls it from TestMain:
 //
 //	func TestMain(m *testing.M) {
-//		os.Exit(testh.RunWithSharedFixtures(m))
+//		os.Exit(testh.RunMain(m))
 //	}
-func RunWithSharedFixtures(m *testing.M) int {
+//
+// A package with an existing TestMain calls RunMain in place of m.Run.
+func RunMain(m *testing.M) int {
 	sharedFx.mu.Lock()
 	sharedFx.active = true
 	sharedFx.mu.Unlock()
@@ -85,7 +95,7 @@ func sharedFixtureCopy(tb testing.TB, srcPath string) string {
 	defer sharedFx.mu.Unlock()
 
 	require.True(tb, sharedFx.active,
-		"testh.OptSharedFixtures needs the package's TestMain to call testh.RunWithSharedFixtures")
+		"testh.OptReadOnly needs the package's TestMain to call testh.RunMain")
 
 	if p, ok := sharedFx.paths[srcPath]; ok {
 		return p
