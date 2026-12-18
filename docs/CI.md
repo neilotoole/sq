@@ -310,8 +310,8 @@ setup.
 
 1. `Start DB container (background)`: pulls the engine's image and starts it as the container
    `sakila-db`, in a background process. The pull is anonymous, so the images must be public, and
-   it tries up to three times. The engine is not a `services:` container, because GitHub runs no step
-   until a service container has been pulled and is healthy.
+   it tries up to three times. The engine is not a `services:` container, because GitHub runs no
+   step until a service container has been pulled and is healthy.
 2. `Free disk space (background)`: removes preinstalled toolchains (Android, CodeQL, .NET, GHC,
    Swift) to reclaim inodes and about 20 GB, also in a background process.
 3. Checkout, Go setup and the DuckDB extension cache.
@@ -783,7 +783,7 @@ and `db-release-databricks`. Each Docker Hub mirror depends on the GHCR job for 
 - **A DB leg dies with "no space left on device".** The runner image has grown, and the `rm` list
   in the `Free disk space (background)` step of `db-integration.yml` needs another directory. If
   `Wait for disk cleanup` times out after five minutes instead, the `rm` was still running; its
-  log is empty until the `rm` finishes.
+  log may be empty until the `rm` finishes.
 - **One DB leg is red and the rest are green.** Rerun that leg alone:
   `gh run rerun <run-id> --failed`. `fail-fast` is off, so the others are not affected.
 - **`Wait for DB healthy` fails.** The step prints the pull and start log first. "failed to pull
