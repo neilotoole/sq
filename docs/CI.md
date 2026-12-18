@@ -224,8 +224,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   own packages, and "Re-run failed jobs" reruns only the shards that failed.
 - `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `test-nix`,
   `test-windows-smoke` and `test-windows-full`, and fails if any of them failed or was cancelled. A
-  skipped job counts as passing. It runs even when the run is cancelled after its jobs start, so
-  such a run leaves a failed `ci-ok`, not a skipped one, which would count as passing.
+  skipped job counts as passing. If the run is cancelled, `ci-ok` is cancelled too, which still
+  blocks a merge, and the commit isn't left with a failed check.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
   the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
