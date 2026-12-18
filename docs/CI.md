@@ -249,7 +249,7 @@ The slowest test jobs run as several parallel jobs, each testing a share of the 
 | ------------------- | ------ | -------------------------------------------------- |
 | `test-windows-full` | 3      | `test-windows-full (1)` to `(3)`                   |
 | `test-nix` on macOS | 2      | `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)` |
-| `test-nix` on Linux | 1      | `test-nix (ubuntu-24.04, 1, 1)`, the whole suite   |
+| `test-nix` on Linux | 1      | `test-nix (ubuntu-24.04, 1, 1)`, all packages      |
 
 [`scripts/go-test-shard.sh`](../scripts/go-test-shard.sh) decides which packages each shard tests,
 with the same rule for every platform; its header explains the rule. A new package needs no
@@ -789,9 +789,9 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 
 ### Changing a workflow
 
-- `lint` runs actionlint over every workflow file on every PR that changes code, which includes any
-  change to a workflow. To run the same check before pushing, install it (`brew install actionlint`)
-  and run this from the repo root:
+- `lint` runs actionlint over every workflow file on every PR that isn't docs-only (see `changes`
+  above), which includes any PR that changes a workflow. To run the same check before pushing,
+  install it (`brew install actionlint`) and run this from the repo root:
 
   ```bash
   shellcheck_bin="$(.devcontainer/shellcheck.sh --print-path)"
