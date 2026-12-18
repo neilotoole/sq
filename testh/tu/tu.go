@@ -550,6 +550,13 @@ func removeTempDirs(tb testing.TB) {
 	}
 }
 
+// RemoveAll is os.RemoveAll, except that on Windows it retries a failure for
+// up to about two seconds, as removeAll does. It's for test helpers that
+// manage their own dirs outside TempDir.
+func RemoveAll(path string) error {
+	return removeAll(path)
+}
+
 // removeAll is os.RemoveAll, except that on Windows it retries a failure for
 // up to about two seconds before returning the last error. Windows can't
 // delete an open file, and a handle can stay open briefly after a test closes

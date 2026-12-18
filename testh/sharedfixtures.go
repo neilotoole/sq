@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // sharedFx holds the per-process fixture copies made for OptSharedFixtures,
@@ -35,7 +36,8 @@ var sharedFx struct {
 // read-only (SQLite _query_only=true, DuckDB access_mode=READ_ONLY), and the
 // files themselves are read-only (mode 0400). So a test that writes fails
 // instead of changing the data other tests see, even if it opens the file
-// through a location built from the bare path.
+// through a location built from the bare path. The exception is a test run
+// as root on Linux or macOS, which ignores the file mode.
 //
 // The test package must run its tests through RunWithSharedFixtures, which
 // removes the copies at the end.
@@ -61,20 +63,13 @@ func RunWithSharedFixtures(m *testing.M) int {
 
 	sharedFx.mu.Lock()
 	dir := sharedFx.dir
-	paths := make([]string, 0, len(sharedFx.paths))
-	for _, p := range sharedFx.paths {
-		paths = append(paths, p)
-	}
 	sharedFx.mu.Unlock()
 	if dir != "" {
-		// Make the copies writable again: Windows won't delete a read-only
-		// file.
-		for _, p := range paths {
-			_ = os.Chmod(p, 0o600)
-		}
-		// Best effort: on Windows, an engine that still holds a copy open
-		// blocks its removal. The OS temp dir is the backstop.
-		if err := os.RemoveAll(dir); err != nil {
+		// Best effort. On Windows, removal retries briefly while engines
+		// release their handles; a handle still open after that blocks it.
+		// Go's os.Remove clears the read-only attribute itself. The OS temp
+		// dir is the backstop.
+		if err := tu.RemoveAll(dir); err != nil {
 			fmt.Fprintf(os.Stderr, "testh: remove shared fixture copies: %v\n", err)
 		}
 	}

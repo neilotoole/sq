@@ -86,16 +86,27 @@ func TestOptSharedFixtures_BarePath(t *testing.T) {
 			// without sq. DuckDB refuses a read-write open of a read-only
 			// file; SQLite opens it and refuses the write. Either way, the
 			// write must not succeed.
+			info, err := os.Stat(p)
+			require.NoError(t, err)
+			require.Zero(t, info.Mode().Perm()&0o222, "shared fixture copy must not be writable")
+
+			// Root ignores the file mode on Linux and macOS, so the write
+			// would succeed. On Windows, Geteuid returns -1.
+			if os.Geteuid() == 0 {
+				t.Skip("root ignores the file mode, so the write would succeed")
+			}
+
 			db, err := sql.Open(drvr, p)
 			if err == nil {
 				t.Cleanup(func() { _ = db.Close() })
 				_, err = db.ExecContext(th.Context, "CREATE TABLE shared_fixture_write_probe (id INTEGER)")
 			}
 			require.Error(t, err, "a write to a shared fixture copy must fail")
-
-			info, err := os.Stat(p)
-			require.NoError(t, err)
-			require.Zero(t, info.Mode().Perm()&0o222, "shared fixture copy must not be writable")
+			t.Logf("write error: %v", err)
+			// Require the file mode to be the reason. Any error would also
+			// pass for a DuckDB configuration mismatch with a read-only
+			// handle still open, or a probe table that already exists.
+			require.Regexp(t, `(?i)read.?only|permission denied|access is denied`, err.Error())
 		})
 	}
 }
