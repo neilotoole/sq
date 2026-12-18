@@ -65,6 +65,13 @@ func TestSplitSQLStatements(t *testing.T) {
 		{in: "SELECT $1; DELETE FROM t", want: []string{"SELECT $1", "DELETE FROM t"}},
 		{in: "SELECT $1a$; DELETE FROM t", want: []string{"SELECT $1a$", "DELETE FROM t"}},
 		{in: "SELECT $$a;b", want: []string{"SELECT $$a;b"}},
+		{in: "SELECT $é$a;b$é$", want: []string{"SELECT $é$a;b$é$"}},
+		{in: "SELECT 1 AS a$tag$; SELECT 2", want: []string{"SELECT 1 AS a$tag$", "SELECT 2"}},
+		{
+			in:   "SELECT 1 AS a$tag$, 'x$tag$;y'; SELECT 2",
+			want: []string{"SELECT 1 AS a$tag$, 'x$tag$;y'", "SELECT 2"},
+		},
+		{in: "SELECT 1 AS a$$b; SELECT 2", want: []string{"SELECT 1 AS a$$b", "SELECT 2"}},
 	}
 
 	for _, tc := range testCases {

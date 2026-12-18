@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -371,6 +372,12 @@ func splitSQLStatements(text string) []string {
 			i = skipSQLBracket(text, i)
 		case '$':
 			hasCode = true
+			if i > 0 && isSQLIdentByte(text[i-1]) {
+				// A $ inside an identifier, such as a$b, doesn't open a
+				// dollar-quoted string.
+				i++
+				continue
+			}
 			i = skipSQLDollarQuoted(text, i)
 		case '-':
 			if i+1 < len(text) && text[i+1] == '-' {
@@ -451,15 +458,23 @@ func skipSQLDollarQuoted(s string, i int) int {
 }
 
 // isSQLDollarTagByte reports whether b can appear in the tag of a
-// dollar-quoted string. A tag can't start with a digit.
+// dollar-quoted string. A tag follows the rules of an unquoted identifier,
+// but can't contain a $: it can't start with a digit. A byte of a non-ASCII
+// UTF-8 character counts as a letter.
 func isSQLDollarTagByte(b byte, first bool) bool {
 	switch {
-	case b == '_', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z':
+	case b == '_', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= utf8.RuneSelf:
 		return true
 	case b >= '0' && b <= '9':
 		return !first
 	}
 	return false
+}
+
+// isSQLIdentByte reports whether b can appear in an unquoted identifier,
+// $ included, as in a$b.
+func isSQLIdentByte(b byte) bool {
+	return b == '$' || isSQLDollarTagByte(b, false)
 }
 
 // skipSQLLineComment returns the index of the newline ending the -- comment
