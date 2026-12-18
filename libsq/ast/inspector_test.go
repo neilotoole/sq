@@ -26,6 +26,34 @@ func TestInspector_findTableSegments(t *testing.T) {
 	require.Equal(t, selSegs[0], finalSelSeg)
 }
 
+// TestInspector_FindInputHandles verifies which sources a query reads,
+// given @active as the active source.
+func TestInspector_FindInputHandles(t *testing.T) {
+	const active = "@active"
+	testCases := []struct {
+		input string
+		want  []string
+	}{
+		{input: "@sakila.actor", want: []string{"@sakila"}},
+		{input: "@sakila | .actor", want: []string{"@sakila"}},
+		{input: ".actor", want: []string{active}},
+		{input: ".actor | .first_name", want: []string{active}},
+		{input: "1+2", want: []string{active}},
+		{input: "@b.actor | join(@a.film_actor, .actor_id)", want: []string{"@b", "@a"}},
+		{input: "@x.actor | join(.film_actor, .actor_id)", want: []string{"@x"}},
+		{input: ".actor | join(@nope.film, .actor_id)", want: []string{"@nope", active}},
+		{input: "@active.actor", want: []string{active}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.input, func(t *testing.T) {
+			a := mustParse(t, tc.input)
+			require.Equal(t, tc.want, NewInspector(a).FindInputHandles(active))
+			require.Equal(t, NewInspector(a).FindHandles(), NewInspector(a).FindInputHandles(""))
+		})
+	}
+}
+
 func TestInspector_FindHandles(t *testing.T) {
 	testCases := []struct {
 		input string

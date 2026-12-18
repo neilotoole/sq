@@ -110,7 +110,10 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err = applyCollectionOptions(cmd, coll); err != nil {
+	// Option flags apply to the sources the query reads, but not to an
+	// --insert destination that the query doesn't read (gh1811).
+	destHandle, inputHandles := insertDestAndInputHandles(ru)
+	if err = applyQueryCollectionOptions(cmd, coll, destHandle, inputHandles); err != nil {
 		return err
 	}
 
@@ -150,6 +153,33 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	}
 
 	return execSLQInsert(ctx, ru, mArgs, destSrc, destTbl)
+}
+
+// insertDestAndInputHandles returns the handle of the --insert destination
+// of ru.Cmd, and the handles of the sources that the query in ru.Args reads,
+// given the collection's active source (see ast.Inspector.FindInputHandles).
+// If --insert isn't set, or its value or the query doesn't parse, it returns
+// an empty destHandle: the caller reports those errors later.
+func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []string) {
+	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
+		return "", nil
+	}
+	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
+	h, _, err := source.ParseTableHandle(insertTo)
+	if err != nil {
+		return "", nil
+	}
+
+	query, err := buildSLQ(ru.Args)
+	if err != nil {
+		return "", nil
+	}
+	a, err := ast.Parse(lg.FromContext(ru.Cmd.Context()), query)
+	if err != nil {
+		return "", nil
+	}
+
+	return h, ast.NewInspector(a).FindInputHandles(ru.Config.Collection.ActiveHandle())
 }
 
 // execSQLInsert executes the SLQ and inserts resulting records
