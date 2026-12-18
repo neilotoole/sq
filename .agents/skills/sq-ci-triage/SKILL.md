@@ -209,8 +209,8 @@ A pull request runs the fast loop: `lint`, `test-nix` with `-short` on Linux and
   runs on a PR only when the PR touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`,
   the shell completion code (`cli/complete*`), `.github/workflows/main.yml` or
   `scripts/go-test-shard.sh` (the `changes` job in `main.yml`, #1436). It runs as three jobs,
-  `test-windows-full (1)` to `(3)`, each testing a share of the packages. A fix in `testh/`, elsewhere in `cli/` or anywhere else does not trigger
-  it.
+  `test-windows-full (1)` to `(3)`, each testing a share of the packages. A fix in `testh/`,
+  elsewhere in `cli/` or anywhere else does not trigger it.
 - The DB matrix beyond the touched driver's bookends.
 - `Coverage`, `CodeQL`, and the nightly live-network test (`SQ_TEST_NETWORK`, gh #1158).
 
