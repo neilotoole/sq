@@ -69,7 +69,7 @@ required check is Main Pipeline's `ci-ok`; every other workflow is advisory (see
 ```mermaid
 flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke → ci-ok"]
-  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete* or main.yml (Markdown only under testdata/)"| twf["Main Pipeline<br/>test-windows-full"]
+  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete* or main.yml (Markdown counts only under testdata/)"| twf["Main Pipeline<br/>test-windows-full"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
@@ -85,7 +85,7 @@ On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the rele
 `site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
 exceptions are files that tests read: anything under a `testdata/` directory, including the
 published fixture copies in `site/static/testdata/`, the root `README.md`, which the file type
-detection tests use as input, and the shell scripts under `site/`, which `lint` checks with
+detection tests use as input, and the shell scripts under `site/`, some of which `lint` checks with
 ShellCheck. Docs-only PRs still get Format, which runs on every Markdown, Go, JSON, YAML, TOML,
 SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
 

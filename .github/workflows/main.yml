@@ -272,10 +272,11 @@ jobs:
           # including the published copies in site/static/testdata/, and
           # golden Markdown such as the release notes), the root README.md,
           # which the file type detection tests use as an undetectable input,
-          # and the site's shell scripts, which lint checks with ShellCheck.
+          # and the site's shell scripts, some of which lint checks with
+          # ShellCheck (matching them all saves tracking which).
           # windows_full is computed from this too, so a README.md under
           # drivers/ doesn't run the full Windows suite.
-          code_changed="$(awk '/(^|\/)testdata\// || /^README\.md$/ || /^site\/.*\.sh$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
+          code_changed="$(awk '/(^|\/)testdata\// || /^README\.md$/ || /^site\/.*\.(sh|bash)$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
           if [ -z "$changed" ] || [ -n "$code_changed" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else

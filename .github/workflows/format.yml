@@ -1,9 +1,10 @@
-# Repo-wide formatting + JS lint gate.
+# Repo-wide formatting + JS lint check.
 #
 # dprint owns formatting for markdown, JSON, YAML, TOML, SCSS/CSS, Go (gofumpt
 # plugin), and site JS; Biome lints site JS (replacing eslint). This single
-# workflow gates all of it, including docs-only and site-only PRs, for which
-# main.yml's changes job skips lint and the Go tests.
+# workflow checks all of it, including on docs-only PRs, for which main.yml's
+# changes job usually skips lint and the Go tests. It isn't a required check;
+# ci-ok in main.yml is.
 name: Format
 
 on:
