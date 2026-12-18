@@ -438,9 +438,12 @@ func skipSQLBracket(s string, i int) int {
 }
 
 // skipSQLDollarQuoted returns the index just past the dollar-quoted string
-// ($$...$$ or $tag$...$tag$, as in DuckDB and Postgres) starting at i. If
-// the $ at i doesn't open a dollar-quoted string, such as the $1 of a
-// positional parameter, it returns i+1.
+// ($$...$$ or $tag$...$tag$) starting at i. DuckDB has dollar-quoted
+// strings, and the ingest cache can be DuckDB, if it's the scratch source.
+// SQLite, the default cache, doesn't: it reads $a as a parameter, so a
+// query that this treats as one statement then fails for its missing
+// argument, before it runs. If the $ at i doesn't open a dollar-quoted
+// string, such as the $1 of a positional parameter, it returns i+1.
 func skipSQLDollarQuoted(s string, i int) int {
 	j := i + 1
 	for j < len(s) && isSQLDollarTagByte(s[j], j == i+1) {
@@ -459,8 +462,8 @@ func skipSQLDollarQuoted(s string, i int) int {
 
 // isSQLDollarTagByte reports whether b can appear in the tag of a
 // dollar-quoted string. A tag follows the rules of an unquoted identifier,
-// but can't contain a $: it can't start with a digit. A byte of a non-ASCII
-// UTF-8 character counts as a letter.
+// except that it can't contain a $. Like an identifier, it can't start with
+// a digit. A byte of a non-ASCII UTF-8 character counts as a letter.
 func isSQLDollarTagByte(b byte, first bool) bool {
 	switch {
 	case b == '_', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= utf8.RuneSelf:
