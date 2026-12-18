@@ -27,10 +27,11 @@ fi
 shard=$1
 count=$2
 for arg in "$shard" "$count"; do
-  # Reject a leading zero too: bash arithmetic would read 08 as octal.
+  # Reject a leading zero, which bash arithmetic reads as octal (08 is an
+  # error), and more than three digits, which could overflow its integers.
   case "$arg" in
-    '' | *[!0-9]* | 0*)
-      echo "$0: SHARD and COUNT must be positive integers, got '$arg'" >&2
+    '' | *[!0-9]* | 0* | ????*)
+      echo "$0: SHARD and COUNT must be integers from 1 to 999, got '$arg'" >&2
       exit 2
       ;;
   esac

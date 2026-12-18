@@ -275,8 +275,8 @@ jobs:
     # scripts/go-test-shard.sh). Unsplit, the job took 9 to 12.5 minutes, and
     # about half of the test step was compiling and linking the test binaries:
     # with no tests run, go test still took 310s (run 50322809596). Split, each
-    # shard took 4.5 to 7 minutes (runs 50322809596 and 50326069993). publish
-    # and docker-publish wait for every shard.
+    # shard takes 4.5 to 7 minutes; in run 50328269626 the test steps took
+    # 184s, 182s and 146s. publish and docker-publish wait for every shard.
     #
     # No custom job name: a skipped matrix job isn't expanded, so a name built
     # from matrix values would show up unrendered on every PR that skips it.

@@ -61,7 +61,7 @@ all=$(for s in 1 2; do shard "$s" 2 <<<"$pkgs"; done | sort)
 [ "$all" = "$(sort <<<"$pkgs")" ] || fail "2 shards don't partition the input"
 
 # bad arguments are rejected
-for args in "" "1" "0 3" "4 3" "x 3" "1 0" "1 3 extra" "01 3" "1 08"; do
+for args in "" "1" "0 3" "4 3" "x 3" "1 0" "1 3 extra" "01 3" "1 08" "1000 3" "9223372036854775808 3"; do
   # shellcheck disable=SC2086 # split the case into separate arguments
   if shard $args </dev/null 2>/dev/null; then
     fail "accepted bad arguments: '$args'"

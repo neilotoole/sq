@@ -198,9 +198,9 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
   touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
-  (`cli/complete*`), `main.yml` or `scripts/go-test-shard.sh`. File handling is where Windows-only bugs have slipped past the
-  smoke suite ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the
-  file-locking tests, and path completion depends on the path separator
+  (`cli/complete*`), `main.yml` or `scripts/go-test-shard.sh`. File handling is where Windows-only
+  bugs have slipped past the smoke suite ([#1434](https://github.com/neilotoole/sq/issues/1434)),
+  which doesn't run the file-locking tests, and path completion depends on the path separator
   ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
   saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
@@ -211,7 +211,7 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   minutes. About half of its test step was compiling and linking the test binaries, and the split
   spreads that work across the runners along with the tests. Split, each shard takes 4.5 to 7
   minutes. To find a failing test, open the shard that failed; each shard's `Test output` step
-  lists only its own packages, and "Re-run failed jobs" reruns only the failed shard.
+  lists only its own packages, and "Re-run failed jobs" reruns only the shards that failed.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
   the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
