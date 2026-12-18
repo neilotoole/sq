@@ -17,10 +17,7 @@ func newRenderer() *render.Renderer {
 	r.QuoteString = quoteString
 	r.DistinctOrderByPosition = true
 
-	// avg() returns a float across drivers (#594). Databricks' avg() returns
-	// DOUBLE over an integer column, but a DECIMAL over a DECIMAL one, so the
-	// result is cast to DOUBLE, as on Postgres and Oracle (#1934).
-	r.FunctionOverrides[ast.FuncNameAvg] = render.FuncOverrideCastResult("DOUBLE")
+	r.FunctionOverrides[ast.FuncNameAvg] = renderAvg
 
 	// sum() is harmonized to decimal across drivers (#839). Databricks'
 	// sum() returns BIGINT over an integer column and DOUBLE over a
@@ -30,6 +27,21 @@ func newRenderer() *render.Renderer {
 		fmt.Sprintf("DECIMAL(%d, %d)", render.AggDecimalPrecision, render.AggDecimalScale),
 	)
 	return r
+}
+
+// renderAvg widens a projected DECIMAL average to DOUBLE before DISTINCT.
+// The product is always NULL. Its type is DOUBLE for a DECIMAL average and
+// the native interval type for an interval average. COALESCE chooses the
+// common type and keeps the original interval value, down to the microsecond.
+// See the [Databricks type rules] for least common type resolution.
+//
+// [Databricks type rules]: https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-datatype-rules
+func renderAvg(rc *render.Context, fn *ast.FuncNode) (string, error) {
+	sql, err := render.RenderFuncDefault(rc, fn)
+	if err != nil || fn.IsProprietary() || !fn.IsDirectProjection() {
+		return sql, err
+	}
+	return "coalesce(" + sql + ", " + sql + " * CAST(NULL AS DOUBLE))", nil
 }
 
 // quoteString returns s as a Databricks string literal. Databricks reads a
