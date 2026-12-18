@@ -2,7 +2,9 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 
-shard() { "$here/go-test-shard.sh" "$@"; }
+# SHARD_BASH picks the bash that runs the script, so the script itself can be
+# tested under macOS's bash 3.2: SHARD_BASH=/bin/bash bash go-test-shard_test.sh.
+shard() { "${SHARD_BASH:-bash}" "$here/go-test-shard.sh" "$@"; }
 
 m=github.com/neilotoole/sq
 pkgs="$m
@@ -28,35 +30,48 @@ fail() {
 all=$(for s in 1 2 3; do shard "$s" 3 <<<"$pkgs"; done | sort)
 [ "$all" = "$(sort <<<"$pkgs")" ] || fail "3 shards don't partition the input"
 
-# the pins hold
-s1=$(shard 1 3 <<<"$pkgs")
-s2=$(shard 2 3 <<<"$pkgs")
-s3=$(shard 3 3 <<<"$pkgs")
-grep -qx "$m/libsq" <<<"$s1" || fail "libsq not in shard 1"
-grep -qx "$m/libsq/driver" <<<"$s3" || fail "libsq/driver not in shard 3"
-grep -qx "$m/cli" <<<"$s2" || fail "cli not in shard 2"
-grep -qx "$m/cli/diff" <<<"$s3" || fail "cli/diff not in shard 3"
+# The slow packages are dealt first, in their listed order (libsq, cli,
+# cli/diff, libsq/driver), then the rest in input order. With three shards:
+#   1: libsq, libsq/driver, drivers/csv, drivers/sqlite3, libsq/files
+#   2: cli, the root, drivers/duckdb, drivers/xlsx
+#   3: cli/diff, cli/output, drivers/json, libsq/ast
+[ "$(shard 1 3 <<<"$pkgs")" = "$m/libsq
+$m/libsq/driver
+$m/drivers/csv
+$m/drivers/sqlite3
+$m/libsq/files" ] || fail "unexpected shard 1 of 3: $(shard 1 3 <<<"$pkgs")"
+[ "$(shard 2 3 <<<"$pkgs")" = "$m/cli
+$m
+$m/drivers/duckdb
+$m/drivers/xlsx" ] || fail "unexpected shard 2 of 3: $(shard 2 3 <<<"$pkgs")"
+[ "$(shard 3 3 <<<"$pkgs")" = "$m/cli/diff
+$m/cli/output
+$m/drivers/json
+$m/libsq/ast" ] || fail "unexpected shard 3 of 3: $(shard 3 3 <<<"$pkgs")"
 
-# unpinned packages are dealt round-robin in input order: the five here are
-# the root, cli/output, drivers/csv, libsq/ast and libsq/files
-[ "$(grep -vxE "$m/(libsq|drivers/xlsx)" <<<"$s1")" = "$m
-$m/libsq/ast" ] || fail "unexpected unpinned packages in shard 1: $s1"
-[ "$(grep -vxE "$m/(cli|drivers/json)" <<<"$s2")" = "$m/cli/output
-$m/libsq/files" ] || fail "unexpected unpinned packages in shard 2: $s2"
-[ "$(grep -vxE "$m/(cli/diff|libsq/driver|drivers/sqlite3|drivers/duckdb)" <<<"$s3")" = "$m/drivers/csv" ] ||
-  fail "unexpected unpinned packages in shard 3: $s3"
+# with two shards, the same rule splits each pair of slow packages
+s1=$(shard 1 2 <<<"$pkgs")
+s2=$(shard 2 2 <<<"$pkgs")
+grep -qx "$m/libsq" <<<"$s1" || fail "libsq not in shard 1 of 2"
+grep -qx "$m/cli" <<<"$s2" || fail "cli not in shard 2 of 2"
+grep -qx "$m/cli/diff" <<<"$s1" || fail "cli/diff not in shard 1 of 2"
+grep -qx "$m/libsq/driver" <<<"$s2" || fail "libsq/driver not in shard 2 of 2"
+
+# a slow package that isn't in the input leaves no gap in the deal
+[ "$(printf '%s\n' "$m/cli" "$m/drivers/csv" | shard 1 2)" = "$m/cli" ] ||
+  fail "a missing slow package shifted the deal"
 
 # Windows CRLF input is accepted and the CR is stripped
 crlf=$(printf '%s\r\n' "$m/cli" "$m/libsq" | shard 2 3)
 [ "$crlf" = "$m/cli" ] || fail "CRLF input not handled: $(od -c <<<"$crlf")"
 
 # a missing trailing newline still counts the last line
-[ "$(printf '%s' "$m/cli" | shard 2 3)" = "$m/cli" ] || fail "last line without newline dropped"
+[ "$(printf '%s' "$m/cli" | shard 1 3)" = "$m/cli" ] || fail "last line without newline dropped"
 
-# one shard takes everything, pins included
-[ "$(shard 1 1 <<<"$pkgs")" = "$pkgs" ] || fail "1 shard doesn't return all packages"
+# one shard takes everything
+[ "$(shard 1 1 <<<"$pkgs" | sort)" = "$(sort <<<"$pkgs")" ] || fail "1 shard doesn't return all packages"
 
-# two shards still partition the input, folding the pins
+# two shards still partition the input
 all=$(for s in 1 2; do shard "$s" 2 <<<"$pkgs"; done | sort)
 [ "$all" = "$(sort <<<"$pkgs")" ] || fail "2 shards don't partition the input"
 
