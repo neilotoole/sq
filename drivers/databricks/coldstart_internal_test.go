@@ -9,11 +9,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 )
 
 // coldStartPAT is a fake PAT for the cold-start tests.
@@ -21,7 +23,8 @@ const coldStartPAT = "dapiCOLDSTART0123"
 
 // newStateServer returns a TLS server that answers the warehouse state
 // endpoint for warehouse "abc" with handler, and a dsnParts pointing at it
-// with the given HTTP path. The returned counter counts requests.
+// with the given HTTP path and the driver's default lookup timeout.
+// The returned counter counts requests.
 func newStateServer(t *testing.T, httpPath string, handler http.HandlerFunc) (dsnParts, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
@@ -41,7 +44,6 @@ func newStateServer(t *testing.T, httpPath string, handler http.HandlerFunc) (ds
 		token:    coldStartPAT,
 		httpPath: httpPath,
 		hc:       srv.Client(),
-		timeout:  200 * time.Millisecond,
 	}
 	return p, &calls
 }
@@ -130,18 +132,6 @@ func TestDiagnoseColdStart(t *testing.T) {
 			wantCall: true,
 		},
 		{
-			name:     "timeout",
-			httpPath: warehousePath,
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				select {
-				case <-r.Context().Done():
-				case <-time.After(5 * time.Second):
-				}
-				stateHandler("STARTING")(w, r)
-			},
-			wantCall: true,
-		},
-		{
 			name:     "cluster_path",
 			httpPath: "/sql/protocolv1/o/1/2",
 			handler:  stateHandler("STARTING"),
@@ -190,6 +180,33 @@ func TestDiagnoseColdStart(t *testing.T) {
 			require.Equal(t, tc.wantMsg, got.Error())
 		})
 	}
+}
+
+func TestDiagnoseColdStart_timeout(t *testing.T) {
+	// Let the request deadline expire on the fake clock without a TLS handshake.
+	synctest.Test(t, func(t *testing.T) {
+		origErr := errz.Wrap(context.DeadlineExceeded, "open ping @dbx")
+		p := dsnParts{
+			host:     "host.example:443",
+			token:    coldStartPAT,
+			httpPath: "/sql/1.0/warehouses/abc",
+			timeout:  200 * time.Millisecond,
+			hc: &http.Client{
+				Transport: httpz.RoundTrip(nil, func(_ http.RoundTripper, r *http.Request) (*http.Response, error) {
+					ctx := r.Context()
+					_, bounded := ctx.Deadline()
+					require.True(t, bounded, "warehouse state request must have a deadline")
+					<-ctx.Done()
+					require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+					return nil, errz.Err(ctx.Err())
+				}),
+			},
+		}
+
+		start := time.Now()
+		require.Same(t, origErr, diagnoseColdStart(context.Background(), p, origErr))
+		require.Equal(t, p.timeout, time.Since(start))
+	})
 }
 
 // TestDiagnoseColdStart_ctx verifies that an expired caller context, as

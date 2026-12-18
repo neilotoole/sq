@@ -1,5 +1,7 @@
 List installed drivers.
 
+Use --verbose to show more driver details in text output.
+
 Usage:
   sq driver ls
 

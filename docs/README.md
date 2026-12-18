@@ -1,48 +1,34 @@
-# sq contributor docs
+# `sq` contributor documentation
 
-> [!IMPORTANT]
-> This `docs/` directory documents working **on** `sq` itself (for **contributors
-> and maintainers** of the codebase): architecture, drivers, grammar, development, CI,
-> and such. Documentation for **using** `sq` (commands, query syntax,
-> installation) lives on [sq.io](https://sq.io), whose source is under
-> [`site/`](../site); see [`site/README.md`](../site/README.md).
+These guides cover developing, testing and releasing [`sq`](../README.md).
 
-## Contents
+Looking for installation instructions, commands or query syntax?
+See the [`sq` user documentation](https://sq.io).
 
-- [`ARCHITECTURE.md`](./ARCHITECTURE.md): Mermaid ERD of the core types
-  (`Source`, `Driver`, `Grip`, `Registry`, `RecordWriter`, etc.) and how they
-  fit together, plus SQL dialects, the type system, and adding a new `Kind`.
-- [`DRIVERS.md`](./DRIVERS.md): driver development guide (package structure,
-  type mapping, dialect configuration, test handles, the
-  [driver ship checklist](./DRIVERS.md#driver-ship-checklist), and the
-  SQL-vs-document driver split).
-- [`GRAMMAR.md`](./GRAMMAR.md): the SLQ query language grammar (how SLQ becomes
-  SQL, the element catalog, the lexical layer, operator precedence, and a
-  grammar-editing checklist). Companion to
-  [`grammar/SLQ.g4`](../grammar/SLQ.g4).
-- [`DEVELOPER.md`](./DEVELOPER.md): the local development loop (the `Makefile`
-  targets, the inner loop, git hooks, site local dev, the dev container).
-- [`CI.md`](./CI.md): how CI works, for contributors and maintainers (what runs
-  on a PR, nightly, and on a release tag; the DB integration matrix; the
-  release path; what gates a merge; changing workflows safely).
-- [`SAKILA.md`](./SAKILA.md): the Sakila test dataset (the
-  [`sakiladb`](https://github.com/sakiladb) Docker images, embedded vs external
-  sources, the engine matrix, and how Sakila is used across the repo).
-- [`RELEASING.md`](./RELEASING.md): `CHANGELOG.md` entry conventions and the
-  release procedure (tag → GoReleaser → publish).
+## Getting started
 
-## See also
+- **[Pull requests](./PULL_REQUESTS.md)** explains how to check for overlapping work,
+  prepare your changes and submit a PR.
+- **[Example PR](./EXAMPLE_PR.md)** shows before-and-after output, test results and a suggested
+  CHANGELOG entry.
+- **[Agent instructions](../AGENTS.md)** explain repository conventions for AI coding assistants.
 
-- [`../README.md`](../README.md): project overview.
-- [`../CONTRIBUTING.md`](../CONTRIBUTING.md): contributor guide (tooling,
-  `Makefile`, CI, `CHANGELOG.md` format).
-- [`../AGENTS.md`](../AGENTS.md): conventions for AI coding assistants.
-- [`../drivers/README.md`](../drivers/README.md): the `drivers/` directory
-  orientation stub.
-- [`../testh/typetest/README.md`](../testh/typetest/README.md): the
-  column-type test harness behind each SQL driver's `TestColumnTypes` (what it
-  proves, and how to write cases).
-- [`../testh/diffdb/README.md`](../testh/diffdb/README.md): the check that a test leaves a
-  database's tables as it found them (`SQ_TEST_DIFFDB`).
-- [`../site/README.md`](../site/README.md): the [sq.io](https://sq.io) website
-  source (`site/`): Hugo/Bun tooling, local dev, and Netlify CI/publish.
+## Development
+
+- **[Local development](./DEVELOPER.md)** covers prerequisites, tools, Makefile targets,
+  Git hooks and the dev container.
+- **[Architecture](./ARCHITECTURE.md)** maps the core types, interfaces and their relationships.
+- **[Driver development](./DRIVERS.md)** covers implementing and testing data source drivers.
+- **[SLQ grammar](./GRAMMAR.md)** explains the query language, the parser and how to edit the grammar.
+- **[Website](../site/README.md)** covers developing, testing and publishing sq.io.
+
+## Testing, CI and releases
+
+- **[Test databases (Sakila)](./SAKILA.md)** covers the sample dataset, database fixtures
+  and Docker images used in `sq` tests.
+- **[Continuous integration](./CI.md)** covers GitHub Actions, integration tests and
+  release automation.
+- **[Releasing](./RELEASING.md)** explains how to prepare the CHANGELOG, cut releases and publish
+  patches.
+- **[CPE dictionary entries](./CPE.md)** explains how to check for and request NIST CPE entries
+  for new releases.

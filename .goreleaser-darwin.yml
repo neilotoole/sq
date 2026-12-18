@@ -10,6 +10,8 @@ dist: dist-darwin
 builds:
   - main: .
     binary: sq
+    flags:
+      - -trimpath
     env:
       - CGO_ENABLED=1
       # sq is a cgo binary, so the final link is done by clang, which defaults

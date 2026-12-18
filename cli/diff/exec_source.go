@@ -14,6 +14,14 @@ import (
 func ExecSourceDiff(ctx context.Context, cfg *Config, src1, src2 *source.Source) (hasDiffs bool, err error) {
 	modes := cfg.Modes
 
+	var dataDiffers []*diffdoc.Differ
+	if modes.Data {
+		dataDiffers, err = differsForAllTableData(ctx, cfg, src1, src2)
+		if err != nil {
+			return false, err
+		}
+	}
+
 	var differs []*diffdoc.Differ
 
 	if modes.Overview {
@@ -44,14 +52,5 @@ func ExecSourceDiff(ctx context.Context, cfg *Config, src1, src2 *source.Source)
 		differs = append(differs, schemaDiffers...)
 	}
 
-	if modes.Data {
-		// We're going for it... diff all table data.
-		dataDiffers, err := differsForAllTableData(ctx, cfg, src1, src2)
-		if err != nil {
-			return hasDiffs, err
-		}
-		differs = append(differs, dataDiffers...)
-	}
-
-	return diffdoc.Execute(ctx, cfg.Run.Out, cfg.Concurrency, differs)
+	return diffdoc.Execute(ctx, cfg.Run.Out, cfg.Concurrency, append(differs, dataDiffers...))
 }
