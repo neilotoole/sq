@@ -913,6 +913,11 @@ func columnBaseType(fullType string) string {
 // and returns no length in it, so the parameters are read from
 // full_data_type, as the catalog spells it.
 func columnTypeParams(fullType string) *sqlz.TypeParams {
+	if strings.ContainsRune(fullType, '<') {
+		// A complex type. Its element types, struct field names and nested
+		// collation clauses aren't parsed.
+		return nil
+	}
 	typ := stripCollation(fullType)
 	open := strings.IndexByte(typ, '(')
 	if open < 0 || !strings.HasSuffix(typ, ")") {
@@ -955,10 +960,14 @@ func columnTypeParams(fullType string) *sqlz.TypeParams {
 const collateClause = " COLLATE "
 
 // stripCollation returns the Databricks type typ without its collation
-// clause, if any, matched case-insensitively.
+// clause, if any, matched case-insensitively. The clause is matched in typ
+// itself, not in an upper-cased copy, since upper-casing can change the byte
+// length of non-ASCII text, such as a struct field name, and so the offset.
 func stripCollation(typ string) string {
-	if i := strings.Index(strings.ToUpper(typ), collateClause); i >= 0 {
-		return strings.TrimSpace(typ[:i])
+	for i := 0; i+len(collateClause) <= len(typ); i++ {
+		if strings.EqualFold(typ[i:i+len(collateClause)], collateClause) {
+			return strings.TrimSpace(typ[:i])
+		}
 	}
 	return typ
 }

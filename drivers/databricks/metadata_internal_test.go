@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -283,21 +284,20 @@ func TestColumnBaseType(t *testing.T) {
 // information_schema full_data_type: those of the outer scalar type only,
 // with explicit zeros kept.
 func TestColumnTypeParams(t *testing.T) {
-	n := func(v int64) *int64 { return &v }
 	testCases := []struct {
 		in   string
 		want *sqlz.TypeParams
 	}{
-		{"varchar(128)", &sqlz.TypeParams{Length: n(128)}},
-		{"char(20)", &sqlz.TypeParams{Length: n(20)}},
-		{"VARCHAR(45)", &sqlz.TypeParams{Length: n(45)}},
-		{"decimal(4,2)", &sqlz.TypeParams{Precision: n(4), Scale: n(2)}},
-		{"decimal(10,0)", &sqlz.TypeParams{Precision: n(10), Scale: n(0)}},
-		{"decimal(10, 2)", &sqlz.TypeParams{Precision: n(10), Scale: n(2)}},
-		{"numeric(7)", &sqlz.TypeParams{Precision: n(7)}},
-		{"time(0)", &sqlz.TypeParams{DatetimePrecision: n(0)}},
-		{"time(3)", &sqlz.TypeParams{DatetimePrecision: n(3)}},
-		{"time(6)", &sqlz.TypeParams{DatetimePrecision: n(6)}},
+		{"varchar(128)", &sqlz.TypeParams{Length: new(int64(128))}},
+		{"char(20)", &sqlz.TypeParams{Length: new(int64(20))}},
+		{"VARCHAR(45)", &sqlz.TypeParams{Length: new(int64(45))}},
+		{"decimal(4,2)", &sqlz.TypeParams{Precision: new(int64(4)), Scale: new(int64(2))}},
+		{"decimal(10,0)", &sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(0))}},
+		{"decimal(10, 2)", &sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(2))}},
+		{"numeric(7)", &sqlz.TypeParams{Precision: new(int64(7))}},
+		{"time(0)", &sqlz.TypeParams{DatetimePrecision: new(int64(0))}},
+		{"time(3)", &sqlz.TypeParams{DatetimePrecision: new(int64(3))}},
+		{"time(6)", &sqlz.TypeParams{DatetimePrecision: new(int64(6))}},
 		{"int", nil},
 		{"string", nil},
 		{"string collate UTF8_LCASE", nil},
@@ -307,6 +307,11 @@ func TestColumnTypeParams(t *testing.T) {
 		{"array<decimal(5,2)>", nil},
 		{"map<string,varchar(10)>", nil},
 		{"struct<a:decimal(5,2)>", nil},
+		{"array<varchar(10) collate UTF8_LCASE>", nil},
+		// Upper-casing each ɐ adds a byte, which once moved the collation
+		// clause's offset past the end of the string.
+		{"struct<" + strings.Repeat("ɐ", 32) + ":string collate UTF8_LCASE>", nil},
+		{"varchar(10) collate UTF8_LCASE", &sqlz.TypeParams{Length: new(int64(10))}},
 		{"geometry(4326)", nil},
 		{"geography(4326)", nil},
 		{"varchar(x)", nil},
@@ -315,5 +320,22 @@ func TestColumnTypeParams(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		require.Equal(t, tc.want, columnTypeParams(tc.in), tc.in)
+	}
+}
+
+// TestStripCollation checks that the collation clause is cut at its own
+// offset, including after non-ASCII text whose upper case is longer.
+func TestStripCollation(t *testing.T) {
+	testCases := map[string]string{
+		"string":                               "string",
+		"string collate UTF8_LCASE":            "string",
+		"STRING COLLATE UNICODE_CI":            "STRING",
+		"string Collate UTF8_LCASE":            "string",
+		"ɐɐɐɐ string collate UTF8_LCASE":       "ɐɐɐɐ string",
+		strings.Repeat("ɐ", 32) + " collate X": strings.Repeat("ɐ", 32),
+		"collate":                              "collate",
+	}
+	for in, want := range testCases {
+		require.Equal(t, want, stripCollation(in), in)
 	}
 }

@@ -28,8 +28,8 @@ import (
 //   - TestColumnTypes and TestColumnTypesDDL, the entry points.
 //   - dbxConfig, the typetest.Config that ties the rest of the file together.
 //   - dbxTypeCases, the case table, then the values its cases use.
-//   - The Config hooks (dbxRebuild, dbxColumnDecl, dbxLiteral, checkDBXSettings), each
-//     followed by its test, if it has one.
+//   - The Config hooks (dbxRebuild, dbxColumnDecl, dbxLiteral,
+//     checkDBXSettings), each followed by its test, if it has one.
 //
 // See the typetest package doc for what a case is and what the harness checks,
 // and testh/typetest/README.md for how to write one.
@@ -135,8 +135,9 @@ var dbxTypeCases = []typetest.Case{
 	typetest.NewCase("timestamp", "TIMESTAMP", fixt.DatetimeZ, fixt.Datetime, "timestamp", "timestamp",
 		kind.Datetime).
 		WithWantDefault(""),
-	// Neither timestamp type has a time zone clause or name in its column_type,
-	// so neither reports a time_zone (#1898).
+	// TIMESTAMP_LTZ is reported as timestamp. Neither timestamp nor
+	// timestamp_ntz has a time zone clause or name in its column_type, so
+	// neither reports a time_zone (#1898).
 	typetest.NewCase("timestamp_ltz", "TIMESTAMP_LTZ", fixt.DatetimeZ, fixt.Datetime, "timestamp", "timestamp",
 		kind.Datetime).
 		WithWantDefault(""),
