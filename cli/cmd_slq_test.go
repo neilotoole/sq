@@ -23,10 +23,12 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -922,6 +924,27 @@ See: https://github.com/neilotoole/sq/issues/437`,
 
 				got = tr.BindCSV()
 				require.Equal(t, tc.altCatalog, got[0][0])
+
+				// With a catalog-only override, the connection's default
+				// schema lookup finds actor. See:
+				// https://github.com/neilotoole/sq/issues/1840
+				require.NoError(t, tr.Reset().Exec(
+					"--csv", "-H",
+					"--src.schema", tc.defaultCatalog+".",
+					`.actor | count`,
+				))
+				require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+
+				// The alternate catalog has no actor table, so the same
+				// query fails there rather than reading the source's own
+				// catalog.
+				err := tr.Reset().Exec(
+					"--csv", "-H",
+					"--src.schema", tc.altCatalog+".",
+					`.actor | count`,
+				)
+				require.Error(t, err)
+				require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 			}
 
 			// Note that for SQL Server, the SLQ "schema()"
@@ -932,6 +955,68 @@ See: https://github.com/neilotoole/sq/issues/437`,
 				"--src.schema", "information_schema",
 				"schema()"))
 			require.Equal(t, tc.expectSchemaFuncValue, tr.OutString())
+		})
+	}
+}
+
+// TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase checks that a catalog-only
+// override switches databases even when the source URL names one in its query.
+func TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase(t *testing.T) {
+	const fixtureEnv = "SQ_TEST_POSTGRES_CATALOG_OVERRIDE_LOCATION"
+	for _, param := range []string{"dbname", "database"} {
+		t.Run(param, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Pg).Clone()
+			_, uri, ok := strings.Cut(src.Location, "://")
+			require.True(t, ok, "PostgreSQL Sakila fixture requires a connection URL")
+			// Skip userinfo before looking for a query delimiter. pgx
+			// accepts a literal ? in userinfo before the first @.
+			if i := strings.IndexAny(uri, "@/"); i >= 0 && uri[i] == '@' {
+				uri = uri[i+1:]
+			}
+			sep := "?"
+			if _, rawQuery, found := strings.Cut(uri, "?"); found {
+				sep = ""
+				if rawQuery != "" && !strings.HasSuffix(rawQuery, "&") {
+					sep = "&"
+				}
+			}
+			// pgx uses the last database setting. Escape literal hashes
+			// so the location redactor sees them as part of the value.
+			loc := strings.ReplaceAll(src.Location, "#", "%23") + sep + param + "=sakila"
+			t.Setenv(fixtureEnv, loc)
+			src.Location = "${env:" + fixtureEnv + "}"
+			src.SecretsResolved = false
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+
+			require.NoError(t, tr.Exec("--csv", "-H", ".actor | count"))
+			require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+			require.NoError(t, tr.Reset().Exec("--csv", "-H", "--src.schema", "postgres.", "catalog()"))
+			require.Equal(t, "postgres", tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "postgres.", "schema()"))
+			defaultSchema := tr.OutString()
+			err := tr.Reset().Exec("--src.schema", "postgres.", ".actor | count")
+			require.Error(t, err)
+			require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+			// A location can select a different schema directly or via
+			// startup options. A catalog-only override clears either one,
+			// even when the database stays the same.
+			path := "search_path=information_schema"
+			if param == "database" {
+				// Postgres unescapes the backslash before the equals sign.
+				path = "options=-c%20search_path%5C%3Dinformation_schema"
+			}
+			t.Setenv(fixtureEnv, loc+"&"+path)
+			require.NoError(t, tr.Reset().Exec("-H", "schema()"))
+			require.Equal(t, "information_schema", tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "sakila.", ".actor | count"))
+			require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "postgres.", "schema()"))
+			require.Equal(t, defaultSchema, tr.OutString())
+			require.NoError(t, tr.Reset().Exec("sql", "--csv", "-H", "--src.schema", "sakila.public",
+				"SELECT current_schema(), (current_schemas(false))[2]"))
+			require.Equal(t, "public,information_schema", tr.OutString())
 		})
 	}
 }

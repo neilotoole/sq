@@ -1254,20 +1254,16 @@ func redactKeywordValueSpans(s string, offset int, sentinels []string) [][2]int 
 // urlSecretQueryValueSpans returns the value span of each secret pair in
 // query, a URL query without its leading '?', read as
 // replaceSecretQueryValues reads it: pairs split on '&', each split at
-// its first '=', with the key unescaped. A value that is empty or made
-// up entirely of sentinels is skipped. The spans are offset by offset,
-// the position of query in the string being masked.
+// its first '=', with surrounding spaces removed from the key before
+// unescaping. Empty values and values made up entirely of sentinels are
+// skipped. The offset is the position of query in the string being masked.
 func urlSecretQueryValueSpans(query string, offset int, sentinels []string) [][2]int {
 	var spans [][2]int
 	pairStart := offset
 	for _, pair := range strings.Split(query, "&") {
 		k, v, ok := strings.Cut(pair, "=")
 		if ok && v != "" && !isOnlySentinels(v, sentinels) {
-			key, err := url.QueryUnescape(k)
-			if err != nil {
-				key = k
-			}
-			if IsSecretQueryParam(key) {
+			if IsSecretQueryParam(unescapeQueryKey(k)) {
 				valStart := pairStart + len(k) + 1
 				spans = append(spans, [2]int{valStart, valStart + len(v)})
 			}
@@ -1510,11 +1506,7 @@ func replaceSecretQueryValues(query, newValue string, sentinels []string) string
 		if !ok || v == "" {
 			continue
 		}
-		key, err := url.QueryUnescape(k)
-		if err != nil {
-			key = k
-		}
-		if !IsSecretQueryParam(key) {
+		if !IsSecretQueryParam(unescapeQueryKey(k)) {
 			continue
 		}
 		if isOnlySentinels(v, sentinels) {
@@ -1523,6 +1515,15 @@ func replaceSecretQueryValues(query, newValue string, sentinels []string) string
 		pairs[i] = k + "=" + newValue
 	}
 	return strings.Join(pairs, "&")
+}
+
+// unescapeQueryKey trims raw spaces before decoding, as Postgres does.
+func unescapeQueryKey(key string) string {
+	key = strings.Trim(key, " ")
+	if decoded, err := url.QueryUnescape(key); err == nil {
+		return decoded
+	}
+	return key
 }
 
 // isOnlySentinels reports whether s is non-empty and composed entirely
