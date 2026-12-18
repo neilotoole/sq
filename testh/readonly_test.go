@@ -65,8 +65,8 @@ func TestOptReadOnly_WriteFails(t *testing.T) {
 	}
 }
 
-// TestOptReadOnly_OneCopy verifies that Helpers with OptReadOnly
-// share a fixture copy, and that a Helper without it gets its own.
+// TestOptReadOnly_OneCopy verifies that Helpers with OptReadOnly share a
+// fixture copy, and that a Helper without it gets its own.
 func TestOptReadOnly_OneCopy(t *testing.T) {
 	for _, handle := range []string{sakila.SL3, sakila.Duck} {
 		t.Run(handle, func(t *testing.T) {

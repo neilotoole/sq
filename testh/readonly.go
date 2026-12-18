@@ -31,22 +31,27 @@ var sharedFx struct {
 // on is fine: those are the harness's own working space, not the data under
 // test.
 //
-// The Helper uses the promise to skip copying fixtures. Without the option,
-// each Helper gets a fresh read-write copy of each SQLite or DuckDB file
-// source it loads, and copying the Sakila fixtures (about 28 MB) is most of
-// the cost of a short test. With it, the Helper uses one copy per test
-// process. How the promise is used may change, for example to open the
-// original fixtures read-only with no copy at all; tests that use the option
-// needn't change.
+// The Helper uses the promise to avoid copying fixtures for every Helper.
+// Without the option, each Helper gets a fresh read-write copy of each
+// SQLite or DuckDB file source it loads with Source, and copying the Sakila
+// fixtures (about 28 MB) is most of the cost of a short test. With it, the
+// Helper uses one copy per test process. How the promise is used may change,
+// for example to open the original fixtures read-only with no copy at all;
+// tests that use the option needn't change. Sources added with Helper.Add
+// aren't copied either way.
 //
 // The promise is enforced where breaking it would affect other tests, which
-// today means the shared SQLite and DuckDB copies. They're read-only twice
-// over: their locations open them read-only (SQLite _query_only=true, DuckDB
-// access_mode=READ_ONLY), and the files themselves are read-only (mode
-// 0400). So a write fails instead of changing the data other tests see, even
-// through a location built from the bare file path. The exceptions are a test
-// run as root on Linux or macOS, which ignores the file mode, and external
-// sources such as Postgres, which aren't enforced.
+// today means the shared SQLite and DuckDB copies:
+//
+//   - The files are read-only (mode 0400). This is the main guard: a write
+//     fails even through a location built from the bare file path. Root
+//     ignores the file mode on Linux and macOS.
+//   - The locations also ask for read-only access: DuckDB
+//     access_mode=READ_ONLY, and SQLite _query_only=true, a connection
+//     setting that SQL can turn off. These still stop root through the
+//     Helper's own locations.
+//
+// External sources, such as Postgres, aren't enforced.
 //
 // The test package must run its tests through RunMain.
 func OptReadOnly() Option {
