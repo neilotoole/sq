@@ -20,8 +20,9 @@ bash .agents/skills/sq-dependabot/scripts/check-tools.sh            # gh auth, s
 bash .agents/skills/sq-dependabot/scripts/check-tools.sh --netlify  # plus site/.env for Layer B
 ```
 
-`check-tools.sh` runs `bun install` in `site/` when `netlify-cli` is missing
-from `node_modules` (needs network; `SKIP_SITE_DEPS=1` skips it). Layer B uses
+`check-tools.sh` runs `make deps` in `site/` when `netlify-cli` is missing
+from `node_modules` (needs network; `SKIP_SITE_DEPS=1` skips it). `make deps`
+checks for Bun 1.4 or later before installing. Layer B uses
 `bun x netlify-cli`; a global or Homebrew `netlify` does not replace it.
 Details: [site-tool-bootstrap.md](site-tool-bootstrap.md).
 

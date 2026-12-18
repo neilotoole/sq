@@ -44,6 +44,22 @@ func DiffMeta(path, serverVer string, got *metadata.Column, want Column) []strin
 		}
 	}
 
+	// Check the time zone contract even if a case expects the same invalid
+	// combination that the driver produced.
+	checkZone := func(field string, p *sqlz.TypeParams) {
+		if p == nil || p.TimeZone.Clause == "" {
+			return
+		}
+		z := p.TimeZone
+		if z.Name != "" || (z.Clause != sqlz.WithTimeZone && z.Clause != sqlz.WithLocalTimeZone) {
+			add(field, "one SQL time zone clause or a zone name", fmtJSON(z))
+		}
+	}
+	checkZone("type_params.time_zone", got.TypeParams)
+	if got.UnderlyingType != nil {
+		checkZone("underlying_type.type_params.time_zone", got.UnderlyingType.TypeParams)
+	}
+
 	diff("base_type", want.BaseType, got.BaseType)
 	diff("type_schema", want.TypeSchema, got.TypeSchema)
 	diff("column_type", want.ColumnType, got.ColumnType)

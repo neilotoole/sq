@@ -268,6 +268,10 @@ $ sq '.actor | .[0:2]' --insert @sakila/pg12.actor_import
 2 rows inserted into @sakila/pg12.actor_import
 ```
 
+Option flags, such as `--ingest.header` or `--driver.databricks.ansi-mode`, apply only to the
+sources that the query reads, not to the destination, unless the query reads the destination too.
+To set an option for the destination, use [`sq config set --src`](/docs/config#set).
+
 ### Insert from stdin
 
 You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.

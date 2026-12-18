@@ -31,7 +31,7 @@
 # dedup-db-matrix.sh's job.
 #
 # The `image` field is the fully-qualified pull ref, built once here so both the
-# test job's service container and dedup-db-matrix.sh consume the same string;
+# test job's docker pull and dedup-db-matrix.sh consume the same string;
 # the registry is defined in exactly one place. Registry defaults to GHCR
 # (ghcr.io/sakiladb), which isn't subject to Docker Hub's anonymous pull rate
 # limits; override with SAKILADB_REGISTRY. SAKILADB_CONFIG overrides the path

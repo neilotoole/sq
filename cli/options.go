@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -170,6 +171,24 @@ func applySourceOptions(cmd *cobra.Command, src *source.Source) error {
 	return nil
 }
 
+// applySourceConfigOptions merges options from config and src, as
+// applySourceOptions does, but not options from flags. It's for the
+// destination of --insert: option flags apply only to the sources that a
+// query reads (gh1811).
+func applySourceConfigOptions(ru *run.Run, src *source.Source) {
+	defaultOpts := ru.Config.Options
+	if defaultOpts == nil {
+		defaultOpts = options.Options{}
+	}
+
+	srcOpts := src.Options
+	if srcOpts == nil {
+		srcOpts = options.Options{}
+	}
+
+	src.Options = options.Merge(defaultOpts, srcOpts)
+}
+
 // applyCollectionOptions invokes applySourceOptions for
 // each source in coll. The sources may have their Source.Options field
 // mutated.
@@ -177,6 +196,25 @@ func applySourceOptions(cmd *cobra.Command, src *source.Source) error {
 // See also: getOptionsFromCmd, getOptionsFromFlags, applySourceOptions.
 func applyCollectionOptions(cmd *cobra.Command, coll *source.Collection) error {
 	return coll.Visit(func(src *source.Source) error {
+		return applySourceOptions(cmd, src)
+	})
+}
+
+// applyQueryCollectionOptions is applyCollectionOptions for a query with an
+// --insert destination named destHandle. Option flags apply only to the
+// sources that the query reads, inputHandles, so if the query doesn't read
+// the destination, the destination gets only its config options (see
+// applySourceConfigOptions). An empty destHandle means there's no
+// destination, and then this is the same as applyCollectionOptions.
+func applyQueryCollectionOptions(cmd *cobra.Command, coll *source.Collection, destHandle string,
+	inputHandles []string,
+) error {
+	ru := run.FromContext(cmd.Context())
+	return coll.Visit(func(src *source.Source) error {
+		if src.Handle == destHandle && !slices.Contains(inputHandles, destHandle) {
+			applySourceConfigOptions(ru, src)
+			return nil
+		}
 		return applySourceOptions(cmd, src)
 	})
 }
