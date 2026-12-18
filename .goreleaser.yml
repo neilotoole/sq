@@ -100,7 +100,6 @@ nfpms:
       - apk
       - deb
       - rpm
-      - termux.deb
       - archlinux
     vendor: "neilotoole"
     maintainer: "neilotoole <neilotoole@apache.org>"
