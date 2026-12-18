@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 )
 
 func TestDBTypeForKind(t *testing.T) {
@@ -233,4 +234,10 @@ func TestDDLStatements(t *testing.T) {
 
 	err := d.AlterTableColumnKinds(ctx, db, "t", []string{"a"}, []kind.Kind{kind.Int})
 	require.ErrorIs(t, err, errors.ErrUnsupported)
+	var fe *driver.FeatureUnavailableError
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, driver.ReasonDriver, fe.Reason)
+	require.Equal(t, Type, fe.Driver)
+	require.Equal(t, "alter column kinds", fe.Feature)
+	require.NoError(t, fe.Err)
 }

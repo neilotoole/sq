@@ -1,7 +1,7 @@
 package dbxfixture
 
-// The response shapes below were observed against a Databricks Free Edition
-// workspace (Databricks SQL 2026.47) on 2026-12-09:
+// The response shapes below were observed on 2026-12-09 in a Databricks
+// Free Edition workspace with a SQL warehouse running version 2026.47.
 //
 //   - A duplicate CREATE CATALOG statement returns HTTP 200 with state
 //     FAILED, error_code BAD_REQUEST, and a message beginning

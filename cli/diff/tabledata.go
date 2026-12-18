@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"golang.org/x/sync/semaphore"
+
 	"github.com/neilotoole/tailbuf"
 
 	"github.com/neilotoole/sq/cli/run"
@@ -42,11 +44,35 @@ func differsForAllTableData(ctx context.Context, cfg *Config, src1, src2 *source
 	}
 
 	tblNames, listings := sourceTableListings(tbls1, tbls2)
+	if len(tblNames) == 0 {
+		return nil, nil
+	}
+
+	leftDB, left, err := cfg.readPool(ctx, src1)
+	if err != nil {
+		return nil, err
+	}
+	rightDB, right := leftDB, left
+	if src1.Handle != src2.Handle {
+		rightDB, right, err = cfg.readPool(ctx, src2)
+		if err != nil {
+			return nil, err
+		}
+	}
+	concurrency, err := dataConcurrency(cfg.Concurrency, src1.Handle, leftDB == rightDB, left, right)
+	if err != nil {
+		return nil, err
+	}
+	var streamLimit *semaphore.Weighted
+	if concurrency > 0 && (cfg.Concurrency < 0 || concurrency < cfg.Concurrency) {
+		streamLimit = semaphore.NewWeighted(int64(concurrency))
+	}
+
 	differs = make([]*diffdoc.Differ, len(tblNames))
 	for i, tblName := range tblNames {
 		td1 := source.Table{Handle: src1.Handle, Name: tblName}
 		td2 := source.Table{Handle: src2.Handle, Name: tblName}
-		differs[i] = differForTableData(cfg, true, td1, td2, listings[i])
+		differs[i] = differForTableData(cfg, true, td1, td2, listings[i], streamLimit)
 	}
 
 	return differs, nil
@@ -127,6 +153,7 @@ const (
 // and exactly elsewhere (see [tableNameListed]).
 type tableListing struct {
 	left, right *sideListing
+	probe       *probeVerification
 }
 
 // sideListing reports what one side's source metadata says about a table. In
@@ -136,22 +163,30 @@ type tableListing struct {
 // [listedPresent] and [listedAbsent].
 type sideListing struct {
 	// fetch fetches the listing. It's nil if the listing is already known.
-	fetch func(ctx context.Context) (listing, error)
+	fetch func(ctx context.Context, allowPeer func()) (listing, error)
 
 	// err is the error from fetching the source's table names, if l is
 	// [listingUnknown].
 	err error
 
+	// probeErr is an ambiguous not-found error saved before a one-connection
+	// diff. That side skips its streaming query while verification runs.
+	probeErr error
+
 	mu      sync.Mutex
 	fetched bool
 	l       listing
+
+	// confirmedMissing is set if the probe verified the table is absent.
+	confirmedMissing bool
 }
 
 // The listings of a source diff, in which each side's table names are known.
 // They're never fetched, so they can be shared.
 var (
-	listedPresent = &sideListing{l: listingPresent}
-	listedAbsent  = &sideListing{l: listingAbsent}
+	listedPresent   = &sideListing{l: listingPresent}
+	listedAbsent    = &sideListing{l: listingAbsent}
+	confirmedAbsent = &sideListing{l: listingAbsent, confirmedMissing: true}
 )
 
 // get returns the side's listing, fetching it with ctx if it isn't known yet,
@@ -163,6 +198,10 @@ var (
 // ctx: see [errInterrupted]. That result isn't kept, since it says nothing
 // about the source.
 func (s *sideListing) get(ctx context.Context) (listing, error) {
+	return s.getWithPeer(ctx, nil)
+}
+
+func (s *sideListing) getWithPeer(ctx context.Context, allowPeer func()) (listing, error) {
 	if s.fetch == nil {
 		return s.l, s.err
 	}
@@ -172,7 +211,7 @@ func (s *sideListing) get(ctx context.Context) (listing, error) {
 	if s.fetched {
 		return s.l, s.err
 	}
-	l, err := s.fetch(ctx)
+	l, err := s.fetch(ctx, allowPeer)
 	if ctx.Err() != nil {
 		return listingUnknown, errz.Err(context.Cause(ctx))
 	}
@@ -187,6 +226,41 @@ func (s *sideListing) absent(ctx context.Context) bool {
 	return l == listingAbsent
 }
 
+// probeVerification is shared by the schema and data differs for a table pair.
+type probeVerification struct {
+	side        *sideListing
+	ready, done chan struct{}
+	table       source.Table
+	once        sync.Once
+}
+
+// start gives the catalog lookup first use of the shared pool, including any
+// retries after a disconnect. An independent lookup can let peer work start
+// sooner.
+func (p *probeVerification) start(ctx context.Context, wg *sync.WaitGroup,
+	cancel context.CancelCauseFunc,
+) <-chan struct{} {
+	if p == nil {
+		return nil
+	}
+	p.once.Do(func() {
+		wg.Go(func() {
+			defer close(p.done)
+			allowPeer := sync.OnceFunc(func() { close(p.ready) })
+			defer allowPeer()
+			l, _ := p.side.getWithPeer(ctx, allowPeer)
+			if l != listingAbsent && ctx.Err() == nil {
+				cancel(wrapNotExist(ctx, p.side.probeErr, p.table, p.side))
+			}
+		})
+	})
+	select {
+	case <-p.ready:
+	case <-ctx.Done():
+	}
+	return p.done
+}
+
 // errInterrupted returns the cause of ctx if ctx is done, else nil. A differ
 // whose fetch of a source's table names was interrupted reports that cause,
 // the error that canceled the diff, rather than reporting the interrupted
@@ -198,7 +272,9 @@ func errInterrupted(ctx context.Context) error {
 	return errz.Err(context.Cause(ctx))
 }
 
-func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed tableListing) *diffdoc.Differ {
+func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed tableListing,
+	streamLimit *semaphore.Weighted,
+) *diffdoc.Differ {
 	var cmdTitle diffdoc.Title
 	if title {
 		if cfg.StopAfter > 0 {
@@ -215,7 +291,11 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed t
 	)
 
 	differ := diffdoc.NewDiffer(doc, func(ctx context.Context, cancelFn func(error)) {
-		diffTableData(ctx, cancelFn, cfg, td1, td2, listed, doc)
+		reads, limit := listed, streamLimit
+		if limit != nil && cfg.probeUnlistedSide(ctx, td1, td2, &reads) {
+			limit = nil
+		}
+		cfg.diffTableData(ctx, cancelFn, td1, td2, reads, doc, limit)
 		if doc.Err() != nil {
 			cancelFn(doc.Err())
 		}
@@ -238,11 +318,17 @@ func differForTableData(cfg *Config, title bool, td1, td2 source.Table, listed t
 // Else a listed table whose query fails as not found on both sides would
 // compare as two empty sides, and diff would report no differences for data it
 // never compared.
-func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
-	cfg *Config, td1, td2 source.Table, listed tableListing, doc *diffdoc.HunkDoc,
+func (cfg *Config) diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
+	td1, td2 source.Table, listed tableListing, doc *diffdoc.HunkDoc,
+	streamLimit *semaphore.Weighted,
 ) {
 	log := lg.FromContext(ctx).With(lga.Left, td1.String(), lga.Right, td2.String())
 	log.Info("Diffing table data")
+
+	// Keep each worker within the lifetime of the differ.
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	probeDone := listed.probe.start(ctx, &wg, cancelFn)
 
 	// Determine whether the two tables share a primary key that is eligible for
 	// key-aware row merging. If so, pkColNames is non-nil, the DB queries are
@@ -281,18 +367,6 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	var txStmts1, txStmts2 []string
 	var unsortedErr1, unsortedErr2 error
 
-	// Each query gets its own QueryContext: the query pipeline appends to the
-	// QueryContext's PreExecStmts and PostExecStmts while preparing the query,
-	// so sharing one between two concurrent queries is a data race.
-	newQC := func(txStmts []string) *libsq.QueryContext {
-		qc := run.NewQueryContext(cfg.Run, nil)
-		// diff only reads source data; open the source grips read-only so the
-		// pipeline's opens don't take a write lock (e.g. on DuckDB files).
-		qc.AccessMode = driver.ModeReadOnly
-		qc.TxStmts = txStmts
-		return qc
-	}
-
 	if pkColNames == nil {
 		sr1, sr2 := stableRead(ctx, cfg.Run, td1), stableRead(ctx, cfg.Run, td2)
 		var mdErr1, mdErr2 error
@@ -321,10 +395,10 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		// the database can tell: see resultColumns.
 		var names1, names2 []string
 		if sr1.OrderByColumns && md1 != nil {
-			names1, unsortedErr1 = sortedColumns(ctx, newQC(nil), td1)
+			names1, unsortedErr1 = sortedColumns(ctx, cfg.newDataQueryContext(nil), td1)
 		}
 		if sr2.OrderByColumns && md2 != nil {
-			names2, unsortedErr2 = sortedColumns(ctx, newQC(nil), td2)
+			names2, unsortedErr2 = sortedColumns(ctx, cfg.newDataQueryContext(nil), td2)
 		}
 
 		var terms1, terms2 []orderTerm
@@ -338,6 +412,15 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		txStmts1, txStmts2 = sr1.TxStmts, sr2.TxStmts
 	}
 
+	// Reserve capacity for both reads before starting either. Metadata
+	// preparation runs before acquiring capacity, so a different table's
+	// data query can start and cancel a slow lookup.
+	if streamLimit != nil {
+		if err := streamLimit.Acquire(ctx, 1); err != nil {
+			doc.Seal(errz.Err(err))
+			return
+		}
+	}
 	bar := progress.FromContext(ctx).NewUnitCounter(
 		fmt.Sprintf("Diff data %s, %s", td1.String(), td2.String()),
 		"rec",
@@ -361,12 +444,6 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	rs2 := newDBResults(recBufSize, errCh)
 	pairResults(rs1, rs2)
 
-	// wg tracks the goroutines below that do the diff's work. diffTableData
-	// returns only once they're done, so that none of them outlives the differ:
-	// see [diffdoc.Execute].
-	var wg sync.WaitGroup
-	defer wg.Wait()
-
 	// Now we'll start two goroutines to execute the DB queries. The resulting
 	// records from the DB queries will be sent to each dbResults.recCh.
 
@@ -387,18 +464,16 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// be reported, and the query cancels the diff at once. Otherwise, while the
 	// collation is blocked handing a pair to the exec goroutine, as when the hunk
 	// writer is slow, the error would wait for it.
-	//
-	// If unsortedErr isn't nil, the read has no order, and fails with
-	// unsortedErr if td has a row: see readUnsorted.
 	query := func(td source.Table, q string, sorted bool, txStmts []string, unsortedErr error,
 		rs *dbResults, side *sideListing,
 	) {
-		var err error
-		if unsortedErr != nil {
-			err = readUnsorted(dbCtx, newQC(txStmts), q, td, unsortedErr, rs)
-		} else {
-			err = execDataQuery(dbCtx, newQC(txStmts), q, sorted, td, rs)
+		if side.confirmedMissing || side.probeErr != nil {
+			rs.signalNotExist()
+			rs.finish(nil)
+			return
 		}
+
+		err := cfg.execDataQuery(dbCtx, q, sorted, td, txStmts, unsortedErr, rs)
 		switch {
 		case err == nil:
 		case notFoundAbsent(ctx, err, td, side):
@@ -439,8 +514,9 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 		}
 	}
 
-	wg.Go(func() { query(td1, query1, sorted1, txStmts1, unsortedErr1, rs1, listed.left) })
-	wg.Go(func() { query(td2, query2, sorted2, txStmts2, unsortedErr2, rs2, listed.right) })
+	startTableReads(&wg, streamLimit,
+		func() { query(td1, query1, sorted1, txStmts1, unsortedErr1, rs1, listed.left) },
+		func() { query(td2, query2, sorted2, txStmts2, unsortedErr2, rs2, listed.right) })
 
 	// At this point, both of our DB query goroutines have kicked off. This next
 	// goroutine collates the records from rs1 and rs2 into record.Pair instances,
@@ -483,6 +559,7 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 			pkColNames: pkColNames,
 			sorted:     sameOrder,
 			cancelFn:   cancelFn,
+			probeDone:  probeDone,
 			recMetaFn: func() (meta1, meta2 record.Meta) {
 				return rs1.recMeta, rs2.recMeta
 			},
@@ -503,6 +580,33 @@ func diffTableData(ctx context.Context, cancelFn context.CancelCauseFunc,
 	// diffTableData returns once the goroutines are done (see the deferred
 	// wg.Wait above). The caller doesn't need to wait for that before reading
 	// doc: doc.Read blocks until the diff is written to doc and doc is sealed.
+}
+
+// startTableReads releases a reserved streaming slot when both queries finish.
+// Collation and rendering can continue with the rows they already have.
+func startTableReads(wg *sync.WaitGroup, streamLimit *semaphore.Weighted, left, right func()) {
+	if streamLimit == nil {
+		wg.Go(left)
+		wg.Go(right)
+		return
+	}
+	wg.Go(func() {
+		var readers sync.WaitGroup
+		readers.Go(left)
+		readers.Go(right)
+		readers.Wait()
+		streamLimit.Release(1)
+	})
+}
+
+// newDataQueryContext creates a read-only context for one query. The pipeline
+// mutates the context while preparing the query, so concurrent queries need
+// separate contexts. Read-only mode avoids write locks on sources like DuckDB.
+func (cfg *Config) newDataQueryContext(txStmts []string) *libsq.QueryContext {
+	qc := run.NewQueryContext(cfg.Run, nil)
+	qc.AccessMode = driver.ModeReadOnly
+	qc.TxStmts = txStmts
+	return qc
 }
 
 // wrapNotExist adds context to err, the error from the data query for td, if
@@ -939,6 +1043,10 @@ type recordDiffer struct {
 	// fails. If nil, it's not called.
 	cancelFn context.CancelCauseFunc
 
+	// probeDone is closed once a saved not-found error has been verified.
+	// The doc cannot publish a successful diff before then.
+	probeDone <-chan struct{}
+
 	td1, td2 source.Table
 
 	// pkColNames holds the primary-key column names used for key-aware row
@@ -1194,6 +1302,14 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 		return
 	}
 
+	if rd.probeDone != nil {
+		<-rd.probeDone
+		if err := errInterrupted(ctx); err != nil {
+			doc.Seal(err)
+			return
+		}
+	}
+
 	var notExist1, notExist2 bool
 	if rd.notExistFn != nil {
 		notExist1, notExist2 = rd.notExistFn()
@@ -1251,9 +1367,15 @@ func (rd *recordDiffer) execAndSeal(ctx, dbCtx context.Context,
 // for a stable order (see stableRead), and an error is wrapped to say so: the
 // user didn't write that ORDER BY, and the database's error, such as a sort
 // that exceeds a server limit, may not name the table.
-func execDataQuery(ctx context.Context, qc *libsq.QueryContext, query string, sorted bool,
-	td source.Table, rs *dbResults,
+// If unsortedErr is set, the read fails with that error if td has any rows.
+func (cfg *Config) execDataQuery(ctx context.Context, query string, sorted bool,
+	td source.Table, txStmts []string, unsortedErr error, rs *dbResults,
 ) error {
+	qc := cfg.newDataQueryContext(txStmts)
+	if unsortedErr != nil {
+		return readUnsorted(ctx, qc, query, td, unsortedErr, rs)
+	}
+
 	err := libsq.ExecSLQ(ctx, qc, query, rs)
 	if err == nil || !sorted || errors.Is(err, errz.ErrStop) || errz.IsContextStop(ctx) ||
 		errz.Has[*driver.NotExistError](err) {
@@ -1318,26 +1440,28 @@ func sortedColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table)
 // doesn't. Some views do make it read rows: one with a scalar subquery, or
 // with an IN subquery in its WHERE, reads the rows that the subquery reads.
 func resultColumns(ctx context.Context, qc *libsq.QueryContext, td source.Table) ([]string, error) {
-	// The read returns no rows, but stop it if it does, so that it can't
-	// become a read of the whole table.
-	readCtx, stop := context.WithCancelCause(ctx)
-	defer stop(nil)
-	probe := newRowProbe(stop)
-	err := libsq.ExecSLQ(readCtx, qc, dataQuery(td, nil)+" | .[0:0]", probe)
-	// The query engine closes the probe's record channel before ExecSLQ
-	// returns, so hasRow doesn't block.
+	meta, hasRow, err := probeQuery(ctx, qc, dataQuery(td, nil)+" | .[0:0]")
 	switch {
-	case probe.hasRow():
+	case hasRow:
 		return nil, errz.Errorf("read of no rows of %s returned a row", td.String())
 	case err != nil:
 		return nil, err
 	}
 
-	names := probe.recMeta.Names()
+	names := meta.Names()
 	if len(names) == 0 {
 		return nil, errz.Errorf("read of %s returned no columns", td.String())
 	}
 	return names, nil
+}
+
+// probeQuery reads a result's metadata and stops if the query returns a row.
+func probeQuery(ctx context.Context, qc *libsq.QueryContext, query string) (record.Meta, bool, error) {
+	readCtx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+	probe := newRowProbe(stop)
+	err := libsq.ExecSLQ(readCtx, qc, query, probe)
+	return probe.recMeta, probe.hasRow(), err
 }
 
 // readUnsorted is the read of td, for a side of a table-data diff whose read
@@ -1384,7 +1508,7 @@ func readUnsorted(ctx context.Context, qc *libsq.QueryContext, query string, td 
 	}
 }
 
-// rowProbe is the libsq.RecordWriter of readUnsorted and resultColumns. It
+// rowProbe is the libsq.RecordWriter of readUnsorted and probeQuery. It
 // reports whether its query returned a record, and stops the query, with
 // errz.ErrStop, at the first record. It reads every record it's sent until
 // the query returns, so that the query never blocks on it, but keeps none.

@@ -36,8 +36,9 @@ you, unless you pass `--skip-verify`, set `tls` or `insecure` yourself, or the l
   ```
 
 **Why `?disableClusterDiscovery=true` on localhost:** a single-node container advertises its
-internal hostname as its peer address, which the host cannot resolve
-(`dial tcp: lookup rqlite1: no such host`). A single node has no peers to discover.
+internal hostname as its peer address, which the host cannot resolve. Without the parameter,
+`sq add` fails with `rqlite: cluster discovery failed: advertised peer "rqlite1" is not resolvable
+from this host`. A single node has no peers to discover.
 
 ## Common parameters
 

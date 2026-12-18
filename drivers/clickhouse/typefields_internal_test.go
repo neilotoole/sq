@@ -19,8 +19,13 @@ func TestClickHouseTypeFields(t *testing.T) {
 	}{
 		{"UInt64", "UInt64", nil, false},
 		{"DateTime", "DateTime", nil, false},
-		{"DateTime('America/Denver')", "DateTime", &sqlz.TypeParams{TZName: "America/Denver"}, false},
-		{"DateTime64(0, 'UTC')", "DateTime64", &sqlz.TypeParams{DatetimePrecision: new(int64(0)), TZName: "UTC"}, false},
+		{"DateTime('America/Denver')", "DateTime", &sqlz.TypeParams{TimeZone: sqlz.TimeZone{Name: "America/Denver"}}, false},
+		{
+			"DateTime64(0, 'UTC')", "DateTime64",
+			&sqlz.TypeParams{DatetimePrecision: new(int64(0)), TimeZone: sqlz.TimeZone{Name: "UTC"}}, false,
+		},
+		{"Nullable(DateTime('UTC'))", "DateTime", &sqlz.TypeParams{TimeZone: sqlz.TimeZone{Name: "UTC"}}, true},
+		{"Array(DateTime('UTC'))", "Array(DateTime('UTC'))", nil, false},
 		{"Time64(0)", "Time64", &sqlz.TypeParams{DatetimePrecision: new(int64(0))}, false},
 		{"Nullable(Decimal(9, 0))", "Decimal", &sqlz.TypeParams{Precision: new(int64(9)), Scale: new(int64(0))}, true},
 		{
