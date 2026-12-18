@@ -1,0 +1,10 @@
+# OSV Scanner ignores for the root go.mod, which is the sq module.
+#
+# OSV Scanner, and OpenSSF Scorecard's Vulnerabilities check, read this file because it sits
+# next to go.mod. It doesn't apply to other directories: site/bun.lock has its own
+# site/osv-scanner.toml. Keep this list in step with allow-ghsas in
+# .github/workflows/dependency-review.yml.
+
+[[IgnoredVulns]]
+id = "GHSA-q7pp-wcgr-pffx"
+reason = "CVE-2023-36308, a panic on a crafted TIFF in github.com/disintegration/imaging, which sq uses only through github.com/goccy/go-graphviz for the png-erd and svg-erd formats. The Go vulnerability database excluded it as not a vulnerability (golang/vulndb#2039), and traced the panic to golang.org/x/image/tiff, fixed in x/image 0.18.0 (GO-2024-2937); sq uses a later x/image. go-graphviz calls imaging only to draw images embedded in diagram nodes, and the diagrams sq generates embed no images. imaging has no newer release."
