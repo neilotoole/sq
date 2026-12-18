@@ -82,7 +82,8 @@ flowchart TD
 ```
 
 On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
-`site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. Those
+`site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
+exception is `site/static/testdata/`, which a Go test checks against the canonical fixtures. Those
 PRs still get Format, which runs on every Markdown, Go, JSON, YAML, TOML, SCSS, CSS and JS
 change, and `site/**` changes get Site CI and CodeQL site.
 
@@ -198,8 +199,9 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   `-count=1`, because the restored build cache holds test results. It doesn't gate `publish`,
   and the external engines' tests don't use `-race`.
 - `changes`: runs first on every event. On a PR it diffs against the base and sets two
-  outputs: whether the PR touches anything besides Markdown, `sq.json` and `site/**` (if not,
-  `lint`, `test-nix` and `test-windows-smoke` skip), and whether it runs `test-windows-full`.
+  outputs: whether the PR touches anything besides Markdown, `sq.json` and `site/**`, apart from
+  `site/static/testdata/` (if not, `lint`, `test-nix` and `test-windows-smoke` skip), and whether
+  it runs `test-windows-full`.
 - `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that

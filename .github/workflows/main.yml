@@ -226,6 +226,7 @@ jobs:
     # Decides which jobs a PR runs. code is false when the PR touches only
     # Markdown, sq.json (the Scoop manifest, which the release updates) or
     # site/, and then lint, test-nix and test-windows-smoke skip.
+    # site/static/testdata/ counts as code: a Go test reads it.
     #
     # windows_full decides whether a PR runs test-windows-full. It does when
     # the PR touches code where Windows-only bugs have slipped past the smoke
@@ -265,10 +266,11 @@ jobs:
           # core.quotePath=false keeps non-ASCII paths unquoted for the greps.
           changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          # Everything except Markdown, sq.json and site/. windows_full is
-          # computed from this too, so a README under drivers/ doesn't run
-          # the full Windows suite.
-          code_changed="$(grep -vE '(\.md$|^sq\.json$|^site/)' <<< "$changed" || true)"
+          # Everything except Markdown, sq.json and site/, but keeping
+          # site/static/testdata/, which test/fixtures checks against the
+          # canonical fixtures. windows_full is computed from this too, so a
+          # README under drivers/ doesn't run the full Windows suite.
+          code_changed="$(awk '/^site\/static\/testdata\// || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
           if [ -z "$changed" ] || [ -n "$code_changed" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
