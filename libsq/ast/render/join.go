@@ -50,7 +50,7 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 	} else {
 		sql = AppendSQL("FROM ", leftTbl.Table().Render(enquote))
 		if leftTbl.Alias() != "" {
-			sql = AppendSQL(sql, "AS "+enquote(leftTbl.Alias()))
+			sql = AppendSQL(sql, tableAlias(rc, leftTbl.Alias()))
 		}
 	}
 
@@ -69,7 +69,7 @@ func doJoin(rc *Context, leftTbl *ast.TblSelectorNode, joins []*ast.JoinNode) (s
 		tbl := join.Table()
 		s = AppendSQL(s, tbl.Table().Render(enquote))
 		if tbl.Alias() != "" {
-			s = AppendSQL(s, "AS "+enquote(tbl.Alias()))
+			s = AppendSQL(s, tableAlias(rc, tbl.Alias()))
 		}
 
 		if expr := join.Predicate(); expr != nil {

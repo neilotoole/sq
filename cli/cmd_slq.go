@@ -110,7 +110,10 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err = applyCollectionOptions(cmd, coll); err != nil {
+	// Option flags apply to the sources the query reads, but not to an
+	// --insert destination that the query doesn't read (gh1811).
+	destHandle, inputHandles := insertDestAndInputHandles(ru)
+	if err = applyQueryCollectionOptions(cmd, coll, destHandle, inputHandles); err != nil {
 		return err
 	}
 
@@ -150,6 +153,52 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	}
 
 	return execSLQInsert(ctx, ru, mArgs, destSrc, destTbl)
+}
+
+// insertDestAndInputHandles returns the handle of the --insert destination
+// of ru.Cmd, and the handles of the sources that the query in ru.Args reads
+// (see newQuerySources), with the @active alias resolved to the active
+// source's handle. If --insert isn't set, or its value or the query doesn't
+// parse, it returns an empty destHandle: the caller reports those errors
+// later.
+func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []string) {
+	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
+		return "", nil
+	}
+	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
+	h, _, err := source.ParseTableHandle(insertTo)
+	if err != nil || h == "" {
+		return "", nil
+	}
+
+	query, err := buildSLQ(ru.Args)
+	if err != nil {
+		return "", nil
+	}
+	qs, err := newQuerySources(query)
+	if err != nil {
+		return "", nil
+	}
+
+	// Resolve each handle through the collection, so that the @active alias
+	// matches the source it names. In qs.reads, "" is the active source.
+	coll := ru.Config.Collection
+	resolve := func(handle string) string {
+		if handle == "" {
+			return coll.ActiveHandle()
+		}
+		if src, err := coll.Get(handle); err == nil {
+			return src.Handle
+		}
+		return handle
+	}
+
+	for _, read := range qs.reads {
+		if read = resolve(read); read != "" {
+			inputHandles = append(inputHandles, read)
+		}
+	}
+	return resolve(h), inputHandles
 }
 
 // execSQLInsert executes the SLQ and inserts resulting records

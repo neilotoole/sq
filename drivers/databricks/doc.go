@@ -1,4 +1,4 @@
-// Package databricks implements sq's Databricks SQL driver (gh698), on top of
+// Package databricks implements sq's Databricks driver (gh698), on top of
 // github.com/databricks/databricks-sql-go. The driver is in beta. sq can
 // query, inspect, diff and export Databricks data, and write to it: --insert,
 // and "sq tbl" copy, truncate and drop. sq's writes to Databricks run

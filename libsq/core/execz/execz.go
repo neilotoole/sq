@@ -142,7 +142,7 @@ func (c *Cmd) redactedEnv() []string {
 	return envars
 }
 
-// redactedArgs returns c's args with sensitive values redacted.
+// redactedArgs masks sensitive values in the literal arguments passed to the tool.
 func (c *Cmd) redactedArgs() []string {
 	if c == nil || len(c.Args) == 0 {
 		return []string{}
@@ -151,7 +151,7 @@ func (c *Cmd) redactedArgs() []string {
 	args := make([]string, len(c.Args))
 	for i := range c.Args {
 		if location.TypeOf(c.Args[i]).IsURL() {
-			args[i] = location.Redact(c.Args[i])
+			args[i] = location.RedactLiteral(c.Args[i])
 			continue
 		}
 

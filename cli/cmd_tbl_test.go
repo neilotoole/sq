@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -155,6 +156,11 @@ func TestCmdTblTruncate(t *testing.T) {
 // sq's writes to a read-only source do.
 func requireUnsupported(t *testing.T, err error) {
 	t.Helper()
-	require.Error(t, err)
-	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
+	require.ErrorIs(t, err, errors.ErrUnsupported)
+	var fe *driver.FeatureUnavailableError
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, driver.ReasonDriver, fe.Reason)
+	require.Equal(t, testh.ReadOnlyType, fe.Driver)
+	require.Equal(t, "@ro", fe.Handle)
+	require.Equal(t, "writes", fe.Feature)
 }

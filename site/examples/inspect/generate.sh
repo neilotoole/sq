@@ -12,8 +12,10 @@
 # Requirements:
 #
 #   - sq on PATH, or set SQ to the binary to run.
-#   - The sakiladb Postgres, MySQL, SQL Server and ClickHouse containers,
-#     on their default ports and credentials. See docs/SAKILA.md.
+#   - The sakiladb Postgres, MySQL and SQL Server containers on their default
+#     ports and credentials. See docs/SAKILA.md.
+#   - Docker and jq. The script starts its own sakiladb ClickHouse container
+#     so it can create the time zone example without changing a shared database.
 #
 # The script uses a throwaway sq config, so it doesn't read or change yours.
 # It adds the sources under the handles the docs use (@sakila_pg and so on),
@@ -36,11 +38,33 @@ sq="${SQ:-sq}"
 # Resolve symlinks (on macOS, /var is /private/var), so the path that sq and
 # SQLite report matches the one replaced below.
 work="$(cd "$(mktemp -d)" && pwd -P)"
-trap 'rm -rf "$work"' EXIT
+ch=""
+cleanup() {
+  if [ -n "$ch" ]; then
+    docker rm -f "$ch" >/dev/null || true
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
 export SQ_CONFIG="$work/config"
 
 cp "$repo/drivers/csv/testdata/sakila-csv/actor.csv" "$work/actor.csv"
 cp "$repo/drivers/sqlite3/testdata/sakila.db" "$work/sakila.db"
+cp "$repo/drivers/duckdb/testdata/empty.duckdb" "$work/payments.duckdb"
+
+tag=$(jq -er '.clickhouse.tags[0]' "$repo/.github/sakila-db.json")
+ch=$(docker run -d --rm -p 127.0.0.1::9000 "sakiladb/clickhouse:$tag")
+address=$(docker port "$ch" 9000/tcp)
+deadline=$((SECONDS + 60))
+while true; do
+  health=$(docker inspect -f '{{.State.Health.Status}}' "$ch")
+  [ "$health" = healthy ] && break
+  if (( SECONDS >= deadline )); then
+    echo "ClickHouse did not become healthy" >&2
+    exit 1
+  fi
+  sleep 1
+done
 
 # The sakiladb images' default password. It's public, and the docs show it.
 pw='p_ssW0rd'
@@ -48,9 +72,14 @@ pw='p_ssW0rd'
 "$sq" add "postgres://sakila:${pw}@localhost:5432/sakila" --handle @sakila_pg >/dev/null
 "$sq" add "mysql://sakila:${pw}@localhost:3306/sakila" --handle @sakila_my >/dev/null
 "$sq" add "sqlserver://sakila:${pw}@localhost:1433?database=sakila" --handle @sakila_ms >/dev/null
-"$sq" add "clickhouse://sakila:${pw}@localhost:9000?database=sakila" --handle @sakila_ch >/dev/null
+"$sq" add "clickhouse://sakila:${pw}@$address?database=sakila" --handle @sakila_ch >/dev/null
+"$sq" add "$work/payments.duckdb" --handle @duck >/dev/null
 "$sq" add "$work/sakila.db" --handle @sakila_sl3 >/dev/null
 "$sq" add "$work/actor.csv" --handle @actor >/dev/null
+
+"$sq" sql --src=@duck 'CREATE TABLE payment (paid_at TIMESTAMPTZ)' >/dev/null
+"$sq" sql --src=@sakila_ch \
+  "CREATE TABLE events (received_at DateTime64(0, 'America/Denver')) ENGINE = Memory" >/dev/null
 
 version="$("$sq" version --json | sed -n 's/.*"version": *"\([^"]*\)".*/\1/p')"
 
@@ -85,6 +114,8 @@ gen table-sakila_my-actor inspect @sakila_my.actor --yaml
 gen table-sakila_my-rental inspect @sakila_my.rental --yaml
 gen table-sakila_ms-film inspect @sakila_ms.film --yaml
 gen table-sakila_ch-film inspect @sakila_ch.film --yaml
+gen table-duck-payment inspect @duck.payment --yaml
+gen table-sakila_ch-events inspect @sakila_ch.events --yaml
 
 # /docs/inspect/dbprops
 gen dbprops-sakila_pg inspect @sakila_pg --dbprops --yaml

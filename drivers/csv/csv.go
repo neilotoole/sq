@@ -48,7 +48,7 @@ type driveri struct {
 
 // DriverMetadata implements driver.Driver.
 func (d *driveri) DriverMetadata() driver.Metadata {
-	md := driver.Metadata{Type: d.typ, Monotable: true}
+	md := driver.Metadata{Type: d.typ, Monotable: true, ReadOnly: true}
 	if d.typ == drivertype.CSV {
 		md.Description = "Comma-Separated Values"
 		md.Doc = "https://en.wikipedia.org/wiki/Comma-separated_values"

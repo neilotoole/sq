@@ -68,7 +68,7 @@ func Test_setTypeFields_builtin(t *testing.T) {
 		},
 		{
 			"timestamptz", builtin("timestamptz", -1, "timestamp with time zone"), "timestamp",
-			&sqlz.TypeParams{TimeZone: "with"},
+			&sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}},
 		},
 		{
 			"time_0", builtin("time", 0, "time(0) without time zone"), "time",
@@ -76,7 +76,7 @@ func Test_setTypeFields_builtin(t *testing.T) {
 		},
 		{
 			"timetz_3", builtin("timetz", 3, "time(3) with time zone"), "time",
-			&sqlz.TypeParams{DatetimePrecision: p(3), TimeZone: "with"},
+			&sqlz.TypeParams{DatetimePrecision: p(3), TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}},
 		},
 		{"interval", builtin("interval", -1, "interval"), "interval", nil},
 		{

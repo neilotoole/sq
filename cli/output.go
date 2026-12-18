@@ -685,6 +685,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		// NewStripWriter, unlike colorable.NewNonColorable, returns write
 		// errors, so that sq stops when the reader of a pipe goes away.
 		outCfg.out = colorz.NewStripWriter(stdout)
+		outCfg.outPr.StripANSI = true
 		outCfg.outPr.EnableColor(false)
 	}
 

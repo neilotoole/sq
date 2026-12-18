@@ -53,7 +53,7 @@ By placing each tool in its own subdirectory with a separate `go.mod`:
 ```text
 tools/
 ├── README.md
-├── antlr-4.13.0-complete.jar   # not a Go tool; see below
+├── antlr4.sh       # not a Go tool; see below
 ├── betteralign/
 │   ├── go.mod
 │   └── go.sum
@@ -75,9 +75,13 @@ Each subdirectory contains a minimal `go.mod` with:
 - A `tool` directive pointing to the tool's main package
 - The tool's dependencies (managed automatically by Go)
 
-`antlr-4.13.0-complete.jar` is the exception: it is a committed Java JAR, not a Go
-tool module. [`grammar/generate.sh`](../grammar/generate.sh) runs it to regenerate
-the SLQ parser, so contributors need Java but no separate ANTLR install. See
+[`antlr4.sh`](./antlr4.sh) is the exception: it runs ANTLR, a Java tool, not a Go tool
+module. [`grammar/generate.sh`](../grammar/generate.sh) and
+[`drivers/sqlite3/sqlparser/generate.sh`](../drivers/sqlite3/sqlparser/generate.sh) call it to
+regenerate the SLQ and SQLite parsers. On the first run it downloads the pinned ANTLR JAR from
+Maven Central with `curl` and caches it under `cache/antlr/`, so contributors need Java but no
+separate ANTLR install. Every run verifies the JAR's SHA-256 with `sha256sum` or `shasum` and
+downloads it again if it doesn't match. See
 [`docs/GRAMMAR.md`](../docs/GRAMMAR.md#regenerating-the-parser).
 
 ## Usage
