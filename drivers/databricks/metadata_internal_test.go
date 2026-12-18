@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -276,5 +277,67 @@ func TestColumnBaseType(t *testing.T) {
 	}
 	for in, want := range testCases {
 		require.Equal(t, want, columnBaseType(in), in)
+	}
+}
+
+// TestColumnTypeParams checks the type parameters read from an
+// information_schema full_data_type: those of the outer scalar type only,
+// with explicit zeros kept.
+func TestColumnTypeParams(t *testing.T) {
+	testCases := []struct {
+		in   string
+		want *sqlz.TypeParams
+	}{
+		{"varchar(128)", &sqlz.TypeParams{Length: new(int64(128))}},
+		{"char(20)", &sqlz.TypeParams{Length: new(int64(20))}},
+		{"VARCHAR(45)", &sqlz.TypeParams{Length: new(int64(45))}},
+		{"decimal(4,2)", &sqlz.TypeParams{Precision: new(int64(4)), Scale: new(int64(2))}},
+		{"decimal(10,0)", &sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(0))}},
+		{"decimal(10, 2)", &sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(2))}},
+		{"numeric(7)", &sqlz.TypeParams{Precision: new(int64(7))}},
+		{"time(0)", &sqlz.TypeParams{DatetimePrecision: new(int64(0))}},
+		{"time(3)", &sqlz.TypeParams{DatetimePrecision: new(int64(3))}},
+		{"time(6)", &sqlz.TypeParams{DatetimePrecision: new(int64(6))}},
+		{"int", nil},
+		{"string", nil},
+		{"string collate UTF8_LCASE", nil},
+		{"timestamp", nil},
+		{"timestamp_ntz", nil},
+		{"interval day to second", nil},
+		{"array<decimal(5,2)>", nil},
+		{"map<string,varchar(10)>", nil},
+		{"struct<a:decimal(5,2)>", nil},
+		{"array<varchar(10) collate UTF8_LCASE>", nil},
+		// A complex type returns before its collation clause is looked for.
+		// Upper-casing each ɐ adds a byte, which once moved the clause's offset
+		// past the end of the string, and panicked.
+		{"struct<" + strings.Repeat("ɐ", 32) + ":string collate UTF8_LCASE>", nil},
+		{"varchar(10) collate UTF8_LCASE", &sqlz.TypeParams{Length: new(int64(10))}},
+		{"geometry(4326)", nil},
+		{"geography(4326)", nil},
+		{"varchar(x)", nil},
+		{"decimal(1,2,3)", nil},
+		{"", nil},
+	}
+	for _, tc := range testCases {
+		require.Equal(t, tc.want, columnTypeParams(tc.in), tc.in)
+	}
+}
+
+// TestStripCollation checks that the collation clause is cut at its own
+// offset, including after non-ASCII text whose upper case is longer.
+func TestStripCollation(t *testing.T) {
+	testCases := map[string]string{
+		"string":                    "string",
+		"string collate UTF8_LCASE": "string",
+		"STRING COLLATE UNICODE_CI": "STRING",
+		"string Collate UTF8_LCASE": "string",
+		// Upper-casing each ɐ adds a byte, which once moved the offset.
+		"ɐɐɐɐ string collate UTF8_LCASE":       "ɐɐɐɐ string",
+		strings.Repeat("ɐ", 32) + " collate X": strings.Repeat("ɐ", 32),
+		"collate":                              "collate",
+	}
+	for in, want := range testCases {
+		require.Equal(t, want, stripCollation(in), in)
 	}
 }
