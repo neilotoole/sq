@@ -65,7 +65,7 @@ type driveri struct {
 
 // DriverMetadata implements driver.Driver.
 func (d *driveri) DriverMetadata() driver.Metadata {
-	md := driver.Metadata{Type: d.typ, Monotable: true}
+	md := driver.Metadata{Type: d.typ, Monotable: true, ReadOnly: true}
 
 	switch d.typ { //nolint:exhaustive
 	case drivertype.JSON:

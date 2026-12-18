@@ -39,3 +39,37 @@ func TestReadOnlyFileURI(t *testing.T) {
 		})
 	}
 }
+
+// TestSplitSQLStatements verifies that splitSQLStatements splits only at
+// semicolons outside string literals, quoted identifiers and comments.
+func TestSplitSQLStatements(t *testing.T) {
+	testCases := []struct {
+		in   string
+		want []string
+	}{
+		{in: "", want: nil},
+		{in: "SELECT 1", want: []string{"SELECT 1"}},
+		{in: "SELECT 1;", want: []string{"SELECT 1"}},
+		{in: "SELECT 1; DELETE FROM t", want: []string{"SELECT 1", "DELETE FROM t"}},
+		{in: "SELECT 'a;b'", want: []string{"SELECT 'a;b'"}},
+		{in: `SELECT "a;b"`, want: []string{`SELECT "a;b"`}},
+		{in: "SELECT `a;b`", want: []string{"SELECT `a;b`"}},
+		{in: "SELECT [a;b]", want: []string{"SELECT [a;b]"}},
+		{in: "SELECT 'it''s;'", want: []string{"SELECT 'it''s;'"}},
+		{in: "SELECT 1 -- a;b", want: []string{"SELECT 1 -- a;b"}},
+		{in: "SELECT 1 /* a;b */", want: []string{"SELECT 1 /* a;b */"}},
+		{in: "-- only a comment;", want: nil},
+		{in: "SELECT $$a;b$$", want: []string{"SELECT $$a;b$$"}},
+		{in: "SELECT $tag$a;$$;b$tag$", want: []string{"SELECT $tag$a;$$;b$tag$"}},
+		{in: "SELECT $$a;b$$; DELETE FROM t", want: []string{"SELECT $$a;b$$", "DELETE FROM t"}},
+		{in: "SELECT $1; DELETE FROM t", want: []string{"SELECT $1", "DELETE FROM t"}},
+		{in: "SELECT $1a$; DELETE FROM t", want: []string{"SELECT $1a$", "DELETE FROM t"}},
+		{in: "SELECT $$a;b", want: []string{"SELECT $$a;b"}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.in, func(t *testing.T) {
+			require.Equal(t, tc.want, splitSQLStatements(tc.in))
+		})
+	}
+}

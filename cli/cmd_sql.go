@@ -213,14 +213,14 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
 	if !isSQLSource {
 		if len(splitSQLStatements(stmt)) > 1 {
-			return errDocumentSourceMultipleStatements(fromSrc, stmt)
+			return errDocumentSourceMultipleStatements(fromSrc)
 		}
 		execMode, err := dialect.DefaultExecModeFor(stmt)
 		if err != nil {
 			return err
 		}
 		if execMode != dialect.ExecModeQuery {
-			return errDocumentSourceReadOnly(fromSrc, stmt)
+			return errDocumentSourceReadOnly(fromSrc)
 		}
 	}
 
@@ -238,7 +238,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	if execMode != dialect.ExecModeQuery {
 		if !isSQLSource {
-			return errDocumentSourceReadOnly(fromSrc, stmt)
+			return errDocumentSourceReadOnly(fromSrc)
 		}
 
 		// ExecModeExec: use DB.Exec (returns affected count, not rows)
@@ -331,27 +331,24 @@ func readOnlyFileURI(path string) string {
 // sources are ingested into a backing SQL cache for querying, but writes
 // to that cache are rejected: they would not modify the source document,
 // and would make later query results differ from the document's contents.
-func errDocumentSourceReadOnly(src *source.Source, stmt string) error {
-	return errz.Errorf(
-		"sql: document source %s (%s) is read-only: only queries are supported; refusing statement %q",
-		src.Handle, src.Type, stmt,
-	)
+func errDocumentSourceReadOnly(src *source.Source) error {
+	return errz.Errorf("sql: document source %s (%s) is read-only: only queries are supported",
+		src.Handle, src.Type)
 }
 
 // errDocumentSourceMultipleStatements returns the error for multi-statement
 // SQL input against a document source.
-func errDocumentSourceMultipleStatements(src *source.Source, stmt string) error {
-	return errz.Errorf(
-		"sql: document source %s (%s) is read-only: multiple statements are not supported; refusing %q",
-		src.Handle, src.Type, stmt,
-	)
+func errDocumentSourceMultipleStatements(src *source.Source) error {
+	return errz.Errorf("sql: document source %s (%s) is read-only: multiple statements are not supported",
+		src.Handle, src.Type)
 }
 
 // splitSQLStatements splits text into statements at top-level semicolons,
-// ignoring semicolons inside string literals, quoted identifiers, and
-// comments. Empty or comment-only segments are omitted. It is used to refuse
-// multi-statement input for document sources; the returned statements are
-// only counted, not executed.
+// ignoring semicolons inside string literals (including dollar-quoted
+// strings such as $$a;b$$), quoted identifiers, and comments. Empty or
+// comment-only segments are omitted. It is used to refuse multi-statement
+// input for document sources; the returned statements are only counted, not
+// executed.
 func splitSQLStatements(text string) []string {
 	var (
 		stmts   []string
@@ -372,6 +369,9 @@ func splitSQLStatements(text string) []string {
 		case '[':
 			hasCode = true
 			i = skipSQLBracket(text, i)
+		case '$':
+			hasCode = true
+			i = skipSQLDollarQuoted(text, i)
 		case '-':
 			if i+1 < len(text) && text[i+1] == '-' {
 				i = skipSQLLineComment(text, i+2)
@@ -428,6 +428,38 @@ func skipSQLBracket(s string, i int) int {
 		}
 	}
 	return i
+}
+
+// skipSQLDollarQuoted returns the index just past the dollar-quoted string
+// ($$...$$ or $tag$...$tag$, as in DuckDB and Postgres) starting at i. If
+// the $ at i doesn't open a dollar-quoted string, such as the $1 of a
+// positional parameter, it returns i+1.
+func skipSQLDollarQuoted(s string, i int) int {
+	j := i + 1
+	for j < len(s) && isSQLDollarTagByte(s[j], j == i+1) {
+		j++
+	}
+	if j >= len(s) || s[j] != '$' {
+		return i + 1
+	}
+	delim := s[i : j+1]
+	end := strings.Index(s[j+1:], delim)
+	if end < 0 {
+		return len(s)
+	}
+	return j + 1 + end + len(delim)
+}
+
+// isSQLDollarTagByte reports whether b can appear in the tag of a
+// dollar-quoted string. A tag can't start with a digit.
+func isSQLDollarTagByte(b byte, first bool) bool {
+	switch {
+	case b == '_', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z':
+		return true
+	case b >= '0' && b <= '9':
+		return !first
+	}
+	return false
 }
 
 // skipSQLLineComment returns the index of the newline ending the -- comment

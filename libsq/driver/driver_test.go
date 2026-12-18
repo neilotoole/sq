@@ -1984,22 +1984,27 @@ func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 	}
 }
 
-// TestRegistry_DriverMetadata_ReadOnly verifies that no registered driver,
-// Databricks included, reports itself as read-only. The read-only handling
-// stays for a future driver, and is tested with testh.ReadOnlyProvider.
+// TestRegistry_DriverMetadata_ReadOnly verifies that every registered SQL
+// driver, Databricks included, is writable, and that every document driver
+// is read-only: writing to a document source would change only its ingest
+// cache (gh1788).
 func TestRegistry_DriverMetadata_ReadOnly(t *testing.T) {
 	th := testh.New(t)
 	mds := th.Registry().DriversMetadata()
 	require.NotEmpty(t, mds)
 
-	var foundDBX bool
+	var foundDBX, foundCSV bool
 	for _, md := range mds {
-		if md.Type == drivertype.Databricks {
+		switch md.Type { //nolint:exhaustive
+		case drivertype.Databricks:
 			foundDBX = true
+		case drivertype.CSV:
+			foundCSV = true
 		}
-		require.False(t, md.ReadOnly, "driver %s", md.Type)
+		require.Equal(t, !md.IsSQL, md.ReadOnly, "driver %s", md.Type)
 	}
 	require.True(t, foundDBX)
+	require.True(t, foundCSV)
 }
 
 // dbxCatalog stands in for the catalog of @sakila_dbx in test case tables:

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1589,24 +1590,70 @@ func TestSQL_DocumentSource_MultiStatementRejected(t *testing.T) {
 	}
 }
 
-// TestSQL_InsertDocumentDestRejected verifies that a document source cannot
-// be the destination of sq sql --insert: that would likewise mutate its
-// ingest cache without changing the document.
-func TestSQL_InsertDocumentDestRejected(t *testing.T) {
+// TestInsertDocumentDestRejected verifies that a document source can't be
+// the destination of --insert, in sq sql or the query command: the document
+// drivers are read-only, as an insert would change only the source's ingest
+// cache, not the document (gh1788). The ingest flag cases are those of
+// gh1811, where the rows went to a different cache, or to none.
+func TestInsertDocumentDestRejected(t *testing.T) {
 	t.Parallel()
 
-	th := testh.New(t)
-	origin := th.Source(sakila.SL3)
-	dest := th.Source(sakila.CSVActor)
-	tr := testrun.New(th.Context, t, nil).Hush().Add(*origin).Add(*dest)
+	const sqlQuery = "SELECT 1 AS actor_id, 'MALLORY' AS first_name, 'X' AS last_name, " +
+		"'2026-01-01T00:00:00Z' AS last_update"
 
-	err := tr.Exec("sql", "--src", origin.Handle, "--insert="+dest.Handle+".data",
-		"SELECT 1 AS actor_id, 'MALLORY' AS first_name, 'X' AS last_name, '2026-01-01T00:00:00Z' AS last_update")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "--insert")
-	require.Contains(t, err.Error(), "document source")
-	require.Contains(t, err.Error(), "read-only")
+	testCases := []struct {
+		name string
+		args func(origin, dest string) []string
+	}{
+		{
+			name: "sql",
+			args: func(origin, dest string) []string {
+				return []string{"sql", "--src", origin, "--insert=" + dest + ".data", sqlQuery}
+			},
+		},
+		{
+			name: "slq",
+			args: func(origin, dest string) []string {
+				return []string{origin + ".actor | .[0:1]", "--insert=" + dest + ".data"}
+			},
+		},
+		{
+			name: "slq_ingest_header_false",
+			args: func(origin, dest string) []string {
+				return []string{
+					origin + ".actor | .[0:1]", "--insert=" + dest + ".data",
+					"--" + driver.OptIngestHeader.Flag().Name + "=false",
+				}
+			},
+		},
+		{
+			name: "slq_no_cache",
+			args: func(origin, dest string) []string {
+				return []string{
+					origin + ".actor | .[0:1]", "--insert=" + dest + ".data",
+					"--" + driver.OptIngestCache.Flag().Name,
+				}
+			},
+		},
+	}
 
-	tr = tr.Reset()
-	require.Equal(t, "200", documentActorCount(t, tr, dest.Handle))
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			origin := th.Source(sakila.SL3)
+			dest := th.Source(sakila.CSVActor)
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin).Add(*dest)
+
+			err := tr.Exec(tc.args(origin.Handle, dest.Handle)...)
+			require.Error(t, err)
+			require.ErrorIs(t, err, errors.ErrUnsupported)
+			require.Contains(t, err.Error(), dest.Handle)
+			require.Contains(t, err.Error(), "read-only")
+
+			tr = tr.Reset()
+			require.Equal(t, "200", documentActorCount(t, tr, dest.Handle))
+		})
+	}
 }
