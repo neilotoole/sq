@@ -582,11 +582,6 @@ A driver's renderer ([`libsq/ast/render`](../libsq/ast/render)) often needs over
   [query docs](https://sq.io/docs/query/#aggregate-functions));
 - `schema()` and `catalog()`.
 
-Databricks widens a directly projected `DECIMAL` average in SQL so `unique`
-compares the resulting `DOUBLE` values. The `avg` override uses `COALESCE`
-with a typed `NULL` to preserve both native interval types. Proprietary `_avg`
-calls use the database's result type.
-
 Add the driver's expected SQL to the query tests in `libsq/query_*_test.go` (see
 [Shared test suites](#shared-test-suites)).
 

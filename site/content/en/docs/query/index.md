@@ -1329,12 +1329,12 @@ The tables below show the result kinds and where drivers differ.
 
 Result kind by function:
 
-| Function                                           | Result kind                                    | Notes                                                                                                   |
-| -------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| [`avg`](#avg)                                      | `float` for directly selected numeric averages | On Databricks, interval averages return `text` and arithmetic around an `avg()` call uses native types. |
-| [`sum`](#sum)                                      | `decimal`                                      | Precision depends on the input type and driver. See the table below.                                    |
-| [`count`](#count), [`count_unique`](#count_unique) | `int`                                          | Row and value counts are always integers.                                                               |
-| [`max`](#max), [`min`](#min)                       | same as the column                             | No cast; the result kind is inherited from the operand column.                                          |
+| Function                                           | Result kind        | Notes                                                                                                                                               |
+| -------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`avg`](#avg)                                      | `float`            | On Databricks, directly selected decimal averages return `float`, interval averages return `text`, and expressions around `avg()` use native types. |
+| [`sum`](#sum)                                      | `decimal`          | Precision depends on the input type and driver. See the table below.                                                                                |
+| [`count`](#count), [`count_unique`](#count_unique) | `int`              | Row and value counts are always integers.                                                                                                           |
+| [`max`](#max), [`min`](#min)                       | same as the column | No cast; the result kind is inherited from the operand column.                                                                                      |
 
 {{< alert icon="👉" >}}
 `avg` generally returns a `float` to preserve fractional results for integer
@@ -1383,8 +1383,8 @@ avg(.actor_id)
 100.5
 ```
 
-For numeric input, `avg` normally returns a `float`. Postgres and MySQL cast the
-result in SQL. On Databricks, `sq` widens a directly selected `DECIMAL` average
+For numeric input, `avg` normally returns a `float`. Postgres, MySQL, and Oracle
+cast the result in SQL. On Databricks, `sq` widens a directly selected `DECIMAL` average
 to `DOUBLE` in SQL so later operations such as `unique` use the converted value.
 This applies to parenthesized averages and to average columns forwarded from
 an earlier stage. Expressions such as `avg(.amount) + 1` keep their Databricks
