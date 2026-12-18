@@ -220,7 +220,7 @@ images (see [SAKILA.md](./SAKILA.md)). The design is recorded in
 
 ### Topology: one engine per job
 
-Every job starts exactly one engine as a service container and runs `go test ./...` against it.
+Every job starts exactly one engine container and runs `go test ./...` against it.
 SQLite and DuckDB are embedded, so every job also has two live embedded sources, which is how
 cross-source coverage works: each leg runs {embedded} × {engine} in both directions
 (`sakila.CrossSourceDests`). No job runs two server engines at once
@@ -235,7 +235,7 @@ not aggregate compute, is what anyone waits on.
 ```mermaid
 flowchart LR
   subgraph dbi["db-integration.yml"]
-    setup["setup<br/>build-db-matrix.sh → dedup-db-matrix.sh"] --> test["test (matrix)<br/>one job per engine:tag<br/>service container → wait healthy → go test ./..."]
+    setup["setup<br/>build-db-matrix.sh → dedup-db-matrix.sh"] --> test["test (matrix)<br/>one job per engine:tag<br/>start DB in background → wait healthy → go test ./..."]
   end
   sched["db-scheduled.yml<br/>cron or dispatch"] -->|selection| dbi
   sched --> cov["coverage.yml<br/>full suite with coverage"]
@@ -301,25 +301,31 @@ No scheduled or PR selection uses `latest`, so a run doesn't change when sakilad
 | Ad hoc       | dispatch                                       | as given                    |
 
 Legs run in parallel with `fail-fast` off, so the wall clock of a run is its slowest leg plus
-queueing. Most of a leg is setup rather than tests: the disk cleanup, and for the largest images
-(Oracle, SQL Server) a multi-minute pull.
+queueing. Much of a leg is setup rather than tests: the disk cleanup (80 to 140 seconds), and for
+the largest images a pull of 80 to 110 seconds (Oracle) or 30 to 50 seconds (SQL Server). The
+job runs both in the background so that they overlap with each other and with the rest of the
+setup.
 
 ### The `test` job, step by step
 
-After checkout and Go setup:
-
-1. `Free disk space`: removes preinstalled toolchains (Android, CodeQL, .NET, GHC, Swift) to
-   reclaim inodes and about 20 GB.
-2. `Wait for DB healthy`: polls the service container's Docker healthcheck for up to five
-   minutes. An image without a `HEALTHCHECK` is not waited on. On timeout the step prints the
-   last 100 lines of `docker logs` and fails.
-3. `Build`, then `Integration tests`: exports the engine's `SQ_TEST_SRC__*` envar from the DSN
+1. `Start DB container (background)`: pulls the engine's image and starts it as the container
+   `sakila-db`, in a background process. The engine is not a `services:` container, because
+   GitHub runs no step until a service container has been pulled and is healthy.
+2. `Free disk space (background)`: removes preinstalled toolchains (Android, CodeQL, .NET, GHC,
+   Swift) to reclaim inodes and about 20 GB, also in a background process.
+3. Checkout, Go setup and the DuckDB extension cache.
+4. `Wait for disk cleanup`, then `Build`.
+5. `Wait for DB healthy`: waits up to ten minutes for the pull and `docker run` to finish, printing
+   their log, then polls the container's Docker healthcheck for up to five minutes. An image
+   without a `HEALTHCHECK` is not waited on. On timeout the step prints the last 100 lines of
+   `docker logs` and fails.
+6. `Integration tests`: exports the engine's `SQ_TEST_SRC__*` envar from the DSN
    in `sakila-db.json`, looked up at runtime so the credential never travels through job outputs
    (see [gotchas](#reusable-workflow-gotchas-learned-the-hard-way)), and runs
    `go test -timeout 25m ./...`. Every other engine's envar is unset, so their tests skip; the
    whole SQLite and DuckDB suite runs in every leg. With the `coverage` input, the run adds
    `-coverpkg=./... -coverprofile=coverage.out`.
-4. `Upload coverage to Codecov`: only with the `coverage` input, which only `db-scheduled.yml`
+7. `Upload coverage to Codecov`: only with the `coverage` input, which only `db-scheduled.yml`
    sets, with flag `db-<engine>` (see [Coverage](#coverage)).
 
 ## Databricks

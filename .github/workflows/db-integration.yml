@@ -132,12 +132,56 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
-    services:
-      db:
-        image: ${{ matrix.image }}
-        ports:
-          - ${{ matrix.port }}:${{ matrix.container_port }}
     steps:
+      # The image pull (80-110s for Oracle, 30-50s for SQL Server) and the disk
+      # cleanup (80-137s) don't depend on each other or on the checkout. As a
+      # services: container, the pull blocked every step, and the cleanup then
+      # ran on its own. Both now start in the background here, overlapping with
+      # each other and with checkout, Go setup and the build. "Wait for disk
+      # cleanup" and "Wait for DB healthy" join them. Each background job writes
+      # its exit status to a .rc file in RUNNER_TEMP for its wait step.
+      - name: Start DB container (background)
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+          PORTS: ${{ matrix.port }}:${{ matrix.container_port }}
+        run: |
+          set -euo pipefail
+          (
+            set +e
+            echo "pull start $(date -u +%T)"
+            docker pull --quiet "$IMAGE" && echo "pull done $(date -u +%T)" &&
+              docker run --detach --name sakila-db --publish "$PORTS" "$IMAGE"
+            echo $? > "$RUNNER_TEMP/db-start.rc"
+          ) < /dev/null > "$RUNNER_TEMP/db-start.log" 2>&1 &
+
+      # go test ./... exhausts the runner's root filesystem: many embedded
+      # SQLite/DuckDB temp databases plus large test binaries (observed: a
+      # pg17 leg hit "no space left on device", and compile/link of ./libsq/...
+      # and ./cli/... has hit ENOSPC on mysql and sqlserver legs). The runner
+      # has ~86 GB free on / but the preinstalled toolchains removed below are
+      # millions of small files, so the rm reclaims inodes as much as the
+      # ~20 GB.
+      - name: Free disk space (background)
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            set +e
+            before=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+            sudo rm -rf \
+              /usr/local/lib/android \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/share/dotnet \
+              /opt/ghc \
+              /usr/local/.ghcup \
+              /usr/share/swift
+            rc=$?
+            after=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+            echo "Freed disk on /: ${before}G -> ${after}G available"
+            echo "$rc" > "$RUNNER_TEMP/free-disk.rc"
+          ) < /dev/null > "$RUNNER_TEMP/free-disk.log" 2>&1 &
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
@@ -163,47 +207,58 @@ jobs:
           restore-keys: |
             duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-
 
-      # go test ./... exhausts the runner's root filesystem: many embedded
-      # SQLite/DuckDB temp databases plus large test binaries (observed: a
-      # pg17 leg hit "no space left on device", and compile/link of ./libsq/...
-      # and ./cli/... has hit ENOSPC on mysql and sqlserver legs). The runner
-      # has ~86 GB free on / but the preinstalled toolchains removed below are
-      # millions of small files, so the rm reclaims inodes as much as the
-      # ~20 GB. It costs 55-108s per leg on average; reducing that is tracked
-      # separately from gh #1133.
-      - name: Free disk space
+      - name: Wait for disk cleanup
         shell: bash
         run: |
           set -euo pipefail
-          before=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-          sudo rm -rf \
-            /usr/local/lib/android \
-            /opt/hostedtoolcache/CodeQL \
-            /usr/share/dotnet \
-            /opt/ghc \
-            /usr/local/.ghcup \
-            /usr/share/swift
-          after=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-          echo "Freed disk on /: ${before}G -> ${after}G available"
+          rcfile="$RUNNER_TEMP/free-disk.rc"
+          for _ in $(seq 1 150); do
+            [ -s "$rcfile" ] && break
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/free-disk.log" || true
+          if [ ! -s "$rcfile" ]; then
+            echo "::error::Disk cleanup did not finish within five minutes"
+            exit 1
+          fi
+          rc=$(cat "$rcfile")
+          if [ "$rc" != 0 ]; then
+            echo "::error::Disk cleanup failed (exit $rc)"
+            exit 1
+          fi
+
+      - name: Build
+        run: go build -tags '${{ env.BUILD_TAGS }}' ./...
 
       - name: Wait for DB healthy
         shell: bash
         run: |
           set -euo pipefail
-          cid='${{ job.services.db.id }}'
+          rcfile="$RUNNER_TEMP/db-start.rc"
+          for _ in $(seq 1 300); do
+            [ -s "$rcfile" ] && break
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/db-start.log" || true
+          if [ ! -s "$rcfile" ]; then
+            echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} image did not pull and start within ten minutes"
+            exit 1
+          fi
+          rc=$(cat "$rcfile")
+          if [ "$rc" != 0 ]; then
+            echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} failed to pull or start (exit $rc)"
+            exit 1
+          fi
           for i in $(seq 1 60); do
-            status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid")
+            status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' sakila-db)
             echo "attempt $i: $status"
             if [ "$status" = healthy ]; then exit 0; fi
             if [ "$status" = none ]; then echo "image has no HEALTHCHECK; proceeding"; exit 0; fi
             sleep 5
           done
           echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} did not become healthy"
-          docker logs "$cid" | tail -100 || true
+          docker logs sakila-db 2>&1 | tail -100 || true
           exit 1
-
-      - name: Build
-        run: go build -tags '${{ env.BUILD_TAGS }}' ./...
 
       - name: Integration tests (${{ matrix.engine }}:${{ matrix.tag }})
         shell: bash
