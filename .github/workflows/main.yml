@@ -250,7 +250,7 @@ jobs:
 
           changed="$(git diff --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
+          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|scripts/go-test-shard\.sh$)' <<< "$changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
@@ -272,12 +272,14 @@ jobs:
     # (measured on #1436).
     #
     # The suite is split across three runners by package (see
-    # scripts/go-test-shard.sh). Unsplit, the job took 11 to 12 minutes, and
+    # scripts/go-test-shard.sh). Unsplit, the job took 9 to 12.5 minutes, and
     # about half of the test step was compiling and linking the test binaries:
-    # with no tests run, go test still took 310s (run 50322809596). Split, the
-    # slowest shard finished in 6.5 minutes. publish and docker-publish wait
-    # for every shard.
-    name: test-windows-full (${{ matrix.shard }}/${{ strategy.job-total }})
+    # with no tests run, go test still took 310s (run 50322809596). Split, each
+    # shard took 4.5 to 7 minutes (runs 50322809596 and 50326069993). publish
+    # and docker-publish wait for every shard.
+    #
+    # No custom job name: a skipped matrix job isn't expanded, so a name built
+    # from matrix values would show up unrendered on every PR that skips it.
     strategy:
       # Let the other shards finish, so one failure doesn't hide another.
       fail-fast: false

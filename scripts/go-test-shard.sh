@@ -26,13 +26,16 @@ if [ "$#" -ne 2 ]; then
 fi
 shard=$1
 count=$2
-case "$shard$count" in
-  *[!0-9]*)
-    echo "$0: SHARD and COUNT must be positive integers" >&2
-    exit 2
-    ;;
-esac
-if [ "$count" -lt 1 ] || [ "$shard" -lt 1 ] || [ "$shard" -gt "$count" ]; then
+for arg in "$shard" "$count"; do
+  # Reject a leading zero too: bash arithmetic would read 08 as octal.
+  case "$arg" in
+    '' | *[!0-9]* | 0*)
+      echo "$0: SHARD and COUNT must be positive integers, got '$arg'" >&2
+      exit 2
+      ;;
+  esac
+done
+if [ "$shard" -gt "$count" ]; then
   echo "$0: SHARD must be between 1 and COUNT" >&2
   exit 2
 fi
@@ -42,9 +45,9 @@ mod=github.com/neilotoole/sq
 # pin PKG prints the shard (1..3) a slow package is pinned to, or nothing.
 pin() {
   case "$1" in
-    "$mod/libsq" | "$mod/libsq/driver" | "$mod/drivers/xlsx") echo 1 ;;
+    "$mod/libsq" | "$mod/drivers/xlsx") echo 1 ;;
     "$mod/cli" | "$mod/drivers/json") echo 2 ;;
-    "$mod/cli/diff" | "$mod/drivers/sqlite3" | "$mod/drivers/duckdb") echo 3 ;;
+    "$mod/cli/diff" | "$mod/libsq/driver" | "$mod/drivers/sqlite3" | "$mod/drivers/duckdb") echo 3 ;;
   esac
 }
 

@@ -51,7 +51,8 @@ either is a deliberate maintainer change, not a Dependabot one.
 The embedded engines, `github.com/mattn/go-sqlite3` and
 `github.com/duckdb/duckdb-go/v2`, run in PR CI on Linux and macOS. Both are CGo,
 and `test-windows-full` only runs on a PR that touches `drivers/`, `libsq/files/`,
-`libsq/core/ioz/lockfile/`, the shell completion code or `.github/workflows/main.yml`, so
+`libsq/core/ioz/lockfile/`, the shell completion code, `.github/workflows/main.yml` or
+`scripts/go-test-shard.sh`, so
 dispatch Main Pipeline to cover Windows:
 
 ```bash
