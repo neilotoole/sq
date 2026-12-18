@@ -26,7 +26,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 
 | Workflow                    | File                        | Trigger                                                                                | Purpose                                                               | Gates                                              |
 | --------------------------- | --------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
-| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                               | Build, test, lint; on tags build, publish and canary the release      | `publish`, `release-provenance`, `docker-publish*` |
+| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                               | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish*`                       |
 | Format                      | `format.yml`                | push `master`/`develop` or PR touching formatted file types                            | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)                                 |
 | Dev Container               | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch                            | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                                            |
 | Dependency Review           | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`                                       | Flags risky dependency changes                                        | nothing (advisory)                                 |
@@ -206,8 +206,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   section fails within seconds.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
   [Why six GoReleaser configs](#why-six-goreleaser-configs)).
-- `db-release`, `db-release-databricks`, `publish`, and the `docker-publish*` and
-  `test-install*` jobs: see [Release](#release).
+- `db-release`, `db-release-databricks`, `publish`, `release-provenance`, and the
+  `docker-publish*` and `test-install*` jobs: see [Release](#release).
 
 Pinned tool versions live in the `env:` block at the top of `main.yml`. It sets `BUILD_TAGS` for
 `go build` and `go test`. `coverage.yml`, `db-integration.yml`, `db-databricks.yml` and `fuzz.yml`
@@ -434,9 +434,10 @@ older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 
 ### Signed release files
 
-`checksums.txt` lists every archive and package on the GitHub release, so signing it covers them
-all. `install.sh` is attached separately and isn't listed, so neither covers it (see
-[`install.sh`](./RELEASING.md#installsh)).
+`checksums.txt` lists every archive and package GoReleaser uploads to the GitHub release, so
+signing it covers them all. It doesn't list `install.sh`, which is attached separately (see
+[`install.sh`](./RELEASING.md#installsh)), or the source archives GitHub adds to every release,
+so neither the signature nor the provenance covers those.
 
 - **Signature.** `publish` signs `checksums.txt` with keyless cosign (`signs:` in
   `.goreleaser.yml`) and uploads `checksums.txt.sigstore.json` with the other files. The bundle
@@ -446,17 +447,21 @@ all. `install.sh` is attached separately and isn't listed, so neither covers it 
 - **Provenance.** `release-provenance` runs after `publish`. It checks the signature, then
   attests SLSA build provenance for each file in `checksums.txt` with
   `actions/attest-build-provenance`, and verifies one archive as a user would. A failure leaves
-  the release as published; rerun the job.
+  the release as published, and no other job waits for it; rerun the job.
 
-To verify a release by hand, download `checksums.txt`, `checksums.txt.sigstore.json` and the files
-to check into one directory, then:
+To verify a release by hand, with cosign v3 or later and a logged-in `gh` (`gh attestation verify`
+reads the attestations API):
 
 ```shell
-cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  --certificate-identity https://github.com/neilotoole/sq/.github/workflows/main.yml@refs/tags/vX.Y.Z
-sha256sum --check --ignore-missing checksums.txt
-gh attestation verify sq-X.Y.Z-linux-amd64.tar.gz --repo neilotoole/sq
+v=X.Y.Z
+gh release download "v$v" --repo neilotoole/sq --pattern checksums.txt \
+  --pattern checksums.txt.sigstore.json --pattern "sq-$v-linux-amd64.tar.gz" &&
+  cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity "https://github.com/neilotoole/sq/.github/workflows/main.yml@refs/tags/v$v" &&
+  sha256sum --check --ignore-missing checksums.txt &&
+  gh attestation verify "sq-$v-linux-amd64.tar.gz" --repo neilotoole/sq \
+    --signer-workflow neilotoole/sq/.github/workflows/main.yml --source-ref "refs/tags/v$v"
 ```
 
 ### Docker images
@@ -601,7 +606,8 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
 - **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the `sq` module and the
   `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
   pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.
-- **Release image provenance**: see [Channels](#channels).
+- **Release provenance**: see [Signed release files](#signed-release-files) and
+  [Docker images](#docker-images).
 
 ## Coverage
 
@@ -758,18 +764,18 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 
 ### Secrets inventory
 
-| Secret                                  | Used by                                                                                    | For                                                                                      |
-| --------------------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| `GH_PAT`                                | `binaries-*`, `publish`                                                                    | GoReleaser: release and bucket pushes                                                    |
-| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`, `docker-publish-full`                           | GoReleaser Pro                                                                           |
-| `FURY_TOKEN`                            | `publish`                                                                                  | Gemfury upload                                                                           |
-| `AUR_PRIVATE_KEY`                       | `publish`                                                                                  | AUR package push                                                                         |
-| `GITHUB_TOKEN` (built in)               | `docker-publish*`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; PR file listing; site data fetch; Repology tracking issue        |
-| `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                   | Codecov upload                                                                           |
-| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                 | production deploy                                                                        |
-| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                    | push the data commit to master                                                           |
-| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`, `docker-publish-hub-full`                                            | Docker Hub login: image push and attestation referrers                                   |
-| `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                        | Databricks workspace location with a scoped access token (see [Databricks](#databricks)) |
+| Secret                                  | Used by                                                                                                          | For                                                                                                                 |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GH_PAT`                                | `binaries-*`, `publish`                                                                                          | GoReleaser: release and bucket pushes                                                                               |
+| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`, `docker-publish-full`                                                 | GoReleaser Pro                                                                                                      |
+| `FURY_TOKEN`                            | `publish`                                                                                                        | Gemfury upload                                                                                                      |
+| `AUR_PRIVATE_KEY`                       | `publish`                                                                                                        | AUR package push                                                                                                    |
+| `GITHUB_TOKEN` (built in)               | `docker-publish*`, `release-provenance`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; release download and attestation; PR file listing; site data fetch; Repology tracking issue |
+| `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                         | Codecov upload                                                                                                      |
+| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                       | production deploy                                                                                                   |
+| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                          | push the data commit to master                                                                                      |
+| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`, `docker-publish-hub-full`                                                                  | Docker Hub login: image push and attestation referrers                                                              |
+| `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                                              | Databricks workspace location with a scoped access token (see [Databricks](#databricks))                            |
 
 ### Adding a release channel
 
@@ -790,7 +796,7 @@ a check that never runs.
 On the release path, `publish`, `docker-publish`, and `docker-publish-full` depend on
 `lint`, `test-nix`, `test-windows-full`, their respective `binaries-*` jobs, `db-release`,
 and `db-release-databricks`. Each Docker Hub mirror depends on the GHCR job for its variant.
-`test-race`, the `test-install` jobs and the site publish gate nothing.
+`test-race`, `release-provenance`, the `test-install` jobs and the site publish gate nothing.
 
 ## Troubleshooting
 
