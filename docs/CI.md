@@ -560,6 +560,12 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
 - **CodeQL** (`codeql.yml`, `codeql-site.yml`): results land in the repository's Security tab.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
+- **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
+  don't affect `sq` or the site build, each with a reason. OSV Scanner, and OpenSSF Scorecard's
+  Vulnerabilities check, apply each file only to the manifests in its own directory. The root
+  file covers `go.mod` and matches the Dependency Review allowlist. The site file covers
+  `site/bun.lock`; its entries expire, so they come back for review (see
+  [`site/AGENTS.md`](../site/AGENTS.md)).
 - **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the `sq` module and the
   `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
   pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.
