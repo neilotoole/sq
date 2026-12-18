@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -144,6 +145,7 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeDriverType))
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 
 	cmd.Flags().StringP(flag.FileOutput, flag.FileOutputShort, "", flag.FileOutputUsage)
 

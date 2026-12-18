@@ -57,7 +57,8 @@ type Widener struct {
 // where the caller has replaced Null with Text. Each detector must still hold
 // the samples its kind was detected from: the Widener passes it each later
 // value that would change it. The caller must not otherwise use the detectors
-// after this call.
+// after this call. A nil detector fixes its column's kind: the column's values
+// aren't checked, and the column never widens.
 func NewWidener(kinds []Kind, detectors []*Detector) *Widener {
 	return &Widener{
 		kinds:     kinds,
@@ -116,7 +117,7 @@ func (w *Widener) CheckStrings(rec []string) {
 // of the column. If it is nil, or it also fails, the caller should report the
 // error.
 func (w *Widener) Misfit(i int, v any) (widened bool, mungeFn MungeFunc) {
-	if w == nil || i >= len(w.kinds) || i >= len(w.detectors) {
+	if w == nil || i >= len(w.kinds) || i >= len(w.detectors) || w.detectors[i] == nil {
 		return false, nil
 	}
 
@@ -169,8 +170,13 @@ func (w *Widener) Munge(fns []MungeFunc, i int, v, sample any) (any, error) {
 }
 
 // widens returns true if Check checks the values of column i. A column of a
-// time kind is checked by its MungeFunc instead: see Misfit.
+// time kind is checked by its MungeFunc instead: see Misfit. A column without a
+// detector keeps its kind, so it isn't checked.
 func (w *Widener) widens(i int) bool {
+	if w.detectors[i] == nil {
+		return false
+	}
+
 	switch w.kinds[i] { //nolint:exhaustive
 	case Time, Date, Datetime:
 		return false

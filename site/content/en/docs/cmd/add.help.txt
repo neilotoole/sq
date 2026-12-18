@@ -167,6 +167,7 @@ Flags:
   -a, --active[=true|false]                        Make this the active source
       --ingest.header[=true|false]                 Ingest data has a header row
       --driver.csv.empty-as-null[=true|false]      Treat ingest empty CSV fields as NULL (default true)
+      --driver.csv.text-columns string             Ingest these CSV columns as text
       --driver.csv.delim string                    Delimiter for ingest CSV data (default "comma")
       --driver.databricks.ansi-mode[=true|false]   Set the Databricks ansi_mode session setting (default true)
       --help[=true|false]                          help for add
