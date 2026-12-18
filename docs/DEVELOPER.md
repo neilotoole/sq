@@ -45,7 +45,9 @@ Other tools depend on the task.
   verifies its SHA-256, and caches the binary under `cache/shellcheck/`. The dev container
   preinstalls the same release.
 - **Code generation.** `make gen` uses Java to run [ANTLR](https://www.antlr.org) and
-  regenerate the [SLQ parser](./GRAMMAR.md). On macOS, run `brew install java`.
+  regenerate the [SLQ parser](./GRAMMAR.md). On macOS, run `brew install java`. On the first
+  run, [`tools/antlr4.sh`](../tools/antlr4.sh) downloads the pinned ANTLR JAR, verifies its
+  SHA-256, and caches it under `cache/antlr/`.
 - **Database integration tests.** To run the `sakiladb/*` containers locally, install
   Docker (for example, [Docker Desktop](https://www.docker.com/products/docker-desktop/))
   and follow the [Sakila setup guide](./SAKILA.md#running-external-engines-locally).

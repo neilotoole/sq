@@ -216,6 +216,8 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 	@.devcontainer/shellcheck.sh \
 		.devcontainer/shellcheck.sh \
 		.githooks/pre-commit \
+		drivers/sqlite3/sqlparser/generate.sh \
+		grammar/generate.sh \
 		install.sh \
 		packages/docker/alpine-cli-tools-install.sh \
 		packages/docker/alpine-yq-install.sh \
@@ -250,7 +252,8 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/repology-check.sh \
 		scripts/repology-check_test.sh \
 		scripts/test-install-sh.sh \
-		scripts/verify-docker-release.sh
+		scripts/verify-docker-release.sh \
+		tools/antlr4.sh
 
 .PHONY: lint-shell-site
 lint-shell-site: ## Check the site's shell scripts with the pinned ShellCheck release.
