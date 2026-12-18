@@ -308,8 +308,9 @@ func TestColumnTypeParams(t *testing.T) {
 		{"map<string,varchar(10)>", nil},
 		{"struct<a:decimal(5,2)>", nil},
 		{"array<varchar(10) collate UTF8_LCASE>", nil},
-		// Upper-casing each ɐ adds a byte, which once moved the collation
-		// clause's offset past the end of the string.
+		// A complex type returns before its collation clause is looked for.
+		// Upper-casing each ɐ adds a byte, which once moved the clause's offset
+		// past the end of the string, and panicked.
 		{"struct<" + strings.Repeat("ɐ", 32) + ":string collate UTF8_LCASE>", nil},
 		{"varchar(10) collate UTF8_LCASE", &sqlz.TypeParams{Length: new(int64(10))}},
 		{"geometry(4326)", nil},
@@ -327,10 +328,11 @@ func TestColumnTypeParams(t *testing.T) {
 // offset, including after non-ASCII text whose upper case is longer.
 func TestStripCollation(t *testing.T) {
 	testCases := map[string]string{
-		"string":                               "string",
-		"string collate UTF8_LCASE":            "string",
-		"STRING COLLATE UNICODE_CI":            "STRING",
-		"string Collate UTF8_LCASE":            "string",
+		"string":                    "string",
+		"string collate UTF8_LCASE": "string",
+		"STRING COLLATE UNICODE_CI": "STRING",
+		"string Collate UTF8_LCASE": "string",
+		// Upper-casing each ɐ adds a byte, which once moved the offset.
 		"ɐɐɐɐ string collate UTF8_LCASE":       "ɐɐɐɐ string",
 		strings.Repeat("ɐ", 32) + " collate X": strings.Repeat("ɐ", 32),
 		"collate":                              "collate",

@@ -962,7 +962,7 @@ const collateClause = " COLLATE "
 // stripCollation returns the Databricks type typ without its collation
 // clause, if any, matched case-insensitively. The clause is matched in typ
 // itself, not in an upper-cased copy, since upper-casing can change the byte
-// length of non-ASCII text, such as a struct field name, and so the offset.
+// length of non-ASCII text, and so the clause's offset.
 func stripCollation(typ string) string {
 	for i := 0; i+len(collateClause) <= len(typ); i++ {
 		if strings.EqualFold(typ[i:i+len(collateClause)], collateClause) {
