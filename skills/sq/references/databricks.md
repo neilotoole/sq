@@ -39,8 +39,8 @@ sends the statement to the warehouse as is, DDL and DML included.
   the session `timezone`. `ansi_mode` is on by default, so a failed cast is an error. Turn it off
   with the `driver.databricks.ansi-mode` option (which overrides the location) or `ansi_mode=false`
   in the location. Then an invalid cast gives NULL and an integer overflow wraps, though sq still
-  refuses a `DECIMAL` that doesn't fit. For a `sq sql --insert` destination that's a different
-  source, the flag doesn't reach it; set the option in the config instead.
+  refuses a `DECIMAL` that doesn't fit. Option flags don't reach an `--insert` destination (in `sq`
+  or `sq sql`) that the query doesn't read; set the option in the config instead.
 - **`sq tbl copy`** uses `CREATE TABLE ... LIKE` (types, `NOT NULL`, comments, constraints,
   defaults, table properties, column mapping, identity columns with their counter), then
   `INSERT ... SELECT`; if the `INSERT` fails, it drops the copy. Copying rows into a
