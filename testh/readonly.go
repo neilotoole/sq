@@ -37,8 +37,7 @@ var sharedFx struct {
 // fixtures (about 28 MB) is most of the cost of a short test. With it, the
 // Helper uses one copy per test process. How the promise is used may change,
 // for example to open the original fixtures read-only with no copy at all;
-// tests that use the option needn't change. Sources added with Helper.Add
-// aren't copied either way.
+// tests that use the option needn't change.
 //
 // The promise is enforced where breaking it would affect other tests, which
 // today means the shared SQLite and DuckDB copies:
@@ -51,7 +50,13 @@ var sharedFx struct {
 //     setting that SQL can turn off. These still stop root through the
 //     Helper's own locations.
 //
-// External sources, such as Postgres, aren't enforced.
+// Not enforced:
+//
+//   - Sources added with Helper.Add. Add stores the location it's given,
+//     with or without the option, so a SQLite or DuckDB source added with
+//     the path of a fixture in the repo points at the version-controlled
+//     file itself.
+//   - External sources, such as Postgres.
 //
 // The test package must run its tests through RunMain.
 func OptReadOnly() Option {
