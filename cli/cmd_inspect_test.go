@@ -946,6 +946,71 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	}
 }
 
+// TestCmdInspect_stdin_ingestFlags verifies that inspect takes the ingest
+// flags the query commands take, so that piped data that needs one is read
+// as a query reads it. Previously each was an unknown flag. See #1709.
+func TestCmdInspect_stdin_ingestFlags(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		data     string
+		args     []string
+		wantCols []string
+	}{
+		{
+			name:     "delim",
+			data:     "a;b\n1;2\n3;4\n",
+			args:     []string{"--driver.csv.delim", "semi"},
+			wantCols: []string{"a", "b"},
+		},
+		{
+			name:     "no_header",
+			data:     "x,y\n1,2\n3,4\n",
+			args:     []string{"--ingest.header=false"},
+			wantCols: []string{"A", "B"},
+		},
+		{
+			name:     "header",
+			data:     "x,y\n1,2\n3,4\n",
+			args:     []string{"--ingest.header"},
+			wantCols: []string{"x", "y"},
+		},
+		{
+			name:     "empty_as_null",
+			data:     "x,y\n1,\n3,4\n",
+			args:     []string{"--driver.csv.empty-as-null"},
+			wantCols: []string{"x", "y"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
+			require.NoError(t, os.WriteFile(fpath, []byte(tc.data), 0o600))
+			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
+			require.NoError(t, err)
+
+			tr := testrun.New(context.Background(), t, nil)
+			tr.Run.Stdin = f
+
+			args := append([]string{"inspect", "--json", "--ingest.driver", "csv"}, tc.args...)
+			require.NoError(t, tr.Exec(args...))
+
+			md := &metadata.Source{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+			require.Equal(t, []string{source.MonotableName}, md.TableNames())
+			var gotCols []string
+			for _, col := range md.Tables[0].Columns {
+				gotCols = append(gotCols, col.Name)
+			}
+			require.Equal(t, tc.wantCols, gotCols)
+		})
+	}
+}
+
 func TestCmdInspect_mode_schemata(t *testing.T) {
 	active := new(true)
 

@@ -92,6 +92,9 @@ Flags:
   -S, --schemata[=true|false]                   List schemas (in current catalog) only
       --src.schema string                       Override active schema (and/or catalog) for this query
       --ingest.driver string                    Explicitly specify driver to use for ingesting data
+      --ingest.header[=true|false]              Ingest data has a header row
+      --driver.csv.delim string                 Delimiter for ingest CSV data (default "comma")
+      --driver.csv.empty-as-null[=true|false]   Treat ingest empty CSV fields as NULL (default true)
       --no-cache[=true|false]                   Don't cache ingest data
   -o, --output string                           Write output to <file> instead of stdout
       --help[=true|false]                       help for inspect
