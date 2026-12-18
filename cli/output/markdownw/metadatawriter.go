@@ -51,22 +51,44 @@ func (w *metadataWriter) SourceMetadata(md *metadata.Source, showSchema bool) er
 		tables := append([]*metadata.Table(nil), md.Tables...)
 		slices.SortFunc(tables, compareTables)
 
-		w.writeSourceERD(buf, tables)
+		sourceERD := mermaid.SourceDiagram(tables)
+		writeMermaidSection(buf, sourceERD, 2)
 
 		if len(tables) > 0 {
 			// Every table is known here, so its per-table ERD can infer
 			// cardinality consistently with the whole-source diagram above.
 			byName := mermaid.Index(tables)
+			tableERDs := make([]string, len(tables))
+			for i, tbl := range tables {
+				tableERDs[i] = mermaid.TableDiagram(tbl, byName)
+			}
 			tablesTitle := "Tables"
 			if commonw.HasViews(tables) {
 				tablesTitle = "Tables & views"
 			}
+
+			// GitHub numbers repeated heading anchors in document order, so a
+			// table's anchor depends on every heading written before it.
+			slugs := headingSlugger{}
+			slugs.slug(codeSpanText(oneLine(md.Handle)))
+			if sourceERD != "" {
+				slugs.slug(erdTitle)
+			}
+			slugs.slug(tablesTitle)
+			anchors := make([]string, len(tables))
+			for i, tbl := range tables {
+				anchors[i] = slugs.slug(codeSpanText(oneLine(tbl.Name)))
+				if tableERDs[i] != "" {
+					slugs.slug(erdTitle)
+				}
+			}
+
 			fmt.Fprintf(buf, "\n## %s\n\n", tablesTitle)
-			writeTablesTOC(buf, tables)
-			for _, tbl := range tables {
+			writeTablesTOC(buf, tables, anchors)
+			for i, tbl := range tables {
 				buf.WriteString("\n")
 				writeTableHeading(buf, tbl, 3)
-				w.writeTableERD(buf, tbl, 4, byName)
+				writeMermaidSection(buf, tableERDs[i], 4)
 				w.writeTableBody(buf, tbl)
 			}
 		}

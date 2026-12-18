@@ -75,6 +75,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 		Description: d.def.Title,
 		Doc:         d.def.Doc,
 		UserDefined: true,
+		ReadOnly:    true,
 	}
 }
 

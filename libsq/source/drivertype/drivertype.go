@@ -41,7 +41,7 @@ const (
 	// Oracle is for Oracle Database.
 	Oracle = Type("oracle")
 
-	// Databricks is for Databricks SQL.
+	// Databricks is for SQL warehouses on Databricks.
 	Databricks = Type("databricks")
 
 	// CSV is for Comma-Separated Values.

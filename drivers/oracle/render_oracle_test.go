@@ -82,9 +82,10 @@ func TestPreRenderOracle_preservesNonEmptyFrom(t *testing.T) {
 	require.Equal(t, `FROM "ACTOR"`, f.From)
 }
 
-func TestPreRenderOracle_stripsTableAliasASInJoin(t *testing.T) {
+func TestPreRenderOracle_preservesSubquery(t *testing.T) {
 	t.Parallel()
-	f := &render.Fragments{From: `FROM "STORE" AS "S" INNER JOIN "ADDRESS" AS "A" ON "S"."ID" = "A"."ID"`}
+	const from = `FROM (SELECT 'FROM "A"       AS "B"' AS "TXT" FROM "STORE" "S") "STORE"`
+	f := &render.Fragments{From: from}
 	require.NoError(t, preRenderOracle(nil, f))
-	require.Equal(t, `FROM "STORE" "S" INNER JOIN "ADDRESS" "A" ON "S"."ID" = "A"."ID"`, f.From)
+	require.Equal(t, from, f.From)
 }

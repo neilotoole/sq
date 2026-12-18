@@ -11,6 +11,7 @@
 #   make site-test-full — full lint suite (bun run test:full; includes external link crawl)
 #   make site-build  — bun run build (Hugo → public/)
 #   make site-local  — local dev server (bun scripts/dev-server.js)
+#   make screencap-terminal   Open Ghostty for screenshots and recordings (macOS)
 #   make check       — Bun, Hugo, lychee, Netlify CLI, jq, curl (Site CI / Dependabot)
 #   make check-netlify — make check + checkenv on .env (see .env.example)
 #   make ci          — deps, site-test, site-build, validate-artifact (matches GitHub Site CI)
@@ -62,14 +63,14 @@ SQ_SITE_OFFLINE ?= 1
 # -----------------------------------------------------------------------------------------------------------
 
 .PHONY: deps ## Install dependencies (bun install)
-deps:
+deps: check_bun_version
 	@$(LOGGER) log_separator
 	@$(LOGGER) log_info "Installing site dependencies (bun install)"
 	bun install
 	@$(LOGGER) log_success "Dependencies installed"
 
 .PHONY: deps-links ## Install link-check dependencies without unrelated package lifecycle scripts
-deps-links:
+deps-links: check_bun_version
 	@$(LOGGER) log_separator
 	@$(LOGGER) log_info "Installing link-check dependencies"
 	bun install --frozen-lockfile --ignore-scripts
@@ -113,6 +114,10 @@ site-local:
 	@$(LOGGER) log_indent log_dim "http://localhost:1313 (Ctrl+C to stop)"
 	@$(LOGGER) log_indent log_dim "version + stars: committed data/github.toml (SQ_SITE_OFFLINE=0 to fetch latest)"
 	SQ_SITE_OFFLINE=$(SQ_SITE_OFFLINE) bun scripts/dev-server.js
+
+.PHONY: screencap-terminal ## Launch Ghostty on macOS (COLS=STD for 80 or WIDE for 112, ROWS=8)
+screencap-terminal:
+	@./scripts/screencap/screencap-terminal.sh
 
 .PHONY: site-lighthouse-serve ## Build prod site and serve it locally with gzip/brotli on LH_PORT (default 8090); Ctrl+C to stop
 site-lighthouse-serve:
@@ -171,7 +176,7 @@ site-lighthouse:
 	log_indent log_dim "→ lighthouse-reports/desktop.report.html"
 
 .PHONY: check ## Verify Site CI / Dependabot tools (Bun, Hugo, lychee, Netlify CLI, jq, curl)
-check: check_header check_bun check_hugo check_lychee check_netlify_cli check_jq check_curl
+check: check_header check_bun_version check_hugo check_lychee check_netlify_cli check_jq check_curl
 	@echo ""
 	@$(LOGGER) log_success "Tooling check passed"
 

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -186,16 +187,20 @@ func TestFiles_CacheClearAll_TimeoutIsOverall(t *testing.T) {
 		files.OptCacheLockTimeout.Key(): timeout.String(),
 	})
 
-	start := time.Now()
-	err := fs.CacheClearAll(ctx)
-	elapsed := time.Since(start)
-	require.Error(t, err)
-	for i := range n {
-		require.Contains(t, err.Error(), "sources/h"+strconv.Itoa(i)+"/1234abcd",
-			"each locked leaf must be reported")
-	}
-	require.Less(t, elapsed, timeout*n/2,
-		"the clear must not wait the lock timeout once per locked leaf")
+	// Virtual time advances during lock retry backoff. Filesystem and
+	// logging latency do not advance it.
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := fs.CacheClearAll(ctx)
+		elapsed := time.Since(start)
+		require.Error(t, err)
+		for i := range n {
+			require.ErrorContains(t, err,
+				"sources/h"+strconv.Itoa(i)+"/1234abcd: acquire cache lock: locked by other process",
+				"each locked leaf must be attempted and reported")
+		}
+		require.Equal(t, timeout, elapsed, "only the first busy leaf may wait for the lock")
+	})
 }
 
 // TestFiles_CacheClearAll_WaitsForLockHolder verifies that clearing the whole
@@ -422,13 +427,13 @@ func TestFiles_CacheClearSourceAll_ContinuesPastLockedLeaf(t *testing.T) {
 		files.OptCacheLockTimeout.Key(): timeout.String(),
 	})
 
-	start := time.Now()
-	err := fs.CacheClearSourceAll(ctx, src, []string{src.Handle})
-	elapsed := time.Since(start)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "locked by other process")
-	require.Less(t, elapsed, timeout*n/2,
-		"the clear must not wait the lock timeout once per locked leaf")
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		err := fs.CacheClearSourceAll(ctx, src, []string{src.Handle})
+		elapsed := time.Since(start)
+		require.ErrorContains(t, err, "locked by other process")
+		require.Equal(t, timeout, elapsed, "only the first busy leaf may wait for the lock")
+	})
 	for _, db := range lockedDBs {
 		require.True(t, ioz.FileAccessible(db), "a locked leaf must be untouched")
 	}

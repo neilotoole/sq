@@ -11,6 +11,7 @@ import (
 
 //nolint:exhaustive
 func TestQuery_unique(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "unique/single-col",

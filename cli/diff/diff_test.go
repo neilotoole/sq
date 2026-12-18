@@ -3,6 +3,7 @@ package diff_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,6 +53,30 @@ func TestDiff_Data_ReadOnly(t *testing.T) {
 	require.NoError(t, tr.Exec("diff", "--data",
 		src.Handle+".actor", src.Handle+".actor"),
 		"sq diff --data must open the source read-only (no write lock)")
+}
+
+func TestDiff_OverviewRedactsResolvedLocation(t *testing.T) {
+	const password = "${env:SYNTHETIC_DIFF_PASSWORD}"
+	t.Setenv("SQ_TEST_DIFF_LOCATION", "sqlite3://"+proj.Abs("cli/diff/testdata/sakila_a.db")+"?_auth_pass="+password)
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Hush().Add(
+		source.Source{
+			Handle:   "@test_a",
+			Type:     drivertype.SQLite,
+			Location: "${env:SQ_TEST_DIFF_LOCATION}",
+		},
+		source.Source{
+			Handle:   "@test_b",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+		},
+	)
+
+	err := tr.Exec("diff", "--overview", "@test_a", "@test_b")
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.Contains(t, tr.Out.String(), "?_auth_pass=xxxxx")
+	require.NotContains(t, tr.Out.String(), password)
 }
 
 func TestSchemaDiff(t *testing.T) {
@@ -107,6 +132,52 @@ func TestDiff_unsupportedFormat(t *testing.T) {
 			require.Contains(t, err.Error(), "diff does not support output format")
 		})
 	}
+}
+
+// TestDiff_usageErrorExitCode verifies that sq diff exits 2 on usage errors.
+func TestDiff_usageErrorExitCode(t *testing.T) {
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(
+		source.Source{
+			Handle:   "@test_a",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_a.db"),
+		},
+		source.Source{
+			Handle:   "@test_b",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+		},
+	)
+
+	testCases := map[string][]string{
+		"unknown_flag":        {"diff", "--bogus", "@test_a", "@test_b"},
+		"one_arg":             {"diff", "@test_a"},
+		"three_args":          {"diff", "@test_a", "@test_b", "@test_a"},
+		"all_and_data":        {"diff", "--all", "--data", "@test_a", "@test_b"},
+		"invalid_format":      {"diff", "--format=bogus", "@test_a", "@test_b"},
+		"missing_pprof_value": {"diff", "@test_a", "@test_b", "--debug.pprof"},
+	}
+	for name, args := range testCases {
+		t.Run(name, func(t *testing.T) {
+			err := tr.Reset().Exec(args...)
+			require.Error(t, err)
+			require.Equal(t, 2, errz.ExitCode(err))
+		})
+	}
+
+	t.Run("all_and_data_json", func(t *testing.T) {
+		tr.Reset()
+		err := tr.Exec("--error.format=json", "diff", "--all", "--data", "@test_a", "@test_b")
+		require.Error(t, err)
+		require.Equal(t, 2, errz.ExitCode(err))
+
+		var diagnostic struct {
+			Error string `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(tr.ErrOut.Bytes(), &diagnostic))
+		require.Contains(t, diagnostic.Error, "[all data]")
+	})
 }
 
 // TestDiff_Data_PKAlignScatteredInserts is the end-to-end gate for issue #947.

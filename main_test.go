@@ -27,6 +27,27 @@ func sqTempDirs(t *testing.T, tmpDir string) []string {
 	return matches
 }
 
+func TestDiffFailedSecretReadExitCode(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := tu.TempDir(t)
+	const stub = "#!/bin/sh\necho 'mock sign-in failure' >&2\nexit 1\n"
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "op"), []byte(stub), 0o700))
+
+	cmd := newSQCmd(t, tmpDir, "", "add", "--skip-verify", "--driver=sqlite3",
+		"--handle=@src", "op://Private/test/dsn")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	cmd = newSQCmd(t, tmpDir, "", "diff", "--schema", "@src", "@src")
+	cmd.Env = append(cmd.Env, "PATH="+tmpDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err = cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	require.Contains(t, string(out), "mock sign-in failure")
+	require.Equal(t, 2, exitErr.ExitCode())
+}
+
 // TestBrokenPipe verifies that when the reader of sq's stdout goes away, as in
 // "sq ... | head", sq removes its temp dir, prints nothing, and is killed by
 // SIGPIPE, the same exit that the shell saw before sq handled SIGPIPE.

@@ -1,10 +1,11 @@
 name: DB integration (scheduled)
 
-# Drives db-integration.yml on a schedule (gh #1133):
+# Runs coverage.yml alongside db-integration.yml so both upload coverage for
+# the same event commit. The DB matrix runs on this schedule (gh #1133):
 #   nightly: every engine at bookends (newest + oldest supported version)
 #   weekly:  every engine at every supported version
 # The two modes differ only in tag selection; both run go test ./... per leg.
-# Manual dispatch picks a mode. To run specific engines, dispatch
+# Manual dispatch picks a mode and runs both suites. To run specific engines, dispatch
 # db-integration.yml directly instead.
 
 on:
@@ -21,7 +22,22 @@ on:
         options: [bookends, all]
         default: bookends
 
+concurrency:
+  # Let an entire run finish before starting another on the same ref.
+  # Queue overlapping triggers so a dispatch cannot replace a pending cron run.
+  group: db-scheduled-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
 jobs:
+  coverage:
+    uses: ./.github/workflows/coverage.yml
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
   run:
     uses: ./.github/workflows/db-integration.yml
     with:
