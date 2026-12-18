@@ -141,3 +141,5 @@ See the project [`Makefile`](../Makefile) for real-world usage examples.
 - [Go 1.24 tool directive](https://go.dev/doc/modules/gomod-ref)
 - [Managing tool dependencies in Go 1.24+](https://www.alexedwards.net/blog/how-to-manage-tool-dependencies-in-go-1.24-plus)
 - [Fixing Go 1.24's tool directive biggest problem](https://aran.dev/posts/go-124/fixing-go-124-tool-directive-biggest-problem/)
+
+<!-- Probe for #2050; never merged. -->
