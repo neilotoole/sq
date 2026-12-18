@@ -260,16 +260,21 @@ jobs:
             exit 0
           fi
 
-          changed="$(git diff --name-only HEAD^1 HEAD)"
+          # --no-renames lists both sides of a rename, so moving code into
+          # site/ or to a .md name still counts as a code change.
+          # core.quotePath=false keeps non-ASCII paths unquoted for the greps.
+          changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          # grep -v exits 1 when every line matches, so this is code=false
-          # when every changed file is Markdown, sq.json or under site/.
-          if grep -qvE '(\.md$|^sq\.json$|^site/)' <<< "$changed"; then
+          # Everything except Markdown, sq.json and site/. windows_full is
+          # computed from this too, so a README under drivers/ doesn't run
+          # the full Windows suite.
+          code_changed="$(grep -vE '(\.md$|^sq\.json$|^site/)' <<< "$changed" || true)"
+          if [ -z "$changed" ] || [ -n "$code_changed" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
+          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$)' <<< "$code_changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"

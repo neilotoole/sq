@@ -9,7 +9,7 @@ The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release p
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
   Windows smoke suite, a formatting gate, and a dependency review. Four to five minutes. One
-  job, `ci-ok`, sums up the Go jobs, and it's the only required check.
+  job, `ci-ok`, sums up lint and the Go test jobs, and it's the only required check.
 - Every merge to master also runs the suite under the race detector, which is too slow for the
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
