@@ -213,13 +213,51 @@ func TestGrips_Open_ReadOnlyModeKeysCache(t *testing.T) {
 	})
 }
 
+func TestGrips_Open_NamespaceKeysCache(t *testing.T) {
+	gs, drvr := newFakeGrips(nil)
+	ctx := context.Background()
+	src := &source.Source{Handle: "@fake", Type: drivertype.Pg, Location: "postgres://alice@db/sakila"}
+
+	original, err := gs.Open(ctx, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	src.Catalog = "postgres"
+	override, err := gs.Open(ctx, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	require.NotSame(t, original, override)
+	require.Empty(t, original.Source().Catalog)
+	require.Equal(t, "postgres", override.Source().Catalog)
+
+	src.Schema = "reports"
+	withSchema, err := gs.Open(ctx, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	require.NotSame(t, override, withSchema)
+	require.Empty(t, override.Source().Schema)
+	require.Equal(t, "reports", withSchema.Source().Schema)
+
+	src.Schema = ""
+	again, err := gs.Open(ctx, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	require.Same(t, override, again)
+	src.Catalog = ""
+	again, err = gs.Open(ctx, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	require.Same(t, original, again)
+	require.Equal(t, "postgres", override.Source().Catalog)
+	require.Equal(t, "reports", withSchema.Source().Schema)
+	require.Equal(t, 3, drvr.openCount())
+
+	require.NoError(t, gs.Close())
+	for _, grip := range drvr.grips {
+		require.True(t, grip.isClosed())
+	}
+}
+
 // TestGrips_Open_CacheHitSkipsSecretResolution verifies that a Grips
 // cache hit returns before secret resolution runs (gh #779). Previously
 // doOpen resolved secrets before consulting the cache, so every Open of
 // an already-open source (e.g. one call per table during inspect) paid
 // for resolution again. The second Open below must not invoke the
-// resolver again: a cache hit needs only the handle and the read-only
-// hint, not the resolved location.
+// resolver again: the handle, namespace overrides, and mode identify the grip.
 func TestGrips_Open_CacheHitSkipsSecretResolution(t *testing.T) {
 	resolver := &captureResolver{value: "hunter2"}
 	reg := secret.NewRegistry()
@@ -252,7 +290,7 @@ func TestGrips_Open_CacheHitSkipsSecretResolution(t *testing.T) {
 }
 
 // TestGrips_Open_ErrorNotCached verifies that a failed Open does not poison
-// the cache: a later Open of the same handle+mode retries the driver rather
+// the cache: a later Open for the same cache key retries the driver rather
 // than replaying the earlier error. (The secret layer tests the analogous
 // "failures not cached" property; this pins it for the grip cache.)
 func TestGrips_Open_ErrorNotCached(t *testing.T) {

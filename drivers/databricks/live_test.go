@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,42 @@ func TestLive_QueryActor(t *testing.T) {
 	require.Equal(t, "PENELOPE", rows[0]["first_name"])
 	require.Equal(t, "GUINESS", rows[0]["last_name"])
 	require.NotEmpty(t, rows[0]["last_update"])
+}
+
+// TestLive_CatalogOverride checks that an override switches from the configured
+// catalog to the Sakila fixture. Catalog-only selectors use the connection's
+// default schema, and the explicit schema case reads actor from sakila.
+// See https://github.com/neilotoole/sq/issues/1840.
+func TestLive_CatalogOverride(t *testing.T) {
+	// Only the fixture catalog needs to be accessible. Without the catalog
+	// override, the query would open the system catalog or fail to connect.
+	from := url.Values{"catalog": {"system"}, "schema": {"information_schema"}}
+
+	t.Run("slq_catalog_only", func(t *testing.T) {
+		tr, catalog := newLiveRunParams(t, testContext(t), from)
+		err := tr.Hush().Exec("--src.schema", catalog+".", "--render-sql", "--monochrome", ".actor")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.Equal(t, "SELECT * FROM `actor`", tr.OutString())
+
+		err = tr.Reset().Exec("--src.schema", catalog+".", "--csv", "-H", "catalog(), schema()")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.Equal(t, [][]string{{catalog, "default"}}, tr.BindCSV())
+	})
+
+	t.Run("slq_catalog_and_schema", func(t *testing.T) {
+		tr, catalog := newLiveRunParams(t, testContext(t), from)
+		err := tr.Hush().Exec("--src.schema", catalog+"."+dbxfixture.Schema, "--csv", "-H", ".actor | count")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+	})
+
+	t.Run("native_sql_catalog_only", func(t *testing.T) {
+		tr, catalog := newLiveRunParams(t, testContext(t), from)
+		err := tr.Hush().Exec("sql", "--src.schema", catalog+".", "--csv", "-H",
+			"SELECT current_catalog(), current_schema()")
+		require.NoError(t, dbxfixture.Redact(err))
+		require.Equal(t, [][]string{{catalog, "default"}}, tr.BindCSV())
+	})
 }
 
 // TestLive_QueryNulls checks that NULL values scan: address.address2 has

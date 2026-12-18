@@ -41,6 +41,10 @@ stage.
   under `hugo-installer`, to patched versions. After a `hugo-installer` or Lighthouse plugin
   bump, check with `cd site && bun why <package>` whether each override is still needed. Keep
   overrides nested under the parent that needs them; see `site/AGENTS.md`.
+- `site/osv-scanner.toml` ignores advisories that the site build can't trigger. OSV Scanner
+  doesn't flag an entry that no longer matches, so after a bump, list what `bun.lock` still
+  matches with `osv-scanner scan source --config /dev/null -L site/bun.lock`, and remove
+  entries for advisories that are gone.
 - `netlify-plugin-submit-sitemap`: aimed at production, but its hooks still run
   on previews; watch the build log.
 

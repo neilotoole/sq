@@ -233,6 +233,14 @@ Lighthouse plugin's newer Puppeteer also uses `puppeteer-core`; if Lighthouse mo
 version, the override stops applying. When a dependency bump makes one unnecessary (check with
 `bun why <package>`), remove it, or it can hold back a later fix.
 
+`osv-scanner.toml` lists the advisories in `bun.lock` that remain after the overrides. Each one
+needs input the build never gives the package, such as a crafted archive or an
+attacker-controlled glob pattern, and has no fix inside the version range its dependents accept.
+OSV Scanner and OpenSSF Scorecard read the file only because it sits next to `bun.lock`. Each
+entry expires on its `effectiveUntil` date and then shows up again. When it does, check that the
+reason still holds before moving the date, and remove entries that a dependency bump has fixed.
+Don't add an entry for an advisory that the build could actually trigger; fix or override it.
+
 The harness runs `node_modules/.bin/lighthouse`. Do not switch it back to `bunx lighthouse`: bunx
 prefers the local binary but silently falls back to the registry's latest from any other
 directory, and the versions are not interchangeable. The same page scored SEO 93 under 9.6.3 and

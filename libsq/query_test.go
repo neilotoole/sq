@@ -284,7 +284,9 @@ type queryTestCase struct {
 }
 
 // checkQueryResult checks the rows or the expected error on an older server.
-func checkQueryResult(t *testing.T, th *testh.Helper, tc queryTestCase, src *source.Source, in string) {
+func checkQueryResult(t *testing.T, th *testh.Helper, qc *libsq.QueryContext, tc queryTestCase,
+	src *source.Source, in string,
+) {
 	t.Helper()
 	minVer, ok := tc.minDBVersion[src.Type]
 	older := ok && !th.DBSemverAtLeast(src.Handle, minVer)
@@ -292,7 +294,7 @@ func checkQueryResult(t *testing.T, th *testh.Helper, tc queryTestCase, src *sou
 		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type, minVer)
 	}
 
-	sink, err := th.QuerySLQ(in, tc.args)
+	sink, err := th.QuerySLQWithContext(in, qc)
 	if older {
 		var fe *driver.FeatureUnavailableError
 		require.ErrorAs(t, err, &fe)
@@ -436,7 +438,9 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				tc.beforeRun(tc, th, qc)
 			}
 
-			gotRes, gotErr := libsq.SLQ2SQL(th.Context, qc, in)
+			// Rendering may add setup and cleanup statements to its context.
+			renderQC := *qc
+			gotRes, gotErr := libsq.SLQ2SQL(th.Context, &renderQC, in)
 			if tc.wantErr || tc.wantErrContains != "" {
 				require.Error(t, gotErr)
 				if tc.wantErrContains != "" {
@@ -457,7 +461,7 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				return
 			}
 
-			checkQueryResult(t, th, tc, src, in)
+			checkQueryResult(t, th, qc, tc, src, in)
 		})
 	}
 }

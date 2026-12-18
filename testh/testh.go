@@ -1012,16 +1012,19 @@ func (h *Helper) QuerySLQ(query string, args map[string]string) (*RecordSink, er
 		Grips:      h.grips,
 		Args:       args,
 	}
+	return h.QuerySLQWithContext(query, qc)
+}
 
+// QuerySLQWithContext executes the query using the caller's sources and options.
+func (h *Helper) QuerySLQWithContext(query string, qc *libsq.QueryContext) (*RecordSink, error) {
 	sink := &RecordSink{}
 	recw := output.NewRecordWriterAdapter(h.Context, sink)
 
-	err = libsq.ExecSLQ(h.Context, qc, query, recw)
-	if err != nil {
+	if err := libsq.ExecSLQ(h.Context, qc, query, recw); err != nil {
 		return nil, err
 	}
 
-	if _, err = recw.Wait(); err != nil {
+	if _, err := recw.Wait(); err != nil {
 		return nil, err
 	}
 

@@ -583,6 +583,12 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
 - **CodeQL** (`codeql.yml`, `codeql-site.yml`): results land in the repository's Security tab.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
+- **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
+  don't affect `sq` or the site build, each with a reason. OSV Scanner, and OpenSSF Scorecard's
+  Vulnerabilities check, apply each file only to the manifests in its own directory. The root
+  file covers `go.mod` and matches the Dependency Review allowlist. The site file covers
+  `site/bun.lock`; its entries expire, so they come back for review (see
+  [`site/AGENTS.md`](../site/AGENTS.md)).
 - **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the `sq` module and the
   `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
   pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.
@@ -709,9 +715,15 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 - Update the ShellCheck version and archive digests together in
   [`.devcontainer/shellcheck.sh`](../.devcontainer/shellcheck.sh) and update the version in the
   [development guide](./DEVELOPER.md#development-tools).
-- Third-party actions are pinned to a commit SHA with a version comment; GitHub-owned actions
-  (`actions/*`, `github/codeql-action`) are pinned to a release tag. Dependabot bumps both. Keep
-  new actions pinned the same way.
+- Every action is pinned to a full commit SHA with a version comment, such as
+  `actions/checkout@<sha> # v7.0.1`, including GitHub-owned ones. A tag can be moved to other
+  code; a commit SHA can't. Dependabot moves the SHA and the comment together. Pin a new action the
+  same way: look up the commit with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
+- Dockerfile base images are pinned by tag and digest (`alpine:3.25@sha256:...`). Docker pulls by
+  the digest and ignores the tag, so change both together. Use the digest of the multi-platform
+  index, from `docker buildx imagetools inspect <image>:<tag>`, not a single-platform one.
+  Dependabot's weekly check proposes a new digest when the image behind a tag has been rebuilt, so
+  the published image picks up Alpine patch releases through those PRs, not on its own.
 - A change to `db-*.yml` (except `db-databricks.yml`, which is not part of the container
   matrix), the matrix scripts or `sakila-db.json` triggers `db-pr.yml` with every engine at
   bookends. `db-databricks.yml` runs on its own path filter, which includes all of those files.
