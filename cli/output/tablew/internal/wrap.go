@@ -94,5 +94,5 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 
 // getLines decomposes a multiline string into a slice of strings.
 func getLines(s string) []string {
-	return strings.Split(strings.TrimSpace(s), nl)
+	return strings.Split(strings.ReplaceAll(strings.TrimSpace(s), "\r\n", nl), nl)
 }

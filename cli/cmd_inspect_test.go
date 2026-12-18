@@ -851,6 +851,7 @@ func TestCmdInspect_stdin(t *testing.T) {
 // driver inspect uses for piped data. A CSV with only two columns isn't
 // detected, and the flag makes it readable. Comma-separated values in a
 // single TSV column are detected as CSV, and the flag overrides that.
+// Automatic detection samples more rows when CSV and TSV tie.
 func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	t.Parallel()
 
@@ -893,6 +894,22 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 			args:     []string{"inspect", "--json", "--ingest.driver", "tsv"},
 			wantType: drivertype.TSV,
 			wantCols: 1,
+		},
+		{
+			name: "delimiters-tie-in-initial-sample",
+			data: strings.Repeat("1\tPerson 1\tMain St, Apt 2, Springfield\n", 100) +
+				"2\tPerson 2\tOak Ave, Portland\n",
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.TSV,
+			wantCols: 3,
+		},
+		{
+			name: "delimiters-still-tie",
+			data: "1\tPerson 1\tMain St, Apt 2, Springfield\n" +
+				"2\tPerson 2\tOak Ave, Unit 3, Portland\n",
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.CSV,
+			wantCols: 3,
 		},
 	}
 

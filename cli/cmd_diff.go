@@ -224,22 +224,9 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 }
 
 // execDiff compares sources or tables.
-func execDiff(cmd *cobra.Command, args []string) (err error) {
+func execDiff(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
-
-	var foundDiffs bool
-	defer func() {
-		// From GNU diff help:
-		// > Exit status is 0 if inputs are the same, 1 if different, 2 if trouble.
-		switch {
-		case err != nil:
-			err = errz.WithExitCode(err, 2)
-		case foundDiffs:
-			// We want to exit 1 if diffs were found.
-			err = errz.WithExitCode(errz.ErrNoMsg, 1)
-		}
-	}()
 
 	handle1, table1, err := source.ParseTableHandle(args[0])
 	if err != nil {
@@ -289,6 +276,7 @@ func execDiff(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
+	var foundDiffs bool
 	switch {
 	case table1 == "" && table2 == "":
 		diffCfg.Modes = getDiffSourceModes(cmd)
@@ -300,6 +288,9 @@ func execDiff(cmd *cobra.Command, args []string) (err error) {
 		foundDiffs, err = diff.ExecTableDiff(ctx, diffCfg, src1, table1, src2, table2)
 	}
 
+	if err == nil && foundDiffs {
+		return errz.WithExitCode(errz.ErrNoMsg, 1)
+	}
 	return err
 }
 

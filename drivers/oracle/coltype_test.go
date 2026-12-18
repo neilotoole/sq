@@ -216,7 +216,9 @@ var oraTypeCases = []typetest.Case{
 		WithWantDefault("TIMESTAMP '2017-07-07 07:07:07.123'"),
 	typetest.NewCase("timestamp_tz", "TIMESTAMP WITH TIME ZONE", fixt.DatetimeZ, fixt.Datetime,
 		"TIMESTAMP", "TIMESTAMP(6) WITH TIME ZONE", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(6)), TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{
+			DatetimePrecision: new(int64(6)), TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone},
+		}).
 		WithWantDefault("TIMESTAMP '2017-07-07 07:07:07 +00:00'"),
 
 	// TIMESTAMP WITH LOCAL TIME ZONE values come back in a fixed zone named
@@ -226,7 +228,9 @@ var oraTypeCases = []typetest.Case{
 		"TIMESTAMP", "TIMESTAMP(6) WITH LOCAL TIME ZONE", kind.Datetime).
 		WithWantZero(fixt.DatetimeZ.In(time.FixedZone("+00:00", 0))).
 		WithWantVal(fixt.Datetime.In(time.FixedZone("+00:00", 0))).
-		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(6)), TimeZone: "local"}).
+		WithWantTypeParams(sqlz.TypeParams{
+			DatetimePrecision: new(int64(6)), TimeZone: sqlz.TimeZone{Clause: sqlz.WithLocalTimeZone},
+		}).
 		WithWantDefault("TIMESTAMP '2017-07-07 07:07:07 +00:00'"),
 
 	// INTERVAL values come back as Oracle's text form.
@@ -303,11 +307,15 @@ var oraTypeCases = []typetest.Case{
 		WithWantDefault("CURRENT_DATE"),
 	typetest.NewExprCase("expr_systimestamp", "TIMESTAMP WITH TIME ZONE", "SYSTIMESTAMP",
 		typetest.NotNullOf[time.Time](), "TIMESTAMP", "TIMESTAMP(6) WITH TIME ZONE", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(6)), TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{
+			DatetimePrecision: new(int64(6)), TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone},
+		}).
 		WithWantDefault("SYSTIMESTAMP"),
 	typetest.NewExprCase("expr_current_timestamp", "TIMESTAMP WITH TIME ZONE", "CURRENT_TIMESTAMP",
 		typetest.NotNullOf[time.Time](), "TIMESTAMP", "TIMESTAMP(6) WITH TIME ZONE", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(6)), TimeZone: "with"}).
+		WithWantTypeParams(sqlz.TypeParams{
+			DatetimePrecision: new(int64(6)), TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone},
+		}).
 		WithWantDefault("CURRENT_TIMESTAMP"),
 	typetest.NewExprCase("expr_localtimestamp", "TIMESTAMP", "LOCALTIMESTAMP", typetest.NotNullOf[time.Time](),
 		"TIMESTAMP", "TIMESTAMP(6)", kind.Datetime).

@@ -152,6 +152,10 @@ type Printing struct {
 	// monochrome is controlled by EnableColor.
 	monochrome bool
 
+	// StripANSI indicates that the destination removes ANSI sequences
+	// even when they come from the input data.
+	StripANSI bool
+
 	// ShowHeader indicates that a header (e.g. a header row) should
 	// be printed where applicable.
 	ShowHeader bool
@@ -253,6 +257,7 @@ func (pr *Printing) Clone() *Printing {
 	pr2 := &Printing{
 		NewBufferFn:            pr.NewBufferFn,
 		monochrome:             pr.monochrome,
+		StripANSI:              pr.StripANSI,
 		FlushThreshold:         pr.FlushThreshold,
 		ShowHeader:             pr.ShowHeader,
 		Verbose:                pr.Verbose,

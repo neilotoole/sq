@@ -17,6 +17,7 @@ import (
 	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -351,6 +352,9 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 }
 
 type sqlQuery struct {
+	// rc is set for a rendered SLQ query, never for raw SQL.
+	rc *render.Context
+
 	text string
 	args []any
 
@@ -626,6 +630,9 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 	}
 
 	handle := grip.Source().Handle
+	if rc := query.rc; rc != nil && rc.Renderer.QueryError != nil {
+		err = rc.Renderer.QueryError(rc, handle, query.text, err)
+	}
 	if query.hideSQL {
 		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
 	} else {

@@ -20,18 +20,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: "Checkout Repository"
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: "Dependency Review"
-        uses: actions/dependency-review-action@v5
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           # Allowlisted advisories (keep the default low-severity gate for
           # everything else):
           #
           # - GHSA-q7pp-wcgr-pffx: github.com/disintegration/imaging@1.6.2
           #   (a transitive dependency of github.com/goccy/go-graphviz, used by
-          #   the png-erd/svg-erd inspect formats). It's a low-severity crash on
-          #   a maliciously crafted TIFF, and v1.6.2 is the latest release of an
-          #   unmaintained library, so there's no fixed version to upgrade to.
-          #   sq only *encodes* PNG/SVG via go-graphviz and never decodes TIFF,
-          #   so the vulnerable path is unreachable.
+          #   the png-erd/svg-erd inspect formats). It's a crash on a crafted
+          #   TIFF, and v1.6.2 is the latest release, so there's no fixed version
+          #   to upgrade to. The Go vulnerability database excluded it as not a
+          #   vulnerability (golang/vulndb#2039) and traced the panic to
+          #   golang.org/x/image/tiff, fixed in x/image 0.18.0 (GO-2024-2937).
+          #   go-graphviz uses imaging only to draw images embedded in diagram
+          #   nodes, and sq's diagrams embed none. osv-scanner.toml ignores the
+          #   same advisory; keep the two in step.
           allow-ghsas: GHSA-q7pp-wcgr-pffx

@@ -35,6 +35,9 @@ sq ping @pg
 sq rm @pg; sq mv @pg @prod/pg                              # remove; rename (groups: @group/name)
 ```
 
+`sq add` connects to the source before saving it, and fails if it can't reach
+it. `--skip-verify` saves the source without connecting.
+
 A query without a handle runs against the **active source**. `--src @h`
 overrides it for one command, and `--src.schema` picks a schema (and/or
 catalog) for one command.
@@ -57,10 +60,12 @@ sq add 'postgres://alice@db/sakila' -p <<< "$DB_PASSWORD"
 Prefer a placeholder for anything that matters.
 
 Single-quote placeholders so the shell does not expand them. `sq add` resolves
-the placeholder to detect the driver, so the secret must be available then, or
-pass `--driver`. `--store keyring` saves the secret in the OS keyring instead of
-the config file. Output redacts passwords; `--reveal` shows them and `--expand`
-resolves placeholders. See [Secrets](https://sq.io/docs/secrets/).
+the placeholder to detect the driver and to connect, so the secret must be
+available then. If it isn't, pass both `--driver` and `--skip-verify`.
+`--store keyring` saves the secret in the OS keyring instead of the config file.
+Output redacts passwords: `--reveal` shows them, and `--reveal --expand` also
+shows the resolved values of placeholders. See
+[Secrets](https://sq.io/docs/secrets/).
 
 ## Query with SLQ
 
@@ -75,7 +80,7 @@ sq '@sakila.film | group_by(.rating) | .rating, count'       # group
 sq '@sakila.payment | sum(.amount), avg(.amount), max(.amount)'  # aggregates
 sq '@sakila.actor | count'                                   # row count
 sq '@sakila | .actor | join(.film_actor, .actor_id)'          # join on a shared column
-sq '@csv_people.data | join(@pg.address, .uid)'             # join across sources
+sq '@csv_people.data | join(@pg.address, .address_id)'      # join across sources
 sq --render-sql '@sakila.actor | .[0:2]'                     # show the SQL, don't run it
 ```
 
@@ -102,7 +107,7 @@ to a file. See [Output](https://sq.io/docs/output/).
 ```shell
 sq -j '@sakila.actor | .[0:5]'                              # JSON for parsing
 sq -x '@sakila.actor' -o actor.xlsx                          # Excel file
-sq --insert @pg.actor_copy '@sakila.actor'                   # write rows to a table (created if missing)
+sq --insert @pg.actor_copy '@sakila.actor'                   # write rows to a table (created if missing, else appended)
 ```
 
 To write into a new local database, add an empty SQLite file first:

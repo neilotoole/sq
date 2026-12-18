@@ -11,15 +11,16 @@ fails and install or authenticate before continuing.
 
 ### Agents and fresh checkouts
 
-`check-tools.sh` runs `bun install` in `site/` when `bun x netlify-cli` is not
-available (common in sandboxes without `node_modules`). Requires network access.
+`check-tools.sh` runs `make deps` in `site/` when `bun x netlify-cli` is not
+available (common in sandboxes without `node_modules`). `make deps` checks for Bun 1.4 or
+later, then runs `bun install`. Requires network access.
 
 - **Do not rely on `brew install netlify-cli` alone:** `make check` and
   `make site-netlify-validate` require `bun x netlify-cli` (lockfile devDependency).
   A global/brew `netlify` on PATH does not satisfy the check.
-- `SKIP_SITE_DEPS=1`: skip auto `bun install` when deps are already present.
+- `SKIP_SITE_DEPS=1`: skip the automatic `make deps` when deps are already present.
 - **Cursor / agent sandbox:** `make check` runs `bun x netlify-cli`. If `check-tools.sh`
-  fails after `bun install`, re-run with permissions that allow executing
+  fails after `make deps`, re-run with permissions that allow executing
   `site/node_modules` binaries (not only `brew install netlify-cli`).
 
 ## Netlify credentials (Layer B only)
@@ -83,7 +84,7 @@ cd site && make check-netlify
   `PAGER=less` does not pause at `(END)` mid-run.
 - **Bun:** [bun.sh](https://bun.sh); use the version pinned in `site/netlify.toml` /
   [site-ci.yml](../../../../.github/workflows/site-ci.yml)
-- **Netlify CLI:** `cd site && bun install` then `bun x netlify-cli --version`
+- **Netlify CLI:** `cd site && make deps` then `bun x netlify-cli --version`
   (not brew-only for Layer B)
 - **Failed preview debug:** `bash .agents/skills/sq-dependabot/scripts/debug-netlify-pr.sh <pr>`
 - **checkenv:** `site/scripts/checkenv.bash` (via `make check-env --merge`)

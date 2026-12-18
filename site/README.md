@@ -1,7 +1,5 @@
 # sq.io website
 
-[![Netlify Status](https://api.netlify.com/api/v1/badges/7caea069-2a8d-4f0b-bafe-b053bbc5eb08/deploy-status)](https://app.netlify.com/)
-
 This directory is the source for the [sq.io](https://sq.io) website inside the
 [sq](https://github.com/neilotoole/sq) monorepo (`site/`). It hosts documentation for the
 [`sq`](https://github.com/neilotoole/sq) CLI.
@@ -30,12 +28,19 @@ git clone https://github.com/neilotoole/sq.git && cd sq/site
 
 ### 2. Install dependencies
 
-From this directory (`site/`), use the **Makefile** (recommended) or Bun directly:
+On Windows, use Windows Subsystem for Linux (WSL) or the
+[dev container](../docs/DEVELOPER.md#dev-container). The lychee installer supports
+Linux and macOS only.
+
+From this directory (`site/`), use the **Makefile**:
 
 ```bash
 make deps
-# same as: bun install
 ```
+
+`make deps` checks for Bun 1.4 or later, then runs `bun install`. An older Bun can't read
+`bun.lock` and drops the `overrides` in `package.json`, so check your version before running
+`bun install` directly.
 
 ### 3. Make changes and test locally
 
@@ -123,6 +128,8 @@ via `make site-test`, which is the **stable** lane.
 Create a PR in [`neilotoole/sq`](https://github.com/neilotoole/sq/pulls) with your changes under `site/`.
 
 ## Content Style Guide
+
+Follow the [repository terminology](../AGENTS.md#terminology) when writing for sq.io.
 
 ### Alerts
 
@@ -212,19 +219,23 @@ Prefer **`make`** from this directory for install, test, and production build (s
 In **Common.make**, `make build` builds the **Docker** image, not the Hugo site;
 use **`make site-build`** for a normal production build to `public/`.
 
-| Make target                  | Bun equivalent              | Description                                           |
-| ---------------------------- | --------------------------- | ----------------------------------------------------- |
-| `make check`                 | —                           | Verify Bun, Hugo, Netlify CLI, jq, curl               |
-| `make check-netlify`         | —                           | `make check` + `checkenv` on `.env`                   |
-| `make deps`                  | `bun install`               | Install dependencies and pinned Hugo/lychee binaries  |
-| `make deps-links`            | (sequence)                  | Install only dependencies needed by link checks       |
-| `make site-local`            | `bun scripts/dev-server.js` | Hugo dev server                                       |
-| `make smoke-test`            | (script)                    | Docker smoke checks (`validate-build.sh --start`)     |
-| `make site-test`             | `bun run test:ci`           | Stable linters + internal link check                  |
-| `make site-test-full`        | `bun run test:full`         | Full linters + external link crawl                    |
-| `make site-build`            | `bun run build`             | Production site → `public/`                           |
-| `make ci`                    | (sequence below)            | `deps`, then `site-test`, then `site-build` (CI)      |
-| `make site-netlify-validate` | —                           | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
+| Make target                  | Bun equivalent                       | Description                                           |
+| ---------------------------- | ------------------------------------ | ----------------------------------------------------- |
+| `make check`                 | —                                    | Verify Bun, Hugo, Netlify CLI, jq, curl               |
+| `make check-netlify`         | —                                    | `make check` + `checkenv` on `.env`                   |
+| `make deps`                  | (Bun 1.4+ check, then `bun install`) | Install dependencies and pinned Hugo/lychee binaries  |
+| `make deps-links`            | (sequence)                           | Install only dependencies needed by link checks       |
+| `make site-local`            | `bun scripts/dev-server.js`          | Hugo dev server                                       |
+| `make screencap-terminal`    | (script)                             | Open Ghostty for screenshots and recordings on macOS  |
+| `make smoke-test`            | (script)                             | Docker smoke checks (`validate-build.sh --start`)     |
+| `make site-test`             | `bun run test:ci`                    | Stable linters + internal link check                  |
+| `make site-test-full`        | `bun run test:full`                  | Full linters + external link crawl                    |
+| `make site-build`            | `bun run build`                      | Production site → `public/`                           |
+| `make ci`                    | (sequence below)                     | `deps`, then `site-test`, then `site-build` (CI)      |
+| `make site-netlify-validate` | —                                    | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
+
+See [Terminal screenshots and recordings](./scripts/screencap/README.md) for the Ghostty setup,
+window sizes, and capture instructions.
 
 Other **package.json** scripts (call with `bun run …`):
 
@@ -247,8 +258,10 @@ Regenerate them in the same PR as any change to a command's flags, usage or help
 
 The `gen:inspect-examples` script (`./examples/inspect/generate.sh`) regenerates the full
 `sq inspect` output files in `examples/inspect/`, which the `/docs/inspect/*` reference pages link
-to from each YAML example. It needs the sakiladb Postgres, MySQL, SQL Server and ClickHouse
-containers, and runs `sq` from `PATH`, or the binary named by `SQ`.
+to from each YAML example. It runs `sq` from `PATH` or the binary named by `SQ`. Start the
+sakiladb Postgres, MySQL and SQL Server containers first. The script uses Docker and `jq` to
+start its own ClickHouse container. It creates the time zone examples in that container and a
+temporary DuckDB file, then removes both.
 
 Regenerate them in the same PR as any change to what `sq inspect` outputs, then update any page
 snippet that no longer matches its file.
@@ -313,7 +326,7 @@ If you see this problem:
 Error: Error building site: "content/en/_index.md:9:1": failed to extract shortcode: template for shortcode "asciicast" not found
 ```
 
-It probably means that the hugo module cache is out of whack. Run `bun install` and try again.
+It probably means that the hugo module cache is out of whack. Run `make deps` and try again.
 
 ## Documentation
 

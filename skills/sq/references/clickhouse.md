@@ -30,7 +30,7 @@ Default ports: native **9000** (non-TLS), **9440** (TLS when `secure=true`). If 
 ## Behavior notes (summary)
 
 - **Schema/catalog:** a ClickHouse "database" maps to `sq`'s [schema/catalog](https://sq.io/docs/concepts/#schema--catalog); use `--src.schema` when needed.
-- **New tables:** `sq` tends to use **MergeTree** with `ORDER BY` on the first column when creating tables (insert/tbl copy).
+- **New tables:** `sq` creates tables with the **MergeTree** engine. A table created by `--insert` has all columns `Nullable` and `ORDER BY tuple()` (no sorting key); `sq tbl copy` orders by the first `NOT NULL` column, else `tuple()`.
 - **Mutations:** `sq` maps updates to ClickHouse-style mutations; see docs.
 - **Rows affected:** often reported as unsupported / `-1` for DML.
 - **Types:** rich ClickHouse types may be coarsened to `sq`'s [kind system](https://sq.io/docs/concepts); see the mapping table on [sq.io](https://sq.io/docs/drivers/clickhouse/).
