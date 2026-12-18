@@ -28,7 +28,7 @@ concurrency:
         && !startsWith(github.ref, 'refs/tags/v') }}
 
 env:
-  # Keep in sync with GORELEASER_VERSION in docker-smoke.yml.
+  # Keep in sync with GORELEASER_VERSION in docker-smoke.yml; lint checks it.
   GORELEASER_VERSION: 2.20.3
   GOLANGCI_LINT_VERSION: v2.16.0
   TPARSE_VERSION: v0.18.0
@@ -395,6 +395,16 @@ jobs:
 
       - name: Check Docker DuckDB version pin
         run: bash scripts/check-duckdb-pin.sh
+
+      # A bump here alone doesn't trigger Docker Smoke, which would keep
+      # checking the Docker config with the old version.
+      - name: Check GoReleaser version sync
+        run: |
+          smoke="$(yq -e '.env.GORELEASER_VERSION' .github/workflows/docker-smoke.yml)"
+          if [ "$smoke" != "$GORELEASER_VERSION" ]; then
+            echo "GORELEASER_VERSION is $GORELEASER_VERSION in main.yml but $smoke in docker-smoke.yml" >&2
+            exit 1
+          fi
 
       - name: Check Go import formatting
         shell: bash

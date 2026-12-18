@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Keep in sync with GORELEASER_VERSION in main.yml.
+  # Keep in sync with GORELEASER_VERSION in main.yml; its lint job checks it.
   GORELEASER_VERSION: 2.20.3
 
 permissions:

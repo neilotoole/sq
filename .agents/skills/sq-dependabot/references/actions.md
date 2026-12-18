@@ -36,6 +36,12 @@ skipped on a PR, so a green roll-up does not exercise those actions. For them,
 rely on the release notes and the publisher; say "release-only (not exercised)"
 in the verdict.
 
+The exception is a bump that also touches
+[`docker-smoke.yml`](../../../../.github/workflows/docker-smoke.yml), which then runs
+on the PR. It exercises `goreleaser/goreleaser-action` (Pro install for
+`goreleaser check`, OSS snapshot build), `docker/setup-qemu-action` and
+`docker/setup-buildx-action`. Login, push, signing and SBOMs stay release-only.
+
 `golangci/golangci-lint-action` takes its linter version from
 `GOLANGCI_LINT_VERSION` in `main.yml`, not from the action; see
 [gomod.md](gomod.md#tool-modules).

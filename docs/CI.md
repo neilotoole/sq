@@ -470,19 +470,19 @@ with the standalone CLI. The release canary checks file compatibility.
 The images are first built for a release on the tag, so
 [`docker-smoke.yml`](../.github/workflows/docker-smoke.yml) builds them on a PR that touches
 `packages/docker/**`, `.goreleaser-docker.yml`, the Linux GoReleaser configs, or the workflow and
-its scripts. It builds `sq` from the PR merge commit with the release's Linux GoReleaser configs,
-as a snapshot with the OSS distribution. It also runs GoReleaser Pro's `goreleaser check`, which
-needs no key, on `.goreleaser-docker.yml`. Then, like `docker-publish`, it uses Buildx on an
-amd64 runner, with `linux/arm64` under QEMU. One job per variant and platform runs
+its scripts. It builds `sq` from the PR merge commit with the release's Linux GoReleaser configs, as
+a snapshot with the OSS distribution. It also runs GoReleaser Pro's `goreleaser check`, which needs
+no key, on `.goreleaser-docker.yml`. Then, like `docker-publish`, it uses Buildx on an amd64 runner,
+with `linux/arm64` under QEMU. One job per variant and platform runs
 [`scripts/docker-smoke-build.sh`](../scripts/docker-smoke-build.sh), which assembles the build
-context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target
-and loads it into the runner. The script reproduces or tracks the rest of the config, such as the
-binary paths, build flags and platforms, rather than rendering GoReleaser's templates. It fails on
-any change to that config other than image names and tags, so update both together. The job then
-runs the canary's checks in [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh)
-against it. The workflow has a read-only token and pushes nothing. It catches a failed pinned
-download, APK install or DuckDB version check before the tag. It doesn't cover signing, SBOMs or
-the registry steps.
+context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target and
+loads it into the runner. The script reproduces or tracks the rest of the config, such as the binary
+paths, build flags and platforms, rather than rendering GoReleaser's templates. It fails on any
+config change except to the Dockerfile and `extra_files`, which it reads, and to image names and
+tags, so update both together. The job then runs the canary's checks in
+[`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh) against it. The workflow has a
+read-only token and pushes nothing. It catches a failed pinned download, APK install or DuckDB
+version check before the tag. It doesn't cover signing, SBOMs or the registry steps.
 
 PR lint uses `go list -m` to compare the Docker DuckDB pin with the selected Go
 wrapper and both Linux engine modules. When updating a DuckDB dependency,
