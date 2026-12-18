@@ -1,14 +1,36 @@
 package testh_test
 
 import (
+	"database/sql"
 	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/duckdb"
+	"github.com/neilotoole/sq/drivers/sqlite3"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
+
+// readOnlyErr matches the errors SQLite ("attempt to write a readonly
+// database") and DuckDB ("... attached in read-only mode") return for a
+// write to a read-only database.
+const readOnlyErr = `(?i)read.?only`
+
+// fixturePath returns the file path of src, a SQLite or DuckDB source.
+func fixturePath(t *testing.T, src *source.Source) string {
+	t.Helper()
+	if src.Handle == sakila.Duck {
+		p, err := duckdb.PathFromLocation(src)
+		require.NoError(t, err)
+		return p
+	}
+	p, err := sqlite3.PathFromLocation(src)
+	require.NoError(t, err)
+	return p
+}
 
 // TestMain lets this package's tests use testh.OptSharedFixtures.
 func TestMain(m *testing.M) {
@@ -27,6 +49,7 @@ func TestOptSharedFixtures_ReadOnly(t *testing.T) {
 
 			_, err := db.ExecContext(th.Context, "CREATE TABLE shared_fixture_write_probe (id INTEGER)")
 			require.Error(t, err, "a write to a shared fixture copy must fail")
+			require.Regexp(t, readOnlyErr, err.Error())
 
 			var n int64
 			require.NoError(t, db.QueryRowContext(th.Context, "SELECT COUNT(*) FROM actor").Scan(&n))
@@ -40,11 +63,39 @@ func TestOptSharedFixtures_ReadOnly(t *testing.T) {
 func TestOptSharedFixtures_OneCopy(t *testing.T) {
 	for _, handle := range []string{sakila.SL3, sakila.Duck} {
 		t.Run(handle, func(t *testing.T) {
-			loc1 := testh.New(t, testh.OptSharedFixtures()).Source(handle).Location
-			loc2 := testh.New(t, testh.OptSharedFixtures()).Source(handle).Location
-			own := testh.New(t).Source(handle).Location
-			require.Equal(t, loc1, loc2)
-			require.NotEqual(t, loc1, own)
+			p1 := fixturePath(t, testh.New(t, testh.OptSharedFixtures()).Source(handle))
+			p2 := fixturePath(t, testh.New(t, testh.OptSharedFixtures()).Source(handle))
+			own := fixturePath(t, testh.New(t).Source(handle))
+			require.Equal(t, p1, p2)
+			require.NotEqual(t, p1, own)
+		})
+	}
+}
+
+// TestOptSharedFixtures_BarePath verifies that a shared fixture copy can't be
+// written even through a location that lacks the read-only parameters, such
+// as one a test builds from the file path: the file itself is read-only.
+func TestOptSharedFixtures_BarePath(t *testing.T) {
+	drvrs := map[string]string{sakila.SL3: "sqlite3", sakila.Duck: "duckdb"}
+	for handle, drvr := range drvrs {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t, testh.OptSharedFixtures())
+			p := fixturePath(t, th.Source(handle))
+
+			// Open the file directly, without the read-only parameters, and
+			// without sq. DuckDB refuses a read-write open of a read-only
+			// file; SQLite opens it and refuses the write. Either way, the
+			// write must not succeed.
+			db, err := sql.Open(drvr, p)
+			if err == nil {
+				t.Cleanup(func() { _ = db.Close() })
+				_, err = db.ExecContext(th.Context, "CREATE TABLE shared_fixture_write_probe (id INTEGER)")
+			}
+			require.Error(t, err, "a write to a shared fixture copy must fail")
+
+			info, err := os.Stat(p)
+			require.NoError(t, err)
+			require.Zero(t, info.Mode().Perm()&0o222, "shared fixture copy must not be writable")
 		})
 	}
 }

@@ -1,6 +1,7 @@
 package testh
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,13 +26,16 @@ var sharedFx struct {
 }
 
 // OptSharedFixtures makes the Helper use one read-only copy per test process
-// of each file-based Sakila fixture (SQLite, DuckDB), instead of a fresh
-// read-write copy per Helper. Copying the fixtures is most of the cost of a
-// short read-only test: about 28 MB per Helper that loads both.
+// of each SQLite or DuckDB file source it loads (such as the Sakila
+// fixtures), instead of a fresh read-write copy per Helper. Copying the
+// Sakila fixtures is most of the cost of a short read-only test: about 28 MB
+// per Helper that loads both.
 //
-// The shared copies are opened read-only (SQLite _query_only=true, DuckDB
-// access_mode=READ_ONLY), so a test that writes to one fails instead of
-// changing the data other tests see.
+// The shared copies are read-only twice over: their locations open them
+// read-only (SQLite _query_only=true, DuckDB access_mode=READ_ONLY), and the
+// files themselves are read-only (mode 0400). So a test that writes fails
+// instead of changing the data other tests see, even if it opens the file
+// through a location built from the bare path.
 //
 // The test package must run its tests through RunWithSharedFixtures, which
 // removes the copies at the end.
@@ -57,8 +61,17 @@ func RunWithSharedFixtures(m *testing.M) int {
 
 	sharedFx.mu.Lock()
 	dir := sharedFx.dir
+	paths := make([]string, 0, len(sharedFx.paths))
+	for _, p := range sharedFx.paths {
+		paths = append(paths, p)
+	}
 	sharedFx.mu.Unlock()
 	if dir != "" {
+		// Make the copies writable again: Windows won't delete a read-only
+		// file.
+		for _, p := range paths {
+			_ = os.Chmod(p, 0o600)
+		}
 		// Best effort: on Windows, an engine that still holds a copy open
 		// blocks its removal. The OS temp dir is the backstop.
 		if err := os.RemoveAll(dir); err != nil {
@@ -84,7 +97,12 @@ func sharedFixtureCopy(tb testing.TB, srcPath string) string {
 	}
 
 	if sharedFx.dir == "" {
-		dir, err := os.MkdirTemp("", "sq-test-fixtures-")
+		// Under the same root as tu.TempDir, honoring GOTMPDIR as it does.
+		root := filepath.Join(cmp.Or(os.Getenv("GOTMPDIR"), os.TempDir()), "sq", "test")
+		// gosec G703 flags GOTMPDIR flowing into root. It's the developer's
+		// own setting, which tu.TempDir and testing.T.TempDir also honor.
+		require.NoError(tb, os.MkdirAll(root, 0o777)) //nolint:gosec // G703, see above.
+		dir, err := os.MkdirTemp(root, "shared-fixtures-")
 		require.NoError(tb, err)
 		sharedFx.dir = dir
 		sharedFx.paths = map[string]string{}
@@ -94,6 +112,9 @@ func sharedFixtureCopy(tb testing.TB, srcPath string) string {
 	// share a base name.
 	dst := filepath.Join(sharedFx.dir, fmt.Sprintf("%d_%s", len(sharedFx.paths), filepath.Base(srcPath)))
 	require.NoError(tb, ioz.CopyFile(dst, srcPath, true))
+	// Read-only at the OS level too, so that a write through a location that
+	// lost the read-only parameters fails instead of succeeding.
+	require.NoError(tb, os.Chmod(dst, 0o400))
 	sharedFx.paths[srcPath] = dst
 	return dst
 }
