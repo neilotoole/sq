@@ -223,7 +223,7 @@ images (see [SAKILA.md](./SAKILA.md)). The design is recorded in
 
 ### Topology: one engine per job
 
-Every job starts exactly one engine as a service container and runs `go test ./...` against it.
+Every job starts exactly one engine container and runs `go test ./...` against it.
 SQLite and DuckDB are embedded, so every job also has two live embedded sources, which is how
 cross-source coverage works: each leg runs {embedded} × {engine} in both directions
 (`sakila.CrossSourceDests`). No job runs two server engines at once
@@ -238,7 +238,7 @@ not aggregate compute, is what anyone waits on.
 ```mermaid
 flowchart LR
   subgraph dbi["db-integration.yml"]
-    setup["setup<br/>build-db-matrix.sh → dedup-db-matrix.sh"] --> test["test (matrix)<br/>one job per engine:tag<br/>service container → wait healthy → go test ./..."]
+    setup["setup<br/>build-db-matrix.sh → dedup-db-matrix.sh"] --> test["test (matrix)<br/>one job per engine:tag<br/>start DB in background → wait healthy → go test ./..."]
   end
   sched["db-scheduled.yml<br/>cron or dispatch"] -->|selection| dbi
   sched --> cov["coverage.yml<br/>full suite with coverage"]
@@ -304,26 +304,35 @@ No scheduled or PR selection uses `latest`, so a run doesn't change when sakilad
 | Ad hoc       | dispatch                                       | as given                    |
 
 Legs run in parallel with `fail-fast` off, so the wall clock of a run is its slowest leg plus
-queueing. Most of a leg is setup rather than tests: the disk cleanup, and for the largest images
-(Oracle, SQL Server) a multi-minute pull.
+queueing. Much of a leg is setup rather than tests: the disk cleanup (80 to 140 seconds), and for
+the largest images a pull of 80 to 110 seconds (Oracle) or 30 to 50 seconds (SQL Server). The
+job runs both in the background so that they overlap with each other and with the rest of the
+setup.
 
 ### The `test` job, step by step
 
-After checkout and Go setup:
-
-1. `Free disk space`: removes preinstalled toolchains (Android, CodeQL, .NET, GHC, Swift) to
-   reclaim inodes and about 20 GB.
-2. `Wait for DB healthy`: polls the service container's Docker healthcheck for up to five
-   minutes. An image without a `HEALTHCHECK` is not waited on. On timeout the step prints the
-   last 100 lines of `docker logs` and fails.
-3. `Build`, then `Integration tests`: exports the engine's `SQ_TEST_SRC__*` envar from the DSN
+1. `Start DB container (background)`: pulls the engine's image and starts it as the container
+   `sakila-db`, in a background process. The pull is anonymous, so the images must be public, and
+   it tries up to three times. The engine is not a `services:` container, because GitHub runs no
+   step until a service container has been pulled and is healthy.
+2. `Free disk space (background)`: removes preinstalled toolchains (Android, CodeQL, .NET, GHC,
+   Swift) to reclaim inodes and about 20 GB, also in a background process.
+3. Checkout, Go setup and the DuckDB extension cache.
+4. `Wait for disk cleanup`, then `Build`.
+5. `Wait for DB healthy`: waits up to ten minutes for the pull and `docker run` to finish, printing
+   their log, then polls the container's Docker healthcheck for up to five minutes, failing at once
+   if the container exits. An image without a `HEALTHCHECK` is not waited on. On timeout the step
+   prints the last 100 lines of `docker logs` and fails.
+6. `Integration tests`: exports the engine's `SQ_TEST_SRC__*` envar from the DSN
    in `sakila-db.json`, looked up at runtime so the credential never travels through job outputs
    (see [gotchas](#reusable-workflow-gotchas-learned-the-hard-way)), and runs
    `go test -timeout 25m ./...`. Every other engine's envar is unset, so their tests skip; the
    whole SQLite and DuckDB suite runs in every leg. With the `coverage` input, the run adds
    `-coverpkg=./... -coverprofile=coverage.out`.
-4. `Upload coverage to Codecov`: only with the `coverage` input, which only `db-scheduled.yml`
+7. `Upload coverage to Codecov`: only with the `coverage` input, which only `db-scheduled.yml`
    sets, with flag `db-<engine>` (see [Coverage](#coverage)).
+8. `DB container log`: only when an earlier step failed. Prints the pull and start log and the
+   last 300 lines of the server's `docker logs`.
 
 ## Databricks
 
@@ -797,11 +806,19 @@ and `db-release-databricks`. Each Docker Hub mirror depends on the GHCR job for 
 - **`Format` or the pre-commit hook fails.** Run `bunx dprint fmt` on the file. Do not chase
   markdownlint; dprint is the gate.
 - **A DB leg dies with "no space left on device".** The runner image has grown, and the `rm` list
-  in the `Free disk space` step of `db-integration.yml` needs another directory.
+  in the `Free disk space (background)` step of `db-integration.yml` needs another directory. If
+  `Wait for disk cleanup` times out after five minutes instead, the `rm` was still running; its
+  log may be empty until the `rm` finishes.
 - **One DB leg is red and the rest are green.** Rerun that leg alone:
   `gh run rerun <run-id> --failed`. `fail-fast` is off, so the others are not affected.
-- **`Wait for DB healthy` times out.** `docker logs` for the container are printed in the step.
-  Oracle can legitimately take over a minute; the wait allows five.
+- **`Wait for DB healthy` fails.** The step prints the pull and start log first. "failed to pull
+  or start" or "did not pull and start within ten minutes" means the image never ran: the log
+  shows each pull attempt and any `docker run` error. "did not become healthy" or "exited (or
+  dead) during startup" means the engine ran but didn't come up, and the step prints the
+  container's `docker logs`.
+  Oracle can legitimately take over a minute; the health wait allows five.
+- **Tests fail against a DB that was healthy.** The `DB container log` step prints the last 300
+  lines of the server's log.
 - **Image pull is rate-limited.** Images are pulled from `ghcr.io/sakiladb`, which has no
   anonymous rate limit. If a leg is pulling from Docker Hub, the `SAKILADB_REGISTRY` env in
   `db-integration.yml` has been changed.
