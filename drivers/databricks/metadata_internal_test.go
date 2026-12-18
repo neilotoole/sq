@@ -278,3 +278,42 @@ func TestColumnBaseType(t *testing.T) {
 		require.Equal(t, want, columnBaseType(in), in)
 	}
 }
+
+// TestColumnTypeParams checks the type parameters read from an
+// information_schema full_data_type: those of the outer scalar type only,
+// with explicit zeros kept.
+func TestColumnTypeParams(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	testCases := []struct {
+		in   string
+		want *sqlz.TypeParams
+	}{
+		{"varchar(128)", &sqlz.TypeParams{Length: n(128)}},
+		{"char(20)", &sqlz.TypeParams{Length: n(20)}},
+		{"VARCHAR(45)", &sqlz.TypeParams{Length: n(45)}},
+		{"decimal(4,2)", &sqlz.TypeParams{Precision: n(4), Scale: n(2)}},
+		{"decimal(10,0)", &sqlz.TypeParams{Precision: n(10), Scale: n(0)}},
+		{"decimal(10, 2)", &sqlz.TypeParams{Precision: n(10), Scale: n(2)}},
+		{"numeric(7)", &sqlz.TypeParams{Precision: n(7)}},
+		{"time(0)", &sqlz.TypeParams{DatetimePrecision: n(0)}},
+		{"time(3)", &sqlz.TypeParams{DatetimePrecision: n(3)}},
+		{"time(6)", &sqlz.TypeParams{DatetimePrecision: n(6)}},
+		{"int", nil},
+		{"string", nil},
+		{"string collate UTF8_LCASE", nil},
+		{"timestamp", nil},
+		{"timestamp_ntz", nil},
+		{"interval day to second", nil},
+		{"array<decimal(5,2)>", nil},
+		{"map<string,varchar(10)>", nil},
+		{"struct<a:decimal(5,2)>", nil},
+		{"geometry(4326)", nil},
+		{"geography(4326)", nil},
+		{"varchar(x)", nil},
+		{"decimal(1,2,3)", nil},
+		{"", nil},
+	}
+	for _, tc := range testCases {
+		require.Equal(t, tc.want, columnTypeParams(tc.in), tc.in)
+	}
+}

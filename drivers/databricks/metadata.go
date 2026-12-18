@@ -320,6 +320,7 @@ WHERE table_schema = current_schema()` + where + ` ORDER BY table_name, ordinal_
 			Position:     pos + 1,
 			BaseType:     baseType,
 			ColumnType:   fullType,
+			TypeParams:   columnTypeParams(fullType),
 			Kind:         kindFromDBTypeName(ctx, colName, fullType),
 			Nullable:     strings.EqualFold(nullable, "YES"),
 			DefaultValue: dflt.String,
@@ -898,6 +899,54 @@ func columnBaseType(fullType string) string {
 		fullType = fullType[:i]
 	}
 	return stripCollation(fullType)
+}
+
+// columnTypeParams returns the type parameters of the information_schema
+// full_data_type fullType: the length of a varchar or char, the precision and
+// scale of a decimal, and the fractional-second digits of a time. It returns
+// nil for a type without parameters, and for a complex type such as
+// "array<decimal(5,2)>", whose parameters belong to an element and not to the
+// array. A geospatial type's SRID, as in "geometry(4326)", isn't a type
+// parameter, so it stays in column_type only.
+//
+// Unity Catalog reserves information_schema.columns.character_maximum_length
+// and returns no length in it, so the parameters are read from
+// full_data_type, as the catalog spells it.
+func columnTypeParams(fullType string) *sqlz.TypeParams {
+	typ := stripCollation(fullType)
+	open := strings.IndexByte(typ, '(')
+	if open < 0 || !strings.HasSuffix(typ, ")") {
+		return nil
+	}
+
+	args := strings.Split(typ[open+1:len(typ)-1], ",")
+	nums := make([]int64, len(args))
+	for i, arg := range args {
+		n, err := strconv.ParseInt(strings.TrimSpace(arg), 10, 64)
+		if err != nil {
+			return nil
+		}
+		nums[i] = n
+	}
+
+	switch strings.ToUpper(strings.TrimSpace(typ[:open])) {
+	case "VARCHAR", "CHAR":
+		if len(nums) == 1 {
+			return &sqlz.TypeParams{Length: &nums[0]}
+		}
+	case "DECIMAL", "DEC", "NUMERIC":
+		switch len(nums) {
+		case 1:
+			return &sqlz.TypeParams{Precision: &nums[0]}
+		case 2:
+			return &sqlz.TypeParams{Precision: &nums[0], Scale: &nums[1]}
+		}
+	case "TIME":
+		if len(nums) == 1 {
+			return &sqlz.TypeParams{DatetimePrecision: &nums[0]}
+		}
+	}
+	return nil
 }
 
 // collateClause starts the collation clause of a STRING type, such as
