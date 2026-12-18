@@ -26,7 +26,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 
 | Workflow                    | File                        | Trigger                                                                                | Purpose                                                               | Gates                                              |
 | --------------------------- | --------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
-| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                               | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish*`                       |
+| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                               | Build, test, lint; on tags build, publish and canary the release      | `publish`, `release-provenance`, `docker-publish*` |
 | Format                      | `format.yml`                | push `master`/`develop` or PR touching formatted file types                            | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)                                 |
 | Dev Container               | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch                            | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                                            |
 | Dependency Review           | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`                                       | Flags risky dependency changes                                        | nothing (advisory)                                 |
@@ -127,6 +127,7 @@ flowchart LR
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
   lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
+  publish --> prov[release-provenance]
   docker --> hub[docker-publish-hub]
   docker --> tidg[test-install-docker-ghcr]
   hub --> tidh[test-install-docker-hub]
@@ -138,7 +139,9 @@ flowchart LR
 ```
 
 - `publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
-  pushes to every package [channel](#channels).
+  pushes to every package [channel](#channels). It signs `checksums.txt` with cosign first.
+- `release-provenance` attests SLSA build provenance for every file in the release's
+  `checksums.txt`. See [Signed release files](#signed-release-files).
 - Both Docker publishers run alongside `publish` and consume the Linux binaries.
   Each has its own Docker Hub mirror job. A failure in one variant's publisher or
   mirror leaves the other variant's jobs eligible to run.
@@ -422,12 +425,41 @@ older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 
 | Channel                                                                                                                                     | Config                       | Job               | Secret                                                                      |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------- | --------------------------------------------------------------------------- |
-| GitHub release with archives and checksums                                                                                                  | `.goreleaser.yml` `release:` | `publish`         | `GH_PAT`                                                                    |
+| GitHub release with archives, packages and checksums, signed and with SLSA provenance ([details](#signed-release-files))                    | `.goreleaser.yml` `release:` | `publish`         | `GH_PAT`                                                                    |
 | Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`         | `GH_PAT`                                                                    |
 | apk, deb, rpm, termux.deb, archlinux packages                                                                                               | `.goreleaser.yml` `nfpms:`   | `publish`         |                                                                             |
 | Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`         | `AUR_PRIVATE_KEY`                                                           |
 | `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish*` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
+
+### Signed release files
+
+`checksums.txt` lists every archive and package on the GitHub release, so signing it covers them
+all. `install.sh` is attached separately and isn't listed, so neither covers it (see
+[`install.sh`](./RELEASING.md#installsh)).
+
+- **Signature.** `publish` signs `checksums.txt` with keyless cosign (`signs:` in
+  `.goreleaser.yml`) and uploads `checksums.txt.sigstore.json` with the other files. The bundle
+  holds the signature, a short-lived certificate naming `main.yml` at the release tag, and the
+  transparency log entry. GoReleaser signs before it creates the release, so a Sigstore outage
+  fails `publish` before anything is published; rerun it.
+- **Provenance.** `release-provenance` runs after `publish`. It checks the signature, then
+  attests SLSA build provenance for each file in `checksums.txt` with
+  `actions/attest-build-provenance`, and verifies one archive as a user would. A failure leaves
+  the release as published; rerun the job.
+
+To verify a release by hand, download `checksums.txt`, `checksums.txt.sigstore.json` and the files
+to check into one directory, then:
+
+```shell
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/neilotoole/sq/.github/workflows/main.yml@refs/tags/vX.Y.Z
+sha256sum --check --ignore-missing checksums.txt
+gh attestation verify sq-X.Y.Z-linux-amd64.tar.gz --repo neilotoole/sq
+```
+
+### Docker images
 
 On a release tag such as `v0.57.0`, `docker-publish` and `docker-publish-full` build two multi-platform
 indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.

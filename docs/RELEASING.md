@@ -244,7 +244,9 @@ the latest release:
 gh release upload vX.Y.Z install.sh --clobber -R neilotoole/sq
 ```
 
-`install.sh` isn't listed in `checksums.txt`, so replacing it doesn't leave a stale checksum.
+`install.sh` isn't listed in `checksums.txt`, so replacing it doesn't leave a stale checksum. For
+the same reason, the release's [signature and provenance](./CI.md#signed-release-files) don't
+cover it.
 
 ### No prereleases
 
