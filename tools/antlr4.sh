@@ -21,14 +21,20 @@ if ! command -v java >/dev/null 2>&1; then
   exit 1
 fi
 
-# Print the SHA-256 of a file. Read from stdin so the output doesn't include the path.
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256_cmd=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then
+  sha256_cmd=(shasum -a 256)
+else
+  echo "Verifying the ANTLR JAR needs sha256sum or shasum, and neither is on PATH." >&2
+  exit 1
+fi
+
+# Print the SHA-256 of a file, or nothing if it can't be read. Read from stdin so the output
+# doesn't include the path.
 sha256() {
   local sum
-  if command -v sha256sum >/dev/null 2>&1; then
-    sum="$(sha256sum < "$1")"
-  else
-    sum="$(shasum -a 256 < "$1")"
-  fi
+  sum="$("${sha256_cmd[@]}" < "$1")" || return
   printf '%s\n' "${sum%% *}"
 }
 
