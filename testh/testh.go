@@ -141,6 +141,9 @@ type Helper struct {
 
 	// createdTblsMu guards createdTbls.
 	createdTblsMu sync.Mutex
+
+	// sharedFixtures is set by OptSharedFixtures.
+	sharedFixtures bool
 }
 
 // New returns a new Helper. The helper's Close func will be
@@ -437,9 +440,14 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		srcPath, err := sqlite3.PathFromLocation(src)
 		require.NoError(t, err)
 
-		dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-		require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-		src.Location = sqlite3.Prefix + dstPath
+		if h.sharedFixtures {
+			// One read-only copy per process; see OptSharedFixtures.
+			src.Location = sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true"
+		} else {
+			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+			src.Location = sqlite3.Prefix + dstPath
+		}
 
 		// Write the copy's location back to the Helper's own collection
 		// entry. The collection is loaded per Helper, so this stays
@@ -469,9 +477,14 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		// connection so each test already gets its own.
 		srcPath, err := duckdb.PathFromLocation(src)
 		if err == nil {
-			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-			src.Location = duckdb.Prefix + dstPath
+			if h.sharedFixtures {
+				// One read-only copy per process; see OptSharedFixtures.
+				src.Location = duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY"
+			} else {
+				dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+				require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+				src.Location = duckdb.Prefix + dstPath
+			}
 
 			// Write back to the collection entry, as in the SQLite branch
 			// above.

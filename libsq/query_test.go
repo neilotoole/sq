@@ -375,7 +375,9 @@ func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 	t.Helper()
 
-	th := testh.New(t)
+	// Query test cases don't write to their sources (see execQueryTestCase),
+	// so they share one read-only fixture copy per process.
+	th := testh.New(t, testh.OptSharedFixtures())
 	var handles []string
 	for _, handle := range sakila.SQLAll() {
 		if reason := th.SourceSkipReason(handle); reason != "" {
