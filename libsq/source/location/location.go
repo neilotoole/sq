@@ -213,8 +213,8 @@ func hasIPv6Host(authority string) bool {
 // base name (data.xlsx) for a file, or for a DSN, user@host[:port]/db.
 // A URL with ambiguous userinfo is masked in full.
 //
-// Locations that start with a ${scheme:path} placeholder are returned
-// verbatim — they aren't filesystem paths or URLs and must not be run
+// Locations consisting of a ${scheme:path} placeholder are returned
+// verbatim. They aren't filesystem paths or URLs and must not be run
 // through filepath.Base/dburl.Parse (which would, for example, slice
 // ${file:/abs/path/pg.dsn} down to "pg.dsn}").
 //
@@ -224,10 +224,7 @@ func hasIPv6Host(authority string) bool {
 // restored afterwards. A placeholder in the password position is dropped
 // along with the password (gh1478).
 func Short(loc string) string {
-	if strings.HasPrefix(loc, "${") {
-		return loc
-	}
-	return withPlaceholdersPreserved(loc, short)
+	return ShortForDriver(loc, drivertype.None, false)
 }
 
 // ShortLiteral is like Short, but for a location that holds literal text
@@ -236,20 +233,35 @@ func Short(loc string) string {
 // ${scheme:path} placeholder is treated as literal text, so credentials
 // in it are masked like any others.
 func ShortLiteral(loc string) string {
-	return short(loc, nil)
+	return ShortForDriver(loc, drivertype.None, true)
+}
+
+// ShortForDriver renders a location using the source driver's connection
+// string syntax. Use drivertype.None if the driver is unknown. Set literal
+// for a location whose placeholders have already been resolved.
+func ShortForDriver(loc string, typ drivertype.Type, literal bool) string {
+	if literal {
+		return short(loc, typ, nil)
+	}
+	return withPlaceholdersPreserved(loc, func(s string, sentinels []string) string {
+		// A placeholder can supply the URL while the template adds
+		// literal query parameters.
+		if base, _, _ := strings.Cut(s, "?"); isOnlySentinels(base, sentinels) {
+			return maskSecretQueryParams(s, sentinels)
+		}
+		return short(s, typ, sentinels)
+	})
 }
 
 // short implements Short and ShortLiteral. If loc's placeholders have
 // been swapped for sentinels (see withPlaceholdersPreserved), sentinels
 // holds them, so the best-effort fallback can keep a secret value made
 // up entirely of placeholders, as Redact does.
-func short(loc string, sentinels []string) string {
+func short(loc string, typ drivertype.Type, sentinels []string) string {
 	if hasAmbiguousUserinfo(loc) {
 		return "xxxxx"
 	}
 	if !IsSQL(loc) {
-		// NOT a SQL location, must be a document (local filepath or URL).
-
 		// Let's check if it's http
 		u, ok := isHTTP(loc)
 		if ok {
@@ -262,6 +274,12 @@ func short(loc string, sentinels []string) string {
 			return name
 		}
 
+		if !hasURLScheme(loc) {
+			if display, ok := shortDSN(loc, typ, sentinels); ok {
+				return display
+			}
+		}
+
 		// It's not an HTTP URL. If it has a scheme separator, it's likely
 		// a URL with an unknown driver scheme (not a filepath); redact
 		// best-effort rather than mangle it via filepath.Base, which would
@@ -270,9 +288,7 @@ func short(loc string, sentinels []string) string {
 			return redactBestEffortDisplay(loc, sentinels)
 		}
 
-		// True filepath.
-		loc = filepath.Clean(loc)
-		return shortFileName(filepath.Base(loc))
+		return shortFileName(filepath.Base(filepath.Clean(loc)))
 	}
 
 	// It's a SQL driver.
@@ -1040,26 +1056,11 @@ func hasDotRelativePrefix(loc string) bool {
 // name and the last '@' before it ends userinfo. The query starts after
 // the database separator, and '#' is ordinary password and query data.
 func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
-	dbStart := strings.LastIndexByte(loc, '/') + 1
-	if dbStart == 0 {
+	colon, at, dbStart, ok := mysqlDSNBounds(loc)
+	if !ok {
 		return "", false
 	}
-	addr := loc[:dbStart-1]
-	at := strings.LastIndexByte(addr, '@')
-	if at < 0 || !mysqlDSNTransport.MatchString(addr[at+1:]) {
-		return "", false
-	}
-	user, password, ok := strings.Cut(addr[:at], ":")
-	if !ok || password == "" || strings.ContainsAny(user, "/?#@") {
-		return "", false
-	}
-	// A drive root can also be a one-letter username and a slash-leading
-	// password. Without a file DB prefix, prefer the DSN interpretation
-	// only with a nonempty transport address. Both tcp and tcp() use
-	// the default address.
-	if windowsDriveRoot.MatchString(loc) && (!strings.HasSuffix(addr, ")") || strings.HasSuffix(addr, "()")) {
-		return "", false
-	}
+	user := loc[:colon]
 	// Preserve keyword field boundaries even if a server's port
 	// separator also looks like a password separator.
 	if hasKeywordDSNFields(loc[:at], len(user)) {
@@ -1070,12 +1071,43 @@ func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
 		return maskSecretQueryParams(maskSpans(loc, spans), sentinels), true
 	}
 
-	db, query, hasQuery := strings.Cut(loc[dbStart:], "?")
-	redacted := user + ":xxxxx" + loc[at:dbStart] + db
-	if hasQuery {
-		redacted += "?" + replaceSecretQueryValues(query, "xxxxx", sentinels)
+	return maskSpans(loc, mysqlDSNSpans(loc, colon, at, dbStart, sentinels)), true
+}
+
+func mysqlDSNSpans(loc string, colon, at, dbStart int, sentinels []string) [][2]int {
+	spans := [][2]int{{colon + 1, at}}
+	if base, query, ok := strings.Cut(loc[dbStart:], "?"); ok {
+		spans = append(spans, urlSecretQueryValueSpans(query, dbStart+len(base)+1, sentinels)...)
 	}
-	return redacted, true
+	return spans
+}
+
+// mysqlDSNBounds returns the password delimiters and database offset
+// for a native MySQL DSN, including passwords containing slashes.
+func mysqlDSNBounds(loc string) (colon, at, dbStart int, ok bool) {
+	dbStart = strings.LastIndexByte(loc, '/') + 1
+	if dbStart == 0 {
+		return 0, 0, 0, false
+	}
+	addr := loc[:dbStart-1]
+	at = strings.LastIndexByte(addr, '@')
+	if at < 0 || !mysqlDSNTransport.MatchString(addr[at+1:]) {
+		return 0, 0, 0, false
+	}
+	// The username itself may be an email address. Only the final
+	// '@' before the transport separates userinfo from the address.
+	user, password, ok := strings.Cut(addr[:at], ":")
+	if !ok || password == "" || strings.ContainsAny(user, "/?#") {
+		return 0, 0, 0, false
+	}
+	// A drive root can also be a one-letter username and a slash-leading
+	// password. Without a file DB prefix, prefer the DSN interpretation
+	// only with a nonempty transport address. Both tcp and tcp() use
+	// the default address.
+	if windowsDriveRoot.MatchString(loc) && (!strings.HasSuffix(addr, ")") || strings.HasSuffix(addr, "()")) {
+		return 0, 0, 0, false
+	}
+	return len(user), at, dbStart, true
 }
 
 // hasKeywordDSNFields distinguishes keyword DSNs from native MySQL
@@ -1192,6 +1224,13 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 		return maskSpans(loc, spans)
 	}
 
+	return maskSpans(loc, append(spans, urlDisplaySpans(loc, sentinels)...))
+}
+
+// urlDisplaySpans finds password assignments in the URL path and secret
+// query values. The same rules apply to URLs embedded in a DSN field.
+func urlDisplaySpans(loc string, sentinels []string) [][2]int {
+	var spans [][2]int
 	head, _, _ := strings.Cut(loc, "#")
 	beforeQuery, query, hasQuery := strings.Cut(head, "?")
 	for _, m := range redactRawURLPathDSNPw.FindAllStringSubmatchIndex(beforeQuery, -1) {
@@ -1202,7 +1241,7 @@ func redactBestEffortDisplay(loc string, sentinels []string) string {
 	if hasQuery {
 		spans = append(spans, urlSecretQueryValueSpans(query, len(beforeQuery)+1, sentinels)...)
 	}
-	return maskSpans(loc, spans)
+	return spans
 }
 
 // redactKeywordValueSpans finds both secret parameters and password
@@ -1215,20 +1254,16 @@ func redactKeywordValueSpans(s string, offset int, sentinels []string) [][2]int 
 // urlSecretQueryValueSpans returns the value span of each secret pair in
 // query, a URL query without its leading '?', read as
 // replaceSecretQueryValues reads it: pairs split on '&', each split at
-// its first '=', with the key unescaped. A value that is empty or made
-// up entirely of sentinels is skipped. The spans are offset by offset,
-// the position of query in the string being masked.
+// its first '=', with surrounding spaces removed from the key before
+// unescaping. Empty values and values made up entirely of sentinels are
+// skipped. The offset is the position of query in the string being masked.
 func urlSecretQueryValueSpans(query string, offset int, sentinels []string) [][2]int {
 	var spans [][2]int
 	pairStart := offset
 	for _, pair := range strings.Split(query, "&") {
 		k, v, ok := strings.Cut(pair, "=")
 		if ok && v != "" && !isOnlySentinels(v, sentinels) {
-			key, err := url.QueryUnescape(k)
-			if err != nil {
-				key = k
-			}
-			if IsSecretQueryParam(key) {
+			if IsSecretQueryParam(unescapeQueryKey(k)) {
 				valStart := pairStart + len(k) + 1
 				spans = append(spans, [2]int{valStart, valStart + len(v)})
 			}
@@ -1471,11 +1506,7 @@ func replaceSecretQueryValues(query, newValue string, sentinels []string) string
 		if !ok || v == "" {
 			continue
 		}
-		key, err := url.QueryUnescape(k)
-		if err != nil {
-			key = k
-		}
-		if !IsSecretQueryParam(key) {
+		if !IsSecretQueryParam(unescapeQueryKey(k)) {
 			continue
 		}
 		if isOnlySentinels(v, sentinels) {
@@ -1484,6 +1515,15 @@ func replaceSecretQueryValues(query, newValue string, sentinels []string) string
 		pairs[i] = k + "=" + newValue
 	}
 	return strings.Join(pairs, "&")
+}
+
+// unescapeQueryKey trims raw spaces before decoding, as Postgres does.
+func unescapeQueryKey(key string) string {
+	key = strings.Trim(key, " ")
+	if decoded, err := url.QueryUnescape(key); err == nil {
+		return decoded
+	}
+	return key
 }
 
 // isOnlySentinels reports whether s is non-empty and composed entirely

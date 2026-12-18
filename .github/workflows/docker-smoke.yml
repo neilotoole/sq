@@ -1,0 +1,147 @@
+# Builds the slim and full Docker images from a PR and smoke-tests them, so a
+# broken Dockerfile, a stale download pin, an APK install failure or a DuckDB
+# version mismatch fails the PR instead of the next release tag (#2004).
+#
+# The release builds both platforms on an amd64 runner, with linux/arm64 under
+# QEMU (docker-publish in main.yml). This workflow does the same, from sq
+# binaries built from the PR merge commit with the release's Linux GoReleaser
+# configs. It loads each image into the runner and runs the release canary's
+# checks (scripts/docker-smoke-test.sh) against it. Nothing is pushed: the
+# token is read-only and publication stays in main.yml on release tags.
+name: Docker Smoke
+on:
+  pull_request:
+    paths:
+      - "packages/docker/**"
+      - ".goreleaser-docker.yml"
+      - ".goreleaser-linux-amd64.yml"
+      - ".goreleaser-linux-arm64.yml"
+      - ".github/workflows/docker-smoke.yml"
+      - "scripts/docker-smoke-build.sh"
+      - "scripts/docker-smoke-test.sh"
+
+  # Allows this workflow to be manually triggered from the Actions tab.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep in sync with GORELEASER_VERSION in main.yml; its lint job checks it.
+  GORELEASER_VERSION: 2.20.3
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    # The image jobs reproduce only the parts of .goreleaser-docker.yml that
+    # docker-smoke-build.sh models, so validate the whole file as the release
+    # will read it. `check` needs no GORELEASER_KEY.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install GoReleaser
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          distribution: goreleaser-pro
+          version: ${{ env.GORELEASER_VERSION }}
+          install-only: true
+
+      - name: Check .goreleaser-docker.yml
+        run: goreleaser check -f .goreleaser-docker.yml
+
+  binaries:
+    # Same configs as main.yml's binaries-linux-* jobs, as a snapshot build.
+    # The configs use no Pro features, so the OSS distribution builds them
+    # without GORELEASER_KEY, which fork PRs don't get.
+    name: binaries (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install toolchain dependencies
+        if: matrix.arch == 'arm64'
+        run: |
+          sudo apt update
+          sudo apt install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
+      - name: GoReleaser (build linux-${{ matrix.arch }} binaries)
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
+        with:
+          distribution: goreleaser
+          version: ${{ env.GORELEASER_VERSION }}
+          args: build --snapshot --clean -f .goreleaser-linux-${{ matrix.arch }}.yml
+
+      - name: Upload assets (linux-${{ matrix.arch }})
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-linux-${{ matrix.arch }}
+          path: dist-linux
+          if-no-files-found: error
+
+  image:
+    name: image (${{ matrix.variant }}, linux/${{ matrix.arch }})
+    needs: binaries
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [slim, full]
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Only this leg's artifact, so metadata.json is its own build's.
+      - name: Download linux-${{ matrix.arch }} artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-linux-${{ matrix.arch }}
+          path: dist-linux
+
+      # The same actions and pins as docker-publish, which builds linux/arm64
+      # under QEMU on its amd64 runner.
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build image
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+          VARIANT: ${{ matrix.variant }}
+        run: scripts/docker-smoke-build.sh dist-linux "$PLATFORM" "$VARIANT" "sq-smoke:$VARIANT"
+
+      # DOCKER_DEFAULT_PLATFORM runs the linux/arm64 image under QEMU.
+      - name: Smoke-test image
+        env:
+          DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          set -euo pipefail
+          version="v$(jq -er .version dist-linux/metadata.json)"
+          scripts/docker-smoke-test.sh "sq-smoke:$VARIANT" "$VARIANT" "$version"

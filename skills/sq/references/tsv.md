@@ -19,4 +19,6 @@ Use **`@handle.data`** like CSV.
 
 ## Delimiters
 
-For generic delimiter control, see **`--driver.csv.delim`** on the [CSV driver page](https://sq.io/docs/drivers/csv/).
+For a file with a delimiter other than tab, use the `csv` driver with **`--driver.csv.delim`**,
+e.g. `sq add --driver=csv --driver.csv.delim=pipe ./data.txt`. See the
+[CSV driver page](https://sq.io/docs/drivers/csv/).

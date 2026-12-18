@@ -37,8 +37,11 @@ statically linked. `httpfs`, `excel`, `fts`, `inet` and the other extensions in 
 list install and load automatically on first use (needs network once per DuckDB version; cached
 in `~/.duckdb`). You can query remote or local files directly, e.g. `read_parquet('file.parquet')`
 or `read_csv_auto('https://example.com/data.csv')`. Extensions outside that list (`spatial`,
-community extensions) need explicit `INSTALL`/`LOAD`, which is not supported via `sq sql`.
-`COPY ... TO 'x.xlsx'` is not autoloaded either; use `sq --xlsx` output to write Excel files.
+community extensions) need explicit `INSTALL`/`LOAD`, which is not supported via `sq sql`: it is
+designed for a single statement. A `LOAD` followed by another statement in the same call can run.
+The rows of a query after the `LOAD` aren't printed, though `--insert` does write them.
+`COPY ... TO 'x.xlsx'` is not autoloaded
+either; use `sq --xlsx` output to write Excel files.
 `enable_external_access=false` disables autoload of all non-static extensions.
 
 ## Notes

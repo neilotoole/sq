@@ -13,7 +13,7 @@ import (
 // decimalRe matches a plain decimal number, as MySQL returns DECIMAL values.
 var decimalRe = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 
-// literal returns v as a Databricks SQL literal for a column of type
+// literal returns v as a SQL literal in the Databricks dialect for a column of type
 // dbxType, as written in the Databricks Sakila tables file. A nil v is NULL.
 //
 // Strings are single-quoted with backslash escapes. Databricks reads two

@@ -10,6 +10,8 @@ dist: dist-windows
 builds:
   - main: .
     binary: sq
+    flags:
+      - -trimpath
     env:
       - CGO_ENABLED=1
     goos:

@@ -17,26 +17,67 @@ import (
 )
 
 var (
+	_ files.TypeDetectFunc = DetectCSVOrTSV
 	_ files.TypeDetectFunc = DetectCSV
 	_ files.TypeDetectFunc = DetectTSV
 )
+
+const (
+	initialSampleRows  = 100
+	extendedSampleRows = 1000
+)
+
+// DetectCSVOrTSV compares both delimiters. It samples more rows on a confident
+// tie, then prefers CSV if the scores are still equal.
+func DetectCSVOrTSV(ctx context.Context, newRdrFn files.NewReaderFunc) (drivertype.Type, float32, error) {
+	csvScore, tsvScore, err := scoreDelimiters(ctx, newRdrFn, initialSampleRows)
+	if err != nil {
+		return drivertype.None, 0, err
+	}
+	if csvScore == tsvScore && csvScore >= scoreRagged {
+		csvScore, tsvScore, err = scoreDelimiters(ctx, newRdrFn, extendedSampleRows)
+		if err != nil {
+			return drivertype.None, 0, err
+		}
+	}
+
+	switch {
+	case tsvScore > csvScore:
+		return drivertype.TSV, tsvScore, nil
+	case csvScore > 0:
+		return drivertype.CSV, csvScore, nil
+	default:
+		return drivertype.None, 0, nil
+	}
+}
+
+func scoreDelimiters(ctx context.Context, newRdrFn files.NewReaderFunc, maxRecords int) (
+	csvScore, tsvScore float32, err error,
+) {
+	_, csvScore, err = detectType(ctx, drivertype.CSV, newRdrFn, maxRecords)
+	if err != nil {
+		return 0, 0, err
+	}
+	_, tsvScore, err = detectType(ctx, drivertype.TSV, newRdrFn, maxRecords)
+	return csvScore, tsvScore, err
+}
 
 // DetectCSV implements files.TypeDetectFunc.
 func DetectCSV(ctx context.Context, newRdrFn files.NewReaderFunc) (detected drivertype.Type, score float32,
 	err error,
 ) {
-	return detectType(ctx, drivertype.CSV, newRdrFn)
+	return detectType(ctx, drivertype.CSV, newRdrFn, initialSampleRows)
 }
 
 // DetectTSV implements files.TypeDetectFunc.
 func DetectTSV(ctx context.Context, newRdrFn files.NewReaderFunc) (detected drivertype.Type,
 	score float32, err error,
 ) {
-	return detectType(ctx, drivertype.TSV, newRdrFn)
+	return detectType(ctx, drivertype.TSV, newRdrFn, initialSampleRows)
 }
 
-func detectType(ctx context.Context, typ drivertype.Type, newRdrFn files.NewReaderFunc) (detected drivertype.Type,
-	score float32, err error,
+func detectType(ctx context.Context, typ drivertype.Type, newRdrFn files.NewReaderFunc, maxRecords int) (
+	detected drivertype.Type, score float32, err error,
 ) {
 	log := lg.FromContext(ctx)
 	var r io.ReadCloser
@@ -55,7 +96,7 @@ func detectType(ctx context.Context, typ drivertype.Type, newRdrFn files.NewRead
 	cr.Comma = delim
 	cr.FieldsPerRecord = -1
 
-	score = isCSV(ctx, cr)
+	score = isCSV(ctx, cr, maxRecords)
 	if score > 0 {
 		return typ, score, nil
 	}
@@ -70,21 +111,24 @@ const (
 	// scoreYes is less than 1.0 because other detectors
 	// (e.g. XLSX) can be more confident.
 	scoreYes float32 = 0.9
+	// scoreRagged is scoreYes minus a margin. It's used when the records
+	// don't all have the same number of fields, so that a delimiter that
+	// yields a consistent field count (e.g. tab for a TSV whose values
+	// contain commas) beats one that doesn't.
+	scoreRagged float32 = 0.8
 )
 
 // isCSV returns a score indicating the confidence that cr is reading
 // legitimate CSV, where a score <= 0 is not CSV, a score >= 1 is definitely CSV.
-func isCSV(ctx context.Context, cr *csv.Reader) (score float32) {
+func isCSV(ctx context.Context, cr *csv.Reader, maxRecords int) (score float32) {
 	start := time.Now()
 	defer func() {
 		lg.FromContext(ctx).Debug("CSV detection complete", lga.Elapsed, time.Since(start), lga.Score, score)
 	}()
-	const (
-		maxRecords int = 100
-	)
-
 	var recordCount, totalFieldCount int
 	var avgFields float32
+	firstFieldCount := -1
+	consistent := true
 
 	for range maxRecords {
 		select {
@@ -105,6 +149,11 @@ func isCSV(ctx context.Context, cr *csv.Reader) (score float32) {
 		}
 		totalFieldCount += len(rec)
 		recordCount++
+		if firstFieldCount < 0 {
+			firstFieldCount = len(rec)
+		} else if len(rec) != firstFieldCount {
+			consistent = false
+		}
 	}
 
 	if recordCount == 0 {
@@ -128,6 +177,9 @@ func isCSV(ctx context.Context, cr *csv.Reader) (score float32) {
 		return scoreProbably
 	default:
 		// avgFields > 2
+		if !consistent {
+			return scoreRagged
+		}
 		return scoreYes
 	}
 }

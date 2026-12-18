@@ -58,15 +58,28 @@ type TypeParams struct { //nolint:govet // field alignment; field order is outpu
 	// "char", set only for character semantics, as in VARCHAR2(45 CHAR).
 	LengthUnit string `json:"length_unit,omitempty" yaml:"length_unit,omitempty"`
 
-	// TimeZone is the time zone words in the type: "with", as in timestamp
-	// with time zone, or "local", as in TIMESTAMP WITH LOCAL TIME ZONE.
-	TimeZone string `json:"time_zone,omitempty" yaml:"time_zone,omitempty"`
-
-	// TZName is the ClickHouse column time zone name, as in
-	// DateTime64(3, 'UTC'). It is not TimeZone, which is the "with" or
-	// "local" modifier.
-	TZName string `json:"tz_name,omitempty" yaml:"tz_name,omitempty"`
+	// TimeZone describes a clause or named argument in the declared type.
+	//nolint:revive // revive doesn't recognize yaml omitzero yet
+	TimeZone TimeZone `json:"time_zone,omitzero" yaml:"time_zone,omitzero"`
 }
+
+// TimeZone describes the time zone part of a SQL type declaration. When
+// present it holds exactly one of Clause and Name. Its zero value is omitted,
+// including for Postgres TIME and TIMESTAMP WITHOUT TIME ZONE.
+type TimeZone struct {
+	// Clause is WithTimeZone or WithLocalTimeZone.
+	Clause string `json:"clause,omitempty" yaml:"clause,omitempty"`
+
+	// Name is the case-preserved zone name in a ClickHouse DateTime or
+	// DateTime64 argument, without the SQL quotes.
+	Name string `json:"name,omitempty" yaml:"name,omitempty"`
+}
+
+// Values of TimeZone.Clause.
+const (
+	WithTimeZone      = "with_time_zone"
+	WithLocalTimeZone = "with_local_time_zone"
+)
 
 // Clone returns a deep copy of p, with each pointer field newly allocated.
 // If p is nil, nil is returned.

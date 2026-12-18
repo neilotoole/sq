@@ -81,6 +81,10 @@ type Context struct {
 	// before a table's column. See also SubqueryCols.RowNumOrder.
 	RowNumRefs map[string]string
 
+	// GroupClauses records the scope of each GROUP BY and HAVING for
+	// QueryError, including clauses in subqueries.
+	GroupClauses []GroupClause
+
 	// DBSemver is the canonical semver of the target server (e.g. "v8.0.36"),
 	// or "" if unknown. Lets a FunctionOverride emit version-appropriate SQL.
 	// Populated by the pipeline from the grip's DBSemver.
@@ -94,6 +98,15 @@ type Context struct {
 
 	// Dialect is the driver dialect.
 	Dialect dialect.Dialect
+}
+
+// GroupClause records the byte range [Start, End) of a rendered clause
+// and the projection of that SELECT. Aliases maps final quoted names to
+// result columns. A nil entry means the name is ambiguous or isn't an alias.
+type GroupClause struct {
+	Aliases    map[string]ast.ResultColumn
+	Name       string // "GROUP BY" or "HAVING".
+	Start, End int
 }
 
 // SubqueryCols describes the columns of a subquery that a query reads from.
@@ -414,11 +427,13 @@ func (sc *SubqueryCols) ColName(node ast.Node) (string, bool, error) {
 	return name, true, nil
 }
 
+const fromSubqueryPrefix = "FROM ("
+
 // FromSubquery renders a FROM clause that reads from rc.Subquery, aliased
 // as alias. The alias is rendered without AS: Oracle rejects AS before a
 // table alias.
 func FromSubquery(rc *Context, alias string) string {
-	return "FROM (" + rc.Subquery + ") " + rc.Dialect.Enquote(alias)
+	return fromSubqueryPrefix + rc.Subquery + ") " + rc.Dialect.Enquote(alias)
 }
 
 // Renderer is a set of functions for rendering ast elements into SQL.
@@ -506,9 +521,16 @@ type Renderer struct {
 	// full, such as `actor`.`actor_id`, to a result column of that name.
 	NoMergeHint func(rc *Context, alias string) string
 
+	// QueryError can add context to a database error starting the rendered
+	// SLQ query. It must preserve the original error and keep SQL private.
+	QueryError func(rc *Context, handle, sql string, err error) error
+
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
 	PreRender []func(rc *Context, f *Fragments) error
+
+	// OmitTableAliasAS omits AS before table aliases in FROM and JOIN.
+	OmitTableAliasAS bool
 
 	// HavingAlias is true if a HAVING names a result column that's an
 	// expression by its alias, where it would otherwise hold the expression.
@@ -584,6 +606,10 @@ type Fragments struct {
 	Having   string
 	OrderBy  string
 	Range    string
+
+	// selectAliases supplies GroupClause.Aliases for QueryError.
+	selectAliases map[string]ast.ResultColumn
+
 	// PreExecStmts are statements that are executed before the query.
 	// These can be used for edge-case behavior, such as setting up
 	// variables in the session.
@@ -598,7 +624,7 @@ type Fragments struct {
 }
 
 // doRender renders the supplied fragments into a SQL query.
-func doRender(_ *Context, f *Fragments) (string, error) {
+func doRender(rc *Context, f *Fragments) (string, error) {
 	sb := strings.Builder{}
 
 	sb.WriteString("SELECT")
@@ -618,6 +644,14 @@ func doRender(_ *Context, f *Fragments) (string, error) {
 
 	if f.From != "" {
 		sb.WriteRune(sp)
+		// Inner SELECTs render first. Shift their clause offsets to their
+		// position inside this SELECT's FROM, including any trailing joins.
+		if rc != nil && strings.HasPrefix(f.From, fromSubqueryPrefix) {
+			for i := range rc.GroupClauses {
+				rc.GroupClauses[i].Start += sb.Len() + len(fromSubqueryPrefix)
+				rc.GroupClauses[i].End += sb.Len() + len(fromSubqueryPrefix)
+			}
+		}
 		sb.WriteString(f.From)
 	}
 
@@ -628,11 +662,21 @@ func doRender(_ *Context, f *Fragments) (string, error) {
 
 	if f.GroupBy != "" {
 		sb.WriteRune(sp)
+		if len(f.selectAliases) > 0 {
+			rc.GroupClauses = append(rc.GroupClauses, GroupClause{
+				Name: "GROUP BY", Aliases: f.selectAliases, Start: sb.Len(), End: sb.Len() + len(f.GroupBy),
+			})
+		}
 		sb.WriteString(f.GroupBy)
 	}
 
 	if f.Having != "" {
 		sb.WriteRune(sp)
+		if len(f.selectAliases) > 0 {
+			rc.GroupClauses = append(rc.GroupClauses, GroupClause{
+				Name: "HAVING", Aliases: f.selectAliases, Start: sb.Len(), End: sb.Len() + len(f.Having),
+			})
+		}
 		sb.WriteString(f.Having)
 	}
 

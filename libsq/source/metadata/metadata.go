@@ -80,10 +80,9 @@ type Source struct { //nolint:govet // field alignment
 
 	// SecretsResolved indicates that Location holds resolved literal
 	// bytes rather than a placeholder template, mirroring
-	// [source.Source.SecretsResolved]. Drivers leave it false; the CLI
-	// inspect path sets it from the source so the --expand writer
-	// decorator can skip re-expanding an already-resolved location
-	// (which would double-unescape "$$"). Never persisted or serialized.
+	// [source.Source.SecretsResolved]. The metadata cache and the CLI
+	// inspect path carry it over from the source whose Location is used,
+	// for redaction and to prevent re-expansion. Never persisted or serialized.
 	SecretsResolved bool `json:"-" yaml:"-"`
 }
 
@@ -497,8 +496,8 @@ type Column struct { //nolint:govet // field alignment
 	//	SQL Server  varchar(max)                 LengthMax
 	//	SQL Server  datetime2(7)                 DatetimePrecision 7
 	//	MySQL       int(5) unsigned zerofill     DisplayWidth 5, Unsigned, Zerofill
-	//	Postgres    timestamp(3) with time zone  DatetimePrecision 3, TimeZone "with"
-	//	ClickHouse  DateTime64(3, 'UTC')         DatetimePrecision 3, TZName "UTC"
+	//	Postgres    timestamp(3) with time zone  DatetimePrecision 3, TimeZone.Clause "with_time_zone"
+	//	ClickHouse  DateTime64(3, 'UTC')         DatetimePrecision 3, TimeZone.Name "UTC"
 	//	ClickHouse  LowCardinality(String)       LowCardinality
 	//	Postgres    integer                      nil
 	//

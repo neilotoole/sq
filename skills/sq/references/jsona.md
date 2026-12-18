@@ -14,7 +14,9 @@ sq add --driver=jsona ./data.jsona
 
 ## Monotable
 
-Use **`@handle.data`**. Same flattening behavior as other JSON drivers where applicable; see [JSON driver](https://sq.io/docs/drivers/json/).
+Use **`@handle.data`**. Columns are named `a`, `b`, `c` and so on. Each line must hold scalar
+values only: unlike the `json` and `jsonl` drivers, `jsona` doesn't flatten nested objects, and a
+query against a file containing one fails.
 
 ## Also see
 
