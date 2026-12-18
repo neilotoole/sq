@@ -421,16 +421,17 @@ parentheses around `null`, swapping `null == .a` to `"a" IS NULL`) is in
 
 `make gen` runs `go generate ./...`, which runs ANTLR through
 [`tools/antlr4.sh`](../tools/antlr4.sh) and writes Go sources to `libsq/ast/internal/slq/`, and
-then reorders the generated structs' fields with betteralign. Use `make gen` rather than `go generate` or `grammar/generate.sh` alone: the
-committed structs are betteraligned, so skipping that step leaves a spurious diff.
+then reorders the generated structs' fields with betteralign. Use `make gen` rather than
+`go generate` or `grammar/generate.sh` alone: the committed structs are betteraligned, so skipping
+that step leaves a spurious diff.
 
 ```shell
 make gen
 ```
 
 You need Java, because ANTLR is Java-based, but no separate ANTLR install. On the first run,
-`tools/antlr4.sh` downloads the pinned ANTLR 4.13.0 JAR from Maven Central, verifies its SHA-256,
-and caches it under `cache/antlr/`.
+`tools/antlr4.sh` downloads the pinned ANTLR 4.13.0 JAR from Maven Central with `curl` and caches
+it under `cache/antlr/`. Every run verifies the JAR's SHA-256.
 
 The generated files **must not be hand-edited**: they are wholly derived from `SLQ.g4` and are
 overwritten on the next regeneration.

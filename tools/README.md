@@ -79,8 +79,8 @@ Each subdirectory contains a minimal `go.mod` with:
 module. [`grammar/generate.sh`](../grammar/generate.sh) and
 [`drivers/sqlite3/sqlparser/generate.sh`](../drivers/sqlite3/sqlparser/generate.sh) call it to
 regenerate the SLQ and SQLite parsers. On the first run it downloads the pinned ANTLR JAR from
-Maven Central, verifies its SHA-256, and caches it under `cache/antlr/`, so contributors need
-Java but no separate ANTLR install. See
+Maven Central with `curl`, verifies its SHA-256, and caches it under `cache/antlr/`, so
+contributors need Java but no separate ANTLR install. See
 [`docs/GRAMMAR.md`](../docs/GRAMMAR.md#regenerating-the-parser).
 
 ## Usage

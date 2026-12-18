@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run the pinned ANTLR tool, which generates the SLQ and SQLite parsers. On the first run it
-# downloads the complete JAR from Maven Central, verifies its SHA-256, and caches it under
-# cache/antlr/ at the repo root. Arguments are passed to org.antlr.v4.Tool.
+# downloads the complete JAR from Maven Central with curl and caches it under cache/antlr/ at the
+# repo root. Every run verifies the JAR's SHA-256, and a cached JAR that doesn't match is
+# downloaded again. Arguments are passed to org.antlr.v4.Tool.
 #
 # To change the version, update both values below and regenerate the parsers with make gen. The
 # Go runtime, github.com/antlr4-go/antlr/v4 in go.mod, must be compatible with it.
@@ -15,7 +16,23 @@ jar_name="antlr4-${version}-complete.jar"
 cache_dir="$(dirname "${BASH_SOURCE[0]}")/../cache/antlr"
 jar="${cache_dir}/${jar_name}"
 
-if [[ ! -f "$jar" ]]; then
+if ! command -v java >/dev/null 2>&1; then
+  echo "ANTLR needs Java, and java isn't on PATH." >&2
+  exit 1
+fi
+
+# Print the SHA-256 of a file. Read from stdin so the output doesn't include the path.
+sha256() {
+  local sum
+  if command -v sha256sum >/dev/null 2>&1; then
+    sum="$(sha256sum < "$1")"
+  else
+    sum="$(shasum -a 256 < "$1")"
+  fi
+  printf '%s\n' "${sum%% *}"
+}
+
+if [[ ! -f "$jar" || "$(sha256 "$jar")" != "$checksum" ]]; then
   mkdir -p "$cache_dir"
   # Keep the temporary file on the same filesystem for an atomic rename.
   tmp_dir="$(mktemp -d "${cache_dir}/install.XXXXXX")"
@@ -25,13 +42,7 @@ if [[ ! -f "$jar" ]]; then
   curl -fsSL --retry 3 -o "${tmp_dir}/${jar_name}" \
     "https://repo1.maven.org/maven2/org/antlr/antlr4/${version}/${jar_name}"
 
-  # Read from stdin so checksum output is independent of the file path.
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual_checksum="$(sha256sum < "${tmp_dir}/${jar_name}")"
-  else
-    actual_checksum="$(shasum -a 256 < "${tmp_dir}/${jar_name}")"
-  fi
-  if [[ "${actual_checksum%% *}" != "$checksum" ]]; then
+  if [[ "$(sha256 "${tmp_dir}/${jar_name}")" != "$checksum" ]]; then
     echo "ANTLR checksum mismatch for ${jar_name}." >&2
     exit 1
   fi
