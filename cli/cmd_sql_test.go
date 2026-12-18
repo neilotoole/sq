@@ -839,6 +839,74 @@ func TestSQL_ROAlias_ConflictWithURL(t *testing.T) {
 		"error message should name the canonical flag")
 }
 
+// TestSQL_ReadOnly_Stdin verifies that, with input on stdin and no --src,
+// --readonly isn't checked against the configured active source, since the
+// query runs against @stdin. With --src, the named source is checked, and
+// its conflict is still reported. Stdin is a redirected file, or a pipe.
+// See gh1809.
+func TestSQL_ReadOnly_Stdin(t *testing.T) {
+	t.Parallel()
+
+	flagIngestHeader := driver.OptIngestHeader.Flag().Name
+	testCases := []struct {
+		name    string
+		srcFlag bool
+		pipe    bool
+		wantErr bool
+	}{
+		{name: "no_src"},
+		{name: "no_src_pipe", pipe: true},
+		{name: "src", srcFlag: true, wantErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			src := th.Source(sakila.Duck).Clone()
+			src.Handle = "@sakila_duck_rw_stdin_" + tc.name
+			src.Location += "?access_mode=READ_WRITE"
+
+			f, err := os.Open(proj.Abs(sakila.PathCSVActor))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = f.Close() })
+			stdin := f
+			if tc.pipe {
+				pr, pw, pipeErr := os.Pipe()
+				require.NoError(t, pipeErr)
+				t.Cleanup(func() { _ = pr.Close() })
+				go func() {
+					_, _ = io.Copy(pw, f)
+					_ = pw.Close()
+				}()
+				stdin = pr
+			}
+
+			// The RW source is the only one, so it's the active source.
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			tr.Run.Stdin = stdin
+
+			args := []string{"sql", "--readonly", "--header=false", "--" + flagIngestHeader + "=true"}
+			if tc.srcFlag {
+				args = append(args, "--src", src.Handle)
+			}
+			args = append(args, "SELECT * FROM "+source.MonotableName)
+
+			err = tr.Exec(args...)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "--readonly")
+				require.Contains(t, err.Error(), "READ_WRITE")
+				require.Contains(t, err.Error(), src.Handle)
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, tr.BindCSV(), sakila.TblActorCount)
+		})
+	}
+}
+
 // TestSQL_ReadOnlyWithInsert_DestStaysRW verifies that --readonly applies
 // only to the source side of an --insert operation: the destination must
 // stay READ_WRITE so the INSERT itself succeeds. Mirrors the slq --insert

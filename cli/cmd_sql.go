@@ -91,18 +91,8 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	readOnlySrc := cmdFlagIsSetTrue(cmd, flag.SQLReadOnly) ||
 		cmdFlagIsSetTrue(cmd, flag.SQLReadOnlyAlias)
 	if readOnlySrc {
-		if peek := peekActiveSrc(cmd, ru.Config.Collection); peek != nil {
-			// A DriverFor error is deliberately not surfaced here: the peek
-			// is a best-effort early check, and an unknown driver type gets
-			// a proper error from determineSources below.
-			if drvr, drvrErr := ru.DriverRegistry.DriverFor(peek.Type); drvrErr == nil {
-				if detector, ok := drvr.(driver.ReadOnlyConflictDetector); ok {
-					if conflict, has := detector.DetectReadOnlyConflict(peek.Location); has {
-						return errz.Errorf("sql: --%s conflicts with %s in %s",
-							flag.SQLReadOnly, conflict, peek.Handle)
-					}
-				}
-			}
+		if err := checkReadOnlyConflict(ru, peekActiveSrc(ru)); err != nil {
+			return err
 		}
 	}
 
@@ -129,6 +119,15 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	// activeSrc is guaranteed to be non-nil after
 	// determineSources successfully returns.
 	activeSrc := coll.Active()
+
+	if readOnlySrc {
+		// The preflight skips the configured source when stdin has input,
+		// as determineSources then makes @stdin the active source. Check
+		// the source it did resolve, in case that wasn't @stdin after all.
+		if err = checkReadOnlyConflict(ru, activeSrc); err != nil {
+			return err
+		}
+	}
 
 	if err = applySourceOptions(cmd, activeSrc); err != nil {
 		return err
@@ -163,6 +162,32 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	}
 
 	return execSQLInsert(ctx, ru, activeSrc, destSrc, destTbl, readOnlySrc)
+}
+
+// checkReadOnlyConflict returns an error if src's location conflicts with
+// --readonly, such as a DuckDB location with access_mode=READ_WRITE. It
+// returns nil if src is nil. The check is generic: any driver implementing
+// driver.ReadOnlyConflictDetector (currently only DuckDB) gets consulted. It
+// opens nothing.
+func checkReadOnlyConflict(ru *run.Run, src *source.Source) error {
+	if src == nil {
+		return nil
+	}
+	// A DriverFor error is deliberately not surfaced here: the check is
+	// best-effort, and an unknown driver type gets a proper error elsewhere.
+	drvr, err := ru.DriverRegistry.DriverFor(src.Type)
+	if err != nil {
+		return nil //nolint:nilerr
+	}
+	detector, ok := drvr.(driver.ReadOnlyConflictDetector)
+	if !ok {
+		return nil
+	}
+	if conflict, has := detector.DetectReadOnlyConflict(src.Location); has {
+		return errz.Errorf("sql: --%s conflicts with %s in %s",
+			flag.SQLReadOnly, conflict, src.Handle)
+	}
+	return nil
 }
 
 // execSQLPrint executes the SQL input, and either prints the resulting records
