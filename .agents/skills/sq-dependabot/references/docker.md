@@ -31,7 +31,7 @@ uses a minor-version tag, so Dependabot proposes the next branch.
 
 The [Docker Smoke](../../../../.github/workflows/docker-smoke.yml) workflow
 runs on any PR that touches `packages/docker/**`. It builds both variants for
-amd64 and arm64 from `sq` built at the PR commit, then checks the vendored `yq`
-APK, `sqlite3`, the full image's clients (including the Microsoft SQL Server
-tools) and the DuckDB version check. Docker Smoke green on all its jobs is the
-proof. A failure means hold.
+amd64 and arm64 from `sq` built at the PR merge commit, then checks the vendored
+`yq` APK, `sqlite3`, the full image's clients (including the Microsoft SQL
+Server tools) and the DuckDB version check. Docker Smoke green on all its jobs
+is the proof. A failure means hold.

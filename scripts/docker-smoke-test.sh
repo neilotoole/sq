@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Smoke-tests an sq Docker image that is already local (pulled or loaded). It
-# runs the image with --pull=never, so it never tests a registry copy.
+# runs the image with --pull=never, so docker run never pulls it implicitly and
+# a missing image fails.
 #
 #   scripts/docker-smoke-test.sh IMAGE slim|full VERSION
 #

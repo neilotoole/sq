@@ -477,9 +477,10 @@ with `linux/arm64` under QEMU. One job per variant and platform runs
 [`scripts/docker-smoke-build.sh`](../scripts/docker-smoke-build.sh), which assembles the build
 context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target and
 loads it into the runner. The script reproduces or tracks the rest of the config, such as the binary
-paths, build flags and platforms, rather than rendering GoReleaser's templates. It fails on any
-config change except to the Dockerfile and `extra_files`, which it reads, and to image names and
-tags, so update both together. The job then runs the canary's checks in
+paths, build flags and platforms, rather than rendering GoReleaser's templates. It compares the
+whole config, excluding the Dockerfile path and `extra_files`, which it reads, and the image names
+and tags, with a copy embedded in the script, and fails if they differ. So when you change the rest
+of the config, update the embedded copy to match. The job then runs the canary's checks in
 [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh) against it. The workflow has a
 read-only token and pushes nothing. It catches a failed pinned download, APK install or DuckDB
 version check before the tag. It doesn't cover signing, SBOMs or the registry steps.
@@ -702,6 +703,8 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
   needs a new scope, grant it on the calling job as well. Otherwise the run fails when it starts.
 - `lint` downloads a pinned actionlint release and checks its SHA-256. Dependabot doesn't track it,
   so bump the version and checksum together in `main.yml`.
+- `GORELEASER_VERSION` is set in both `main.yml` and `docker-smoke.yml`. `lint` fails if they
+  differ, so bump them together.
 - Update the ShellCheck version and archive digests together in
   [`.devcontainer/shellcheck.sh`](../.devcontainer/shellcheck.sh) and update the version in the
   [development guide](./DEVELOPER.md#development-tools).

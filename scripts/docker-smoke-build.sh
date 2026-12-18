@@ -138,7 +138,8 @@ if [ "$actual" != "$modeled" ]; then
 fi
 
 dockerfile="$(yq -e '.dockers_v2[0].dockerfile' "$config")"
-extra_files="$(yq -e '.dockers_v2[0].extra_files[]' "$config")"
+# A missing or empty extra_files list means a self-contained Dockerfile.
+extra_files="$(yq '.dockers_v2[0].extra_files // [] | .[]' "$config")"
 
 context="$(mktemp -d)"
 trap 'rm -rf -- "$context"' EXIT
@@ -147,6 +148,7 @@ cp "$repo/$dockerfile" "$context/Dockerfile"
 mkdir -p "$context/$platform"
 cp "$bin" "$context/$platform/sq"
 while IFS= read -r file; do
+  [ -n "$file" ] || continue
   mkdir -p "$context/$(dirname "$file")"
   cp -R "$repo/$file" "$context/$file"
 done <<< "$extra_files"
