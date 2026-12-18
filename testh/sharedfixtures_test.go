@@ -19,6 +19,13 @@ import (
 // write to a read-only database.
 const readOnlyErr = `(?i)read.?only`
 
+// readOnlyFileErr matches the errors for a write to a read-only file:
+// SQLite's "attempt to write a readonly database", and DuckDB refusing the
+// read-write open with "Permission denied" (EACCES on Linux and macOS) or
+// "Access is denied." (FormatMessage on Windows, which a non-English Windows
+// install translates).
+const readOnlyFileErr = `(?i)read.?only|permission denied|access is denied`
+
 // fixturePath returns the file path of src, a SQLite or DuckDB source.
 func fixturePath(t *testing.T, src *source.Source) string {
 	t.Helper()
@@ -82,10 +89,6 @@ func TestOptSharedFixtures_BarePath(t *testing.T) {
 			th := testh.New(t, testh.OptSharedFixtures())
 			p := fixturePath(t, th.Source(handle))
 
-			// Open the file directly, without the read-only parameters, and
-			// without sq. DuckDB refuses a read-write open of a read-only
-			// file; SQLite opens it and refuses the write. Either way, the
-			// write must not succeed.
 			info, err := os.Stat(p)
 			require.NoError(t, err)
 			require.Zero(t, info.Mode().Perm()&0o222, "shared fixture copy must not be writable")
@@ -96,6 +99,10 @@ func TestOptSharedFixtures_BarePath(t *testing.T) {
 				t.Skip("root ignores the file mode, so the write would succeed")
 			}
 
+			// Open the file directly, without the read-only parameters, and
+			// without sq. DuckDB refuses a read-write open of a read-only
+			// file; SQLite opens it and refuses the write. Either way, the
+			// write must not succeed.
 			db, err := sql.Open(drvr, p)
 			if err == nil {
 				t.Cleanup(func() { _ = db.Close() })
@@ -106,7 +113,7 @@ func TestOptSharedFixtures_BarePath(t *testing.T) {
 			// Require the file mode to be the reason. Any error would also
 			// pass for a DuckDB configuration mismatch with a read-only
 			// handle still open, or a probe table that already exists.
-			require.Regexp(t, `(?i)read.?only|permission denied|access is denied`, err.Error())
+			require.Regexp(t, readOnlyFileErr, err.Error())
 		})
 	}
 }

@@ -535,7 +535,7 @@ func removeTempDirs(tb testing.TB) {
 
 	var keepParents []string
 	for _, dir := range dirs {
-		if err := removeAll(dir); err != nil {
+		if err := RemoveAll(dir); err != nil {
 			tb.Errorf("remove temp dir %s: %v", dir, err)
 			keepParents = append(keepParents, filepath.Dir(dir))
 		}
@@ -551,19 +551,13 @@ func removeTempDirs(tb testing.TB) {
 }
 
 // RemoveAll is os.RemoveAll, except that on Windows it retries a failure for
-// up to about two seconds, as removeAll does. It's for test helpers that
-// manage their own dirs outside TempDir.
-func RemoveAll(path string) error {
-	return removeAll(path)
-}
-
-// removeAll is os.RemoveAll, except that on Windows it retries a failure for
 // up to about two seconds before returning the last error. Windows can't
 // delete an open file, and a handle can stay open briefly after a test closes
 // it, or while antivirus or indexing software scans the file. This is modeled
 // on the removeAll func in Go's testing package, but retries any error rather
-// than only specific error codes.
-func removeAll(path string) error {
+// than only specific error codes. TempDir's cleanup uses it, and so can a test
+// helper that manages its own dirs outside TempDir.
+func RemoveAll(path string) error {
 	err := os.RemoveAll(path)
 	if err == nil || !isWindows {
 		return err
