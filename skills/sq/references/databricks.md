@@ -77,15 +77,17 @@ connects to verify the source (starting a stopped warehouse); `--skip-verify` sk
 ## Auth and parameters
 
 - **PAT only.** OAuth and `~/.databrickscfg` profiles aren't supported, and the `authType`,
-  `clientId`, `clientSecret` and `accessToken` parameters are refused. `--store keyring` keeps the
-  PAT in the OS keyring.
-- **Strict parameter allowlist** (exact spelling). Driver: `catalog`, `schema`, `timeout`,
+  `clientId` (or `clientID`), `clientSecret` and `accessToken` parameters are refused.
+  `--store keyring` keeps the PAT in the OS keyring.
+- **Strict parameter allowlist** (exact spelling, except `timezone`, which matches in any case).
+  Driver: `catalog`, `schema`, `timeout`,
   `maxRows`, `useCloudFetch`, `maxDownloadThreads`, `userAgentEntry`, `enableTelemetry`,
   `telemetry_flush_interval`, `useArrowNativeDecimal`, `enableMetricViewMetadata`. Session
   settings: `timezone`, `ansi_mode`, `statement_timeout`, `use_cached_result`,
   `query_tags`. An unknown key fails with `databricks: unknown parameter`; the driver's kernel
   keys (`useKernel`, `warehouseId`, `tokenCache`, `enableGeoSpatialSupport`) fail with
-  `databricks: parameter <key> isn't supported`.
+  `databricks: parameter <key> isn't supported`. A `?o=<workspace-id>` routing key is accepted:
+  `sq add` moves it into the HTTP path.
 
 ## Notes
 
