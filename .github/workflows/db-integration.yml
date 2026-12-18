@@ -143,7 +143,7 @@ jobs:
       # its exit status to a .rc file in RUNNER_TEMP for its wait step.
       #
       # The pull is anonymous, so the sakiladb images must stay public. It
-      # tries three times, as the runner did for a services: container.
+      # tries up to three times, as the runner did for a services: container.
       - name: Start DB container (background)
         shell: bash
         env:
@@ -156,10 +156,9 @@ jobs:
             rc=1
             for attempt in 1 2 3; do
               echo "pull attempt $attempt start $(date -u +%T)"
-              if docker pull --quiet "$IMAGE"; then
-                rc=0
-                break
-              fi
+              docker pull --quiet "$IMAGE"
+              rc=$?
+              if [ "$rc" = 0 ]; then break; fi
               if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
             done
             if [ "$rc" = 0 ]; then
@@ -266,14 +265,14 @@ jobs:
           fi
           for i in $(seq 1 60); do
             # A container that exits during startup never turns healthy; fail
-            # now instead of polling it for five minutes.
-            state=$(docker inspect -f '{{.State.Status}}' sakila-db)
+            # now instead of polling it for five minutes. One inspect reads
+            # both fields, so an exit can't fall between the two reads.
+            read -r state status < <(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' sakila-db)
             if [ "$state" = exited ] || [ "$state" = dead ]; then
               echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} container $state during startup"
               docker logs sakila-db 2>&1 | tail -100 || true
               exit 1
             fi
-            status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' sakila-db)
             echo "attempt $i: $status"
             if [ "$status" = healthy ]; then exit 0; fi
             if [ "$status" = none ]; then echo "image has no HEALTHCHECK; proceeding"; exit 0; fi
@@ -291,7 +290,7 @@ jobs:
           COVERAGE: ${{ inputs.coverage }}
         run: |
           set -euo pipefail
-          # Look up the DSN from the manifest at runtime — it carries credentials
+          # Look up the DSN from the manifest at runtime. It carries credentials
           # that GitHub masks, so it must not travel through the job-output matrix.
           dsn=$(jq -r --arg e "$ENGINE" '.[$e].dsn' .github/sakila-db.json)
           export "$ENV_NAME=$dsn"
@@ -324,4 +323,6 @@ jobs:
         shell: bash
         run: |
           cat "$RUNNER_TEMP/db-start.log" 2>/dev/null || true
-          docker logs sakila-db 2>&1 | tail -300 || true
+          if docker inspect sakila-db > /dev/null 2>&1; then
+            docker logs sakila-db 2>&1 | tail -300 || true
+          fi
