@@ -3,7 +3,8 @@
 # The image is checked weekly and on change by .github/workflows/devcontainer.yml,
 # which builds it and runs the fast local loop inside it.
 
-# Keep in sync with the bun-version in the site and format workflows.
+# Keep in sync with the bun-version in the site and format workflows. Docker uses
+# the digest, not the tag, so replace both together.
 FROM oven/bun:1.4.5@sha256:3aa040e5445efa09d75bb428a64ba50db13e2b3ac9b6b0c7f145615f62b2ee18 AS bun
 
 FROM mcr.microsoft.com/devcontainers/go:2-1.27-trixie@sha256:74f45fc4c2abe0de9a9acdb4225ffb3e58e6b28f9af2e209afaa8920a3d3b623

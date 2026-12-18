@@ -10,7 +10,7 @@ moves the SHA and the comment together; confirm the new comment names the tag
 the new SHA points to:
 
 ```bash
-gh api repos/<owner>/<repo>/commits/<tag> --jq .sha
+gh api repos/actions/checkout/commits/v7.0.1 --jq .sha
 ```
 
 An action is often used in several workflows (`actions/checkout` in about two

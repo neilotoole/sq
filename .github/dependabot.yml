@@ -58,8 +58,9 @@ updates:
     labels: ["dependencies"]
 
   # Dockerfiles. Each base image is pinned by tag and digest (tag@sha256:...).
-  # Dependabot proposes a new tag, and a new digest when the image behind the
-  # same tag is rebuilt, for example for an Alpine patch release.
+  # The weekly check proposes a newer tag, or a new digest when the image
+  # behind the same tag has been rebuilt (for example for an Alpine patch
+  # release).
   # - .devcontainer/Dockerfile: the contributor dev container (Go base image and
   #   the oven/bun stage). Keep the bun tag in step with the bun-version pins in
   #   the workflows.
