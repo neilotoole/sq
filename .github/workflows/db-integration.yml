@@ -54,8 +54,9 @@ env:
   # Single source of truth for the sakiladb registry. GHCR isn't subject to
   # Docker Hub's anonymous pull rate limits (easily tripped from shared runner
   # IPs) and mirrors the same images with identical digests. build-db-matrix.sh
-  # reads it and stamps each matrix entry's `image` ref; the test service and
-  # dedup-db-matrix.sh then both consume that ref, so the registry lives here only.
+  # reads it and stamps each matrix entry's `image` ref; the test job's
+  # docker pull and dedup-db-matrix.sh then both consume that ref, so the
+  # registry lives here only.
   SAKILADB_REGISTRY: ghcr.io/sakiladb
 
 permissions:
@@ -140,6 +141,9 @@ jobs:
       # each other and with checkout, Go setup and the build. "Wait for disk
       # cleanup" and "Wait for DB healthy" join them. Each background job writes
       # its exit status to a .rc file in RUNNER_TEMP for its wait step.
+      #
+      # The pull is anonymous, so the sakiladb images must stay public. It
+      # tries three times, as the runner did for a services: container.
       - name: Start DB container (background)
         shell: bash
         env:
@@ -149,10 +153,21 @@ jobs:
           set -euo pipefail
           (
             set +e
-            echo "pull start $(date -u +%T)"
-            docker pull --quiet "$IMAGE" && echo "pull done $(date -u +%T)" &&
+            rc=1
+            for attempt in 1 2 3; do
+              echo "pull attempt $attempt start $(date -u +%T)"
+              if docker pull --quiet "$IMAGE"; then
+                rc=0
+                break
+              fi
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
+            done
+            if [ "$rc" = 0 ]; then
+              echo "pull done $(date -u +%T)"
               docker run --detach --name sakila-db --publish "$PORTS" "$IMAGE"
-            echo $? > "$RUNNER_TEMP/db-start.rc"
+              rc=$?
+            fi
+            echo "$rc" > "$RUNNER_TEMP/db-start.rc"
           ) < /dev/null > "$RUNNER_TEMP/db-start.log" 2>&1 &
 
       # go test ./... exhausts the runner's root filesystem: many embedded
@@ -250,6 +265,14 @@ jobs:
             exit 1
           fi
           for i in $(seq 1 60); do
+            # A container that exits during startup never turns healthy; fail
+            # now instead of polling it for five minutes.
+            state=$(docker inspect -f '{{.State.Status}}' sakila-db)
+            if [ "$state" = exited ] || [ "$state" = dead ]; then
+              echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} container $state during startup"
+              docker logs sakila-db 2>&1 | tail -100 || true
+              exit 1
+            fi
             status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' sakila-db)
             echo "attempt $i: $status"
             if [ "$status" = healthy ]; then exit 0; fi
@@ -293,3 +316,12 @@ jobs:
           override_commit: ${{ github.sha }}
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
+
+      # A services: container's log was printed when the job ended. Keep that
+      # for failures, so a server that crashes mid-test leaves its log.
+      - name: DB container log
+        if: failure()
+        shell: bash
+        run: |
+          cat "$RUNNER_TEMP/db-start.log" 2>/dev/null || true
+          docker logs sakila-db 2>&1 | tail -300 || true

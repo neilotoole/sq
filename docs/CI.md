@@ -309,15 +309,16 @@ setup.
 ### The `test` job, step by step
 
 1. `Start DB container (background)`: pulls the engine's image and starts it as the container
-   `sakila-db`, in a background process. The engine is not a `services:` container, because
-   GitHub runs no step until a service container has been pulled and is healthy.
+   `sakila-db`, in a background process. The pull is anonymous, so the images must be public, and
+   it tries three times. The engine is not a `services:` container, because GitHub runs no step
+   until a service container has been pulled and is healthy.
 2. `Free disk space (background)`: removes preinstalled toolchains (Android, CodeQL, .NET, GHC,
    Swift) to reclaim inodes and about 20 GB, also in a background process.
 3. Checkout, Go setup and the DuckDB extension cache.
 4. `Wait for disk cleanup`, then `Build`.
 5. `Wait for DB healthy`: waits up to ten minutes for the pull and `docker run` to finish, printing
-   their log, then polls the container's Docker healthcheck for up to five minutes. An image
-   without a `HEALTHCHECK` is not waited on. On timeout the step prints the last 100 lines of
+   their log, then polls the container's Docker healthcheck for up to five minutes, failing at once
+   if the container exits. An image without a `HEALTHCHECK` is not waited on. On timeout the step prints the last 100 lines of
    `docker logs` and fails.
 6. `Integration tests`: exports the engine's `SQ_TEST_SRC__*` envar from the DSN
    in `sakila-db.json`, looked up at runtime so the credential never travels through job outputs
@@ -327,6 +328,8 @@ setup.
    `-coverpkg=./... -coverprofile=coverage.out`.
 7. `Upload coverage to Codecov`: only with the `coverage` input, which only `db-scheduled.yml`
    sets, with flag `db-<engine>` (see [Coverage](#coverage)).
+8. `DB container log`: only when an earlier step failed. Prints the pull and start log and the
+   last 300 lines of the server's `docker logs`.
 
 ## Databricks
 
@@ -778,11 +781,18 @@ and `db-release-databricks`. Each Docker Hub mirror depends on the GHCR job for 
 - **`Format` or the pre-commit hook fails.** Run `bunx dprint fmt` on the file. Do not chase
   markdownlint; dprint is the gate.
 - **A DB leg dies with "no space left on device".** The runner image has grown, and the `rm` list
-  in the `Free disk space` step of `db-integration.yml` needs another directory.
+  in the `Free disk space (background)` step of `db-integration.yml` needs another directory. If
+  `Wait for disk cleanup` times out after five minutes instead, its log shows how far the `rm`
+  got.
 - **One DB leg is red and the rest are green.** Rerun that leg alone:
   `gh run rerun <run-id> --failed`. `fail-fast` is off, so the others are not affected.
-- **`Wait for DB healthy` times out.** `docker logs` for the container are printed in the step.
-  Oracle can legitimately take over a minute; the wait allows five.
+- **`Wait for DB healthy` fails.** The step prints the pull and start log first. "failed to pull
+  or start" or "did not pull and start within ten minutes" means the image never ran: the log
+  shows each of the three pull attempts. "did not become healthy" or "exited during startup"
+  means the engine ran but didn't come up, and the step prints the container's `docker logs`.
+  Oracle can legitimately take over a minute; the health wait allows five.
+- **Tests fail against a DB that was healthy.** The `DB container log` step prints the last 300
+  lines of the server's log.
 - **Image pull is rate-limited.** Images are pulled from `ghcr.io/sakiladb`, which has no
   anonymous rate limit. If a leg is pulling from Docker Hub, the `SAKILADB_REGISTRY` env in
   `db-integration.yml` has been changed.
