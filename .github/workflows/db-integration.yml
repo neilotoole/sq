@@ -172,7 +172,9 @@ jobs:
       # Measured since (run 50218701124, coverage on, no deletion), each leg
       # starts with about 89 GB and 18.4M inodes free on /, and the heaviest,
       # oracle:23, peaks at 18.5 GB used, leaving 70 GB. The deletion is now
-      # a fallback for a runner image that ships with less room.
+      # a fallback for a runner image that ships with less room. The reading is
+      # taken as the background pull starts, before the image lands, and the
+      # 30 GB threshold leaves room for the largest image (about 8 GB).
       - name: Check disk space
         shell: bash
         run: |
@@ -180,6 +182,10 @@ jobs:
           df -h /
           df -i /
           avail=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          if [ -z "$avail" ]; then
+            echo "::error::Could not read free space on / from df"
+            exit 1
+          fi
           if [ "$avail" -lt 30 ]; then
             echo "::warning::Only ${avail}G free on /; removing preinstalled toolchains"
             sudo rm -rf \

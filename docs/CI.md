@@ -843,10 +843,11 @@ and `db-release-databricks`. Each Docker Hub mirror depends on the GHCR job for 
   a `drivers/xlsx` test. Reproduce with `make test-race`, or `go test -race -run <Test> ./<pkg>/`.
 - **`Format` or the pre-commit hook fails.** Run `bunx dprint fmt` on the file. Do not chase
   markdownlint; dprint is the gate.
-- **A DB leg dies with "no space left on device".** Compare the `Check disk space` log with the
-  numbers in [The `test` job, step by step](#the-test-job-step-by-step). If the runner started
-  with much less room, raise the threshold in that step or add a directory to its `rm` list; if
-  it started with about 89 GB, something in the tests now writes far more than before.
+- **A DB leg dies with "no space left on device".** Compare the `Check disk space` log, which shows
+  both free space and free inodes, with the numbers in
+  [The `test` job, step by step](#the-test-job-step-by-step). If the runner started with much less
+  room, raise the threshold in that step or add a directory to its `rm` list. If it started with
+  about 89 GB and 18.4M inodes free, something in the job now writes far more than before.
 - **One DB leg is red and the rest are green.** Rerun that leg alone:
   `gh run rerun <run-id> --failed`. `fail-fast` is off, so the others are not affected.
 - **`Wait for DB healthy` fails.** The step prints the pull and start log first. "failed to pull
