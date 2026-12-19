@@ -5,6 +5,26 @@ How `sq` releases are cut, and the conventions for
 **maintainer** task; as a PR author you generally only add an entry under
 `## Unreleased` (and often not even that; see **Scope** below).
 
+## Preparing the command schemas
+
+Use the checkout to be released. Make sure local tags are current and the GitHub CLI
+can read releases. The schema tool checks upstream Git tags and published GitHub Releases.
+Missing history blocks preparation. These commands leave tagging and publication to you.
+
+1. Run `make jsonschema-release VERSION=v0.56.2` with the intended release number. Repeat
+   after any changes. The CHANGELOG can still be in progress.
+2. Check the generated schemas, catalog and `jsonschema/revisions.json`. Review the archive
+   at `dist-jsonschema/sq-jsonschema.tar`. A patch reuses the previous release's revision
+   and archive after the first schema release in its series. A new series can introduce a
+   new revision. Each tagged revision stays reserved even if publication fails.
+3. Commit the prepared files and run `make release-verify VERSION=v0.56.2` on the exact
+   commit to tag. This branch checks the schemas independently of the CHANGELOG.
+   A stale candidate requires another preparation. A tagged release is read-only.
+4. Retry a transient failure from the original tag. If a failed release reserved a new
+   revision and must be replaced, stop the original workflow and never rerun it. For example,
+   run `make jsonschema-release VERSION=v0.56.3 SUPERSEDE=v0.56.2` if v0.56.2 never
+   published. Keep its tag and leave the unused revision number reserved.
+
 ## CHANGELOG conventions
 
 [`CHANGELOG.md`](../CHANGELOG.md) follows

@@ -49,6 +49,13 @@ task:
 - [sq.io](https://sq.io): end-user documentation for commands and query
   syntax.
 
+## JSON output changes
+
+For changes to `sq inspect` or `sq driver ls` output, follow [JSON Schemas](docs/JSONSCHEMA.md).
+Update the source types, comments and generator as needed. Regenerate with `make jsonschema`
+and run `make jsonschema-check`. Include the resulting schema and catalog changes. Run
+`make jsonschemer-test` and `make jsonschemer-lint` for the separate tool module.
+
 ## Common commands
 
 This project uses a `Makefile` as its canonical developer entry point (see

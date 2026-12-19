@@ -1,0 +1,242 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+const first = "v0.56.2"
+
+func TestArchive(t *testing.T) {
+	s := snapshot{collection{
+		revisionFile: []byte("rev1\n"), catalogFile: []byte("{}\n"),
+		"cmd/driver/ls.schema.json": []byte("{}\n"),
+	}, []byte("license"), []byte("read me")}
+	data, err := s.archive()
+	require.NoError(t, err)
+	tr := tar.NewReader(bytes.NewReader(data))
+	var names []string
+	for {
+		h, readErr := tr.Next()
+		if readErr == io.EOF {
+			break
+		}
+		require.NoError(t, readErr)
+		require.Equal(t, tar.FormatUSTAR, h.Format)
+		require.Zero(t, h.ModTime.Unix())
+		require.Zero(t, h.Uid)
+		require.Zero(t, h.Gid)
+		if h.Typeflag == tar.TypeDir {
+			require.Equal(t, int64(0o755), h.Mode)
+		} else {
+			require.Equal(t, int64(0o644), h.Mode)
+		}
+		names = append(names, h.Name)
+	}
+	require.Equal(t, []string{
+		"sq-jsonschema/", "sq-jsonschema/LICENSE", "sq-jsonschema/README.md", "sq-jsonschema/REVISION",
+		"sq-jsonschema/cmd/", "sq-jsonschema/cmd/driver/", "sq-jsonschema/cmd/driver/ls.schema.json",
+		"sq-jsonschema/schemacatalog.json",
+	}, names)
+	require.Equal(t, "a4b97875b49253980e8e14786867e9a322ed5c82a1d47012daa5fe15dd823758", describe(first, data).SHA256)
+}
+
+func TestPrepare(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	h := history{}
+	empty := manifest{Revisions: map[string]record{}}
+	initial, err := h.plan(root, first, "", empty)
+	require.NoError(t, err)
+	require.Equal(t, "rev1\n", string(initial.files[revisionFile]))
+	repeat, err := h.plan(root, first, "", initial.inventory)
+	require.NoError(t, err)
+	require.Equal(t, initial, repeat)
+	dir := t.TempDir()
+	require.NoError(t, initial.apply(dir, false))
+	require.NoError(t, repeat.apply(dir, true))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, revisionFile), []byte("dev\n"), 0o600))
+	require.Error(t, repeat.apply(dir, true))
+	snap, err := fromDisk(root, initial.files)
+	require.NoError(t, err)
+	tag := tagged{snapshot: snap, inventory: initial.inventory, revision: "rev1"}
+	h[first] = tag
+	require.NoError(t, h.verify())
+	_, err = h.plan(root, "v0.56.3", "", initial.inventory)
+	require.ErrorContains(t, err, "supersession")
+	_, err = h.plan(root, "v0.57.0", first, initial.inventory)
+	require.ErrorContains(t, err, "release series")
+	replacement, err := h.plan(root, "v0.56.3", first, initial.inventory)
+	require.NoError(t, err)
+	require.Equal(t, "rev2\n", string(replacement.files[revisionFile]))
+	require.NotContains(t, replacement.inventory.Revisions, "rev1")
+	retry, err := h.plan(root, "v0.56.3", "", replacement.inventory)
+	require.NoError(t, err)
+	require.Equal(t, replacement, retry)
+
+	tag.published = true
+	h[first] = tag
+	_, err = h.plan(root, "v0.56.3", first, initial.inventory)
+	require.Error(t, err)
+	_, err = h.plan(root, "v0.56.3", "", empty)
+	require.ErrorContains(t, err, "published record")
+	patch, err := h.plan(root, "v0.56.3", "", initial.inventory)
+	require.NoError(t, err)
+	require.Equal(t, initial, patch)
+	tag.files = maps.Clone(initial.files)
+	tag.files[catalogFile] = bytes.Replace(initial.files[catalogFile],
+		[]byte("Drivers available"), []byte("Drivers installed"), 1)
+	require.NotEqual(t, tag.files, initial.files)
+	h[first] = tag
+	require.ErrorContains(t, h.verify(), "archive mismatch")
+	_, err = h.plan(root, "v0.56.3", "", initial.inventory)
+	require.ErrorContains(t, err, "must reuse")
+	next, err := h.plan(root, "v0.57.0", "", initial.inventory)
+	require.NoError(t, err)
+	require.Equal(t, "rev2\n", string(next.files[revisionFile]))
+	tag.files = initial.files
+	h[first] = tag
+	reverted, err := h.plan(root, "v0.57.0", "", next.inventory)
+	require.NoError(t, err)
+	require.Equal(t, initial, reverted)
+
+	// The failed tag reserves rev2, but recovery reverts to the published collection.
+	snap, err = fromDisk(root, next.files)
+	require.NoError(t, err)
+	failed := tagged{snapshot: snap, inventory: next.inventory, revision: "rev2"}
+	h["v0.57.0"] = failed
+	require.NoError(t, h.verify())
+	_, err = h.plan(root, "v0.57.1", "", next.inventory)
+	require.ErrorContains(t, err, "supersession")
+	recovery, err := h.plan(root, "v0.57.1", "v0.57.0", next.inventory)
+	require.NoError(t, err)
+	require.Equal(t, initial, recovery)
+	retry, err = h.plan(root, "v0.57.1", "", recovery.inventory)
+	require.NoError(t, err)
+	require.Equal(t, recovery, retry)
+
+	// A published patch cannot introduce a different revision, even with a valid archive.
+	delete(h, "v0.57.0")
+	failed.published = true
+	failed.inventory.Revisions["rev2"] = record{Introduced: "v0.56.3", Archive: describe("v0.56.3", next.archive)}
+	h["v0.56.3"] = failed
+	require.ErrorContains(t, h.verify(), "must reuse")
+}
+
+func TestHistory(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	h := history{}
+	c, err := h.plan(root, first, "", manifest{})
+	require.NoError(t, err)
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		data, runErr := cmd.CombinedOutput()
+		require.NoError(t, runErr, "%s", data)
+		return strings.TrimSpace(string(data))
+	}
+	git("init", "-q")
+	require.NoError(t, c.apply(filepath.Join(dir, "jsonschema"), false))
+	for _, name := range []string{"LICENSE", "jsonschema/README.md"} {
+		data, readErr := os.ReadFile(filepath.Join(root, name))
+		require.NoError(t, readErr)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), data, 0o600))
+	}
+	git("add", "--", "LICENSE", "jsonschema")
+	tree := git("write-tree")
+	git("-c", "tag.gpgSign=false", "tag", first, tree)
+	tags := tree + "\trefs/tags/" + first + "\n" + tree + "\trefs/tags/" + predecessor + "\n"
+	versions := []string{first, predecessor}
+	loaded, err := loadHistory(t.Context(), dir, tags, versions)
+	require.NoError(t, err)
+	require.True(t, loaded[first].published)
+	require.Equal(t, c.files, loaded[first].files)
+	frozen, err := loaded.plan(root, first, "", c.inventory)
+	require.NoError(t, err)
+	require.Equal(t, c, frozen)
+	// A later patch has its own repository README, but the archive retains the original.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "jsonschema", "README.md"), []byte("edited"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+modulePath+"\n"), 0o600))
+	output := filepath.Join(t.TempDir(), archiveName)
+	cmd := command()
+	cmd.SetArgs([]string{"release", "archive", "--root", dir, "--output", output})
+	require.NoError(t, cmd.Execute())
+	data, err := os.ReadFile(output)
+	require.NoError(t, err)
+	require.Equal(t, c.archive, data)
+	// Editing both local inputs and the matching digest must not change a frozen archive.
+	edited, err := fromDisk(dir, c.files)
+	require.NoError(t, err)
+	changed, err := edited.archive()
+	require.NoError(t, err)
+	c.inventory.Revisions["rev1"] = record{Introduced: first, Archive: describe(first, changed)}
+	require.NoError(t, c.apply(filepath.Join(dir, "jsonschema"), false))
+	require.ErrorContains(t, cmd.Execute(), "origin")
+	data, err = os.ReadFile(output)
+	require.NoError(t, err)
+	require.Equal(t, c.archive, data)
+
+	invalid := loaded[first]
+	invalid.inventory = manifest{Revisions: map[string]record{"rev1": {Introduced: "v0.56.3"}}}
+	loaded["v0.56.3"] = invalid
+	require.ErrorContains(t, loaded.verify(), "changed published record")
+	original := loaded[first]
+	original.published = false
+	loaded[first] = original
+	require.ErrorContains(t, loaded.verify(), "reassigns")
+	for _, tc := range []struct {
+		tags     string
+		versions []string
+	}{
+		{"", versions}, {tags, nil}, {tags, append(versions, "v0.57.0")}, {strings.Replace(tags, tree, "bad", 1), versions},
+	} {
+		_, err = loadHistory(t.Context(), dir, tc.tags, tc.versions)
+		require.Error(t, err)
+	}
+}
+
+func TestOfflineGeneration(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	dir := t.TempDir()
+	for _, name := range []string{"libsq/driver", "libsq/source/metadata", "libsq/core/sqlz"} {
+		require.NoError(t, os.CopyFS(filepath.Join(dir, name), os.DirFS(filepath.Join(root, name))))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+modulePath+"\n"), 0o600))
+	files, err := generate(dir, "rev1", io.Discard)
+	require.NoError(t, err)
+	path := filepath.Join(dir, "jsonschema")
+	require.NoError(t, files.write(path))
+	t.Chdir(dir)
+	run := func(action string) error {
+		cmd := command()
+		cmd.SetArgs([]string{action})
+		return cmd.Execute()
+	}
+	require.NoError(t, run("generate"))
+	require.NoError(t, run("check"))
+	file := filepath.Join(path, catalogFile)
+	require.NoError(t, os.WriteFile(file, []byte("{}"), 0o600))
+	require.Error(t, run("check"))
+	rev, err := readRevision(path)
+	require.NoError(t, err)
+	require.Equal(t, "rev1", rev)
+	require.NoError(t, run("generate"))
+	require.NoError(t, run("generate"))
+	require.NoError(t, run("check"))
+	rev, err = readRevision(path)
+	require.NoError(t, err)
+	require.Equal(t, "dev", rev)
+}

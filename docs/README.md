@@ -16,6 +16,8 @@
   type mapping, dialect configuration, test handles, the
   [driver ship checklist](./DRIVERS.md#driver-ship-checklist), and the
   SQL-vs-document driver split).
+- [`JSONSCHEMA.md`](./JSONSCHEMA.md) covers generating, validating and preparing
+  versioned JSON Schemas for `sq` command output.
 - [`GRAMMAR.md`](./GRAMMAR.md): the SLQ query language grammar (how SLQ becomes
   SQL, the element catalog, the lexical layer, operator precedence, and a
   grammar-editing checklist). Companion to

@@ -43,6 +43,13 @@ make install     # build + install sq into the Go bin dir
 Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay out of the dev loop
 (`-short`) but still run in the nightly and release suites (see [`CI.md`](./CI.md)).
 
+### Command output schemas
+
+Run `make jsonschema` after changes to command output, metadata types or their comments.
+This also runs as part of `make gen`. Check the result with `make jsonschema-check`.
+Use `make jsonschemer-test` and `make jsonschemer-lint` for the separate tool module.
+See [JSON Schemas](JSONSCHEMA.md) for the acceptance tests and revision lifecycle.
+
 ### Checking `sq` on other platforms
 
 [`scripts/compat/`](../scripts/compat/README.md) has manual scripts for checking a built `sq`

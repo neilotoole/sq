@@ -12,3 +12,17 @@ go test ./...
 The catalog test uses a local copy of the
 [SchemaStore catalog schema](https://www.schemastore.org/schema-catalog.json).
 Review and retest the fixture when updating the catalog format.
+
+## Preparing a release
+
+Use `go run . release prepare VERSION` to update a candidate and build its archive.
+Run `go run . release verify VERSION` for a read-only check. Both commands use Git and
+the GitHub CLI to check published history. Run `go run . release archive` to reproduce
+the archive at `dist-jsonschema/sq-jsonschema.tar`. Use `--output` to change its location
+and `--root` to package another checkout. See [release preparation](../../docs/RELEASING.md)
+before using `--supersede`.
+
+Generation, freshness, preparation and verification depend on the compiled types. Run
+these commands from the target checkout's tool module. Use `generate --output DIR` to
+write a separate collection for comparison. Pass a dedicated output directory because
+generation removes obsolete schema files under its `cmd/` subtree.
