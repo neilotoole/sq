@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/neilotoole/sq/jsonschema"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/timez"
 )
@@ -33,10 +34,17 @@ var (
 	Timestamp string
 )
 
-// Info encapsulates Version, Commit and Timestamp.
+// JSONSchema identifies the build's command output schemas.
+type JSONSchema struct {
+	Revision string `json:"revision" yaml:"revision"`
+	Catalog  string `json:"catalog" yaml:"catalog"`
+}
+
+// Info captures the build and its command output schema revision.
 type Info struct { //nolint:govet // field alignment
-	Version string `json:"version" yaml:"version"`
-	Commit  string `json:"commit,omitempty" yaml:"commit,omitempty"`
+	JSONSchema JSONSchema `json:"jsonschema" yaml:"jsonschema"`
+	Version    string     `json:"version" yaml:"version"`
+	Commit     string     `json:"commit,omitempty" yaml:"commit,omitempty"`
 	//nolint:revive // revive doesn't recognize yaml omitzero yet
 	Timestamp time.Time `json:"timestamp,omitzero" yaml:"timestamp,omitzero"`
 }
@@ -97,10 +105,12 @@ func Get() Info {
 		}
 	}
 
+	rev := jsonschema.Revision()
 	return Info{
-		Version:   Version,
-		Commit:    Commit,
-		Timestamp: t,
+		JSONSchema: JSONSchema{Revision: rev, Catalog: "https://sq.io/jsonschema/" + rev + "/schemacatalog.json"},
+		Version:    Version,
+		Commit:     Commit,
+		Timestamp:  t,
 	}
 }
 

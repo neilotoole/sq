@@ -27,14 +27,16 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 	// We use a custom struct so that we can
 	// control the timestamp format.
 	type cliBuildInfo struct {
-		Version       string        `json:"version" yaml:"version"`
-		Commit        string        `json:"commit,omitempty" yaml:"commit,omitempty"`
-		Timestamp     string        `json:"timestamp,omitempty" yaml:"timestamp,omitempty"`
-		LatestVersion string        `json:"latest_version"`
-		Host          hostinfo.Info `json:"host"`
+		JSONSchema    buildinfo.JSONSchema `json:"jsonschema" yaml:"jsonschema"`
+		Version       string               `json:"version" yaml:"version"`
+		Commit        string               `json:"commit,omitempty" yaml:"commit,omitempty"`
+		Timestamp     string               `json:"timestamp,omitempty" yaml:"timestamp,omitempty"`
+		LatestVersion string               `json:"latest_version"`
+		Host          hostinfo.Info        `json:"host"`
 	}
 
 	cbi := cliBuildInfo{
+		JSONSchema:    bi.JSONSchema,
 		Version:       bi.Version,
 		Commit:        bi.Commit,
 		LatestVersion: latestVersion,

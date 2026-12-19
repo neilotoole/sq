@@ -31,6 +31,7 @@ func TestCmdVersion(t *testing.T) {
 	require.NoError(t, err)
 	text := tr.Out.String()
 	require.Contains(t, text, bi.Version)
+	require.NotContains(t, text, "Schema catalog")
 
 	tr = testrun.New(ctx, t, nil)
 	err = tr.Exec("version", "--text", "--verbose")
@@ -41,6 +42,7 @@ func TestCmdVersion(t *testing.T) {
 		require.Contains(t, text, bi.Version)
 		require.Contains(t, text, runtime.GOOS)
 		require.Contains(t, text, runtime.GOARCH)
+		require.Contains(t, text, bi.JSONSchema.Catalog)
 	}
 	checkStringsFn(text)
 
@@ -54,6 +56,10 @@ func TestCmdVersion(t *testing.T) {
 	m := map[string]any{}
 	err = json.Unmarshal(tr.Out.Bytes(), &m)
 	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"revision": bi.JSONSchema.Revision,
+		"catalog":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/schemacatalog.json",
+	}, m["jsonschema"])
 	require.Equal(t, runtime.GOOS, m["host"].(map[string]any)["platform"])
 
 	// In test builds, Timestamp is zero (ldflags not set), so
@@ -72,6 +78,10 @@ func TestCmdVersion(t *testing.T) {
 	m = map[string]any{}
 	err = ioz.UnmarshallYAML(tr.Out.Bytes(), &m)
 	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"revision": bi.JSONSchema.Revision,
+		"catalog":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/schemacatalog.json",
+	}, m["jsonschema"])
 	require.Equal(t, runtime.GOOS, m["host"].(map[string]any)["platform"])
 
 	// In test builds, Timestamp is zero (ldflags not set), so
