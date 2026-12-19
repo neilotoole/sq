@@ -58,9 +58,6 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 		w.pr.Faint.Fprintf(w.out, "Timestamp:       %s\n", w.pr.FormatDatetime(bi.Timestamp))
 	}
 
-	w.pr.Faint.Fprintf(w.out, "Schema revision: %s\n", bi.JSONSchema.Revision)
-	w.pr.Faint.Fprintf(w.out, "Schema catalog:  %s\n", bi.JSONSchema.Catalog)
-
 	w.pr.Faint.Fprint(w.out, "Latest version:  ")
 	if latestVersion == "" {
 		w.pr.Error.Fprintf(w.out, "unknown\n")
@@ -71,6 +68,9 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 			w.pr.Faint.Fprintln(w.out, latestVersion)
 		}
 	}
+
+	w.pr.Faint.Fprintf(w.out, "Schema revision: %s\n", bi.JSONSchema.Revision)
+	w.pr.Faint.Fprintf(w.out, "Schema catalog:  %s\n", bi.JSONSchema.Catalog)
 
 	w.pr.Faint.Fprintf(w.out, "Host:            %s %s | %s %s | %s %s\n",
 		hi.Platform, hi.Arch, hi.Kernel, hi.KernelVersion, hi.Variant, hi.VariantVersion)

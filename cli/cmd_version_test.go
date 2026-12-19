@@ -45,6 +45,7 @@ func TestCmdVersion(t *testing.T) {
 		require.Contains(t, text, bi.JSONSchema.Catalog)
 	}
 	checkStringsFn(text)
+	require.Regexp(t, `(?s)Version:.*Latest version:.*Schema revision:.*Schema catalog:.*Host:`, text)
 
 	// --json
 	tr = testrun.New(ctx, t, nil)
@@ -52,6 +53,7 @@ func TestCmdVersion(t *testing.T) {
 	require.NoError(t, err)
 	text = tr.Out.String()
 	checkStringsFn(text)
+	require.Regexp(t, `(?s)"version".*"latest_version".*"jsonschema".*"host"`, text)
 
 	m := map[string]any{}
 	err = json.Unmarshal(tr.Out.Bytes(), &m)
