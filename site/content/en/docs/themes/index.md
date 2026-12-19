@@ -23,7 +23,7 @@ $ sq config theme ls
 NAME           SOURCE    BACKGROUNDS  COLORS
 catppuccin     built-in  both         256 (truecolor for full fidelity)
 darcula        built-in  both         256 (truecolor for full fidelity)
-default*       built-in  any          any
+default*       built-in  both         any
 github         built-in  both         256 (truecolor for full fidelity)
 gruvbox        built-in  both         256 (truecolor for full fidelity)
 high-contrast  built-in  both         any

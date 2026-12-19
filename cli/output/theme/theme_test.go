@@ -265,7 +265,9 @@ styles: { header: { fg: red } }
 dark: { styles: { header: { fg: blue } } }`)))
 	require.Equal(t, CoverageBoth, stylesPlusDark.Coverage())
 
-	require.Equal(t, CoverageAny, Default().Coverage())
+	require.Equal(t, CoverageBoth, Default().Coverage())
+	_, pinned = Default().Pinned()
+	require.False(t, pinned)
 }
 
 func TestParseFile_problems(t *testing.T) {
@@ -596,7 +598,7 @@ func TestBuiltins_list(t *testing.T) {
 	want := map[string]Coverage{
 		"catppuccin":    CoverageBoth,
 		"darcula":       CoverageBoth,
-		DefaultName:     CoverageAny,
+		DefaultName:     CoverageBoth,
 		"github":        CoverageBoth,
 		"gruvbox":       CoverageBoth,
 		"high-contrast": CoverageBoth,

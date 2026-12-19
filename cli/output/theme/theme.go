@@ -98,11 +98,13 @@ func (t *Theme) Problems() []Problem {
 }
 
 // Coverage returns the theme's coverage, judged from its own file and its
-// ancestors other than the built-in default.
+// ancestors other than the built-in default. (Every theme inherits default's
+// dark and light colors, so default would make every theme "both".) For
+// default itself, its own file counts.
 func (t *Theme) Coverage() Coverage {
 	var styles, dark, light bool
-	for _, f := range t.chain {
-		if f.Builtin && f.Name == DefaultName {
+	for i, f := range t.chain {
+		if i > 0 && f.Builtin && f.Name == DefaultName {
 			continue
 		}
 		styles = styles || f.declares(SectionStyles)
