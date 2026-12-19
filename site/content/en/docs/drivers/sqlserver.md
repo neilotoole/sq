@@ -64,6 +64,10 @@ SELECT * FROM "actor"
 SELECT * FROM "dbo"."actor"
 ```
 
+When inspecting a single table, `sq inspect` looks in the selected schema. Without an override,
+SQL Server resolves the name in the user's default schema first, then in `dbo`. This determines
+which table `sq` describes when two schemas contain a table with the same name.
+
 #### `schema()` builtin caveat
 
 For other database implementations, such as [Postgres](/docs/drivers/postgres),

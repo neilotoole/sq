@@ -395,8 +395,8 @@ the referenced table's `fk.incoming`:
 Composite foreign keys are supported by every driver. Cross-schema
 and cross-catalog references are reported by Postgres, MySQL, and
 SQL Server. Oracle reports cross-schema references via `ref_schema`
-for _outgoing_ FKs only — `fk.incoming` is scoped to the current
-user's schema, so FKs from tables in other schemas are not surfaced.
+for _outgoing_ FKs only. `fk.incoming` includes references from tables
+in the selected schema, which defaults to the session's current schema.
 DuckDB's `duckdb_constraints()` view does not expose the referenced
 table's schema, so a DuckDB FK that crosses schemas is reported as
 same-schema.
