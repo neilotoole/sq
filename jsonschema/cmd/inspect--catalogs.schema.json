@@ -5,10 +5,11 @@
   "description": "Catalogs available to a source.",
   "type": "array",
   "items": {
-    "$ref": "#/$defs/catalogListing"
+    "$ref": "#/$defs/Catalog"
   },
   "$defs": {
-    "catalogListing": {
+    "Catalog": {
+      "description": "A database catalog available on the source.",
       "type": "object",
       "required": [
         "catalog"

@@ -5,10 +5,11 @@
   "description": "Schemas in the active catalog.",
   "type": "array",
   "items": {
-    "$ref": "#/$defs/schemaListing"
+    "$ref": "#/$defs/Schema"
   },
   "$defs": {
-    "schemaListing": {
+    "Schema": {
+      "description": "A database schema in the active catalog.",
       "type": "object",
       "required": [
         "catalog",

@@ -5,11 +5,11 @@
   "description": "Drivers available to sq.",
   "type": "array",
   "items": {
-    "$ref": "#/$defs/Metadata"
+    "$ref": "#/$defs/Driver"
   },
   "$defs": {
-    "Metadata": {
-      "description": "Metadata holds driver metadata.",
+    "Driver": {
+      "description": "A database or document driver available to sq.",
       "type": "object",
       "required": [
         "default_port",

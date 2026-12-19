@@ -9,10 +9,18 @@ all the definitions they need. A validator can use them offline.
 ## Changing a contract
 
 Run `make jsonschema`, inspect the generated diff and use `make jsonschema-check` to
-verify a clean regeneration. The generator reflects Go types, extracts the first
-paragraph of comments and applies writer-specific rules in
-[inspect.go](../tools/jsonschemer/inspect.go). Fix inaccurate descriptions in
-the source comments. An edit to a generated file will be lost at regeneration.
+verify a clean regeneration. The generator reflects Go types and applies writer-specific
+rules in [inspect.go](../tools/jsonschemer/inspect.go). Edit field descriptions in the
+first paragraph of the corresponding Go field comments. Regeneration overwrites manual
+edits to the schema files.
+
+Register each type emitted under `$defs` in
+[definitions.go](../tools/jsonschemer/definitions.go) with a unique PascalCase name and
+a short description for users. All schemas that reference the type share that name and
+description. Expanded roots and inline values need no registration unless they also
+appear under `$defs`. Generation fails for missing or invalid registrations and warns
+about entries unused across the entire collection.
+
 Test the actual writer with `go test -count=1 -run '^TestJSONSchema$' ./cli`.
 Use the [Sakila configuration](SAKILA.md) for external databases.
 

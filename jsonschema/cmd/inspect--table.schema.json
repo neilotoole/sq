@@ -32,7 +32,7 @@
     },
     "fk": {
       "description": "fk groups outgoing and incoming foreign keys. A self-referencing key appears in both directions. Omitted when no relationships are reported.",
-      "$ref": "#/$defs/FKGroup"
+      "$ref": "#/$defs/ForeignKeyGroup"
     },
     "indexes": {
       "description": "indexes lists the physical indexes backing this table.",
@@ -101,7 +101,7 @@
   "additionalProperties": false,
   "$defs": {
     "CheckConstraint": {
-      "description": "CheckConstraint models a CHECK constraint on a table.",
+      "description": "A CHECK constraint on a table.",
       "type": "object",
       "required": [
         "clause",
@@ -125,7 +125,7 @@
       "additionalProperties": false
     },
     "Column": {
-      "description": "Column models metadata for a particular column of a data source.",
+      "description": "A column of a table or view.",
       "type": "object",
       "required": [
         "base_type",
@@ -217,32 +217,8 @@
       },
       "additionalProperties": false
     },
-    "FKGroup": {
-      "description": "FKGroup groups outgoing and incoming foreign keys for a table.",
-      "type": "object",
-      "minProperties": 1,
-      "properties": {
-        "incoming": {
-          "description": "incoming lists constraints that reference this table, including any self-referencing foreign keys.",
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/ForeignKey"
-          }
-        },
-        "outgoing": {
-          "description": "outgoing are the foreign-key constraints declared on the owning table (constraints whose referencing side is this table).",
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/ForeignKey"
-          }
-        }
-      },
-      "additionalProperties": false
-    },
     "ForeignKey": {
-      "description": "ForeignKey describes a foreign-key constraint, which may reference its own table.",
+      "description": "A foreign key constraint that may reference the same table or another table.",
       "type": "object",
       "required": [
         "columns",
@@ -303,8 +279,32 @@
       },
       "additionalProperties": false
     },
+    "ForeignKeyGroup": {
+      "description": "The outgoing and incoming foreign keys of a table.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "incoming": {
+          "description": "incoming lists constraints that reference this table, including any self-referencing foreign keys.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ForeignKey"
+          }
+        },
+        "outgoing": {
+          "description": "outgoing are the foreign-key constraints declared on the owning table (constraints whose referencing side is this table).",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ForeignKey"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "Index": {
-      "description": "Index models a physical index defined on a table.",
+      "description": "An index on a table.",
       "type": "object",
       "required": [
         "columns",
@@ -347,7 +347,7 @@
       "additionalProperties": false
     },
     "Trigger": {
-      "description": "Trigger models a database trigger attached to a table.",
+      "description": "A trigger associated with a table.",
       "type": "object",
       "required": [
         "name",
@@ -388,7 +388,7 @@
       "additionalProperties": false
     },
     "UniqueConstraint": {
-      "description": "UniqueConstraint models a UNIQUE constraint. Primary keys are reported separately.",
+      "description": "A UNIQUE constraint on a table. Primary keys are reported separately.",
       "type": "object",
       "required": [
         "columns",

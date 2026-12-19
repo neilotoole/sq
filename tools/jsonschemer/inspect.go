@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/invopop/jsonschema"
 
@@ -54,61 +53,49 @@ func serializedKinds() ([]any, error) {
 	return values, nil
 }
 
-func adjustInspect(entry entryPoint, s *jsonschema.Schema) error {
-	path := entry.path
-	if !strings.HasPrefix(path, "inspect--") {
-		return nil
+func projectOverview(s *jsonschema.Schema) {
+	for _, name := range []string{"tables", "table_count", "view_count"} {
+		s.Properties.Delete(name)
+		s.Required = slices.DeleteFunc(s.Required, func(v string) bool { return v == name })
 	}
-	if path == "inspect--overview" {
-		for _, name := range []string{"tables", "table_count", "view_count"} {
-			s.Properties.Delete(name)
-			s.Required = slices.DeleteFunc(s.Required, func(v string) bool { return v == name })
-		}
-		// All source definitions currently belong to the omitted tables.
-		s.Definitions = nil
-	}
-	if s.Properties != nil {
-		constrainObject(reflect.TypeOf(entry.value).Name(), s)
-	}
-	for name, d := range s.Definitions {
-		constrainObject(name, d)
-		if name == "Column" {
-			values, err := serializedKinds()
-			if err != nil {
-				return err
-			}
-			prop, ok := d.Properties.Get("kind")
-			if !ok {
-				return errz.New("column lacks kind")
-			}
-			prop.Type = "string"
-			prop.Enum = values
-		}
-	}
-	return nil
+	// All source definitions currently belong to the omitted tables.
+	s.Definitions = nil
 }
 
-func constrainObject(name string, d *jsonschema.Schema) {
+func constrainObject(t reflect.Type, d *jsonschema.Schema) error {
 	if d.Properties == nil {
-		return
+		return nil
 	}
-	if name == "FKGroup" {
+	switch t {
+	case reflect.TypeFor[metadata.FKGroup]():
 		d.MinProperties = new(uint64(1))
+	case reflect.TypeFor[metadata.Column]():
+		values, err := serializedKinds()
+		if err != nil {
+			return err
+		}
+		prop, ok := d.Properties.Get("kind")
+		if !ok {
+			return errz.New("column lacks kind")
+		}
+		prop.Type = "string"
+		prop.Enum = values
 	}
 	for field, p := range d.Properties.FromOldest() {
 		switch {
 		case field == "table_type":
 			p.MinLength = nil
 			p.Enum = []any{sqlz.TableTypeTable, sqlz.TableTypeView, sqlz.TableTypeMaterializedView, sqlz.TableTypeVirtual}
-		case name == "Column" && field == "position",
-			name == "Source" && (field == "table_count" || field == "view_count" || field == "size"),
-			name == "Table" && (field == "row_count" || field == "size"):
+		case t == reflect.TypeFor[metadata.Column]() && field == "position",
+			t == reflect.TypeFor[metadata.Source]() && (field == "table_count" || field == "view_count" || field == "size"),
+			t == reflect.TypeFor[metadata.Table]() && (field == "row_count" || field == "size"):
 			p.Minimum = "0"
 		case field == "db_properties":
 			p.MinProperties = new(uint64(1))
 		case p.Type == "array" && (!slices.Contains(d.Required, field) ||
-			(field == "columns" && name != "Table") || field == "ref_columns"):
+			(field == "columns" && t != reflect.TypeFor[metadata.Table]()) || field == "ref_columns"):
 			p.MinItems = new(uint64(1))
 		}
 	}
+	return nil
 }

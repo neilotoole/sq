@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -50,13 +51,12 @@ func reflector(root string, warnings io.Writer) (*jsonschema.Reflector, error) {
 	comments := r.CommentMap
 	r.CommentMap = nil
 	r.LookupComment = func(t reflect.Type, field string) string {
-		key := filepath.Join(root, strings.TrimPrefix(t.PkgPath(), modulePath)) + "." + t.Name()
-		name := ""
-		if field != "" {
-			key += "." + field
-			f, _ := t.FieldByName(field)
-			name, _, _ = strings.Cut(f.Tag.Get("json"), ",")
+		if field == "" {
+			return "" // Entry points and definitions have their own descriptions.
 		}
+		key := filepath.Join(root, strings.TrimPrefix(t.PkgPath(), modulePath)) + "." + t.Name() + "." + field
+		f, _ := t.FieldByName(field)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
 		first, _, _ := strings.Cut(comments[key], "\n\n")
 		words := strings.Fields(first)
 		if len(words) == 0 {
@@ -74,6 +74,10 @@ func reflector(root string, warnings io.Writer) (*jsonschema.Reflector, error) {
 }
 
 func generate(root, rev string, warnings io.Writer) (collection, error) {
+	if err := definitions.validate(); err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
 	r, err := reflector(root, warnings)
 	if err != nil {
 		return nil, err
@@ -83,9 +87,9 @@ func generate(root, rev string, warnings io.Writer) (collection, error) {
 	for _, entry := range entries() {
 		path := "cmd/" + entry.path + ".schema.json"
 		id := baseURL + rev + "/" + path
-		s := reflectOutput(r, entry.value)
-		if err = adjustInspect(entry, s); err != nil {
-			return nil, err
+		s, reflectErr := definitions.reflectOutput(r, entry, used)
+		if reflectErr != nil {
+			return nil, errz.Wrap(reflectErr, path)
 		}
 		s.Title, s.Description, s.ID = entry.title, entry.description, jsonschema.ID(id)
 		var data []byte
@@ -109,26 +113,58 @@ func generate(root, rev string, warnings io.Writer) (collection, error) {
 		}
 		cat.Schemas = append(cat.Schemas, catalogEntry{entry.title, entry.description, id})
 	}
+	definitions.warnUnused(used, warnings)
 	c[catalogFile], err = encode(cat)
 	return c, err
 }
 
-// reflectOutput remembers the Go types behind local definitions so that fields
-// in nested objects get the same omission rules as the expanded root.
-func reflectOutput(r *jsonschema.Reflector, value any) *jsonschema.Schema {
+// Invopop also asks for names of expanded roots and inline values. Keep
+// unregistered names separate from public names and check only the definitions
+// that survive the writer's projection.
+func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry entryPoint,
+	used map[string]bool,
+) (*jsonschema.Schema, error) {
 	types := map[string]reflect.Type{}
 	r.Namer = func(t reflect.Type) string {
-		if t.Kind() == reflect.Struct {
-			types[t.Name()] = t
+		if t.Name() == "" {
+			return ""
 		}
-		return t.Name()
+		name := reg[t].name
+		if name == "" {
+			name = "_" + t.String()
+		}
+		types[name] = t
+		return name
 	}
-	s := r.Reflect(value)
-	constrainOmittedFields(reflect.TypeOf(value), s)
-	for name, def := range s.Definitions {
-		constrainOmittedFields(types[name], def)
+	s := r.Reflect(entry.value)
+	if entry.path == "inspect--overview" {
+		projectOverview(s)
 	}
-	return s
+	constrain := func(t reflect.Type, obj *jsonschema.Schema) error {
+		constrainOmittedFields(t, obj)
+		if strings.HasPrefix(entry.path, "inspect--") {
+			return constrainObject(t, obj)
+		}
+		return nil
+	}
+	if err := constrain(reflect.TypeOf(entry.value), s); err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Definitions)) {
+		t := types[name]
+		def, ok := reg[t]
+		if !ok {
+			return nil, errz.Errorf("unregistered JSON Schema definition for %v: "+
+				"register its name and description in tools/jsonschemer/definitions.go", t)
+		}
+		used[name] = true
+		obj := s.Definitions[name]
+		obj.Description = def.description
+		if err := constrain(t, obj); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 func constrainOmittedFields(t reflect.Type, s *jsonschema.Schema) {

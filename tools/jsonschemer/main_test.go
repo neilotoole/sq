@@ -66,7 +66,9 @@ func TestOmissionExceptions(t *testing.T) {
 		Text   *string      `json:"text,omitempty"`
 		Custom customString `json:"custom,omitempty"`
 	}
-	s := reflectOutput(&jsonschema.Reflector{ExpandedStruct: true}, sample{})
+	r := &jsonschema.Reflector{ExpandedStruct: true}
+	s, err := definitions.reflectOutput(r, entryPoint{value: sample{}}, map[string]bool{})
+	require.NoError(t, err)
 	for _, name := range []string{"text", "custom"} {
 		prop, ok := s.Properties.Get(name)
 		require.True(t, ok)
