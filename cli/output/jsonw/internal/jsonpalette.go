@@ -22,18 +22,26 @@ func (c Colors) JSONPalette() *jsoncolor.Colors {
 	if len(c.Null.Prefix) == 0 && len(c.Bool.Prefix) == 0 &&
 		len(c.Number.Prefix) == 0 && len(c.String.Prefix) == 0 &&
 		len(c.Key.Prefix) == 0 && len(c.Bytes.Prefix) == 0 &&
-		len(c.Time.Prefix) == 0 && len(c.Punc.Prefix) == 0 {
+		len(c.Time.Prefix) == 0 && len(c.Punc.Prefix) == 0 &&
+		len(c.Bracket.Prefix) == 0 && len(c.Brace.Prefix) == 0 &&
+		len(c.Comma.Prefix) == 0 && len(c.Colon.Prefix) == 0 {
 		return nil
 	}
 
+	// jsoncolor falls back from an empty punctuation variant to Punc, so a
+	// theme can't leave one variant unstyled while styling punc.
 	return &jsoncolor.Colors{
-		Null:   c.Null.Prefix,
-		Bool:   c.Bool.Prefix,
-		Number: c.Number.Prefix,
-		String: c.String.Prefix,
-		Key:    c.Key.Prefix,
-		Bytes:  c.Bytes.Prefix,
-		Time:   c.Time.Prefix,
-		Punc:   c.Punc.Prefix,
+		Null:     c.Null.Prefix,
+		Bool:     c.Bool.Prefix,
+		Number:   c.Number.Prefix,
+		String:   c.String.Prefix,
+		Key:      c.Key.Prefix,
+		Bytes:    c.Bytes.Prefix,
+		Time:     c.Time.Prefix,
+		Punc:     c.Punc.Prefix,
+		Brackets: c.Bracket.Prefix,
+		Braces:   c.Brace.Prefix,
+		Comma:    c.Comma.Prefix,
+		Colon:    c.Colon.Prefix,
 	}
 }
