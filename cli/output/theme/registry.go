@@ -345,7 +345,7 @@ var allKeys = sync.OnceValue(func() []ElementKey {
 
 // BaseKeys returns the keys a theme author typically sets: the unscoped
 // base elements, the scope-only elements under their main scope (such as
-// syntax.keyword), and the group elements. Scoped and variant keys are
+// syntax.keyword), syntax.name, and the group elements. Scoped and variant keys are
 // omitted, as is unknown, which only styles values of a type sq can't
 // classify, so query output never uses it. Used by `sq config theme show`.
 func BaseKeys() []ElementKey {
@@ -359,6 +359,12 @@ func BaseKeys() []ElementKey {
 	for _, sc := range []Scope{ScopeSyntax, ScopeYAML, ScopeXML} {
 		for _, el := range scopeElements[sc] {
 			keys = append(keys, ElementKey{Scope: sc, Element: el})
+			if sc == ScopeSyntax && el == Keyword {
+				// syntax.name isn't scope-only (it's name in the syntax
+				// scope), but themes set it so SQL identifiers don't take
+				// name's color, so it's listed with the code elements.
+				keys = append(keys, ElementKey{Scope: ScopeSyntax, Element: Name})
+			}
 		}
 	}
 	for _, g := range groups {
