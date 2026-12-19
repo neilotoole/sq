@@ -16,13 +16,7 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 
 	vals := make([]string, len(cols))
 	for i, col := range cols {
-		// aliasFrag holds the "AS alias" fragment (if applicable).
-		// For example: "@sakila | .actor | .first_name:given_name" becomes
-		// "SELECT first_name AS given_name FROM actor".
-		var aliasFrag string
-		if col.Alias() != "" {
-			aliasFrag = " AS " + rc.Dialect.Enquote(col.Alias())
-		}
+		alias := col.Alias()
 
 		switch col := col.(type) {
 		case *ast.ColSelectorNode, *ast.TblColSelectorNode:
@@ -32,13 +26,13 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 
 			// A selector of a subquery column whose name differs, because
 			// the subquery aliased it, keeps the selector's name.
-			if aliasFrag == "" {
+			if alias == "" {
 				name, ok, rerr := subqueryColName(rc, col)
 				if rerr != nil {
 					return "", rerr
 				}
 				if colName := selectorColName(col); ok && name != colName {
-					aliasFrag = " AS " + rc.Dialect.Enquote(colName)
+					alias = colName
 				}
 			}
 		case *ast.FuncNode:
@@ -76,15 +70,44 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 			vals[i] = col.Text() // for now, we just return the raw text
 		}
 
-		if alias, ok := rc.ColAliases[i]; ok {
-			aliasFrag = " AS " + rc.Dialect.Enquote(alias)
+		if renamed, ok := rc.ColAliases[i]; ok {
+			alias = renamed
 		}
-
-		vals[i] += aliasFrag
+		var id string
+		if alias != "" {
+			id = rc.Dialect.Enquote(alias)
+			vals[i] += " AS " + id
+		}
+		if rc.Renderer.QueryError != nil && rc.Fragments != nil {
+			recordSelectAlias(rc, col, id)
+		}
 	}
 
 	text := strings.Join(vals, ", ")
 	return text, nil
+}
+
+// recordSelectAlias counts names after subquery renaming and dialect case
+// folding. Even a selector retaining its input name can make an alias ambiguous.
+func recordSelectAlias(rc *Context, col ast.ResultColumn, id string) {
+	var input string
+	if name := selectorColName(col); name != "" {
+		input = rc.Dialect.Enquote(name)
+	}
+	if id == "" {
+		id = input
+		if id == "" {
+			return
+		}
+	}
+	f := rc.Fragments
+	if f.selectAliases == nil {
+		f.selectAliases = make(map[string]ast.ResultColumn)
+	}
+	if _, seen := f.selectAliases[id]; seen || col.Alias() == "" || id == input {
+		col = nil
+	}
+	f.selectAliases[id] = col
 }
 
 // selectorColName returns the column name of a column selector.

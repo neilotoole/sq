@@ -61,9 +61,13 @@ func TestDBWriter_ReadOnlyDest(t *testing.T) {
 	defer cancelFn()
 
 	_, _, err := w.Open(ctx, cancelFn, nil)
-	require.Error(t, err)
-	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
-	require.Contains(t, err.Error(), "@ro")
+	require.ErrorIs(t, err, errors.ErrUnsupported)
+	var fe *driver.FeatureUnavailableError
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, driver.ReasonDriver, fe.Reason)
+	require.Equal(t, testh.ReadOnlyType, fe.Driver)
+	require.Equal(t, "@ro", fe.Handle)
+	require.Equal(t, "writes", fe.Feature)
 	require.False(t, hookRan)
 }
 
@@ -84,8 +88,12 @@ func TestLazyDBWriter_ReadOnlyDest(t *testing.T) {
 	defer cancelFn()
 
 	_, _, err := w.Open(ctx, cancelFn, nil)
-	require.Error(t, err)
-	require.True(t, errors.Is(err, errors.ErrUnsupported), "got: %v", err)
-	require.Contains(t, err.Error(), "@ro")
+	require.ErrorIs(t, err, errors.ErrUnsupported)
+	var fe *driver.FeatureUnavailableError
+	require.ErrorAs(t, err, &fe)
+	require.Equal(t, driver.ReasonDriver, fe.Reason)
+	require.Equal(t, testh.ReadOnlyType, fe.Driver)
+	require.Equal(t, "@ro", fe.Handle)
+	require.Equal(t, "writes", fe.Feature)
 	require.Zero(t, opens, "openDest must not be called for a read-only destination")
 }

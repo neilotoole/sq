@@ -3,6 +3,7 @@ package databricks_test
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -27,8 +28,8 @@ import (
 //   - TestColumnTypes and TestColumnTypesDDL, the entry points.
 //   - dbxConfig, the typetest.Config that ties the rest of the file together.
 //   - dbxTypeCases, the case table, then the values its cases use.
-//   - The Config hooks (dbxColumnDecl, dbxLiteral, checkDBXSettings), each
-//     followed by its test, if it has one.
+//   - The Config hooks (dbxRebuild, dbxColumnDecl, dbxLiteral,
+//     checkDBXSettings), each followed by its test, if it has one.
 //
 // See the typetest package doc for what a case is and what the harness checks,
 // and testh/typetest/README.md for how to write one.
@@ -48,7 +49,7 @@ func TestColumnTypes(t *testing.T) {
 // TestColumnTypesDDL checks that testdata/coltypes.ddl matches the case
 // table. See typetest.CheckDDL.
 func TestColumnTypesDDL(t *testing.T) {
-	typetest.CheckDDL(t, "testdata/coltypes.ddl", "Databricks SQL 2026",
+	typetest.CheckDDL(t, "testdata/coltypes.ddl", "Databricks 2026",
 		typetest.DDLTable{Name: "coltypes", Config: dbxConfig})
 }
 
@@ -62,6 +63,7 @@ var dbxConfig = typetest.Config{
 	Cases:         dbxTypeCases,
 	CheckSettings: checkDBXSettings,
 	Literal:       dbxLiteral,
+	Rebuild:       dbxRebuild,
 	// Load the generated DDL in an odd time zone, so a time literal that
 	// depends on it fails the check. See typetest.Config.DDLCheckSession.
 	DDLCheckSession: []string{"SET TIME ZONE '" + typetest.CheckTimeZone + "'"},
@@ -91,26 +93,52 @@ var dbxTypeCases = []typetest.Case{
 		WithWantDefault(""),
 	typetest.NewCase("decimal_10_2", "DECIMAL(10,2)", fixt.DecimalZ, dbxDecimal10_2Max, "decimal", "decimal(10,2)",
 		kind.Decimal).
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(2))}).
 		WithWantZero(decimal.New(0, -2)).
+		WithWantDefault(""),
+	// A bare DECIMAL is decimal(10,0): the zero scale is reported.
+	typetest.NewCase("decimal", "DECIMAL", fixt.DecimalZ, dbxDecimal10_0Max, "decimal", "decimal(10,0)",
+		kind.Decimal).
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(10)), Scale: new(int64(0))}).
 		WithWantDefault(""),
 
 	typetest.NewCase("string", "STRING", fixt.TextZ, fixt.Text, "string", "string", kind.Text).
 		WithWantDefault(""),
 	typetest.NewCase("varchar_10", "VARCHAR(10)", fixt.TextZ, fixt.Text, "varchar", "varchar(10)", kind.Text).
+		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(10))}).
 		WithWantDefault(""),
 	typetest.NewCase("char_5", "CHAR(5)", fixt.TextZ, fixt.Text, "char", "char(5)", kind.Text).
+		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(5))}).
 		WithWantDefault(""),
 	typetest.NewCase("boolean", "BOOLEAN", fixt.BoolZ, fixt.Bool, "boolean", "boolean", kind.Bool).
 		WithWantDefault(""),
 
 	typetest.NewCase("date", "DATE", fixt.DateZ, fixt.Date, "date", "date", kind.Date).
 		WithWantDefault(""),
-	// The driver returns a TIME value as a time.Time on 0001-01-01.
+	// The driver returns a TIME value as a time.Time on 0001-01-01. A bare
+	// TIME is time(6).
 	typetest.NewCase("time", "TIME", fixt.TimeOfDayZ, fixt.TimeOfDay, "time", "time(6)", kind.Time).
+		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(6))}).
+		WithWantZero(typetest.TimeOfDay(0, 0, 0, 0)).
+		WithWantVal(typetest.TimeOfDay(7, 7, 7, 0)).
+		WithWantDefault(""),
+	typetest.NewCase("time_0", "TIME(0)", fixt.TimeOfDayZ, fixt.TimeOfDay, "time", "time(0)", kind.Time).
+		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(0))}).
+		WithWantZero(typetest.TimeOfDay(0, 0, 0, 0)).
+		WithWantVal(typetest.TimeOfDay(7, 7, 7, 0)).
+		WithWantDefault(""),
+	typetest.NewCase("time_3", "TIME(3)", fixt.TimeOfDayZ, fixt.TimeOfDay, "time", "time(3)", kind.Time).
+		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(3))}).
 		WithWantZero(typetest.TimeOfDay(0, 0, 0, 0)).
 		WithWantVal(typetest.TimeOfDay(7, 7, 7, 0)).
 		WithWantDefault(""),
 	typetest.NewCase("timestamp", "TIMESTAMP", fixt.DatetimeZ, fixt.Datetime, "timestamp", "timestamp",
+		kind.Datetime).
+		WithWantDefault(""),
+	// TIMESTAMP_LTZ is reported as timestamp. Neither timestamp nor
+	// timestamp_ntz has a time zone clause or name in its column_type, so
+	// neither reports a time_zone (#1898).
+	typetest.NewCase("timestamp_ltz", "TIMESTAMP_LTZ", fixt.DatetimeZ, fixt.Datetime, "timestamp", "timestamp",
 		kind.Datetime).
 		WithWantDefault(""),
 	typetest.NewCase("timestamp_ntz", "TIMESTAMP_NTZ", fixt.DatetimeZ, fixt.Datetime, "timestamp_ntz",
@@ -123,18 +151,30 @@ var dbxTypeCases = []typetest.Case{
 	// are SQL literals. The driver returns their values as text. Databricks
 	// doesn't allow a complex or VARIANT default value, so those cases have
 	// no Defaulted column.
+	//
+	// A complex type's shape is provisional (#1836). A parameter of an element
+	// type, as in array<decimal(5,2)>, isn't one of the array's.
 	typetest.NewCase("array_int", "ARRAY<INT>", typetest.SQL("array()"), typetest.SQL("array(1, 7)"), "array",
 		"array<int>", kind.Text).
+		WithRebuildExempt(dbxCollectionRebuildExempt).
 		WithWantZero("[]").
 		WithWantVal("[1,7]").
 		WithVariants(typetest.NotNull, typetest.Nullable),
+	typetest.NewCase("array_decimal_5_2", "ARRAY<DECIMAL(5,2)>", typetest.SQL("array()"),
+		typetest.SQL("array(1.25, 7.75)"), "array", "array<decimal(5,2)>", kind.Text).
+		WithRebuildExempt(dbxCollectionRebuildExempt).
+		WithWantZero("[]").
+		WithWantVal("[1.25,7.75]").
+		WithVariants(typetest.NotNull, typetest.Nullable),
 	typetest.NewCase("map_string_int", "MAP<STRING,INT>", typetest.SQL("map()"), typetest.SQL("map('k', 7)"), "map",
 		"map<string,int>", kind.Text).
+		WithRebuildExempt(dbxCollectionRebuildExempt).
 		WithWantZero("{}").
 		WithWantVal(`{"k":7}`).
 		WithVariants(typetest.NotNull, typetest.Nullable),
 	typetest.NewCase("struct_a_int", "STRUCT<a:INT>", typetest.SQL("named_struct('a', 0)"),
 		typetest.SQL("named_struct('a', 7)"), "struct", "struct<a:int>", kind.Text).
+		WithRebuildExempt(dbxCollectionRebuildExempt).
 		WithWantZero(`{"a":0}`).
 		WithWantVal(`{"a":7}`).
 		WithVariants(typetest.NotNull, typetest.Nullable),
@@ -151,8 +191,37 @@ var dbxTypeCases = []typetest.Case{
 		WithWantDefault(""),
 }
 
-// dbxDecimal10_2Max is the largest value a DECIMAL(10,2) holds.
-var dbxDecimal10_2Max = decimal.RequireFromString("99999999.99")
+// dbxCollectionRebuildExempt is the rebuild exemption of an array, map or
+// struct column, whose column_type isn't rebuilt from its type fields.
+const dbxCollectionRebuildExempt = "collection shape has no type_params fields (#1836)"
+
+// These are the largest values a DECIMAL(10,2) and a DECIMAL(10,0) hold.
+var (
+	dbxDecimal10_2Max = decimal.RequireFromString("99999999.99")
+	dbxDecimal10_0Max = decimal.RequireFromString("9999999999")
+)
+
+// dbxRebuild is Databricks's rule for rebuilding a column_type from its type
+// fields: the base type, followed in parentheses by the length of a varchar or
+// char, the precision and scale of a decimal, or the fractional-second digits
+// of a time.
+func dbxRebuild(f typetest.TypeFields) string {
+	p := f.TypeParams
+	switch {
+	case p == nil:
+		return f.BaseType
+	case p.Length != nil:
+		return fmt.Sprintf("%s(%d)", f.BaseType, *p.Length)
+	case p.Precision != nil && p.Scale != nil:
+		return fmt.Sprintf("%s(%d,%d)", f.BaseType, *p.Precision, *p.Scale)
+	case p.Precision != nil:
+		return fmt.Sprintf("%s(%d)", f.BaseType, *p.Precision)
+	case p.DatetimePrecision != nil:
+		return fmt.Sprintf("%s(%d)", f.BaseType, *p.DatetimePrecision)
+	default:
+		return f.BaseType
+	}
+}
 
 // dbxColumnDecl declares a column the Databricks way: a column is nullable
 // unless declared NOT NULL, and Databricks doesn't accept an explicit NULL.

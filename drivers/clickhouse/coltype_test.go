@@ -180,7 +180,7 @@ var chTypeCases = []typetest.Case{
 		WithWantDefault("'2017-07-07 07:07:07'"),
 	typetest.NewCase("datetime_utc", "DateTime('UTC')", fixt.DatetimeZ, fixt.Datetime, "DateTime",
 		"DateTime('UTC')", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{TZName: "UTC"}).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: sqlz.TimeZone{Name: "UTC"}}).
 		WithWantDefault("'2017-07-07 07:07:07'"),
 
 	// candidate issue (#1388): the milliseconds of a bound DateTime64(3) value are
@@ -195,7 +195,7 @@ var chTypeCases = []typetest.Case{
 		WithWantDefault("'2017-07-07 07:07:07.123'"),
 	typetest.NewCase("datetime64_utc_0", "DateTime64(0, 'UTC')", fixt.DatetimeZ, fixt.Datetime,
 		"DateTime64", "DateTime64(0, 'UTC')", kind.Datetime).
-		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(0)), TZName: "UTC"}).
+		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(0)), TimeZone: sqlz.TimeZone{Name: "UTC"}}).
 		WithWantDefault("'2017-07-07 07:07:07'"),
 
 	// candidate issue (#1388): IPv4 and IPv6 are kind text in inspect, but querying
@@ -331,13 +331,13 @@ func chRebuild(f typetest.TypeFields) string {
 		case "Decimal":
 			native = fmt.Sprintf("Decimal(%d, %d)", *p.Precision, *p.Scale)
 		case "DateTime":
-			if p.TZName != "" {
-				native = fmt.Sprintf("DateTime('%s')", p.TZName)
+			if p.TimeZone.Name != "" {
+				native = fmt.Sprintf("DateTime('%s')", p.TimeZone.Name)
 			}
 		case "DateTime64", "Time64":
 			args := strconv.FormatInt(*p.DatetimePrecision, 10)
-			if p.TZName != "" {
-				args += ", '" + p.TZName + "'"
+			if p.TimeZone.Name != "" {
+				args += ", '" + p.TimeZone.Name + "'"
 			}
 			native += "(" + args + ")"
 		}

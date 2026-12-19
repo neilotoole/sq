@@ -393,8 +393,11 @@ type Metadata struct {
 	IsEmbeddedSQL bool `json:"is_embedded_sql" yaml:"is_embedded_sql"`
 
 	// ReadOnly is true if sq's own write operations on the driver's sources
-	// return an error wrapping errors.ErrUnsupported. No bundled driver is
-	// read-only, so the field isn't shown in "sq driver ls" output.
+	// return a [FeatureUnavailableError] matching [errors.ErrUnsupported].
+	// See [Metadata.CheckWritable]. The document drivers (CSV, TSV, the JSON
+	// drivers, XLSX and user-defined drivers) are read-only: a write would
+	// change only the source's ingest cache, not the document. The field
+	// isn't shown in "sq driver ls" output.
 	ReadOnly bool `json:"-" yaml:"-"`
 
 	// DefaultPort is the default port that a driver connects on. A
@@ -524,11 +527,12 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 	if !errz.Has[*NotExistError](lookupErr) {
 		return lookupErr
 	}
-	// Name the table as a query against src does: with a catalog override
-	// and no schema override, that's catalog.table. A dialect without
-	// catalogs leaves the catalog out.
+	// Name the table as a query against src does. A dialect without
+	// catalogs leaves the catalog out. With a catalog override and no schema
+	// override, that's catalog.table, unless the driver connects to the
+	// catalog, where the name is unqualified (sq#1840).
 	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
-	if drvr.Dialect().Catalog {
+	if dia := drvr.Dialect(); dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
 		tbl.Catalog = src.Catalog
 	}
 	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"

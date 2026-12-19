@@ -201,7 +201,7 @@ $ cat film.csv | sq inspect -v
 SOURCE  DRIVER  NAME    FQ NAME  SIZE     TABLES  VIEWS  LOCATION
 @stdin  csv     @stdin  @stdin   189.6KB  1       0      @stdin
 
-NAME  TYPE   ROWS  COLS  NAME                  TYPE      PK  AUTO  FK  INDEXES  UNIQUE CONSTRAINTS
+NAME  TYPE   ROWS  COLS  NAME                  TYPE      PK  AUTO  FK  INDEXES  UNIQUE
 data  table  1000  13    film_id               INTEGER
                          title                 TEXT
                          description           TEXT

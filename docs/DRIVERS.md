@@ -1,7 +1,7 @@
-# sq driver development
+# `sq` driver development
 
 This is the developer guide for implementing and maintaining `sq` drivers. The
-[`drivers/`](../drivers/) directory holds the concrete driver implementations:
+[`drivers/`](../drivers/README.md) directory holds the concrete driver implementations:
 one package per datasource type (Postgres, MySQL, CSV, JSON, etc.). In `sq`
 parlance, a "driver" implements a datasource type. See the
 [sq.io drivers section](https://sq.io/docs/drivers) for user-facing
@@ -183,8 +183,10 @@ past drivers shipped without some of them. Work through the list.
       `.claude-plugin/marketplace.json`, so Claude Code plugin users get the update.
     - Run `make fmt` to format the markdown (or `make fmt-check` to verify);
       `skills/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
-13. **CHANGELOG**: add an `## Unreleased` / `Added` entry when the driver is
-    user-visible (maintainers may edit wording at release time).
+13. **Suggested CHANGELOG entry.** In the
+    [PR description](./PULL_REQUESTS.md#pr-description), name the new driver and
+    describe what users can do with it. Mention any preview status or important limitations.
+    Leave `CHANGELOG.md` to the release maintainer.
 
 Optional: `drivers/{driver}/README.md` for maintainers (connection strings,
 local Docker, envars for tests).
@@ -371,7 +373,7 @@ rqlite ([#775](https://github.com/neilotoole/sq/issues/775),
 
 #### Type mapping
 
-SQL drivers must map between the database's native types and sq's `kind.Kind`
+SQL drivers must map between the database's native types and `sq`'s `kind.Kind`
 type system. Key considerations:
 
 - **Wrapper types**: Some databases use wrapper types like `Nullable(T)` or
@@ -427,6 +429,14 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   which has no full outer join.
 - **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB
   and Databricks set it.
+- **CatalogConnect**: Postgres, SQL Server and Databricks connect to the catalog selected in
+  the source configuration or by `--src.schema`. Without a schema override, the table stays
+  unqualified so the connection uses the target catalog's default schema lookup. For a catalog-only
+  override, Postgres ignores `search_path` in the location, including assignments in `options`,
+  even when the catalog is unchanged. An explicit schema comes first in the existing search path.
+  These drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the
+  source database, so it still needs the catalog in the table name.
+  See [#1840](https://github.com/neilotoole/sq/issues/1840).
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
   ClickHouse's own batch inserter reads it as rows per batch instead.
@@ -454,7 +464,7 @@ ARCHITECTURE.md for all nine drivers side by side.
 
 #### Transactions and writes
 
-`DBWriter` ([`libsq/dbwriter.go`](../libsq/dbwriter.go)) does sq's own writes: `--insert` and
+`DBWriter` ([`libsq/dbwriter.go`](../libsq/dbwriter.go)) does `sq`'s own writes: `--insert` and
 cross-source copies. How it writes depends on `Dialect.TxSupport`:
 
 | `TxSupport`     | Meaning                                     | Drivers                                             |
@@ -509,7 +519,7 @@ fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
   value when the column is NOT NULL, and also when its nullability is unknown, since it reads
   only the nullable flag. A driver whose client never reports nullability needs its own munge
   func, as Databricks has, or NULLs become zeros.
-- **Scan types**: sq allocates each scan destination from the column's `ScanType`
+- **Scan types**: `sq` allocates each scan destination from the column's `ScanType`
   (`record.Meta.NewScanRow`). If the client reports a non-null type, such as `string`, for a
   nullable column, scanning a NULL fails, so report nullable scan types where nullability is
   unknown.
@@ -535,7 +545,7 @@ Some `SQLDriver` methods have contracts that only their doc comments, in
   opening ping and caches the result.
 - `DBProperties` returns a map whose values may be nested.
 
-For tables sq creates, honor `schema.Table.PKColName`, and handle `tablefq.T`'s empty `Catalog`
+For tables `sq` creates, honor `schema.Table.PKColName`, and handle `tablefq.T`'s empty `Catalog`
 or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
 [#1029](https://github.com/neilotoole/sq/issues/1029)).
 
@@ -547,7 +557,7 @@ from `sq add --store keyring`. Find references with `secret.ExtractRefs` rather 
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
 Databricks does, deferring a whole-location reference to connect time. Otherwise
-`sq add --store keyring` breaks ([#766](https://github.com/neilotoole/sq/issues/766)). sq
+`sq add --store keyring` breaks ([#766](https://github.com/neilotoole/sq/issues/766)). `sq`
 resolves references when it opens the source (`driver.ResolveSourceSecrets`), so a driver
 needn't.
 
@@ -559,8 +569,19 @@ These are optional, and only some drivers need them:
   ([#769](https://github.com/neilotoole/sq/issues/769)). rqlite implements it.
 - **`errz.WithHuman`**: gives an error a one-line message that the CLI shows instead of the full
   error chain ([#772](https://github.com/neilotoole/sq/issues/772)). rqlite uses it.
+- **[`driver.FeatureUnavailableError`](../libsq/driver/feature.go)**: when the driver knows why a
+  feature is unavailable, return this error via `errz.Err`. Include the source handle, any known
+  server version and the original error, if any. Use `errz.WithHuman` on the cause only for details
+  safe to show to the user. Callers can test `errors.Is(err, errors.ErrUnsupported)` or inspect the
+  reason with `errors.As`. Use `ReasonDriver` for an operation the `sq` driver lacks and `ReasonDBMS`
+  for one the engine lacks. For `ReasonVersion`, `MinDBSemver` is inclusive and `MaxDBSemver` is
+  exclusive. Leave either bound empty if it doesn't apply. Oracle uses `Renderer.QueryError` to
+  check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
+  error code alone is ambiguous.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
+- **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.
+  Rendering aliases directly keeps quoted text and nested queries intact.
 - **`Renderer.FunctionResultKinds`**, with the `hints` argument of `SQLDriver.RecordMeta`: pins
   the result kind of an SLQ function whose SQL type the engine reports loosely
   ([#844](https://github.com/neilotoole/sq/issues/844),
@@ -578,7 +599,7 @@ A driver's renderer ([`libsq/ast/render`](../libsq/ast/render)) often needs over
 
 - `LIKE` and its `ESCAPE` clause;
 - function names;
-- the result kinds of `sum` and `avg`, which sq harmonizes across engines (see the
+- the result kinds of `sum` and `avg`, which `sq` harmonizes across engines (see the
   [query docs](https://sq.io/docs/query/#aggregate-functions));
 - `schema()` and `catalog()`.
 

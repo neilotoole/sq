@@ -101,7 +101,7 @@ classDiagram
         }
 
         class `driver.Grips` {
-            -map~string,Grip~ grips
+            -map~gripCacheKey,Grip~ grips
             +Open(ctx, *Source, AccessMode) Grip
             +OpenIngest(ctx, *Source, ...) Grip
             +OpenJoin(ctx, ...*Source) Grip
@@ -476,8 +476,9 @@ The interfaces are in [`libsq/driver/driver.go`](../libsq/driver/driver.go) and
   and catalog listing, `RecordMeta`, DDL (`CreateTable`, `AlterTableAddColumn`, `DropTable`, ...)
   and insert and update statements. Document drivers don't implement it.
 - **`Grip`** is an open source: its `*sql.DB`, its `SQLDriver` and its metadata. `driver.Grips`
-  opens and caches them, including the scratch databases that document drivers ingest into
-  (`OpenIngest`) and the join database for cross-source queries (`OpenJoin`).
+  caches connections by source handle, catalog and schema overrides, and access mode. It also
+  manages the scratch databases that document drivers ingest into (`OpenIngest`) and the join
+  database for cross-source queries (`OpenJoin`).
 
 Every driver `sq` ships is registered with the `driver.Registry` in `FinishRunInit`, in
 [`cli/run.go`](../cli/run.go), which is the definitive list. SQL drivers' providers take only a

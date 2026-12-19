@@ -20,6 +20,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -73,10 +74,17 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		}
 	}()
 
+	var invokedCmd *cobra.Command
 	defer func() {
-		if err != nil {
-			PrintError(ctx, ru, err)
+		if err == nil {
+			return
 		}
+		// sq diff reserves exit code 1 for comparisons that found differences.
+		// Assign 2 to its other errors, including failures before cobra runs.
+		if invokedCmd != nil && invokedCmd.Name() == "diff" && !errors.Is(err, errz.ErrNoMsg) {
+			err = errz.WithExitCode(err, 2)
+		}
+		PrintError(ctx, ru, err)
 	}()
 
 	rootCmd := newCommandTree(ru)
@@ -96,7 +104,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		routingArgs = normalizeLeadingShortFlags(rootCmd, args)
 		// Combine --arg NAME VALUE before a bootstrap flag reader can
 		// interpret VALUE as a flag such as --config.
-		args, argErr = prepareArgs(rootCmd, routingArgs)
+		args, invokedCmd, argErr = prepareArgs(rootCmd, routingArgs)
 		bootstrapArgs = args
 	}
 	log := lg.FromContext(ctx)
@@ -180,12 +188,12 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	return err
 }
 
-// prepareArgs routes an implicit query to slq and converts each query
-// variable to a single flag value.
-func prepareArgs(root *cobra.Command, args []string) ([]string, error) {
+// prepareArgs identifies the command, routes an implicit query to slq, and
+// converts each query variable to a single flag value.
+func prepareArgs(root *cobra.Command, args []string) ([]string, *cobra.Command, error) {
 	cmd, err := findCommand(root, args)
 	if err != nil && cmd != root {
-		return args, err
+		return args, cmd, err
 	}
 
 	// An unknown command at the root is a query, as are args that select
@@ -193,9 +201,10 @@ func prepareArgs(root *cobra.Command, args []string) ([]string, error) {
 	if cmd == root {
 		args = append([]string{"slq"}, args...)
 	} else if cmd.Name() != "slq" {
-		return args, nil
+		return args, cmd, nil
 	}
-	return preprocessFlagArgVars(cmd, args, false)
+	args, err = preprocessFlagArgVars(cmd, args, false)
+	return args, cmd, err
 }
 
 // cobraMu exists because cobra relies upon package-level

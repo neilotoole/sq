@@ -49,9 +49,13 @@ type Config struct {
 	StopAfter int
 }
 
-// tableNames returns the table names of the source with handle.
-func (cfg *Config) tableNames(ctx context.Context, handle string) ([]string, error) {
+// tableNames returns the table names of the source with handle. An independent
+// lookup can let the peer start before it returns.
+func (cfg *Config) tableNames(ctx context.Context, handle string, allowPeer func()) ([]string, error) {
 	if cfg.tableNamesFn != nil {
+		if allowPeer != nil {
+			allowPeer()
+		}
 		return cfg.tableNamesFn(ctx, handle)
 	}
 	return cfg.Run.MDCache.TableNames(ctx, handle)

@@ -18,6 +18,7 @@ const infoSchema = "information_schema"
 //
 //nolint:exhaustive
 func TestQuery_func(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "max",
@@ -56,7 +57,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MySQL:      "SELECT CAST(avg(`actor_id`) AS DOUBLE) AS `avg(.actor_id)` FROM `actor`",
 				drivertype.MSSQL:      `SELECT avg(CAST("actor_id" AS FLOAT)) AS "avg(.actor_id)" FROM "actor"`,
 				drivertype.ClickHouse: "SELECT avg(`actor_id`) AS `avg(.actor_id)` FROM `actor`",
-				drivertype.Oracle:     `SELECT CAST(avg("ACTOR_ID") AS BINARY_DOUBLE) AS "AVG(.ACTOR_ID)" FROM "ACTOR"`,
+				drivertype.Databricks: "SELECT coalesce(avg(`actor_id`), avg(`actor_id`) * CAST(NULL AS DOUBLE)) " +
+					"AS `avg(.actor_id)` FROM `actor`",
+				drivertype.Oracle: `SELECT CAST(avg("ACTOR_ID") AS BINARY_DOUBLE) AS "AVG(.ACTOR_ID)" FROM "ACTOR"`,
 			},
 			// mysql's override above is only correct on MySQL >= 8.0.17; below
 			// that, avg() renders as "(avg(...) + 0e0)" (see render.go). Skip
@@ -65,7 +68,31 @@ func TestQuery_func(t *testing.T) {
 			wantRecCount:       1,
 			sinkFns: []SinkTestFunc{
 				assertSinkColName(0, "avg(.actor_id)"),
+				assertSinkColKind(0, kind.Float),
 				assertSinkColValue(0, float64(100.5)),
+			},
+		},
+		{
+			// avg() over a decimal column is a float on every driver (#594).
+			// Databricks widens the DECIMAL result in its projection (#1934).
+			// Drivers compute the average at different precisions.
+			name:    "avg_decimal",
+			in:      `@sakila | .payment | avg(.amount)`,
+			wantSQL: `SELECT avg("amount") AS "avg(.amount)" FROM "payment"`,
+			override: driverMap{
+				drivertype.Pg:         `SELECT CAST(avg("amount") AS DOUBLE PRECISION) AS "avg(.amount)" FROM "payment"`,
+				drivertype.MySQL:      "SELECT CAST(avg(`amount`) AS DOUBLE) AS `avg(.amount)` FROM `payment`",
+				drivertype.MSSQL:      `SELECT avg(CAST("amount" AS FLOAT)) AS "avg(.amount)" FROM "payment"`,
+				drivertype.ClickHouse: "SELECT avg(`amount`) AS `avg(.amount)` FROM `payment`",
+				drivertype.Databricks: "SELECT coalesce(avg(`amount`), avg(`amount`) * CAST(NULL AS DOUBLE)) " +
+					"AS `avg(.amount)` FROM `payment`",
+				drivertype.Oracle: `SELECT CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AVG(.AMOUNT)" FROM "PAYMENT"`,
+			},
+			mysqlAvgVersionSQL: true,
+			wantRecCount:       1,
+			sinkFns: []SinkTestFunc{
+				assertSinkColName(0, "avg(.amount)"),
+				assertSinkColKind(0, kind.Float),
 			},
 		},
 		{
@@ -142,6 +169,7 @@ func TestQuery_func(t *testing.T) {
 }
 
 func TestQuery_func_schema(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:         "sqlserver-default",
@@ -262,6 +290,7 @@ func TestQuery_func_schema(t *testing.T) {
 }
 
 func TestQuery_func_catalog(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:         "sqlserver-default",
@@ -371,6 +400,7 @@ func TestQuery_func_catalog(t *testing.T) {
 
 //nolint:lll,exhaustive
 func TestQuery_func_rownum(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:            "join_predicate",
