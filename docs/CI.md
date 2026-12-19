@@ -8,8 +8,9 @@ The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release p
 ## The 30-second version
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
-  Windows smoke suite, a formatting check, and a dependency review. Four to five minutes. One
-  job, `ci-ok`, sums up lint and the Go test jobs, and it's the only required check.
+  Windows smoke suite, a formatting check, a dependency review and CodeQL for Go and the site's
+  JavaScript. Four to five minutes. One job, `ci-ok`, sums up lint and the Go test jobs, and it's
+  the only required check.
 - Every merge to master also runs the suite under the race detector, which is too slow for the
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
@@ -38,8 +39,8 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Coverage                    | `coverage.yml`              | `workflow_call` from `db-scheduled.yml`                                                | Full suite with coverage, uploaded to Codecov                         | nothing                                            |
 | Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                            |
 | SLQ parse corpus            | `slq-corpus.yml`            | Mon 07:23 UTC, dispatch                                                                | Refreshes the [parse corpus](#slq-parse-corpus) through a PR          | nothing                                            |
-| CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                  | Go security analysis                                                  | nothing                                            |
-| CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                    | JavaScript security analysis for the site                             | nothing                                            |
+| CodeQL                      | `codeql.yml`                | every PR, tag `v*`, nightly 10:36 UTC, dispatch                                        | Go security analysis                                                  | nothing                                            |
+| CodeQL site                 | `codeql-site.yml`           | every PR, push on `site/**` or its CodeQL files, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                              | Installs the published release on each channel                        | nothing (post-publish canary)                      |
 | Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch      | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
 | Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                           | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                            |
@@ -71,11 +72,12 @@ flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke → ci-ok"]
   PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh (Markdown counts only under testdata/)"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
   PR --> dep[Dependency Review]
+  PR --> cq["CodeQL<br/>Go"]
+  PR --> cqs[CodeQL site]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
   PR -->|".devcontainer/** or Makefile"| dc[Dev Container]
   PR -->|"site/**"| site[Site CI]
-  PR -->|"site/**"| cqs[CodeQL site]
   PR -->|"install.sh or its test"| tis[Test install.sh]
   PR -->|"packages/docker/**, the image's GoReleaser configs, or the workflow and its scripts"| dsm[Docker Smoke]
   PR -->|"Repology check or its config"| rep["Repology check<br/>report only"]
@@ -85,13 +87,14 @@ On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the rele
 `site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
 exceptions are files that tests or lint read: anything under a `testdata/` directory, including the
 published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
-which `lint` checks with ShellCheck. Docs-only PRs still get Format, which runs on every Markdown,
-Go, JSON, YAML, TOML, SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
+which `lint` checks with ShellCheck. Docs-only PRs still get both CodeQL workflows, which run on
+every PR, and Format, which runs on every Markdown, Go, JSON, YAML, TOML, SCSS, CSS and JS change.
+`site/**` changes also get Site CI.
 
-Pushing again to a PR cancels its in-flight Main Pipeline and `db-pr.yml` runs. Master merges and
-release tags always run to completion. On master the concurrency group is keyed on the commit, not
-the ref: a group holds one running and one pending run, and a newer run replaces the pending one,
-so with one group for master a burst of merges skipped a commit.
+Pushing again to a PR cancels its in-flight Main Pipeline, CodeQL, CodeQL site and `db-pr.yml`
+runs. Master merges and release tags always run to completion. On master the concurrency group is
+keyed on the commit, not the ref: a group holds one running and one pending run, and a newer run
+replaces the pending one, so with one group for master a burst of merges skipped a commit.
 
 `db-pr.yml` selects engines from the PR's whole diff against its base, using the engine keys of
 [`sakila-db.json`](#sakila-dbjson-is-the-source-of-truth), not a hand-maintained path list. A PR
@@ -668,6 +671,9 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
   [release notes](#release-notes), so the PR that finalizes a release catches an undefined
   `[#N]` before the tag.
 - **CodeQL** (`codeql.yml`, `codeql-site.yml`): results land in the repository's Security tab.
+  On a PR, new alerts also show on the PR's changed lines. GitHub finds them by comparing the PR's
+  results with its base branch's, so both workflows run on every PR: with one missing, it can't
+  tell which alerts are new. Both are advisory, so an alert, or a false positive, doesn't block a merge.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
 - **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
