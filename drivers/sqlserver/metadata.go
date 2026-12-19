@@ -23,7 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/retry"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -198,6 +198,9 @@ GROUP BY database_id) AS total_size_bytes`
 		md.Size = &size.Int64
 	}
 
+	if src.Schema != "" {
+		schema = src.Schema
+	}
 	md.Name = catalog
 	md.FQName = catalog + "." + schema
 	md.Catalog = catalog
@@ -353,11 +356,9 @@ GROUP BY database_id) AS total_size_bytes`
 func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	tblSchema, tblName, tblType string, loadConstraints bool,
 ) (*metadata.Table, error) {
-	// sp_spaceused parses @objname as an identifier from a string literal, so
-	// the name is bracket-quoted (so a name like we"ird resolves) and then
-	// single-quoted (SingleQuote doubles any embedded ' so it can't break the
-	// literal). Raw interpolation broke on any name containing a quote char.
-	tplTblUsage := `sp_spaceused ` + stringz.SingleQuote(bracketQuote(tblName))
+	// sp_spaceused parses @objname as a multipart identifier. Quote each
+	// part separately so a dot or bracket in either name stays literal.
+	qualified := tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote)
 
 	tblMeta := &metadata.Table{Name: tblName, DBTableType: tblType}
 	tblMeta.FQName = tblCatalog + "." + tblSchema + "." + tblName
@@ -371,7 +372,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	}
 
 	var spName, rowCount, reserved, data, indexSize, unused sql.NullString
-	row := db.QueryRowContext(ctx, tplTblUsage)
+	row := db.QueryRowContext(ctx, "sp_spaceused", sql.Named("objname", qualified))
 
 	err := row.Scan(&spName, &rowCount, &reserved, &data, &indexSize, &unused)
 	if err != nil {
@@ -395,10 +396,8 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 			return nil, errw(err)
 		}
 	} else {
-		// We can't get the "row count" for a VIEW from sp_spaceused,
-		// so we need to select it the old-fashioned way. DoubleQuote escapes the
-		// identifier (%q applies Go backslash-quoting, not SQL doubling).
-		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+stringz.DoubleQuote(tblName)).Scan(&tblMeta.RowCount)
+		// sp_spaceused doesn't report a row count for a view.
+		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+qualified).Scan(&tblMeta.RowCount)
 		switch {
 		case err == nil:
 			progress.Incr(ctx, 1)
