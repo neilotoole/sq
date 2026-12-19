@@ -3,8 +3,8 @@
 #
 # Usage: netlify-deploy-prod.sh "Deploy message"
 #
-# Run from site/ after `make ci`. Requires NETLIFY_AUTH_TOKEN, NETLIFY_SITE_ID,
-# bun, jq, curl.
+# Run only from site-publish-netlify.yml after make ci and make jsonschemer.
+# DEV is the pinned master commit. RELEASE is empty for manual master builds.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -47,6 +47,22 @@ fi
 
 cd "${SITE_DIR}"
 
+# Build immediately before the upload. A standalone Hugo build omits the
+# history, and an ordinary deploy preview includes only the current revision.
+case "${GITHUB_REF:-}" in
+	refs/heads/master) expected_release="" ;;
+	refs/tags/v*) expected_release="${GITHUB_REF#refs/tags/}" ;;
+	*) log_error "Unsupported production ref"; exit 1 ;;
+esac
+if [[ "${RELEASE?Missing release input}" != "${expected_release}" || ! "${DEV:-}" =~ ^[a-f0-9]{40}$ ]]; then
+	log_error "Missing or inconsistent release and development refs."
+	exit 1
+fi
+(
+	unset NETLIFY_AUTH_TOKEN NETLIFY_SITE_ID
+	../dist/jsonschemer site build --release "${RELEASE}" --dev-ref "${DEV}"
+)
+
 deploy_json=$(mktemp)
 trap 'rm -f "${deploy_json}"' EXIT
 
@@ -55,6 +71,7 @@ log_indent log_dim "Message: ${MESSAGE}"
 
 bun x netlify-cli deploy \
 	--prod \
+	--no-build \
 	--dir=public \
 	--message "${MESSAGE}" \
 	--json \

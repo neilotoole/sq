@@ -5,6 +5,7 @@
 # - Hugo listens on 8080 inside the container so all generated links use port 8080 (no 1313).
 # - Hugo modules (e.g. asciinema shortcode) are downloaded at build time so they work at run.
 # - At run, mount only content/layouts/assets/static/config for hot reload; no need to mount go.mod/go.sum.
+# - Bind-mount the checkout's jsonschema directory at /jsonschema for the dev server to stage.
 FROM oven/bun:1-debian
 
 ARG HUGO_VERSION=0.139.2
@@ -35,8 +36,8 @@ RUN hugo mod get
 
 # Serve on 8080 so generated links use :8080 (no port mismatch when mapping host 8080)
 ENV HUGO_BASEURL=http://localhost:8080/
+ENV PORT=8080
 EXPOSE 8080
 
-# Dev server generates the build-time version data file, then proxies to Hugo (no Netlify).
-# SERVER_PORT=8080 so links use :8080; Hugo runs on 1314 inside the container.
-CMD ["sh", "-c", "SERVER_PORT=8080 HUGO_PORT=1314 bun scripts/dev-server.js"]
+# Stage the current schemas, then start Hugo on port 8080.
+CMD ["bun", "scripts/dev-server.js"]

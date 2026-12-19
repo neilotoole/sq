@@ -21,13 +21,6 @@ Missing history blocks preparation. These commands leave tagging and publication
 3. Commit the prepared files and run `make release-verify VERSION=v0.56.2` on the exact
    commit to tag. This branch checks the schemas independently of the CHANGELOG.
    A stale candidate requires another preparation. A tagged release is read-only.
-4. Retry a transient failure from the original tag. If a failed release reserved a new
-   revision and must be replaced, stop the original workflow and never rerun it. For example,
-   run `make jsonschema-release VERSION=v0.56.3 SUPERSEDE=v0.56.2` if v0.56.2 never
-   published. Keep its tag and leave the unused revision number reserved. This also
-   works if the failed tag's archive checksum is stale. A retry checks the original
-   archive and is allowed only while the tag is the newest. A checksum mismatch on
-   a published revision always stops preparation.
 
 ## CHANGELOG conventions
 
@@ -96,7 +89,7 @@ Beyond the Keep a Changelog baseline:
 
 ## Release procedure
 
-Pushing a `v*` tag starts the release. Complete these steps in order.
+Pushing a stable `vX.Y.Z` tag starts the release. Complete these steps in order.
 
 1. [Prepare the JSON Schemas](#preparing-the-json-schemas) in the release checkout.
    Run preparation again if any inputs change.
@@ -107,15 +100,33 @@ Pushing a `v*` tag starts the release. Complete these steps in order.
 4. Tag and push the verified commit as `vX.Y.Z`. Normally this is on `master`.
    For the first schema release, `v0.56.2`, use the release branch based on `v0.56.1`.
 
-Pushing the tag triggers the release path of the **Main Pipeline**
-([`main.yml`](../.github/workflows/main.yml)): the full test suites run, every SQL engine is
-tested at every supported version (`db-release`), then
-per-platform [GoReleaser](https://goreleaser.com) builds
-(`.goreleaser-*.yml`) produce the binaries, `publish` cuts the GitHub release,
-`docker-publish` pushes the `ghcr.io` and Docker Hub images, and `test-install` smoke-tests the
-published artifacts as a post-publish canary. When the GitHub release is
-published, [`site-publish-release.yml`](../.github/workflows/site-publish-release.yml)
-auto-deploys [sq.io](https://sq.io).
+Pushing the tag triggers the release path of the **Main Pipeline**. Lint and
+`release-verify` gate the full database matrix and publication. The publish job
+rebuilds and verifies `dist-jsonschema/sq-jsonschema.tar` and refreshes release history.
+Immediately before GoReleaser runs, both publishing jobs require the workflow tag to
+match the checkout and be the highest upstream application tag by SemVer. A higher
+tag blocks publication even if it has no GitHub Release.
 
-For the job-by-job detail of that pipeline (fast loop vs. full suites, what
-gates `publish`), see [`docs/CI.md`](./CI.md#on-a-release-tag).
+The GitHub Release contains `sq-jsonschema.tar` and its entry in `checksums.txt` for
+every schema-enabled release, including patches that reuse a revision. CI downloads
+both files and checks the archive size and SHA-256 against the tagged manifest. The
+installer smoke tests follow publication. A stable GitHub Release also triggers
+the site publish workflow. See [CI](./CI.md#on-a-release-tag).
+
+### Recovering from a failed release
+
+- For a transient failure before publication, retry the original tag while it is
+  still eligible. The publish jobs repeat the upstream tag check on every attempt.
+  Check whether any channels already published before retrying.
+- If an unpublished release must be replaced, cancel its workflow and wait for
+  every publishing job to stop before creating a replacement. Keep the failed tag.
+  If it reserved a new schema revision, explicitly supersede it with a higher patch
+  in the same release series. For example, prepare v0.56.3 with
+  `make jsonschema-release VERSION=v0.56.3 SUPERSEDE=v0.56.2`. The original revision
+  number stays reserved. Verify the replacement before tagging it.
+- If the post-publication check fails, the release is already public and the site
+  workflow may have started. From the published tag's checkout, run
+  `bash scripts/verify-schema-asset.sh vX.Y.Z` to distinguish a transient download
+  failure from missing or incorrect assets. Preserve public tags, published releases
+  and schema history. Resolve any asset failure before treating the release as verified.
+  A manifest mismatch for a published revision also blocks later preparation.

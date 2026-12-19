@@ -33,7 +33,7 @@ func command() *cobra.Command {
 		Args: cobra.NoArgs, RunE: runGenerate,
 	}
 	generate.Flags().String("output", "", "destination directory (default jsonschema/)")
-	root.AddCommand(releaseCommand(), generate,
+	root.AddCommand(releaseCommand(), siteCommand(), generate,
 		&cobra.Command{Use: "check", Short: "Check freshness and determinism", Args: cobra.NoArgs, RunE: runGenerate},
 		&cobra.Command{
 			Use: "validate SCHEMA [INPUT]", Short: "Validate one local JSON document",

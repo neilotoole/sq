@@ -3,17 +3,19 @@ name: Site CI
 
 on:
   push:
-    branches: [master, develop]
+    branches: [master, develop, feature/gh1900-jsonschema-commands]
     paths:
       - "site/**"
+      - "jsonschema/**"
       - ".github/workflows/site-ci.yml"
       - ".github/workflows/site-publish-netlify.yml"
       - ".github/workflows/site-publish-release.yml"
       - ".github/workflows/site-publish-dispatch.yml"
   pull_request:
-    branches: [master, develop]
+    branches: [master, develop, feature/gh1900-jsonschema-commands]
     paths:
       - "site/**"
+      - "jsonschema/**"
       - ".github/workflows/site-ci.yml"
       - ".github/workflows/site-publish-netlify.yml"
       - ".github/workflows/site-publish-release.yml"

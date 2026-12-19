@@ -233,10 +233,18 @@ jobs:
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
 
+      - name: Check release scripts
+        run: |
+          shellcheck scripts/*release*.sh scripts/verify-schema-asset*.sh
+          bash scripts/release-checks_test.sh
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+
+      - name: Test schema generation, release history and site assembly
+        run: make jsonschemer-test
 
       - name: Check Go import formatting
         shell: bash
@@ -286,6 +294,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-darwin.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -328,6 +337,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-linux-amd64.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -364,6 +374,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-linux-arm64.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -395,6 +406,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-windows.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -404,16 +416,41 @@ jobs:
           name: dist-windows
           path: dist-windows
 
+  release-verify:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/jsonschemer/go.sum
+
+      - name: Verify schema release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/release-verify.sh "$VERSION"
+
   db-release:
     # Every engine at every supported version, gating publish and
     # docker-publish (gh #1133). Legs run in parallel, so this adds roughly
     # 12 minutes of wall clock to a release, more when the legs queue behind
     # the other release jobs (the account runs at most 20 jobs at once).
     # fail-fast is off inside db-integration.yml, so one flaky leg can be
-    # rerun alone. Waits for lint so a tag with a lint or workflow error does
-    # not spin up nineteen legs first.
+    # rerun alone. Waits for lint and schema release verification before
+    # starting the database matrix.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint]
+    needs: [lint, release-verify]
     uses: ./.github/workflows/db-integration.yml
     with:
       selection: '{"*":["all"]}'
@@ -423,6 +460,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - lint
+      - release-verify
       - test-nix
       - test-windows-full
       - binaries-darwin
@@ -465,17 +503,39 @@ jobs:
           name: dist-windows
           path: dist-windows
 
-      - name: GoReleaser (publish)
+      - name: Rebuild and verify the schema archive
+        working-directory: tools/jsonschemer
+        run: go run -tags "$BUILD_TAGS" . release archive
+
+      - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
           version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser.yml
+          install-only: true
+
+      - name: Recheck schema release history
         env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/release-verify.sh "$VERSION"
+
+      - name: GoReleaser (publish)
+        env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
           AUR_PRIVATE_KEY: ${{ secrets.AUR_PRIVATE_KEY }}
+        run: |
+          bash scripts/check-release-tag.sh "$GORELEASER_CURRENT_TAG" &&
+            exec goreleaser release -f .goreleaser.yml
+
+      - name: Verify the published schema archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/verify-schema-asset.sh "$VERSION"
 
   docker-publish:
     # Build and push the Docker image to ghcr.io and Docker Hub. Runs as a
@@ -490,6 +550,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - lint
+      - release-verify
       - test-nix
       - test-windows-full
       - binaries-linux-amd64
@@ -545,15 +606,21 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: GoReleaser (docker publish)
+      - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
           version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser-docker.yml
+          install-only: true
+
+      - name: GoReleaser (docker publish)
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
+        run: |
+          bash scripts/check-release-tag.sh "$GORELEASER_CURRENT_TAG" &&
+            exec goreleaser release -f .goreleaser-docker.yml
 
       # GoReleaser pushed identical manifest lists to both registries, so they
       # share a single content-addressed digest. Capture it once here; the steps

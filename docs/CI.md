@@ -33,8 +33,8 @@ and `make jsonschemer-lint` for that module and `make jsonschema-check` for fres
   newest and oldest supported versions.
 - Every night the full suite runs against every SQL engine at both version bookends; every
   week against every supported version.
-- A `v*` tag runs everything, including every engine at every version, and only then publishes
-  and smoke-tests the installers.
+- A stable `vX.Y.Z` release tag runs everything, including every engine at every version,
+  and only then publishes and smoke-tests the installers.
 
 ## Workflow inventory
 
@@ -58,7 +58,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Site Publish (release)     | `site-publish-release.yml`  | stable release published                                    | Auto-publish sq.io                                                    | n/a                           |
 | Site Publish to Netlify    | `site-publish-netlify.yml`  | `workflow_call`                                             | Shared build, upload, post-deploy smoke                               | n/a                           |
 | Site data (nightly)        | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                   | Refresh `site/data/github.toml`                                       | n/a                           |
-| Site Links (nightly)       | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                   | External link crawl                                                   | n/a                           |
+| Site Links (nightly)       | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                   | External links and published JSON Schemas                             | n/a                           |
 
 "Gates" means a `needs:` edge that stops a later job. Master has no required status checks (see
 [What gates what](#what-gates-what)), so on a PR every workflow is advisory in the strict sense;
@@ -139,21 +139,32 @@ them by matching `github.event.schedule` against the weekly cron string, because
 
 ```mermaid
 flowchart LR
-  tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"]
-  lint & tnix & twin & bdar & bamd & barm & bwin & dbr --> publish
-  lint & tnix & twin & bamd & barm & dbr --> docker[docker-publish]
+  tag["push tag v*"] --> lint & rv[release-verify] & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows]
+  lint & rv --> dbr["db-release<br/>every engine × every version"]
+  lint & rv & tnix & twin & bdar & bamd & barm & bwin & dbr --> publish["publish<br/>GoReleaser + asset verification"]
+  lint & rv & tnix & twin & bamd & barm & dbr --> docker[docker-publish]
   publish & docker --> ti[test-install]
   publish -. GitHub release published .-> sp["Site Publish (release)"]
   tag --> cq[CodeQL]
 ```
 
-`publish` cuts the GitHub release with GoReleaser and pushes to every channel: archives and
-checksums, the Scoop bucket, the nfpm packages, Gemfury and the AUR (see
-[Release](#release)).
+`release-verify` uses the same script as `make release-verify VERSION=vX.Y.Z` to check the
+prepared schema collection, archive digest and release history. It runs alongside lint.
+Both jobs must succeed before the database matrix and either publish job can run.
+
+`publish` rebuilds the schema archive at `dist-jsonschema/sq-jsonschema.tar`, verifies
+it against the manifest and reruns schema release verification. GoReleaser uploads the
+archive to the GitHub Release and includes it in `checksums.txt`. The job downloads both
+published files, checks the archive's size and SHA-256 against the tagged
+`jsonschema/revisions.json`, and requires exactly one matching checksum entry. GoReleaser
+also handles the other [release channels](#channels).
 
 `docker-publish` is a sibling of `publish`, not downstream of it, so the image ships with the
 release rather than being withheld by an unrelated install-test failure. It shares most of
 `publish`'s gates, minus the darwin and windows binary builds, which it does not consume.
+Both publish jobs refresh upstream tags and require the checked-out tag to be the
+highest by SemVer immediately before invoking GoReleaser. A higher unpublished tag
+also blocks publication. This guard runs again on retries.
 
 `test-install` runs after both and gates nothing: by then every channel is live, so a failure
 means users are already affected. Treat a red `test-install` as an incident to fix forward, not
@@ -171,7 +182,7 @@ drafts. CodeQL for Go also runs on the tag, as part of release validation.
 | DB integration (scheduled)     | `mode: bookends \| all`                                      | every engine, at bookends or every version                                             |
 | DB integration                 | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
 | Coverage, CodeQL, Test Install | none                                                         | on demand                                                                              |
-| Site Publish (dispatch)        | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
+| Site Publish (dispatch)        | `confirm: DEPLOY`, optional message                          | publish sq.io from master or the bootstrap tag                                         |
 | Site data, Site Links          | none                                                         | on demand                                                                              |
 
 Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Note that
@@ -205,7 +216,12 @@ it against a release tag; against a branch it starts and skips every job.
   the two hermetic DB-matrix test scripts, the Go import-grouping check
   (`scripts/fmt-go-imports.sh`, changed files only on a PR, the whole module otherwise), and
   golangci-lint. Import grouping is enforced here because build, vet and golangci-lint do not
-  catch it; run `make fmt` before pushing.
+  catch it; run `make fmt` before pushing. The release script tests use stub Git and
+  GitHub CLI commands. Run them locally with `bash scripts/release-checks_test.sh`.
+  The job also runs `make jsonschemer-test` for the separate Go module, including
+  simulated release histories and site responses.
+- `release-verify`: checks the prepared schema release using upstream tags and GitHub
+  release history. Runs on release tags and gates the database matrix and publication.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags, each with its own config
   (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
   artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
@@ -353,8 +369,8 @@ per-platform configs and the docker config locally.
 
 GoReleaser's own changelog generation is disabled (`changelog: disable: true`);
 [`CHANGELOG.md`](../CHANGELOG.md) is written by hand before the tag, per
-[`RELEASING.md`](./RELEASING.md). The release itself is `draft: false`, `prerelease: auto`, so a
-tag such as `v0.50.0-rc.1` publishes as a prerelease and does not trigger the site publish.
+[`RELEASING.md`](./RELEASING.md). GoReleaser publishes the GitHub Release directly
+(`draft: false`). The schema release gate requires a stable `vX.Y.Z` tag.
 
 ### Minimum macOS version
 
@@ -391,7 +407,7 @@ run `sq` on older macOS versions.
 
 | Channel                                                                                                                               | Config                       | Job              | Secret                                               |
 | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ---------------- | ---------------------------------------------------- |
-| GitHub release with archives and checksums                                                                                            | `.goreleaser.yml` `release:` | `publish`        | `GH_PAT`                                             |
+| GitHub release with archives, schema archive and checksums                                                                            | `.goreleaser.yml` `release:` | `publish`        | `GH_PAT`                                             |
 | Scoop bucket (`neilotoole/sq`)                                                                                                        | `.goreleaser.yml` `scoops:`  | `publish`        | `GH_PAT`                                             |
 | apk, deb, rpm, termux.deb, archlinux packages                                                                                         | `.goreleaser.yml` `nfpms:`   | `publish`        |                                                      |
 | Gemfury (deb and rpm)                                                                                                                 | `.goreleaser.yml` `gemfury:` | `publish`        | `FURY_TOKEN`                                         |
@@ -483,11 +499,15 @@ never a gate and never runs on PRs: the Codecov checks are informational.
 ## Site CI
 
 The sq.io site under `site/` has its own build (Hugo, Bun) and its own workflows. Site CI lints
-and builds on `site/**` changes and never deploys. Production deploys go through GitHub
+and builds on `site/**` and `jsonschema/**` changes and never deploys. Production deploys go through GitHub
 Actions and the Netlify CLI only; Netlify's own git integration is disabled. Manual publish is
 `site-publish-dispatch.yml` (type `DEPLOY`); a stable release auto-publishes via
 `site-publish-release.yml`; both call `site-publish-netlify.yml`, which needs
-`NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID`. The nightly data refresh pushes to master with
+`NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID`. The production workflow assembles and verifies
+[historical JSON Schemas](../site/README.md#publishing-json-schemas). Manual publication
+runs from `master`, with one exception for the `v0.56.2` bootstrap refresh. The nightly site
+links workflow independently verifies the published inventory, aliases and response headers.
+It reports development snapshot drift without deploying. The nightly data refresh pushes to master with
 `SITE_DATA_PUSH_TOKEN`. See [`site/README.md`](../site/README.md) and
 [`site/AGENTS.md`](../site/AGENTS.md).
 
@@ -557,9 +577,10 @@ ever made a required check, every PR that does not touch its paths would be bloc
 a check that never runs.
 
 The real gates are `needs:` edges on the release path: `publish` and `docker-publish` will not
-run unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes and
-`db-release` all succeed. `test-install` and the site publish are downstream of `publish` and
-gate nothing.
+run unless `lint`, `release-verify`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each
+consumes and `db-release` all succeed. The asset verification step can fail `publish` after
+the release is public. That blocks `test-install`. Site publish is triggered separately by
+the GitHub Release event and may already be underway.
 
 ## Troubleshooting
 

@@ -12,6 +12,31 @@ defaults:
     working-directory: site
 
 jobs:
+  jsonschema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/jsonschemer/go.sum
+      - name: Verify live JSON Schemas and aliases
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          make jsonschemer
+          dist/jsonschemer site verify --nightly
+
   links:
     runs-on: ubuntu-latest
     timeout-minutes: 15

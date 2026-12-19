@@ -37,3 +37,22 @@ Generation, freshness, preparation and verification depend on the compiled types
 these commands from the target checkout's tool module. Use `generate --output DIR` to
 write a separate collection for comparison. Pass a dedicated output directory because
 generation removes obsolete `*.schema.json` files at its root and under `cmd/`.
+
+## Website checks
+
+Run these commands from a full checkout with release tags, GitHub CLI read access and
+the generated Hugo site. Both commands read upstream tags and published GitHub releases.
+Neither command uploads files.
+
+- `site build` replaces only the generated `site/public/jsonschema/` subtree and
+  appends the Netlify rules to `_redirects` and `_headers`. Use `--output` for a separate
+  Hugo output directory. Assembly checks the live inventory on sq.io before returning.
+- `site verify` checks the inventory, catalogs and every schema at their canonical paths
+  and aliases. It checks response bytes, content type, CORS and cache directives.
+  To check an isolated draft, give its origin with `--url`. Use `--nightly` for scheduled
+  verification, where the development snapshot can lag behind `master`.
+
+On a release checkout, pass `--release vX.Y.Z` and `--dev-ref COMMIT` to both commands.
+Use the SHA of the freshly fetched `origin/master` for the development collection.
+On a manual `master` deployment, omit `--release` and use the same commit for both
+documentation and development schemas. See [site publication](../../site/README.md#publishing-json-schemas).

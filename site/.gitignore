@@ -6,6 +6,7 @@ package-lock.json
 public/
 resources/
 .hugo_build.lock
+.generated/
 
 # Generated at prebuild by scripts/gen-site-data.js (copied to public/ by Hugo)
 static/version.json

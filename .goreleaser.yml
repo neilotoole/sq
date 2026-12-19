@@ -44,6 +44,8 @@ archives:
 
 checksum:
   name_template: "checksums.txt"
+  extra_files:
+    - glob: dist-jsonschema/sq-jsonschema.tar
 snapshot:
   version_template: "{{ .Tag }}-snapshot"
 changelog:
@@ -55,6 +57,8 @@ release:
     name: sq
   draft: false
   prerelease: auto
+  extra_files:
+    - glob: dist-jsonschema/sq-jsonschema.tar
 
 scoops:
   - repository:

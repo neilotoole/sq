@@ -189,11 +189,12 @@ run: check_docker
 	docker build -t $(DOCKER_IMAGE) . && \
 	docker run --rm --name $(DOCKER_CONTAINER) -p $(HOST_PORT):$(CONTAINER_PORT) \
 		-e HUGO_BASEURL=http://localhost:$(HOST_PORT)/ \
-		-v "$(PWD)/content:/app/content:ro" \
-		-v "$(PWD)/layouts:/app/layouts:ro" \
-		-v "$(PWD)/assets:/app/assets:ro" \
-		-v "$(PWD)/static:/app/static:ro" \
-		-v "$(PWD)/config:/app/config:ro" \
+		-v "$(CURDIR)/content:/app/content:ro" \
+		-v "$(CURDIR)/layouts:/app/layouts:ro" \
+		-v "$(CURDIR)/assets:/app/assets:ro" \
+		-v "$(CURDIR)/static:/app/static:ro" \
+		-v "$(CURDIR)/config:/app/config:ro" \
+		--mount "type=bind,source=$(CURDIR)/../jsonschema,target=/jsonschema,readonly" \
 		$(DOCKER_IMAGE)
 
 .PHONY: run-detached ## Build and run the site in background (live reload)
@@ -205,11 +206,12 @@ run-detached: check_docker
 	docker build -t $(DOCKER_IMAGE) . && \
 	docker run -d --name $(DOCKER_CONTAINER) -p $(HOST_PORT):$(CONTAINER_PORT) \
 		-e HUGO_BASEURL=http://localhost:$(HOST_PORT)/ \
-		-v "$(PWD)/content:/app/content:ro" \
-		-v "$(PWD)/layouts:/app/layouts:ro" \
-		-v "$(PWD)/assets:/app/assets:ro" \
-		-v "$(PWD)/static:/app/static:ro" \
-		-v "$(PWD)/config:/app/config:ro" \
+		-v "$(CURDIR)/content:/app/content:ro" \
+		-v "$(CURDIR)/layouts:/app/layouts:ro" \
+		-v "$(CURDIR)/assets:/app/assets:ro" \
+		-v "$(CURDIR)/static:/app/static:ro" \
+		-v "$(CURDIR)/config:/app/config:ro" \
+		--mount "type=bind,source=$(CURDIR)/../jsonschema,target=/jsonschema,readonly" \
 		$(DOCKER_IMAGE)
 	@$(LOGGER) log_success "Container started in background"
 	@$(LOGGER) log_info "Site available at http://localhost:$(HOST_PORT)"
@@ -240,7 +242,7 @@ clean:
 	@$(LOGGER) log_indent log_dim "Removing Docker image..."
 	@docker rmi $(DOCKER_IMAGE) 2>/dev/null || true
 	@$(LOGGER) log_indent log_dim "Removing Hugo build artifacts..."
-	@rm -rf public resources .hugo_build.lock
+	@rm -rf public resources .generated .hugo_build.lock
 	@$(LOGGER) log_success "Clean complete"
 
 
