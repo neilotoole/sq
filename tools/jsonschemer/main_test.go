@@ -72,8 +72,10 @@ func TestGenerate(t *testing.T) {
 	checkInstance(t, check, filepath.Join("testdata", "schema-catalog.json"), files[catalogFile], true)
 	var cat catalog
 	require.NoError(t, json.Unmarshal(files[catalogFile], &cat))
-	require.Len(t, cat.Schemas, len(cli.OutputContracts()))
-	for i, entry := range cli.OutputContracts() {
+	contracts, err := cli.OutputContracts()
+	require.NoError(t, err)
+	require.Len(t, cat.Schemas, len(contracts))
+	for i, entry := range contracts {
 		var schema struct {
 			Title    string            `json:"title"`
 			Examples []json.RawMessage `json:"examples"`

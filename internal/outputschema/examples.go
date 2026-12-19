@@ -1,37 +1,14 @@
 package outputschema
 
 import (
-	"bytes"
 	"maps"
 	"slices"
 
-	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
-// A metadataExample supplies fixed inputs to the same JSON writer as the command.
-// Only the selected contract renders its example. No command or driver runs.
-type metadataExample func(output.MetadataWriter) error
-
-func (e metadataExample) MarshalJSON() ([]byte, error) {
-	var buf bytes.Buffer
-	pr := output.NewPrinting()
-	pr.EnableColor(false)
-	pr.Compact = true
-	if err := e(jsonw.NewMetadataWriter(&buf, pr)); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
-
 // PropertyExamples maps JSON property names to sample values.
 type PropertyExamples map[string][]any
-
-// WithMetadataExample renders a complete response using the command's JSON writer.
-func (m Model) WithMetadataExample(write func(output.MetadataWriter) error) Model {
-	return m.WithExamples(metadataExample(write))
-}
 
 // WithExamples sets the example values for this model.
 func (m Model) WithExamples(values ...any) Model {

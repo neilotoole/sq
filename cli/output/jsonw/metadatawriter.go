@@ -63,39 +63,35 @@ func (w *mdWriter) DBProperties(props map[string]any) error {
 	return writeJSON(w.out, w.pr, props)
 }
 
+// CatalogEntry is one element of the JSON catalog listing.
+type CatalogEntry struct {
+	// Catalog name.
+	Name string `json:"catalog"`
+	// True for the current catalog.
+	Active bool `json:"active,omitempty"`
+}
+
 // Catalogs implements output.MetadataWriter.
 func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
-	type cat struct { //nolint:govet // field alignment
-		Name   string `json:"catalog"`
-		Active *bool  `json:"active,omitempty"`
-	}
-
-	cats := make([]cat, len(catalogs))
+	cats := make([]CatalogEntry, len(catalogs))
 	for i, c := range catalogs {
-		cats[i] = cat{Name: c}
-		if c == currentCatalog {
-			cats[i].Active = new(true)
-		}
+		cats[i] = CatalogEntry{Name: c, Active: c == currentCatalog}
 	}
 	return writeJSON(w.out, w.pr, cats)
 }
 
+// SchemaEntry is one element of the JSON schema listing.
+type SchemaEntry struct {
+	metadata.Schema
+	// True for the current schema.
+	Active bool `json:"active,omitempty"`
+}
+
 // Schemata implements output.MetadataWriter.
 func (w *mdWriter) Schemata(currentSchema string, schemas []*metadata.Schema) error {
-	// We wrap each schema in a struct that has an "active" field,
-	// because we need to show the current schema in the output.
-	type wrapper struct { //nolint:govet // field alignment
-		metadata.Schema `json:",inline"`
-		Active          *bool `json:"active,omitempty"`
-	}
-
-	a := make([]*wrapper, len(schemas))
+	entries := make([]SchemaEntry, len(schemas))
 	for i, s := range schemas {
-		a[i] = &wrapper{Schema: *s}
-		if s.Name == currentSchema {
-			a[i].Active = new(true)
-		}
+		entries[i] = SchemaEntry{Schema: *s, Active: s.Name == currentSchema}
 	}
-
-	return writeJSON(w.out, w.pr, a)
+	return writeJSON(w.out, w.pr, entries)
 }

@@ -2,7 +2,6 @@ package outputschema
 
 import (
 	"bytes"
-	"encoding"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/invopop/jsonschema"
 
-	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -26,15 +24,14 @@ func (c Contract) URL(revision string) string {
 // The CLI and the release tool differ only in the revision they supply
 // and whether they display maintainer warnings.
 func (c Contract) Schema(revision string, warnings io.Writer) ([]byte, error) {
-	docs, err := libsq.MetadataFieldDocs()
-	if err != nil {
-		return nil, err
-	}
 	reg, err := c.definitions()
 	if err != nil {
 		return nil, err
 	}
-	r := &jsonschema.Reflector{Anonymous: true, ExpandedStruct: true, LookupComment: fieldDescriptions(docs, warnings)}
+	r := &jsonschema.Reflector{
+		Anonymous: true, ExpandedStruct: true,
+		LookupComment: fieldDescriptions(c.FieldDocs, warnings),
+	}
 	used := map[string]bool{}
 	s, err := reg.reflectOutput(r, c, used)
 	if err != nil {
@@ -82,15 +79,13 @@ type fieldLookup func(reflect.Type, string) string
 
 func fieldDescriptions(docs fieldLookup, warnings io.Writer) fieldLookup {
 	return func(t reflect.Type, field string) string {
-		if field == "" {
+		if field == "" || docs == nil {
 			return "" // Root and definition descriptions are explicit.
 		}
 		first, _, _ := strings.Cut(docs(t, field), "\n\n")
 		words := strings.Fields(first)
 		if len(words) == 0 {
-			if strings.HasPrefix(t.PkgPath(), "github.com/neilotoole/sq/libsq/") {
-				fmt.Fprintf(warnings, "missing description: %s.%s.%s\n", t.PkgPath(), t.Name(), field)
-			}
+			fmt.Fprintf(warnings, "missing description: %s.%s.%s\n", t.PkgPath(), t.Name(), field)
 			return ""
 		}
 		f, _ := t.FieldByName(field)
@@ -120,18 +115,12 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 		types[name] = t
 		return name
 	}
-	s := r.ReflectFromType(entry.Root.typ)
-	if entry.Command == "inspect" && entry.Mode == "overview" {
-		projectOverview(s)
+	root, err := entry.rootType(r)
+	if err != nil {
+		return nil, err
 	}
-	constrain := func(t reflect.Type, obj *jsonschema.Schema) error {
-		constrainOmittedFields(t, obj)
-		if entry.Command == "inspect" {
-			return constrainObject(t, obj)
-		}
-		return nil
-	}
-	if err := constrain(entry.Root.typ, s); err != nil {
+	s := r.ReflectFromType(root)
+	if err := entry.Root.constrain(s); err != nil {
 		return nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Definitions)) {
@@ -144,38 +133,61 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 		used[name] = true
 		obj := s.Definitions[name]
 		obj.Description = def.description
-		if err := constrain(t, obj); err != nil {
+		if err := def.constrain(obj); err != nil {
 			return nil, err
 		}
 	}
 	return s, nil
 }
 
-func constrainOmittedFields(t reflect.Type, s *jsonschema.Schema) {
-	if t == nil || t.Kind() != reflect.Struct || s.Properties == nil {
-		return
+// Project before reflection. This keeps definitions reachable through
+// other fields and avoids generating definitions for omitted fields.
+func (c Contract) rootType(r *jsonschema.Reflector) (reflect.Type, error) {
+	t := c.Root.typ
+	if t == nil {
+		return nil, errz.New("missing output contract root type")
 	}
-	for _, f := range reflect.VisibleFields(t) {
-		key, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
-		if !f.IsExported() || !slices.Contains(strings.Split(opts, ","), "omitempty") {
+	if len(c.Omit) == 0 {
+		return t, nil
+	}
+	if t.Kind() != reflect.Struct {
+		return nil, errz.Errorf("cannot omit properties from %s", t)
+	}
+
+	var fields []reflect.StructField
+	var omitted []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		if f.Anonymous {
+			return nil, errz.Errorf("cannot project %s with embedded field %s", t, f.Name)
+		}
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || name == "-" {
 			continue
 		}
-		if key == "" {
-			key = f.Name
+		if name == "" {
+			name = f.Name
 		}
-		p, ok := s.Properties.Get(key)
-		if !ok || f.Type.Kind() == reflect.Pointer || len(p.Enum) != 0 {
+		if slices.Contains(c.Omit, name) {
+			omitted = append(omitted, name)
 			continue
 		}
-		ptr := reflect.PointerTo(f.Type)
-		if ptr.Implements(reflect.TypeFor[json.Marshaler]()) || ptr.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
-			continue
-		}
-		switch {
-		case f.Type.Kind() == reflect.Bool && p.Type == "boolean":
-			p.Const = true
-		case f.Type.Kind() == reflect.String && p.Type == "string":
-			p.MinLength = new(uint64(1))
+		fields = append(fields, f)
+	}
+	for _, name := range c.Omit {
+		if !slices.Contains(omitted, name) {
+			return nil, errz.Errorf("unknown omitted property %q on %s", name, t)
 		}
 	}
+
+	projected := reflect.StructOf(fields)
+	if lookup := r.LookupComment; lookup != nil {
+		r.LookupComment = func(owner reflect.Type, field string) string {
+			if owner == projected {
+				owner = t
+			}
+			return lookup(owner, field)
+		}
+	}
+	return projected, nil
 }

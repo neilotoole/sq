@@ -17,6 +17,7 @@ type Model struct {
 	propertyExamples  PropertyExamples
 	name, description string
 	children          []Model
+	constraints       []Constraint
 	examples          []any
 }
 

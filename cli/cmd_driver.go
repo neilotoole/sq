@@ -23,7 +23,7 @@ func newDriverCmd() *cobra.Command {
 	return cmd
 }
 
-func newDriverListCmd(schemas schemaSelectors) *cobra.Command {
+func newDriverListCmd(schemas schemaRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List installed drivers",
@@ -36,7 +36,7 @@ func newDriverListCmd(schemas schemaSelectors) *cobra.Command {
 
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
-	schemas.add(cmd, nil)
+	schemas.add(cmd, driverListContracts, nil)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
 

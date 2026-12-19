@@ -2,10 +2,17 @@
 // and the release tooling use the same models and JSON Schema renderer.
 package outputschema
 
-import "strings"
+import (
+	"reflect"
+	"strings"
+)
 
 // Contract is one entry in the JSON Schema catalog.
 type Contract struct {
+	// FieldDocs looks up Go comments for fields on the declaring type.
+	FieldDocs func(reflect.Type, string) string
+	// Omit lists JSON properties suppressed by the writer on a plain struct root.
+	Omit        []string
 	Command     string
 	Mode        string
 	Title       string

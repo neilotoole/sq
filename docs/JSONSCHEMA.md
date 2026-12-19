@@ -53,17 +53,21 @@ CLI requires no schema generation step, Git checkout, release flags, Bun, valida
 or `tools/jsonschemer` module. The JSON files in `jsonschema/` are publication outputs.
 An installed binary works without those files or the Go toolchain.
 
-Both `sq` and `jsonschemer` read the contracts from [`cli.OutputContracts`](../cli/jsonschema.go).
+The [command registry](../cli/jsonschema.go) belongs to one Cobra command tree.
+Each command that offers `--jsonschema` registers a function that builds its contracts.
+The CLI selects a mode and looks up the contract for that command. Ordinary invocations
+skip contract construction. For publication, `jsonschemer` calls `cli.OutputContracts()`
+to collect all the contracts in schema path order without running any commands.
+
 Building `jsonschemer` requires the same CGO toolchain as `sq` because it imports the CLI
 and its drivers. The Makefile passes the same SQLite build tags to both programs so Go
 can reuse the compiled drivers.
 
 The [shared renderer](../internal/outputschema/render.go) reflects the selected Go type,
-applies the writer's rules and orders the result.
-Reflection omits comments, so the Go compiler includes the two files that declare
-the metadata types via [go:embed](../libsq/metadata_docs.go). The first schema request
-parses those declarations in memory. Later requests in that process reuse the field
-comments. Ordinary commands skip parsing.
+applies the contract's constraints and orders the result. Go reflection omits comments.
+The compiler embeds selected source files from [libsq](../libsq/metadata_docs.go) and
+[the CLI](../cli/jsonschema_docs.go). The first schema request parses those declarations
+in memory. Later requests in that process reuse the field comments.
 
 Rebuilding after an edit to a field or its comment picks up that change immediately.
 The revision still comes from `REVISION` until a maintainer regenerates the collection.
@@ -73,29 +77,38 @@ the registered schemas to match the published files byte for byte.
 ## Changing a contract
 
 Run `make jsonschema`, inspect the generated diff and use `make jsonschema-check` to
-verify a clean regeneration. The generator reflects Go types and applies writer-specific
-rules in [inspect.go](../internal/outputschema/inspect.go). Edit field descriptions in the
-first paragraph of the corresponding Go field comments. When adding declarations in
-a new file, include it in the field documentation lookup. Regeneration overwrites
-manual edits to the schema files.
+verify a clean regeneration. Edit field descriptions in the first paragraph of the
+corresponding Go field comments. When adding declarations in a new file, include it in
+the appropriate `go:embed` directive. Regeneration overwrites manual edits to the
+schema files.
 
-Declare each contract and its nested types beside the command in `cli/cmd_*_schema.go`.
-See [driver ls](../cli/cmd_driver_schema.go) for a single output and
-[inspect](../cli/cmd_inspect_schema.go) for multiple modes. A type under `$defs` needs a
-PascalCase name and a short description. Names must be unique within a contract.
-Share models explicitly where the definitions agree. For example, the table model
-is both the root of the table contract and a nested definition in the source contract.
-An expanded root needs no definition name of its own. Generation rejects missing or
-conflicting definitions and warns about unused ones.
+Declare contracts, their nested types and any extra constraints beside the command in
+`cli/cmd_*_schema.go`. See [driver ls](../cli/cmd_driver_schema.go) for a single output
+and [inspect](../cli/cmd_inspect_schema.go) for multiple modes. Reflect the types the
+JSON writer serializes, including wrappers such as
+[`jsonw.CatalogEntry`](../cli/output/jsonw/metadatawriter.go).
+
+A type under `$defs` needs a PascalCase name and a short description. Names must be
+unique within a contract. Share models explicitly where the definitions agree. For
+example, the table model is both the root of the table contract and a nested definition
+in the source contract. An expanded root needs no definition name of its own.
+Generation rejects missing or conflicting definitions and warns about unused ones.
+
+Use `WithConstraints` for rules that Go types and struct tags leave implicit.
+For example, `outputschema.MinItems("columns", 1)` applies to the columns of an index.
+A table can have zero columns. Use `Contract.Omit` for fields that a writer suppresses
+on a plain struct root, such as `tables` in the overview. The renderer excludes those
+fields before collecting definitions.
+
+Register the contract factory next to the command's JSON flag. For example,
+`schemas.add(cmd, driverListContracts, nil)` also installs the `--jsonschema` flag.
+The registry derives the command path from Cobra. A command with one output shape
+uses an empty mode and a nil selector. For multiple modes, share a parser with
+ordinary execution that can select a mode using only arguments and flags.
+Test valid and invalid inputs and add acceptance cases for each output shape.
 
 Test the actual writer with `go test -count=1 -run '^TestJSONSchema$' ./cli`.
 Use the [Sakila configuration](SAKILA.md) for external databases.
-
-For a new command, add the contract to `cli.OutputContracts` and register the command with
-`schemas.add` next to its JSON flag. Check every writer
-transformation and add acceptance cases. Use a nil selector for a single output shape.
-For multiple modes, share a parser with ordinary execution that can select a mode
-using only arguments and flags. Test valid and invalid inputs.
 
 Keep driver-specific properties open. For metadata objects, name the allowed
 keys, including optional ones. Verify omissions, explicit zeros and nulls against
@@ -111,8 +124,10 @@ Keep examples short and deterministic. Use typed Go values in
 [cmd_inspect_examples.go](../cli/cmd_inspect_examples.go). Register them alongside
 the corresponding models in the command's `*_schema.go` file.
 
-- Use `WithMetadataExample` on the root to pass fixed inputs through the command's JSON
-  metadata writer. This preserves the field order and the omissions for each mode.
+- Use `WithExamples` on the root for complete responses. For metadata, pass
+  `metadataExample(exampleSource)` or the corresponding callback for that mode.
+  The [adapter](../cli/jsonschema_examples.go) sends fixed inputs through the JSON writer
+  to preserve field order and omissions.
 - Use `WithExamples` for a nested definition when an example helps explain the type.
 - Use `WithPropertyExamples` for selected fields, keyed by the serialized JSON name.
   Generation rejects unknown properties, including fields omitted in that mode.

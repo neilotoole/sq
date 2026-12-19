@@ -19,7 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-func newInspectCmd(schemas schemaSelectors) *cobra.Command {
+func newInspectCmd(schemas schemaRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:  "inspect [@HANDLE|@HANDLE.TABLE|.TABLE]",
 		Args: cobra.MaximumNArgs(1),
@@ -126,7 +126,7 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 	))
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
-	schemas.add(cmd, inspectSchemaMode)
+	schemas.add(cmd, inspectContracts, inspectSchemaMode)
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 	// Override the generic flag usage: for inspect these emit a schema

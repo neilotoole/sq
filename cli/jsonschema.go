@@ -23,28 +23,89 @@ import (
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
-// OutputContracts returns the JSON output contracts in catalog order.
-// jsonschemer calls this directly without building a Cobra command tree.
-func OutputContracts() []outputschema.Contract {
-	return append([]outputschema.Contract{driverListContract()}, inspectContracts()...)
+// Each tree has its own registrations. Building a command installs the flag,
+// but only a schema request or catalog lookup builds the models and examples.
+type schemaRegistry map[*cobra.Command]commandSchemas
+
+type commandSchemas struct {
+	contracts  func() []outputschema.Contract
+	selectMode func(*cobra.Command, []string) (string, error)
 }
 
-func lookupOutputContract(command, mode string) (outputschema.Contract, error) {
-	for _, c := range OutputContracts() {
-		if c.Command == command && c.Mode == mode {
-			return c, nil
+func (s schemaRegistry) add(cmd *cobra.Command, contracts func() []outputschema.Contract,
+	selectMode func(*cobra.Command, []string) (string, error),
+) {
+	cmd.Flags().Bool(flag.JSONSchema, false, flag.JSONSchemaUsage)
+	s[cmd] = commandSchemas{contracts: contracts, selectMode: selectMode}
+}
+
+// Resolve names after Cobra has attached the command to its parents.
+func (s schemaRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract, error) {
+	reg, ok := s[cmd]
+	if !ok {
+		return nil, errz.Errorf("no JSON Schema registered for %s", cmd.CommandPath())
+	}
+	// A factory can return shared declarations. Bind the command on a copy.
+	entries := slices.Clone(reg.contracts())
+	if len(entries) == 0 {
+		return nil, errz.Errorf("no output contracts for %s", cmd.CommandPath())
+	}
+	if reg.selectMode == nil && (len(entries) != 1 || entries[0].Mode != "") {
+		return nil, errz.Errorf("%s needs a schema mode selector", cmd.CommandPath())
+	}
+	docs, err := outputFieldDocs()
+	if err != nil {
+		return nil, err
+	}
+	command := strings.TrimPrefix(cmd.CommandPath(), cmd.Root().CommandPath()+" ")
+	seen := make(map[string]bool, len(entries))
+	for i, entry := range entries {
+		if seen[entry.Mode] {
+			return nil, errz.Errorf("duplicate JSON Schema mode %q for %s", entry.Mode, cmd.CommandPath())
+		}
+		seen[entry.Mode] = true
+		entries[i].Command = command
+		entries[i].FieldDocs = docs
+	}
+	return entries, nil
+}
+
+// OutputContracts returns the CLI's JSON contracts in schema path order.
+// Discovery builds the command tree without running commands or loading config.
+func OutputContracts() ([]outputschema.Contract, error) {
+	_, schemas := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
+	var all []outputschema.Contract
+	for cmd := range schemas {
+		entries, err := schemas.contracts(cmd)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, entries...)
+	}
+	slices.SortFunc(all, func(a, b outputschema.Contract) int {
+		return strings.Compare(a.Path(), b.Path())
+	})
+	return all, nil
+}
+
+func (s schemaRegistry) lookup(cmd *cobra.Command, args []string) (outputschema.Contract, error) {
+	var mode string
+	if selectMode := s[cmd].selectMode; selectMode != nil {
+		var err error
+		if mode, err = selectMode(cmd, args); err != nil {
+			return outputschema.Contract{}, err
 		}
 	}
-	return outputschema.Contract{}, errz.Errorf("no JSON Schema for sq %s (mode %q)", command, mode)
-}
-
-// Each command tree owns its selectors. A nil selector means the command
-// always produces the same shape of JSON.
-type schemaSelectors map[*cobra.Command]func(*cobra.Command, []string) (string, error)
-
-func (s schemaSelectors) add(cmd *cobra.Command, selectMode func(*cobra.Command, []string) (string, error)) {
-	cmd.Flags().Bool(flag.JSONSchema, false, flag.JSONSchemaUsage)
-	s[cmd] = selectMode
+	entries, err := s.contracts(cmd)
+	if err != nil {
+		return outputschema.Contract{}, err
+	}
+	for _, entry := range entries {
+		if entry.Mode == mode {
+			return entry, nil
+		}
+	}
+	return outputschema.Contract{}, errz.Errorf("no JSON Schema for %s (mode %q)", cmd.CommandPath(), mode)
 }
 
 // tryJSONSchema must run before newRun: even loading config can upgrade it.
@@ -60,7 +121,7 @@ func tryJSONSchema(stdout, stderr io.Writer, args []string) (handled bool, err e
 		return false, nil
 	}
 
-	root, selectors := newCommandTree(&run.Run{Out: stdout, ErrOut: stderr})
+	root, schemas := newCommandTree(&run.Run{Out: stdout, ErrOut: stderr})
 	var cmd *cobra.Command
 	defer func() {
 		if err != nil {
@@ -84,12 +145,12 @@ func tryJSONSchema(stdout, stderr io.Writer, args []string) (handled bool, err e
 	if cmdFlagIsSetTrue(cmd, flag.Help) {
 		return true, errz.Err(cmd.Help())
 	}
-	return true, selectors.write(cmd)
+	return true, schemas.write(cmd)
 }
 
 // write uses the command's validation rules without running its hooks.
 // In particular, preRun would open input files and truncate --output.
-func (s schemaSelectors) write(cmd *cobra.Command) error {
+func (s schemaRegistry) write(cmd *cobra.Command) error {
 	args := cmd.Flags().Args()
 	if err := cmd.ValidateArgs(args); err != nil {
 		return errz.Err(err)
@@ -104,19 +165,7 @@ func (s schemaSelectors) write(cmd *cobra.Command) error {
 		return err
 	}
 
-	selectMode, ok := s[cmd]
-	if !ok {
-		return errz.Errorf("no JSON Schema registered for %s", cmd.CommandPath())
-	}
-	var mode string
-	if selectMode != nil {
-		var err error
-		if mode, err = selectMode(cmd, args); err != nil {
-			return err
-		}
-	}
-	command := strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()+" ")
-	entry, err := lookupOutputContract(command, mode)
+	entry, err := s.lookup(cmd, args)
 	if err != nil {
 		return err
 	}

@@ -19,8 +19,7 @@ func TestJSONSchemaInspectExamples(t *testing.T) {
 	// Preserve the writer's field order, including the overview projection.
 	for _, mode := range []string{"source", "overview", "table"} {
 		t.Run(mode, func(t *testing.T) {
-			c, err := lookupOutputContract("inspect", mode)
-			require.NoError(t, err)
+			c := inspectContract(t, mode)
 			data, err := c.Schema("dev", io.Discard)
 			require.NoError(t, err)
 			var doc struct{ Examples []json.RawMessage }
@@ -47,8 +46,7 @@ func TestJSONSchemaModelExamples(t *testing.T) {
 	// One model can be a definition in one command and a root in another.
 	// Attaching a root example must not copy that entire table into $defs.
 	for _, mode := range []string{"source", "table"} {
-		c, err := lookupOutputContract("inspect", mode)
-		require.NoError(t, err)
+		c := inspectContract(t, mode)
 		data, err := c.Schema("dev", io.Discard)
 		require.NoError(t, err)
 		var doc struct {
@@ -68,19 +66,18 @@ func TestJSONSchemaModelExamples(t *testing.T) {
 }
 
 func TestJSONSchemaInvalidExamples(t *testing.T) {
-	c, err := lookupOutputContract("inspect", "overview")
-	require.NoError(t, err)
+	c := inspectContract(t, "overview")
 	c.Root = c.Root.WithPropertyExamples(outputschema.PropertyExamples{"tables": {[]metadata.Table{}}})
-	_, err = c.Schema("dev", io.Discard)
+	_, err := c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, `unknown example property "tables"`)
 
 	c.Root = c.Root.WithPropertyExamples(outputschema.PropertyExamples{"handle": {}})
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "empty examples")
 
-	c.Root = c.Root.WithPropertyExamples(nil).WithMetadataExample(func(output.MetadataWriter) error {
+	c.Root = c.Root.WithPropertyExamples(nil).WithExamples(metadataExample(func(output.MetadataWriter) error {
 		return errz.New("cannot write example")
-	})
+	}))
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "cannot write example")
 }

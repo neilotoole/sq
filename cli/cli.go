@@ -205,8 +205,8 @@ func commandArgs(root *cobra.Command, args []string) ([]string, error) {
 var cobraMu sync.Mutex
 
 // newCommandTree builds sq's command tree, returning
-// the root cobra command and its schema selectors.
-func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaSelectors) {
+// the root Cobra command and its schema registry.
+func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaRegistry) {
 	cobraMu.Lock()
 	defer cobraMu.Unlock()
 
@@ -237,7 +237,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaSelector
 	addCmd(ru, rootCmd, newMoveCmd())
 	addCmd(ru, rootCmd, newRemoveCmd())
 
-	schemas = make(schemaSelectors)
+	schemas = make(schemaRegistry)
 	addCmd(ru, rootCmd, newInspectCmd(schemas))
 	addCmd(ru, rootCmd, newPingCmd())
 	addCmd(ru, rootCmd, newSQLCmd())

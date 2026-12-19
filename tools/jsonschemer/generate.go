@@ -23,7 +23,11 @@ type catalog struct { //nolint:govet // Catalog field order.
 func generate(rev string, warnings io.Writer) (collection, error) {
 	c := collection{revisionFile: []byte(rev + "\n")}
 	cat := catalog{Schema: "https://www.schemastore.org/schema-catalog.json", Version: 1}
-	for _, entry := range cli.OutputContracts() {
+	contracts, discoveryErr := cli.OutputContracts()
+	if discoveryErr != nil {
+		return nil, discoveryErr
+	}
+	for _, entry := range contracts {
 		path := entry.Path()
 		if _, exists := c[path]; exists {
 			return nil, errz.Errorf("duplicate schema path %s", path)
