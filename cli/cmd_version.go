@@ -30,13 +30,13 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
   # Verbose output
   $ sq version -v
   sq v0.56.2
-  Version:         v0.56.2
-  Commit:          #4e176716
-  Timestamp:       2023-06-21T11:39:39Z
-  Latest version:  v0.57.0
-  Schema revision: rev1
-  Schema catalog:  https://sq.io/jsonschema/rev1/schemacatalog.json
-  Host:            darwin arm64 | Darwin 22.5.0 | macOS 13.4
+  Version:               v0.56.2
+  Commit:                #4e176716
+  Timestamp:             2023-06-21T11:39:39Z
+  Latest version:        v0.57.0
+  JSON Schema revision:  rev1
+  JSON Schema catalog:   https://sq.io/jsonschema/rev1/schemacatalog.json
+  Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
   [...]
 
   # JSON output

@@ -16,13 +16,12 @@ even when empty, and that `comment` may be absent.
 
 ## Match the schemas to your version of `sq`
 
-Run `sq version --verbose` and compare **Schema revision** with the contents of
+Run `sq version --verbose` and compare **JSON Schema revision** with the contents of
 [`REVISION`](REVISION). For scripts, `sq version --json` provides the same information
 in `jsonschema.revision` and the catalog URL in `jsonschema.catalog`.
 
-Several releases of `sq` can share a schema revision. Published revisions such as `rev1`
-are immutable, so you can pin a revision in a script. A `dev` collection can change
-between builds. For a development build, use the files from the same checkout.
+Several releases of `sq` can share a JSON Schema revision. Published revisions such as
+`rev1` are immutable, so you can safely pin a revision in a script.
 
 To get a matching copy, download `sq-jsonschema.tar` and `checksums.txt` from the
 [`sq` release](https://github.com/neilotoole/sq/releases) you installed. Compare the

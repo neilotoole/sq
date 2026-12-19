@@ -31,7 +31,7 @@ func TestCmdVersion(t *testing.T) {
 	require.NoError(t, err)
 	text := tr.Out.String()
 	require.Contains(t, text, bi.Version)
-	require.NotContains(t, text, "Schema catalog")
+	require.NotContains(t, text, "JSON Schema")
 
 	tr = testrun.New(ctx, t, nil)
 	err = tr.Exec("version", "--text", "--verbose")
@@ -45,7 +45,7 @@ func TestCmdVersion(t *testing.T) {
 		require.Contains(t, text, bi.JSONSchema.Catalog)
 	}
 	checkStringsFn(text)
-	require.Regexp(t, `(?s)Version:.*Latest version:.*Schema revision:.*Schema catalog:.*Host:`, text)
+	require.Regexp(t, `(?s)Version:.*Latest version:.*JSON Schema revision:.*JSON Schema catalog:.*Host:`, text)
 
 	// --json
 	tr = testrun.New(ctx, t, nil)
