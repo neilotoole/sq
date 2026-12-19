@@ -60,8 +60,8 @@ func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 
 // DBProperties implements output.MetadataWriter.
 func (w *mdWriter) DBProperties(props map[string]any) error {
-	if len(props) == 0 {
-		return nil
+	if props == nil {
+		props = map[string]any{}
 	}
 
 	return writeYAML(w.out, w.yp, props)
@@ -69,10 +69,6 @@ func (w *mdWriter) DBProperties(props map[string]any) error {
 
 // Catalogs implements output.MetadataWriter.
 func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
-	if len(catalogs) == 0 {
-		return nil
-	}
-
 	type cat struct { //nolint:govet // field alignment
 		Name   string `yaml:"catalog"`
 		Active *bool  `yaml:"active,omitempty"`
@@ -90,10 +86,6 @@ func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
 
 // Schemata implements output.MetadataWriter.
 func (w *mdWriter) Schemata(currentSchema string, schemas []*metadata.Schema) error {
-	if len(schemas) == 0 {
-		return nil
-	}
-
 	// We wrap each schema in a struct that has an "active" field,
 	// because we need to show the current schema in the output.
 	type wrapper struct { //nolint:govet // field alignment
