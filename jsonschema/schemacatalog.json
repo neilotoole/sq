@@ -6,6 +6,36 @@
       "name": "sq driver ls",
       "description": "Drivers available to sq.",
       "url": "https://sq.io/jsonschema/dev/cmd/driver/ls.schema.json"
+    },
+    {
+      "name": "sq inspect catalogs",
+      "description": "Catalogs available to a source.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect--catalogs.schema.json"
+    },
+    {
+      "name": "sq inspect dbprops",
+      "description": "Driver-specific database properties.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect--dbprops.schema.json"
+    },
+    {
+      "name": "sq inspect overview",
+      "description": "Source metadata without table details.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect--overview.schema.json"
+    },
+    {
+      "name": "sq inspect schemata",
+      "description": "Schemas in the active catalog.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect--schemata.schema.json"
+    },
+    {
+      "name": "sq inspect source",
+      "description": "Source metadata including tables and views.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect--source.schema.json"
+    },
+    {
+      "name": "sq inspect table",
+      "description": "Table or view metadata.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect--table.schema.json"
     }
   ]
 }

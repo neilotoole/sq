@@ -3,15 +3,22 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
+	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -34,6 +41,94 @@ func TestJSONSchema(t *testing.T) {
 			validateOutput(t, bin, "driver/ls", tr.Out.Bytes())
 		}
 	})
+	for _, h := range append(sakila.AllHandles(), sakila.CSVActor, sakila.TSVActor) {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+			table := "actor"
+			if h == sakila.CSVActor || h == sakila.TSVActor {
+				table = source.MonotableName
+			}
+			for _, mode := range []string{"source", "table", "overview", "dbprops", "catalogs", "schemata"} {
+				t.Run(mode, func(t *testing.T) {
+					target := h
+					if mode == "table" {
+						target += "." + table
+					}
+					args := []string{"inspect", target, "-M", "--json", "--verbose=false"}
+					if mode != "table" && mode != "source" {
+						args = append(args, "--"+mode)
+					}
+					tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+					err := tr.Exec(args...)
+					withoutCatalogs := []string{sakila.SL3, sakila.RQ, sakila.Ora, sakila.CSVActor, sakila.TSVActor, sakila.XLSX}
+					if mode == "catalogs" && slices.Contains(withoutCatalogs, h) {
+						require.ErrorContains(t, err, "catalog")
+						return
+					}
+					require.NoError(t, err)
+					validateOutput(t, bin, "inspect--"+mode, tr.Out.Bytes())
+					if mode == "overview" || mode == "source" {
+						var fields map[string]any
+						require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &fields))
+						require.NotContains(t, fields, "db_properties")
+					}
+				})
+			}
+			if h == sakila.SL3 {
+				tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+				require.NoError(t, tr.Exec("inspect", h, "-M", "--format", "json", "--compact", "--verbose"))
+				require.Contains(t, tr.Out.String(), `"db_properties"`)
+				validateOutput(t, bin, "inspect--source", tr.Out.Bytes())
+			}
+		})
+	}
+	t.Run("empty-properties", func(t *testing.T) {
+		th := testh.New(t)
+		src := source.Source{Handle: "@empty", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "empty.db")}
+		_, err := th.OpenDB(&src).ExecContext(th.Context, "CREATE TABLE pragma_pragma_list(name)")
+		require.NoError(t, err)
+		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
+		require.NoError(t, tr.Exec("inspect", src.Handle, "--dbprops", "-jM"))
+		require.JSONEq(t, "{}", tr.Out.String())
+		validateOutput(t, bin, "inspect--dbprops", tr.Out.Bytes())
+	})
+	t.Run("zero-columns", func(t *testing.T) { checkZeroColumns(t, bin) })
+}
+
+func checkZeroColumns(t *testing.T, bin string) {
+	t.Helper()
+	th, src, _, _, db := testh.NewWith(t, sakila.Pg)
+	name := stringz.UniqTableName("empty_table")
+	_, err := db.ExecContext(th.Context, "CREATE TABLE "+name+" ()")
+	require.NoError(t, err)
+	defer func() {
+		_, dropErr := db.ExecContext(th.Context, "DROP TABLE "+name)
+		require.NoError(t, dropErr)
+	}()
+	for _, mode := range []string{"source", "table"} {
+		tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+		target := src.Handle
+		if mode == "table" {
+			target += "." + name
+		}
+		require.NoError(t, tr.Exec("inspect", target, "-jM"))
+		validateOutput(t, bin, "inspect--"+mode, tr.Out.Bytes())
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &doc))
+		if mode == "source" {
+			tables := doc["tables"].([]any)
+			doc = nil
+			for _, item := range tables {
+				if item.(map[string]any)["name"] == name {
+					doc = item.(map[string]any)
+					break
+				}
+			}
+		}
+		require.Contains(t, doc, "columns")
+		require.Nil(t, doc["columns"])
+	}
 }
 
 func validateOutput(t *testing.T, bin, name string, data []byte) {

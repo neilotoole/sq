@@ -42,7 +42,18 @@ const (
 
 	// Time indicates a time-only kind.
 	Time
+
+	kindCount = iota
 )
+
+// All returns every kind in declaration order, including Unknown and Null.
+func All() []Kind {
+	kinds := make([]Kind, kindCount)
+	for i := range kinds {
+		kinds[i] = Kind(i)
+	}
+	return kinds
+}
 
 // Kind models a generic data kind, which ultimately maps
 // to some more specific implementation data type,

@@ -12,6 +12,16 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+func TestAll(t *testing.T) {
+	kinds := kind.All()
+	require.Equal(t, kind.Unknown, kinds[0])
+	for i, k := range kinds {
+		require.Equal(t, kind.Kind(i), k)
+	}
+	kinds[0] = kind.Text
+	require.Equal(t, kind.Unknown, kind.All()[0])
+}
+
 func TestKind(t *testing.T) {
 	testCases := map[kind.Kind]string{
 		kind.Unknown:  "unknown",

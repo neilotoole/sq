@@ -1,0 +1,30 @@
+{
+  "$defs": {
+    "catalogListing": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "const": true,
+          "description": "True for the current catalog.",
+          "type": "boolean"
+        },
+        "catalog": {
+          "description": "Catalog name.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "catalog"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://sq.io/jsonschema/dev/cmd/inspect--catalogs.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Catalogs available to a source.",
+  "items": {
+    "$ref": "#/$defs/catalogListing"
+  },
+  "title": "sq inspect catalogs",
+  "type": "array"
+}

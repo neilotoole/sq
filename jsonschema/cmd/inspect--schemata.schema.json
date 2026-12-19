@@ -1,0 +1,39 @@
+{
+  "$defs": {
+    "schemaListing": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "const": true,
+          "description": "True for the current schema.",
+          "type": "boolean"
+        },
+        "catalog": {
+          "description": "catalog is the catalog name, such as \"sakila\".",
+          "type": "string"
+        },
+        "owner": {
+          "description": "owner is the schema owner, such as \"alice\".",
+          "type": "string"
+        },
+        "schema": {
+          "description": "schema is the schema name, such as \"public\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "catalog"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://sq.io/jsonschema/dev/cmd/inspect--schemata.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Schemas in the active catalog.",
+  "items": {
+    "$ref": "#/$defs/schemaListing"
+  },
+  "title": "sq inspect schemata",
+  "type": "array"
+}

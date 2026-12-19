@@ -33,14 +33,14 @@ type entryPoint struct { //nolint:govet // Keep paths and titles together.
 }
 
 func entries() []entryPoint {
-	return []entryPoint{
+	return append([]entryPoint{
 		{"driver/ls", "sq driver ls", "Drivers available to sq.", []driver.Metadata{}},
-	}
+	}, inspectEntries()...)
 }
 
 func reflector(root string, warnings io.Writer) (*jsonschema.Reflector, error) {
 	r := &jsonschema.Reflector{Anonymous: true, ExpandedStruct: true}
-	for _, dir := range []string{"libsq/driver"} {
+	for _, dir := range []string{"libsq/driver", "libsq/source/metadata", "libsq/core/sqlz"} {
 		if err := r.AddGoComments("", filepath.Join(root, dir), jsonschema.WithFullComment()); err != nil {
 			return nil, errz.Err(err)
 		}
@@ -58,7 +58,7 @@ func reflector(root string, warnings io.Writer) (*jsonschema.Reflector, error) {
 		first, _, _ := strings.Cut(comments[key], "\n\n")
 		words := strings.Fields(first)
 		if len(words) == 0 {
-			if t.PkgPath() != "" {
+			if strings.HasPrefix(t.PkgPath(), modulePath+"/libsq/") {
 				fmt.Fprintf(warnings, "missing description: %s\n", key)
 			}
 			return ""
@@ -82,6 +82,9 @@ func generate(root, rev string, warnings io.Writer) (collection, error) {
 		path := "cmd/" + entry.path + ".schema.json"
 		id := baseURL + rev + "/" + path
 		s := r.Reflect(entry.value)
+		if err = adjustInspect(entry.path, s); err != nil {
+			return nil, err
+		}
 		s.Title, s.Description, s.ID = entry.title, entry.description, jsonschema.ID(id)
 		var data []byte
 		data, err = json.Marshal(s)
