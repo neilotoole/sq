@@ -2,8 +2,10 @@ package output_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"testing"
 
+	yaml "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -38,5 +40,52 @@ func TestEmptyMetadata(t *testing.T) {
 				require.Equal(t, tc.want, string(bytes.TrimSpace(buf.Bytes())))
 			})
 		}
+	}
+}
+
+func TestMetadataArrays(t *testing.T) {
+	for _, format := range []string{"json", "yaml"} {
+		t.Run(format, func(t *testing.T) {
+			var buf bytes.Buffer
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			w := jsonw.NewMetadataWriter(&buf, pr)
+			decode := json.Unmarshal
+			if format == "yaml" {
+				w = yamlw.NewMetadataWriter(&buf, pr)
+				decode = yaml.Unmarshal
+			}
+			read := func() map[string]any {
+				t.Helper()
+				var doc map[string]any
+				require.NoError(t, decode(buf.Bytes(), &doc))
+				buf.Reset()
+				return doc
+			}
+			for _, tables := range [][]*metadata.Table{nil, {}} {
+				require.NoError(t, w.SourceMetadata(&metadata.Source{Tables: tables}, true))
+				require.Equal(t, []any{}, read()["tables"])
+			}
+			first := &metadata.Table{Name: "a"}
+			second := &metadata.Table{Name: "b", Columns: []*metadata.Column{}}
+			src := &metadata.Source{Tables: []*metadata.Table{first, second}}
+			for _, table := range src.Tables {
+				require.NoError(t, w.TableMetadata(table))
+				require.Equal(t, []any{}, read()["columns"])
+			}
+			require.NoError(t, w.SourceMetadata(src, true))
+			got := read()["tables"].([]any)
+			require.Len(t, got, 2)
+			for _, item := range got {
+				require.Equal(t, []any{}, item.(map[string]any)["columns"])
+			}
+			require.Same(t, first, src.Tables[0])
+			require.Nil(t, first.Columns)
+			require.NoError(t, w.SourceMetadata(src, false))
+			overview := read()
+			for _, key := range []string{"tables", "table_count", "view_count"} {
+				require.NotContains(t, overview, key)
+			}
+		})
 	}
 }

@@ -26,11 +26,10 @@ type Source struct { //nolint:govet // field alignment
 	Name string `json:"name" yaml:"name"`
 
 	// FQName is the full name of the data source, typically
-	// including catalog/schema etc. For example, "sakila.public"
+	// including the catalog and schema, such as "sakila.public".
 	FQName string `json:"name_fq" yaml:"name_fq"`
 
-	// Schema is the schema name, for example "public".
-	// This may be empty for some sources.
+	// Schema is the schema name, such as "public". Omitted when unavailable.
 	Schema string `json:"schema,omitempty" yaml:"schema,omitempty"`
 
 	// Catalog is the catalog name, for example "sakila".
@@ -39,8 +38,8 @@ type Source struct { //nolint:govet // field alignment
 	// Driver is the source driver type.
 	Driver drivertype.Type `json:"driver" yaml:"driver"`
 
-	// DBDriver is the type of the underlying DB driver.
-	// This is the same value as Driver for SQL database types.
+	// DBDriver identifies the underlying database driver. For SQL sources this
+	// usually matches the source driver.
 	DBDriver drivertype.Type `json:"db_driver" yaml:"db_driver"`
 
 	// DBProduct is the DB product string, such as "PostgreSQL 9.6.17 on x86_64-pc-linux-gnu".
@@ -49,9 +48,8 @@ type Source struct { //nolint:govet // field alignment
 	// DBVersion is the DB version.
 	DBVersion string `json:"db_version" yaml:"db_version"`
 
-	// DBSemver is the canonical semver form of DBVersion (e.g. "v8.0.36"), when
-	// derivable. It is omitted when DBVersion is not semver-parseable (e.g. an
-	// Oracle version banner). Derived via the driver's parseSemver(DBVersion).
+	// DBSemver is the database version in semantic version form, such as
+	// "v8.0.36". Omitted when the version cannot be parsed.
 	DBSemver string `json:"db_semver,omitempty" yaml:"db_semver,omitempty"`
 
 	// User is the username, if applicable.
@@ -72,7 +70,7 @@ type Source struct { //nolint:govet // field alignment
 	// ViewCount is the count of views.
 	ViewCount int64 `json:"view_count" yaml:"view_count"`
 
-	// Tables is the metadata for each table/view in the source.
+	// Tables lists the tables and views in the source. An empty source yields an empty array.
 	Tables []*Table `json:"tables" yaml:"tables"`
 
 	// DBProperties are name-value pairs from the DB.
@@ -223,39 +221,35 @@ type Table struct { //nolint:govet // field alignment
 	// Name is the table name, such as "actor".
 	Name string `json:"name" yaml:"name"`
 
-	// FQName is the fully-qualified name, such as "sakila.public.actor"
+	// FQName is the fully-qualified name, such as "sakila.public.actor".
 	FQName string `json:"name_fq,omitempty" yaml:"name_fq,omitempty"`
 
-	// TableType identifies a table, view, virtual table or materialized view. The value
-	// is driver-independent. See DBTableType for the driver-dependent
-	// value.
+	// TableType identifies a table, view, virtual table or materialized view
+	// using a driver-independent name.
 	TableType string `json:"table_type,omitempty" yaml:"table_type,omitempty"`
 
-	// DBTableType indicates if this is a table or view, etc.
-	// The value is driver-dependent, e.g. "BASE TABLE" or "VIEW" for postgres.
+	// DBTableType is the database-specific table type, such as "BASE TABLE" or "VIEW".
 	DBTableType string `json:"table_type_db,omitempty" yaml:"table_type_db,omitempty"`
 
-	// ViewDefinition is the raw/reconstructed view DDL; opaque and not
-	// comparable across engines. Empty for tables.
+	// ViewDefinition is the original or reconstructed view definition in the
+	// database dialect. Omitted for tables or when unavailable.
 	ViewDefinition string `json:"view_definition,omitempty" yaml:"view_definition,omitempty"`
 
-	// RowCount is the number of rows in the table.
+	// RowCount is the number of rows. Database statistics may provide an
+	// approximate or stale count. A zero may also mean the count is unavailable.
 	RowCount int64 `json:"row_count" yaml:"row_count"`
 
 	// Size is the physical size of the table in bytes. Omitted if unavailable.
 	Size *int64 `json:"size,omitempty" yaml:"size,omitempty"`
 
-	// Comment is the comment for the table. Typically empty.
+	// Comment is the table comment. Omitted when empty.
 	Comment string `json:"comment,omitempty" yaml:"comment,omitempty"`
 
-	// Columns holds the metadata for the table's columns.
+	// Columns lists the columns in order. A zero-column table yields an empty array.
 	Columns []*Column `json:"columns" yaml:"columns"`
 
-	// FK groups the foreign-key relationships for this table: outgoing
-	// constraints declared on it, and incoming constraints declared on
-	// other tables that reference it. Omitted for sources that don't
-	// support foreign keys or tables with no FK relationships in
-	// either direction.
+	// FK groups outgoing and incoming foreign keys. A self-referencing key
+	// appears in both directions. Omitted when no relationships are reported.
 	FK *FKGroup `json:"fk,omitempty" yaml:"fk,omitempty"`
 
 	// UniqueConstraints lists the declared unique constraints in column order.
@@ -473,11 +467,8 @@ type FKGroup struct {
 	// table (constraints whose referencing side is this table).
 	Outgoing []*ForeignKey `json:"outgoing,omitempty" yaml:"outgoing,omitempty"`
 
-	// Incoming are the foreign-key constraints declared on other
-	// tables whose referenced side is the owning table.
-	//
-	// Derived cross-table by [LinkForeignKeys] for source-level inspect, or
-	// loaded directly by per-table inspect.
+	// Incoming lists constraints that reference this table, including any
+	// self-referencing foreign keys.
 	Incoming []*ForeignKey `json:"incoming,omitempty" yaml:"incoming,omitempty"`
 }
 
@@ -520,7 +511,7 @@ func (g *FKGroup) Clone() *FKGroup {
 	return c
 }
 
-// ForeignKey models a single foreign-key constraint between two tables.
+// ForeignKey describes a foreign-key constraint, which may reference its own table.
 //
 // Constraints are populated by the driver from the perspective of the
 // referencing table (as [Table.FK].Outgoing); the corresponding
@@ -530,43 +521,38 @@ func (g *FKGroup) Clone() *FKGroup {
 // Composite foreign keys are represented by populating Columns and
 // RefColumns with multiple entries in matching positional order.
 type ForeignKey struct { //nolint:govet // field alignment
-	// Name is the constraint name as reported by the source, such as
-	// "fk_film_language". May be empty for sources that don't expose
-	// a constraint name (e.g. some SQLite tables).
+	// Name is the constraint name, such as "fk_film_language". Omitted when
+	// the source does not report a name.
 	Name string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// Table is the unqualified name of the table declaring the constraint.
 	Table string `json:"table" yaml:"table"`
 
-	// Columns are the column names on the referencing table, in
-	// positional order. For composite keys, the order must match
-	// RefColumns.
+	// Columns lists the referencing column names in key order. Each position
+	// corresponds to the same position in the referenced column list.
 	Columns []string `json:"columns" yaml:"columns"`
 
-	// RefCatalog is the catalog of the referenced table, if known.
-	// Empty when the reference is in the same catalog or the source
-	// doesn't expose catalogs.
+	// RefCatalog is the catalog of the referenced table. Omitted when the source
+	// does not report a catalog qualifier.
 	RefCatalog string `json:"ref_catalog,omitempty" yaml:"ref_catalog,omitempty"`
 
-	// RefSchema is the schema of the referenced table, if known.
-	// Empty when the reference is in the same schema or the source
-	// doesn't expose schemas.
+	// RefSchema is the schema of the referenced table. Omitted when the source
+	// does not report a schema qualifier.
 	RefSchema string `json:"ref_schema,omitempty" yaml:"ref_schema,omitempty"`
 
 	// RefTable is the name of the referenced table.
 	RefTable string `json:"ref_table" yaml:"ref_table"`
 
-	// RefColumns are the column names on the referenced table, in
-	// positional order corresponding to Columns.
+	// RefColumns lists the referenced column names in the same order as
+	// the corresponding referencing columns.
 	RefColumns []string `json:"ref_columns" yaml:"ref_columns"`
 
-	// OnDelete is the referential action on DELETE, such as
-	// "NO ACTION", "CASCADE", "SET NULL", or "RESTRICT". Empty
-	// when not reported by the source.
+	// OnDelete is the referential action on DELETE, such as "CASCADE" or
+	// "SET NULL". Omitted when the source does not report it.
 	OnDelete string `json:"on_delete,omitempty" yaml:"on_delete,omitempty"`
 
-	// OnUpdate is the referential action on UPDATE. Empty when
-	// not reported by the source.
+	// OnUpdate is the referential action on UPDATE. Omitted when the source
+	// does not report it.
 	OnUpdate string `json:"on_update,omitempty" yaml:"on_update,omitempty"`
 }
 
@@ -607,9 +593,8 @@ func (fk *ForeignKey) String() string {
 // Composite unique constraints are returned as a single
 // UniqueConstraint with Columns ordered as declared.
 type UniqueConstraint struct {
-	// Name is the constraint name as reported by the source, such as
-	// "address_postal_code_key". May be empty when the source doesn't
-	// expose a user-visible constraint name (some SQLite cases).
+	// Name is the constraint name, such as "address_postal_code_key". Omitted
+	// when the source does not report a name.
 	Name string `json:"name,omitempty" yaml:"name,omitempty"`
 
 	// Table is the bare name of the owning table.
@@ -670,16 +655,17 @@ type Trigger struct { //nolint:govet // field alignment
 	Name string `json:"name" yaml:"name"`
 	// Table is the owning table name.
 	Table string `json:"table" yaml:"table"`
-	// Timing is BEFORE | AFTER | INSTEAD OF; empty if unknown.
+	// Timing indicates when the trigger fires (BEFORE, AFTER or INSTEAD OF).
+	// Omitted when unknown.
 	Timing string `json:"timing,omitempty" yaml:"timing,omitempty"`
-	// Events are the firing events (INSERT, UPDATE, DELETE); a single
-	// trigger may fire on several (pg/oracle/sqlite).
+	// Events lists the operations that fire the trigger, such as INSERT,
+	// UPDATE or DELETE.
 	Events []string `json:"events,omitempty" yaml:"events,omitempty"`
 	// Enabled is omitted where the engine has no enabled/disabled concept
 	// (MySQL, SQLite).
 	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
-	// Definition is the raw/reconstructed trigger DDL; opaque and not
-	// comparable across engines.
+	// Definition is the original or reconstructed trigger definition in the
+	// database dialect.
 	Definition string `json:"definition,omitempty" yaml:"definition,omitempty"`
 }
 
@@ -715,29 +701,19 @@ type Index struct { //nolint:govet // field alignment
 	// Table is the bare name of the owning table.
 	Table string `json:"table" yaml:"table"`
 
-	// Columns holds one entry per index key position, in key order. A
-	// plain-column key is its column name; a functional or expression
-	// key (e.g. lower(b)) is represented by the empty string "". Thus
-	// len(Columns) equals the index's true key count, and the position
-	// of an expression key is preserved. An index whose key positions
-	// are all expressions is omitted from reported metadata entirely.
-	// INCLUDE / covering columns are not key positions and do not
-	// appear here.
-	//
-	// See [AllExpressionKeys].
+	// Columns lists index keys in order. An empty string marks the position
+	// of an expression key. Indexes containing only expressions are omitted.
+	// Included columns that are not keys do not appear here.
 	Columns []string `json:"columns" yaml:"columns"`
 
-	// Unique reports whether the index enforces uniqueness on Columns.
-	// True for primary-key and unique-constraint backing indexes as
-	// well as for any user-declared UNIQUE INDEX.
+	// Unique reports whether the index enforces uniqueness of its keys.
 	Unique bool `json:"unique" yaml:"unique"`
 
 	// Primary reports whether the index backs this table's primary key.
 	Primary bool `json:"primary,omitempty" yaml:"primary,omitempty"`
 
-	// Type is the driver-specific access-method name, such as "BTREE",
-	// "HASH", "GIN", or "NONCLUSTERED". Empty when the source doesn't
-	// report it.
+	// Type is the driver-specific access method, such as "BTREE", "HASH",
+	// "GIN" or "NONCLUSTERED". Omitted when unavailable.
 	Type string `json:"type,omitempty" yaml:"type,omitempty"`
 }
 

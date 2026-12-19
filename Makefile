@@ -64,12 +64,13 @@ install: ## Build and install sq into the Go bin dir (GOBIN/GOPATH/bin).
 # ---- Dependencies & clone setup -------------------------------------------
 
 .PHONY: deps
-deps: ## Install dev dependencies: bun packages (dprint, biome) + Go modules.
+deps: ## Install dev dependencies: bun packages (dprint, biome, JSON Schema) + Go modules.
 	@# bun provides the formatting/lint tooling used by fmt, lint, and the site.
 	@bun install --frozen-lockfile
 	@# Pre-fetch Go module deps; go build/test would fetch them lazily otherwise.
 	@go mod download
 	@cd tools/jsonschemer && go mod download
+	@cd tools/vacuum && go mod download
 
 .PHONY: init
 init: deps ## One-time clone setup: install deps and activate the git hooks.
@@ -98,6 +99,14 @@ jsonschemer-test: ## Test the schema tool in its own module.
 
 jsonschemer-lint: ## Check the schema tool and its module.
 	@bash scripts/lint-jsonschemer.sh
+
+.PHONY: jsonschema-lint jsonschema-test
+jsonschema-lint: deps ## Lint command schemas with Vacuum and Sourcemeta.
+	@bash scripts/lint-jsonschema.sh
+
+jsonschema-test: deps ## Run uncached schema and CLI tests with both validators.
+	@cd tools/jsonschemer && SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 ./...
+	@SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 -tags "$(BUILD_TAGS)" -run '^TestJSONSchema$$' ./cli
 
 .PHONY: jsonschema-release jsonschema-release-verify release-verify
 jsonschema-release: ## Prepare a candidate with VERSION=vX.Y.Z and optional SUPERSEDE.
@@ -143,13 +152,13 @@ fmt-check: ## Check dprint formatting repo-wide (read-only; does not modify file
 	@bunx dprint check --list-different
 
 .PHONY: lint
-lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
+lint: jsonschema-lint ## Run schema lint, golangci-lint, shellcheck, dprint check and biome.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint version
 	@# Validate .golangci.yml against the schema, as golangci-lint-action does in
 	@# CI. `run` accepts some values that `config verify` rejects.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint config verify
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
-	@shellcheck scripts/jsonschema-release.sh scripts/release-verify.sh scripts/lint-jsonschemer.sh ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh
+	@shellcheck scripts/lint-jsonschema.sh scripts/jsonschema-release.sh scripts/release-verify.sh scripts/lint-jsonschemer.sh ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).

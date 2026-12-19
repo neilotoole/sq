@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -28,7 +29,7 @@ func (w *mdWriter) DriverMetadata(md []driver.Metadata) error {
 
 // TableMetadata implements output.MetadataWriter.
 func (w *mdWriter) TableMetadata(md *metadata.Table) error {
-	return writeJSON(w.out, w.pr, md)
+	return writeJSON(w.out, w.pr, commonw.TableWithColumns(md))
 }
 
 // SourceMetadata implements output.MetadataWriter.
@@ -39,6 +40,7 @@ func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 	}
 
 	if showSchema {
+		md2.Tables = commonw.TablesForOutput(md2.Tables)
 		return writeJSON(w.out, w.pr, &md2)
 	}
 

@@ -6,6 +6,7 @@ import (
 	yamlp "github.com/goccy/go-yaml/printer"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -33,7 +34,7 @@ func (w *mdWriter) DriverMetadata(md []driver.Metadata) error {
 
 // TableMetadata implements output.MetadataWriter.
 func (w *mdWriter) TableMetadata(md *metadata.Table) error {
-	return writeYAML(w.out, w.yp, md)
+	return writeYAML(w.out, w.yp, commonw.TableWithColumns(md))
 }
 
 // SourceMetadata implements output.MetadataWriter.
@@ -44,6 +45,7 @@ func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 	}
 
 	if showSchema {
+		md2.Tables = commonw.TablesForOutput(md2.Tables)
 		return writeYAML(w.out, w.yp, &md2)
 	}
 

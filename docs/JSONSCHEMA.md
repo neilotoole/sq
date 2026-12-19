@@ -20,8 +20,27 @@ For a new command, register the entry point in [generate.go](../tools/jsonscheme
 check every writer transformation and add acceptance cases. Test valid and invalid
 inputs. Keep driver-specific properties open. For metadata objects, name the allowed
 keys, including optional ones. Verify omissions, explicit zeros and nulls against
-serialized output. The first revision permits null tables on empty sources and
-null columns on zero-column Postgres tables.
+serialized output. The first revision requires `tables: []` for an empty source and
+`columns: []` for a zero-column table, including tables nested in source output.
+Empty database properties produce `{}`. Empty catalog and schema listings produce `[]`.
+The JSON and YAML writers apply all five rules to successful output.
+
+## Checking schemas
+
+`make jsonschema-lint` runs Vacuum and Sourcemeta offline after installing dependencies.
+This is part of `make lint`. The [lint script](../scripts/lint-jsonschema.sh) explains
+the rule exceptions. Keep the top-level examples exception until rev2 includes examples.
+
+Run `make jsonschema-test` to check the generator's fixtures and actual CLI output with
+both pb33f and Sourcemeta. Use `SQ_TEST_JSONSCHEMA_FULL=1` after `make deps` to enable
+the second validator for individual Go tests. For example, run the SQLite case with
+
+```sh
+SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 -run '^TestJSONSchema$/empty-source$' ./cli
+```
+
+The default Go tests use pb33f alone. The CLI suite skips under `-short`. The
+additional validator is a test dependency and ships with neither binary.
 
 ## Identity and discovery
 

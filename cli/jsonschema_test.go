@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/schematest"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -33,12 +34,13 @@ func TestJSONSchema(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)
 
+	v := outputValidator{bin, schematest.Sourcemeta(t, proj.Dir())}
 	t.Run("driver-ls", func(t *testing.T) {
 		for _, opts := range [][]string{nil, {"--verbose"}, {"--compact"}} {
 			tr := testrun.New(context.Background(), t, nil).Hush()
 			require.NoError(t, tr.Exec(append([]string{"driver", "ls", "--json", "-M"}, opts...)...))
 			require.NotContains(t, tr.Out.String(), `"read_only"`)
-			validateOutput(t, bin, "driver/ls", tr.Out.Bytes())
+			v.validate(t, "driver/ls", tr.Out.Bytes())
 		}
 	})
 	for _, h := range append(sakila.AllHandles(), sakila.CSVActor, sakila.TSVActor) {
@@ -67,7 +69,7 @@ func TestJSONSchema(t *testing.T) {
 						return
 					}
 					require.NoError(t, err)
-					validateOutput(t, bin, "inspect--"+mode, tr.Out.Bytes())
+					v.validate(t, "inspect--"+mode, tr.Out.Bytes())
 					if mode == "overview" || mode == "source" {
 						var fields map[string]any
 						require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &fields))
@@ -79,10 +81,22 @@ func TestJSONSchema(t *testing.T) {
 				tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 				require.NoError(t, tr.Exec("inspect", h, "-M", "--format", "json", "--compact", "--verbose"))
 				require.Contains(t, tr.Out.String(), `"db_properties"`)
-				validateOutput(t, bin, "inspect--source", tr.Out.Bytes())
+				v.validate(t, "inspect--source", tr.Out.Bytes())
 			}
 		})
 	}
+	t.Run("empty-source", func(t *testing.T) {
+		th := testh.New(t)
+		src := source.Source{Handle: "@empty", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "empty.db")}
+		_, err := th.OpenDB(&src).ExecContext(th.Context, "CREATE TABLE empty(x); DROP TABLE empty")
+		require.NoError(t, err)
+		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
+		require.NoError(t, tr.Exec("inspect", src.Handle, "-jM"))
+		var doc map[string]any
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &doc))
+		require.Equal(t, []any{}, doc["tables"])
+		v.validate(t, "inspect--source", tr.Out.Bytes())
+	})
 	t.Run("empty-properties", func(t *testing.T) {
 		th := testh.New(t)
 		src := source.Source{Handle: "@empty", Type: drivertype.SQLite, Location: "sqlite3://" + tu.TempFile(t, "empty.db")}
@@ -91,12 +105,12 @@ func TestJSONSchema(t *testing.T) {
 		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
 		require.NoError(t, tr.Exec("inspect", src.Handle, "--dbprops", "-jM"))
 		require.JSONEq(t, "{}", tr.Out.String())
-		validateOutput(t, bin, "inspect--dbprops", tr.Out.Bytes())
+		v.validate(t, "inspect--dbprops", tr.Out.Bytes())
 	})
-	t.Run("zero-columns", func(t *testing.T) { checkZeroColumns(t, bin) })
+	t.Run("zero-columns", func(t *testing.T) { checkZeroColumns(t, v) })
 }
 
-func checkZeroColumns(t *testing.T, bin string) {
+func checkZeroColumns(t *testing.T, v outputValidator) {
 	t.Helper()
 	th, src, _, _, db := testh.NewWith(t, sakila.Pg)
 	schema := stringz.UniqTableName("schema_test")
@@ -120,7 +134,7 @@ func checkZeroColumns(t *testing.T, bin string) {
 			target += "." + name
 		}
 		require.NoError(t, tr.Exec("inspect", target, "--src.schema", schema, "-jM"))
-		validateOutput(t, bin, "inspect--"+mode, tr.Out.Bytes())
+		v.validate(t, "inspect--"+mode, tr.Out.Bytes())
 		var doc map[string]any
 		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &doc))
 		if mode == "source" {
@@ -134,15 +148,21 @@ func checkZeroColumns(t *testing.T, bin string) {
 			}
 		}
 		require.Contains(t, doc, "columns")
-		require.Nil(t, doc["columns"])
+		require.Equal(t, []any{}, doc["columns"])
 	}
 }
 
-func validateOutput(t *testing.T, bin, name string, data []byte) {
+type outputValidator struct {
+	bin   string
+	check schematest.Check
+}
+
+func (v outputValidator) validate(t *testing.T, name string, data []byte) {
 	t.Helper()
 	path := filepath.Join(proj.Dir(), "jsonschema", "cmd", name+".schema.json")
-	cmd := exec.CommandContext(t.Context(), bin, "validate", path)
+	cmd := exec.CommandContext(t.Context(), v.bin, "validate", path)
 	cmd.Stdin = bytes.NewReader(data)
 	out, err := cmd.CombinedOutput()
+	v.check(t, path, data, true)
 	require.NoError(t, err, "%s: %s", name, out)
 }

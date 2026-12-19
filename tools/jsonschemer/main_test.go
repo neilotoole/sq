@@ -2,33 +2,75 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/invopop/jsonschema"
+	validator "github.com/pb33f/jsonschema/v6"
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/testh/schematest"
 )
+
+func checkInstance(t *testing.T, check schematest.Check, path string, data []byte, valid bool) {
+	t.Helper()
+	schema, err := os.ReadFile(path)
+	require.NoError(t, err)
+	err = validate(bytes.NewReader(schema), bytes.NewReader(data))
+	check(t, path, data, valid)
+	if valid {
+		require.NoError(t, err)
+	} else {
+		var invalid *validator.ValidationError
+		require.ErrorAs(t, err, &invalid, "%s", data)
+	}
+}
+
+func TestLargeInteger(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	check := schematest.Sourcemeta(t, root)
+	path := filepath.Join(t.TempDir(), "integer.schema.json")
+	const schema = `{"$schema":"https://json-schema.org/draft/2020-12/schema","const":9007199254740993}`
+	require.NoError(t, os.WriteFile(path, []byte(schema), 0o600))
+	checkInstance(t, check, path, []byte("9007199254740993"), true)
+	checkInstance(t, check, path, []byte("9007199254740992"), false)
+}
 
 func TestValidator(t *testing.T) {
 	for _, tc := range []struct {
 		schema, input string
-		valid         bool
 	}{
-		{`{"const":9007199254740993}`, "9007199254740993", true},
-		{`{"const":9007199254740993}`, "9007199254740992", false},
-		{"{}", "", false},
-		{"{}", "[] []", false},
-		{`{"$ref":"file:///tmp/schema.json"}`, "{}", false},
-		{`{"$ref":"https://example.invalid/external.json"}`, "{}", false},
+		{"{}", ""},
+		{"{}", "[] []"},
+		{`{"$ref":"file:///tmp/schema.json"}`, "{}"},
+		{`{"$ref":"https://example.invalid/external.json"}`, "{}"},
 	} {
 		err := validate(strings.NewReader(tc.schema), strings.NewReader(tc.input))
-		if tc.valid {
-			require.NoError(t, err)
-		} else {
-			require.Error(t, err)
-		}
+		require.Error(t, err)
+	}
+}
+
+type customString string
+
+func (customString) MarshalJSON() ([]byte, error) {
+	return json.Marshal("")
+}
+
+func TestOmissionExceptions(t *testing.T) {
+	type sample struct {
+		Text   *string      `json:"text,omitempty"`
+		Custom customString `json:"custom,omitempty"`
+	}
+	s := reflectOutput(&jsonschema.Reflector{ExpandedStruct: true}, sample{})
+	for _, name := range []string{"text", "custom"} {
+		prop, ok := s.Properties.Get(name)
+		require.True(t, ok)
+		require.Nil(t, prop.MinLength)
 	}
 }
 
@@ -45,20 +87,30 @@ func TestGenerate(t *testing.T) {
 	got, err := readCollection(dir)
 	require.NoError(t, err)
 	require.Equal(t, files, got)
-	schema, err := os.Open(filepath.Join("testdata", "schema-catalog.json"))
-	require.NoError(t, err)
-	defer schema.Close()
-	require.NoError(t, validate(schema, bytes.NewReader(files[catalogFile])))
+	check := schematest.Sourcemeta(t, root)
+	checkInstance(t, check, filepath.Join("testdata", "schema-catalog.json"), files[catalogFile], true)
+	var cat catalog
+	require.NoError(t, json.Unmarshal(files[catalogFile], &cat))
+	require.Len(t, cat.Schemas, len(entries()))
+	for i, entry := range entries() {
+		var schema struct {
+			Title string `json:"title"`
+		}
+		require.NoError(t, json.Unmarshal(files["cmd/"+entry.path+".schema.json"], &schema))
+		require.Equal(t, schema.Title, cat.Schemas[i].Name)
+		require.True(t, strings.HasSuffix(schema.Title, " --json"))
+	}
+	path := filepath.Join(dir, "cmd", "driver", "ls.schema.json")
 	data := files["cmd/driver/ls.schema.json"]
 	require.Contains(t, string(data), "default_port is")
 	const custom = `[{"type":"custom","description":"custom","user_defined":true,"is_sql":false,
 "monotable":false,"is_embedded_sql":false,"default_port":-1}]`
-	require.NoError(t, validate(bytes.NewReader(data), strings.NewReader(custom)))
+	checkInstance(t, check, path, []byte(custom), true)
 	for _, bad := range []string{
+		strings.Replace(custom, `"type"`, `"doc":"","type"`, 1),
 		strings.Replace(custom, `"monotable":false,`, "", 1),
 		strings.Replace(custom, `"monotable"`, `"extra":true,"monotable"`, 1),
 	} {
-		err = validate(bytes.NewReader(data), strings.NewReader(bad))
-		require.ErrorContains(t, err, "/0")
+		checkInstance(t, check, path, []byte(bad), false)
 	}
 }

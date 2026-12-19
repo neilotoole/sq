@@ -12,14 +12,14 @@ The [`Makefile`](../Makefile) is the canonical developer entry point. `make help
 
 ```
 make init        # one-time clone setup: install deps + activate git hooks
-make deps        # install dev deps (bun packages: dprint, biome + Go modules)
+make deps        # install dev tooling (Bun packages and Go modules)
 make all         # the full local pipeline: gen + fmt + lint + test + build + install
 make test        # run all tests (SQL-driver tests need the sakiladb/* Docker images)
 make test-short  # run tests with -short (skips long-running / container-backed tests)
 make gen         # code generation (go generate + betteralign on generated code)
 make fmt         # format the repo: Go imports (goimports-reviser) + dprint for the rest
 make fmt-check   # dprint check, read-only (does not modify files)
-make lint        # golangci-lint + shellcheck + dprint check + biome (site JS)
+make lint        # schema lint + golangci-lint + shellcheck + dprint check + biome
 make build       # build the sq binary to dist/sq
 make install     # build + install sq into the Go bin dir
 ```
@@ -47,6 +47,7 @@ Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay 
 
 Run `make jsonschema` after changes to command output, metadata types or their comments.
 This also runs as part of `make gen`. Check the result with `make jsonschema-check`.
+Use `make jsonschema-lint` for schema lint and `make jsonschema-test` for both validators.
 Use `make jsonschemer-test` and `make jsonschemer-lint` for the separate tool module.
 See [JSON Schemas](JSONSCHEMA.md) for the acceptance tests and revision lifecycle.
 

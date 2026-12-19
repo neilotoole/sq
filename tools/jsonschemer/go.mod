@@ -6,6 +6,7 @@ require (
 	github.com/invopop/jsonschema v0.14.0
 	github.com/neilotoole/sq v0.0.0
 	github.com/pb33f/jsonschema/v6 v6.1.0
+	github.com/pb33f/ordered-map/v2 v2.3.1
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/mod v0.43.0
@@ -52,7 +53,6 @@ require (
 	github.com/neilotoole/fifomu v0.2.0 // indirect
 	github.com/neilotoole/streamcache v0.4.0 // indirect
 	github.com/nightlyone/lockfile v1.0.0 // indirect
-	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
 	github.com/samber/lo v1.53.0 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/soniakeys/quant v1.0.0 // indirect

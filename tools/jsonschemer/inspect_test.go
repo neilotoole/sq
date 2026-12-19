@@ -1,12 +1,14 @@
 package main
 
 import (
-	"bytes"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/testh/schematest"
 )
 
 func TestInspect(t *testing.T) {
@@ -14,12 +16,17 @@ func TestInspect(t *testing.T) {
 	require.NoError(t, err)
 	files, err := generate(root, "rev1", io.Discard)
 	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, files.write(dir))
+	check := schematest.Sourcemeta(t, root)
 	const col = `{"name":"x","position":0,"primary_key":false,"base_type":"text",
  "column_type":"text","kind":"null","nullable":true}`
 	const table = `{"name":"t","row_count":0,"size":0,"columns":[` + col + `]}`
 	const overview = `{"handle":"@x","location":"x","name":"x","name_fq":"x","driver":"x",
  "db_driver":"x","db_product":"x","db_version":"x"}`
-	const empty = `{"name":"t","row_count":0,"columns":null}`
+	const index = `"indexes":[{"name":"x","table":"t","columns":["x"],"unique":false,"primary":false}]`
+	const flags = `"position":0,"identity":true,"generated":true,"auto_increment":true`
+	const empty = `{"name":"t","row_count":0,"columns":[]}`
 	prefix := overview[:len(overview)-1] + `,"table_count":0,"view_count":0,"tables":`
 	cases := []struct {
 		mode, input string
@@ -27,6 +34,14 @@ func TestInspect(t *testing.T) {
 	}{
 		{"table", table, true},
 		{"table", empty, true},
+		{"table", strings.Replace(empty, "[]", "null", 1), false},
+		{"table", strings.Replace(table, `"row_count":0`, `"row_count":-1`, 1), false},
+		{"table", strings.Replace(table, `"size":0`, `"size":-1`, 1), false},
+		{"table", strings.Replace(table, `"size":0`, `"comment":""`, 1), false},
+		{"table", strings.Replace(table, `"size":0`, `"comment":" "`, 1), true},
+		{"table", strings.Replace(table, `"size":0`, `"triggers":[{"name":"x","table":"t","enabled":false}]`, 1), true},
+		{"table", strings.Replace(table, `"size":0`, index, 1), false},
+		{"table", strings.Replace(table, `"position":0`, flags, 1), true},
 		{"table", strings.Replace(table, `"size":0`, `"size":null`, 1), false},
 		{"table", strings.Replace(table, `"size":0`, `"fk":{}`, 1), false},
 		{"table", strings.Replace(table, `"size":0`, `"indexes":[]`, 1), false},
@@ -34,11 +49,18 @@ func TestInspect(t *testing.T) {
 		{"table", strings.Replace(table, `"null"`, `"bogus"`, 1), false},
 		{"table", strings.Replace(table, `"position":0`, `"position":1.5`, 1), false},
 		{"table", strings.Replace(table, `"position":0`, `"position":-1`, 1), false},
-		{"source", prefix + "null}", true},
+		{"source", prefix + "null}", false},
+		{"source", prefix + "[" + strings.Replace(empty, "[]", "null", 1) + "]}", false},
+		{"source", strings.Replace(prefix, `"view_count":0`, `"view_count":-1`, 1) + "[]}", false},
+		{"source", strings.Replace(prefix, `"table_count":0`, `"table_count":-1`, 1) + "[]}", false},
+		{"source", strings.Replace(prefix, `"tables":`, `"size":-1,"tables":`, 1) + "[]}", false},
 		{"source", prefix + "[]}", true},
 		{"source", prefix + "[" + empty + "]}", true},
 		{"source", overview, false},
 		{"overview", overview, true},
+		{"overview", strings.Replace(overview, "}", `,"size":-1}`, 1), false},
+		{"overview", strings.Replace(overview, "}", `,"size":0}`, 1), true},
+		{"overview", strings.Replace(overview, `"name":"x"`, `"name":""`, 1), true},
 		{"overview", prefix + "[]}", false},
 		{"dbprops", `{"specific":[true,1,{}]}`, true},
 		{"dbprops", "{}", true},
@@ -48,16 +70,20 @@ func TestInspect(t *testing.T) {
 		{"catalogs", "null", false},
 		{"schemata", `[{"catalog":"x","schema":"y","active":true}]`, true},
 		{"schemata", "[]", true},
+		{"schemata", `[{"catalog":"x","schema":"y","owner":""}]`, false},
 		{"schemata", "null", false},
+	}
+	for _, field := range []string{"identity", "generated", "auto_increment"} {
+		t.Run(field, func(t *testing.T) {
+			const path = "cmd/inspect--table.schema.json"
+			doc := strings.Replace(table, `"position":0`, `"position":0,"`+field+`":false`, 1)
+			checkInstance(t, check, filepath.Join(dir, path), []byte(doc), false)
+		})
 	}
 	for _, tc := range cases {
 		t.Run(tc.mode, func(t *testing.T) {
-			err := validate(bytes.NewReader(files["cmd/inspect--"+tc.mode+".schema.json"]), strings.NewReader(tc.input))
-			if tc.valid {
-				require.NoError(t, err)
-			} else {
-				require.Error(t, err, tc.input)
-			}
+			path := filepath.Join(dir, "cmd", "inspect--"+tc.mode+".schema.json")
+			checkInstance(t, check, path, []byte(tc.input), tc.valid)
 		})
 	}
 }

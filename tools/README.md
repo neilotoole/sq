@@ -8,6 +8,10 @@ It uses the current checkout of `sq` to generate command schemas.
 This directory contains subdirectories for each Go tool dependency, using the
 Go 1.24+ `tool` directive in isolated `go.mod` files.
 
+[Vacuum](vacuum/go.mod) checks the command schemas with the
+[JSON Schema ruleset](vacuum/jsonschema.yaml). The second linter, Sourcemeta, is
+pinned in the root `package.json`. See [schema checks](../docs/JSONSCHEMA.md#checking-schemas).
+
 ## Why separate modules?
 
 We use this subdirectory pattern to **isolate tool dependencies from the main

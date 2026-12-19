@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding"
 	"encoding/json"
 	"fmt"
 	"io"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/invopop/jsonschema"
@@ -34,7 +36,7 @@ type entryPoint struct { //nolint:govet // Keep paths and titles together.
 
 func entries() []entryPoint {
 	return append([]entryPoint{
-		{"driver/ls", "sq driver ls", "Drivers available to sq.", []driver.Metadata{}},
+		{"driver/ls", "sq driver ls --json", "Drivers available to sq.", []driver.Metadata{}},
 	}, inspectEntries()...)
 }
 
@@ -81,8 +83,8 @@ func generate(root, rev string, warnings io.Writer) (collection, error) {
 	for _, entry := range entries() {
 		path := "cmd/" + entry.path + ".schema.json"
 		id := baseURL + rev + "/" + path
-		s := r.Reflect(entry.value)
-		if err = adjustInspect(entry.path, s); err != nil {
+		s := reflectOutput(r, entry.value)
+		if err = adjustInspect(entry, s); err != nil {
 			return nil, err
 		}
 		s.Title, s.Description, s.ID = entry.title, entry.description, jsonschema.ID(id)
@@ -98,7 +100,7 @@ func generate(root, rev string, warnings io.Writer) (collection, error) {
 		if err = dec.Decode(&doc); err != nil {
 			return nil, errz.Err(err)
 		}
-		c[path], err = encode(doc)
+		c[path], err = encode(orderSchema(doc))
 		if err != nil {
 			return nil, err
 		}
@@ -109,4 +111,51 @@ func generate(root, rev string, warnings io.Writer) (collection, error) {
 	}
 	c[catalogFile], err = encode(cat)
 	return c, err
+}
+
+// reflectOutput remembers the Go types behind local definitions so that fields
+// in nested objects get the same omission rules as the expanded root.
+func reflectOutput(r *jsonschema.Reflector, value any) *jsonschema.Schema {
+	types := map[string]reflect.Type{}
+	r.Namer = func(t reflect.Type) string {
+		if t.Kind() == reflect.Struct {
+			types[t.Name()] = t
+		}
+		return t.Name()
+	}
+	s := r.Reflect(value)
+	constrainOmittedFields(reflect.TypeOf(value), s)
+	for name, def := range s.Definitions {
+		constrainOmittedFields(types[name], def)
+	}
+	return s
+}
+
+func constrainOmittedFields(t reflect.Type, s *jsonschema.Schema) {
+	if t == nil || t.Kind() != reflect.Struct || s.Properties == nil {
+		return
+	}
+	for _, f := range reflect.VisibleFields(t) {
+		key, opts, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if !f.IsExported() || !slices.Contains(strings.Split(opts, ","), "omitempty") {
+			continue
+		}
+		if key == "" {
+			key = f.Name
+		}
+		p, ok := s.Properties.Get(key)
+		if !ok || f.Type.Kind() == reflect.Pointer || len(p.Enum) != 0 {
+			continue
+		}
+		ptr := reflect.PointerTo(f.Type)
+		if ptr.Implements(reflect.TypeFor[json.Marshaler]()) || ptr.Implements(reflect.TypeFor[encoding.TextMarshaler]()) {
+			continue
+		}
+		switch {
+		case f.Type.Kind() == reflect.Bool && p.Type == "boolean":
+			p.Const = true
+		case f.Type.Kind() == reflect.String && p.Type == "string":
+			p.MinLength = new(uint64(1))
+		}
+	}
 }

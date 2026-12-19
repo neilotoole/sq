@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -25,12 +26,12 @@ type schemaListing struct {
 
 func inspectEntries() []entryPoint {
 	return []entryPoint{
-		{"inspect--catalogs", "sq inspect catalogs", "Catalogs available to a source.", []catalogListing{}},
-		{"inspect--dbprops", "sq inspect dbprops", "Driver-specific database properties.", map[string]any{}},
-		{"inspect--overview", "sq inspect overview", "Source metadata without table details.", metadata.Source{}},
-		{"inspect--schemata", "sq inspect schemata", "Schemas in the active catalog.", []schemaListing{}},
-		{"inspect--source", "sq inspect source", "Source metadata including tables and views.", metadata.Source{}},
-		{"inspect--table", "sq inspect table", "Table or view metadata.", metadata.Table{}},
+		{"inspect--catalogs", "sq inspect @src --catalogs --json", "Catalogs available to a source.", []catalogListing{}},
+		{"inspect--dbprops", "sq inspect @src --dbprops --json", "Driver-specific database properties.", map[string]any{}},
+		{"inspect--overview", "sq inspect @src --overview --json", "Source metadata without tables.", metadata.Source{}},
+		{"inspect--schemata", "sq inspect @src --schemata --json", "Schemas in the active catalog.", []schemaListing{}},
+		{"inspect--source", "sq inspect @src --json", "Source metadata including tables and views.", metadata.Source{}},
+		{"inspect--table", "sq inspect @src.table --json", "Table or view metadata.", metadata.Table{}},
 	}
 }
 
@@ -53,7 +54,8 @@ func serializedKinds() ([]any, error) {
 	return values, nil
 }
 
-func adjustInspect(path string, s *jsonschema.Schema) error {
+func adjustInspect(entry entryPoint, s *jsonschema.Schema) error {
+	path := entry.path
 	if !strings.HasPrefix(path, "inspect--") {
 		return nil
 	}
@@ -66,7 +68,7 @@ func adjustInspect(path string, s *jsonschema.Schema) error {
 		s.Definitions = nil
 	}
 	if s.Properties != nil {
-		constrainObject(strings.TrimPrefix(path, "inspect--"), s)
+		constrainObject(reflect.TypeOf(entry.value).Name(), s)
 	}
 	for name, d := range s.Definitions {
 		constrainObject(name, d)
@@ -95,18 +97,17 @@ func constrainObject(name string, d *jsonschema.Schema) {
 	}
 	for field, p := range d.Properties.FromOldest() {
 		switch {
-		case field == "active":
-			p.Const = true
-		case field == "tables" || field == "columns" && (name == "Table" || name == "table"):
-			// Preserve nil slices from empty sources and zero-column Postgres tables.
-			d.Properties.Set(field, &jsonschema.Schema{OneOf: []*jsonschema.Schema{p, {Type: "null"}}})
 		case field == "table_type":
+			p.MinLength = nil
 			p.Enum = []any{sqlz.TableTypeTable, sqlz.TableTypeView, sqlz.TableTypeMaterializedView, sqlz.TableTypeVirtual}
-		case name == "Column" && field == "position":
+		case name == "Column" && field == "position",
+			name == "Source" && (field == "table_count" || field == "view_count" || field == "size"),
+			name == "Table" && (field == "row_count" || field == "size"):
 			p.Minimum = "0"
 		case field == "db_properties":
 			p.MinProperties = new(uint64(1))
-		case p.Type == "array" && (!slices.Contains(d.Required, field) || field == "columns" || field == "ref_columns"):
+		case p.Type == "array" && (!slices.Contains(d.Required, field) ||
+			(field == "columns" && name != "Table") || field == "ref_columns"):
 			p.MinItems = new(uint64(1))
 		}
 	}
