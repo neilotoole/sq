@@ -15,7 +15,7 @@ name: "CodeQL"
 # against master, on release tags (v*) as part of release validation, and on
 # demand via workflow_dispatch.
 #
-# On PRs it takes 3 to 4 minutes alongside Main Pipeline, so it doesn't make
+# On PRs it takes 2 to 4 minutes alongside Main Pipeline, so it doesn't make
 # the PR loop longer. It's advisory: not in ci-ok's needs. There's no path
 # filter, because OpenSSF Scorecard's SAST check counts the merged PRs that a
 # SAST tool checked, and a docs-only PR it skipped would count against it.

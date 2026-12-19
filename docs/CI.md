@@ -40,7 +40,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                            |
 | SLQ parse corpus            | `slq-corpus.yml`            | Mon 07:23 UTC, dispatch                                                                | Refreshes the [parse corpus](#slq-parse-corpus) through a PR          | nothing                                            |
 | CodeQL                      | `codeql.yml`                | every PR, tag `v*`, nightly 10:36 UTC, dispatch                                        | Go security analysis                                                  | nothing                                            |
-| CodeQL site                 | `codeql-site.yml`           | every PR, push on `site/**`, Fri 11:00 UTC                                             | JavaScript security analysis for the site                             | nothing                                            |
+| CodeQL site                 | `codeql-site.yml`           | every PR, push on `site/**` or its CodeQL files, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                              | Installs the published release on each channel                        | nothing (post-publish canary)                      |
 | Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch      | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
 | Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                           | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                            |
@@ -672,8 +672,8 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
   `[#N]` before the tag.
 - **CodeQL** (`codeql.yml`, `codeql-site.yml`): results land in the repository's Security tab.
   On a PR, new alerts also show on the PR's changed lines. GitHub finds them by comparing the PR's
-  results with master's, so both workflows run on every PR: with one missing, it can't tell which
-  alerts are new. Both are advisory, so an alert, or a false positive, doesn't block a merge.
+  results with its base branch's, so both workflows run on every PR: with one missing, it can't
+  tell which alerts are new. Both are advisory, so an alert, or a false positive, doesn't block a merge.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
 - **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
