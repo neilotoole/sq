@@ -10,7 +10,7 @@ It can specify which fields are required, what types their values have, and whic
 are allowed. A **validator** reads the schema and reports where a document breaks those rules.
 
 For example, when you run `sq inspect @sales.orders --json`, `sq` describes the `orders`
-table in the `@sales` database. The [table schema](cmd/inspect--table.schema.json)
+table in the `@sales` database. The [table schema](cmd/inspect/inspect--table.schema.json)
 describes the JSON that `sq` prints. It tells you that `columns` is always an array,
 even when empty, and that `comment` may be absent.
 
@@ -30,24 +30,36 @@ The archive expands into `sq-jsonschema/`.
 
 ## Choose a schema
 
+Use `sq help --json` to discover commands, flags and output modes in your installed
+binary. To see one command's schemas, try `sq help inspect -j | jq '.commands.inspect.modes'`.
+To obtain a schema without accessing a database, append `--jsonschema` to the command.
+
 Find your command in [`schemacatalog.json`](schemacatalog.json). Each entry pairs a
 command with its schema URL. For a local copy, follow the part of the URL starting
 with `cmd/` from this directory. Here are a few examples.
 
-| Command                               | Schema file                                     |
-| ------------------------------------- | ----------------------------------------------- |
-| `sq driver ls --json`                 | [`cmd/driver/ls.schema.json`][drivers]          |
-| `sq inspect @sales --json`            | [`cmd/inspect--source.schema.json`][source]     |
-| `sq inspect @sales.orders --json`     | [`cmd/inspect--table.schema.json`][table]       |
-| `sq inspect @sales --overview --json` | [`cmd/inspect--overview.schema.json`][overview] |
+| Command                               | Schema file                                                          |
+| ------------------------------------- | -------------------------------------------------------------------- |
+| `sq help --json`                      | [`cmd/help/help.schema.json`](cmd/help/help.schema.json)             |
+| `sq version --json`                   | [`cmd/version/version.schema.json`](cmd/version/version.schema.json) |
+| `sq src --json`                       | [`cmd/src/src.schema.json`](cmd/src/src.schema.json)                 |
+| `sq ls --json`                        | [`cmd/ls/ls.schema.json`](cmd/ls/ls.schema.json)                     |
+| `sq ls --group --json`                | [`cmd/ls/ls--group.schema.json`](cmd/ls/ls--group.schema.json)       |
+| `sq driver ls --json`                 | [`cmd/driver/driver-ls.schema.json`][drivers]                        |
+| `sq inspect @sales --json`            | [`cmd/inspect/inspect--source.schema.json`][source]                  |
+| `sq inspect @sales.orders --json`     | [`cmd/inspect/inspect--table.schema.json`][table]                    |
+| `sq inspect @sales --overview --json` | [`cmd/inspect/inspect--overview.schema.json`][overview]              |
 
 Here `@sales` stands for a source handle and `orders` for a table or view. The catalog
 also lists the other `inspect` modes. Each schema includes all the definitions it
 references, so you can validate offline with just the file you need.
 
+With no active source, `sq src --json` returns `null`. Scripts can check for that
+value with `jq -e '. != null'`.
+
 ## Read a schema
 
-Open the [table schema](cmd/inspect--table.schema.json) to see what your script can
+Open the [table schema](cmd/inspect/inspect--table.schema.json) to see what your script can
 expect from `sq inspect @sales.orders --json`.
 
 - `properties` describes each field. The `required` list tells you which fields must
@@ -63,7 +75,7 @@ on that response without connecting to a database. These commands read the same
 example from the downloaded file and from `sq`.
 
 ```sh
-jq -r '.examples[0].columns[].name' cmd/inspect--table.schema.json
+jq -r '.examples[0].columns[].name' cmd/inspect/inspect--table.schema.json
 sq inspect @sales.orders --jsonschema -M | jq -r '.examples[0].columns[].name'
 ```
 
@@ -80,7 +92,7 @@ this README.
 
 ```bash
 set -o pipefail
-sq driver ls --json -M | jsonschema validate cmd/driver/ls.schema.json -
+sq driver ls --json -M | jsonschema validate cmd/driver/driver-ls.schema.json -
 ```
 
 `-M` disables terminal colors. The final `-` tells the validator to read standard input.
@@ -90,7 +102,7 @@ If validation fails, check the command's exit status, the schema revision and th
 output mode. These schemas cover successful JSON output. Keep diagnostics on standard
 error separate from the JSON you validate.
 
-[drivers]: cmd/driver/ls.schema.json
-[source]: cmd/inspect--source.schema.json
-[table]: cmd/inspect--table.schema.json
-[overview]: cmd/inspect--overview.schema.json
+[drivers]: cmd/driver/driver-ls.schema.json
+[source]: cmd/inspect/inspect--source.schema.json
+[table]: cmd/inspect/inspect--table.schema.json
+[overview]: cmd/inspect/inspect--overview.schema.json

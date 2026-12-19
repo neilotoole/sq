@@ -39,18 +39,27 @@ func TestJSONSchemaDiscovery(t *testing.T) {
 		require.NotContains(t, warnings.String(), "unused JSON Schema definition", c.Path())
 	}
 	require.Equal(t, []string{
-		"cmd/driver/ls.schema.json",
-		"cmd/inspect--catalogs.schema.json",
-		"cmd/inspect--dbprops.schema.json",
-		"cmd/inspect--overview.schema.json",
-		"cmd/inspect--schemata.schema.json",
-		"cmd/inspect--source.schema.json",
-		"cmd/inspect--table.schema.json",
+		"cmd/cache/cache-location.schema.json",
+		"cmd/cache/cache-stat.schema.json",
+		"cmd/config/config-location.schema.json",
+		"cmd/driver/driver-ls.schema.json",
+		"cmd/group/group.schema.json",
+		"cmd/help/help.schema.json",
+		"cmd/inspect/inspect--catalogs.schema.json",
+		"cmd/inspect/inspect--dbprops.schema.json",
+		"cmd/inspect/inspect--overview.schema.json",
+		"cmd/inspect/inspect--schemata.schema.json",
+		"cmd/inspect/inspect--source.schema.json",
+		"cmd/inspect/inspect--table.schema.json",
+		"cmd/ls/ls--group.schema.json",
+		"cmd/ls/ls.schema.json",
+		"cmd/src/src.schema.json",
+		"cmd/version/version.schema.json",
 	}, paths)
 }
 
 func TestJSONSchemaRegistration(t *testing.T) {
-	schemas := make(schemaRegistry)
+	schemas := make(commandRegistry)
 	root := &cobra.Command{Use: "sq"}
 	parent := &cobra.Command{Use: "parent"}
 	cmd := &cobra.Command{Use: "child", Aliases: []string{"alias"}}
@@ -71,7 +80,7 @@ func TestJSONSchemaRegistration(t *testing.T) {
 	got, err := schemas.lookup(found, args)
 	require.NoError(t, err)
 	require.Equal(t, 1, calls)
-	require.Equal(t, "cmd/parent/child.schema.json", got.Path())
+	require.Equal(t, "cmd/parent/parent-child.schema.json", got.Path())
 	require.Empty(t, declarations[0].Command)
 	require.Nil(t, declarations[0].FieldDocs)
 	_, err = schemas.lookup(parent, nil)
@@ -96,7 +105,7 @@ func TestJSONSchemaInvalidRegistration(t *testing.T) {
 		{"duplicate JSON Schema mode", []outputschema.Contract{named, named}, selectMode},
 		{"no JSON Schema for", []outputschema.Contract{named}, selectMode},
 	} {
-		schemas := make(schemaRegistry)
+		schemas := make(commandRegistry)
 		cmd := &cobra.Command{Use: "test"}
 		schemas.add(cmd, func() []outputschema.Contract { return tc.entries }, tc.selector)
 		_, err := schemas.lookup(cmd, nil)

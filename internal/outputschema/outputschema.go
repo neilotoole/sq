@@ -18,11 +18,14 @@ type Contract struct {
 	Title       string
 	Description string
 	Root        Model
+	// Nullable allows null instead of a complete response object.
+	Nullable bool
 }
 
 // Path returns the schema's path relative to its collection.
 func (c Contract) Path() string {
-	path := strings.ReplaceAll(c.Command, " ", "/")
+	group, _, _ := strings.Cut(c.Command, " ")
+	path := group + "/" + strings.ReplaceAll(c.Command, " ", "-")
 	if c.Mode != "" {
 		path += "--" + c.Mode
 	}

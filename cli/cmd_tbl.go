@@ -21,9 +21,6 @@ func newTblCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "tbl",
 		Short: "Useful table actions (copy, truncate, drop)",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 		Example: `  # Copy table actor to new table actor2
   $ sq tbl copy @sakila_sl3.actor actor2
 
@@ -34,6 +31,7 @@ func newTblCmd() *cobra.Command {
   $ sq tbl drop @sakila_sl3.actor2`,
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 

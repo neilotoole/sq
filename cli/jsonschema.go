@@ -23,26 +23,10 @@ import (
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
-// Each tree has its own registrations. Building a command installs the flag,
-// but only a schema request or catalog lookup builds the models and examples.
-type schemaRegistry map[*cobra.Command]commandSchemas
-
-type commandSchemas struct {
-	contracts  func() []outputschema.Contract
-	selectMode func(*cobra.Command, []string) (string, error)
-}
-
-func (s schemaRegistry) add(cmd *cobra.Command, contracts func() []outputschema.Contract,
-	selectMode func(*cobra.Command, []string) (string, error),
-) {
-	cmd.Flags().Bool(flag.JSONSchema, false, flag.JSONSchemaUsage)
-	s[cmd] = commandSchemas{contracts: contracts, selectMode: selectMode}
-}
-
 // Resolve names after Cobra has attached the command to its parents.
-func (s schemaRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract, error) {
+func (s commandRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract, error) {
 	reg, ok := s[cmd]
-	if !ok {
+	if !ok || reg.contracts == nil {
 		return nil, errz.Errorf("no JSON Schema registered for %s", cmd.CommandPath())
 	}
 	// A factory can return shared declarations. Bind the command on a copy.
@@ -75,7 +59,10 @@ func (s schemaRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract, 
 func OutputContracts() ([]outputschema.Contract, error) {
 	_, schemas := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
 	var all []outputschema.Contract
-	for cmd := range schemas {
+	for cmd, meta := range schemas {
+		if meta.contracts == nil {
+			continue
+		}
 		entries, err := schemas.contracts(cmd)
 		if err != nil {
 			return nil, err
@@ -88,7 +75,7 @@ func OutputContracts() ([]outputschema.Contract, error) {
 	return all, nil
 }
 
-func (s schemaRegistry) lookup(cmd *cobra.Command, args []string) (outputschema.Contract, error) {
+func (s commandRegistry) lookup(cmd *cobra.Command, args []string) (outputschema.Contract, error) {
 	var mode string
 	if selectMode := s[cmd].selectMode; selectMode != nil {
 		var err error
@@ -108,16 +95,18 @@ func (s schemaRegistry) lookup(cmd *cobra.Command, args []string) (outputschema.
 	return outputschema.Contract{}, errz.Errorf("no JSON Schema for %s (mode %q)", cmd.CommandPath(), mode)
 }
 
-// tryJSONSchema must run before newRun: even loading config can upgrade it.
+// tryDiscovery must run before newRun: even loading config can upgrade it.
 // A token is only a hint. Let Cobra distinguish flags from positional arguments,
 // values of other flags, and an explicit --jsonschema=false.
-func tryJSONSchema(stdout, stderr io.Writer, args []string) (handled bool, err error) {
+func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err error) {
 	if len(args) == 0 || args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd {
 		return false, nil
 	}
-	if !slices.ContainsFunc(args, func(arg string) bool {
+	schemaToken := slices.ContainsFunc(args, func(arg string) bool {
 		return arg == "--"+flag.JSONSchema || strings.HasPrefix(arg, "--"+flag.JSONSchema+"=")
-	}) {
+	})
+	helpToken := slices.Contains(args, "help")
+	if !schemaToken && !helpToken {
 		return false, nil
 	}
 
@@ -132,12 +121,21 @@ func tryJSONSchema(stdout, stderr io.Writer, args []string) (handled bool, err e
 	if err != nil {
 		return true, err
 	}
+	if helpToken {
+		root.InitDefaultCompletionCmd()
+	}
 	cmd, rest, err := root.Find(args)
 	if err != nil {
 		return true, errz.Err(err)
 	}
+	if cmd.Name() != "help" && !schemaToken {
+		return false, nil
+	}
 	if err = cmd.ParseFlags(rest); err != nil {
 		return true, errz.Err(err)
+	}
+	if cmd.Name() == "help" && !cmdFlagIsSetTrue(cmd, flag.JSONSchema) && wantsJSONHelp(cmd) {
+		return true, schemas.writeHelp(cmd)
 	}
 	if !cmdFlagIsSetTrue(cmd, flag.JSONSchema) {
 		return false, nil
@@ -150,7 +148,7 @@ func tryJSONSchema(stdout, stderr io.Writer, args []string) (handled bool, err e
 
 // write uses the command's validation rules without running its hooks.
 // In particular, preRun would open input files and truncate --output.
-func (s schemaRegistry) write(cmd *cobra.Command) error {
+func (s commandRegistry) write(cmd *cobra.Command) error {
 	args := cmd.Flags().Args()
 	if err := cmd.ValidateArgs(args); err != nil {
 		return errz.Err(err)

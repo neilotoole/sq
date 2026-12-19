@@ -25,20 +25,6 @@ func cmdFlagChanged(cmd *cobra.Command, name string) bool {
 	return f.Changed
 }
 
-// cmdFlagAnyChanged returns the first named flag explicitly set on cmd.
-func cmdFlagAnyChanged(cmd *cobra.Command, names ...string) (name string, changed bool) {
-	if cmd == nil {
-		return "", false
-	}
-
-	for _, name = range names {
-		if cmdFlagChanged(cmd, name) {
-			return name, true
-		}
-	}
-	return "", false
-}
-
 // cmdFlagIsSetTrue returns true if flag name has been changed
 // and the flag value is true.
 // Contrast with cmdFlagIsSetTrue.

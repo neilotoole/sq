@@ -43,12 +43,13 @@ type collData struct {
 	// ActiveSrc is the active source. It may be empty.
 	ActiveSrc string `yaml:"active.source" json:"active.source"`
 
-	// ActiveGroup is the active group. It is "" (empty string) or "/" by default.
+	// ActiveGroup is the active group path. Both "/" and an empty string indicate the root.
+	//
 	// The "correct" value is "/", but we also support empty string
 	// so that the zero value is useful.
 	ActiveGroup string `yaml:"active.group" json:"active.group"`
 
-	// ScratchSrc is the handle of the scratchdb source.
+	// ScratchSrc is the scratch database handle or an empty string.
 	ScratchSrc string `yaml:"scratch" json:"scratch"`
 
 	// Sources holds the collection's sources.
@@ -968,7 +969,7 @@ type Group struct { //nolint:govet // field alignment
 	// Sources are the direct members of the group.
 	Sources []*Source `json:"sources,omitempty" yaml:"sources,omitempty"`
 
-	// Groups holds any subgroups.
+	// Groups lists the immediate subgroups, each with its own sources and subgroups.
 	Groups []*Group `json:"groups,omitempty" yaml:"groups,omitempty"`
 }
 

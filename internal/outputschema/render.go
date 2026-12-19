@@ -29,7 +29,7 @@ func (c Contract) Schema(revision string, warnings io.Writer) ([]byte, error) {
 		return nil, err
 	}
 	r := &jsonschema.Reflector{
-		Anonymous: true, ExpandedStruct: true,
+		Anonymous: true, ExpandedStruct: !c.Root.recursive,
 		LookupComment: fieldDescriptions(c.FieldDocs, warnings),
 	}
 	used := map[string]bool{}
@@ -49,13 +49,26 @@ func (c Contract) Schema(revision string, warnings io.Writer) ([]byte, error) {
 	if err = dec.Decode(&doc); err != nil {
 		return nil, errz.Err(err)
 	}
+	if c.Nullable {
+		if doc["type"] != "object" {
+			return nil, errz.New("nullable output must be an object")
+		}
+		doc["type"] = []string{"object", "null"}
+	}
 	// Add examples after normalization to preserve the writer's field order.
-	if err = c.Root.applyExamples(doc); err != nil {
+	rootModel := c.Root
+	if rootModel.recursive {
+		rootModel.propertyExamples = nil
+	}
+	if err = rootModel.applyExamples(doc); err != nil {
 		return nil, err
 	}
 	defs, _ := doc["$defs"].(map[string]any)
 	for _, def := range reg {
 		if obj, ok := defs[def.name].(map[string]any); ok {
+			if def.recursive {
+				def.examples = nil
+			}
 			if err = def.applyExamples(obj); err != nil {
 				return nil, err
 			}
@@ -120,8 +133,10 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 		return nil, err
 	}
 	s := r.ReflectFromType(root)
-	if err := entry.Root.constrain(s); err != nil {
-		return nil, err
+	if !entry.Root.recursive {
+		if err := entry.Root.constrain(s); err != nil {
+			return nil, err
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Definitions)) {
 		t := types[name]

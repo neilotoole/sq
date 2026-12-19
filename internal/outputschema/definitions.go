@@ -15,10 +15,12 @@ import (
 type Model struct {
 	typ               reflect.Type
 	propertyExamples  PropertyExamples
+	properties        map[string]Property
 	name, description string
 	children          []Model
 	constraints       []Constraint
 	examples          []any
+	recursive         bool
 }
 
 // RootOf declares an inline root. Only models used under $defs need public names.
@@ -26,9 +28,34 @@ func RootOf[T any](children ...Model) Model {
 	return Model{typ: reflect.TypeFor[T](), children: children}
 }
 
+// RootFor describes the runtime type returned by a writer that hides its storage type.
+func RootFor(t reflect.Type, children ...Model) Model {
+	return Model{typ: t, children: children}
+}
+
+// Property describes a known optional entry in an open JSON object.
+type Property struct {
+	Type        string
+	Description string
+}
+
+// WithProperties adds typed entries without closing the map to other keys.
+func (m Model) WithProperties(props map[string]Property) Model {
+	m.properties = props
+	return m
+}
+
 // ModelOf declares a named definition. It can also serve as a contract root.
 func ModelOf[T any](name, description string, children ...Model) Model {
 	return Model{typ: reflect.TypeFor[T](), name: name, description: description, children: children}
+}
+
+// RecursiveRoot keeps the root in $defs so recursive fields refer to
+// the named model at any nesting depth.
+func RecursiveRoot[T any](name, description string, children ...Model) Model {
+	m := ModelOf[T](name, description, children...)
+	m.recursive = true
+	return m
 }
 
 // A registry belongs to one schema. Separate commands can use the same
@@ -37,7 +64,11 @@ type definitionRegistry map[reflect.Type]Model
 
 func (c Contract) definitions() (definitionRegistry, error) {
 	reg := definitionRegistry{}
-	for _, child := range c.Root.children {
+	children := c.Root.children
+	if c.Root.recursive {
+		children = []Model{c.Root}
+	}
+	for _, child := range children {
 		if err := child.register(reg); err != nil {
 			return nil, err
 		}

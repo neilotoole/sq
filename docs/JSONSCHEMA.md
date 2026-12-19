@@ -1,10 +1,36 @@
 # JSON Schemas for `sq` output
 
 Each file below [jsonschema/cmd](../jsonschema/cmd) validates a successful, uncolored
-JSON response from one command or mode. The six `inspect` modes and `driver ls` are
-covered. A subcommand adds a path component. An output mode adds a double hyphen.
-For example, `driver/ls.schema.json` and `inspect--table.schema.json` each contain
-all the definitions they need. A validator can use them offline.
+JSON response from one command or mode. Each top-level command has a directory. Its
+filenames include the command path joined with single hyphens. A double hyphen introduces
+a mode, for example `inspect/inspect--table.schema.json`. The default `ls/ls.schema.json`
+and `ls/ls--group.schema.json` cover source listings and group trees respectively.
+Both group schemas use a local recursive reference so they work offline.
+
+## Discovering commands
+
+`sq help --json` returns the public command inventory. The keys under `commands`
+are space-separated paths such as `driver ls`. The `sq` entry describes implicit SLQ
+queries. Use `sq help driver --json` for a command and its descendants, or use
+`sq help driver ls --json` for just the leaf. Paths and parent links remain canonical
+in a filtered response, even when the caller uses an alias.
+
+```sh
+sq help --json | jq '.commands | keys'
+sq help inspect -j | jq '.commands.inspect.modes'
+sq help driver ls -j | jq '.commands["driver ls"].flags'
+```
+
+A runnable command can perform an operation without a subcommand. It may still require
+arguments or flags. A group such as `driver` only displays help by itself.
+`flags` includes inherited flags, declared defaults before user configuration, and static
+supported values when provided. Omitted choices do not imply that all values are valid.
+An absent `modes` entry means the command has no registered output contract.
+
+For a command with one unnamed output, use `modes.default.jsonschema`. Named modes
+can be selected by an argument form or a flag. For example, `.actor` selects the
+`table` mode of `inspect`. With no explicit target, use the source form for piped
+input or the active source. Flags such as `--overview` apply only to the source form.
 
 ## Previewing JSON output
 
@@ -53,10 +79,15 @@ CLI requires no schema generation step, Git checkout, release flags, Bun, valida
 or `tools/jsonschemer` module. The JSON files in `jsonschema/` are publication outputs.
 An installed binary works without those files or the Go toolchain.
 
-The [command registry](../cli/jsonschema.go) belongs to one Cobra command tree.
+The [command registry](../cli/command_registry.go) belongs to one Cobra command tree.
 Each command that offers `--jsonschema` registers a function that builds its contracts.
 The CLI selects a mode and looks up the contract for that command. Ordinary invocations
-skip contract construction. For publication, `jsonschemer` calls `cli.OutputContracts()`
+skip contract construction. Register static choices with `setFlagSupportedValues` to
+share them with shell completion. `addOptionFlag` records the configuration key.
+Keep positional arguments and mode selectors with the command metadata. Use
+`markCommandGroup` for help-only parents. JSON discovery uses the command tree
+before loading configuration and never runs shell completers. Use `setFlagDescription`
+for extra detail specific to the command. For publication, `jsonschemer` calls `cli.OutputContracts()`
 to collect all the contracts in schema path order without running any commands.
 
 Building `jsonschemer` requires the same CGO toolchain as `sq` because it imports the CLI
@@ -106,6 +137,12 @@ The registry derives the command path from Cobra. A command with one output shap
 uses an empty mode and a nil selector. For multiple modes, share a parser with
 ordinary execution that can select a mode using only arguments and flags.
 Test valid and invalid inputs and add acceptance cases for each output shape.
+
+For an object that can be absent, `Contract.Nullable` permits a top-level JSON null.
+With no active source, `sq src --json` and `sq src --yaml` print `null`. Plain text
+still prints nothing. A source inside a list is always an object. Source options
+derive their known keys from the source-scoped options registry and allow additional
+keys. The type of a duration in JSON is a string.
 
 Test the actual writer with `go test -count=1 -run '^TestJSONSchema$' ./cli`.
 Use the [Sakila configuration](SAKILA.md) for external databases.

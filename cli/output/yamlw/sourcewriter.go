@@ -75,7 +75,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 // Source implements output.SourceWriter.
 func (w *sourceWriter) Source(_ *source.Collection, src *source.Source) error {
 	if src == nil {
-		return nil
+		return writeYAML(w.out, w.p, nil)
 	}
 
 	src = src.Clone()

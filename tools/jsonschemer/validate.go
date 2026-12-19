@@ -50,6 +50,11 @@ func validateExamples(root *validator.Schema) error {
 				return err
 			}
 		}
+		if sub, ok := s.AdditionalProperties.(*validator.Schema); ok {
+			if err := visit(sub); err != nil {
+				return err
+			}
+		}
 		if err := visit(s.Items2020); err != nil {
 			return err
 		}

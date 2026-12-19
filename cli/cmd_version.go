@@ -12,7 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/updatecheck"
 )
 
-func newVersionCmd() *cobra.Command {
+func newVersionCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Show version info",
@@ -23,6 +23,7 @@ Use --verbose, or --json or --yaml for more detail.
 
 Before upgrading, check the changelog: https://sq.io/changelog`,
 		RunE: execVersion,
+		Args: cobra.NoArgs,
 		Example: `  # Show version (note that an update is available)
   $ sq version
   sq v0.56.2    Update available: v0.57.0
@@ -70,6 +71,7 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 
+	schemas.add(cmd, versionContracts, nil)
 	return cmd
 }
 

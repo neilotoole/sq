@@ -18,7 +18,10 @@ func TestCollectFieldDocs(t *testing.T) {
    C int // Only trailing.
    hidden bool // Private.
   }
-  hidden struct { X string /* Hidden. */ }
+  hidden struct {
+  // Hidden.
+  X string
+  }
  )
  func local() {
   type Item struct {
@@ -29,9 +32,10 @@ func TestCollectFieldDocs(t *testing.T) {
 	docs := make(map[string]string)
 	require.NoError(t, collectFieldDocs(docs, "pkg", "example.go", []byte(src)))
 	require.Equal(t, map[string]string{
-		"pkg.Item.A": "Leading documentation.\n",
-		"pkg.Item.B": "Leading documentation.\n",
-		"pkg.Item.C": "Only trailing.\n",
+		"pkg.Item.A":   "Leading documentation.\n",
+		"pkg.Item.B":   "Leading documentation.\n",
+		"pkg.Item.C":   "Only trailing.\n",
+		"pkg.hidden.X": "Hidden.\n",
 	}, docs)
 	require.ErrorContains(t, collectFieldDocs(docs, "pkg", "broken.go", []byte("package")), "broken.go")
 }

@@ -90,7 +90,7 @@ Available Commands:
   config      Manage config
   cache       Manage cache
   version     Show version info
-  help        Show help
+  help        Show help or describe commands as JSON
   completion  Generate the autocompletion script for the specified shell
 
 Flags:

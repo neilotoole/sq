@@ -41,12 +41,44 @@ func TestJSONSchema(t *testing.T) {
 	require.NoError(t, err, "%s", out)
 
 	v := outputValidator{bin, schematest.Sourcemeta(t, proj.Dir())}
+	t.Run("discovery", func(t *testing.T) {
+		for _, tc := range []struct {
+			schema string
+			args   []string
+		}{
+			{"help/help", []string{"help"}},
+			{"help/help", []string{"help", "inspect"}},
+			{"help/help", []string{"help", "driver", "ls"}},
+			{"cache/cache-location", []string{"cache", "location"}},
+			{"cache/cache-stat", []string{"cache", "stat"}},
+			{"config/config-location", []string{"config", "location"}},
+			{"version/version", []string{"version"}},
+			{"group/group", []string{"group"}},
+			{"ls/ls", []string{"ls"}},
+			{"ls/ls--group", []string{"ls", "--group"}},
+			{"src/src", []string{"src"}},
+		} {
+			t.Run(tc.schema, func(t *testing.T) {
+				tr := testrun.New(t.Context(), t, nil).Hush()
+				args := append(slices.Clone(tc.args), "-jM")
+				require.NoError(t, tr.Exec(args...))
+				v.validate(t, tc.schema, tr.Out.Bytes())
+				if tc.schema == "src/src" || tc.schema == "group/group" || tc.args[0] == "ls" {
+					tr = testrun.New(t.Context(), t, nil).Hush().Add(source.Source{
+						Handle: "@a/b/c", Type: drivertype.SQLite, Location: "sqlite3:///tmp/example.db",
+					})
+					require.NoError(t, tr.Exec(args...))
+					v.validate(t, tc.schema, tr.Out.Bytes())
+				}
+			})
+		}
+	})
 	t.Run("driver-ls", func(t *testing.T) {
 		for _, opts := range [][]string{nil, {"--verbose"}, {"--compact"}} {
 			tr := testrun.New(context.Background(), t, nil).Hush()
 			require.NoError(t, tr.Exec(append([]string{"driver", "ls", "--json", "-M"}, opts...)...))
 			require.NotContains(t, tr.Out.String(), `"read_only"`)
-			v.validate(t, "driver/ls", tr.Out.Bytes())
+			v.validate(t, "driver/driver-ls", tr.Out.Bytes())
 		}
 	})
 	for _, h := range append(sakila.AllHandles(), sakila.CSVActor, sakila.TSVActor) {
@@ -75,7 +107,7 @@ func TestJSONSchema(t *testing.T) {
 						return
 					}
 					require.NoError(t, err)
-					v.validate(t, "inspect--"+mode, tr.Out.Bytes())
+					v.validate(t, "inspect/inspect--"+mode, tr.Out.Bytes())
 					if mode == "overview" || mode == "source" {
 						var fields map[string]any
 						require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &fields))
@@ -87,7 +119,7 @@ func TestJSONSchema(t *testing.T) {
 				tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 				require.NoError(t, tr.Exec("inspect", h, "-M", "--format", "json", "--compact", "--verbose"))
 				require.Contains(t, tr.Out.String(), `"db_properties"`)
-				v.validate(t, "inspect--source", tr.Out.Bytes())
+				v.validate(t, "inspect/inspect--source", tr.Out.Bytes())
 			}
 		})
 	}
@@ -101,7 +133,7 @@ func TestJSONSchema(t *testing.T) {
 		var doc map[string]any
 		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &doc))
 		require.Equal(t, []any{}, doc["tables"])
-		v.validate(t, "inspect--source", tr.Out.Bytes())
+		v.validate(t, "inspect/inspect--source", tr.Out.Bytes())
 	})
 	t.Run("empty-properties", func(t *testing.T) {
 		th := testh.New(t)
@@ -111,7 +143,7 @@ func TestJSONSchema(t *testing.T) {
 		tr := testrun.New(th.Context, t, nil).Hush().Add(src)
 		require.NoError(t, tr.Exec("inspect", src.Handle, "--dbprops", "-jM"))
 		require.JSONEq(t, "{}", tr.Out.String())
-		v.validate(t, "inspect--dbprops", tr.Out.Bytes())
+		v.validate(t, "inspect/inspect--dbprops", tr.Out.Bytes())
 	})
 	t.Run("zero-columns", func(t *testing.T) { checkZeroColumns(t, v) })
 }
@@ -140,7 +172,7 @@ func checkZeroColumns(t *testing.T, v outputValidator) {
 			target += "." + name
 		}
 		require.NoError(t, tr.Exec("inspect", target, "--src.schema", schema, "-jM"))
-		v.validate(t, "inspect--"+mode, tr.Out.Bytes())
+		v.validate(t, "inspect/inspect--"+mode, tr.Out.Bytes())
 		var doc map[string]any
 		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &doc))
 		if mode == "source" {

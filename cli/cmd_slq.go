@@ -425,14 +425,8 @@ func addTextFormatFlags(cmd *cobra.Command) {
 func addQueryCmdFlags(cmd *cobra.Command) {
 	addOptionFlag(cmd.Flags(), OptFormat)
 	addOptionFlag(cmd.Flags(), OptFormatDecimal)
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormat.Flag().Name,
-		completeStrings(stringz.Strings(format.All())...),
-	))
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormatDecimal.Flag().Name,
-		completeStrings("string", "number"),
-	))
+	setFlagSupportedValues(cmd, OptFormat.Flag().Name, stringz.Strings(format.All())...)
+	setFlagSupportedValues(cmd, OptFormatDecimal.Flag().Name, "string", "number")
 	addResultFormatFlags(cmd)
 	cmd.MarkFlagsMutuallyExclusive(append(
 		[]string{OptFormat.Flag().Name},

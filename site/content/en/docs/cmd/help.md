@@ -12,7 +12,19 @@ toc: false
 url: /docs/cmd/help
 ---
 
-Use `sq help` to see the top level help. To get help for a particular cmd, use `sq CMD --help`,
-e.g. `sq add --help`.
+Use `sq help` for top-level help or `sq help add` for help with `sq add`.
+
+Use `sq help --json` to explore commands from a script. Supply a command path to
+limit the result to that command and its subcommands.
+
+```sh
+sq help --json | jq '.commands | keys'
+sq help inspect --json | jq '.commands.inspect.modes'
+sq help driver ls --json | jq '.commands["driver ls"].flags'
+```
+
+To get the JSON Schema for a command's output, add `--jsonschema` to the command.
+For example, `sq inspect @sales --overview --jsonschema` works without connecting
+to `@sales`. Use `sq help --jsonschema` for the schema of the command inventory.
 
 {{< readfile file="help.help.txt" code="true" lang="text" >}}

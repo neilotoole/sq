@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--overview.schema.json",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/inspect/inspect--overview.schema.json",
   "title": "sq inspect @src --overview --json",
   "description": "Source metadata without tables.",
   "examples": [
@@ -37,7 +37,11 @@
       "minLength": 1
     },
     "db_driver": {
-      "description": "db_driver identifies the underlying database driver. For SQL sources this usually matches the source driver.",
+      "description": "db_driver identifies the underlying database engine. A document such as a CSV file can use a different driver for its scratch database.",
+      "examples": [
+        "postgres",
+        "sqlite3"
+      ],
       "type": "string"
     },
     "db_product": {
@@ -45,7 +49,7 @@
       "type": "string"
     },
     "db_properties": {
-      "description": "db_properties are name-value pairs from the DB. Typically the value is a scalar such as integer or string, but it can be a nested value such as map or array.",
+      "description": "db_properties contains driver-specific settings. Values may be scalars, objects or arrays.",
       "type": "object",
       "minProperties": 1
     },
@@ -55,11 +59,15 @@
       "minLength": 1
     },
     "db_version": {
-      "description": "db_version is the DB version.",
+      "description": "db_version is the version string reported by the database.",
       "type": "string"
     },
     "driver": {
-      "description": "driver is the source driver type.",
+      "description": "driver identifies the driver that reads this source, for example \"csv\" or \"postgres\".",
+      "examples": [
+        "postgres",
+        "csv"
+      ],
       "type": "string"
     },
     "handle": {

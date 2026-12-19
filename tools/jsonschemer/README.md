@@ -11,7 +11,7 @@ outside the checkout.
 Give it a local schema and either one input file or a document on stdin.
 
 ```sh
-sq driver ls --json -M | go run . validate ../../jsonschema/cmd/driver/ls.schema.json
+sq driver ls --json -M | go run . validate ../../jsonschema/cmd/driver/driver-ls.schema.json
 go test ./...
 ```
 

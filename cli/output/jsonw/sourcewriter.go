@@ -77,7 +77,7 @@ func (w *sourceWriter) Added(coll *source.Collection, src *source.Source) error 
 // Source implements output.SourceWriter.
 func (w *sourceWriter) Source(_ *source.Collection, src *source.Source) error {
 	if src == nil {
-		return nil
+		return writeJSON(w.out, w.pr, nil)
 	}
 
 	src = src.Clone()

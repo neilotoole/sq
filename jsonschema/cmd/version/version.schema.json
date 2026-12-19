@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/version/version.schema.json",
+  "title": "sq version --json",
+  "description": "Build, JSON Schema and host details.",
+  "examples": [
+    {
+      "version": "v0.56.2",
+      "latest_version": "v0.56.2",
+      "jsonschema": {
+        "revision": "rev1",
+        "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json"
+      },
+      "host": {
+        "platform": "linux",
+        "arch": "amd64",
+        "kernel": "Linux"
+      }
+    }
+  ],
+  "type": "object",
+  "required": [
+    "host",
+    "jsonschema",
+    "latest_version",
+    "version"
+  ],
+  "properties": {
+    "commit": {
+      "description": "commit identifies the source revision, when known.",
+      "type": "string",
+      "minLength": 1
+    },
+    "host": {
+      "description": "host describes the operating system and architecture.",
+      "$ref": "#/$defs/Host"
+    },
+    "jsonschema": {
+      "description": "jsonschema identifies this build's output schemas.",
+      "$ref": "#/$defs/JSONSchema"
+    },
+    "latest_version": {
+      "description": "latest_version is the latest known release or an empty string.",
+      "type": "string"
+    },
+    "timestamp": {
+      "description": "timestamp is the formatted build time, when known.",
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "description": "version identifies the installed build.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Host": {
+      "description": "Operating system and architecture.",
+      "type": "object",
+      "required": [
+        "arch",
+        "platform"
+      ],
+      "properties": {
+        "arch": {
+          "description": "arch maps to runtime.",
+          "type": "string"
+        },
+        "kernel": {
+          "description": "The name of the kernel used by the operating system.",
+          "type": "string",
+          "minLength": 1
+        },
+        "kernel_version": {
+          "description": "The specific version of the kernel.",
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "description": "The platform is a high-level description of the OS. This maps to GOOS.",
+          "type": "string"
+        },
+        "variant": {
+          "description": "The variant or distribution of the kernel.",
+          "type": "string",
+          "minLength": 1
+        },
+        "variant_version": {
+          "description": "The version of the variant.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "JSONSchema": {
+      "description": "The output schema revision and its catalog.",
+      "type": "object",
+      "required": [
+        "catalog",
+        "revision"
+      ],
+      "properties": {
+        "catalog": {
+          "description": "catalog is the URL of the schema catalog for this revision.",
+          "type": "string"
+        },
+        "revision": {
+          "description": "revision identifies the collection of JSON Schemas for command output.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

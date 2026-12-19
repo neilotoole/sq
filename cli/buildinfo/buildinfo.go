@@ -36,8 +36,10 @@ var (
 
 // JSONSchema identifies the build's command output schemas.
 type JSONSchema struct {
+	// Revision identifies the collection of JSON Schemas for command output.
 	Revision string `json:"revision" yaml:"revision"`
-	Catalog  string `json:"catalog" yaml:"catalog"`
+	// Catalog is the URL of the schema catalog for this revision.
+	Catalog string `json:"catalog" yaml:"catalog"`
 }
 
 // Info captures the build and its command output schema revision.

@@ -12,7 +12,7 @@ import (
 func inspectTableModel() outputschema.Model {
 	column := outputschema.ModelOf[metadata.Column]("Column", "A column of a table or view.").
 		WithConstraints(outputschema.Minimum("position", 0), outputschema.StringEnum("kind", kind.All()...)).
-		WithExamples(exampleColumn()).
+		WithExamples(exampleColumn(), exampleSQLiteColumn()).
 		WithPropertyExamples(exampleColumnProperties())
 	foreignKey := outputschema.ModelOf[metadata.ForeignKey]("ForeignKey",
 		"A foreign key constraint that may reference the same table or another table.").
@@ -22,14 +22,14 @@ func inspectTableModel() outputschema.Model {
 		column,
 		outputschema.ModelOf[metadata.CheckConstraint]("CheckConstraint", "A CHECK constraint on a table."),
 		outputschema.ModelOf[metadata.Index]("Index", "An index on a table.").
-			WithConstraints(outputschema.MinItems("columns", 1)),
+			WithConstraints(outputschema.MinItems("columns", 1)).WithExamples(exampleCompositeIndex()),
 		outputschema.ModelOf[metadata.Trigger]("Trigger", "A trigger associated with a table."),
 		outputschema.ModelOf[metadata.UniqueConstraint]("UniqueConstraint",
 			"A UNIQUE constraint on a table. Primary keys are reported separately.").
 			WithConstraints(outputschema.MinItems("columns", 1)),
 		outputschema.ModelOf[metadata.FKGroup]("ForeignKeyGroup",
 			"The outgoing and incoming foreign keys of a table.", foreignKey).
-			WithConstraints(outputschema.MinProperties(1))).
+			WithConstraints(outputschema.MinProperties(1)).WithExamples(exampleForeignKeys())).
 		WithConstraints(
 			outputschema.Minimum("row_count", 0),
 			outputschema.Minimum("size", 0),
@@ -44,10 +44,10 @@ func inspectContracts() []outputschema.Contract {
 	sourceProperties := exampleSourceProperties()
 	catalogs := outputschema.RootOf[[]jsonw.CatalogEntry](
 		outputschema.ModelOf[jsonw.CatalogEntry]("Catalog", "A database catalog available on the source."),
-	).WithExamples(metadataExample(exampleCatalogs))
+	).WithExamples(metadataExample(exampleCatalogs), []jsonw.CatalogEntry{})
 	schemata := outputschema.RootOf[[]jsonw.SchemaEntry](
 		outputschema.ModelOf[jsonw.SchemaEntry]("Schema", "A database schema in the active catalog."),
-	).WithExamples(metadataExample(exampleSchemata))
+	).WithExamples(metadataExample(exampleSchemata), []jsonw.SchemaEntry{})
 	return []outputschema.Contract{
 		{
 			Mode:        flag.InspectCatalogs,
@@ -59,7 +59,8 @@ func inspectContracts() []outputschema.Contract {
 			Mode:        flag.InspectDBProps,
 			Title:       "sq inspect @src --dbprops --json",
 			Description: "Driver-specific database properties.",
-			Root:        outputschema.RootOf[map[string]any]().WithExamples(metadataExample(exampleDBProperties)),
+			Root: outputschema.RootOf[map[string]any]().
+				WithExamples(metadataExample(exampleDBProperties), map[string]any{}),
 		},
 		{
 			Mode:        flag.InspectOverview,

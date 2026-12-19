@@ -35,17 +35,17 @@ type Source struct { //nolint:govet // field alignment
 	// Catalog is the catalog name, for example "sakila".
 	Catalog string `json:"catalog,omitempty" yaml:"catalog,omitempty"`
 
-	// Driver is the source driver type.
+	// Driver identifies the driver that reads this source, for example "csv" or "postgres".
 	Driver drivertype.Type `json:"driver" yaml:"driver"`
 
-	// DBDriver identifies the underlying database driver. For SQL sources this
-	// usually matches the source driver.
+	// DBDriver identifies the underlying database engine. A document such as a CSV
+	// file can use a different driver for its scratch database.
 	DBDriver drivertype.Type `json:"db_driver" yaml:"db_driver"`
 
 	// DBProduct is the DB product string, such as "PostgreSQL 9.6.17 on x86_64-pc-linux-gnu".
 	DBProduct string `json:"db_product" yaml:"db_product"`
 
-	// DBVersion is the DB version.
+	// DBVersion is the version string reported by the database.
 	DBVersion string `json:"db_version" yaml:"db_version"`
 
 	// DBSemver is the database version in semantic version form, such as
@@ -73,9 +73,7 @@ type Source struct { //nolint:govet // field alignment
 	// Tables lists the tables and views in the source. An empty source yields an empty array.
 	Tables []*Table `json:"tables" yaml:"tables"`
 
-	// DBProperties are name-value pairs from the DB.
-	// Typically the value is a scalar such as integer or string, but
-	// it can be a nested value such as map or array.
+	// DBProperties contains driver-specific settings. Values may be scalars, objects or arrays.
 	DBProperties map[string]any `json:"db_properties,omitempty" yaml:"db_properties,omitempty"`
 
 	// SecretsResolved indicates that Location holds resolved literal
@@ -412,7 +410,7 @@ type Column struct { //nolint:govet // field alignment
 	BaseType string `json:"base_type" yaml:"base_type"`
 	// ColumnType is the driver-reported type declaration.
 	ColumnType string `json:"column_type" yaml:"column_type"`
-	// Kind is the sq data kind.
+	// Kind is the portable sq type used across database drivers, such as "int" or "text".
 	Kind kind.Kind `json:"kind" yaml:"kind"`
 	// Nullable reports whether the column accepts null values.
 	Nullable bool `json:"nullable" yaml:"nullable"`

@@ -88,8 +88,8 @@ func TestGenerate(t *testing.T) {
 			check(t, filepath.Join(dir, entry.Path()), example, true)
 		}
 	}
-	path := filepath.Join(dir, "cmd", "driver", "ls.schema.json")
-	data := files["cmd/driver/ls.schema.json"]
+	path := filepath.Join(dir, "cmd", "driver", "driver-ls.schema.json")
+	data := files["cmd/driver/driver-ls.schema.json"]
 	require.Contains(t, string(data), "default_port is")
 	const custom = `[{"type":"custom","description":"custom","user_defined":true,"is_sql":false,
 "monotable":false,"is_embedded_sql":false,"default_port":-1}]`
@@ -100,5 +100,32 @@ func TestGenerate(t *testing.T) {
 		strings.Replace(custom, `"monotable"`, `"extra":true,"monotable"`, 1),
 	} {
 		checkInstance(t, check, path, []byte(bad), false)
+	}
+}
+
+func TestSourceSchema(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	files, err := generate("dev", io.Discard)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, files.write(dir))
+	check := schematest.Sourcemeta(t, root)
+	const prefix = `{"handle":"@pg","driver":"postgres","location":"postgres://localhost/sakila","options":`
+	for _, tc := range []struct {
+		value string
+		valid bool
+	}{
+		{`{"conn.open-timeout":"30s","conn.max-open":10,"extra":{"custom":true}}`, true},
+		{`{"conn.open-timeout":30}`, false},
+		{`{"conn.max-open":"10"}`, false},
+		{`{}`, false},
+		{`null`, false},
+	} {
+		checkInstance(t, check, filepath.Join(dir, "cmd/src/src.schema.json"), []byte(prefix+tc.value+"}"), tc.valid)
+	}
+	for _, path := range []string{"cmd/group/group.schema.json", "cmd/ls/ls--group.schema.json"} {
+		checkInstance(t, check, filepath.Join(dir, path),
+			[]byte(`{"name":"/","active":true,"groups":[{"name":"bad"}]}`), false)
 	}
 }

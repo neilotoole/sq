@@ -11,7 +11,8 @@ import (
 
 // Keep the writer declarations available in a standalone binary.
 //
-//go:embed output/jsonw/metadatawriter.go
+//go:embed output/jsonw/metadatawriter.go output/jsonw/versionwriter.go output/jsonw/configwriter.go
+//go:embed cmd_help_json.go hostinfo/hostinfo.go buildinfo/buildinfo.go
 var outputSources embed.FS
 
 // Parse comments on the first schema request. Use the declaring package
@@ -21,7 +22,7 @@ var outputFieldDocs = sync.OnceValues(func() (func(reflect.Type, string) string,
 	if err != nil {
 		return nil, err
 	}
-	local, err := fielddoc.Parse(outputSources, reflect.TypeFor[schemaRegistry]().PkgPath())
+	local, err := fielddoc.Parse(outputSources, reflect.TypeFor[commandRegistry]().PkgPath())
 	if err != nil {
 		return nil, err
 	}

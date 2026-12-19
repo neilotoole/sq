@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/ls/ls.schema.json",
+  "title": "sq ls --json",
+  "description": "Configured sources in the selected group and its descendants.",
+  "examples": [
+    {
+      "active.source": "@sakila/pg",
+      "active.group": "/",
+      "scratch": "",
+      "sources": [
+        {
+          "handle": "@sakila/pg",
+          "driver": "postgres",
+          "location": "postgres://sakila@localhost/sakila",
+          "options": {
+            "conn.max-open": 10,
+            "conn.open-timeout": "30s"
+          }
+        }
+      ]
+    }
+  ],
+  "type": "object",
+  "required": [
+    "active.group",
+    "active.source",
+    "scratch",
+    "sources"
+  ],
+  "properties": {
+    "active.group": {
+      "description": "active.group is the active group path. Both \"/\" and an empty string indicate the root.",
+      "type": "string"
+    },
+    "active.source": {
+      "description": "active.source is the active source. It may be empty.",
+      "type": "string"
+    },
+    "scratch": {
+      "description": "scratch is the scratch database handle or an empty string.",
+      "type": "string"
+    },
+    "sources": {
+      "description": "sources holds the collection's sources.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Source"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Source": {
+      "description": "A configured data source.",
+      "type": "object",
+      "required": [
+        "driver",
+        "handle",
+        "location"
+      ],
+      "properties": {
+        "catalog": {
+          "description": "catalog overrides the database name used in table references.",
+          "type": "string",
+          "minLength": 1
+        },
+        "driver": {
+          "description": "driver identifies the configured driver, for example \"postgres\" or \"csv\".",
+          "type": "string"
+        },
+        "handle": {
+          "description": "handle is used to refer to a source, e.g. \"@sakila\".",
+          "type": "string"
+        },
+        "location": {
+          "description": "location is a connection URI or file path and may contain secret placeholders.",
+          "type": "string"
+        },
+        "options": {
+          "description": "options contains settings specific to this source. Omitted when empty.",
+          "$ref": "#/$defs/SourceOptions"
+        },
+        "schema": {
+          "description": "schema overrides the schema name used in table references.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "SourceOptions": {
+      "description": "Settings specific to this source. Durations use strings such as 30s.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "conn.max-idle": {
+          "description": "Max connections in idle connection pool",
+          "type": "integer"
+        },
+        "conn.max-idle-time": {
+          "description": "Max connection idle time",
+          "type": "string"
+        },
+        "conn.max-lifetime": {
+          "description": "Max connection lifetime",
+          "type": "string"
+        },
+        "conn.max-open": {
+          "description": "Max open connections to DB",
+          "type": "integer"
+        },
+        "conn.open-timeout": {
+          "description": "Connection open timeout",
+          "type": "string"
+        },
+        "download.cache": {
+          "description": "Cache downloads",
+          "type": "boolean"
+        },
+        "download.refresh.ok-on-err": {
+          "description": "Continue with stale download if refresh fails",
+          "type": "boolean"
+        },
+        "driver.csv.delim": {
+          "description": "Delimiter for ingest CSV data",
+          "type": "string"
+        },
+        "driver.csv.empty-as-null": {
+          "description": "Treat ingest empty CSV fields as NULL",
+          "type": "boolean"
+        },
+        "http.request.timeout": {
+          "description": "HTTP/S request initial response timeout duration",
+          "type": "string"
+        },
+        "http.response.timeout": {
+          "description": "HTTP/S request completion timeout duration",
+          "type": "string"
+        },
+        "https.insecure-skip-verify": {
+          "description": "Skip HTTPS TLS verification",
+          "type": "boolean"
+        },
+        "ingest.cache": {
+          "description": "Cache ingest data",
+          "type": "boolean"
+        },
+        "ingest.column.rename": {
+          "description": "Template to rename ingest columns",
+          "type": "string"
+        },
+        "ingest.header": {
+          "description": "Ingest data has a header row",
+          "type": "boolean"
+        },
+        "ingest.sample-size": {
+          "description": "Ingest data sample size for type detection",
+          "type": "integer"
+        },
+        "retry.max-interval": {
+          "description": "Max interval between retries",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

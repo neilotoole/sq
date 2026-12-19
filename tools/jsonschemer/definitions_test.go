@@ -15,13 +15,22 @@ func TestPublicDefinitions(t *testing.T) {
 	require.NotContains(t, warnings.String(), "unused JSON Schema definition")
 	table := []string{"CheckConstraint", "Column", "ForeignKey", "ForeignKeyGroup", "Index", "Trigger", "UniqueConstraint"}
 	for path, want := range map[string][]string{
-		"driver/ls":         {"Driver"},
-		"inspect--catalogs": {"Catalog"},
-		"inspect--schemata": {"Schema"},
-		"inspect--table":    table,
-		"inspect--source":   append(table, "Table"),
-		"inspect--dbprops":  nil,
-		"inspect--overview": nil,
+		"help/help":                 {"Argument", "ArgumentForm", "Command", "Flag", "Mode"},
+		"src/src":                   {"SourceOptions"},
+		"group/group":               {"Group", "Source", "SourceOptions"},
+		"ls/ls":                     {"Source", "SourceOptions"},
+		"ls/ls--group":              {"Group", "Source", "SourceOptions"},
+		"version/version":           {"Host", "JSONSchema"},
+		"cache/cache-stat":          nil,
+		"cache/cache-location":      nil,
+		"config/config-location":    nil,
+		"driver/driver-ls":          {"Driver"},
+		"inspect/inspect--catalogs": {"Catalog"},
+		"inspect/inspect--schemata": {"Schema"},
+		"inspect/inspect--table":    table,
+		"inspect/inspect--source":   append(table, "Table"),
+		"inspect/inspect--dbprops":  nil,
+		"inspect/inspect--overview": nil,
 	} {
 		var doc struct {
 			Defs map[string]struct{ Description string } `json:"$defs"`

@@ -33,18 +33,30 @@ func TestJSONSchemaFlag(t *testing.T) {
 		path string
 		args string
 	}{
-		{"driver/ls", "driver ls --jsonschema"},
-		{"driver/ls", "driver ls -j --compact=false --jsonschema=true"},
-		{"inspect--source", "inspect --jsonschema"},
-		{"inspect--source", "inspect @missing --jsonschema --expand --reveal"},
-		{"inspect--source", "inspect --overview=false --jsonschema -f json"},
-		{"inspect--table", "inspect @sakila/pg.actor --jsonschema --verbose --src.schema foo.bar"},
-		{"inspect--table", "inspect --jsonschema .actor"},
-		{"inspect--overview", "inspect @sakila/pg --overview --jsonschema"},
-		{"inspect--overview", "inspect -OjM --jsonschema -- @missing"},
-		{"inspect--catalogs", "inspect --catalogs --jsonschema"},
-		{"inspect--schemata", "inspect @missing --schemata --jsonschema"},
-		{"inspect--dbprops", "inspect --jsonschema @missing -p"},
+		{"driver/driver-ls", "driver ls --jsonschema"},
+		{"cache/cache-location", "cache location --jsonschema"},
+		{"cache/cache-stat", "cache stat --jsonschema"},
+		{"config/config-location", "config location --jsonschema"},
+		{"version/version", "version --jsonschema"},
+		{"help/help", "help --jsonschema"},
+		{"help/help", "help driver ls --jsonschema"},
+		{"group/group", "group unknown --jsonschema"},
+		{"ls/ls", "ls missing --jsonschema"},
+		{"ls/ls", "ls --group=false --jsonschema"},
+		{"ls/ls--group", "ls -g missing --jsonschema"},
+		{"src/src", "src @absent --jsonschema"},
+		{"src/src", "src --jsonschema"},
+		{"driver/driver-ls", "driver ls -j --compact=false --jsonschema=true"},
+		{"inspect/inspect--source", "inspect --jsonschema"},
+		{"inspect/inspect--source", "inspect @missing --jsonschema --expand --reveal"},
+		{"inspect/inspect--source", "inspect --overview=false --jsonschema -f json"},
+		{"inspect/inspect--table", "inspect @sakila/pg.actor --jsonschema --verbose --src.schema foo.bar"},
+		{"inspect/inspect--table", "inspect --jsonschema .actor"},
+		{"inspect/inspect--overview", "inspect @sakila/pg --overview --jsonschema"},
+		{"inspect/inspect--overview", "inspect -OjM --jsonschema -- @missing"},
+		{"inspect/inspect--catalogs", "inspect --catalogs --jsonschema"},
+		{"inspect/inspect--schemata", "inspect @missing --schemata --jsonschema"},
+		{"inspect/inspect--dbprops", "inspect --jsonschema @missing -p"},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
@@ -70,9 +82,9 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 		force string
 		color bool
 	}{
-		{"driver ls -j --compact --jsonschema", "driver/ls", "", false},
-		{"inspect @missing --jsonschema -c", "inspect--source", "1", true},
-		{"inspect @missing.actor -Mc --jsonschema", "inspect--table", "1", false},
+		{"driver ls -j --compact --jsonschema", "driver/driver-ls", "", false},
+		{"inspect @missing --jsonschema -c", "inspect/inspect--source", "1", true},
+		{"inspect @missing.actor -Mc --jsonschema", "inspect/inspect--table", "1", false},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			t.Setenv("FORCE_COLOR", tc.force)
@@ -104,10 +116,10 @@ func TestJSONSchemaFlagColor(t *testing.T) {
 		path  string
 		color bool
 	}{
-		{"driver ls --jsonschema", "driver/ls", true},
-		{"driver ls -M --jsonschema", "driver/ls", false},
-		{"inspect @missing --jsonschema", "inspect--source", true},
-		{"inspect @missing.actor --jsonschema --monochrome", "inspect--table", false},
+		{"driver ls --jsonschema", "driver/driver-ls", true},
+		{"driver ls -M --jsonschema", "driver/driver-ls", false},
+		{"inspect @missing --jsonschema", "inspect/inspect--source", true},
+		{"inspect @missing.actor --jsonschema --monochrome", "inspect/inspect--table", false},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
@@ -122,7 +134,7 @@ func TestJSONSchemaFlagColor(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	var out, stderr bytes.Buffer
 	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, []string{"driver", "ls", "--jsonschema"}))
-	requireSchemaFile(t, "driver/ls", out.Bytes())
+	requireSchemaFile(t, "driver/driver-ls", out.Bytes())
 }
 
 func schemaFile(t *testing.T, path string) []byte {
@@ -159,7 +171,11 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 		{"inspect -j --yaml", "incompatible"},
 		{"inspect --html", "incompatible"},
 		{"driver ls -t", "incompatible"},
-		{"ls", "unknown flag"},
+		{"ping", "unknown flag"},
+		{"ls @invalid", "invalid"},
+		{"help unknown", "unknown command"},
+		{"help driver ls extra", "unknown command"},
+		{"version extra", "unknown command"},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
@@ -190,7 +206,7 @@ func TestJSONSchemaFlagNoIO(t *testing.T) {
 	}
 	var out, stderr bytes.Buffer
 	require.NoError(t, cli.Execute(t.Context(), stdin, &out, &stderr, args))
-	requireSchemaFile(t, "inspect--source", out.Bytes())
+	requireSchemaFile(t, "inspect/inspect--source", out.Bytes())
 	pos, err := stdin.Seek(0, io.SeekCurrent)
 	require.NoError(t, err)
 	require.Zero(t, pos)
@@ -221,7 +237,7 @@ func TestJSONSchemaFlagExecuteWith(t *testing.T) {
 	}
 	ru.Cleanup.Add(func() { closed = true })
 	require.NoError(t, cli.ExecuteWith(t.Context(), ru, []string{"inspect", "@missing", "--jsonschema", "-O"}))
-	requireSchemaFile(t, "inspect--overview", out.Bytes())
+	requireSchemaFile(t, "inspect/inspect--overview", out.Bytes())
 	require.True(t, closed)
 	require.True(t, logClosed)
 	require.Nil(t, ru.SecretRegistry)

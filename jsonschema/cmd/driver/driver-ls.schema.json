@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev1/cmd/driver/ls.schema.json",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/driver/driver-ls.schema.json",
   "title": "sq driver ls --json",
   "description": "Drivers available to sq.",
   "examples": [
@@ -58,7 +58,7 @@
       ],
       "properties": {
         "default_port": {
-          "description": "default_port is the default port that a driver connects on. A value <= 0 indicates not applicable.",
+          "description": "default_port is the network port used when none is specified. Zero or a negative value means the driver has no default port.",
           "examples": [
             5432,
             0
@@ -66,28 +66,28 @@
           "type": "integer"
         },
         "description": {
-          "description": "description is typically the long name of the driver, e.g. \"MySQL\" or \"Microsoft Excel XLSX\".",
+          "description": "description gives the display name, such as \"MySQL\" or \"Microsoft Excel XLSX\".",
           "type": "string"
         },
         "doc": {
-          "description": "doc is optional documentation, typically a URL.",
+          "description": "doc points to driver documentation, usually a URL.",
           "type": "string",
           "minLength": 1
         },
         "is_embedded_sql": {
-          "description": "is_embedded_sql is true if this is an embedded (in-process, no separate server or network endpoint) SQL driver, such as SQLite or DuckDB. It is false for external SQL engines that connect over the network, including rqlite (which is SQLite-backed but reached over HTTP), and for all non-SQL drivers.",
+          "description": "is_embedded_sql identifies in-process SQL engines such as SQLite and DuckDB.",
           "type": "boolean"
         },
         "is_sql": {
-          "description": "is_sql is true if this driver is a SQL driver.",
+          "description": "is_sql indicates whether the driver connects directly to a SQL database.",
           "type": "boolean"
         },
         "monotable": {
-          "description": "monotable is true if this is a non-SQL document type that effectively has a single table, such as CSV.",
+          "description": "monotable indicates whether a document is treated as a single table, as with CSV.",
           "type": "boolean"
         },
         "type": {
-          "description": "type is the driver type, e.g. \"mysql\" or \"csv\", etc.",
+          "description": "type identifies the driver, for example \"mysql\" or \"csv\".",
           "examples": [
             "postgres",
             "sqlite3",
@@ -96,7 +96,7 @@
           "type": "string"
         },
         "user_defined": {
-          "description": "user_defined is true if this driver is the product of a user driver definition, and false if built-in.",
+          "description": "user_defined indicates whether a user supplied the driver definition.",
           "type": "boolean"
         }
       },

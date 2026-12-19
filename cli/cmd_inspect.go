@@ -19,7 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-func newInspectCmd(schemas schemaRegistry) *cobra.Command {
+func newInspectCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:  "inspect [@HANDLE|@HANDLE.TABLE|.TABLE]",
 		Args: cobra.MaximumNArgs(1),
@@ -111,22 +111,20 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 	// Only suggest the formats inspect actually implements a metadata writer
 	// for; any other format falls back to text output (see newWriters), so
 	// offering e.g. csv/xlsx/xml here would imply support that doesn't exist.
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormat.Flag().Name,
-		completeStrings(
-			format.Text.String(),
-			format.JSON.String(),
-			format.YAML.String(),
-			format.Markdown.String(),
-			format.HTML.String(),
-			format.MermaidERD.String(),
-			format.SVGERD.String(),
-			format.PNGERD.String(),
-		),
-	))
+	setFlagSupportedValues(cmd, OptFormat.Flag().Name,
+		format.Text.String(),
+		format.JSON.String(),
+		format.YAML.String(),
+		format.Markdown.String(),
+		format.HTML.String(),
+		format.MermaidERD.String(),
+		format.SVGERD.String(),
+		format.PNGERD.String(),
+	)
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	schemas.add(cmd, inspectContracts, inspectSchemaMode)
+	schemas.describe(cmd, inspectArguments(), inspectModes()...)
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 	// Override the generic flag usage: for inspect these emit a schema
@@ -141,6 +139,11 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 	cmd.Flags().BoolP(flag.InspectCatalogs, flag.InspectCatalogsShort, false, flag.InspectCatalogsUsage)
 	cmd.Flags().BoolP(flag.InspectSchemata, flag.InspectSchemataShort, false, flag.InspectSchemataUsage)
 
+	setFlagDescription(cmd, OptFormat.Flag().Name, "Choose a format for metadata or a schema diagram.")
+	setFlagDescription(cmd, flag.InspectOverview, "Omit the tables, table count and view count from the source metadata.")
+	setFlagDescription(cmd, flag.InspectDBProps, "Return the underlying database's driver-specific properties.")
+	setFlagDescription(cmd, flag.InspectCatalogs, "List the catalogs available through the source.")
+	setFlagDescription(cmd, flag.InspectSchemata, "List the database schemas in the active catalog.")
 	cmd.MarkFlagsMutuallyExclusive(inspectModeFlags()...)
 
 	cmd.Flags().String(flag.ActiveSchema, "", flag.ActiveSchemaUsage)
@@ -167,8 +170,33 @@ const (
 	inspectTable  = "table"
 )
 
+func inspectArguments() []helpArgument {
+	return []helpArgument{{
+		Name: "target", Description: "Source or table to inspect. Omit for piped input or the active source.",
+		Forms: []argumentForm{
+			{Name: inspectSource, Syntax: "@HANDLE", Description: "Inspect a source."},
+			{Name: inspectTable, Syntax: "@HANDLE.TABLE", Description: "Inspect a table in the named source."},
+			{Name: inspectTable, Syntax: ".TABLE", Description: "Inspect a table in the active source."},
+		},
+	}}
+}
+
+func inspectModes() []modeMetadata {
+	modes := []modeMetadata{{name: inspectSource, argument: inspectSource}, {name: inspectTable, argument: inspectTable}}
+	for _, name := range []string{flag.InspectOverview, flag.InspectDBProps, flag.InspectCatalogs, flag.InspectSchemata} {
+		modes = append(modes, modeMetadata{name: name, argument: inspectSource, flag: name})
+	}
+	return modes
+}
+
 func inspectModeFlags() []string {
-	return []string{flag.InspectOverview, flag.InspectDBProps, flag.InspectCatalogs, flag.InspectSchemata}
+	var names []string
+	for _, m := range inspectModes() {
+		if m.flag != "" {
+			names = append(names, m.flag)
+		}
+	}
+	return names
 }
 
 func inspectSchemaMode(cmd *cobra.Command, args []string) (string, error) {
@@ -191,13 +219,17 @@ func parseInspectRequest(cmd *cobra.Command, args []string) (inspectRequest, err
 		}
 	}
 
-	if name, changed := cmdFlagAnyChanged(cmd, inspectModeFlags()...); changed {
-		if req.table != "" {
-			return inspectRequest{}, errz.Errorf("flag --%s is not valid when inspecting a table", name)
+	for _, m := range inspectModes() {
+		if m.flag == "" || !cmdFlagChanged(cmd, m.flag) {
+			continue
 		}
-		if cmdFlagIsSetTrue(cmd, name) {
-			req.mode = name
+		if m.argument != req.mode {
+			return inspectRequest{}, errz.Errorf("flag --%s is not valid when inspecting a table", m.flag)
 		}
+		if cmdFlagIsSetTrue(cmd, m.flag) {
+			req.mode = m.name
+		}
+		break
 	}
 	return req, nil
 }

@@ -52,13 +52,16 @@ func TestJSONSchemaModelExamples(t *testing.T) {
 		var doc struct {
 			Defs map[string]struct {
 				Examples   []json.RawMessage
-				Properties map[string]struct{ Examples []string }
+				Properties map[string]struct{ Examples []any }
 			} `json:"$defs"`
 		}
 		require.NoError(t, json.Unmarshal(data, &doc))
 		require.Empty(t, doc.Defs["Table"].Examples)
 		col := doc.Defs["Column"]
 		require.NotEmpty(t, col.Examples)
+		require.Equal(t, []any{float64(0), float64(1)}, col.Properties["position"].Examples)
+		require.NotEmpty(t, doc.Defs["ForeignKeyGroup"].Examples)
+		require.NotEmpty(t, doc.Defs["Index"].Examples)
 		require.Contains(t, col.Properties["base_type"].Examples, "int4")
 		require.Contains(t, col.Properties["column_type"].Examples, "integer")
 		require.NotEmpty(t, doc.Defs["ForeignKey"].Examples)

@@ -57,7 +57,7 @@ const (
 
 // Execute handles schema requests before bootstrapping the command's Run.
 func Execute(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args []string) error {
-	if handled, err := tryJSONSchema(stdout, stderr, args); handled {
+	if handled, err := tryDiscovery(stdout, stderr, args); handled {
 		return err
 	}
 	ru, log, err := newRun(ctx, stdin, stdout, stderr, args)
@@ -81,7 +81,7 @@ func Execute(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args
 // ExecuteWith invokes the cobra CLI framework, ultimately
 // resulting in a command being executed. This function always closes ru.
 func ExecuteWith(ctx context.Context, ru *run.Run, args []string) error {
-	if handled, err := tryJSONSchema(ru.Stdout, ru.Stderr, args); handled {
+	if handled, err := tryDiscovery(ru.Stdout, ru.Stderr, args); handled {
 		lg.WarnIfCloseError(lg.FromContext(ctx), "Problem closing run", ru)
 		if ru.LogCloser != nil {
 			_ = ru.LogCloser()
@@ -205,8 +205,8 @@ func commandArgs(root *cobra.Command, args []string) ([]string, error) {
 var cobraMu sync.Mutex
 
 // newCommandTree builds sq's command tree, returning
-// the root Cobra command and its schema registry.
-func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaRegistry) {
+// the root Cobra command and its command metadata.
+func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegistry) {
 	cobraMu.Lock()
 	defer cobraMu.Unlock()
 
@@ -217,7 +217,8 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaRegistry
 	rootCmd.Flags().SortFlags = false
 	rootCmd.PersistentFlags().SortFlags = false
 
-	helpCmd := addCmd(ru, rootCmd, newHelpCmd())
+	registry = make(commandRegistry)
+	helpCmd := addCmd(ru, rootCmd, newHelpCmd(registry))
 	rootCmd.SetHelpCommand(helpCmd)
 
 	// From the end user's perspective, slqCmd is *effectively* the
@@ -231,14 +232,13 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaRegistry
 	addCmd(ru, rootCmd, slqCmd)
 
 	addCmd(ru, rootCmd, newSrcAddCmd())
-	addCmd(ru, rootCmd, newSrcCommand())
-	addCmd(ru, rootCmd, newGroupCommand())
-	addCmd(ru, rootCmd, newListCmd())
+	addCmd(ru, rootCmd, newSrcCommand(registry))
+	addCmd(ru, rootCmd, newGroupCommand(registry))
+	addCmd(ru, rootCmd, newListCmd(registry))
 	addCmd(ru, rootCmd, newMoveCmd())
 	addCmd(ru, rootCmd, newRemoveCmd())
 
-	schemas = make(schemaRegistry)
-	addCmd(ru, rootCmd, newInspectCmd(schemas))
+	addCmd(ru, rootCmd, newInspectCmd(registry))
 	addCmd(ru, rootCmd, newPingCmd())
 	addCmd(ru, rootCmd, newSQLCmd())
 	addCmd(ru, rootCmd, newScratchCmd())
@@ -260,13 +260,13 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaRegistry
 	addCmd(ru, rootCmd, newDiffCmd())
 
 	driverCmd := addCmd(ru, rootCmd, newDriverCmd())
-	addCmd(ru, driverCmd, newDriverListCmd(schemas))
+	addCmd(ru, driverCmd, newDriverListCmd(registry))
 
 	configCmd := addCmd(ru, rootCmd, newConfigCmd())
 	addCmd(ru, configCmd, newConfigListCmd())
 	addCmd(ru, configCmd, newConfigGetCmd())
 	addCmd(ru, configCmd, newConfigSetCmd())
-	addCmd(ru, configCmd, newConfigLocationCmd())
+	addCmd(ru, configCmd, newConfigLocationCmd(registry))
 	addCmd(ru, configCmd, newConfigEditCmd())
 	addCmd(ru, configCmd, newConfigExportCmd())
 	configKeyringCmd := addCmd(ru, configCmd, newConfigKeyringCmd())
@@ -279,15 +279,15 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaRegistry
 	addCmd(ru, configKeyringCmd, newConfigKeyringMigrateCmd())
 
 	cacheCmd := addCmd(ru, rootCmd, newCacheCmd())
-	addCmd(ru, cacheCmd, newCacheLocationCmd())
-	addCmd(ru, cacheCmd, newCacheStatCmd())
+	addCmd(ru, cacheCmd, newCacheLocationCmd(registry))
+	addCmd(ru, cacheCmd, newCacheStatCmd(registry))
 	addCmd(ru, cacheCmd, newCacheEnableCmd())
 	addCmd(ru, cacheCmd, newCacheDisableCmd())
 	addCmd(ru, cacheCmd, newCacheClearCmd())
 	addCmd(ru, cacheCmd, newCacheTreeCmd())
 
 	// addCmd(ru, rootCmd, newCompletionCmd())
-	addCmd(ru, rootCmd, newVersionCmd())
+	addCmd(ru, rootCmd, newVersionCmd(registry))
 	addCmd(ru, rootCmd, newManCmd())
 
 	xCmd := addCmd(ru, rootCmd, newXCmd())
@@ -295,7 +295,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaRegistry
 	addCmd(ru, xCmd, newXLockConfigCmd())
 	addCmd(ru, xCmd, newXProgressCmd())
 
-	return rootCmd, schemas
+	return rootCmd, registry
 }
 
 // hasMatchingChildCommand returns true if s is a full or prefix

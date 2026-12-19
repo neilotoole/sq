@@ -75,14 +75,14 @@ func TestInspect(t *testing.T) {
 	}
 	for _, field := range []string{"identity", "generated", "auto_increment"} {
 		t.Run(field, func(t *testing.T) {
-			const path = "cmd/inspect--table.schema.json"
+			const path = "cmd/inspect/inspect--table.schema.json"
 			doc := strings.Replace(table, `"position":0`, `"position":0,"`+field+`":false`, 1)
 			checkInstance(t, check, filepath.Join(dir, path), []byte(doc), false)
 		})
 	}
 	for _, tc := range cases {
 		t.Run(tc.mode, func(t *testing.T) {
-			path := filepath.Join(dir, "cmd", "inspect--"+tc.mode+".schema.json")
+			path := filepath.Join(dir, "cmd", "inspect/inspect--"+tc.mode+".schema.json")
 			checkInstance(t, check, path, []byte(tc.input), tc.valid)
 		})
 	}

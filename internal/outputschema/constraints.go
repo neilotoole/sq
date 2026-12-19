@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/invopop/jsonschema"
+	orderedmap "github.com/pb33f/ordered-map/v2"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -55,6 +56,15 @@ func StringEnum[T any](property string, values ...T) Constraint {
 }
 
 func (m Model) constrain(s *jsonschema.Schema) error {
+	if len(m.properties) != 0 {
+		if s.Type != "object" || m.typ.Kind() != reflect.Map {
+			return errz.Errorf("open properties require a map on %s", m.typ)
+		}
+		s.Properties = orderedmap.New[string, *jsonschema.Schema]()
+		for key, p := range m.properties {
+			s.Properties.Set(key, &jsonschema.Schema{Type: p.Type, Description: p.Description})
+		}
+	}
 	for _, rule := range m.constraints {
 		if rule.minProperties != nil {
 			if s.Type != "object" {

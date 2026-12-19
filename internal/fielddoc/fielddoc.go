@@ -51,7 +51,7 @@ func collectFieldDocs(docs map[string]string, pkg, name string, data []byte) err
 		for _, spec := range gen.Specs {
 			ts := spec.(*ast.TypeSpec)
 			st, ok := ts.Type.(*ast.StructType)
-			if !ok || !ts.Name.IsExported() {
+			if !ok {
 				continue
 			}
 			for _, field := range st.Fields.List {

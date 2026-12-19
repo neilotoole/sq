@@ -39,9 +39,6 @@ Examples of placeholder forms in a source's Location:
   location: postgres://alice:${file:/run/secrets/db_prod_pw}@db/sakila
   location: postgres://alice:${file:~/.sq/db_prod_pw}@db/sakila
   location: postgres://alice:${file:///run/secrets/db_prod_pw}@db/sakila`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 		Example: `  # List keyring paths referenced by sources
   $ sq config keyring ls
 
@@ -54,6 +51,7 @@ Examples of placeholder forms in a source's Location:
   # Migrate inline passwords into the keyring
   $ sq config keyring migrate --all`,
 	}
+	markCommandGroup(cmd)
 	return cmd
 }
 

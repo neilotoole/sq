@@ -138,9 +138,7 @@ See docs and more: https://sq.io`,
 	cmd.PersistentFlags().Bool(flag.Expand, false, flag.ExpandUsage)
 	addOptionFlag(cmd.PersistentFlags(), OptVerbose)
 	addOptionFlag(cmd.PersistentFlags(), pprofile.OptMode)
-	panicOn(cmd.RegisterFlagCompletionFunc(pprofile.OptMode.Flag().Name, completeStrings(
-		pprofile.Modes()...,
-	)))
+	setFlagSupportedValues(cmd, pprofile.OptMode.Flag().Name, pprofile.Modes()...)
 
 	// flag.Config can't use the option flag mechanism, because... well,
 	// because it's the config flag, and it exists above the realm of
@@ -154,24 +152,21 @@ See docs and more: https://sq.io`,
 	addOptionFlag(cmd.PersistentFlags(), OptLogFile)
 
 	addOptionFlag(cmd.PersistentFlags(), OptLogLevel)
-	panicOn(cmd.RegisterFlagCompletionFunc(OptLogLevel.Flag().Name, completeStrings(
+	setFlagSupportedValues(cmd, OptLogLevel.Flag().Name,
 		slog.LevelDebug.String(),
 		slog.LevelInfo.String(),
 		slog.LevelWarn.String(),
-		slog.LevelError.String(),
-	)))
+		slog.LevelError.String())
 
 	addOptionFlag(cmd.PersistentFlags(), OptLogFormat)
-	panicOn(cmd.RegisterFlagCompletionFunc(OptLogFormat.Flag().Name, completeStrings(
+	setFlagSupportedValues(cmd, OptLogFormat.Flag().Name,
 		string(format.Text),
-		string(format.JSON),
-	)))
+		string(format.JSON))
 
 	addOptionFlag(cmd.PersistentFlags(), OptErrorFormat)
-	panicOn(cmd.RegisterFlagCompletionFunc(OptErrorFormat.Flag().Name, completeStrings(
+	setFlagSupportedValues(cmd, OptErrorFormat.Flag().Name,
 		string(format.Text),
-		string(format.JSON),
-	)))
+		string(format.JSON))
 	addOptionFlag(cmd.PersistentFlags(), OptErrorStack)
 
 	return cmd
