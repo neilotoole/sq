@@ -65,7 +65,7 @@ func inspectContracts() []outputschema.Contract {
 		{
 			Mode:        flag.InspectOverview,
 			Title:       "sq inspect @src --overview --json",
-			Description: "Source metadata without tables.",
+			Description: "Source metadata without the table listing, table count or view count.",
 			Omit:        []string{"tables", "table_count", "view_count"},
 			Root: outputschema.RootOf[metadata.Source]().
 				WithConstraints(outputschema.Minimum("size", 0)).

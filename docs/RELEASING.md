@@ -5,7 +5,7 @@ How `sq` releases are cut, and the conventions for
 **maintainer** task; as a PR author you generally only add an entry under
 `## Unreleased` (and often not even that; see **Scope** below).
 
-## Preparing the command schemas
+## Preparing the JSON Schemas
 
 Use the checkout to be released. Make sure local tags are current and the GitHub CLI
 can read releases. The schema tool checks upstream Git tags and published GitHub Releases.

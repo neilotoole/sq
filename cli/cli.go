@@ -286,6 +286,9 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, cacheCmd, newCacheClearCmd())
 	addCmd(ru, cacheCmd, newCacheTreeCmd())
 
+	schemaCmd := addCmd(ru, rootCmd, newJSONSchemaCmd())
+	addCmd(ru, schemaCmd, newJSONSchemaErrorCmd(registry))
+
 	// addCmd(ru, rootCmd, newCompletionCmd())
 	addCmd(ru, rootCmd, newVersionCmd(registry))
 	addCmd(ru, rootCmd, newManCmd())

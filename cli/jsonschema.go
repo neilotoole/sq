@@ -48,13 +48,17 @@ func (s commandRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract,
 			return nil, errz.Errorf("duplicate JSON Schema mode %q for %s", entry.Mode, cmd.CommandPath())
 		}
 		seen[entry.Mode] = true
-		entries[i].Command = command
+		if reg.global {
+			entries[i].Global = cmd.Name()
+		} else {
+			entries[i].Command = command
+		}
 		entries[i].FieldDocs = docs
 	}
 	return entries, nil
 }
 
-// OutputContracts returns the CLI's JSON contracts in schema path order.
+// OutputContracts returns command and global schemas in catalog path order.
 // Discovery builds the command tree without running commands or loading config.
 func OutputContracts() ([]outputschema.Contract, error) {
 	_, schemas := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
@@ -106,7 +110,7 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 		return arg == "--"+flag.JSONSchema || strings.HasPrefix(arg, "--"+flag.JSONSchema+"=")
 	})
 	helpToken := slices.Contains(args, "help")
-	if !schemaToken && !helpToken {
+	if !schemaToken && !helpToken && !slices.Contains(args, "jsonschema") {
 		return false, nil
 	}
 
@@ -128,7 +132,9 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 	if err != nil {
 		return true, errz.Err(err)
 	}
-	if cmd.Name() != "help" && !schemaToken {
+	global := schemas[cmd].global
+	group := cmd.Parent() == root && cmd.Name() == "jsonschema"
+	if cmd.Name() != "help" && !schemaToken && !global && !group {
 		return false, nil
 	}
 	if err = cmd.ParseFlags(rest); err != nil {
@@ -137,7 +143,15 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 	if cmd.Name() == "help" && !cmdFlagIsSetTrue(cmd, flag.JSONSchema) && wantsJSONHelp(cmd) {
 		return true, schemas.writeHelp(cmd)
 	}
-	if !cmdFlagIsSetTrue(cmd, flag.JSONSchema) {
+	if group {
+		if !cmdFlagIsSetTrue(cmd, flag.Help) {
+			if err = cmd.ValidateArgs(cmd.Flags().Args()); err != nil {
+				return true, errz.Err(err)
+			}
+		}
+		return true, errz.Err(cmd.Help())
+	}
+	if !global && !cmdFlagIsSetTrue(cmd, flag.JSONSchema) {
 		return false, nil
 	}
 	if cmdFlagIsSetTrue(cmd, flag.Help) {
@@ -197,6 +211,18 @@ func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printin
 	return out, pr
 }
 
+// schemaConflicts enumerates unconditional conflicts for validation and help.
+// --format is conditional because --format=json is valid.
+func schemaConflicts() []string {
+	names := []string{flag.FileOutput}
+	for _, name := range flag.OutputFormatFlags {
+		if name != flag.JSON {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
 func validateSchemaFlags(cmd *cobra.Command) error {
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
@@ -204,17 +230,17 @@ func validateSchemaFlags(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	for _, name := range flag.OutputFormatFlags {
-		if name != flag.JSON && cmdFlagChanged(cmd, name) {
+	for _, name := range schemaConflicts() {
+		if cmdFlagChanged(cmd, name) {
+			if name == flag.FileOutput {
+				return errz.Errorf("--%s writes to stdout only, redirect stdout instead of using --%s",
+					flag.JSONSchema, flag.FileOutput)
+			}
 			return errz.Errorf("--%s is incompatible with --%s", name, flag.JSONSchema)
 		}
 	}
 	if cmdFlagChanged(cmd, OptFormat.Flag().Name) && OptFormat.Get(opts) != format.JSON {
 		return errz.Errorf("--%s requires JSON output", flag.JSONSchema)
-	}
-	if cmdFlagChanged(cmd, flag.FileOutput) {
-		return errz.Errorf("--%s writes to stdout only, redirect stdout instead of using --%s",
-			flag.JSONSchema, flag.FileOutput)
 	}
 	if cmdFlagChanged(cmd, flag.ActiveSchema) {
 		_, _, err = parseActiveSchemaFlag(cmd)

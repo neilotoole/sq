@@ -163,6 +163,18 @@ func TestHistory(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, loaded[first].published)
 	require.Equal(t, c.files, loaded[first].files)
+	require.Contains(t, loaded[first].files, "error.schema.json")
+	tr := tar.NewReader(bytes.NewReader(c.archive))
+	for {
+		header, readErr := tr.Next()
+		require.NoError(t, readErr, "missing error schema in archive")
+		if header.Name == "sq-jsonschema/error.schema.json" {
+			data, readErr := io.ReadAll(tr)
+			require.NoError(t, readErr)
+			require.Equal(t, loaded[first].files["error.schema.json"], data)
+			break
+		}
+	}
 	frozen, err := loaded.plan(root, first, "", c.inventory)
 	require.NoError(t, err)
 	require.Equal(t, c, frozen)

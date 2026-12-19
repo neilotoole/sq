@@ -68,10 +68,11 @@ func exampleOverview(w output.MetadataWriter) error {
 
 func exampleSourceProperties() outputschema.PropertyExamples {
 	return outputschema.PropertyExamples{
-		"driver":    {"postgres", "csv"},
-		"db_driver": {"postgres", "sqlite3"},
-		"handle":    {"@sakila/pg"},
-		"name_fq":   {"sakila.public"},
+		"driver":        {"postgres", "csv"},
+		"db_driver":     {"postgres", "sqlite3"},
+		"handle":        {"@sakila/pg"},
+		"name_fq":       {"sakila.public"},
+		"db_properties": {map[string]any{"max_connections": 100, "server_encoding": "UTF8"}},
 	}
 }
 
@@ -114,7 +115,8 @@ func exampleColumn() metadata.Column {
 
 func exampleSQLiteColumn() metadata.Column {
 	return metadata.Column{
-		Name: "actor_id", Position: 0, PrimaryKey: true, BaseType: "INTEGER", ColumnType: "INTEGER", Kind: kind.Int,
+		Name: "actor_id", Position: 0, PrimaryKey: true, AutoIncrement: true,
+		BaseType: "INTEGER", ColumnType: "INTEGER", Kind: kind.Int,
 	}
 }
 
@@ -125,7 +127,7 @@ func exampleForeignKeys() metadata.FKGroup {
 
 func exampleCompositeIndex() metadata.Index {
 	return metadata.Index{
-		Name: "idx_actor_names", Table: "actor", Columns: []string{"last_name", "first_name"}, Type: "btree",
+		Name: "idx_actor_names", Table: "actor", Columns: []string{"last_name", "first_name"}, Type: "BTREE",
 	}
 }
 
@@ -134,7 +136,7 @@ func exampleColumnProperties() outputschema.PropertyExamples {
 		"position":      {0, 1},
 		"base_type":     {"int4", "varchar", "numeric"},
 		"column_type":   {"integer", "character varying", "numeric"},
-		"default_value": {"now()", "nextval('actor_actor_id_seq'::regclass)"},
+		"default_value": {"4.99", "now()", "nextval('actor_actor_id_seq'::regclass)"},
 	}
 }
 

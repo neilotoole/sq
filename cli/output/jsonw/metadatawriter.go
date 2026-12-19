@@ -65,9 +65,9 @@ func (w *mdWriter) DBProperties(props map[string]any) error {
 
 // CatalogEntry is one element of the JSON catalog listing.
 type CatalogEntry struct {
-	// Catalog name.
+	// Name is the database catalog name.
 	Name string `json:"catalog"`
-	// True for the current catalog.
+	// Active is true for the current catalog and omitted for all others.
 	Active bool `json:"active,omitempty"`
 }
 
@@ -83,7 +83,7 @@ func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
 // SchemaEntry is one element of the JSON schema listing.
 type SchemaEntry struct {
 	metadata.Schema
-	// True for the current schema.
+	// Active is true for the current schema and omitted for all others.
 	Active bool `json:"active,omitempty"`
 }
 

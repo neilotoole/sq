@@ -9,7 +9,7 @@ import (
 func exampleVersion() jsonw.VersionInfo {
 	return jsonw.VersionInfo{
 		Version: "v0.56.2", LatestVersion: "v0.56.2",
-		JSONSchema: buildinfo.JSONSchema{Revision: "rev1", Catalog: "https://sq.io/jsonschema/rev1/schemacatalog.json"},
+		JSONSchema: buildinfo.JSONSchemaFor("rev1"),
 		Host:       hostinfo.Info{Platform: "linux", Arch: "amd64", Kernel: "Linux"},
 	}
 }

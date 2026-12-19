@@ -28,12 +28,12 @@
       ],
       "properties": {
         "active": {
-          "description": "True for the current catalog.",
+          "description": "active is true for the current catalog and omitted for all others.",
           "type": "boolean",
           "const": true
         },
         "catalog": {
-          "description": "Catalog name.",
+          "description": "catalog is the database catalog name.",
           "type": "string"
         }
       },

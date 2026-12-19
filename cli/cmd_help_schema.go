@@ -10,6 +10,6 @@ func helpContracts() []outputschema.Contract {
 		outputschema.ModelOf[helpFlag]("Flag", "A local or inherited flag."))
 	return []outputschema.Contract{{
 		Title: "sq help --json", Description: "The public command inventory or the selected command and its descendants.",
-		Root: outputschema.RootOf[helpInventory](command).WithExamples(exampleHelp()),
+		Root: outputschema.RootOf[helpInventory](schemaInfoModel(), command).WithExamples(exampleHelp()),
 	}}
 }

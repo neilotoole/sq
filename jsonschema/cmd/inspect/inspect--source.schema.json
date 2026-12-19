@@ -103,7 +103,13 @@
       "type": "string"
     },
     "db_properties": {
-      "description": "db_properties contains driver-specific settings. Values may be scalars, objects or arrays.",
+      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects or arrays.",
+      "examples": [
+        {
+          "max_connections": 100,
+          "server_encoding": "UTF8"
+        }
+      ],
       "type": "object",
       "minProperties": 1
     },
@@ -132,11 +138,11 @@
       "type": "string"
     },
     "location": {
-      "description": "location is the source location such as a DB connection string, a file path, or a URL.",
+      "description": "location is a connection string, path or URL. It may contain redacted credentials or unresolved placeholders.",
       "type": "string"
     },
     "name": {
-      "description": "name is the base name of the source, e.g. the base filename or DB name etc. For example, \"sakila\".",
+      "description": "name is the database name or base filename, such as \"sakila\".",
       "type": "string"
     },
     "name_fq": {
@@ -174,7 +180,7 @@
       "minLength": 1
     },
     "view_count": {
-      "description": "view_count is the count of views.",
+      "description": "view_count counts views, including materialized views.",
       "type": "integer",
       "minimum": 0
     }
@@ -225,7 +231,8 @@
           "base_type": "INTEGER",
           "column_type": "INTEGER",
           "kind": "int",
-          "nullable": false
+          "nullable": false,
+          "auto_increment": true
         }
       ],
       "type": "object",
@@ -240,12 +247,12 @@
       ],
       "properties": {
         "auto_increment": {
-          "description": "auto_increment indicates automatic incrementing.",
+          "description": "auto_increment indicates that the driver reports an auto-increment attribute. A sequence default or an identity column can generate values without this attribute.",
           "type": "boolean",
           "const": true
         },
         "base_type": {
-          "description": "base_type is the underlying database type name.",
+          "description": "base_type is the database type name, such as \"int4\" in Postgres.",
           "examples": [
             "int4",
             "varchar",
@@ -259,7 +266,7 @@
           "minLength": 1
         },
         "column_type": {
-          "description": "column_type is the driver-reported type declaration.",
+          "description": "column_type is the type declaration reported by the driver, such as \"integer\" or \"varchar(80)\".",
           "examples": [
             "integer",
             "character varying",
@@ -273,8 +280,9 @@
           "minLength": 1
         },
         "default_value": {
-          "description": "default_value is the default value or expression.",
+          "description": "default_value is the default literal or expression as text, even for a numeric column.",
           "examples": [
+            "4.99",
             "now()",
             "nextval('actor_actor_id_seq'::regclass)"
           ],
@@ -443,7 +451,7 @@
           }
         },
         "outgoing": {
-          "description": "outgoing are the foreign-key constraints declared on the owning table (constraints whose referencing side is this table).",
+          "description": "outgoing lists foreign keys declared on this table, including any self-referencing foreign keys.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -464,7 +472,7 @@
             "first_name"
           ],
           "unique": false,
-          "type": "btree"
+          "type": "BTREE"
         }
       ],
       "type": "object",
@@ -542,7 +550,7 @@
           "$ref": "#/$defs/ForeignKeyGroup"
         },
         "indexes": {
-          "description": "indexes lists the physical indexes backing this table.",
+          "description": "indexes lists the physical indexes on this table. The driver determines whether to include indexes created implicitly for constraints.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -599,7 +607,7 @@
           }
         },
         "unique_constraints": {
-          "description": "unique_constraints lists the declared unique constraints in column order. Primary keys are reported separately.",
+          "description": "unique_constraints lists declared UNIQUE constraints. Each constraint lists its columns in declaration order. Primary keys are reported separately.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -628,7 +636,7 @@
           "minLength": 1
         },
         "enabled": {
-          "description": "enabled is omitted where the engine has no enabled/disabled concept (MySQL, SQLite).",
+          "description": "enabled reports whether the trigger is enabled. Omitted when unknown or when the engine does not support disabling triggers.",
           "type": "boolean"
         },
         "events": {

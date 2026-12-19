@@ -33,7 +33,7 @@
       ],
       "properties": {
         "active": {
-          "description": "True for the current schema.",
+          "description": "active is true for the current schema and omitted for all others.",
           "type": "boolean",
           "const": true
         },

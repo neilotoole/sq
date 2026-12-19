@@ -5,6 +5,13 @@
   "description": "The public command inventory or the selected command and its descendants.",
   "examples": [
     {
+      "jsonschema": {
+        "revision": "rev1",
+        "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json",
+        "global": {
+          "error": "https://sq.io/jsonschema/rev1/error.schema.json"
+        }
+      },
       "commands": {
         "driver ls": {
           "name": "ls",
@@ -26,6 +33,14 @@
               "no_value_default": "true",
               "required": false,
               "inherited": false
+            },
+            "jsonschema": {
+              "type": "boolean",
+              "summary": "Print the JSON Schema without running the command",
+              "default": false,
+              "no_value_default": "true",
+              "required": false,
+              "inherited": false
             }
           },
           "modes": {
@@ -39,7 +54,8 @@
   ],
   "type": "object",
   "required": [
-    "commands"
+    "commands",
+    "jsonschema"
   ],
   "properties": {
     "commands": {
@@ -48,6 +64,10 @@
       "additionalProperties": {
         "$ref": "#/$defs/Command"
       }
+    },
+    "jsonschema": {
+      "description": "jsonschema identifies the full collection. Retrieve a global schema with sq jsonschema NAME.",
+      "$ref": "#/$defs/JSONSchema"
     }
   },
   "additionalProperties": false,
@@ -187,7 +207,7 @@
           "minLength": 1
         },
         "path": {
-          "description": "path lists the arguments following sq, in order.",
+          "description": "path lists the command and subcommand names after sq. The root path is an empty array.",
           "type": "array",
           "items": {
             "type": "string"
@@ -289,6 +309,33 @@
         },
         "type": {
           "description": "type identifies the parsed flag value type.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "JSONSchema": {
+      "description": "The schema revision, catalog and global schema URLs.",
+      "type": "object",
+      "required": [
+        "catalog",
+        "global",
+        "revision"
+      ],
+      "properties": {
+        "catalog": {
+          "description": "catalog is the URL of the schema catalog for this revision.",
+          "type": "string"
+        },
+        "global": {
+          "description": "global maps each global schema name to its URL. Run sq jsonschema NAME to retrieve it offline.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "revision": {
+          "description": "revision identifies the collection. Several releases can share a revision.",
           "type": "string"
         }
       },

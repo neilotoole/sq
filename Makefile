@@ -93,7 +93,7 @@ jsonschemer: ## Build the schema tool to dist/jsonschemer.
 	@cd tools/jsonschemer && go build -tags "$(BUILD_TAGS)" -o ../../dist/jsonschemer .
 
 .PHONY: jsonschema jsonschema-check jsonschemer-test jsonschemer-lint
-jsonschema: ## Regenerate command schemas and catalog.
+jsonschema: ## Regenerate JSON Schemas and catalog.
 	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . generate
 
 jsonschema-check: ## Check schema freshness without writing.
@@ -106,7 +106,7 @@ jsonschemer-lint: ## Check the schema tool and its module.
 	@bash scripts/lint-jsonschemer.sh
 
 .PHONY: jsonschema-lint jsonschema-test
-jsonschema-lint: deps ## Lint command schemas with Vacuum and Sourcemeta.
+jsonschema-lint: deps ## Lint JSON Schemas with Vacuum and Sourcemeta.
 	@bash scripts/lint-jsonschema.sh
 
 jsonschema-test: deps ## Run uncached schema and CLI tests with both validators.

@@ -1,7 +1,7 @@
-# JSON Schemas for `sq` command output
+# JSON Schemas for `sq` output
 
 This directory contains [JSON Schemas](https://json-schema.org/overview/what-is-jsonschema)
-for the JSON output of [`sq`](https://sq.io/) commands. Use them to see which fields a
+for [`sq`](https://sq.io/) command output and structured errors. Use them to see which fields a
 command returns, write a script that reads those fields, or check the output your script
 receives after an upgrade.
 
@@ -34,9 +34,9 @@ Use `sq help --json` to discover commands, flags and output modes in your instal
 binary. To see one command's schemas, try `sq help inspect -j | jq '.commands.inspect.modes'`.
 To obtain a schema without accessing a database, append `--jsonschema` to the command.
 
-Find your command in [`schemacatalog.json`](schemacatalog.json). Each entry pairs a
-command with its schema URL. For a local copy, follow the part of the URL starting
-with `cmd/` from this directory. Here are a few examples.
+[`schemacatalog.json`](schemacatalog.json) lists every schema and its URL.
+Command schemas live under `cmd/`. For a local copy, follow the part of the URL
+starting with `cmd/` from this directory. Here are a few examples.
 
 | Command                               | Schema file                                                          |
 | ------------------------------------- | -------------------------------------------------------------------- |
@@ -64,6 +64,20 @@ references, so you can validate offline with just the file you need.
 
 With no active source, `sq src --json` returns `null`. Scripts can check for that
 value with `jq -e '. != null'`.
+
+## Handle JSON errors
+
+Use `sq jsonschema error -M` to print [`error.schema.json`](error.schema.json).
+This schema describes a JSON error on stderr from any command. You can find its URL
+in `jsonschema.global.error` in both `sq help --json` and `sq version --json`.
+
+```sh
+sq jsonschema error -M | jq '.examples[] | select(.parse_error)'
+```
+
+Request JSON diagnostics with `--error.format=json`. Check the command's exit status
+and capture stderr separately from stdout. Some failures, such as invalid flags, can
+produce text before `sq` selects an error format.
 
 ## Read a schema
 

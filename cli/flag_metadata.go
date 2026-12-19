@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/libsq/core/options"
 )
 
@@ -69,9 +70,12 @@ func flagDetails(f *pflag.Flag, inherited bool, opts *options.Registry) helpFlag
 	}
 	if keys := f.Annotations[annotationConfigKey]; len(keys) > 0 {
 		info.ConfigKey = keys[0]
-		if opt := opts.Get(keys[0]); opt != nil {
+		if opt := opts.Get(keys[0]); opt != nil && !opt.Flag().Invert {
 			info.Description = extendedDescription(info.Summary, opt.Help())
 		}
+	}
+	if f.Name == flag.NoRedact {
+		info.Deprecated = "Use --reveal instead."
 	}
 	if descriptions := f.Annotations[annotationDescription]; len(descriptions) > 0 {
 		info.Description = descriptions[0]
@@ -106,5 +110,21 @@ func commandFlags(cmd *cobra.Command, opts *options.Registry) map[string]helpFla
 	}
 	visit(cmd.LocalFlags(), false)
 	visit(cmd.InheritedFlags(), true)
+	if _, ok := flags[flag.JSONSchema]; ok {
+		for _, name := range schemaConflicts() {
+			if _, present := flags[name]; present {
+				addFlagConflict(flags, name, flag.JSONSchema)
+				addFlagConflict(flags, flag.JSONSchema, name)
+			}
+		}
+	}
 	return flags
+}
+
+func addFlagConflict(flags map[string]helpFlag, name, other string) {
+	info := flags[name]
+	if i, found := slices.BinarySearch(info.ConflictsWith, other); !found {
+		info.ConflictsWith = slices.Insert(info.ConflictsWith, i, other)
+		flags[name] = info
+	}
 }

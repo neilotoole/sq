@@ -7,9 +7,13 @@ import (
 	"github.com/neilotoole/sq/internal/outputschema"
 )
 
+func schemaInfoModel() outputschema.Model {
+	return outputschema.ModelOf[buildinfo.JSONSchema]("JSONSchema", "The schema revision, catalog and global schema URLs.")
+}
+
 func versionContracts() []outputschema.Contract {
 	root := outputschema.RootOf[jsonw.VersionInfo](
-		outputschema.ModelOf[buildinfo.JSONSchema]("JSONSchema", "The output schema revision and its catalog."),
+		schemaInfoModel(),
 		outputschema.ModelOf[hostinfo.Info]("Host", "Operating system and architecture."),
 	).WithExamples(exampleVersion())
 	return []outputschema.Contract{{

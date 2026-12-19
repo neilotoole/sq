@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev1/error.schema.json",
+  "title": "sq jsonschema error",
+  "description": "A structured error written to stderr by sq when JSON error output is enabled.",
+  "examples": [
+    {
+      "error": "unknown source @missing"
+    },
+    {
+      "error": "syntax error at line 1, col 10: unexpected ')'",
+      "parse_error": {
+        "input": ".actor | )",
+        "issues": [
+          {
+            "line": 1,
+            "col": 10,
+            "start_char": 9,
+            "stop_char": 9,
+            "token": ")",
+            "msg": "unexpected ')'"
+          }
+        ]
+      }
+    }
+  ],
+  "type": "object",
+  "required": [
+    "error"
+  ],
+  "properties": {
+    "base_error": {
+      "description": "base_error contains the original error message in verbose output.",
+      "type": "string",
+      "minLength": 1
+    },
+    "error": {
+      "description": "error describes the failure in human-readable terms.",
+      "type": "string"
+    },
+    "parse_error": {
+      "description": "parse_error locates syntax errors within the original SLQ input.",
+      "$ref": "#/$defs/ParseError"
+    },
+    "stack": {
+      "description": "stack lists available stack traces in verbose output.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/ErrorStack"
+      }
+    },
+    "tree": {
+      "description": "tree shows the types of the errors in the chain in verbose output.",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ErrorStack": {
+      "description": "A stack trace recorded for an error.",
+      "type": "object",
+      "properties": {
+        "error": {
+          "description": "error describes the error associated with this trace.",
+          "$ref": "#/$defs/StackError"
+        },
+        "trace": {
+          "description": "trace lists the function calls and source locations in the stack.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "ParseError": {
+      "description": "An SLQ expression and its syntax errors.",
+      "type": "object",
+      "required": [
+        "input",
+        "issues"
+      ],
+      "properties": {
+        "input": {
+          "description": "input is the SLQ expression supplied to the parser.",
+          "type": "string"
+        },
+        "issues": {
+          "description": "issues lists the syntax errors detected in the expression.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ParseIssue"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ParseIssue": {
+      "description": "A syntax error and its location in the input.",
+      "type": "object",
+      "required": [
+        "col",
+        "line",
+        "msg"
+      ],
+      "properties": {
+        "col": {
+          "description": "col is the one-based column on that line.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "line": {
+          "description": "line is the one-based line number in the input.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "msg": {
+          "description": "msg explains the syntax error at this position.",
+          "type": "string"
+        },
+        "start_char": {
+          "description": "start_char is the zero-based offset of the first affected Unicode code point in the input, when known.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "stop_char": {
+          "description": "stop_char is the inclusive zero-based offset of the last affected Unicode code point, when known.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "suggestion": {
+          "description": "suggestion describes a possible correction.",
+          "type": "string",
+          "minLength": 1
+        },
+        "token": {
+          "description": "token is the text at the error, or <EOF> for the end of input.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "StackError": {
+      "description": "The error associated with a trace.",
+      "type": "object",
+      "required": [
+        "msg"
+      ],
+      "properties": {
+        "msg": {
+          "description": "msg is the error message at the point the trace was captured.",
+          "type": "string"
+        },
+        "tree": {
+          "description": "tree describes the types of the errors wrapped at this point.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

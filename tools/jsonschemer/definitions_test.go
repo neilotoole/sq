@@ -15,31 +15,32 @@ func TestPublicDefinitions(t *testing.T) {
 	require.NotContains(t, warnings.String(), "unused JSON Schema definition")
 	table := []string{"CheckConstraint", "Column", "ForeignKey", "ForeignKeyGroup", "Index", "Trigger", "UniqueConstraint"}
 	for path, want := range map[string][]string{
-		"add/add":                   {"SourceOptions"},
-		"mv/mv--source":             {"SourceOptions"},
-		"mv/mv--group":              {"Group", "Source", "SourceOptions"},
-		"rm/rm":                     {"Source", "SourceOptions"},
-		"help/help":                 {"Argument", "ArgumentForm", "Command", "Flag", "Mode"},
-		"src/src":                   {"SourceOptions"},
-		"group/group":               {"Group", "Source", "SourceOptions"},
-		"ls/ls":                     {"Source", "SourceOptions"},
-		"ls/ls--group":              {"Group", "Source", "SourceOptions"},
-		"version/version":           {"Host", "JSONSchema"},
-		"cache/cache-stat":          nil,
-		"cache/cache-location":      nil,
-		"config/config-location":    nil,
-		"driver/driver-ls":          {"Driver"},
-		"inspect/inspect--catalogs": {"Catalog"},
-		"inspect/inspect--schemata": {"Schema"},
-		"inspect/inspect--table":    table,
-		"inspect/inspect--source":   append(table, "Table"),
-		"inspect/inspect--dbprops":  nil,
-		"inspect/inspect--overview": nil,
+		"error":                         {"ErrorStack", "ParseError", "ParseIssue", "StackError"},
+		"cmd/add/add":                   {"SourceOptions"},
+		"cmd/mv/mv--source":             {"SourceOptions"},
+		"cmd/mv/mv--group":              {"Group", "Source", "SourceOptions"},
+		"cmd/rm/rm":                     {"Source", "SourceOptions"},
+		"cmd/help/help":                 {"Argument", "ArgumentForm", "Command", "Flag", "JSONSchema", "Mode"},
+		"cmd/src/src":                   {"SourceOptions"},
+		"cmd/group/group":               {"Group", "Source", "SourceOptions"},
+		"cmd/ls/ls":                     {"Source", "SourceOptions"},
+		"cmd/ls/ls--group":              {"Group", "Source", "SourceOptions"},
+		"cmd/version/version":           {"Host", "JSONSchema"},
+		"cmd/cache/cache-stat":          nil,
+		"cmd/cache/cache-location":      nil,
+		"cmd/config/config-location":    nil,
+		"cmd/driver/driver-ls":          {"Driver"},
+		"cmd/inspect/inspect--catalogs": {"Catalog"},
+		"cmd/inspect/inspect--schemata": {"Schema"},
+		"cmd/inspect/inspect--table":    table,
+		"cmd/inspect/inspect--source":   append(table, "Table"),
+		"cmd/inspect/inspect--dbprops":  nil,
+		"cmd/inspect/inspect--overview": nil,
 	} {
 		var doc struct {
 			Defs map[string]struct{ Description string } `json:"$defs"`
 		}
-		require.NoError(t, json.Unmarshal(files["cmd/"+path+".schema.json"], &doc))
+		require.NoError(t, json.Unmarshal(files[path+".schema.json"], &doc))
 		require.Len(t, doc.Defs, len(want), path)
 		for _, name := range want {
 			require.Contains(t, doc.Defs, name, path)

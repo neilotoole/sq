@@ -34,12 +34,24 @@ var (
 	Timestamp string
 )
 
-// JSONSchema identifies the build's command output schemas.
-type JSONSchema struct {
-	// Revision identifies the collection of JSON Schemas for command output.
+// JSONSchema identifies the schema collection shipped with this build.
+type JSONSchema struct { //nolint:govet // Keep revision and catalog first in JSON and YAML.
+	// Revision identifies the collection. Several releases can share a revision.
 	Revision string `json:"revision" yaml:"revision"`
 	// Catalog is the URL of the schema catalog for this revision.
 	Catalog string `json:"catalog" yaml:"catalog"`
+	// Global maps each global schema name to its URL. Run sq jsonschema NAME to retrieve it offline.
+	Global map[string]string `json:"global" yaml:"global"`
+}
+
+// JSONSchemaFor returns the same discovery metadata for version and help.
+func JSONSchemaFor(revision string) JSONSchema {
+	base := "https://sq.io/jsonschema/" + revision + "/"
+	return JSONSchema{
+		Revision: revision,
+		Catalog:  base + "schemacatalog.json",
+		Global:   map[string]string{"error": base + "error.schema.json"},
+	}
 }
 
 // Info captures the build and its command output schema revision.
@@ -107,9 +119,8 @@ func Get() Info {
 		}
 	}
 
-	rev := jsonschema.Revision()
 	return Info{
-		JSONSchema: JSONSchema{Revision: rev, Catalog: "https://sq.io/jsonschema/" + rev + "/schemacatalog.json"},
+		JSONSchema: JSONSchemaFor(jsonschema.Revision()),
 		Version:    Version,
 		Commit:     Commit,
 		Timestamp:  t,

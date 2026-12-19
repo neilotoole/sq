@@ -15,7 +15,7 @@ sq driver ls --json -M | go run . validate ../../jsonschema/cmd/driver/driver-ls
 go test ./...
 ```
 
-Generation and freshness checks require a top-level example for every command
+Generation and freshness checks require a top-level example for every
 schema and validate the examples on definitions and properties too. See
 [Maintaining examples](../../docs/JSONSCHEMA.md#maintaining-examples).
 
@@ -35,4 +35,4 @@ before using `--supersede`.
 Generation, freshness, preparation and verification depend on the compiled types. Run
 these commands from the target checkout's tool module. Use `generate --output DIR` to
 write a separate collection for comparison. Pass a dedicated output directory because
-generation removes obsolete schema files under its `cmd/` subtree.
+generation removes obsolete `*.schema.json` files at its root and under `cmd/`.

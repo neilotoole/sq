@@ -17,12 +17,11 @@ type Source struct { //nolint:govet // field alignment
 	// Handle is the source handle.
 	Handle string `json:"handle" yaml:"handle"`
 
-	// Location is the source location such as a DB connection string,
-	// a file path, or a URL.
+	// Location is a connection string, path or URL. It may contain redacted
+	// credentials or unresolved placeholders.
 	Location string `json:"location" yaml:"location"`
 
-	// Name is the base name of the source, e.g. the base filename
-	// or DB name etc. For example, "sakila".
+	// Name is the database name or base filename, such as "sakila".
 	Name string `json:"name" yaml:"name"`
 
 	// FQName is the full name of the data source, typically
@@ -67,13 +66,14 @@ type Source struct { //nolint:govet // field alignment
 	// excluding views.
 	TableCount int64 `json:"table_count" yaml:"table_count"`
 
-	// ViewCount is the count of views.
+	// ViewCount counts views, including materialized views.
 	ViewCount int64 `json:"view_count" yaml:"view_count"`
 
 	// Tables lists the tables and views in the source. An empty source yields an empty array.
 	Tables []*Table `json:"tables" yaml:"tables"`
 
-	// DBProperties contains driver-specific settings. Values may be scalars, objects or arrays.
+	// DBProperties contains driver-specific settings in verbose output, when available.
+	// Values may be scalars, objects or arrays.
 	DBProperties map[string]any `json:"db_properties,omitempty" yaml:"db_properties,omitempty"`
 
 	// SecretsResolved indicates that Location holds resolved literal
@@ -250,8 +250,8 @@ type Table struct { //nolint:govet // field alignment
 	// appears in both directions. Omitted when no relationships are reported.
 	FK *FKGroup `json:"fk,omitempty" yaml:"fk,omitempty"`
 
-	// UniqueConstraints lists the declared unique constraints in column order.
-	// Primary keys are reported separately.
+	// UniqueConstraints lists declared UNIQUE constraints. Each constraint lists
+	// its columns in declaration order. Primary keys are reported separately.
 	UniqueConstraints []*UniqueConstraint `json:"unique_constraints,omitempty" yaml:"unique_constraints,omitempty"`
 
 	// CheckConstraints are the CHECK constraint declarations on this table.
@@ -260,7 +260,8 @@ type Table struct { //nolint:govet // field alignment
 	// Triggers are the trigger declarations attached to this table.
 	Triggers []*Trigger `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 
-	// Indexes lists the physical indexes backing this table.
+	// Indexes lists the physical indexes on this table. The driver determines
+	// whether to include indexes created implicitly for constraints.
 	//
 	// Driver coverage of implicit constraint-backing indexes varies:
 	//
@@ -406,22 +407,24 @@ type Column struct { //nolint:govet // field alignment
 	Position int64 `json:"position" yaml:"position"`
 	// PrimaryKey reports membership in the primary key.
 	PrimaryKey bool `json:"primary_key" yaml:"primary_key"`
-	// BaseType is the underlying database type name.
+	// BaseType is the database type name, such as "int4" in Postgres.
 	BaseType string `json:"base_type" yaml:"base_type"`
-	// ColumnType is the driver-reported type declaration.
+	// ColumnType is the type declaration reported by the driver, such as
+	// "integer" or "varchar(80)".
 	ColumnType string `json:"column_type" yaml:"column_type"`
 	// Kind is the portable sq type used across database drivers, such as "int" or "text".
 	Kind kind.Kind `json:"kind" yaml:"kind"`
 	// Nullable reports whether the column accepts null values.
 	Nullable bool `json:"nullable" yaml:"nullable"`
-	// DefaultValue is the default value or expression.
+	// DefaultValue is the default literal or expression as text, even for a numeric column.
 	DefaultValue string `json:"default_value,omitempty" yaml:"default_value,omitempty"`
 	// Comment is the column comment.
 	Comment string `json:"comment,omitempty" yaml:"comment,omitempty"`
 
 	// Identity indicates an identity column.
 	Identity bool `json:"identity,omitempty" yaml:"identity,omitempty"`
-	// AutoIncrement indicates automatic incrementing.
+	// AutoIncrement indicates that the driver reports an auto-increment attribute.
+	// A sequence default or an identity column can generate values without this attribute.
 	AutoIncrement bool `json:"auto_increment,omitempty" yaml:"auto_increment,omitempty"`
 	// Generated indicates a generated column.
 	Generated bool `json:"generated,omitempty" yaml:"generated,omitempty"`
@@ -461,8 +464,8 @@ func (c *Column) Clone() *Column {
 // Drivers should construct one via [NewFKGroup] (or assign nil) so
 // the wrapper is omitted entirely when both slices are empty.
 type FKGroup struct {
-	// Outgoing are the foreign-key constraints declared on the owning
-	// table (constraints whose referencing side is this table).
+	// Outgoing lists foreign keys declared on this table, including any
+	// self-referencing foreign keys.
 	Outgoing []*ForeignKey `json:"outgoing,omitempty" yaml:"outgoing,omitempty"`
 
 	// Incoming lists constraints that reference this table, including any
@@ -659,8 +662,8 @@ type Trigger struct { //nolint:govet // field alignment
 	// Events lists the operations that fire the trigger, such as INSERT,
 	// UPDATE or DELETE.
 	Events []string `json:"events,omitempty" yaml:"events,omitempty"`
-	// Enabled is omitted where the engine has no enabled/disabled concept
-	// (MySQL, SQLite).
+	// Enabled reports whether the trigger is enabled. Omitted when unknown
+	// or when the engine does not support disabling triggers.
 	Enabled *bool `json:"enabled,omitempty" yaml:"enabled,omitempty"`
 	// Definition is the original or reconstructed trigger definition in the
 	// database dialect.

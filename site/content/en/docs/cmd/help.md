@@ -27,4 +27,8 @@ To get the JSON Schema for a command's output, add `--jsonschema` to the command
 For example, `sq inspect @sales --overview --jsonschema` works without connecting
 to `@sales`. Use `sq help --jsonschema` for the schema of the command inventory.
 
+For schemas shared across commands, use `sq help -j | jq '.jsonschema.global'`.
+See [`sq jsonschema error`](/docs/cmd/jsonschema-error) for the schema of JSON errors
+written to stderr.
+
 {{< readfile file="help.help.txt" code="true" lang="text" >}}

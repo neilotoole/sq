@@ -49,7 +49,10 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
     "latest_version": "v0.57.0",
     "jsonschema": {
       "revision": "rev1",
-      "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json"
+      "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json",
+      "global": {
+        "error": "https://sq.io/jsonschema/rev1/error.schema.json"
+      }
     },
     "host": {
       "platform": "darwin",

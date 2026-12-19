@@ -13,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
@@ -41,6 +43,21 @@ func TestJSONSchema(t *testing.T) {
 	require.NoError(t, err, "%s", out)
 
 	v := outputValidator{bin, schematest.Sourcemeta(t, proj.Dir())}
+	t.Run("error", func(t *testing.T) {
+		t.Setenv(config.EnvarConfig, t.TempDir())
+		for _, args := range [][]string{
+			{"inspect", "@missing"},
+			{"inspect", "@missing", "--verbose"},
+			{".actor | )"},
+			{"inspect", "invalid", "--jsonschema"},
+		} {
+			var stdout, stderr bytes.Buffer
+			args = append([]string{"-M", "--error.format=json"}, args...)
+			require.Error(t, cli.Execute(t.Context(), nil, &stdout, &stderr, args))
+			require.Empty(t, stdout.String())
+			v.validate(t, "error", stderr.Bytes())
+		}
+	})
 	t.Run("discovery", func(t *testing.T) {
 		for _, tc := range []struct {
 			schema string
@@ -214,7 +231,7 @@ type outputValidator struct {
 
 func (v outputValidator) validate(t *testing.T, name string, data []byte) {
 	t.Helper()
-	path := filepath.Join(proj.Dir(), "jsonschema", "cmd", name+".schema.json")
+	path := schemaTestPath(name)
 	cmd := exec.CommandContext(t.Context(), v.bin, "validate", path)
 	cmd.Stdin = bytes.NewReader(data)
 	out, err := cmd.CombinedOutput()

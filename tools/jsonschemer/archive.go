@@ -50,8 +50,7 @@ func (s snapshot) archive() ([]byte, error) {
 		"sq-jsonschema/LICENSE": s.license, "sq-jsonschema/README.md": s.readme,
 	}
 	for name, data := range s.files {
-		if name != revisionFile && name != catalogFile &&
-			(!strings.HasPrefix(name, "cmd/") || !strings.HasSuffix(name, ".schema.json")) {
+		if name != revisionFile && name != catalogFile && !schemaPath(name) {
 			return nil, errz.Errorf("invalid archive member %q", name)
 		}
 		if path.Clean(name) != name || strings.Contains(name, "\\") {

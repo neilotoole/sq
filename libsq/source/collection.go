@@ -960,7 +960,7 @@ func (c *Collection) tree(fromGroup string) (*Group, error) {
 
 // Group models the hierarchical group structure of a set.
 type Group struct { //nolint:govet // field alignment
-	// Name is the group name. For the root group, this is source.RootGroup ("/").
+	// Name is the group name. The root group is "/".
 	Name string `json:"name" yaml:"name"`
 
 	// Active is true if this is the active group in the set.

@@ -12,6 +12,7 @@ import (
 // Keep the writer declarations available in a standalone binary.
 //
 //go:embed output/jsonw/metadatawriter.go output/jsonw/versionwriter.go output/jsonw/configwriter.go
+//go:embed output/jsonw/errorwriter.go
 //go:embed cmd_help_json.go hostinfo/hostinfo.go buildinfo/buildinfo.go
 var outputSources embed.FS
 

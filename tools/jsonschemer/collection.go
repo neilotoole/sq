@@ -22,7 +22,12 @@ const (
 
 var revisionPattern = regexp.MustCompile(`^rev[1-9][0-9]*$`)
 
-// collection holds exactly the revision, command schemas and catalog, with slash paths.
+// schemaPath recognizes command schemas and global schemas at the collection root.
+func schemaPath(name string) bool {
+	return strings.HasSuffix(name, ".schema.json") && (!strings.Contains(name, "/") || strings.HasPrefix(name, "cmd/"))
+}
+
+// collection holds exactly the revision, schemas and catalog, with slash paths.
 type collection map[string][]byte
 
 func (c collection) equal(other collection) bool { return maps.EqualFunc(c, other, bytes.Equal) }
@@ -62,13 +67,26 @@ func readCollection(dir string) (collection, error) {
 		}
 		files[name] = data
 	}
-	cmd := filepath.Join(dir, "cmd")
-	err := filepath.WalkDir(cmd, func(path string, d fs.DirEntry, err error) error {
-		if path == cmd && os.IsNotExist(err) {
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if path == dir && os.IsNotExist(err) {
 			return nil
 		}
 		if err != nil {
 			return errz.Err(err)
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return errz.Err(err)
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			return nil
+		}
+		if rel != "cmd" && !strings.HasPrefix(rel, "cmd/") && !schemaPath(rel) {
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
 			return errz.Errorf("unexpected symlink %s", path)
@@ -76,14 +94,10 @@ func readCollection(dir string) (collection, error) {
 		if d.IsDir() {
 			return nil
 		}
-		if !strings.HasSuffix(path, ".schema.json") {
+		if !schemaPath(rel) {
 			return errz.Errorf("unexpected file %s", path)
 		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			return errz.Err(err)
-		}
-		files[filepath.ToSlash(rel)], err = os.ReadFile(path) //nolint:gosec // Trusted checkout, symlinks rejected.
+		files[rel], err = os.ReadFile(path) //nolint:gosec // Trusted checkout, symlinks rejected.
 		return errz.Err(err)
 	})
 	return files, errz.Err(err)

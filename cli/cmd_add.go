@@ -188,6 +188,7 @@ More examples:
 	cmd.Flags().StringP(flag.Handle, flag.HandleShort, "", flag.HandleUsage)
 	cmd.Flags().BoolP(flag.PasswordPrompt, flag.PasswordPromptShort, false, flag.PasswordPromptUsage)
 	cmd.Flags().String(flag.AddStore, "", flag.AddStoreUsage)
+	panicOn(cmd.Flags().SetAnnotation(flag.AddStore, annotationConfigKey, []string{secret.OptSecretsStore.Key()}))
 	setFlagSupportedValues(cmd, flag.AddStore, flag.AddStoreInline, flag.AddStoreKeyring)
 	cmd.Flags().Bool(flag.SkipVerify, false, flag.SkipVerifyUsage)
 	cmd.Flags().BoolP(flag.AddActive, flag.AddActiveShort, false, flag.AddActiveUsage)

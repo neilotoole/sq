@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	_ "github.com/neilotoole/sq/drivers" // Load drivers
+	"github.com/neilotoole/sq/libsq/core/secret"
 )
 
 func newRootCmd() *cobra.Command {
@@ -117,6 +118,9 @@ See docs and more: https://sq.io`,
 	// when config has secrets.reveal=true.
 	cmd.PersistentFlags().Bool(flag.Reveal, false, flag.RevealUsage)
 	cmd.PersistentFlags().Bool(flag.NoRedact, false, flag.NoRedactUsage)
+	for _, name := range []string{flag.Reveal, flag.NoRedact} {
+		panicOn(cmd.PersistentFlags().SetAnnotation(name, annotationConfigKey, []string{secret.OptSecretsReveal.Key()}))
+	}
 	// --expand resolves ${scheme:path} placeholders against the
 	// registered resolvers (keyring, env, file). It applies to every
 	// command that prints a source location: sq src, sq ls, sq inspect,

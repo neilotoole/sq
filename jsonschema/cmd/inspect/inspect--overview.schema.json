@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sq.io/jsonschema/rev1/cmd/inspect/inspect--overview.schema.json",
   "title": "sq inspect @src --overview --json",
-  "description": "Source metadata without tables.",
+  "description": "Source metadata without the table listing, table count or view count.",
   "examples": [
     {
       "handle": "@sakila/pg",
@@ -49,7 +49,13 @@
       "type": "string"
     },
     "db_properties": {
-      "description": "db_properties contains driver-specific settings. Values may be scalars, objects or arrays.",
+      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects or arrays.",
+      "examples": [
+        {
+          "max_connections": 100,
+          "server_encoding": "UTF8"
+        }
+      ],
       "type": "object",
       "minProperties": 1
     },
@@ -78,11 +84,11 @@
       "type": "string"
     },
     "location": {
-      "description": "location is the source location such as a DB connection string, a file path, or a URL.",
+      "description": "location is a connection string, path or URL. It may contain redacted credentials or unresolved placeholders.",
       "type": "string"
     },
     "name": {
-      "description": "name is the base name of the source, e.g. the base filename or DB name etc. For example, \"sakila\".",
+      "description": "name is the database name or base filename, such as \"sakila\".",
       "type": "string"
     },
     "name_fq": {

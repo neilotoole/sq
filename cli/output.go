@@ -121,8 +121,8 @@ formats such as CSV are no-ops.
 		&options.Flag{Short: 'E'},
 		false,
 		"Print error stack trace to stderr",
-		`Print error stack trace to stderr. This only applies when error.format is
-"text"; when error.format is "json", the stack trace is always printed.`,
+		`Include a stack trace in text errors on stderr. For JSON errors, use
+--verbose to include available stack traces.`,
 		options.TagOutput,
 	)
 

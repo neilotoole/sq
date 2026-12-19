@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/jsonschema"
 )
@@ -26,6 +27,7 @@ func TestJSONSchemaHelp(t *testing.T) {
 		Description string
 		Default     any
 		Inherited   bool
+		Deprecated  string
 		ConfigKey   string   `json:"config_key"`
 		Conflicts   []string `json:"conflicts_with"`
 		Values      []string `json:"supported_values"`
@@ -45,13 +47,17 @@ func TestJSONSchemaHelp(t *testing.T) {
 		require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, append([]string{"help"}, args...)), stderr.String())
 		require.Empty(t, stderr.String())
 		var doc struct {
-			Commands map[string]command `json:"commands"`
+			JSONSchema buildinfo.JSONSchema `json:"jsonschema"`
+			Commands   map[string]command   `json:"commands"`
 		}
 		require.NoError(t, json.Unmarshal(out.Bytes(), &doc))
+		require.Equal(t, buildinfo.JSONSchemaFor(jsonschema.Revision()), doc.JSONSchema)
 		require.NotEmpty(t, doc.Commands)
 		return doc.Commands
 	}
 	all := read("--json")
+	require.False(t, all["jsonschema"].Runnable)
+	require.Equal(t, []string{"jsonschema error"}, all["jsonschema"].Subcommands)
 	for _, hidden := range []string{"x", "x progress", "scratch", "slq", "man"} {
 		require.NotContains(t, all, hidden)
 	}
@@ -80,6 +86,16 @@ func TestJSONSchemaHelp(t *testing.T) {
 	require.Equal(t, []string{"catalogs", "dbprops", "schemata"}, flags["overview"].Conflicts)
 	require.Contains(t, flags["format"].Values, "json")
 	require.Len(t, all["inspect"].Modes, 6)
+	require.Equal(t, []string{"html", "markdown", "output", "text", "yaml"}, flags["jsonschema"].Conflicts)
+	for _, name := range flags["jsonschema"].Conflicts {
+		require.Contains(t, flags[name].Conflicts, "jsonschema")
+	}
+	require.Contains(t, flags["jsonschema"].Description, "without running")
+	require.Empty(t, flags["no-progress"].Description)
+	require.Equal(t, "secrets.reveal", flags["reveal"].ConfigKey)
+	require.Equal(t, "secrets.reveal", flags["no-redact"].ConfigKey)
+	require.Contains(t, flags["no-redact"].Deprecated, "--reveal")
+	require.Equal(t, "secrets.store", all["add"].Flags["store"].ConfigKey)
 	require.Equal(t, []string{"inline", "keyring"}, all["add"].Flags["store"].Values)
 	require.Len(t, all["mv"].Modes, 2)
 	for _, name := range []string{"source", "group"} {
@@ -88,13 +104,23 @@ func TestJSONSchemaHelp(t *testing.T) {
 	require.Contains(t, all["rm"].Modes, "default")
 	contracts, err := cli.OutputContracts()
 	require.NoError(t, err)
+	globals := make(map[string]string)
 	for _, c := range contracts {
+		if c.Global != "" {
+			name := "jsonschema " + c.Global
+			require.True(t, all[name].Runnable)
+			require.Empty(t, all[name].Modes)
+			require.Equal(t, all[name], read("jsonschema", "-j")[name])
+			globals[c.Global] = c.URL(jsonschema.Revision())
+			continue
+		}
 		key := c.Mode
 		if key == "" {
 			key = "default"
 		}
 		require.Equal(t, c.URL(jsonschema.Revision()), all[c.Command].Modes[key].URL)
 	}
+	require.Equal(t, buildinfo.JSONSchemaFor(jsonschema.Revision()).Global, globals)
 	for _, args := range [][]string{
 		{"help", "driver", "missing", "--json"},
 		{"help", "driver", "ls", "extra", "-j"},
@@ -117,4 +143,5 @@ func TestJSONSchemaHelp(t *testing.T) {
 func TestCmdHelp_Completion(t *testing.T) {
 	c := testComplete(t, nil, "help", "driver", "")
 	require.Contains(t, c.stdout, "ls")
+	require.Contains(t, testComplete(t, nil, "jsonschema", "").stdout, "error")
 }

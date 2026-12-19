@@ -127,21 +127,29 @@ func readTag(ctx context.Context, root, v, hash string) (tagged, error) {
 		return t, errz.Errorf("missing or mismatched local tag %s", v)
 	}
 	read := func(name string) ([]byte, error) { return commandOutput(ctx, root, "git", "show", hash+":"+name) }
-	paths, err := commandOutput(ctx, root, "git", "ls-tree", "-rz", "--name-only", hash, "--", "jsonschema/cmd/")
+	paths, err := commandOutput(ctx, root, "git", "ls-tree", "-rz", "--name-only", hash, "--", "jsonschema/")
 	if err != nil {
 		return t, err
 	}
-	if len(paths) == 0 {
-		return t, errz.Errorf("%s has no command schemas", v)
+	var names []string
+	for _, path := range strings.Split(string(paths), "\x00") {
+		name := strings.TrimPrefix(path, "jsonschema/")
+		if schemaPath(name) {
+			names = append(names, name)
+		} else if strings.HasPrefix(name, "cmd/") {
+			return t, errz.Errorf("unexpected file %s on %s", path, v)
+		}
+	}
+	if len(names) == 0 {
+		return t, errz.Errorf("%s has no schemas", v)
 	}
 	t.files = collection{}
-	for _, name := range append(strings.Split(strings.TrimSuffix(string(paths), "\x00"), "\x00"),
-		"jsonschema/REVISION", "jsonschema/schemacatalog.json") {
-		data, readErr := read(name)
+	for _, name := range append(names, revisionFile, catalogFile) {
+		data, readErr := read("jsonschema/" + name)
 		if readErr != nil {
 			return t, readErr
 		}
-		t.files[strings.TrimPrefix(name, "jsonschema/")] = data
+		t.files[name] = data
 	}
 	t.revision = strings.TrimSuffix(string(t.files[revisionFile]), "\n")
 	if !revisionPattern.MatchString(t.revision) || string(t.files[revisionFile]) != t.revision+"\n" {

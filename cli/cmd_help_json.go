@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/jsonschema"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -13,6 +14,8 @@ import (
 
 // A filtered response uses the same keys and paths as the full inventory.
 type helpInventory struct {
+	// JSONSchema identifies the full collection. Retrieve a global schema with sq jsonschema NAME.
+	JSONSchema buildinfo.JSONSchema `json:"jsonschema"`
 	// Commands maps canonical space-separated paths to command details. The key sq describes implicit SLQ queries.
 	Commands map[string]helpCommand `json:"commands"`
 }
@@ -20,7 +23,7 @@ type helpInventory struct {
 type helpCommand struct { //nolint:govet // Preserve the reading order of the help document.
 	// Name is the last component of the command path.
 	Name string `json:"name"`
-	// Path lists the arguments following sq, in order.
+	// Path lists the command and subcommand names after sq. The root path is an empty array.
 	Path []string `json:"path"`
 	// Summary is a one-line description.
 	Summary string `json:"summary"`
@@ -117,7 +120,10 @@ func commandKey(cmd *cobra.Command) string {
 func (reg commandRegistry) inventory(target *cobra.Command) (helpInventory, error) {
 	opts := &options.Registry{}
 	RegisterDefaultOpts(opts)
-	result := helpInventory{Commands: make(map[string]helpCommand)}
+	result := helpInventory{
+		JSONSchema: buildinfo.JSONSchemaFor(jsonschema.Revision()),
+		Commands:   make(map[string]helpCommand),
+	}
 	var visit func(*cobra.Command) error
 	visit = func(cmd *cobra.Command) error {
 		info, err := reg.commandHelp(cmd, opts)
@@ -169,7 +175,7 @@ func (reg commandRegistry) commandHelp(cmd *cobra.Command, opts *options.Registr
 	if (info.Runnable || key == "config keyring" || key == "completion") && !strings.HasPrefix(key, "db ") {
 		info.Documentation = "https://sq.io/docs/cmd/" + strings.ReplaceAll(key, " ", "-")
 	}
-	if reg[cmd].contracts == nil {
+	if reg[cmd].contracts == nil || reg[cmd].global {
 		return info, nil
 	}
 	entries, err := reg.contracts(cmd)

@@ -49,7 +49,7 @@
     },
     {
       "name": "sq inspect @src --overview --json",
-      "description": "Source metadata without tables.",
+      "description": "Source metadata without the table listing, table count or view count.",
       "url": "https://sq.io/jsonschema/rev1/cmd/inspect/inspect--overview.schema.json"
     },
     {
@@ -101,6 +101,11 @@
       "name": "sq version --json",
       "description": "Build, JSON Schema and host details.",
       "url": "https://sq.io/jsonschema/rev1/cmd/version/version.schema.json"
+    },
+    {
+      "name": "sq jsonschema error",
+      "description": "A structured error written to stderr by sq when JSON error output is enabled.",
+      "url": "https://sq.io/jsonschema/rev1/error.schema.json"
     }
   ]
 }

@@ -218,7 +218,7 @@ func TestJSONErrorWriter_ParseError_Verbose(t *testing.T) {
 	require.NotEmpty(t, got["tree"], "verbose output must include tree")
 
 	// Lock the JSON key order: error must precede parse_error.
-	// encoding/json marshals fields in declaration order; if errorDetail
+	// encoding/json marshals fields in declaration order; if ErrorDetail
 	// is ever reordered (e.g. by an unannotated fieldalignment pass),
 	// the visible key order would change. Pin it here.
 	raw := buf.String()

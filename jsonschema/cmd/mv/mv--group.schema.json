@@ -43,7 +43,7 @@
           }
         },
         "name": {
-          "description": "name is the group name. For the root group, this is source.RootGroup (\"/\").",
+          "description": "name is the group name. The root group is \"/\".",
           "type": "string"
         },
         "sources": {

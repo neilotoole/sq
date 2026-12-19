@@ -48,6 +48,7 @@ func TestJSONSchemaFlag(t *testing.T) {
 		{"cache/cache-stat", "cache stat --jsonschema"},
 		{"config/config-location", "config location --jsonschema"},
 		{"version/version", "version --jsonschema"},
+		{"error", "jsonschema error -M"},
 		{"help/help", "help --jsonschema"},
 		{"help/help", "help driver ls --jsonschema"},
 		{"group/group", "group unknown --jsonschema"},
@@ -92,6 +93,7 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 		force string
 		color bool
 	}{
+		{"jsonschema error -Mc", "error", "1", false},
 		{"driver ls -j --compact --jsonschema", "driver/driver-ls", "", false},
 		{"inspect @missing --jsonschema -c", "inspect/inspect--source", "1", true},
 		{"inspect @missing.actor -Mc --jsonschema", "inspect/inspect--table", "1", false},
@@ -147,9 +149,37 @@ func TestJSONSchemaFlagColor(t *testing.T) {
 	requireSchemaFile(t, "driver/driver-ls", out.Bytes())
 }
 
+func schemaTestPath(name string) string {
+	if strings.Contains(name, "/") {
+		name = "cmd/" + name
+	}
+	return filepath.Join(proj.Dir(), "jsonschema", name+".schema.json")
+}
+
+func TestJSONSchemaGlobal(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.EnvarConfig, dir)
+	t.Setenv("FORCE_COLOR", "")
+	for _, args := range []string{"jsonschema", "jsonschema --help", "jsonschema error --help"} {
+		var out, stderr bytes.Buffer
+		require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)))
+		require.Contains(t, out.String(), "sq jsonschema error")
+		require.Empty(t, stderr.String())
+	}
+	for _, args := range []string{"jsonschema unknown", "jsonschema error extra", "jsonschema error --jsonschema"} {
+		var out, stderr bytes.Buffer
+		require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)), args)
+		require.Empty(t, out.String())
+		require.True(t, json.Valid(stderr.Bytes()), stderr.String())
+	}
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
+}
+
 func schemaFile(t *testing.T, path string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(proj.Dir(), "jsonschema", "cmd", path+".schema.json"))
+	data, err := os.ReadFile(schemaTestPath(path))
 	require.NoError(t, err)
 	return data
 }

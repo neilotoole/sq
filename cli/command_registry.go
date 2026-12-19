@@ -17,12 +17,15 @@ type commandMetadata struct {
 	selectMode func(*cobra.Command, []string) (string, error)
 	arguments  []helpArgument
 	modes      []modeMetadata
+	global     bool // The command retrieves a global schema instead of describing its own output.
 }
 
 func (s commandRegistry) add(cmd *cobra.Command, contracts func() []outputschema.Contract,
 	selectMode func(*cobra.Command, []string) (string, error),
 ) {
 	cmd.Flags().Bool(flag.JSONSchema, false, flag.JSONSchemaUsage)
+	setFlagDescription(cmd, flag.JSONSchema, "Implies JSON output. Checks syntax and selects the schema "+
+		"without running the command, opening a source or loading configuration.")
 	s[cmd] = commandMetadata{contracts: contracts, selectMode: selectMode}
 }
 

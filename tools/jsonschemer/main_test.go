@@ -82,11 +82,23 @@ func TestGenerate(t *testing.T) {
 		}
 		require.NoError(t, json.Unmarshal(files[entry.Path()], &schema))
 		require.Equal(t, schema.Title, cat.Schemas[i].Name)
-		require.True(t, strings.HasSuffix(schema.Title, " --json"))
+		require.Equal(t, entry.URL("dev"), cat.Schemas[i].URL)
+		if entry.Global == "" {
+			require.True(t, strings.HasSuffix(schema.Title, " --json"))
+		} else {
+			require.Equal(t, "sq jsonschema "+entry.Global, schema.Title)
+		}
 		require.NotEmpty(t, schema.Examples, entry.Path())
 		for _, example := range schema.Examples {
 			check(t, filepath.Join(dir, entry.Path()), example, true)
 		}
+	}
+	for _, invalid := range []string{
+		`{}`, `{"error":null}`, `{"error":"oops","stack":[null]}`,
+		`{"error":"syntax","parse_error":{"input":"x","issues":[]}}`,
+		`{"error":"syntax","parse_error":{"input":"x","issues":[{"line":1,"col":0,"msg":"oops"}]}}`,
+	} {
+		checkInstance(t, check, filepath.Join(dir, "error.schema.json"), []byte(invalid), false)
 	}
 	path := filepath.Join(dir, "cmd", "driver", "driver-ls.schema.json")
 	data := files["cmd/driver/driver-ls.schema.json"]

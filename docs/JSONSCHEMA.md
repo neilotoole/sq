@@ -7,6 +7,11 @@ a mode, for example `inspect/inspect--table.schema.json`. The default `ls/ls.sch
 and `ls/ls--group.schema.json` cover source listings and group trees respectively.
 Both group schemas use a local recursive reference so they work offline.
 
+[`error.schema.json`](../jsonschema/error.schema.json) describes structured errors
+written to stderr. Run `sq jsonschema error -M` to print it offline. Use
+`--error.format=json` to request JSON diagnostics. An invalid flag or another early
+failure can still produce text. Some commands report individual failures inline.
+
 ## Discovering commands
 
 `sq help --json` returns the public command inventory. The keys under `commands`
@@ -15,8 +20,13 @@ queries. Use `sq help driver --json` for a command and its descendants, or use
 `sq help driver ls --json` for just the leaf. Paths and parent links remain canonical
 in a filtered response, even when the caller uses an alias.
 
+The top-level `jsonschema` object is the same in full and filtered help, `sq version -j`
+and `sq version --yaml`. It contains the collection revision, catalog URL and a `global`
+map of schema names to URLs. Use `sq jsonschema NAME` to retrieve a global schema.
+
 ```sh
 sq help --json | jq '.commands | keys'
+sq help --json | jq '.jsonschema.global'
 sq help inspect -j | jq '.commands.inspect.modes'
 sq help driver ls -j | jq '.commands["driver ls"].flags'
 ```
@@ -25,6 +35,9 @@ A runnable command can perform an operation without a subcommand. It may still r
 arguments or flags. A group such as `driver` only displays help by itself.
 `flags` includes inherited flags, declared defaults before user configuration, and static
 supported values when provided. Omitted choices do not imply that all values are valid.
+`conflicts_with` lists unconditional flag conflicts. For example, `--jsonschema`
+conflicts with `--yaml`. A value-dependent rule such as `--format` accepting only
+`json` with `--jsonschema` is checked when parsing the command.
 An absent `modes` entry means the command has no registered output contract.
 
 For a command with one unnamed output, use `modes.default.jsonschema`. Named modes
@@ -78,7 +91,7 @@ the published formatting and `sq driver ls --jsonschema -Mc` prints compact JSON
 
 ## Reading examples
 
-Each schema includes a complete example of the command's JSON output. The first
+Each schema includes at least one complete example of the JSON it describes. The first
 element of `examples` is one response, even when the command returns an array.
 
 ```sh
@@ -157,6 +170,11 @@ The registry derives the command path from Cobra. A command with one output shap
 uses an empty mode and a nil selector. For multiple modes, share a parser with
 ordinary execution that can select a mode using only arguments and flags.
 Test valid and invalid inputs and add acceptance cases for each output shape.
+
+For a global schema, register a subcommand of `sq jsonschema` with `global: true`
+and a single contract. The command name becomes the schema filename stem. Add its
+URL to `buildinfo.JSONSchemaFor` and its writer source to `cli/jsonschema_docs.go`
+if needed. The help test compares the advertised names and URLs with the registrations.
 
 For an object that can be absent, `Contract.Nullable` permits a top-level JSON null.
 With no active source, `sq src --json` and `sq src --yaml` print `null`. Plain text
