@@ -1,8 +1,25 @@
 {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/driver/ls.schema.json",
+  "title": "sq driver ls --json",
+  "description": "Drivers available to sq.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Metadata"
+  },
   "$defs": {
     "Metadata": {
-      "additionalProperties": false,
       "description": "Metadata holds driver metadata.",
+      "type": "object",
+      "required": [
+        "default_port",
+        "description",
+        "is_embedded_sql",
+        "is_sql",
+        "monotable",
+        "type",
+        "user_defined"
+      ],
       "properties": {
         "default_port": {
           "description": "default_port is the default port that a driver connects on. A value <= 0 indicates not applicable.",
@@ -14,7 +31,8 @@
         },
         "doc": {
           "description": "doc is optional documentation, typically a URL.",
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "is_embedded_sql": {
           "description": "is_embedded_sql is true if this is an embedded (in-process, no separate server or network endpoint) SQL driver, such as SQLite or DuckDB. It is false for external SQL engines that connect over the network, including rqlite (which is SQLite-backed but reached over HTTP), and for all non-SQL drivers.",
@@ -37,24 +55,7 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "type",
-        "description",
-        "user_defined",
-        "is_sql",
-        "monotable",
-        "is_embedded_sql",
-        "default_port"
-      ],
-      "type": "object"
+      "additionalProperties": false
     }
-  },
-  "$id": "https://sq.io/jsonschema/rev1/cmd/driver/ls.schema.json",
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "description": "Drivers available to sq.",
-  "items": {
-    "$ref": "#/$defs/Metadata"
-  },
-  "title": "sq driver ls",
-  "type": "array"
+  }
 }

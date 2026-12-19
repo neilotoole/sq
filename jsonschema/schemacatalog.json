@@ -3,37 +3,37 @@
   "version": 1,
   "schemas": [
     {
-      "name": "sq driver ls",
+      "name": "sq driver ls --json",
       "description": "Drivers available to sq.",
       "url": "https://sq.io/jsonschema/rev1/cmd/driver/ls.schema.json"
     },
     {
-      "name": "sq inspect catalogs",
+      "name": "sq inspect @src --catalogs --json",
       "description": "Catalogs available to a source.",
       "url": "https://sq.io/jsonschema/rev1/cmd/inspect--catalogs.schema.json"
     },
     {
-      "name": "sq inspect dbprops",
+      "name": "sq inspect @src --dbprops --json",
       "description": "Driver-specific database properties.",
       "url": "https://sq.io/jsonschema/rev1/cmd/inspect--dbprops.schema.json"
     },
     {
-      "name": "sq inspect overview",
-      "description": "Source metadata without table details.",
+      "name": "sq inspect @src --overview --json",
+      "description": "Source metadata without tables.",
       "url": "https://sq.io/jsonschema/rev1/cmd/inspect--overview.schema.json"
     },
     {
-      "name": "sq inspect schemata",
+      "name": "sq inspect @src --schemata --json",
       "description": "Schemas in the active catalog.",
       "url": "https://sq.io/jsonschema/rev1/cmd/inspect--schemata.schema.json"
     },
     {
-      "name": "sq inspect source",
+      "name": "sq inspect @src --json",
       "description": "Source metadata including tables and views.",
       "url": "https://sq.io/jsonschema/rev1/cmd/inspect--source.schema.json"
     },
     {
-      "name": "sq inspect table",
+      "name": "sq inspect @src.table --json",
       "description": "Table or view metadata.",
       "url": "https://sq.io/jsonschema/rev1/cmd/inspect--table.schema.json"
     }
