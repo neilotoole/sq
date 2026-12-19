@@ -115,13 +115,13 @@ func TestPrinting_Clone_IndependentStyles(t *testing.T) {
 	require.Equal(t, "h", cl.Diff.Header.Sprint("h"))
 }
 
-func paletteFor(t *testing.T, yml string, bg theme.Background) *theme.Palette {
+func paletteFor(t *testing.T, yml string) *theme.Palette {
 	t.Helper()
 	f := theme.ParseFile("test", []byte(yml))
 	require.False(t, f.Broken(), f.Problems)
 	th, err := theme.FromFile(f)
 	require.NoError(t, err)
-	return theme.NewPalette(th, bg, colorz.DepthTrue)
+	return theme.NewPalette(th, theme.Dark, colorz.DepthTrue)
 }
 
 // TestPrinting_SetTheme_keepsEnabledState verifies that applying a theme
@@ -130,8 +130,7 @@ func paletteFor(t *testing.T, yml string, bg theme.Background) *theme.Palette {
 func TestPrinting_SetTheme_keepsEnabledState(t *testing.T) {
 	t.Parallel()
 
-	p := paletteFor(t, `styles: { header: { fg: red }, diff.header: { fg: red }, progress.bar: { fg: red } }`,
-		theme.Dark)
+	p := paletteFor(t, `styles: { header: { fg: red }, diff.header: { fg: red }, progress.bar: { fg: red } }`)
 
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
@@ -159,7 +158,7 @@ func TestPrinting_emptyStyleWritesNothing(t *testing.T) {
 	t.Parallel()
 
 	pr := output.NewPrinting()
-	pr.SetTheme(paletteFor(t, `styles: { header: {}, string: {}, punc: {}, key: {} }`, theme.Dark))
+	pr.SetTheme(paletteFor(t, `styles: { header: {}, string: {}, punc: {}, key: {} }`))
 	for _, s := range []*colorz.Style{pr.Header, pr.String, pr.Punc, pr.PuncColon, pr.Key} {
 		require.Equal(t, "x", s.Sprint("x"))
 		require.Equal(t, colorz.Seqs{}, s.Seqs())
@@ -173,7 +172,7 @@ func TestPrinting_Scoped(t *testing.T) {
 	t.Parallel()
 
 	pr := output.NewPrinting()
-	pr.SetTheme(paletteFor(t, `styles: { json.string: { fg: red }, sql.keyword: { fg: magenta } }`, theme.Dark))
+	pr.SetTheme(paletteFor(t, `styles: { json.string: { fg: red }, sql.keyword: { fg: magenta } }`))
 
 	require.Equal(t, theme.ScopeNone, pr.Scope())
 	jpr := pr.Scoped(theme.ScopeJSON)

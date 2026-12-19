@@ -228,7 +228,9 @@ func queryBackground(tty ttyIO, deadline time.Time) (bg Background, interrupt by
 	)
 	for {
 		n, err := tty.ReadUntil(read, deadline)
-		buf = append(buf, read[:n]...)
+		if n > 0 {
+			buf = append(buf, read[:n]...)
+		}
 		st = scanReplies(buf)
 		if st.interrupt != 0 {
 			return bg, st.interrupt

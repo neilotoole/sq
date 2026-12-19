@@ -173,3 +173,18 @@ func TestCompleteTheme(t *testing.T) {
 	got = testComplete(t, tr, "version", "--theme", "hi")
 	require.Equal(t, []string{"high-contrast"}, got.values)
 }
+
+// TestThemeFlag_errorHonorsMonochrome checks that a bad --theme error is
+// printed with the command's flags: -M means no escape codes, even when
+// color is forced.
+func TestThemeFlag_errorHonorsMonochrome(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	require.Error(t, tr.Exec("--theme", "nonexistent", "-M", "version"))
+	require.Contains(t, tr.ErrOut.String(), "theme nonexistent: not found")
+	require.NotContains(t, tr.ErrOut.String(), "\x1b[")
+
+	tr = testrun.New(context.Background(), t, nil).Hush()
+	require.Error(t, tr.Exec("--theme", "nonexistent", "version"))
+	require.Contains(t, tr.ErrOut.String(), "\x1b[", "without -M, the forced color applies")
+}

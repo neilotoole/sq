@@ -267,6 +267,36 @@ func (p *fileParser) collectAnchors(node ast.Node) {
 	}
 }
 
+// checkAliases reports an alias under node that names no anchor. An
+// undefined alias would otherwise read as null, silently changing the
+// theme (extends: *missing would mean the default parent).
+func (p *fileParser) checkAliases(node ast.Node) {
+	switch n := node.(type) {
+	case *ast.AliasNode:
+		name := ""
+		if n.Value != nil {
+			name = n.Value.GetToken().Value
+		}
+		if _, ok := p.anchors[name]; !ok {
+			p.problemf(SeverityBroken, n, "undefined alias *%s", name)
+		}
+	case *ast.AnchorNode:
+		p.checkAliases(n.Value)
+	case *ast.TagNode:
+		p.checkAliases(n.Value)
+	case *ast.MappingNode:
+		for _, v := range n.Values {
+			p.checkAliases(v)
+		}
+	case *ast.MappingValueNode:
+		p.checkAliases(n.Value)
+	case *ast.SequenceNode:
+		for _, v := range n.Values {
+			p.checkAliases(v)
+		}
+	}
+}
+
 func (p *fileParser) parse(data []byte) {
 	file, err := parser.ParseBytes(data, 0)
 	if err != nil {
@@ -283,6 +313,9 @@ func (p *fileParser) parse(data []byte) {
 	}
 
 	p.collectAnchors(file.Docs[0].Body)
+	if p.checkAliases(file.Docs[0].Body); p.f.Broken() {
+		return
+	}
 	top, ok := p.mapping(file.Docs[0].Body)
 	if !ok {
 		p.problemf(SeverityBroken, file.Docs[0].Body, "theme file must be a YAML mapping")

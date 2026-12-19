@@ -356,6 +356,11 @@ func TestParseFile_problems(t *testing.T) {
 			wantDecls: []string{"header", "key"},
 		},
 		{
+			name: "undefined_alias", broken: true,
+			data:     "extends: *missing\n",
+			wantMsgs: []string{`undefined alias \*missing`},
+		},
+		{
 			name:     "section_unknown_key",
 			data:     "dark:\n  colors: {}\n",
 			wantMsgs: []string{`dark: unknown key "colors"`},

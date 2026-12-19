@@ -594,14 +594,16 @@ func (w *mdWriter) DBProperties(props map[string]any) error {
 					s := strings.Join(item, " ")
 					elements = append(elements, s)
 				default:
-					s := w.tbl.renderResultCell(kind.Text, item)
+					// Properties have no declared kind: the value's Go type
+					// picks the style.
+					s := w.tbl.renderResultCell(kind.Unknown, item)
 					elements = append(elements, s)
 				}
 			}
 
 			row = []string{key, strings.Join(elements, "\n")}
 		default:
-			s := w.tbl.renderResultCell(kind.Text, val)
+			s := w.tbl.renderResultCell(kind.Unknown, val)
 			row = []string{key, s}
 		}
 

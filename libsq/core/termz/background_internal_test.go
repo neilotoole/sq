@@ -107,7 +107,8 @@ func (f *fakeTTY) Write(p []byte) (int, error) {
 
 func (f *fakeTTY) ReadUntil(p []byte, deadline time.Time) (int, error) {
 	if f.err != nil {
-		return 0, f.err
+		// Like a raw read(2) failure, report -1 bytes.
+		return -1, f.err
 	}
 	if len(f.chunks) == 0 {
 		time.Sleep(time.Until(deadline))

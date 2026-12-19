@@ -176,31 +176,56 @@ func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.T
 	return info, th
 }
 
-// themeTerminal describes the terminal for theme output. If the run's
-// theme was resolved in preRun, its background and depth are used;
-// otherwise they're determined here, for th, without querying the
-// terminal unless stdout is a color terminal.
-func themeTerminal(ru *run.Run, o options.Options, th *theme.Theme) (output.ThemeTerminal, theme.Background,
-	colorz.Depth,
-) {
+// themeTerminal describes the terminal for theme output, and returns the
+// background and depth to resolve th for. If override is non-nil, it's the
+// background to use (the --background flag of "show"); a theme pinned to one
+// background still uses that background. The terminal is queried at most
+// once per run: the result from preRun is reused.
+func themeTerminal(ru *run.Run, o options.Options, th *theme.Theme, override *theme.Background,
+) (output.ThemeTerminal, theme.Background, colorz.Depth) {
+	depth := termz.ColorDepth(ru.Stdout)
+	if ru.Theme != nil {
+		depth = ru.Theme.Depth()
+	}
+
 	var (
 		bg     theme.Background
-		depth  colorz.Depth
 		detect termz.Background
 	)
-	if ru.Theme != nil && ru.ThemeBackground != nil && th == ru.Theme.Requested() {
-		bg, depth, detect = ru.Theme.Background(), ru.Theme.Depth(), *ru.ThemeBackground
-	} else {
+	pinned, isPinned := th.Pinned()
+	switch {
+	case isPinned:
+		bg, detect = pinned, termz.Background{Method: "pinned"}
+	case override != nil:
+		bg, detect = *override, termz.Background{Method: "option"}
+	case ru.ThemeBackground != nil && isDetected(ru.ThemeBackground.Method):
+		detect = *ru.ThemeBackground
+		bg = theme.Dark
+		if detect.Light {
+			bg = theme.Light
+		}
+	default:
 		outColor, _ := themeColorStreams(ru, o)
 		bg, detect = themeBackground(ru, o, th, outColor)
-		depth = termz.ColorDepth(ru.Stdout)
 	}
+
 	return output.ThemeTerminal{
 		Background:       bg.String(),
 		BackgroundSource: detect.Method,
 		Depth:            depth.String(),
 		TimedOut:         detect.TimedOut,
 	}, bg, depth
+}
+
+// isDetected returns true if method describes the terminal itself (its
+// reply, COLORFGBG, or the dark default), rather than a theme or option.
+func isDetected(method string) bool {
+	switch method {
+	case "osc11", "colorfgbg", "default":
+		return true
+	default:
+		return false
+	}
 }
 
 func execConfigThemeLs(cmd *cobra.Command, _ []string) error {
@@ -230,7 +255,7 @@ func execConfigThemeLs(cmd *cobra.Command, _ []string) error {
 		activeTheme = theme.Default()
 	}
 
-	term, _, _ := themeTerminal(ru, o, activeTheme)
+	term, _, _ := themeTerminal(ru, o, activeTheme, nil)
 	return ru.Writers.Theme.List(infos, term)
 }
 
@@ -289,9 +314,10 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		return errz.New(info.Broken)
 	}
 
-	term, bg, depth := themeTerminal(ru, o, th)
+	var override *theme.Background
 	if cmdFlagChanged(cmd, flag.ThemeBackground) {
 		v, _ := cmd.Flags().GetString(flag.ThemeBackground)
+		var bg theme.Background
 		switch v {
 		case themeBgDark:
 			bg = theme.Dark
@@ -300,12 +326,9 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		default:
 			return errz.Errorf("--%s must be %s or %s", flag.ThemeBackground, themeBgDark, themeBgLight)
 		}
-		term.Background, term.BackgroundSource, term.TimedOut = bg.String(), "option", false
+		override = &bg
 	}
-	if pinned, ok := th.Pinned(); ok {
-		bg = pinned
-		term.Background, term.BackgroundSource = bg.String(), "pinned"
-	}
+	term, bg, depth := themeTerminal(ru, o, th, override)
 
 	palette := theme.NewPalette(th, bg, depth)
 	colored := !ru.Writers.PrOut.IsMonochrome()
