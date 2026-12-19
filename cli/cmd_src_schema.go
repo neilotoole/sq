@@ -95,13 +95,16 @@ func listContracts() []outputschema.Contract {
 	coll := exampleCollection()
 	return []outputschema.Contract{
 		{
-			Title: "sq ls --json", Description: "Configured sources in the selected group and its descendants.",
+			Title: "sq ls --json",
+			Description: "Sources in the selected group and its descendants. " +
+				"With no group argument, sq uses the active group.",
 			Root: outputschema.RootFor(reflect.TypeOf(coll.Data()), configuredSourceModel()).WithExamples(coll.Data()),
 		},
 		{
 			Mode: flag.ListGroup, Title: "sq ls --group --json",
-			Description: "Groups and their sources under the selected group.",
-			Root:        groupModel().WithExamples(exampleSourceGroup()),
+			Description: "The selected group, its sources and its subgroups. " +
+				"With no group argument, sq starts at the root.",
+			Root: groupModel().WithExamples(exampleSourceGroup()),
 		},
 	}
 }

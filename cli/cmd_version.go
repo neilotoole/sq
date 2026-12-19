@@ -45,7 +45,7 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
   {
     "version": "v0.56.2",
     "commit": "4e176716",
-    "timestamp": "2023-06-19T22:08:54Z",
+    "timestamp": "2023-06-21T11:39:39Z",
     "latest_version": "v0.57.0",
     "jsonschema": {
       "revision": "rev1",

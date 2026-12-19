@@ -33,7 +33,7 @@ type CacheLocationInfo struct {
 type CacheInfo struct { //nolint:govet // field order
 	// Location is the path to the cache directory.
 	Location string `json:"location"`
-	// Enabled indicates whether caching is enabled.
+	// Enabled reports whether ingest caching is enabled by default.
 	Enabled bool `json:"enabled"`
 	// Size is the total number of bytes, when available.
 	Size *int64 `json:"size,omitempty"`

@@ -16,7 +16,8 @@ import (
 type helpInventory struct {
 	// JSONSchema identifies the full collection. Retrieve a global schema with sq jsonschema NAME.
 	JSONSchema buildinfo.JSONSchema `json:"jsonschema"`
-	// Commands maps canonical space-separated paths to command details. The key sq describes implicit SLQ queries.
+	// Commands maps command paths to command details. Keys omit the leading "sq",
+	// as in "driver ls". The key "sq" describes implicit SLQ queries.
 	Commands map[string]helpCommand `json:"commands"`
 }
 
@@ -33,7 +34,7 @@ type helpCommand struct { //nolint:govet // Preserve the reading order of the he
 	Usage string `json:"usage"`
 	// Runnable indicates that this command can perform an operation without selecting a subcommand.
 	Runnable bool `json:"runnable"`
-	// Parent is the canonical path of the enclosing command.
+	// Parent is the path of the enclosing command. Only subcommands have a parent.
 	Parent string `json:"parent,omitempty"`
 	// Subcommands lists the canonical paths of direct children.
 	Subcommands []string `json:"subcommands"`
@@ -47,7 +48,8 @@ type helpCommand struct { //nolint:govet // Preserve the reading order of the he
 	Arguments []helpArgument `json:"arguments,omitempty"`
 	// Flags maps long flag names without leading hyphens to flag details.
 	Flags map[string]helpFlag `json:"flags"`
-	// Modes maps output mode names to selectors and JSON Schemas. The default key denotes an unnamed mode.
+	// Modes maps output modes to their selectors and JSON Schemas. The key "default"
+	// denotes the unnamed mode and can appear alongside named modes.
 	Modes map[string]helpMode `json:"modes,omitempty"`
 	// Examples contains the command's example invocations and explanatory text.
 	Examples string `json:"examples,omitempty"`
@@ -86,7 +88,7 @@ type helpFlag struct { //nolint:govet // Keep related fields together.
 	Description string `json:"description,omitempty"`
 	// Default is the declared default before applying user configuration.
 	Default any `json:"default"`
-	// NoOptDefault is the literal assumed when the flag is present without a value.
+	// NoOptDefault is the value used when the flag appears without an argument.
 	NoOptDefault string `json:"no_value_default,omitempty"`
 	// Required indicates whether this flag must be supplied.
 	Required bool `json:"required"`

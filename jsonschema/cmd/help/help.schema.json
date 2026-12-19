@@ -36,7 +36,7 @@
             },
             "jsonschema": {
               "type": "boolean",
-              "summary": "Print the JSON Schema without running the command",
+              "summary": "Print the JSON Schema to stdout without running the command",
               "default": false,
               "no_value_default": "true",
               "required": false,
@@ -59,7 +59,7 @@
   ],
   "properties": {
     "commands": {
-      "description": "commands maps canonical space-separated paths to command details. The key sq describes implicit SLQ queries.",
+      "description": "commands maps command paths to command details. Keys omit the leading \"sq\", as in \"driver ls\". The key \"sq\" describes implicit SLQ queries.",
       "type": "object",
       "additionalProperties": {
         "$ref": "#/$defs/Command"
@@ -190,7 +190,7 @@
           }
         },
         "modes": {
-          "description": "modes maps output mode names to selectors and JSON Schemas. The default key denotes an unnamed mode.",
+          "description": "modes maps output modes to their selectors and JSON Schemas. The key \"default\" denotes the unnamed mode and can appear alongside named modes.",
           "type": "object",
           "minProperties": 1,
           "additionalProperties": {
@@ -202,7 +202,7 @@
           "type": "string"
         },
         "parent": {
-          "description": "parent is the canonical path of the enclosing command.",
+          "description": "parent is the path of the enclosing command. Only subcommands have a parent.",
           "type": "string",
           "minLength": 1
         },
@@ -277,7 +277,7 @@
           "type": "boolean"
         },
         "no_value_default": {
-          "description": "no_value_default is the literal assumed when the flag is present without a value.",
+          "description": "no_value_default is the value used when the flag appears without an argument.",
           "type": "string",
           "minLength": 1
         },
@@ -342,7 +342,7 @@
       "additionalProperties": false
     },
     "Mode": {
-      "description": "An output mode with a published JSON Schema.",
+      "description": "A command output mode and its JSON Schema.",
       "type": "object",
       "required": [
         "jsonschema"

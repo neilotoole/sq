@@ -156,8 +156,20 @@ carry no number-vs-string distinction. See the full list of output options in th
 
 ### json
 
-`json` (`-j`) outputs an array of JSON objects. Use `-c` (`--compact`) to output
-compact instead of pretty-printed JSON.
+For query results, `json` (`-j`) outputs an array of JSON objects. Each object
+represents one row. Use `-c` (`--compact`) to print compact JSON.
+
+Other commands return different JSON structures. For example, `sq inspect`
+returns an object for a table and an array for a catalog listing. Use
+[`sq help --json`](/docs/cmd/help) to find commands that support `--jsonschema`.
+A preview works even if the source does not exist.
+
+```sh
+sq inspect @sales.orders --jsonschema -M | jq '.required'
+sq inspect @sales --catalogs --jsonschema -M | jq '.examples[0]'
+```
+
+For structured errors on stderr, see [`sq jsonschema error`](/docs/cmd/jsonschema-error).
 
 ![sq query --json](sq_query_json.png)
 

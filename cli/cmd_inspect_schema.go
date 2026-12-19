@@ -23,7 +23,7 @@ func inspectTableModel() outputschema.Model {
 		outputschema.ModelOf[metadata.CheckConstraint]("CheckConstraint", "A CHECK constraint on a table."),
 		outputschema.ModelOf[metadata.Index]("Index", "An index on a table.").
 			WithConstraints(outputschema.MinItems("columns", 1)).WithExamples(exampleCompositeIndex()),
-		outputschema.ModelOf[metadata.Trigger]("Trigger", "A trigger associated with a table."),
+		outputschema.ModelOf[metadata.Trigger]("Trigger", "A trigger associated with a table or view."),
 		outputschema.ModelOf[metadata.UniqueConstraint]("UniqueConstraint",
 			"A UNIQUE constraint on a table. Primary keys are reported separately.").
 			WithConstraints(outputschema.MinItems("columns", 1)),

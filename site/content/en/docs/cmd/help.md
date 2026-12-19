@@ -15,7 +15,8 @@ url: /docs/cmd/help
 Use `sq help` for top-level help or `sq help add` for help with `sq add`.
 
 Use `sq help --json` to explore commands from a script. Supply a command path to
-limit the result to that command and its subcommands.
+limit the result to that command and its subcommands. The `--help` flag prints
+text. For machine-readable help, use the `help` command with `--json`.
 
 ```sh
 sq help --json | jq '.commands | keys'

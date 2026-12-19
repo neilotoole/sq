@@ -59,7 +59,7 @@ type Source struct { //nolint:govet
 	// We could probably implement a customer marshaler if struct
 	// alignment becomes an issue.
 
-	// Handle is used to refer to a source, e.g. "@sakila".
+	// Handle identifies the source in sq commands, for example "@sakila".
 	Handle string `yaml:"handle" json:"handle"`
 
 	// Type identifies the configured driver, for example "postgres" or "csv".

@@ -28,30 +28,27 @@ func newInspectCmd(schemas commandRegistry) *cobra.Command {
 		}).complete,
 		RunE:  execInspect,
 		Short: "Inspect data source schema and stats",
-		Long: `Inspect a data source, or a particular table in a source,
-listing table details such as column names and row counts, etc.
+		Long: `Inspect a data source, table or view. With no target, sq inspects piped
+input if present, otherwise the active source. Use @HANDLE.TABLE for a
+table in a particular source or .TABLE for a table in the active source.
 
-NOTE: If a schema is large, it may take some time for the command to complete.
+By default, source inspection includes tables and views. This can take
+time for large schemas. To limit the output, choose one of these flags
+when inspecting a source.
 
-If @HANDLE is not provided, the active data source is assumed. If @HANDLE.TABLE
-is provided, table inspection is performed (as opposed to source inspection).
+  --overview   Show source metadata without listing tables or views.
+  --dbprops    Show properties of the underlying database.
+  --catalogs   List the catalogs available through the source.
+  --schemata   List the schemas in the source's active catalog.
 
-There are several modes of operation, controlled by flags. Each of the following
-modes apply only to source inspection, not table inspection. When no mode flag
-is supplied, the default is to show the source metadata and schema.
+Use --verbose for more detail in text output. In JSON and YAML, --verbose
+includes db_properties when available in source and overview output.
 
-  --overview:  Displays the source's metadata, but not the schema.
+Use --jsonschema to preview the JSON output structure without connecting
+to the source. The source need not exist.
 
-  --dbprops:   Displays database properties for the sources' *underlying* database.
-
-  --catalogs:  List the catalogs (databases) available via the source.
-
-  --schemata:  List the schemas available in the source's active catalog.
-
-Use --verbose with --text format to see more detail. The --json and --yaml
-formats both show extensive detail. The --markdown and --html formats each
-render a schema document that includes a Mermaid entity-relationship diagram;
---html produces a standalone page (use --output to save it to a file).`,
+Both --markdown and --html include a Mermaid entity-relationship diagram.
+Use --html with --output to save a standalone page.`,
 		Example: `  # Inspect active data source.
   $ sq inspect
 

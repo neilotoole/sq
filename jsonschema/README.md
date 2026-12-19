@@ -23,47 +23,62 @@ in `jsonschema.revision` and the catalog URL in `jsonschema.catalog`.
 Several releases of `sq` can share a JSON Schema revision. Published revisions such as
 `rev1` are immutable, so you can safely pin a revision in a script.
 
-To get a matching copy, download `sq-jsonschema.tar` and `checksums.txt` from the
-[`sq` release](https://github.com/neilotoole/sq/releases) you installed. Compare the
-archive's SHA-256 digest with its entry in `checksums.txt` before extracting it.
-The archive expands into `sq-jsonschema/`.
+## Get a schema offline
+
+Add `--jsonschema` to the command you intend to run. You can use a fictitious source
+or table. The preview checks the arguments and flags without opening the database,
+reading credentials or changing your configuration.
+
+```sh
+sq inspect @sales.orders --jsonschema -M > orders.schema.json
+sq rm @sales --jsonschema -M | jq '.examples[0]'
+```
+
+Use `-M` to disable color. With the default indentation, the first command writes
+the same bytes as [the table schema](cmd/inspect/inspect--table.schema.json) for your
+installed revision. Each schema contains all the definitions it needs.
+
+For releases that include `sq-jsonschema.tar`, download it and `checksums.txt` from
+the [matching release](https://github.com/neilotoole/sq/releases). Check the archive's
+SHA-256 digest against `checksums.txt` before extracting it. The archive expands into
+`sq-jsonschema/`.
 
 ## Choose a schema
 
-Use `sq help --json` to discover commands, flags and output modes in your installed
-binary. To see one command's schemas, try `sq help inspect -j | jq '.commands.inspect.modes'`.
-To obtain a schema without accessing a database, append `--jsonschema` to the command.
-
+Use `sq help --json` to discover commands and flags. To see which arguments or flags
+select a particular schema, run `sq help inspect -jM | jq '.commands.inspect.modes'`.
 [`schemacatalog.json`](schemacatalog.json) lists every schema and its URL.
-Command schemas live under `cmd/`. For a local copy, follow the part of the URL
-starting with `cmd/` from this directory. Here are a few examples.
 
-| Command                               | Schema file                                                          |
-| ------------------------------------- | -------------------------------------------------------------------- |
-| `sq help --json`                      | [`cmd/help/help.schema.json`](cmd/help/help.schema.json)             |
-| `sq version --json`                   | [`cmd/version/version.schema.json`](cmd/version/version.schema.json) |
-| `sq src --json`                       | [`cmd/src/src.schema.json`](cmd/src/src.schema.json)                 |
-| `sq ls --json`                        | [`cmd/ls/ls.schema.json`](cmd/ls/ls.schema.json)                     |
-| `sq ls --group --json`                | [`cmd/ls/ls--group.schema.json`](cmd/ls/ls--group.schema.json)       |
-| `sq add ./sakila.db --json`           | [`cmd/add/add.schema.json`](cmd/add/add.schema.json)                 |
-| `sq mv @pg prod --json`               | [`cmd/mv/mv--source.schema.json`](cmd/mv/mv--source.schema.json)     |
-| `sq mv staging prod --json`           | [`cmd/mv/mv--group.schema.json`](cmd/mv/mv--group.schema.json)       |
-| `sq rm @pg --json`                    | [`cmd/rm/rm.schema.json`](cmd/rm/rm.schema.json)                     |
-| `sq driver ls --json`                 | [`cmd/driver/driver-ls.schema.json`][drivers]                        |
-| `sq inspect @sales --json`            | [`cmd/inspect/inspect--source.schema.json`][source]                  |
-| `sq inspect @sales.orders --json`     | [`cmd/inspect/inspect--table.schema.json`][table]                    |
-| `sq inspect @sales --overview --json` | [`cmd/inspect/inspect--overview.schema.json`][overview]              |
+The table shows ordinary commands. **`add`, `mv` and `rm` change your configuration.**
+Append `--jsonschema` to preview their output safely. Here `@sales` is a source handle
+and `orders` is a table or view.
 
-The `add`, `mv` and `rm` commands above modify your configuration. To see a schema
-without making changes, use `--jsonschema`, for example `sq rm @pg --jsonschema`.
-A successful `sq rm --json` returns an array even for a single source.
+| Command                               | Schema file                                                                              |
+| ------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `sq add ./sakila.db --json`           | [`cmd/add/add.schema.json`](cmd/add/add.schema.json)                                     |
+| `sq cache location --json`            | [`cmd/cache/cache-location.schema.json`](cmd/cache/cache-location.schema.json)           |
+| `sq cache stat --json`                | [`cmd/cache/cache-stat.schema.json`](cmd/cache/cache-stat.schema.json)                   |
+| `sq config location --json`           | [`cmd/config/config-location.schema.json`](cmd/config/config-location.schema.json)       |
+| `sq driver ls --json`                 | [`cmd/driver/driver-ls.schema.json`](cmd/driver/driver-ls.schema.json)                   |
+| `sq group --json`                     | [`cmd/group/group.schema.json`](cmd/group/group.schema.json)                             |
+| `sq help --json`                      | [`cmd/help/help.schema.json`](cmd/help/help.schema.json)                                 |
+| `sq inspect @sales --catalogs --json` | [`cmd/inspect/inspect--catalogs.schema.json`](cmd/inspect/inspect--catalogs.schema.json) |
+| `sq inspect @sales --dbprops --json`  | [`cmd/inspect/inspect--dbprops.schema.json`](cmd/inspect/inspect--dbprops.schema.json)   |
+| `sq inspect @sales --overview --json` | [`cmd/inspect/inspect--overview.schema.json`](cmd/inspect/inspect--overview.schema.json) |
+| `sq inspect @sales --schemata --json` | [`cmd/inspect/inspect--schemata.schema.json`](cmd/inspect/inspect--schemata.schema.json) |
+| `sq inspect @sales --json`            | [`cmd/inspect/inspect--source.schema.json`](cmd/inspect/inspect--source.schema.json)     |
+| `sq inspect @sales.orders --json`     | [`cmd/inspect/inspect--table.schema.json`](cmd/inspect/inspect--table.schema.json)       |
+| `sq ls --group --json`                | [`cmd/ls/ls--group.schema.json`](cmd/ls/ls--group.schema.json)                           |
+| `sq ls --json`                        | [`cmd/ls/ls.schema.json`](cmd/ls/ls.schema.json)                                         |
+| `sq mv staging sakila --json`         | [`cmd/mv/mv--group.schema.json`](cmd/mv/mv--group.schema.json)                           |
+| `sq mv @pg @sakila/pg --json`         | [`cmd/mv/mv--source.schema.json`](cmd/mv/mv--source.schema.json)                         |
+| `sq rm @sakila/pg --json`             | [`cmd/rm/rm.schema.json`](cmd/rm/rm.schema.json)                                         |
+| `sq src --json`                       | [`cmd/src/src.schema.json`](cmd/src/src.schema.json)                                     |
+| `sq version --json`                   | [`cmd/version/version.schema.json`](cmd/version/version.schema.json)                     |
 
-Here `@sales` stands for a source handle and `orders` for a table or view. The catalog
-also lists the other `inspect` modes. Each schema includes all the definitions it
-references, so you can validate offline with just the file you need.
-
-With no active source, `sq src --json` returns `null`. Scripts can check for that
-value with `jq -e '. != null'`.
+With no active source, `sq src --json` returns `null`. Scripts can check for an active
+source with `jq -e '. != null'`. A successful `sq rm --json` returns an array even for
+a single source.
 
 ## Handle JSON errors
 
@@ -121,10 +136,5 @@ sq driver ls --json -M | jsonschema validate cmd/driver/driver-ls.schema.json -
 With `pipefail`, either a failed `sq` command or a validation error makes the pipeline fail.
 
 If validation fails, check the command's exit status, the schema revision and the
-output mode. These schemas cover successful JSON output. Keep diagnostics on standard
-error separate from the JSON you validate.
-
-[drivers]: cmd/driver/driver-ls.schema.json
-[source]: cmd/inspect/inspect--source.schema.json
-[table]: cmd/inspect/inspect--table.schema.json
-[overview]: cmd/inspect/inspect--overview.schema.json
+output mode. Validate successful output on stdout against the command schema.
+If the command fails, check stderr separately before applying the error schema.

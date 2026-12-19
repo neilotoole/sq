@@ -45,7 +45,7 @@
       "type": "string"
     },
     "db_product": {
-      "description": "db_product is the DB product string, such as \"PostgreSQL 9.6.17 on x86_64-pc-linux-gnu\".",
+      "description": "db_product is the database product string reported by the driver, for example \"PostgreSQL 9.6.17 on x86_64-pc-linux-gnu\".",
       "type": "string"
     },
     "db_properties": {
@@ -104,7 +104,7 @@
       "minLength": 1
     },
     "size": {
-      "description": "size is the physical size of the source in bytes, e.g. DB file size. Omitted if unavailable. A reported zero is a valid size.",
+      "description": "size is the physical size of the source in bytes, such as the size of a database file. Omitted if unavailable. A reported zero is a valid size.",
       "type": "integer",
       "minimum": 0
     },

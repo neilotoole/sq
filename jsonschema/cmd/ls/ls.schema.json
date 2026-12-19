@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sq.io/jsonschema/rev1/cmd/ls/ls.schema.json",
   "title": "sq ls --json",
-  "description": "Configured sources in the selected group and its descendants.",
+  "description": "Sources in the selected group and its descendants. With no group argument, sq uses the active group.",
   "examples": [
     {
       "active.source": "@sakila/pg",
@@ -34,7 +34,7 @@
       "type": "string"
     },
     "active.source": {
-      "description": "active.source is the active source. It may be empty.",
+      "description": "active.source is the active source handle, or an empty string if none is active. The active source can be outside the selected group.",
       "type": "string"
     },
     "scratch": {
@@ -70,7 +70,7 @@
           "type": "string"
         },
         "handle": {
-          "description": "handle is used to refer to a source, e.g. \"@sakila\".",
+          "description": "handle identifies the source in sq commands, for example \"@sakila\".",
           "type": "string"
         },
         "location": {

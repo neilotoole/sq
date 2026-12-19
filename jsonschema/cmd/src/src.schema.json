@@ -35,7 +35,7 @@
       "type": "string"
     },
     "handle": {
-      "description": "handle is used to refer to a source, e.g. \"@sakila\".",
+      "description": "handle identifies the source in sq commands, for example \"@sakila\".",
       "type": "string"
     },
     "location": {

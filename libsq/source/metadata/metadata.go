@@ -41,7 +41,8 @@ type Source struct { //nolint:govet // field alignment
 	// file can use a different driver for its scratch database.
 	DBDriver drivertype.Type `json:"db_driver" yaml:"db_driver"`
 
-	// DBProduct is the DB product string, such as "PostgreSQL 9.6.17 on x86_64-pc-linux-gnu".
+	// DBProduct is the database product string reported by the driver,
+	// for example "PostgreSQL 9.6.17 on x86_64-pc-linux-gnu".
 	DBProduct string `json:"db_product" yaml:"db_product"`
 
 	// DBVersion is the version string reported by the database.
@@ -54,7 +55,7 @@ type Source struct { //nolint:govet // field alignment
 	// User is the username, if applicable.
 	User string `json:"user,omitempty" yaml:"user,omitempty"`
 
-	// Size is the physical size of the source in bytes, e.g. DB file size.
+	// Size is the physical size of the source in bytes, such as the size of a database file.
 	// Omitted if unavailable. A reported zero is a valid size.
 	//
 	// A nil value means the size is not reported by the driver, distinct
@@ -62,8 +63,7 @@ type Source struct { //nolint:govet // field alignment
 	// Mirrors [Table.Size].
 	Size *int64 `json:"size,omitempty" yaml:"size,omitempty"`
 
-	// TableCount is the count of tables, including virtual tables, and
-	// excluding views.
+	// TableCount counts tables, including virtual tables. It excludes views.
 	TableCount int64 `json:"table_count" yaml:"table_count"`
 
 	// ViewCount counts views, including materialized views.
@@ -219,7 +219,7 @@ type Table struct { //nolint:govet // field alignment
 	// Name is the table name, such as "actor".
 	Name string `json:"name" yaml:"name"`
 
-	// FQName is the fully-qualified name, such as "sakila.public.actor".
+	// FQName is the fully qualified name, such as "sakila.public.actor".
 	FQName string `json:"name_fq,omitempty" yaml:"name_fq,omitempty"`
 
 	// TableType identifies a table, view, virtual table or materialized view
@@ -257,7 +257,7 @@ type Table struct { //nolint:govet // field alignment
 	// CheckConstraints are the CHECK constraint declarations on this table.
 	CheckConstraints []*CheckConstraint `json:"check_constraints,omitempty" yaml:"check_constraints,omitempty"`
 
-	// Triggers are the trigger declarations attached to this table.
+	// Triggers lists the triggers attached to this table or view.
 	Triggers []*Trigger `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 
 	// Indexes lists the physical indexes on this table. The driver determines
@@ -409,12 +409,12 @@ type Column struct { //nolint:govet // field alignment
 	PrimaryKey bool `json:"primary_key" yaml:"primary_key"`
 	// BaseType is the database type name, such as "int4" in Postgres.
 	BaseType string `json:"base_type" yaml:"base_type"`
-	// ColumnType is the type declaration reported by the driver, such as
-	// "integer" or "varchar(80)".
+	// ColumnType is the type text reported by the driver. It may match
+	// base_type or include parameters, as in "varchar(80)".
 	ColumnType string `json:"column_type" yaml:"column_type"`
 	// Kind is the portable sq type used across database drivers, such as "int" or "text".
 	Kind kind.Kind `json:"kind" yaml:"kind"`
-	// Nullable reports whether the column accepts null values.
+	// Nullable reports whether the driver marks the column as nullable.
 	Nullable bool `json:"nullable" yaml:"nullable"`
 	// DefaultValue is the default literal or expression as text, even for a numeric column.
 	DefaultValue string `json:"default_value,omitempty" yaml:"default_value,omitempty"`
@@ -426,7 +426,7 @@ type Column struct { //nolint:govet // field alignment
 	// AutoIncrement indicates that the driver reports an auto-increment attribute.
 	// A sequence default or an identity column can generate values without this attribute.
 	AutoIncrement bool `json:"auto_increment,omitempty" yaml:"auto_increment,omitempty"`
-	// Generated indicates a generated column.
+	// Generated indicates that the database computes the column value from an expression.
 	Generated bool `json:"generated,omitempty" yaml:"generated,omitempty"`
 	// GeneratedExpr is the expression for a generated column.
 	GeneratedExpr string `json:"generated_expr,omitempty" yaml:"generated_expr,omitempty"`
@@ -529,8 +529,7 @@ type ForeignKey struct { //nolint:govet // field alignment
 	// Table is the unqualified name of the table declaring the constraint.
 	Table string `json:"table" yaml:"table"`
 
-	// Columns lists the referencing column names in key order. Each position
-	// corresponds to the same position in the referenced column list.
+	// Columns lists the column names in the table declaring the foreign key, in key order.
 	Columns []string `json:"columns" yaml:"columns"`
 
 	// RefCatalog is the catalog of the referenced table. Omitted when the source
@@ -544,8 +543,8 @@ type ForeignKey struct { //nolint:govet // field alignment
 	// RefTable is the name of the referenced table.
 	RefTable string `json:"ref_table" yaml:"ref_table"`
 
-	// RefColumns lists the referenced column names in the same order as
-	// the corresponding referencing columns.
+	// RefColumns lists the target column names in key order. Each entry pairs
+	// with the entry at the same position in columns.
 	RefColumns []string `json:"ref_columns" yaml:"ref_columns"`
 
 	// OnDelete is the referential action on DELETE, such as "CASCADE" or
@@ -650,11 +649,11 @@ func (c *CheckConstraint) Clone() *CheckConstraint {
 	return &CheckConstraint{Name: c.Name, Table: c.Table, Clause: c.Clause}
 }
 
-// Trigger models a database trigger attached to a table.
+// Trigger models a database trigger attached to a table or view.
 type Trigger struct { //nolint:govet // field alignment
 	// Name is the trigger name.
 	Name string `json:"name" yaml:"name"`
-	// Table is the owning table name.
+	// Table is the name of the table or view that owns the trigger.
 	Table string `json:"table" yaml:"table"`
 	// Timing indicates when the trigger fires (BEFORE, AFTER or INSTEAD OF).
 	// Omitted when unknown.

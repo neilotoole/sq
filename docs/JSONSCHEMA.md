@@ -1,11 +1,15 @@
 # JSON Schemas for `sq` output
 
-Each file below [jsonschema/cmd](../jsonschema/cmd) validates a successful, uncolored
-JSON response from one command or mode. Each top-level command has a directory. Its
-filenames include the command path joined with single hyphens. A double hyphen introduces
-a mode, for example `inspect/inspect--table.schema.json`. The default `ls/ls.schema.json`
-and `ls/ls--group.schema.json` cover source listings and group trees respectively.
-Both group schemas use a local recursive reference so they work offline.
+For a list of supported commands and an offline validation example, see the
+[consumer guide](../jsonschema/README.md). This guide explains how `sq` discovers,
+generates and tests those schemas.
+
+Each file under [`jsonschema/cmd/`](../jsonschema/cmd) describes a successful, uncolored
+JSON response from one command or mode. Each top-level command has a directory. Join
+command names with single hyphens, as in `driver/driver-ls.schema.json`. A double hyphen
+introduces a mode, as in `inspect/inspect--table.schema.json`. The group trees returned
+by `sq group`, `sq ls --group` and a group rename with `sq mv` use a local recursive
+reference so each schema works offline.
 
 [`error.schema.json`](../jsonschema/error.schema.json) describes structured errors
 written to stderr. Run `sq jsonschema error -M` to print it offline. Use
@@ -14,7 +18,8 @@ failure can still produce text. Some commands report individual failures inline.
 
 ## Discovering commands
 
-`sq help --json` returns the public command inventory. The keys under `commands`
+`sq help --json` returns the public command inventory. Use `sq help --jsonschema` for
+its schema. The `--help` flag always requests text help. The keys under `commands`
 are space-separated paths such as `driver ls`. The `sq` entry describes implicit SLQ
 queries. Use `sq help driver --json` for a command and its descendants, or use
 `sq help driver ls --json` for just the leaf. Paths and parent links remain canonical
@@ -38,12 +43,17 @@ supported values when provided. Omitted choices do not imply that all values are
 `conflicts_with` lists unconditional flag conflicts. For example, `--jsonschema`
 conflicts with `--yaml`. A value-dependent rule such as `--format` accepting only
 `json` with `--jsonschema` is checked when parsing the command.
-An absent `modes` entry means the command has no registered output contract.
+If `modes` is absent, the command has no `--jsonschema` preview. The global error
+schema has its own command, `sq jsonschema error`.
 
-For a command with one unnamed output, use `modes.default.jsonschema`. Named modes
-can be selected by an argument form or a flag. For example, `.actor` selects the
-`table` mode of `inspect`. With no explicit target, use the source form for piped
-input or the active source. Flags such as `--overview` apply only to the source form.
+Use `modes.default.jsonschema` for an unnamed output. A command can have both
+a default and named modes. For example, `sq ls` lists sources in the active group and
+its descendants, while `sq ls --group` returns the group tree starting at the root.
+A group argument overrides either starting point.
+
+Arguments can select a mode, too. For example, `.actor` selects the `table` mode
+of `inspect`. With no target, `sq inspect` uses the source mode for piped input or
+the active source. Flags such as `--overview` apply only to the source mode.
 
 ## Previewing JSON output
 
@@ -74,11 +84,27 @@ For `mv`, the first argument selects the output. Moving or renaming a handle ret
 a source. Renaming a group returns the destination group tree. The `add` preview checks
 explicit handles and storage flags without probing the location or reading a password.
 
-On success, `sq rm --json` and `sq rm --yaml` list the removed sources regardless of
-verbosity. Removing one source yields a one-element array. Removing the root group
-of an empty collection yields `[]`. Earlier builds could produce no output, so
-scripts that checked for empty stdout should check the array length instead.
-Plain text remains silent unless verbose output is enabled.
+### Empty results in JSON and YAML
+
+The table describes successful commands with `--json` or `--yaml`. To inspect the
+structure without changing data or configuration, use `--jsonschema`.
+
+| Command                                      | Successful empty result                           |
+| -------------------------------------------- | ------------------------------------------------- |
+| `sq inspect @src`                            | `"tables": []`                                    |
+| `sq inspect @src.table`                      | `"columns": []`, also for a table inside a source |
+| `sq inspect @src --dbprops`                  | `{}`                                              |
+| `sq inspect @src --catalogs` or `--schemata` | `[]`                                              |
+| `sq src`                                     | `null` when no source is active                   |
+| `sq rm`                                      | `[]` when removing a group with no sources        |
+
+An unsupported operation still fails. On success, `sq rm --json` and `sq rm --yaml`
+list removed sources regardless of verbosity. Removing one source yields a one-element
+array. Removing the root group from an empty collection yields `[]`. Earlier builds
+could produce no output, so scripts that checked for empty stdout should check the
+array length instead. Plain text remains silent unless verbose output is enabled.
+
+### Saving a schema
 
 The CLI generates the schema on demand. `--json` is optional. Other output formats
 and `--output` are incompatible with `--jsonschema`. By default, the schema uses the
@@ -187,10 +213,8 @@ Use the [Sakila configuration](SAKILA.md) for external databases.
 
 Keep driver-specific properties open. For metadata objects, name the allowed
 keys, including optional ones. Verify omissions, explicit zeros and nulls against
-serialized output. The first revision requires `tables: []` for an empty source and
-`columns: []` for a zero-column table, including tables nested in source output.
-Empty database properties produce `{}`. Empty catalog and schema listings produce `[]`.
-The JSON and YAML writers apply all five rules to successful output.
+serialized output. Test [empty results](#empty-results-in-json-and-yaml) in both writers.
+Include nil and empty inputs and check that errors still propagate.
 
 ## Maintaining examples
 

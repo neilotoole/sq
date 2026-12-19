@@ -49,7 +49,7 @@
           }
         },
         "name": {
-          "description": "name is the group name. The root group is \"/\".",
+          "description": "name is the full group path, such as \"prod/eu\". The root group is \"/\".",
           "type": "string"
         },
         "sources": {
@@ -82,7 +82,7 @@
           "type": "string"
         },
         "handle": {
-          "description": "handle is used to refer to a source, e.g. \"@sakila\".",
+          "description": "handle identifies the source in sq commands, for example \"@sakila\".",
           "type": "string"
         },
         "location": {

@@ -5,7 +5,7 @@
   "description": "Location of the cache directory.",
   "examples": [
     {
-      "location": "/home/alex/.cache/sq"
+      "location": "/home/alex/.cache/sq/f36ac695"
     }
   ],
   "type": "object",

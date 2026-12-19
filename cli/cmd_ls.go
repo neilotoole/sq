@@ -13,11 +13,9 @@ func newListCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls [GROUP]",
 		Short: "List sources and groups",
-		Long: `List data sources for active group. If GROUP is specified, list for only that group.
-If --group is set, list groups instead of sources.
-
-The source list includes all descendants of the group: direct children, and also
-any further descendants.
+		Long: `List data sources in the active group and all its descendants.
+Use --group to list the group tree starting at the root.
+Supply GROUP to start either listing at a specific group.
 `,
 		Args:              cobra.MatchAll(cobra.MaximumNArgs(1), validateListArg),
 		ValidArgsFunction: completeGroup(1),

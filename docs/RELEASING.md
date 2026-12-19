@@ -14,9 +14,10 @@ Missing history blocks preparation. These commands leave tagging and publication
 1. Run `make jsonschema-release VERSION=v0.56.2` with the intended release number. Repeat
    after any changes. The CHANGELOG can still be in progress.
 2. Check the generated schemas, catalog and `jsonschema/revisions.json`. Review the archive
-   at `dist-jsonschema/sq-jsonschema.tar`. A patch reuses the previous release's revision
-   and archive after the first schema release in its series. A new series can introduce a
-   new revision. Each tagged revision stays reserved even if publication fails.
+   at `dist-jsonschema/sq-jsonschema.tar`. Prepare releases in increasing version order.
+   Once a series has shipped schemas, its patches reuse the same revision and archive.
+   A new series can introduce a new revision. Each tagged revision stays reserved even
+   if publication fails.
 3. Commit the prepared files and run `make release-verify VERSION=v0.56.2` on the exact
    commit to tag. This branch checks the schemas independently of the CHANGELOG.
    A stale candidate requires another preparation. A tagged release is read-only.
@@ -95,12 +96,16 @@ Beyond the Keep a Changelog baseline:
 
 ## Release procedure
 
-Releases are cut by pushing a `v*` tag. A maintainer:
+Pushing a `v*` tag starts the release. Complete these steps in order.
 
-1. **Finalizes the CHANGELOG**: renames `## Unreleased` to
-   `## [vX.Y.Z] - YYYY-MM-DD`, drops empty subsections, and adds the version
-   comparison link at the bottom (per the conventions above).
-2. **Tags and pushes** `vX.Y.Z` on `master`.
+1. [Prepare the JSON Schemas](#preparing-the-json-schemas) in the release checkout.
+   Run preparation again if any inputs change.
+2. **Finalize the CHANGELOG**. Rename `## Unreleased` to
+   `## [vX.Y.Z] - YYYY-MM-DD`, drop empty subsections and add the version
+   comparison link at the bottom.
+3. Commit the release files and run `make release-verify VERSION=vX.Y.Z` on that commit.
+4. Tag and push the verified commit as `vX.Y.Z`. Normally this is on `master`.
+   For the first schema release, `v0.56.2`, use the release branch based on `v0.56.1`.
 
 Pushing the tag triggers the release path of the **Main Pipeline**
 ([`main.yml`](../.github/workflows/main.yml)): the full test suites run, every SQL engine is

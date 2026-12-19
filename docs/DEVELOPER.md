@@ -45,9 +45,10 @@ Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay 
 
 ### JSON Schemas
 
-A normal build includes `--jsonschema` and `sq jsonschema error`. Run `dist/sq inspect --jsonschema` after
-`make build` to see the schema derived from your current types and field comments.
-The following targets maintain the separately published files.
+After `make build`, run `dist/sq help inspect -jM` to see the available modes, then
+`dist/sq inspect .actor --jsonschema` to preview the table schema. The preview uses the
+types and comments compiled into the binary. Run `dist/sq jsonschema error` to see the
+schema for structured errors. Both work offline.
 
 Run `make jsonschemer` to build the standalone tool at `dist/jsonschemer`.
 Run `make jsonschema` after changes to command output, structured errors or their Go comments.

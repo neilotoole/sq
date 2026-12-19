@@ -7,9 +7,10 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 ## JSON Schema checks
 
-The `TestJSONSchemaFlag` tests run under `-short`. They compare `--jsonschema` output
-with each committed file byte for byte and exercise argument validation without a
-configured source.
+The short suite includes `TestJSONSchemaFlag`. It compares command previews and
+`sq jsonschema error` with the committed schemas byte for byte and checks arguments
+without a configured source. `TestJSONSchemaGlobal` checks help and error handling
+for the global schema command.
 
 `TestJSONSchema` in `cli/` runs during full Go tests. It builds the validator once in
 a temporary directory and runs each command through the test harness. Short tests skip
@@ -17,8 +18,12 @@ the parent before the build. Run `go test -count=1 -run '^TestJSONSchema$' ./cli
 avoid cached results after changes to the tool or schema files. Check that the relevant
 driver subtests passed. Unconfigured external engines skip their tests.
 
-The root Go test and lint commands traverse only the application module. Run
-`make jsonschemer-test`, `make jsonschemer-lint` and `make jsonschema-check` separately.
+The acceptance tests use pb33f by default. Run `make jsonschema-test` for an uncached
+run with both pb33f and Sourcemeta. The target sets `SQ_TEST_JSONSCHEMA_FULL=1`.
+
+`make lint` checks the schema files with Vacuum and Sourcemeta. The root Go package
+pattern excludes the separate `tools/jsonschemer` module. Use `make jsonschemer-test`
+and `make jsonschemer-lint` for that module and `make jsonschema-check` for freshness.
 
 ## The 30-second version
 

@@ -1,14 +1,15 @@
 # Tools
 
 [jsonschemer](jsonschemer/README.md) is a first-party program in a separate module.
-It uses the current checkout of `sq` to generate command schemas.
+It uses the same renderer as `sq` to generate the command schemas and the global error
+schema. It also validates examples, checks freshness and prepares the release archive.
 
 ## Third-party tool pins
 
 This directory contains subdirectories for each Go tool dependency, using the
 Go 1.24+ `tool` directive in isolated `go.mod` files.
 
-[Vacuum](vacuum/go.mod) checks the command schemas with the
+[Vacuum](vacuum/go.mod) checks the schemas with the
 [JSON Schema ruleset](vacuum/jsonschema.yaml). The second linter, Sourcemeta, is
 pinned in the root `package.json`. See [schema checks](../docs/JSONSCHEMA.md#checking-schemas).
 

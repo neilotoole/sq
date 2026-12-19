@@ -26,7 +26,9 @@ sq inspect @sales.orders --jsonschema
 You can use these examples without configuring `@sales`. The lookup works offline
 and skips reading stdin, resolving credentials and connecting to the source.
 Use shell redirection to save the schema, for example
-`sq inspect .orders --jsonschema > table.schema.json`.
+`sq inspect .orders --jsonschema -M > table.schema.json`.
+To see all six modes and what selects each one, run
+`sq help inspect -jM | jq '.commands.inspect.modes'`.
 
 See the [inspect guide](/docs/inspect) for an overview of `sq inspect`.
 

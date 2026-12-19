@@ -7,8 +7,8 @@ toolchain as `sq`. Run `make jsonschemer` at the repository root to reuse the SQ
 build tags from `make build`. Rebuild after editing contracts, examples or field comments.
 
 A normal build of `sq` does not require this module. Once built, the validator can run
-outside the checkout.
-Give it a local schema and either one input file or a document on stdin.
+outside the checkout. Give it a local schema and either one input file or a document
+on stdin. The following example runs from `tools/jsonschemer/` with `sq` on your PATH.
 
 ```sh
 sq driver ls --json -M | go run . validate ../../jsonschema/cmd/driver/driver-ls.schema.json
@@ -25,9 +25,10 @@ Review and retest the fixture when updating the catalog format.
 
 ## Preparing a release
 
-Use `go run . release prepare VERSION` to update a candidate and build its archive.
-Run `go run . release verify VERSION` for a read-only check. Both commands use Git and
-the GitHub CLI to check published history. Run `go run . release archive` to reproduce
+Use `go run . release prepare VERSION` to update an untagged candidate and write its
+archive. Once tagged, preparation only verifies the existing candidate. Use
+`go run . release verify VERSION` for a read-only check at either stage. Both commands use
+Git and the GitHub CLI to check published history. Run `go run . release archive` to reproduce
 the archive at `dist-jsonschema/sq-jsonschema.tar`. Use `--output` to change its location
 and `--root` to package another checkout. See [release preparation](../../docs/RELEASING.md)
 before using `--supersede`.

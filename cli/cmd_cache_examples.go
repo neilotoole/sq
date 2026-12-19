@@ -3,7 +3,7 @@ package cli
 import "github.com/neilotoole/sq/cli/output/jsonw"
 
 func exampleCacheLocation() jsonw.CacheLocationInfo {
-	return jsonw.CacheLocationInfo{Location: "/home/alex/.cache/sq"}
+	return jsonw.CacheLocationInfo{Location: "/home/alex/.cache/sq/f36ac695"}
 }
 
 func exampleCacheStat() jsonw.CacheInfo {

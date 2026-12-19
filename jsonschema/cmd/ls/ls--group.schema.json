@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://sq.io/jsonschema/rev1/cmd/ls/ls--group.schema.json",
   "title": "sq ls --group --json",
-  "description": "Groups and their sources under the selected group.",
+  "description": "The selected group, its sources and its subgroups. With no group argument, sq starts at the root.",
   "examples": [
     {
       "name": "/",
@@ -49,7 +49,7 @@
           }
         },
         "name": {
-          "description": "name is the group name. The root group is \"/\".",
+          "description": "name is the full group path, such as \"prod/eu\". The root group is \"/\".",
           "type": "string"
         },
         "sources": {
@@ -82,7 +82,7 @@
           "type": "string"
         },
         "handle": {
-          "description": "handle is used to refer to a source, e.g. \"@sakila\".",
+          "description": "handle identifies the source in sq commands, for example \"@sakila\".",
           "type": "string"
         },
         "location": {

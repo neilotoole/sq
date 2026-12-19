@@ -5,7 +5,7 @@
   "description": "Cache location, status and size.",
   "examples": [
     {
-      "location": "/home/alex/.cache/sq",
+      "location": "/home/alex/.cache/sq/f36ac695",
       "enabled": true,
       "size": 4096
     }
@@ -17,7 +17,7 @@
   ],
   "properties": {
     "enabled": {
-      "description": "enabled indicates whether caching is enabled.",
+      "description": "enabled reports whether ingest caching is enabled by default.",
       "type": "boolean"
     },
     "location": {

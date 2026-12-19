@@ -96,7 +96,7 @@
       "type": "string"
     },
     "name_fq": {
-      "description": "name_fq is the fully-qualified name, such as \"sakila.public.actor\".",
+      "description": "name_fq is the fully qualified name, such as \"sakila.public.actor\".",
       "examples": [
         "sakila.public.actor"
       ],
@@ -133,7 +133,7 @@
       "minLength": 1
     },
     "triggers": {
-      "description": "triggers are the trigger declarations attached to this table.",
+      "description": "triggers lists the triggers attached to this table or view.",
       "type": "array",
       "minItems": 1,
       "items": {
@@ -235,7 +235,7 @@
           "minLength": 1
         },
         "column_type": {
-          "description": "column_type is the type declaration reported by the driver, such as \"integer\" or \"varchar(80)\".",
+          "description": "column_type is the type text reported by the driver. It may match base_type or include parameters, as in \"varchar(80)\".",
           "examples": [
             "integer",
             "character varying",
@@ -259,7 +259,7 @@
           "minLength": 1
         },
         "generated": {
-          "description": "generated indicates a generated column.",
+          "description": "generated indicates that the database computes the column value from an expression.",
           "type": "boolean",
           "const": true
         },
@@ -295,7 +295,7 @@
           "type": "string"
         },
         "nullable": {
-          "description": "nullable reports whether the column accepts null values.",
+          "description": "nullable reports whether the driver marks the column as nullable.",
           "type": "boolean"
         },
         "position": {
@@ -338,7 +338,7 @@
       ],
       "properties": {
         "columns": {
-          "description": "columns lists the referencing column names in key order. Each position corresponds to the same position in the referenced column list.",
+          "description": "columns lists the column names in the table declaring the foreign key, in key order.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -366,7 +366,7 @@
           "minLength": 1
         },
         "ref_columns": {
-          "description": "ref_columns lists the referenced column names in the same order as the corresponding referencing columns.",
+          "description": "ref_columns lists the target column names in key order. Each entry pairs with the entry at the same position in columns.",
           "type": "array",
           "minItems": 1,
           "items": {
@@ -486,7 +486,7 @@
       "additionalProperties": false
     },
     "Trigger": {
-      "description": "A trigger associated with a table.",
+      "description": "A trigger associated with a table or view.",
       "type": "object",
       "required": [
         "name",
@@ -515,7 +515,7 @@
           "type": "string"
         },
         "table": {
-          "description": "table is the owning table name.",
+          "description": "table is the name of the table or view that owns the trigger.",
           "type": "string"
         },
         "timing": {

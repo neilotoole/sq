@@ -40,7 +40,8 @@ type Collection struct {
 //
 // This seemed like a good idea at the time, but probably wasn't.
 type collData struct {
-	// ActiveSrc is the active source. It may be empty.
+	// ActiveSrc is the active source handle, or an empty string if none is active.
+	// The active source can be outside the selected group.
 	ActiveSrc string `yaml:"active.source" json:"active.source"`
 
 	// ActiveGroup is the active group path. Both "/" and an empty string indicate the root.
@@ -960,7 +961,7 @@ func (c *Collection) tree(fromGroup string) (*Group, error) {
 
 // Group models the hierarchical group structure of a set.
 type Group struct { //nolint:govet // field alignment
-	// Name is the group name. The root group is "/".
+	// Name is the full group path, such as "prod/eu". The root group is "/".
 	Name string `json:"name" yaml:"name"`
 
 	// Active is true if this is the active group in the set.
