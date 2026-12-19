@@ -75,7 +75,7 @@ a new file, include it in the field documentation lookup. Regeneration overwrite
 manual edits to the schema files.
 
 Declare each contract and its nested types in
-[definitions.go](../internal/outputschema/definitions.go). A type under `$defs` needs a
+[outputschema.go](../internal/outputschema/outputschema.go). A type under `$defs` needs a
 PascalCase name and a short description. Names must be unique within a contract.
 Share models explicitly where the definitions agree. For example, the table model
 is both the root of the table contract and a nested definition in the source contract.
@@ -103,7 +103,7 @@ The JSON and YAML writers apply all five rules to successful output.
 Keep examples short and deterministic. Use typed Go values in
 [driver_examples.go](../internal/outputschema/driver_examples.go) and
 [inspect_examples.go](../internal/outputschema/inspect_examples.go). Register them alongside
-the corresponding models in [definitions.go](../internal/outputschema/definitions.go).
+the corresponding models in [outputschema.go](../internal/outputschema/outputschema.go).
 
 - Use `withMetadataExample` on the root to pass fixed inputs through the command's JSON
   metadata writer. This preserves the field order and the omissions for each mode.

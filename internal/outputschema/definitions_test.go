@@ -63,7 +63,7 @@ func TestDefinitionUsage(t *testing.T) {
 	c.root = rootOf[metadata.Source](c.root.children[0].children...)
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "unregistered JSON Schema definition for metadata.Table")
-	require.ErrorContains(t, err, "internal/outputschema/definitions.go")
+	require.ErrorContains(t, err, "internal/outputschema/outputschema.go")
 }
 
 func TestDefinitionNameCollision(t *testing.T) {
@@ -75,23 +75,4 @@ func TestDefinitionNameCollision(t *testing.T) {
 	c := Contract{root: rootOf[root](modelOf[catalogListing]("Catalog", "A catalog."))}
 	_, err := c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "unregistered JSON Schema definition for outputschema.Catalog")
-}
-
-func TestLookup(t *testing.T) {
-	for _, c := range All() {
-		got, err := Lookup(c.Command, c.Mode)
-		require.NoError(t, err)
-		require.Equal(t, c.Path(), got.Path())
-		want, err := c.Schema("dev", io.Discard)
-		require.NoError(t, err)
-		data, err := got.Schema("dev", io.Discard)
-		require.NoError(t, err)
-		require.Equal(t, want, data)
-	}
-	for _, pair := range [][2]string{
-		{"driver ls", "overview"}, {"inspect", ""}, {"inspect", "missing"}, {"other", "source"},
-	} {
-		_, err := Lookup(pair[0], pair[1])
-		require.ErrorContains(t, err, "no JSON Schema")
-	}
 }

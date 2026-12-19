@@ -139,7 +139,7 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 		def, ok := reg[t]
 		if !ok {
 			return nil, errz.Errorf("unregistered JSON Schema definition for %v: "+
-				"register its name and description in internal/outputschema/definitions.go", t)
+				"register its name and description in internal/outputschema/outputschema.go", t)
 		}
 		used[name] = true
 		obj := s.Definitions[name]
