@@ -15,6 +15,9 @@ aliases:
 
 {{< readfile file="driver-ls.help.txt" code="true" lang="text" >}}
 
+Run `sq driver ls --jsonschema` to print the JSON Schema for the output of
+`sq driver ls --json`. This works offline.
+
 ## Default Output
 
 {{< readfile file="driver-ls.output.txt" code="true" lang="text" >}}

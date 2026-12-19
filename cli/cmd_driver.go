@@ -23,17 +23,20 @@ func newDriverCmd() *cobra.Command {
 	return cmd
 }
 
-func newDriverListCmd() *cobra.Command {
+func newDriverListCmd(schemas schemaSelectors) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List installed drivers",
 		Long:  "List installed drivers.",
 		Args:  cobra.NoArgs,
 		RunE:  execDriverList,
+		Example: `  # Show the JSON Schema for the list of drivers.
+  $ sq driver ls --jsonschema`,
 	}
 
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
+	schemas.add(cmd, nil)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
 

@@ -20,7 +20,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -36,6 +35,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -55,9 +55,11 @@ const (
 	msgSrcEmptyTableName = "source has empty table name"
 )
 
-// Execute builds a Run using ctx and default
-// settings, and invokes ExecuteWith.
+// Execute handles schema requests before bootstrapping the command's Run.
 func Execute(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args []string) error {
+	if handled, err := tryJSONSchema(stdout, stderr, args); handled {
+		return err
+	}
 	ru, log, err := newRun(ctx, stdin, stdout, stderr, args)
 	if err != nil {
 		// This may be unnecessary, but we are extra-paranoid about
@@ -73,12 +75,23 @@ func Execute(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args
 	}
 
 	ctx = lg.NewContext(ctx, log)
-	return ExecuteWith(ctx, ru, args)
+	return executeWith(ctx, ru, args)
 }
 
 // ExecuteWith invokes the cobra CLI framework, ultimately
 // resulting in a command being executed. This function always closes ru.
-func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
+func ExecuteWith(ctx context.Context, ru *run.Run, args []string) error {
+	if handled, err := tryJSONSchema(ru.Stdout, ru.Stderr, args); handled {
+		lg.WarnIfCloseError(lg.FromContext(ctx), "Problem closing run", ru)
+		if ru.LogCloser != nil {
+			_ = ru.LogCloser()
+		}
+		return err
+	}
+	return executeWith(ctx, ru, args)
+}
+
+func executeWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 	defer func() {
 		if ru != nil && ru.LogCloser != nil {
 			_ = ru.LogCloser()
@@ -126,17 +139,7 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		defer pprofDone()
 	}
 
-	rootCmd := newCommandTree(ru)
-
-	// The following is a workaround for the fact that cobra doesn't
-	// currently (as of 2017, so yeah, "currently") support executing
-	// the root command with arbitrary args. That is to say, if you execute:
-	//
-	//   $ sq @sakila_sl3.actor
-	//
-	// then cobra will look for a command named "@sakila_sl3.actor",
-	// and when it doesn't find such a command, it returns
-	// an "unknown command" error.
+	rootCmd, _ := newCommandTree(ru)
 
 	switch {
 	case len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd):
@@ -169,48 +172,12 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 		// let rootCmd take over, which will eventually find that built-in cmd.
 		rootCmd.SetArgs(args)
 	default:
-		var cmd *cobra.Command
-		cmd, _, err = rootCmd.Find(args)
+		args, err = commandArgs(rootCmd, args)
 		if err != nil {
-			// This err will be the "unknown command" error.
-			// cobra still returns cmd though. It should be
-			// the root cmd.
-			if cmd == nil || cmd.Name() != rootCmd.Name() {
-				lg.WarnIfCloseError(log, "Problem closing run", ru)
-				// Not sure if this can happen anymore? Can prob delete?
-				panic(fmt.Sprintf("bad cobra cmd state: %v", cmd))
-			}
-
-			// If we have args [sq, arg1, arg2] then we redirect
-			// to the "slq" command by modifying args to
-			// look like: [query, arg1, arg2] -- noting that SetArgs
-			// doesn't want the first args element.
-			effectiveArgs := append([]string{"slq"}, args...)
-			if effectiveArgs, err = preprocessFlagArgVars(effectiveArgs); err != nil {
-				lg.WarnIfCloseError(log, "Problem closing run", ru)
-				return err
-			}
-			rootCmd.SetArgs(effectiveArgs)
-		} else {
-			if cmd.Name() == rootCmd.Name() {
-				// Not sure why we have two paths to this, but it appears
-				// that we've found the root cmd again, so again
-				// we redirect to "slq" cmd.
-				effectiveArgs := append([]string{"slq"}, args...)
-				if effectiveArgs, err = preprocessFlagArgVars(effectiveArgs); err != nil {
-					lg.WarnIfCloseError(log, "Problem closing run", ru)
-					return err
-				}
-				rootCmd.SetArgs(effectiveArgs)
-			} else {
-				// It's just a normal command like "sq ls" or such.
-
-				// Explicitly set the args on rootCmd as this makes
-				// cobra happy when this func is executed via tests.
-				// Haven't explored the reason why.
-				rootCmd.SetArgs(args)
-			}
+			lg.WarnIfCloseError(log, "Problem closing run", ru)
+			return err
 		}
+		rootCmd.SetArgs(args)
 	}
 
 	rootCmd.SetContext(ctx)
@@ -222,13 +189,24 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 	return err
 }
 
+// commandArgs makes implicit SLQ queries explicit before Cobra parses flags.
+// For example, Cobra reports @sakila.actor as an unknown command on the
+// root. The hidden slq command accepts it and also owns the --arg syntax.
+func commandArgs(root *cobra.Command, args []string) ([]string, error) {
+	cmd, _, err := root.Find(args)
+	if cmd == root {
+		return preprocessFlagArgVars(append([]string{"slq"}, args...))
+	}
+	return args, errz.Err(err)
+}
+
 // cobraMu exists because cobra relies upon package-level
 // constructs. This does not sit well with parallel tests.
 var cobraMu sync.Mutex
 
 // newCommandTree builds sq's command tree, returning
-// the root cobra command.
-func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
+// the root cobra command and its schema selectors.
+func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, schemas schemaSelectors) {
 	cobraMu.Lock()
 	defer cobraMu.Unlock()
 
@@ -259,7 +237,8 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, rootCmd, newMoveCmd())
 	addCmd(ru, rootCmd, newRemoveCmd())
 
-	addCmd(ru, rootCmd, newInspectCmd())
+	schemas = make(schemaSelectors)
+	addCmd(ru, rootCmd, newInspectCmd(schemas))
 	addCmd(ru, rootCmd, newPingCmd())
 	addCmd(ru, rootCmd, newSQLCmd())
 	addCmd(ru, rootCmd, newScratchCmd())
@@ -281,7 +260,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, rootCmd, newDiffCmd())
 
 	driverCmd := addCmd(ru, rootCmd, newDriverCmd())
-	addCmd(ru, driverCmd, newDriverListCmd())
+	addCmd(ru, driverCmd, newDriverListCmd(schemas))
 
 	configCmd := addCmd(ru, rootCmd, newConfigCmd())
 	addCmd(ru, configCmd, newConfigListCmd())
@@ -316,7 +295,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, xCmd, newXLockConfigCmd())
 	addCmd(ru, xCmd, newXProgressCmd())
 
-	return rootCmd
+	return rootCmd, schemas
 }
 
 // hasMatchingChildCommand returns true if s is a full or prefix

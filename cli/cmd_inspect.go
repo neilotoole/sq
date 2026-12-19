@@ -19,7 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-func newInspectCmd() *cobra.Command {
+func newInspectCmd(schemas schemaSelectors) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:  "inspect [@HANDLE|@HANDLE.TABLE|.TABLE]",
 		Args: cobra.MaximumNArgs(1),
@@ -63,6 +63,12 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 
   # Show output in JSON (useful for piping to jq).
   $ sq inspect --json @pg1
+
+  # Show the JSON Schema for the overview without connecting to @pg1.
+  $ sq inspect @pg1 --overview --jsonschema
+
+  # Show the JSON Schema for table metadata.
+  $ sq inspect @pg1.actor --jsonschema
 
   # Show output in YAML.
   $ sq inspect --yaml @pg1
@@ -120,6 +126,7 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 	))
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
+	schemas.add(cmd, inspectSchemaMode)
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 	// Override the generic flag usage: for inspect these emit a schema
@@ -134,7 +141,7 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 	cmd.Flags().BoolP(flag.InspectCatalogs, flag.InspectCatalogsShort, false, flag.InspectCatalogsUsage)
 	cmd.Flags().BoolP(flag.InspectSchemata, flag.InspectSchemataShort, false, flag.InspectSchemataUsage)
 
-	cmd.MarkFlagsMutuallyExclusive(flag.InspectOverview, flag.InspectDBProps, flag.InspectCatalogs, flag.InspectSchemata)
+	cmd.MarkFlagsMutuallyExclusive(inspectModeFlags()...)
 
 	cmd.Flags().String(flag.ActiveSchema, "", flag.ActiveSchemaUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.ActiveSchema,
@@ -146,6 +153,53 @@ render a schema document that includes a Mermaid entity-relationship diagram;
 	cmd.Flags().StringP(flag.Input, flag.InputShort, "", flag.InputUsage)
 	panicOn(cmd.Flags().MarkHidden(flag.Input)) // Hide for now; this is mostly used for testing.
 	return cmd
+}
+
+// inspectRequest captures the output mode before any source is resolved.
+type inspectRequest struct {
+	handle string
+	table  string
+	mode   string
+}
+
+const (
+	inspectSource = "source"
+	inspectTable  = "table"
+)
+
+func inspectModeFlags() []string {
+	return []string{flag.InspectOverview, flag.InspectDBProps, flag.InspectCatalogs, flag.InspectSchemata}
+}
+
+func inspectSchemaMode(cmd *cobra.Command, args []string) (string, error) {
+	req, err := parseInspectRequest(cmd, args)
+	return req.mode, err
+}
+
+// parseInspectRequest is shared by execution and --jsonschema. Cobra checks
+// argument count and mutual exclusion before either path calls it.
+func parseInspectRequest(cmd *cobra.Command, args []string) (inspectRequest, error) {
+	req := inspectRequest{mode: inspectSource}
+	if len(args) != 0 {
+		var err error
+		req.handle, req.table, err = source.ParseTableHandle(args[0])
+		if err != nil {
+			return inspectRequest{}, errz.Wrap(err, "invalid input")
+		}
+		if req.table != "" {
+			req.mode = inspectTable
+		}
+	}
+
+	if name, changed := cmdFlagAnyChanged(cmd, inspectModeFlags()...); changed {
+		if req.table != "" {
+			return inspectRequest{}, errz.Errorf("flag --%s is not valid when inspecting a table", name)
+		}
+		if cmdFlagIsSetTrue(cmd, name) {
+			req.mode = name
+		}
+	}
+	return req, nil
 }
 
 func execInspect(cmd *cobra.Command, args []string) error {
@@ -166,7 +220,11 @@ func execInspect(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	src, table, err := determineInspectTarget(ctx, ru, args)
+	req, err := parseInspectRequest(cmd, args)
+	if err != nil {
+		return err
+	}
+	src, err := req.resolveSource(ctx, ru)
 	if err != nil {
 		return err
 	}
@@ -193,27 +251,16 @@ func execInspect(cmd *cobra.Command, args []string) error {
 		return errz.Wrapf(err, "failed to inspect %s", src.Handle)
 	}
 
-	if table != "" {
-		if flagName, changed := cmdFlagAnyChanged(
-			cmd,
-			flag.InspectCatalogs,
-			flag.InspectSchemata,
-			flag.InspectDBProps,
-			flag.InspectOverview,
-		); changed {
-			return errz.Errorf("flag --%s is not valid when inspecting a table", flagName)
-		}
-
+	switch req.mode {
+	case inspectTable:
 		var tblMeta *metadata.Table
-		tblMeta, err = grip.TableMetadata(ctx, table)
+		tblMeta, err = grip.TableMetadata(ctx, req.table)
 		if err != nil {
 			return err
 		}
 
 		return ru.Writers.Metadata.TableMetadata(tblMeta)
-	}
-
-	if cmdFlagIsSetTrue(cmd, flag.InspectCatalogs) {
+	case flag.InspectCatalogs:
 		var db *sql.DB
 		if db, err = grip.DB(ctx); err != nil {
 			return err
@@ -230,9 +277,7 @@ func execInspect(cmd *cobra.Command, args []string) error {
 
 		slices.Sort(catalogs)
 		return ru.Writers.Metadata.Catalogs(currentCatalog, catalogs)
-	}
-
-	if cmdFlagIsSetTrue(cmd, flag.InspectSchemata) {
+	case flag.InspectSchemata:
 		var db *sql.DB
 		if db, err = grip.DB(ctx); err != nil {
 			return err
@@ -248,9 +293,7 @@ func execInspect(cmd *cobra.Command, args []string) error {
 		}
 
 		return ru.Writers.Metadata.Schemata(currentSchema, schemas)
-	}
-
-	if cmdFlagIsSetTrue(cmd, flag.InspectDBProps) {
+	case flag.InspectDBProps:
 		var db *sql.DB
 		if db, err = grip.DB(ctx); err != nil {
 			return err
@@ -264,7 +307,7 @@ func execInspect(cmd *cobra.Command, args []string) error {
 		return ru.Writers.Metadata.DBProperties(props)
 	}
 
-	overviewOnly := cmdFlagIsSetTrue(cmd, flag.InspectOverview)
+	overviewOnly := req.mode == flag.InspectOverview
 
 	srcMeta, err := grip.SourceMetadata(ctx, overviewOnly)
 	if err != nil {
@@ -310,72 +353,29 @@ func errBinaryFormatToTerminal(fm format.Format, fileOutputSet, stdoutIsTerminal
 	)
 }
 
-// determineInspectTarget determines the source (and, optionally, table)
-// to inspect.
-func determineInspectTarget(ctx context.Context, ru *run.Run, args []string) (
-	src *source.Source, table string, err error,
-) {
+// resolveSource looks up the handle, active source or piped input for execution.
+func (req inspectRequest) resolveSource(ctx context.Context, ru *run.Run) (*source.Source, error) {
 	coll := ru.Config.Collection
-	if len(args) == 0 {
-		// No args supplied.
-
-		// There are two paths from here:
-		// - There's input on stdin, which we'll inspect, or
-		// - We're inspecting the active src
-
-		// check if there's input on stdin
-		src, err = checkStdinSource(ctx, ru)
+	if req.handle != "" {
+		return coll.Get(req.handle)
+	}
+	if req.table == "" {
+		// With no arguments, piped input takes precedence over the active source.
+		src, err := checkStdinSource(ctx, ru)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
-
 		if src != nil {
-			// We have a valid source on stdin.
-
-			// Add the source to the set.
-			err = coll.Add(src)
-			if err != nil {
-				return nil, "", err
+			if err = coll.Add(src); err != nil {
+				return nil, err
 			}
-
-			// Set the stdin pipe data source as the active source,
-			// as it's commonly the only data source the user is acting upon.
-			src, err = coll.SetActive(src.Handle, false)
-			if err != nil {
-				return nil, "", err
-			}
-		} else {
-			// No source on stdin. Let's see if there's an active source.
-			src = coll.Active()
-			if src == nil {
-				return nil, "", errz.Errorf("no data source specified and no active data source")
-			}
-		}
-
-		return src, "", nil
-	}
-
-	// Else, we received an argument, which can be one of these forms:
-	//   @sakila			  -- inspect the named source
-	//   @sakila.actor	-- inspect a table of the named source
-	//   .actor		      -- inspect a table from the active source
-	var handle string
-	handle, table, err = source.ParseTableHandle(args[0])
-	if err != nil {
-		return nil, "", errz.Wrap(err, "invalid input")
-	}
-
-	if handle == "" {
-		src = coll.Active()
-		if src == nil {
-			return nil, "", errz.Errorf("no data source specified and no active data source")
-		}
-	} else {
-		src, err = coll.Get(handle)
-		if err != nil {
-			return nil, "", err
+			return coll.SetActive(src.Handle, false)
 		}
 	}
 
-	return src, table, nil
+	src := coll.Active()
+	if src == nil {
+		return nil, errz.New("no data source specified and no active data source")
+	}
+	return src, nil
 }

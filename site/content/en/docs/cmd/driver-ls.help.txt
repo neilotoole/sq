@@ -3,14 +3,19 @@ List installed drivers.
 Usage:
   sq driver ls
 
+Examples:
+  # Show the JSON Schema for the list of drivers.
+  $ sq driver ls --jsonschema
+
 Flags:
-  -t, --text[=true|false]        Output text
-  -h, --header[=true|false]      Print header row (default true)
-  -H, --no-header[=true|false]   Don't print header row
-  -j, --json[=true|false]        Output JSON
-  -y, --yaml[=true|false]        Output YAML
-  -c, --compact[=true|false]     Compact instead of pretty-printed output
-      --help[=true|false]        help for ls
+  -t, --text[=true|false]         Output text
+  -h, --header[=true|false]       Print header row (default true)
+  -H, --no-header[=true|false]    Don't print header row
+  -j, --json[=true|false]         Output JSON
+      --jsonschema[=true|false]   Print the JSON Schema to stdout without running the command
+  -y, --yaml[=true|false]         Output YAML
+  -c, --compact[=true|false]      Compact instead of pretty-printed output
+      --help[=true|false]         help for ls
 
 Global Flags:
       --config string              Load config from here

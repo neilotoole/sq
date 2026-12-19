@@ -1,0 +1,192 @@
+package cli_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/cleanup"
+	"github.com/neilotoole/sq/testh/proj"
+)
+
+func TestJSONSchemaFlag(t *testing.T) {
+	// Exercise the public CLI entry point, including the decision to skip bootstrap.
+	dir := t.TempDir()
+	t.Setenv(config.EnvarConfig, dir)
+	cfg := filepath.Join(dir, "sq.yml")
+	invalid := []byte("invalid: [\n")
+	require.NoError(t, os.WriteFile(cfg, invalid, 0o600))
+
+	for _, tc := range []struct {
+		path string
+		args string
+	}{
+		{"driver/ls", "driver ls --jsonschema"},
+		{"driver/ls", "driver ls -j --compact --jsonschema=true"},
+		{"inspect--source", "inspect --jsonschema"},
+		{"inspect--source", "inspect @missing --jsonschema --expand --reveal"},
+		{"inspect--source", "inspect --overview=false --jsonschema -f json"},
+		{"inspect--table", "inspect @sakila/pg.actor --jsonschema --verbose --src.schema foo.bar"},
+		{"inspect--table", "inspect --jsonschema .actor"},
+		{"inspect--overview", "inspect @sakila/pg --overview --jsonschema"},
+		{"inspect--overview", "inspect -OjM --jsonschema -- @missing"},
+		{"inspect--catalogs", "inspect --catalogs --jsonschema"},
+		{"inspect--schemata", "inspect @missing --schemata --jsonschema"},
+		{"inspect--dbprops", "inspect --jsonschema @missing -p"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(tc.args))
+			require.NoError(t, err, stderr.String())
+			require.Empty(t, stderr.String())
+			requireSchemaFile(t, tc.path, out.Bytes())
+		})
+	}
+	data, err := os.ReadFile(cfg)
+	require.NoError(t, err)
+	require.Equal(t, invalid, data)
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+}
+
+func requireSchemaFile(t *testing.T, path string, got []byte) {
+	t.Helper()
+	want, err := os.ReadFile(filepath.Join(proj.Dir(), "jsonschema", "cmd", path+".schema.json"))
+	require.NoError(t, err)
+	require.Equal(t, string(want), string(got))
+}
+
+func TestJSONSchemaFlagValidation(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(config.EnvarConfig, dir)
+	for _, tc := range []struct{ args, message string }{
+		{"inspect invalid", "invalid input"},
+		{"inspect @x.", "invalid input"},
+		{"inspect @x @y", "at most 1"},
+		{"driver ls @x", "unknown command"},
+		{"inspect @x.actor --overview", "not valid when inspecting a table"},
+		{"inspect .actor -p", "not valid when inspecting a table"},
+		{"inspect --catalogs --schemata", "none of the others"},
+		{"inspect -hH", "none of the others"},
+		{"inspect --unknown", "unknown flag"},
+		{"inspect --src.schema=", "schema is empty"},
+		{"inspect --src.schema foo.bar.baz", "invalid active schema"},
+		{"inspect --format invalid", "unknown output format"},
+		{"inspect -f yaml", "requires JSON"},
+		{"inspect -j --format text", "requires JSON"},
+		{"inspect -j --yaml", "incompatible"},
+		{"inspect --html", "incompatible"},
+		{"driver ls -t", "incompatible"},
+		{"ls", "unknown flag"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, &out, &stderr, append(strings.Fields(tc.args), "--jsonschema"))
+			require.ErrorContains(t, err, tc.message)
+			require.Empty(t, out.String())
+			require.True(t, json.Valid(stderr.Bytes()), stderr.String())
+			require.Contains(t, stderr.String(), tc.message)
+		})
+	}
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
+}
+
+func TestJSONSchemaFlagNoIO(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "output")
+	require.NoError(t, os.WriteFile(dest, []byte("keep"), 0o600))
+	stdin, err := os.Open(dest)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, stdin.Close()) })
+
+	args := []string{
+		"--config", filepath.Join(dir, "config"), "inspect", "--jsonschema",
+		"--log", "--log.file", filepath.Join(dir, "log"),
+	}
+	var out, stderr bytes.Buffer
+	require.NoError(t, cli.Execute(t.Context(), stdin, &out, &stderr, args))
+	requireSchemaFile(t, "inspect--source", out.Bytes())
+	pos, err := stdin.Seek(0, io.SeekCurrent)
+	require.NoError(t, err)
+	require.Zero(t, pos)
+	require.NoError(t, cli.Execute(t.Context(), nil, io.Discard, &stderr,
+		append(args, "--input", filepath.Join(dir, "nonexistent"))))
+	require.Empty(t, stderr.String())
+
+	out.Reset()
+	err = cli.Execute(t.Context(), nil, &out, &stderr, append(args, "-o", dest))
+	require.ErrorContains(t, err, "stdout only")
+	require.Empty(t, out.String())
+	data, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.Equal(t, "keep", string(data))
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+}
+
+func TestJSONSchemaFlagExecuteWith(t *testing.T) {
+	// No config, drivers, secrets or writers. A normal run would need all of them.
+	var out, stderr bytes.Buffer
+	var closed, logClosed bool
+	ru := &run.Run{
+		Stdout: &out, Stderr: &stderr, Cleanup: cleanup.New(),
+		LogCloser: func() error { logClosed = true; return nil },
+	}
+	ru.Cleanup.Add(func() { closed = true })
+	require.NoError(t, cli.ExecuteWith(t.Context(), ru, []string{"inspect", "@missing", "--jsonschema", "-O"}))
+	requireSchemaFile(t, "inspect--overview", out.Bytes())
+	require.True(t, closed)
+	require.True(t, logClosed)
+	require.Nil(t, ru.SecretRegistry)
+	require.Nil(t, ru.Grips)
+	require.Nil(t, ru.Cmd)
+}
+
+type shortSchemaWriter struct{}
+
+func (shortSchemaWriter) Write([]byte) (int, error) { return 1, nil }
+
+func TestJSONSchemaFlagWriteError(t *testing.T) {
+	var stderr bytes.Buffer
+	err := cli.Execute(t.Context(), nil, shortSchemaWriter{}, &stderr, []string{"driver", "ls", "--jsonschema"})
+	require.ErrorIs(t, err, io.ErrShortWrite)
+	require.True(t, json.Valid(stderr.Bytes()))
+}
+
+func TestJSONSchemaFlagParsing(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.NoError(t, tr.Exec("driver", "ls", "--jsonschema=false", "-j"))
+	var drivers []any
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &drivers))
+	require.NotEmpty(t, drivers)
+
+	tr = tr.Reset().Hush()
+	require.NoError(t, tr.Exec("inspect", "--jsonschema", "--help"))
+	require.Contains(t, tr.Out.String(), "--jsonschema")
+	require.NotContains(t, tr.Out.String(), `"$schema"`)
+
+	tr = tr.Reset().Hush()
+	require.ErrorContains(t, tr.Exec("inspect", "--", "--jsonschema"), "invalid input")
+	tr = tr.Reset().Hush()
+	require.ErrorContains(t, tr.Exec("inspect", "@missing", "--src.schema", "--jsonschema"), "@missing")
+	tr = tr.Reset().Hush()
+	require.NoError(t, tr.Exec("--arg", "label", "--jsonschema", "$label", "-j"))
+	require.Contains(t, tr.Out.String(), "--jsonschema")
+	tr = tr.Reset().Hush()
+	require.ErrorContains(t, tr.Exec("inspect", "invalid", "--jsonschema", "--error.format=text"), "invalid input")
+	require.Contains(t, tr.ErrOut.String(), "sq: invalid input")
+}

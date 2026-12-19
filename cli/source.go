@@ -264,6 +264,22 @@ func getCmdSource(cmd *cobra.Command, args []string, mode driver.AccessMode) (*s
 	return src, nil
 }
 
+func parseActiveSchemaFlag(cmd *cobra.Command) (catalog, schema string, err error) {
+	val, _ := cmd.Flags().GetString(flag.ActiveSchema)
+	if val = strings.TrimSpace(val); val == "" {
+		return "", "", errz.Errorf("active catalog/schema specified via --%s, but schema is empty",
+			flag.ActiveSchema)
+	}
+
+	catalog, schema, err = ast.ParseCatalogSchema(val)
+	if err != nil {
+		return "", "", errz.Wrapf(err, "invalid active schema specified via --%s",
+			flag.ActiveSchema)
+	}
+
+	return catalog, schema, nil
+}
+
 // processFlagActiveSchema processes the --src.schema flag, setting appropriate
 // [source.Source.Catalog] and [source.Source.Schema] values on activeSrc. If
 // the src is modified by this function, modified returns true. If
@@ -282,18 +298,10 @@ func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modi
 			flag.ActiveSchema)
 	}
 
-	val, _ := cmd.Flags().GetString(flag.ActiveSchema)
-	if val = strings.TrimSpace(val); val == "" {
-		return false, errz.Errorf("active catalog/schema specified via --%s, but schema is empty",
-			flag.ActiveSchema)
-	}
-
-	catalog, schema, err := ast.ParseCatalogSchema(val)
+	catalog, schema, err := parseActiveSchemaFlag(cmd)
 	if err != nil {
-		return false, errz.Wrapf(err, "invalid active schema specified via --%s",
-			flag.ActiveSchema)
+		return false, err
 	}
-
 	if catalog != activeSrc.Catalog || schema != activeSrc.Schema {
 		modified = true
 	}

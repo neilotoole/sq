@@ -39,6 +39,12 @@ Examples:
   # Show output in JSON (useful for piping to jq).
   $ sq inspect --json @pg1
 
+  # Show the JSON Schema for the overview without connecting to @pg1.
+  $ sq inspect @pg1 --overview --jsonschema
+
+  # Show the JSON Schema for table metadata.
+  $ sq inspect @pg1.actor --jsonschema
+
   # Show output in YAML.
   $ sq inspect --yaml @pg1
 
@@ -81,6 +87,7 @@ Flags:
   -h, --header[=true|false]                     Print header row (default true)
   -H, --no-header[=true|false]                  Don't print header row
   -j, --json[=true|false]                       Output JSON
+      --jsonschema[=true|false]                 Print the JSON Schema to stdout without running the command
   -c, --compact[=true|false]                    Compact instead of pretty-printed output
   -y, --yaml[=true|false]                       Output YAML
       --markdown[=true|false]                   Output a Markdown schema document

@@ -7,6 +7,10 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 ## JSON Schema checks
 
+The `TestJSONSchemaFlag` tests run under `-short`. They compare `--jsonschema` output
+with each committed file byte for byte and exercise argument validation without a
+configured source.
+
 `TestJSONSchema` in `cli/` runs during full Go tests. It builds the validator once in
 a temporary directory and runs each command through the test harness. Short tests skip
 the parent before the build. Run `go test -count=1 -run '^TestJSONSchema$' ./cli` to

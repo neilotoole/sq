@@ -6,6 +6,25 @@ covered. A subcommand adds a path component. An output mode adds a double hyphen
 For example, `driver/ls.schema.json` and `inspect--table.schema.json` each contain
 all the definitions they need. A validator can use them offline.
 
+## Previewing JSON output
+
+Append `--jsonschema` to a supported command to print the schema for its JSON output.
+
+```sh
+sq inspect @sakila/pg --overview --jsonschema
+sq inspect @sakila/pg.actor --jsonschema
+sq driver ls --jsonschema
+```
+
+The CLI checks the arguments and flag combinations before looking up the schema. It
+skips config loading, credential resolution, stdin and source access. The source and
+table can be fictitious. A successful lookup says nothing about whether the command
+would succeed against a particular database.
+
+The result on stdout is the exact file embedded at build time. `--json` is optional.
+Formatting flags such as `--compact` leave those bytes intact. Other output formats and
+`--output` are incompatible with `--jsonschema`. Use shell redirection to save the file.
+
 ## Changing a contract
 
 Run `make jsonschema`, inspect the generated diff and use `make jsonschema-check` to
@@ -25,8 +44,12 @@ Test the actual writer with `go test -count=1 -run '^TestJSONSchema$' ./cli`.
 Use the [Sakila configuration](SAKILA.md) for external databases.
 
 For a new command, register the entry point in [generate.go](../tools/jsonschemer/generate.go),
-check every writer transformation and add acceptance cases. Test valid and invalid
-inputs. Keep driver-specific properties open. For metadata objects, name the allowed
+register the command with `schemas.add` next to its JSON flag, check every writer
+transformation and add acceptance cases. Use a nil selector for a single output shape.
+For multiple modes, share a parser with ordinary execution that can select a mode
+using only arguments and flags. Test valid and invalid inputs.
+
+Keep driver-specific properties open. For metadata objects, name the allowed
 keys, including optional ones. Verify omissions, explicit zeros and nulls against
 serialized output. The first revision requires `tables: []` for an empty source and
 `columns: []` for a zero-column table, including tables nested in source output.
@@ -47,13 +70,15 @@ the second validator for individual Go tests. For example, run the SQLite case w
 SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 -run '^TestJSONSchema$/empty-source$' ./cli
 ```
 
-The default Go tests use pb33f alone. The CLI suite skips under `-short`. The
-additional validator is a test dependency and ships with neither binary.
+The default Go tests use pb33f alone. The writer tests skip under `-short`. The
+`--jsonschema` tests run in both suites and compare stdout with the files on disk.
+The additional validator is a test dependency and ships with neither binary.
 
 ## Identity and discovery
 
 `jsonschema/REVISION` identifies the entire collection. A standard Go build embeds
-it in `sq`. Read `sq version -j` for the revision and the catalog URL. A catalog
+it and the files under `jsonschema/cmd/` in `sq`. Rebuild after regeneration to pick
+up changes. Read `sq version -j` for the revision and the catalog URL. A catalog
 entry links to the canonical schema identified by its `$id`. The catalog format
 version is independent of the collection revision.
 
