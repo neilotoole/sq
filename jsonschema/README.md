@@ -58,6 +58,15 @@ expect from `sq inspect @sales.orders --json`.
 - Inside `Column`, `name` is a required string. To extract the column names from
   the output, use `jq -r '.columns[].name'`.
 
+Each schema includes a sample response in `examples[0]`. You can try the filter
+on that response without connecting to a database. These commands read the same
+example from the downloaded file and from `sq`.
+
+```sh
+jq -r '.examples[0].columns[].name' cmd/inspect--table.schema.json
+sq inspect @sales.orders --jsonschema -M | jq -r '.examples[0].columns[].name'
+```
+
 For more on these keywords, see the
 [JSON Schema tutorial](https://json-schema.org/learn/getting-started-step-by-step).
 

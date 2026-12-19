@@ -52,6 +52,18 @@ func (c Contract) Schema(revision string, warnings io.Writer) ([]byte, error) {
 	if err = dec.Decode(&doc); err != nil {
 		return nil, errz.Err(err)
 	}
+	// Add examples after normalization to preserve the writer's field order.
+	if err = c.root.applyExamples(doc); err != nil {
+		return nil, err
+	}
+	defs, _ := doc["$defs"].(map[string]any)
+	for _, def := range reg {
+		if obj, ok := defs[def.name].(map[string]any); ok {
+			if err = def.applyExamples(obj); err != nil {
+				return nil, err
+			}
+		}
+	}
 	return encode(orderSchema(doc))
 }
 

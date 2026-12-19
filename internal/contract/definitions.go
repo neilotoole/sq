@@ -35,9 +35,13 @@ func (c Contract) Path() string {
 
 // All returns the contracts in catalog order.
 func All() []Contract {
-	driverList := rootOf[[]driver.Metadata](
-		modelOf[driver.Metadata]("Driver", "A database or document driver available to sq."),
-	)
+	drv := modelOf[driver.Metadata]("Driver", "A database or document driver available to sq.").
+		withExamples(exampleCSVDriver()).
+		withPropertyExamples(propertyExamples{
+			"type":         {"postgres", "sqlite3", "csv"},
+			"default_port": {5432, 0},
+		})
+	driverList := rootOf[[]driver.Metadata](drv).withMetadataExample(exampleDriverList)
 	return append([]Contract{
 		{"driver ls", "", "sq driver ls --json", "Drivers available to sq.", driverList},
 	}, inspectContracts()...)
@@ -56,8 +60,10 @@ func Lookup(command, mode string) (Contract, error) {
 
 type model struct {
 	typ               reflect.Type
+	propertyExamples  propertyExamples
 	name, description string
 	children          []model
+	examples          []any
 }
 
 // A root expands inline. Only models used under $defs need public names.
@@ -66,42 +72,61 @@ func rootOf[T any](children ...model) model {
 }
 
 func modelOf[T any](name, description string, children ...model) model {
-	return model{reflect.TypeFor[T](), name, description, children}
+	return model{typ: reflect.TypeFor[T](), name: name, description: description, children: children}
 }
 
 func inspectContracts() []Contract {
+	column := modelOf[metadata.Column]("Column", "A column of a table or view.").
+		withExamples(exampleColumn()).
+		withPropertyExamples(propertyExamples{
+			"base_type":     {"int4", "varchar", "numeric"},
+			"column_type":   {"integer", "character varying", "numeric"},
+			"default_value": {"now()", "nextval('actor_actor_id_seq'::regclass)"},
+		})
+	foreignKey := modelOf[metadata.ForeignKey]("ForeignKey",
+		"A foreign key constraint that may reference the same table or another table.").
+		withExamples(exampleForeignKey())
 	table := modelOf[metadata.Table]("Table", "A table or view in a data source.",
-		modelOf[metadata.Column]("Column", "A column of a table or view."),
+		column,
 		modelOf[metadata.CheckConstraint]("CheckConstraint", "A CHECK constraint on a table."),
 		modelOf[metadata.Index]("Index", "An index on a table."),
 		modelOf[metadata.Trigger]("Trigger", "A trigger associated with a table."),
 		modelOf[metadata.UniqueConstraint]("UniqueConstraint",
 			"A UNIQUE constraint on a table. Primary keys are reported separately."),
-		modelOf[metadata.FKGroup]("ForeignKeyGroup", "The outgoing and incoming foreign keys of a table.",
-			modelOf[metadata.ForeignKey]("ForeignKey",
-				"A foreign key constraint that may reference the same table or another table.")))
+		modelOf[metadata.FKGroup]("ForeignKeyGroup", "The outgoing and incoming foreign keys of a table.", foreignKey)).
+		withPropertyExamples(propertyExamples{
+			"name_fq":       {"sakila.public.actor"},
+			"table_type_db": {"BASE TABLE", "VIEW"},
+		})
+	sourceProperties := propertyExamples{
+		"handle":  {"@sakila/pg"},
+		"name_fq": {"sakila.public"},
+	}
 	catalogs := rootOf[[]catalogListing](
 		modelOf[catalogListing]("Catalog", "A database catalog available on the source."),
-	)
+	).withMetadataExample(exampleCatalogs)
 	schemata := rootOf[[]schemaListing](
 		modelOf[schemaListing]("Schema", "A database schema in the active catalog."),
-	)
+	).withMetadataExample(exampleSchemata)
 	return []Contract{
 		{"inspect", "catalogs", "sq inspect @src --catalogs --json", "Catalogs available to a source.", catalogs},
 		{
 			"inspect", "dbprops", "sq inspect @src --dbprops --json", "Driver-specific database properties.",
-			rootOf[map[string]any](),
+			rootOf[map[string]any]().withMetadataExample(exampleDBProperties),
 		},
 		{
 			"inspect", "overview", "sq inspect @src --overview --json", "Source metadata without tables.",
-			rootOf[metadata.Source](),
+			rootOf[metadata.Source]().withPropertyExamples(sourceProperties).withMetadataExample(exampleOverview),
 		},
 		{"inspect", "schemata", "sq inspect @src --schemata --json", "Schemas in the active catalog.", schemata},
 		{
 			"inspect", "source", "sq inspect @src --json", "Source metadata including tables and views.",
-			rootOf[metadata.Source](table),
+			rootOf[metadata.Source](table).withPropertyExamples(sourceProperties).withMetadataExample(exampleSource),
 		},
-		{"inspect", "table", "sq inspect @src.table --json", "Table or view metadata.", table},
+		{
+			"inspect", "table", "sq inspect @src.table --json", "Table or view metadata.",
+			table.withMetadataExample(exampleTable),
+		},
 	}
 }
 

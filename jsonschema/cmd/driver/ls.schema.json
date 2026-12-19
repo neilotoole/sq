@@ -3,6 +3,30 @@
   "$id": "https://sq.io/jsonschema/rev1/cmd/driver/ls.schema.json",
   "title": "sq driver ls --json",
   "description": "Drivers available to sq.",
+  "examples": [
+    [
+      {
+        "type": "postgres",
+        "description": "PostgreSQL",
+        "doc": "https://github.com/jackc/pgx",
+        "user_defined": false,
+        "is_sql": true,
+        "monotable": false,
+        "is_embedded_sql": false,
+        "default_port": 5432
+      },
+      {
+        "type": "sqlite3",
+        "description": "SQLite",
+        "doc": "https://github.com/mattn/go-sqlite3",
+        "user_defined": false,
+        "is_sql": true,
+        "monotable": false,
+        "is_embedded_sql": true,
+        "default_port": 0
+      }
+    ]
+  ],
   "type": "array",
   "items": {
     "$ref": "#/$defs/Driver"
@@ -10,6 +34,18 @@
   "$defs": {
     "Driver": {
       "description": "A database or document driver available to sq.",
+      "examples": [
+        {
+          "type": "csv",
+          "description": "Comma-Separated Values",
+          "doc": "https://en.wikipedia.org/wiki/Comma-separated_values",
+          "user_defined": false,
+          "is_sql": false,
+          "monotable": true,
+          "is_embedded_sql": false,
+          "default_port": 0
+        }
+      ],
       "type": "object",
       "required": [
         "default_port",
@@ -23,6 +59,10 @@
       "properties": {
         "default_port": {
           "description": "default_port is the default port that a driver connects on. A value <= 0 indicates not applicable.",
+          "examples": [
+            5432,
+            0
+          ],
           "type": "integer"
         },
         "description": {
@@ -48,6 +88,11 @@
         },
         "type": {
           "description": "type is the driver type, e.g. \"mysql\" or \"csv\", etc.",
+          "examples": [
+            "postgres",
+            "sqlite3",
+            "csv"
+          ],
           "type": "string"
         },
         "user_defined": {

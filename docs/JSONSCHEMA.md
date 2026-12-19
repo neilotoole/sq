@@ -30,6 +30,21 @@ produces plain JSON unless `FORCE_COLOR` enables color. Use `-M` or set `NO_COLO
 to disable color. For example, `sq driver ls --jsonschema -M > ls.schema.json` saves
 the published formatting and `sq driver ls --jsonschema -Mc` prints compact JSON.
 
+## Reading examples
+
+Each schema includes a complete example of the command's JSON output. The first
+element of `examples` is one response, even when the command returns an array.
+
+```sh
+sq inspect @sakila/pg.actor --jsonschema -M | jq '.examples[0]'
+sq driver ls --jsonschema -M | jq '.examples[0][] | .type'
+sq inspect .actor --jsonschema -M | jq '."$defs".Column.properties.base_type.examples'
+```
+
+The examples use a small, fictional subset of Sakila and a fixed selection of drivers.
+They illustrate the shape of the response. The installed drivers and the contents of
+the selected source have no effect on these values.
+
 ## Building and packaging
 
 A normal `go build` or `go install` includes the renderer. Use the usual SQLite build
@@ -83,11 +98,29 @@ serialized output. The first revision requires `tables: []` for an empty source 
 Empty database properties produce `{}`. Empty catalog and schema listings produce `[]`.
 The JSON and YAML writers apply all five rules to successful output.
 
+## Maintaining examples
+
+Keep examples short and deterministic. Use typed Go values in
+[driver_examples.go](../internal/contract/driver_examples.go) and
+[inspect_examples.go](../internal/contract/inspect_examples.go). Register them alongside
+the corresponding models in [definitions.go](../internal/contract/definitions.go).
+
+- Use `withMetadataExample` on the root to pass fixed inputs through the command's JSON
+  metadata writer. This preserves the field order and the omissions for each mode.
+- Use `withExamples` for a nested definition when an example helps explain the type.
+- Use `withPropertyExamples` for selected fields, keyed by the serialized JSON name.
+  Generation rejects unknown properties, including fields omitted in that mode.
+
+Examples are part of the published revision. Keep live data, secrets, timestamps from
+the current clock and machine-specific paths out of them.
+
 ## Checking schemas
 
 `make jsonschema-lint` runs Vacuum and Sourcemeta offline after installing dependencies.
 This is part of `make lint`. The [lint script](../scripts/lint-jsonschema.sh) explains
-the rule exceptions. Keep the top-level examples exception until rev2 includes examples.
+the rule exceptions. Sourcemeta checks the examples during lint. During generation,
+`jsonschemer` requires a root example and validates each example against the schema
+where it appears, including referenced definitions and individual properties.
 
 Run `make jsonschema-test` to check the generator's fixtures and actual CLI output with
 both pb33f and Sourcemeta. Use `SQ_TEST_JSONSCHEMA_FULL=1` after `make deps` to enable

@@ -3,6 +3,17 @@
   "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--catalogs.schema.json",
   "title": "sq inspect @src --catalogs --json",
   "description": "Catalogs available to a source.",
+  "examples": [
+    [
+      {
+        "catalog": "postgres"
+      },
+      {
+        "catalog": "sakila",
+        "active": true
+      }
+    ]
+  ],
   "type": "array",
   "items": {
     "$ref": "#/$defs/Catalog"

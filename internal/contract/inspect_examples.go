@@ -1,0 +1,103 @@
+package contract
+
+import (
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
+)
+
+// A one-table subset of Sakila keeps the source and table examples consistent.
+func sakilaActor() *metadata.Table {
+	return &metadata.Table{
+		Name:        "actor",
+		FQName:      "sakila.public.actor",
+		TableType:   sqlz.TableTypeTable,
+		DBTableType: "BASE TABLE",
+		RowCount:    200,
+		Columns: []*metadata.Column{
+			{
+				Name: "actor_id", Position: 1, PrimaryKey: true, Kind: kind.Int,
+				BaseType: "int4", ColumnType: "integer",
+				DefaultValue: "nextval('actor_actor_id_seq'::regclass)",
+			},
+			{
+				Name: "first_name", Position: 2, Kind: kind.Text,
+				BaseType: "varchar", ColumnType: "character varying",
+			},
+			{
+				Name: "last_name", Position: 3, Kind: kind.Text,
+				BaseType: "varchar", ColumnType: "character varying",
+			},
+			{
+				Name: "last_update", Position: 4, Kind: kind.Datetime,
+				BaseType: "timestamp", ColumnType: "timestamp without time zone", DefaultValue: "now()",
+			},
+		},
+	}
+}
+
+func sakilaSource() *metadata.Source {
+	return &metadata.Source{
+		Handle:     "@sakila/pg",
+		Location:   "postgres://sakila@localhost/sakila",
+		Name:       "sakila",
+		FQName:     "sakila.public",
+		Catalog:    "sakila",
+		Schema:     "public",
+		Driver:     drivertype.Pg,
+		DBDriver:   drivertype.Pg,
+		User:       "sakila",
+		DBProduct:  "PostgreSQL 16.4",
+		DBVersion:  "16.4",
+		DBSemver:   "v16.4.0",
+		TableCount: 1,
+		Tables:     []*metadata.Table{sakilaActor()},
+	}
+}
+
+func exampleSource(w output.MetadataWriter) error {
+	return w.SourceMetadata(sakilaSource(), true)
+}
+
+func exampleOverview(w output.MetadataWriter) error {
+	return w.SourceMetadata(sakilaSource(), false)
+}
+
+func exampleTable(w output.MetadataWriter) error {
+	return w.TableMetadata(sakilaActor())
+}
+
+func exampleCatalogs(w output.MetadataWriter) error {
+	return w.Catalogs("sakila", []string{"postgres", "sakila"})
+}
+
+func exampleSchemata(w output.MetadataWriter) error {
+	return w.Schemata("public", []*metadata.Schema{
+		{Catalog: "sakila", Name: "information_schema", Owner: "postgres"},
+		{Catalog: "sakila", Name: "public", Owner: "pg_database_owner"},
+	})
+}
+
+func exampleDBProperties(w output.MetadataWriter) error {
+	return w.DBProperties(map[string]any{
+		"autovacuum":      true,
+		"max_connections": 100,
+		"server_encoding": "UTF8",
+	})
+}
+
+func exampleColumn() metadata.Column {
+	return metadata.Column{
+		Name: "rental_rate", Position: 8, Kind: kind.Decimal,
+		BaseType: "numeric", ColumnType: "numeric", DefaultValue: "4.99",
+	}
+}
+
+func exampleForeignKey() metadata.ForeignKey {
+	return metadata.ForeignKey{
+		Name: "fk_film_language", Table: "film", Columns: []string{"language_id"},
+		RefTable: "language", RefColumns: []string{"language_id"},
+	}
+}

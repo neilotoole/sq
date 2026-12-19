@@ -3,6 +3,55 @@
   "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--table.schema.json",
   "title": "sq inspect @src.table --json",
   "description": "Table or view metadata.",
+  "examples": [
+    {
+      "name": "actor",
+      "name_fq": "sakila.public.actor",
+      "table_type": "table",
+      "table_type_db": "BASE TABLE",
+      "row_count": 200,
+      "columns": [
+        {
+          "name": "actor_id",
+          "position": 1,
+          "primary_key": true,
+          "base_type": "int4",
+          "column_type": "integer",
+          "kind": "int",
+          "nullable": false,
+          "default_value": "nextval('actor_actor_id_seq'::regclass)"
+        },
+        {
+          "name": "first_name",
+          "position": 2,
+          "primary_key": false,
+          "base_type": "varchar",
+          "column_type": "character varying",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "last_name",
+          "position": 3,
+          "primary_key": false,
+          "base_type": "varchar",
+          "column_type": "character varying",
+          "kind": "text",
+          "nullable": false
+        },
+        {
+          "name": "last_update",
+          "position": 4,
+          "primary_key": false,
+          "base_type": "timestamp",
+          "column_type": "timestamp without time zone",
+          "kind": "datetime",
+          "nullable": false,
+          "default_value": "now()"
+        }
+      ]
+    }
+  ],
   "type": "object",
   "required": [
     "columns",
@@ -48,6 +97,9 @@
     },
     "name_fq": {
       "description": "name_fq is the fully-qualified name, such as \"sakila.public.actor\".",
+      "examples": [
+        "sakila.public.actor"
+      ],
       "type": "string",
       "minLength": 1
     },
@@ -73,6 +125,10 @@
     },
     "table_type_db": {
       "description": "table_type_db is the database-specific table type, such as \"BASE TABLE\" or \"VIEW\".",
+      "examples": [
+        "BASE TABLE",
+        "VIEW"
+      ],
       "type": "string",
       "minLength": 1
     },
@@ -126,6 +182,18 @@
     },
     "Column": {
       "description": "A column of a table or view.",
+      "examples": [
+        {
+          "name": "rental_rate",
+          "position": 8,
+          "primary_key": false,
+          "base_type": "numeric",
+          "column_type": "numeric",
+          "kind": "decimal",
+          "nullable": false,
+          "default_value": "4.99"
+        }
+      ],
       "type": "object",
       "required": [
         "base_type",
@@ -144,6 +212,11 @@
         },
         "base_type": {
           "description": "base_type is the underlying database type name.",
+          "examples": [
+            "int4",
+            "varchar",
+            "numeric"
+          ],
           "type": "string"
         },
         "collation": {
@@ -153,6 +226,11 @@
         },
         "column_type": {
           "description": "column_type is the driver-reported type declaration.",
+          "examples": [
+            "integer",
+            "character varying",
+            "numeric"
+          ],
           "type": "string"
         },
         "comment": {
@@ -162,6 +240,10 @@
         },
         "default_value": {
           "description": "default_value is the default value or expression.",
+          "examples": [
+            "now()",
+            "nextval('actor_actor_id_seq'::regclass)"
+          ],
           "type": "string",
           "minLength": 1
         },
@@ -219,6 +301,19 @@
     },
     "ForeignKey": {
       "description": "A foreign key constraint that may reference the same table or another table.",
+      "examples": [
+        {
+          "name": "fk_film_language",
+          "table": "film",
+          "columns": [
+            "language_id"
+          ],
+          "ref_table": "language",
+          "ref_columns": [
+            "language_id"
+          ]
+        }
+      ],
       "type": "object",
       "required": [
         "columns",

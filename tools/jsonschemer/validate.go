@@ -2,6 +2,8 @@ package main
 
 import (
 	"io"
+	"maps"
+	"slices"
 
 	validator "github.com/pb33f/jsonschema/v6"
 
@@ -22,6 +24,38 @@ func compileSchema(reader io.Reader) (*validator.Schema, error) {
 	}
 	schema, err := c.Compile(base)
 	return schema, errz.Err(err)
+}
+
+// Examples are annotations. Compiling a schema does not check their values.
+// Follow the compiled references so a nested example keeps the enclosing
+// document's definitions. Only generated schemas require a root example.
+func validateExamples(root *validator.Schema) error {
+	if len(root.Examples) == 0 {
+		return errz.New("missing root example")
+	}
+	seen := make(map[*validator.Schema]bool)
+	var visit func(*validator.Schema) error
+	visit = func(s *validator.Schema) error {
+		if s == nil || seen[s] {
+			return nil
+		}
+		seen[s] = true
+		for i, value := range s.Examples {
+			if err := s.Validate(value); err != nil {
+				return errz.Wrapf(err, "%s/examples/%d", s.Location, i)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(s.Properties)) {
+			if err := visit(s.Properties[name]); err != nil {
+				return err
+			}
+		}
+		if err := visit(s.Items2020); err != nil {
+			return err
+		}
+		return visit(s.Ref)
+	}
+	return visit(root)
 }
 
 func validate(schema, input io.Reader) error {

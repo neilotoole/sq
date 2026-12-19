@@ -11,6 +11,10 @@ sq driver ls --json -M | go run . validate ../../jsonschema/cmd/driver/ls.schema
 go test ./...
 ```
 
+Generation and freshness checks require a top-level example for every command
+schema and validate the examples on definitions and properties too. See
+[Maintaining examples](../../docs/JSONSCHEMA.md#maintaining-examples).
+
 The catalog test uses a local copy of the
 [SchemaStore catalog schema](https://www.schemastore.org/schema-catalog.json).
 Review and retest the fixture when updating the catalog format.

@@ -3,5 +3,12 @@
   "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--dbprops.schema.json",
   "title": "sq inspect @src --dbprops --json",
   "description": "Driver-specific database properties.",
+  "examples": [
+    {
+      "autovacuum": true,
+      "max_connections": 100,
+      "server_encoding": "UTF8"
+    }
+  ],
   "type": "object"
 }

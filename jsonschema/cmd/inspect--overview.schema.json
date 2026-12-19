@@ -3,6 +3,22 @@
   "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--overview.schema.json",
   "title": "sq inspect @src --overview --json",
   "description": "Source metadata without tables.",
+  "examples": [
+    {
+      "handle": "@sakila/pg",
+      "location": "postgres://sakila@localhost/sakila",
+      "name": "sakila",
+      "name_fq": "sakila.public",
+      "schema": "public",
+      "catalog": "sakila",
+      "driver": "postgres",
+      "db_driver": "postgres",
+      "db_product": "PostgreSQL 16.4",
+      "db_version": "16.4",
+      "db_semver": "v16.4.0",
+      "user": "sakila"
+    }
+  ],
   "type": "object",
   "required": [
     "db_driver",
@@ -48,6 +64,9 @@
     },
     "handle": {
       "description": "handle is the source handle.",
+      "examples": [
+        "@sakila/pg"
+      ],
       "type": "string"
     },
     "location": {
@@ -60,6 +79,9 @@
     },
     "name_fq": {
       "description": "name_fq is the full name of the data source, typically including the catalog and schema, such as \"sakila.public\".",
+      "examples": [
+        "sakila.public"
+      ],
       "type": "string"
     },
     "schema": {

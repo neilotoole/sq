@@ -32,7 +32,11 @@ func generate(rev string, warnings io.Writer) (collection, error) {
 		if err != nil {
 			return nil, errz.Wrap(err, path)
 		}
-		if _, err = compileSchema(bytes.NewReader(data)); err != nil {
+		schema, err := compileSchema(bytes.NewReader(data))
+		if err != nil {
+			return nil, errz.Wrap(err, path)
+		}
+		if err = validateExamples(schema); err != nil {
 			return nil, errz.Wrap(err, path)
 		}
 		c[path] = data

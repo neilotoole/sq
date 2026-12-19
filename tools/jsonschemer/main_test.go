@@ -75,11 +75,16 @@ func TestGenerate(t *testing.T) {
 	require.Len(t, cat.Schemas, len(contract.All()))
 	for i, entry := range contract.All() {
 		var schema struct {
-			Title string `json:"title"`
+			Title    string            `json:"title"`
+			Examples []json.RawMessage `json:"examples"`
 		}
 		require.NoError(t, json.Unmarshal(files[entry.Path()], &schema))
 		require.Equal(t, schema.Title, cat.Schemas[i].Name)
 		require.True(t, strings.HasSuffix(schema.Title, " --json"))
+		require.NotEmpty(t, schema.Examples, entry.Path())
+		for _, example := range schema.Examples {
+			check(t, filepath.Join(dir, entry.Path()), example, true)
+		}
 	}
 	path := filepath.Join(dir, "cmd", "driver", "ls.schema.json")
 	data := files["cmd/driver/ls.schema.json"]
