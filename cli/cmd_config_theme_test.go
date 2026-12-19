@@ -84,7 +84,12 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.Equal(t, []string{"bold"}, els["header"].Attrs)
 	require.Equal(t, "mine", els["header"].FromTheme)
 	require.Equal(t, "high-contrast", els["key"].FromTheme)
-	require.Equal(t, "default", els["unknown"].FromTheme)
+	require.Equal(t, "default", els["update-available"].FromTheme)
+	require.NotContains(t, els, "unknown", "unknown is listed only with -v")
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "mine", "-v", "--json"))
+	require.Contains(t, tr.Out.String(), `"key": "unknown"`)
 
 	// show --background light picks the light section.
 	tr = testrun.New(ctx, t, tr).Hush()

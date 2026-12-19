@@ -343,6 +343,11 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 				continue
 			}
 			for _, k := range f.Keys() {
+				if k.Element == theme.Unknown && k.Scope == theme.ScopeNone && f.Builtin && f.Name == theme.DefaultName {
+					// default sets unknown only for completeness; see
+					// theme.BaseKeys.
+					continue
+				}
 				if !lo.Contains(keys, k) {
 					keys = append(keys, k)
 				}
