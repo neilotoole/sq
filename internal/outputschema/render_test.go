@@ -3,9 +3,7 @@ package outputschema
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/invopop/jsonschema"
@@ -26,7 +24,7 @@ func TestOmissionExceptions(t *testing.T) {
 		Custom customString `json:"custom,omitempty"`
 	}
 	r := &jsonschema.Reflector{ExpandedStruct: true}
-	s, err := definitionRegistry{}.reflectOutput(r, Contract{root: rootOf[sample]()}, map[string]bool{})
+	s, err := definitionRegistry{}.reflectOutput(r, Contract{Root: RootOf[sample]()}, map[string]bool{})
 	require.NoError(t, err)
 	for _, name := range []string{"text", "custom"} {
 		prop, ok := s.Properties.Get(name)
@@ -49,19 +47,4 @@ func TestFieldDescriptions(t *testing.T) {
 	require.Empty(t, warnings.String())
 	require.Empty(t, lookup(typ, "Comment"))
 	require.Contains(t, warnings.String(), "metadata.Table.Comment")
-}
-
-func TestSchemaRevision(t *testing.T) {
-	t.Parallel()
-	for _, c := range All() {
-		t.Run(c.Path(), func(t *testing.T) {
-			t.Parallel()
-			numbered, err := c.Schema("rev1", io.Discard)
-			require.NoError(t, err)
-			dev, err := c.Schema("dev", io.Discard)
-			require.NoError(t, err)
-			require.Contains(t, string(numbered), c.URL("rev1"))
-			require.Equal(t, strings.Replace(string(numbered), c.URL("rev1"), c.URL("dev"), 1), string(dev))
-		})
-	}
 }

@@ -11,30 +11,32 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
-type model struct {
+// Model describes an output type and the definitions it references.
+type Model struct {
 	typ               reflect.Type
-	propertyExamples  propertyExamples
+	propertyExamples  PropertyExamples
 	name, description string
-	children          []model
+	children          []Model
 	examples          []any
 }
 
-// A root expands inline. Only models used under $defs need public names.
-func rootOf[T any](children ...model) model {
-	return model{typ: reflect.TypeFor[T](), children: children}
+// RootOf declares an inline root. Only models used under $defs need public names.
+func RootOf[T any](children ...Model) Model {
+	return Model{typ: reflect.TypeFor[T](), children: children}
 }
 
-func modelOf[T any](name, description string, children ...model) model {
-	return model{typ: reflect.TypeFor[T](), name: name, description: description, children: children}
+// ModelOf declares a named definition. It can also serve as a contract root.
+func ModelOf[T any](name, description string, children ...Model) Model {
+	return Model{typ: reflect.TypeFor[T](), name: name, description: description, children: children}
 }
 
 // A registry belongs to one schema. Separate commands can use the same
 // definition name for different types.
-type definitionRegistry map[reflect.Type]model
+type definitionRegistry map[reflect.Type]Model
 
 func (c Contract) definitions() (definitionRegistry, error) {
 	reg := definitionRegistry{}
-	for _, child := range c.root.children {
+	for _, child := range c.Root.children {
 		if err := child.register(reg); err != nil {
 			return nil, err
 		}
@@ -45,7 +47,7 @@ func (c Contract) definitions() (definitionRegistry, error) {
 	return reg, nil
 }
 
-func (m model) register(reg definitionRegistry) error {
+func (m Model) register(reg definitionRegistry) error {
 	if prev, ok := reg[m.typ]; ok {
 		if !reflect.DeepEqual(prev, m) {
 			return errz.Errorf("conflicting models for %s", m.typ)

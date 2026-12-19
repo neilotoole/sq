@@ -1,4 +1,4 @@
-package outputschema
+package cli
 
 import (
 	"bytes"
@@ -10,15 +10,16 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/internal/outputschema"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-func TestInspectExamples(t *testing.T) {
+func TestJSONSchemaInspectExamples(t *testing.T) {
 	// Preserve the writer's field order, including the overview projection.
 	for _, mode := range []string{"source", "overview", "table"} {
 		t.Run(mode, func(t *testing.T) {
-			c, err := Lookup("inspect", mode)
+			c, err := lookupOutputContract("inspect", mode)
 			require.NoError(t, err)
 			data, err := c.Schema("dev", io.Discard)
 			require.NoError(t, err)
@@ -42,11 +43,11 @@ func TestInspectExamples(t *testing.T) {
 	}
 }
 
-func TestModelExamples(t *testing.T) {
+func TestJSONSchemaModelExamples(t *testing.T) {
 	// One model can be a definition in one command and a root in another.
 	// Attaching a root example must not copy that entire table into $defs.
 	for _, mode := range []string{"source", "table"} {
-		c, err := Lookup("inspect", mode)
+		c, err := lookupOutputContract("inspect", mode)
 		require.NoError(t, err)
 		data, err := c.Schema("dev", io.Discard)
 		require.NoError(t, err)
@@ -66,18 +67,18 @@ func TestModelExamples(t *testing.T) {
 	}
 }
 
-func TestInvalidExamples(t *testing.T) {
-	c, err := Lookup("inspect", "overview")
+func TestJSONSchemaInvalidExamples(t *testing.T) {
+	c, err := lookupOutputContract("inspect", "overview")
 	require.NoError(t, err)
-	c.root = c.root.withPropertyExamples(propertyExamples{"tables": {[]metadata.Table{}}})
+	c.Root = c.Root.WithPropertyExamples(outputschema.PropertyExamples{"tables": {[]metadata.Table{}}})
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, `unknown example property "tables"`)
 
-	c.root = c.root.withPropertyExamples(propertyExamples{"handle": {}})
+	c.Root = c.Root.WithPropertyExamples(outputschema.PropertyExamples{"handle": {}})
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "empty examples")
 
-	c.root = c.root.withPropertyExamples(nil).withMetadataExample(func(output.MetadataWriter) error {
+	c.Root = c.Root.WithPropertyExamples(nil).WithMetadataExample(func(output.MetadataWriter) error {
 		return errz.New("cannot write example")
 	})
 	_, err = c.Schema("dev", io.Discard)

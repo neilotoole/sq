@@ -17,6 +17,8 @@ import (
 const modulePath = "github.com/neilotoole/sq"
 
 func main() {
+	// Importing cli disables command sorting for sq. Keep this tool alphabetical.
+	cobra.EnableCommandSorting = true
 	if err := command().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

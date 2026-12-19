@@ -1,7 +1,8 @@
-package outputschema
+package cli
 
 import (
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/internal/outputschema"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -65,8 +66,8 @@ func exampleOverview(w output.MetadataWriter) error {
 	return w.SourceMetadata(sakilaSource(), false)
 }
 
-func exampleSourceProperties() propertyExamples {
-	return propertyExamples{
+func exampleSourceProperties() outputschema.PropertyExamples {
+	return outputschema.PropertyExamples{
 		"handle":  {"@sakila/pg"},
 		"name_fq": {"sakila.public"},
 	}
@@ -76,8 +77,8 @@ func exampleTable(w output.MetadataWriter) error {
 	return w.TableMetadata(sakilaActor())
 }
 
-func exampleTableProperties() propertyExamples {
-	return propertyExamples{
+func exampleTableProperties() outputschema.PropertyExamples {
+	return outputschema.PropertyExamples{
 		"name_fq":       {"sakila.public.actor"},
 		"table_type_db": {"BASE TABLE", "VIEW"},
 	}
@@ -109,8 +110,8 @@ func exampleColumn() metadata.Column {
 	}
 }
 
-func exampleColumnProperties() propertyExamples {
-	return propertyExamples{
+func exampleColumnProperties() outputschema.PropertyExamples {
+	return outputschema.PropertyExamples{
 		"base_type":     {"int4", "varchar", "numeric"},
 		"column_type":   {"integer", "character varying", "numeric"},
 		"default_value": {"now()", "nextval('actor_actor_id_seq'::regclass)"},

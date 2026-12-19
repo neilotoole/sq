@@ -6,32 +6,31 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
 func TestDefinitionRegistry(t *testing.T) {
+	type catalogListing struct{ Catalog string }
 	type other struct{ Value string }
-	catalog := modelOf[catalogListing]("Catalog", "A catalog.")
+	catalog := ModelOf[catalogListing]("Catalog", "A catalog.")
 	for _, tc := range []struct {
-		other model
+		other Model
 		msg   string
 	}{
-		{modelOf[other]("", "A schema."), "invalid definition name"},
-		{modelOf[other]("catalog_listing", "A catalog."), "invalid definition name"},
-		{modelOf[other]("Schema", "  "), "missing description"},
-		{modelOf[other]("Catalog", "A schema."), "duplicate definition name"},
-		{modelOf[catalogListing]("Other", "A different type."), "conflicting models"},
+		{ModelOf[other]("", "A schema."), "invalid definition name"},
+		{ModelOf[other]("catalog_listing", "A catalog."), "invalid definition name"},
+		{ModelOf[other]("Schema", "  "), "missing description"},
+		{ModelOf[other]("Catalog", "A schema."), "duplicate definition name"},
+		{ModelOf[catalogListing]("Other", "A different type."), "conflicting models"},
 	} {
-		c := Contract{root: rootOf[[]catalogListing](catalog, tc.other)}
+		c := Contract{Root: RootOf[[]catalogListing](catalog, tc.other)}
 		_, err := c.Schema("dev", io.Discard)
 		require.ErrorContains(t, err, tc.msg)
 	}
 
 	// Two paths can reach the same model. The public name belongs to this
 	// contract alone, so another contract can give it a different name.
-	for _, m := range []model{catalog, modelOf[catalogListing]("Alternative", "Another catalog.")} {
-		c := Contract{root: rootOf[[]catalogListing](m, m)}
+	for _, m := range []Model{catalog, ModelOf[catalogListing]("Alternative", "Another catalog.")} {
+		c := Contract{Root: RootOf[[]catalogListing](m, m)}
 		data, err := c.Schema("dev", io.Discard)
 		require.NoError(t, err)
 		require.Contains(t, string(data), "#/$defs/"+m.name)
@@ -39,40 +38,36 @@ func TestDefinitionRegistry(t *testing.T) {
 }
 
 func TestDefinitionUsage(t *testing.T) {
-	c, err := Lookup("inspect", "table")
-	require.NoError(t, err)
-	// Table is expanded at the root. Its public definition is needed only
-	// in the source contract.
-	c.root.children = append(c.root.children,
-		modelOf[schemaListing]("Schema", "Unused."),
-		modelOf[catalogListing]("Catalog", "Unused."))
+	type table struct{ Name string }
+	type source struct{ Tables []table }
+	type schema struct{ Name string }
+	type catalog struct{ Name string }
+
+	c := Contract{Root: RootOf[table](
+		ModelOf[schema]("Schema", "Unused."),
+		ModelOf[catalog]("Catalog", "Unused."),
+	)}
 	var warnings bytes.Buffer
-	_, err = c.Schema("rev1", &warnings)
+	_, err := c.Schema("rev1", &warnings)
 	require.NoError(t, err)
 	require.Equal(t, "unused JSON Schema definition: Catalog\n"+
 		"unused JSON Schema definition: Schema\n", warnings.String())
 
-	c, err = Lookup("inspect", "overview")
-	require.NoError(t, err)
+	// An expanded root needs no registration until it appears as a nested type.
+	c.Root = RootOf[source]()
 	_, err = c.Schema("dev", io.Discard)
-	require.NoError(t, err)
-
-	c, err = Lookup("inspect", "source")
-	require.NoError(t, err)
-	// Omit Table alone while retaining every definition that Table uses.
-	c.root = rootOf[metadata.Source](c.root.children[0].children...)
-	_, err = c.Schema("dev", io.Discard)
-	require.ErrorContains(t, err, "unregistered JSON Schema definition for metadata.Table")
-	require.ErrorContains(t, err, "internal/outputschema/outputschema.go")
+	require.ErrorContains(t, err, "unregistered JSON Schema definition for outputschema.table")
+	require.ErrorContains(t, err, "cli/cmd_*_schema.go")
 }
 
 func TestDefinitionNameCollision(t *testing.T) {
+	type catalogListing struct{ Catalog string }
 	type Catalog struct{ Other string }
 	type root struct {
 		Known   catalogListing
 		Unknown Catalog
 	}
-	c := Contract{root: rootOf[root](modelOf[catalogListing]("Catalog", "A catalog."))}
+	c := Contract{Root: RootOf[root](ModelOf[catalogListing]("Catalog", "A catalog."))}
 	_, err := c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "unregistered JSON Schema definition for outputschema.Catalog")
 }

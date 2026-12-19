@@ -1,9 +1,13 @@
 # Maintaining JSON Schemas
 
-Run `go run . generate` or `go run . check` here. Generation uses the source types
-and [renderer](../../internal/outputschema) in this checkout via a local module replacement.
-Rebuild the tool after editing field comments or types. A normal build of `sq` does
-not require this module. The validator can run anywhere.
+Run `go run . generate` or `go run . check` here. The tool imports the
+[command contracts](../../cli/jsonschema.go) and [renderer](../../internal/outputschema)
+from this checkout via a local module replacement. Building it requires the same CGO
+toolchain as `sq`. Run `make jsonschemer` at the repository root to reuse the SQLite
+build tags from `make build`. Rebuild after editing contracts, examples or field comments.
+
+A normal build of `sq` does not require this module. Once built, the validator can run
+outside the checkout.
 Give it a local schema and either one input file or a document on stdin.
 
 ```sh

@@ -25,25 +25,29 @@ func (e metadataExample) MarshalJSON() ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-type propertyExamples map[string][]any
+// PropertyExamples maps JSON property names to sample values.
+type PropertyExamples map[string][]any
 
-func (m model) withMetadataExample(write metadataExample) model {
-	return m.withExamples(write)
+// WithMetadataExample renders a complete response using the command's JSON writer.
+func (m Model) WithMetadataExample(write func(output.MetadataWriter) error) Model {
+	return m.WithExamples(metadataExample(write))
 }
 
-func (m model) withExamples(values ...any) model {
+// WithExamples sets the example values for this model.
+func (m Model) WithExamples(values ...any) Model {
 	m.examples = values
 	return m
 }
 
-func (m model) withPropertyExamples(props propertyExamples) model {
+// WithPropertyExamples sets examples for selected properties of this model.
+func (m Model) WithPropertyExamples(props PropertyExamples) Model {
 	m.propertyExamples = props
 	return m
 }
 
 // Apply examples after the writer's projection. A renamed or omitted
 // property must fail generation instead of silently losing documentation.
-func (m model) applyExamples(schema map[string]any) error {
+func (m Model) applyExamples(schema map[string]any) error {
 	if len(m.examples) > 0 {
 		schema["examples"] = m.examples
 	}

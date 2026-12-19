@@ -53,8 +53,13 @@ CLI requires no schema generation step, Git checkout, release flags, Bun, valida
 or `tools/jsonschemer` module. The JSON files in `jsonschema/` are publication outputs.
 An installed binary works without those files or the Go toolchain.
 
-Both `sq` and `jsonschemer` call the [same renderer](../internal/outputschema/render.go).
-It reflects the selected Go type, applies the writer's rules and orders the result.
+Both `sq` and `jsonschemer` read the contracts from [`cli.OutputContracts`](../cli/jsonschema.go).
+Building `jsonschemer` requires the same CGO toolchain as `sq` because it imports the CLI
+and its drivers. The Makefile passes the same SQLite build tags to both programs so Go
+can reuse the compiled drivers.
+
+The [shared renderer](../internal/outputschema/render.go) reflects the selected Go type,
+applies the writer's rules and orders the result.
 Reflection omits comments, so the Go compiler includes the two files that declare
 the metadata types via [go:embed](../libsq/metadata_docs.go). The first schema request
 parses those declarations in memory. Later requests in that process reuse the field
@@ -74,8 +79,9 @@ first paragraph of the corresponding Go field comments. When adding declarations
 a new file, include it in the field documentation lookup. Regeneration overwrites
 manual edits to the schema files.
 
-Declare each contract and its nested types in
-[outputschema.go](../internal/outputschema/outputschema.go). A type under `$defs` needs a
+Declare each contract and its nested types beside the command in `cli/cmd_*_schema.go`.
+See [driver ls](../cli/cmd_driver_schema.go) for a single output and
+[inspect](../cli/cmd_inspect_schema.go) for multiple modes. A type under `$defs` needs a
 PascalCase name and a short description. Names must be unique within a contract.
 Share models explicitly where the definitions agree. For example, the table model
 is both the root of the table contract and a nested definition in the source contract.
@@ -85,7 +91,7 @@ conflicting definitions and warns about unused ones.
 Test the actual writer with `go test -count=1 -run '^TestJSONSchema$' ./cli`.
 Use the [Sakila configuration](SAKILA.md) for external databases.
 
-For a new command, add the contract to `outputschema.All` and register the command with
+For a new command, add the contract to `cli.OutputContracts` and register the command with
 `schemas.add` next to its JSON flag. Check every writer
 transformation and add acceptance cases. Use a nil selector for a single output shape.
 For multiple modes, share a parser with ordinary execution that can select a mode
@@ -101,14 +107,14 @@ The JSON and YAML writers apply all five rules to successful output.
 ## Maintaining examples
 
 Keep examples short and deterministic. Use typed Go values in
-[driver_examples.go](../internal/outputschema/driver_examples.go) and
-[inspect_examples.go](../internal/outputschema/inspect_examples.go). Register them alongside
-the corresponding models in [outputschema.go](../internal/outputschema/outputschema.go).
+[cmd_driver_examples.go](../cli/cmd_driver_examples.go) and
+[cmd_inspect_examples.go](../cli/cmd_inspect_examples.go). Register them alongside
+the corresponding models in the command's `*_schema.go` file.
 
-- Use `withMetadataExample` on the root to pass fixed inputs through the command's JSON
+- Use `WithMetadataExample` on the root to pass fixed inputs through the command's JSON
   metadata writer. This preserves the field order and the omissions for each mode.
-- Use `withExamples` for a nested definition when an example helps explain the type.
-- Use `withPropertyExamples` for selected fields, keyed by the serialized JSON name.
+- Use `WithExamples` for a nested definition when an example helps explain the type.
+- Use `WithPropertyExamples` for selected fields, keyed by the serialized JSON name.
   Generation rejects unknown properties, including fields omitted in that mode.
 
 Examples are part of the published revision. Keep live data, secrets, timestamps from

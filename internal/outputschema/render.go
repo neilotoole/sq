@@ -53,7 +53,7 @@ func (c Contract) Schema(revision string, warnings io.Writer) ([]byte, error) {
 		return nil, errz.Err(err)
 	}
 	// Add examples after normalization to preserve the writer's field order.
-	if err = c.root.applyExamples(doc); err != nil {
+	if err = c.Root.applyExamples(doc); err != nil {
 		return nil, err
 	}
 	defs, _ := doc["$defs"].(map[string]any)
@@ -120,7 +120,7 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 		types[name] = t
 		return name
 	}
-	s := r.ReflectFromType(entry.root.typ)
+	s := r.ReflectFromType(entry.Root.typ)
 	if entry.Command == "inspect" && entry.Mode == "overview" {
 		projectOverview(s)
 	}
@@ -131,7 +131,7 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 		}
 		return nil
 	}
-	if err := constrain(entry.root.typ, s); err != nil {
+	if err := constrain(entry.Root.typ, s); err != nil {
 		return nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Definitions)) {
@@ -139,7 +139,7 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 		def, ok := reg[t]
 		if !ok {
 			return nil, errz.Errorf("unregistered JSON Schema definition for %v: "+
-				"register its name and description in internal/outputschema/outputschema.go", t)
+				"register its name and description in the command's cli/cmd_*_schema.go file", t)
 		}
 		used[name] = true
 		obj := s.Definitions[name]

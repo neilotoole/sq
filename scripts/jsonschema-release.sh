@@ -5,4 +5,4 @@ args=(release prepare "${1:?set VERSION}")
 if [[ -n "${2:-}" ]]; then
   args+=(--supersede "$2")
 fi
-exec go run . "${args[@]}"
+exec go run -tags "${BUILD_TAGS:-}" . "${args[@]}"

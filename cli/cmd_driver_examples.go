@@ -1,7 +1,8 @@
-package outputschema
+package cli
 
 import (
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/internal/outputschema"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -34,8 +35,8 @@ func exampleCSVDriver() driver.Metadata {
 	}
 }
 
-func exampleDriverProperties() propertyExamples {
-	return propertyExamples{
+func exampleDriverProperties() outputschema.PropertyExamples {
+	return outputschema.PropertyExamples{
 		"type":         {"postgres", "sqlite3", "csv"},
 		"default_port": {5432, 0},
 	}

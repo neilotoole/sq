@@ -23,7 +23,7 @@ LDFLAGS         := -X $(VERSION_PKG).Version=$(BUILD_VERSION) -X $(VERSION_PKG).
 # CGO build tags enabling the SQLite features sq depends on (vtable, FTS5, JSON,
 # math functions, etc.). Note: the CI workflows set their own BUILD_TAGS and do
 # not currently include sqlite_icu. Keep that in mind if behavior diverges.
-BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_icu sqlite_introspect sqlite_json sqlite_math_functions
+export BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_icu sqlite_introspect sqlite_json sqlite_math_functions
 
 # On macOS (Xcode 15+), CGO/SQLite pass -lm to the linker more than once, which
 # prints a harmless but noisy "ld: warning: ignoring duplicate libraries: '-lm'".
@@ -90,17 +90,17 @@ init: deps ## One-time clone setup: install deps and activate the git hooks.
 .PHONY: jsonschemer
 jsonschemer: ## Build the schema tool to dist/jsonschemer.
 	@mkdir -p dist
-	@cd tools/jsonschemer && go build -o ../../dist/jsonschemer .
+	@cd tools/jsonschemer && go build -tags "$(BUILD_TAGS)" -o ../../dist/jsonschemer .
 
 .PHONY: jsonschema jsonschema-check jsonschemer-test jsonschemer-lint
 jsonschema: ## Regenerate command schemas and catalog.
-	@cd tools/jsonschemer && go run . generate
+	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . generate
 
 jsonschema-check: ## Check schema freshness without writing.
-	@cd tools/jsonschemer && go run . check
+	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . check
 
 jsonschemer-test: ## Test the schema tool in its own module.
-	@cd tools/jsonschemer && go test ./...
+	@cd tools/jsonschemer && go test -tags "$(BUILD_TAGS)" ./...
 
 jsonschemer-lint: ## Check the schema tool and its module.
 	@bash scripts/lint-jsonschemer.sh
@@ -110,7 +110,7 @@ jsonschema-lint: deps ## Lint command schemas with Vacuum and Sourcemeta.
 	@bash scripts/lint-jsonschema.sh
 
 jsonschema-test: deps ## Run uncached schema and CLI tests with both validators.
-	@cd tools/jsonschemer && SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 ./...
+	@cd tools/jsonschemer && SQ_TEST_JSONSCHEMA_FULL=1 go test -tags "$(BUILD_TAGS)" -count=1 ./...
 	@go test -count=1 ./internal/outputschema
 	@SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 -tags "$(BUILD_TAGS)" -run '^TestJSONSchema' ./cli
 
@@ -119,7 +119,7 @@ jsonschema-release: ## Prepare a candidate with VERSION=vX.Y.Z and optional SUPE
 	@bash scripts/jsonschema-release.sh "$(VERSION)" "$(SUPERSEDE)"
 
 jsonschema-release-verify: ## Verify a schema release with VERSION=vX.Y.Z.
-	@cd tools/jsonschemer && go run . release verify "$(VERSION)"
+	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . release verify "$(VERSION)"
 
 release-verify: ## Verify VERSION=vX.Y.Z before tagging.
 	@bash scripts/release-verify.sh "$(VERSION)"
@@ -138,7 +138,7 @@ gen: ## Run code generation (go generate + betteralign on generated code).
 			printf '%s\n' "$$out" >&2; \
 			exit $$rc; \
 		fi
-	@cd tools/jsonschemer && go run . generate
+	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . generate
 
 .PHONY: fmt
 fmt: ## Format the whole repo (Go imports + dprint for everything else).

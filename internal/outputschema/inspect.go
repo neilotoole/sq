@@ -13,16 +13,6 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-// These projections mirror the writer-local wrappers in jsonw/metadatawriter.go.
-type catalogListing struct {
-	Catalog string `json:"catalog" jsonschema_description:"Catalog name."`
-	Active  bool   `json:"active,omitempty" jsonschema_description:"True for the current catalog."`
-}
-type schemaListing struct {
-	metadata.Schema
-	Active bool `json:"active,omitempty" jsonschema_description:"True for the current schema."`
-}
-
 func serializedKinds() ([]any, error) {
 	var values []any
 	for _, k := range kind.All() {

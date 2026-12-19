@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -29,7 +30,12 @@ func TestJSONSchema(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", bin, ".")
+	// Reuse the SQLite build from the parent test in make and CI.
+	args := []string{"build", "-o", bin}
+	if tags := os.Getenv("BUILD_TAGS"); tags != "" {
+		args = append(args, "-tags", tags)
+	}
+	cmd := exec.CommandContext(t.Context(), "go", append(args, ".")...)
 	cmd.Dir = filepath.Join(proj.Dir(), "tools", "jsonschemer")
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "%s", out)

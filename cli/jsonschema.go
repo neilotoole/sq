@@ -23,6 +23,21 @@ import (
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
+// OutputContracts returns the JSON output contracts in catalog order.
+// jsonschemer calls this directly without building a Cobra command tree.
+func OutputContracts() []outputschema.Contract {
+	return append([]outputschema.Contract{driverListContract()}, inspectContracts()...)
+}
+
+func lookupOutputContract(command, mode string) (outputschema.Contract, error) {
+	for _, c := range OutputContracts() {
+		if c.Command == command && c.Mode == mode {
+			return c, nil
+		}
+	}
+	return outputschema.Contract{}, errz.Errorf("no JSON Schema for sq %s (mode %q)", command, mode)
+}
+
 // Each command tree owns its selectors. A nil selector means the command
 // always produces the same shape of JSON.
 type schemaSelectors map[*cobra.Command]func(*cobra.Command, []string) (string, error)
@@ -101,7 +116,7 @@ func (s schemaSelectors) write(cmd *cobra.Command) error {
 		}
 	}
 	command := strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()+" ")
-	entry, err := outputschema.Lookup(command, mode)
+	entry, err := lookupOutputContract(command, mode)
 	if err != nil {
 		return err
 	}
