@@ -22,12 +22,13 @@ table can be fictitious. A successful lookup says nothing about whether the comm
 would succeed against a particular database.
 
 The CLI generates the schema on demand. `--json` is optional. Other output formats
-and `--output` are incompatible with `--jsonschema`. The schema keeps its published
-indentation even with `--compact`.
+and `--output` are incompatible with `--jsonschema`. By default, the schema uses the
+same indentation as the published file. Use `--compact` (`-c`) to print it on one line.
 
 Like other JSON output, schemas use color on supported terminals. Redirecting stdout
 produces plain JSON unless `FORCE_COLOR` enables color. Use `-M` or set `NO_COLOR`
-to guarantee an exact copy, for example `sq driver ls --jsonschema -M > ls.schema.json`.
+to disable color. For example, `sq driver ls --jsonschema -M > ls.schema.json` saves
+the published formatting and `sq driver ls --jsonschema -Mc` prints compact JSON.
 
 ## Building and packaging
 

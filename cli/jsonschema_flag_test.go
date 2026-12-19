@@ -34,7 +34,7 @@ func TestJSONSchemaFlag(t *testing.T) {
 		args string
 	}{
 		{"driver/ls", "driver ls --jsonschema"},
-		{"driver/ls", "driver ls -j --compact --jsonschema=true"},
+		{"driver/ls", "driver ls -j --compact=false --jsonschema=true"},
 		{"inspect--source", "inspect --jsonschema"},
 		{"inspect--source", "inspect @missing --jsonschema --expand --reveal"},
 		{"inspect--source", "inspect --overview=false --jsonschema -f json"},
@@ -62,6 +62,40 @@ func TestJSONSchemaFlag(t *testing.T) {
 	require.Len(t, files, 1)
 }
 
+func TestJSONSchemaFlagCompact(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	for _, tc := range []struct {
+		args  string
+		path  string
+		force string
+		color bool
+	}{
+		{"driver ls -j --compact --jsonschema", "driver/ls", "", false},
+		{"inspect @missing --jsonschema -c", "inspect--source", "1", true},
+		{"inspect @missing.actor -Mc --jsonschema", "inspect--table", "1", false},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			t.Setenv("FORCE_COLOR", tc.force)
+			var out, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(tc.args))
+			require.NoError(t, err, stderr.String())
+			require.Empty(t, stderr.String())
+			require.Equal(t, tc.color, bytes.Contains(out.Bytes(), []byte("\x1b[")))
+
+			var want bytes.Buffer
+			require.NoError(t, json.Compact(&want, schemaFile(t, tc.path)))
+			require.Equal(t, want.String()+"\n", string(colorz.Strip(out.Bytes())))
+		})
+	}
+
+	var out, stderr bytes.Buffer
+	err := cli.Execute(t.Context(), nil, &out, &stderr, []string{"inspect", "invalid", "--jsonschema", "-Mc"})
+	require.ErrorContains(t, err, "invalid input")
+	require.Empty(t, out.String())
+	require.True(t, json.Valid(stderr.Bytes()))
+	require.Equal(t, 1, bytes.Count(stderr.Bytes(), []byte("\n")))
+}
+
 func TestJSONSchemaFlagColor(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
@@ -72,7 +106,7 @@ func TestJSONSchemaFlagColor(t *testing.T) {
 	}{
 		{"driver ls --jsonschema", "driver/ls", true},
 		{"driver ls -M --jsonschema", "driver/ls", false},
-		{"inspect @missing --jsonschema --compact", "inspect--source", true},
+		{"inspect @missing --jsonschema", "inspect--source", true},
 		{"inspect @missing.actor --jsonschema --monochrome", "inspect--table", false},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
@@ -91,11 +125,16 @@ func TestJSONSchemaFlagColor(t *testing.T) {
 	requireSchemaFile(t, "driver/ls", out.Bytes())
 }
 
+func schemaFile(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(proj.Dir(), "jsonschema", "cmd", path+".schema.json"))
+	require.NoError(t, err)
+	return data
+}
+
 func requireSchemaFile(t *testing.T, path string, got []byte) {
 	t.Helper()
-	want, err := os.ReadFile(filepath.Join(proj.Dir(), "jsonschema", "cmd", path+".schema.json"))
-	require.NoError(t, err)
-	require.Equal(t, string(want), string(got))
+	require.Equal(t, string(schemaFile(t, path)), string(got))
 }
 
 func TestJSONSchemaFlagValidation(t *testing.T) {

@@ -109,23 +109,30 @@ func (s schemaSelectors) write(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
-	if schemaColorEnabled(cmd, out) {
+	out, pr := schemaOutput(cmd, cmd.OutOrStdout())
+	if pr.Compact || !pr.IsMonochrome() {
 		// jsoncolor walks the raw tokens in schema order. Buffer the result
 		// so WriteTo detects short writes on both paths.
-		var colored bytes.Buffer
-		if err = jsonw.WriteJSON(&colored, output.NewPrinting(), json.RawMessage(data)); err != nil {
+		var formatted bytes.Buffer
+		if err = jsonw.WriteJSON(&formatted, pr, json.RawMessage(data)); err != nil {
 			return err
 		}
-		data = colored.Bytes()
-		out = colorableWriter(out)
+		data = formatted.Bytes()
 	}
 	_, err = bytes.NewReader(data).WriteTo(out)
 	return errz.Wrap(err, "write JSON Schema")
 }
 
-func schemaColorEnabled(cmd *cobra.Command, out io.Writer) bool {
-	return !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(out)
+// schemaOutput honors explicit formatting flags without loading configuration
+// or starting the progress display.
+func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printing) {
+	pr := output.NewPrinting()
+	pr.Compact = cmdFlagIsSetTrue(cmd, OptCompact.Flag().Name)
+	if !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(out) {
+		return colorableWriter(out), pr
+	}
+	pr.EnableColor(false)
+	return out, pr
 }
 
 func validateSchemaFlags(cmd *cobra.Command) error {
@@ -155,18 +162,14 @@ func validateSchemaFlags(cmd *cobra.Command) error {
 
 // Schema errors also bypass writer setup, which depends on the active config.
 func printSchemaError(cmd *cobra.Command, out io.Writer, err error) {
-	pr := output.NewPrinting()
 	name := OptErrorFormat.Flag().Name
 	if cmdFlagChanged(cmd, name) && cmd.Flag(name).Value.String() == format.Text.String() {
+		pr := output.NewPrinting()
 		pr.EnableColor(false)
 		stack := cmdFlagIsSetTrue(cmd, OptErrorStack.Flag().Name)
 		tablew.NewErrorWriter(out, pr, stack, false).Error(err, humanizeError(err))
 		return
 	}
-	if schemaColorEnabled(cmd, out) {
-		out = colorableWriter(out)
-	} else {
-		pr.EnableColor(false)
-	}
+	out, pr := schemaOutput(cmd, out)
 	jsonw.NewErrorWriter(lg.Discard(), out, pr).Error(err, humanizeError(err))
 }
