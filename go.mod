@@ -1,6 +1,6 @@
 module github.com/neilotoole/sq
 
-go 1.27.4
+go 1.27.5
 
 // godebug x509negativeserial=1 is set here because of an issue with older
 // SQL Server versions not doing the right thing with X509 certs (see RFC 5280).
