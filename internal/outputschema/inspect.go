@@ -1,4 +1,4 @@
-package contract
+package outputschema
 
 import (
 	"encoding/json"

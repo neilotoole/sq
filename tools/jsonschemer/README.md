@@ -1,7 +1,7 @@
 # Maintaining JSON Schemas
 
 Run `go run . generate` or `go run . check` here. Generation uses the source types
-and [renderer](../../internal/contract) in this checkout via a local module replacement.
+and [renderer](../../internal/outputschema) in this checkout via a local module replacement.
 Rebuild the tool after editing field comments or types. A normal build of `sq` does
 not require this module. The validator can run anywhere.
 Give it a local schema and either one input file or a document on stdin.

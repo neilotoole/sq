@@ -15,7 +15,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/internal/contract"
+	"github.com/neilotoole/sq/internal/outputschema"
 	"github.com/neilotoole/sq/jsonschema"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -101,7 +101,7 @@ func (s schemaSelectors) write(cmd *cobra.Command) error {
 		}
 	}
 	command := strings.TrimPrefix(cmd.CommandPath(), cmd.Root().Name()+" ")
-	entry, err := contract.Lookup(command, mode)
+	entry, err := outputschema.Lookup(command, mode)
 	if err != nil {
 		return err
 	}

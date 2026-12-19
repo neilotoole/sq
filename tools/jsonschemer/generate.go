@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"io"
 
-	"github.com/neilotoole/sq/internal/contract"
+	"github.com/neilotoole/sq/internal/outputschema"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -23,7 +23,7 @@ type catalog struct { //nolint:govet // Catalog field order.
 func generate(rev string, warnings io.Writer) (collection, error) {
 	c := collection{revisionFile: []byte(rev + "\n")}
 	cat := catalog{Schema: "https://www.schemastore.org/schema-catalog.json", Version: 1}
-	for _, entry := range contract.All() {
+	for _, entry := range outputschema.All() {
 		path := entry.Path()
 		if _, exists := c[path]; exists {
 			return nil, errz.Errorf("duplicate schema path %s", path)

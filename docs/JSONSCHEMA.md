@@ -53,7 +53,7 @@ CLI requires no schema generation step, Git checkout, release flags, Bun, valida
 or `tools/jsonschemer` module. The JSON files in `jsonschema/` are publication outputs.
 An installed binary works without those files or the Go toolchain.
 
-Both `sq` and `jsonschemer` call the [same renderer](../internal/contract/render.go).
+Both `sq` and `jsonschemer` call the [same renderer](../internal/outputschema/render.go).
 It reflects the selected Go type, applies the writer's rules and orders the result.
 Reflection omits comments, so the Go compiler includes the two files that declare
 the metadata types via [go:embed](../libsq/metadata_docs.go). The first schema request
@@ -69,13 +69,13 @@ the registered schemas to match the published files byte for byte.
 
 Run `make jsonschema`, inspect the generated diff and use `make jsonschema-check` to
 verify a clean regeneration. The generator reflects Go types and applies writer-specific
-rules in [inspect.go](../internal/contract/inspect.go). Edit field descriptions in the
+rules in [inspect.go](../internal/outputschema/inspect.go). Edit field descriptions in the
 first paragraph of the corresponding Go field comments. When adding declarations in
 a new file, include it in the field documentation lookup. Regeneration overwrites
 manual edits to the schema files.
 
 Declare each contract and its nested types in
-[definitions.go](../internal/contract/definitions.go). A type under `$defs` needs a
+[definitions.go](../internal/outputschema/definitions.go). A type under `$defs` needs a
 PascalCase name and a short description. Names must be unique within a contract.
 Share models explicitly where the definitions agree. For example, the table model
 is both the root of the table contract and a nested definition in the source contract.
@@ -85,7 +85,7 @@ conflicting definitions and warns about unused ones.
 Test the actual writer with `go test -count=1 -run '^TestJSONSchema$' ./cli`.
 Use the [Sakila configuration](SAKILA.md) for external databases.
 
-For a new command, add the contract to `contract.All` and register the command with
+For a new command, add the contract to `outputschema.All` and register the command with
 `schemas.add` next to its JSON flag. Check every writer
 transformation and add acceptance cases. Use a nil selector for a single output shape.
 For multiple modes, share a parser with ordinary execution that can select a mode
@@ -101,9 +101,9 @@ The JSON and YAML writers apply all five rules to successful output.
 ## Maintaining examples
 
 Keep examples short and deterministic. Use typed Go values in
-[driver_examples.go](../internal/contract/driver_examples.go) and
-[inspect_examples.go](../internal/contract/inspect_examples.go). Register them alongside
-the corresponding models in [definitions.go](../internal/contract/definitions.go).
+[driver_examples.go](../internal/outputschema/driver_examples.go) and
+[inspect_examples.go](../internal/outputschema/inspect_examples.go). Register them alongside
+the corresponding models in [definitions.go](../internal/outputschema/definitions.go).
 
 - Use `withMetadataExample` on the root to pass fixed inputs through the command's JSON
   metadata writer. This preserves the field order and the omissions for each mode.

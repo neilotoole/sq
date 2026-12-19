@@ -1,4 +1,4 @@
-package contract
+package outputschema
 
 import (
 	"github.com/neilotoole/sq/cli/output"

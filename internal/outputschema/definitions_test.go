@@ -1,4 +1,4 @@
-package contract
+package outputschema
 
 import (
 	"bytes"
@@ -63,7 +63,7 @@ func TestDefinitionUsage(t *testing.T) {
 	c.root = rootOf[metadata.Source](c.root.children[0].children...)
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "unregistered JSON Schema definition for metadata.Table")
-	require.ErrorContains(t, err, "internal/contract/definitions.go")
+	require.ErrorContains(t, err, "internal/outputschema/definitions.go")
 }
 
 func TestDefinitionNameCollision(t *testing.T) {
@@ -74,7 +74,7 @@ func TestDefinitionNameCollision(t *testing.T) {
 	}
 	c := Contract{root: rootOf[root](modelOf[catalogListing]("Catalog", "A catalog."))}
 	_, err := c.Schema("dev", io.Discard)
-	require.ErrorContains(t, err, "unregistered JSON Schema definition for contract.Catalog")
+	require.ErrorContains(t, err, "unregistered JSON Schema definition for outputschema.Catalog")
 }
 
 func TestLookup(t *testing.T) {

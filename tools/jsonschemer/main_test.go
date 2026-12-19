@@ -12,7 +12,7 @@ import (
 	validator "github.com/pb33f/jsonschema/v6"
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/internal/contract"
+	"github.com/neilotoole/sq/internal/outputschema"
 	"github.com/neilotoole/sq/testh/schematest"
 )
 
@@ -72,8 +72,8 @@ func TestGenerate(t *testing.T) {
 	checkInstance(t, check, filepath.Join("testdata", "schema-catalog.json"), files[catalogFile], true)
 	var cat catalog
 	require.NoError(t, json.Unmarshal(files[catalogFile], &cat))
-	require.Len(t, cat.Schemas, len(contract.All()))
-	for i, entry := range contract.All() {
+	require.Len(t, cat.Schemas, len(outputschema.All()))
+	for i, entry := range outputschema.All() {
 		var schema struct {
 			Title    string            `json:"title"`
 			Examples []json.RawMessage `json:"examples"`

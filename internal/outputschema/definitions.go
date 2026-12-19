@@ -1,6 +1,6 @@
-// Package contract describes the JSON output of sq commands. Both the CLI
+// Package outputschema describes the JSON output of sq commands. Both the CLI
 // and the release tooling use the same models and JSON Schema renderer.
-package contract
+package outputschema
 
 import (
 	"fmt"
