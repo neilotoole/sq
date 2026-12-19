@@ -329,10 +329,8 @@ func streamTotal(ctx context.Context, stream *streamcache.Stream) (int64, error)
 // The caller mustn't hold fs.mu, which downloadFilesize takes only to
 // consult the record. It doesn't hold fs.mu while it waits for the download
 // lock, which would hold up everything else that takes fs.mu. Nor does it
-// keep its hold on the download lock while it waits for fs.mu: a caller of
-// maybeStartDownload holds fs.mu while that waits for the download lock of
-// another source, and the process that holds that lock may be waiting for
-// this one.
+// keep its hold on the download lock while it waits for fs.mu:
+// maybeStartDownload takes the download lock and then waits for fs.mu.
 func (fs *Files) downloadFilesize(ctx context.Context, src *source.Source) (size int64,
 	dlStream *streamcache.Stream, err error,
 ) {
