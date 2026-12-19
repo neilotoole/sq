@@ -180,8 +180,9 @@ None (dependency updates with no user-visible changes).
 ## 5. Merge and close
 
 Merge only when the user asks. The roll-up is the maintainer's own PR, and
-`master` requires a review its author cannot give, so once the required checks
-pass on the current head:
+`master` requires a review its author cannot give, so once the PR's checks
+pass on the current head (`ci-ok` is the only required one, so also check the
+ones the ecosystem reference lists, such as Site CI):
 
 ```bash
 gh pr merge <n> --squash --admin --delete-branch --match-head-commit <headRefOid>

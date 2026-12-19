@@ -64,7 +64,7 @@ gh run view --job <job-id> --log-failed    # the failing step's output
 
 Write down three things before going further:
 
-- The failing job name, exactly (`test-windows-full (2)`, `test-nix (macos-15 1/2)`,
+- The failing job name, exactly (`test-windows-full (2)`, `test-nix (macos-15, 1, 2)`,
   `run / test oracle:latest`).
 - The failing test's full name including subtest path, or the workflow step name when no test is
   involved.
@@ -202,15 +202,18 @@ status first. Server-backed driver tests skip silently without their `SQ_TEST_SR
 ### Green PR checks are not proof
 
 A pull request runs the fast loop: `lint`, `test-nix` with `-short` on Linux and macOS,
-`test-windows-smoke`, `format`, dependency review, plus the touched driver's bookend legs. These do
-**not** run on most PRs:
+`test-windows-smoke`, `format`, dependency review, plus the touched driver's bookend legs. On a PR
+that touches only Markdown, `sq.json` or `site/` (apart from anything under `testdata/` and the
+site's shell scripts), `main.yml`'s `changes` job skips `lint` and the Go jobs, and `ci-ok` is green
+with no Go job run. These do **not** run on most PRs:
 
 - `test-windows-full`, the full Windows suite, which is where most of this repo's flakes appear. It
   runs on a PR only when the PR touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`,
   the shell completion code (`cli/complete*`), `.github/workflows/main.yml` or
-  `scripts/go-test-shard.sh` (the `changes` job in `main.yml`, #1436). It runs as three jobs,
-  `test-windows-full (1)` to `(3)`, each testing a share of the packages. A fix in `testh/`,
-  elsewhere in `cli/` or anywhere else does not trigger it.
+  `scripts/go-test-shard.sh` (the `changes` job in `main.yml`, #1436). Markdown under those paths
+  doesn't count, except under `testdata/`. It runs as three jobs, `test-windows-full (1)` to `(3)`,
+  each testing a share of the packages. A fix in `testh/`, elsewhere in `cli/` or anywhere else does
+  not trigger it.
 - The DB matrix beyond the touched driver's bookends.
 - `Coverage`, `CodeQL`, and the nightly live-network test (`SQ_TEST_NETWORK`, gh #1158).
 

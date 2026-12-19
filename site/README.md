@@ -104,7 +104,7 @@ Netlify API until `state=ready`. See
 
 Think of site testing as two layers:
 
-1. **Stable checks (merge-blocking on PRs)**
+1. **Stable checks (must pass on PRs)**
    `make ci` runs `make site-test`, which runs `bun run test:ci`. That includes
    offline link checking against a **temporary local build**, but
    it does **not** crawl arbitrary third-party websites. This is what you want
@@ -186,12 +186,10 @@ repo in Netlify if needed, and confirm deploy previews and the
 [`/version`](https://sq.io/version) endpoint (redirect to `version.json`) still
 resolve.
 
-**Branch protection:** configure [repository rulesets][rulesets] so that PRs
-touching **`site/**`** require the **Site CI** check (`site-ci.yml`) without
-requiring it on Go-only PRs (path-scoped rules). Plain "required status" lists
-interact badly with workflows that use `paths` filters and do not run on every PR.
-
-[rulesets]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets
+**Branch protection:** Site CI is advisory: don't merge a `site/` PR with it red, but
+don't make it a required check. It runs only on PRs that touch `site/**` or the site
+workflows, so as a required check it would block every other PR. The only required check
+is Main Pipeline's `ci-ok`; see [What gates what](../docs/CI.md#what-gates-what).
 
 ### Build-time data & nightly refresh
 

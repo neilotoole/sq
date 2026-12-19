@@ -1,10 +1,10 @@
 name: Main Pipeline
 on:
+  # No paths-ignore on pull_request: ci-ok, the required status check, must
+  # report on every PR. Instead, the changes job skips lint and the Go test
+  # jobs on a PR that touches only Markdown, sq.json or site/, apart from
+  # files that tests or lint read.
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "sq.json" # Updated by scoop; no need to run a new build.
-      - "site/**"
   push:
     # No paths-ignore on push: master merges and release tags must always run
     # (paths filtering on tag pushes is unreliable and could skip a release).
@@ -43,10 +43,13 @@ jobs:
     # waited on longest (about 6 minutes). Linux stays unsplit: at 3.5 to 5
     # minutes it is close to a macOS shard. See scripts/go-test-shard.sh for
     # how packages are split.
-    name: >-
-      ${{ matrix.shards > 1
-          && format('test-nix ({0} {1}/{2})', matrix.os, matrix.shard, matrix.shards)
-          || format('test-nix ({0})', matrix.os) }}
+    #
+    # No custom job name: test-nix skips on a docs-only PR, and a skipped
+    # matrix job isn't expanded, so a name built from matrix values would show
+    # up unrendered. GitHub's default names list the matrix values, such as
+    # "test-nix (macos-15, 1, 2)".
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     strategy:
       # Let the other shards finish, so one failure doesn't hide another.
       fail-fast: false
@@ -145,8 +148,9 @@ jobs:
 
       # The release binaries' minimum macOS version is pinned in
       # .goreleaser-darwin.yml and must equal Go's own minimum. The release
-      # job checks the built binaries; this checks the pins on every PR, so a
-      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
+      # job checks the built binaries; this checks the pins on every PR that
+      # runs test-nix, so a Go upgrade that raises Go's minimum fails here, not
+      # at release (#1435).
       # Last, and run even if the tests fail, so neither result hides the other.
       - name: Check minimum macOS version pin
         if: ${{ !cancelled() && runner.os == 'macOS' && matrix.shard == 1 }}
@@ -224,12 +228,15 @@ jobs:
 
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches
-    # CGO/SQLite breakage) and run only the focused smoke suite. Runs on every
-    # PR and on master merges. The full suite runs nightly, on release tags, and
+    # CGO/SQLite breakage) and run only the focused smoke suite. Runs on PRs
+    # (unless the changes job finds only Markdown, sq.json or site/ changes)
+    # and on master merges. The full suite runs nightly, on release tags, and
     # on a PR that touches paths listed in the changes job.
+    needs: [changes]
     if: >-
-      github.event_name == 'pull_request'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+      needs.changes.outputs.code == 'true'
+      && (github.event_name == 'pull_request'
+        || (github.event_name == 'push' && github.ref == 'refs/heads/master'))
     runs-on: windows-2022
     steps:
       - name: Checkout
@@ -247,15 +254,23 @@ jobs:
         run: go test -tags '${{ env.BUILD_TAGS }}' -timeout 10m -v ./test/smoke/...
 
   changes:
-    # Decides whether a PR runs test-windows-full. It does when the PR touches
-    # code where Windows-only bugs have slipped past the smoke suite, such as
-    # file type detection relying on the Windows registry (#1434), or shell
-    # completion of file paths, which depends on the path separator (#372).
-    # The job runs on every event, not only PRs: test-windows-full needs it,
-    # and a skipped job in the needs chain would also skip publish and
-    # docker-publish, which need test-windows-full.
+    # Decides which jobs a PR runs. code is false when the PR touches only
+    # Markdown, sq.json (the Scoop manifest, which the release updates) or
+    # site/, and then lint, test-nix and test-windows-smoke skip.
+    # Files that tests or lint read count as code; see the step below.
+    #
+    # windows_full decides whether a PR runs test-windows-full. It does when
+    # the PR touches code where Windows-only bugs have slipped past the smoke
+    # suite, such as file type detection relying on the Windows registry
+    # (#1434), or shell completion of file paths, which depends on the path
+    # separator (#372).
+    #
+    # The job runs on every event, not only PRs, and sets code=true off a PR:
+    # the build, test and lint jobs need it, and a skipped job in the needs
+    # chain would also skip publish and docker-publish.
     runs-on: ubuntu-24.04
     outputs:
+      code: ${{ steps.diff.outputs.code }}
       windows_full: ${{ steps.diff.outputs.windows_full }}
     steps:
       # A PR checks out its merge commit, whose first parent is the base
@@ -272,13 +287,32 @@ jobs:
         run: |
           set -eo pipefail
           if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          changed="$(git diff --name-only HEAD^1 HEAD)"
+          # --no-renames lists both sides of a rename, so moving code into
+          # site/ or to a .md name still counts as a code change.
+          # core.quotePath=false keeps non-ASCII paths unquoted for the
+          # matching below.
+          changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|scripts/go-test-shard\.sh$)' <<< "$changed"; then
+          # Everything except Markdown, sq.json and site/, but keeping files
+          # that tests or lint read: anything under a testdata/ directory
+          # (fixtures, including the published copies in site/static/testdata/,
+          # and golden Markdown such as the release notes), and the site's
+          # shell scripts, some of which lint checks with ShellCheck (matching
+          # them all saves tracking which).
+          # windows_full is computed from this too, so a README.md under
+          # drivers/ doesn't run the full Windows suite.
+          code_changed="$(awk '/(^|\/)testdata\// || /^site\/.*\.(sh|bash)$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
+          if [ -z "$changed" ] || [ -n "$code_changed" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|scripts/go-test-shard\.sh$)' <<< "$code_changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
@@ -386,6 +420,8 @@ jobs:
           tparse -all -sort=elapsed -file gotest.out.json
 
   lint:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -485,6 +521,33 @@ jobs:
           skip-cache: true
           install-mode: "binary"
           version: ${{ env.GOLANGCI_LINT_VERSION }}
+
+  ci-ok:
+    # The required status check for master's branch protection. Requiring
+    # this one job, not each job it needs, means a PR that skips them (a
+    # Markdown or site-only PR, or test-windows-full on most PRs) still gets a
+    # result, and jobs can be added or renamed without changing the settings.
+    # A skipped job counts as passing; a failed or cancelled one fails ci-ok.
+    #
+    # !cancelled(), not always(): when a run is cancelled, such as by a newer
+    # push to the PR, GitHub marks ci-ok cancelled, or it reports nothing if
+    # the run was still queued. Either way the required check isn't met. With
+    # always(), ci-ok would run and fail, leaving a failed ci-ok on the old
+    # commit for automations that react to CI failures to pick up.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: [changes, lint, test-nix, test-windows-smoke, test-windows-full]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -eo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          if jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' <<< "$RESULTS" >/dev/null; then
+            echo "A job that ci-ok needs failed or was cancelled." >&2
+            exit 1
+          fi
 
   binaries-darwin:
     if: startsWith(github.ref, 'refs/tags/v')
