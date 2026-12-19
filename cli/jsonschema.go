@@ -250,8 +250,16 @@ func validateSchemaFlags(cmd *cobra.Command) error {
 
 // Schema errors also bypass writer setup, which depends on the active config.
 func printSchemaError(cmd *cobra.Command, out io.Writer, err error) {
-	name := OptErrorFormat.Flag().Name
-	if cmdFlagChanged(cmd, name) && cmd.Flag(name).Value.String() == format.Text.String() {
+	// A flag error can reach discovery before ordinary text help falls
+	// through to the normal command path. Keep its usual text diagnostics.
+	var text bool
+	if name := OptErrorFormat.Flag().Name; cmdFlagChanged(cmd, name) {
+		text = cmd.Flag(name).Value.String() == format.Text.String()
+	} else if cmd != nil && cmd.Name() == "help" {
+		text = !cmdFlagIsSetTrue(cmd, flag.JSONSchema) && !cmdFlagIsSetTrue(cmd, flag.JSON) &&
+			cmd.Flag(OptFormat.Flag().Name).Value.String() == format.Text.String()
+	}
+	if text {
 		pr := output.NewPrinting()
 		pr.EnableColor(false)
 		stack := cmdFlagIsSetTrue(cmd, OptErrorStack.Flag().Name)
@@ -259,5 +267,6 @@ func printSchemaError(cmd *cobra.Command, out io.Writer, err error) {
 		return
 	}
 	out, pr := schemaOutput(cmd, out)
+	pr.Verbose = cmdFlagIsSetTrue(cmd, OptVerbose.Flag().Name)
 	jsonw.NewErrorWriter(lg.Discard(), out, pr).Error(err, humanizeError(err))
 }

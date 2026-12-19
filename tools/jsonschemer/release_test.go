@@ -132,6 +132,48 @@ func TestPrepare(t *testing.T) {
 	require.ErrorContains(t, h.verify(), "must reuse")
 }
 
+func TestSupersedeStaleArchive(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	h := history{}
+	initial, err := h.plan(root, first, "", manifest{})
+	require.NoError(t, err)
+	snap, err := fromDisk(root, initial.files)
+	require.NoError(t, err)
+
+	// A README edit after preparation invalidates the archive on the tag.
+	snap.readme = append(snap.readme, '\n')
+	failed := tagged{snapshot: snap, inventory: initial.inventory, revision: "rev1"}
+	h[first] = failed
+	require.NoError(t, h.verify())
+	_, err = h.plan(root, first, "", initial.inventory)
+	require.ErrorContains(t, err, "archive mismatch")
+	const replacement = "v0.56.3"
+	_, err = h.plan(root, replacement, "", initial.inventory)
+	require.ErrorContains(t, err, "explicit supersession required")
+	recovery, err := h.plan(root, replacement, first, initial.inventory)
+	require.NoError(t, err)
+	require.NotContains(t, recovery.inventory.Revisions, "rev1")
+	require.Equal(t, "rev2\n", string(recovery.files[revisionFile]))
+	repeat, err := h.plan(root, replacement, "", recovery.inventory)
+	require.NoError(t, err)
+	require.Equal(t, recovery, repeat)
+
+	snap, err = fromDisk(root, recovery.files)
+	require.NoError(t, err)
+	h[replacement] = tagged{snapshot: snap, inventory: recovery.inventory, revision: "rev2", published: true}
+	require.NoError(t, h.verify())
+	_, err = h.plan(root, first, "", initial.inventory)
+	require.ErrorContains(t, err, "precedes")
+	patch, err := h.plan(root, "v0.56.4", "", recovery.inventory)
+	require.NoError(t, err)
+	require.Equal(t, recovery, patch)
+
+	// A published archive mismatch always stops discovery.
+	failed.published = true
+	require.ErrorContains(t, history{first: failed}.verify(), "archive mismatch")
+}
+
 func TestHistory(t *testing.T) {
 	root, err := findRoot()
 	require.NoError(t, err)

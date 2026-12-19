@@ -203,15 +203,24 @@ func (h history) verify() error {
 			semver.Compare(rec.Introduced, v) > 0 || !origin.files.equal(t.files) || t.published && !origin.published {
 			return errz.Errorf("%s disagrees with the origin of %s", v, t.revision)
 		}
-		if rec.Introduced == v {
-			data, err := t.archive()
-			if err != nil {
+		// A failed tag still reserves its revision. Check its archive only
+		// when retrying that tag, so an invalid archive can be superseded.
+		if t.published && rec.Introduced == v {
+			if err := t.verifyArchive(v); err != nil {
 				return err
 			}
-			if describe(v, data) != rec.Archive {
-				return errz.Errorf("archive mismatch on %s", v)
-			}
 		}
+	}
+	return nil
+}
+
+func (t tagged) verifyArchive(version string) error {
+	data, err := t.archive()
+	if err != nil {
+		return err
+	}
+	if describe(version, data) != t.inventory.Revisions[t.revision].Archive {
+		return errz.Errorf("archive mismatch on %s", version)
 	}
 	return nil
 }

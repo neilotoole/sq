@@ -65,7 +65,8 @@ func (s commandRegistry) commandArguments(cmd *cobra.Command) []helpArgument {
 	switch commandKey(cmd) {
 	case "sq":
 		args = []helpArgument{{
-			Name: "query", Description: "SLQ query or expression. Input may also be piped.", Repeated: true,
+			Name: "query", Description: "SLQ query or expression. A query is required even with piped data.",
+			Required: true, Repeated: true,
 		}}
 	case "sql":
 		args = []helpArgument{arg("query", "SQL query or statement.", true)}

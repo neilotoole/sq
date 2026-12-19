@@ -501,6 +501,11 @@ ORDER BY seq`
 		if err != nil {
 			return nil, nil, err
 		}
+		// A concurrent DROP INDEX between the two pragmas leaves no rows
+		// in pragma_index_info. Skip the vanished index.
+		if len(cols) == 0 {
+			continue
+		}
 		if metadata.AllExpressionKeys(cols) {
 			log.Debug("sqlite3: dropping index with only expression keys",
 				"table", tblName, "index", info.name)

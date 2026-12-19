@@ -83,6 +83,38 @@ func TestDsnFromLocation(t *testing.T) {
 	}
 }
 
+// Drop an index between pragma_index_list and pragma_index_info to reproduce
+// concurrent DDL without depending on the timing of two connections.
+type dropIndexDB struct {
+	*sql.DB
+}
+
+func (db dropIndexDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if len(args) == 1 && args[0] == "ix_gone" {
+		if _, err := db.ExecContext(ctx, "DROP INDEX ix_gone"); err != nil {
+			return nil, errw(err)
+		}
+	}
+	return db.DB.QueryContext(ctx, query, args...)
+}
+
+func TestGetTableIndexes_DroppedIndex(t *testing.T) {
+	db, err := sql.Open(dbDrvr, filepath.Join(t.TempDir(), "indexes.db"))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, db.Close()) }()
+
+	_, err = db.ExecContext(t.Context(), `CREATE TABLE t(a, b);
+CREATE INDEX ix_keep ON t(a, b);
+CREATE INDEX ix_gone ON t(b);`)
+	require.NoError(t, err)
+
+	_, indexes, err := getTableIndexes(t.Context(), dropIndexDB{db}, "t")
+	require.NoError(t, err)
+	require.Len(t, indexes, 1)
+	require.Equal(t, "ix_keep", indexes[0].Name)
+	require.Equal(t, []string{"a", "b"}, indexes[0].Columns)
+}
+
 // TestGetDBPropertiesNoSideEffects verifies gh699: getDBProperties must
 // not execute pragmas that mutate the database or scan it end-to-end.
 // The pragma table-valued function mechanism ("SELECT * FROM pragma_x")

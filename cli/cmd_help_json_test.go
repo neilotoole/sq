@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/jsonschema"
 )
 
@@ -32,10 +33,15 @@ func TestJSONSchemaHelp(t *testing.T) {
 		Conflicts   []string `json:"conflicts_with"`
 		Values      []string `json:"supported_values"`
 	}
+	type argument struct {
+		Name     string
+		Required bool
+	}
 	type command struct {
 		Runnable    bool
 		Subcommands []string
 		Flags       map[string]flagInfo
+		Arguments   []argument
 		Modes       map[string]struct {
 			URL      string `json:"jsonschema"`
 			Argument string
@@ -73,6 +79,9 @@ func TestJSONSchemaHelp(t *testing.T) {
 	require.False(t, all["driver"].Runnable)
 	require.True(t, all["driver ls"].Runnable)
 	require.True(t, all["sq"].Runnable)
+	require.Len(t, all["sq"].Arguments, 1)
+	require.Equal(t, "query", all["sq"].Arguments[0].Name)
+	require.True(t, all["sq"].Arguments[0].Required)
 	require.Equal(t, []string{"driver ls"}, all["driver"].Subcommands)
 	flags := all["inspect"].Flags
 	require.NotContains(t, flags, "input")
@@ -138,6 +147,50 @@ func TestJSONSchemaHelp(t *testing.T) {
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
+}
+
+func TestCmdHelp_ConfigSet(t *testing.T) {
+	for _, args := range [][]string{
+		{"help", "config", "set"},
+		{"help", "config", "set", "--format", "text"},
+		{"config", "set", "--help"},
+	} {
+		tr := testrun.New(t.Context(), t, nil)
+		require.NoError(t, tr.Exec(args...))
+		require.Empty(t, tr.ErrOut.String())
+		require.Contains(t, tr.Out.String(), "sq config set OPTION VALUE")
+	}
+
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("config", "set", "conn.max-open", "--help"))
+	require.Contains(t, tr.Out.String(), "sq config set conn.max-open 0")
+}
+
+func TestCmdHelp_ErrorFormat(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
+	for _, tc := range []struct {
+		args     []string
+		wantJSON bool
+	}{
+		{[]string{"--bogus"}, false},
+		{[]string{"--yaml"}, false},
+		{[]string{"--format", "text", "missing"}, false},
+		{[]string{"--json", "--bogus"}, true},
+		{[]string{"--format", "json", "--bogus"}, true},
+		{[]string{"--jsonschema", "--bogus"}, true},
+		{[]string{"--error.format=json", "--bogus"}, true},
+		{[]string{"--error.format=text", "-j", "--bogus"}, false},
+	} {
+		var out, stderr bytes.Buffer
+		args := append([]string{"help"}, tc.args...)
+		require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, args))
+		require.Empty(t, out.String())
+		if tc.wantJSON {
+			require.True(t, json.Valid(stderr.Bytes()), "args %v: %s", args, stderr.String())
+		} else {
+			require.Contains(t, stderr.String(), "sq: unknown", "args %v", args)
+		}
+	}
 }
 
 func TestCmdHelp_Completion(t *testing.T) {

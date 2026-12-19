@@ -23,7 +23,10 @@ Missing history blocks preparation. These commands leave tagging and publication
 4. Retry a transient failure from the original tag. If a failed release reserved a new
    revision and must be replaced, stop the original workflow and never rerun it. For example,
    run `make jsonschema-release VERSION=v0.56.3 SUPERSEDE=v0.56.2` if v0.56.2 never
-   published. Keep its tag and leave the unused revision number reserved.
+   published. Keep its tag and leave the unused revision number reserved. This also
+   works if the failed tag's archive checksum is stale. A retry checks the original
+   archive and is allowed only while the tag is the newest. A checksum mismatch on
+   a published revision always stops preparation.
 
 ## CHANGELOG conventions
 

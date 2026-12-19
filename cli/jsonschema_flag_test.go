@@ -120,6 +120,32 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 	require.Equal(t, 1, bytes.Count(stderr.Bytes(), []byte("\n")))
 }
 
+func TestJSONSchemaVerboseErrors(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
+	for _, args := range []string{
+		"inspect invalid --jsonschema --error.format=json",
+		"help missing --json",
+		"jsonschema error extra",
+	} {
+		for _, verbose := range []bool{false, true} {
+			argv := strings.Fields(args)
+			if verbose {
+				argv = append(argv, "--verbose")
+			}
+			var out, stderr bytes.Buffer
+			require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, argv))
+			require.Empty(t, out.String())
+			var detail struct {
+				Error string
+				Stack []json.RawMessage
+			}
+			require.NoError(t, json.Unmarshal(stderr.Bytes(), &detail))
+			require.NotEmpty(t, detail.Error)
+			require.Equal(t, verbose, len(detail.Stack) > 0, "args %v", argv)
+		}
+	}
+}
+
 func TestJSONSchemaFlagColor(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")

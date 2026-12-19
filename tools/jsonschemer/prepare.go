@@ -31,10 +31,16 @@ func (h history) plan(root, version, supersede string, current manifest) (candid
 		return result, err
 	}
 	frozen, taggedAlready := h[version]
-	if !taggedAlready {
+	// Only the newest tag can be retried. Published releases remain verifiable.
+	if !frozen.published {
 		for tag := range h {
 			if semver.Compare(tag, version) > 0 {
 				return result, errz.Errorf("release %s precedes %s", version, tag)
+			}
+		}
+		if taggedAlready && frozen.inventory.Revisions[frozen.revision].Introduced == version {
+			if err = frozen.verifyArchive(version); err != nil {
+				return result, err
 			}
 		}
 	}
