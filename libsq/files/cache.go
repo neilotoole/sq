@@ -370,9 +370,11 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     stored in columns declared "UUID TEXT COLLATE NOCASE" (#1483). Also
 //     columns widened for a value after the sample, and the other ingest
 //     fixes of #1481, which merged before v2 was released.
+//   - v3 widens columns before inserting the first value that doesn't fit,
+//     preserving numeric-looking text such as "0002" (#1486).
 const (
-	cacheDBName        = "cache.v2.sqlite.db"
-	cacheChecksumsName = "checksums.v2.txt"
+	cacheDBName        = "cache.v3.sqlite.db"
+	cacheChecksumsName = "checksums.v3.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned

@@ -133,82 +133,40 @@ func MungeIngestColNames(ctx context.Context, ogColNames []string) (colNames []s
 	return doMungeColNames(tpl, ogColNames)
 }
 
-// WidenIngestColKinds alters the kind of each column of table tbl in db that
-// w reports as widened, after the ingest into tbl has finished. The elements
-// of colNames are tbl's column names, in the order of the values that were
-// passed to w.
-//
-// An ingester detects column kinds from a sample of the data, creates the
-// table, and then inserts every row. A value after the sample can then be
-// inserted into a column that it doesn't fit, such as 1.5 into an int column.
-// The ingest cache DB (SQLite) stores such a value, as it accepts any value in
-// any column, but reading it back as the column's kind fails. Altering the
-// column to the kind that fits every value fixes that.
-//
-// The input is read once, as a stream, so the values inserted before the
-// column widened keep any conversion to the sampled kind: "0001" inserted
-// into an int column is stored as 1, and becomes "1" in a text column.
-func WidenIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string, colNames []string,
-	w *kind.Widener,
+// IngestColChange describes a column whose kind changes during ingest.
+type IngestColChange struct {
+	Name string
+	From kind.Kind
+	To   kind.Kind
+}
+
+// AlterIngestColKinds applies all changes for a row before inserting it.
+// When a sample contained only blanks, the column was created as Text.
+// Convert those blanks to NULL as the new kind's insert would, except for
+// CSV UUID columns with empty-as-null disabled.
+func AlterIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string,
+	changes []IngestColChange, keepEmpty bool,
 ) error {
-	cols, kinds, err := w.Widened()
-	if err != nil || len(cols) == 0 {
-		return err
-	}
-
-	names := make([]string, len(cols))
-	from := make([]kind.Kind, len(cols))
-	for i, col := range cols {
-		if col >= len(colNames) {
-			return errz.Errorf("ingest: widen column kinds: no name for column %d of table {%s}", col, tbl)
+	enquote := drvr.Dialect().Enquote
+	names := make([]string, len(changes))
+	kinds := make([]kind.Kind, len(changes))
+	for i, c := range changes {
+		names[i], kinds[i] = c.Name, c.To
+		if c.From != kind.Text || c.To == kind.Text || (c.To == kind.UUID && keepEmpty) {
+			continue
 		}
-		names[i] = colNames[col]
-		from[i] = w.Kind(col)
+
+		col := enquote(c.Name)
+		q := "UPDATE " + enquote(tbl) + " SET " + col + " = NULL WHERE " + col + " = ''"
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			return errz.Wrapf(err, "ingest: set blank values of column {%s.%s} to null", tbl, c.Name)
+		}
 	}
 
-	if err = AlterIngestColKinds(ctx, drvr, db, tbl, names, from, kinds); err != nil {
+	if err := drvr.AlterTableColumnKinds(ctx, db, tbl, names, kinds); err != nil {
 		return err
 	}
-
 	lg.FromContext(ctx).Debug("Widened column kinds to fit values after the ingest sample",
 		lga.Table, tbl, lga.Col, names, lga.Kind, kinds)
 	return nil
-}
-
-// AlterIngestColKinds alters the kind of each column of table tbl in db named
-// in colNames, from the kind at the same index of from, to the kind at the
-// same index of to, after values have been ingested into tbl.
-//
-// A blank string in a column that changes from Text to Int, Float or Decimal
-// is first set to NULL. An ingester inserts a blank value into a column of
-// such a kind as NULL, so the column holds what it would have held had it been
-// of that kind from the start. Otherwise, reading the blank back as a number
-// would fail.
-func AlterIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string,
-	colNames []string, from, to []kind.Kind,
-) error {
-	if len(from) != len(colNames) || len(to) != len(colNames) {
-		return errz.Errorf("ingest: alter column kinds of table {%s}: mismatched count of columns and kinds", tbl)
-	}
-
-	enquote := drvr.Dialect().Enquote
-	for i, colName := range colNames {
-		if from[i] != kind.Text {
-			continue
-		}
-
-		switch to[i] { //nolint:exhaustive
-		case kind.Int, kind.Float, kind.Decimal:
-		default:
-			continue
-		}
-
-		col := enquote(colName)
-		q := "UPDATE " + enquote(tbl) + " SET " + col + " = NULL WHERE " + col + " = ''"
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			return errz.Wrapf(err, "ingest: set blank values of column {%s.%s} to null", tbl, colName)
-		}
-	}
-
-	return drvr.AlterTableColumnKinds(ctx, db, tbl, colNames, to)
 }

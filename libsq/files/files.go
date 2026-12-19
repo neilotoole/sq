@@ -56,6 +56,10 @@ type Files struct {
 	// ingest the data.
 	streams map[string]*streamcache.Stream
 
+	// interruptRead stops a blocked read from a stream's underlying source.
+	// A streamcache.Reader must not be closed concurrently with Read.
+	interruptRead map[string]func()
+
 	// downloaders is a cache map of source handles to the downloader for
 	// that source: we only ever want to have one downloader per source.
 	// See Files.downloaderFor.
@@ -160,6 +164,7 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		downloaders:     map[string]*downloader.Downloader{},
 		downloadedFiles: map[string]string{},
 		streams:         map[string]*streamcache.Stream{},
+		interruptRead:   map[string]func(){},
 		closed:          make(chan struct{}),
 	}
 
@@ -391,12 +396,25 @@ func (fs *Files) AddStdin(ctx context.Context, f *os.File) error {
 		return errz.Errorf("%s already added to reader cache", source.StdinHandle)
 	}
 
-	stream := streamcache.New(f)
-	fs.streams[source.StdinHandle] = stream
-	lg.FromContext(ctx).With(lga.Handle, source.StdinHandle, lga.File, f.Name()).
-		Debug("Added stdin to reader cache")
+	in, closeIn, err := prepareStdin(f)
+	if err != nil {
+		return err
+	}
+	// Both the stream and a canceled ingest can close the pipe.
+	r := &stdinReader{Reader: in, close: sync.OnceValue(closeIn)}
+	fs.streams[source.StdinHandle] = streamcache.New(r)
+	log := lg.FromContext(ctx).With(lga.Handle, source.StdinHandle, lga.File, f.Name())
+	fs.interruptRead[source.StdinHandle] = func() { lg.WarnIfCloseError(log, lgm.CloseFileReader, r) }
+	log.Debug("Added stdin to reader cache")
 	return nil
 }
+
+type stdinReader struct {
+	io.Reader
+	close func() error
+}
+
+func (r *stdinReader) Close() error { return errz.Err(r.close()) }
 
 // filepath returns the file path of src.Location. An error is returned
 // if the source's driver type is not a document type (e.g. it is a
@@ -438,6 +456,35 @@ func (fs *Files) NewReader(ctx context.Context, src *source.Source, ingesting bo
 	return fs.newReader(ctx, src, ingesting)
 }
 
+type streamReader struct {
+	io.ReadCloser
+	interrupt func()
+}
+
+func (fs *Files) newStreamReader(ctx context.Context, handle string, final bool) *streamReader {
+	stream := fs.streams[handle]
+	r := stream.NewReader(ctx)
+	if final {
+		lg.FromContext(ctx).Debug("Sealing source stream", lga.Handle, handle)
+		stream.Seal()
+	}
+	return &streamReader{ReadCloser: r, interrupt: fs.interruptRead[handle]}
+}
+
+// IngestReaderCleanup returns a function that interrupts a blocked read and
+// one that closes r after reading stops. For a stream, interrupt the pipe or
+// HTTP request directly. Closing a cache reader can leave the source open.
+// For other readers, interrupt by closing r exactly once.
+func IngestReaderCleanup(ctx context.Context, r io.ReadCloser) (interrupt, closeReader func()) {
+	closeReader = sync.OnceFunc(func() {
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseFileReader, r)
+	})
+	if sr, ok := r.(*streamReader); ok {
+		return sr.interrupt, closeReader
+	}
+	return closeReader, closeReader
+}
+
 // newReader returns a new io.ReadCloser for src.Location. If finalRdr is
 // true, and src is using a streamcache.Stream, that cache is sealed after
 // the reader is created: newReader must not be called again for src in the
@@ -455,30 +502,19 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 	case location.TypeFile:
 		return errz.Return(os.Open(loc))
 	case location.TypeStdin:
-		stdinStream, ok := fs.streams[source.StdinHandle]
-		if !ok {
+		if _, ok := fs.streams[source.StdinHandle]; !ok {
 			// This is a programming error: AddStdin should have been invoked first.
 			// Probably should panic here.
 			return nil, errz.New("@stdin not cached: has AddStdin been invoked yet?")
 		}
-		r := stdinStream.NewReader(ctx)
-		if finalRdr {
-			lg.FromContext(ctx).Debug("Sealing source stream")
-			stdinStream.Seal()
-		}
-		return r, nil
+		return fs.newStreamReader(ctx, source.StdinHandle, finalRdr), nil
 	default:
 		// It's a remote file.
 	}
 
 	// Is there a download in progress?
-	if dlStream, ok := fs.streams[src.Handle]; ok {
-		r := dlStream.NewReader(ctx)
-		if finalRdr {
-			log.Debug("Sealing download source stream")
-			dlStream.Seal()
-		}
-		return r, nil
+	if _, ok := fs.streams[src.Handle]; ok {
+		return fs.newStreamReader(ctx, src.Handle, finalRdr), nil
 	}
 
 	// Is the file already downloaded?
@@ -494,12 +530,7 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 	case dlFile != "":
 		return errz.Return(os.Open(dlFile))
 	case dlStream != nil:
-		r := dlStream.NewReader(ctx)
-		if finalRdr {
-			log.Debug("Sealing download source stream")
-			dlStream.Seal()
-		}
-		return r, nil
+		return fs.newStreamReader(ctx, src.Handle, finalRdr), nil
 	default:
 		// Should be impossible.
 		panic("Files.maybeStartDownload returned all nils")

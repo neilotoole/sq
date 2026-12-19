@@ -16,12 +16,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
-	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
-	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -64,7 +63,8 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		return err
 	}
 
-	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, rc)
+	interrupt, closeReader := files.IngestReaderCleanup(ctx, rc)
+	defer closeReader()
 
 	delim, err := getDelimiter(src)
 	if err != nil {
@@ -134,7 +134,7 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 	}
 
 	// And now we need to create the dest table in scratchDB
-	tblDef := createTblDef(source.MonotableName, header, kinds)
+	tblDef := schema.NewTable(source.MonotableName, header, kinds)
 
 	db, err := destGrip.DB(ctx)
 	if err != nil {
@@ -146,31 +146,13 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		return errz.Wrap(err, "csv: failed to create dest scratch table")
 	}
 
-	recMeta, err := getIngestRecMeta(ctx, destGrip, tblDef)
-	if err != nil {
-		return err
-	}
-
-	if OptEmptyAsNull.Get(src.Options) {
-		configureEmptyNullMunge(mungers, recMeta)
-	} else {
-		configureEmptyKeepMunge(mungers, recMeta)
-	}
-
-	insertWriter := libsq.NewDBWriter(
-		libsq.MsgIngestRecords,
-		destGrip,
-		tblDef.Name,
-		tuning.OptRecBufSize.Get(destGrip.Source().Options),
-	)
-
-	widener := kind.NewWidener(kinds, detectors)
-	inserted, err := execInsert(ctx, insertWriter, recMeta, mungers, widener, recs, cr)
-	if err != nil {
-		return err
-	}
-
-	err = driver.WidenIngestColKinds(ctx, destGrip.SQLDriver(), db, tblDef.Name, tblDef.ColNames(), widener)
+	emptyAsNull := OptEmptyAsNull.Get(src.Options)
+	w := libsq.NewIngestWriter(libsq.MsgIngestRecords, destGrip, tblDef, libsq.IngestOptions{
+		Detectors:  detectors,
+		MungeFuncs: mungers,
+		KeepEmpty:  !emptyAsNull,
+	})
+	inserted, err := execInsert(ctx, w, tblDef, emptyAsNull, recs, cr, interrupt)
 	if err != nil {
 		return err
 	}
@@ -182,52 +164,6 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 		lga.Target, source.Target(destGrip.Source(), tblDef.Name),
 	)
 	return nil
-}
-
-// configureEmptyNullMunge configures mungers to that empty string is
-// munged to nil.
-func configureEmptyNullMunge(mungers []kind.MungeFunc, recMeta record.Meta) {
-	kinds := recMeta.Kinds()
-	for i := range mungers {
-		if kinds[i] == kind.Text {
-			if mungers[i] == nil {
-				mungers[i] = kind.MungeEmptyStringAsNil
-				continue
-			}
-
-			// There's already a munger: wrap it
-			existing := mungers[i]
-			mungers[i] = func(v any) (any, error) {
-				var err error
-				v, err = existing(v)
-				if err != nil {
-					return v, err
-				}
-
-				return kind.MungeEmptyStringAsNil(v)
-			}
-		}
-	}
-}
-
-// configureEmptyKeepMunge configures mungers so that an empty string in a
-// kind.UUID column is kept, as it is in a text column, instead of munged to
-// nil. It is used when OptEmptyAsNull is false.
-func configureEmptyKeepMunge(mungers []kind.MungeFunc, recMeta record.Meta) {
-	kinds := recMeta.Kinds()
-	for i := range mungers {
-		if kinds[i] != kind.UUID || mungers[i] == nil {
-			continue
-		}
-
-		existing := mungers[i]
-		mungers[i] = func(v any) (any, error) {
-			if s, ok := v.(string); ok && s == "" {
-				return s, nil
-			}
-			return existing(v)
-		}
-	}
 }
 
 const (

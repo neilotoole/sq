@@ -32,6 +32,10 @@ type Detector struct {
 	// foundString is set to true if any of the values passed
 	// to Detector.Sample had type string.
 	foundString bool
+
+	// forHeader lets integers that would lose precision as floats
+	// count as numbers when comparing columns for a header.
+	forHeader bool
 }
 
 // NewDetector returns a new instance.
@@ -70,6 +74,7 @@ func (d *Detector) Sample(v any) {
 		return
 	case int, int8, int16, int32, int64:
 		d.retain(Int, Float, Decimal)
+		d.checkIntPrecision(v)
 		return
 	case bool:
 		d.retain(Bool)
@@ -143,10 +148,11 @@ func (d *Detector) doSampleString(s string) {
 		}
 	}
 
-	if d.has(Int) {
-		if _, err = strconv.ParseInt(s, 10, 64); err != nil {
+	if d.has(Int) || d.has(Float) {
+		if n, intErr := strconv.ParseInt(s, 10, 64); intErr != nil {
 			d.delete(Int)
 		} else {
+			d.checkIntPrecision(n)
 			// s can be parsed as int, can't be time
 			d.delete(Time, Date, Datetime)
 		}
@@ -346,6 +352,51 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	return Text, nil, nil
 }
 
+// DetectHeaderKinds detects column kinds for header comparison only.
+// Sample each column in order, since earlier values can rule out Decimal
+// and change how later numbers are parsed. UUIDs count as text and all
+// numeric kinds compare alike, even when storage requires Text (gh1486).
+func DetectHeaderKinds(rows [][]string) ([]Kind, error) {
+	if len(rows) == 0 || len(rows[0]) == 0 {
+		return nil, errz.New("no records")
+	}
+
+	detectors := make([]*Detector, 0, len(rows[0]))
+	for _, row := range rows {
+		for len(detectors) < len(row) {
+			d := NewDetector()
+			d.forHeader = true
+			detectors = append(detectors, d)
+		}
+		for i, v := range row {
+			detectors[i].Sample(v)
+		}
+	}
+
+	kinds := make([]Kind, len(detectors))
+	for i, d := range detectors {
+		k, _, err := d.Detect()
+		if err != nil {
+			return nil, err
+		}
+		switch k { //nolint:exhaustive
+		case UUID:
+			k = Text
+		case Int, Decimal:
+			k = Float
+		}
+		kinds[i] = k
+	}
+	return kinds, nil
+}
+
+// checkIntPrecision rules out Float for storage if it would round v.
+func (d *Detector) checkIntPrecision(v any) {
+	if !d.forHeader && !intFitsFloat(v) {
+		d.delete(Float)
+	}
+}
+
 // mungeUUID is the MungeFunc for UUID. It returns nil for nil or empty
 // input, the lowercase form of a valid UUID string, and an error for any
 // other value.
@@ -401,6 +452,26 @@ func (d *Detector) has(kinds ...Kind) bool {
 	}
 
 	return true
+}
+
+// intFitsFloat reports whether an integer can round-trip through float64.
+// Even a temporary change to Float can round previously stored integers
+// when the database rebuilds a column (gh1486).
+func intFitsFloat(v any) bool {
+	var n int64
+	switch v := v.(type) {
+	case int64:
+		n = v
+	case int:
+		n = int64(v)
+	default:
+		// Every int8, int16 and int32 fits.
+		return true
+	}
+
+	f := float64(n)
+	// The largest int64 values round up to 2^63, outside int64's range.
+	return f < 1<<63 && int64(f) == n
 }
 
 // isPlainNumber returns true if s has the form of a plain decimal number: an
