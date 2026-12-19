@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
 // Each command tree owns its selectors. A nil selector means the command
@@ -107,8 +109,23 @@ func (s schemaSelectors) write(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	_, err = bytes.NewReader(data).WriteTo(cmd.OutOrStdout())
+	out := cmd.OutOrStdout()
+	if schemaColorEnabled(cmd, out) {
+		// jsoncolor walks the raw tokens in schema order. Buffer the result
+		// so WriteTo detects short writes on both paths.
+		var colored bytes.Buffer
+		if err = jsonw.WriteJSON(&colored, output.NewPrinting(), json.RawMessage(data)); err != nil {
+			return err
+		}
+		data = colored.Bytes()
+		out = colorableWriter(out)
+	}
+	_, err = bytes.NewReader(data).WriteTo(out)
 	return errz.Wrap(err, "write JSON Schema")
+}
+
+func schemaColorEnabled(cmd *cobra.Command, out io.Writer) bool {
+	return !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(out)
 }
 
 func validateSchemaFlags(cmd *cobra.Command) error {
@@ -139,12 +156,17 @@ func validateSchemaFlags(cmd *cobra.Command) error {
 // Schema errors also bypass writer setup, which depends on the active config.
 func printSchemaError(cmd *cobra.Command, out io.Writer, err error) {
 	pr := output.NewPrinting()
-	pr.EnableColor(false)
 	name := OptErrorFormat.Flag().Name
 	if cmdFlagChanged(cmd, name) && cmd.Flag(name).Value.String() == format.Text.String() {
+		pr.EnableColor(false)
 		stack := cmdFlagIsSetTrue(cmd, OptErrorStack.Flag().Name)
 		tablew.NewErrorWriter(out, pr, stack, false).Error(err, humanizeError(err))
 		return
+	}
+	if schemaColorEnabled(cmd, out) {
+		out = colorableWriter(out)
+	} else {
+		pr.EnableColor(false)
 	}
 	jsonw.NewErrorWriter(lg.Discard(), out, pr).Error(err, humanizeError(err))
 }

@@ -511,6 +511,15 @@ type outputConfig struct {
 	stderr io.Writer
 }
 
+// colorableWriter adapts console files for Windows. FORCE_COLOR can also
+// enable color on buffers and other writers that accept ANSI directly.
+func colorableWriter(out io.Writer) io.Writer {
+	if f, ok := out.(*os.File); ok {
+		return colorable.NewColorable(f)
+	}
+	return out
+}
+
 // getOutputConfig returns the configured output writers for cmd. Generally
 // speaking, the caller should use the outputConfig.out and outputConfig.errOut
 // writers for program output, as they are decorated appropriately for dealing
@@ -663,17 +672,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		outCfg.out = stdout
 		outCfg.outPr.EnableColor(false)
 	case termz.IsColorTerminal(stdout) && !monochrome:
-		// stdout should be colorized (TTY or FORCE_COLOR). Guard the type
-		// assertion: IsColorTerminal can return true when color is forced via
-		// FORCE_COLOR, in which case stdout may not be an *os.File (e.g. a
-		// bytes.Buffer in tests, or a pipe). go-colorable's NewColorable
-		// requires an *os.File, so fall back to writing raw ANSI to non-file
-		// writers, which pass through unchanged on non-Windows.
-		if f, ok := stdout.(*os.File); ok {
-			outCfg.out = colorable.NewColorable(f)
-		} else {
-			outCfg.out = stdout
-		}
+		outCfg.out = colorableWriter(stdout)
 		outCfg.outPr.EnableColor(true)
 	default:
 		// stdout is either a non-color terminal or not a terminal at all, and

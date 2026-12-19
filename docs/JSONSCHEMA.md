@@ -21,9 +21,13 @@ skips config loading, credential resolution, stdin and source access. The source
 table can be fictitious. A successful lookup says nothing about whether the command
 would succeed against a particular database.
 
-The CLI generates the schema on demand. `--json` is optional. Formatting flags such as
-`--compact` leave the schema bytes intact. Other output formats and `--output` are
-incompatible with `--jsonschema`. Use shell redirection to save the file.
+The CLI generates the schema on demand. `--json` is optional. Other output formats
+and `--output` are incompatible with `--jsonschema`. The schema keeps its published
+indentation even with `--compact`.
+
+Like other JSON output, schemas use color on supported terminals. Redirecting stdout
+produces plain JSON unless `FORCE_COLOR` enables color. Use `-M` or set `NO_COLOR`
+to guarantee an exact copy, for example `sq driver ls --jsonschema -M > ls.schema.json`.
 
 ## Building and packaging
 

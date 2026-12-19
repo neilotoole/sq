@@ -16,10 +16,12 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/testh/proj"
 )
 
 func TestJSONSchemaFlag(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
 	// Exercise the public CLI entry point, including the decision to skip bootstrap.
 	dir := t.TempDir()
 	t.Setenv(config.EnvarConfig, dir)
@@ -60,6 +62,35 @@ func TestJSONSchemaFlag(t *testing.T) {
 	require.Len(t, files, 1)
 }
 
+func TestJSONSchemaFlagColor(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	for _, tc := range []struct {
+		args  string
+		path  string
+		color bool
+	}{
+		{"driver ls --jsonschema", "driver/ls", true},
+		{"driver ls -M --jsonschema", "driver/ls", false},
+		{"inspect @missing --jsonschema --compact", "inspect--source", true},
+		{"inspect @missing.actor --jsonschema --monochrome", "inspect--table", false},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(tc.args))
+			require.NoError(t, err, stderr.String())
+			require.Empty(t, stderr.String())
+			require.Equal(t, tc.color, bytes.Contains(out.Bytes(), []byte("\x1b[")))
+			requireSchemaFile(t, tc.path, colorz.Strip(out.Bytes()))
+		})
+	}
+
+	t.Setenv("NO_COLOR", "1")
+	var out, stderr bytes.Buffer
+	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, []string{"driver", "ls", "--jsonschema"}))
+	requireSchemaFile(t, "driver/ls", out.Bytes())
+}
+
 func requireSchemaFile(t *testing.T, path string, got []byte) {
 	t.Helper()
 	want, err := os.ReadFile(filepath.Join(proj.Dir(), "jsonschema", "cmd", path+".schema.json"))
@@ -68,6 +99,7 @@ func requireSchemaFile(t *testing.T, path string, got []byte) {
 }
 
 func TestJSONSchemaFlagValidation(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
 	dir := t.TempDir()
 	t.Setenv(config.EnvarConfig, dir)
 	for _, tc := range []struct{ args, message string }{
@@ -105,6 +137,7 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 }
 
 func TestJSONSchemaFlagNoIO(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "output")
 	require.NoError(t, os.WriteFile(dest, []byte("keep"), 0o600))
@@ -139,6 +172,7 @@ func TestJSONSchemaFlagNoIO(t *testing.T) {
 }
 
 func TestJSONSchemaFlagExecuteWith(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
 	// No config, drivers, secrets or writers. A normal run would need all of them.
 	var out, stderr bytes.Buffer
 	var closed, logClosed bool
@@ -161,10 +195,15 @@ type shortSchemaWriter struct{}
 func (shortSchemaWriter) Write([]byte) (int, error) { return 1, nil }
 
 func TestJSONSchemaFlagWriteError(t *testing.T) {
-	var stderr bytes.Buffer
-	err := cli.Execute(t.Context(), nil, shortSchemaWriter{}, &stderr, []string{"driver", "ls", "--jsonschema"})
-	require.ErrorIs(t, err, io.ErrShortWrite)
-	require.True(t, json.Valid(stderr.Bytes()))
+	t.Setenv("NO_COLOR", "")
+	for _, force := range []string{"0", "1"} {
+		t.Setenv("FORCE_COLOR", force)
+		var stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, shortSchemaWriter{}, &stderr, []string{"driver", "ls", "--jsonschema"})
+		require.ErrorIs(t, err, io.ErrShortWrite)
+		require.Equal(t, force == "1", bytes.Contains(stderr.Bytes(), []byte("\x1b[")))
+		require.True(t, json.Valid(colorz.Strip(stderr.Bytes())))
+	}
 }
 
 func TestJSONSchemaFlagParsing(t *testing.T) {
