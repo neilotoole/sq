@@ -1,5 +1,5 @@
 {
-  "$id": "https://sq.io/jsonschema/dev/cmd/inspect--dbprops.schema.json",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--dbprops.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Driver-specific database properties.",
   "title": "sq inspect dbprops",

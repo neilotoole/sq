@@ -19,7 +19,7 @@
       "type": "object"
     }
   },
-  "$id": "https://sq.io/jsonschema/dev/cmd/inspect--catalogs.schema.json",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--catalogs.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Catalogs available to a source.",
   "items": {

@@ -28,7 +28,7 @@
       "type": "object"
     }
   },
-  "$id": "https://sq.io/jsonschema/dev/cmd/inspect--schemata.schema.json",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--schemata.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Schemas in the active catalog.",
   "items": {

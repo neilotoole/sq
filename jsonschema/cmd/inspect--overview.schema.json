@@ -1,5 +1,5 @@
 {
-  "$id": "https://sq.io/jsonschema/dev/cmd/inspect--overview.schema.json",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/inspect--overview.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "description": "Source metadata without table details.",

@@ -49,7 +49,7 @@
       "type": "object"
     }
   },
-  "$id": "https://sq.io/jsonschema/dev/cmd/driver/ls.schema.json",
+  "$id": "https://sq.io/jsonschema/rev1/cmd/driver/ls.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "Drivers available to sq.",
   "items": {
