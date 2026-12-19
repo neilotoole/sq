@@ -74,7 +74,10 @@ func (w *configWriter) Opt(o options.Options, opt options.Opt) error {
 		return writeYAML(w.out, w.p, o2)
 	}
 
-	vo := commonw.NewVerboseOpt(opt, o2)
+	// Note that o2 is not passed to NewVerboseOpt: it always contains the
+	// key, so o2.IsSet would always be true. Pass the real options so that
+	// is_set reflects the config.
+	vo := commonw.NewVerboseOpt(opt, o)
 	return writeYAML(w.out, w.p, vo)
 }
 
@@ -108,12 +111,11 @@ func (w *configWriter) SetOption(o options.Options, opt options.Opt) error {
 }
 
 // UnsetOption implements output.ConfigWriter.
-func (w *configWriter) UnsetOption(opt options.Opt) error {
+func (w *configWriter) UnsetOption(o options.Options, opt options.Opt) error {
 	if !w.pr.Verbose {
 		return nil
 	}
 
-	o := options.Options{opt.Key(): opt.GetAny(nil)}
 	vo := commonw.NewVerboseOpt(opt, o)
 	return writeYAML(w.out, w.p, vo)
 }

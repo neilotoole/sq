@@ -206,7 +206,7 @@ func (w *configWriter) SetOption(o options.Options, opt options.Opt) error {
 }
 
 // UnsetOption implements output.ConfigWriter.
-func (w *configWriter) UnsetOption(opt options.Opt) error {
+func (w *configWriter) UnsetOption(o options.Options, opt options.Opt) error {
 	if !w.tbl.pr.Verbose {
 		// No output unless verbose
 		return nil
@@ -214,7 +214,6 @@ func (w *configWriter) UnsetOption(opt options.Opt) error {
 
 	reg := &options.Registry{}
 	reg.Add(opt)
-	o := options.Options{}
 
 	return w.doPrintOptions(reg, o, true)
 }

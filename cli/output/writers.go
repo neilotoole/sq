@@ -174,8 +174,10 @@ type ConfigWriter interface {
 	// SetOption is called when an option is set.
 	SetOption(o options.Options, opt options.Opt) error
 
-	// UnsetOption is called when an option is unset.
-	UnsetOption(opt options.Opt) error
+	// UnsetOption is called when an option is unset. Arg o is the config
+	// options after the unset, so that writers can report the option's
+	// resulting state.
+	UnsetOption(o options.Options, opt options.Opt) error
 
 	// CacheLocation prints the cache location.
 	CacheLocation(loc string) error

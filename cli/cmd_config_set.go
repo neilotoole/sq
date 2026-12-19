@@ -107,7 +107,7 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		return ru.Writers.Config.UnsetOption(opt)
+		return ru.Writers.Config.UnsetOption(o, opt)
 	}
 
 	if len(args) < 2 {
