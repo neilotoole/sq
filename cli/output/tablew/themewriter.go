@@ -43,9 +43,9 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 			name = pr.Active.Sprint(t.Name) + pr.Muted.Sprint("*")
 		}
 
-		source := "built-in"
+		source := pr.Muted.Sprint("built-in")
 		if !t.Builtin {
-			source = t.Path
+			source = pr.Location.Sprint(t.Path)
 			if t.Shadows {
 				source += " " + pr.Hint.Sprint("(shadows built-in)")
 			}
@@ -58,10 +58,10 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 		case t.Broken != "":
 			coverage = pr.Error.Sprint("broken")
 		default:
-			coverage = t.Coverage
-			colors = depthText(t.MinDepth, t.FullDepth)
+			coverage = coverageText(pr, t.Coverage)
+			colors = depthText(pr, t.MinDepth, t.FullDepth)
 		}
-		rows = append(rows, []string{name, pr.Location.Sprint(source), coverage, colors})
+		rows = append(rows, []string{name, source, coverage, colors})
 	}
 
 	w.tbl.tblImpl.SetHeader([]string{"NAME", "SOURCE", "BACKGROUNDS", "COLORS"})
@@ -81,15 +81,27 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 }
 
 // depthText describes a theme's color requirement, e.g. "256 (truecolor
-// for full fidelity)".
-func depthText(minDepth, full string) string {
+// for full fidelity)", with the numbers styled as numbers.
+func depthText(pr *output.Printing, minDepth, full string) string {
+	depth := pr.Number.Sprint
 	switch {
 	case minDepth == "" || minDepth == "16":
-		return "any"
+		return pr.Muted.Sprint("any")
 	case full != "" && full != minDepth:
-		return minDepth + " (" + full + " for full fidelity)"
+		return depth(minDepth) + pr.Muted.Sprint(" (") + depth(full) + pr.Muted.Sprint(" for full fidelity)")
 	default:
-		return minDepth
+		return depth(minDepth)
+	}
+}
+
+// coverageText describes a theme's coverage. The usual cases ("both",
+// "any") are muted; a theme for one background stands out.
+func coverageText(pr *output.Printing, coverage string) string {
+	switch coverage {
+	case string(theme.CoverageDarkOnly), string(theme.CoverageLightOnly):
+		return coverage
+	default:
+		return pr.Muted.Sprint(coverage)
 	}
 }
 
@@ -135,8 +147,8 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		label("Broken", pr.Error.Sprint(info.Broken))
 		return nil
 	}
-	label("Backgrounds", info.Coverage)
-	label("Colors", depthText(info.MinDepth, info.FullDepth))
+	label("Backgrounds", coverageText(pr, info.Coverage))
+	label("Colors", depthText(pr, info.MinDepth, info.FullDepth))
 	w.printTerminal(term)
 
 	if len(info.Problems) > 0 {
