@@ -45,6 +45,7 @@ Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay 
 
 ### Command output schemas
 
+Run `make jsonschemer` to build the standalone tool at `dist/jsonschemer`.
 Run `make jsonschema` after changes to command output, metadata types or their comments.
 This also runs as part of `make gen`. Check the result with `make jsonschema-check`.
 Use `make jsonschema-lint` for schema lint and `make jsonschema-test` for both validators.

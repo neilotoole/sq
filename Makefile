@@ -87,6 +87,11 @@ init: deps ## One-time clone setup: install deps and activate the git hooks.
 
 # ---- Code generation, format & lint ---------------------------------------
 
+.PHONY: jsonschemer
+jsonschemer: ## Build the schema tool to dist/jsonschemer.
+	@mkdir -p dist
+	@cd tools/jsonschemer && go build -o ../../dist/jsonschemer .
+
 .PHONY: jsonschema jsonschema-check jsonschemer-test jsonschemer-lint
 jsonschema: ## Regenerate command schemas and catalog.
 	@cd tools/jsonschemer && go run . generate
