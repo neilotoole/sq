@@ -2,6 +2,7 @@ package jsonw
 
 import (
 	"encoding/base64"
+	"math"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -76,6 +77,9 @@ func (e monoEncoder) encodeAny(b []byte, v any) ([]byte, error) {
 		return strconv.AppendInt(b, v, 10), nil
 
 	case float64:
+		if !isFinite(v) {
+			return append(b, "null"...), nil
+		}
 		return append(b, stringz.FormatFloat(v)...), nil
 
 	case bool:
@@ -193,6 +197,9 @@ func (e *colorEncoder) encodeAny(b []byte, v any) ([]byte, error) {
 		return append(b, e.clrs.Number.Suffix...), nil
 
 	case float64:
+		if !isFinite(v) {
+			return e.clrs.AppendNull(b), nil
+		}
 		b = append(b, e.clrs.Number.Prefix...)
 		b = append(b, stringz.FormatFloat(v)...)
 		return append(b, e.clrs.Number.Suffix...), nil
@@ -483,4 +490,11 @@ func encodeBytes(b, v []byte) ([]byte, error) { //nolint:unparam
 	base64.StdEncoding.Encode(b[i+1:j-1], v)
 	b[j-1] = '"'
 	return b, nil
+}
+
+// isFinite reports whether f is neither NaN nor an infinity. JSON has no
+// literal for NaN or ±Inf, so the record writers print a non-finite float as
+// null, as JavaScript's JSON.stringify does, keeping every result valid JSON.
+func isFinite(f float64) bool {
+	return !math.IsNaN(f) && !math.IsInf(f, 0)
 }
