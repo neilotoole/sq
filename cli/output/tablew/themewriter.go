@@ -109,11 +109,33 @@ func coverageText(pr *output.Printing, coverage string) string {
 func (w *themeWriter) printTerminal(term output.ThemeTerminal) {
 	pr := w.pr
 	pr.Label.Fprint(w.out, "Terminal:     ")
-	s := term.Background + " background (" + term.BackgroundSource + "), " + term.Depth + " colors"
+	s := term.Background + " background (" + backgroundSourceText(term.BackgroundSource) + "), " +
+		term.Depth + " colors"
 	if term.TimedOut {
 		s += "; background detection timed out"
 	}
 	pr.Muted.Fprintln(w.out, s)
+}
+
+// backgroundSourceText describes how the background was determined, for
+// text output.
+func backgroundSourceText(source string) string {
+	switch source {
+	case "option":
+		return "theme.background option"
+	case "flag":
+		return "--background flag"
+	case "pinned":
+		return "the theme has colors for one background only"
+	case "osc11":
+		return "detected"
+	case "colorfgbg":
+		return "COLORFGBG"
+	case "default":
+		return "the default"
+	default:
+		return source
+	}
 }
 
 // Show implements output.ThemeWriter.

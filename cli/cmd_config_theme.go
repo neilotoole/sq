@@ -197,7 +197,7 @@ func themeTerminal(ru *run.Run, o options.Options, th *theme.Theme, override *th
 	case isPinned:
 		bg, detect = pinned, termz.Background{Method: "pinned"}
 	case override != nil:
-		bg, detect = *override, termz.Background{Method: "option"}
+		bg, detect = *override, termz.Background{Method: "flag"}
 	case ru.ThemeBackground != nil && isDetected(ru.ThemeBackground.Method):
 		detect = *ru.ThemeBackground
 		bg = theme.Dark

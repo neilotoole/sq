@@ -22,9 +22,10 @@ type ThemeTerminal struct {
 	Background string `json:"background"`
 
 	// BackgroundSource is how the background was determined: "option" (the
-	// theme.background option or --background flag), "pinned" (the theme
-	// covers one background only), "osc11" (the terminal replied to the
-	// query), "colorfgbg" (the COLORFGBG envar), or "default".
+	// theme.background option), "flag" (the --background flag of "sq config
+	// theme show"), "pinned" (the theme covers one background only), "osc11"
+	// (the terminal replied to the query), "colorfgbg" (the COLORFGBG envar),
+	// or "default".
 	BackgroundSource string `json:"background_source"`
 
 	// Depth is the detected color depth: "16", "256" or "truecolor".
