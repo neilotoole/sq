@@ -71,7 +71,7 @@ func runGenerate(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	files, err := generate(root, rev, cmd.ErrOrStderr())
+	files, err := generate(rev, cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}
@@ -81,7 +81,7 @@ func runGenerate(cmd *cobra.Command, _ []string) error {
 	}
 	if cmd.Name() == "check" {
 		var repeat collection
-		repeat, err = generate(root, rev, io.Discard)
+		repeat, err = generate(rev, io.Discard)
 		if err != nil {
 			return err
 		}
@@ -94,7 +94,7 @@ func runGenerate(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 	if rev != "dev" && !files.equal(current) {
-		files, err = generate(root, "dev", io.Discard)
+		files, err = generate("dev", io.Discard)
 		if err != nil {
 			return err
 		}

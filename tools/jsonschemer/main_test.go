@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/invopop/jsonschema"
 	validator "github.com/pb33f/jsonschema/v6"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/internal/contract"
 	"github.com/neilotoole/sq/testh/schematest"
 )
 
@@ -55,33 +55,12 @@ func TestValidator(t *testing.T) {
 	}
 }
 
-type customString string
-
-func (customString) MarshalJSON() ([]byte, error) {
-	return json.Marshal("")
-}
-
-func TestOmissionExceptions(t *testing.T) {
-	type sample struct {
-		Text   *string      `json:"text,omitempty"`
-		Custom customString `json:"custom,omitempty"`
-	}
-	r := &jsonschema.Reflector{ExpandedStruct: true}
-	s, err := definitions.reflectOutput(r, entryPoint{value: sample{}}, map[string]bool{})
-	require.NoError(t, err)
-	for _, name := range []string{"text", "custom"} {
-		prop, ok := s.Properties.Get(name)
-		require.True(t, ok)
-		require.Nil(t, prop.MinLength)
-	}
-}
-
 func TestGenerate(t *testing.T) {
 	root, err := findRoot()
 	require.NoError(t, err)
-	files, err := generate(root, "dev", io.Discard)
+	files, err := generate("dev", io.Discard)
 	require.NoError(t, err)
-	other, err := generate(root, "dev", io.Discard)
+	other, err := generate("dev", io.Discard)
 	require.NoError(t, err)
 	require.Equal(t, files, other)
 	dir := t.TempDir()
@@ -93,12 +72,12 @@ func TestGenerate(t *testing.T) {
 	checkInstance(t, check, filepath.Join("testdata", "schema-catalog.json"), files[catalogFile], true)
 	var cat catalog
 	require.NoError(t, json.Unmarshal(files[catalogFile], &cat))
-	require.Len(t, cat.Schemas, len(entries()))
-	for i, entry := range entries() {
+	require.Len(t, cat.Schemas, len(contract.All()))
+	for i, entry := range contract.All() {
 		var schema struct {
 			Title string `json:"title"`
 		}
-		require.NoError(t, json.Unmarshal(files["cmd/"+entry.path+".schema.json"], &schema))
+		require.NoError(t, json.Unmarshal(files[entry.Path()], &schema))
 		require.Equal(t, schema.Title, cat.Schemas[i].Name)
 		require.True(t, strings.HasSuffix(schema.Title, " --json"))
 	}

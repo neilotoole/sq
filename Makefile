@@ -111,6 +111,7 @@ jsonschema-lint: deps ## Lint command schemas with Vacuum and Sourcemeta.
 
 jsonschema-test: deps ## Run uncached schema and CLI tests with both validators.
 	@cd tools/jsonschemer && SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 ./...
+	@go test -count=1 ./internal/contract
 	@SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 -tags "$(BUILD_TAGS)" -run '^TestJSONSchema' ./cli
 
 .PHONY: jsonschema-release jsonschema-release-verify release-verify

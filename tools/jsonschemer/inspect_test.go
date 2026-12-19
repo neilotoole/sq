@@ -14,7 +14,7 @@ import (
 func TestInspect(t *testing.T) {
 	root, err := findRoot()
 	require.NoError(t, err)
-	files, err := generate(root, "rev1", io.Discard)
+	files, err := generate("rev1", io.Discard)
 	require.NoError(t, err)
 	dir := t.TempDir()
 	require.NoError(t, files.write(dir))

@@ -21,30 +21,52 @@ skips config loading, credential resolution, stdin and source access. The source
 table can be fictitious. A successful lookup says nothing about whether the command
 would succeed against a particular database.
 
-The result on stdout is the exact file embedded at build time. `--json` is optional.
-Formatting flags such as `--compact` leave those bytes intact. Other output formats and
-`--output` are incompatible with `--jsonschema`. Use shell redirection to save the file.
+The CLI generates the schema on demand. `--json` is optional. Formatting flags such as
+`--compact` leave the schema bytes intact. Other output formats and `--output` are
+incompatible with `--jsonschema`. Use shell redirection to save the file.
+
+## Building and packaging
+
+A normal `go build` or `go install` includes the renderer. Use the usual SQLite build
+tags for distribution. Keep `jsonschema/REVISION` in the source package. Building the
+CLI requires no schema generation step, Git checkout, release flags, Bun, validators
+or `tools/jsonschemer` module. The JSON files in `jsonschema/` are publication outputs.
+An installed binary works without those files or the Go toolchain.
+
+Both `sq` and `jsonschemer` call the [same renderer](../internal/contract/render.go).
+It reflects the selected Go type, applies the writer's rules and orders the result.
+Reflection omits comments, so the Go compiler includes the two files that declare
+the metadata types via [go:embed](../libsq/metadata_docs.go). The first schema request
+parses those declarations in memory. Later requests in that process reuse the field
+comments. Ordinary commands skip parsing.
+
+Rebuilding after an edit to a field or its comment picks up that change immediately.
+The revision still comes from `REVISION` until a maintainer regenerates the collection.
+For a modified build, use its own `--jsonschema` output. The release checks require
+the registered schemas to match the published files byte for byte.
 
 ## Changing a contract
 
 Run `make jsonschema`, inspect the generated diff and use `make jsonschema-check` to
 verify a clean regeneration. The generator reflects Go types and applies writer-specific
-rules in [inspect.go](../tools/jsonschemer/inspect.go). Edit field descriptions in the
-first paragraph of the corresponding Go field comments. Regeneration overwrites manual
-edits to the schema files.
+rules in [inspect.go](../internal/contract/inspect.go). Edit field descriptions in the
+first paragraph of the corresponding Go field comments. When adding declarations in
+a new file, include it in the field documentation lookup. Regeneration overwrites
+manual edits to the schema files.
 
-Register each type emitted under `$defs` in
-[definitions.go](../tools/jsonschemer/definitions.go) with a unique PascalCase name and
-a short description for users. All schemas that reference the type share that name and
-description. Expanded roots and inline values need no registration unless they also
-appear under `$defs`. Generation fails for missing or invalid registrations and warns
-about entries unused across the entire collection.
+Declare each contract and its nested types in
+[definitions.go](../internal/contract/definitions.go). A type under `$defs` needs a
+PascalCase name and a short description. Names must be unique within a contract.
+Share models explicitly where the definitions agree. For example, the table model
+is both the root of the table contract and a nested definition in the source contract.
+An expanded root needs no definition name of its own. Generation rejects missing or
+conflicting definitions and warns about unused ones.
 
 Test the actual writer with `go test -count=1 -run '^TestJSONSchema$' ./cli`.
 Use the [Sakila configuration](SAKILA.md) for external databases.
 
-For a new command, register the entry point in [generate.go](../tools/jsonschemer/generate.go),
-register the command with `schemas.add` next to its JSON flag, check every writer
+For a new command, add the contract to `contract.All` and register the command with
+`schemas.add` next to its JSON flag. Check every writer
 transformation and add acceptance cases. Use a nil selector for a single output shape.
 For multiple modes, share a parser with ordinary execution that can select a mode
 using only arguments and flags. Test valid and invalid inputs.
@@ -77,8 +99,7 @@ The additional validator is a test dependency and ships with neither binary.
 ## Identity and discovery
 
 `jsonschema/REVISION` identifies the entire collection. A standard Go build embeds
-it and the files under `jsonschema/cmd/` in `sq`. Rebuild after regeneration to pick
-up changes. Read `sq version -j` for the revision and the catalog URL. A catalog
+this identifier in `sq`. Read `sq version -j` for the revision and catalog URL. A catalog
 entry links to the canonical schema identified by its `$id`. The catalog format
 version is independent of the collection revision.
 

@@ -208,14 +208,9 @@ func TestHistory(t *testing.T) {
 }
 
 func TestOfflineGeneration(t *testing.T) {
-	root, err := findRoot()
-	require.NoError(t, err)
 	dir := t.TempDir()
-	for _, name := range []string{"libsq/driver", "libsq/source/metadata", "libsq/core/sqlz"} {
-		require.NoError(t, os.CopyFS(filepath.Join(dir, name), os.DirFS(filepath.Join(root, name))))
-	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module "+modulePath+"\n"), 0o600))
-	files, err := generate(dir, "rev1", io.Discard)
+	files, err := generate("rev1", io.Discard)
 	require.NoError(t, err)
 	path := filepath.Join(dir, "jsonschema")
 	require.NoError(t, files.write(path))

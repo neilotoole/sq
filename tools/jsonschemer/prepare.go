@@ -42,7 +42,7 @@ func (h history) plan(root, version, supersede string, current manifest) (candid
 	var inputs snapshot
 	if baseline != "" {
 		prior := h[baseline]
-		files, genErr := generate(root, prior.revision, io.Discard)
+		files, genErr := generate(prior.revision, io.Discard)
 		if genErr != nil {
 			return result, genErr
 		}
@@ -59,7 +59,7 @@ func (h history) plan(root, version, supersede string, current manifest) (candid
 	result.inventory = inventory
 	if inputs.files == nil {
 		var files collection
-		files, err = generate(root, rev, io.Discard)
+		files, err = generate(rev, io.Discard)
 		if err != nil {
 			return result, err
 		}

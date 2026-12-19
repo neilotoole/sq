@@ -3,10 +3,8 @@ module github.com/neilotoole/sq/tools/jsonschemer
 go 1.27.5
 
 require (
-	github.com/invopop/jsonschema v0.14.0
 	github.com/neilotoole/sq v0.0.0
 	github.com/pb33f/jsonschema/v6 v6.1.0
-	github.com/pb33f/ordered-map/v2 v2.3.1
 	github.com/spf13/cobra v1.10.2
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/mod v0.43.0
@@ -40,6 +38,7 @@ require (
 	github.com/h2non/filetype v1.1.3 // indirect
 	github.com/huandu/xstrings v1.5.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
+	github.com/invopop/jsonschema v0.14.0 // indirect
 	github.com/jeandeaual/go-locale v0.0.0-20250612000132-0ef82f21eade // indirect
 	github.com/kenshaw/rasterm v0.1.17 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
@@ -53,6 +52,7 @@ require (
 	github.com/neilotoole/fifomu v0.2.0 // indirect
 	github.com/neilotoole/streamcache v0.4.0 // indirect
 	github.com/nightlyone/lockfile v1.0.0 // indirect
+	github.com/pb33f/ordered-map/v2 v2.3.1 // indirect
 	github.com/samber/lo v1.53.0 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect
 	github.com/soniakeys/quant v1.0.0 // indirect

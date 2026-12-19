@@ -45,6 +45,10 @@ Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay 
 
 ### Command output schemas
 
+A normal build includes `--jsonschema`. Run `dist/sq inspect --jsonschema` after
+`make build` to see the schema derived from your current types and field comments.
+The following targets maintain the separately published files.
+
 Run `make jsonschemer` to build the standalone tool at `dist/jsonschemer`.
 Run `make jsonschema` after changes to command output, metadata types or their comments.
 This also runs as part of `make gen`. Check the result with `make jsonschema-check`.

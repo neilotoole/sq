@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	baseURL      = "https://sq.io/jsonschema/"
 	catalogFile  = "schemacatalog.json"
 	revisionFile = "REVISION"
 	manifestFile = "revisions.json"

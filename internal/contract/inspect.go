@@ -1,4 +1,4 @@
-package main
+package contract
 
 import (
 	"encoding/json"
@@ -21,17 +21,6 @@ type catalogListing struct {
 type schemaListing struct {
 	metadata.Schema
 	Active bool `json:"active,omitempty" jsonschema_description:"True for the current schema."`
-}
-
-func inspectEntries() []entryPoint {
-	return []entryPoint{
-		{"inspect--catalogs", "sq inspect @src --catalogs --json", "Catalogs available to a source.", []catalogListing{}},
-		{"inspect--dbprops", "sq inspect @src --dbprops --json", "Driver-specific database properties.", map[string]any{}},
-		{"inspect--overview", "sq inspect @src --overview --json", "Source metadata without tables.", metadata.Source{}},
-		{"inspect--schemata", "sq inspect @src --schemata --json", "Schemas in the active catalog.", []schemaListing{}},
-		{"inspect--source", "sq inspect @src --json", "Source metadata including tables and views.", metadata.Source{}},
-		{"inspect--table", "sq inspect @src.table --json", "Table or view metadata.", metadata.Table{}},
-	}
 }
 
 func serializedKinds() ([]any, error) {
