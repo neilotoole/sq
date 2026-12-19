@@ -1,15 +1,88 @@
-# JSON Schemas for `sq`
+# JSON Schemas for `sq` command output
 
-Read `REVISION` to identify this collection. Each entry in `schemacatalog.json` points to
-a standalone JSON Schema Draft 2020-12 document. Use the path starting at `cmd/` to
-find the corresponding file here. References resolve inside each file.
+This directory contains [JSON Schemas](https://json-schema.org/overview/what-is-jsonschema)
+for the JSON output of [`sq`](https://sq.io/) commands. Use them to see which fields a
+command returns, write a script that reads those fields, or check the output your script
+receives after an upgrade.
 
-Run `sq driver ls --json -M` and validate stdout against `cmd/driver/ls.schema.json`.
-For `sq inspect @src.table --json -M`, choose `cmd/inspect--table.schema.json`.
-For `sq inspect @src --json -M`, choose `cmd/inspect--source.schema.json`.
-The overview, dbprops, catalogs and schemata modes use their flag names after
-`inspect--`. Check the exit status before validating output.
+A JSON Schema is a JSON document that describes the shape of other JSON documents.
+It can specify which fields are required, what types their values have, and which values
+are allowed. A **validator** reads the schema and reports where a document breaks those rules.
 
-Use the revision reported by `sq version --json` for the installed binary. Verify
-the downloaded `sq-jsonschema.tar` against the release's `checksums.txt`. The
-development collection can change between builds.
+For example, when you run `sq inspect @sales.orders --json`, `sq` describes the `orders`
+table in the `@sales` database. The [table schema](cmd/inspect--table.schema.json)
+describes the JSON that `sq` prints. It tells you that `columns` is always an array,
+even when empty, and that `comment` may be absent.
+
+## Match the schemas to your version of `sq`
+
+Run `sq version --verbose` and compare **Schema revision** with the contents of
+[`REVISION`](REVISION). For scripts, `sq version --json` provides the same information
+in `jsonschema.revision` and the catalog URL in `jsonschema.catalog`.
+
+Several releases of `sq` can share a schema revision. Published revisions such as `rev1`
+are immutable, so you can pin a revision in a script. A `dev` collection can change
+between builds. For a development build, use the files from the same checkout.
+
+To get a matching copy, download `sq-jsonschema.tar` and `checksums.txt` from the
+[`sq` release](https://github.com/neilotoole/sq/releases) you installed. Compare the
+archive's SHA-256 digest with its entry in `checksums.txt` before extracting it.
+The archive expands into `sq-jsonschema/`.
+
+## Choose a schema
+
+Find your command in [`schemacatalog.json`](schemacatalog.json). Each entry pairs a
+command with its schema URL. For a local copy, follow the part of the URL starting
+with `cmd/` from this directory. Here are a few examples.
+
+| Command                               | Schema file                                     |
+| ------------------------------------- | ----------------------------------------------- |
+| `sq driver ls --json`                 | [`cmd/driver/ls.schema.json`][drivers]          |
+| `sq inspect @sales --json`            | [`cmd/inspect--source.schema.json`][source]     |
+| `sq inspect @sales.orders --json`     | [`cmd/inspect--table.schema.json`][table]       |
+| `sq inspect @sales --overview --json` | [`cmd/inspect--overview.schema.json`][overview] |
+
+Here `@sales` stands for a source handle and `orders` for a table or view. The catalog
+also lists the other `inspect` modes. Each schema includes all the definitions it
+references, so you can validate offline with just the file you need.
+
+## Read a schema
+
+Open the [table schema](cmd/inspect--table.schema.json) to see what your script can
+expect from `sq inspect @sales.orders --json`.
+
+- `properties` describes each field. The `required` list tells you which fields must
+  be present. For a table, those are `name`, `row_count` and `columns`.
+- Under `properties`, find `columns`. Its `items` rule applies to every element of the
+  array. The reference `"$ref": "#/$defs/Column"` points to the `Column` definition
+  under `$defs` in the same file.
+- Inside `Column`, `name` is a required string. To extract the column names from
+  the output, use `jq -r '.columns[].name'`.
+
+For more on these keywords, see the
+[JSON Schema tutorial](https://json-schema.org/learn/getting-started-step-by-step).
+
+## Validate command output
+
+Use a [validator](https://json-schema.org/tools) that supports
+[JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
+This example uses the [Sourcemeta JSON Schema CLI](https://github.com/sourcemeta/jsonschema)
+and requires no configured data source. Run it in Bash from the directory containing
+this README.
+
+```bash
+set -o pipefail
+sq driver ls --json -M | jsonschema validate cmd/driver/ls.schema.json -
+```
+
+`-M` disables terminal colors. The final `-` tells the validator to read standard input.
+With `pipefail`, either a failed `sq` command or a validation error makes the pipeline fail.
+
+If validation fails, check the command's exit status, the schema revision and the
+output mode. These schemas cover successful JSON output. Keep diagnostics on standard
+error separate from the JSON you validate.
+
+[drivers]: cmd/driver/ls.schema.json
+[source]: cmd/inspect--source.schema.json
+[table]: cmd/inspect--table.schema.json
+[overview]: cmd/inspect--overview.schema.json
