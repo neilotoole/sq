@@ -23,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/timez"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 var OptShellCompletionTimeout = options.NewDuration(
@@ -64,6 +65,7 @@ type completionFunc func(cmd *cobra.Command, args []string, toComplete string) (
 
 var (
 	_ completionFunc = completeDriverType
+	_ completionFunc = completeIngestDriverType
 	_ completionFunc = completeSLQ
 	_ completionFunc = (*handleTableCompleter)(nil).complete
 )
@@ -260,6 +262,28 @@ func completeDriverType(cmd *cobra.Command, _ []string, _ string) ([]string, cob
 	}
 
 	return types, cobra.ShellCompDirectiveNoFileComp
+}
+
+// completeIngestDriverType is a completionFunc that suggests the drivers
+// that can read piped input, for --ingest.driver: the document drivers, and
+// SQLite and DuckDB, whose database file can be piped in. A client/server
+// driver can't, and offering one led to an error that didn't say why. See
+// readsStdin and #1709.
+func completeIngestDriverType(cmd *cobra.Command, args []string, toComplete string) ([]string,
+	cobra.ShellCompDirective,
+) {
+	types, directive := completeDriverType(cmd, args, toComplete)
+	if directive == cobra.ShellCompDirectiveError {
+		return types, directive
+	}
+	ru := getRun(cmd)
+	stdinTypes := make([]string, 0, len(types))
+	for _, typ := range types {
+		if readsStdin(ru.DriverRegistry, drivertype.Type(typ)) {
+			stdinTypes = append(stdinTypes, typ)
+		}
+	}
+	return stdinTypes, directive
 }
 
 // completeOptKey is a completionFunc that completes keys for options.Opt.

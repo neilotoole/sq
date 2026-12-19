@@ -1093,3 +1093,36 @@ func TestCompleteOptValue_tinyint1As(t *testing.T) {
 		require.Equal(t, mysql.Tinyint1AsValues(), got.values, args)
 	}
 }
+
+// TestCompleteFlagIngestDriver verifies that --ingest.driver completion
+// offers only the drivers that can read piped input: the document drivers,
+// and SQLite and DuckDB. A client/server driver, such as postgres, can't.
+// See #1709.
+func TestCompleteFlagIngestDriver(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"--ingest.driver", ""},
+		{"sql", "--ingest.driver", ""},
+		{"inspect", "--ingest.driver", ""},
+	} {
+		t.Run(strings.Join(args[:len(args)-1], "_"), func(t *testing.T) {
+			t.Parallel()
+
+			got := testComplete(t, nil, args...)
+			require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+			for _, want := range []drivertype.Type{
+				drivertype.SQLite, drivertype.DuckDB, drivertype.CSV, drivertype.TSV,
+				drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
+			} {
+				require.Contains(t, got.values, string(want))
+			}
+			for _, notWant := range []drivertype.Type{
+				drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse,
+				drivertype.Oracle, drivertype.Rqlite, drivertype.Databricks,
+			} {
+				require.NotContains(t, got.values, string(notWant))
+			}
+		})
+	}
+}
