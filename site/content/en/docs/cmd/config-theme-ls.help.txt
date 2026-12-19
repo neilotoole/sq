@@ -1,0 +1,45 @@
+List the built-in and user color themes. The active theme is marked.
+
+Output columns:
+  NAME         The theme name. The active theme is marked with "*".
+  SOURCE       "built-in", or the user theme file's path.
+  BACKGROUNDS  The backgrounds the theme has colors for: "both", "any"
+               (colors for any background), "dark only" or "light only".
+               A theme for one background always uses that background.
+  COLORS       The colors the theme needs: "any", "256", or "256
+               (truecolor for full fidelity)". On a terminal with fewer
+               colors, the default theme is used instead.
+
+With --verbose, the terminal's detected background and color depth are
+also printed.
+
+Usage:
+  sq config theme ls
+
+Aliases:
+  ls, list
+
+Flags:
+  -t, --text[=true|false]        Output text
+  -h, --header[=true|false]      Print header row (default true)
+  -H, --no-header[=true|false]   Don't print header row
+  -j, --json[=true|false]        Output JSON
+  -y, --yaml[=true|false]        Output YAML
+      --help[=true|false]        help for ls
+
+Global Flags:
+      --config string              Load config from here
+      --debug.pprof string         pprof profiling mode (default "off")
+      --error.format string        Error output format (default "text")
+  -E, --error.stack[=true|false]   Print error stack trace to stderr
+      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
+      --log[=true|false]           Enable logging
+      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format string          Log output format (text or json) (default "text")
+      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
+  -M, --monochrome[=true|false]    Don't print color output
+      --no-progress[=true|false]   Don't show progress bar
+      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
+      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
+  -v, --verbose[=true|false]       Print verbose output

@@ -369,6 +369,18 @@ See [Output modifiers: monochrome and environment variables](/docs/output#no_col
 for how `--monochrome` interacts with `NO_COLOR`, `FORCE_COLOR`, and terminal
 detection.
 
+### `theme`
+
+{{< readfile file="../cmd/options/theme.help.txt" code="true" lang="text" >}}
+
+See [Themes](/docs/themes).
+
+### `theme.background`
+
+{{< readfile file="../cmd/options/theme.background.help.txt" code="true" lang="text" >}}
+
+See [Themes: dark and light backgrounds](/docs/themes#dark-and-light-backgrounds).
+
 ### `verbose`
 
 {{< readfile file="../cmd/options/verbose.help.txt" code="true" lang="text" >}}

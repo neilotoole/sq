@@ -1,0 +1,10 @@
+Usage:
+  sq config set theme default
+
+Color theme for output. A theme is a built-in theme, or a user theme file
+<config dir>/themes/<name>.yml. A user theme with the same name as a built-in
+theme takes precedence. Use "sq config theme ls" to list themes, and
+"sq config theme show" to see a theme's colors.
+
+  theme: default
+  theme: high-contrast

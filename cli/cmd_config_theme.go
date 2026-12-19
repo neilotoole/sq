@@ -314,8 +314,9 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 	if OptVerbose.Get(o) {
 		keys = theme.AllKeys()
 	} else {
-		for _, f := range th.Chain() {
-			if f.Builtin && f.Name == theme.DefaultName {
+		for i, f := range th.Chain() {
+			if i > 0 && f.Builtin && f.Name == theme.DefaultName {
+				// default's keys are listed only when showing default.
 				continue
 			}
 			for _, k := range f.Keys() {

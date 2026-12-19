@@ -80,6 +80,8 @@ Use `--monochrome` (`-M`) flag to output without color. Or set via [config](/doc
 
 ![sq query -M](sq_query_monochrome.png)
 
+To change the colors themselves, choose a [theme](/docs/themes).
+
 ### NO_COLOR and FORCE_COLOR
 
 When stdout or stderr is not a terminal, `sq` normally omits ANSI color. Two

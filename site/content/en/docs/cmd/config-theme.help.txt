@@ -1,0 +1,57 @@
+List, inspect and select color themes.
+
+A theme sets the colors and text attributes of sq's output. sq ships with
+built-in themes. To add your own, create <config dir>/themes/<name>.yml; a
+user theme with the same name as a built-in theme takes precedence.
+
+The active theme is set by the "theme" option, or for one command by the
+--theme flag. Whether a theme's dark or light colors are used depends on the
+terminal's background, which sq detects unless the "theme.background" option
+is "dark" or "light".
+
+Usage:
+  sq config theme
+  sq config theme [command]
+
+Examples:
+  # List themes
+  $ sq config theme ls
+
+  # Use the high-contrast theme
+  $ sq config theme set high-contrast
+
+  # Show the active theme's colors
+  $ sq config theme show
+
+  # Show a theme's colors for a light background
+  $ sq config theme show nord --background light
+
+  # Use a theme for one command
+  $ sq --theme high-contrast inspect @sakila
+
+Available Commands:
+  ls          List color themes
+  set         Set the color theme
+  show        Show a color theme
+
+Flags:
+      --help[=true|false]   help for theme
+
+Global Flags:
+      --config string              Load config from here
+      --debug.pprof string         pprof profiling mode (default "off")
+      --error.format string        Error output format (default "text")
+  -E, --error.stack[=true|false]   Print error stack trace to stderr
+      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
+      --log[=true|false]           Enable logging
+      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format string          Log output format (text or json) (default "text")
+      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
+  -M, --monochrome[=true|false]    Don't print color output
+      --no-progress[=true|false]   Don't show progress bar
+      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
+      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
+  -v, --verbose[=true|false]       Print verbose output
+
+Use "sq config theme [command] --help" for more information about a command.
