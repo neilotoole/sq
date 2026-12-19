@@ -33,3 +33,10 @@ func exampleCSVDriver() driver.Metadata {
 		Monotable:   true,
 	}
 }
+
+func exampleDriverProperties() propertyExamples {
+	return propertyExamples{
+		"type":         {"postgres", "sqlite3", "csv"},
+		"default_port": {5432, 0},
+	}
+}

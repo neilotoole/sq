@@ -37,10 +37,7 @@ func (c Contract) Path() string {
 func All() []Contract {
 	drv := modelOf[driver.Metadata]("Driver", "A database or document driver available to sq.").
 		withExamples(exampleCSVDriver()).
-		withPropertyExamples(propertyExamples{
-			"type":         {"postgres", "sqlite3", "csv"},
-			"default_port": {5432, 0},
-		})
+		withPropertyExamples(exampleDriverProperties())
 	driverList := rootOf[[]driver.Metadata](drv).withMetadataExample(exampleDriverList)
 	return append([]Contract{
 		{"driver ls", "", "sq driver ls --json", "Drivers available to sq.", driverList},
@@ -78,11 +75,7 @@ func modelOf[T any](name, description string, children ...model) model {
 func inspectContracts() []Contract {
 	column := modelOf[metadata.Column]("Column", "A column of a table or view.").
 		withExamples(exampleColumn()).
-		withPropertyExamples(propertyExamples{
-			"base_type":     {"int4", "varchar", "numeric"},
-			"column_type":   {"integer", "character varying", "numeric"},
-			"default_value": {"now()", "nextval('actor_actor_id_seq'::regclass)"},
-		})
+		withPropertyExamples(exampleColumnProperties())
 	foreignKey := modelOf[metadata.ForeignKey]("ForeignKey",
 		"A foreign key constraint that may reference the same table or another table.").
 		withExamples(exampleForeignKey())
@@ -94,14 +87,8 @@ func inspectContracts() []Contract {
 		modelOf[metadata.UniqueConstraint]("UniqueConstraint",
 			"A UNIQUE constraint on a table. Primary keys are reported separately."),
 		modelOf[metadata.FKGroup]("ForeignKeyGroup", "The outgoing and incoming foreign keys of a table.", foreignKey)).
-		withPropertyExamples(propertyExamples{
-			"name_fq":       {"sakila.public.actor"},
-			"table_type_db": {"BASE TABLE", "VIEW"},
-		})
-	sourceProperties := propertyExamples{
-		"handle":  {"@sakila/pg"},
-		"name_fq": {"sakila.public"},
-	}
+		withPropertyExamples(exampleTableProperties())
+	sourceProperties := exampleSourceProperties()
 	catalogs := rootOf[[]catalogListing](
 		modelOf[catalogListing]("Catalog", "A database catalog available on the source."),
 	).withMetadataExample(exampleCatalogs)

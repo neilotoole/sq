@@ -65,8 +65,22 @@ func exampleOverview(w output.MetadataWriter) error {
 	return w.SourceMetadata(sakilaSource(), false)
 }
 
+func exampleSourceProperties() propertyExamples {
+	return propertyExamples{
+		"handle":  {"@sakila/pg"},
+		"name_fq": {"sakila.public"},
+	}
+}
+
 func exampleTable(w output.MetadataWriter) error {
 	return w.TableMetadata(sakilaActor())
+}
+
+func exampleTableProperties() propertyExamples {
+	return propertyExamples{
+		"name_fq":       {"sakila.public.actor"},
+		"table_type_db": {"BASE TABLE", "VIEW"},
+	}
 }
 
 func exampleCatalogs(w output.MetadataWriter) error {
@@ -92,6 +106,14 @@ func exampleColumn() metadata.Column {
 	return metadata.Column{
 		Name: "rental_rate", Position: 8, Kind: kind.Decimal,
 		BaseType: "numeric", ColumnType: "numeric", DefaultValue: "4.99",
+	}
+}
+
+func exampleColumnProperties() propertyExamples {
+	return propertyExamples{
+		"base_type":     {"int4", "varchar", "numeric"},
+		"column_type":   {"integer", "character varying", "numeric"},
+		"default_value": {"now()", "nextval('actor_actor_id_seq'::regclass)"},
 	}
 }
 
