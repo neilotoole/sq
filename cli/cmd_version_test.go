@@ -76,6 +76,7 @@ func TestCmdVersion(t *testing.T) {
 	require.NoError(t, err)
 	text = tr.Out.String()
 	checkStringsFn(text)
+	require.Regexp(t, `(?ms)^version:.*^latest_version:.*^jsonschema:.*^host:`, text)
 
 	m = map[string]any{}
 	err = ioz.UnmarshallYAML(tr.Out.Bytes(), &m)
