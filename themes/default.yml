@@ -95,7 +95,7 @@ light:
     bool: { fg: magenta } # was yellow
     datetime: { fg: magenta, attrs: [italic] } # was green faint
     duration: { fg: magenta, attrs: [italic] } # was green faint
-    active: { fg: blue, attrs: [bold, underline] } # was green bold
+    active: { fg: blue, attrs: [bold] } # was green bold
     location: {} # was green
     name: {} # was green
     tag: { fg: magenta } # was yellow

@@ -52,7 +52,7 @@ light:
     datetime: { fg: magenta, attrs: [italic] }
     duration: { fg: magenta, attrs: [italic] }
     handle: { fg: blue }
-    active: { attrs: [bold, underline] }
+    active: { fg: blue, attrs: [bold] }
     location: {}
     name: {}
     tag: { fg: magenta }
