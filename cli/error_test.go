@@ -271,6 +271,8 @@ func TestHumanizeError_CanceledPartialWrite(t *testing.T) {
 	}
 	wrap := func(err error) error { return errz.Wrap(err, "insert @dbx.actor failed") }
 	srcErr := errz.New("query failed: division by zero")
+	humanSrcErr := errz.WithHuman(errz.New("tried all peers unsuccessfully: dial tcp: refused"),
+		"@rq: no node answered (see docs)")
 
 	testCases := []struct {
 		name string
@@ -301,8 +303,28 @@ func TestHumanizeError_CanceledPartialWrite(t *testing.T) {
 				"insert into actor: 0 rows written: context canceled",
 		},
 		{
+			// A human-readable source error used to replace the whole
+			// message, row counts included (#1858).
+			name: "human_source_error_keeps_counts",
+			err:  wrap(errz.Combine(humanSrcErr, partial(3, 0, false))),
+			want: "insert into actor: 3 rows written: @rq: no node answered (see docs)",
+		},
+		{
+			name: "human_source_error_keeps_unconfirmed_batch",
+			err:  wrap(errz.Combine(humanSrcErr, partial(0, 2, false))),
+			want: "insert into actor: 0 rows written; 2 rows in an unconfirmed batch: " +
+				"@rq: no node answered (see docs)",
+		},
+		{
 			name: "nothing_written",
 			err:  wrap(partial(0, 0, false)),
+			want: "canceled",
+		},
+		{
+			// A plain cancel still prints as "canceled", whatever else
+			// the chain holds.
+			name: "human_source_error_plain_cancel",
+			err:  wrap(errz.Combine(humanSrcErr, errz.Err(context.Canceled))),
 			want: "canceled",
 		},
 		{

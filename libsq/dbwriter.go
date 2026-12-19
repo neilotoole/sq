@@ -572,8 +572,18 @@ type PartialWriteError struct {
 	MayHaveCreated bool
 }
 
-// Error implements error.
+// Error implements error. It's the Report, followed by the Cause.
 func (e *PartialWriteError) Error() string {
+	if e.Cause == nil {
+		return e.Report()
+	}
+	return e.Report() + ": " + e.Cause.Error()
+}
+
+// Report returns what the write did, without its cause: "insert into
+// <table>: N rows written", and the unconfirmed batch and the table's
+// possible creation, when there are any.
+func (e *PartialWriteError) Report() string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "insert into %s: %s written", e.Table, rowsPhrase(e.Written))
 	if e.Unconfirmed > 0 {
@@ -581,10 +591,6 @@ func (e *PartialWriteError) Error() string {
 	}
 	if e.MayHaveCreated {
 		sb.WriteString("; the table may have been created by this command")
-	}
-	if e.Cause != nil {
-		sb.WriteString(": ")
-		sb.WriteString(e.Cause.Error())
 	}
 	return sb.String()
 }
