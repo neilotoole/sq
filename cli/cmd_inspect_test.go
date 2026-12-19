@@ -1075,7 +1075,19 @@ func TestCmdInspect_mode_catalogs(t *testing.T) {
 		handle       string
 		wantCatalogs []catalog
 	}{
-		// Note that SQLite doesn't support catalogs
+		// SQLite has no catalogs; sq reports the "default" placeholder.
+		{
+			handle: sakila.SL3,
+			wantCatalogs: []catalog{
+				{Catalog: "default", Active: active},
+			},
+		},
+		{
+			handle: sakila.RQ,
+			wantCatalogs: []catalog{
+				{Catalog: "default", Active: active},
+			},
+		},
 		{
 			handle: sakila.Pg,
 			wantCatalogs: []catalog{

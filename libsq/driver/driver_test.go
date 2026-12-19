@@ -1405,9 +1405,12 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		wantOK  bool
 		wantErr bool
 	}{
-		{handle: sakila.SL3, catalog: "default", wantErr: true},
-		{handle: sakila.SL3, catalog: "not_exist", wantErr: true},
-		{handle: sakila.SL3, catalog: "", wantErr: true},
+		{handle: sakila.SL3, catalog: "default", wantOK: true},
+		{handle: sakila.SL3, catalog: "not_exist", wantOK: false},
+		{handle: sakila.SL3, catalog: "", wantOK: false},
+		{handle: sakila.RQ, catalog: "default", wantOK: true},
+		{handle: sakila.RQ, catalog: "not_exist", wantOK: false},
+		{handle: sakila.RQ, catalog: "", wantOK: false},
 		{handle: sakila.Pg, catalog: "sakila", wantOK: true},
 		{handle: sakila.Pg, catalog: "postgres", wantOK: true},
 		{handle: sakila.Pg, catalog: "not_exist", wantOK: false},

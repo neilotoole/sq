@@ -172,17 +172,23 @@ func TestSchemaCatalogUnsupported(t *testing.T) {
 	require.Error(t, d.CreateSchema(ctx, nil, "x"))
 	require.Error(t, d.DropSchema(ctx, nil, "x"))
 
-	// Catalogs are unsupported; the trio all report it as an error so a
-	// source configured with a catalog gets an accurate diagnostic.
+	// SQLite has no catalogs: the trio report the "default" placeholder, as
+	// --schemata, source metadata and SLQ catalog() do.
 	exists, err := d.CatalogExists(ctx, nil, "x")
-	require.Error(t, err)
+	require.NoError(t, err)
 	require.False(t, exists)
 
-	_, err = d.CurrentCatalog(ctx, nil)
-	require.Error(t, err)
+	exists, err = d.CatalogExists(ctx, nil, "default")
+	require.NoError(t, err)
+	require.True(t, exists)
 
-	_, err = d.ListCatalogs(ctx, nil)
-	require.Error(t, err)
+	current, err := d.CurrentCatalog(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, "default", current)
+
+	catalogs, err := d.ListCatalogs(ctx, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"default"}, catalogs)
 }
 
 // TestDBTypeForKind_Panic verifies the unknown-kind panic path.

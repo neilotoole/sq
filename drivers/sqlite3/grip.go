@@ -122,7 +122,7 @@ func (g *grip) getSourceMetadata(ctx context.Context, noSchema bool) (*metadata.
 	md.Name = fi.Name()
 	md.FQName = fi.Name() + "." + md.Schema
 	// SQLite doesn't support catalog, but we conventionally set it to "default"
-	md.Catalog = "default"
+	md.Catalog = defaultCatalog
 	md.Location = g.src.Location
 
 	md.DBProperties, err = getDBProperties(ctx, g.db)
