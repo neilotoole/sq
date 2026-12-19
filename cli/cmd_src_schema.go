@@ -41,6 +41,37 @@ func configuredSourceModel() outputschema.Model {
 	return outputschema.ModelOf[source.Source]("Source", "A configured data source.", sourceOptionsModel())
 }
 
+func addContracts() []outputschema.Contract {
+	return []outputschema.Contract{{
+		Title: "sq add ./sakila.db --json", Description: "The newly configured source.",
+		Root: configuredSourceModel().WithExamples(exampleAddedSource()),
+	}}
+}
+
+func moveContracts() []outputschema.Contract {
+	return []outputschema.Contract{
+		{
+			Mode: moveSource, Title: "sq mv @pg @sakila/pg --json",
+			Description: "The source with its new handle after a rename or move.",
+			Root:        configuredSourceModel().WithExamples(exampleConfiguredSource()),
+		},
+		{
+			Mode: moveGroup, Title: "sq mv staging sakila --json",
+			Description: "The renamed group with its sources and subgroups.",
+			Root:        groupModel().WithExamples(exampleMovedGroup()),
+		},
+	}
+}
+
+func removeContracts() []outputschema.Contract {
+	return []outputschema.Contract{{
+		Title:       "sq rm @sakila/pg --json",
+		Description: "The removed sources, including sources in removed groups. An empty result is an empty array.",
+		Root: outputschema.RootOf[[]*source.Source](configuredSourceModel()).
+			WithExamples([]*source.Source{exampleConfiguredSource()}, []*source.Source{}),
+	}}
+}
+
 func srcContracts() []outputschema.Contract {
 	return []outputschema.Contract{{
 		Title: "sq src --json", Description: "The active data source, or null when none is active.", Nullable: true,
@@ -50,12 +81,13 @@ func srcContracts() []outputschema.Contract {
 
 func groupModel() outputschema.Model {
 	return outputschema.RecursiveRoot[source.Group]("Group", "A group with its direct sources and child groups.",
-		configuredSourceModel()).WithExamples(exampleSourceGroup())
+		configuredSourceModel())
 }
 
 func groupContracts() []outputschema.Contract {
 	return []outputschema.Contract{{
-		Title: "sq group --json", Description: "The active group, its sources and its subgroups.", Root: groupModel(),
+		Title: "sq group --json", Description: "The active group, its sources and its subgroups.",
+		Root: groupModel().WithExamples(exampleSourceGroup()),
 	}}
 }
 
@@ -68,7 +100,8 @@ func listContracts() []outputschema.Contract {
 		},
 		{
 			Mode: flag.ListGroup, Title: "sq ls --group --json",
-			Description: "Groups and their sources under the selected group.", Root: groupModel(),
+			Description: "Groups and their sources under the selected group.",
+			Root:        groupModel().WithExamples(exampleSourceGroup()),
 		},
 	}
 }

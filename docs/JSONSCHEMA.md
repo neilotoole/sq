@@ -47,6 +47,26 @@ skips config loading, credential resolution, stdin and source access. The source
 table can be fictitious. A successful lookup says nothing about whether the command
 would succeed against a particular database.
 
+This applies to commands that change the configuration, too. These examples leave
+the configuration untouched, even if the sources and groups exist.
+
+```sh
+sq add ./sakila.db --jsonschema
+sq mv @pg prod --jsonschema
+sq mv staging prod --jsonschema
+sq rm @pg staging --jsonschema
+```
+
+For `mv`, the first argument selects the output. Moving or renaming a handle returns
+a source. Renaming a group returns the destination group tree. The `add` preview checks
+explicit handles and storage flags without probing the location or reading a password.
+
+On success, `sq rm --json` and `sq rm --yaml` list the removed sources regardless of
+verbosity. Removing one source yields a one-element array. Removing the root group
+of an empty collection yields `[]`. Earlier builds could produce no output, so
+scripts that checked for empty stdout should check the array length instead.
+Plain text remains silent unless verbose output is enabled.
+
 The CLI generates the schema on demand. `--json` is optional. Other output formats
 and `--output` are incompatible with `--jsonschema`. By default, the schema uses the
 same indentation as the published file. Use `--compact` (`-c`) to print it on one line.

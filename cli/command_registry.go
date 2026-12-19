@@ -75,8 +75,6 @@ func (s commandRegistry) commandArguments(cmd *cobra.Command) []helpArgument {
 		args = []helpArgument{arg("handle", "Source handle.", true)}
 	case "group", "ls":
 		args = []helpArgument{arg("group", "Group path. Use / for the root group.", false)}
-	case "mv":
-		args = []helpArgument{arg("old", "Existing handle or group.", true), arg("new", "New handle or group.", true)}
 	case "diff":
 		args = []helpArgument{arg("left", "First source or table.", true), arg("right", "Second source or table.", true)}
 	case "ping", "rm":

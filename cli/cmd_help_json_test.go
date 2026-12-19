@@ -35,7 +35,8 @@ func TestJSONSchemaHelp(t *testing.T) {
 		Subcommands []string
 		Flags       map[string]flagInfo
 		Modes       map[string]struct {
-			URL string `json:"jsonschema"`
+			URL      string `json:"jsonschema"`
+			Argument string
 		}
 	}
 	read := func(args ...string) map[string]command {
@@ -79,6 +80,12 @@ func TestJSONSchemaHelp(t *testing.T) {
 	require.Equal(t, []string{"catalogs", "dbprops", "schemata"}, flags["overview"].Conflicts)
 	require.Contains(t, flags["format"].Values, "json")
 	require.Len(t, all["inspect"].Modes, 6)
+	require.Equal(t, []string{"inline", "keyring"}, all["add"].Flags["store"].Values)
+	require.Len(t, all["mv"].Modes, 2)
+	for _, name := range []string{"source", "group"} {
+		require.Equal(t, name, all["mv"].Modes[name].Argument)
+	}
+	require.Contains(t, all["rm"].Modes, "default")
 	contracts, err := cli.OutputContracts()
 	require.NoError(t, err)
 	for _, c := range contracts {

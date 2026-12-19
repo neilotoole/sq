@@ -39,6 +39,7 @@ func TestJSONSchemaDiscovery(t *testing.T) {
 		require.NotContains(t, warnings.String(), "unused JSON Schema definition", c.Path())
 	}
 	require.Equal(t, []string{
+		"cmd/add/add.schema.json",
 		"cmd/cache/cache-location.schema.json",
 		"cmd/cache/cache-stat.schema.json",
 		"cmd/config/config-location.schema.json",
@@ -53,6 +54,9 @@ func TestJSONSchemaDiscovery(t *testing.T) {
 		"cmd/inspect/inspect--table.schema.json",
 		"cmd/ls/ls--group.schema.json",
 		"cmd/ls/ls.schema.json",
+		"cmd/mv/mv--group.schema.json",
+		"cmd/mv/mv--source.schema.json",
+		"cmd/rm/rm.schema.json",
 		"cmd/src/src.schema.json",
 		"cmd/version/version.schema.json",
 	}, paths)

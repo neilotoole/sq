@@ -124,7 +124,16 @@ func TestSourceSchema(t *testing.T) {
 	} {
 		checkInstance(t, check, filepath.Join(dir, "cmd/src/src.schema.json"), []byte(prefix+tc.value+"}"), tc.valid)
 	}
-	for _, path := range []string{"cmd/group/group.schema.json", "cmd/ls/ls--group.schema.json"} {
+	for _, path := range []string{"cmd/add/add.schema.json", "cmd/mv/mv--source.schema.json"} {
+		checkInstance(t, check, filepath.Join(dir, path), []byte("null"), false)
+	}
+	rm := filepath.Join(dir, "cmd/rm/rm.schema.json")
+	for _, bad := range []string{"null", "{}", "[null]", `[{"handle":"@missing_fields"}]`} {
+		checkInstance(t, check, rm, []byte(bad), false)
+	}
+	for _, path := range []string{
+		"cmd/group/group.schema.json", "cmd/ls/ls--group.schema.json", "cmd/mv/mv--group.schema.json",
+	} {
 		checkInstance(t, check, filepath.Join(dir, path),
 			[]byte(`{"name":"/","active":true,"groups":[{"name":"bad"}]}`), false)
 	}

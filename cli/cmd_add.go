@@ -33,11 +33,11 @@ import (
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
-func newSrcAddCmd() *cobra.Command {
+func newSrcAddCmd(registry commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "add [--handle @HANDLE] LOCATION",
 		RunE:              execSrcAdd,
-		Args:              cobra.ExactArgs(1),
+		Args:              cobra.MatchAll(cobra.ExactArgs(1), validateAddArgs),
 		ValidArgsFunction: completeAddLocation,
 		Example: `
 When adding a data source, LOCATION is the only required arg.
@@ -188,8 +188,7 @@ More examples:
 	cmd.Flags().StringP(flag.Handle, flag.HandleShort, "", flag.HandleUsage)
 	cmd.Flags().BoolP(flag.PasswordPrompt, flag.PasswordPromptShort, false, flag.PasswordPromptUsage)
 	cmd.Flags().String(flag.AddStore, "", flag.AddStoreUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.AddStore,
-		completeStrings(flag.AddStoreInline, flag.AddStoreKeyring)))
+	setFlagSupportedValues(cmd, flag.AddStore, flag.AddStoreInline, flag.AddStoreKeyring)
 	cmd.Flags().Bool(flag.SkipVerify, false, flag.SkipVerifyUsage)
 	cmd.Flags().BoolP(flag.AddActive, flag.AddActiveShort, false, flag.AddActiveUsage)
 
@@ -198,7 +197,52 @@ More examples:
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Flag().Name, completeStrings(csv.NamedDelims()...)))
 
+	registry.add(cmd, addContracts, nil)
 	return cmd
+}
+
+// validateAddArgs also runs for --jsonschema. Inspect only the supplied
+// arguments here, before probing files, inferring drivers or reading secrets.
+func validateAddArgs(cmd *cobra.Command, args []string) error {
+	if cmdFlagChanged(cmd, flag.Handle) {
+		handle, _ := cmd.Flags().GetString(flag.Handle)
+		if err := validateAddHandle(handle); err != nil {
+			return err
+		}
+	}
+	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
+	if loc == "" {
+		return errz.New("empty source location")
+	}
+	refs, err := secret.ExtractRefs(loc)
+	if err != nil {
+		return errz.Wrap(err, "parse placeholders in location")
+	}
+	if !cmdFlagChanged(cmd, flag.AddStore) {
+		return nil
+	}
+	if len(refs) > 0 {
+		return errz.Errorf("--%s is not supported when the location is a ${...} placeholder", flag.AddStore)
+	}
+	store, err := resolveSecretStore(cmd, nil)
+	if err != nil {
+		return err
+	}
+	if store == flag.AddStoreKeyring {
+		return validateKeyringLocation(loc, cmdFlagIsSetTrue(cmd, flag.PasswordPrompt))
+	}
+	return nil
+}
+
+func validateAddHandle(handle string) error {
+	if err := source.ValidHandle(handle); err != nil {
+		return err
+	}
+
+	if stringz.InSlice(source.ReservedHandles(), handle) {
+		return errz.Errorf("handle reserved for system use: %s", handle)
+	}
+	return nil
 }
 
 func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
@@ -239,40 +283,22 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		if err != nil {
 			return errz.Wrap(err, "unable to suggest a handle: use --handle flag")
 		}
-	}
-
-	if err = source.ValidHandle(handle); err != nil {
-		return err
-	}
-
-	if stringz.InSlice(source.ReservedHandles(), handle) {
-		return errz.Errorf("handle reserved for system use: %s", handle)
+		if err = validateAddHandle(handle); err != nil {
+			return err
+		}
 	}
 
 	if cfg.Collection.IsExistingSource(handle) {
 		return errz.Errorf("source handle already exists: %s", handle)
 	}
 
-	// A placeholder Location (e.g. "${env:DSN}" or "${op://...}") points
-	// at an external store. sq does not own the value: --store (which
-	// selects where sq writes the secret) is meaningless here. Reject
-	// early with a clear message.
-	//
-	// Detect placeholders via ExtractRefs rather than a "${"-substring
-	// scan so that a literal "${" in the URL (e.g. an escaped
-	// "$${env:X}" or a password containing "${") does not flip the
-	// branch. ExtractRefs returns an error for malformed placeholders;
-	// surface that immediately rather than letting downstream resolve
-	// produce a less-clear parse error.
+	// Inspect the normalized location before applying driver-specific changes.
 	refs, err := secret.ExtractRefs(loc)
 	if err != nil {
-		return errz.Wrapf(err, "parse placeholders in location")
+		return errz.Wrap(err, "parse placeholders in location")
 	}
 	hasPlaceholder := len(refs) > 0
 	if hasPlaceholder {
-		if cmdFlagChanged(cmd, flag.AddStore) {
-			return errz.Errorf("--%s is not supported when the location is a ${...} placeholder", flag.AddStore)
-		}
 		// Resolve relative ${file:...} paths against the current working
 		// directory. The file resolver itself only accepts absolute paths
 		// (or ~/...) — but at add time we know where the user is and can
@@ -677,6 +703,21 @@ func driverTypeFromResolved(
 	return ru.Files.DetectType(ctx, handle, resolved)
 }
 
+// A preview can check for a password flag without reading the password.
+func validateKeyringLocation(loc string, hasPassword bool) error {
+	if !isURLLocation(loc) {
+		return errz.Errorf("--%s %s requires a URL location (got %q)",
+			flag.AddStore, flag.AddStoreKeyring, location.Redact(loc))
+	}
+	if !hasPassword && !urlHasPassword(loc) {
+		return errz.Errorf(
+			"--%s %s requires a password: embed it in the URL or pass --%s",
+			flag.AddStore, flag.AddStoreKeyring, flag.PasswordPrompt,
+		)
+	}
+	return nil
+}
+
 // applyKeyring writes the resolved DSN to the OS keyring at a fresh
 // opaque ID and returns "${keyring:<id>}" as the new Location.
 //
@@ -701,15 +742,8 @@ func driverTypeFromResolved(
 // the entry behind would orphan it. On error, mintedID is "" and the
 // caller has nothing to clean up.
 func applyKeyring(ctx context.Context, _ *run.Run, loc string, passwd []byte) (newLoc, mintedID string, err error) {
-	if !isURLLocation(loc) {
-		return loc, "", errz.Errorf("--%s %s requires a URL location (got %q)",
-			flag.AddStore, flag.AddStoreKeyring, location.Redact(loc))
-	}
-	if len(passwd) == 0 && !urlHasPassword(loc) {
-		return loc, "", errz.Errorf(
-			"--%s %s requires a password: embed it in the URL or pass --%s",
-			flag.AddStore, flag.AddStoreKeyring, flag.PasswordPrompt,
-		)
+	if err = validateKeyringLocation(loc, len(passwd) > 0); err != nil {
+		return loc, "", err
 	}
 
 	// The typed loc is a placeholder template ('$$' means a literal

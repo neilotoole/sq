@@ -5,7 +5,18 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
+
+func exampleAddedSource() *source.Source {
+	return &source.Source{Handle: "@sakila", Type: drivertype.SQLite, Location: "sqlite3:///home/alex/sakila.db"}
+}
+
+func exampleMovedGroup() *source.Group {
+	g, err := exampleCollection().Tree("sakila")
+	panicOn(err)
+	return g
+}
 
 func exampleConfiguredSource() *source.Source {
 	pg := sakilaSource()

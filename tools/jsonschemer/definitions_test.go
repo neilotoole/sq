@@ -15,6 +15,10 @@ func TestPublicDefinitions(t *testing.T) {
 	require.NotContains(t, warnings.String(), "unused JSON Schema definition")
 	table := []string{"CheckConstraint", "Column", "ForeignKey", "ForeignKeyGroup", "Index", "Trigger", "UniqueConstraint"}
 	for path, want := range map[string][]string{
+		"add/add":                   {"SourceOptions"},
+		"mv/mv--source":             {"SourceOptions"},
+		"mv/mv--group":              {"Group", "Source", "SourceOptions"},
+		"rm/rm":                     {"Source", "SourceOptions"},
 		"help/help":                 {"Argument", "ArgumentForm", "Command", "Flag", "Mode"},
 		"src/src":                   {"SourceOptions"},
 		"group/group":               {"Group", "Source", "SourceOptions"},

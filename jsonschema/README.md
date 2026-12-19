@@ -45,10 +45,18 @@ with `cmd/` from this directory. Here are a few examples.
 | `sq src --json`                       | [`cmd/src/src.schema.json`](cmd/src/src.schema.json)                 |
 | `sq ls --json`                        | [`cmd/ls/ls.schema.json`](cmd/ls/ls.schema.json)                     |
 | `sq ls --group --json`                | [`cmd/ls/ls--group.schema.json`](cmd/ls/ls--group.schema.json)       |
+| `sq add ./sakila.db --json`           | [`cmd/add/add.schema.json`](cmd/add/add.schema.json)                 |
+| `sq mv @pg prod --json`               | [`cmd/mv/mv--source.schema.json`](cmd/mv/mv--source.schema.json)     |
+| `sq mv staging prod --json`           | [`cmd/mv/mv--group.schema.json`](cmd/mv/mv--group.schema.json)       |
+| `sq rm @pg --json`                    | [`cmd/rm/rm.schema.json`](cmd/rm/rm.schema.json)                     |
 | `sq driver ls --json`                 | [`cmd/driver/driver-ls.schema.json`][drivers]                        |
 | `sq inspect @sales --json`            | [`cmd/inspect/inspect--source.schema.json`][source]                  |
 | `sq inspect @sales.orders --json`     | [`cmd/inspect/inspect--table.schema.json`][table]                    |
 | `sq inspect @sales --overview --json` | [`cmd/inspect/inspect--overview.schema.json`][overview]              |
+
+The `add`, `mv` and `rm` commands above modify your configuration. To see a schema
+without making changes, use `--jsonschema`, for example `sq rm @pg --jsonschema`.
+A successful `sq rm --json` returns an array even for a single source.
 
 Here `@sales` stands for a source handle and `orders` for a table or view. The catalog
 also lists the other `inspect` modes. Each schema includes all the definitions it

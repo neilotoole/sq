@@ -231,12 +231,12 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 
 	addCmd(ru, rootCmd, slqCmd)
 
-	addCmd(ru, rootCmd, newSrcAddCmd())
+	addCmd(ru, rootCmd, newSrcAddCmd(registry))
 	addCmd(ru, rootCmd, newSrcCommand(registry))
 	addCmd(ru, rootCmd, newGroupCommand(registry))
 	addCmd(ru, rootCmd, newListCmd(registry))
-	addCmd(ru, rootCmd, newMoveCmd())
-	addCmd(ru, rootCmd, newRemoveCmd())
+	addCmd(ru, rootCmd, newMoveCmd(registry))
+	addCmd(ru, rootCmd, newRemoveCmd(registry))
 
 	addCmd(ru, rootCmd, newInspectCmd(registry))
 	addCmd(ru, rootCmd, newPingCmd())

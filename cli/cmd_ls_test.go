@@ -427,9 +427,8 @@ func TestExpand_PerCommandWiring(t *testing.T) {
 		// persisted (TestRun.Add saves), not just added in-memory.
 		tr := testrun.New(t.Context(), t, nil).Add(*makeSrc())
 
-		// rm's --json output for removed sources is verbose-gated.
-		require.NoError(t, tr.Exec("rm", "@h", "--json", "-v", "--expand"),
-			"sq rm --json -v --expand must succeed")
+		require.NoError(t, tr.Exec("rm", "@h", "--json", "--expand"),
+			"sq rm --json --expand must succeed")
 		out := tr.OutString()
 		require.Contains(t, out, "postgres://alice:"+redactedPass+"@db.example.com/sakila",
 			"sq rm --json --expand must show the resolved, redacted DSN")

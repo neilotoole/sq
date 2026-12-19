@@ -73,6 +73,23 @@ func TestJSONSchema(t *testing.T) {
 			})
 		}
 	})
+	t.Run("source-management", func(t *testing.T) {
+		tr := testrun.New(t.Context(), t, nil).Hush()
+		run := func(schema string, args ...string) {
+			t.Helper()
+			args = append(args, "-jM")
+			require.NoError(t, tr.Exec(args...))
+			v.validate(t, schema, tr.Out.Bytes())
+			tr.Reset()
+		}
+		run("add/add", "add", "--handle", "@old", "--driver", "sqlite3", "--skip-verify",
+			filepath.Join(t.TempDir(), "sample.db"))
+		run("mv/mv--source", "mv", "@old", "@new")
+		run("mv/mv--source", "mv", "@new", "staging")
+		run("mv/mv--group", "mv", "staging", "prod")
+		run("rm/rm", "rm", "prod", "--compact")
+		run("rm/rm", "rm", "/")
+	})
 	t.Run("driver-ls", func(t *testing.T) {
 		for _, opts := range [][]string{nil, {"--verbose"}, {"--compact"}} {
 			tr := testrun.New(context.Background(), t, nil).Hush()

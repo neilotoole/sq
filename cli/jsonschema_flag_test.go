@@ -33,6 +33,16 @@ func TestJSONSchemaFlag(t *testing.T) {
 		path string
 		args string
 	}{
+		{"add/add", "add ./nonexistent.csv --jsonschema"},
+		{"add/add", "add ${env:SQ_MISSING_DSN} --handle @db --jsonschema"},
+		{"add/add", "add --store keyring -p postgres://demo@localhost/db --jsonschema"},
+		{"mv/mv--source", "mv @old @new --jsonschema"},
+		{"mv/mv--source", "mv @old prod --jsonschema"},
+		{"mv/mv--source", "mv @old/db / --jsonschema"},
+		{"mv/mv--group", "mv prod staging --jsonschema"},
+		{"mv/mv--group", "mv prod / --jsonschema"},
+		{"rm/rm", "rm @old staging --jsonschema"},
+		{"rm/rm", "rm / --verbose --jsonschema"},
 		{"driver/driver-ls", "driver ls --jsonschema"},
 		{"cache/cache-location", "cache location --jsonschema"},
 		{"cache/cache-stat", "cache stat --jsonschema"},
@@ -154,6 +164,22 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(config.EnvarConfig, dir)
 	for _, tc := range []struct{ args, message string }{
+		{"add", "accepts 1"},
+		{"add ./demo.db --handle bad", "invalid handle"},
+		{"add ./demo.db --handle @in", "handle reserved"},
+		{"add ./demo.db --store unsupported", "invalid --store"},
+		{"add ./demo.db --store keyring", "requires a URL"},
+		{"add postgres://localhost/db --store keyring", "requires a password"},
+		{"add op://vault/item --store inline", "placeholder"},
+		{"add ${env:BAD", "parse placeholders"},
+		{"mv @one", "accepts 2"},
+		{"mv @bad-name @new", "first arg"},
+		{"mv @old bad-name", "second arg"},
+		{"mv old @new", "cannot move group"},
+		{"mv / new", "cannot rename root group"},
+		{"rm", "requires at least 1"},
+		{"rm @good @bad-name", "invalid arg"},
+		{"rm @old --yaml", "incompatible"},
 		{"inspect invalid", "invalid input"},
 		{"inspect @x.", "invalid input"},
 		{"inspect @x @y", "at most 1"},
@@ -207,6 +233,16 @@ func TestJSONSchemaFlagNoIO(t *testing.T) {
 	var out, stderr bytes.Buffer
 	require.NoError(t, cli.Execute(t.Context(), stdin, &out, &stderr, args))
 	requireSchemaFile(t, "inspect/inspect--source", out.Bytes())
+	// Even add -p must not consume a password, create a file or open a keyring.
+	for _, addArgs := range [][]string{
+		{"add", "--password", "--store", "keyring", "postgres://user@localhost/demo"},
+		{"add", "--driver", "sqlite3", filepath.Join(dir, "new.db")},
+	} {
+		out.Reset()
+		addArgs = append(addArgs, "--config", filepath.Join(dir, "config"), "--jsonschema")
+		require.NoError(t, cli.Execute(t.Context(), stdin, &out, &stderr, addArgs))
+		requireSchemaFile(t, "add/add", out.Bytes())
+	}
 	pos, err := stdin.Seek(0, io.SeekCurrent)
 	require.NoError(t, err)
 	require.Zero(t, pos)
