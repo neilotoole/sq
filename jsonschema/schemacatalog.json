@@ -1,0 +1,11 @@
+{
+  "$schema": "https://www.schemastore.org/schema-catalog.json",
+  "version": 1,
+  "schemas": [
+    {
+      "name": "sq driver ls",
+      "description": "Drivers available to sq.",
+      "url": "https://sq.io/jsonschema/dev/cmd/driver/ls.schema.json"
+    }
+  ]
+}

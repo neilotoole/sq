@@ -351,6 +351,9 @@ linters:
       - legacy
       - std-error-handling
     rules:
+      - path: ^tools/jsonschemer/go\.mod$
+        text: "local replacement are not allowed: github.com/neilotoole/sq$"
+        linters: [gomoddirectives]
       - linters:
           - lll
         source: ^//\s*go:generate\s

@@ -323,7 +323,9 @@ type Metadata struct {
 	// server or network endpoint) SQL driver, such as SQLite or DuckDB. It is
 	// false for external SQL engines that connect over the network, including
 	// rqlite (which is SQLite-backed but reached over HTTP), and for all non-SQL
-	// drivers. An embedded SQL driver is exactly an [IsSQL] driver with no
+	// drivers.
+	//
+	// An embedded SQL driver is exactly an [IsSQL] driver with no
 	// network endpoint.
 	IsEmbeddedSQL bool `json:"is_embedded_sql" yaml:"is_embedded_sql"`
 

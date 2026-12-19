@@ -69,6 +69,7 @@ deps: ## Install dev dependencies: bun packages (dprint, biome) + Go modules.
 	@bun install --frozen-lockfile
 	@# Pre-fetch Go module deps; go build/test would fetch them lazily otherwise.
 	@go mod download
+	@cd tools/jsonschemer && go mod download
 
 .PHONY: init
 init: deps ## One-time clone setup: install deps and activate the git hooks.
@@ -85,6 +86,19 @@ init: deps ## One-time clone setup: install deps and activate the git hooks.
 
 # ---- Code generation, format & lint ---------------------------------------
 
+.PHONY: jsonschema jsonschema-check jsonschemer-test jsonschemer-lint
+jsonschema: ## Regenerate command schemas and catalog.
+	@cd tools/jsonschemer && go run . generate
+
+jsonschema-check: ## Check schema freshness without writing.
+	@cd tools/jsonschemer && go run . check
+
+jsonschemer-test: ## Test the schema tool in its own module.
+	@cd tools/jsonschemer && go test ./...
+
+jsonschemer-lint: ## Check the schema tool and its module.
+	@bash scripts/lint-jsonschemer.sh
+
 .PHONY: gen
 gen: ## Run code generation (go generate + betteralign on generated code).
 	@go generate ./...
@@ -99,6 +113,7 @@ gen: ## Run code generation (go generate + betteralign on generated code).
 			printf '%s\n' "$$out" >&2; \
 			exit $$rc; \
 		fi
+	@cd tools/jsonschemer && go run . generate
 
 .PHONY: fmt
 fmt: ## Format the whole repo (Go imports + dprint for everything else).

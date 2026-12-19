@@ -1,0 +1,60 @@
+{
+  "$defs": {
+    "Metadata": {
+      "additionalProperties": false,
+      "description": "Metadata holds driver metadata.",
+      "properties": {
+        "default_port": {
+          "description": "default_port is the default port that a driver connects on. A value <= 0 indicates not applicable.",
+          "type": "integer"
+        },
+        "description": {
+          "description": "description is typically the long name of the driver, e.g. \"MySQL\" or \"Microsoft Excel XLSX\".",
+          "type": "string"
+        },
+        "doc": {
+          "description": "doc is optional documentation, typically a URL.",
+          "type": "string"
+        },
+        "is_embedded_sql": {
+          "description": "is_embedded_sql is true if this is an embedded (in-process, no separate server or network endpoint) SQL driver, such as SQLite or DuckDB. It is false for external SQL engines that connect over the network, including rqlite (which is SQLite-backed but reached over HTTP), and for all non-SQL drivers.",
+          "type": "boolean"
+        },
+        "is_sql": {
+          "description": "is_sql is true if this driver is a SQL driver.",
+          "type": "boolean"
+        },
+        "monotable": {
+          "description": "monotable is true if this is a non-SQL document type that effectively has a single table, such as CSV.",
+          "type": "boolean"
+        },
+        "type": {
+          "description": "type is the driver type, e.g. \"mysql\" or \"csv\", etc.",
+          "type": "string"
+        },
+        "user_defined": {
+          "description": "user_defined is true if this driver is the product of a user driver definition, and false if built-in.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "description",
+        "user_defined",
+        "is_sql",
+        "monotable",
+        "is_embedded_sql",
+        "default_port"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://sq.io/jsonschema/dev/cmd/driver/ls.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Drivers available to sq.",
+  "items": {
+    "$ref": "#/$defs/Metadata"
+  },
+  "title": "sq driver ls",
+  "type": "array"
+}

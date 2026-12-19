@@ -1,5 +1,10 @@
 # Tools
 
+[jsonschemer](jsonschemer/README.md) is a first-party program in a separate module.
+It uses the current checkout of `sq` to generate command schemas.
+
+## Third-party tool pins
+
 This directory contains subdirectories for each Go tool dependency, using the
 Go 1.24+ `tool` directive in isolated `go.mod` files.
 
