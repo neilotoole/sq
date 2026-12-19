@@ -1,0 +1,122 @@
+# yaml-language-server: $schema=./theme.schema.json
+# Catppuccin colors, Copyright (c) 2021 Catppuccin. MIT License.
+description: "Catppuccin Mocha, with Catppuccin Latte on light backgrounds."
+url: https://catppuccin.com/palette/
+
+dark:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#89b4fa", attrs: [bold] }
+    key: { fg: "#89b4fa" }
+    string: { fg: "#a6e3a1" }
+    number: { fg: "#fab387" }
+    bool: { fg: "#fab387" }
+    "null": { fg: "#9399b2", attrs: [italic] }
+    datetime: { fg: "#94e2d5" }
+    duration: { fg: "#94e2d5" }
+    bytes: { fg: "#9399b2" }
+    punc: { fg: "#9399b2" }
+
+    # Sources and objects
+    handle: { fg: "#89b4fa" }
+    active: { fg: "#a6e3a1", attrs: [bold] }
+    location: { fg: "#94e2d5" }
+    name: { fg: "#b4befe" }
+    tag: { fg: "#fab387" }
+
+    # Secondary text
+    muted: { fg: "#9399b2" }
+    hint: { fg: "#9399b2", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#f38ba8", attrs: [bold] }
+    error-hilite: { fg: "#1e1e2e", bg: "#f38ba8", attrs: [bold] }
+    warning: { fg: "#f9e2af" }
+    success: { fg: "#a6e3a1", attrs: [bold] }
+    update-available: { fg: "#1e1e2e", bg: "#f9e2af", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#cba6f7", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#9399b2", attrs: [italic] }
+    syntax.type: { fg: "#94e2d5" }
+
+    # Format-specific
+    xml.key: { fg: "#89b4fa" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#f9e2af" }
+    stack.error-type: { fg: "#9399b2" }
+
+    # Diff
+    diff.command: { fg: "#89b4fa", attrs: [bold] }
+    diff.header: { fg: "#cdd6f4", attrs: [bold] }
+    diff.hunk: { fg: "#cba6f7" }
+    diff.hunk-comment: { fg: "#9399b2" }
+    diff.insertion: { fg: "#a6e3a1" }
+    diff.deletion: { fg: "#f38ba8" }
+
+    # Progress bars
+    progress.bar: { fg: "#a6e3a1" }
+    progress.percent: { fg: "#94e2d5" }
+    progress.timer: { fg: "#9399b2" }
+    progress.waiting: { fg: "#f9e2af" }
+
+light:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#1e66f5", attrs: [bold] }
+    key: { fg: "#1e66f5" }
+    string: { fg: "#40a02b" }
+    number: { fg: "#fe640b" }
+    bool: { fg: "#fe640b" }
+    "null": { fg: "#7c7f93", attrs: [italic] }
+    datetime: { fg: "#179299" }
+    duration: { fg: "#179299" }
+    bytes: { fg: "#7c7f93" }
+    punc: { fg: "#7c7f93" }
+
+    # Sources and objects
+    handle: { fg: "#1e66f5" }
+    active: { fg: "#40a02b", attrs: [bold] }
+    location: { fg: "#179299" }
+    name: { fg: "#7287fd" }
+    tag: { fg: "#fe640b" }
+
+    # Secondary text
+    muted: { fg: "#7c7f93" }
+    hint: { fg: "#7c7f93", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#d20f39", attrs: [bold] }
+    error-hilite: { fg: "#eff1f5", bg: "#d20f39", attrs: [bold] }
+    warning: { fg: "#fe640b" }
+    success: { fg: "#40a02b", attrs: [bold] }
+    update-available: { fg: "#eff1f5", bg: "#fe640b", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#8839ef", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#7c7f93", attrs: [italic] }
+    syntax.type: { fg: "#179299" }
+
+    # Format-specific
+    xml.key: { fg: "#1e66f5" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#fe640b" }
+    stack.error-type: { fg: "#7c7f93" }
+
+    # Diff
+    diff.command: { fg: "#1e66f5", attrs: [bold] }
+    diff.header: { fg: "#4c4f69", attrs: [bold] }
+    diff.hunk: { fg: "#8839ef" }
+    diff.hunk-comment: { fg: "#7c7f93" }
+    diff.insertion: { fg: "#40a02b" }
+    diff.deletion: { fg: "#d20f39" }
+
+    # Progress bars
+    progress.bar: { fg: "#40a02b" }
+    progress.percent: { fg: "#179299" }
+    progress.timer: { fg: "#7c7f93" }
+    progress.waiting: { fg: "#fe640b" }

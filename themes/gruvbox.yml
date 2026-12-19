@@ -1,0 +1,122 @@
+# yaml-language-server: $schema=./theme.schema.json
+# Gruvbox colors, Copyright (c) Pavel Pertsev. MIT/X11 License.
+description: "Gruvbox, by Pavel Pertsev: gruvbox dark, with gruvbox light on light backgrounds."
+url: https://github.com/morhetz/gruvbox
+
+dark:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#83a598", attrs: [bold] }
+    key: { fg: "#83a598" }
+    string: { fg: "#b8bb26" }
+    number: { fg: "#d3869b" }
+    bool: { fg: "#d3869b" }
+    "null": { fg: "#928374", attrs: [italic] }
+    datetime: { fg: "#8ec07c" }
+    duration: { fg: "#8ec07c" }
+    bytes: { fg: "#928374" }
+    punc: { fg: "#928374" }
+
+    # Sources and objects
+    handle: { fg: "#83a598" }
+    active: { fg: "#b8bb26", attrs: [bold] }
+    location: { fg: "#8ec07c" }
+    name: { fg: "#fabd2f" }
+    tag: { fg: "#fe8019" }
+
+    # Secondary text
+    muted: { fg: "#928374" }
+    hint: { fg: "#928374", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#fb4934", attrs: [bold] }
+    error-hilite: { fg: "#282828", bg: "#fb4934", attrs: [bold] }
+    warning: { fg: "#fabd2f" }
+    success: { fg: "#b8bb26", attrs: [bold] }
+    update-available: { fg: "#282828", bg: "#fabd2f", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#fb4934", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#928374", attrs: [italic] }
+    syntax.type: { fg: "#8ec07c" }
+
+    # Format-specific
+    xml.key: { fg: "#83a598" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#fabd2f" }
+    stack.error-type: { fg: "#928374" }
+
+    # Diff
+    diff.command: { fg: "#83a598", attrs: [bold] }
+    diff.header: { fg: "#ebdbb2", attrs: [bold] }
+    diff.hunk: { fg: "#d3869b" }
+    diff.hunk-comment: { fg: "#928374" }
+    diff.insertion: { fg: "#b8bb26" }
+    diff.deletion: { fg: "#fb4934" }
+
+    # Progress bars
+    progress.bar: { fg: "#b8bb26" }
+    progress.percent: { fg: "#8ec07c" }
+    progress.timer: { fg: "#928374" }
+    progress.waiting: { fg: "#fabd2f" }
+
+light:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#076678", attrs: [bold] }
+    key: { fg: "#076678" }
+    string: { fg: "#79740e" }
+    number: { fg: "#8f3f71" }
+    bool: { fg: "#8f3f71" }
+    "null": { fg: "#7c6f64", attrs: [italic] }
+    datetime: { fg: "#427b58" }
+    duration: { fg: "#427b58" }
+    bytes: { fg: "#7c6f64" }
+    punc: { fg: "#7c6f64" }
+
+    # Sources and objects
+    handle: { fg: "#076678" }
+    active: { fg: "#79740e", attrs: [bold] }
+    location: { fg: "#427b58" }
+    name: { fg: "#b57614" }
+    tag: { fg: "#af3a03" }
+
+    # Secondary text
+    muted: { fg: "#7c6f64" }
+    hint: { fg: "#7c6f64", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#9d0006", attrs: [bold] }
+    error-hilite: { fg: "#fbf1c7", bg: "#9d0006", attrs: [bold] }
+    warning: { fg: "#b57614" }
+    success: { fg: "#79740e", attrs: [bold] }
+    update-available: { fg: "#fbf1c7", bg: "#b57614", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#9d0006", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#7c6f64", attrs: [italic] }
+    syntax.type: { fg: "#427b58" }
+
+    # Format-specific
+    xml.key: { fg: "#076678" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#b57614" }
+    stack.error-type: { fg: "#7c6f64" }
+
+    # Diff
+    diff.command: { fg: "#076678", attrs: [bold] }
+    diff.header: { fg: "#3c3836", attrs: [bold] }
+    diff.hunk: { fg: "#8f3f71" }
+    diff.hunk-comment: { fg: "#7c6f64" }
+    diff.insertion: { fg: "#79740e" }
+    diff.deletion: { fg: "#9d0006" }
+
+    # Progress bars
+    progress.bar: { fg: "#79740e" }
+    progress.percent: { fg: "#427b58" }
+    progress.timer: { fg: "#7c6f64" }
+    progress.waiting: { fg: "#b57614" }

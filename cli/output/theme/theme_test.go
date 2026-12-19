@@ -582,3 +582,29 @@ light: { styles: { header: { fg: "#0000ff" } } }`)))
 	require.Empty(t, NewPalette(lightHex, Dark, colorz.Depth16).Fallback())
 	require.NotEmpty(t, NewPalette(lightHex, Light, colorz.Depth16).Fallback())
 }
+
+// TestBuiltins_list pins the built-in theme list and each theme's coverage
+// (decision 69 of the theme design).
+func TestBuiltins_list(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]Coverage{
+		"catppuccin":    CoverageBoth,
+		"darcula":       CoverageBoth,
+		DefaultName:     CoverageAny,
+		"github":        CoverageBoth,
+		"gruvbox":       CoverageBoth,
+		"high-contrast": CoverageBoth,
+		"nord":          CoverageDarkOnly,
+		"solarized":     CoverageBoth,
+		"tokyonight":    CoverageBoth,
+	}
+
+	l := NewLoader("")
+	require.Len(t, l.Names(), len(want))
+	for name, cov := range want {
+		th, err := l.Load(name)
+		require.NoError(t, err, name)
+		require.Equal(t, cov, th.Coverage(), name)
+	}
+}
