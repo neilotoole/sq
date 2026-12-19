@@ -7,6 +7,7 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/options"
 )
 
@@ -20,6 +21,7 @@ type configWriter struct {
 
 // NewConfigWriter returns a new output.ConfigWriter.
 func NewConfigWriter(out io.Writer, pr *output.Printing) output.ConfigWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &configWriter{out: out, pr: pr}
 }
 

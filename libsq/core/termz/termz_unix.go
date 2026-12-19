@@ -30,3 +30,8 @@ func IsColorTerminal(w io.Writer) bool {
 
 	return term.IsTerminal(int(f.Fd()))
 }
+
+// windowsTrueColor is always false on non-Windows platforms.
+func windowsTrueColor(io.Writer) bool {
+	return false
+}

@@ -1027,7 +1027,7 @@ func readPassword(ctx context.Context, stdin *os.File, stdout io.Writer, pr *out
 	go func() {
 		buf := &bytes.Buffer{}
 		fmt.Fprint(buf, "Password: ")
-		pr.Faint.Fprint(buf, "[ENTER]")
+		pr.Hint.Fprint(buf, "[ENTER]")
 		fmt.Fprint(buf, " ")
 		_, _ = stdout.Write(buf.Bytes())
 

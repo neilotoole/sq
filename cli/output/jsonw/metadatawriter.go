@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -18,6 +19,7 @@ type mdWriter struct {
 // NewMetadataWriter returns a new output.MetadataWriter instance
 // that outputs metadata in JSON.
 func NewMetadataWriter(out io.Writer, pr *output.Printing) output.MetadataWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &mdWriter{out: out, pr: pr}
 }
 

@@ -6,6 +6,7 @@ import (
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/hostinfo"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 )
 
 var _ output.VersionWriter = (*versionWriter)(nil)
@@ -19,6 +20,7 @@ type versionWriter struct {
 // NewVersionWriter returns a new output.VersionWriter instance
 // that outputs version info in JSON.
 func NewVersionWriter(out io.Writer, pr *output.Printing) output.VersionWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &versionWriter{out: out, pr: pr}
 }
 

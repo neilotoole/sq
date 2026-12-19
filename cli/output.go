@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/raww"
 	"github.com/neilotoole/sq/cli/output/sqlw"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/xlsxw"
 	"github.com/neilotoole/sq/cli/output/xmlw"
 	"github.com/neilotoole/sq/cli/output/yamlw"
@@ -349,7 +350,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	// Invoke getFormat to see if the format was specified
 	// via config or flag.
 	fm := getFormat(cmd, o)
-	outCfg = getOutputConfig(cmd, fs, clnup, fm, o, stdout, stderr)
+	outCfg = getOutputConfig(cmd, fs, clnup, fm, o, ru.Theme, stdout, stderr)
 	log := lg.From(cmd)
 
 	// Package tablew has writer impls for each of the writer interfaces,
@@ -534,9 +535,12 @@ type outputConfig struct {
 //
 // The returned outputConfig and all of its fields are guaranteed to be non-nil.
 //
+// If palette is non-nil, it's the theme to apply; otherwise the built-in
+// default theme is used.
+//
 // See also: [OptMonochrome], [OptProgress], newWriters.
-func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup,
-	fm format.Format, o options.Options, stdout, stderr io.Writer,
+func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup, //nolint:revive // Args may be nil.
+	fm format.Format, o options.Options, palette *theme.Palette, stdout, stderr io.Writer,
 ) (outCfg *outputConfig) {
 	if o == nil {
 		o = options.Options{}
@@ -592,7 +596,6 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		prog       *progress.Progress
 		noProg     = !OptProgress.Get(o) || OptProgressMaxBars.Get(o) < 1
 		forceProg  = debugz.OptProgressDebugForce.Get(o)
-		progColors = progress.DefaultColors()
 		monochrome = OptMonochrome.Get(o)
 	)
 
@@ -600,11 +603,14 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		noProg = false
 	}
 
-	// Don't set fatih/color's package-level color.NoColor here. Every
-	// *color.Color in pr and progColors carries its own enabled flag, set by
-	// EnableColor, which takes precedence over the global. And because
-	// getOutputConfig runs for every command, a write to the global races
-	// when commands execute concurrently, as they do in tests (#1510).
+	// Apply the theme resolved in preRun, if any (decision 58 of the theme
+	// design); otherwise pr keeps NewPrinting's built-in default theme. Every
+	// style carries its own enabled flag, so stdout, stderr and the progress
+	// bars are colored independently.
+	if palette != nil {
+		pr.SetTheme(palette)
+	}
+	progColors := pr.Progress.Clone()
 	pr.EnableColor(!monochrome)
 	progColors.EnableColor(!monochrome)
 

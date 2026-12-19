@@ -49,3 +49,22 @@ func IsColorTerminal(w io.Writer) bool {
 
 	return true
 }
+
+// windowsTrueColor returns true if w is a Windows console with virtual
+// terminal processing enabled, on Windows 10 1703 (build 15063) or later,
+// which supports 24-bit color. It checks the handle directly, without the
+// NO_COLOR / FORCE_COLOR overrides that IsColorTerminal applies.
+func windowsTrueColor(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	var mode uint32
+	if err := windows.GetConsoleMode(windows.Handle(f.Fd()), &mode); err != nil {
+		return false
+	}
+	if mode&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING == 0 {
+		return false
+	}
+	return windows.RtlGetVersion().BuildNumber >= 15063
+}

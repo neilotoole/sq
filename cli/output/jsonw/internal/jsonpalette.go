@@ -9,10 +9,11 @@ import (
 // which is what NewColors yields for a nil or monochrome Printing.
 //
 // A jsoncolor.Color is the ANSI prefix only: jsoncolor emits its own fixed
-// reset after every colored token, whereas fatih/color emits
-// attribute-specific resets (\x1b[22m for Bold/Faint, for instance). The two
-// are visually equivalent but not byte-identical, so each Color's Suffix is
-// deliberately discarded in favor of jsoncolor's reset.
+// reset after every colored token, whereas sq's styles emit
+// attribute-specific resets (\x1b[22m for bold and faint, for instance). The
+// two are visually equivalent here, since JSON tokens don't nest, but not
+// byte-identical, so each Color's Suffix is deliberately discarded in favor
+// of jsoncolor's reset.
 //
 // This is the only conversion from Colors to a jsoncolor palette. Both the
 // JSON writers and this package's encode tests go through it, so the encoder

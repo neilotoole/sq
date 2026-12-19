@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fatih/color"
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -30,7 +30,7 @@ type recordWriter struct {
 	// outBuf holds output prior to flushing.
 	outBuf *bytes.Buffer
 
-	elemColor *color.Color
+	elemColor *colorz.Style
 
 	tplRecStart string
 	tplRecEnd   string
@@ -57,11 +57,10 @@ var _ output.NewRecordWriterFunc = NewRecordWriter
 
 // NewRecordWriter returns an output.RecordWriter instance for XML.
 func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
-	elemColor := colorz.Clone(pr.Key)
-	if elemColor != nil {
-		elemColor.Add(color.Faint)
-	}
-	return &recordWriter{out: out, pr: pr, elemColor: elemColor}
+	pr = pr.Scoped(theme.ScopeXML)
+	// Element names take the key style (xml.key). The writer used to add
+	// faint itself; the default theme's xml.key now includes it.
+	return &recordWriter{out: out, pr: pr, elemColor: pr.Key}
 }
 
 // Open implements output.RecordWriter.
@@ -92,24 +91,16 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 			continue
 		}
 
-		switch w.recMeta[i].Kind() { //nolint:exhaustive // ignore kind.Unknown and kind.Null
-		default:
+		if w.recMeta[i].Kind() == kind.Null {
+			// Null elements are omitted.
 			w.fieldPrintFns[i] = monoPrint
-		case kind.Datetime, kind.Date, kind.Time:
-			w.fieldPrintFns[i] = w.pr.Datetime.FprintFunc()
-		case kind.Int, kind.Decimal, kind.Float:
-			w.fieldPrintFns[i] = w.pr.Number.FprintFunc()
-		case kind.Bool:
-			w.fieldPrintFns[i] = w.pr.Bool.FprintFunc()
-		case kind.Bytes:
-			w.fieldPrintFns[i] = w.pr.Bytes.FprintFunc()
-		case kind.Text, kind.UUID:
-			w.fieldPrintFns[i] = w.pr.String.FprintFunc()
+			continue
 		}
+		w.fieldPrintFns[i] = w.pr.ForKind(w.recMeta[i].Kind()).FprintFunc()
 	}
 
 	w.outBuf = &bytes.Buffer{}
-	w.outBuf.WriteString(w.pr.Faint.Sprint(decl))
+	w.outBuf.WriteString(w.pr.PuncDeclaration.Sprint(decl))
 	return nil
 }
 

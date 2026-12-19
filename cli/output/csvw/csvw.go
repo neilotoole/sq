@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -43,11 +44,13 @@ var (
 
 // NewCommaRecordWriter returns writer instance that uses csvw.Comma.
 func NewCommaRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeCSV)
 	return newRecordWriter(out, pr, Comma)
 }
 
 // NewTabRecordWriter returns writer instance that uses csvw.Comma.
 func NewTabRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeCSV)
 	return newRecordWriter(out, pr, Tab)
 }
 

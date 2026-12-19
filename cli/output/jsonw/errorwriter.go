@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -21,6 +22,7 @@ type errorWriter struct {
 
 // NewErrorWriter returns an output.ErrorWriter that outputs in JSON.
 func NewErrorWriter(log *slog.Logger, out io.Writer, pr *output.Printing) output.ErrorWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &errorWriter{log: log, out: out, pr: pr}
 }
 
@@ -66,8 +68,9 @@ type stack struct {
 
 // Error implements output.ErrorWriter.
 func (w *errorWriter) Error(systemErr, humanErr error) {
+	// String values in error output (the messages) take the error style.
 	pr := w.pr.Clone()
-	pr.String = pr.Warning
+	pr.String = pr.Error
 
 	var pe *ast.ParseError
 	hasParseErr := errors.As(systemErr, &pe)

@@ -9,7 +9,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/fatih/color"
 	goccy "github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/lexer"
@@ -231,64 +230,20 @@ func newPrinter(pr *output.Printing) *printer.Printer {
 	}
 
 	p := &printer.Printer{}
-	p.Bool = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Bool),
-			Suffix: reset,
-		}
-	}
-	p.Number = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Number),
-			Suffix: reset,
-		}
-	}
-	p.MapKey = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Key),
-			Suffix: reset,
-		}
-	}
-	p.Anchor = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Faint),
-			Suffix: reset,
-		}
-	}
-	p.Alias = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Faint),
-			Suffix: reset,
-		}
-	}
-	p.String = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.String),
-			Suffix: reset,
-		}
-	}
+	p.Bool = property(pr.Bool)
+	p.Number = property(pr.Number)
+	p.MapKey = property(pr.Key)
+	p.Anchor = property(pr.Anchor)
+	p.Alias = property(pr.Alias)
+	p.String = property(pr.String)
 	return p
 }
 
-const reset = "\x1b[0m"
-
-// formatColor is a hack to extract the escape chars from
-// a color.
-func formatColor(c *color.Color) string {
-	if c == nil {
-		return ""
+// property returns a goccy printer property func for style s. A style with
+// no effect yields empty prefix and suffix, so it writes zero bytes.
+func property(s *colorz.Style) func() *printer.Property {
+	seqs := s.RawSeqs()
+	return func() *printer.Property {
+		return &printer.Property{Prefix: string(seqs.Prefix), Suffix: string(seqs.Suffix)}
 	}
-
-	// Make a copy because the pkg-level color.NoColor could be false.
-	c2 := *c
-	c2.EnableColor()
-
-	b := []byte(c2.Sprint(" "))
-	i := bytes.IndexByte(b, ' ')
-	if i <= 0 {
-		// Shouldn't happen
-		return ""
-	}
-
-	return string(b[:i])
 }
