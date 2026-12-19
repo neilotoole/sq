@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strings"
 
@@ -95,6 +96,14 @@ func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 
 	if o, err = ru.OptionsRegistry.Process(o); err != nil {
 		return err
+	}
+
+	if OptTheme.IsSet(o) {
+		// Warn about a missing or broken theme, but save anyway: the user
+		// may be about to create the theme file.
+		if _, err = newThemeLoader(ru).Load(OptTheme.Get(o)); err != nil {
+			_, _ = fmt.Fprintf(ru.ErrOut, "sq: warning: %s\n", err)
+		}
 	}
 
 	// TODO: if --verbose, show diff

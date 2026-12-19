@@ -1,0 +1,275 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+
+	"github.com/neilotoole/sq/cli/config/yamlstore"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
+)
+
+// Background values for OptThemeBackground.
+const (
+	themeBgAuto  = "auto"
+	themeBgDark  = "dark"
+	themeBgLight = "light"
+)
+
+var (
+	// OptTheme is the color theme.
+	OptTheme = options.NewString(
+		"theme",
+		&options.Flag{Name: "theme", Usage: "Color theme"},
+		theme.DefaultName,
+		func(s string) error {
+			// Only the name's syntax is checked here: this runs on every
+			// config write, and must not fail because a user theme file was
+			// deleted. "sq config set theme" validates the theme itself.
+			if !theme.ValidName(s) {
+				return errz.Errorf("option {theme}: invalid theme name %q", s)
+			}
+			return nil
+		},
+		"Color theme",
+		`Color theme for output. A theme is a built-in theme, or a user theme file
+<config dir>/themes/<name>.yml. A user theme with the same name as a built-in
+theme takes precedence. Use "sq config theme ls" to list themes, and
+"sq config theme show" to see a theme's colors.
+
+  theme: default
+  theme: high-contrast`,
+		options.TagOutput,
+	)
+
+	// OptThemeBackground describes the terminal's background.
+	OptThemeBackground = options.NewString(
+		"theme.background",
+		nil,
+		themeBgAuto,
+		func(s string) error {
+			switch s {
+			case themeBgAuto, themeBgDark, themeBgLight:
+				return nil
+			default:
+				return errz.Errorf("option {theme.background} must be one of: %s, %s, %s",
+					themeBgAuto, themeBgDark, themeBgLight)
+			}
+		},
+		"Terminal background: auto, dark or light",
+		`The terminal's background, which decides whether a theme's dark or light
+colors are used. "auto" (the default) queries the terminal. "dark" or "light"
+skips the query. A theme that only has colors for one background always uses
+that background.`,
+		options.TagOutput,
+	)
+)
+
+// themesDir returns the user themes dir, <config dir>/themes, or empty if
+// there's no config dir (for example, in some tests).
+func themesDir(ru *run.Run) string {
+	if ru == nil || ru.ConfigStore == nil {
+		return ""
+	}
+	if store, ok := ru.ConfigStore.(*yamlstore.Store); ok && store.Path != "" {
+		return filepath.Join(filepath.Dir(store.Path), theme.UserDirName)
+	}
+	return ""
+}
+
+// newThemeLoader returns a theme loader for the built-in themes and the
+// user themes dir.
+func newThemeLoader(ru *run.Run) *theme.Loader {
+	return theme.NewLoader(themesDir(ru))
+}
+
+// themeColorStreams reports whether stdout and stderr will be colored.
+func themeColorStreams(ru *run.Run, o options.Options) (out, errOut bool) {
+	if OptMonochrome.Get(o) {
+		return false, false
+	}
+	return termz.IsColorTerminal(ru.Stdout), termz.IsColorTerminal(ru.Stderr)
+}
+
+// resolveTheme resolves the run's color theme, setting ru.Theme. It's
+// called by preRun before the writers are created, and runs once per
+// command (decision 58 of the theme design).
+//
+// A theme named by --theme must load: a missing or broken theme fails the
+// command, even with --monochrome or redirected output. A theme named only
+// by config that's missing or broken is logged, and the built-in default is
+// used. If no output stream is colored, the configured theme isn't loaded
+// at all, and neither is the terminal queried.
+func resolveTheme(ctx context.Context, ru *run.Run, o options.Options, completing bool) error {
+	log := lg.FromContext(ctx)
+	explicit := ru.Cmd != nil && cmdFlagChanged(ru.Cmd, OptTheme.Flag().Name)
+	name := OptTheme.Get(o)
+	outColor, errColor := themeColorStreams(ru, o)
+
+	if !explicit && (completing || (!outColor && !errColor)) {
+		ru.Theme = nil
+		log.Debug("Theme: not loaded: no output is colored", "theme", name)
+		return nil
+	}
+
+	th, err := newThemeLoader(ru).Load(name)
+	if err != nil {
+		if explicit {
+			return err
+		}
+		log.Warn("Theme: using default theme instead", "theme", name, lga.Err, err)
+		th = theme.Default()
+	}
+
+	if completing || (!outColor && !errColor) {
+		// --theme was validated; there's nothing to color.
+		ru.Theme = nil
+		return nil
+	}
+
+	depthStream := ru.Stdout
+	if !outColor {
+		depthStream = ru.Stderr
+	}
+	depth := termz.ColorDepth(depthStream)
+
+	bg, detect := themeBackground(ru, o, th, outColor)
+	if detect.TimedOut && termz.IsTerminal(ru.Stderr) {
+		_, _ = fmt.Fprintf(ru.Stderr, "sq: terminal background detection timed out after %s\n",
+			termz.BackgroundTimeout)
+	}
+
+	ru.Theme = theme.NewPalette(th, bg, depth)
+	ru.ThemeBackground = &detect
+	logTheme(log, ru.Theme, detect)
+	return nil
+}
+
+// themeBackground returns the background to resolve th for, and the
+// detection result.
+func themeBackground(ru *run.Run, o options.Options, th *theme.Theme, outColor bool,
+) (theme.Background, termz.Background) {
+	switch OptThemeBackground.Get(o) {
+	case themeBgDark:
+		return theme.Dark, termz.Background{Method: "option"}
+	case themeBgLight:
+		return theme.Light, termz.Background{Method: "option", Light: true}
+	}
+
+	if bg, ok := th.Pinned(); ok {
+		return bg, termz.Background{Method: "pinned", Light: bg == theme.Light}
+	}
+
+	var detect termz.Background
+	if reason := backgroundProbeSkip(ru, outColor); reason != "" {
+		detect = termz.FallbackBackground(os.Getenv)
+		detect.Skipped = reason
+	} else {
+		detect = termz.DetectBackground(termz.BackgroundTimeout)
+	}
+
+	if detect.Light {
+		return theme.Light, detect
+	}
+	return theme.Dark, detect
+}
+
+// backgroundProbeSkip returns why the terminal shouldn't be queried for its
+// background, or empty if it should. The query writes to and reads from the
+// terminal, so it runs only when it's safe and can matter.
+func backgroundProbeSkip(ru *run.Run, outColor bool) string {
+	switch {
+	case !outColor:
+		return "stdout isn't colored"
+	case !termz.IsTerminal(ru.Stdout):
+		// FORCE_COLOR colors piped output, but querying while stdout is
+		// piped (FORCE_COLOR=1 sq ... | less -R) would race the pager for
+		// the terminal's reply.
+		return "stdout isn't a terminal"
+	}
+	switch os.Getenv("TERM") {
+	case "dumb", "emacs":
+		return "TERM=" + os.Getenv("TERM")
+	}
+	if os.Getenv("STY") != "" {
+		return "GNU screen"
+	}
+	return ""
+}
+
+// logTheme logs the resolved theme at debug level.
+func logTheme(log *slog.Logger, p *theme.Palette, detect termz.Background) {
+	th := p.Requested()
+	var chain []string
+	for _, f := range th.Chain() {
+		src := "built-in"
+		if f.Path != "" {
+			src = f.Path
+		}
+		chain = append(chain, f.Name+" ("+src+")")
+	}
+
+	args := []any{
+		"theme", p.Name(),
+		"requested", th.Name(),
+		"chain", chain,
+		"background", p.Background().String(),
+		"background_method", detect.Method,
+		"color_depth", p.Depth().String(),
+		"COLORTERM", os.Getenv("COLORTERM"),
+		"TERM", os.Getenv("TERM"),
+	}
+	if p.Fallback() != "" {
+		args = append(args, "fallback", p.Fallback())
+	}
+	if detect.Skipped != "" {
+		args = append(args, "background_probe_skipped", detect.Skipped)
+	}
+	if detect.Reply != "" {
+		args = append(args, "background_reply", fmt.Sprintf("%q", detect.Reply))
+	}
+	if detect.Method == "osc11" || detect.Err != nil || detect.TimedOut {
+		args = append(args, "background_lightness", detect.Lightness, "background_latency", detect.Latency,
+			"background_timed_out", detect.TimedOut)
+	}
+	if detect.Err != nil {
+		args = append(args, "background_err", detect.Err.Error())
+	}
+	for _, prob := range th.Problems() {
+		args = append(args, "problem", prob.Theme+": "+prob.String())
+	}
+	log.Debug("Theme: resolved", args...)
+}
+
+// validateThemeSetting loads theme name for "sq config set theme" and
+// "sq config theme set". A missing or broken theme is an error. Warnings
+// (discarded declarations) are printed to w, as is a notice when the theme
+// needs more colors than the terminal reports.
+func validateThemeSetting(ru *run.Run, name string, w io.Writer) error {
+	th, err := newThemeLoader(ru).Load(name)
+	if err != nil {
+		return err
+	}
+
+	for _, p := range th.Problems() {
+		_, _ = fmt.Fprintf(w, "sq: warning: theme %s: %s\n", p.Theme, p.String())
+	}
+
+	minDepth, _ := theme.Requirements(th)
+	if termz.IsTerminal(ru.Stdout) {
+		if depth := termz.ColorDepth(ru.Stdout); depth < minDepth {
+			_, _ = fmt.Fprintf(w, "sq: theme %s needs %s colors; the terminal reports %s\n",
+				name, minDepth, depth)
+		}
+	}
+	return nil
+}

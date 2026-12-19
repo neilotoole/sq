@@ -1,0 +1,374 @@
+package cli
+
+import (
+	"strings"
+
+	"github.com/samber/lo"
+	"github.com/spf13/cobra"
+
+	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
+)
+
+func newConfigThemeCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "theme",
+		Args:  cobra.NoArgs,
+		Short: "Manage color themes",
+		Long: `List, inspect and select color themes.
+
+A theme sets the colors and text attributes of sq's output. sq ships with
+built-in themes. To add your own, create <config dir>/themes/<name>.yml; a
+user theme with the same name as a built-in theme takes precedence.
+
+The active theme is set by the "theme" option, or for one command by the
+--theme flag. Whether a theme's dark or light colors are used depends on the
+terminal's background, which sq detects unless the "theme.background" option
+is "dark" or "light".`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+		Example: `  # List themes
+  $ sq config theme ls
+
+  # Use the high-contrast theme
+  $ sq config theme set high-contrast
+
+  # Show the active theme's colors
+  $ sq config theme show
+
+  # Show a theme's colors for a light background
+  $ sq config theme show nord --background light
+
+  # Use a theme for one command
+  $ sq --theme high-contrast inspect @sakila`,
+	}
+	return cmd
+}
+
+func newConfigThemeLsCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "ls",
+		Aliases: []string{"list"},
+		Args:    cobra.NoArgs,
+		Short:   "List color themes",
+		Long: `List the built-in and user color themes. The active theme is marked.
+
+Output columns:
+  NAME         The theme name. The active theme is marked with "*".
+  SOURCE       "built-in", or the user theme file's path.
+  BACKGROUNDS  The backgrounds the theme has colors for: "both", "any"
+               (colors for any background), "dark only" or "light only".
+               A theme for one background always uses that background.
+  COLORS       The colors the theme needs: "any", "256", or "256
+               (truecolor for full fidelity)". On a terminal with fewer
+               colors, the default theme is used instead.
+
+With --verbose, the terminal's detected background and color depth are
+also printed.`,
+		RunE: execConfigThemeLs,
+	}
+	addTextFormatFlags(cmd)
+	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
+	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	return cmd
+}
+
+func newConfigThemeSetCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:               "set THEME",
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeThemeArg,
+		Short:             "Set the color theme",
+		Long: `Set the color theme. This is equivalent to "sq config set theme THEME".
+
+The theme is checked first: a theme that doesn't exist or can't be read
+isn't set. Problems that only discard part of a theme are printed as
+warnings, and the theme is set.`,
+		RunE: execConfigThemeSet,
+		Example: `  # Use the high-contrast theme
+  $ sq config theme set high-contrast
+
+  # Go back to the default theme
+  $ sq config theme set default`,
+	}
+	cmdMarkRequiresConfigLock(cmd)
+	addTextFormatFlags(cmd)
+	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
+	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	return cmd
+}
+
+func newConfigThemeShowCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:               "show [THEME]",
+		Args:              cobra.MaximumNArgs(1),
+		ValidArgsFunction: completeThemeArg,
+		Short:             "Show a color theme",
+		Long: `Show a theme's details and the style of each element, with the theme and
+key that supplied it. If THEME is omitted, the active theme is shown. In text
+output, sample output is also printed with the theme applied.
+
+The elements shown are the base elements, plus any other keys the theme
+sets. With --verbose, every element key is shown.
+
+The command fails if the theme can't be used.`,
+		RunE: execConfigThemeShow,
+		Example: `  # Show the active theme
+  $ sq config theme show
+
+  # Show the nord theme's colors for a light background
+  $ sq config theme show nord --background light
+
+  # Show every element key
+  $ sq config theme show -v`,
+	}
+	addTextFormatFlags(cmd)
+	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
+	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	cmd.Flags().String(flag.ThemeBackground, "", flag.ThemeBackgroundUsage)
+	panicOn(cmd.RegisterFlagCompletionFunc(flag.ThemeBackground,
+		completeStrings(themeBgDark, themeBgLight)))
+	return cmd
+}
+
+// themeInfo returns the output description of entry. If the theme can't be
+// loaded, Broken is set.
+func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.ThemeInfo, *theme.Theme) {
+	info := output.ThemeInfo{
+		Name:    entry.Name,
+		Path:    entry.Path,
+		Builtin: entry.Builtin,
+		Shadows: entry.Shadows,
+		Skipped: entry.Flag,
+		Active:  entry.Flag == "" && entry.Name == active,
+	}
+	if entry.Flag != "" {
+		return info, nil
+	}
+
+	th, err := loader.Load(entry.Name)
+	if err != nil {
+		info.Broken = err.Error()
+		return info, nil
+	}
+
+	f := th.File()
+	info.Description = f.Description
+	info.URL = f.URL
+	info.Coverage = string(th.Coverage())
+	minDepth, full := theme.Requirements(th)
+	info.MinDepth, info.FullDepth = minDepth.String(), full.String()
+	for _, parent := range th.Chain()[1:] {
+		info.Extends = append(info.Extends, parent.Name)
+	}
+	for _, p := range th.Problems() {
+		info.Problems = append(info.Problems, p.Theme+": "+p.String())
+	}
+	return info, th
+}
+
+// themeTerminal describes the terminal for theme output. If the run's
+// theme was resolved in preRun, its background and depth are used;
+// otherwise they're determined here, for th, without querying the
+// terminal unless stdout is a color terminal.
+func themeTerminal(ru *run.Run, o options.Options, th *theme.Theme) (output.ThemeTerminal, theme.Background,
+	colorz.Depth,
+) {
+	var (
+		bg     theme.Background
+		depth  colorz.Depth
+		detect termz.Background
+	)
+	if ru.Theme != nil && ru.ThemeBackground != nil && th == ru.Theme.Requested() {
+		bg, depth, detect = ru.Theme.Background(), ru.Theme.Depth(), *ru.ThemeBackground
+	} else {
+		outColor, _ := themeColorStreams(ru, o)
+		bg, detect = themeBackground(ru, o, th, outColor)
+		depth = termz.ColorDepth(ru.Stdout)
+	}
+	return output.ThemeTerminal{
+		Background:       bg.String(),
+		BackgroundSource: detect.Method,
+		Depth:            depth.String(),
+		TimedOut:         detect.TimedOut,
+	}, bg, depth
+}
+
+func execConfigThemeLs(cmd *cobra.Command, _ []string) error {
+	ru := run.FromContext(cmd.Context())
+	o, err := getOptionsFromCmd(cmd)
+	if err != nil {
+		return err
+	}
+
+	loader := newThemeLoader(ru)
+	entries, err := loader.List()
+	if err != nil {
+		return err
+	}
+
+	active := OptTheme.Get(o)
+	infos := make([]output.ThemeInfo, 0, len(entries))
+	var activeTheme *theme.Theme
+	for _, e := range entries {
+		info, th := themeInfo(loader, e, active)
+		if info.Active {
+			activeTheme = th
+		}
+		infos = append(infos, info)
+	}
+	if activeTheme == nil {
+		activeTheme = theme.Default()
+	}
+
+	term, _, _ := themeTerminal(ru, o, activeTheme)
+	return ru.Writers.Theme.List(infos, term)
+}
+
+func execConfigThemeSet(cmd *cobra.Command, args []string) error {
+	ru, ctx := run.FromContext(cmd.Context()), cmd.Context()
+	name := args[0]
+
+	o2, err := OptTheme.Process(options.Options{OptTheme.Key(): name})
+	if err != nil {
+		return err
+	}
+	if err = validateThemeSetting(ru, name, ru.ErrOut); err != nil {
+		return err
+	}
+
+	ru.Config.Options[OptTheme.Key()] = o2[OptTheme.Key()]
+	if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
+		return err
+	}
+	lg.From(cmd).Info("Set base config value", lga.Key, OptTheme.Key(), lga.Val, name)
+	return ru.Writers.Config.SetOption(ru.Config.Options, OptTheme)
+}
+
+func execConfigThemeShow(cmd *cobra.Command, args []string) error {
+	ru := run.FromContext(cmd.Context())
+	o, err := getOptionsFromCmd(cmd)
+	if err != nil {
+		return err
+	}
+
+	name := OptTheme.Get(o)
+	if len(args) > 0 {
+		name = args[0]
+	}
+	if !theme.ValidName(name) {
+		return errz.Errorf("invalid theme name %q", name)
+	}
+
+	loader := newThemeLoader(ru)
+	entries, err := loader.List()
+	if err != nil {
+		return err
+	}
+	entry, ok := lo.Find(entries, func(e theme.Entry) bool { return e.Flag == "" && e.Name == name })
+	if !ok {
+		// Load reports the error, for example "theme x: not found".
+		_, err = loader.Load(name)
+		return err
+	}
+
+	info, th := themeInfo(loader, entry, OptTheme.Get(o))
+	if th == nil {
+		if err = ru.Writers.Theme.Show(info, nil, output.ThemeTerminal{}, nil); err != nil {
+			return err
+		}
+		return errz.New(info.Broken)
+	}
+
+	term, bg, depth := themeTerminal(ru, o, th)
+	if cmdFlagChanged(cmd, flag.ThemeBackground) {
+		v, _ := cmd.Flags().GetString(flag.ThemeBackground)
+		switch v {
+		case themeBgDark:
+			bg = theme.Dark
+		case themeBgLight:
+			bg = theme.Light
+		default:
+			return errz.Errorf("--%s must be %s or %s", flag.ThemeBackground, themeBgDark, themeBgLight)
+		}
+		term.Background, term.BackgroundSource, term.TimedOut = bg.String(), "option", false
+	}
+	if pinned, ok := th.Pinned(); ok {
+		bg = pinned
+		term.Background, term.BackgroundSource = bg.String(), "pinned"
+	}
+
+	palette := theme.NewPalette(th, bg, depth)
+	colored := !ru.Writers.PrOut.IsMonochrome()
+
+	keys := theme.BaseKeys()
+	if OptVerbose.Get(o) {
+		keys = theme.AllKeys()
+	} else {
+		for _, f := range th.Chain() {
+			if f.Builtin && f.Name == theme.DefaultName {
+				continue
+			}
+			for _, k := range f.Keys() {
+				if !lo.Contains(keys, k) {
+					keys = append(keys, k)
+				}
+			}
+		}
+	}
+
+	elements := make([]output.ThemeElement, 0, len(keys))
+	for _, k := range keys {
+		spec, origin := th.Resolve(k, bg)
+		el := output.ThemeElement{
+			Key:   k.String(),
+			Fg:    spec.Fg.String(),
+			Bg:    spec.Bg.String(),
+			Attrs: spec.Attrs.Names(),
+		}
+		if origin.Found {
+			el.FromTheme, el.FromKey = origin.Theme, origin.Key.String()
+		}
+		if colored {
+			el.Style = palette.Style(k)
+		}
+		elements = append(elements, el)
+	}
+
+	var sample *output.Printing
+	if colored {
+		sample = ru.Writers.PrOut.Clone()
+		sample.SetTheme(palette)
+	}
+	return ru.Writers.Theme.Show(info, elements, term, sample)
+}
+
+// themeNames returns the names of the available themes, for completion.
+func themeNames(cmd *cobra.Command, toComplete string) []string {
+	names := newThemeLoader(getRun(cmd)).Names()
+	return lo.Filter(names, func(n string, _ int) bool { return strings.HasPrefix(n, toComplete) })
+}
+
+// completeThemeArg completes a theme name as the only positional arg.
+func completeThemeArg(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	return themeNames(cmd, toComplete), cobra.ShellCompDirectiveNoFileComp
+}
+
+// completeThemeFlag completes the value of the --theme flag. Unlike
+// completeThemeArg, it doesn't check the positional args: the flag can
+// follow other args, as in "sq inspect @sakila --theme <TAB>".
+func completeThemeFlag(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	return themeNames(cmd, toComplete), cobra.ShellCompDirectiveNoFileComp
+}

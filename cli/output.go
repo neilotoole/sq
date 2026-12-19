@@ -371,6 +371,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		Version: tablew.NewVersionWriter(outCfg.out, outCfg.outPr),
 		Config:  tablew.NewConfigWriter(outCfg.out, outCfg.outPr),
 		Keyring: tablew.NewKeyringWriter(outCfg.out, outCfg.outPr),
+		Theme:   tablew.NewThemeWriter(outCfg.out, outCfg.outPr),
 		SQL:     sqlw.NewTextWriter(outCfg.out, outCfg.outPr),
 	}
 
@@ -390,6 +391,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		w.Ping = jsonw.NewPingWriter(outCfg.out, outCfg.outPr)
 		w.Config = jsonw.NewConfigWriter(outCfg.out, outCfg.outPr)
 		w.Keyring = jsonw.NewKeyringWriter(outCfg.out, outCfg.outPr)
+		w.Theme = jsonw.NewThemeWriter(outCfg.out, outCfg.outPr)
 		w.SQL = sqlw.NewJSONWriter(outCfg.out, outCfg.outPr)
 
 	case format.JSONL:
@@ -410,6 +412,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		w.Metadata = yamlw.NewMetadataWriter(outCfg.out, outCfg.outPr)
 		w.Source = yamlw.NewSourceWriter(outCfg.out, outCfg.outPr)
 		w.Version = yamlw.NewVersionWriter(outCfg.out, outCfg.outPr)
+		w.Theme = yamlw.NewThemeWriter(outCfg.out, outCfg.outPr)
 		w.SQL = sqlw.NewYAMLWriter(outCfg.out, outCfg.outPr)
 
 	case format.Markdown:

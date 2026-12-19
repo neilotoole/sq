@@ -346,6 +346,10 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 			return pprofile.Modes(), cobra.ShellCompDirectiveNoFileComp
 		case mysql.OptTinyint1As.Key():
 			a = mysql.Tinyint1AsValues()
+		case OptTheme.Key():
+			a = newThemeLoader(ru).Names()
+		case OptThemeBackground.Key():
+			a = []string{themeBgAuto, themeBgDark, themeBgLight}
 		}
 
 	case LogLevelOpt:

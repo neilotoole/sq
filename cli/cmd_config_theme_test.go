@@ -1,0 +1,175 @@
+package cli_test
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/config/yamlstore"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/testrun"
+)
+
+// writeUserTheme writes a user theme file into tr's config dir.
+func writeUserTheme(t *testing.T, tr *testrun.TestRun, name, data string) {
+	t.Helper()
+	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+	require.True(t, ok)
+	dir := filepath.Join(filepath.Dir(store.Path), "themes")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yml"), []byte(data), 0o600))
+}
+
+const mineTheme = `description: Mine.
+extends: high-contrast
+styles:
+  header: { fg: "#88C0D0", attrs: [bold, blink] }
+  nope: { fg: red }
+`
+
+func TestCmdConfigTheme(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+
+	// ls: the built-in themes, default active.
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	var list struct {
+		Themes   []output.ThemeInfo   `json:"themes"`
+		Terminal output.ThemeTerminal `json:"terminal"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &list))
+	byName := map[string]output.ThemeInfo{}
+	for _, ti := range list.Themes {
+		byName[ti.Name] = ti
+	}
+	require.True(t, byName["default"].Active)
+	require.True(t, byName["default"].Builtin)
+	require.Contains(t, byName, "high-contrast")
+	require.NotEmpty(t, list.Terminal.Background)
+
+	// A user theme appears in ls, with its problems.
+	writeUserTheme(t, tr, "mine", mineTheme)
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &list))
+	var mine output.ThemeInfo
+	for _, ti := range list.Themes {
+		if ti.Name == "mine" {
+			mine = ti
+		}
+	}
+	require.Equal(t, []string{"high-contrast", "default"}, mine.Extends)
+	require.Len(t, mine.Problems, 2)
+	require.Equal(t, "256", mine.MinDepth)
+	require.Equal(t, "truecolor", mine.FullDepth)
+
+	// show: elements and where each came from.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "mine", "--json"))
+	var shown struct {
+		output.ThemeInfo
+		Elements []output.ThemeElement `json:"elements"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+	els := map[string]output.ThemeElement{}
+	for _, el := range shown.Elements {
+		els[el.Key] = el
+	}
+	require.Equal(t, "#88c0d0", els["header"].Fg)
+	require.Equal(t, []string{"bold"}, els["header"].Attrs)
+	require.Equal(t, "mine", els["header"].FromTheme)
+	require.Equal(t, "high-contrast", els["key"].FromTheme)
+	require.Equal(t, "default", els["unknown"].FromTheme)
+
+	// show --background light picks the light section.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "high-contrast", "--background", "light", "--json"))
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+	for _, el := range shown.Elements {
+		if el.Key == "header" {
+			require.Equal(t, "blue", el.Fg)
+		}
+	}
+
+	// set: warnings are printed, and the theme is set.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "set", "mine"))
+	require.Contains(t, tr.ErrOut.String(), `unknown element "nope"`)
+	require.Equal(t, "mine", tr.Run.Config.Options[cli.OptTheme.Key()])
+
+	// set: a missing theme is an error, and the setting is unchanged.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.Error(t, tr.Exec("config", "theme", "set", "nonexistent"))
+	require.Equal(t, "mine", tr.Run.Config.Options[cli.OptTheme.Key()])
+
+	// config set theme validates the same way.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.Error(t, tr.Exec("config", "set", "theme", "nonexistent"))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.Error(t, tr.Exec("config", "set", "theme", "../x"))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "set", "theme", "high-contrast"))
+	require.Equal(t, "high-contrast", tr.Run.Config.Options[cli.OptTheme.Key()])
+
+	// A broken theme: show fails, ls reports it.
+	writeUserTheme(t, tr, "broken", "styles: [\n")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.Error(t, tr.Exec("config", "theme", "show", "broken"))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	require.Contains(t, tr.Out.String(), `"broken": "theme broken: invalid YAML`)
+}
+
+func TestThemeFlag(t *testing.T) {
+	ctx := context.Background()
+
+	// An unknown --theme fails the command, even when nothing is colored.
+	tr := testrun.New(ctx, t, nil).Hush()
+	err := tr.Exec("--theme", "nonexistent", "-M", "version")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "theme nonexistent: not found")
+
+	// Warnings don't fail it.
+	writeUserTheme(t, tr, "mine", mineTheme)
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--theme", "mine", "version"))
+
+	// A missing persisted theme doesn't fail commands.
+	tr.Run.Config.Options[cli.OptTheme.Key()] = "gone"
+	require.NoError(t, tr.Run.ConfigStore.Save(ctx, tr.Run.Config))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("version"))
+}
+
+func TestCompleteTheme(t *testing.T) {
+	tr := testrun.New(context.Background(), t, nil)
+	writeUserTheme(t, tr, "mine", mineTheme)
+
+	got := testComplete(t, tr, "config", "theme", "set", "")
+	require.Contains(t, got.values, "default")
+	require.Contains(t, got.values, "high-contrast")
+	require.Contains(t, got.values, "mine")
+
+	got = testComplete(t, tr, "config", "theme", "set", "mine", "")
+	require.Empty(t, got.values)
+
+	got = testComplete(t, tr, "config", "theme", "show", "hi")
+	require.Equal(t, []string{"high-contrast"}, got.values)
+
+	got = testComplete(t, tr, "config", "set", "theme", "")
+	require.Contains(t, got.values, "mine")
+
+	got = testComplete(t, tr, "config", "set", "theme.background", "")
+	require.Equal(t, []string{"auto", "dark", "light"}, got.values)
+
+	got = testComplete(t, tr, "config", "theme", "show", "--background", "")
+	require.Equal(t, []string{"dark", "light"}, got.values)
+
+	got = testComplete(t, tr, "version", "--theme", "hi")
+	require.Equal(t, []string{"high-contrast"}, got.values)
+}

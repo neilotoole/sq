@@ -66,12 +66,13 @@ type Problem struct {
 	Severity Severity
 }
 
-// String returns the problem as "theme:line: msg".
+// String returns the problem as "line N: msg", or just msg if the line is
+// unknown.
 func (p Problem) String() string {
 	if p.Line > 0 {
-		return fmt.Sprintf("%s:%d: %s", p.Theme, p.Line, p.Msg)
+		return fmt.Sprintf("line %d: %s", p.Line, p.Msg)
 	}
-	return fmt.Sprintf("%s: %s", p.Theme, p.Msg)
+	return p.Msg
 }
 
 // decl is a declaration: an element key and its style, in a section.
@@ -112,6 +113,21 @@ type File struct {
 // Broken returns true if f has a problem of SeverityBroken.
 func (f *File) Broken() bool {
 	return slices.ContainsFunc(f.Problems, func(p Problem) bool { return p.Severity == SeverityBroken })
+}
+
+// Keys returns the element keys f declares, in any section, in registry
+// order.
+func (f *File) Keys() []ElementKey {
+	var keys []ElementKey
+	for _, k := range allKeys() {
+		for _, sect := range []Section{SectionStyles, SectionDark, SectionLight} {
+			if _, ok := f.decls[sect][k]; ok {
+				keys = append(keys, k)
+				break
+			}
+		}
+	}
+	return keys
 }
 
 // declares returns true if section sect has at least one declaration.

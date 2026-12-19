@@ -219,6 +219,10 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 
 	cmd.SetContext(ctx)
 
+	if err = resolveTheme(ctx, ru, cmdOpts, completing); err != nil {
+		return err
+	}
+
 	var outCfg *outputConfig
 	ru.Writers, outCfg = newWriters(ru, cmdOpts)
 	ru.Out = outCfg.out

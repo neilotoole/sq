@@ -20,7 +20,7 @@ const UserDirName = "themes"
 const Ext = ".yml"
 
 // ErrNotFound is returned when a theme doesn't exist.
-var ErrNotFound = errors.New("theme not found")
+var ErrNotFound = errors.New("not found")
 
 // Loader finds and loads themes: the built-in themes, and user themes in a
 // directory. A user theme with the same name as a built-in shadows it.
@@ -166,7 +166,7 @@ func (l *Loader) readFile(name string, user bool) (*File, error) {
 	if !user {
 		data, err := fs.ReadFile(l.builtin, name+Ext)
 		if err != nil {
-			return nil, errz.Wrapf(ErrNotFound, "%s", name)
+			return nil, errz.Wrapf(ErrNotFound, "theme %s", name)
 		}
 		f := ParseFile(name, data)
 		f.Builtin = true
@@ -179,7 +179,7 @@ func (l *Loader) readFile(name string, user bool) (*File, error) {
 	}
 	path, ok := usable[name]
 	if !ok {
-		return nil, errz.Wrapf(ErrNotFound, "%s", name)
+		return nil, errz.Wrapf(ErrNotFound, "theme %s", name)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -227,7 +227,7 @@ func (l *Loader) Load(name string) (*Theme, error) {
 			break
 		}
 		if seen[cur] {
-			return nil, errz.Errorf("theme %s: extends cycle at %s", name, cur.name)
+			return nil, errz.Errorf("theme %s: extends: cycle at theme %s", name, cur.name)
 		}
 		seen[cur] = true
 
@@ -285,7 +285,7 @@ func (e *BrokenError) Error() string {
 			msgs = append(msgs, p.String())
 		}
 	}
-	return "theme is broken: " + strings.Join(msgs, "; ")
+	return "theme " + e.File.Name + ": " + strings.Join(msgs, "; ")
 }
 
 // Default returns the built-in default theme. It panics if the embedded file

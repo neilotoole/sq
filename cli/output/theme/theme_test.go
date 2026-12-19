@@ -463,7 +463,7 @@ func TestLoader(t *testing.T) {
 	require.True(t, th.File().Builtin)
 
 	_, err = l.Load("cycle-a")
-	require.ErrorContains(t, err, "extends cycle")
+	require.ErrorContains(t, err, "extends: cycle")
 
 	_, err = l.Load("orphan")
 	require.ErrorContains(t, err, "extends: theme nonexistent not found")

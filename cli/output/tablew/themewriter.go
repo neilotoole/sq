@@ -1,0 +1,227 @@
+package tablew
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
+)
+
+var _ output.ThemeWriter = (*themeWriter)(nil)
+
+// themeWriter is the text/table implementation of output.ThemeWriter.
+type themeWriter struct {
+	tbl *table
+	out io.Writer
+	pr  *output.Printing
+}
+
+// NewThemeWriter returns a text/table output.ThemeWriter.
+func NewThemeWriter(out io.Writer, pr *output.Printing) output.ThemeWriter {
+	pr = pr.Scoped(theme.ScopeTable)
+	tbl := &table{out: out, pr: pr, header: pr.ShowHeader}
+	tbl.reset()
+	return &themeWriter{tbl: tbl, out: out, pr: pr}
+}
+
+// List implements output.ThemeWriter.
+func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal) error {
+	pr := w.pr
+	rows := make([][]string, 0, len(themes))
+	for _, t := range themes {
+		name := pr.Name.Sprint(t.Name)
+		if t.Active {
+			name = pr.Active.Sprint(t.Name) + pr.Muted.Sprint("*")
+		}
+
+		source := "built-in"
+		if !t.Builtin {
+			source = t.Path
+			if t.Shadows {
+				source += " " + pr.Hint.Sprint("(shadows built-in)")
+			}
+		}
+
+		var coverage, colors string
+		switch {
+		case t.Skipped != "":
+			coverage = pr.Warning.Sprint(t.Skipped)
+		case t.Broken != "":
+			coverage = pr.Error.Sprint("broken")
+		default:
+			coverage = t.Coverage
+			colors = depthText(t.MinDepth, t.FullDepth)
+		}
+		rows = append(rows, []string{name, pr.Location.Sprint(source), coverage, colors})
+	}
+
+	w.tbl.tblImpl.SetHeader([]string{"NAME", "SOURCE", "BACKGROUNDS", "COLORS"})
+	if err := w.tbl.appendRowsAndRenderAll(context.TODO(), rows); err != nil {
+		return err
+	}
+
+	if !pr.Verbose {
+		return nil
+	}
+	_, err := fmt.Fprintln(w.out)
+	if err != nil {
+		return errz.Err(err)
+	}
+	w.printTerminal(term)
+	return nil
+}
+
+// depthText describes a theme's color requirement, e.g. "256 (truecolor
+// for full fidelity)".
+func depthText(minDepth, full string) string {
+	switch {
+	case minDepth == "" || minDepth == "16":
+		return "any"
+	case full != "" && full != minDepth:
+		return minDepth + " (" + full + " for full fidelity)"
+	default:
+		return minDepth
+	}
+}
+
+// printTerminal prints the terminal's background and color depth.
+func (w *themeWriter) printTerminal(term output.ThemeTerminal) {
+	pr := w.pr
+	pr.Label.Fprint(w.out, "Terminal:     ")
+	s := term.Background + " background (" + term.BackgroundSource + "), " + term.Depth + " colors"
+	if term.TimedOut {
+		s += "; background detection timed out"
+	}
+	pr.Muted.Fprintln(w.out, s)
+}
+
+// Show implements output.ThemeWriter.
+func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement,
+	term output.ThemeTerminal, sample *output.Printing,
+) error {
+	pr := w.pr
+	label := func(l, v string) {
+		if v == "" {
+			return
+		}
+		pr.Label.Fprint(w.out, fmt.Sprintf("%-14s", l+":"))
+		fmt.Fprintln(w.out, v)
+	}
+
+	label("Theme", pr.Name.Sprint(info.Name))
+	label("Description", info.Description)
+	label("URL", info.URL)
+	source := "built-in"
+	if !info.Builtin {
+		source = info.Path
+		if info.Shadows {
+			source += " (shadows built-in)"
+		}
+	}
+	label("Source", pr.Location.Sprint(source))
+	if len(info.Extends) > 0 {
+		label("Extends", strings.Join(info.Extends, " → "))
+	}
+	if info.Broken != "" {
+		label("Broken", pr.Error.Sprint(info.Broken))
+		return nil
+	}
+	label("Backgrounds", info.Coverage)
+	label("Colors", depthText(info.MinDepth, info.FullDepth))
+	w.printTerminal(term)
+
+	if len(info.Problems) > 0 {
+		fmt.Fprintln(w.out)
+		pr.Label.Fprintln(w.out, "Problems:")
+		for _, p := range info.Problems {
+			fmt.Fprintln(w.out, "  "+pr.Warning.Sprint(p))
+		}
+	}
+
+	fmt.Fprintln(w.out)
+	w.tbl.reset()
+	rows := make([][]string, 0, len(elements))
+	for _, el := range elements {
+		key := el.Key
+		if el.Style != nil {
+			key = el.Style.Sprint(el.Key)
+		}
+		spec := describeElement(el)
+		from := ""
+		if el.FromKey != "" {
+			from = pr.Hint.Sprint(el.FromKey + " in " + el.FromTheme)
+		}
+		rows = append(rows, []string{key, spec, from})
+	}
+	w.tbl.tblImpl.SetHeader([]string{"ELEMENT", "STYLE", "FROM"})
+	if err := w.tbl.appendRowsAndRenderAll(context.TODO(), rows); err != nil {
+		return err
+	}
+
+	if sample == nil || sample.IsMonochrome() {
+		return nil
+	}
+	fmt.Fprintln(w.out)
+	pr.Label.Fprintln(w.out, "Sample:")
+	return writeSample(w.out, sample)
+}
+
+// describeElement returns the element's style in a compact form, e.g.
+// "fg:bright-blue attrs:bold", or "{}" for no style.
+func describeElement(el output.ThemeElement) string {
+	var parts []string
+	if el.Fg != "" {
+		parts = append(parts, "fg:"+el.Fg)
+	}
+	if el.Bg != "" {
+		parts = append(parts, "bg:"+el.Bg)
+	}
+	if len(el.Attrs) > 0 {
+		parts = append(parts, "attrs:"+strings.Join(el.Attrs, ","))
+	}
+	if len(parts) == 0 {
+		return "{}"
+	}
+	return strings.Join(parts, " ")
+}
+
+// writeSample writes a few records of sample query output, styled by pr.
+func writeSample(out io.Writer, pr *output.Printing) error {
+	field := func(name string, k kind.Kind) *record.FieldMeta {
+		return record.NewFieldMeta(&record.ColumnTypeData{Name: name, Kind: k, Nullable: true}, "")
+	}
+	meta := record.Meta{
+		field("actor_id", kind.Int),
+		field("first_name", kind.Text),
+		field("rating", kind.Decimal),
+		field("active", kind.Bool),
+		field("last_update", kind.Datetime),
+		field("notes", kind.Text),
+	}
+	ts := time.Date(2026, 12, 19, 9, 30, 0, 0, time.UTC)
+	recs := []record.Record{
+		{int64(1), "PENELOPE", decimal.RequireFromString("4.99"), true, ts, nil},
+		{int64(2), "NICK", decimal.RequireFromString("2.99"), false, ts, "Comedy"},
+	}
+
+	pr = pr.Clone()
+	pr.ShowHeader = true
+	w := NewRecordWriter(out, pr)
+	ctx := context.Background()
+	if err := w.Open(ctx, meta); err != nil {
+		return err
+	}
+	if err := w.WriteRecords(ctx, recs); err != nil {
+		return err
+	}
+	return w.Close(ctx)
+}

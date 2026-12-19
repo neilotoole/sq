@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
@@ -119,6 +120,11 @@ type Run struct {
 	// background and color depth. It's set by preRun before the writers are
 	// created; if nil, the writers use the built-in default theme.
 	Theme *theme.Palette
+
+	// ThemeBackground is the result of terminal background detection for
+	// this run, if it ran. It's for diagnostics, such as "sq config theme
+	// ls".
+	ThemeBackground *termz.Background
 
 	// Cleanup holds cleanup functions, except log closing, which
 	// is held by LogCloser.
