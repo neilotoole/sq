@@ -99,11 +99,18 @@ func TestJSONSchema(t *testing.T) {
 func checkZeroColumns(t *testing.T, bin string) {
 	t.Helper()
 	th, src, _, _, db := testh.NewWith(t, sakila.Pg)
-	name := stringz.UniqTableName("empty_table")
-	_, err := db.ExecContext(th.Context, "CREATE TABLE "+name+" ()")
+	schema := stringz.UniqTableName("schema_test")
+	const name = "empty_table"
+	_, err := db.ExecContext(th.Context, "CREATE SCHEMA "+schema)
 	require.NoError(t, err)
 	defer func() {
-		_, dropErr := db.ExecContext(th.Context, "DROP TABLE "+name)
+		_, dropErr := db.ExecContext(th.Context, "DROP SCHEMA "+schema)
+		require.NoError(t, dropErr)
+	}()
+	_, err = db.ExecContext(th.Context, "CREATE TABLE "+schema+"."+name+" ()")
+	require.NoError(t, err)
+	defer func() {
+		_, dropErr := db.ExecContext(th.Context, "DROP TABLE "+schema+"."+name)
 		require.NoError(t, dropErr)
 	}()
 	for _, mode := range []string{"source", "table"} {
@@ -112,7 +119,7 @@ func checkZeroColumns(t *testing.T, bin string) {
 		if mode == "table" {
 			target += "." + name
 		}
-		require.NoError(t, tr.Exec("inspect", target, "-jM"))
+		require.NoError(t, tr.Exec("inspect", target, "--src.schema", schema, "-jM"))
 		validateOutput(t, bin, "inspect--"+mode, tr.Out.Bytes())
 		var doc map[string]any
 		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &doc))
