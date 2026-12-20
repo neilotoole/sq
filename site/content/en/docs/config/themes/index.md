@@ -12,7 +12,7 @@ url: /docs/config/themes
 
 A theme sets the colors and text attributes of `sq`'s output: table headers, JSON keys, `null`
 values, SQL keywords, diff lines, progress bars, and so on. Choose one of the built-in themes, or
-[change a color](#changing-a-color) you don't like.
+[customize one](#customizing-a-theme).
 
 ## Choosing a theme
 
@@ -32,6 +32,10 @@ nord        built-in  dark only   hex
 solarized   built-in  separate    hex
 tokyonight  built-in  separate    hex
 ```
+
+The `COLORS` column shows the kind of colors a theme uses. `palette` themes, `default` and
+`contrast`, use your terminal's 16 named colors (such as `blue`), so they follow your terminal's
+color scheme. `hex` themes set their own exact colors, whatever your terminal's color scheme.
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
 the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
@@ -75,10 +79,6 @@ theme applied.
 [darcula]: https://www.jetbrains.com/help/idea/user-interface-themes.html
 [nord]: https://www.nordtheme.com
 
-The `COLORS` column shows the kind of colors a theme uses. `palette` themes, `default` and
-`contrast`, use your terminal's 16 named colors (such as `blue`), so they follow your terminal's
-color scheme. `hex` themes use exact colors, and look the same in any terminal.
-
 ## Dark and light backgrounds
 
 Most themes have separate colors for dark and light backgrounds. `sq` asks the terminal for its
@@ -105,16 +105,16 @@ its 256. If your terminal supports truecolor but `sq` doesn't detect it, set
 Themes only change colors. Whether output is colored at all is unchanged: see
 [`--monochrome`, `NO_COLOR` and `FORCE_COLOR`](/docs/output#no_color-and-force_color).
 
-## Changing a color
+## Customizing a theme
 
 To change one thing, write a theme that sets only that. A theme is a YAML file, `<name>.yml`, in
 the `themes` directory of your [config dir](/docs/config#location). This theme,
-`~/.config/sq/themes/mine.yml`, is `default` with cyan headers:
+`~/.config/sq/themes/mine.yml`, is `default` with magenta, underlined headers:
 
 ```yaml
 title: Mine
 styles:
-  header: { fg: cyan, attrs: [bold] }
+  header: { fg: magenta, attrs: [bold, underline] }
 ```
 
 ```shell

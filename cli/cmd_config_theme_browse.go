@@ -213,7 +213,7 @@ func detectBackgroundNow(ru *run.Run, o options.Options) {
 }
 
 // ownThemeURL is the docs section on writing a theme of your own.
-const ownThemeURL = "https://sq.io/docs/config/themes/#changing-a-color"
+const ownThemeURL = "https://sq.io/docs/config/themes/#customizing-a-theme"
 
 // noUserThemes is listed in the browser when there are no user themes.
 var noUserThemes = themebrowse.Item{
