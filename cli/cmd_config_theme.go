@@ -170,6 +170,7 @@ func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.T
 	}
 
 	f := th.File()
+	info.Title = f.Title
 	info.Description = f.Description
 	info.URL = f.URL
 	info.Coverage = string(th.Coverage())

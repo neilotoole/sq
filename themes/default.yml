@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=./theme.schema.json
+title: Default
 description: sq's standard colors. Uses the terminal's own palette.
 
 styles:

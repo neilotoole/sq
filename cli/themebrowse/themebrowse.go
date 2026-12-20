@@ -25,12 +25,21 @@ type Item struct {
 	// Name is the theme name.
 	Name string
 
+	// Title is the theme's display name, shown over its preview. If empty,
+	// Name is shown.
+	Title string
+
 	// Unusable, if non-empty, is why the theme can't be used, such as
 	// "broken". The theme is listed, but can't be chosen or previewed.
 	Unusable string
 
 	// Active is true for the active theme.
 	Active bool
+
+	// User is true for a user theme. User themes are listed after the
+	// built-in themes, under a "user" subheading; Items must be in that
+	// order.
+	User bool
 }
 
 // Config configures the browser.
@@ -42,8 +51,10 @@ type Config struct {
 	// truecolor". It's shown muted after the key help.
 	Status string
 
-	// Preview returns the preview for Items[i]: sq's output styled with that
-	// theme. It's called at most once per item.
+	// Preview returns the body of the preview pane for Items[i]: the theme's
+	// details and sq's output styled with it. The browser draws the pane's
+	// header row, the theme's title. Preview is called at most once per
+	// item.
 	Preview func(i int) string
 
 	// Items are the themes to list.
@@ -178,7 +189,7 @@ func (m *model) content() string {
 		return "No themes.\n"
 	}
 	pr := m.cfg.Pr
-	const listHeader, previewHeader = "THEMES", "PREVIEW"
+	const listHeader = "THEMES"
 
 	help := m.helpLine()
 	// Rows between the blank top row and the help line, and of those, the
@@ -215,7 +226,7 @@ func (m *model) content() string {
 	// The rule runs from the header row to the end of the longer pane.
 	ruleRows := 2 + max(len(list), len(preview))
 	rows := make([]string, 0, height)
-	rows = append(rows, pad("  "+pr.Header.Sprint(listHeader))+rule+pr.Header.Sprint(previewHeader), pad("")+rule)
+	rows = append(rows, pad("  "+pr.Header.Sprint(listHeader))+rule+pr.Header.Sprint(m.title()), pad("")+rule)
 	for i := range bodyHeight {
 		var l, p string
 		if i < len(list) {
@@ -239,29 +250,39 @@ func (m *model) content() string {
 	return sb.String() + help
 }
 
+// title returns the display name of the item at the cursor.
+func (m *model) title() string {
+	it := m.cfg.Items[m.cursor]
+	if it.Title != "" {
+		return it.Title
+	}
+	return it.Name
+}
+
 // listView returns the rows of the list of themes, scrolled so that the
-// cursor is within the height rows shown.
+// cursor is within the height rows shown. User themes follow the built-in
+// themes, after a blank row and a "user" subheading.
 func (m *model) listView(height int) []string {
 	pr := m.cfg.Pr
-	if m.cursor < m.offset {
-		m.offset = m.cursor
-	}
-	if m.cursor >= m.offset+height {
-		m.offset = m.cursor - height + 1
-	}
-
 	nameWidth := 0
 	for _, it := range m.cfg.Items {
 		nameWidth = max(nameWidth, len(it.Name)+1)
 	}
 
-	end := min(m.offset+height, len(m.cfg.Items))
-	rows := make([]string, 0, end-m.offset)
-	for i := m.offset; i < end; i++ {
-		it := m.cfg.Items[i]
+	var (
+		rows      []string
+		cursorRow int
+	)
+	for i, it := range m.cfg.Items {
+		if it.User && (i == 0 || !m.cfg.Items[i-1].User) {
+			if i > 0 {
+				rows = append(rows, "")
+			}
+			rows = append(rows, "  "+pr.Muted.Sprint("user"))
+		}
 		marker := "  "
 		if i == m.cursor {
-			marker = "▸ "
+			marker, cursorRow = "▸ ", len(rows)
 		}
 		name, mark := pr.Name.Sprint(it.Name), " "
 		switch {
@@ -277,7 +298,14 @@ func (m *model) listView(height int) []string {
 		}
 		rows = append(rows, row)
 	}
-	return rows
+
+	if cursorRow < m.offset {
+		m.offset = cursorRow
+	}
+	if cursorRow >= m.offset+height {
+		m.offset = cursorRow - height + 1
+	}
+	return rows[m.offset:min(m.offset+height, len(rows))]
 }
 
 // previewView returns the rows of the preview of the item at the cursor,
@@ -305,8 +333,8 @@ func (m *model) previewView(width, height int) []string {
 	return lines
 }
 
-// helpLine returns the key help, muted, with the key that chooses a theme
-// in bold.
+// helpLine returns the key help: each key in bold, and what it does,
+// muted.
 func (m *model) helpLine() string {
 	pr := m.cfg.Pr
 	bold := fmt.Sprint
@@ -321,11 +349,7 @@ func (m *model) helpLine() string {
 			sb.WriteString("   ")
 		}
 		h := b.Help()
-		k := pr.Muted.Sprint(h.Key)
-		if i == 2 {
-			k = bold(h.Key)
-		}
-		sb.WriteString(k + pr.Muted.Sprint(" "+h.Desc))
+		sb.WriteString(bold(h.Key) + pr.Muted.Sprint(" "+h.Desc))
 	}
 	status := pr.Muted.Sprint("        " + m.cfg.Status)
 	if m.cfg.Status != "" && ansi.StringWidth(sb.String()+status) <= m.width {

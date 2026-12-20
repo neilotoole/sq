@@ -152,6 +152,7 @@ The top-level keys are:
 
 | Key           | Value                                                    |
 | ------------- | -------------------------------------------------------- |
+| `title`       | The theme's display name. If omitted, it's the file name |
 | `description` | What the theme looks like                                |
 | `url`         | Where the theme or its palette comes from                |
 | `extends`     | The theme this one builds on. If omitted, it's `default` |

@@ -93,6 +93,10 @@ type File struct {
 	// Path is the user file's path, or empty for a built-in theme.
 	Path string
 
+	// Title is the theme's display name, such as "Tokyo Night", or empty.
+	// Use DisplayName for the title, or the name if there's none.
+	Title string
+
 	// Description is the theme's description.
 	Description string
 
@@ -108,6 +112,14 @@ type File struct {
 
 	// Builtin is true for a theme embedded in sq.
 	Builtin bool
+}
+
+// DisplayName returns the theme's title, or its name if it has none.
+func (f *File) DisplayName() string {
+	if f.Title != "" {
+		return f.Title
+	}
+	return f.Name
 }
 
 // Broken returns true if f has a problem of SeverityBroken.
@@ -325,13 +337,15 @@ func (p *fileParser) parse(data []byte) {
 	for _, mv := range top {
 		key := keyText(mv)
 		switch key {
-		case "description", "url", "extends":
+		case "title", "description", "url", "extends":
 			v, ok := p.scalarString(mv.Value)
 			if !ok && p.unwrap(mv.Value) != nil {
 				p.problemf(SeverityBroken, mv.Key, "%s: must be a string", key)
 				continue
 			}
 			switch key {
+			case "title":
+				p.f.Title = strings.TrimSpace(v)
 			case "description":
 				p.f.Description = strings.TrimSpace(v)
 			case "url":

@@ -45,6 +45,10 @@ type ThemeInfo struct {
 	// Name is the theme name, or for a skipped file, the file name.
 	Name string `json:"name"`
 
+	// Title is the theme's display name, such as "Tokyo Night", if it has
+	// one.
+	Title string `json:"title,omitempty"`
+
 	// Description is the theme's description.
 	Description string `json:"description,omitempty"`
 

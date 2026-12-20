@@ -21,10 +21,10 @@ func testConfig(t *testing.T) (Config, *int) {
 	pr.EnableColor(false)
 	calls := new(int)
 	items := []Item{
-		{Name: "catppuccin"},
-		{Name: "default", Active: true},
-		{Name: "mine", Unusable: "broken"},
+		{Name: "catppuccin", Title: "Catppuccin"},
+		{Name: "default", Title: "Default", Active: true},
 		{Name: "nord"},
+		{Name: "mine", Unusable: "broken", User: true},
 	}
 	return Config{
 		Items:  items,
@@ -79,7 +79,7 @@ func TestModel_choose(t *testing.T) {
 	cfg, _ := testConfig(t)
 	m := newModel(cfg)
 
-	send(m, "G", "enter")
+	send(m, "j", "enter")
 	require.Equal(t, "nord", m.chosen)
 }
 
@@ -87,7 +87,7 @@ func TestModel_chooseUnusable(t *testing.T) {
 	cfg, _ := testConfig(t)
 	m := newModel(cfg)
 
-	send(m, "j") // mine, which is broken
+	send(m, "G") // mine, which is broken
 	_, cmd := m.Update(keyMsg("enter"))
 	require.Nil(t, cmd, "a broken theme can't be chosen")
 	require.Empty(t, m.chosen)
@@ -130,7 +130,7 @@ func TestModel_view(t *testing.T) {
 	require.Contains(t, m.content(), "Terminal: dark background, 256 colors")
 
 	// A broken theme shows why, without calling Preview.
-	send(m, "j")
+	send(m, "G")
 	v = m.content()
 	require.Contains(t, v, "mine: broken")
 	require.Equal(t, 1, *calls)
@@ -144,7 +144,7 @@ func TestModel_viewScrolls(t *testing.T) {
 
 	send(m, "G")
 	v := m.content()
-	require.Contains(t, v, "▸ nord")
+	require.Contains(t, v, "▸ mine")
 	require.NotContains(t, v, "catppuccin")
 }
 
@@ -166,7 +166,7 @@ func TestRun(t *testing.T) {
 		return bytes.Contains(out, []byte("preview of default"))
 	}, teatest.WithDuration(2*time.Second), teatest.WithCheckInterval(10*time.Millisecond))
 
-	tm.Send(keyMsg("G"))
+	tm.Send(keyMsg("j"))
 	tm.Send(keyMsg("enter"))
 	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
 	fm, ok := tm.FinalModel(t).(*model)
@@ -213,7 +213,9 @@ func TestModel_viewColors(t *testing.T) {
 
 	v := m.content()
 	require.Contains(t, v, cfg.Pr.Muted.Sprint("│"), "the rule between the panes is muted")
-	require.Contains(t, v, "\x1b[1menter\x1b[22m")
+	for _, k := range []string{"↑/k", "↓/j", "enter", "q"} {
+		require.Contains(t, v, "\x1b[1m"+k+"\x1b[22m", "key %s is bold", k)
+	}
 	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
 	for i, line := range strings.Split(v, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), 70, "line %d is too wide", i)
@@ -255,6 +257,33 @@ func TestModel_viewRule(t *testing.T) {
 			ruled++
 		}
 	}
-	// The header row, the blank row, and the four list rows.
-	require.Equal(t, 6, ruled)
+	// The header row, the blank row, and the list: three built-in themes, a
+	// blank row, the "user" subheading, and one user theme.
+	require.Equal(t, 8, ruled)
+}
+
+// TestModel_viewGroups checks that user themes are listed after the built-in
+// themes, under a "user" subheading, and that the preview's header row is
+// the highlighted theme's title, or its name if it has none.
+func TestModel_viewGroups(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+
+	lines := strings.Split(m.content(), "\n")
+	var names []string
+	for _, line := range lines {
+		left, _, _ := strings.Cut(line, "│")
+		names = append(names, strings.TrimSpace(left))
+	}
+	require.Equal(t, []string{
+		"", "THEMES", "", "catppuccin", "▸ default*", "nord", "", "user", "mine        broken",
+	}, names[:9])
+	header := func() string {
+		_, right, _ := strings.Cut(strings.Split(m.content(), "\n")[1], "│")
+		return strings.TrimSpace(right)
+	}
+	require.Equal(t, "Default", header(), "the header row shows the title")
+	send(m, "j")
+	require.Equal(t, "nord", header(), "no title: the name")
 }

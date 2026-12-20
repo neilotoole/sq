@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=./theme.schema.json
 # Tokyo Night colors, from folke/tokyonight.nvim. Apache License 2.0.
-description: "Tokyo Night, with Tokyo Night Day on light backgrounds."
+title: Tokyo Night
+description: "The Night style, with Day on light backgrounds."
 url: https://github.com/folke/tokyonight.nvim
 
 dark:

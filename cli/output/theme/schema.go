@@ -30,6 +30,10 @@ func Schema() ([]byte, error) {
 		"type":                 "object",
 		"additionalProperties": false,
 		"properties": map[string]any{
+			"title": map[string]any{
+				"type":        "string",
+				"description": "The theme's display name, such as \"Tokyo Night\". Omitted means the file name.",
+			},
 			"description": map[string]any{"type": "string", "description": "What the theme looks like."},
 			"url": map[string]any{
 				"type": "string", "format": "uri",

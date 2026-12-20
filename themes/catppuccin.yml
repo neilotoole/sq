@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=./theme.schema.json
 # Catppuccin colors, Copyright (c) 2021 Catppuccin. MIT License.
-description: "Catppuccin Mocha, with Catppuccin Latte on light backgrounds."
+title: Catppuccin
+description: "Mocha, with Latte on light backgrounds."
 url: https://catppuccin.com/palette/
 
 dark:

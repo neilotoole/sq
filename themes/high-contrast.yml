@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=./theme.schema.json
+title: High contrast
 description: >
   Maximum readability. No faint text: de-emphasized elements use italics instead. Bright colors on
   dark backgrounds; on light backgrounds, only colors that read well on white.

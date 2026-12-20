@@ -1,11 +1,15 @@
 package cli
 
 import (
+	"fmt"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/themebrowse"
@@ -58,24 +62,39 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	}
 
 	active := OptTheme.Get(o)
-	var (
-		items  []themebrowse.Item
-		infos  []output.ThemeInfo
-		themes []*theme.Theme
-	)
+	type entry struct {
+		th   *theme.Theme
+		item themebrowse.Item
+		info output.ThemeInfo
+	}
+	var list []entry
 	for _, e := range entries {
 		if e.Flag != "" {
 			// Not a theme, such as a file with an invalid name.
 			continue
 		}
 		info, th := themeInfo(loader, e, active)
-		it := themebrowse.Item{Name: info.Name, Active: info.Active}
+		it := themebrowse.Item{Name: info.Name, Title: info.Title, Active: info.Active, User: !info.Builtin}
 		if th == nil {
 			it.Unusable = "broken"
 		}
-		items = append(items, it)
-		infos = append(infos, info)
-		themes = append(themes, th)
+		list = append(list, entry{th: th, info: info, item: it})
+	}
+	// Built-in themes first, then user themes; each group stays in name
+	// order.
+	slices.SortStableFunc(list, func(a, b entry) int {
+		switch {
+		case a.info.Builtin == b.info.Builtin:
+			return 0
+		case a.info.Builtin:
+			return -1
+		default:
+			return 1
+		}
+	})
+	items := make([]themebrowse.Item, len(list))
+	for i := range list {
+		items[i] = list[i].item
 	}
 
 	// The terminal's own background, as used by a theme with separate dark
@@ -84,17 +103,36 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	status := "Terminal: " + term.Background + " background, " + term.Depth + " colors"
 
 	pr := ru.Writers.PrOut
+	home, _ := os.UserHomeDir()
 	preview := func(i int) string {
-		th, info := themes[i], infos[i]
+		th, info := list[i].th, list[i].info
 		_, bg, depth := themeTerminal(ru, o, th, nil)
 		palette := theme.NewPalette(th, bg, depth)
 
-		lines := []string{pr.Name.Sprint(th.Name())}
+		var lines []string
 		if info.Description != "" {
-			lines = append(lines, pr.Muted.Sprint(info.Description))
+			lines = append(lines, info.Description)
 		}
-		lines = append(lines, pr.Muted.Sprint(coverageSentence(info.Coverage)),
-			pr.Muted.Sprint(depthSentence(info.MinDepth, info.FullDepth)))
+		label := func(l, v string) {
+			lines = append(lines, pr.Label.Sprint(fmt.Sprintf("%-13s", l+":"))+v)
+		}
+		source := pr.Muted.Sprint("built-in")
+		if !info.Builtin {
+			path := info.Path
+			if home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
+				path = "~" + path[len(home):]
+			}
+			source = pr.Location.Sprint(path)
+			if info.Shadows {
+				source += pr.Muted.Sprint(" (replaces the built-in " + info.Name + ")")
+			}
+		}
+		label("Source", source)
+		label("Dark/light", tablew.DescribeCoverage(pr, info.Coverage))
+		label("Colors", tablew.DepthText(pr, info.MinDepth, info.FullDepth))
+		if info.URL != "" {
+			label("URL", pr.Location.Sprint(info.URL))
+		}
 		if bg != termBg {
 			lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
 				" colors: it has none for "+termBg.String()+" backgrounds."))
@@ -102,15 +140,15 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		if fb := palette.Fallback(); fb != "" {
 			lines = append(lines, pr.Warning.Sprint(fb))
 		}
-		heading := strings.Join(lines, "\n")
+		lines = append(lines, "", "", pr.Header.Sprint("SAMPLE"), "")
 
 		sample := pr.Clone()
 		sample.SetTheme(palette)
 		body, perr := themebrowse.Preview(sample)
 		if perr != nil {
-			return heading + "\n\n\n" + pr.Error.Sprint(perr.Error())
+			body = pr.Error.Sprint(perr.Error())
 		}
-		return heading + "\n\n\n" + body
+		return strings.Join(lines, "\n") + "\n" + body
 	}
 
 	chosen, err := themebrowse.Run(cmd.Context(), ru.Stdin, ru.Stdout,
@@ -119,27 +157,4 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	return setTheme(cmd, chosen)
-}
-
-// coverageSentence describes a theme's dark and light colors as a
-// sentence, such as "Separate colors for dark and light backgrounds.".
-func coverageSentence(coverage string) string {
-	d := theme.Coverage(coverage).Describe()
-	if d == "" {
-		return ""
-	}
-	return strings.ToUpper(d[:1]) + d[1:] + "."
-}
-
-// depthSentence describes the color depth a theme needs, such as "Needs 256
-// colors; truecolor for full fidelity.".
-func depthSentence(minDepth, full string) string {
-	switch {
-	case minDepth == "" || minDepth == "16":
-		return "Works with 16 colors."
-	case full != "" && full != minDepth:
-		return "Needs " + minDepth + " colors; " + full + " for full fidelity."
-	default:
-		return "Needs " + minDepth + " colors."
-	}
 }

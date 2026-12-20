@@ -523,6 +523,10 @@
     "styles": {
       "$ref": "#/$defs/styles"
     },
+    "title": {
+      "description": "The theme's display name, such as \"Tokyo Night\". Omitted means the file name.",
+      "type": "string"
+    },
     "url": {
       "description": "Where the theme or its palette comes from.",
       "format": "uri",
