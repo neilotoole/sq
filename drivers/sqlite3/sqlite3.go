@@ -7,12 +7,17 @@ import "C"
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp/syntax"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -118,7 +123,7 @@ func (d *driveri) ConnParams() map[string][]string {
 		"_secure_delete":            {"true", "false", "FAST"},
 		"_synchronous":              {"OFF", "NORMAL", "FULL", "EXTRA"},
 		"_txlock":                   {"immediate", "deferred", "exclusive"},
-		"cache":                     {"true", "false", "FAST"},
+		"cache":                     {"shared", "private"},
 		"mode":                      {"ro", "rw", "rwc", "memory"},
 	}
 }
@@ -160,14 +165,21 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 // connection read-only, but it does refuse a database file that doesn't
 // exist, instead of creating it. See doOpen.
 func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
-	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
+	// OpeningPing also logs the source on failure. A resolved secret can
+	// occur anywhere in the location, including the file path.
+	logSrc := src
+	if mode.IsReadOnly() {
+		logSrc = src.Clone()
+		logSrc.Location = stringz.Redacted
+	}
+	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, logSrc)
 
 	db, err := d.doOpen(ctx, src, mode)
 	if err != nil {
 		return nil, err
 	}
 
-	ver, err := driver.OpeningPing(ctx, src, db, d.DBSemver)
+	ver, err := driver.OpeningPing(ctx, logSrc, db, d.DBSemver)
 	if err != nil {
 		return nil, err
 	}
@@ -189,21 +201,43 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		return nil, err
 	}
 
+	var db *sql.DB
 	if mode.IsReadOnly() {
-		if err = checkFileExists(src); err != nil {
+		dsn, err = readOnlyDSN(src.Handle, dsn)
+		if err != nil {
 			return nil, err
 		}
-	}
-
-	db, err := sql.Open(sqDBDrvr, dsn)
-	if err != nil {
-		// Don't include dsn in the error: it may contain secret
-		// connection params (e.g. _auth_pass).
-		return nil, errz.Wrapf(errw(err), "failed to open sqlite3 source %s", src.Handle)
+		db = sql.OpenDB(&readOnlyConnector{driver: NewDBDriver(), dsn: dsn})
+	} else {
+		db, err = sql.Open(sqDBDrvr, dsn)
+		if err != nil {
+			// Don't include dsn in the error: it may contain secret
+			// connection params (e.g. _auth_pass).
+			return nil, errz.Wrapf(errw(err), "failed to open sqlite3 source %s", src.Handle)
+		}
 	}
 
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
+}
+
+// readOnlyConnector scrubs errors before OpeningPing logs them and on
+// every subsequent connection opened by the pool.
+type readOnlyConnector struct {
+	driver *msqlite3.SQLiteDriver
+	dsn    string
+}
+
+func (c *readOnlyConnector) Driver() sqldriver.Driver { return c.driver }
+
+func (c *readOnlyConnector) Connect(_ context.Context) (sqldriver.Conn, error) {
+	conn, err := c.driver.Open(c.dsn)
+	if err != nil {
+		// Only the driver sees the DSN. Scrub its error before errz records
+		// the message for stack output, leaving context errors untouched.
+		return nil, errz.Err(scrubQueryError(c.dsn, err))
+	}
+	return conn, nil
 }
 
 // Truncate implements driver.Driver.
@@ -267,14 +301,14 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.Acce
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
 	if err = db.PingContext(ctx); err != nil {
-		err = errz.Wrapf(err, "ping %s: %s", src.Handle, src.Location)
-		lg.FromContext(ctx).Warn(
-			"ping failed",
-			lga.Src, src,
-			lga.Err, err,
-		)
+		err = errz.Wrapf(err, "ping %s", src.Handle)
+		if mode.IsReadOnly() {
+			// The file may have disappeared since checkFileExists.
+			return err
+		}
+		// Preserve the warning-only behavior of a read-write ping by "sq add".
+		lg.FromContext(ctx).Warn("ping failed", lga.Handle, src.Handle, lga.Err, err)
 	}
-
 	return nil
 }
 
@@ -1266,27 +1300,207 @@ func PathFromLocation(src *source.Source) (string, error) {
 	return filepath.Clean(loc), nil
 }
 
-// checkFileExists returns an error if src's database file doesn't exist.
-// An in-memory database has no file to check. Nor is a "file:" URI checked:
-// sq add doesn't produce that form, so a read-only open of one can still
-// create a missing file.
-//
-// The error names the source's handle, not the file's path: src's location
-// may have been resolved from a secret placeholder, and the path must not
-// show up in output that the user didn't ask to expand.
-func checkFileExists(src *source.Source) error {
-	p := filePathFromLocation(src.Location)
-	if p == "" || p == ":memory:" || strings.HasPrefix(p, "file:") {
-		return nil
+// readOnlyDSN uses SQLite's mode=rw so every connection in the pool can
+// open an existing database for writing but can't create a missing file
+// (gh1623). go-sqlite3 only passes query parameters to SQLite for file: URIs.
+func readOnlyDSN(handle, dsn string) (string, error) {
+	uri := dsn
+	if !strings.HasPrefix(dsn, "file:") {
+		path, query, _ := strings.Cut(dsn, "?")
+		p := filepath.ToSlash(path)
+		if filepath.IsAbs(path) && !strings.HasPrefix(p, "/") {
+			p = "/" + p // file:///C:/... on Windows.
+		}
+		u := url.URL{Scheme: "file", Path: p, RawQuery: query, OmitHost: !strings.HasPrefix(p, "/")}
+		uri = u.String()
 	}
 
+	// SQLite accepts only an empty authority or localhost. Parse errors
+	// may include the entire location, including secrets.
+	u, err := url.Parse(uri)
+	if err != nil || u.User != nil || (u.Host != "" && u.Host != "localhost") {
+		return "", errz.Errorf("%s: invalid SQLite file URI", handle)
+	}
+	mode, err := normalizeReadOnlyQuery(handle, u)
+	if err != nil {
+		return "", err
+	}
+	path := u.Path
+	if u.Opaque != "" {
+		// net/url leaves relative paths such as file:db.sqlite escaped.
+		path, err = url.PathUnescape(u.Opaque)
+		if err != nil {
+			return "", errz.Errorf("%s: invalid SQLite file URI", handle)
+		}
+	}
+	// go-sqlite3 treats a leading '?' as part of the filename. With
+	// file:// but no path, SQLite can echo the query as an invalid authority.
+	if path == "" && (strings.HasPrefix(dsn, "?") || strings.HasPrefix(dsn, "file://")) {
+		return "", errz.Errorf("%s: missing SQLite database path", handle)
+	}
+	if path == "" || path == ":memory:" {
+		if strings.HasPrefix(dsn, "file:") {
+			return u.String(), nil
+		}
+		return dsn, nil
+	}
+	if mode == "memory" {
+		return u.String(), nil
+	}
+	// Drop the URI's leading slash before a Windows drive letter.
+	if p, ok := strings.CutPrefix(path, "/"); ok && filepath.VolumeName(p) != "" {
+		path = p
+	}
+	if err = checkFileExists(handle, path); err != nil {
+		return "", err
+	}
+	if mode != "" {
+		return u.String(), nil
+	}
+
+	// Put mode before any URI fragment.
+	if u.RawQuery != "" {
+		u.RawQuery += "&"
+	}
+	u.RawQuery += "mode=rw"
+	return u.String(), nil
+}
+
+// normalizeReadOnlyQuery checks every occurrence of mode and cache before
+// SQLite can echo a bad value. It returns the explicit mode, if any.
+func normalizeReadOnlyQuery(handle string, u *url.URL) (string, error) {
+	params, err := url.ParseQuery(u.RawQuery)
+	// SQLite truncates names and values at NUL. Check the fragment too.
+	// go-sqlite3 parses it as part of the query and passes vfs as a C string.
+	if err != nil || strings.Contains(u.RawQuery, "%00") || strings.ContainsRune(u.Fragment, 0) {
+		return "", errz.Errorf("%s: invalid SQLite query parameters", handle)
+	}
+	for _, mode := range params["mode"] {
+		switch mode {
+		case "ro", "rw", "rwc", "memory":
+		default:
+			return "", errz.Errorf("%s: invalid SQLite mode", handle)
+		}
+	}
+	// VFS names are registered at runtime. SQLite checks the name and
+	// scrubQueryError masks it on failure. SQLite reads psow, nolock and
+	// immutable as booleans, silently using defaults for unknown values.
+	if slices.Contains(params["vfs"], "") {
+		return "", errz.Errorf("%s: invalid SQLite vfs", handle)
+	}
+	if !params.Has("cache") {
+		return params.Get("mode"), nil
+	}
+
+	// Older versions of sq suggested true, false and FAST for cache.
+	// Rewrite just those fields so all other query bytes keep their order
+	// and escaping. ParseQuery above already checked the escapes.
+	fields := strings.Split(u.RawQuery, "&")
+	kept := fields[:0]
+	for _, field := range fields {
+		key, raw, _ := strings.Cut(field, "=")
+		name, _ := url.QueryUnescape(key)
+		if name == "cache" {
+			value, _ := url.QueryUnescape(raw)
+			switch value {
+			case "shared", "private":
+			case "true":
+				field = key + "=shared"
+			case "false":
+				field = key + "=private"
+			case "FAST":
+				// FAST has no cache equivalent. Plain paths used to ignore it.
+				continue
+			default:
+				return "", errz.Errorf("%s: invalid SQLite cache", handle)
+			}
+		}
+		kept = append(kept, field)
+	}
+	u.RawQuery = strings.Join(kept, "&")
+	return params.Get("mode"), nil
+}
+
+// scrubbedError prints only the redacted message, including with %+v.
+// Unwrap keeps the original available to errors.Is and errors.As.
+type scrubbedError struct {
+	err error
+	msg string
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+
+func (e *scrubbedError) Unwrap() error { return e.err }
+
+// scrubQueryError removes query values from a SQLite or go-sqlite3 error.
+// A resolved secret may occur in any parameter, including a repeated one.
+func scrubQueryError(dsn string, err error) error {
+	_, query, _ := strings.Cut(dsn, "?")
+	var values []string
+	for field := range strings.SplitSeq(query, "&") {
+		_, raw, _ := strings.Cut(field, "=")
+		if raw == "" {
+			continue
+		}
+		// go-sqlite3 uses form decoding and may quote values in parse
+		// errors. SQLite leaves '+' intact and stops at the fragment.
+		value, _ := url.QueryUnescape(raw)
+		quoted := strconv.Quote(value)
+		param, _, _ := strings.Cut(raw, "#")
+		native, _ := url.PathUnescape(param)
+		values = append(values, raw, value, quoted[1:len(quoted)-1], param, native)
+	}
+
+	// Require word boundaries so "on" can't match inside "context".
+	// Track overlapping candidates separately from the last complete
+	// match. In "no such vfs: badsecret", " bad" overlaps "badsecret",
+	// but only the latter has a right boundary.
+	msg := err.Error()
+	var safe strings.Builder
+	var start, overlapEnd, redactedEnd int
+	for i := range len(msg) {
+		if i > 0 && syntax.IsWordChar(rune(msg[i-1])) {
+			continue
+		}
+		if i >= overlapEnd {
+			start = i
+		}
+		for _, v := range values {
+			if v == "" || !strings.HasPrefix(msg[i:], v) {
+				continue
+			}
+			next := i + len(v)
+			overlapEnd = max(overlapEnd, next)
+			if next < len(msg) && syntax.IsWordChar(rune(msg[next])) {
+				continue
+			}
+			if start >= redactedEnd {
+				safe.WriteString(msg[redactedEnd:start])
+				safe.WriteString(stringz.Redacted)
+			}
+			redactedEnd = max(redactedEnd, next)
+		}
+	}
+	if redactedEnd == 0 {
+		return err
+	}
+	safe.WriteString(msg[redactedEnd:])
+	return &scrubbedError{err: err, msg: safe.String()}
+}
+
+// checkFileExists returns an error if the database file doesn't exist.
+//
+// The error names the source's handle, not the file's path: the location
+// may have been resolved from a secret placeholder, and the path must not
+// show up in output that the user didn't ask to expand.
+func checkFileExists(handle, p string) error {
 	_, err := os.Stat(p)
 	if err == nil {
 		return nil
 	}
 
 	if errors.Is(err, fs.ErrNotExist) {
-		return errz.Errorf("%s: database file does not exist", src.Handle)
+		return errz.Errorf("%s: database file does not exist", handle)
 	}
 
 	// A *fs.PathError's message includes the path, so use only its cause.
@@ -1294,7 +1508,7 @@ func checkFileExists(src *source.Source) error {
 	if errors.As(err, &pathErr) {
 		err = pathErr.Err
 	}
-	return errz.Wrapf(err, "%s: stat database file", src.Handle)
+	return errz.Wrapf(err, "%s: stat database file", handle)
 }
 
 // dsnFromLocation converts an sq location string

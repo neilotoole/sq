@@ -122,6 +122,83 @@ CREATE INDEX ix_gone ON t(b);`)
 	require.Equal(t, []string{"a", "b"}, indexes[0].Columns)
 }
 
+func TestReadOnlyDSN(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	const (
+		path   = "db %2F #1.sqlite"
+		uri    = "file:db%20%252F%20%231.sqlite"
+		params = "?_loc=America%2fNew_York&_journal_mode=DELETE"
+	)
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	// Preserve parameter order and escaping, and never add a second mode.
+	for _, tc := range []struct{ dsn, want string }{
+		{path + params, uri + params + "&mode=rw"},
+		{uri + params, uri + params + "&mode=rw"},
+		{path + params + "#frag", uri + params + "&mode=rw#frag"},
+		{uri + "?tag=mode=ro", uri + "?tag=mode=ro&mode=rw"},
+		{path + params + "&mode=ro", uri + params + "&mode=ro"},
+		{uri + "?mode=ro&cache=private", uri + "?mode=ro&cache=private"},
+		{uri + "?mode=rwc", uri + "?mode=rwc"},
+		{uri + "?%6dode=rw", uri + "?%6dode=rw"},
+		{"file:memdb?mode=memory&cache=shared", "file:memdb?mode=memory&cache=shared"},
+		{":memory:?cache=shared", ":memory:?cache=shared"},
+	} {
+		t.Run(tc.dsn, func(t *testing.T) {
+			got, err := readOnlyDSN("@db", tc.dsn)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestReadOnlyDSN_InvalidURI(t *testing.T) {
+	for _, dsn := range []string{"file:/private%zz.db", "file://private@localhost/db", "file://private/db"} {
+		_, err := readOnlyDSN("@db", dsn)
+		require.EqualError(t, err, "@db: invalid SQLite file URI")
+	}
+}
+
+func TestReadOnlyDSN_LegacyCache(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	require.NoError(t, os.WriteFile("test.db", nil, 0o600))
+	for _, tc := range []struct{ dsn, want string }{
+		{"test.db?cache=true", "file:test.db?cache=shared&mode=rw"},
+		{"file:test.db?mode=ro&cache=false", "file:test.db?mode=ro&cache=private"},
+		{"test.db?cache=FAST", "file:test.db?mode=rw"},
+		{"test.db?tag=%2f&cache=FAST&tag=cache=true#frag", "file:test.db?tag=%2f&tag=cache=true&mode=rw#frag"},
+		{"file:mem?%63ache=%74rue&mode=memory", "file:mem?%63ache=shared&mode=memory"},
+	} {
+		t.Run(tc.dsn, func(t *testing.T) {
+			got, err := readOnlyDSN("@db", tc.dsn)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestScrubQueryError(t *testing.T) {
+	const dsn = "file:test.db?tag=first&tag=first%2Bsecond&other=last+value&empty="
+	err := errz.New("unexpected first%2Bsecond, first+second, last value and first")
+	got := scrubQueryError(dsn, err)
+	require.EqualError(t, got, "unexpected xxxxx, xxxxx, xxxxx and xxxxx")
+	require.ErrorIs(t, got, err)
+
+	// Redaction must preserve both typed errors and their causes.
+	pathErr := &os.PathError{Op: "open", Path: "first", Err: context.Canceled}
+	got = scrubQueryError("file:test.db?tag=first&_foreign_keys=on", errz.Err(pathErr))
+	require.EqualError(t, got, "open xxxxx: context canceled")
+	require.ErrorIs(t, got, context.Canceled)
+	var target *os.PathError
+	require.ErrorAs(t, got, &target)
+	require.Same(t, pathErr, target)
+
+	// Preserve the original error and its cause when nothing was exposed.
+	canceled := errz.Wrap(context.Canceled, "connect")
+	require.Same(t, canceled, scrubQueryError(dsn, canceled))
+	require.Same(t, canceled, scrubQueryError("file:test.db?_foreign_keys=on&tag=cont&tag=text&tag=t+can", canceled))
+}
+
 // TestGetDBPropertiesNoSideEffects verifies gh699: getDBProperties must
 // not execute pragmas that mutate the database or scan it end-to-end.
 // The pragma table-valued function mechanism ("SELECT * FROM pragma_x")
