@@ -15,9 +15,6 @@ func newConfigCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		Short: "Manage config",
 		Long:  `View and edit config.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 		Example: `  # Print config location
   $ sq config location
 
@@ -55,10 +52,11 @@ func newConfigCmd() *cobra.Command {
   $ sq config set -D log.level`,
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 
-func newConfigLocationCmd() *cobra.Command {
+func newConfigLocationCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "location",
 		Short: "Print config location",
@@ -78,6 +76,8 @@ func newConfigLocationCmd() *cobra.Command {
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, configLocationContracts, nil)
 	return cmd
 }
 

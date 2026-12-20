@@ -52,6 +52,14 @@ task:
 - [sq.io](https://sq.io): end-user documentation for commands and query
   syntax.
 
+## JSON output changes
+
+When changing JSON output covered by a schema in `jsonschema/`, follow
+[JSON Schemas](docs/JSONSCHEMA.md).
+Update the source types, comments and generator as needed. Regenerate with `make jsonschema`
+and run `make jsonschema-check`. Include the resulting schema and catalog changes. Run
+`make jsonschemer-test` and `make jsonschemer-lint` for the separate tool module.
+
 ## Common commands
 
 Use the [`Makefile`](./Makefile) for [local development](./docs/DEVELOPER.md#local-development).

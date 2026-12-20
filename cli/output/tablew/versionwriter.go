@@ -50,18 +50,17 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 
 	fmt.Fprintf(w.out, "sq %s\n", bi.Version)
 
-	w.labeled("Version:         ", bi.Version)
+	w.labeled("Version:               ", bi.Version)
 
 	if bi.Commit != "" {
-		w.labeled("Commit:          ", "#"+bi.Commit)
+		w.labeled("Commit:                ", "#"+bi.Commit)
 	}
 
 	if !bi.Timestamp.IsZero() {
-		w.labeled("Timestamp:       ", w.pr.FormatDatetime(bi.Timestamp))
+		w.labeled("Timestamp:             ", w.pr.FormatDatetime(bi.Timestamp))
 	}
 
-	// latestVersion = ""
-	w.pr.Label.Fprint(w.out, "Latest version:  ")
+	w.pr.Label.Fprint(w.out, "Latest version:        ")
 	if latestVersion == "" {
 		w.pr.Error.Fprintf(w.out, "unknown\n")
 	} else {
@@ -72,7 +71,10 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 		}
 	}
 
-	w.labeled("Host:            ", fmt.Sprintf("%s %s | %s %s | %s %s",
+	w.labeled("JSON Schema revision:  ", bi.JSONSchema.Revision)
+	w.labeled("JSON Schema catalog:   ", bi.JSONSchema.Catalog)
+
+	w.labeled("Host:                  ", fmt.Sprintf("%s %s | %s %s | %s %s",
 		hi.Platform, hi.Arch, hi.Kernel, hi.KernelVersion, hi.Variant, hi.VariantVersion))
 
 	// Follow GNU standards (mostly)
@@ -82,10 +84,10 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 		copyrightYear = time.Now().Year()
 	}
 
-	w.labeled("MIT License:     ", "https://opensource.org/license/mit")
-	w.labeled("Website:         ", "https://sq.io")
-	w.labeled("Source code:     ", "https://github.com/neilotoole/sq")
-	w.labeled("Notice:          ", fmt.Sprintf("Copyright (c) %d The sq authors", copyrightYear))
+	w.labeled("MIT License:           ", "https://opensource.org/license/mit")
+	w.labeled("Website:               ", "https://sq.io")
+	w.labeled("Source code:           ", "https://github.com/neilotoole/sq")
+	w.labeled("Notice:                ", fmt.Sprintf("Copyright (c) %d The sq authors", copyrightYear))
 
 	return nil
 }

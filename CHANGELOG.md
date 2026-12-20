@@ -59,8 +59,8 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 - ☢️ **SQLite database creation** ([#1560], [#1599]). Read-only commands now fail if the database file is missing. This includes the schema check for `--src.schema`, even on a write. Create the file first with [`sq add`](https://sq.io/docs/cmd/add). A query that fails before returning its first row no longer creates a separate SQLite or DuckDB destination file with `--insert`.
 - **Errors and cancellation** ([#1636], [#1643], [#1830]). Text output shows the first SLQ syntax error by default. JSON still lists them all. Each process uses its own temporary directory. SIGTERM now cancels the command, cleans up temporary files and exits 1, like Ctrl-C.
   - Fixed cleanup after failed cross-source joins on Windows and failed or canceled Excel imports ([#1463], [#1506]). Closing a pipe early, as with `head`, now cleans up temporary files without changing `sq`'s exit status.
-- ☢️ **[Docker images](https://sq.io/docs/install#docker)** ([#1986], [#1987]). The `:latest` and version tags (e.g. `:v0.57.0`) now pull the **slim** image. Both slim and full images include all `sq` drivers, `jq`, `yq` and `sqlite3`.
-  - If you rely on Vim, `psql`, the MySQL/MariaDB client, `sqlcmd` or `bcp`, switch to the **full** image (`:full` or `:v0.57.0-full`). It also includes new DuckDB, ClickHouse and Databricks clients.
+- ☢️ **[Docker images](https://sq.io/docs/install#docker)** ([#1986], [#1987]). The `:latest` and version tags (e.g. `:v0.58.0`) now pull the **slim** image. Both slim and full images include all `sq` drivers, `jq`, `yq` and `sqlite3`.
+  - If you rely on Vim, `psql`, the MySQL/MariaDB client, `sqlcmd` or `bcp`, switch to the **full** image (`:full` or `:v0.58.0-full`). It also includes new DuckDB, ClickHouse and Databricks clients.
   - Both variants use Alpine 3.24 and are available on Docker Hub and GHCR. Per-architecture tags are gone.
   - The MariaDB client now supports MySQL 8 and later. It requires TLS and verifies server certificates by default.
 - **Installation and distribution** ([#1442], [#1446], [#1457], [#1459]).
@@ -96,6 +96,36 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 - **Credential exposure** ([#1537], [#1561], [#1816], [#1859], [#1963]). Fixed leaks of passwords and tokens in `sq add`, [`sq ls`](https://sq.io/docs/cmd/ls), `sq diff --overview`, connection errors and debug logs, including malformed URLs and quoted connection strings.
   - `SQ_LOG_LEVEL` now takes effect ([#1740]). [Logs](https://sq.io/docs/config#logging) no longer record full command lines, keyring values, SQL from `sq db exec`, rendered SQL containing `--arg` values, signed download URLs or cookies ([#1561], [#1790], [#1791]). (🫡: [@iefken](https://github.com/iefken))
 - **Go dependencies** ([#1995]). Release binaries include security fixes from Go 1.27.5 and `golang.org/x/net` v0.64.0.
+
+## [v0.57.0] - 2026-12-20
+
+### Fixed
+
+- [#1900]: [`sq add -p`](https://sq.io/docs/cmd/add), `sq config keyring create -p` and
+  `sq config keyring update -p` now send password prompts to stderr. This keeps prompts
+  out of piped output.
+- [#1900]: `sq add`, `src`, `group`, `ls` and `rm` now honor `--error.format=json` when
+  rejecting invalid arguments before the command runs.
+- [#1900]: [`sq inspect`](https://sq.io/docs/inspect) skips SQLite indexes dropped while
+  it reads their metadata.
+
+### Changed
+
+- ☢️ [#1900]: The JSON and YAML output of `sq inspect` and `sq src` has changed for empty
+  results. If your script checks for empty stdout, check the parsed value instead.
+  - `sq inspect --dbprops` returns `{}` when there are no properties. `--catalogs` and
+    `--schemata` return `[]` for empty lists. Empty `tables` and `columns` are also `[]`.
+  - [`sq src`](https://sq.io/docs/cmd/src) returns `null` when there's no active source.
+    For example, `sq src --json | jq -e '. != null'` tests for an active source.
+- ☢️ [#1900]: [`sq rm`](https://sq.io/docs/cmd/rm) now lists removed sources in JSON and
+  YAML even without `--verbose`. Removing one source returns a one-element array.
+  Removing an empty group returns `[]`. Text output remains silent by default.
+- `sq` is now built with [Go 1.27.5](https://go.dev/doc/devel/release#go1.27.5), which includes
+  several security fixes in the Go standard library.
+
+### Added
+
+- [#1900]: Laid the groundwork for JSON Schema support across `sq` commands.
 
 ## [v0.56.1] - 2026-12-10
 
@@ -2054,6 +2084,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1859]: https://github.com/neilotoole/sq/issues/1859
 [#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
+[#1900]: https://github.com/neilotoole/sq/issues/1900
 [#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1913]: https://github.com/neilotoole/sq/issues/1913
 [#1915]: https://github.com/neilotoole/sq/issues/1915
@@ -2145,3 +2176,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.55.0]: https://github.com/neilotoole/sq/compare/v0.54.1...v0.55.0
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
+[v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0

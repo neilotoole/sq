@@ -2,6 +2,9 @@ Remove data source or group. Removing a group removes
 all sources in that group. On return, the active source or active group
 may have changed, if that source or group was removed.
 
+JSON and YAML list the removed sources, even when removing just one.
+An empty result is printed as []. Use --verbose for details in text output.
+
 Usage:
   sq rm @HANDLE|GROUP
 
@@ -19,13 +22,14 @@ Examples:
   $ sq rm @staging/sakila_db @staging/backup_db dev
 
 Flags:
-  -t, --text[=true|false]        Output text
-  -h, --header[=true|false]      Print header row (default true)
-  -H, --no-header[=true|false]   Don't print header row
-  -j, --json[=true|false]        Output JSON
-  -c, --compact[=true|false]     Compact instead of pretty-printed output
-  -y, --yaml[=true|false]        Output YAML
-      --help[=true|false]        help for rm
+  -t, --text[=true|false]         Output text
+  -h, --header[=true|false]       Print header row (default true)
+  -H, --no-header[=true|false]    Don't print header row
+  -j, --json[=true|false]         Output JSON
+  -c, --compact[=true|false]      Compact instead of pretty-printed output
+  -y, --yaml[=true|false]         Output YAML
+      --jsonschema[=true|false]   Print the JSON Schema to stdout without running the command
+      --help[=true|false]         help for rm
 
 Global Flags:
       --config string              Load config from here

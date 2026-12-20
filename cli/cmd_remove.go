@@ -10,15 +10,18 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
-func newRemoveCmd() *cobra.Command {
+func newRemoveCmd(registry commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "rm @HANDLE|GROUP",
 
 		Short: "Remove data source or group",
 		Long: `Remove data source or group. Removing a group removes
 all sources in that group. On return, the active source or active group
-may have changed, if that source or group was removed.`,
-		Args:              cobra.MinimumNArgs(1),
+may have changed, if that source or group was removed.
+
+JSON and YAML list the removed sources, even when removing just one.
+An empty result is printed as []. Use --verbose for details in text output.`,
+		Args:              cobra.MatchAll(cobra.MinimumNArgs(1), validateRemoveArgs),
 		RunE:              execRemove,
 		ValidArgsFunction: completeHandleOrGroup,
 		Example: `  # Remove @sakila source
@@ -39,7 +42,17 @@ may have changed, if that source or group was removed.`,
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	registry.add(cmd, removeContracts, nil)
 	return cmd
+}
+
+func validateRemoveArgs(_ *cobra.Command, args []string) error {
+	for _, arg := range args {
+		if !source.IsValidHandle(arg) && !source.IsValidGroup(arg) {
+			return errz.Errorf("invalid arg: %s", arg)
+		}
+	}
+	return nil
 }
 
 // execRemove removes sources and groups. The elements of
@@ -51,8 +64,7 @@ func execRemove(cmd *cobra.Command, args []string) error {
 	args = lo.Uniq(args)
 	var removed []*source.Source
 	for _, arg := range args {
-		switch {
-		case source.IsValidHandle(arg):
+		if source.IsValidHandle(arg) {
 			if source.Contains(removed, arg) {
 				// removed may already contain the handle
 				// by virtue of its group having been removed.
@@ -69,22 +81,19 @@ func execRemove(cmd *cobra.Command, args []string) error {
 				return err
 			}
 			removed = append(removed, src)
-		case source.IsValidGroup(arg):
+		} else {
 			removedViaGroup, err := coll.RemoveGroup(arg)
 			if err != nil {
 				return err
 			}
 
 			removed = append(removed, removedViaGroup...)
-		default:
-			return errz.Errorf("invalid arg: %s", arg)
 		}
 	}
 
 	if err := ru.ConfigStore.Save(cmd.Context(), cfg); err != nil {
 		return err
 	}
-	lo.Uniq(removed)
 	source.Sort(removed)
 	return ru.Writers.Source.Removed(removed...)
 }

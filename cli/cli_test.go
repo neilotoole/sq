@@ -71,6 +71,7 @@ func TestExecute_FlagArgBootstrap(t *testing.T) {
 		return stdout.String()
 	}
 	exec(t, "--config", cfgDir, "config", "set", "format", "json")
+	exec(t, "--config", cfgDir, "config", "set", "error.format", "json")
 
 	for _, value := range []string{"--config", "--help", "--debug.pprof", "--log=true"} {
 		t.Run(value, func(t *testing.T) {
@@ -161,7 +162,16 @@ func TestCmdHelp_topic(t *testing.T) {
 	t.Parallel()
 
 	th := testh.New(t)
-	for _, topic := range [][]string{nil, {"inspect"}, {"config", "keyring"}, {"config", "set"}} {
+	for _, topic := range [][]string{
+		nil,
+		{"inspect"},
+		{"config", "keyring"},
+		{"config", "set"},
+		{"slq"},
+		{"scratch"},
+		{"man"},
+		{"x", "progress"},
+	} {
 		want := testrun.New(th.Context, t, nil)
 		require.NoError(t, want.Exec(append(topic, "--help")...))
 		got := testrun.New(th.Context, t, nil)

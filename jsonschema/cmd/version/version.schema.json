@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/dev/cmd/version/version.schema.json",
+  "title": "sq version --json",
+  "description": "Build, JSON Schema and host details.",
+  "examples": [
+    {
+      "version": "v0.57.0",
+      "latest_version": "v0.57.0",
+      "jsonschema": {
+        "revision": "rev1",
+        "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json",
+        "global": {
+          "error": "https://sq.io/jsonschema/rev1/error.schema.json"
+        }
+      },
+      "host": {
+        "platform": "linux",
+        "arch": "amd64",
+        "kernel": "Linux"
+      }
+    }
+  ],
+  "type": "object",
+  "required": [
+    "host",
+    "jsonschema",
+    "latest_version",
+    "version"
+  ],
+  "properties": {
+    "commit": {
+      "description": "commit identifies the source revision, when known.",
+      "type": "string",
+      "minLength": 1
+    },
+    "host": {
+      "description": "host describes the operating system and architecture.",
+      "$ref": "#/$defs/Host"
+    },
+    "jsonschema": {
+      "description": "jsonschema identifies this build's output schemas.",
+      "$ref": "#/$defs/JSONSchema"
+    },
+    "latest_version": {
+      "description": "latest_version is the latest known release or an empty string.",
+      "type": "string"
+    },
+    "timestamp": {
+      "description": "timestamp is the formatted build time, when known.",
+      "type": "string",
+      "minLength": 1
+    },
+    "version": {
+      "description": "version identifies the installed build.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Host": {
+      "description": "Operating system and architecture.",
+      "type": "object",
+      "required": [
+        "arch",
+        "platform"
+      ],
+      "properties": {
+        "arch": {
+          "description": "arch identifies the processor architecture targeted by this build, such as \"arm64\" or \"amd64\".",
+          "type": "string"
+        },
+        "kernel": {
+          "description": "kernel is the name of the running kernel, such as \"Linux\" or \"Darwin\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "kernel_version": {
+          "description": "kernel_version is the version of the running kernel.",
+          "type": "string",
+          "minLength": 1
+        },
+        "platform": {
+          "description": "platform identifies the operating system targeted by this build, such as \"linux\" or \"darwin\".",
+          "type": "string"
+        },
+        "variant": {
+          "description": "variant is the operating system or distribution name, such as \"macOS\" or \"Ubuntu\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "variant_version": {
+          "description": "variant_version is the version of the operating system or distribution.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "JSONSchema": {
+      "description": "The schema revision, catalog and global schema URLs.",
+      "type": "object",
+      "required": [
+        "catalog",
+        "global",
+        "revision"
+      ],
+      "properties": {
+        "catalog": {
+          "description": "catalog is the URL of the schema catalog for this revision.",
+          "type": "string"
+        },
+        "global": {
+          "description": "global maps each global schema name to its URL. Run sq jsonschema NAME to retrieve it offline.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "revision": {
+          "description": "revision identifies the collection. Several releases can share a revision.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

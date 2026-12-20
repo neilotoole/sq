@@ -10,8 +10,8 @@ and has SLSA build provenance and a separate SPDX SBOM for each architecture.
 
 | Variant | Version tag example | Latest verified release |
 | ------- | ------------------- | ----------------------- |
-| Slim    | `v0.57.0`           | `latest`                |
-| Full    | `v0.57.0-full`      | `full`                  |
+| Slim    | `v0.58.0`           | `latest`                |
+| Full    | `v0.58.0-full`      | `full`                  |
 
 ## Included tools
 

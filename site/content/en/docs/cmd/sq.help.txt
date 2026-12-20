@@ -89,9 +89,10 @@ Available Commands:
   driver      Manage drivers
   config      Manage config
   cache       Manage cache
+  jsonschema  Print global JSON Schemas
   version     Show version info
   completion  Generate the autocompletion script for the specified shell
-  help        Show help
+  help        Show help or describe commands as JSON
 
 Flags:
   -f, --format string                              Specify output format (default "text")
