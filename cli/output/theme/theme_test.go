@@ -627,3 +627,27 @@ func TestBaseKeys(t *testing.T) {
 	require.Less(t, i+1, len(keys))
 	require.Equal(t, ElementKey{Scope: ScopeSyntax, Element: Name}, keys[i+1])
 }
+
+// TestFile_title checks the title key: parsed and trimmed, a fallback to the
+// name in DisplayName, and an error for a value that isn't a string.
+func TestFile_title(t *testing.T) {
+	f := ParseFile("tn", []byte("title: \" Tokyo Night \"\nstyles: { header: { fg: red } }\n"))
+	require.False(t, f.Broken())
+	require.Equal(t, "Tokyo Night", f.Title)
+	require.Equal(t, "Tokyo Night", f.DisplayName())
+
+	f = ParseFile("plain", []byte("styles: { header: { fg: red } }\n"))
+	require.Empty(t, f.Title)
+	require.Equal(t, "plain", f.DisplayName())
+
+	f = ParseFile("bad", []byte("title: { a: b }\n"))
+	require.True(t, f.Broken())
+
+	// Every built-in theme has a title.
+	l := NewLoader("")
+	for _, name := range l.Names() {
+		th, err := l.Load(name)
+		require.NoError(t, err, name)
+		require.NotEmpty(t, th.File().Title, name)
+	}
+}
