@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -258,6 +259,51 @@ type failWriter struct {
 
 func (w failWriter) Write([]byte) (int, error) {
 	return 0, w.err
+}
+
+func TestDiscoveryErrors(t *testing.T) {
+	t.Run("diff", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, &stdout, &stderr, []string{"diff", "@a", "@b", "--jsonschema"})
+		require.ErrorContains(t, err, "unknown flag")
+		require.Equal(t, 2, errz.ExitCode(err))
+		require.Empty(t, stdout.String())
+	})
+
+	t.Run("invalid_error_format", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, &stdout, &stderr, []string{"help", "--json", "--error.format=invalid"})
+		require.Error(t, err)
+		require.Empty(t, stdout.String())
+		require.NotEmpty(t, stderr.String())
+	})
+
+	for _, args := range [][]string{
+		{"help", "--format", "text"},
+		{"inspect", "--jsonschema", "--help"},
+		{"jsonschema"},
+		{"help", "--json"},
+		{"inspect", "--jsonschema"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			var stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, failWriter{err: syscall.ENOSPC}, &stderr, args)
+			require.ErrorIs(t, err, syscall.ENOSPC)
+			require.NotEmpty(t, stderr.String())
+
+			stderr.Reset()
+			pipe := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
+			err = cli.Execute(t.Context(), nil, failWriter{err: pipe}, &stderr, args)
+			require.True(t, cli.IsStdoutBrokenPipe(err))
+			require.Empty(t, stderr.String())
+		})
+	}
+}
+
+func TestArgumentErrorStack(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.Error(t, tr.Exec("src", "bad", "-EM"))
+	require.Contains(t, tr.ErrOut.String(), ".go:")
 }
 
 // TestExecute_droppedOutputWriteError verifies that a failed write to stdout

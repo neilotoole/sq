@@ -118,15 +118,24 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 		return false, nil
 	}
 
-	root, schemas := newCommandTree(&run.Run{Out: stdout, ErrOut: stderr})
+	ru := &run.Run{Stdout: stdout, ErrOut: stderr}
+	root, schemas := newCommandTree(ru)
 	var cmd *cobra.Command
 	defer func() {
-		if err != nil {
+		if !handled {
+			return
+		}
+		// Cobra can return success even when writing text help failed.
+		if outErr := outWriteErr(ru, root); outErr != nil && err == nil {
+			err = errz.Wrap(outErr, "write output")
+		}
+		if err != nil && !IsStdoutBrokenPipe(err) {
+			err = commandExitError(cmd, err)
 			printSchemaError(cmd, root.ErrOrStderr(), err)
 		}
 	}()
 	args = normalizeLeadingShortFlags(root, args)
-	args, _, err = prepareArgs(root, args)
+	args, cmd, err = prepareArgs(root, args)
 	if err != nil {
 		return true, err
 	}
@@ -234,8 +243,13 @@ func (s commandRegistry) write(cmd *cobra.Command) error {
 func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printing) {
 	pr := output.NewPrinting()
 	pr.Compact = cmdFlagIsSetTrue(cmd, OptCompact.Flag().Name)
-	if !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(out) {
-		return colorableWriter(out), pr
+	// Terminal detection and Windows color support require the original file.
+	terminal := out
+	if rec, ok := out.(*errRecorder); ok {
+		terminal = rec.w
+	}
+	if !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(terminal) {
+		return colorableWriter(terminal), pr
 	}
 	pr.EnableColor(false)
 	return out, pr
@@ -253,10 +267,14 @@ func schemaConflicts() []string {
 	return names
 }
 
-func validateSchemaFlags(cmd *cobra.Command) error {
+func discoveryOptions(cmd *cobra.Command) (options.Options, error) {
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
-	opts, err := getOptionsFromFlags(cmd.Flags(), reg)
+	return getOptionsFromFlags(cmd.Flags(), reg)
+}
+
+func validateSchemaFlags(cmd *cobra.Command) error {
+	opts, err := discoveryOptions(cmd)
 	if err != nil {
 		return err
 	}

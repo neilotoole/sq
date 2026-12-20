@@ -77,6 +77,15 @@ func ExecuteWith(ctx context.Context, ru *run.Run, args []string) error {
 	return execute(ctx, ru, args, false)
 }
 
+// commandExitError reserves exit code 1 for sq diff comparisons that found
+// differences. Other diff errors exit with 2, even before command execution.
+func commandExitError(cmd *cobra.Command, err error) error {
+	if cmd != nil && cmd.Name() == "diff" && !errors.Is(err, errz.ErrNoMsg) {
+		return errz.WithExitCode(err, 2)
+	}
+	return err
+}
+
 func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (err error) {
 	defer func() {
 		if ru != nil && ru.LogCloser != nil {
@@ -89,11 +98,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		if err == nil {
 			return
 		}
-		// sq diff reserves exit code 1 for comparisons that found differences.
-		// Assign 2 to its other errors, including failures before cobra runs.
-		if invokedCmd != nil && invokedCmd.Name() == "diff" && !errors.Is(err, errz.ErrNoMsg) {
-			err = errz.WithExitCode(err, 2)
-		}
+		err = commandExitError(invokedCmd, err)
 		PrintError(ctx, ru, err)
 	}()
 

@@ -101,6 +101,9 @@ func (reg commandRegistry) writeHelp(cmd *cobra.Command) error {
 	if cmdFlagIsSetTrue(cmd, flag.Help) {
 		return errz.Err(cmd.Help())
 	}
+	if _, err := discoveryOptions(cmd); err != nil {
+		return err
+	}
 	if !wantsJSONHelp(cmd) {
 		return execHelp(cmd, cmd.Flags().Args())
 	}

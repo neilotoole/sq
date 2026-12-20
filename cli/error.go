@@ -14,12 +14,11 @@ import (
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq"
-	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
@@ -94,7 +93,7 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 	if cmd != nil {
 		// Ignore unrelated options, which may themselves have caused the error.
 		reg := &options.Registry{}
-		reg.Add(OptErrorFormat, OptMonochrome, OptVerbose, OptCompact)
+		reg.Add(OptErrorFormat, OptErrorStack, OptMonochrome, OptVerbose, OptCompact)
 		if flags, flagErr := getOptionsFromFlags(cmd.Flags(), reg); flagErr == nil {
 			opts = options.Merge(opts, flags)
 		}
@@ -140,22 +139,8 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		return
 	}
 
-	var pe *ast.ParseError
-	if errors.As(err, &pe) && len(pe.Issues) > 0 {
-		if OptErrorFormatTextVerbose.Get(opts) {
-			commonw.RenderParseError(errOut, pr, pe)
-		} else {
-			commonw.RenderParseErrorSummary(errOut, pr, pe)
-		}
-		return
-	}
-
-	// Not JSON and not a renderable parse error: print the human form to
-	// errOut, consistent with the JSON and parse-error paths above. pr carries
-	// the correct color setting for errOut (getOutputConfig matches errOutPr to
-	// the errOut writer; the pr == nil fallback above forces no color), so
-	// there's no need for a separate terminal check against os.Stderr.
-	pr.Error.Fprintln(errOut, "sq: "+humanErr.Error())
+	tablew.NewErrorWriter(errOut, pr, OptErrorStack.Get(opts), OptErrorFormatTextVerbose.Get(opts)).
+		Error(err, humanErr)
 }
 
 // commandErrorForLog omits errors from commands using --arg because even
