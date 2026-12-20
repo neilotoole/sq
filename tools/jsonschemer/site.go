@@ -116,12 +116,12 @@ func runSite(cmd *cobra.Command, _ []string) error {
 			return err
 		}
 		// Verify live history last, immediately before the caller uploads.
-		if err = plan.preserve(ctx, production); err != nil {
+		if err = plan.preserve(ctx, newSiteReader(production, cmd.ErrOrStderr())); err != nil {
 			return err
 		}
 	} else {
 		base, _ := cmd.Flags().GetString("url")
-		if err = plan.verify(ctx, strings.TrimSuffix(base, "/"), nightly, cmd.ErrOrStderr()); err != nil {
+		if err = plan.verify(ctx, newSiteReader(strings.TrimSuffix(base, "/"), cmd.ErrOrStderr()), nightly); err != nil {
 			return err
 		}
 	}

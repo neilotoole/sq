@@ -261,7 +261,7 @@ func (c *Collection) RenameSource(oldHandle, newHandle string) (*Source, error) 
 }
 
 func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) {
-	if err := ValidHandle(newHandle); err != nil {
+	if err := ValidNewHandle(newHandle); err != nil {
 		return nil, err
 	}
 
@@ -273,10 +273,6 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 	if newHandle == oldHandle {
 		// no-op
 		return src, nil
-	}
-
-	if IsReservedHandle(newHandle) {
-		return nil, errz.Errorf("handle reserved for system use: %s", newHandle)
 	}
 
 	if c.isExistingHandle(newHandle) {

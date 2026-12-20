@@ -183,9 +183,10 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 
 **Triggers and actions:**
 
-- Push to a Site CI branch with changes under `site/**` or `jsonschema/**` →
-  GitHub Actions runs `make ci` (lint, build, artifact validation); no production deploy
-- PR to `master` or `develop` with changes under `site/**` → CI + Netlify deploy preview
+- Push or PR to `master` or `develop` with changes under `site/**`, `jsonschema/**` or the
+  [Site CI and publishing workflows](../.github/workflows/site-ci.yml) →
+  GitHub Actions runs `make ci` (lint, build, artifact validation). PRs also get a Netlify
+  deploy preview.
 - Stable GitHub release (`vX.Y.Z`, not pre-release) →
   [`site-publish-release.yml`](../.github/workflows/site-publish-release.yml) deploys to
   https://sq.io and runs post-deploy smoke checks

@@ -227,7 +227,7 @@ func newSrcAddCmd(registry commandRegistry) *cobra.Command {
 func validateAddArgs(cmd *cobra.Command, args []string) error {
 	if cmdFlagChanged(cmd, flag.Handle) {
 		handle, _ := cmd.Flags().GetString(flag.Handle)
-		if err := validateAddHandle(handle); err != nil {
+		if err := source.ValidNewHandle(handle); err != nil {
 			return err
 		}
 	}
@@ -268,17 +268,6 @@ func checkAddPlaceholder(cmd *cobra.Command, loc string) (bool, error) {
 	return hasPlaceholder, nil
 }
 
-func validateAddHandle(handle string) error {
-	if err := source.ValidHandle(handle); err != nil {
-		return err
-	}
-
-	if source.IsReservedHandle(handle) {
-		return errz.Errorf("handle reserved for system use: %s", handle)
-	}
-	return nil
-}
-
 func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
@@ -317,7 +306,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if err = validateAddHandle(handle); err != nil {
+	if err = source.ValidNewHandle(handle); err != nil {
 		return err
 	}
 

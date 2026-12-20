@@ -194,6 +194,30 @@ func TestCmdHelp_ErrorFormat(t *testing.T) {
 	}
 }
 
+func TestCmdHelp_UnknownTopic(t *testing.T) {
+	for _, args := range [][]string{
+		{"help", "driver", "missing", "--error.format=json"},
+		{"help", "driver", "missing", "--json"},
+		{"help", "driver", "missing", "--jsonschema"},
+	} {
+		tr := testrun.New(t.Context(), t, nil).Hush()
+		require.ErrorContains(t, tr.Exec(args...), `unknown help topic "driver missing"`)
+		require.JSONEq(t, `{"error":"unknown help topic \"driver missing\""}`, tr.ErrOut.String())
+	}
+}
+
+func TestCmdHelp_Hidden(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("help", "scratch", "--format=table"))
+	require.Contains(t, tr.Out.String(), "sq scratch")
+	for _, flag := range []string{"--json", "--jsonschema"} {
+		tr = tr.Reset().Hush()
+		require.ErrorContains(t, tr.Exec("help", "scratch", flag), "unknown help topic")
+		require.Empty(t, tr.Out.String())
+	}
+	require.NotContains(t, testComplete(t, nil, "help", "scr").stdout, "scratch")
+}
+
 func TestCmdHelp_Completion(t *testing.T) {
 	c := testComplete(t, nil, "help", "driver", "")
 	require.Contains(t, c.stdout, "ls")

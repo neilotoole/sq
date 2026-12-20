@@ -1983,7 +1983,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
-[#1900]: https://github.com/neilotoole/sq/issues/1900
 [#1442]: https://github.com/neilotoole/sq/issues/1442
 [#1444]: https://github.com/neilotoole/sq/issues/1444
 [#1446]: https://github.com/neilotoole/sq/issues/1446
@@ -2085,6 +2084,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1859]: https://github.com/neilotoole/sq/issues/1859
 [#1860]: https://github.com/neilotoole/sq/issues/1860
 [#1893]: https://github.com/neilotoole/sq/issues/1893
+[#1900]: https://github.com/neilotoole/sq/issues/1900
 [#1904]: https://github.com/neilotoole/sq/issues/1904
 [#1913]: https://github.com/neilotoole/sq/issues/1913
 [#1915]: https://github.com/neilotoole/sq/issues/1915

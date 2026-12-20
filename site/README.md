@@ -150,14 +150,14 @@ This is an important note for the reader.
 
 The project uses GitHub Actions and Netlify for continuous integration:
 
-| Trigger                          | Action                                                                                                                        |
-| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Push or PR to a Site CI branch   | `.github/workflows/site-ci.yml` runs `make ci` on `site/**` or `jsonschema/**` changes, plus an informational full link crawl |
-| Pull request                     | Netlify deploy preview (when configured)                                                                                      |
-| Stable GitHub release (`vX.Y.Z`) | `.github/workflows/site-publish-release.yml` builds, deploys to [sq.io](https://sq.io), and runs post-deploy smoke checks     |
-| Manual `workflow_dispatch`       | `.github/workflows/site-publish-dispatch.yml` publishes docs or dependency changes before the next release                    |
-| Daily schedule / manual          | `.github/workflows/site-links-nightly.yml` runs an external link crawl and verifies published schemas                         |
-| Daily schedule / manual          | `.github/workflows/site-data-nightly.yml` refreshes `data/github.toml`; push triggers Site CI only (no production deploy)     |
+| Trigger                             | Action                                                                                                                        |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Push or PR to `master` or `develop` | `.github/workflows/site-ci.yml` runs `make ci` on `site/**` or `jsonschema/**` changes, plus an informational full link crawl |
+| Pull request                        | Netlify deploy preview (when configured)                                                                                      |
+| Stable GitHub release (`vX.Y.Z`)    | `.github/workflows/site-publish-release.yml` builds, deploys to [sq.io](https://sq.io), and runs post-deploy smoke checks     |
+| Manual `workflow_dispatch`          | `.github/workflows/site-publish-dispatch.yml` publishes docs or dependency changes before the next release                    |
+| Daily schedule / manual             | `.github/workflows/site-links-nightly.yml` runs an external link crawl and verifies published schemas                         |
+| Daily schedule / manual             | `.github/workflows/site-data-nightly.yml` refreshes `data/github.toml`; push triggers Site CI only (no production deploy)     |
 
 Merging to `master` with changes under `site/**` or `jsonschema/**` runs Site CI (lint, build, artifact
 validation) but does **not** update production. Netlify's git integration remains

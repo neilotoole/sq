@@ -24,10 +24,7 @@ without reading configuration or contacting a source.`,
   $ sq help --jsonschema`,
 		ValidArgsFunction: completeHelpPath,
 		Args: func(cmd *cobra.Command, args []string) error {
-			_, err := helpTarget(cmd.Root(), args)
-			if err != nil && !cmdFlagIsSetTrue(cmd, flag.JSONSchema) {
-				return errz.Errorf("unknown help topic %q", strings.Join(args, " "))
-			}
+			_, err := helpTarget(cmd.Root(), args, !cmdFlagIsSetTrue(cmd, flag.JSONSchema))
 			return err
 		},
 		RunE: execHelp,
@@ -45,18 +42,19 @@ without reading configuration or contacting a source.`,
 }
 
 // Resolve every component explicitly. Cobra Find also accepts residual arguments.
-func helpTarget(root *cobra.Command, args []string) (*cobra.Command, error) {
+// Only explicit text help can address a hidden command.
+func helpTarget(root *cobra.Command, args []string, includeHidden bool) (*cobra.Command, error) {
 	current := root
 	for _, part := range args {
 		var next *cobra.Command
 		for _, child := range current.Commands() {
-			if !child.Hidden && (child.Name() == part || child.HasAlias(part)) {
+			if (includeHidden || !child.Hidden) && (child.Name() == part || child.HasAlias(part)) {
 				next = child
 				break
 			}
 		}
 		if next == nil {
-			return nil, errz.Errorf("unknown command %q for %q", part, current.CommandPath())
+			return nil, errz.Errorf("unknown help topic %q", strings.Join(args, " "))
 		}
 		current = next
 	}
@@ -64,7 +62,7 @@ func helpTarget(root *cobra.Command, args []string) (*cobra.Command, error) {
 }
 
 func completeHelpPath(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	target, err := helpTarget(cmd.Root(), args)
+	target, err := helpTarget(cmd.Root(), args, false)
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
@@ -83,9 +81,9 @@ func completeHelpPath(cmd *cobra.Command, args []string, toComplete string) ([]s
 }
 
 func execHelp(cmd *cobra.Command, args []string) error {
-	target, err := helpTarget(cmd.Root(), args)
+	target, err := helpTarget(cmd.Root(), args, true)
 	if err != nil {
-		return errz.Errorf("unknown help topic %q", strings.Join(args, " "))
+		return err
 	}
 	target.SetContext(cmd.Context())
 	target.InitDefaultHelpFlag()
@@ -101,25 +99,26 @@ func (reg commandRegistry) writeHelp(cmd *cobra.Command) error {
 	if cmdFlagIsSetTrue(cmd, flag.Help) {
 		return errz.Err(cmd.Help())
 	}
-	if _, err := discoveryOptions(cmd); err != nil {
+	opts, err := discoveryOptions(cmd)
+	if err != nil {
 		return err
 	}
 	if !wantsJSONHelp(cmd) {
 		return execHelp(cmd, cmd.Flags().Args())
 	}
 	if cmdFlagChanged(cmd, OptFormat.Flag().Name) {
-		switch cmd.Flag(OptFormat.Flag().Name).Value.String() {
-		case "text":
+		fm := OptFormat.Get(opts)
+		if fm == format.Text {
 			if cmdFlagIsSetTrue(cmd, flag.JSON) {
 				return errz.New("--json is incompatible with --format text")
 			}
 			return execHelp(cmd, cmd.Flags().Args())
-		case "json":
-		default:
+		}
+		if fm != format.JSON {
 			return errz.New("help supports --format text or json")
 		}
 	}
-	target, err := helpTarget(cmd.Root(), cmd.Flags().Args())
+	target, err := helpTarget(cmd.Root(), cmd.Flags().Args(), false)
 	if err != nil {
 		return err
 	}

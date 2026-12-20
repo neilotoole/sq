@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path"
 	"slices"
 	"strings"
 
@@ -70,17 +71,31 @@ const (
 // The first argument selects the result type. Moving a handle into a
 // group still returns the source, just like renaming the handle.
 func moveMode(_ *cobra.Command, args []string) (string, error) {
+	old, dest := args[0], args[1]
+	var mode string
 	switch {
-	case source.IsValidHandle(args[0]) && (source.IsValidHandle(args[1]) || source.IsValidGroup(args[1])):
-		return moveSource, nil
-	case source.IsValidGroup(args[0]) && source.IsValidGroup(args[1]):
-		if args[0] == source.RootGroup || args[0] == "" {
+	case source.IsValidHandle(old) && source.IsValidHandle(dest):
+		return moveSource, source.ValidNewHandle(dest)
+	case source.IsValidHandle(old) && source.IsValidGroup(dest):
+		mode = moveSource
+	case source.IsValidGroup(old) && source.IsValidGroup(dest):
+		if old == source.RootGroup || old == "" {
 			return "", errz.New("cannot rename root group")
 		}
-		return moveGroup, nil
+		mode = moveGroup
 	default:
-		return "", diagnoseMoveArgs(args[0], args[1])
+		return "", diagnoseMoveArgs(old, dest)
 	}
+
+	// Every resulting handle shares the destination's top-level group.
+	// At the root, only a single source's new name is known without config.
+	if dest != source.RootGroup && dest != "" {
+		return mode, source.ValidNewHandle("@" + dest)
+	}
+	if mode == moveSource && strings.Contains(old, "/") {
+		return mode, source.ValidNewHandle("@" + path.Base(old))
+	}
+	return mode, nil
 }
 
 func execMove(cmd *cobra.Command, args []string) error {

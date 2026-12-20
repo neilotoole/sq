@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"io"
+	"log"
 	"maps"
 	"mime"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -18,40 +21,88 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
-var siteClient = &http.Client{
-	Timeout:       25 * time.Second,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+// A verification can fetch several resources concurrently. Share the client
+// and serialize retry messages to the command's stderr.
+type siteReader struct {
+	client *http.Client
+	log    *log.Logger
+	base   string
 }
 
-// Do not follow redirects. Aliases have to resolve in one HTTP request.
-func getResource(ctx context.Context, base, name string, allowMissing bool) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+publicSchema+name, nil)
-	if err != nil {
-		return nil, errz.Err(err)
+func newSiteReader(base string, stderr io.Writer) *siteReader {
+	return &siteReader{
+		base: base,
+		client: &http.Client{
+			Timeout: 25 * time.Second,
+			// Aliases must resolve without a redirect.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		log: log.New(stderr, "", 0),
 	}
-	resp, err := siteClient.Do(req)
+}
+
+func (s *siteReader) get(ctx context.Context, name string, allowMissing bool) ([]byte, error) {
+	delays := [...]time.Duration{time.Second, 3 * time.Second}
+	for attempt := 0; ; attempt++ {
+		data, retry, err := s.readOnce(ctx, name, allowMissing)
+		if !retry || attempt == len(delays) || ctx.Err() != nil {
+			return data, err
+		}
+		s.log.Printf("%v, retrying in %s", err, delays[attempt])
+		select {
+		case <-ctx.Done():
+			return nil, errz.Err(ctx.Err())
+		case <-time.After(delays[attempt]):
+		}
+	}
+}
+
+func transientNetworkError(err error) bool {
+	if e, ok := errors.AsType[net.Error](err); ok && e.Timeout() {
+		return true
+	}
+	if dns, ok := errors.AsType[*net.DNSError](err); ok && dns.IsTemporary {
+		return true
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.EPIPE)
+}
+
+// Close the response before sleeping. Only transport failures and selected
+// server errors are retryable. A wrong header or body is a verification failure.
+func (s *siteReader) readOnce(ctx context.Context, name string, allowMissing bool) ([]byte, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.base+publicSchema+name, nil)
 	if err != nil {
-		return nil, errz.Err(err)
+		return nil, false, errz.Err(err)
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, transientNetworkError(err), errz.Wrap(err, name)
 	}
 	defer resp.Body.Close()
-	if allowMissing && resp.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, errz.Errorf("%s: %s", name, resp.Status)
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return nil, true, errz.Errorf("%s: %s", name, resp.Status)
+	default:
+		if allowMissing && resp.StatusCode == http.StatusNotFound {
+			return nil, false, nil
+		}
+		return nil, false, errz.Errorf("%s: %s", name, resp.Status)
 	}
 	if err = checkResponse(name, resp.Header); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	const limit = 16 << 20
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, errz.Err(err)
+		return nil, transientNetworkError(err), errz.Wrap(err, name)
 	}
 	if len(data) == 0 || len(data) > limit {
-		return nil, errz.Errorf("invalid size for %s", name)
+		return nil, false, errz.Errorf("invalid size for %s", name)
 	}
-	return data, nil
+	return data, false, nil
 }
 
 func checkResponse(name string, h http.Header) error {
@@ -88,16 +139,16 @@ func checkResponse(name string, h http.Header) error {
 
 // A 404 is expected on the very first upload only. A second independent
 // resource and the complete release history must agree before bootstrapping.
-func (p *sitePlan) preserve(ctx context.Context, base string) error {
+func (p *sitePlan) preserve(ctx context.Context, site *siteReader) error {
 	// Master can acquire a development collection between an initial failure
 	// and a retry. Only the release history determines bootstrap eligibility.
 	initial := len(p.Revisions) == 1 && p.Revisions[p.aliases["latest"]].Introduced == p.latest
-	live, err := getResource(ctx, base, manifestFile, initial)
+	live, err := site.get(ctx, manifestFile, initial)
 	if err != nil {
 		return err
 	}
 	if live == nil {
-		cat, catErr := getResource(ctx, base, "latest/"+catalogFile, true)
+		cat, catErr := site.get(ctx, "latest/"+catalogFile, true)
 		if catErr != nil {
 			return catErr
 		}
@@ -121,7 +172,7 @@ func (p *sitePlan) preserve(ctx context.Context, base string) error {
 	return nil
 }
 
-func (p *sitePlan) verify(ctx context.Context, base string, nightly bool, log io.Writer) error {
+func (p *sitePlan) verify(ctx context.Context, site *siteReader, nightly bool) error {
 	expected, err := p.resources()
 	if err != nil {
 		return err
@@ -136,7 +187,7 @@ func (p *sitePlan) verify(ctx context.Context, base string, nightly bool, log io
 	if nightly {
 		deleteDev := func(name string, _ []byte) bool { return strings.HasPrefix(name, "dev/") }
 		maps.DeleteFunc(expected, deleteDev)
-		if err = p.checkDev(ctx, base, log); err != nil {
+		if err = p.checkDev(ctx, site); err != nil {
 			return err
 		}
 	}
@@ -148,7 +199,7 @@ func (p *sitePlan) verify(ctx context.Context, base string, nightly bool, log io
 			break
 		}
 		g.Go(func() error {
-			data, readErr := getResource(ctx, base, name, false)
+			data, readErr := site.get(ctx, name, false)
 			if readErr != nil {
 				return readErr
 			}
@@ -166,8 +217,8 @@ func (p *sitePlan) verify(ctx context.Context, base string, nightly bool, log io
 
 // Between deployments master may move. Validate the served snapshot against
 // its own catalog, then report drift separately from broken links.
-func (p *sitePlan) checkDev(ctx context.Context, base string, log io.Writer) error {
-	cat, err := getResource(ctx, base, "dev/"+catalogFile, true)
+func (p *sitePlan) checkDev(ctx context.Context, site *siteReader) error {
+	cat, err := site.get(ctx, "dev/"+catalogFile, true)
 	if err != nil {
 		return err
 	}
@@ -192,7 +243,7 @@ func (p *sitePlan) checkDev(ctx context.Context, base string, log io.Writer) err
 	}
 	dev := collection{catalogFile: cat, revisionFile: []byte(rev + "\n")}
 	for _, name := range names {
-		data, readErr := getResource(ctx, base, "dev/"+name, false)
+		data, readErr := site.get(ctx, "dev/"+name, false)
 		if readErr != nil {
 			return readErr
 		}
@@ -209,7 +260,7 @@ func (p *sitePlan) checkDev(ctx context.Context, base string, log io.Writer) err
 		current = p.trees[alias]
 	}
 	if !current.equal(dev) {
-		fmt.Fprintln(log, "development schemas differ from master since the last deployment")
+		site.log.Print("development schemas differ from master since the last deployment")
 	}
 	return nil
 }

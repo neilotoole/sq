@@ -232,6 +232,11 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 		{"add op://vault/item --store inline", "placeholder"},
 		{"add ${env:BAD", "parse placeholders"},
 		{"mv @one", "accepts 2"},
+		{"mv @one @active", "handle reserved"},
+		{"mv @one @stdin/archive", "handle reserved"},
+		{"mv @one stdin", "handle reserved"},
+		{"mv prod stdin/archive", "handle reserved"},
+		{"mv @prod/active /", "handle reserved"},
 		{"mv @bad-name @new", "first arg"},
 		{"mv @old bad-name", "second arg"},
 		{"mv old @new", "cannot move group"},
@@ -258,8 +263,8 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 		{"driver ls -t", "incompatible"},
 		{"ping", "unknown flag"},
 		{"ls @invalid", "invalid"},
-		{"help unknown", "unknown command"},
-		{"help driver ls extra", "unknown command"},
+		{"help unknown", "unknown help topic"},
+		{"help driver ls extra", "unknown help topic"},
 		{"version extra", "unknown command"},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
@@ -395,6 +400,45 @@ func TestJSONSchemaFlagPosition(t *testing.T) {
 	require.Empty(t, files)
 }
 
+func TestDiscoveryErrorRouting(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
+	for _, line := range []string{
+		"--arg bad-name help $x --error.format=text",
+		"@a.b --arg jsonschema",
+		"--arg bad-name --jsonschema $x",
+		"inspect --jsonschema=false --bogus",
+		"inspect --bogus --jsonschema=0",
+		"inspect --src.schema --jsonschema --bogus",
+		"inspect --bogus -- --jsonschema",
+	} {
+		t.Run(line, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.Error(t, tr.Exec(strings.Fields(line)...))
+			require.Empty(t, tr.Out.String())
+			require.True(t, strings.HasPrefix(tr.ErrOut.String(), "sq: "), tr.ErrOut.String())
+		})
+	}
+
+	// An invalid config would mask these errors if preview ran the bootstrap.
+	dir := tu.TempDir(t)
+	t.Setenv(config.EnvarConfig, dir)
+	cfg := filepath.Join(dir, "sq.yml")
+	require.NoError(t, os.WriteFile(cfg, []byte("invalid: ["), 0o600))
+	for _, line := range []string{
+		"rm @x --bogus --jsonschema",
+		"rm @x --jsonschema=false --bogus --jsonschema=true",
+		"rm @x --jsonschema=invalid",
+	} {
+		t.Run(line, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(line)))
+			require.Empty(t, out.String())
+			require.True(t, json.Valid(stderr.Bytes()), stderr.String())
+			require.NotContains(t, stderr.String(), "sq.yml")
+		})
+	}
+}
+
 func TestJSONSchemaFlagParsing(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	require.NoError(t, tr.Exec("driver", "ls", "--jsonschema=false", "-j"))
@@ -414,7 +458,9 @@ func TestJSONSchemaFlagParsing(t *testing.T) {
 	tr = tr.Reset().Hush()
 	require.NoError(t, tr.Exec("--arg", "label", "--jsonschema", "$label", "-j"))
 	require.Contains(t, tr.Out.String(), "--jsonschema")
-	tr = tr.Reset().Hush()
-	require.ErrorContains(t, tr.Exec("inspect", "invalid", "--jsonschema", "--error.format=text"), "invalid input")
-	require.Contains(t, tr.ErrOut.String(), "sq: invalid input")
+	for _, fm := range []string{"text", "table"} {
+		tr = tr.Reset().Hush()
+		require.ErrorContains(t, tr.Exec("inspect", "invalid", "--jsonschema", "--error.format="+fm), "invalid input")
+		require.Contains(t, tr.ErrOut.String(), "sq: invalid input")
+	}
 }

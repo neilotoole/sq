@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"maps"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -118,6 +121,84 @@ func TestSiteBuild(t *testing.T) {
 	require.Equal(t, "keep", read("jsonschema/README.md"))
 }
 
+type siteTransport func(*http.Request) (*http.Response, error)
+
+func (f siteTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+// Use a fake transport so synctest can advance both backoffs without real I/O.
+func TestSiteRetries(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		statuses []int
+		wantErr  string
+	}{
+		{"gateway", []int{502, 503, 200}, ""},
+		{"timeout", []int{504, 200}, ""},
+		{"exhausted", []int{500, 500, 502}, "502 Bad Gateway"},
+		{"connection closed", []int{0, 200}, ""},
+		{"missing", []int{404}, "404 Not Found"},
+		{"redirect", []int{301}, "301 Moved Permanently"},
+		{"invalid headers", []int{200}, "CORS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var log bytes.Buffer
+				site := newSiteReader("https://example.org", &log)
+				calls := 0
+				site.client.Transport = siteTransport(func(req *http.Request) (*http.Response, error) {
+					require.Equal(t, publicSchema+catalogFile, req.URL.Path)
+					require.Less(t, calls, len(tc.statuses))
+					status := tc.statuses[calls]
+					calls++
+					if status == 0 {
+						return nil, io.ErrUnexpectedEOF
+					}
+					w := httptest.NewRecorder()
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
+					if tc.name != "invalid headers" {
+						w.Header().Set("Access-Control-Allow-Origin", "*")
+					}
+					w.WriteHeader(status)
+					_, _ = w.WriteString("{}")
+					return w.Result(), nil
+				})
+				start := time.Now()
+				got, err := site.get(t.Context(), catalogFile, false)
+				require.Equal(t, len(tc.statuses), calls)
+				require.Equal(t, []time.Duration{0, time.Second, 4 * time.Second}[calls-1], time.Since(start))
+				require.Equal(t, calls-1, strings.Count(log.String(), "retrying"))
+				if tc.wantErr != "" {
+					require.ErrorContains(t, err, tc.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				require.Equal(t, "{}", string(got))
+			})
+		})
+	}
+}
+
+func TestSiteRetryCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		site := newSiteReader("https://example.org", io.Discard)
+		calls := 0
+		site.client.Transport = siteTransport(func(*http.Request) (*http.Response, error) {
+			calls++
+			return nil, io.ErrUnexpectedEOF
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err := site.get(ctx, catalogFile, false)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, 1, calls)
+		require.Equal(t, 50*time.Millisecond, time.Since(start))
+	})
+}
+
 func TestSiteResponses(t *testing.T) {
 	h := siteHistory(t)
 	p, err := h.publishedSite(h["v0.58.1"].inventory, "")
@@ -161,18 +242,19 @@ func TestSiteResponses(t *testing.T) {
 			}))
 			defer srv.Close()
 			var log bytes.Buffer
-			verifyErr := p.verify(t.Context(), srv.URL, fault == "drift", &log)
+			site := newSiteReader(srv.URL, &log)
+			verifyErr := p.verify(t.Context(), site, fault == "drift")
 			switch fault {
 			case "":
 				require.NoError(t, verifyErr)
-				require.NoError(t, p.preserve(t.Context(), srv.URL))
+				require.NoError(t, p.preserve(t.Context(), site))
 				older, planErr := history{first: h[first]}.publishedSite(h[first].inventory, first)
 				require.NoError(t, planErr)
-				require.ErrorContains(t, older.preserve(t.Context(), srv.URL), "drop or change")
+				require.ErrorContains(t, older.preserve(t.Context(), site), "drop or change")
 			case "drift":
 				require.NoError(t, verifyErr)
 				require.Contains(t, log.String(), "differ from master")
-				require.Error(t, p.verify(t.Context(), srv.URL, false, io.Discard))
+				require.Error(t, p.verify(t.Context(), site, false))
 			default:
 				require.Error(t, verifyErr)
 			}
@@ -180,19 +262,19 @@ func TestSiteResponses(t *testing.T) {
 	}
 	empty := httptest.NewServer(http.NotFoundHandler())
 	defer empty.Close()
-	require.Error(t, p.preserve(t.Context(), empty.URL))
+	require.Error(t, p.preserve(t.Context(), newSiteReader(empty.URL, io.Discard)))
 	start, err := history{first: h[first]}.publishedSite(h[first].inventory, first)
 	require.NoError(t, err)
-	require.NoError(t, start.preserve(t.Context(), empty.URL))
+	require.NoError(t, start.preserve(t.Context(), newSiteReader(empty.URL, io.Discard)))
 	require.NoError(t, start.withDevelopment(h[first].files))
-	require.NoError(t, start.preserve(t.Context(), empty.URL))
+	require.NoError(t, start.preserve(t.Context(), newSiteReader(empty.URL, io.Discard)))
 	distinct, err := history{first: h[first]}.publishedSite(h[first].inventory, first)
 	require.NoError(t, err)
 	dev, err := generate("dev", io.Discard)
 	require.NoError(t, err)
 	dev["error.schema.json"] = append(bytes.Clone(dev["error.schema.json"]), '\n')
 	require.NoError(t, distinct.withDevelopment(dev))
-	require.NoError(t, distinct.preserve(t.Context(), empty.URL))
+	require.NoError(t, distinct.preserve(t.Context(), newSiteReader(empty.URL, io.Discard)))
 	partial := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, manifestFile) {
 			http.NotFound(w, r)
@@ -204,7 +286,7 @@ func TestSiteResponses(t *testing.T) {
 		_, _ = w.Write(h[first].files[catalogFile])
 	}))
 	defer partial.Close()
-	require.ErrorContains(t, start.preserve(t.Context(), partial.URL), "existing site")
+	require.ErrorContains(t, start.preserve(t.Context(), newSiteReader(partial.URL, io.Discard)), "existing site")
 	empty.Close()
-	require.Error(t, start.preserve(t.Context(), empty.URL))
+	require.Error(t, start.preserve(t.Context(), newSiteReader(empty.URL, io.Discard)))
 }

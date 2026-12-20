@@ -44,7 +44,7 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch      | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
 | Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                           | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                            |
 | Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                                    | Reports downstream packages behind the latest release                 | nothing                                            |
-| Site CI                     | `site-ci.yml`               | push/PR on `site/**`                                                                   | Lint and build the site (`make ci`)                                   | nothing                                            |
+| Site CI                     | `site-ci.yml`               | push/PR on `site/**` or `jsonschema/**`                                                | Lint and build the site (`make ci`)                                   | nothing                                            |
 | Site Publish (dispatch)     | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                                                | Manual production publish                                             | n/a                                                |
 | Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                               | Auto-publish sq.io                                                    | n/a                                                |
 | Site Publish to Netlify     | `site-publish-netlify.yml`  | `workflow_call`                                                                        | Shared build, upload, post-deploy smoke                               | n/a                                                |
@@ -74,7 +74,7 @@ flowchart TD
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
   PR -->|".devcontainer/** or Makefile"| dc[Dev Container]
-  PR -->|"site/**"| site[Site CI]
+  PR -->|"site/** or jsonschema/**"| site[Site CI]
   PR -->|"site/**"| cqs[CodeQL site]
   PR -->|"install.sh or its test"| tis[Test install.sh]
   PR -->|"packages/docker/**, the image's GoReleaser configs, or the workflow and its scripts"| dsm[Docker Smoke]
@@ -184,7 +184,11 @@ against a branch it skips every job.
 ## Main Pipeline
 
 The lint job checks the generated JSON Schemas and tests the separate `jsonschemer`
-module. See [JSON Schemas](./JSONSCHEMA.md) for the driver acceptance tests.
+module. On PRs that change a `*.schema.json` file under `jsonschema/`, the lint
+script, Vacuum configuration or tool dependencies, the job also runs
+`make jsonschema-lint` with Vacuum and Sourcemeta. Changes to the Makefile and the
+main workflow trigger this check too. See [JSON Schemas](./JSONSCHEMA.md) for
+the driver acceptance tests.
 
 [`main.yml`](../.github/workflows/main.yml) is the core Go workflow. `FULL_RUN` is true on
 schedule, on `v*` tags and on dispatch; otherwise `test-nix` and `test-race` pass `-short`, which
@@ -207,10 +211,10 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   to one commit. To run it on a branch, dispatch the workflow or run `make test-race`. It passes
   `-count=1`, because the restored build cache holds test results. It doesn't gate `publish`,
   and the external engines' tests don't use `-race`.
-- `changes`: runs first on every event. On a PR it diffs against the base and sets two outputs:
-  whether the PR touches anything besides Markdown, `sq.json` and `site/**` (if not, `lint`,
-  `test-nix` and `test-windows-smoke` skip), and whether it runs `test-windows-full`. Files that
-  tests or lint read always count as code: anything under `testdata/` and the site's shell scripts.
+- `changes` runs first on every event. On a PR it diffs against the base and decides whether to
+  run the code checks, `test-windows-full` and JSON Schema linting. Markdown, `sq.json` and
+  `site/**` usually skip the code checks. Files under `jsonschema/` or `testdata/` and the site's
+  shell scripts always count as code.
 - `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that

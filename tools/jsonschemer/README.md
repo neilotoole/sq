@@ -42,7 +42,10 @@ generation removes obsolete `*.schema.json` files at its root and under `cmd/`.
 
 Run these commands from a full checkout with release tags, GitHub CLI read access and
 the generated Hugo site. Both commands read upstream tags and published GitHub releases.
-Neither command uploads files.
+Neither command uploads files. For transient network failures and HTTP 500, 502,
+503 or 504 responses, the tool retries the affected request after one second and
+again after three seconds. It reports retries on stderr. Missing files, incorrect
+headers and content mismatches get no retries.
 
 - `site build` replaces only the generated `site/public/jsonschema/` subtree and
   appends the Netlify rules to `_redirects` and `_headers`. Use `--output` for a separate

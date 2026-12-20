@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -137,13 +138,16 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 	args = normalizeLeadingShortFlags(root, args)
 	args, cmd, err = prepareArgs(root, args)
 	if err != nil {
+		if !schemas.discoveryOnError(cmd, args) {
+			return false, nil
+		}
 		return true, err
-	}
-	if helpToken {
-		root.InitDefaultCompletionCmd()
 	}
 	cmd, rest, err := root.Find(args)
 	if err != nil {
+		if !schemas.discoveryOnError(cmd, args) {
+			return false, nil
+		}
 		return true, errz.Err(err)
 	}
 	global := schemas[cmd].global
@@ -152,6 +156,9 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 		return false, nil
 	}
 	if err = cmd.ParseFlags(rest); err != nil {
+		if !schemas.discoveryOnError(cmd, rest) {
+			return false, nil
+		}
 		if unknown, ok := errors.AsType[*pflag.NotExistError](err); ok && unknown.GetSpecifiedName() == flag.JSONSchema {
 			return true, errz.Wrap(err, schemaPositionHint)
 		}
@@ -181,6 +188,34 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 		return true, errz.Err(cmd.Help())
 	}
 	return true, schemas.write(cmd)
+}
+
+// discoveryOnError decides who reports a parse failure. Parsing may have
+// stopped before --jsonschema, so a possible preview must still bypass initRun.
+// Ignore literal flag values, positional arguments after -- and explicit false.
+func (s commandRegistry) discoveryOnError(cmd *cobra.Command, args []string) bool {
+	if cmd.Name() == "help" || cmd.Name() == "jsonschema" || s[cmd].global {
+		return true
+	}
+	const name = "--" + flag.JSONSchema
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "--":
+			return false
+		case name:
+			return true
+		}
+		if v, ok := strings.CutPrefix(arg, name+"="); ok {
+			if enabled, err := strconv.ParseBool(v); err != nil || enabled {
+				return true
+			}
+		}
+		if flagArgCount(cmd.Flags(), arg) == 2 {
+			i++
+		}
+	}
+	return false
 }
 
 // Cobra's Find removes the command path before parsing flags. An unknown
@@ -296,16 +331,23 @@ func validateSchemaFlags(cmd *cobra.Command) error {
 	return err
 }
 
+// Check the parsed value in isolation. Another option may have caused the
+// error, and the legacy "table" spelling also selects text.
+func isTextFormat(f *pflag.Flag) bool {
+	var fm format.Format
+	return fm.UnmarshalText([]byte(f.Value.String())) == nil && fm == format.Text
+}
+
 // Schema errors also bypass writer setup, which depends on the active config.
 func printSchemaError(cmd *cobra.Command, out io.Writer, err error) {
 	// A flag error can reach discovery before ordinary text help falls
 	// through to the normal command path. Keep its usual text diagnostics.
 	var text bool
 	if name := OptErrorFormat.Flag().Name; cmdFlagChanged(cmd, name) {
-		text = cmd.Flag(name).Value.String() == format.Text.String()
+		text = isTextFormat(cmd.Flag(name))
 	} else if cmd != nil && cmd.Name() == "help" {
 		text = !cmdFlagIsSetTrue(cmd, flag.JSONSchema) && !cmdFlagIsSetTrue(cmd, flag.JSON) &&
-			cmd.Flag(OptFormat.Flag().Name).Value.String() == format.Text.String()
+			isTextFormat(cmd.Flag(OptFormat.Flag().Name))
 	}
 	if text {
 		pr := output.NewPrinting()

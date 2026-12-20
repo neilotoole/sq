@@ -162,7 +162,16 @@ func TestCmdHelp_topic(t *testing.T) {
 	t.Parallel()
 
 	th := testh.New(t)
-	for _, topic := range [][]string{nil, {"inspect"}, {"config", "keyring"}, {"config", "set"}} {
+	for _, topic := range [][]string{
+		nil,
+		{"inspect"},
+		{"config", "keyring"},
+		{"config", "set"},
+		{"slq"},
+		{"scratch"},
+		{"man"},
+		{"x", "progress"},
+	} {
 		want := testrun.New(th.Context, t, nil)
 		require.NoError(t, want.Exec(append(topic, "--help")...))
 		got := testrun.New(th.Context, t, nil)
