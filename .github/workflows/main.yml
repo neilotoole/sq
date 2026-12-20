@@ -85,6 +85,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -272,6 +277,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       windows_full: ${{ steps.diff.outputs.windows_full }}
+      jsonschema_lint: ${{ steps.diff.outputs.jsonschema_lint }}
     steps:
       # A PR checks out its merge commit, whose first parent is the base
       # branch tip. Diffing against that parent yields only the PR's changes.
@@ -287,8 +293,11 @@ jobs:
         run: |
           set -eo pipefail
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=true"
+              echo "windows_full=false"
+              echo "jsonschema_lint=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -306,11 +315,18 @@ jobs:
           # them all saves tracking which).
           # windows_full is computed from this too, so a README.md under
           # drivers/ doesn't run the full Windows suite.
-          code_changed="$(awk '/(^|\/)testdata\// || /^site\/.*\.(sh|bash)$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
+          code_changed="$(awk '/^jsonschema\// || /(^|\/)testdata\// || /^site\/.*\.(sh|bash)$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
           if [ -z "$changed" ] || [ -n "$code_changed" ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Freshness runs for every code PR. Set up Bun for the external
+          # schema linters only when their inputs or configuration change.
+          if grep -qE '^(jsonschema/.*\.schema\.json$|tools/vacuum/|scripts/lint-jsonschema\.sh$|package\.json$|bun\.lock$|Makefile$|\.github/workflows/main\.yml$)' <<< "$code_changed"; then
+            echo "jsonschema_lint=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "jsonschema_lint=false" >> "$GITHUB_OUTPUT"
           fi
           if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|scripts/go-test-shard\.sh$)' <<< "$code_changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
@@ -362,6 +378,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -471,6 +492,7 @@ jobs:
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
+          bash scripts/release-checks_test.sh
           bash scripts/docker-publish_test.sh
           bash scripts/docker-sbom_test.sh
           bash scripts/repology-check_test.sh
@@ -482,6 +504,25 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
+
+      - name: Check JSON Schema freshness and test release tooling
+        run: make jsonschema-check jsonschemer-test jsonschemer-lint
+
+      - name: Set up Bun for JSON Schema linting
+        if: needs.changes.outputs.jsonschema_lint == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # Keep in sync with format.yml.
+          bun-version: 1.4.5
+
+      - name: Lint JSON Schemas with Vacuum and Sourcemeta
+        if: needs.changes.outputs.jsonschema_lint == 'true'
+        run: make jsonschema-lint
 
       - name: Check Docker DuckDB version pin
         run: bash scripts/check-duckdb-pin.sh
@@ -571,6 +612,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-darwin.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -613,6 +655,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-linux-amd64.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -649,6 +692,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-linux-arm64.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -680,6 +724,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-windows.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -689,26 +734,52 @@ jobs:
           name: dist-windows
           path: dist-windows
 
+  release-verify:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
+
+      - name: Verify schema release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/release-verify.sh "$VERSION"
+
   db-release:
     # Every engine at every supported version, gating publish and
     # docker-publish (gh #1133). Legs run in parallel, so this adds roughly
     # 12 minutes of wall clock to a release, more when the legs queue behind
     # the other release jobs (the account runs at most 20 jobs at once).
     # fail-fast is off inside db-integration.yml, so one flaky leg can be
-    # rerun alone. Waits for lint so a tag with a lint or workflow error does
-    # not spin up nineteen legs first.
+    # rerun alone. Wait for lint and schema verification before starting the matrix.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint]
+    needs: [lint, release-verify]
     uses: ./.github/workflows/db-integration.yml
     with:
       selection: '{"*":["all"]}'
 
   db-release-databricks:
     # Databricks gates the release too, beside db-release (gh #698). It is
-    # hosted, so not part of the sakiladb matrix. Waits for lint like
+    # hosted, so not part of the sakiladb matrix. Waits for lint and schema verification like
     # db-release.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint]
+    needs: [lint, release-verify]
     uses: ./.github/workflows/db-databricks.yml
     secrets:
       SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
@@ -718,6 +789,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - lint
+      - release-verify
       - test-nix
       - test-windows-full
       - binaries-darwin
@@ -739,6 +811,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -774,17 +851,49 @@ jobs:
         shell: bash
         run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
 
-      - name: GoReleaser (publish)
+      - name: Rebuild and verify the schema archive
+        working-directory: tools/jsonschemer
+        run: go run -tags "$BUILD_TAGS" . release archive
+
+      - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
           version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser.yml --release-notes ${{ runner.temp }}/release-notes.md
+          install-only: true
+
+      - name: Recheck schema release history
         env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/release-verify.sh "$VERSION"
+
+      - name: GoReleaser (publish)
+        env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
           AUR_PRIVATE_KEY: ${{ secrets.AUR_PRIVATE_KEY }}
+        run: |
+          bash scripts/check-release-tag.sh "$GORELEASER_CURRENT_TAG" &&
+            exec goreleaser release -f .goreleaser.yml --release-notes "$RUNNER_TEMP/release-notes.md"
+
+  # Checking an uploaded file can be retried independently of publishing it.
+  verify-schema-asset:
+    runs-on: ubuntu-24.04
+    needs: [publish]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Verify the published schema archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/verify-schema-asset.sh "$VERSION"
 
   # SLSA build provenance for every file listed in the release's checksums.txt,
   # stored in GitHub's attestation store (gh attestation verify). It's a
@@ -855,6 +964,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: &docker_release_needs
       - lint
+      - release-verify
       - test-nix
       - test-windows-full
       - binaries-linux-amd64
@@ -878,6 +988,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Check the release tag
+        run: bash scripts/check-release-tag.sh "$GITHUB_REF_NAME"
 
       - name: Download linux-amd64 artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1116,6 +1229,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Check the release tag
+        run: bash scripts/check-release-tag.sh "$GITHUB_REF_NAME"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

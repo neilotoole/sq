@@ -41,6 +41,7 @@ cmds=(
   "group"
   "help"
   "inspect"
+  "jsonschema error"
   "ls"
   "mv"
   "ping"

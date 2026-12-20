@@ -329,6 +329,7 @@ func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt
 func addOptionFlag(flags *pflag.FlagSet, opt options.Opt) (key string) {
 	flg := opt.Flag()
 	key = flg.Name
+	defer func() { panicOn(flags.SetAnnotation(key, annotationConfigKey, []string{opt.Key()})) }()
 
 	switch opt := opt.(type) {
 	case options.Int:
