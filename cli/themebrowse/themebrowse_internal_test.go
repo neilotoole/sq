@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 func testConfig(t *testing.T) (Config, *int) {
@@ -188,7 +189,7 @@ func TestRun_canceled(t *testing.T) {
 func TestPreview(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
-	got, err := Preview(pr, pr)
+	got, err := Preview(pr)
 	require.NoError(t, err)
 	t.Logf("\n%s", got)
 	plain := ansi.Strip(got)
@@ -210,14 +211,16 @@ func TestModel_viewColors(t *testing.T) {
 	cfg.Pr = output.NewPrinting()
 	cfg.Pr.EnableColor(true)
 	m := newModel(cfg)
-	m.Update(tea.WindowSizeMsg{Width: 70, Height: 8})
+	m.Update(tea.WindowSizeMsg{Width: 70, Height: 14})
 
 	v := m.content()
 	require.Contains(t, v, cfg.Pr.Muted.Sprint("│"), "the rule between the panes is muted")
-	for _, k := range []string{"↑/↓", "enter", "q"} {
-		require.Contains(t, v, "\x1b[1m"+k+"\x1b[22m", "key %s is bold", k)
+	for k, desc := range map[string]string{"↑/↓": "up/down", "enter": "use theme", "q": "quit"} {
+		require.Contains(t, v, " "+k+cfg.Pr.Muted.Sprint(" "+desc),
+			"key %s is in the normal text color, its description muted", k)
 	}
 	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
+	require.Contains(t, v, cfg.Pr.Error.Sprint("broken"), "a broken theme is marked as an error")
 	for i, line := range strings.Split(v, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), 70, "line %d is too wide", i)
 	}
@@ -294,20 +297,24 @@ func TestCommandLine(t *testing.T) {
 	require.Equal(t, []string{"$", "sq", "'.actor | .[0:1] | .id, .name'", "--jsonl"},
 		splitCommand(`$ sq '.actor | .[0:1] | .id, .name' --jsonl`))
 
-	chrome, pr := output.NewPrinting(), output.NewPrinting()
-	chrome.EnableColor(true)
+	pr := output.NewPrinting()
 	pr.EnableColor(true)
-	got := commandLine(chrome, pr, cmdDiff)
+	got := commandLine(pr, cmdDiff)
 	require.Equal(t, cmdDiff, ansi.Strip(got))
-	require.True(t, strings.HasPrefix(got, chrome.Muted.Sprint("$")+" "), "the prompt is muted")
-	require.Contains(t, got, "\x1b[1msq\x1b[22m \x1b[1mdiff\x1b[22m", "sq and diff are bold")
-	require.Contains(t, got, pr.Handle.Sprint("@prod.actor"))
+	require.True(t, strings.HasPrefix(got, pr.Tag.Sprint("$")+" "), "the prompt has the tag color")
+	require.Contains(t, got, pr.Muted.Sprint("sq")+" "+pr.Muted.Sprint("diff"), "sq and diff are muted")
 	require.Contains(t, got, pr.Muted.Sprint("--data"))
-	require.Contains(t, commandLine(chrome, pr, cmdText), pr.String.Sprint("'.actor | .[0:2]'"))
+
+	handleSpec := pr.Handle.Spec()
+	handleSpec.Attrs = (handleSpec.Attrs | colorz.AttrFaint) &^ colorz.AttrBold
+	require.Contains(t, got, colorz.NewStyle(handleSpec).Sprint("@prod.actor"), "handles are faint")
+	strSpec := pr.String.Spec()
+	strSpec.Attrs = (strSpec.Attrs | colorz.AttrFaint) &^ colorz.AttrBold
+	require.Contains(t, commandLine(pr, cmdText), colorz.NewStyle(strSpec).Sprint("'.actor | .[0:2]'"),
+		"the query is faint")
 
 	pr.EnableColor(false)
-	chrome.EnableColor(false)
-	require.Equal(t, cmdDiff, commandLine(chrome, pr, cmdDiff))
+	require.Equal(t, cmdDiff, commandLine(pr, cmdDiff))
 }
 
 // TestModel_viewDividerStable checks that the divider stays in the same
@@ -327,4 +334,18 @@ func TestModel_viewDividerStable(t *testing.T) {
 	top := col()
 	send(m, "G")
 	require.Equal(t, top, col())
+}
+
+// TestSubheading checks that a subheading has the header color, without
+// bold, and is plain when color is off.
+func TestSubheading(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	spec := pr.Header.Spec()
+	require.NotZero(t, spec.Attrs&colorz.AttrBold, "the test needs a bold header style")
+	spec.Attrs &^= colorz.AttrBold
+	require.Equal(t, colorz.NewStyle(spec).Sprint("EXAMPLES"), Subheading(pr, "EXAMPLES"))
+
+	pr.EnableColor(false)
+	require.Equal(t, "EXAMPLES", Subheading(pr, "EXAMPLES"))
 }

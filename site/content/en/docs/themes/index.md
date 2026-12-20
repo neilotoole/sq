@@ -21,10 +21,10 @@ marked with `*`.
 ```shell
 $ sq config theme ls
 NAME        SOURCE    DARK/LIGHT  COLORS
+default*    built-in  same        any
 catppuccin  built-in  separate    256 (truecolor for full fidelity)
 contrast    built-in  separate    any
 darcula     built-in  separate    256 (truecolor for full fidelity)
-default*    built-in  same        any
 github      built-in  separate    256 (truecolor for full fidelity)
 gruvbox     built-in  separate    256 (truecolor for full fidelity)
 nord        built-in  dark only   256 (truecolor for full fidelity)

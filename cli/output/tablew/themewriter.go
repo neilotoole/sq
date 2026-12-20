@@ -59,7 +59,7 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 			coverage = pr.Error.Sprint("broken")
 		default:
 			coverage = coverageText(pr, t.Coverage)
-			colors = DepthText(pr, t.MinDepth, t.FullDepth)
+			colors = depthText(pr, t.MinDepth, t.FullDepth)
 		}
 		rows = append(rows, []string{name, source, coverage, colors})
 	}
@@ -80,9 +80,9 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 	return nil
 }
 
-// DepthText describes a theme's color requirement, e.g. "256 (truecolor
+// depthText describes a theme's color requirement, e.g. "256 (truecolor
 // for full fidelity)", with the numbers styled as numbers.
-func DepthText(pr *output.Printing, minDepth, full string) string {
+func depthText(pr *output.Printing, minDepth, full string) string {
 	depth := pr.Number.Sprint
 	switch {
 	case minDepth == "" || minDepth == "16":
@@ -108,10 +108,10 @@ func coverageText(pr *output.Printing, coverage string) string {
 	}
 }
 
-// DescribeCoverage returns a theme's coverage as a phrase for show, such as
+// describeCoverage returns a theme's coverage as a phrase for show, such as
 // "separate dark and light colors", styled as coverageText
 // styles the short form.
-func DescribeCoverage(pr *output.Printing, coverage string) string {
+func describeCoverage(pr *output.Printing, coverage string) string {
 	d := theme.Coverage(coverage).Describe()
 	switch theme.Coverage(coverage) {
 	case theme.CoverageSame, theme.CoverageSeparate:
@@ -192,8 +192,8 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		label("Broken", pr.Error.Sprint(info.Broken))
 		return nil
 	}
-	label("Dark/light", DescribeCoverage(pr, info.Coverage))
-	label("Colors", DepthText(pr, info.MinDepth, info.FullDepth))
+	label("Dark/light", describeCoverage(pr, info.Coverage))
+	label("Colors", depthText(pr, info.MinDepth, info.FullDepth))
 	w.printTerminal(term)
 
 	if len(info.Problems) > 0 {

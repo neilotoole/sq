@@ -306,3 +306,28 @@ func TestCmdConfigThemeBrowse_needsTerminal(t *testing.T) {
 	require.Contains(t, err.Error(), "theme browser: stdout isn't a terminal")
 	require.Equal(t, "default", cli.OptTheme.Get(tr.Run.Config.Options))
 }
+
+// TestCmdConfigThemeLs_order checks the order themes are listed in: default
+// first, then the other built-in themes, then user themes, each by name.
+func TestCmdConfigThemeLs_order(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "aaa", "extends: nord\n")
+	writeUserTheme(t, tr, "zzz", "extends: nord\n")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	var list struct {
+		Themes []output.ThemeInfo `json:"themes"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &list))
+
+	var names []string
+	for _, ti := range list.Themes {
+		names = append(names, ti.Name)
+	}
+	require.Equal(t, "default", names[0])
+	require.Equal(t, []string{"aaa", "zzz"}, names[len(names)-2:], "user themes last")
+	builtins := names[1 : len(names)-2]
+	require.True(t, slices.IsSorted(builtins), "built-in themes by name: %v", builtins)
+	require.NotContains(t, builtins, "aaa")
+}

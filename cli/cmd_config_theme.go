@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -265,6 +267,7 @@ func execConfigThemeLs(cmd *cobra.Command, _ []string) error {
 		activeTheme = theme.Default()
 	}
 
+	slices.SortStableFunc(infos, compareThemes)
 	term, _, _ := themeTerminal(ru, o, activeTheme, nil)
 	return ru.Writers.Theme.List(infos, term)
 }
@@ -415,4 +418,24 @@ func completeThemeArg(cmd *cobra.Command, args []string, toComplete string) ([]s
 // follow other args, as in "sq inspect @sakila --theme <TAB>".
 func completeThemeFlag(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 	return themeNames(cmd, toComplete), cobra.ShellCompDirectiveNoFileComp
+}
+
+// compareThemes orders themes for listing: the built-in default first, then
+// the other built-in themes, then user themes (and skipped files in the
+// themes dir), each group by name.
+func compareThemes(a, b output.ThemeInfo) int {
+	rank := func(t output.ThemeInfo) int {
+		switch {
+		case t.Builtin && t.Name == theme.DefaultName:
+			return 0
+		case t.Builtin:
+			return 1
+		default:
+			return 2
+		}
+	}
+	if c := cmp.Compare(rank(a), rank(b)); c != 0 {
+		return c
+	}
+	return strings.Compare(a.Name, b.Name)
 }

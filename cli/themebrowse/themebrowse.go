@@ -6,7 +6,6 @@ package themebrowse
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -183,7 +181,7 @@ const (
 )
 
 // content returns the screen content: a blank row, the headers, the list
-// and the preview side by side, a blank row, and the help line.
+// and the preview side by side, two blank rows, and the help line.
 func (m *model) content() string {
 	if len(m.cfg.Items) == 0 {
 		return "No themes.\n"
@@ -192,9 +190,10 @@ func (m *model) content() string {
 	const listHeader = "THEMES"
 
 	help := m.helpLine()
-	// Rows between the blank top row and the blank row above the help line,
-	// and of those, the rows below the header row and the blank row under it.
-	height := max(m.height-3, 3)
+	// Rows between the blank top row and the two blank rows above the help
+	// line, and of those, the rows below the header row and the blank row
+	// under it.
+	height := max(m.height-4, 3)
 	bodyHeight := height - 2
 
 	all, cursorRow := m.listRows()
@@ -215,7 +214,7 @@ func (m *model) content() string {
 	if avail < 10 {
 		// No room for the preview.
 		rows := append([]string{"  " + pr.Header.Sprint(listHeader), ""}, list...)
-		return "\n" + strings.Join(rows, "\n") + strings.Repeat("\n", height-len(rows)+2) + help
+		return "\n" + strings.Join(rows, "\n") + strings.Repeat("\n", height-len(rows)+3) + help
 	}
 	preview := m.previewView(avail, bodyHeight)
 
@@ -250,7 +249,7 @@ func (m *model) content() string {
 	for _, row := range rows {
 		sb.WriteString(strings.TrimRight(row, " ") + "\n")
 	}
-	return sb.String() + "\n" + help
+	return sb.String() + "\n\n" + help
 }
 
 // title returns the display name of the item at the cursor.
@@ -293,7 +292,7 @@ func (m *model) listRows() (rows []string, cursorRow int) {
 		row := marker + name + mark
 		if it.Unusable != "" {
 			pad := strings.Repeat(" ", nameWidth-len(it.Name)-1)
-			row += pad + " " + pr.Warning.Sprint(it.Unusable)
+			row += pad + " " + pr.Error.Sprint(it.Unusable)
 		}
 		rows = append(rows, row)
 	}
@@ -319,7 +318,7 @@ func (m *model) previewView(width, height int) []string {
 	it := m.cfg.Items[m.cursor]
 	var text string
 	if it.Unusable != "" {
-		text = m.cfg.Pr.Warning.Sprint(it.Name + ": " + it.Unusable)
+		text = m.cfg.Pr.Error.Sprint(it.Name + ": " + it.Unusable)
 	} else {
 		var ok bool
 		if text, ok = m.previews[m.cursor]; !ok {
@@ -338,15 +337,10 @@ func (m *model) previewView(width, height int) []string {
 	return lines
 }
 
-// helpLine returns the key help: each key in bold, and what it does,
-// muted.
+// helpLine returns the key help: each key in the normal text color, and
+// what it does, muted.
 func (m *model) helpLine() string {
 	pr := m.cfg.Pr
-	bold := fmt.Sprint
-	if !pr.IsMonochrome() {
-		bold = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint
-	}
-
 	var sb strings.Builder
 	sb.WriteString(" ")
 	// Up and down share one entry; j, k, g and G also work, and are
@@ -357,7 +351,7 @@ func (m *model) helpLine() string {
 			sb.WriteString("   ")
 		}
 		h := b.Help()
-		sb.WriteString(bold(h.Key) + pr.Muted.Sprint(" "+h.Desc))
+		sb.WriteString(h.Key + pr.Muted.Sprint(" "+h.Desc))
 	}
 	status := pr.Muted.Sprint("        " + m.cfg.Status)
 	if m.cfg.Status != "" && ansi.StringWidth(sb.String()+status) <= m.width {

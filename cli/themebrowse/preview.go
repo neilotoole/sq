@@ -3,7 +3,6 @@ package themebrowse
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"strings"
 
@@ -44,12 +43,12 @@ const (
 // table, a record as JSON, a SQL statement, and a diff. Each example is
 // labeled with the command that prints it (see commandLine). No line is
 // wider than 56 columns.
-func Preview(pr, chrome *output.Printing) (string, error) {
+func Preview(pr *output.Printing) (string, error) {
 	ctx := context.Background()
 	meta, recs := tablew.SampleRecords()
 	buf := &bytes.Buffer{}
 	label := func(cmd string) {
-		buf.WriteString(commandLine(chrome, pr, cmd) + "\n")
+		buf.WriteString(commandLine(pr, cmd) + "\n")
 	}
 
 	pr = pr.Clone()
@@ -102,14 +101,13 @@ func writeRecords(ctx context.Context, w output.RecordWriter, meta record.Meta, 
 }
 
 // commandLine styles cmd, a shell command such as "$ sq diff @a.t @b.t
-// --data". The "$" prompt is muted in chrome, the browser's own styles; the
-// rest uses pr, the previewed theme: "sq" and its subcommands in bold, a
-// quoted query as a string, handles as handles, and flags muted.
-func commandLine(chrome, pr *output.Printing, cmd string) string {
-	bold := fmt.Sprint
-	if !pr.IsMonochrome() {
-		bold = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint
-	}
+// --data", using pr, the previewed theme. The "$" prompt is in its tag
+// color (orange in most palette themes), so it stands out; the rest recedes
+// behind the example it labels: a quoted query in the string color and
+// handles in the handle color, both faint, and everything else muted.
+func commandLine(pr *output.Printing, cmd string) string {
+	str := restyle(pr, pr.String, colorz.AttrFaint, colorz.AttrBold)
+	handle := restyle(pr, pr.Handle, colorz.AttrFaint, colorz.AttrBold)
 
 	var sb strings.Builder
 	for i, word := range splitCommand(cmd) {
@@ -118,18 +116,35 @@ func commandLine(chrome, pr *output.Printing, cmd string) string {
 		}
 		switch {
 		case word == "$":
-			sb.WriteString(chrome.Muted.Sprint(word))
+			sb.WriteString(pr.Tag.Sprint(word))
 		case strings.HasPrefix(word, "'"):
-			sb.WriteString(pr.String.Sprint(word))
+			sb.WriteString(str(word))
 		case strings.HasPrefix(word, "@"):
-			sb.WriteString(pr.Handle.Sprint(word))
-		case strings.HasPrefix(word, "-"):
-			sb.WriteString(pr.Muted.Sprint(word))
+			sb.WriteString(handle(word))
 		default:
-			sb.WriteString(bold(word))
+			sb.WriteString(pr.Muted.Sprint(word))
 		}
 	}
 	return sb.String()
+}
+
+// Subheading styles s as a subheading in the preview pane, a notch below
+// the pane headers: chrome's header color, without bold.
+func Subheading(chrome *output.Printing, s string) string {
+	return restyle(chrome, chrome.Header, 0, colorz.AttrBold)(s)
+}
+
+// restyle returns a function that prints with style's spec, with the add
+// attributes added and the remove attributes removed. If pr is monochrome,
+// it prints plain text.
+func restyle(pr *output.Printing, style *colorz.Style, add, remove colorz.Attr) func(string) string {
+	if pr.IsMonochrome() {
+		return func(s string) string { return s }
+	}
+	spec := style.Spec()
+	spec.Attrs = (spec.Attrs | add) &^ remove
+	st := colorz.NewStyle(spec)
+	return func(s string) string { return st.Sprint(s) }
 }
 
 // splitCommand splits cmd on spaces, keeping a single-quoted argument, with

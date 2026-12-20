@@ -9,11 +9,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/themebrowse"
-	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -83,18 +81,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		}
 		list = append(list, entry{th: th, info: info, item: it})
 	}
-	// Built-in themes first, then user themes; each group stays in name
-	// order.
-	slices.SortStableFunc(list, func(a, b entry) int {
-		switch {
-		case a.info.Builtin == b.info.Builtin:
-			return 0
-		case a.info.Builtin:
-			return -1
-		default:
-			return 1
-		}
-	})
+	slices.SortStableFunc(list, func(a, b entry) int { return compareThemes(a.info, b.info) })
 	items := make([]themebrowse.Item, len(list))
 	for i := range list {
 		items[i] = list[i].item
@@ -119,9 +106,11 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			lines = append(lines, info.Description)
 		}
 		label := func(l, v string) {
-			lines = append(lines, pr.Label.Sprint(fmt.Sprintf("%-13s", l+":"))+v)
+			lines = append(lines, pr.Muted.Sprint(fmt.Sprintf("%-13s", l+":"))+v)
 		}
-		source := pr.Muted.Sprint("built-in")
+		// Labels are muted; values are in the normal text color, with
+		// numbers, paths and URLs in their own styles.
+		source := "built-in"
 		if !info.Builtin {
 			path := info.Path
 			if home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
@@ -129,12 +118,12 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			}
 			source = pr.Location.Sprint(path)
 			if info.Shadows {
-				source += pr.Muted.Sprint(" (replaces the built-in " + info.Name + ")")
+				source += " (replaces the built-in " + info.Name + ")"
 			}
 		}
 		label("Source", source)
-		label("Dark/light", tablew.DescribeCoverage(pr, info.Coverage))
-		label("Colors", tablew.DepthText(pr, info.MinDepth, info.FullDepth))
+		label("Dark/light", theme.Coverage(info.Coverage).Describe())
+		label("Colors", browseDepth(pr, info.MinDepth, info.FullDepth))
 		if info.URL != "" {
 			label("URL", pr.Location.Sprint(info.URL))
 		}
@@ -145,16 +134,11 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		if fb := palette.Fallback(); fb != "" {
 			lines = append(lines, pr.Warning.Sprint(fb))
 		}
-		// A notch below the pane headers: bold, without the header color.
-		examples := "EXAMPLES"
-		if !pr.IsMonochrome() {
-			examples = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint(examples)
-		}
-		lines = append(lines, "", "", examples, "")
+		lines = append(lines, "", "", themebrowse.Subheading(pr, "EXAMPLES"), "")
 
 		sample := pr.Clone()
 		sample.SetTheme(palette)
-		body, perr := themebrowse.Preview(sample, pr)
+		body, perr := themebrowse.Preview(sample)
 		if perr != nil {
 			body = pr.Error.Sprint(perr.Error())
 		}
@@ -181,5 +165,19 @@ func detectBackgroundNow(ru *run.Run, o options.Options) {
 	outColor, _ := themeColorStreams(ru, o)
 	if _, detect := themeBackground(ru, o, theme.Default(), outColor); isDetected(detect.Method) {
 		ru.ThemeBackground = &detect
+	}
+}
+
+// browseDepth describes the colors a theme needs, such as "256 (truecolor
+// for full fidelity)", with the numbers in the number style and the rest in
+// the normal text color.
+func browseDepth(pr *output.Printing, minDepth, full string) string {
+	switch {
+	case minDepth == "" || minDepth == "16":
+		return "any"
+	case full != "" && full != minDepth:
+		return pr.Number.Sprint(minDepth) + " (" + pr.Number.Sprint(full) + " for full fidelity)"
+	default:
+		return pr.Number.Sprint(minDepth)
 	}
 }
