@@ -74,10 +74,11 @@ Output columns:
                backgrounds: "separate", "same", "dark only" or "light
                only". A theme for one background always uses that
                background.
-  COLORS       The colors the theme needs: "16" (the terminal's own
-               palette), "256", or "256 (truecolor for full fidelity)". On
-               a terminal with fewer colors, the default theme is used
-               instead.
+  COLORS       The kind of colors the theme uses: "palette" (the
+               terminal's own 16 colors, which follow its color scheme),
+               "hex" (exact colors), or "256" (the 256-color palette). A
+               hex or 256 theme needs a terminal with 256 colors or more;
+               on one with fewer, the default theme is used instead.
 
 With --verbose, the terminal's detected background and color depth are
 also printed.`,

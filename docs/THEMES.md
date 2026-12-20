@@ -39,7 +39,7 @@ Description:  Bold underlined headers, italic nulls.
 Source:       /home/alice/.config/sq/themes/mine.yml
 Extends:      nord → default
 Dark/light:   colors for dark backgrounds only
-Colors:       256 (truecolor for full fidelity)
+Colors:       hex (needs 256 colors)
 Terminal:     dark background (the theme has colors for one background only), 16 colors
 
 ELEMENT            FROM             STYLE

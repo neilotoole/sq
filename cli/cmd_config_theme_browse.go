@@ -146,7 +146,8 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			_, bg, depth := themeTerminal(ru, o, th, nil)
 			palette := theme.NewPalette(th, bg, depth)
 			label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
-			label("Colors", browseDepth(info.MinDepth, info.FullDepth, quiet(pr.Number), value))
+			kind, note := info.ColorKind()
+			label("Colors", value(kind+" ("+note+")"))
 			if info.URL != "" {
 				// A link, so no underline, even if the location style has one:
 				// terminals underline links on hover.
@@ -208,19 +209,6 @@ func detectBackgroundNow(ru *run.Run, o options.Options) {
 	warnBackgroundTimeout(ru, detect)
 	if isDetected(detect.Method) {
 		ru.ThemeBackground = &detect
-	}
-}
-
-// browseDepth describes the colors a theme needs, such as "256 (truecolor
-// for full fidelity)", printing the numbers with num and the rest with text.
-func browseDepth(minDepth, full string, num, text func(string) string) string {
-	switch {
-	case minDepth == "" || minDepth == "16":
-		return num("16") + text(" (the terminal's own palette)")
-	case full != "" && full != minDepth:
-		return num(minDepth) + text(" (") + num(full) + text(" for full fidelity)")
-	default:
-		return num(minDepth)
 	}
 }
 

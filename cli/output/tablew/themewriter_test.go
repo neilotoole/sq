@@ -118,23 +118,24 @@ func TestThemeWriter_List_skipped(t *testing.T) {
 }
 
 // TestThemeWriter_colors checks the styles of the ls and show cells that are
-// easy to get wrong: color depths use the number style, and an empty style's
-// "{}" is muted.
+// easy to get wrong: the colors kind is plain in ls and its note is muted in
+// show, and an empty style's "{}" is muted.
 func TestThemeWriter_colors(t *testing.T) {
 	t.Parallel()
 
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
-	require.NotEqual(t, pr.Number.Sprint("256"), pr.Muted.Sprint("256"),
-		"the test needs distinct number and muted styles")
 
 	buf := &bytes.Buffer{}
 	themes := []output.ThemeInfo{
 		{Name: "nord", Builtin: true, Coverage: "dark only", MinDepth: "256", FullDepth: "truecolor"},
 	}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).List(themes, output.ThemeTerminal{}))
-	require.Contains(t, buf.String(), pr.Number.Sprint("256"))
-	require.Contains(t, buf.String(), pr.Number.Sprint("truecolor"))
+	require.Regexp(t, `(?m)dark only\s+hex$`, buf.String())
+
+	buf.Reset()
+	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(themes[0], nil, output.ThemeTerminal{}, nil))
+	require.Contains(t, buf.String(), "hex"+pr.Muted.Sprint(" (needs 256 colors)"))
 
 	buf.Reset()
 	info := output.ThemeInfo{Name: "default", Builtin: true, Coverage: "separate"}
@@ -175,9 +176,9 @@ func TestThemeWriter_colors16(t *testing.T) {
 
 	buf := &bytes.Buffer{}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).List([]output.ThemeInfo{info}, output.ThemeTerminal{}))
-	require.Regexp(t, `(?m)^default\s+built-in\s+same\s+16\s*$`, buf.String())
+	require.Regexp(t, `(?m)^default\s+built-in\s+same\s+palette\s*$`, buf.String())
 
 	buf.Reset()
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))
-	require.Contains(t, buf.String(), "Colors:       16 (the terminal's own palette)\n")
+	require.Contains(t, buf.String(), "Colors:       palette (your terminal's 16 colors)\n")
 }

@@ -60,7 +60,7 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 			coverage = pr.Error.Sprint("broken")
 		default:
 			coverage = coverageText(pr, t.Coverage)
-			colors = depthText(pr, t.MinDepth, t.FullDepth, false)
+			colors = colorsText(pr, t, false)
 		}
 		rows = append(rows, []string{name, source, coverage, colors})
 	}
@@ -81,25 +81,14 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 	return nil
 }
 
-// depthText describes a theme's color requirement, e.g. "256 (truecolor
-// for full fidelity)", with the numbers styled as numbers. For a theme that
-// uses only the 16 named colors it's "16", or if long, "16 (the terminal's
-// own palette)".
-func depthText(pr *output.Printing, minDepth, full string, long bool) string {
-	depth := pr.Number.Sprint
-	switch {
-	case minDepth == "" || minDepth == "16":
-		// The theme uses only the 16 named colors, which come from the
-		// terminal's own palette.
-		if long {
-			return depth("16") + pr.Muted.Sprint(" (the terminal's own palette)")
-		}
-		return depth("16")
-	case full != "" && full != minDepth:
-		return depth(minDepth) + pr.Muted.Sprint(" (") + depth(full) + pr.Muted.Sprint(" for full fidelity)")
-	default:
-		return depth(minDepth)
+// colorsText describes the kind of colors a theme uses, such as "hex", or
+// if long, "hex (needs 256 colors)".
+func colorsText(pr *output.Printing, info output.ThemeInfo, long bool) string {
+	colors, note := info.ColorKind()
+	if !long {
+		return colors
 	}
+	return colors + pr.Muted.Sprint(" ("+note+")")
 }
 
 // coverageText returns a theme's coverage for the ls table, such as
@@ -205,7 +194,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		return nil
 	}
 	label("Dark/light", describeCoverage(pr, info.Coverage))
-	label("Colors", depthText(pr, info.MinDepth, info.FullDepth, true))
+	label("Colors", colorsText(pr, info, true))
 	w.printTerminal(term)
 
 	if len(info.Problems) > 0 {
