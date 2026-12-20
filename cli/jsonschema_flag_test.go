@@ -503,7 +503,51 @@ func TestJSONSchemaDiscoveryTheme(t *testing.T) {
 		})
 	}
 
-	for _, args := range []string{"driver ls --jsonschema --theme nosuch", "help --json --theme nosuch -M"} {
+	t.Run("error output", func(t *testing.T) {
+		var out, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, &out, &stderr,
+			strings.Fields("driver ls --jsonschema --theme red extra"))
+		require.Error(t, err)
+		require.Contains(t, stderr.String(), red)
+	})
+
+	t.Run("config flag", func(t *testing.T) {
+		// --config wins over the envar, and an empty --config counts as unset.
+		other := tu.TempDir(t)
+		require.NoError(t, os.MkdirAll(filepath.Join(other, "themes"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(other, "themes", "other.yml"),
+			[]byte("styles:\n  json.key: { fg: \"#ff0000\" }\n"), 0o600))
+		for _, args := range [][]string{
+			{"driver", "ls", "--jsonschema", "--config", other, "--theme", "other"},
+			{"driver", "ls", "--jsonschema", "--config", "", "--theme", "red"},
+		} {
+			var out, stderr bytes.Buffer
+			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, args), stderr.String())
+			require.Contains(t, out.String(), red)
+		}
+	})
+
+	t.Run("background", func(t *testing.T) {
+		// The terminal isn't queried: COLORFGBG decides, defaulting to dark.
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "themes", "bg.yml"), []byte(
+			"dark:\n  styles:\n    json.key: { fg: \"#ff0000\" }\n"+
+				"light:\n  styles:\n    json.key: { fg: \"#0000ff\" }\n",
+		), 0o600))
+		const blue = "\x1b[38;2;0;0;255m"
+		for _, tc := range []struct{ colorfgbg, want string }{{"", red}, {"0;15", blue}, {"15;0", red}} {
+			t.Setenv("COLORFGBG", tc.colorfgbg)
+			var out, stderr bytes.Buffer
+			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr,
+				strings.Fields("driver ls --jsonschema --theme bg")), stderr.String())
+			require.Contains(t, out.String(), tc.want, "COLORFGBG=%q", tc.colorfgbg)
+		}
+	})
+
+	for _, args := range []string{
+		"driver ls --jsonschema --theme nosuch",
+		"help --json --theme nosuch -M",
+		"jsonschema error --theme nosuch",
+	} {
 		t.Run(args, func(t *testing.T) {
 			var out, stderr bytes.Buffer
 			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args))

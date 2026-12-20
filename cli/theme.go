@@ -156,11 +156,12 @@ func resolveTheme(ctx context.Context, ru *run.Run, o options.Options, completin
 
 // discoveryTheme returns the theme for JSON Schema and JSON help output.
 // That output is written before config is loaded, so only --theme applies;
-// the theme option in config doesn't. It returns nil, meaning the built-in
-// default, if --theme isn't given or the output isn't colored. As for any
-// command, a theme named by --theme must load, even when the output isn't
-// colored. out is the terminal, used to query its background and color
-// depth.
+// the theme and theme.background options in config don't. It returns nil,
+// meaning the built-in default, if --theme isn't given or the output isn't
+// colored. As for any command, a theme named by --theme must load, even
+// when the output isn't colored. out is the output stream, used for its
+// color depth. The terminal isn't queried for its background: see
+// discoveryBackground.
 func discoveryTheme(cmd *cobra.Command, out io.Writer, color bool) (*theme.Palette, error) {
 	if !cmdFlagChanged(cmd, OptTheme.Flag().Name) {
 		return nil, nil //nolint:nilnil // nil is the default theme.
@@ -170,19 +171,35 @@ func discoveryTheme(cmd *cobra.Command, out io.Writer, color bool) (*theme.Palet
 	if err != nil || !color {
 		return nil, err
 	}
-	ru := &run.Run{Stdout: out}
-	bg, _ := themeBackground(ru, options.Options{}, th, true)
+	bg := discoveryBackground(th, os.Getenv)
 	return theme.NewPalette(th, bg, termz.ColorDepth(out)), nil
+}
+
+// discoveryBackground returns the background to resolve th for on the
+// discovery path. Without config, theme.background can't skip the terminal
+// query, and the output may be an error on stderr while stdout is piped, so
+// the terminal isn't queried: a theme with colors for one background uses
+// that background, and otherwise COLORFGBG decides, defaulting to dark.
+func discoveryBackground(th *theme.Theme, getenv func(string) string) theme.Background {
+	if bg, ok := th.Pinned(); ok {
+		return bg
+	}
+	if termz.FallbackBackground(getenv).Light {
+		return theme.Light
+	}
+	return theme.Dark
 }
 
 // discoveryThemesDir returns the user themes dir for discoveryTheme, from
 // --config, the config envar or the default config dir, or empty if there's
-// no config dir.
+// no config dir. As when config is loaded, an empty --config counts as
+// unset.
 func discoveryThemesDir(cmd *cobra.Command) string {
 	var dir string
 	if cmdFlagChanged(cmd, flag.Config) {
 		dir = cmd.Flag(flag.Config).Value.String()
-	} else {
+	}
+	if dir == "" {
 		dir, _, _ = yamlstore.ConfigDir(nil)
 	}
 	if dir == "" {
