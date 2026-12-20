@@ -76,9 +76,10 @@ type Config struct {
 func Run(ctx context.Context, in io.Reader, out io.Writer, cfg Config) (string, error) {
 	m := newModel(cfg)
 	// sq has already fitted the preview's colors to the terminal, so Bubble
-	// Tea passes them through as they are.
+	// Tea passes them through as they are. sq handles signals itself, by
+	// canceling ctx: Bubble Tea's own handler could treat SIGTERM as a quit.
 	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out),
-		tea.WithColorProfile(colorprofile.TrueColor))
+		tea.WithColorProfile(colorprofile.TrueColor), tea.WithoutSignalHandler())
 	final, err := p.Run()
 	if err != nil {
 		if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
@@ -197,8 +198,10 @@ const (
 	rightMargin = 2
 )
 
-// content returns the screen content: a blank row, the headers, the list
-// and the preview side by side, two blank rows, and the help line.
+// content returns the screen content: a blank row, the headers, a blank
+// row, the list and the preview side by side, two blank rows, and the help
+// line. On a short screen the blank rows go first, and the content is never
+// taller than the screen.
 func (m *model) content() string {
 	if len(m.cfg.Items) == 0 {
 		return "No themes.\n"
@@ -206,17 +209,25 @@ func (m *model) content() string {
 	pr := m.cfg.Pr
 	const listHeader = "THEMES"
 
-	help := m.helpLine()
-	// Rows between the blank top row and the two blank rows above the help
-	// line, and of those, the rows below the header row and the blank row
-	// under it.
-	height := max(m.height-4, 3)
-	bodyHeight := height - 2
+	// Padding rows: above the headers, under them, and above the help line.
+	// Drop them, in this order, to leave the list at least three rows.
+	topPad, headPad, helpPad := 1, 1, 2
+	body := func() int { return m.height - 2 - topPad - headPad - helpPad }
+	for _, p := range []*int{&helpPad, &topPad, &headPad, &helpPad} {
+		if body() >= 3 || *p == 0 {
+			continue
+		}
+		*p--
+	}
+	bodyHeight := max(body(), 1)
 
-	all, isItem, cursorRow := m.listRows()
-	// The width comes from every row, not only the visible ones, so the
-	// divider doesn't move as the list scrolls.
-	listWidth := len(listHeader) + 2
+	// The list gets at most half the screen; longer names are cut.
+	nameLimit := max((m.width-minGap-rightMargin)/2-4, 8)
+	all, isItem, cursorRow := m.listRows(nameLimit)
+	// The width comes from every row, including the widest possible "more"
+	// row, not only the visible ones, so the divider doesn't move as the list
+	// scrolls.
+	listWidth := max(len(listHeader), len(fmt.Sprintf("↑ %d more", len(m.cfg.Items)))) + 2
 	for _, line := range all {
 		listWidth = max(listWidth, ansi.StringWidth(line))
 	}
@@ -228,45 +239,56 @@ func (m *model) content() string {
 	}
 	avail := m.width - listWidth - gap - rightMargin
 
-	if avail < 10 {
-		// No room for the preview.
-		rows := append([]string{"  " + pr.Header.Sprint(listHeader), ""}, list...)
-		return "\n" + strings.Join(rows, "\n") + strings.Repeat("\n", height-len(rows)+3) + help
-	}
-	preview := m.previewView(avail, bodyHeight)
-
-	left := (gap - 1) / 2
-	rule := strings.Repeat(" ", left) + pr.Muted.Sprint("│") + strings.Repeat(" ", gap-1-left)
-	noRule := strings.Repeat(" ", gap)
 	pad := func(s string) string {
 		return s + strings.Repeat(" ", max(listWidth-ansi.StringWidth(s), 0))
 	}
+	rows := make([]string, 0, m.height)
+	rows = append(rows, make([]string, topPad)...)
 
-	// The rule runs from the header row to the end of the longer pane.
-	ruleRows := 2 + max(len(list), len(preview))
-	rows := make([]string, 0, height)
-	rows = append(rows, pad("  "+pr.Header.Sprint(listHeader))+rule+pr.Header.Sprint(m.title()), pad("")+rule)
-	for i := range bodyHeight {
-		var l, p string
-		if i < len(list) {
-			l = list[i]
-		}
-		if i < len(preview) {
-			p = preview[i]
-		}
-		sep := noRule
-		if 2+i < ruleRows {
-			sep = rule
-		}
-		rows = append(rows, pad(l)+sep+p)
-	}
+	if avail < 10 {
+		// No room for the preview.
+		rows = append(rows, "  "+pr.Header.Sprint(listHeader))
+		rows = append(rows, make([]string, headPad)...)
+		rows = append(rows, list...)
+		rows = append(rows, make([]string, bodyHeight-len(list)+helpPad)...)
+	} else {
+		preview := m.previewView(avail, bodyHeight)
+		left := (gap - 1) / 2
+		rule := strings.Repeat(" ", left) + pr.Muted.Sprint("│") + strings.Repeat(" ", gap-1-left)
+		noRule := strings.Repeat(" ", gap)
+		title := pr.Header.Sprint(ansi.Truncate(m.title(), avail, "…"))
 
-	var sb strings.Builder
-	sb.WriteString("\n")
-	for _, row := range rows {
-		sb.WriteString(strings.TrimRight(row, " ") + "\n")
+		// The rule runs from the header row to the end of the longer pane.
+		rows = append(rows, pad("  "+pr.Header.Sprint(listHeader))+rule+title)
+		if headPad > 0 {
+			rows = append(rows, pad("")+rule)
+		}
+		ruled := max(len(list), len(preview))
+		for i := range bodyHeight {
+			var l, p string
+			if i < len(list) {
+				l = list[i]
+			}
+			if i < len(preview) {
+				p = preview[i]
+			}
+			sep := noRule
+			if i < ruled {
+				sep = rule
+			}
+			rows = append(rows, pad(l)+sep+p)
+		}
+		rows = append(rows, make([]string, helpPad)...)
 	}
-	return sb.String() + "\n\n" + help
+	rows = append(rows, m.helpLine())
+
+	for i, row := range rows {
+		rows[i] = strings.TrimRight(row, " ")
+	}
+	if m.height > 0 && len(rows) > m.height {
+		rows = rows[:m.height]
+	}
+	return strings.Join(rows, "\n")
 }
 
 // title returns the display name of the item at the cursor.
@@ -281,12 +303,14 @@ func (m *model) title() string {
 // listRows returns every row of the list of themes, whether each row is a
 // theme (rather than a blank row or subheading), and the index of the
 // cursor's row. User themes follow the built-in themes, after a blank row and
-// a "user" subheading.
-func (m *model) listRows() (rows []string, isItem []bool, cursorRow int) {
+// a "user" subheading. Names wider than nameLimit are cut.
+func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow int) {
 	pr := m.cfg.Pr
+	names := make([]string, len(m.cfg.Items))
 	nameWidth := 0
-	for _, it := range m.cfg.Items {
-		nameWidth = max(nameWidth, len(it.Name)+1)
+	for i, it := range m.cfg.Items {
+		names[i] = ansi.Truncate(it.Name, nameLimit, "…")
+		nameWidth = max(nameWidth, ansi.StringWidth(names[i])+1)
 	}
 
 	for i, it := range m.cfg.Items {
@@ -302,13 +326,13 @@ func (m *model) listRows() (rows []string, isItem []bool, cursorRow int) {
 		}
 		// An unusable theme's name keeps the normal style: the word next to
 		// it, in the error style, marks it.
-		name, mark := pr.Name.Sprint(it.Name), " "
+		name, mark := pr.Name.Sprint(names[i]), " "
 		if it.Active && it.Unusable == "" {
-			name, mark = pr.Active.Sprint(it.Name), pr.Muted.Sprint("*")
+			name, mark = pr.Active.Sprint(names[i]), pr.Muted.Sprint("*")
 		}
 		row := marker + name + mark
 		if it.Unusable != "" {
-			pad := strings.Repeat(" ", nameWidth-len(it.Name)-1)
+			pad := strings.Repeat(" ", nameWidth-ansi.StringWidth(names[i])-1)
 			row += pad + " " + pr.Error.Sprint(it.Unusable)
 		}
 		rows, isItem = append(rows, row), append(isItem, true)
@@ -317,32 +341,34 @@ func (m *model) listRows() (rows []string, isItem []bool, cursorRow int) {
 	return rows, isItem, cursorRow
 }
 
-// scroll returns the height rows of rows to show, scrolled so that the
+// scroll returns at most height rows of rows to show, scrolled so that the
 // cursor's row is among them. If the list doesn't fit, a muted row at either
-// end, such as "↓ 6 more", counts the themes out of view that way; isItem
-// says which rows are themes.
+// end, such as "↓ 6 more", counts the themes out of view that way, room
+// permitting; isItem says which rows are themes.
 func (m *model) scroll(rows []string, isItem []bool, cursorRow, height int) []string {
 	if len(rows) <= height {
 		m.offset = 0
 		return rows
 	}
-	if height < 3 {
-		// No room for the indicators.
-		m.offset = min(max(m.offset, cursorRow-height+1), cursorRow)
-		return rows[m.offset:min(m.offset+height, len(rows))]
-	}
+
+	// Don't leave empty rows at the end, as after the screen grows: the last
+	// screen of the list shows its final height-1 rows, under "↑ N more".
+	m.offset = min(m.offset, len(rows)-max(height-1, 1))
 
 	// Rows for the list itself: height, less a row for each indicator
 	// shown. The indicators depend on the offset, and the offset on the
-	// rows available, so settle them together.
+	// rows available, so settle them together. The cursor's row always
+	// fits: an indicator is dropped before it.
+	var top, bottom bool
 	var inner int
 	for range 4 {
-		top := m.offset > 0
+		top = m.offset > 0 && height >= 2
 		inner = height
 		if top {
 			inner--
 		}
-		if m.offset+inner < len(rows) {
+		bottom = m.offset+inner < len(rows) && inner >= 2
+		if bottom {
 			inner--
 		}
 		switch {
@@ -351,15 +377,15 @@ func (m *model) scroll(rows []string, isItem []bool, cursorRow, height int) []st
 		case cursorRow >= m.offset+inner:
 			m.offset = cursorRow - inner + 1
 		default:
-			return m.withIndicators(rows, isItem, inner)
+			return m.withIndicators(rows, isItem, inner, top, bottom)
 		}
 	}
-	return m.withIndicators(rows, isItem, inner)
+	return m.withIndicators(rows, isItem, inner, top, bottom)
 }
 
 // withIndicators returns inner rows of rows from m.offset, with the "↑ N
-// more" and "↓ N more" rows where themes are out of view.
-func (m *model) withIndicators(rows []string, isItem []bool, inner int) []string {
+// more" row if top, and the "↓ N more" row if bottom.
+func (m *model) withIndicators(rows []string, isItem []bool, inner int, top, bottom bool) []string {
 	count := func(from, to int) (n int) {
 		for _, item := range isItem[from:to] {
 			if item {
@@ -370,11 +396,11 @@ func (m *model) withIndicators(rows []string, isItem []bool, inner int) []string
 	}
 	end := min(m.offset+inner, len(rows))
 	var out []string
-	if m.offset > 0 {
+	if top {
 		out = append(out, "  "+m.cfg.Pr.Muted.Sprint(fmt.Sprintf("↑ %d more", count(0, m.offset))))
 	}
 	out = append(out, rows[m.offset:end]...)
-	if end < len(rows) {
+	if bottom && end < len(rows) {
 		out = append(out, "  "+m.cfg.Pr.Muted.Sprint(fmt.Sprintf("↓ %d more", count(end, len(rows)))))
 	}
 	return out
@@ -399,14 +425,14 @@ func (m *model) previewView(width, height int) []string {
 		if top == "" {
 			top = it.Unusable
 		}
-		top = ansi.Wordwrap(top, width, "")
+		top = ansi.Wrap(top, width, "")
 		var styled []string
 		for _, line := range strings.Split(top, "\n") {
 			styled = append(styled, m.cfg.Pr.Error.Sprint(line))
 		}
 		top = strings.Join(styled, "\n")
 	} else if top != "" {
-		top = ansi.Wordwrap(top, width, "")
+		top = ansi.Wrap(top, width, "")
 	}
 	if top != "" {
 		lines = append(append(strings.Split(top, "\n"), ""), lines...)
@@ -439,7 +465,7 @@ func (m *model) helpLine() string {
 		sb.WriteString(h.Key + pr.Muted.Sprint(" "+h.Desc))
 	}
 	status := pr.Muted.Sprint("        " + m.cfg.Status)
-	if m.cfg.Status != "" && ansi.StringWidth(sb.String()+status) <= m.width {
+	if m.cfg.Status != "" && ansi.StringWidth(sb.String()+status) <= m.width-rightMargin {
 		// Only if it fits: the keys matter more.
 		sb.WriteString(status)
 	}

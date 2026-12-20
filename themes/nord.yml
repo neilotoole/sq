@@ -12,7 +12,7 @@ dark:
     string: { fg: "#a3be8c" }
     number: { fg: "#b48ead" }
     bool: { fg: "#81a1c1" }
-    "null": { fg: "#616e88", attrs: [italic] } # Nord's comment gray: nulls should recede
+    "null": { fg: "#616e88", attrs: [italic] } # Nord's comment gray, so nulls recede.
     datetime: { fg: "#8fbcbb" }
     duration: { fg: "#8fbcbb" }
     bytes: { fg: "#7b88a1" }

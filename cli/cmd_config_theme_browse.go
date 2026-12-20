@@ -30,8 +30,9 @@ Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without changing anything.
 
 The preview uses the terminal's background and color depth. To see a
-theme's colors for the other background, use "sq config theme show
---background".
+theme's colors for the other background, use "sq config theme show THEME
+--background light" (or dark); a theme with colors for one background only
+always shows those.
 
 The command needs a terminal, and color output.`,
 		RunE: execConfigThemeBrowse,
@@ -41,6 +42,13 @@ The command needs a terminal, and color output.`,
 	return cmd
 }
 
+// The theme browser's terminal check, and the browser itself. Tests replace
+// them, since go test has no terminal.
+var (
+	browseIsTerminal = termz.IsTerminal
+	browseRun        = themebrowse.Run
+)
+
 func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	ru := run.FromContext(cmd.Context())
 	o, err := getOptionsFromCmd(cmd)
@@ -49,9 +57,9 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	}
 
 	switch {
-	case !termz.IsTerminal(ru.Stdout):
+	case !browseIsTerminal(ru.Stdout):
 		return errz.New("theme browser: stdout isn't a terminal")
-	case ru.Stdin == nil || !termz.IsTerminal(ru.Stdin):
+	case ru.Stdin == nil || !browseIsTerminal(ru.Stdin):
 		return errz.New("theme browser: stdin isn't a terminal")
 	case ru.Writers.PrOut.IsMonochrome():
 		return errz.New("theme browser: color output is off")
@@ -98,20 +106,20 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	// The terminal's own background, as used by a theme with separate dark
 	// and light colors.
 	term, termBg, _ := themeTerminal(ru, o, theme.Default(), nil)
-	status := "Terminal: " + term.Background + " background, " + term.Depth + " colors"
+	status := "Terminal: " + term.Background + " background, " + term.Colors()
 
 	pr := ru.Writers.PrOut
 	home, _ := os.UserHomeDir()
 	preview := func(i int) string {
 		th, info := list[i].th, list[i].info
 		var lines []string
-		// Labels are muted and bold; values are fainter: muted, or for
-		// numbers, paths and URLs their own styles, faint.
+		// Labels are muted and bold; values are quieter: muted, or for
+		// numbers, paths and URLs their own styles, quieted.
 		key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
-		faint := func(st *colorz.Style) func(string) string {
-			return themebrowse.Restyle(pr, st, colorz.AttrFaint, colorz.AttrBold)
+		quiet := func(st *colorz.Style) func(string) string {
+			return themebrowse.Quiet(pr, st)
 		}
-		value := faint(pr.Muted)
+		value := quiet(pr.Muted)
 		label := func(l, v string) {
 			lines = append(lines, key(fmt.Sprintf("%-11s", l+":"))+"  "+v)
 		}
@@ -121,9 +129,9 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			if home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
 				path = "~" + path[len(home):]
 			}
-			source = faint(pr.Location)(path)
+			source = quiet(pr.Location)(path)
 			if info.Shadows {
-				source += value(" (replaces the built-in " + info.Name + ")")
+				source += value(" (replaces the built-in)")
 			}
 		}
 		label("Source", source)
@@ -135,9 +143,12 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		_, bg, depth := themeTerminal(ru, o, th, nil)
 		palette := theme.NewPalette(th, bg, depth)
 		label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
-		label("Colors", browseDepth(info.MinDepth, info.FullDepth, faint(pr.Number), value))
+		label("Colors", browseDepth(info.MinDepth, info.FullDepth, quiet(pr.Number), value))
 		if info.URL != "" {
-			url := faint(pr.Location)(info.URL)
+			// A link, so no underline, even if the location style has one:
+			// terminals underline links on hover.
+			url := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
+				colorz.AttrBold|colorz.AttrUnderline)(info.URL)
 			if !pr.IsMonochrome() {
 				url = colorz.Hyperlink(info.URL, url)
 			}
@@ -161,7 +172,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		return strings.Join(lines, "\n") + "\n" + body
 	}
 
-	chosen, err := themebrowse.Run(cmd.Context(), ru.Stdin, ru.Stdout,
+	chosen, err := browseRun(cmd.Context(), ru.Stdin, ru.Stdout,
 		themebrowse.Config{Items: items, Preview: preview, Pr: pr, Status: status})
 	if err != nil || chosen == "" {
 		return err
@@ -179,7 +190,9 @@ func detectBackgroundNow(ru *run.Run, o options.Options) {
 		return
 	}
 	outColor, _ := themeColorStreams(ru, o)
-	if _, detect := themeBackground(ru, o, theme.Default(), outColor); isDetected(detect.Method) {
+	_, detect := themeBackground(ru, o, theme.Default(), outColor)
+	warnBackgroundTimeout(ru, detect)
+	if isDetected(detect.Method) {
 		ru.ThemeBackground = &detect
 	}
 }

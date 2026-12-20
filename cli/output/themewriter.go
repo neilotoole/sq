@@ -39,6 +39,15 @@ type ThemeTerminal struct {
 	TimedOut bool `json:"background_timed_out,omitempty"`
 }
 
+// Colors describes t's color depth for text output: "16 colors", "256
+// colors", or "truecolor".
+func (t ThemeTerminal) Colors() string {
+	if t.Depth == "truecolor" {
+		return t.Depth
+	}
+	return t.Depth + " colors"
+}
+
 // ThemeInfo describes a theme, or a file in the user themes dir that isn't
 // a usable theme.
 type ThemeInfo struct {

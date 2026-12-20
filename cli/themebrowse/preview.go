@@ -104,11 +104,11 @@ func writeRecords(ctx context.Context, w output.RecordWriter, meta record.Meta, 
 // --data", using pr, the previewed theme, so that it recedes behind the
 // example it labels: the "$" prompt in the tag color (orange in most palette
 // themes), a quoted query in the string color and handles in the handle
-// color, all faint, and everything else muted.
+// color, all quieted (see Quiet), and everything else muted.
 func commandLine(pr *output.Printing, cmd string) string {
-	prompt := Restyle(pr, pr.Tag, colorz.AttrFaint, colorz.AttrBold)
-	str := Restyle(pr, pr.String, colorz.AttrFaint, colorz.AttrBold)
-	handle := Restyle(pr, pr.Handle, colorz.AttrFaint, colorz.AttrBold)
+	prompt := Quiet(pr, pr.Tag)
+	str := Quiet(pr, pr.String)
+	handle := Quiet(pr, pr.Handle)
 
 	var sb strings.Builder
 	for i, word := range splitCommand(cmd) {
@@ -130,9 +130,27 @@ func commandLine(pr *output.Printing, cmd string) string {
 }
 
 // Subheading styles s as a subheading in the preview pane, well below the
-// pane headers: chrome's header color, faint and without bold.
+// pane headers: chrome's header style, quieted (see Quiet).
 func Subheading(chrome *output.Printing, s string) string {
-	return Restyle(chrome, chrome.Header, colorz.AttrFaint, colorz.AttrBold)(s)
+	return Quiet(chrome, chrome.Header)(s)
+}
+
+// Quiet returns a function that prints with style's spec, without bold and
+// de-emphasized the way pr's theme does it (see Deemphasis).
+func Quiet(pr *output.Printing, style *colorz.Style) func(string) string {
+	return Restyle(pr, style, Deemphasis(pr), colorz.AttrBold)
+}
+
+// Deemphasis returns the attribute that de-emphasizes text in pr's theme:
+// faint, unless the theme avoids faint text, which it shows by giving its
+// muted style an attribute and no color, as the contrast theme does with
+// italic. Then it's that attribute.
+func Deemphasis(pr *output.Printing) colorz.Attr {
+	muted := pr.Muted.Spec()
+	if muted.Attrs != 0 && muted.Attrs&colorz.AttrFaint == 0 && muted.Fg.IsZero() {
+		return muted.Attrs &^ colorz.AttrBold
+	}
+	return colorz.AttrFaint
 }
 
 // Restyle returns a function that prints with style's spec, with the add

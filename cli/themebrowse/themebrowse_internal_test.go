@@ -89,7 +89,7 @@ func TestModel_chooseUnusable(t *testing.T) {
 	cfg, _ := testConfig(t)
 	m := newModel(cfg)
 
-	send(m, "G") // mine, which is broken
+	send(m, "G") // Mine, which is broken.
 	_, cmd := m.Update(keyMsg("enter"))
 	require.Nil(t, cmd, "a broken theme can't be chosen")
 	require.Empty(t, m.chosen)
@@ -142,7 +142,7 @@ func TestModel_view(t *testing.T) {
 func TestModel_viewScrolls(t *testing.T) {
 	cfg, _ := testConfig(t)
 	m := newModel(cfg)
-	// Three list rows: the screen less the blank top row and the help line.
+	// At height 5 the padding rows go, leaving three list rows.
 	m.Update(tea.WindowSizeMsg{Width: 70, Height: 5})
 
 	send(m, "G")
@@ -469,4 +469,137 @@ func TestModel_scrollCounts(t *testing.T) {
 		check()
 		send(m, "k")
 	}
+}
+
+// TestRun_choose drives Run itself, with key presses as input: move down,
+// then choose.
+func TestRun_choose(t *testing.T) {
+	cfg, _ := testConfig(t)
+	out := &bytes.Buffer{}
+	got, err := Run(context.Background(), strings.NewReader("j\r"), out, cfg)
+	require.NoError(t, err)
+	require.Equal(t, "nord", got)
+}
+
+// bigConfig returns a config with 12 built-in and 10 user themes.
+func bigConfig(t *testing.T) Config {
+	t.Helper()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	var items []Item
+	for i := range 12 {
+		items = append(items, Item{Name: fmt.Sprintf("b%02d", i)})
+	}
+	for i := range 10 {
+		items = append(items, Item{Name: fmt.Sprintf("u%02d", i), User: true})
+	}
+	return Config{Items: items, Pr: pr, Preview: func(int) string { return "preview" }}
+}
+
+// leftRows returns the list pane's rows below the header, trimmed.
+func leftRows(content string) []string {
+	var rows []string
+	for _, line := range strings.Split(content, "\n") {
+		l, _, ok := strings.Cut(line, "│")
+		if !ok {
+			continue
+		}
+		rows = append(rows, strings.TrimSpace(l))
+	}
+	if len(rows) > 2 {
+		rows = rows[2:] // The header row and the blank row under it.
+	}
+	return rows
+}
+
+// TestModel_scrollAfterGrow checks that when the screen grows after
+// scrolling to the end, the list fills it, rather than leaving empty rows.
+func TestModel_scrollAfterGrow(t *testing.T) {
+	m := newModel(bigConfig(t))
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 10})
+	send(m, "G")
+	m.content()
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	rows := leftRows(m.content())
+	var empty int
+	for _, r := range rows {
+		if r == "" {
+			empty++
+		}
+	}
+	// One empty row is the blank row before the user subheading.
+	require.LessOrEqual(t, empty, 1, "rows: %q", rows)
+	require.Contains(t, rows, "▸ u09")
+}
+
+// TestModel_viewHeights checks that the content is never taller than the
+// screen, and that the cursor's theme is shown whenever there's a list row.
+func TestModel_viewHeights(t *testing.T) {
+	for _, width := range []int{20, 80} {
+		for height := 1; height <= 14; height++ {
+			m := newModel(bigConfig(t))
+			m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+			for _, k := range []string{"g", "j", "G"} {
+				send(m, k)
+				lines := strings.Split(m.content(), "\n")
+				require.LessOrEqual(t, len(lines), height, "%dx%d after %s", width, height, k)
+				if height >= 5 {
+					require.Contains(t, m.content(), "▸ ", "%dx%d after %s", width, height, k)
+				}
+			}
+		}
+	}
+}
+
+// TestModel_viewLongNames checks that a long title is cut to the pane, and
+// that a long theme name doesn't push the preview off the screen.
+func TestModel_viewLongNames(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Items[1].Title = strings.Repeat("界", 30)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
+	for _, line := range strings.Split(m.content(), "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), 60-rightMargin, line)
+	}
+
+	cfg, _ = testConfig(t)
+	cfg.Items = append(cfg.Items, Item{Name: strings.Repeat("x", 79), User: true})
+	m = newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 16})
+	require.Contains(t, m.content(), "preview of default", "the preview is still shown")
+}
+
+// TestModel_viewWrapLongWords checks that a description with a word wider
+// than the pane is broken, not cut.
+func TestModel_viewWrapLongWords(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Items[1].Description = strings.Repeat("界", 25)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 14})
+	var right strings.Builder
+	for _, line := range strings.Split(m.content(), "\n") {
+		if _, r, ok := strings.Cut(line, "│"); ok {
+			right.WriteString(strings.TrimSpace(r))
+		}
+	}
+	require.Contains(t, right.String(), strings.Repeat("界", 25))
+	require.NotContains(t, right.String(), "界…")
+}
+
+// TestDeemphasis checks how text is de-emphasized: faint, unless the theme
+// avoids faint by giving its muted style an attribute and no color, as the
+// contrast theme does with italic.
+func TestDeemphasis(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	require.Equal(t, colorz.AttrFaint, Deemphasis(pr), "default: muted is faint")
+
+	pr.Muted = colorz.NewStyle(colorz.Spec{Fg: colorz.IndexColor(102)})
+	require.Equal(t, colorz.AttrFaint, Deemphasis(pr), "a muted color: faint")
+
+	pr.Muted = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrItalic})
+	require.Equal(t, colorz.AttrItalic, Deemphasis(pr), "contrast: italic, not faint")
+	got := Quiet(pr, pr.String)("x")
+	require.NotRegexp(t, `\x1b\[(\d+;)*2[;m]`, got, "no faint")
+	require.Regexp(t, `\x1b\[(\d+;)*3[;m]`, got, "italic")
 }

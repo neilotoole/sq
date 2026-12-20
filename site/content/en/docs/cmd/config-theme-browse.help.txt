@@ -4,8 +4,9 @@ Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without changing anything.
 
 The preview uses the terminal's background and color depth. To see a
-theme's colors for the other background, use "sq config theme show
---background".
+theme's colors for the other background, use "sq config theme show THEME
+--background light" (or dark); a theme with colors for one background only
+always shows those.
 
 The command needs a terminal, and color output.
 

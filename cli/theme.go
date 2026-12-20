@@ -143,10 +143,7 @@ func resolveTheme(ctx context.Context, ru *run.Run, o options.Options, completin
 	depth := termz.ColorDepth(depthStream)
 
 	bg, detect := themeBackground(ru, o, th, outColor)
-	if detect.TimedOut && termz.IsTerminal(ru.Stderr) {
-		_, _ = fmt.Fprintf(ru.Stderr, "sq: terminal background detection timed out after %s\n",
-			termz.BackgroundTimeout)
-	}
+	warnBackgroundTimeout(ru, detect)
 
 	ru.Theme = theme.NewPalette(th, bg, depth)
 	ru.ThemeBackground = &detect
@@ -273,4 +270,13 @@ func validateThemeSetting(ru *run.Run, name string, w io.Writer) error {
 		}
 	}
 	return nil
+}
+
+// warnBackgroundTimeout prints a line to stderr, if it's a terminal, when
+// detect says the terminal didn't answer the background query in time.
+func warnBackgroundTimeout(ru *run.Run, detect termz.Background) {
+	if detect.TimedOut && termz.IsTerminal(ru.Stderr) {
+		_, _ = fmt.Fprintf(ru.Stderr, "sq: terminal background detection timed out after %s\n",
+			termz.BackgroundTimeout)
+	}
 }

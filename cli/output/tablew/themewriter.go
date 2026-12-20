@@ -48,7 +48,7 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 		if !t.Builtin {
 			source = pr.Location.Sprint(t.Path)
 			if t.Shadows {
-				source += " " + pr.Hint.Sprint("(shadows built-in)")
+				source += " " + pr.Hint.Sprint("(replaces the built-in)")
 			}
 		}
 
@@ -140,7 +140,7 @@ func (w *themeWriter) printTerminal(term output.ThemeTerminal) {
 		// Without this, "the default" reads as if the terminal was asked.
 		source = "not detected: " + term.Skipped
 	}
-	s := term.Background + " background (" + source + "), " + term.Depth + " colors"
+	s := term.Background + " background (" + source + "), " + term.Colors()
 	if term.TimedOut {
 		s += "; background detection timed out"
 	}
@@ -193,7 +193,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 	if !info.Builtin {
 		source = info.Path
 		if info.Shadows {
-			source += " (shadows built-in)"
+			source += " (replaces the built-in)"
 		}
 	}
 	label("Source", pr.Location.Sprint(source))

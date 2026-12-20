@@ -97,7 +97,7 @@ func TestThemeWriter_List_skipped(t *testing.T) {
 			term: output.ThemeTerminal{
 				Background: "dark", BackgroundSource: "default", Depth: "truecolor",
 			},
-			want: "Terminal:     dark background (the default), truecolor colors",
+			want: "Terminal:     dark background (the default), truecolor",
 		},
 	}
 

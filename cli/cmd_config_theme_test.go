@@ -3,6 +3,8 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/cli/themebrowse"
 )
 
 // writeUserTheme writes a user theme file into tr's config dir.
@@ -330,4 +333,79 @@ func TestCmdConfigThemeLs_order(t *testing.T) {
 	builtins := names[1 : len(names)-2]
 	require.True(t, slices.IsSorted(builtins), "built-in themes by name: %v", builtins)
 	require.NotContains(t, builtins, "aaa")
+}
+
+// TestCmdConfigThemeBrowse_choose drives the browse command with the browser
+// replaced: what it returns is saved as with "sq config theme set", or not
+// at all, and its errors reach the caller.
+func TestCmdConfigThemeBrowse_choose(t *testing.T) {
+	// The browser needs color output, which go test's output doesn't get.
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	alwaysTerminal := func(io.Writer) bool { return true }
+
+	testCases := []struct {
+		name      string
+		chosen    string
+		runErr    error
+		wantTheme string
+		wantErr   string
+	}{
+		{name: "chosen", chosen: "contrast", wantTheme: "contrast"},
+		{name: "quit", chosen: "", wantTheme: "default"},
+		{name: "browser_error", runErr: errors.New("boom"), wantTheme: "default", wantErr: "boom"},
+		{name: "theme_gone", chosen: "gone", wantTheme: "default", wantErr: "theme gone: not found"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got themebrowse.Config
+			restore := cli.SetThemeBrowserForTest(alwaysTerminal,
+				func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+					got = cfg
+					return tc.chosen, tc.runErr
+				})
+			defer restore()
+
+			tr := testrun.New(ctx, t, nil).Hush()
+			err := tr.Exec("config", "theme", "browse", "--theme", "default")
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.wantTheme, cli.OptTheme.Get(tr.Run.Config.Options))
+			require.NotEmpty(t, got.Items)
+			require.Equal(t, "default", got.Items[0].Name, "default is listed first")
+		})
+	}
+}
+
+// TestCmdConfigThemeBrowse_needs checks the browser's preconditions: a
+// terminal for stdin, and color output.
+func TestCmdConfigThemeBrowse_needs(t *testing.T) {
+	ctx := context.Background()
+	run := func(context.Context, io.Reader, io.Writer, themebrowse.Config) (string, error) {
+		t.Fatal("the browser shouldn't start")
+		return "", nil
+	}
+
+	// stdin is a file under go test; say that only non-files are terminals.
+	restore := cli.SetThemeBrowserForTest(func(w io.Writer) bool {
+		_, isFile := w.(*os.File)
+		return !isFile
+	}, run)
+	tr := testrun.New(ctx, t, nil).Hush()
+	err := tr.Exec("config", "theme", "browse")
+	restore()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "theme browser: stdin isn't a terminal")
+
+	restore = cli.SetThemeBrowserForTest(func(io.Writer) bool { return true }, run)
+	defer restore()
+	tr = testrun.New(ctx, t, nil).Hush()
+	err = tr.Exec("config", "theme", "browse", "-M")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "theme browser: color output is off")
 }
