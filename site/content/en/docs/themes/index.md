@@ -7,8 +7,8 @@ images: []
 weight: 1047
 toc: true
 url: /docs/config/themes
-# Shown under Config, in the breadcrumb and the sidebar, until Config becomes
-# a section and this page moves into it.
+# Shown under Config in the breadcrumb until Config becomes a section and
+# this page moves into it.
 breadcrumb_parent: /docs/config
 ---
 
