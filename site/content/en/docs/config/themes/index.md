@@ -7,9 +7,6 @@ images: []
 weight: 1047
 toc: true
 url: /docs/config/themes
-# Shown under Config in the breadcrumb until Config becomes a section and
-# this page moves into it.
-breadcrumb_parent: /docs/config
 ---
 
 A theme sets the colors and text attributes of `sq`'s output: table headers, JSON keys, `null`

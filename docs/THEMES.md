@@ -169,7 +169,8 @@ to `default`.
 5. Update:
    - the coverage table in `TestBuiltins_list` (`cli/output/theme/theme_test.go`);
    - the theme table and the `sq config theme ls` example on
-     [`/docs/config/themes`](../site/content/en/docs/themes/index.md), pasted from a real run;
+     [`/docs/config/themes`](../site/content/en/docs/config/themes/index.md), pasted from a real
+     run;
    - the command help pages: run `bun run gen:cmd-help` in `site/` with the branch build first on
      `PATH`.
 
@@ -194,8 +195,8 @@ comes from `default`, through `extends`.
    ```
 
 6. Document it in the [element reference](#element-reference) above, and on
-   [`/docs/config/themes`](../site/content/en/docs/themes/index.md) if it's one of the elements most
-   themes set.
+   [`/docs/config/themes`](../site/content/en/docs/config/themes/index.md) if it's one of the
+   elements most themes set.
 
 ## Trying a theme
 

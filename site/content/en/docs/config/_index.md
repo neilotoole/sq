@@ -8,6 +8,9 @@ images:
 weight: 1044
 toc: true
 url: /docs/config
+sidebar_skip: true
+docs_navigation: true
+card_list: false
 ---
 
 `sq` aims to work out of the box with sane defaults, but allows you to configure most
