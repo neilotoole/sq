@@ -10,6 +10,8 @@ import (
 	"io"
 	"strconv"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 
@@ -87,7 +89,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	w.tplRecEnd = newline + indent + w.elemColor.Sprintf("</%s>", recElemName)
 
 	for i, name := range recMeta.MungedNames() {
-		elementName := stringz.SanitizeAlphaNumeric(name, '_')
+		elementName := xmlElementName(name)
 		w.tplFieldStart[i] = newline + indent + indent + w.elemColor.Sprintf("<%s>", elementName)
 		w.tplFieldEnd[i] = w.elemColor.Sprintf("</%s>", elementName)
 
@@ -110,6 +112,18 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	w.outBuf = &bytes.Buffer{}
 	w.outBuf.WriteString(w.pr.PuncDeclaration.Sprint(decl))
 	return nil
+}
+
+// xmlElementName returns name as an XML element name. Characters other
+// than letters and numbers become '_'. An XML name can't be empty or start
+// with a digit, so for a column name such as "1", "2024" or "" (all of which
+// a SQL query can produce), a '_' is prepended.
+func xmlElementName(name string) string {
+	s := stringz.SanitizeAlphaNumeric(name, '_')
+	if r, _ := utf8.DecodeRuneInString(s); s == "" || (r != '_' && !unicode.IsLetter(r)) {
+		s = "_" + s
+	}
+	return s
 }
 
 // monoPrint delegates to fmt.Fprint, for
