@@ -81,7 +81,9 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			Active: info.Active, User: !info.Builtin,
 		}
 		if th == nil {
+			// The header row names the theme, so the problem needn't.
 			it.Unusable = "broken"
+			it.Problem = strings.TrimPrefix(info.Broken, "theme "+info.Name+": ")
 		}
 		list = append(list, entry{th: th, info: info, item: it})
 	}
@@ -102,9 +104,6 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	home, _ := os.UserHomeDir()
 	preview := func(i int) string {
 		th, info := list[i].th, list[i].info
-		_, bg, depth := themeTerminal(ru, o, th, nil)
-		palette := theme.NewPalette(th, bg, depth)
-
 		var lines []string
 		// Labels are muted and bold; values are fainter: muted, or for
 		// numbers, paths and URLs their own styles, faint.
@@ -128,6 +127,13 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			}
 		}
 		label("Source", source)
+		if th == nil {
+			// A broken theme: the browser shows the problem above this.
+			return strings.Join(lines, "\n")
+		}
+
+		_, bg, depth := themeTerminal(ru, o, th, nil)
+		palette := theme.NewPalette(th, bg, depth)
 		label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
 		label("Colors", browseDepth(info.MinDepth, info.FullDepth, faint(pr.Number), value))
 		if info.URL != "" {

@@ -25,7 +25,7 @@ func testConfig(t *testing.T) (Config, *int) {
 		{Name: "catppuccin", Title: "Catppuccin"},
 		{Name: "default", Title: "Default", Active: true},
 		{Name: "nord"},
-		{Name: "mine", Unusable: "broken", User: true},
+		{Name: "mine", Unusable: "broken", Problem: "invalid YAML: [2:9] sequence end token ']' not found", User: true},
 	}
 	return Config{
 		Items:  items,
@@ -130,11 +130,12 @@ func TestModel_view(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
 	require.Contains(t, m.content(), "Terminal: dark background, 256 colors")
 
-	// A broken theme shows why, without calling Preview.
+	// A broken theme shows why, above its preview (here, its details).
 	send(m, "G")
 	v = m.content()
-	require.Contains(t, v, "mine: broken")
-	require.Equal(t, 1, *calls)
+	require.Contains(t, v, "invalid YAML: [2:9] sequence end token ']' not found")
+	require.Contains(t, v, "preview of mine")
+	require.Equal(t, 2, *calls)
 }
 
 func TestModel_viewScrolls(t *testing.T) {
@@ -245,7 +246,7 @@ func TestModel_gap(t *testing.T) {
 	}
 	require.Equal(t, maxGap, gapAt(120))
 	require.Equal(t, minGap, gapAt(70))
-	require.Equal(t, 5, gapAt(listWidth+5+minPreview))
+	require.Equal(t, 5, gapAt(listWidth+5+minPreview+rightMargin))
 }
 
 // TestModel_viewRule checks that the rule between the panes runs from the
@@ -364,6 +365,7 @@ func TestModel_viewDescription(t *testing.T) {
 	for _, line := range strings.Split(m.content(), "\n") {
 		if _, r, ok := strings.Cut(line, "│"); ok {
 			right = append(right, strings.TrimSpace(r))
+			require.Less(t, ansi.StringWidth(line), 60, "the last column stays empty: %q", line)
 		}
 		require.LessOrEqual(t, ansi.StringWidth(line), 60, line)
 	}

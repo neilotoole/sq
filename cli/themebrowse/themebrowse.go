@@ -31,9 +31,15 @@ type Item struct {
 	// its preview.
 	Description string
 
-	// Unusable, if non-empty, is why the theme can't be used, such as
-	// "broken". The theme is listed, but can't be chosen or previewed.
+	// Unusable, if non-empty, is a short word for why the theme can't be
+	// used, such as "broken", shown next to it in the list. The theme can't
+	// be chosen, and its preview shows Problem instead of examples.
 	Unusable string
+
+	// Problem is the full reason an Unusable theme can't be used, such as
+	// the error from loading it. It's shown wrapped at the top of the
+	// preview, in the error style.
+	Problem string
 
 	// Active is true for the active theme.
 	Active bool
@@ -54,9 +60,10 @@ type Config struct {
 	Status string
 
 	// Preview returns the body of the preview pane for Items[i]: the theme's
-	// details and sq's output styled with it. The browser draws the pane's
-	// header row (the theme's title) and the description. Preview is called
-	// at most once per item.
+	// details and, for a usable theme, sq's output styled with it. The
+	// browser draws the pane's header row (the theme's title), and above the
+	// body the description, or for an Unusable theme its Problem. Preview is
+	// called at most once per item.
 	Preview func(i int) string
 
 	// Items are the themes to list.
@@ -183,6 +190,10 @@ const (
 	// minPreview columns.
 	maxGap, minGap = 8, 3
 	minPreview     = 56
+
+	// rightMargin is the number of columns kept empty at the right edge, so
+	// that wrapped and cut lines don't touch it.
+	rightMargin = 1
 )
 
 // content returns the screen content: a blank row, the headers, the list
@@ -211,10 +222,10 @@ func (m *model) content() string {
 	list := m.scroll(all, cursorRow, bodyHeight)
 
 	gap := maxGap
-	for gap > minGap && m.width-listWidth-gap < minPreview {
+	for gap > minGap && m.width-listWidth-gap-rightMargin < minPreview {
 		gap--
 	}
-	avail := m.width - listWidth - gap
+	avail := m.width - listWidth - gap - rightMargin
 
 	if avail < 10 {
 		// No room for the preview.
@@ -321,22 +332,32 @@ func (m *model) scroll(rows []string, cursorRow, height int) []string {
 // cut to fit width columns and height rows.
 func (m *model) previewView(width, height int) []string {
 	it := m.cfg.Items[m.cursor]
-	var text string
-	if it.Unusable != "" {
-		text = m.cfg.Pr.Error.Sprint(it.Name + ": " + it.Unusable)
-	} else {
-		var ok bool
-		if text, ok = m.previews[m.cursor]; !ok {
-			text = m.cfg.Preview(m.cursor)
-			m.previews[m.cursor] = text
-		}
+	text, ok := m.previews[m.cursor]
+	if !ok {
+		text = m.cfg.Preview(m.cursor)
+		m.previews[m.cursor] = text
 	}
-
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
-	if it.Unusable == "" && it.Description != "" {
-		// The description is prose: wrap it to the pane, rather than cut it.
-		desc := strings.Split(ansi.Wordwrap(it.Description, width, ""), "\n")
-		lines = append(append(desc, ""), lines...)
+
+	// The description, or for an unusable theme the problem, is prose: wrap
+	// it to the pane, rather than cut it.
+	top := it.Description
+	if it.Unusable != "" {
+		top = it.Problem
+		if top == "" {
+			top = it.Unusable
+		}
+		top = ansi.Wordwrap(top, width, "")
+		var styled []string
+		for _, line := range strings.Split(top, "\n") {
+			styled = append(styled, m.cfg.Pr.Error.Sprint(line))
+		}
+		top = strings.Join(styled, "\n")
+	} else if top != "" {
+		top = ansi.Wordwrap(top, width, "")
+	}
+	if top != "" {
+		lines = append(append(strings.Split(top, "\n"), ""), lines...)
 	}
 	if len(lines) > height {
 		lines = lines[:height]
