@@ -189,7 +189,7 @@ func detectBackgroundNow(ru *run.Run, o options.Options) {
 func browseDepth(minDepth, full string, num, text func(string) string) string {
 	switch {
 	case minDepth == "" || minDepth == "16":
-		return text("any")
+		return num("16") + text(" (the terminal's own palette)")
 	case full != "" && full != minDepth:
 		return num(minDepth) + text(" (") + num(full) + text(" for full fidelity)")
 	default:

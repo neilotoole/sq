@@ -163,3 +163,21 @@ func TestThemeWriter_Show_url(t *testing.T) {
 		}
 	}
 }
+
+// TestThemeWriter_colors16 checks how a theme that uses only the 16 named
+// colors is described: "16" in ls, and with the reason in show.
+func TestThemeWriter_colors16(t *testing.T) {
+	t.Parallel()
+
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info := output.ThemeInfo{Name: "default", Builtin: true, Coverage: "same", MinDepth: "16"}
+
+	buf := &bytes.Buffer{}
+	require.NoError(t, tablew.NewThemeWriter(buf, pr).List([]output.ThemeInfo{info}, output.ThemeTerminal{}))
+	require.Regexp(t, `(?m)^default\s+built-in\s+same\s+16\s*$`, buf.String())
+
+	buf.Reset()
+	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))
+	require.Contains(t, buf.String(), "Colors:       16 (the terminal's own palette)\n")
+}
