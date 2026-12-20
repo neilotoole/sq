@@ -44,8 +44,9 @@ $ sq --theme nord inspect @sakila
 ```
 
 To see a theme's colors, use [`sq config theme show`](/docs/cmd/config-theme-show). It lists each
-element's style, and the theme and key it came from. In a color terminal it also prints sample
-output with the theme applied.
+element's style and, when the theme doesn't set the element itself, where the style came from: a
+parent theme, another element, or both. In a color terminal it also prints sample output with the
+theme applied.
 
 | Theme           | What it looks like                                                            |
 | --------------- | ----------------------------------------------------------------------------- |
@@ -124,14 +125,15 @@ Source:       /home/alice/.config/sq/themes/mine.yml
 Extends:      nord → default
 Backgrounds:  dark only
 Colors:       256 (truecolor for full fidelity)
-Terminal:     dark background (pinned), 16 colors
+Terminal:     dark background (the theme has colors for one background only), 16 colors
 
-ELEMENT            STYLE                             FROM
-header             fg:#ebcb8b attrs:bold,underline   header in mine
-key                fg:#81a1c1                        key in nord
-string             fg:#a3be8c                        string in nord
-number             fg:#b48ead                        number in nord
-bool               fg:#81a1c1                        bool in nord
+ELEMENT            FROM             STYLE
+header                              fg:#ebcb8b attrs:bold,underline
+key                nord             fg:#81a1c1
+string             nord             fg:#a3be8c
+number             nord             fg:#b48ead
+bool               nord             fg:#81a1c1
+null                                attrs:italic
 ```
 
 ### File format

@@ -189,14 +189,13 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		if el.Style != nil {
 			key = el.Style.Sprint(el.Key)
 		}
-		spec := describeElement(el)
-		from := ""
-		if el.FromKey != "" {
-			from = pr.Hint.Sprint(el.FromKey + " in " + el.FromTheme)
+		from := originText(el, info.Name)
+		if from != "" {
+			from = pr.Hint.Sprint(from)
 		}
-		rows = append(rows, []string{key, spec, from})
+		rows = append(rows, []string{key, from, pr.Muted.Sprint(describeElement(el))})
 	}
-	w.tbl.tblImpl.SetHeader([]string{"ELEMENT", "STYLE", "FROM"})
+	w.tbl.tblImpl.SetHeader([]string{"ELEMENT", "FROM", "STYLE"})
 	if err := w.tbl.appendRowsAndRenderAll(context.TODO(), rows); err != nil {
 		return err
 	}
@@ -207,6 +206,24 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 	fmt.Fprintln(w.out)
 	pr.Label.Fprintln(w.out, "Sample:")
 	return writeSample(w.out, sample)
+}
+
+// originText says where el's style came from, relative to the theme being
+// shown: empty when the theme sets el itself, "via muted" for a fallback in the
+// theme, "nord" for el inherited from a parent, and "muted in nord" for both.
+func originText(el output.ThemeElement, themeName string) string {
+	sameKey := el.FromKey == "" || el.FromKey == el.Key
+	sameTheme := el.FromTheme == "" || el.FromTheme == themeName
+	switch {
+	case sameKey && sameTheme:
+		return ""
+	case sameTheme:
+		return "via " + el.FromKey
+	case sameKey:
+		return el.FromTheme
+	default:
+		return el.FromKey + " in " + el.FromTheme
+	}
 }
 
 // describeElement returns the element's style in a compact form, e.g.
