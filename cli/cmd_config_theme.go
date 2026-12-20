@@ -147,8 +147,7 @@ The command fails if the theme can't be used.`,
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 	cmd.Flags().String(flag.ThemeBackground, "", flag.ThemeBackgroundUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.ThemeBackground,
-		completeStrings(themeBgDark, themeBgLight)))
+	setFlagSupportedValues(cmd, flag.ThemeBackground, themeBgDark, themeBgLight)
 	return cmd
 }
 

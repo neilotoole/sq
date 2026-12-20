@@ -124,6 +124,9 @@ produces plain JSON unless `FORCE_COLOR` enables color. Use `-M` or set `NO_COLO
 to disable color. For example, `sq driver ls --jsonschema -M > ls.schema.json` saves
 the published formatting and `sq driver ls --jsonschema -Mc` prints compact JSON.
 
+Schemas are printed before `sq` loads its config, so they use the `default` theme's colors
+unless you name a theme with `--theme`. The `theme` option in your config doesn't apply.
+
 ## Reading examples
 
 Each schema includes at least one complete example of the JSON it describes. The first

@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/spf13/cobra"
+
 	"github.com/neilotoole/sq/cli/config/yamlstore"
+	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -149,6 +152,43 @@ func resolveTheme(ctx context.Context, ru *run.Run, o options.Options, completin
 	ru.ThemeBackground = &detect
 	logTheme(log, ru.Theme, detect)
 	return nil
+}
+
+// discoveryTheme returns the theme for JSON Schema and JSON help output.
+// That output is written before config is loaded, so only --theme applies;
+// the theme option in config doesn't. It returns nil, meaning the built-in
+// default, if --theme isn't given or the output isn't colored. As for any
+// command, a theme named by --theme must load, even when the output isn't
+// colored. out is the terminal, used to query its background and color
+// depth.
+func discoveryTheme(cmd *cobra.Command, out io.Writer, color bool) (*theme.Palette, error) {
+	if !cmdFlagChanged(cmd, OptTheme.Flag().Name) {
+		return nil, nil //nolint:nilnil // nil is the default theme.
+	}
+	name := cmd.Flag(OptTheme.Flag().Name).Value.String()
+	th, err := theme.NewLoader(discoveryThemesDir(cmd)).Load(name)
+	if err != nil || !color {
+		return nil, err
+	}
+	ru := &run.Run{Stdout: out}
+	bg, _ := themeBackground(ru, options.Options{}, th, true)
+	return theme.NewPalette(th, bg, termz.ColorDepth(out)), nil
+}
+
+// discoveryThemesDir returns the user themes dir for discoveryTheme, from
+// --config, the config envar or the default config dir, or empty if there's
+// no config dir.
+func discoveryThemesDir(cmd *cobra.Command) string {
+	var dir string
+	if cmdFlagChanged(cmd, flag.Config) {
+		dir = cmd.Flag(flag.Config).Value.String()
+	} else {
+		dir, _, _ = yamlstore.ConfigDir(nil)
+	}
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, theme.UserDirName)
 }
 
 // themeBackground returns the background to resolve th for, and the

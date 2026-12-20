@@ -125,6 +125,9 @@ func (reg commandRegistry) writeHelp(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	out, pr := schemaOutput(cmd, cmd.OutOrStdout())
+	out, pr, err := schemaOutput(cmd, cmd.OutOrStdout())
+	if err != nil {
+		return err
+	}
 	return writeDiscoveryJSON(out, pr, inventory)
 }

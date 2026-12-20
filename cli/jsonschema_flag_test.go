@@ -474,3 +474,42 @@ func TestJSONSchemaFlagParsing(t *testing.T) {
 		require.Contains(t, tr.ErrOut.String(), "sq: invalid input")
 	}
 }
+
+// TestJSONSchemaDiscoveryTheme checks that JSON Schema and JSON help output,
+// which is written before config is loaded, uses a theme named by --theme,
+// including a user theme and its json scope, and that a theme that can't be
+// loaded fails the command, as it does for any other command.
+func TestJSONSchemaDiscoveryTheme(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("COLORTERM", "truecolor")
+	dir := tu.TempDir(t)
+	t.Setenv(config.EnvarConfig, dir)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "themes"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "themes", "red.yml"),
+		[]byte("styles:\n  json.key: { fg: \"#ff0000\" }\n"), 0o600))
+	const red = "\x1b[38;2;255;0;0m"
+
+	for _, args := range []string{"driver ls --jsonschema", "help --json", "jsonschema error"} {
+		t.Run(args, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)), stderr.String())
+			require.NotContains(t, out.String(), red)
+
+			out.Reset()
+			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr,
+				strings.Fields(args+" --theme red")), stderr.String())
+			require.Contains(t, out.String(), red)
+		})
+	}
+
+	for _, args := range []string{"driver ls --jsonschema --theme nosuch", "help --json --theme nosuch -M"} {
+		t.Run(args, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args))
+			require.Error(t, err)
+			require.Empty(t, out.String())
+			require.Contains(t, stderr.String(), "theme nosuch: not found")
+		})
+	}
+}
