@@ -296,3 +296,13 @@ func TestCmdConfigTheme_skippedReused(t *testing.T) {
 	require.NoError(t, tr.Exec("config", "theme", "ls", "-v"))
 	require.Contains(t, tr.Out.String(), "dark background (not detected: stdout isn't a terminal)")
 }
+
+// TestCmdConfigThemeBrowse_needsTerminal checks that the browser fails
+// without a terminal, before it changes anything.
+func TestCmdConfigThemeBrowse_needsTerminal(t *testing.T) {
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	err := tr.Exec("config", "theme", "browse")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "theme browser: stdout isn't a terminal")
+	require.Equal(t, "default", cli.OptTheme.Get(tr.Run.Config.Options))
+}

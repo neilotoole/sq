@@ -1,0 +1,36 @@
+Browse the color themes, with a preview of sq's output in each one. Press
+enter to use the highlighted theme, the same as "sq config theme set", or q
+to quit without changing anything.
+
+The preview uses the terminal's background and color depth. To see a
+theme's colors for the other background, use "sq config theme show
+--background".
+
+The command needs a terminal, and color output.
+
+Usage:
+  sq config theme browse
+
+Examples:
+  # Browse the themes
+  $ sq config theme browse
+
+Flags:
+      --help[=true|false]   help for browse
+
+Global Flags:
+      --config string              Load config from here
+      --debug.pprof string         pprof profiling mode (default "off")
+      --error.format string        Error output format (default "text")
+  -E, --error.stack[=true|false]   Print error stack trace to stderr
+      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
+      --log[=true|false]           Enable logging
+      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format string          Log output format (text or json) (default "text")
+      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
+  -M, --monochrome[=true|false]    Don't print color output
+      --no-progress[=true|false]   Don't show progress bar
+      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
+      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
+  -v, --verbose[=true|false]       Print verbose output

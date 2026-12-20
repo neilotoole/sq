@@ -258,8 +258,9 @@ func describeElement(el output.ThemeElement) string {
 	return strings.Join(parts, " ")
 }
 
-// writeSample writes a few records of sample query output, styled by pr.
-func writeSample(out io.Writer, pr *output.Printing) error {
+// SampleRecords returns a few records of sample query output, and their
+// metadata, for showing a theme applied to real output.
+func SampleRecords() (record.Meta, []record.Record) {
 	field := func(name string, k kind.Kind) *record.FieldMeta {
 		return record.NewFieldMeta(&record.ColumnTypeData{Name: name, Kind: k, Nullable: true}, "")
 	}
@@ -276,7 +277,12 @@ func writeSample(out io.Writer, pr *output.Printing) error {
 		{int64(1), "PENELOPE", decimal.RequireFromString("4.99"), true, ts, nil},
 		{int64(2), "NICK", decimal.RequireFromString("2.99"), false, ts, "Comedy"},
 	}
+	return meta, recs
+}
 
+// writeSample writes SampleRecords to out as a table, styled by pr.
+func writeSample(out io.Writer, pr *output.Printing) error {
+	meta, recs := SampleRecords()
 	pr = pr.Clone()
 	pr.ShowHeader = true
 	w := NewRecordWriter(out, pr)

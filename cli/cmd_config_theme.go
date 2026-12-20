@@ -39,6 +39,9 @@ is "dark" or "light".`,
 		Example: `  # List themes
   $ sq config theme ls
 
+  # Browse the themes, with a preview of each
+  $ sq config theme browse
+
   # Use the high-contrast theme
   $ sq config theme set high-contrast
 
@@ -46,7 +49,7 @@ is "dark" or "light".`,
   $ sq config theme show
 
   # Show a theme's colors for a light background
-  $ sq config theme show nord --background light
+  $ sq config theme show github --background light
 
   # Use a theme for one command
   $ sq --theme high-contrast inspect @sakila`,
@@ -265,9 +268,13 @@ func execConfigThemeLs(cmd *cobra.Command, _ []string) error {
 }
 
 func execConfigThemeSet(cmd *cobra.Command, args []string) error {
-	ru, ctx := run.FromContext(cmd.Context()), cmd.Context()
-	name := args[0]
+	return setTheme(cmd, args[0])
+}
 
+// setTheme makes the named theme the active theme, as "sq config theme set"
+// does: it validates the theme, saves the config, and prints the option.
+func setTheme(cmd *cobra.Command, name string) error {
+	ru, ctx := run.FromContext(cmd.Context()), cmd.Context()
 	o2, err := OptTheme.Process(options.Options{OptTheme.Key(): name})
 	if err != nil {
 		return err

@@ -1,0 +1,194 @@
+package themebrowse
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+	teatest "github.com/charmbracelet/x/exp/teatest/v2"
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli/output"
+)
+
+func testConfig(t *testing.T) (Config, *int) {
+	t.Helper()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	calls := new(int)
+	items := []Item{
+		{Name: "catppuccin", Info: "both       256"},
+		{Name: "default", Info: "any        any", Active: true},
+		{Name: "mine", Unusable: "broken"},
+		{Name: "nord", Info: "dark only  256"},
+	}
+	return Config{
+		Items: items,
+		Pr:    pr,
+		Preview: func(i int) string {
+			*calls++
+			return "preview of " + items[i].Name + "\nactor_id  first_name"
+		},
+	}, calls
+}
+
+func keyMsg(s string) tea.KeyPressMsg {
+	switch s {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	default:
+		r := []rune(s)[0]
+		return tea.KeyPressMsg{Code: r, Text: s}
+	}
+}
+
+func send(m *model, keys ...string) {
+	for _, k := range keys {
+		m.Update(keyMsg(k))
+	}
+}
+
+func TestModel_startsOnActive(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	require.Equal(t, 1, m.cursor)
+}
+
+func TestModel_navigation(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+
+	send(m, "k", "k")
+	require.Equal(t, 0, m.cursor, "stops at the top")
+	send(m, "j", "j", "j", "j", "j")
+	require.Equal(t, 3, m.cursor, "stops at the bottom")
+	send(m, "g")
+	require.Equal(t, 0, m.cursor)
+	send(m, "G")
+	require.Equal(t, 3, m.cursor)
+}
+
+func TestModel_choose(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+
+	send(m, "G", "enter")
+	require.Equal(t, "nord", m.chosen)
+}
+
+func TestModel_chooseUnusable(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+
+	send(m, "j") // mine, which is broken
+	_, cmd := m.Update(keyMsg("enter"))
+	require.Nil(t, cmd, "a broken theme can't be chosen")
+	require.Empty(t, m.chosen)
+}
+
+func TestModel_quit(t *testing.T) {
+	for _, k := range []string{"q", "esc"} {
+		cfg, _ := testConfig(t)
+		m := newModel(cfg)
+		_, cmd := m.Update(keyMsg(k))
+		require.NotNil(t, cmd, k)
+		require.IsType(t, tea.QuitMsg{}, cmd(), k)
+		require.Empty(t, m.chosen, k)
+	}
+}
+
+func TestModel_view(t *testing.T) {
+	cfg, calls := testConfig(t)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 70, Height: 12})
+
+	v := m.content()
+	t.Logf("\n%s", v)
+	require.Contains(t, v, "▸ default*")
+	require.Contains(t, v, "preview of default")
+	require.Contains(t, v, "mine")
+	require.Contains(t, v, "broken")
+	for i, line := range strings.Split(v, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), 70, "line %d is too wide", i)
+	}
+	require.Len(t, strings.Split(v, "\n"), 12)
+
+	// Previews are cached.
+	m.content()
+	require.Equal(t, 1, *calls)
+
+	// A broken theme shows why, without calling Preview.
+	send(m, "j")
+	v = m.content()
+	require.Contains(t, v, "mine: broken")
+	require.Equal(t, 1, *calls)
+}
+
+func TestModel_viewScrolls(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	// Two list rows: the box takes the help line and two border rows.
+	m.Update(tea.WindowSizeMsg{Width: 70, Height: 5})
+
+	send(m, "G")
+	v := m.content()
+	require.Contains(t, v, "▸ nord")
+	require.NotContains(t, v, "catppuccin")
+}
+
+func TestModel_viewNarrow(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 30, Height: 10})
+
+	v := m.content()
+	require.Contains(t, v, "default")
+	require.NotContains(t, v, "preview of", "no room for the preview")
+}
+
+// TestRun drives the program through teatest: move down, choose.
+func TestRun(t *testing.T) {
+	cfg, _ := testConfig(t)
+	tm := teatest.NewTestModel(t, newModel(cfg), teatest.WithInitialTermSize(80, 24))
+	teatest.WaitFor(t, tm.Output(), func(out []byte) bool {
+		return bytes.Contains(out, []byte("preview of default"))
+	}, teatest.WithDuration(2*time.Second), teatest.WithCheckInterval(10*time.Millisecond))
+
+	tm.Send(keyMsg("G"))
+	tm.Send(keyMsg("enter"))
+	tm.WaitFinished(t, teatest.WithFinalTimeout(2*time.Second))
+	fm, ok := tm.FinalModel(t).(*model)
+	require.True(t, ok)
+	require.Equal(t, "nord", fm.chosen)
+}
+
+// TestRun_canceled checks that a canceled context ends the browser with the
+// context's error.
+func TestRun_canceled(t *testing.T) {
+	cfg, _ := testConfig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := Run(ctx, &bytes.Buffer{}, &bytes.Buffer{}, cfg)
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+// TestPreview checks that the preview contains each part of the sample.
+func TestPreview(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	got, err := Preview(pr)
+	require.NoError(t, err)
+	t.Logf("\n%s", got)
+	plain := ansi.Strip(got)
+	require.Contains(t, plain, "actor_id")
+	require.Contains(t, plain, `{"actor_id": 1`)
+	require.Contains(t, plain, `SELECT "actor_id"`)
+	require.Contains(t, plain, "+2         NICK        BERGER")
+	require.Contains(t, got, "\x1b[", "the preview is colored")
+}

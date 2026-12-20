@@ -37,6 +37,7 @@ cmds=(
   "config keyring rm"
   "config keyring migrate"
   "config theme"
+  "config theme browse"
   "config theme ls"
   "config theme set"
   "config theme show"

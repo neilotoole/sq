@@ -17,6 +17,9 @@ Examples:
   # List themes
   $ sq config theme ls
 
+  # Browse the themes, with a preview of each
+  $ sq config theme browse
+
   # Use the high-contrast theme
   $ sq config theme set high-contrast
 
@@ -24,7 +27,7 @@ Examples:
   $ sq config theme show
 
   # Show a theme's colors for a light background
-  $ sq config theme show nord --background light
+  $ sq config theme show github --background light
 
   # Use a theme for one command
   $ sq --theme high-contrast inspect @sakila
@@ -33,6 +36,7 @@ Available Commands:
   ls          List color themes
   set         Set the color theme
   show        Show a color theme
+  browse      Browse color themes
 
 Flags:
       --help[=true|false]   help for theme

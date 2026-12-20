@@ -32,6 +32,10 @@ solarized      built-in  both         256 (truecolor for full fidelity)
 tokyonight     built-in  both         256 (truecolor for full fidelity)
 ```
 
+To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
+the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
+diff. Press enter to use the highlighted theme, or `q` to quit without changing anything.
+
 Set the theme with [`sq config theme set`](/docs/cmd/config-theme-set), which is the same as
 `sq config set theme`. To use a theme for one command, use the `--theme` flag.
 

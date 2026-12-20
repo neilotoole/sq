@@ -293,6 +293,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, configThemeCmd, newConfigThemeLsCmd())
 	addCmd(ru, configThemeCmd, newConfigThemeSetCmd())
 	addCmd(ru, configThemeCmd, newConfigThemeShowCmd())
+	addCmd(ru, configThemeCmd, newConfigThemeBrowseCmd())
 	configKeyringCmd := addCmd(ru, configCmd, newConfigKeyringCmd())
 	addCmd(ru, configKeyringCmd, newConfigKeyringLsCmd())
 	addCmd(ru, configKeyringCmd, newConfigKeyringPruneCmd())
