@@ -67,7 +67,9 @@ follow whatever palette your terminal is set to. The others use exact hex colors
 
 Most themes have separate colors for dark and light backgrounds. `sq` asks the terminal for its
 background color, and picks the matching colors. If the terminal doesn't answer, `sq` uses the
-`COLORFGBG` envar if it's set, and otherwise assumes a dark background.
+`COLORFGBG` envar if it's set, and otherwise assumes a dark background. `sq` doesn't ask when its
+output isn't a terminal, such as when it's piped; `sq config theme ls -v` shows how the background
+was decided.
 
 To skip the query, set the [`theme.background`](/docs/config#themebackground) option to `dark` or
 `light`.

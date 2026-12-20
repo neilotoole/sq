@@ -44,3 +44,54 @@ func TestThemeWriter_Show_from(t *testing.T) {
 		require.Regexp(t, regexp.MustCompile(`(?m)^`+want+`\s*$`), got)
 	}
 }
+
+// TestThemeWriter_List_skipped checks that the terminal line says why the
+// background wasn't detected, instead of calling the fallback "the default".
+func TestThemeWriter_List_skipped(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		term output.ThemeTerminal
+		want string
+	}{
+		{
+			name: "default",
+			term: output.ThemeTerminal{
+				Background: "dark", BackgroundSource: "default", Depth: "16",
+				Skipped: "stdout isn't a terminal",
+			},
+			want: "Terminal:     dark background (not detected: stdout isn't a terminal), 16 colors",
+		},
+		{
+			name: "colorfgbg",
+			term: output.ThemeTerminal{
+				Background: "light", BackgroundSource: "colorfgbg", Depth: "16",
+				Skipped: "stdout isn't a terminal",
+			},
+			want: "Terminal:     light background (COLORFGBG), 16 colors",
+		},
+		{
+			name: "no_reply",
+			term: output.ThemeTerminal{
+				Background: "dark", BackgroundSource: "default", Depth: "truecolor",
+			},
+			want: "Terminal:     dark background (the default), truecolor colors",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			buf := &bytes.Buffer{}
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			pr.Verbose = true
+
+			err := tablew.NewThemeWriter(buf, pr).List(nil, tc.term)
+			require.NoError(t, err)
+			require.Contains(t, buf.String(), tc.want+"\n")
+		})
+	}
+}

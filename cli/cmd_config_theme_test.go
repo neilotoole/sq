@@ -51,6 +51,8 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.True(t, byName["default"].Builtin)
 	require.Contains(t, byName, "high-contrast")
 	require.NotEmpty(t, list.Terminal.Background)
+	// Output goes to a buffer, so the terminal isn't queried.
+	require.Equal(t, "stdout isn't a terminal", list.Terminal.Skipped)
 
 	// A user theme appears in ls, with its problems.
 	writeUserTheme(t, tr, "mine", mineTheme)

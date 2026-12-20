@@ -109,8 +109,12 @@ func coverageText(pr *output.Printing, coverage string) string {
 func (w *themeWriter) printTerminal(term output.ThemeTerminal) {
 	pr := w.pr
 	pr.Label.Fprint(w.out, "Terminal:     ")
-	s := term.Background + " background (" + backgroundSourceText(term.BackgroundSource) + "), " +
-		term.Depth + " colors"
+	source := backgroundSourceText(term.BackgroundSource)
+	if term.Skipped != "" && term.BackgroundSource == "default" {
+		// Without this, "the default" reads as if the terminal was asked.
+		source = "not detected: " + term.Skipped
+	}
+	s := term.Background + " background (" + source + "), " + term.Depth + " colors"
 	if term.TimedOut {
 		s += "; background detection timed out"
 	}

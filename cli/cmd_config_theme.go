@@ -213,6 +213,7 @@ func themeTerminal(ru *run.Run, o options.Options, th *theme.Theme, override *th
 		Background:       bg.String(),
 		BackgroundSource: detect.Method,
 		Depth:            depth.String(),
+		Skipped:          detect.Skipped,
 		TimedOut:         detect.TimedOut,
 	}, bg, depth
 }

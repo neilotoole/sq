@@ -31,6 +31,10 @@ type ThemeTerminal struct {
 	// Depth is the detected color depth: "16", "256" or "truecolor".
 	Depth string `json:"color_depth"`
 
+	// Skipped, if non-empty, is why the terminal wasn't queried for its
+	// background, such as "stdout isn't a terminal".
+	Skipped string `json:"background_query_skipped,omitempty"`
+
 	// TimedOut is true if background detection timed out.
 	TimedOut bool `json:"background_timed_out,omitempty"`
 }

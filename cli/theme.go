@@ -188,13 +188,14 @@ func themeBackground(ru *run.Run, o options.Options, th *theme.Theme, outColor b
 // terminal, so it runs only when it's safe and can matter.
 func backgroundProbeSkip(ru *run.Run, outColor bool) string {
 	switch {
+	case !termz.IsTerminal(ru.Stdout):
+		// Checked first, as the likelier reason for piped output. FORCE_COLOR
+		// colors piped output, but querying while stdout is piped
+		// (FORCE_COLOR=1 sq ... | less -R) would race the pager for the
+		// terminal's reply.
+		return "stdout isn't a terminal"
 	case !outColor:
 		return "stdout isn't colored"
-	case !termz.IsTerminal(ru.Stdout):
-		// FORCE_COLOR colors piped output, but querying while stdout is
-		// piped (FORCE_COLOR=1 sq ... | less -R) would race the pager for
-		// the terminal's reply.
-		return "stdout isn't a terminal"
 	}
 	switch os.Getenv("TERM") {
 	case "dumb", "emacs":
