@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -49,6 +50,10 @@ type Item struct {
 	// built-in themes, under a "user" subheading; Items must be in that
 	// order.
 	User bool
+
+	// placeholder is true for Config.NoUserThemes, listed when there are
+	// no user themes.
+	placeholder bool
 }
 
 // Config configures the browser.
@@ -66,6 +71,20 @@ type Config struct {
 	// body the description, or for an Unusable theme its Problem. Preview is
 	// called at most once per item.
 	Preview func(i int) string
+
+	// NoUserThemes, if its Name is set, is listed under the "user"
+	// subheading when there are no user themes, so that it's clear they're
+	// possible. It can be highlighted, showing its Title, its Description
+	// and NoUserThemesBody, but not chosen.
+	NoUserThemes Item
+
+	// NoUserThemesBody is the body of NoUserThemes's preview pane, such as
+	// how to add a theme.
+	NoUserThemesBody string
+
+	// Reload, if non-nil, reads the themes again and returns new Items and
+	// a new Preview, for the r key.
+	Reload func() ([]Item, func(i int) string, error)
 
 	// Items are the themes to list.
 	Items []Item
@@ -100,6 +119,7 @@ type keyMap struct {
 	Top    key.Binding
 	Bottom key.Binding
 	Choose key.Binding
+	Reload key.Binding
 	Quit   key.Binding
 }
 
@@ -110,6 +130,7 @@ func defaultKeys() keyMap {
 		Top:    key.NewBinding(key.WithKeys("g", "home"), key.WithHelp("g", "top")),
 		Bottom: key.NewBinding(key.WithKeys("G", "end"), key.WithHelp("G", "bottom")),
 		Choose: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "use theme")),
+		Reload: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "reload")),
 		Quit:   key.NewBinding(key.WithKeys("q", "esc", "ctrl+c"), key.WithHelp("q", "quit")),
 	}
 }
@@ -117,12 +138,15 @@ func defaultKeys() keyMap {
 type model struct {
 	previews map[int]string
 	chosen   string
-	keys     keyMap
-	cfg      Config
-	cursor   int
-	offset   int
-	width    int
-	height   int
+	// notice, if set, replaces the status in the help line until the next
+	// key: the result of a reload.
+	notice string
+	keys   keyMap
+	cfg    Config
+	cursor int
+	offset int
+	width  int
+	height int
 }
 
 func newModel(cfg Config) *model {
@@ -133,7 +157,8 @@ func newModel(cfg Config) *model {
 		width:    80,
 		height:   24,
 	}
-	for i, it := range cfg.Items {
+	m.cfg.Items = m.withPlaceholder(cfg.Items)
+	for i, it := range m.cfg.Items {
 		if it.Active {
 			m.cursor = i
 		}
@@ -152,8 +177,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case tea.KeyPressMsg:
+		m.notice = ""
 		n := len(m.cfg.Items)
 		switch {
+		case key.Matches(msg, m.keys.Reload) && m.cfg.Reload != nil:
+			m.reload()
 		case key.Matches(msg, m.keys.Quit):
 			return m, tea.Quit
 		case key.Matches(msg, m.keys.Up):
@@ -169,13 +197,53 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key.Matches(msg, m.keys.Bottom):
 			m.cursor = max(n-1, 0)
 		case key.Matches(msg, m.keys.Choose):
-			if n > 0 && m.cfg.Items[m.cursor].Unusable == "" {
+			if n > 0 && m.cfg.Items[m.cursor].Unusable == "" && !m.cfg.Items[m.cursor].placeholder {
 				m.chosen = m.cfg.Items[m.cursor].Name
 				return m, tea.Quit
 			}
 		}
 	}
 	return m, nil
+}
+
+// withPlaceholder returns items, with Config.NoUserThemes appended if
+// there are no user themes and it's set.
+func (m *model) withPlaceholder(items []Item) []Item {
+	if m.cfg.NoUserThemes.Name == "" {
+		return items
+	}
+	for _, it := range items {
+		if it.User {
+			return items
+		}
+	}
+	ph := m.cfg.NoUserThemes
+	ph.User, ph.placeholder, ph.Active = true, true, false
+	return append(slices.Clone(items), ph)
+}
+
+// reload reads the themes again, keeping the cursor on the same theme if
+// it's still there.
+func (m *model) reload() {
+	items, preview, err := m.cfg.Reload()
+	if err != nil {
+		m.notice = m.cfg.Pr.Error.Sprint("reload: " + err.Error())
+		return
+	}
+	var name string
+	if m.cursor < len(m.cfg.Items) {
+		name = m.cfg.Items[m.cursor].Name
+	}
+	m.cfg.Items, m.cfg.Preview = m.withPlaceholder(items), preview
+	m.previews = map[int]string{}
+	m.cursor = min(m.cursor, max(len(m.cfg.Items)-1, 0))
+	for i, it := range m.cfg.Items {
+		if it.Name == name {
+			m.cursor = i
+			break
+		}
+	}
+	m.notice = m.cfg.Pr.Muted.Sprint("reloaded")
 }
 
 // View implements tea.Model.
@@ -327,7 +395,10 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 		// An unusable theme's name keeps the normal style: the word next to
 		// it, in the error style, marks it.
 		name, mark := pr.Name.Sprint(names[i]), " "
-		if it.Active && it.Unusable == "" {
+		switch {
+		case it.placeholder:
+			name = pr.Muted.Sprint(names[i])
+		case it.Active && it.Unusable == "":
 			name, mark = pr.Active.Sprint(names[i]), pr.Muted.Sprint("*")
 		}
 		row := marker + name + mark
@@ -335,7 +406,8 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 			pad := strings.Repeat(" ", nameWidth-ansi.StringWidth(names[i])-1)
 			row += pad + " " + pr.Error.Sprint(it.Unusable)
 		}
-		rows, isItem = append(rows, row), append(isItem, true)
+		// The placeholder isn't a theme, so "more" rows don't count it.
+		rows, isItem = append(rows, row), append(isItem, !it.placeholder)
 	}
 
 	return rows, isItem, cursorRow
@@ -411,7 +483,10 @@ func (m *model) withIndicators(rows []string, isItem []bool, inner int, top, bot
 func (m *model) previewView(width, height int) []string {
 	it := m.cfg.Items[m.cursor]
 	text, ok := m.previews[m.cursor]
-	if !ok {
+	switch {
+	case it.placeholder:
+		text = m.cfg.NoUserThemesBody
+	case !ok:
 		text = m.cfg.Preview(m.cursor)
 		m.previews[m.cursor] = text
 	}
@@ -457,17 +532,28 @@ func (m *model) helpLine() string {
 	// Up and down share one entry; j, k, g and G also work, and are
 	// described in the command's help.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
-	for i, b := range []key.Binding{move, m.keys.Choose, m.keys.Quit} {
+	bindings := []key.Binding{move, m.keys.Choose}
+	if m.cfg.Reload != nil {
+		bindings = append(bindings, m.keys.Reload)
+	}
+	for i, b := range append(bindings, m.keys.Quit) {
 		if i > 0 {
 			sb.WriteString("   ")
 		}
 		h := b.Help()
 		sb.WriteString(h.Key + pr.Muted.Sprint(" "+h.Desc))
 	}
-	status := pr.Muted.Sprint("        " + m.cfg.Status)
-	if m.cfg.Status != "" && ansi.StringWidth(sb.String()+status) <= m.width-rightMargin {
-		// Only if it fits: the keys matter more.
-		sb.WriteString(status)
+	// The status, or a reload's notice, is right-aligned at the margin, if
+	// it fits with a few columns to spare: the keys matter more.
+	status := pr.Muted.Sprint(m.cfg.Status)
+	if m.notice != "" {
+		status = m.notice
+	}
+	if status != "" {
+		space := m.width - rightMargin - ansi.StringWidth(sb.String()) - ansi.StringWidth(status)
+		if space >= 4 {
+			sb.WriteString(strings.Repeat(" ", space) + status)
+		}
 	}
 	return sb.String()
 }

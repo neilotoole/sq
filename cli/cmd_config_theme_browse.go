@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -27,7 +28,8 @@ func newConfigThemeBrowseCmd() *cobra.Command {
 		Long: `Browse the color themes, with a preview of sq's output in each one. Move
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
-or q to quit without changing anything.
+or q to quit without changing anything. Press r to read the themes again,
+for example after editing a theme file.
 
 The preview uses the terminal's background and color depth. To see a
 theme's colors for the other background, use "sq config theme show THEME
@@ -65,42 +67,6 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		return errz.New("theme browser: color output is off")
 	}
 
-	loader := newThemeLoader(ru)
-	entries, err := loader.List()
-	if err != nil {
-		return err
-	}
-
-	active := OptTheme.Get(o)
-	type entry struct {
-		th   *theme.Theme
-		item themebrowse.Item
-		info output.ThemeInfo
-	}
-	var list []entry
-	for _, e := range entries {
-		if e.Flag != "" {
-			// Not a theme, such as a file with an invalid name.
-			continue
-		}
-		info, th := themeInfo(loader, e, active)
-		it := themebrowse.Item{
-			Name: info.Name, Title: info.Title, Description: info.Description,
-			Active: info.Active, User: !info.Builtin,
-		}
-		if th == nil {
-			// The header row names the theme, so the problem needn't.
-			it.Unusable = "broken"
-			it.Problem = strings.TrimPrefix(info.Broken, "theme "+info.Name+": ")
-		}
-		list = append(list, entry{th: th, info: info, item: it})
-	}
-	slices.SortStableFunc(list, func(a, b entry) int { return compareThemes(a.info, b.info) })
-	items := make([]themebrowse.Item, len(list))
-	for i := range list {
-		items[i] = list[i].item
-	}
-
 	detectBackgroundNow(ru, o)
 
 	// The terminal's own background, as used by a theme with separate dark
@@ -110,70 +76,118 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 
 	pr := ru.Writers.PrOut
 	home, _ := os.UserHomeDir()
-	preview := func(i int) string {
-		th, info := list[i].th, list[i].info
-		var lines []string
-		// Labels are muted and bold; values are quieter: muted, or for
-		// numbers, paths and URLs their own styles, quieted.
-		key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
-		quiet := func(st *colorz.Style) func(string) string {
-			return themebrowse.Quiet(pr, st)
-		}
-		value := quiet(pr.Muted)
-		label := func(l, v string) {
-			lines = append(lines, key(fmt.Sprintf("%-11s", l+":"))+"  "+v)
-		}
-		source := value("built-in")
-		if !info.Builtin {
-			path := info.Path
-			if home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
-				path = "~" + path[len(home):]
-			}
-			source = quiet(pr.Location)(path)
-			if info.Shadows {
-				source += value(" (replaces the built-in)")
-			}
-		}
-		label("Source", source)
-		if th == nil {
-			// A broken theme: the browser shows the problem above this.
-			return strings.Join(lines, "\n")
+	// load reads the themes and builds the browser's items and their
+	// previews: at the start, and again when the user presses r.
+	load := func() ([]themebrowse.Item, func(int) string, error) {
+		loader := newThemeLoader(ru)
+		entries, lerr := loader.List()
+		if lerr != nil {
+			return nil, nil, lerr
 		}
 
-		_, bg, depth := themeTerminal(ru, o, th, nil)
-		palette := theme.NewPalette(th, bg, depth)
-		label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
-		label("Colors", browseDepth(info.MinDepth, info.FullDepth, quiet(pr.Number), value))
-		if info.URL != "" {
-			// A link, so no underline, even if the location style has one:
-			// terminals underline links on hover.
-			url := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
-				colorz.AttrBold|colorz.AttrUnderline)(info.URL)
-			if !pr.IsMonochrome() {
-				url = colorz.Hyperlink(info.URL, url)
+		active := OptTheme.Get(o)
+		type entry struct {
+			th   *theme.Theme
+			item themebrowse.Item
+			info output.ThemeInfo
+		}
+		var list []entry
+		for _, e := range entries {
+			if e.Flag != "" {
+				// Not a theme, such as a file with an invalid name.
+				continue
 			}
-			label("URL", url)
+			info, th := themeInfo(loader, e, active)
+			it := themebrowse.Item{
+				Name: info.Name, Title: info.Title, Description: info.Description,
+				Active: info.Active, User: !info.Builtin,
+			}
+			if th == nil {
+				// The header row names the theme, so the problem needn't.
+				it.Unusable = "broken"
+				it.Problem = strings.TrimPrefix(info.Broken, "theme "+info.Name+": ")
+			}
+			list = append(list, entry{th: th, info: info, item: it})
 		}
-		if bg != termBg {
-			lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
-				" colors: it has none for "+termBg.String()+" backgrounds."))
+		slices.SortStableFunc(list, func(a, b entry) int { return compareThemes(a.info, b.info) })
+		items := make([]themebrowse.Item, len(list))
+		for i := range list {
+			items[i] = list[i].item
 		}
-		if fb := palette.Fallback(); fb != "" {
-			lines = append(lines, pr.Warning.Sprint(fb))
-		}
-		lines = append(lines, "", "", themebrowse.Subheading(pr, "EXAMPLES"), "")
 
-		sample := pr.Clone()
-		sample.SetTheme(palette)
-		body, perr := themebrowse.Preview(sample)
-		if perr != nil {
-			body = pr.Error.Sprint(perr.Error())
+		preview := func(i int) string {
+			th, info := list[i].th, list[i].info
+			var lines []string
+			// Labels are muted and bold; values are quieter: muted, or for
+			// numbers, paths and URLs their own styles, quieted.
+			key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
+			quiet := func(st *colorz.Style) func(string) string {
+				return themebrowse.Quiet(pr, st)
+			}
+			value := quiet(pr.Muted)
+			label := func(l, v string) {
+				lines = append(lines, key(fmt.Sprintf("%-11s", l+":"))+"  "+v)
+			}
+			source := value("built-in")
+			if !info.Builtin {
+				path := info.Path
+				path = tildePath(home, path)
+				source = quiet(pr.Location)(path)
+				if info.Shadows {
+					source += value(" (replaces the built-in)")
+				}
+			}
+			label("Source", source)
+			if th == nil {
+				// A broken theme: the browser shows the problem above this.
+				return strings.Join(lines, "\n")
+			}
+
+			_, bg, depth := themeTerminal(ru, o, th, nil)
+			palette := theme.NewPalette(th, bg, depth)
+			label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
+			label("Colors", browseDepth(info.MinDepth, info.FullDepth, quiet(pr.Number), value))
+			if info.URL != "" {
+				// A link, so no underline, even if the location style has one:
+				// terminals underline links on hover.
+				url := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
+					colorz.AttrBold|colorz.AttrUnderline)(info.URL)
+				if !pr.IsMonochrome() {
+					url = colorz.Hyperlink(info.URL, url)
+				}
+				label("URL", url)
+			}
+			if bg != termBg {
+				lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
+					" colors: it has none for "+termBg.String()+" backgrounds."))
+			}
+			if fb := palette.Fallback(); fb != "" {
+				lines = append(lines, pr.Warning.Sprint(fb))
+			}
+			lines = append(lines, "", "", themebrowse.Subheading(pr, "EXAMPLES"), "")
+
+			sample := pr.Clone()
+			sample.SetTheme(palette)
+			body, perr := themebrowse.Preview(sample)
+			if perr != nil {
+				body = pr.Error.Sprint(perr.Error())
+			}
+			return strings.Join(lines, "\n") + "\n" + body
 		}
-		return strings.Join(lines, "\n") + "\n" + body
+
+		return items, preview, nil
+	}
+	items, preview, err := load()
+	if err != nil {
+		return err
 	}
 
 	chosen, err := browseRun(cmd.Context(), ru.Stdin, ru.Stdout,
-		themebrowse.Config{Items: items, Preview: preview, Pr: pr, Status: status})
+		themebrowse.Config{
+			Items: items, Preview: preview, Reload: load, Pr: pr, Status: status,
+			NoUserThemes:     noUserThemes,
+			NoUserThemesBody: noUserThemesBody(pr, tildePath(home, themesDir(ru))),
+		})
 	if err != nil || chosen == "" {
 		return err
 	}
@@ -208,4 +222,54 @@ func browseDepth(minDepth, full string, num, text func(string) string) string {
 	default:
 		return num(minDepth)
 	}
+}
+
+// writingThemeURL is the docs section on writing a theme.
+const writingThemeURL = "https://sq.io/docs/themes/#writing-a-theme"
+
+// noUserThemes is listed in the browser when there are no user themes.
+var noUserThemes = themebrowse.Item{
+	Name:  "none yet",
+	Title: "Your own themes",
+	Description: "Add a theme of your own by saving a YAML file in sq's themes " +
+		"directory, then press r to see it here.",
+}
+
+// noUserThemesBody returns the preview pane's body for noUserThemes: where
+// theme files go, an example, and a link to the docs.
+func noUserThemesBody(pr *output.Printing, dir string) string {
+	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
+	quiet := func(st *colorz.Style) func(string) string { return themebrowse.Quiet(pr, st) }
+	link := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
+		colorz.AttrBold|colorz.AttrUnderline)(writingThemeURL)
+	if !pr.IsMonochrome() {
+		link = colorz.Hyperlink(writingThemeURL, link)
+	}
+	example := []string{
+		"title: Mine",
+		"extends: nord",
+		"styles:",
+		`  header: { fg: "#ebcb8b", attrs: [bold] }`,
+	}
+
+	lines := []string{
+		key(fmt.Sprintf("%-11s", "Directory:")) + "  " + quiet(pr.Location)(dir),
+		key(fmt.Sprintf("%-11s", "Docs:")) + "  " + link,
+		"",
+		"",
+		key("For example, " + filepath.Join(dir, "mine.yml") + ":"),
+		"",
+	}
+	for _, l := range example {
+		lines = append(lines, "  "+quiet(pr.String)(l))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// tildePath returns path with home, if it's a prefix, replaced by "~".
+func tildePath(home, path string) string {
+	if home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
+		return "~" + path[len(home):]
+	}
+	return path
 }

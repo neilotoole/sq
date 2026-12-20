@@ -11,6 +11,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli"
@@ -378,6 +379,9 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			require.Equal(t, tc.wantTheme, cli.OptTheme.Get(tr.Run.Config.Options))
 			require.NotEmpty(t, got.Items)
 			require.Equal(t, "default", got.Items[0].Name, "default is listed first")
+			require.Equal(t, "none yet", got.NoUserThemes.Name)
+			require.Contains(t, ansi.Strip(got.NoUserThemesBody), filepath.Join("themes", "mine.yml"),
+				"the placeholder says where theme files go")
 		})
 	}
 }
@@ -408,4 +412,41 @@ func TestCmdConfigThemeBrowse_needs(t *testing.T) {
 	err = tr.Exec("config", "theme", "browse", "-M")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "theme browser: color output is off")
+}
+
+// TestCmdConfigThemeBrowse_reload checks that the browser's Reload reads the
+// themes dir again: a theme added after the browser starts appears, with a
+// working preview.
+func TestCmdConfigThemeBrowse_reload(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			names := func(items []themebrowse.Item) (s []string) {
+				for _, it := range items {
+					s = append(s, it.Name)
+				}
+				return s
+			}
+			require.NotContains(t, names(cfg.Items), "later")
+			require.NotNil(t, cfg.Reload)
+
+			writeUserTheme(t, tr, "later", "title: Later\nextends: nord\n")
+			items, preview, err := cfg.Reload()
+			require.NoError(t, err)
+			require.Contains(t, names(items), "later")
+			for i, it := range items {
+				if it.Name == "later" {
+					require.True(t, it.User)
+					require.Contains(t, preview(i), "Source:")
+				}
+			}
+			return "", nil
+		})
+	defer restore()
+
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
 }

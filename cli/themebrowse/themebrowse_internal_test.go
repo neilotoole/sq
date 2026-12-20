@@ -3,6 +3,7 @@ package themebrowse
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -602,4 +603,89 @@ func TestDeemphasis(t *testing.T) {
 	got := Quiet(pr, pr.String)("x")
 	require.NotRegexp(t, `\x1b\[(\d+;)*2[;m]`, got, "no faint")
 	require.Regexp(t, `\x1b\[(\d+;)*3[;m]`, got, "italic")
+}
+
+// TestModel_reload checks the r key: the themes are read again, previews
+// are rebuilt, the cursor stays on the same theme, and the help line says
+// what happened.
+func TestModel_reload(t *testing.T) {
+	cfg, calls := testConfig(t)
+	var reloadErr error
+	cfg.Reload = func() ([]Item, func(int) string, error) {
+		if reloadErr != nil {
+			return nil, nil, reloadErr
+		}
+		items := []Item{{Name: "added"}, {Name: "catppuccin"}, {Name: "default", Active: true}, {Name: "nord"}}
+		return items, func(i int) string { return "new preview of " + items[i].Name }, nil
+	}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
+	send(m, "j") // Nord.
+	require.Contains(t, m.content(), "preview of nord")
+	require.Contains(t, m.content(), "r reload")
+	before := *calls
+
+	send(m, "r")
+	v := m.content()
+	require.Equal(t, "nord", m.cfg.Items[m.cursor].Name, "the cursor stays on nord")
+	require.Contains(t, v, "new preview of nord")
+	require.Contains(t, v, "added")
+	require.Contains(t, v, "reloaded")
+	require.Equal(t, before, *calls, "the old previews aren't used")
+
+	send(m, "j")
+	require.NotContains(t, m.content(), "reloaded", "the notice lasts until the next key")
+
+	reloadErr = errors.New("permission denied")
+	send(m, "r")
+	require.Contains(t, m.content(), "reload: permission denied")
+	require.Len(t, m.cfg.Items, 4, "a failed reload keeps the themes")
+}
+
+// TestModel_noUserThemes checks the placeholder listed when there are no
+// user themes: shown under "user", highlighted with its own pane, never
+// chosen, not counted as a theme, and gone once a user theme exists.
+func TestModel_noUserThemes(t *testing.T) {
+	cfg, calls := testConfig(t)
+	cfg.Items = cfg.Items[:3] // No user themes.
+	cfg.NoUserThemes = Item{Name: "none yet", Title: "Your own themes", Description: "Add one."}
+	cfg.NoUserThemesBody = "Directory:  ~/.config/sq/themes"
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+
+	send(m, "G")
+	v := m.content()
+	require.Contains(t, leftRows(v), "user")
+	require.Contains(t, leftRows(v), "▸ none yet")
+	require.Contains(t, v, "Your own themes")
+	require.Contains(t, v, "Add one.")
+	require.Contains(t, v, "Directory:  ~/.config/sq/themes")
+	before := *calls
+
+	_, cmd := m.Update(keyMsg("enter"))
+	require.Nil(t, cmd, "the placeholder can't be chosen")
+	require.Empty(t, m.chosen)
+	require.Equal(t, before, *calls, "no preview is built for it")
+
+	// With a user theme, there's no placeholder.
+	cfg, _ = testConfig(t)
+	cfg.NoUserThemes = Item{Name: "none yet"}
+	m = newModel(cfg)
+	require.NotContains(t, m.content(), "none yet")
+}
+
+// TestModel_statusRightAligned checks that the terminal status ends at the
+// right margin, and is dropped when it doesn't fit.
+func TestModel_statusRightAligned(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
+	lines := strings.Split(m.content(), "\n")
+	help := lines[len(lines)-1]
+	require.True(t, strings.HasSuffix(help, cfg.Status), help)
+	require.Equal(t, 120-rightMargin, ansi.StringWidth(help))
+
+	m.Update(tea.WindowSizeMsg{Width: 70, Height: 12})
+	lines = strings.Split(m.content(), "\n")
+	require.NotContains(t, lines[len(lines)-1], "Terminal:")
 }
