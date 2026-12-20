@@ -34,11 +34,11 @@ func ruleForKind(tb testing.TB, kind string) ruleFunc {
 	tb.Helper()
 	switch kind {
 	case "table":
-		return func(p *sqlite.SQLiteParser) antlr.ParserRuleContext { return p.Create_table_stmt() }
+		return func(p *sqlite.SQLiteGalopParser) antlr.ParserRuleContext { return p.Create_table_stmt() }
 	case "index":
-		return func(p *sqlite.SQLiteParser) antlr.ParserRuleContext { return p.Create_index_stmt() }
+		return func(p *sqlite.SQLiteGalopParser) antlr.ParserRuleContext { return p.Create_index_stmt() }
 	case "trigger":
-		return func(p *sqlite.SQLiteParser) antlr.ParserRuleContext { return p.Create_trigger_stmt() }
+		return func(p *sqlite.SQLiteGalopParser) antlr.ParserRuleContext { return p.Create_trigger_stmt() }
 	default:
 		tb.Fatalf("unknown DDL kind %q", kind)
 		return nil

@@ -62,7 +62,7 @@ var parseMu sync.Mutex
 
 // ruleFunc invokes a parser rule (the entry point for the parse) on p,
 // e.g. p.Create_table_stmt().
-type ruleFunc func(p *sqlite.SQLiteParser) antlr.ParserRuleContext
+type ruleFunc func(p *sqlite.SQLiteGalopParser) antlr.ParserRuleContext
 
 // parseRule parses input with rule, and returns the parse tree.
 //
@@ -116,13 +116,13 @@ func parseRule(input string, rule ruleFunc, twoStage bool) (antlr.ParserRuleCont
 func parseOnce(input string, rule ruleFunc, predictionMode int) (tree antlr.ParserRuleContext,
 	atEOF bool, err error,
 ) {
-	lex := sqlite.NewSQLiteLexer(antlr.NewInputStream(input))
+	lex := sqlite.NewSQLiteGalopLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners() // the generated lexer has default listeners we don't want
 	lexErrs := &antlrErrorListener{name: "lexer"}
 	lex.AddErrorListener(lexErrs)
 
 	tokens := antlr.NewCommonTokenStream(lex, 0)
-	p := sqlite.NewSQLiteParser(tokens)
+	p := sqlite.NewSQLiteGalopParser(tokens)
 	p.GetInterpreter().SetPredictionMode(predictionMode)
 	p.RemoveErrorListeners() // the generated parser has default listeners we don't want
 	parseErrs := &antlrErrorListener{name: "parser"}

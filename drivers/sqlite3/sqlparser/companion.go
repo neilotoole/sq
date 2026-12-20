@@ -18,7 +18,7 @@ import (
 // references must point at the destination table.
 
 func parseCreateIndexStmt(input string) (*sqlite.Create_index_stmtContext, error) {
-	tree, err := parseRule(input, func(p *sqlite.SQLiteParser) antlr.ParserRuleContext {
+	tree, err := parseRule(input, func(p *sqlite.SQLiteGalopParser) antlr.ParserRuleContext {
 		return p.Create_index_stmt()
 	}, true)
 	if err != nil {
@@ -33,7 +33,7 @@ func parseCreateIndexStmt(input string) (*sqlite.Create_index_stmtContext, error
 // trigger takes the LL retry, and two-stage parsing made them slower. See
 // #1520.
 func parseCreateTriggerStmt(input string) (*sqlite.Create_trigger_stmtContext, error) {
-	tree, err := parseRule(input, func(p *sqlite.SQLiteParser) antlr.ParserRuleContext {
+	tree, err := parseRule(input, func(p *sqlite.SQLiteGalopParser) antlr.ParserRuleContext {
 		return p.Create_trigger_stmt()
 	}, false)
 	if err != nil {

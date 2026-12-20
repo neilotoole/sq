@@ -256,7 +256,8 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 		scripts/repology-check_test.sh \
 		scripts/test-install-sh.sh \
 		scripts/verify-docker-release.sh \
-		tools/antlr4.sh
+		tools/antlr4.sh \
+		tools/galop.sh
 
 .PHONY: lint-shell-site
 lint-shell-site: ## Check the site's shell scripts with the pinned ShellCheck release.

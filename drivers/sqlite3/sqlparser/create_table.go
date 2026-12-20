@@ -13,7 +13,7 @@ import (
 )
 
 func parseCreateTableStmt(input string) (*sqlite.Create_table_stmtContext, error) {
-	tree, err := parseRule(input, func(p *sqlite.SQLiteParser) antlr.ParserRuleContext {
+	tree, err := parseRule(input, func(p *sqlite.SQLiteGalopParser) antlr.ParserRuleContext {
 		return p.Create_table_stmt()
 	}, true)
 	if err != nil {

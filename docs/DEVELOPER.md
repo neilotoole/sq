@@ -50,7 +50,10 @@ Other tools depend on the task.
   The `java` formula is keg-only, so the system `java` command can't find it until you link it.
   On the first run, [`tools/antlr4.sh`](../tools/antlr4.sh) downloads the pinned ANTLR JAR
   with `curl` and caches it under `cache/antlr/`. Every run verifies the JAR's SHA-256 with
-  `sha256sum` or `shasum` and downloads it again if it doesn't match.
+  `sha256sum` or `shasum` and downloads it again if it doesn't match. The SQLite DDL parser
+  also runs [galop](https://github.com/martianoff/galop), which needs no Java:
+  [`tools/galop.sh`](../tools/galop.sh) downloads the pinned release binary, verifies it the
+  same way and caches it under `cache/galop/`.
 - **Database integration tests.** To run the `sakiladb/*` containers locally, install
   Docker (for example, [Docker Desktop](https://www.docker.com/products/docker-desktop/))
   and follow the [Sakila setup guide](./SAKILA.md#running-external-engines-locally).
