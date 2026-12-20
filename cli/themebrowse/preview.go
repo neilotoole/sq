@@ -101,13 +101,14 @@ func writeRecords(ctx context.Context, w output.RecordWriter, meta record.Meta, 
 }
 
 // commandLine styles cmd, a shell command such as "$ sq diff @a.t @b.t
-// --data", using pr, the previewed theme. The "$" prompt is in its tag
-// color (orange in most palette themes), so it stands out; the rest recedes
-// behind the example it labels: a quoted query in the string color and
-// handles in the handle color, both faint, and everything else muted.
+// --data", using pr, the previewed theme, so that it recedes behind the
+// example it labels: the "$" prompt in the tag color (orange in most palette
+// themes), a quoted query in the string color and handles in the handle
+// color, all faint, and everything else muted.
 func commandLine(pr *output.Printing, cmd string) string {
-	str := restyle(pr, pr.String, colorz.AttrFaint, colorz.AttrBold)
-	handle := restyle(pr, pr.Handle, colorz.AttrFaint, colorz.AttrBold)
+	prompt := Restyle(pr, pr.Tag, colorz.AttrFaint, colorz.AttrBold)
+	str := Restyle(pr, pr.String, colorz.AttrFaint, colorz.AttrBold)
+	handle := Restyle(pr, pr.Handle, colorz.AttrFaint, colorz.AttrBold)
 
 	var sb strings.Builder
 	for i, word := range splitCommand(cmd) {
@@ -116,7 +117,7 @@ func commandLine(pr *output.Printing, cmd string) string {
 		}
 		switch {
 		case word == "$":
-			sb.WriteString(pr.Tag.Sprint(word))
+			sb.WriteString(prompt(word))
 		case strings.HasPrefix(word, "'"):
 			sb.WriteString(str(word))
 		case strings.HasPrefix(word, "@"):
@@ -128,16 +129,16 @@ func commandLine(pr *output.Printing, cmd string) string {
 	return sb.String()
 }
 
-// Subheading styles s as a subheading in the preview pane, a notch below
-// the pane headers: chrome's header color, without bold.
+// Subheading styles s as a subheading in the preview pane, well below the
+// pane headers: chrome's header color, faint and without bold.
 func Subheading(chrome *output.Printing, s string) string {
-	return restyle(chrome, chrome.Header, 0, colorz.AttrBold)(s)
+	return Restyle(chrome, chrome.Header, colorz.AttrFaint, colorz.AttrBold)(s)
 }
 
-// restyle returns a function that prints with style's spec, with the add
+// Restyle returns a function that prints with style's spec, with the add
 // attributes added and the remove attributes removed. If pr is monochrome,
 // it prints plain text.
-func restyle(pr *output.Printing, style *colorz.Style, add, remove colorz.Attr) func(string) string {
+func Restyle(pr *output.Printing, style *colorz.Style, add, remove colorz.Attr) func(string) string {
 	if pr.IsMonochrome() {
 		return func(s string) string { return s }
 	}

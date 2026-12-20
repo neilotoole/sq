@@ -27,6 +27,10 @@ type Item struct {
 	// Name is shown.
 	Title string
 
+	// Description is the theme's description, shown wrapped at the top of
+	// its preview.
+	Description string
+
 	// Unusable, if non-empty, is why the theme can't be used, such as
 	// "broken". The theme is listed, but can't be chosen or previewed.
 	Unusable string
@@ -51,8 +55,8 @@ type Config struct {
 
 	// Preview returns the body of the preview pane for Items[i]: the theme's
 	// details and sq's output styled with it. The browser draws the pane's
-	// header row, the theme's title. Preview is called at most once per
-	// item.
+	// header row (the theme's title) and the description. Preview is called
+	// at most once per item.
 	Preview func(i int) string
 
 	// Items are the themes to list.
@@ -328,6 +332,11 @@ func (m *model) previewView(width, height int) []string {
 	}
 
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	if it.Unusable == "" && it.Description != "" {
+		// The description is prose: wrap it to the pane, rather than cut it.
+		desc := strings.Split(ansi.Wordwrap(it.Description, width, ""), "\n")
+		lines = append(append(desc, ""), lines...)
+	}
 	if len(lines) > height {
 		lines = lines[:height]
 	}

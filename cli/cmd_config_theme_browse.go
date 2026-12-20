@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/themebrowse"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -75,7 +76,10 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			continue
 		}
 		info, th := themeInfo(loader, e, active)
-		it := themebrowse.Item{Name: info.Name, Title: info.Title, Active: info.Active, User: !info.Builtin}
+		it := themebrowse.Item{
+			Name: info.Name, Title: info.Title, Description: info.Description,
+			Active: info.Active, User: !info.Builtin,
+		}
 		if th == nil {
 			it.Unusable = "broken"
 		}
@@ -102,30 +106,32 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		palette := theme.NewPalette(th, bg, depth)
 
 		var lines []string
-		if info.Description != "" {
-			lines = append(lines, info.Description)
+		// Labels are muted and bold; values are fainter: muted, or for
+		// numbers, paths and URLs their own styles, faint.
+		key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
+		faint := func(st *colorz.Style) func(string) string {
+			return themebrowse.Restyle(pr, st, colorz.AttrFaint, colorz.AttrBold)
 		}
+		value := faint(pr.Muted)
 		label := func(l, v string) {
-			lines = append(lines, pr.Muted.Sprint(fmt.Sprintf("%-13s", l+":"))+v)
+			lines = append(lines, key(fmt.Sprintf("%-11s", l+":"))+"  "+v)
 		}
-		// Labels are muted; values are in the normal text color, with
-		// numbers, paths and URLs in their own styles.
-		source := "built-in"
+		source := value("built-in")
 		if !info.Builtin {
 			path := info.Path
 			if home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
 				path = "~" + path[len(home):]
 			}
-			source = pr.Location.Sprint(path)
+			source = faint(pr.Location)(path)
 			if info.Shadows {
-				source += " (replaces the built-in " + info.Name + ")"
+				source += value(" (replaces the built-in " + info.Name + ")")
 			}
 		}
 		label("Source", source)
-		label("Dark/light", theme.Coverage(info.Coverage).Describe())
-		label("Colors", browseDepth(pr, info.MinDepth, info.FullDepth))
+		label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
+		label("Colors", browseDepth(info.MinDepth, info.FullDepth, faint(pr.Number), value))
 		if info.URL != "" {
-			label("URL", pr.Location.Sprint(info.URL))
+			label("URL", faint(pr.Location)(info.URL))
 		}
 		if bg != termBg {
 			lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
@@ -169,15 +175,14 @@ func detectBackgroundNow(ru *run.Run, o options.Options) {
 }
 
 // browseDepth describes the colors a theme needs, such as "256 (truecolor
-// for full fidelity)", with the numbers in the number style and the rest in
-// the normal text color.
-func browseDepth(pr *output.Printing, minDepth, full string) string {
+// for full fidelity)", printing the numbers with num and the rest with text.
+func browseDepth(minDepth, full string, num, text func(string) string) string {
 	switch {
 	case minDepth == "" || minDepth == "16":
-		return "any"
+		return text("any")
 	case full != "" && full != minDepth:
-		return pr.Number.Sprint(minDepth) + " (" + pr.Number.Sprint(full) + " for full fidelity)"
+		return num(minDepth) + text(" (") + num(full) + text(" for full fidelity)")
 	default:
-		return pr.Number.Sprint(minDepth)
+		return num(minDepth)
 	}
 }

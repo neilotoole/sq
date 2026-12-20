@@ -301,7 +301,9 @@ func TestCommandLine(t *testing.T) {
 	pr.EnableColor(true)
 	got := commandLine(pr, cmdDiff)
 	require.Equal(t, cmdDiff, ansi.Strip(got))
-	require.True(t, strings.HasPrefix(got, pr.Tag.Sprint("$")+" "), "the prompt has the tag color")
+	tagSpec := pr.Tag.Spec()
+	tagSpec.Attrs = (tagSpec.Attrs | colorz.AttrFaint) &^ colorz.AttrBold
+	require.True(t, strings.HasPrefix(got, colorz.NewStyle(tagSpec).Sprint("$")+" "), "the prompt is a faint tag color")
 	require.Contains(t, got, pr.Muted.Sprint("sq")+" "+pr.Muted.Sprint("diff"), "sq and diff are muted")
 	require.Contains(t, got, pr.Muted.Sprint("--data"))
 
@@ -336,16 +338,37 @@ func TestModel_viewDividerStable(t *testing.T) {
 	require.Equal(t, top, col())
 }
 
-// TestSubheading checks that a subheading has the header color, without
-// bold, and is plain when color is off.
+// TestSubheading checks that a subheading has the header color, faint and
+// without bold, and is plain when color is off.
 func TestSubheading(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
 	spec := pr.Header.Spec()
 	require.NotZero(t, spec.Attrs&colorz.AttrBold, "the test needs a bold header style")
-	spec.Attrs &^= colorz.AttrBold
+	spec.Attrs = (spec.Attrs | colorz.AttrFaint) &^ colorz.AttrBold
 	require.Equal(t, colorz.NewStyle(spec).Sprint("EXAMPLES"), Subheading(pr, "EXAMPLES"))
 
 	pr.EnableColor(false)
 	require.Equal(t, "EXAMPLES", Subheading(pr, "EXAMPLES"))
+}
+
+// TestModel_viewDescription checks that a description is wrapped to the
+// preview pane, above the preview, rather than cut.
+func TestModel_viewDescription(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Items[1].Description = "Deep blues with bright accents, after Tokyo at night. Night and Day styles."
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 16})
+
+	var right []string
+	for _, line := range strings.Split(m.content(), "\n") {
+		if _, r, ok := strings.Cut(line, "│"); ok {
+			right = append(right, strings.TrimSpace(r))
+		}
+		require.LessOrEqual(t, ansi.StringWidth(line), 60, line)
+	}
+	text := strings.Join(right, " ")
+	require.Contains(t, text, "Deep blues with bright accents, after Tokyo at night. Night and Day styles.")
+	require.NotContains(t, text, "…", "not cut")
+	require.Contains(t, right, "preview of default")
 }
