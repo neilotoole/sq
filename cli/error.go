@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
@@ -83,21 +82,22 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		// Else we don't have an error writer, so we fall through
 	}
 
-	// If we get this far, something went badly wrong in bootstrap
-	// (probably the config is corrupt).
-	// At this point, we could just print err to os.Stderr and be done.
-	// However, our philosophy is to always provide the ability
-	// to output errors in json if possible. So, even though cobra
-	// may not have initialized and our own config may be borked, we
-	// will still try to determine if the user wants the error
-	// in json, specified via flags (by directly using the pflag
-	// package) or via sq config's default output format.
-
+	// Argument validation and bootstrap can fail before writer setup.
+	// Honor the same error format as newWriters, independently of stdout.
 	opts := options.Options{}
 	if ru != nil && ru.Config != nil && ru.Config.Options != nil {
 		opts = ru.Config.Options
 	} else if ru != nil && ru.OptionsRegistry != nil {
 		opts, _ = ru.OptionsRegistry.Process(opts)
+	}
+
+	if cmd != nil {
+		// Ignore unrelated options, which may themselves have caused the error.
+		reg := &options.Registry{}
+		reg.Add(OptErrorFormat, OptMonochrome, OptVerbose, OptCompact)
+		if flags, flagErr := getOptionsFromFlags(cmd.Flags(), reg); flagErr == nil {
+			opts = options.Merge(opts, flags)
+		}
 	}
 
 	// getPrinting requires a cleanup.Cleanup, so we get or create one.
@@ -134,8 +134,7 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		log.Error("Cleanup failed", lga.Err, cleanErr)
 	}
 
-	if bootstrapIsFormatJSON(ru) {
-		// The user wants JSON, either via defaults or flags.
+	if OptErrorFormat.Get(opts) == format.JSON {
 		jw := jsonw.NewErrorWriter(log, errOut, pr)
 		jw.Error(err, humanErr)
 		return
@@ -166,43 +165,6 @@ func commandErrorForLog(cmd *cobra.Command, err error) error {
 		return nil
 	}
 	return err
-}
-
-// bootstrapIsFormatJSON is a last-gasp attempt to check if the user
-// supplied --json=true on the command line, to determine if a
-// bootstrap error (hopefully rare) should be output in JSON.
-func bootstrapIsFormatJSON(ru *run.Run) bool {
-	// If no Run, assume false
-	if ru == nil {
-		return false
-	}
-
-	defaultFormat := format.Text
-	if ru.Config != nil {
-		defaultFormat = OptFormat.Get(ru.Config.Options)
-	}
-
-	// If args were provided, create a new flag set and check
-	// for the --json flag.
-	if len(ru.Args) > 0 {
-		flagSet := pflag.NewFlagSet("bootstrap", pflag.ContinueOnError)
-
-		jsonFlag := flagSet.BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
-		err := flagSet.Parse(ru.Args)
-		if err != nil {
-			return false
-		}
-
-		// No --json flag, return true if the config file default is JSON
-		if jsonFlag == nil {
-			return defaultFormat == format.JSON
-		}
-
-		return *jsonFlag
-	}
-
-	// No args, return true if the config file default is JSON
-	return defaultFormat == format.JSON
 }
 
 func panicOn(err error) {

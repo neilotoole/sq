@@ -1,8 +1,6 @@
-List data sources for active group. If GROUP is specified, list for only that group.
-If --group is set, list groups instead of sources.
-
-The source list includes all descendants of the group: direct children, and also
-any further descendants.
+List data sources in the active group and all its descendants.
+Use --group to list the group tree starting at the root.
+Supply GROUP to start either listing at a specific group.
 
 Usage:
   sq ls [GROUP]
@@ -27,14 +25,15 @@ Examples:
   $ sq ls -g prod
 
 Flags:
-  -t, --text[=true|false]        Output text
-  -h, --header[=true|false]      Print header row (default true)
-  -H, --no-header[=true|false]   Don't print header row
-  -j, --json[=true|false]        Output JSON
-  -c, --compact[=true|false]     Compact instead of pretty-printed output
-  -y, --yaml[=true|false]        Output YAML
-  -g, --group[=true|false]       List groups instead of sources
-      --help[=true|false]        help for ls
+  -t, --text[=true|false]         Output text
+  -h, --header[=true|false]       Print header row (default true)
+  -H, --no-header[=true|false]    Don't print header row
+  -j, --json[=true|false]         Output JSON
+  -c, --compact[=true|false]      Compact instead of pretty-printed output
+  -y, --yaml[=true|false]         Output YAML
+  -g, --group[=true|false]        List groups instead of sources
+      --jsonschema[=true|false]   Print the JSON Schema to stdout without running the command
+      --help[=true|false]         help for ls
 
 Global Flags:
       --config string              Load config from here

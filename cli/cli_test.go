@@ -71,6 +71,7 @@ func TestExecute_FlagArgBootstrap(t *testing.T) {
 		return stdout.String()
 	}
 	exec(t, "--config", cfgDir, "config", "set", "format", "json")
+	exec(t, "--config", cfgDir, "config", "set", "error.format", "json")
 
 	for _, value := range []string{"--config", "--help", "--debug.pprof", "--log=true"} {
 		t.Run(value, func(t *testing.T) {

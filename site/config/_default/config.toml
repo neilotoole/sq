@@ -96,8 +96,8 @@ max = ""
 source = "assets"
 target = "assets"
 [[module.mounts]]
-source = "static"
-target = "static"
+source = "../jsonschema/cmd"
+target = "assets/jsonschema/cmd"
 [[module.mounts]]
 source = "layouts"
 target = "layouts"

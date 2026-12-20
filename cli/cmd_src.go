@@ -5,9 +5,10 @@ import (
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
-func newSrcCommand() *cobra.Command {
+func newSrcCommand(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:  "src [@HANDLE]",
 		RunE: execSrc,
@@ -16,7 +17,7 @@ func newSrcCommand() *cobra.Command {
 
   # Set @my1 as active data source
   $ sq src @my1`,
-		Args:              cobra.MaximumNArgs(1),
+		Args:              cobra.MatchAll(cobra.MaximumNArgs(1), validateSourceArg),
 		ValidArgsFunction: completeHandle(1, false),
 		Short:             "Get or set active data source",
 		Long: `Get or set active data source. If no argument provided, get the active data
@@ -28,7 +29,15 @@ source. Otherwise, set @HANDLE as the active data source.`,
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 
+	schemas.add(cmd, srcContracts, nil)
 	return cmd
+}
+
+func validateSourceArg(_ *cobra.Command, args []string) error {
+	if len(args) == 0 || args[0] == "" {
+		return nil
+	}
+	return source.ValidHandle(args[0])
 }
 
 func execSrc(cmd *cobra.Command, args []string) error {
@@ -39,10 +48,6 @@ func execSrc(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		// Get the active data source.
 		src := cfg.Collection.Active()
-		if src == nil {
-			return nil
-		}
-
 		return ru.Writers.Source.Source(cfg.Collection, src)
 	}
 

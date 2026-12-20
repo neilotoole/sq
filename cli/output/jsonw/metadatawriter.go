@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -28,7 +29,7 @@ func (w *mdWriter) DriverMetadata(md []driver.Metadata) error {
 
 // TableMetadata implements output.MetadataWriter.
 func (w *mdWriter) TableMetadata(md *metadata.Table) error {
-	return writeJSON(w.out, w.pr, md)
+	return writeJSON(w.out, w.pr, commonw.TableWithColumns(md))
 }
 
 // SourceMetadata implements output.MetadataWriter.
@@ -39,6 +40,7 @@ func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 	}
 
 	if showSchema {
+		md2.Tables = commonw.TablesForOutput(md2.Tables)
 		return writeJSON(w.out, w.pr, &md2)
 	}
 
@@ -55,52 +57,41 @@ func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 
 // DBProperties implements output.MetadataWriter.
 func (w *mdWriter) DBProperties(props map[string]any) error {
-	if len(props) == 0 {
-		return nil
+	if props == nil {
+		props = map[string]any{}
 	}
 	return writeJSON(w.out, w.pr, props)
 }
 
+// CatalogEntry is one element of the JSON catalog listing.
+type CatalogEntry struct {
+	// Name is the database catalog name.
+	Name string `json:"catalog"`
+	// Active is true for the current catalog and omitted for all others.
+	Active bool `json:"active,omitempty"`
+}
+
 // Catalogs implements output.MetadataWriter.
 func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
-	if len(catalogs) == 0 {
-		return nil
-	}
-	type cat struct { //nolint:govet // field alignment
-		Name   string `json:"catalog"`
-		Active *bool  `json:"active,omitempty"`
-	}
-
-	cats := make([]cat, len(catalogs))
+	cats := make([]CatalogEntry, len(catalogs))
 	for i, c := range catalogs {
-		cats[i] = cat{Name: c}
-		if c == currentCatalog {
-			cats[i].Active = new(true)
-		}
+		cats[i] = CatalogEntry{Name: c, Active: c == currentCatalog}
 	}
 	return writeJSON(w.out, w.pr, cats)
 }
 
+// SchemaEntry is one element of the JSON schema listing.
+type SchemaEntry struct {
+	metadata.Schema
+	// Active is true for the current schema and omitted for all others.
+	Active bool `json:"active,omitempty"`
+}
+
 // Schemata implements output.MetadataWriter.
 func (w *mdWriter) Schemata(currentSchema string, schemas []*metadata.Schema) error {
-	if len(schemas) == 0 {
-		return nil
-	}
-
-	// We wrap each schema in a struct that has an "active" field,
-	// because we need to show the current schema in the output.
-	type wrapper struct { //nolint:govet // field alignment
-		metadata.Schema `json:",inline"`
-		Active          *bool `json:"active,omitempty"`
-	}
-
-	a := make([]*wrapper, len(schemas))
+	entries := make([]SchemaEntry, len(schemas))
 	for i, s := range schemas {
-		a[i] = &wrapper{Schema: *s}
-		if s.Name == currentSchema {
-			a[i].Active = new(true)
-		}
+		entries[i] = SchemaEntry{Schema: *s, Active: s.Name == currentSchema}
 	}
-
-	return writeJSON(w.out, w.pr, a)
+	return writeJSON(w.out, w.pr, entries)
 }

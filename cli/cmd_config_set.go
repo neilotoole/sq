@@ -167,8 +167,14 @@ func completeConfigSet(cmd *cobra.Command, args []string, toComplete string) ([]
 // helpConfigSet is a custom help function for "sq config set KEY".
 func helpConfigSet(cmd *cobra.Command, arr []string) {
 	hlp := cmd.Parent().HelpFunc()
+	// Cobra's Help method passes no arguments and can run before the target
+	// command has a context. Only option-specific help needs the registry.
+	if len(arr) < 4 {
+		hlp(cmd, arr)
+		return
+	}
 	ru := run.FromContext(cmd.Context())
-	if ru == nil || ru.OptionsRegistry == nil || len(arr) < 4 {
+	if ru == nil || ru.OptionsRegistry == nil {
 		hlp(cmd, arr)
 		return
 	}

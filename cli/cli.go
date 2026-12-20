@@ -55,15 +55,25 @@ const (
 	msgEmptyQueryString = "query string is empty"
 )
 
-// Execute builds a Run using ctx and default settings and executes args.
+// Execute handles schema requests before bootstrapping the command's Run.
 func Execute(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args []string) error {
+	if handled, err := tryDiscovery(stdout, stderr, args); handled {
+		return err
+	}
 	ru := &run.Run{Stdin: stdin, Stdout: stdout, Stderr: stderr}
 	return execute(ctx, ru, args, true)
 }
 
-// ExecuteWith invokes the cobra CLI framework with an initialized run.
-// This function always closes ru.
+// ExecuteWith invokes the cobra CLI framework, ultimately
+// resulting in a command being executed. This function always closes ru.
 func ExecuteWith(ctx context.Context, ru *run.Run, args []string) error {
+	if handled, err := tryDiscovery(ru.Stdout, ru.Stderr, args); handled {
+		lg.WarnIfCloseError(lg.FromContext(ctx), "Problem closing run", ru)
+		if ru.LogCloser != nil {
+			_ = ru.LogCloser()
+		}
+		return err
+	}
 	return execute(ctx, ru, args, false)
 }
 
@@ -87,7 +97,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 		PrintError(ctx, ru, err)
 	}()
 
-	rootCmd := newCommandTree(ru)
+	rootCmd, _ := newCommandTree(ru)
 	rawArgs := args
 	completion := len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd)
 	routingArgs := args
@@ -168,7 +178,12 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	rootCmd.SetContext(ctx)
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
-	err = rootCmd.ExecuteContext(ctx)
+	cmd, err := rootCmd.ExecuteContextC(ctx)
+	if err != nil && ru.Cmd == nil {
+		// Cobra validates arguments before PreRunE. Keep the parsed flags
+		// for PrintError even when the command never reached that hook.
+		ru.Cmd = cmd
+	}
 	if outErr := outWriteErr(ru, rootCmd); outErr != nil {
 		switch {
 		case err == nil:
@@ -212,8 +227,8 @@ func prepareArgs(root *cobra.Command, args []string) ([]string, *cobra.Command, 
 var cobraMu sync.Mutex
 
 // newCommandTree builds sq's command tree, returning
-// the root cobra command.
-func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
+// the root Cobra command and its command metadata.
+func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegistry) {
 	cobraMu.Lock()
 	defer cobraMu.Unlock()
 
@@ -238,7 +253,8 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	rootCmd.Flags().SortFlags = false
 	rootCmd.PersistentFlags().SortFlags = false
 
-	helpCmd := addCmd(ru, rootCmd, newHelpCmd())
+	registry = make(commandRegistry)
+	helpCmd := addCmd(ru, rootCmd, newHelpCmd(registry))
 	rootCmd.SetHelpCommand(helpCmd)
 
 	// From the end user's perspective, slqCmd is *effectively* the
@@ -251,14 +267,14 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 
 	addCmd(ru, rootCmd, slqCmd)
 
-	addCmd(ru, rootCmd, newSrcAddCmd())
-	addCmd(ru, rootCmd, newSrcCommand())
-	addCmd(ru, rootCmd, newGroupCommand())
-	addCmd(ru, rootCmd, newListCmd())
-	addCmd(ru, rootCmd, newMoveCmd())
-	addCmd(ru, rootCmd, newRemoveCmd())
+	addCmd(ru, rootCmd, newSrcAddCmd(registry))
+	addCmd(ru, rootCmd, newSrcCommand(registry))
+	addCmd(ru, rootCmd, newGroupCommand(registry))
+	addCmd(ru, rootCmd, newListCmd(registry))
+	addCmd(ru, rootCmd, newMoveCmd(registry))
+	addCmd(ru, rootCmd, newRemoveCmd(registry))
 
-	addCmd(ru, rootCmd, newInspectCmd())
+	addCmd(ru, rootCmd, newInspectCmd(registry))
 	addCmd(ru, rootCmd, newPingCmd())
 	addCmd(ru, rootCmd, newSQLCmd())
 	addCmd(ru, rootCmd, newScratchCmd())
@@ -280,13 +296,13 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, rootCmd, newDiffCmd())
 
 	driverCmd := addCmd(ru, rootCmd, newDriverCmd())
-	addCmd(ru, driverCmd, newDriverListCmd())
+	addCmd(ru, driverCmd, newDriverListCmd(registry))
 
 	configCmd := addCmd(ru, rootCmd, newConfigCmd())
 	addCmd(ru, configCmd, newConfigListCmd())
 	addCmd(ru, configCmd, newConfigGetCmd())
 	addCmd(ru, configCmd, newConfigSetCmd())
-	addCmd(ru, configCmd, newConfigLocationCmd())
+	addCmd(ru, configCmd, newConfigLocationCmd(registry))
 	addCmd(ru, configCmd, newConfigEditCmd())
 	addCmd(ru, configCmd, newConfigExportCmd())
 	configKeyringCmd := addCmd(ru, configCmd, newConfigKeyringCmd())
@@ -299,15 +315,18 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	addCmd(ru, configKeyringCmd, newConfigKeyringMigrateCmd())
 
 	cacheCmd := addCmd(ru, rootCmd, newCacheCmd())
-	addCmd(ru, cacheCmd, newCacheLocationCmd())
-	addCmd(ru, cacheCmd, newCacheStatCmd())
+	addCmd(ru, cacheCmd, newCacheLocationCmd(registry))
+	addCmd(ru, cacheCmd, newCacheStatCmd(registry))
 	addCmd(ru, cacheCmd, newCacheEnableCmd())
 	addCmd(ru, cacheCmd, newCacheDisableCmd())
 	addCmd(ru, cacheCmd, newCacheClearCmd())
 	addCmd(ru, cacheCmd, newCacheTreeCmd())
 
+	schemaCmd := addCmd(ru, rootCmd, newJSONSchemaCmd())
+	addCmd(ru, schemaCmd, newJSONSchemaErrorCmd(registry))
+
 	// addCmd(ru, rootCmd, newCompletionCmd())
-	addCmd(ru, rootCmd, newVersionCmd())
+	addCmd(ru, rootCmd, newVersionCmd(registry))
 	addCmd(ru, rootCmd, newManCmd())
 
 	xCmd := addCmd(ru, rootCmd, newXCmd())
@@ -321,7 +340,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command) {
 	// invoke, as in "sq --config X completion bash".
 	rootCmd.InitDefaultCompletionCmd()
 
-	return rootCmd
+	return rootCmd, registry
 }
 
 // completionArgs routes a completion request and clears SLQ binding values.

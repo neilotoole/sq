@@ -7,10 +7,6 @@ name: Site Publish to Netlify
 on:
   workflow_call:
     inputs:
-      ref:
-        description: Git ref to checkout (branch, tag, or SHA)
-        required: true
-        type: string
       deploy_message:
         description: Message shown in the Netlify deploy log
         required: true
@@ -40,7 +36,19 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
 
       # sq.io/install.sh redirects to the install.sh attached to the latest
       # release (site/static/_redirects). If that asset is missing, publishing
@@ -78,13 +86,48 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: make ci
 
-      - name: Publish site/public to Netlify (production)
+      - name: Pin the development collection
+        id: schema
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "$REF" in
+            refs/heads/master)
+              release=""
+              dev=$(git rev-parse HEAD)
+              ;;
+            refs/tags/v*)
+              release="${REF#refs/tags/}"
+              git fetch --no-tags --filter=blob:none origin +refs/heads/master:refs/remotes/origin/master
+              dev=$(git rev-parse --verify 'refs/remotes/origin/master^{commit}')
+              ;;
+            *) exit 1 ;;
+          esac
+          echo "dev=$dev" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - name: Build jsonschemer
+        run: make jsonschemer
+
+      - name: Verify schema history, assemble and publish site/public
         working-directory: site
         env:
+          GH_TOKEN: ${{ github.token }}
+          DEV: ${{ steps.schema.outputs.dev }}
+          RELEASE: ${{ steps.schema.outputs.release }}
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
-        run: ./scripts/netlify-deploy-prod.sh "${{ inputs.deploy_message }}"
+          MESSAGE: ${{ inputs.deploy_message }}
+        run: ./scripts/netlify-deploy-prod.sh "$MESSAGE"
 
       - name: Post-deploy smoke (sq.io)
         working-directory: site
         run: ./scripts/smoke-production.sh https://sq.io
+
+      - name: Check deployed JSON Schemas and aliases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEV: ${{ steps.schema.outputs.dev }}
+          RELEASE: ${{ steps.schema.outputs.release }}
+        run: dist/jsonschemer site verify --release "$RELEASE" --dev-ref "$DEV"

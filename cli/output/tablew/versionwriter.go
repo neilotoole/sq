@@ -48,18 +48,17 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 
 	fmt.Fprintf(w.out, "sq %s\n", bi.Version)
 
-	w.pr.Faint.Fprintf(w.out, "Version:         %s\n", bi.Version)
+	w.pr.Faint.Fprintf(w.out, "Version:               %s\n", bi.Version)
 
 	if bi.Commit != "" {
-		w.pr.Faint.Fprintf(w.out, "Commit:          #%s\n", bi.Commit)
+		w.pr.Faint.Fprintf(w.out, "Commit:                #%s\n", bi.Commit)
 	}
 
 	if !bi.Timestamp.IsZero() {
-		w.pr.Faint.Fprintf(w.out, "Timestamp:       %s\n", w.pr.FormatDatetime(bi.Timestamp))
+		w.pr.Faint.Fprintf(w.out, "Timestamp:             %s\n", w.pr.FormatDatetime(bi.Timestamp))
 	}
 
-	// latestVersion = ""
-	w.pr.Faint.Fprint(w.out, "Latest version:  ")
+	w.pr.Faint.Fprint(w.out, "Latest version:        ")
 	if latestVersion == "" {
 		w.pr.Error.Fprintf(w.out, "unknown\n")
 	} else {
@@ -70,7 +69,10 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 		}
 	}
 
-	w.pr.Faint.Fprintf(w.out, "Host:            %s %s | %s %s | %s %s\n",
+	w.pr.Faint.Fprintf(w.out, "JSON Schema revision:  %s\n", bi.JSONSchema.Revision)
+	w.pr.Faint.Fprintf(w.out, "JSON Schema catalog:   %s\n", bi.JSONSchema.Catalog)
+
+	w.pr.Faint.Fprintf(w.out, "Host:                  %s %s | %s %s | %s %s\n",
 		hi.Platform, hi.Arch, hi.Kernel, hi.KernelVersion, hi.Variant, hi.VariantVersion)
 
 	// Follow GNU standards (mostly)
@@ -80,10 +82,10 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 		copyrightYear = time.Now().Year()
 	}
 
-	notice := fmt.Sprintf(`MIT License:     https://opensource.org/license/mit
-Website:         https://sq.io
-Source code:     https://github.com/neilotoole/sq
-Notice:          Copyright (c) %d The sq authors`, copyrightYear)
+	notice := fmt.Sprintf(`MIT License:           https://opensource.org/license/mit
+Website:               https://sq.io
+Source code:           https://github.com/neilotoole/sq
+Notice:                Copyright (c) %d The sq authors`, copyrightYear)
 	w.pr.Faint.Fprintln(w.out, notice)
 
 	return nil

@@ -83,7 +83,7 @@ flowchart TD
 
 On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
 `site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
-exceptions are files that tests or lint read: anything under a `testdata/` directory, including the
+exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
 published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
 which `lint` checks with ShellCheck. Docs-only PRs still get Format, which runs on every Markdown,
 Go, JSON, YAML, TOML, SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
@@ -133,11 +133,13 @@ The nightly DB runs skip Monday, because the weekly run is a superset of them.
 
 ```mermaid
 flowchart LR
-  tag["push tag v*"] --> lint & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
+  tag["push tag v*"] --> lint & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & rv[release-verify]
+  lint & rv --> dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
   lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
   publish --> prov[release-provenance]
+  publish --> verify-schema-asset
   docker --> hub[docker-publish-hub]
   docker --> tidg[test-install-docker-ghcr]
   hub --> tidh[test-install-docker-hub]
@@ -180,6 +182,9 @@ in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a re
 against a branch it skips every job.
 
 ## Main Pipeline
+
+The lint job checks the generated JSON Schemas and tests the separate `jsonschemer`
+module. See [JSON Schemas](./JSONSCHEMA.md) for the driver acceptance tests.
 
 [`main.yml`](../.github/workflows/main.yml) is the core Go workflow. `FULL_RUN` is true on
 schedule, on `v*` tags and on dispatch; otherwise `test-nix` and `test-race` pass `-short`, which
@@ -485,6 +490,15 @@ CI doesn't run `sq` on older macOS (see [`scripts/compat/`](../scripts/compat/RE
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`         | `AUR_PRIVATE_KEY`                                                           |
 | `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish*` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
 
+### JSON Schema release checks
+
+On a tag, `release-verify` checks the candidate against upstream release history before
+the full database matrix runs. Publication repeats verification and rebuilds
+`dist-jsonschema/sq-jsonschema.tar`. GoReleaser includes it in the release and in
+`checksums.txt`. The separate `verify-schema-asset` job downloads the published archive
+and verifies its size and checksum. Retry that job independently for a transient
+download failure.
+
 ### Signed release files
 
 `checksums.txt` lists every archive and package GoReleaser uploads to the GitHub release, so
@@ -519,9 +533,9 @@ gh release download "v$v" --repo neilotoole/sq --pattern checksums.txt \
 
 ### Docker images
 
-On a release tag such as `v0.57.0`, `docker-publish` and `docker-publish-full` build two multi-platform
+On a release tag such as `v0.58.0`, `docker-publish` and `docker-publish-full` build two multi-platform
 indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.
-The slim variant uses `v0.57.0` and `latest`. The full variant uses `v0.57.0-full`
+The slim variant uses `v0.58.0` and `latest`. The full variant uses `v0.58.0-full`
 and `full`. Each release leg signs the index with keyless cosign, attests SLSA build
 provenance against the index, and scans each platform digest with Syft. It attests
 each platform's SPDX SBOM to that platform digest. `docker-publish-hub` mirrors
@@ -778,6 +792,11 @@ Set the `SLQ_CORPUS_PR_TOKEN` Actions secret to a fine-grained personal access t
 lets the workflow open the PR and lets the usual PR checks start automatically.
 
 ## Site CI
+
+Changes under `jsonschema/` also trigger Site CI. A preview stages the checkout's
+collection. Production assembles published revisions from the release tags and reads
+development schemas from `origin/master`. Site Links (nightly) checks the live
+schemas, aliases and revision inventory with `jsonschemer site verify --nightly`.
 
 The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
 on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the site's shell scripts.
