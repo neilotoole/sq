@@ -59,13 +59,21 @@ theme applied.
 | ------------ | -------------------------------------------------------------------------------------------- |
 | `default`    | `sq`'s standard colors, in your terminal's own palette, on any background                    |
 | `contrast`   | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
-| `solarized`  | Solarized Dark, and Solarized Light on light backgrounds                                     |
-| `gruvbox`    | gruvbox dark and light                                                                       |
-| `catppuccin` | Catppuccin Mocha, and Latte on light backgrounds                                             |
-| `tokyonight` | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
-| `github`     | GitHub's dark and light syntax colors                                                        |
-| `darcula`    | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
-| `nord`       | Nord. Designed for dark backgrounds only                                                     |
+| `solarized`  | [Solarized][solarized] Dark, and Solarized Light on light backgrounds                        |
+| `gruvbox`    | [gruvbox][gruvbox] dark and light                                                            |
+| `catppuccin` | [Catppuccin][catppuccin] Mocha, and Latte on light backgrounds                               |
+| `tokyonight` | [Tokyo Night][tokyonight], and Tokyo Night Day on light backgrounds                          |
+| `github`     | [GitHub][github]'s dark and light syntax colors                                              |
+| `darcula`    | [JetBrains Darcula][darcula], and IntelliJ Light on light backgrounds                        |
+| `nord`       | [Nord][nord]. Designed for dark backgrounds only                                             |
+
+[solarized]: https://ethanschoonover.com/solarized/
+[gruvbox]: https://github.com/morhetz/gruvbox
+[catppuccin]: https://catppuccin.com/palette/
+[tokyonight]: https://github.com/folke/tokyonight.nvim
+[github]: https://primer.style/foundations/color
+[darcula]: https://www.jetbrains.com/help/idea/user-interface-themes.html
+[nord]: https://www.nordtheme.com
 
 The `COLORS` column shows the kind of colors a theme uses. `palette` themes, `default` and
 `contrast`, use your terminal's 16 named colors (such as `blue`), so they follow your terminal's
