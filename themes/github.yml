@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=./theme.schema.json
 # GitHub colors, from primer/primitives, Copyright (c) 2018 GitHub Inc. MIT License.
 title: GitHub
-description: "GitHub's syntax colors: GitHub Dark, with GitHub Light on light backgrounds."
+description: "GitHub's code colors. GitHub Dark and GitHub Light."
 url: https://primer.style/foundations/color
 
 dark:

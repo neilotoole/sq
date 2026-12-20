@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=./theme.schema.json
 # Darcula and IntelliJ Light colors, from JetBrains/intellij-community. Apache License 2.0.
 title: Darcula
-description: "JetBrains Darcula, with IntelliJ Light on light backgrounds, as JetBrains IDEs pair them."
+description: "The JetBrains IDE colors. Darcula, with IntelliJ Light for light backgrounds."
 url: https://www.jetbrains.com/help/idea/user-interface-themes.html
 
 dark:

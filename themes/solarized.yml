@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=./theme.schema.json
 # Solarized colors, Copyright (c) 2011 Ethan Schoonover. MIT License.
 title: Solarized
-description: "By Ethan Schoonover: Solarized Dark, with Solarized Light on light backgrounds."
+description: "Precise, low-contrast colors with a fixed set of accents. By Ethan Schoonover."
 url: https://ethanschoonover.com/solarized/
 
 dark:

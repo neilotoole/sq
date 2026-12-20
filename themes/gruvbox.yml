@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=./theme.schema.json
 # Gruvbox colors, Copyright (c) Pavel Pertsev. MIT/X11 License.
 title: Gruvbox
-description: "By Pavel Pertsev: gruvbox dark, with gruvbox light on light backgrounds."
+description: "Warm, earthy retro colors. Gruvbox dark and light. By Pavel Pertsev."
 url: https://github.com/morhetz/gruvbox
 
 dark:

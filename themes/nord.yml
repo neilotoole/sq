@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=./theme.schema.json
 # Nord colors, from nordtheme/nord. Apache License 2.0.
 title: Nord
-description: "By Arctic Ice Studio. Designed for dark backgrounds only."
+description: "Cool, muted arctic blues. By Arctic Ice Studio."
 url: https://www.nordtheme.com
 
 dark:
