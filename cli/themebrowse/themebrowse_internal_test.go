@@ -133,7 +133,7 @@ func TestModel_view(t *testing.T) {
 func TestModel_viewScrolls(t *testing.T) {
 	cfg, _ := testConfig(t)
 	m := newModel(cfg)
-	// Two list rows: the box takes the help line and two border rows.
+	// Three list rows: the screen less the blank top row and the help line.
 	m.Update(tea.WindowSizeMsg{Width: 70, Height: 5})
 
 	send(m, "G")
@@ -203,7 +203,7 @@ func TestModel_viewColors(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 70, Height: 8})
 
 	v := m.content()
-	require.Contains(t, v, cfg.Pr.Muted.Sprint("│"))
+	require.NotContains(t, v, "│", "no borders")
 	require.Contains(t, v, "\x1b[1menter\x1b[22m")
 	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
 	for i, line := range strings.Split(v, "\n") {

@@ -163,56 +163,45 @@ func (m *model) View() tea.View {
 	return v
 }
 
-// content returns the screen content.
+// gap is the number of columns between the list and the preview.
+const gap = 6
+
+// content returns the screen content: a blank row, the list and the preview
+// side by side, and the help line.
 func (m *model) content() string {
 	if len(m.cfg.Items) == 0 {
 		return "No themes.\n"
 	}
 
 	help := m.helpLine()
-	// Rows inside the boxes: the screen less the help line and the two
-	// border rows.
-	inner := max(m.height-1-2, 1)
+	height := max(m.height-2, 1)
 
-	list := m.listView(inner)
+	list := m.listView(height)
 	listWidth := 0
 	for _, line := range list {
 		listWidth = max(listWidth, ansi.StringWidth(line))
 	}
-	listBox := m.box(list, listWidth, inner)
 
-	// Preview width: what's left of the screen after the list box, less the
-	// preview box's borders and padding.
-	avail := m.width - (listWidth + 4) - 4
-	if avail < 10 {
-		return strings.Join(listBox, "\n") + "\n" + help
+	avail := m.width - listWidth - gap
+	var preview []string
+	if avail >= 10 {
+		preview = m.previewView(avail, height)
 	}
-	previewBox := m.box(m.previewView(avail, inner), avail, inner)
 
 	var sb strings.Builder
-	for i := range listBox {
-		sb.WriteString(listBox[i] + previewBox[i] + "\n")
+	sb.WriteString("\n")
+	for i := range height {
+		var line string
+		if i < len(list) {
+			line = list[i]
+		}
+		if i < len(preview) {
+			pad := strings.Repeat(" ", listWidth-ansi.StringWidth(line)+gap)
+			line += pad + preview[i]
+		}
+		sb.WriteString(line + "\n")
 	}
 	return sb.String() + help
-}
-
-// box draws a rounded border around lines, padded to width columns and
-// height rows. The border uses the muted style, so it recedes behind the
-// content.
-func (m *model) box(lines []string, width, height int) []string {
-	border := m.cfg.Pr.Muted
-	edge := strings.Repeat("─", width+2)
-	out := make([]string, 0, height+2)
-	out = append(out, border.Sprint("╭"+edge+"╮"))
-	for i := range height {
-		line := ""
-		if i < len(lines) {
-			line = lines[i]
-		}
-		pad := strings.Repeat(" ", max(width-ansi.StringWidth(line), 0))
-		out = append(out, border.Sprint("│")+" "+line+pad+" "+border.Sprint("│"))
-	}
-	return append(out, border.Sprint("╰"+edge+"╯"))
 }
 
 // listView returns the rows of the list of themes, scrolled so that the
