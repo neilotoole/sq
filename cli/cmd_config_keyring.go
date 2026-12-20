@@ -67,5 +67,5 @@ func readKeyringValueArg(cmd *cobra.Command, args []string) ([]byte, error) {
 		return nil, errz.New("must provide VALUE argument or --password flag")
 	}
 	ru := run.FromContext(cmd.Context())
-	return readPassword(cmd.Context(), ru.Stdin, ru.Out, ru.Writers.PrOut)
+	return readPassword(cmd.Context(), ru)
 }

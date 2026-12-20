@@ -353,6 +353,45 @@ func TestJSONSchemaFlagWriteError(t *testing.T) {
 	}
 }
 
+func TestJSONSchemaFlagPosition(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
+	dir := t.TempDir()
+	t.Setenv(config.EnvarConfig, dir)
+	for _, args := range []string{
+		"--jsonschema driver ls",
+		"--jsonschema inspect",
+		"driver --jsonschema ls",
+		"--jsonschema=true driver ls",
+		"--jsonschema=true inspect",
+		"driver --jsonschema=true ls",
+		"--config driver --jsonschema driver ls",
+		"--jsonschema=false rm @src",
+	} {
+		t.Run(args, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args))
+			require.ErrorContains(t, err, "after the full command path")
+			require.Empty(t, out.String())
+			require.True(t, json.Valid(stderr.Bytes()), stderr.String())
+		})
+	}
+
+	// Both forms of a global flag value must be ignored for placement.
+	for _, args := range []string{
+		"--config --jsonschema driver ls --jsonschema",
+		"driver --config=--jsonschema ls --jsonschema=true",
+		"--config driver driver -M ls --jsonschema",
+	} {
+		var out, stderr bytes.Buffer
+		require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)))
+		requireSchemaFile(t, "driver/driver-ls", out.Bytes())
+		require.Empty(t, stderr.String())
+	}
+	files, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, files)
+}
+
 func TestJSONSchemaFlagParsing(t *testing.T) {
 	tr := testrun.New(t.Context(), t, nil).Hush()
 	require.NoError(t, tr.Exec("driver", "ls", "--jsonschema=false", "-j"))

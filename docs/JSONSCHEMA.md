@@ -11,10 +11,17 @@ introduces a mode, as in `inspect/inspect--table.schema.json`. The group trees r
 by `sq group`, `sq ls --group` and a group rename with `sq mv` use a local recursive
 reference so each schema works offline.
 
+The first collection, `rev1`, ships with v0.57.0. Source option types assume valid
+configuration. When a user edits `sq.yml` by hand, `sq` can preserve a value such as
+`conn.max-open: null` or `conn.max-open: nonsense` so the user can inspect and repair it.
+A command that prints the saved options can then succeed even if its JSON fails validation.
+Saving the configuration drops null options and rejects invalid values.
+
 [`error.schema.json`](../jsonschema/error.schema.json) describes structured errors
 written to stderr. Run `sq jsonschema error -M` to print it offline. Use
-`--error.format=json` to request JSON diagnostics. An invalid flag or another early
-failure can still produce text. Some commands report individual failures inline.
+`--error.format=json` to request JSON diagnostics, including argument validation
+errors. A failure before flag parsing completes can still produce text. Some commands
+report individual failures inline.
 
 ## Discovering commands
 
@@ -57,7 +64,9 @@ the active source. Flags such as `--overview` apply only to the source mode.
 
 ## Previewing JSON output
 
-Append `--jsonschema` to a supported command to print the schema for its JSON output.
+Place `--jsonschema` after the full command path to print the schema for its JSON
+output. For example, use `sq driver ls --jsonschema`. The flag can appear before or
+after positional arguments.
 
 ```sh
 sq inspect @sakila/pg --overview --jsonschema

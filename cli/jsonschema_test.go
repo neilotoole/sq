@@ -46,6 +46,11 @@ func TestJSONSchema(t *testing.T) {
 	t.Run("error", func(t *testing.T) {
 		t.Setenv(config.EnvarConfig, t.TempDir())
 		for _, args := range [][]string{
+			{"add"},
+			{"src", "bad"},
+			{"group", "@bad"},
+			{"ls", "@bad"},
+			{"rm", "@bad!"},
 			{"inspect", "@missing"},
 			{"inspect", "@missing", "--verbose"},
 			{".actor | )"},
@@ -89,6 +94,9 @@ func TestJSONSchema(t *testing.T) {
 				}
 			})
 		}
+	})
+	t.Run("source-options", func(t *testing.T) {
+		testSourceOptions(t, v)
 	})
 	t.Run("source-management", func(t *testing.T) {
 		tr := testrun.New(t.Context(), t, nil).Hush()
@@ -221,6 +229,70 @@ func checkZeroColumns(t *testing.T, v outputValidator) {
 		}
 		require.Contains(t, doc, "columns")
 		require.Equal(t, []any{}, doc["columns"])
+	}
+}
+
+// A hand-edited option can be visible for repair even when it violates the
+// schema. A valid integer written as a YAML string is normalized on load.
+func testSourceOptions(t *testing.T, v outputValidator) {
+	t.Helper()
+	const configYAML = `collection:
+  active.source: '@src'
+  sources:
+    - handle: '@src'
+      driver: sqlite3
+      location: sqlite3://test.db
+      options:
+        conn.max-open: `
+	for _, tc := range []struct {
+		value, wantJSON string
+		valid           bool
+	}{
+		{"null", "null", false},
+		{"nonsense", `"nonsense"`, false},
+		{"'7'", "7", true},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			file := filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml")
+			cfg := []byte(configYAML + tc.value + "\n")
+			require.NoError(t, os.WriteFile(file, cfg, 0o600))
+			require.NoError(t, tr.Reset().Exec("src", "-jM"))
+			var src struct {
+				Options map[string]json.RawMessage `json:"options"`
+			}
+			tr.Bind(&src)
+			require.JSONEq(t, tc.wantJSON, string(src.Options["conn.max-open"]))
+			onDisk, err := os.ReadFile(file)
+			require.NoError(t, err)
+			require.Equal(t, cfg, onDisk)
+			if tc.valid {
+				v.validate(t, "src/src", tr.Out.Bytes())
+				return
+			}
+
+			path := schemaTestPath("src/src")
+			cmd := exec.CommandContext(t.Context(), v.bin, "validate", path)
+			cmd.Stdin = bytes.NewReader(tr.Out.Bytes())
+			msg, err := cmd.CombinedOutput()
+			require.Error(t, err)
+			require.Contains(t, string(msg), "/options/conn.max-open")
+			v.check(t, path, tr.Out.Bytes(), false)
+
+			// Saving the configuration drops nulls but refuses invalid values.
+			err = tr.Reset().Exec("src", "@src", "-jM")
+			if tc.value == "null" {
+				require.NoError(t, err)
+				require.NoError(t, tr.Reset().Exec("src", "-jM"))
+				require.NotContains(t, tr.Out.String(), "conn.max-open")
+				v.validate(t, "src/src", tr.Out.Bytes())
+			} else {
+				require.ErrorContains(t, err, "conn.max-open")
+				onDisk, err = os.ReadFile(file)
+				require.NoError(t, err)
+				require.Equal(t, cfg, onDisk)
+			}
+		})
 	}
 }
 

@@ -66,6 +66,36 @@ func TestPrintError_ParseError_EndToEnd(t *testing.T) {
 	})
 }
 
+func TestPrintError_ArgumentValidation(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
+	for _, tc := range []struct {
+		name   string
+		config string
+		args   []string
+		json   bool
+	}{
+		{"flag", "text", []string{"src", "bad", "--error.format", "json"}, true},
+		{"config", "json", []string{"src", "bad"}, true},
+		{"override", "json", []string{"--error.format=text", "src", "bad"}, false},
+		{"stdout only", "text", []string{"src", "bad", "--json"}, false},
+		{"positional", "text", []string{"src", "--", "--error.format=json"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			tr.Run.Config.Options[cli.OptErrorFormat.Key()] = tc.config
+			require.ErrorContains(t, tr.Exec(tc.args...), "invalid handle")
+			require.Empty(t, tr.Out.String())
+			if tc.json {
+				var detail e2eErrorDetail
+				require.NoError(t, json.Unmarshal(tr.ErrOut.Bytes(), &detail))
+				require.Contains(t, detail.Error, "invalid handle")
+			} else {
+				require.Contains(t, tr.ErrOut.String(), "sq: invalid handle")
+			}
+		})
+	}
+}
+
 // TestPrintError_ParseError_Bootstrap covers PrintError's bootstrap fallback
 // (ru.Writers == nil), where a *ast.ParseError is rendered directly instead
 // of via the run's error writer.

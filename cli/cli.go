@@ -183,7 +183,12 @@ func executeWith(ctx context.Context, ru *run.Run, args []string) (err error) {
 	rootCmd.SetContext(ctx)
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
-	err = rootCmd.ExecuteContext(ctx)
+	cmd, err := rootCmd.ExecuteContextC(ctx)
+	if err != nil && ru.Cmd == nil {
+		// Cobra validates arguments before PreRunE. Keep the parsed flags
+		// for PrintError even when the command never reached that hook.
+		ru.Cmd = cmd
+	}
 	lg.WarnIfCloseError(log, "Problem closing run", ru)
 
 	return err

@@ -3,11 +3,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
@@ -99,6 +101,8 @@ func (s commandRegistry) lookup(cmd *cobra.Command, args []string) (outputschema
 	return outputschema.Contract{}, errz.Errorf("no JSON Schema for %s (mode %q)", cmd.CommandPath(), mode)
 }
 
+const schemaPositionHint = "place --jsonschema after the full command path of a supported command"
+
 // tryDiscovery must run before newRun: even loading config can upgrade it.
 // A token is only a hint. Let Cobra distinguish flags from positional arguments,
 // values of other flags, and an explicit --jsonschema=false.
@@ -138,7 +142,15 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 		return false, nil
 	}
 	if err = cmd.ParseFlags(rest); err != nil {
+		if unknown, ok := errors.AsType[*pflag.NotExistError](err); ok && unknown.GetSpecifiedName() == flag.JSONSchema {
+			return true, errz.Wrap(err, schemaPositionHint)
+		}
 		return true, errz.Err(err)
+	}
+	if cmdFlagChanged(cmd, flag.JSONSchema) {
+		if err = checkSchemaFlagPosition(cmd, args, len(args)-len(rest)); err != nil {
+			return true, err
+		}
 	}
 	if cmd.Name() == "help" && !cmdFlagIsSetTrue(cmd, flag.JSONSchema) && wantsJSONHelp(cmd) {
 		return true, schemas.writeHelp(cmd)
@@ -158,6 +170,22 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 		return true, errz.Err(cmd.Help())
 	}
 	return true, schemas.write(cmd)
+}
+
+// Cobra's Find removes the command path before parsing flags. An unknown
+// --jsonschema on the root can consume "driver" as its value and resolve
+// "driver ls" to the unrelated top-level "ls". Count the command words in
+// the original argv, letting pflag distinguish flag values and the -- marker.
+// ParseAll visits flags without setting their values a second time.
+func checkSchemaFlagPosition(cmd *cobra.Command, args []string, pathLen int) error {
+	fs := pflag.NewFlagSet(cmd.Name(), pflag.ContinueOnError)
+	fs.AddFlagSet(cmd.Flags())
+	return errz.Err(fs.ParseAll(args, func(f *pflag.Flag, _ string) error {
+		if f.Name == flag.JSONSchema && fs.NArg() < pathLen {
+			return errz.New(schemaPositionHint)
+		}
+		return nil
+	}))
 }
 
 // write uses the command's validation rules without running its hooks.

@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -859,6 +860,29 @@ func TestCmdAdd_Placeholder_StoreRejected(t *testing.T) {
 	}
 }
 
+func TestPasswordPromptStderr(t *testing.T) {
+	gokeyring.MockInit()
+	require.NoError(t, gokeyring.Set("sq", "existing", "test"))
+	for _, args := range [][]string{
+		{"add", "postgres://alice@localhost/db", "--skip-verify", "-j"},
+		{"config", "keyring", "create", "new"},
+		{"config", "keyring", "update", "existing"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			// The null device is a character device, so it exercises the
+			// prompt but fails the terminal read without blocking.
+			in, err := os.Open(os.DevNull)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, in.Close()) })
+			tr.Run.Stdin = in
+			require.Error(t, tr.Exec(append(args, "-p", "-M")...))
+			require.Empty(t, tr.Out.String())
+			require.True(t, strings.HasPrefix(tr.ErrOut.String(), "Password: [ENTER] \n"), tr.ErrOut.String())
+		})
+	}
+}
+
 // TestCmdAdd_StoreKeyring_PromptsWhenNoPassword verifies that when
 // --store=keyring is set with --password, sq reads the password from
 // stdin and splices it into the URL before storing the full DSN in
@@ -874,8 +898,10 @@ func TestCmdAdd_StoreKeyring_PromptsWhenNoPassword(t *testing.T) {
 	err := tr.Exec("add",
 		"postgres://alice@localhost:5432/sakila", // no inline password
 		"--handle", handle, "--store", "keyring", "--password",
-		"--driver", "postgres", "--skip-verify")
+		"--driver", "postgres", "--skip-verify", "-jM")
 	require.NoError(t, err)
+	require.True(t, json.Valid(tr.Out.Bytes()))
+	require.Empty(t, tr.ErrOut.String())
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)

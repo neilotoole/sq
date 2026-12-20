@@ -14,7 +14,6 @@ import (
 	"golang.org/x/term"
 
 	"github.com/neilotoole/sq/cli/flag"
-	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/duckdb"
@@ -477,7 +476,7 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc str
 	// Read password from stdin/prompt if -p was passed.
 	var passwd []byte
 	if cmdFlagIsSetTrue(cmd, flag.PasswordPrompt) {
-		if passwd, err = readPassword(ctx, ru.Stdin, ru.Out, ru.Writers.PrOut); err != nil {
+		if passwd, err = readPassword(ctx, ru); err != nil {
 			return loc, "", err
 		}
 	}
@@ -929,57 +928,40 @@ func filterToAdvertisedParams(ctx context.Context, drvr driver.Driver,
 	return out
 }
 
-// readPassword reads a password from stdin pipe, or if nothing on stdin,
-// it prints a prompt to stdout, and then accepts input (which must be
-// followed by a return).
-func readPassword(ctx context.Context, stdin *os.File, stdout io.Writer, pr *output.Printing) ([]byte, error) {
-	resultCh := make(chan []byte)
-	errCh := make(chan error)
-
-	// Check if there is something to read on STDIN.
+// readPassword reads piped input silently. Interactive prompts go to stderr
+// so stdout contains only the command result.
+func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
+	stdin := ru.Stdin
 	stat, err := stdin.Stat()
 	if err != nil {
-		// Shouldn't happen
 		return nil, errz.Err(err)
 	}
-	if (stat.Mode() & os.ModeCharDevice) == 0 {
+	if stat.Mode()&os.ModeCharDevice == 0 {
 		b, err := io.ReadAll(stdin)
 		if err != nil {
-			return nil, err
+			return nil, errz.Err(err)
 		}
-
-		b = bytes.TrimSuffix(b, []byte("\n"))
-		return b, nil
+		return bytes.TrimSuffix(b, []byte("\n")), nil
 	}
 
-	// Input is read in a goroutine so that we can handle ctrl-c.
+	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Faint.Sprint("[ENTER]"))
+	defer fmt.Fprintln(ru.ErrOut)
+
+	// Allow cancellation while waiting for terminal input. The buffered
+	// channel lets the reader exit even if the caller has already returned.
+	type result struct {
+		err      error
+		password []byte
+	}
+	done := make(chan result, 1)
 	go func() {
-		buf := &bytes.Buffer{}
-		fmt.Fprint(buf, "Password: ")
-		pr.Faint.Fprint(buf, "[ENTER]")
-		fmt.Fprint(buf, " ")
-		_, _ = stdout.Write(buf.Bytes())
-
-		b, err := term.ReadPassword(int(stdin.Fd()))
-		// Regardless of whether there's an error, we print
-		// newline for presentation.
-		fmt.Fprintln(stdout)
-		if err != nil {
-			errCh <- errz.Err(err)
-			return
-		}
-
-		resultCh <- b
+		b, readErr := term.ReadPassword(int(stdin.Fd()))
+		done <- result{err: readErr, password: b}
 	}()
-
 	select {
 	case <-ctx.Done():
-		// Print newline so that cancel msg is printed on its own line.
-		fmt.Fprintln(stdout)
 		return nil, errz.Err(ctx.Err())
-	case err := <-errCh:
-		return nil, err
-	case b := <-resultCh:
-		return b, nil
+	case r := <-done:
+		return r.password, errz.Err(r.err)
 	}
 }
