@@ -131,7 +131,11 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
 		label("Colors", browseDepth(info.MinDepth, info.FullDepth, faint(pr.Number), value))
 		if info.URL != "" {
-			label("URL", faint(pr.Location)(info.URL))
+			url := faint(pr.Location)(info.URL)
+			if !pr.IsMonochrome() {
+				url = colorz.Hyperlink(info.URL, url)
+			}
+			label("URL", url)
 		}
 		if bg != termBg {
 			lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+

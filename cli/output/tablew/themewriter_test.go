@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 // TestThemeWriter_Show_from checks that the FROM column is blank for an
@@ -140,4 +141,25 @@ func TestThemeWriter_colors(t *testing.T) {
 	elements := []output.ThemeElement{{Key: "sql.type", FromTheme: "default", FromKey: "sql.type"}}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, elements, output.ThemeTerminal{}, nil))
 	require.Contains(t, buf.String(), pr.Muted.Sprint("{}"))
+}
+
+// TestThemeWriter_Show_url checks that the URL is a terminal hyperlink when
+// color is on, and plain text when it's off.
+func TestThemeWriter_Show_url(t *testing.T) {
+	t.Parallel()
+
+	const url = "https://www.nordtheme.com"
+	info := output.ThemeInfo{Name: "nord", Builtin: true, URL: url}
+	for _, color := range []bool{true, false} {
+		buf := &bytes.Buffer{}
+		pr := output.NewPrinting()
+		pr.EnableColor(color)
+		require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))
+		if color {
+			require.Contains(t, buf.String(), colorz.Hyperlink(url, url))
+		} else {
+			require.Contains(t, buf.String(), "URL:          "+url+"\n")
+			require.NotContains(t, buf.String(), "\x1b]8;")
+		}
+	}
 }

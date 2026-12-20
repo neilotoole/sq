@@ -11,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -176,7 +177,11 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 	label("Theme", pr.Name.Sprint(info.Name))
 	label("Title", info.Title)
 	label("Description", info.Description)
-	label("URL", info.URL)
+	url := info.URL
+	if url != "" && !pr.IsMonochrome() {
+		url = colorz.Hyperlink(url, url)
+	}
+	label("URL", url)
 	source := "built-in"
 	if !info.Builtin {
 		source = info.Path
