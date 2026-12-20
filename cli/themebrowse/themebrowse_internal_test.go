@@ -622,7 +622,7 @@ func TestModel_reload(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
 	send(m, "j") // Nord.
 	require.Contains(t, m.content(), "preview of nord")
-	require.Contains(t, m.content(), "r reload")
+	require.NotContains(t, m.content(), "r reload", "r isn't listed in the help line")
 	before := *calls
 
 	send(m, "r")
@@ -688,4 +688,19 @@ func TestModel_statusRightAligned(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 70, Height: 12})
 	lines = strings.Split(m.content(), "\n")
 	require.NotContains(t, lines[len(lines)-1], "Terminal:")
+}
+
+// TestModel_userGroupStyles checks the user subheading (muted and bold) and
+// the placeholder under it (the hint style), which must differ.
+func TestModel_userGroupStyles(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Items = cfg.Items[:3]
+	cfg.NoUserThemes = Item{Name: "none yet"}
+	cfg.Pr = output.NewPrinting()
+	cfg.Pr.EnableColor(true)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	v := m.content()
+	require.Contains(t, v, Restyle(cfg.Pr, cfg.Pr.Muted, colorz.AttrBold, 0)("user"))
+	require.Contains(t, v, cfg.Pr.Hint.Sprint("none yet"))
 }

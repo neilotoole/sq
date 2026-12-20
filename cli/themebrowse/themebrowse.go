@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -386,7 +387,10 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 			if i > 0 {
 				rows, isItem = append(rows, ""), append(isItem, false)
 			}
-			rows, isItem = append(rows, "  "+pr.Muted.Sprint("user")), append(isItem, false)
+			// The subheading is muted and bold, like the detail labels, so that it
+			// differs from the hint-styled placeholder under it in any theme.
+			user := Restyle(pr, pr.Muted, colorz.AttrBold, 0)("user")
+			rows, isItem = append(rows, "  "+user), append(isItem, false)
 		}
 		marker := "  "
 		if i == m.cursor {
@@ -397,7 +401,7 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 		name, mark := pr.Name.Sprint(names[i]), " "
 		switch {
 		case it.placeholder:
-			name = pr.Muted.Sprint(names[i])
+			name = pr.Hint.Sprint(names[i])
 		case it.Active && it.Unusable == "":
 			name, mark = pr.Active.Sprint(names[i]), pr.Muted.Sprint("*")
 		}
@@ -532,11 +536,9 @@ func (m *model) helpLine() string {
 	// Up and down share one entry; j, k, g and G also work, and are
 	// described in the command's help.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
-	bindings := []key.Binding{move, m.keys.Choose}
-	if m.cfg.Reload != nil {
-		bindings = append(bindings, m.keys.Reload)
-	}
-	for i, b := range append(bindings, m.keys.Quit) {
+	// r (reload) isn't listed: it's for theme authors, and the command's help
+	// and the "none yet" pane describe it.
+	for i, b := range []key.Binding{move, m.keys.Choose, m.keys.Quit} {
 		if i > 0 {
 			sb.WriteString("   ")
 		}
