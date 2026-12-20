@@ -6,6 +6,7 @@ import (
 	yamlp "github.com/goccy/go-yaml/printer"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -33,7 +34,7 @@ func (w *mdWriter) DriverMetadata(md []driver.Metadata) error {
 
 // TableMetadata implements output.MetadataWriter.
 func (w *mdWriter) TableMetadata(md *metadata.Table) error {
-	return writeYAML(w.out, w.yp, md)
+	return writeYAML(w.out, w.yp, commonw.TableWithColumns(md))
 }
 
 // SourceMetadata implements output.MetadataWriter.
@@ -44,6 +45,7 @@ func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 	}
 
 	if showSchema {
+		md2.Tables = commonw.TablesForOutput(md2.Tables)
 		return writeYAML(w.out, w.yp, &md2)
 	}
 
@@ -60,8 +62,8 @@ func (w *mdWriter) SourceMetadata(md *metadata.Source, showSchema bool) error {
 
 // DBProperties implements output.MetadataWriter.
 func (w *mdWriter) DBProperties(props map[string]any) error {
-	if len(props) == 0 {
-		return nil
+	if props == nil {
+		props = map[string]any{}
 	}
 
 	return writeYAML(w.out, w.yp, props)
@@ -69,10 +71,6 @@ func (w *mdWriter) DBProperties(props map[string]any) error {
 
 // Catalogs implements output.MetadataWriter.
 func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
-	if len(catalogs) == 0 {
-		return nil
-	}
-
 	type cat struct { //nolint:govet // field alignment
 		Name   string `yaml:"catalog"`
 		Active *bool  `yaml:"active,omitempty"`
@@ -90,10 +88,6 @@ func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
 
 // Schemata implements output.MetadataWriter.
 func (w *mdWriter) Schemata(currentSchema string, schemas []*metadata.Schema) error {
-	if len(schemas) == 0 {
-		return nil
-	}
-
 	// We wrap each schema in a struct that has an "active" field,
 	// because we need to show the current schema in the output.
 	type wrapper struct { //nolint:govet // field alignment

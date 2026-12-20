@@ -8,7 +8,8 @@ The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release p
 ## The 30-second version
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
-  Windows smoke suite, a formatting gate, and a dependency review. Four to five minutes.
+  Windows smoke suite, a formatting check, and a dependency review. Four to five minutes. One
+  job, `ci-ok`, sums up lint and the Go test jobs, and it's the only required check.
 - Every merge to master also runs the suite under the race detector, which is too slow for the
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
@@ -43,15 +44,16 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch      | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
 | Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                           | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                            |
 | Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                                    | Reports downstream packages behind the latest release                 | nothing                                            |
-| Site CI                     | `site-ci.yml`               | push/PR on `site/**`                                                                   | Lint and build the site (`make ci`)                                   | nothing                                            |
+| Site CI                     | `site-ci.yml`               | push/PR on `site/**` or `jsonschema/**`                                                | Lint and build the site (`make ci`)                                   | nothing                                            |
 | Site Publish (dispatch)     | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                                                | Manual production publish                                             | n/a                                                |
 | Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                               | Auto-publish sq.io                                                    | n/a                                                |
 | Site Publish to Netlify     | `site-publish-netlify.yml`  | `workflow_call`                                                                        | Shared build, upload, post-deploy smoke                               | n/a                                                |
 | Site data (nightly)         | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                                              | Refresh `site/data/github.toml`                                       | n/a                                                |
 | Site Links (nightly)        | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                                              | External link crawl                                                   | n/a                                                |
 
-"Gates" means a `needs:` edge that stops a later job on the release path. On a PR every workflow
-is advisory, since master has no required status checks (see [What gates what](#what-gates-what)).
+"Gates" means a `needs:` edge that stops a later job on the release path. On a PR the only
+required check is Main Pipeline's `ci-ok`; every other workflow is advisory (see
+[What gates what](#what-gates-what)).
 
 ## What runs when
 
@@ -66,22 +68,25 @@ is advisory, since master has no required status checks (see [What gates what](#
 
 ```mermaid
 flowchart TD
-  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke"]
-  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete* or main.yml"| twf["Main Pipeline<br/>test-windows-full"]
+  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke → ci-ok"]
+  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh (Markdown counts only under testdata/)"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
   PR -->|".devcontainer/** or Makefile"| dc[Dev Container]
-  PR -->|"site/**"| site[Site CI]
+  PR -->|"site/** or jsonschema/**"| site[Site CI]
   PR -->|"site/**"| cqs[CodeQL site]
   PR -->|"install.sh or its test"| tis[Test install.sh]
   PR -->|"packages/docker/**, the image's GoReleaser configs, or the workflow and its scripts"| dsm[Docker Smoke]
   PR -->|"Repology check or its config"| rep["Repology check<br/>report only"]
 ```
 
-Main Pipeline skips PRs that touch only `**.md`, `sq.json` (the Scoop manifest, which the
-release updates) or `site/**`. Those PRs still get Format, which runs on every Markdown, Go,
-JSON, YAML, TOML, SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
+On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
+`site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
+exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
+published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
+which `lint` checks with ShellCheck. Docs-only PRs still get Format, which runs on every Markdown,
+Go, JSON, YAML, TOML, SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
 
 Pushing again to a PR cancels its in-flight Main Pipeline and `db-pr.yml` runs. Master merges and
 release tags always run to completion. On master the concurrency group is keyed on the commit, not
@@ -96,10 +101,11 @@ it.
 
 ### On merge to master
 
-Main Pipeline runs the same fast loop as on a PR, without cancel-on-push, plus `test-race`. Format,
-Site CI, CodeQL site, Test install.sh and Dev Container run if their paths changed. Nothing else
-runs: no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly schedule for
-everything expensive, trading "known good within a day" for a merge loop that stays minutes long.
+Main Pipeline runs the full fast loop, without cancel-on-push, plus `test-race`. Unlike on a PR, it
+doesn't skip lint and the Go jobs for docs-only changes. Format, Site CI, CodeQL site, Test
+install.sh and Dev Container run if their paths changed. Nothing else runs: no DB integration, no
+coverage, no CodeQL for Go. Master relies on the nightly schedule for everything expensive, trading
+"known good within a day" for a merge loop that stays minutes long.
 
 ### Nightly and weekly
 
@@ -127,11 +133,13 @@ The nightly DB runs skip Monday, because the weekly run is a superset of them.
 
 ```mermaid
 flowchart LR
-  tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
+  tag["push tag v*"] --> lint & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & rv[release-verify]
+  lint & rv --> dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
   lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
   publish --> prov[release-provenance]
+  publish --> verify-schema-asset
   docker --> hub[docker-publish-hub]
   docker --> tidg[test-install-docker-ghcr]
   hub --> tidh[test-install-docker-hub]
@@ -166,14 +174,25 @@ flowchart LR
 | Docker Smoke               | none                                                         | build and smoke-test a branch's Docker images                                          |
 | Repology check             | none                                                         | check downstream packages, e.g. a few days after a release                             |
 | SLQ parse corpus           | none                                                         | refresh the corpus from `master` on demand                                             |
-| Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
+| Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
 | Site data, Site Links      | none                                                         | on demand                                                                              |
 
 Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Every job
 in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a release tag;
 against a branch it skips every job.
 
+For the [first development schema deployment](./RELEASING.md#first-publication-and-integration),
+dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.0` before publishing from
+`master`.
+
 ## Main Pipeline
+
+The lint job checks the generated JSON Schemas and tests the separate `jsonschemer`
+module. On PRs that change a `*.schema.json` file under `jsonschema/`, the lint
+script, Vacuum configuration or tool dependencies, the job also runs
+`make jsonschema-lint` with Vacuum and Sourcemeta. Changes to the Makefile and the
+main workflow trigger this check too. See [JSON Schemas](./JSONSCHEMA.md) for
+the driver acceptance tests.
 
 [`main.yml`](../.github/workflows/main.yml) is the core Go workflow. `FULL_RUN` is true on
 schedule, on `v*` tags and on dispatch; otherwise `test-nix` and `test-race` pass `-short`, which
@@ -181,7 +200,9 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
 
 - `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. It sets no
   `SQ_TEST_SRC__*` envar, so the external engines only run in
-  [DB integration](#db-integration). Output goes through `tparse`. The `macos-15` leg also checks
+  [DB integration](#db-integration). Output goes through `tparse`. macOS is the slower platform,
+  so it runs as two jobs, `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)`, each testing a share
+  of the packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks
   the [minimum macOS version](#minimum-macos-version) pin.
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP fixtures are otherwise served from a
     local test server (`testh/fixtsrv`); the one test that uses a real remote host,
@@ -194,16 +215,28 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   to one commit. To run it on a branch, dispatch the workflow or run `make test-race`. It passes
   `-count=1`, because the restored build cache holds test results. It doesn't gate `publish`,
   and the external engines' tests don't use `-race`.
+- `changes` runs first on every event. On a PR it diffs against the base and decides whether to
+  run the code checks, `test-windows-full` and JSON Schema linting. Markdown, `sq.json` and
+  `site/**` usually skip the code checks. Files under `jsonschema/` or `testdata/` and the site's
+  shell scripts always count as code.
 - `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
   touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
-  (`cli/complete*`) or `main.yml`. File handling is where Windows-only bugs have slipped past the
-  smoke suite ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the
-  file-locking tests, and path completion depends on the path separator
+  (`cli/complete*`), `main.yml` or `scripts/go-test-shard.sh`, Markdown aside (except under
+  `testdata/`). File handling is where Windows-only bugs have slipped past the smoke suite
+  ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the file-locking tests,
+  and path completion depends on the path separator
   ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
   saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
+  It runs as three jobs, `test-windows-full (1)` to `(3)`; see
+  [Sharded test jobs](#sharded-test-jobs).
+- `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `test-nix`,
+  `test-windows-smoke` and `test-windows-full`, and fails if any of them failed or was cancelled. A
+  skipped job counts as passing. If the run is cancelled, `ci-ok` comes out cancelled, or reports
+  nothing if the run was still queued. Either way the required check isn't met, and a commit whose
+  run a newer push cancelled isn't left with a failed `ci-ok`.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
   the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
@@ -220,6 +253,24 @@ Pinned tool versions live in the `env:` block at the top of `main.yml`. It sets 
 also define `BUILD_TAGS`. Keep the SQLite tags in all five workflows, the `Makefile`, and the four
 per-platform GoReleaser configs in sync. The source installation instructions use `make install`,
 which takes its tags from the `Makefile`.
+
+### Sharded test jobs
+
+The slowest test jobs run as several parallel jobs, each testing a share of the packages:
+
+| Job                 | Shards | Job names                                          |
+| ------------------- | ------ | -------------------------------------------------- |
+| `test-windows-full` | 3      | `test-windows-full (1)` to `(3)`                   |
+| `test-nix` on macOS | 2      | `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)` |
+| `test-nix` on Linux | 1      | `test-nix (ubuntu-24.04, 1, 1)`, all packages      |
+
+[`scripts/go-test-shard.sh`](../scripts/go-test-shard.sh) decides which packages each shard tests,
+with the same rule for every platform; its header explains the rule. A new package needs no
+listing. To change a platform's shard count, edit its matrix in `main.yml`.
+
+When a shard fails, open that job: its `Test output` step lists only its own packages. "Re-run
+failed jobs" reruns only the shards that failed. Jobs that need a sharded job, such as `publish`,
+wait for every shard.
 
 ## DB integration
 
@@ -429,12 +480,12 @@ ld warn, and the warning fails the build. `-Wl,-no_warn_duplicate_libraries` sil
 harmless warning the build emits today. A future Xcode that adds another linker warning will also
 fail the build; silence that warning specifically.
 
-`scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary and checks against
-it twice: on every run, the `macos-15` leg of `test-nix` checks the config (each envar assigned
-exactly once, carrying the pin, plus `-Wl,-fatal_warnings`), so a Go upgrade that raises the
-minimum fails its own PR; and on a release tag, `binaries-darwin` checks every architecture slice
-of the built binaries. GitHub-hosted runners only go back to `macos-15`, so CI doesn't run `sq` on
-older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
+`scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary and checks against it
+twice: on every run of `test-nix`, its first macOS shard (`test-nix (macos-15, 1, 2)`) checks the
+config (each envar assigned exactly once, carrying the pin, plus `-Wl,-fatal_warnings`), so a Go
+upgrade that raises the minimum fails its own PR; and on a release tag, `binaries-darwin` checks
+every architecture slice of the built binaries. GitHub-hosted runners only go back to `macos-15`, so
+CI doesn't run `sq` on older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 
 ### Channels
 
@@ -446,6 +497,15 @@ older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 | Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
 | AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`         | `AUR_PRIVATE_KEY`                                                           |
 | `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish*` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
+
+### JSON Schema release checks
+
+On a tag, `release-verify` checks the candidate against upstream release history before
+the full database matrix runs. Publication repeats verification and rebuilds
+`dist-jsonschema/sq-jsonschema.tar`. GoReleaser includes it in the release and in
+`checksums.txt`. The separate `verify-schema-asset` job downloads the published archive
+and verifies its size and checksum. Retry that job independently for a transient
+download failure.
 
 ### Signed release files
 
@@ -481,9 +541,9 @@ gh release download "v$v" --repo neilotoole/sq --pattern checksums.txt \
 
 ### Docker images
 
-On a release tag such as `v0.57.0`, `docker-publish` and `docker-publish-full` build two multi-platform
+On a release tag such as `v0.58.0`, `docker-publish` and `docker-publish-full` build two multi-platform
 indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.
-The slim variant uses `v0.57.0` and `latest`. The full variant uses `v0.57.0-full`
+The slim variant uses `v0.58.0` and `latest`. The full variant uses `v0.58.0-full`
 and `full`. Each release leg signs the index with keyless cosign, attests SLSA build
 provenance against the index, and scans each platform digest with Syft. It attests
 each platform's SPDX SBOM to that platform digest. `docker-publish-hub` mirrors
@@ -741,6 +801,11 @@ lets the workflow open the PR and lets the usual PR checks start automatically.
 
 ## Site CI
 
+Changes under `jsonschema/` also trigger Site CI. A preview stages the checkout's
+collection. Production assembles published revisions from the release tags and reads
+development schemas from `origin/master`. Site Links (nightly) checks the live
+schemas, aliases and revision inventory with `jsonschemer site verify --nightly`.
+
 The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
 on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the site's shell scripts.
 Production deploys go through GitHub Actions and the Netlify CLI only. Netlify's own git integration
@@ -751,7 +816,8 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 
 ### Changing a workflow
 
-- `lint` runs actionlint over every workflow file on every PR. To run the same check before pushing,
+- `lint` runs actionlint over every workflow file on every PR that isn't docs-only (see `changes`
+  above), which includes any PR that changes a workflow. To run the same check before pushing,
   install it (`brew install actionlint`) and run this from the repo root:
 
   ```bash
@@ -835,12 +901,16 @@ channel and checks `sq version`.
 
 ## What gates what
 
-Branch protection on `master` requires one approving review (stale reviews dismissed) and no
-status checks. A PR with red checks is mergeable: the checks are a signal to the reviewer, not a
-lock. Admin enforcement is off, so a maintainer can merge their own PR with
-`gh pr merge --squash --admin`. If a path-filtered workflow such as `DB integration (PR)` were
-ever made a required check, every PR that does not touch its paths would be blocked waiting for
-a check that never runs.
+Branch protection on `master` requires one approving review (stale reviews dismissed) and one
+status check, `ci-ok`. Other red checks, such as Format or the DB legs, don't block a merge: they
+are a signal to the reviewer, not a lock. Admin enforcement is off, so a maintainer can merge their
+own PR with `gh pr merge --squash --admin`, which also bypasses `ci-ok`.
+
+Require `ci-ok`, not the jobs it sums up. A required check that never reports blocks the PR, and a
+path-filtered workflow such as `DB integration (PR)` never reports on a PR outside its paths.
+`ci-ok` reports on every PR because Main Pipeline has no PR path filter; the `changes` job does
+the skipping inside the workflow. To gate a PR on another Main Pipeline job, add it to `ci-ok`'s
+`needs:`.
 
 On the release path, `publish`, `docker-publish`, and `docker-publish-full` depend on
 `lint`, `test-nix`, `test-windows-full`, their respective `binaries-*` jobs, `db-release`,

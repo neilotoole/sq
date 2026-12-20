@@ -103,6 +103,44 @@ make install     # build + install sq into the Go bin dir
 Mark long-running tests with [`tu.SkipShort`](../testh/tu/skip.go) so they stay out of the dev loop
 (`-short`) but still run in the nightly and release suites (see [`CI.md`](./CI.md)).
 
+### Working in many worktrees
+
+Unless a build uses `-trimpath`, Go's build cache key includes each package's directory. So each
+git worktree compiles and caches its own copy of `sq`'s packages, and with many worktrees (one per
+coding agent, say) the cache at `$(go env GOCACHE)` can grow to hundreds of GB. Go only evicts
+entries after 5 days without use.
+
+To share cache entries across worktrees, check `go env GOFLAGS`. If it's empty, run
+`go env -w GOFLAGS=-trimpath`. If `GOFLAGS` is already set, add `-trimpath` where you set it and
+keep the existing flags. A nonempty shell export takes precedence over the value saved by
+`go env -w`.
+
+Stack traces, log source locations and testify error traces then show module paths such as
+`github.com/neilotoole/sq/cli/run.go` instead of absolute paths. Debuggers can't match breakpoints,
+which IDEs set by absolute path, to a `-trimpath` binary, so turn it off for debug builds. An empty
+`GOFLAGS` doesn't override `go env -w`; pass `-trimpath=false` instead:
+
+- **Delve:** `dlv debug --build-flags=-trimpath=false` (the same for `dlv test`).
+- **VS Code:** add `-trimpath=false` to `buildFlags` in `launch.json`. For **Debug Test** and Test
+  Explorer, add it to `go.testFlags` in `settings.json`, before any `-args` entry. If you're setting
+  `go.testFlags` for the first time, include any flags you already set in `go.buildFlags`.
+- **GoLand:** add `-trimpath=false` to **Go tool arguments** in the run configuration, or in the Go
+  Build and Go Test configuration templates so that new configurations get it.
+
+### JSON Schemas
+
+After `make build`, run `dist/sq help inspect -jM` to see the available modes, then
+`dist/sq inspect .actor --jsonschema` to preview the table schema. The preview uses the
+types and comments compiled into the binary. Run `dist/sq jsonschema error` to see the
+schema for structured errors. Both work offline.
+
+Run `make jsonschemer` to build the standalone tool at `dist/jsonschemer`.
+Run `make jsonschema` after changes to command output, structured errors or their Go comments.
+This also runs as part of `make gen`. Check the result with `make jsonschema-check`.
+Use `make jsonschema-lint` for schema lint and `make jsonschema-test` for both validators.
+Use `make jsonschemer-test` and `make jsonschemer-lint` for the separate tool module.
+See [JSON Schemas](JSONSCHEMA.md) for the acceptance tests and revision lifecycle.
+
 ### Checking `sq` on other platforms
 
 [`scripts/compat/`](../scripts/compat/README.md) has manual scripts for checking a built `sq`

@@ -52,6 +52,8 @@ archives:
 
 checksum:
   name_template: "checksums.txt"
+  extra_files:
+    - glob: dist-jsonschema/sq-jsonschema.tar
 
 # Keyless cosign signature over checksums.txt, which lists every archive and
 # package, so it covers them all. The bundle holds the signature, the
@@ -83,6 +85,7 @@ release:
   # with a release, not when they merge.
   extra_files:
     - glob: ./install.sh
+    - glob: dist-jsonschema/sq-jsonschema.tar
 
 scoops:
   - repository:

@@ -45,6 +45,18 @@ func ValidHandle(handle string) error {
 	return diagnoseInvalidRef(handle, true /* wantAt */)
 }
 
+// ValidNewHandle checks whether a user can assign handle to a source.
+// Reserved handles are valid references, but cannot be assigned by users.
+func ValidNewHandle(handle string) error {
+	if err := ValidHandle(handle); err != nil {
+		return err
+	}
+	if IsReservedHandle(handle) {
+		return errz.Errorf("handle reserved for system use: %s", handle)
+	}
+	return nil
+}
+
 // IsValidHandle returns false if handle is not a valid handle.
 //
 // See also: ValidHandle.

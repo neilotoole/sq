@@ -11,22 +11,22 @@ import (
 
 // Info encapsulates OS info.
 type Info struct {
-	// The platform is a high-level description of the OS. This maps to GOOS.
+	// Platform identifies the operating system targeted by this build, such as "linux" or "darwin".
 	Platform string `json:"platform" yaml:"platform"`
 
-	// Arch maps to runtime.
+	// Arch identifies the processor architecture targeted by this build, such as "arm64" or "amd64".
 	Arch string `json:"arch" yaml:"arch"`
 
-	// The name of the kernel used by the operating system.
+	// Kernel is the name of the running kernel, such as "Linux" or "Darwin".
 	Kernel string `json:"kernel,omitempty" yaml:"kernel,omitempty"`
 
-	// The specific version of the kernel.
+	// KernelVersion is the version of the running kernel.
 	KernelVersion string `json:"kernel_version,omitempty" yaml:"kernel_version,omitempty"`
 
-	// The variant or distribution of the kernel.
+	// Variant is the operating system or distribution name, such as "macOS" or "Ubuntu".
 	Variant string `json:"variant,omitempty" yaml:"variant,omitempty"`
 
-	// The version of the variant.
+	// VariantVersion is the version of the operating system or distribution.
 	VariantVersion string `json:"variant_version,omitempty" yaml:"variant_version,omitempty"`
 }
 

@@ -169,6 +169,7 @@ Flags:
       --driver.csv.empty-as-null[=true|false]      Treat ingest empty CSV fields as NULL (default true)
       --driver.csv.delim string                    Delimiter for ingest CSV data (default "comma")
       --driver.databricks.ansi-mode[=true|false]   Set the Databricks ansi_mode session setting (default true)
+      --jsonschema[=true|false]                    Print the JSON Schema to stdout without running the command
       --help[=true|false]                          help for add
 
 Global Flags:

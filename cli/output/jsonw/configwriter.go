@@ -23,21 +23,39 @@ func NewConfigWriter(out io.Writer, pr *output.Printing) output.ConfigWriter {
 	return &configWriter{out: out, pr: pr}
 }
 
+// CacheLocationInfo identifies the cache directory.
+type CacheLocationInfo struct {
+	// Location is the path to the cache directory.
+	Location string `json:"location"`
+}
+
+// CacheInfo reports cache usage.
+type CacheInfo struct { //nolint:govet // field order
+	// Location is the path to the cache directory.
+	Location string `json:"location"`
+	// Enabled reports whether ingest caching is enabled by default.
+	Enabled bool `json:"enabled"`
+	// Size is the total number of bytes, when available.
+	Size *int64 `json:"size,omitempty"`
+}
+
+// ConfigInfo describes the configuration directory.
+type ConfigInfo struct {
+	// Location is the path to the configuration directory.
+	Location string `json:"location"`
+	// Origin indicates how the directory was selected.
+	Origin config.Origin `json:"origin,omitempty"`
+}
+
 // CacheLocation implements output.ConfigWriter.
 func (w *configWriter) CacheLocation(loc string) error {
-	m := map[string]string{"location": loc}
+	m := CacheLocationInfo{Location: loc}
 	return writeJSON(w.out, w.pr, m)
 }
 
 // CacheStat implements output.ConfigWriter.
 func (w *configWriter) CacheStat(loc string, enabled bool, size int64) error {
-	type cacheInfo struct { //nolint:govet // field alignment
-		Location string `json:"location"`
-		Enabled  bool   `json:"enabled"`
-		Size     *int64 `json:"size,omitempty"`
-	}
-
-	ci := cacheInfo{Location: loc, Enabled: enabled}
+	ci := CacheInfo{Location: loc, Enabled: enabled}
 	if size != -1 {
 		ci.Size = &size
 	}
@@ -47,12 +65,7 @@ func (w *configWriter) CacheStat(loc string, enabled bool, size int64) error {
 
 // Location implements output.ConfigWriter.
 func (w *configWriter) Location(loc string, origin config.Origin) error {
-	type cfgInfo struct {
-		Location string        `json:"location"`
-		Origin   config.Origin `json:"origin,omitempty"`
-	}
-
-	c := cfgInfo{
+	c := ConfigInfo{
 		Location: loc,
 		Origin:   origin,
 	}

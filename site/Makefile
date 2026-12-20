@@ -129,6 +129,7 @@ site-lighthouse-serve:
 	log_indent log_dim "[1/2] bun run clean && hugo --gc --minify"; \
 	bun run clean >/dev/null; \
 	node_modules/.bin/hugo/hugo --gc --minify -b "$(LH_URL)/" >/dev/null; \
+	./scripts/stage-jsonschema.sh public; \
 	{ [ -f static/_redirects ] && cat static/_redirects >> public/_redirects 2>/dev/null; } || true; \
 	log_indent log_dim "[2/2] bun scripts/lighthouse-server.ts"; \
 	log_info "Serving public/ on $(LH_URL) (gzip/brotli enabled)"; \
@@ -145,6 +146,7 @@ site-lighthouse:
 	log_indent log_dim "[1/4] Building production site (hugo --gc --minify)…"; \
 	bun run clean >/dev/null; \
 	node_modules/.bin/hugo/hugo --gc --minify -b "$(LH_URL)/" >/dev/null; \
+	./scripts/stage-jsonschema.sh public; \
 	{ [ -f static/_redirects ] && cat static/_redirects >> public/_redirects 2>/dev/null; } || true; \
 	log_indent log_dim "[2/4] Starting prod-like static server (gzip/brotli)…"; \
 	bun scripts/lighthouse-server.ts --port "$(LH_PORT)" --dir public >/tmp/lighthouse-server.log 2>&1 & \

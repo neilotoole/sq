@@ -31,6 +31,7 @@ func TestCmdVersion(t *testing.T) {
 	require.NoError(t, err)
 	text := tr.Out.String()
 	require.Contains(t, text, bi.Version)
+	require.NotContains(t, text, "JSON Schema")
 
 	tr = testrun.New(ctx, t, nil)
 	err = tr.Exec("version", "--text", "--verbose")
@@ -41,8 +42,10 @@ func TestCmdVersion(t *testing.T) {
 		require.Contains(t, text, bi.Version)
 		require.Contains(t, text, runtime.GOOS)
 		require.Contains(t, text, runtime.GOARCH)
+		require.Contains(t, text, bi.JSONSchema.Catalog)
 	}
 	checkStringsFn(text)
+	require.Regexp(t, `(?s)Version:.*Latest version:.*JSON Schema revision:.*JSON Schema catalog:.*Host:`, text)
 
 	// --json
 	tr = testrun.New(ctx, t, nil)
@@ -50,10 +53,16 @@ func TestCmdVersion(t *testing.T) {
 	require.NoError(t, err)
 	text = tr.Out.String()
 	checkStringsFn(text)
+	require.Regexp(t, `(?s)"version".*"latest_version".*"jsonschema".*"host"`, text)
 
 	m := map[string]any{}
 	err = json.Unmarshal(tr.Out.Bytes(), &m)
 	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"revision": bi.JSONSchema.Revision,
+		"catalog":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/schemacatalog.json",
+		"global":   map[string]any{"error": "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/error.schema.json"},
+	}, m["jsonschema"])
 	require.Equal(t, runtime.GOOS, m["host"].(map[string]any)["platform"])
 
 	// In test builds, Timestamp is zero (ldflags not set), so
@@ -68,10 +77,16 @@ func TestCmdVersion(t *testing.T) {
 	require.NoError(t, err)
 	text = tr.Out.String()
 	checkStringsFn(text)
+	require.Regexp(t, `(?ms)^version:.*^latest_version:.*^jsonschema:.*^host:`, text)
 
 	m = map[string]any{}
 	err = ioz.UnmarshallYAML(tr.Out.Bytes(), &m)
 	require.NoError(t, err)
+	require.Equal(t, map[string]any{
+		"revision": bi.JSONSchema.Revision,
+		"catalog":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/schemacatalog.json",
+		"global":   map[string]any{"error": "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/error.schema.json"},
+	}, m["jsonschema"])
 	require.Equal(t, runtime.GOOS, m["host"].(map[string]any)["platform"])
 
 	// In test builds, Timestamp is zero (ldflags not set), so
