@@ -140,11 +140,11 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		if fb := palette.Fallback(); fb != "" {
 			lines = append(lines, pr.Warning.Sprint(fb))
 		}
-		lines = append(lines, "", "", pr.Header.Sprint("SAMPLE"), "")
+		lines = append(lines, "", "", pr.Header.Sprint("EXAMPLES"), "")
 
 		sample := pr.Clone()
 		sample.SetTheme(palette)
-		body, perr := themebrowse.Preview(sample)
+		body, perr := themebrowse.Preview(sample, pr)
 		if perr != nil {
 			body = pr.Error.Sprint(perr.Error())
 		}

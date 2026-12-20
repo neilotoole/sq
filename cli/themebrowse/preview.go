@@ -25,22 +25,29 @@ const (
 `
 )
 
-// Preview renders sample output styled by pr, using sq's own writers: a
-// table, a record as JSON, a SQL statement, and a diff hunk. No line is
-// wider than 56 columns.
-func Preview(pr *output.Printing) (string, error) {
+// Preview renders example output styled by pr, using sq's own writers: a
+// table, a record as JSON, a SQL statement, and a diff hunk. Each example is
+// labeled with its format ("text", "json", "sql", "diff") in chrome's muted
+// style: the labels belong to the browser, not the theme. No line is wider
+// than 56 columns.
+func Preview(pr, chrome *output.Printing) (string, error) {
 	ctx := context.Background()
 	meta, recs := tablew.SampleRecords()
 	buf := &bytes.Buffer{}
+	label := func(s string) {
+		buf.WriteString(chrome.Muted.Sprint(s) + "\n")
+	}
 
 	pr = pr.Clone()
 	pr.ShowHeader = true
+	label("text")
 	tw := tablew.NewRecordWriter(buf, pr)
 	if err := writeRecords(ctx, tw, meta, recs); err != nil {
 		return "", err
 	}
 
 	buf.WriteString(sectionGap)
+	label("json")
 	// The JSON line shows three of the fields, to keep it short: a number, a
 	// string and a null.
 	fields := []int{0, 1, 5}
@@ -55,11 +62,13 @@ func Preview(pr *output.Printing) (string, error) {
 	}
 
 	buf.WriteString(sectionGap)
+	label("sql")
 	if err := sqlw.NewTextWriter(buf, pr).Render(output.SQLPayload{SQL: previewSQL}); err != nil {
 		return "", err
 	}
 
 	buf.WriteString(sectionGap)
+	label("diff")
 	if err := diffdoc.ColorizeHunks(ctx, buf, pr.Diff, previewHunk); err != nil {
 		return "", err
 	}

@@ -109,7 +109,7 @@ func coverageText(pr *output.Printing, coverage string) string {
 }
 
 // DescribeCoverage returns a theme's coverage as a phrase for show, such as
-// "separate colors for dark and light backgrounds", styled as coverageText
+// "separate dark and light colors", styled as coverageText
 // styles the short form.
 func DescribeCoverage(pr *output.Printing, coverage string) string {
 	d := theme.Coverage(coverage).Describe()

@@ -65,12 +65,12 @@ const (
 	CoverageLightOnly Coverage = "light only"
 )
 
-// Describe returns a short description of c, such as "separate colors for
-// dark and light backgrounds".
+// Describe returns a short description of c, such as "separate dark and
+// light colors".
 func (c Coverage) Describe() string {
 	switch c {
 	case CoverageSeparate:
-		return "separate colors for dark and light backgrounds"
+		return "separate dark and light colors"
 	case CoverageSame:
 		return "the same colors on any background"
 	case CoverageDarkOnly:
