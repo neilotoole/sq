@@ -55,17 +55,17 @@ element's style and, when the theme doesn't set the element itself, where the st
 parent theme, another element, or both. In a color terminal it also prints sample output with the
 theme applied.
 
-| Theme        | What it looks like                                                                           |
-| ------------ | -------------------------------------------------------------------------------------------- |
-| `default`    | `sq`'s standard colors, in your terminal's own palette, on any background                    |
-| `contrast`   | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
-| `solarized`  | [Solarized][solarized] Dark, and Solarized Light on light backgrounds                        |
-| `gruvbox`    | [gruvbox][gruvbox] dark and light                                                            |
-| `catppuccin` | [Catppuccin][catppuccin] Mocha, and Latte on light backgrounds                               |
-| `tokyonight` | [Tokyo Night][tokyonight], and Tokyo Night Day on light backgrounds                          |
-| `github`     | [GitHub][github]'s dark and light syntax colors                                              |
-| `darcula`    | [JetBrains Darcula][darcula], and IntelliJ Light on light backgrounds                        |
-| `nord`       | [Nord][nord]. Designed for dark backgrounds only                                             |
+| Theme                      | What it looks like                                                                           |
+| -------------------------- | -------------------------------------------------------------------------------------------- |
+| `default`                  | `sq`'s standard colors, in your terminal's own palette, on any background                    |
+| `contrast`                 | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
+| [`solarized`][solarized]   | Solarized Dark, and Solarized Light on light backgrounds                                     |
+| [`gruvbox`][gruvbox]       | gruvbox dark and light                                                                       |
+| [`catppuccin`][catppuccin] | Catppuccin Mocha, and Latte on light backgrounds                                             |
+| [`tokyonight`][tokyonight] | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
+| [`github`][github]         | GitHub's dark and light syntax colors                                                        |
+| [`darcula`][darcula]       | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
+| [`nord`][nord]             | Nord. Designed for dark backgrounds only                                                     |
 
 [solarized]: https://ethanschoonover.com/solarized/
 [gruvbox]: https://github.com/morhetz/gruvbox
