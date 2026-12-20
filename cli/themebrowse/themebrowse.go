@@ -178,9 +178,10 @@ func (m *model) View() tea.View {
 
 const (
 	// maxGap and minGap bound the number of columns between the list and the
-	// preview, with the rule in the middle. The gap shrinks from maxGap to
-	// leave the preview at least minPreview columns.
-	maxGap, minGap = 7, 3
+	// preview, with the rule in the middle (or a column left of it, for an
+	// even gap). The gap shrinks from maxGap to leave the preview at least
+	// minPreview columns.
+	maxGap, minGap = 8, 3
 	minPreview     = 56
 )
 

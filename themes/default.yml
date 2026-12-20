@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=./theme.schema.json
 title: Default
-description: "sq's standard colors, in your terminal's own palette."
+description: "sq's standard colors, inspired by jq's, in your terminal's own palette."
 styles:
   # Values: query output in every format; also code, through the scope rule
   header: { fg: blue, attrs: [bold] } # matches key, and jq's object keys
