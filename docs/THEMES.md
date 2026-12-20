@@ -1,33 +1,116 @@
 # Themes
 
-This guide is for theme authors who want the full element reference, and for contributors adding a
-built-in theme or a new themeable element. For choosing and writing themes, start with
+This guide is the reference for theme files: for writing your own theme, and for contributors
+adding a built-in theme or a new themeable element. For choosing a theme, start with
 [Themes](https://sq.io/docs/config/themes) on sq.io.
 
-- [How themes fit together](#how-themes-fit-together)
+- [Writing a theme](#writing-a-theme)
 - [Element reference](#element-reference)
 - [How a style is resolved](#how-a-style-is-resolved)
-- [Adding a built-in theme](#adding-a-built-in-theme)
-- [Adding an element](#adding-an-element)
+- [Background and color depth](#background-and-color-depth)
 - [Trying a theme](#trying-a-theme)
+- [Contributing](#contributing)
 
-## How themes fit together
+## Writing a theme
 
-- [`themes/`](../themes): the built-in themes, one YAML file each, embedded in the binary by
-  `themes.go`.
-- [`themes/theme.schema.json`](../themes/theme.schema.json): the JSON Schema for theme files,
-  generated from the element registry.
-- [`cli/output/theme/`](../cli/output/theme): the registry of elements and scopes, parsing and
-  checking theme files, resolving styles, and fitting colors to the terminal's color depth.
-- [`cli/output/printing.go`](../cli/output/printing.go): `Printing`'s style fields, which
-  `SetTheme` sets from a resolved theme. Each writer calls `Scoped` with its output's scope.
-- [`cli/theme.go`](../cli/theme.go): choosing the theme and the background at startup.
-- [`libsq/core/termz/`](../libsq/core/termz): detecting the terminal's color depth and background.
-- `cli/cmd_config_theme*.go`: `sq config theme ls`, `set`, `show` and `browse`.
-- [`cli/themebrowse/`](../cli/themebrowse): the interactive theme browser.
+A theme is a YAML file in the `themes` directory of your
+[config dir](https://sq.io/docs/config#location), named `<name>.yml`. Theme names use lowercase
+letters, digits and hyphens. A theme with the same name as a built-in theme takes its place;
+`default` is reserved.
 
-User themes live in the `themes` directory of the config dir, as `<name>.yml`. A user theme with
-the name of a built-in theme replaces it; `default` can't be replaced.
+A theme without `extends` builds on `default`, so it only needs the elements it changes. To build
+on another theme, name it. This theme, `~/.config/sq/themes/mine.yml`, builds on `nord`:
+
+```yaml
+description: Bold underlined headers, italic nulls.
+extends: nord
+
+dark:
+  styles:
+    header: { fg: "#ebcb8b", attrs: [bold, underline] }
+    "null": { attrs: [italic] }
+    json.punc.colon: { fg: "#bf616a" }
+```
+
+```shell
+$ sq config theme show mine
+Theme:        mine
+Description:  Bold underlined headers, italic nulls.
+Source:       /home/alice/.config/sq/themes/mine.yml
+Extends:      nord → default
+Dark/light:   colors for dark backgrounds only
+Colors:       256 (truecolor for full fidelity)
+Terminal:     dark background (the theme has colors for one background only), 16 colors
+
+ELEMENT            FROM             STYLE
+header                              fg:#ebcb8b attrs:bold,underline
+key                nord             fg:#81a1c1
+string             nord             fg:#a3be8c
+number             nord             fg:#b48ead
+bool               nord             fg:#81a1c1
+null                                attrs:italic
+```
+
+### File format
+
+The top-level keys are:
+
+| Key           | Value                                                    |
+| ------------- | -------------------------------------------------------- |
+| `title`       | The theme's display name. If omitted, it's the file name |
+| `description` | What the theme looks like                                |
+| `url`         | Where the theme or its palette comes from                |
+| `extends`     | The theme this one builds on. If omitted, it's `default` |
+| `styles`      | Element styles for any background                        |
+| `dark`        | `styles` for dark backgrounds                            |
+| `light`       | `styles` for light backgrounds                           |
+
+Each element's style is a map with up to three keys:
+
+| Key     | Value                                                                                    |
+| ------- | ---------------------------------------------------------------------------------------- |
+| `fg`    | The foreground color                                                                     |
+| `bg`    | The background color                                                                     |
+| `attrs` | A list of attributes: `bold`, `faint`, `italic`, `underline`, `reverse`, `strikethrough` |
+
+A color is one of:
+
+- A name: `black`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, the same with a
+  `bright-` prefix (`bright-blue`), or `default`, the terminal's own color. Your terminal's
+  palette decides what each name looks like.
+- A 256-color index, from `16` to `255`, unquoted.
+- A hex color, `"#rrggbb"`, quoted (YAML treats `#` as the start of a comment otherwise).
+
+An empty style, `{}`, means no styling. A style replaces the parent theme's style for that
+element as a whole: `header: { bg: blue }` drops the parent's foreground color and attributes.
+
+Write the `null` element as `"null"`, quoted, because a bare `null` is YAML's null value. `sq`
+accepts either.
+
+`sq` ships a JSON Schema for theme files. To have your editor check a theme, add this line at the
+top, pointing to a copy of [`theme.schema.json`](../themes/theme.schema.json):
+
+```yaml
+# yaml-language-server: $schema=./theme.schema.json
+```
+
+### Problems in a theme
+
+A problem that affects one element, such as an unknown element or an invalid color, drops only
+that element's style, and the rest of the theme is used. A problem that affects the whole file,
+such as invalid YAML, means the theme isn't used, and `sq` uses `default` instead. Either way,
+`sq` never fails a command because of a theme, except when you name a theme with `--theme` that
+doesn't exist or can't be read.
+
+`sq config theme set` checks the theme first, and prints the problems it finds:
+
+```shell
+$ sq config theme set typo
+sq: warning: theme typo: line 2: header: fg: invalid color "Blue"
+sq: warning: theme typo: line 3: unknown element "nope"
+```
+
+`sq config theme show` lists a theme's problems too.
 
 ## Element reference
 
@@ -143,7 +226,52 @@ a `dark` section or only a `light` section, and no `styles`, always uses that ba
 theme that needs more colors than the terminal has (hex colors on a 16-color terminal) falls back
 to `default`.
 
-## Adding a built-in theme
+## Background and color depth
+
+`sq` asks the terminal for its background color (an OSC 11 query) when its output is a terminal.
+If the terminal doesn't answer, `sq` uses the `COLORFGBG` envar if it's set, and otherwise
+assumes a dark background. `sq` doesn't ask when its output isn't a terminal, such as when it's
+piped. The [`theme.background`](https://sq.io/docs/config#themebackground) option skips the query.
+
+If the terminal is slow to answer, `sq` waits up to one second and then prints:
+
+```text
+sq: terminal background detection timed out after 1s
+```
+
+`sq` works out the terminal's color depth from the `COLORTERM` and `TERM` envars (and on Windows,
+from the console). On a 256-color terminal, hex colors are converted to the nearest of the 256
+colors. On a 16-color terminal, a theme that uses hex colors falls back to `default`.
+
+`sq config theme ls -v` shows the background and color depth `sq` detected, and how.
+
+## Trying a theme
+
+- `sq config theme show <name>` lists every element's style and where it comes from, and prints
+  sample output. Add `--background light` or `--background dark` to see the other variant.
+- `sq config theme browse` previews every theme. Press `r` to read the theme files again after an
+  edit.
+- `sq --theme <name> …` uses a theme for one command.
+- `sq config theme ls -v` shows the background and color depth `sq` detected.
+
+## Contributing
+
+### How themes fit together
+
+- [`themes/`](../themes): the built-in themes, one YAML file each, embedded in the binary by
+  `themes.go`.
+- [`themes/theme.schema.json`](../themes/theme.schema.json): the JSON Schema for theme files,
+  generated from the element registry.
+- [`cli/output/theme/`](../cli/output/theme): the registry of elements and scopes, parsing and
+  checking theme files, resolving styles, and fitting colors to the terminal's color depth.
+- [`cli/output/printing.go`](../cli/output/printing.go): `Printing`'s style fields, which
+  `SetTheme` sets from a resolved theme. Each writer calls `Scoped` with its output's scope.
+- [`cli/theme.go`](../cli/theme.go): choosing the theme and the background at startup.
+- [`libsq/core/termz/`](../libsq/core/termz): detecting the terminal's color depth and background.
+- `cli/cmd_config_theme*.go`: `sq config theme ls`, `set`, `show` and `browse`.
+- [`cli/themebrowse/`](../cli/themebrowse): the interactive theme browser.
+
+### Adding a built-in theme
 
 1. Add `themes/<name>.yml`. Theme names use lowercase letters, digits and hyphens. Start the file
    with the schema line, then a comment naming where the palette comes from and its license:
@@ -177,7 +305,7 @@ to `default`.
 The built-in themes use only the elements that make them look like their palette; everything else
 comes from `default`, through `extends`.
 
-## Adding an element
+### Adding an element
 
 1. Register it in [`cli/output/theme/registry.go`](../cli/output/theme/registry.go): a base
    element, a scope-only element, a variant or a group element, and a fallback if a sensible one
@@ -196,13 +324,4 @@ comes from `default`, through `extends`.
 
 6. Document it in the [element reference](#element-reference) above, and on
    [`/docs/config/themes`](../site/content/en/docs/config/themes/index.md) if it's one of the
-   elements most themes set.
-
-## Trying a theme
-
-- `sq config theme show <name>` lists every element's style and where it comes from, and prints
-  sample output. Add `--background light` or `--background dark` to see the other variant.
-- `sq config theme browse` previews every theme. Press `r` to read the theme files again after an
-  edit.
-- `sq --theme <name> …` uses a theme for one command.
-- `sq config theme ls -v` shows the background and color depth `sq` detected.
+   elements most often changed.

@@ -224,8 +224,8 @@ func browseDepth(minDepth, full string, num, text func(string) string) string {
 	}
 }
 
-// writingThemeURL is the docs section on writing a theme.
-const writingThemeURL = "https://sq.io/docs/config/themes/#writing-a-theme"
+// ownThemeURL is the docs section on writing a theme of your own.
+const ownThemeURL = "https://sq.io/docs/config/themes/#changing-a-color"
 
 // noUserThemes is listed in the browser when there are no user themes.
 var noUserThemes = themebrowse.Item{
@@ -241,9 +241,9 @@ func noUserThemesBody(pr *output.Printing, dir string) string {
 	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return themebrowse.Quiet(pr, st) }
 	link := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
-		colorz.AttrBold|colorz.AttrUnderline)(writingThemeURL)
+		colorz.AttrBold|colorz.AttrUnderline)(ownThemeURL)
 	if !pr.IsMonochrome() {
-		link = colorz.Hyperlink(writingThemeURL, link)
+		link = colorz.Hyperlink(ownThemeURL, link)
 	}
 	example := []string{
 		"title: Mine",
