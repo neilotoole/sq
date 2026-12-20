@@ -54,8 +54,8 @@ type ThemeInfo struct {
 	// Path is the user theme file's path; empty for a built-in theme.
 	Path string `json:"path,omitempty"`
 
-	// Coverage is the backgrounds the theme declares colors for: "any",
-	// "both", "dark only" or "light only".
+	// Coverage is how the theme's colors relate to dark and light
+	// backgrounds: "same", "separate", "dark only" or "light only".
 	Coverage string `json:"coverage,omitempty"`
 
 	// MinDepth is the minimum color depth the theme needs ("16" or "256").

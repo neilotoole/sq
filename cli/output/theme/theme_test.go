@@ -256,16 +256,16 @@ func TestPinning(t *testing.T) {
 	require.Equal(t, CoverageLightOnly, lightOnly.Coverage())
 
 	stylesOnly := mustTheme(t, ParseFile("x", []byte(`styles: { header: { fg: red } }`)))
-	require.Equal(t, CoverageAny, stylesOnly.Coverage())
+	require.Equal(t, CoverageSame, stylesOnly.Coverage())
 	_, pinned = stylesOnly.Pinned()
 	require.False(t, pinned)
 
 	stylesPlusDark := mustTheme(t, ParseFile("x", []byte(`
 styles: { header: { fg: red } }
 dark: { styles: { header: { fg: blue } } }`)))
-	require.Equal(t, CoverageBoth, stylesPlusDark.Coverage())
+	require.Equal(t, CoverageSeparate, stylesPlusDark.Coverage())
 
-	require.Equal(t, CoverageAny, Default().Coverage())
+	require.Equal(t, CoverageSame, Default().Coverage())
 	_, pinned = Default().Pinned()
 	require.False(t, pinned)
 }
@@ -596,15 +596,15 @@ func TestBuiltins_list(t *testing.T) {
 	t.Parallel()
 
 	want := map[string]Coverage{
-		"catppuccin":    CoverageBoth,
-		"darcula":       CoverageBoth,
-		DefaultName:     CoverageAny,
-		"github":        CoverageBoth,
-		"gruvbox":       CoverageBoth,
-		"high-contrast": CoverageBoth,
+		"catppuccin":    CoverageSeparate,
+		"darcula":       CoverageSeparate,
+		DefaultName:     CoverageSame,
+		"github":        CoverageSeparate,
+		"gruvbox":       CoverageSeparate,
+		"high-contrast": CoverageSeparate,
 		"nord":          CoverageDarkOnly,
-		"solarized":     CoverageBoth,
-		"tokyonight":    CoverageBoth,
+		"solarized":     CoverageSeparate,
+		"tokyonight":    CoverageSeparate,
 	}
 
 	l := NewLoader("")

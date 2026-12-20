@@ -3,9 +3,10 @@ List the built-in and user color themes. The active theme is marked.
 Output columns:
   NAME         The theme name. The active theme is marked with "*".
   SOURCE       "built-in", or the user theme file's path.
-  BACKGROUNDS  The backgrounds the theme has colors for: "both", "any"
-               (colors for any background), "dark only" or "light only".
-               A theme for one background always uses that background.
+  DARK/LIGHT   Whether the theme's colors differ between dark and light
+               backgrounds: "separate", "same", "dark only" or "light
+               only". A theme for one background always uses that
+               background.
   COLORS       The colors the theme needs: "any", "256", or "256
                (truecolor for full fidelity)". On a terminal with fewer
                colors, the default theme is used instead.

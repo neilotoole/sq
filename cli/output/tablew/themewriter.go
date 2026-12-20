@@ -64,7 +64,7 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 		rows = append(rows, []string{name, source, coverage, colors})
 	}
 
-	w.tbl.tblImpl.SetHeader([]string{"NAME", "SOURCE", "BACKGROUNDS", "COLORS"})
+	w.tbl.tblImpl.SetHeader([]string{"NAME", "SOURCE", "DARK/LIGHT", "COLORS"})
 	if err := w.tbl.appendRowsAndRenderAll(context.TODO(), rows); err != nil {
 		return err
 	}
@@ -94,14 +94,32 @@ func depthText(pr *output.Printing, minDepth, full string) string {
 	}
 }
 
-// coverageText describes a theme's coverage. The usual cases ("both",
-// "any") are muted; a theme for one background stands out.
+// coverageText returns a theme's coverage for the ls table, such as
+// "separate". The usual cases are muted; a theme for one background stands
+// out.
 func coverageText(pr *output.Printing, coverage string) string {
-	switch coverage {
-	case string(theme.CoverageDarkOnly), string(theme.CoverageLightOnly):
+	switch theme.Coverage(coverage) {
+	case theme.CoverageDarkOnly, theme.CoverageLightOnly:
 		return coverage
-	default:
+	case theme.CoverageSame, theme.CoverageSeparate:
 		return pr.Muted.Sprint(coverage)
+	default:
+		return coverage
+	}
+}
+
+// describeCoverage returns a theme's coverage as a phrase for show, such as
+// "separate colors for dark and light backgrounds", styled as coverageText
+// styles the short form.
+func describeCoverage(pr *output.Printing, coverage string) string {
+	d := theme.Coverage(coverage).Describe()
+	switch theme.Coverage(coverage) {
+	case theme.CoverageSame, theme.CoverageSeparate:
+		return pr.Muted.Sprint(d)
+	case theme.CoverageDarkOnly, theme.CoverageLightOnly:
+		return d
+	default:
+		return d
 	}
 }
 
@@ -173,7 +191,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		label("Broken", pr.Error.Sprint(info.Broken))
 		return nil
 	}
-	label("Backgrounds", coverageText(pr, info.Coverage))
+	label("Dark/light", describeCoverage(pr, info.Coverage))
 	label("Colors", depthText(pr, info.MinDepth, info.FullDepth))
 	w.printTerminal(term)
 

@@ -20,7 +20,7 @@ func TestThemeWriter_Show_from(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 
-	info := output.ThemeInfo{Name: "mine", Coverage: "both"}
+	info := output.ThemeInfo{Name: "mine", Coverage: "separate"}
 	elements := []output.ThemeElement{
 		{Key: "header", FromTheme: "mine", FromKey: "header", Fg: "blue"},
 		{Key: "label", FromTheme: "mine", FromKey: "muted", Attrs: []string{"faint"}},
@@ -136,7 +136,7 @@ func TestThemeWriter_colors(t *testing.T) {
 	require.Contains(t, buf.String(), pr.Number.Sprint("truecolor"))
 
 	buf.Reset()
-	info := output.ThemeInfo{Name: "default", Builtin: true, Coverage: "both"}
+	info := output.ThemeInfo{Name: "default", Builtin: true, Coverage: "separate"}
 	elements := []output.ThemeElement{{Key: "sql.type", FromTheme: "default", FromKey: "sql.type"}}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, elements, output.ThemeTerminal{}, nil))
 	require.Contains(t, buf.String(), pr.Muted.Sprint("{}"))

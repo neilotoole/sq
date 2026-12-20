@@ -20,16 +20,16 @@ marked with `*`.
 
 ```shell
 $ sq config theme ls
-NAME           SOURCE    BACKGROUNDS  COLORS
-catppuccin     built-in  both         256 (truecolor for full fidelity)
-darcula        built-in  both         256 (truecolor for full fidelity)
-default*       built-in  any          any
-github         built-in  both         256 (truecolor for full fidelity)
-gruvbox        built-in  both         256 (truecolor for full fidelity)
-high-contrast  built-in  both         any
-nord           built-in  dark only    256 (truecolor for full fidelity)
-solarized      built-in  both         256 (truecolor for full fidelity)
-tokyonight     built-in  both         256 (truecolor for full fidelity)
+NAME           SOURCE    DARK/LIGHT  COLORS
+catppuccin     built-in  separate    256 (truecolor for full fidelity)
+darcula        built-in  separate    256 (truecolor for full fidelity)
+default*       built-in  same        any
+github         built-in  separate    256 (truecolor for full fidelity)
+gruvbox        built-in  separate    256 (truecolor for full fidelity)
+high-contrast  built-in  separate    any
+nord           built-in  dark only   256 (truecolor for full fidelity)
+solarized      built-in  separate    256 (truecolor for full fidelity)
+tokyonight     built-in  separate    256 (truecolor for full fidelity)
 ```
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
@@ -133,7 +133,7 @@ Theme:        mine
 Description:  Bold underlined headers, italic nulls.
 Source:       /home/alice/.config/sq/themes/mine.yml
 Extends:      nord → default
-Backgrounds:  dark only
+Dark/light:   colors for dark backgrounds only
 Colors:       256 (truecolor for full fidelity)
 Terminal:     dark background (the theme has colors for one background only), 16 colors
 

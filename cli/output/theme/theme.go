@@ -41,19 +41,20 @@ func (b Background) section() Section {
 	return SectionDark
 }
 
-// Coverage describes which backgrounds a theme declares colors for.
+// Coverage describes how a theme's colors relate to dark and light
+// backgrounds.
 type Coverage string
 
 // The coverage values.
 const (
-	// CoverageAny means the theme declares only top-level styles (or
-	// nothing): the detected background is used, and default's background
-	// sections still apply.
-	CoverageAny Coverage = "any"
+	// CoverageSame means the theme declares only top-level styles (or
+	// nothing): it uses the same colors on any background.
+	CoverageSame Coverage = "same"
 
-	// CoverageBoth means the theme declares both background sections, or
-	// top-level styles plus one section.
-	CoverageBoth Coverage = "both"
+	// CoverageSeparate means the theme declares both background sections, or
+	// top-level styles plus one section: its colors differ between dark and
+	// light backgrounds.
+	CoverageSeparate Coverage = "separate"
 
 	// CoverageDarkOnly means the theme declares only a dark section. It's
 	// pinned to dark.
@@ -63,6 +64,23 @@ const (
 	// pinned to light.
 	CoverageLightOnly Coverage = "light only"
 )
+
+// Describe returns a short description of c, such as "separate colors for
+// dark and light backgrounds".
+func (c Coverage) Describe() string {
+	switch c {
+	case CoverageSeparate:
+		return "separate colors for dark and light backgrounds"
+	case CoverageSame:
+		return "the same colors on any background"
+	case CoverageDarkOnly:
+		return "colors for dark backgrounds only"
+	case CoverageLightOnly:
+		return "colors for light backgrounds only"
+	default:
+		return string(c)
+	}
+}
 
 // Theme is a loaded theme: its own file and its extends chain, ending with
 // the built-in default theme. A Theme is immutable.
@@ -99,7 +117,7 @@ func (t *Theme) Problems() []Problem {
 
 // Coverage returns the theme's coverage, judged from its own file and its
 // ancestors other than the built-in default. (Every theme inherits from
-// default, so dark and light colors there would make every theme "both".)
+// default, so dark and light colors there would make every theme "separate".)
 // For default itself, its own file counts.
 func (t *Theme) Coverage() Coverage {
 	var styles, dark, light bool
@@ -114,13 +132,13 @@ func (t *Theme) Coverage() Coverage {
 
 	switch {
 	case dark && light, styles && (dark || light):
-		return CoverageBoth
+		return CoverageSeparate
 	case dark:
 		return CoverageDarkOnly
 	case light:
 		return CoverageLightOnly
 	default:
-		return CoverageAny
+		return CoverageSame
 	}
 }
 
@@ -134,7 +152,7 @@ func (t *Theme) Pinned() (Background, bool) {
 		return Dark, true
 	case CoverageLightOnly:
 		return Light, true
-	case CoverageAny, CoverageBoth:
+	case CoverageSame, CoverageSeparate:
 		return Dark, false
 	default:
 		return Dark, false

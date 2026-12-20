@@ -78,8 +78,8 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		themes = append(themes, th)
 	}
 
-	// The terminal's own background, as used for a theme that has colors for
-	// both backgrounds.
+	// The terminal's own background, as used by a theme with separate dark
+	// and light colors.
 	term, termBg, _ := themeTerminal(ru, o, theme.Default(), nil)
 	status := "Terminal: " + term.Background + " background, " + term.Depth + " colors"
 
@@ -121,21 +121,14 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	return setTheme(cmd, chosen)
 }
 
-// coverageSentence describes a theme's coverage of dark and light
-// backgrounds, such as "Separate colors for dark and light backgrounds.".
+// coverageSentence describes a theme's dark and light colors as a
+// sentence, such as "Separate colors for dark and light backgrounds.".
 func coverageSentence(coverage string) string {
-	switch theme.Coverage(coverage) {
-	case theme.CoverageBoth:
-		return "Separate colors for dark and light backgrounds."
-	case theme.CoverageDarkOnly:
-		return "Colors for dark backgrounds only."
-	case theme.CoverageLightOnly:
-		return "Colors for light backgrounds only."
-	case theme.CoverageAny:
-		return "The same colors on any background."
-	default:
+	d := theme.Coverage(coverage).Describe()
+	if d == "" {
 		return ""
 	}
+	return strings.ToUpper(d[:1]) + d[1:] + "."
 }
 
 // depthSentence describes the color depth a theme needs, such as "Needs 256
