@@ -3,6 +3,7 @@ package themebrowse
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -374,4 +375,98 @@ func TestModel_viewDescription(t *testing.T) {
 	require.Contains(t, text, "Deep blues with bright accents, after Tokyo at night. Night and Day styles.")
 	require.NotContains(t, text, "…", "not cut")
 	require.Contains(t, right, "preview of default")
+}
+
+// TestModel_moreIndicators checks the "↑ N more" and "↓ N more" rows when the
+// list doesn't fit, and "↓ more" when the preview is cut off.
+func TestModel_moreIndicators(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Preview = func(int) string { return strings.Repeat("line\n", 20) }
+	m := newModel(cfg)
+	// Four list rows: the screen less the blank top row, the header and
+	// blank rows, and the two blank rows and help line at the bottom.
+	m.Update(tea.WindowSizeMsg{Width: 70, Height: 10})
+
+	left := func() []string {
+		var rows []string
+		for _, line := range strings.Split(m.content(), "\n")[3:] {
+			l, _, ok := strings.Cut(line, "│")
+			if !ok {
+				break
+			}
+			rows = append(rows, strings.TrimSpace(l))
+		}
+		return rows
+	}
+
+	send(m, "g")
+	require.Equal(t, []string{"▸ catppuccin", "default*", "nord", "↓ 1 more"}, left(),
+		"the blank row and user subheading aren't counted")
+	send(m, "G")
+	require.Equal(t, []string{"↑ 3 more", "", "user", "▸ mine        broken"}, left())
+
+	lines := strings.Split(m.content(), "\n")
+	_, last, _ := strings.Cut(lines[6], "│")
+	require.Equal(t, "↓ more", strings.TrimSpace(last), "the preview is cut off")
+
+	// A list that fits has no indicators.
+	m.Update(tea.WindowSizeMsg{Width: 70, Height: 20})
+	for _, row := range left() {
+		require.NotContains(t, row, "more")
+	}
+}
+
+// TestModel_scrollCounts walks a long list down and back up, and checks that
+// the cursor is always shown, and that the counts in the indicators and the
+// themes shown add up to all the themes.
+func TestModel_scrollCounts(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	var items []Item
+	for i := range 12 {
+		items = append(items, Item{Name: fmt.Sprintf("b%02d", i)})
+	}
+	for i := range 10 {
+		items = append(items, Item{Name: fmt.Sprintf("u%02d", i), User: true})
+	}
+	m := newModel(Config{Items: items, Pr: pr, Preview: func(int) string { return "x" }})
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
+
+	check := func() {
+		t.Helper()
+		var shown, more int
+		var sawCursor bool
+		for _, line := range strings.Split(m.content(), "\n")[3:] {
+			l, _, ok := strings.Cut(line, "│")
+			if !ok {
+				break
+			}
+			l = strings.TrimSpace(l)
+			var n int
+			switch {
+			case strings.HasPrefix(l, "↑ "), strings.HasPrefix(l, "↓ "):
+				_, err := fmt.Sscanf(l[len("↑ "):], "%d more", &n)
+				require.NoError(t, err, l)
+				more += n
+			case strings.HasPrefix(l, "▸ "):
+				sawCursor = true
+				shown++
+			case l == "" || l == "user":
+			default:
+				shown++
+			}
+		}
+		require.True(t, sawCursor, "cursor %d not shown", m.cursor)
+		require.Equal(t, len(items), shown+more, "cursor %d", m.cursor)
+	}
+
+	send(m, "g")
+	for range len(items) {
+		check()
+		send(m, "j")
+	}
+	for range len(items) {
+		check()
+		send(m, "k")
+	}
 }

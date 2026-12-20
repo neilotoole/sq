@@ -6,6 +6,7 @@ package themebrowse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -212,14 +213,14 @@ func (m *model) content() string {
 	height := max(m.height-4, 3)
 	bodyHeight := height - 2
 
-	all, cursorRow := m.listRows()
+	all, isItem, cursorRow := m.listRows()
 	// The width comes from every row, not only the visible ones, so the
 	// divider doesn't move as the list scrolls.
 	listWidth := len(listHeader) + 2
 	for _, line := range all {
 		listWidth = max(listWidth, ansi.StringWidth(line))
 	}
-	list := m.scroll(all, cursorRow, bodyHeight)
+	list := m.scroll(all, isItem, cursorRow, bodyHeight)
 
 	gap := maxGap
 	for gap > minGap && m.width-listWidth-gap-rightMargin < minPreview {
@@ -277,10 +278,11 @@ func (m *model) title() string {
 	return it.Name
 }
 
-// listRows returns every row of the list of themes, and the index of the
+// listRows returns every row of the list of themes, whether each row is a
+// theme (rather than a blank row or subheading), and the index of the
 // cursor's row. User themes follow the built-in themes, after a blank row and
 // a "user" subheading.
-func (m *model) listRows() (rows []string, cursorRow int) {
+func (m *model) listRows() (rows []string, isItem []bool, cursorRow int) {
 	pr := m.cfg.Pr
 	nameWidth := 0
 	for _, it := range m.cfg.Items {
@@ -290,9 +292,9 @@ func (m *model) listRows() (rows []string, cursorRow int) {
 	for i, it := range m.cfg.Items {
 		if it.User && (i == 0 || !m.cfg.Items[i-1].User) {
 			if i > 0 {
-				rows = append(rows, "")
+				rows, isItem = append(rows, ""), append(isItem, false)
 			}
-			rows = append(rows, "  "+pr.Muted.Sprint("user"))
+			rows, isItem = append(rows, "  "+pr.Muted.Sprint("user")), append(isItem, false)
 		}
 		marker := "  "
 		if i == m.cursor {
@@ -309,22 +311,73 @@ func (m *model) listRows() (rows []string, cursorRow int) {
 			pad := strings.Repeat(" ", nameWidth-len(it.Name)-1)
 			row += pad + " " + pr.Error.Sprint(it.Unusable)
 		}
-		rows = append(rows, row)
+		rows, isItem = append(rows, row), append(isItem, true)
 	}
 
-	return rows, cursorRow
+	return rows, isItem, cursorRow
 }
 
 // scroll returns the height rows of rows to show, scrolled so that the
-// cursor's row is among them.
-func (m *model) scroll(rows []string, cursorRow, height int) []string {
-	if cursorRow < m.offset {
-		m.offset = cursorRow
+// cursor's row is among them. If the list doesn't fit, a muted row at either
+// end, such as "↓ 6 more", counts the themes out of view that way; isItem
+// says which rows are themes.
+func (m *model) scroll(rows []string, isItem []bool, cursorRow, height int) []string {
+	if len(rows) <= height {
+		m.offset = 0
+		return rows
 	}
-	if cursorRow >= m.offset+height {
-		m.offset = cursorRow - height + 1
+	if height < 3 {
+		// No room for the indicators.
+		m.offset = min(max(m.offset, cursorRow-height+1), cursorRow)
+		return rows[m.offset:min(m.offset+height, len(rows))]
 	}
-	return rows[m.offset:min(m.offset+height, len(rows))]
+
+	// Rows for the list itself: height, less a row for each indicator
+	// shown. The indicators depend on the offset, and the offset on the
+	// rows available, so settle them together.
+	var inner int
+	for range 4 {
+		top := m.offset > 0
+		inner = height
+		if top {
+			inner--
+		}
+		if m.offset+inner < len(rows) {
+			inner--
+		}
+		switch {
+		case cursorRow < m.offset:
+			m.offset = cursorRow
+		case cursorRow >= m.offset+inner:
+			m.offset = cursorRow - inner + 1
+		default:
+			return m.withIndicators(rows, isItem, inner)
+		}
+	}
+	return m.withIndicators(rows, isItem, inner)
+}
+
+// withIndicators returns inner rows of rows from m.offset, with the "↑ N
+// more" and "↓ N more" rows where themes are out of view.
+func (m *model) withIndicators(rows []string, isItem []bool, inner int) []string {
+	count := func(from, to int) (n int) {
+		for _, item := range isItem[from:to] {
+			if item {
+				n++
+			}
+		}
+		return n
+	}
+	end := min(m.offset+inner, len(rows))
+	var out []string
+	if m.offset > 0 {
+		out = append(out, "  "+m.cfg.Pr.Muted.Sprint(fmt.Sprintf("↑ %d more", count(0, m.offset))))
+	}
+	out = append(out, rows[m.offset:end]...)
+	if end < len(rows) {
+		out = append(out, "  "+m.cfg.Pr.Muted.Sprint(fmt.Sprintf("↓ %d more", count(end, len(rows)))))
+	}
+	return out
 }
 
 // previewView returns the rows of the preview of the item at the cursor,
@@ -358,11 +411,13 @@ func (m *model) previewView(width, height int) []string {
 	if top != "" {
 		lines = append(append(strings.Split(top, "\n"), ""), lines...)
 	}
-	if len(lines) > height {
-		lines = lines[:height]
-	}
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, width, "…")
+	}
+	if len(lines) > height {
+		// Cut off: the last row says so.
+		lines = append(lines[:max(height-1, 0)], m.cfg.Pr.Muted.Sprint("↓ more"))
+		lines = lines[:min(len(lines), max(height, 1))]
 	}
 	return lines
 }
