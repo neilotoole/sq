@@ -615,3 +615,15 @@ func TestBuiltins_list(t *testing.T) {
 		require.Equal(t, cov, th.Coverage(), name)
 	}
 }
+
+// TestBaseKeys checks the order and contents of BaseKeys: no unknown, and
+// syntax.name right after syntax.keyword.
+func TestBaseKeys(t *testing.T) {
+	keys := BaseKeys()
+	require.NotContains(t, keys, ElementKey{Element: Unknown})
+
+	i := slices.Index(keys, ElementKey{Scope: ScopeSyntax, Element: Keyword})
+	require.NotEqual(t, -1, i)
+	require.Less(t, i+1, len(keys))
+	require.Equal(t, ElementKey{Scope: ScopeSyntax, Element: Name}, keys[i+1])
+}

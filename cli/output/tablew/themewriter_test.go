@@ -20,12 +20,12 @@ func TestThemeWriter_Show_from(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 
-	info := output.ThemeInfo{Name: "mine", Builtin: true, Coverage: "both"}
+	info := output.ThemeInfo{Name: "mine", Coverage: "both"}
 	elements := []output.ThemeElement{
 		{Key: "header", FromTheme: "mine", FromKey: "header", Fg: "blue"},
 		{Key: "label", FromTheme: "mine", FromKey: "muted", Attrs: []string{"faint"}},
-		{Key: "key", FromTheme: "nord", FromKey: "key", Fg: "#81a1c1"},
-		{Key: "hint", FromTheme: "nord", FromKey: "muted", Fg: "#4c566a"},
+		{Key: "key", FromTheme: "nord", FromKey: "key", FromBuiltin: true, Fg: "#81a1c1"},
+		{Key: "hint", FromTheme: "nord", FromKey: "muted", FromBuiltin: true, Fg: "#4c566a"},
 		{Key: "sql.type", FromTheme: "mine", FromKey: "sql.type"},
 	}
 	err := tablew.NewThemeWriter(buf, pr).Show(info, elements, output.ThemeTerminal{}, nil)
@@ -39,6 +39,26 @@ func TestThemeWriter_Show_from(t *testing.T) {
 		`key\s+nord\s+fg:#81a1c1`,
 		`hint\s+muted in nord\s+fg:#4c566a`,
 		`sql.type\s+\{\}`,
+	}
+	for _, want := range wantRows {
+		require.Regexp(t, regexp.MustCompile(`(?m)^`+want+`\s*$`), got)
+	}
+
+	// A user theme named nord, extending the built-in nord it shadows.
+	buf.Reset()
+	info = output.ThemeInfo{Name: "nord", Coverage: "dark only", Shadows: true}
+	elements = []output.ThemeElement{
+		{Key: "header", FromTheme: "nord", FromKey: "header", Fg: "red"},
+		{Key: "key", FromTheme: "nord", FromKey: "key", FromBuiltin: true, Fg: "#81a1c1"},
+		{Key: "label", FromTheme: "nord", FromKey: "muted", FromBuiltin: true, Fg: "#7b88a1"},
+	}
+	err = tablew.NewThemeWriter(buf, pr).Show(info, elements, output.ThemeTerminal{}, nil)
+	require.NoError(t, err)
+	got = buf.String()
+	wantRows = []string{
+		`header\s+fg:red`,
+		`key\s+nord \(built-in\)\s+fg:#81a1c1`,
+		`label\s+muted in nord \(built-in\)\s+fg:#7b88a1`,
 	}
 	for _, want := range wantRows {
 		require.Regexp(t, regexp.MustCompile(`(?m)^`+want+`\s*$`), got)
@@ -94,4 +114,30 @@ func TestThemeWriter_List_skipped(t *testing.T) {
 			require.Contains(t, buf.String(), tc.want+"\n")
 		})
 	}
+}
+
+// TestThemeWriter_colors checks the styles of the ls and show cells that are
+// easy to get wrong: color depths use the number style, and an empty style's
+// "{}" is muted.
+func TestThemeWriter_colors(t *testing.T) {
+	t.Parallel()
+
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	require.NotEqual(t, pr.Number.Sprint("256"), pr.Muted.Sprint("256"),
+		"the test needs distinct number and muted styles")
+
+	buf := &bytes.Buffer{}
+	themes := []output.ThemeInfo{
+		{Name: "nord", Builtin: true, Coverage: "dark only", MinDepth: "256", FullDepth: "truecolor"},
+	}
+	require.NoError(t, tablew.NewThemeWriter(buf, pr).List(themes, output.ThemeTerminal{}))
+	require.Contains(t, buf.String(), pr.Number.Sprint("256"))
+	require.Contains(t, buf.String(), pr.Number.Sprint("truecolor"))
+
+	buf.Reset()
+	info := output.ThemeInfo{Name: "default", Builtin: true, Coverage: "both"}
+	elements := []output.ThemeElement{{Key: "sql.type", FromTheme: "default", FromKey: "sql.type"}}
+	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, elements, output.ThemeTerminal{}, nil))
+	require.Contains(t, buf.String(), pr.Muted.Sprint("{}"))
 }

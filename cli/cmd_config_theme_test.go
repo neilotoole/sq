@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -75,6 +77,7 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.NoError(t, tr.Exec("config", "theme", "show", "mine", "--json"))
 	var shown struct {
 		output.ThemeInfo
+		Terminal output.ThemeTerminal  `json:"terminal"`
 		Elements []output.ThemeElement `json:"elements"`
 	}
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
@@ -85,13 +88,28 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.Equal(t, "#88c0d0", els["header"].Fg)
 	require.Equal(t, []string{"bold"}, els["header"].Attrs)
 	require.Equal(t, "mine", els["header"].FromTheme)
+	require.Equal(t, "header", els["header"].FromKey)
+	require.False(t, els["header"].FromBuiltin)
 	require.Equal(t, "high-contrast", els["key"].FromTheme)
+	require.True(t, els["key"].FromBuiltin)
 	require.Equal(t, "default", els["update-available"].FromTheme)
 	require.NotContains(t, els, "unknown", "unknown is listed only with -v")
 
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "show", "mine", "-v", "--json"))
 	require.Contains(t, tr.Out.String(), `"key": "unknown"`)
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+	els = map[string]output.ThemeElement{}
+	for _, el := range shown.Elements {
+		els[el.Key] = el
+	}
+	// A scoped key resolved from the theme's own base element.
+	require.Equal(t, "mine", els["table.header"].FromTheme)
+	require.Equal(t, "header", els["table.header"].FromKey)
+	// A variant resolved from the parent's base element.
+	require.Equal(t, "high-contrast", els["string.uuid"].FromTheme)
+	require.Equal(t, "string", els["string.uuid"].FromKey)
+	require.True(t, els["string.uuid"].FromBuiltin)
 
 	// show --background light picks the light section.
 	tr = testrun.New(ctx, t, tr).Hush()
@@ -102,6 +120,8 @@ func TestCmdConfigTheme(t *testing.T) {
 			require.Equal(t, "blue", el.Fg)
 		}
 	}
+	require.Equal(t, "light", shown.Terminal.Background)
+	require.Equal(t, "flag", shown.Terminal.BackgroundSource)
 
 	// set: warnings are printed, and the theme is set.
 	tr = testrun.New(ctx, t, tr).Hush()
@@ -186,6 +206,7 @@ func TestCompleteTheme(t *testing.T) {
 // color is forced.
 func TestThemeFlag_errorHonorsMonochrome(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "") // NO_COLOR beats FORCE_COLOR.
 	tr := testrun.New(context.Background(), t, nil).Hush()
 	require.Error(t, tr.Exec("--theme", "nonexistent", "-M", "version"))
 	require.Contains(t, tr.ErrOut.String(), "theme nonexistent: not found")
@@ -194,4 +215,84 @@ func TestThemeFlag_errorHonorsMonochrome(t *testing.T) {
 	tr = testrun.New(context.Background(), t, nil).Hush()
 	require.Error(t, tr.Exec("--theme", "nonexistent", "version"))
 	require.Contains(t, tr.ErrOut.String(), "\x1b[", "without -M, the forced color applies")
+}
+
+// TestCmdConfigTheme_showDefaultKeys checks the elements "show" lists by
+// default: unknown only with -v, and syntax.name right after syntax.keyword.
+func TestCmdConfigTheme_showDefaultKeys(t *testing.T) {
+	ctx := context.Background()
+	keysOf := func(args ...string) []string {
+		tr := testrun.New(ctx, t, nil).Hush()
+		require.NoError(t, tr.Exec(append([]string{"config", "theme", "show", "default", "--json"}, args...)...))
+		var shown struct {
+			Elements []output.ThemeElement `json:"elements"`
+		}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+		keys := make([]string, 0, len(shown.Elements))
+		for _, el := range shown.Elements {
+			keys = append(keys, el.Key)
+		}
+		return keys
+	}
+
+	keys := keysOf()
+	require.NotContains(t, keys, "unknown")
+	i := slices.Index(keys, "syntax.keyword")
+	require.NotEqual(t, -1, i)
+	require.Less(t, i+1, len(keys))
+	require.Equal(t, "syntax.name", keys[i+1])
+
+	require.Contains(t, keysOf("-v"), "unknown")
+}
+
+// TestCmdConfigTheme_shadowedBuiltin checks that a user theme extending the
+// built-in theme it shadows reports which of the two supplied each style.
+func TestCmdConfigTheme_shadowedBuiltin(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "nord", "extends: nord\nstyles:\n  header: { fg: red }\n")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "nord", "--json"))
+	var shown struct {
+		Elements []output.ThemeElement `json:"elements"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+	els := map[string]output.ThemeElement{}
+	for _, el := range shown.Elements {
+		els[el.Key] = el
+	}
+	require.Equal(t, "nord", els["header"].FromTheme)
+	require.False(t, els["header"].FromBuiltin)
+	require.Equal(t, "nord", els["key"].FromTheme)
+	require.True(t, els["key"].FromBuiltin)
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "nord", "-M"))
+	require.Regexp(t, `(?m)^key\s+nord \(built-in\)\s`, tr.Out.String())
+	require.Regexp(t, `(?m)^header\s+fg:red\s*$`, tr.Out.String())
+}
+
+// TestCmdConfigTheme_skippedReused checks that when color is forced on piped
+// output, the skip reason from startup reaches ls, which reuses the startup
+// result instead of deciding again.
+func TestCmdConfigTheme_skippedReused(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("COLORFGBG", "")
+	ctx := context.Background()
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	var list struct {
+		Terminal output.ThemeTerminal `json:"terminal"`
+	}
+	// The JSON is colored: strip the escape codes.
+	plain := regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAll(tr.Out.Bytes(), nil)
+	require.NoError(t, json.Unmarshal(plain, &list))
+	require.Equal(t, "default", list.Terminal.BackgroundSource)
+	require.Equal(t, "stdout isn't a terminal", list.Terminal.Skipped)
+
+	tr = testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "-v"))
+	require.Contains(t, tr.Out.String(), "dark background (not detected: stdout isn't a terminal)")
 }

@@ -111,4 +111,8 @@ type ThemeElement struct {
 
 	// Attrs are the text attributes.
 	Attrs []string `json:"attrs,omitempty"`
+
+	// FromBuiltin is true if FromTheme is a built-in theme. It tells a
+	// built-in apart from a user theme of the same name that shadows it.
+	FromBuiltin bool `json:"from_builtin,omitempty"`
 }

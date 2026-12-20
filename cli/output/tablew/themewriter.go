@@ -193,7 +193,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		if el.Style != nil {
 			key = el.Style.Sprint(el.Key)
 		}
-		from := originText(el, info.Name)
+		from := originText(el, info)
 		if from != "" {
 			from = pr.Hint.Sprint(from)
 		}
@@ -215,18 +215,27 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 // originText says where el's style came from, relative to the theme being
 // shown: empty when the theme sets el itself, "via muted" for a fallback in the
 // theme, "nord" for el inherited from a parent, and "muted in nord" for both.
-func originText(el output.ThemeElement, themeName string) string {
+// A parent that's the built-in theme a user theme shadows is "nord (built-in)".
+func originText(el output.ThemeElement, info output.ThemeInfo) string {
+	if el.FromTheme == "" {
+		return ""
+	}
 	sameKey := el.FromKey == "" || el.FromKey == el.Key
-	sameTheme := el.FromTheme == "" || el.FromTheme == themeName
+	sameName := el.FromTheme == info.Name
+	sameTheme := sameName && el.FromBuiltin == info.Builtin
+	from := el.FromTheme
+	if sameName && !sameTheme && el.FromBuiltin {
+		from += " (built-in)"
+	}
 	switch {
 	case sameKey && sameTheme:
 		return ""
 	case sameTheme:
 		return "via " + el.FromKey
 	case sameKey:
-		return el.FromTheme
+		return from
 	default:
-		return el.FromKey + " in " + el.FromTheme
+		return el.FromKey + " in " + from
 	}
 }
 

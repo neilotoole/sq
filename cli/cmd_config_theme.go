@@ -113,20 +113,24 @@ func newConfigThemeShowCmd() *cobra.Command {
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeThemeArg,
 		Short:             "Show a color theme",
-		Long: `Show a theme's details and the style of each element, with the theme and
-key that supplied it. If THEME is omitted, the active theme is shown. In text
-output, sample output is also printed with the theme applied.
+		Long: `Show a theme's details and the style of each element. If THEME is
+omitted, the active theme is shown. In text output, sample output is also
+printed with the theme applied.
 
-The elements shown are the base elements, plus any other keys the theme
-sets. With --verbose, every element key is shown.
+The elements shown are the ones a theme typically sets, plus any other keys
+the theme sets. With --verbose, every element key is shown.
+
+In text output, the FROM column is blank when the theme sets the element
+itself. Otherwise it says where the style came from: another element ("via
+muted"), a parent theme ("nord"), or both ("muted in nord").
 
 The command fails if the theme can't be used.`,
 		RunE: execConfigThemeShow,
 		Example: `  # Show the active theme
   $ sq config theme show
 
-  # Show the nord theme's colors for a light background
-  $ sq config theme show nord --background light
+  # Show the github theme's colors for a light background
+  $ sq config theme show github --background light
 
   # Show every element key
   $ sq config theme show -v`,
@@ -367,6 +371,7 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		}
 		if origin.Found {
 			el.FromTheme, el.FromKey = origin.Theme, origin.Key.String()
+			el.FromBuiltin = origin.Builtin
 		}
 		if colored {
 			el.Style = palette.Style(k)
