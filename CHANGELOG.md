@@ -11,6 +11,36 @@ Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
 > Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
 > typically means that there was some CI/tooling mishap. Ignore those gaps.
 
+## [v0.57.0] - 2026-12-20
+
+### Fixed
+
+- [#1900]: [`sq add -p`](https://sq.io/docs/cmd/add), `sq config keyring create -p` and
+  `sq config keyring update -p` now send password prompts to stderr. This keeps prompts
+  out of piped output.
+- [#1900]: `sq add`, `src`, `group`, `ls` and `rm` now honor `--error.format=json` when
+  rejecting invalid arguments before the command runs.
+- [#1900]: [`sq inspect`](https://sq.io/docs/inspect) skips SQLite indexes dropped while
+  it reads their metadata.
+
+### Changed
+
+- ☢️ [#1900]: The JSON and YAML output of `sq inspect` and `sq src` has changed for empty
+  results. If your script checks for empty stdout, check the parsed value instead.
+  - `sq inspect --dbprops` returns `{}` when there are no properties. `--catalogs` and
+    `--schemata` return `[]` for empty lists. Empty `tables` and `columns` are also `[]`.
+  - [`sq src`](https://sq.io/docs/cmd/src) returns `null` when there's no active source.
+    For example, `sq src --json | jq -e '. != null'` tests for an active source.
+- ☢️ [#1900]: [`sq rm`](https://sq.io/docs/cmd/rm) now lists removed sources in JSON and
+  YAML even without `--verbose`. Removing one source returns a one-element array.
+  Removing an empty group returns `[]`. Text output remains silent by default.
+- `sq` is now built with [Go 1.27.5](https://go.dev/doc/devel/release#go1.27.5), which includes
+  several security fixes in the Go standard library.
+
+### Added
+
+- [#1900]: Laid the groundwork for JSON Schema support across `sq` commands.
+
 ## [v0.56.1] - 2026-12-10
 
 ### Fixed
@@ -1859,6 +1889,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1428]: https://github.com/neilotoole/sq/pull/1428
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
+[#1900]: https://github.com/neilotoole/sq/issues/1900
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
@@ -1936,3 +1967,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.55.0]: https://github.com/neilotoole/sq/compare/v0.54.1...v0.55.0
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
+[v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
