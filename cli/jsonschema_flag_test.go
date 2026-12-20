@@ -234,9 +234,10 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 		{"mv @one", "accepts 2"},
 		{"mv @one @active", "handle reserved"},
 		{"mv @one @stdin/archive", "handle reserved"},
-		{"mv @one stdin", "handle reserved"},
+		{"mv @one stdin", "handle reserved for system use: @stdin/one"},
+		{"mv @prod/one in/x", "handle reserved for system use: @in/x/one"},
 		{"mv prod stdin/archive", "handle reserved"},
-		{"mv @prod/active /", "handle reserved"},
+		{"mv @prod/active /", "handle reserved for system use: @active"},
 		{"mv @bad-name @new", "first arg"},
 		{"mv @old bad-name", "second arg"},
 		{"mv old @new", "cannot move group"},
@@ -353,11 +354,15 @@ func TestJSONSchemaFlagWriteError(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	for _, force := range []string{"0", "1"} {
 		t.Setenv("FORCE_COLOR", force)
-		var stderr bytes.Buffer
-		err := cli.Execute(t.Context(), nil, shortSchemaWriter{}, &stderr, []string{"driver", "ls", "--jsonschema"})
-		require.ErrorIs(t, err, io.ErrShortWrite)
-		require.Equal(t, force == "1", bytes.Contains(stderr.Bytes(), []byte("\x1b[")))
-		require.True(t, json.Valid(colorz.Strip(stderr.Bytes())))
+		for _, args := range [][]string{{"driver", "ls", "--jsonschema"}, {"help", "--json"}} {
+			t.Run(strings.Join(args, " ")+"/color="+force, func(t *testing.T) {
+				var stderr bytes.Buffer
+				err := cli.Execute(t.Context(), nil, shortSchemaWriter{}, &stderr, args)
+				require.ErrorIs(t, err, io.ErrShortWrite)
+				require.Equal(t, force == "1", bytes.Contains(stderr.Bytes(), []byte("\x1b[")))
+				require.True(t, json.Valid(colorz.Strip(stderr.Bytes())))
+			})
+		}
 	}
 }
 
@@ -407,6 +412,8 @@ func TestDiscoveryErrorRouting(t *testing.T) {
 		"@a.b --arg jsonschema",
 		"--arg bad-name --jsonschema $x",
 		"inspect --jsonschema=false --bogus",
+		"inspect --jsonschema=true --jsonschema=false --bogus",
+		"inspect --jsonschema --bogus --jsonschema=0",
 		"inspect --bogus --jsonschema=0",
 		"inspect --src.schema --jsonschema --bogus",
 		"inspect --bogus -- --jsonschema",
@@ -427,6 +434,9 @@ func TestDiscoveryErrorRouting(t *testing.T) {
 	for _, line := range []string{
 		"rm @x --bogus --jsonschema",
 		"rm @x --jsonschema=false --bogus --jsonschema=true",
+		"rm @x --jsonschema --bogus -- --jsonschema=false",
+		"inspect --jsonschema --src.schema --jsonschema=false --bogus",
+		"rm @x --jsonschema=invalid --jsonschema=false",
 		"rm @x --jsonschema=invalid",
 	} {
 		t.Run(line, func(t *testing.T) {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output/format"
-	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -127,5 +126,5 @@ func (reg commandRegistry) writeHelp(cmd *cobra.Command) error {
 		return err
 	}
 	out, pr := schemaOutput(cmd, cmd.OutOrStdout())
-	return jsonw.WriteJSON(out, pr, inventory)
+	return writeDiscoveryJSON(out, pr, inventory)
 }

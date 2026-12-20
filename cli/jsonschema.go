@@ -192,30 +192,35 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 
 // discoveryOnError decides who reports a parse failure. Parsing may have
 // stopped before --jsonschema, so a possible preview must still bypass initRun.
-// Ignore literal flag values, positional arguments after -- and explicit false.
+// The last --jsonschema value wins. Skip other flags' values and stop at --.
 func (s commandRegistry) discoveryOnError(cmd *cobra.Command, args []string) bool {
 	if cmd.Name() == "help" || cmd.Name() == "jsonschema" || s[cmd].global {
 		return true
 	}
 	const name = "--" + flag.JSONSchema
+	var enabled bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch arg {
 		case "--":
-			return false
+			return enabled
 		case name:
-			return true
+			enabled = true
+			continue
 		}
 		if v, ok := strings.CutPrefix(arg, name+"="); ok {
-			if enabled, err := strconv.ParseBool(v); err != nil || enabled {
+			var err error
+			if enabled, err = strconv.ParseBool(v); err != nil {
+				// A malformed preview flag fails even if a later flag disables it.
 				return true
 			}
+			continue
 		}
 		if flagArgCount(cmd.Flags(), arg) == 2 {
 			i++
 		}
 	}
-	return false
+	return enabled
 }
 
 // Cobra's Find removes the command path before parsing flags. An unknown
@@ -261,16 +266,22 @@ func (s commandRegistry) write(cmd *cobra.Command) error {
 	}
 	out, pr := schemaOutput(cmd, cmd.OutOrStdout())
 	if pr.Compact || !pr.IsMonochrome() {
-		// jsoncolor walks the raw tokens in schema order. Buffer the result
-		// so WriteTo detects short writes on both paths.
-		var formatted bytes.Buffer
-		if err = jsonw.WriteJSON(&formatted, pr, json.RawMessage(data)); err != nil {
-			return err
-		}
-		data = formatted.Bytes()
+		err = writeDiscoveryJSON(out, pr, json.RawMessage(data))
+	} else {
+		_, err = bytes.NewReader(data).WriteTo(out)
 	}
-	_, err = bytes.NewReader(data).WriteTo(out)
 	return errz.Wrap(err, "write JSON Schema")
+}
+
+// writeDiscoveryJSON buffers formatted help and schemas so WriteTo detects
+// short writes even when the color writer bypasses the command's errRecorder.
+func writeDiscoveryJSON(out io.Writer, pr *output.Printing, v any) error {
+	var buf bytes.Buffer
+	if err := jsonw.WriteJSON(&buf, pr, v); err != nil {
+		return err
+	}
+	_, err := buf.WriteTo(out)
+	return errz.Err(err)
 }
 
 // schemaOutput honors explicit formatting flags without loading configuration

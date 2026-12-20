@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"path"
 	"slices"
 	"strings"
 
@@ -87,13 +86,16 @@ func moveMode(_ *cobra.Command, args []string) (string, error) {
 		return "", diagnoseMoveArgs(old, dest)
 	}
 
-	// Every resulting handle shares the destination's top-level group.
-	// At the root, only a single source's new name is known without config.
+	// Report the resulting handle for a source. For a group move, only
+	// the destination prefix is known without loading the configuration.
 	if dest != source.RootGroup && dest != "" {
+		if mode == moveSource {
+			dest += "/" + lastHandlePart(old)
+		}
 		return mode, source.ValidNewHandle("@" + dest)
 	}
 	if mode == moveSource && strings.Contains(old, "/") {
-		return mode, source.ValidNewHandle("@" + path.Base(old))
+		return mode, source.ValidNewHandle("@" + lastHandlePart(old))
 	}
 	return mode, nil
 }

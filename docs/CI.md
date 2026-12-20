@@ -174,12 +174,16 @@ flowchart LR
 | Docker Smoke               | none                                                         | build and smoke-test a branch's Docker images                                          |
 | Repology check             | none                                                         | check downstream packages, e.g. a few days after a release                             |
 | SLQ parse corpus           | none                                                         | refresh the corpus from `master` on demand                                             |
-| Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
+| Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
 | Site data, Site Links      | none                                                         | on demand                                                                              |
 
 Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Every job
 in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a release tag;
 against a branch it skips every job.
+
+For the [first development schema deployment](./RELEASING.md#first-publication-and-integration),
+dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.0` before publishing from
+`master`.
 
 ## Main Pipeline
 
