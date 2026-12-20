@@ -80,7 +80,7 @@ Use `--monochrome` (`-M`) flag to output without color. Or set via [config](/doc
 
 ![sq query -M](sq_query_monochrome.png)
 
-To change the colors themselves, choose a [theme](/docs/themes).
+To change the colors themselves, choose a [theme](/docs/config/themes).
 
 ### NO_COLOR and FORCE_COLOR
 

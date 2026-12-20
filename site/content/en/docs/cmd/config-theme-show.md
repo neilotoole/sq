@@ -12,7 +12,7 @@ url: /docs/cmd/config-theme-show
 ---
 
 Part of the [`sq config theme`](/docs/cmd/config-theme) command group; see
-[Themes](/docs/themes).
+[Themes](/docs/config/themes).
 
 ## Reference
 

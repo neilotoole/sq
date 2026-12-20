@@ -11,7 +11,7 @@ toc: true
 url: /docs/cmd/config-theme
 ---
 
-See [Themes](/docs/themes) for how themes work, and how to write your own.
+See [Themes](/docs/config/themes) for how themes work, and how to write your own.
 
 ## Reference
 

@@ -225,7 +225,7 @@ func browseDepth(minDepth, full string, num, text func(string) string) string {
 }
 
 // writingThemeURL is the docs section on writing a theme.
-const writingThemeURL = "https://sq.io/docs/themes/#writing-a-theme"
+const writingThemeURL = "https://sq.io/docs/config/themes/#writing-a-theme"
 
 // noUserThemes is listed in the browser when there are no user themes.
 var noUserThemes = themebrowse.Item{

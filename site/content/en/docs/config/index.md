@@ -373,13 +373,13 @@ detection.
 
 {{< readfile file="../cmd/options/theme.help.txt" code="true" lang="text" >}}
 
-See [Themes](/docs/themes).
+See [Themes](/docs/config/themes).
 
 ### `theme.background`
 
 {{< readfile file="../cmd/options/theme.background.help.txt" code="true" lang="text" >}}
 
-See [Themes: dark and light backgrounds](/docs/themes#dark-and-light-backgrounds).
+See [Themes: dark and light backgrounds](/docs/config/themes#dark-and-light-backgrounds).
 
 ### `verbose`
 

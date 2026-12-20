@@ -64,6 +64,13 @@
     {{ $active := in $currentPage.RelPermalink $hackURL }}
     <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Config</a>
   </li>
+  {{- /* Themes is a page under Config. Config isn't a section yet, so the entry is listed
+    here, indented. */}}
+  <li class="mb-1 ms-3">
+    {{ $hackURL := "/docs/config/themes" }}
+    {{ $active := in $currentPage.RelPermalink $hackURL }}
+    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Themes</a>
+  </li>
   <li class="mb-1">
     {{ $hackURL := "/docs/secrets" }}
     {{ $active := in $currentPage.RelPermalink $hackURL }}

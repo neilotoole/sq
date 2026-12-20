@@ -12,10 +12,10 @@ with a keyboard and without relying on color. This page covers the CLI and the
   `--theme contrast` for one command. It uses no faint text, bright colors on dark
   backgrounds, and on light backgrounds only colors that read well on white. If `sq`
   picks the wrong background, set the `theme.background` option to `dark` or `light`.
-  See [Themes](https://sq.io/docs/themes).
+  See [Themes](https://sq.io/docs/config/themes).
 - **Change specific colors.** A theme file in your config directory can override any
   element, for example the red and green of diff lines. See
-  [Writing a theme](https://sq.io/docs/themes/#writing-a-theme).
+  [Writing a theme](https://sq.io/docs/config/themes/#writing-a-theme).
 - **Turn off animated progress.** Pass `--no-progress` to suppress progress bars.
   See the [progress setting](https://sq.io/docs/config/#progress).
 - **Choose another output format.** Try `--csv`, `--tsv`, or `--json` if terminal

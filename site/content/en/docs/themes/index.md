@@ -6,7 +6,10 @@ draft: false
 images: []
 weight: 1047
 toc: true
-url: /docs/themes
+url: /docs/config/themes
+# Shown under Config, in the breadcrumb and the sidebar, until Config becomes
+# a section and this page moves into it.
+breadcrumb_parent: /docs/config
 ---
 
 A theme sets the colors and text attributes of `sq`'s output: table headers, JSON keys, `null`
@@ -117,7 +120,21 @@ A theme is a YAML file in the `themes` directory of your [config dir](/docs/conf
 named `<name>.yml`. Theme names use lowercase letters, digits and hyphens. A theme with the same
 name as a built-in theme takes its place; `default` is reserved.
 
-This theme, `~/.config/sq/themes/mine.yml`, builds on `nord`:
+To change one thing, write a theme that sets only that. This theme,
+`~/.config/sq/themes/mine.yml`, is `default` with cyan headers:
+
+```yaml
+title: Mine
+styles:
+  header: { fg: cyan, attrs: [bold] }
+```
+
+```shell
+$ sq config theme set mine
+```
+
+A theme without `extends` builds on `default`, so everything else stays as it was. To build on
+another theme, name it. This one builds on `nord`:
 
 ```yaml
 description: Bold underlined headers, italic nulls.
@@ -233,59 +250,10 @@ The base elements apply everywhere:
 Some elements have a fallback: if a theme doesn't style `label`, `sq` uses that theme's `muted`.
 `sq config theme show` shows where each style comes from.
 
-### Data kinds
-
-Each [data kind](/docs/detect#kinds) can be styled separately, as a variant of a base element:
-
-| Kind       | Key              |
-| ---------- | ---------------- |
-| `text`     | `string`         |
-| `uuid`     | `string.uuid`    |
-| `int`      | `number.int`     |
-| `float`    | `number.float`   |
-| `decimal`  | `number.decimal` |
-| `bool`     | `bool`           |
-| `datetime` | `datetime`       |
-| `date`     | `datetime.date`  |
-| `time`     | `datetime.time`  |
-| `bytes`    | `bytes`          |
-| `null`     | `null`           |
-| `unknown`  | `unknown`        |
-
-A variant falls back to its base element: a theme that sets `number` but not `number.decimal`
-styles decimals as numbers.
-
-### Scopes
-
-Prefix an element with a scope to style it in one kind of output only: `json.string` styles
-strings in JSON output, and `table.header` styles headers in text output. The scopes are the
-output formats `table`, `csv`, `json`, `yaml` and `xml`, and the code scopes `syntax`, `sql`,
-`slq` and `mermaid` (`sql`, `slq` and `mermaid` fall back to `syntax`).
-
-Code has its own elements: `syntax.keyword`, `syntax.comment` and `syntax.type`. Code otherwise
-uses the base elements, so a theme that sets `string` also styles string literals in SQL. Set
-`syntax.string` to style them differently.
-
-The punctuation variants are `punc.quote`, `punc.brace`, `punc.bracket`, `punc.paren`,
-`punc.colon`, `punc.comma`, `punc.semicolon`, `punc.dot` and `punc.operator`. Other elements are
-`yaml.anchor`, `yaml.alias`, `xml.attr` and `xml.punc.declaration`.
-
-If more than one key matches, the most specific wins, and the scope counts for more than the
-variant: for a colon in JSON, `json.punc.colon` beats `json.punc`, which beats `punc.colon`, which
-beats `punc`. A key in the `dark` or `light` section beats the same key in `styles`. A theme's own
-keys always beat the keys of the theme it extends.
-
-### Diff, progress and stack traces
-
-These element groups style [`sq diff`](/docs/diff) output, progress bars, and stack traces in
-verbose errors:
-
-- `diff.command`, `diff.header`, `diff.hunk`, `diff.hunk-comment`, `diff.insertion`,
-  `diff.deletion`, `diff.context`
-- `progress.bar`, `progress.percent`, `progress.size`, `progress.memory`, `progress.message`,
-  `progress.timer`, `progress.waiting`, `progress.warning`, `progress.error`
-- `stack.frame`, `stack.error`, `stack.error-type`
-
-They don't pick up base elements: setting `header` doesn't change diff headers.
-
 To list every element key, run `sq config theme show -v`.
+
+Elements can also be styled for one data kind (`number.decimal`), in one kind of output
+(`json.string`, `table.header`), or in SQL and other code (`syntax.keyword`). Diff output,
+progress bars and stack traces have their own elements. See
+[Themes](https://github.com/neilotoole/sq/blob/master/docs/THEMES.md) in `sq`'s developer docs for
+the full element reference and the rules for which style wins.
