@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=./theme.schema.json
-description: sq's standard colors. Uses the terminal's own palette, on any background.
+description: sq's standard colors. Uses the terminal's own palette.
 
 styles:
   # Values: query output in every format; also code, through the scope rule

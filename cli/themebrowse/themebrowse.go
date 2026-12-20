@@ -25,10 +25,6 @@ type Item struct {
 	// Name is the theme name.
 	Name string
 
-	// Info is a short description, such as "both  256", shown muted next to
-	// the name.
-	Info string
-
 	// Unusable, if non-empty, is why the theme can't be used, such as
 	// "broken". The theme is listed, but can't be chosen or previewed.
 	Unusable string
@@ -41,6 +37,10 @@ type Item struct {
 type Config struct {
 	// Pr styles the browser's own text: the list and the help line.
 	Pr *output.Printing
+
+	// Status describes the terminal, such as "Terminal: dark background,
+	// truecolor". It's shown muted after the key help.
+	Status string
 
 	// Preview returns the preview for Items[i]: sq's output styled with that
 	// theme. It's called at most once per item.
@@ -163,8 +163,13 @@ func (m *model) View() tea.View {
 	return v
 }
 
-// gap is the number of columns between the list and the preview.
-const gap = 6
+const (
+	// maxGap and minGap bound the number of columns between the list and the
+	// preview. The gap shrinks from maxGap to leave the preview at least
+	// minPreview columns.
+	maxGap, minGap = 16, 4
+	minPreview     = 60
+)
 
 // content returns the screen content: a blank row, the list and the preview
 // side by side, and the help line.
@@ -182,6 +187,10 @@ func (m *model) content() string {
 		listWidth = max(listWidth, ansi.StringWidth(line))
 	}
 
+	gap := maxGap
+	for gap > minGap && m.width-listWidth-gap < minPreview {
+		gap--
+	}
 	avail := m.width - listWidth - gap
 	var preview []string
 	if avail >= 10 {
@@ -235,12 +244,12 @@ func (m *model) listView(height int) []string {
 		case it.Active:
 			name, mark = pr.Active.Sprint(it.Name), pr.Muted.Sprint("*")
 		}
-		info := pr.Muted.Sprint(it.Info)
+		row := marker + name + mark
 		if it.Unusable != "" {
-			info = pr.Warning.Sprint(it.Unusable)
+			pad := strings.Repeat(" ", nameWidth-len(it.Name)-1)
+			row += pad + " " + pr.Warning.Sprint(it.Unusable)
 		}
-		pad := strings.Repeat(" ", nameWidth-len(it.Name)-1)
-		rows = append(rows, marker+name+mark+pad+"  "+info)
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -291,6 +300,11 @@ func (m *model) helpLine() string {
 			k = bold(h.Key)
 		}
 		sb.WriteString(k + pr.Muted.Sprint(" "+h.Desc))
+	}
+	status := pr.Muted.Sprint("        " + m.cfg.Status)
+	if m.cfg.Status != "" && ansi.StringWidth(sb.String()+status) <= m.width {
+		// Only if it fits: the keys matter more.
+		sb.WriteString(status)
 	}
 	return sb.String()
 }

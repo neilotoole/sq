@@ -21,14 +21,15 @@ func testConfig(t *testing.T) (Config, *int) {
 	pr.EnableColor(false)
 	calls := new(int)
 	items := []Item{
-		{Name: "catppuccin", Info: "both       256"},
-		{Name: "default", Info: "any        any", Active: true},
+		{Name: "catppuccin"},
+		{Name: "default", Active: true},
 		{Name: "mine", Unusable: "broken"},
-		{Name: "nord", Info: "dark only  256"},
+		{Name: "nord"},
 	}
 	return Config{
-		Items: items,
-		Pr:    pr,
+		Items:  items,
+		Pr:     pr,
+		Status: "Terminal: dark background, 256 colors",
 		Preview: func(i int) string {
 			*calls++
 			return "preview of " + items[i].Name + "\nactor_id  first_name"
@@ -119,9 +120,14 @@ func TestModel_view(t *testing.T) {
 	}
 	require.Len(t, strings.Split(v, "\n"), 12)
 
+	require.NotContains(t, v, "Terminal:", "the status doesn't fit in 70 columns")
+
 	// Previews are cached.
 	m.content()
 	require.Equal(t, 1, *calls)
+
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
+	require.Contains(t, m.content(), "Terminal: dark background, 256 colors")
 
 	// A broken theme shows why, without calling Preview.
 	send(m, "j")
@@ -209,4 +215,26 @@ func TestModel_viewColors(t *testing.T) {
 	for i, line := range strings.Split(v, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), 70, "line %d is too wide", i)
 	}
+}
+
+// TestModel_gap checks that the gap between the list and the preview is wide
+// on a wide screen, and narrows to leave the preview room on a narrow one.
+func TestModel_gap(t *testing.T) {
+	// The widest list row is "  mine        broken": 20 columns.
+	const listWidth = 20
+	gapAt := func(width int) int {
+		cfg, _ := testConfig(t)
+		m := newModel(cfg)
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 10})
+		for _, line := range strings.Split(m.content(), "\n") {
+			if i := strings.Index(line, "preview of default"); i >= 0 {
+				return i - listWidth
+			}
+		}
+		t.Fatal("preview not found")
+		return 0
+	}
+	require.Equal(t, maxGap, gapAt(120))
+	require.Equal(t, minGap, gapAt(70))
+	require.Equal(t, 10, gapAt(listWidth+10+minPreview))
 }

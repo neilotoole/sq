@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -58,6 +60,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	active := OptTheme.Get(o)
 	var (
 		items  []themebrowse.Item
+		infos  []output.ThemeInfo
 		themes []*theme.Theme
 	)
 	for _, e := range entries {
@@ -69,25 +72,37 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		it := themebrowse.Item{Name: info.Name, Active: info.Active}
 		if th == nil {
 			it.Unusable = "broken"
-		} else {
-			it.Info = browseInfo(info)
 		}
 		items = append(items, it)
+		infos = append(infos, info)
 		themes = append(themes, th)
 	}
 
+	// The terminal's own background, as used for a theme that has colors for
+	// both backgrounds.
+	term, termBg, _ := themeTerminal(ru, o, theme.Default(), nil)
+	status := "Terminal: " + term.Background + " background, " + term.Depth + " colors"
+
 	pr := ru.Writers.PrOut
 	preview := func(i int) string {
-		th := themes[i]
-		term, bg, depth := themeTerminal(ru, o, th, nil)
+		th, info := themes[i], infos[i]
+		_, bg, depth := themeTerminal(ru, o, th, nil)
 		palette := theme.NewPalette(th, bg, depth)
 
-		heading := pr.Name.Sprint(th.Name()) + pr.Muted.Sprint(
-			"  "+term.Background+" background, "+term.Depth+" colors",
-		)
-		if fb := palette.Fallback(); fb != "" {
-			heading += "\n" + pr.Warning.Sprint(fb)
+		lines := []string{pr.Name.Sprint(th.Name())}
+		if info.Description != "" {
+			lines = append(lines, pr.Muted.Sprint(info.Description))
 		}
+		lines = append(lines, pr.Muted.Sprint(coverageSentence(info.Coverage)+" "+
+			depthSentence(info.MinDepth, info.FullDepth)))
+		if bg != termBg {
+			lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
+				" colors: it has none for "+termBg.String()+" backgrounds."))
+		}
+		if fb := palette.Fallback(); fb != "" {
+			lines = append(lines, pr.Warning.Sprint(fb))
+		}
+		heading := strings.Join(lines, "\n")
 
 		sample := pr.Clone()
 		sample.SetTheme(palette)
@@ -99,26 +114,39 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	}
 
 	chosen, err := themebrowse.Run(cmd.Context(), ru.Stdin, ru.Stdout,
-		themebrowse.Config{Items: items, Preview: preview, Pr: pr})
+		themebrowse.Config{Items: items, Preview: preview, Pr: pr, Status: status})
 	if err != nil || chosen == "" {
 		return err
 	}
 	return setTheme(cmd, chosen)
 }
 
-// browseInfo describes a theme for the browser's list: the backgrounds it
-// covers, and the colors it needs.
-func browseInfo(info output.ThemeInfo) string {
-	colors := info.MinDepth
-	if colors == "" || colors == "16" {
-		colors = "any"
+// coverageSentence describes a theme's coverage of dark and light
+// backgrounds, such as "Separate colors for dark and light backgrounds.".
+func coverageSentence(coverage string) string {
+	switch theme.Coverage(coverage) {
+	case theme.CoverageBoth:
+		return "Separate colors for dark and light backgrounds."
+	case theme.CoverageDarkOnly:
+		return "Colors for dark backgrounds only."
+	case theme.CoverageLightOnly:
+		return "Colors for light backgrounds only."
+	case theme.CoverageAny:
+		return "The same colors on any background."
+	default:
+		return ""
 	}
-	return padRight(info.Coverage, len("dark only")) + "  " + colors
 }
 
-func padRight(s string, n int) string {
-	for len(s) < n {
-		s += " "
+// depthSentence describes the color depth a theme needs, such as "Needs 256
+// colors; truecolor for full fidelity.".
+func depthSentence(minDepth, full string) string {
+	switch {
+	case minDepth == "" || minDepth == "16":
+		return "Works with 16 colors."
+	case full != "" && full != minDepth:
+		return "Needs " + minDepth + " colors; " + full + " for full fidelity."
+	default:
+		return "Needs " + minDepth + " colors."
 	}
-	return s
 }
