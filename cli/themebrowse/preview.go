@@ -13,6 +13,9 @@ import (
 )
 
 const (
+	// sectionGap separates the parts of the preview: two blank lines.
+	sectionGap = "\n\n"
+
 	previewSQL = `SELECT "actor_id", "first_name", "rating" FROM "actor" WHERE "active" = TRUE LIMIT 2`
 
 	previewHunk = `@@ -1,3 +1,3 @@
@@ -36,18 +39,18 @@ func Preview(pr *output.Printing) (string, error) {
 		return "", err
 	}
 
-	buf.WriteByte('\n')
+	buf.WriteString(sectionGap)
 	jw := jsonw.NewObjectRecordWriter(buf, pr)
 	if err := writeRecords(ctx, jw, meta, recs[:1]); err != nil {
 		return "", err
 	}
 
-	buf.WriteByte('\n')
+	buf.WriteString(sectionGap)
 	if err := sqlw.NewTextWriter(buf, pr).Render(output.SQLPayload{SQL: previewSQL}); err != nil {
 		return "", err
 	}
 
-	buf.WriteByte('\n')
+	buf.WriteString(sectionGap)
 	if err := diffdoc.ColorizeHunks(ctx, buf, pr.Diff, previewHunk); err != nil {
 		return "", err
 	}

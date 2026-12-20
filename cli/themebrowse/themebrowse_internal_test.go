@@ -209,7 +209,7 @@ func TestModel_viewColors(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 70, Height: 8})
 
 	v := m.content()
-	require.NotContains(t, v, "│", "no borders")
+	require.Contains(t, v, cfg.Pr.Muted.Sprint("│"), "the rule between the panes is muted")
 	require.Contains(t, v, "\x1b[1menter\x1b[22m")
 	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
 	for i, line := range strings.Split(v, "\n") {
@@ -228,7 +228,7 @@ func TestModel_gap(t *testing.T) {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 10})
 		for _, line := range strings.Split(m.content(), "\n") {
 			if i := strings.Index(line, "preview of default"); i >= 0 {
-				return i - listWidth
+				return ansi.StringWidth(line[:i]) - listWidth
 			}
 		}
 		t.Fatal("preview not found")

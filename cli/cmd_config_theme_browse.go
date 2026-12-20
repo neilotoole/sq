@@ -108,9 +108,9 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		sample.SetTheme(palette)
 		body, perr := themebrowse.Preview(sample)
 		if perr != nil {
-			return heading + "\n\n" + pr.Error.Sprint(perr.Error())
+			return heading + "\n\n\n" + pr.Error.Sprint(perr.Error())
 		}
-		return heading + "\n\n" + body
+		return heading + "\n\n\n" + body
 	}
 
 	chosen, err := themebrowse.Run(cmd.Context(), ru.Stdin, ru.Stdout,

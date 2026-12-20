@@ -197,6 +197,14 @@ func (m *model) content() string {
 		preview = m.previewView(avail, height)
 	}
 
+	// A muted vertical rule in the middle of the gap separates the panes.
+	rule := ""
+	if preview != nil {
+		left := (gap - 1) / 2
+		rule = strings.Repeat(" ", left) + m.cfg.Pr.Muted.Sprint("│") +
+			strings.Repeat(" ", gap-1-left)
+	}
+
 	var sb strings.Builder
 	sb.WriteString("\n")
 	for i := range height {
@@ -204,11 +212,13 @@ func (m *model) content() string {
 		if i < len(list) {
 			line = list[i]
 		}
-		if i < len(preview) {
-			pad := strings.Repeat(" ", listWidth-ansi.StringWidth(line)+gap)
-			line += pad + preview[i]
+		if rule != "" {
+			line += strings.Repeat(" ", listWidth-ansi.StringWidth(line)) + rule
+			if i < len(preview) {
+				line += preview[i]
+			}
 		}
-		sb.WriteString(line + "\n")
+		sb.WriteString(strings.TrimRight(line, " ") + "\n")
 	}
 	return sb.String() + help
 }
