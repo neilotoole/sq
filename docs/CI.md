@@ -505,8 +505,10 @@ Actions and the Netlify CLI only; Netlify's own git integration is disabled. Man
 `site-publish-release.yml`; both call `site-publish-netlify.yml`, which needs
 `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID`. The production workflow assembles and verifies
 [historical JSON Schemas](../site/README.md#publishing-json-schemas). Manual publication
-runs from `master`, with one exception for the `v0.56.2` bootstrap refresh. The nightly site
-links workflow independently verifies the published inventory, aliases and response headers.
+runs from `master`, with one exception for the `v0.57.0` bootstrap refresh.
+Follow the [first publication procedure](./RELEASING.md#first-publication-and-integration)
+before deploying from `master`. Once integrated into `master`, the nightly site links
+workflow independently verifies the published inventory, aliases and response headers.
 It reports development snapshot drift without deploying. The nightly data refresh pushes to master with
 `SITE_DATA_PUSH_TOKEN`. See [`site/README.md`](../site/README.md) and
 [`site/AGENTS.md`](../site/AGENTS.md).

@@ -5,8 +5,8 @@
   "description": "Build, JSON Schema and host details.",
   "examples": [
     {
-      "version": "v0.56.2",
-      "latest_version": "v0.56.2",
+      "version": "v0.57.0",
+      "latest_version": "v0.57.0",
       "jsonschema": {
         "revision": "rev1",
         "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json",

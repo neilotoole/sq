@@ -33,9 +33,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Restrict production dispatch to master and the bootstrap tag
-        if: github.ref != 'refs/heads/master' && github.ref != 'refs/tags/v0.56.2'
+        if: github.ref != 'refs/heads/master' && github.ref != 'refs/tags/v0.57.0'
         run: |
-          echo "::error::Use master, or v0.56.2 for the initial development snapshot."
+          echo "::error::Use master, or v0.57.0 for the initial development snapshot."
           exit 1
 
       - name: Validate confirmation input

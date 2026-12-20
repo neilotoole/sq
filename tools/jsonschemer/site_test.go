@@ -18,7 +18,7 @@ func siteHistory(t *testing.T) history {
 	t.Helper()
 	h := history{}
 	m := manifest{Revisions: map[string]record{}}
-	for i, v := range []string{first, "v0.57.0"} {
+	for i, v := range []string{first, "v0.58.0"} {
 		rev := []string{"rev1", "rev2"}[i]
 		files, err := generate(rev, io.Discard)
 		require.NoError(t, err)
@@ -35,21 +35,21 @@ func siteHistory(t *testing.T) history {
 		m.Revisions[rev] = record{v, describe(v, data)}
 		h[v] = tagged{manifest{maps.Clone(m.Revisions)}, rev, snap, true}
 	}
-	h["v0.57.1"] = h["v0.57.0"]
+	h["v0.58.1"] = h["v0.58.0"]
 	require.NoError(t, h.verify())
 	return h
 }
 
 func TestSiteHistory(t *testing.T) {
 	h := siteHistory(t)
-	m := h["v0.57.1"].inventory
-	_, err := h.publishedSite(m, "v0.57.0")
+	m := h["v0.58.1"].inventory
+	_, err := h.publishedSite(m, "v0.58.0")
 	require.ErrorContains(t, err, "latest stable")
 	_, err = h.publishedSite(h[first].inventory, "")
 	require.ErrorContains(t, err, "rev2")
-	p, err := h.publishedSite(m, "v0.57.1")
+	p, err := h.publishedSite(m, "v0.58.1")
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{first: "rev1", "v0.57.0": "rev2", "v0.57.1": "rev2", "latest": "rev2"}, p.aliases)
+	require.Equal(t, map[string]string{first: "rev1", "v0.58.0": "rev2", "v0.58.1": "rev2", "latest": "rev2"}, p.aliases)
 	require.NoError(t, p.withDevelopment(nil))
 	require.NotContains(t, p.aliases, "dev")
 	require.NoError(t, p.withDevelopment(h[first].files))
@@ -57,10 +57,10 @@ func TestSiteHistory(t *testing.T) {
 	broken := maps.Clone(h[first].files)
 	delete(broken, catalogFile)
 	require.ErrorContains(t, p.withDevelopment(broken), "changed frozen")
-	delete(h, "v0.57.1")
-	candidate := h["v0.57.0"]
+	delete(h, "v0.58.1")
+	candidate := h["v0.58.0"]
 	candidate.published = false
-	h["v0.57.0"] = candidate
+	h["v0.58.0"] = candidate
 	p, err = h.publishedSite(m, first)
 	require.NoError(t, err)
 	require.Len(t, p.Revisions, 1)
@@ -84,7 +84,7 @@ func TestSiteHistory(t *testing.T) {
 
 func TestSiteBuild(t *testing.T) {
 	h := siteHistory(t)
-	p, err := h.publishedSite(h["v0.57.1"].inventory, "")
+	p, err := h.publishedSite(h["v0.58.1"].inventory, "")
 	require.NoError(t, err)
 	dir := t.TempDir()
 	write := func(name, value string) {
@@ -104,7 +104,7 @@ func TestSiteBuild(t *testing.T) {
 	redirects, headers := read("_redirects"), read("_headers")
 	require.Contains(t, redirects, "/version /version.json 200!")
 	require.Contains(t, redirects, "/jsonschema/latest/*  /jsonschema/rev2/:splat  200")
-	require.Contains(t, headers, "/jsonschema/v0.56.2/error.schema.json\n  Content-Type: application/schema+json")
+	require.Contains(t, headers, "/jsonschema/v0.57.0/error.schema.json\n  Content-Type: application/schema+json")
 	require.Contains(t, headers, "/jsonschema/latest/cmd/*")
 	require.Equal(t, string(h[first].files[catalogFile]), read("jsonschema/rev1/"+catalogFile))
 	require.NoFileExists(t, filepath.Join(dir, "jsonschema/rev1/REVISION"))
@@ -118,9 +118,9 @@ func TestSiteBuild(t *testing.T) {
 
 func TestSiteResponses(t *testing.T) {
 	h := siteHistory(t)
-	p, err := h.publishedSite(h["v0.57.1"].inventory, "")
+	p, err := h.publishedSite(h["v0.58.1"].inventory, "")
 	require.NoError(t, err)
-	require.NoError(t, p.withDevelopment(h["v0.57.0"].files))
+	require.NoError(t, p.withDevelopment(h["v0.58.0"].files))
 	files, err := p.resources()
 	require.NoError(t, err)
 	for _, fault := range []string{"", "redirect", "stale", "wrong type", "cache", "missing", "cors", "drift"} {

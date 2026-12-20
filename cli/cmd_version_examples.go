@@ -8,7 +8,7 @@ import (
 
 func exampleVersion() jsonw.VersionInfo {
 	return jsonw.VersionInfo{
-		Version: "v0.56.2", LatestVersion: "v0.56.2",
+		Version: "v0.57.0", LatestVersion: "v0.57.0",
 		JSONSchema: buildinfo.JSONSchemaFor("rev1"),
 		Host:       hostinfo.Info{Platform: "linux", Arch: "amd64", Kernel: "Linux"},
 	}

@@ -159,8 +159,10 @@ deploys go through GitHub Actions + the Netlify CLI
 ([`site-publish-netlify.yml`](../.github/workflows/site-publish-netlify.yml)).
 
 For a manual publication, run **Site Publish (dispatch)** on `master` and enter
-`DEPLOY`. The one bootstrap exception is the `v0.56.2` tag, to refresh the development
-schemas after integration while keeping the released documentation. Never run a production
+`DEPLOY`. The one bootstrap exception is the `v0.57.0` tag, to refresh the development
+schemas after integration while keeping the released documentation. Follow the
+[first publication procedure](../docs/RELEASING.md#first-publication-and-integration)
+before deploying from `master` for the first time after v0.57.0. Never run a production
 workflow from a ref predating JSON Schema support. Use deploy previews for branches.
 A stable GitHub release triggers **Site Publish (release)** automatically. Both workflows
 require the `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` repo secrets.

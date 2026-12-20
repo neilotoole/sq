@@ -11,8 +11,9 @@ toc: false
 url: /docs/cmd/version
 ---
 
-Several releases of `sq` can share a JSON Schema revision. Use `sq version -v`
-to see the revision and catalog URL for your installation. In scripts, use
+`sq` v0.57.0 introduces the first JSON Schema revision, `rev1`. Several releases can
+share a revision. Use `sq version -v` to see the revision and catalog URL for your
+installation. In scripts, use
 `sq version -jM | jq '.jsonschema'` to get both values and the URLs for schemas
 shared across commands.
 

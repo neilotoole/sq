@@ -179,7 +179,7 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
   [`site-publish-release.yml`](../.github/workflows/site-publish-release.yml) deploys to
   https://sq.io and runs post-deploy smoke checks
 - Manual [`Site Publish (dispatch)`](../.github/workflows/site-publish-dispatch.yml)
-  on `master` (or `v0.56.2` for the bootstrap refresh). Requires `NETLIFY_AUTH_TOKEN` and
+  on `master` (or `v0.57.0` for the bootstrap refresh). Requires `NETLIFY_AUTH_TOKEN` and
   `NETLIFY_SITE_ID`.
 - Nightly ([`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml), 07:00 UTC)
   regenerates `site/data/github.toml`; a push triggers Site CI only (no deploy).

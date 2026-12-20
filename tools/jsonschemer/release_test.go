@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const first = "v0.56.2"
+const first = "v0.57.0"
 
 func TestArchive(t *testing.T) {
 	s := snapshot{collection{
@@ -71,25 +71,25 @@ func TestPrepare(t *testing.T) {
 	tag := tagged{snapshot: snap, inventory: initial.inventory, revision: "rev1"}
 	h[first] = tag
 	require.NoError(t, h.verify())
-	_, err = h.plan(root, "v0.56.3", "", initial.inventory)
+	_, err = h.plan(root, "v0.57.1", "", initial.inventory)
 	require.ErrorContains(t, err, "supersession")
-	_, err = h.plan(root, "v0.57.0", first, initial.inventory)
+	_, err = h.plan(root, "v0.58.0", first, initial.inventory)
 	require.ErrorContains(t, err, "release series")
-	replacement, err := h.plan(root, "v0.56.3", first, initial.inventory)
+	replacement, err := h.plan(root, "v0.57.1", first, initial.inventory)
 	require.NoError(t, err)
 	require.Equal(t, "rev2\n", string(replacement.files[revisionFile]))
 	require.NotContains(t, replacement.inventory.Revisions, "rev1")
-	retry, err := h.plan(root, "v0.56.3", "", replacement.inventory)
+	retry, err := h.plan(root, "v0.57.1", "", replacement.inventory)
 	require.NoError(t, err)
 	require.Equal(t, replacement, retry)
 
 	tag.published = true
 	h[first] = tag
-	_, err = h.plan(root, "v0.56.3", first, initial.inventory)
+	_, err = h.plan(root, "v0.57.1", first, initial.inventory)
 	require.Error(t, err)
-	_, err = h.plan(root, "v0.56.3", "", empty)
+	_, err = h.plan(root, "v0.57.1", "", empty)
 	require.ErrorContains(t, err, "published record")
-	patch, err := h.plan(root, "v0.56.3", "", initial.inventory)
+	patch, err := h.plan(root, "v0.57.1", "", initial.inventory)
 	require.NoError(t, err)
 	require.Equal(t, initial, patch)
 	tag.files = maps.Clone(initial.files)
@@ -98,14 +98,14 @@ func TestPrepare(t *testing.T) {
 	require.NotEqual(t, tag.files, initial.files)
 	h[first] = tag
 	require.ErrorContains(t, h.verify(), "archive mismatch")
-	_, err = h.plan(root, "v0.56.3", "", initial.inventory)
+	_, err = h.plan(root, "v0.57.1", "", initial.inventory)
 	require.ErrorContains(t, err, "must reuse")
-	next, err := h.plan(root, "v0.57.0", "", initial.inventory)
+	next, err := h.plan(root, "v0.58.0", "", initial.inventory)
 	require.NoError(t, err)
 	require.Equal(t, "rev2\n", string(next.files[revisionFile]))
 	tag.files = initial.files
 	h[first] = tag
-	reverted, err := h.plan(root, "v0.57.0", "", next.inventory)
+	reverted, err := h.plan(root, "v0.58.0", "", next.inventory)
 	require.NoError(t, err)
 	require.Equal(t, initial, reverted)
 
@@ -113,22 +113,22 @@ func TestPrepare(t *testing.T) {
 	snap, err = fromDisk(root, next.files)
 	require.NoError(t, err)
 	failed := tagged{snapshot: snap, inventory: next.inventory, revision: "rev2"}
-	h["v0.57.0"] = failed
+	h["v0.58.0"] = failed
 	require.NoError(t, h.verify())
-	_, err = h.plan(root, "v0.57.1", "", next.inventory)
+	_, err = h.plan(root, "v0.58.1", "", next.inventory)
 	require.ErrorContains(t, err, "supersession")
-	recovery, err := h.plan(root, "v0.57.1", "v0.57.0", next.inventory)
+	recovery, err := h.plan(root, "v0.58.1", "v0.58.0", next.inventory)
 	require.NoError(t, err)
 	require.Equal(t, initial, recovery)
-	retry, err = h.plan(root, "v0.57.1", "", recovery.inventory)
+	retry, err = h.plan(root, "v0.58.1", "", recovery.inventory)
 	require.NoError(t, err)
 	require.Equal(t, recovery, retry)
 
 	// A published patch cannot introduce a different revision, even with a valid archive.
-	delete(h, "v0.57.0")
+	delete(h, "v0.58.0")
 	failed.published = true
-	failed.inventory.Revisions["rev2"] = record{Introduced: "v0.56.3", Archive: describe("v0.56.3", next.archive)}
-	h["v0.56.3"] = failed
+	failed.inventory.Revisions["rev2"] = record{Introduced: "v0.57.1", Archive: describe("v0.57.1", next.archive)}
+	h["v0.57.1"] = failed
 	require.ErrorContains(t, h.verify(), "must reuse")
 }
 
@@ -148,7 +148,7 @@ func TestSupersedeStaleArchive(t *testing.T) {
 	require.NoError(t, h.verify())
 	_, err = h.plan(root, first, "", initial.inventory)
 	require.ErrorContains(t, err, "archive mismatch")
-	const replacement = "v0.56.3"
+	const replacement = "v0.57.1"
 	_, err = h.plan(root, replacement, "", initial.inventory)
 	require.ErrorContains(t, err, "explicit supersession required")
 	recovery, err := h.plan(root, replacement, first, initial.inventory)
@@ -165,7 +165,7 @@ func TestSupersedeStaleArchive(t *testing.T) {
 	require.NoError(t, h.verify())
 	_, err = h.plan(root, first, "", initial.inventory)
 	require.ErrorContains(t, err, "precedes")
-	patch, err := h.plan(root, "v0.56.4", "", recovery.inventory)
+	patch, err := h.plan(root, "v0.57.2", "", recovery.inventory)
 	require.NoError(t, err)
 	require.Equal(t, recovery, patch)
 
@@ -243,8 +243,8 @@ func TestHistory(t *testing.T) {
 	require.Equal(t, c.archive, data)
 
 	invalid := loaded[first]
-	invalid.inventory = manifest{Revisions: map[string]record{"rev1": {Introduced: "v0.56.3"}}}
-	loaded["v0.56.3"] = invalid
+	invalid.inventory = manifest{Revisions: map[string]record{"rev1": {Introduced: "v0.57.1"}}}
+	loaded["v0.57.1"] = invalid
 	require.ErrorContains(t, loaded.verify(), "changed published record")
 	original := loaded[first]
 	original.published = false
@@ -254,7 +254,7 @@ func TestHistory(t *testing.T) {
 		tags     string
 		versions []string
 	}{
-		{"", versions}, {tags, nil}, {tags, append(versions, "v0.57.0")}, {strings.Replace(tags, tree, "bad", 1), versions},
+		{"", versions}, {tags, nil}, {tags, append(versions, "v0.58.0")}, {strings.Replace(tags, tree, "bad", 1), versions},
 	} {
 		_, err = loadHistory(t.Context(), dir, tc.tags, tc.versions)
 		require.Error(t, err)

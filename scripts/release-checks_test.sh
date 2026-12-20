@@ -13,22 +13,22 @@ cat > "$fixtures/git" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 case "$*" in
-  'rev-parse --verify refs/tags/v0.56.10') printf '%s\n' "$TAG_HASH" ;;
-  'rev-parse --verify refs/tags/v0.56.10^{commit}') printf '%s\n' "$COMMIT_HASH" ;;
+  'rev-parse --verify refs/tags/v0.57.10') printf '%s\n' "$TAG_HASH" ;;
+  'rev-parse --verify refs/tags/v0.57.10^{commit}') printf '%s\n' "$COMMIT_HASH" ;;
   'rev-parse --verify HEAD') printf '%s\n' "${HEAD_HASH:-$COMMIT_HASH}" ;;
   'ls-remote --exit-code --refs --tags https://github.com/neilotoole/sq.git refs/tags/v*')
     cat "$FIXTURES/tags"
     exit "${LS_REMOTE_STATUS:-0}"
     ;;
-  'show refs/tags/v0.56.10:jsonschema/REVISION') printf 'rev1\n' ;;
-  'show refs/tags/v0.56.10:jsonschema/revisions.json') cat "$FIXTURES/manifest.json" ;;
+  'show refs/tags/v0.57.10:jsonschema/REVISION') printf 'rev1\n' ;;
+  'show refs/tags/v0.57.10:jsonschema/revisions.json') cat "$FIXTURES/manifest.json" ;;
   *) exit 2 ;;
 esac
 STUB
 cat > "$fixtures/gh" <<'STUB'
 #!/usr/bin/env bash
 set -eu
-[[ $# == 11 && ${*:1:10} == 'release download v0.56.10 --repo neilotoole/sq --pattern sq-jsonschema.tar --pattern checksums.txt --dir' ]]
+[[ $# == 11 && ${*:1:10} == 'release download v0.57.10 --repo neilotoole/sq --pattern sq-jsonschema.tar --pattern checksums.txt --dir' ]]
 for asset in sq-jsonschema.tar checksums.txt; do
   if [[ -e $FIXTURES/$asset ]]; then
     cp "$FIXTURES/$asset" "${11}/$asset"
@@ -51,24 +51,24 @@ expect_failure() {
 }
 
 tag_lines() {
-  printf '%s\trefs/tags/%s\n' "$TAG_HASH" v0.56.10
+  printf '%s\trefs/tags/%s\n' "$TAG_HASH" v0.57.10
   for tag in "$@"; do
     printf '%s\trefs/tags/%s\n' "$COMMIT_HASH" "$tag"
   done
 }
 
-version=v0.56.10
-tag_lines v0.56.9 v0.56.10-rc.1 vnext > "$fixtures/tags"
+version=v0.57.10
+tag_lines v0.57.9 v0.57.10-rc.1 vnext > "$fixtures/tags"
 bash check-release-tag.sh "$version"
 
 # A rerun of an older release and a new, unpublished higher tag both fail.
-tag_lines v0.56.11 > "$fixtures/tags"
-expect_failure 'v0.56.11 is higher' bash check-release-tag.sh "$version"
-tag_lines v0.57.0 > "$fixtures/tags"
-expect_failure 'v0.57.0 is higher' bash check-release-tag.sh "$version"
-tag_lines v0.57.0-rc.1 > "$fixtures/tags"
-expect_failure 'v0.57.0-rc.1 is higher' bash check-release-tag.sh "$version"
-tag_lines v0.56.10+other > "$fixtures/tags"
+tag_lines v0.57.11 > "$fixtures/tags"
+expect_failure 'v0.57.11 is higher' bash check-release-tag.sh "$version"
+tag_lines v0.58.0 > "$fixtures/tags"
+expect_failure 'v0.58.0 is higher' bash check-release-tag.sh "$version"
+tag_lines v0.58.0-rc.1 > "$fixtures/tags"
+expect_failure 'v0.58.0-rc.1 is higher' bash check-release-tag.sh "$version"
+tag_lines v0.57.10+other > "$fixtures/tags"
 expect_failure 'same SemVer precedence' bash check-release-tag.sh "$version"
 tag_lines > "$fixtures/tags"
 LS_REMOTE_STATUS=1 expect_failure 'cannot read upstream tags' bash check-release-tag.sh "$version"
@@ -77,8 +77,8 @@ printf 'truncated tag data\n' >> "$fixtures/tags"
 expect_failure 'invalid upstream tag listing' bash check-release-tag.sh "$version"
 printf '%s\trefs/tags/%s\n' "$COMMIT_HASH" "$version" > "$fixtures/tags"
 expect_failure 'mismatched or duplicate' bash check-release-tag.sh "$version"
-printf '%s\trefs/tags/%s\n' "$COMMIT_HASH" v0.56.9 > "$fixtures/tags"
-expect_failure 'upstream tag v0.56.10 is missing' bash check-release-tag.sh "$version"
+printf '%s\trefs/tags/%s\n' "$COMMIT_HASH" v0.57.9 > "$fixtures/tags"
+expect_failure 'upstream tag v0.57.10 is missing' bash check-release-tag.sh "$version"
 
 # The release reuses rev1, so its manifest names an earlier release as the origin.
 asset=sq-jsonschema.tar
@@ -87,7 +87,7 @@ size=$(wc -c < "$fixtures/$asset")
 sha256=$(shasum -a 256 < "$fixtures/$asset")
 sha256=${sha256%% *}
 jq -n --arg name "$asset" --arg sha256 "$sha256" --argjson size "$size" \
-  '{revisions: {rev1: {introduced: "v0.56.2", archive: {$name, $sha256, $size}}}}' > "$fixtures/manifest.json"
+  '{revisions: {rev1: {introduced: "v0.57.0", archive: {$name, $sha256, $size}}}}' > "$fixtures/manifest.json"
 printf '%s  sq-linux.tar.gz\n%s  %s\n' "$TAG_HASH" "$sha256" "$asset" > "$fixtures/checksums.txt"
 bash verify-schema-asset.sh "$version"
 
