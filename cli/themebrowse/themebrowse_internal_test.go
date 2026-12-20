@@ -222,6 +222,7 @@ func TestModel_viewColors(t *testing.T) {
 	}
 	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
 	require.Contains(t, v, cfg.Pr.Error.Sprint("broken"), "a broken theme is marked as an error")
+	require.Contains(t, v, cfg.Pr.Name.Sprint("mine"), "a broken theme's name keeps the normal style")
 	for i, line := range strings.Split(v, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), 70, "line %d is too wide", i)
 	}

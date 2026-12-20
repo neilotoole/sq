@@ -298,11 +298,10 @@ func (m *model) listRows() (rows []string, cursorRow int) {
 		if i == m.cursor {
 			marker, cursorRow = "▸ ", len(rows)
 		}
+		// An unusable theme's name keeps the normal style: the word next to
+		// it, in the error style, marks it.
 		name, mark := pr.Name.Sprint(it.Name), " "
-		switch {
-		case it.Unusable != "":
-			name = pr.Muted.Sprint(it.Name)
-		case it.Active:
+		if it.Active && it.Unusable == "" {
 			name, mark = pr.Active.Sprint(it.Name), pr.Muted.Sprint("*")
 		}
 		row := marker + name + mark
