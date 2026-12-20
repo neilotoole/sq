@@ -12,11 +12,11 @@ dark:
     string: { fg: "#a3be8c" }
     number: { fg: "#b48ead" }
     bool: { fg: "#81a1c1" }
-    "null": { fg: "#7b88a1", attrs: [italic] }
+    "null": { fg: "#616e88", attrs: [italic] } # Nord's comment gray: nulls should recede
     datetime: { fg: "#8fbcbb" }
     duration: { fg: "#8fbcbb" }
     bytes: { fg: "#7b88a1" }
-    punc: { fg: "#7b88a1" }
+    punc: { fg: "#616e88" }
 
     # Sources and objects
     handle: { fg: "#88c0d0" }
