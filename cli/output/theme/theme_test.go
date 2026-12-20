@@ -265,7 +265,7 @@ styles: { header: { fg: red } }
 dark: { styles: { header: { fg: blue } } }`)))
 	require.Equal(t, CoverageBoth, stylesPlusDark.Coverage())
 
-	require.Equal(t, CoverageBoth, Default().Coverage())
+	require.Equal(t, CoverageAny, Default().Coverage())
 	_, pinned = Default().Pinned()
 	require.False(t, pinned)
 }
@@ -573,7 +573,7 @@ func TestPalette_16colorFallback(t *testing.T) {
 	require.Equal(t, DefaultName, p.Name())
 	require.Equal(t, "hexy", p.Requested().Name())
 	require.NotEmpty(t, p.Fallback())
-	require.Equal(t, colorz.Spec{Fg: ansi(12)}, p.Spec(MustParseKey("header")))
+	require.Equal(t, colorz.Spec{Fg: ansi(4), Attrs: colorz.AttrBold}, p.Spec(MustParseKey("header")))
 
 	p = NewPalette(hexTheme, Dark, colorz.Depth256)
 	require.Empty(t, p.Fallback())
@@ -598,7 +598,7 @@ func TestBuiltins_list(t *testing.T) {
 	want := map[string]Coverage{
 		"catppuccin":    CoverageBoth,
 		"darcula":       CoverageBoth,
-		DefaultName:     CoverageBoth,
+		DefaultName:     CoverageAny,
 		"github":        CoverageBoth,
 		"gruvbox":       CoverageBoth,
 		"high-contrast": CoverageBoth,

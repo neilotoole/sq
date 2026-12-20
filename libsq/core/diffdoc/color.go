@@ -67,13 +67,13 @@ func NewColors() *Colors {
 	c := &Colors{
 		ShowHeader:     true,
 		monochrome:     false,
-		CmdTitle:       fg(12, 0), // bright-blue
+		CmdTitle:       fg(4, 0), // blue
 		Header:         colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}),
 		Deletion:       fg(1, 0), // red
 		Context:        colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrFaint}),
 		Insertion:      fg(2, 0),                // green
 		Section:        fg(13, colorz.AttrBold), // bright-magenta
-		SectionComment: fg(12, 0),               // bright-blue
+		SectionComment: fg(4, 0),                // blue
 	}
 
 	c.EnableColor(true)

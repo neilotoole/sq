@@ -33,7 +33,9 @@ styles:
   yaml.alias: { attrs: [italic] }
   stack.error: { fg: bright-yellow }
   stack.error-type: { fg: bright-green }
+  diff.command: { fg: bright-blue }
   diff.hunk: { fg: bright-magenta, attrs: [bold] }
+  diff.hunk-comment: { fg: bright-blue }
   diff.insertion: { fg: bright-green }
   diff.deletion: { fg: bright-red }
   progress.bar: { fg: bright-green }
@@ -65,7 +67,9 @@ light:
     xml.key: { fg: blue, attrs: [bold] }
     stack.error: { fg: magenta }
     stack.error-type: {}
+    diff.command: { fg: blue }
     diff.hunk: { fg: magenta, attrs: [bold] }
+    diff.hunk-comment: { fg: blue }
     diff.insertion: { fg: blue } # unconventional, but green is too weak on white
     diff.deletion: { fg: red }
     progress.bar: { fg: blue }

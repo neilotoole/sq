@@ -23,7 +23,7 @@ $ sq config theme ls
 NAME           SOURCE    BACKGROUNDS  COLORS
 catppuccin     built-in  both         256 (truecolor for full fidelity)
 darcula        built-in  both         256 (truecolor for full fidelity)
-default*       built-in  both         any
+default*       built-in  any          any
 github         built-in  both         256 (truecolor for full fidelity)
 gruvbox        built-in  both         256 (truecolor for full fidelity)
 high-contrast  built-in  both         any
@@ -50,7 +50,7 @@ theme applied.
 
 | Theme           | What it looks like                                                            |
 | --------------- | ----------------------------------------------------------------------------- |
-| `default`       | `sq`'s standard colors, in your terminal's own palette                        |
+| `default`       | `sq`'s standard colors, in your terminal's own palette, on any background     |
 | `high-contrast` | No faint text, bright colors on dark backgrounds, strong colors on light ones |
 | `solarized`     | Solarized Dark, and Solarized Light on light backgrounds                      |
 | `gruvbox`       | gruvbox dark and light                                                        |
@@ -70,6 +70,10 @@ background color, and picks the matching colors. If the terminal doesn't answer,
 `COLORFGBG` envar if it's set, and otherwise assumes a dark background. `sq` doesn't ask when its
 output isn't a terminal, such as when it's piped; `sq config theme ls -v` shows how the background
 was decided.
+
+`default` uses the same colors on any background, as `jq` does, and leaves the rest to your
+terminal's palette. For colors chosen for light backgrounds, use `high-contrast` or one of the
+palette themes.
 
 To skip the query, set the [`theme.background`](/docs/config#themebackground) option to `dark` or
 `light`.
