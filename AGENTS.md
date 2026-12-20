@@ -41,6 +41,8 @@ task:
   structure, type mapping, the driver ship checklist).
 - [`docs/GRAMMAR.md`](./docs/GRAMMAR.md): SLQ query language grammar guide
   (companion to [`grammar/SLQ.g4`](./grammar/SLQ.g4)).
+- [`docs/THEMES.md`](./docs/THEMES.md): color themes (the element reference, and adding a
+  built-in theme or a themeable element).
 - [`docs/DEVELOPER.md`](./docs/DEVELOPER.md) covers prerequisites, development tools,
   Makefile targets, Git hooks and the dev container.
 - [`docs/CI.md`](./docs/CI.md): how CI works (what runs on a PR, nightly, and
