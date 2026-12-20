@@ -18,7 +18,7 @@ url: /docs/cmd/version
 
 Use `sq version -v` to find the **JSON Schema revision** and **JSON Schema catalog**
 for your installation. The revision identifies the whole collection of output schemas.
-The catalog lists the schemas in that revision and their URLs.
+The [catalog](/docs/jsonschema#schema-catalog) lists the schemas in that revision and their URLs.
 
 For example, `sq` v0.57.0 introduced `rev1`. Published revisions are immutable, and
 several releases of `sq` can share a revision. Use the revision reported by your

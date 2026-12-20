@@ -20,7 +20,7 @@ The first argument determines what `sq mv --json` returns. Use `--jsonschema` to
 preview either result **without moving or renaming anything**. The sources and groups
 in these examples don't need to exist.
 
-| Preview command                   | Result of the move                               | Schema                             |
+| Preview command                   | Result of the move                               | JSON Schema                        |
 | --------------------------------- | ------------------------------------------------ | ---------------------------------- |
 | `sq mv @pg prod --jsonschema`     | The source with its new handle, `@prod/pg`       | {{< jsonschema "mv/mv--source" >}} |
 | `sq mv staging prod --jsonschema` | The renamed group with its sources and subgroups | {{< jsonschema "mv/mv--group" >}}  |

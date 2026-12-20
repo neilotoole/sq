@@ -167,23 +167,17 @@ table and an array for a list of catalogs.
 
 #### JSON Schema
 
-A [JSON Schema](https://json-schema.org/) describes the structure of a JSON document.
-It tells you which fields are required, what types their values have, and which values
-are allowed. You can use it to understand the output or to validate it in a script.
-
-On supported commands, replace `--json` with `--jsonschema` to print the schema
-without running the command. Both examples below work offline, even if `@sales`
-doesn't exist. The first schema tells you, for instance, that the `columns` field
-is a required array in the JSON for a table.
+On supported commands, replace `--json` with `--jsonschema` to see which fields
+the result contains and which are required. This works offline without running
+the command.
 
 ```sh
 sq inspect @sales.orders --jsonschema
 sq inspect @sales --catalogs --jsonschema
 ```
 
-Use [`sq help --json`](/docs/cmd/help#machine-readable-help) for a machine-readable
-inventory of commands, arguments, flags and available JSON Schemas.
-For structured errors on stderr, see [`sq jsonschema error`](/docs/cmd/jsonschema-error).
+See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,
+validate a result or browse the [schema catalog](/docs/jsonschema#schema-catalog).
 
 ### jsona
 

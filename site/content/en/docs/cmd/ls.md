@@ -17,7 +17,7 @@ at the root. Supply a group path, such as `prod`, to start either listing there.
 
 ## JSON output
 
-| Command                | Result                                                                | Schema                            |
+| Command                | Result                                                                | JSON Schema                       |
 | ---------------------- | --------------------------------------------------------------------- | --------------------------------- |
 | `sq ls --json`         | An object with a flat `sources` array and the active source and group | {{< jsonschema "ls/ls" >}}        |
 | `sq ls --group --json` | A group object with nested `groups` and `sources` where present       | {{< jsonschema "ls/ls--group" >}} |

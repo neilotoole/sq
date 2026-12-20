@@ -93,6 +93,7 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
   - `cmd/` - Auto-generated command documentation (see below)
   - `drivers/` - Database driver docs
   - `output/` - Output format docs
+  - `jsonschema/` - JSON Schema guide and catalog
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
   - `overview.md`, `install.md` - Key landing pages

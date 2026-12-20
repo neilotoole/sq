@@ -296,6 +296,12 @@ Use `{{< jsonschema "driver/driver-ls" >}}` in Markdown to render a site-relativ
 the schema's canonical path. Give the shortcode a path under `jsonschema/cmd/` and omit the
 `.schema.json` suffix. A missing schema or invalid canonical `$id` fails the Hugo build.
 
+The [JSON Schema guide](content/en/docs/jsonschema/index.md) uses
+`{{< jsonschema-catalog >}}` to build its table from `jsonschema/schemacatalog.json`.
+For command outputs the shortcode replaces the trailing `--json` in the catalog name
+with `--jsonschema` so readers can try the preview without running the command.
+Shared schemas such as `sq jsonschema error` already have a command that prints the schema.
+
 ### Publishing JSON Schemas
 
 After Hugo finishes, the production workflow builds `jsonschemer` and runs

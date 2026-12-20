@@ -7,11 +7,11 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/jsonschema-error
 ---
 
-`sq jsonschema error` prints the [JSON Schema](/docs/output#json-schema) for
+`sq jsonschema error` prints the [JSON Schema](/docs/jsonschema#structured-errors) for
 structured errors on stderr. The same schema applies across commands. You can read
 it offline, even when you have no sources configured.
 

@@ -18,10 +18,10 @@ inspects piped input if present, otherwise the active source. See the
 ## JSON output
 
 Add `--json` to a command below to get the data, or `--jsonschema` to get its
-[JSON Schema](/docs/output#json-schema). The target and flags select one of six
+[JSON Schema](/docs/jsonschema). The target and flags select one of six
 output structures.
 
-| Command                        | JSON result                                            | Schema                                         |
+| Command                        | JSON result                                            | JSON Schema                                    |
 | ------------------------------ | ------------------------------------------------------ | ---------------------------------------------- |
 | `sq inspect @sales`            | [Source](/docs/inspect/source) with tables and views   | {{< jsonschema "inspect/inspect--source" >}}   |
 | `sq inspect @sales.orders`     | [Table or view](/docs/inspect/table) with columns      | {{< jsonschema "inspect/inspect--table" >}}    |
