@@ -1,6 +1,7 @@
-Browse the color themes, with a preview of sq's output in each one. Press
-enter to use the highlighted theme, the same as "sq config theme set", or q
-to quit without changing anything.
+Browse the color themes, with a preview of sq's output in each one. Move
+with the arrow keys (or j and k; g and G for the first and last theme).
+Press enter to use the highlighted theme, the same as "sq config theme set",
+or q to quit without changing anything.
 
 The preview uses the terminal's background and color depth. To see a
 theme's colors for the other background, use "sq config theme show

@@ -192,13 +192,11 @@ func TestPreview(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("\n%s", got)
 	plain := ansi.Strip(got)
-	require.Contains(t, plain, "text\nid  name      rating  active  updated     notes")
-	require.Contains(t, plain, "json\n{")
-	require.Contains(t, plain, "sql\nSELECT")
-	require.Contains(t, plain, "diff\n@@")
-	require.Contains(t, plain, `{"id": 1, "name": "PENELOPE", "notes": null}`)
-	require.Contains(t, plain, `SELECT "id", "name"`)
-	require.Contains(t, plain, "+2   NICK      Drama")
+	require.Contains(t, plain, cmdText+"\nid  name      rating  active  updated     notes")
+	require.Contains(t, plain, cmdJSON+"\n"+`{"id": 1, "name": "PENELOPE", "notes": null}`)
+	require.Contains(t, plain, cmdSQL+"\n"+previewSQL)
+	require.Contains(t, plain, cmdDiff+"\n--- @prod.actor\n+++ @dev.actor\n@@ -1,2 +1,2 @@")
+	require.Contains(t, plain, "+2  NICK      2.99  false  2026-12-19  Drama")
 	require.Contains(t, got, "\x1b[", "the preview is colored")
 	for _, line := range strings.Split(plain, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), 56, line)
@@ -216,7 +214,7 @@ func TestModel_viewColors(t *testing.T) {
 
 	v := m.content()
 	require.Contains(t, v, cfg.Pr.Muted.Sprint("│"), "the rule between the panes is muted")
-	for _, k := range []string{"↑/k", "↓/j", "enter", "q"} {
+	for _, k := range []string{"↑/↓", "enter", "q"} {
 		require.Contains(t, v, "\x1b[1m"+k+"\x1b[22m", "key %s is bold", k)
 	}
 	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
@@ -289,4 +287,44 @@ func TestModel_viewGroups(t *testing.T) {
 	require.Equal(t, "Default", header(), "the header row shows the title")
 	send(m, "j")
 	require.Equal(t, "nord", header(), "no title: the name")
+}
+
+// TestCommandLine checks how an example's command is split and styled.
+func TestCommandLine(t *testing.T) {
+	require.Equal(t, []string{"$", "sq", "'.actor | .[0:1] | .id, .name'", "--jsonl"},
+		splitCommand(`$ sq '.actor | .[0:1] | .id, .name' --jsonl`))
+
+	chrome, pr := output.NewPrinting(), output.NewPrinting()
+	chrome.EnableColor(true)
+	pr.EnableColor(true)
+	got := commandLine(chrome, pr, cmdDiff)
+	require.Equal(t, cmdDiff, ansi.Strip(got))
+	require.True(t, strings.HasPrefix(got, chrome.Muted.Sprint("$")+" "), "the prompt is muted")
+	require.Contains(t, got, "\x1b[1msq\x1b[22m \x1b[1mdiff\x1b[22m", "sq and diff are bold")
+	require.Contains(t, got, pr.Handle.Sprint("@prod.actor"))
+	require.Contains(t, got, pr.Muted.Sprint("--data"))
+	require.Contains(t, commandLine(chrome, pr, cmdText), pr.String.Sprint("'.actor | .[0:2]'"))
+
+	pr.EnableColor(false)
+	chrome.EnableColor(false)
+	require.Equal(t, cmdDiff, commandLine(chrome, pr, cmdDiff))
+}
+
+// TestModel_viewDividerStable checks that the divider stays in the same
+// column as the list scrolls, even when the widest row scrolls out of view.
+func TestModel_viewDividerStable(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	// Two list rows: the widest row, "mine  broken", is out of view at the
+	// top of the list.
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 7})
+	col := func() int {
+		left, _, found := strings.Cut(strings.Split(m.content(), "\n")[1], "│")
+		require.True(t, found)
+		return ansi.StringWidth(left)
+	}
+	send(m, "g")
+	top := col()
+	send(m, "G")
+	require.Equal(t, top, col())
 }

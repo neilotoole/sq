@@ -3,12 +3,17 @@ package themebrowse
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
+	"strings"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/cli/output/sqlw"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
 )
 
@@ -16,38 +21,47 @@ const (
 	// sectionGap separates the parts of the preview: two blank lines.
 	sectionGap = "\n\n"
 
-	previewSQL = `SELECT "id", "name" FROM "actor" WHERE "active" = TRUE`
+	// The examples are what these commands print, for a table "actor" with
+	// the rows of tablew.SampleRecords (the diff: in a copy where NICK's
+	// notes are Drama).
+	cmdText = `$ sq '.actor | .[0:2]'`
+	cmdJSON = `$ sq '.actor | .[0:1] | .id, .name, .notes' --jsonl`
+	cmdSQL  = `$ sq '.actor | where(.rating > 3) | .name' --render-sql`
+	cmdDiff = `$ sq diff @prod.actor @dev.actor --data`
 
-	previewHunk = `@@ -1,3 +1,3 @@
- id  name      notes
--2   NICK      Comedy
-+2   NICK      Drama
+	previewSQL = `SELECT "name" FROM "actor" WHERE "rating" > 3`
+
+	previewDiff = `--- @prod.actor
++++ @dev.actor
+@@ -1,2 +1,2 @@
+ 1  PENELOPE  4.99  true   2026-12-19  NULL
+-2  NICK      2.99  false  2026-12-19  Comedy
++2  NICK      2.99  false  2026-12-19  Drama
 `
 )
 
 // Preview renders example output styled by pr, using sq's own writers: a
-// table, a record as JSON, a SQL statement, and a diff hunk. Each example is
-// labeled with its format ("text", "json", "sql", "diff") in chrome's muted
-// style: the labels belong to the browser, not the theme. No line is wider
-// than 56 columns.
+// table, a record as JSON, a SQL statement, and a diff. Each example is
+// labeled with the command that prints it (see commandLine). No line is
+// wider than 56 columns.
 func Preview(pr, chrome *output.Printing) (string, error) {
 	ctx := context.Background()
 	meta, recs := tablew.SampleRecords()
 	buf := &bytes.Buffer{}
-	label := func(s string) {
-		buf.WriteString(chrome.Muted.Sprint(s) + "\n")
+	label := func(cmd string) {
+		buf.WriteString(commandLine(chrome, pr, cmd) + "\n")
 	}
 
 	pr = pr.Clone()
 	pr.ShowHeader = true
-	label("text")
+	label(cmdText)
 	tw := tablew.NewRecordWriter(buf, pr)
 	if err := writeRecords(ctx, tw, meta, recs); err != nil {
 		return "", err
 	}
 
 	buf.WriteString(sectionGap)
-	label("json")
+	label(cmdJSON)
 	// The JSON line shows three of the fields, to keep it short: a number, a
 	// string and a null.
 	fields := []int{0, 1, 5}
@@ -62,15 +76,17 @@ func Preview(pr, chrome *output.Printing) (string, error) {
 	}
 
 	buf.WriteString(sectionGap)
-	label("sql")
+	label(cmdSQL)
 	if err := sqlw.NewTextWriter(buf, pr).Render(output.SQLPayload{SQL: previewSQL}); err != nil {
 		return "", err
 	}
 
 	buf.WriteString(sectionGap)
-	label("diff")
-	if err := diffdoc.ColorizeHunks(ctx, buf, pr.Diff, previewHunk); err != nil {
-		return "", err
+	label(cmdDiff)
+	// NewColorizer colors a whole diff, including the --- and +++ lines, as
+	// sq diff does.
+	if _, err := io.Copy(buf, diffdoc.NewColorizer(ctx, pr.Diff, strings.NewReader(previewDiff))); err != nil {
+		return "", errz.Err(err)
 	}
 	return buf.String(), nil
 }
@@ -83,4 +99,63 @@ func writeRecords(ctx context.Context, w output.RecordWriter, meta record.Meta, 
 		return err
 	}
 	return w.Close(ctx)
+}
+
+// commandLine styles cmd, a shell command such as "$ sq diff @a.t @b.t
+// --data". The "$" prompt is muted in chrome, the browser's own styles; the
+// rest uses pr, the previewed theme: "sq" and its subcommands in bold, a
+// quoted query as a string, handles as handles, and flags muted.
+func commandLine(chrome, pr *output.Printing, cmd string) string {
+	bold := fmt.Sprint
+	if !pr.IsMonochrome() {
+		bold = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint
+	}
+
+	var sb strings.Builder
+	for i, word := range splitCommand(cmd) {
+		if i > 0 {
+			sb.WriteByte(' ')
+		}
+		switch {
+		case word == "$":
+			sb.WriteString(chrome.Muted.Sprint(word))
+		case strings.HasPrefix(word, "'"):
+			sb.WriteString(pr.String.Sprint(word))
+		case strings.HasPrefix(word, "@"):
+			sb.WriteString(pr.Handle.Sprint(word))
+		case strings.HasPrefix(word, "-"):
+			sb.WriteString(pr.Muted.Sprint(word))
+		default:
+			sb.WriteString(bold(word))
+		}
+	}
+	return sb.String()
+}
+
+// splitCommand splits cmd on spaces, keeping a single-quoted argument, with
+// its quotes, as one word.
+func splitCommand(cmd string) []string {
+	var (
+		words  []string
+		cur    strings.Builder
+		quoted bool
+	)
+	for _, r := range cmd {
+		switch {
+		case r == '\'':
+			quoted = !quoted
+			cur.WriteRune(r)
+		case r == ' ' && !quoted:
+			if cur.Len() > 0 {
+				words = append(words, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 {
+		words = append(words, cur.String())
+	}
+	return words
 }

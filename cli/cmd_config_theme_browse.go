@@ -13,7 +13,9 @@ import (
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/themebrowse"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
@@ -23,9 +25,10 @@ func newConfigThemeBrowseCmd() *cobra.Command {
 		Args:              cobra.NoArgs,
 		ValidArgsFunction: cobra.NoFileCompletions,
 		Short:             "Browse color themes",
-		Long: `Browse the color themes, with a preview of sq's output in each one. Press
-enter to use the highlighted theme, the same as "sq config theme set", or q
-to quit without changing anything.
+		Long: `Browse the color themes, with a preview of sq's output in each one. Move
+with the arrow keys (or j and k; g and G for the first and last theme).
+Press enter to use the highlighted theme, the same as "sq config theme set",
+or q to quit without changing anything.
 
 The preview uses the terminal's background and color depth. To see a
 theme's colors for the other background, use "sq config theme show
@@ -97,6 +100,8 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		items[i] = list[i].item
 	}
 
+	detectBackgroundNow(ru, o)
+
 	// The terminal's own background, as used by a theme with separate dark
 	// and light colors.
 	term, termBg, _ := themeTerminal(ru, o, theme.Default(), nil)
@@ -140,7 +145,12 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		if fb := palette.Fallback(); fb != "" {
 			lines = append(lines, pr.Warning.Sprint(fb))
 		}
-		lines = append(lines, "", "", pr.Header.Sprint("EXAMPLES"), "")
+		// A notch below the pane headers: bold, without the header color.
+		examples := "EXAMPLES"
+		if !pr.IsMonochrome() {
+			examples = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint(examples)
+		}
+		lines = append(lines, "", "", examples, "")
 
 		sample := pr.Clone()
 		sample.SetTheme(palette)
@@ -157,4 +167,19 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	return setTheme(cmd, chosen)
+}
+
+// detectBackgroundNow asks the terminal for its background, if startup
+// didn't (it doesn't when the active theme has colors for one background
+// only), and saves the answer in ru for themeTerminal to reuse. The theme
+// browser calls it before it starts: a query while the browser is reading
+// keys would race it for the terminal's input.
+func detectBackgroundNow(ru *run.Run, o options.Options) {
+	if ru.ThemeBackground != nil && isDetected(ru.ThemeBackground.Method) {
+		return
+	}
+	outColor, _ := themeColorStreams(ru, o)
+	if _, detect := themeBackground(ru, o, theme.Default(), outColor); isDetected(detect.Method) {
+		ru.ThemeBackground = &detect
+	}
 }

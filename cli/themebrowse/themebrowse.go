@@ -183,7 +183,7 @@ const (
 )
 
 // content returns the screen content: a blank row, the headers, the list
-// and the preview side by side, and the help line.
+// and the preview side by side, a blank row, and the help line.
 func (m *model) content() string {
 	if len(m.cfg.Items) == 0 {
 		return "No themes.\n"
@@ -192,16 +192,19 @@ func (m *model) content() string {
 	const listHeader = "THEMES"
 
 	help := m.helpLine()
-	// Rows between the blank top row and the help line, and of those, the
-	// rows below the header row and the blank row under it.
-	height := max(m.height-2, 3)
+	// Rows between the blank top row and the blank row above the help line,
+	// and of those, the rows below the header row and the blank row under it.
+	height := max(m.height-3, 3)
 	bodyHeight := height - 2
 
-	list := m.listView(bodyHeight)
+	all, cursorRow := m.listRows()
+	// The width comes from every row, not only the visible ones, so the
+	// divider doesn't move as the list scrolls.
 	listWidth := len(listHeader) + 2
-	for _, line := range list {
+	for _, line := range all {
 		listWidth = max(listWidth, ansi.StringWidth(line))
 	}
+	list := m.scroll(all, cursorRow, bodyHeight)
 
 	gap := maxGap
 	for gap > minGap && m.width-listWidth-gap < minPreview {
@@ -212,7 +215,7 @@ func (m *model) content() string {
 	if avail < 10 {
 		// No room for the preview.
 		rows := append([]string{"  " + pr.Header.Sprint(listHeader), ""}, list...)
-		return "\n" + strings.Join(rows, "\n") + strings.Repeat("\n", height-len(rows)+1) + help
+		return "\n" + strings.Join(rows, "\n") + strings.Repeat("\n", height-len(rows)+2) + help
 	}
 	preview := m.previewView(avail, bodyHeight)
 
@@ -247,7 +250,7 @@ func (m *model) content() string {
 	for _, row := range rows {
 		sb.WriteString(strings.TrimRight(row, " ") + "\n")
 	}
-	return sb.String() + help
+	return sb.String() + "\n" + help
 }
 
 // title returns the display name of the item at the cursor.
@@ -259,20 +262,16 @@ func (m *model) title() string {
 	return it.Name
 }
 
-// listView returns the rows of the list of themes, scrolled so that the
-// cursor is within the height rows shown. User themes follow the built-in
-// themes, after a blank row and a "user" subheading.
-func (m *model) listView(height int) []string {
+// listRows returns every row of the list of themes, and the index of the
+// cursor's row. User themes follow the built-in themes, after a blank row and
+// a "user" subheading.
+func (m *model) listRows() (rows []string, cursorRow int) {
 	pr := m.cfg.Pr
 	nameWidth := 0
 	for _, it := range m.cfg.Items {
 		nameWidth = max(nameWidth, len(it.Name)+1)
 	}
 
-	var (
-		rows      []string
-		cursorRow int
-	)
 	for i, it := range m.cfg.Items {
 		if it.User && (i == 0 || !m.cfg.Items[i-1].User) {
 			if i > 0 {
@@ -299,6 +298,12 @@ func (m *model) listView(height int) []string {
 		rows = append(rows, row)
 	}
 
+	return rows, cursorRow
+}
+
+// scroll returns the height rows of rows to show, scrolled so that the
+// cursor's row is among them.
+func (m *model) scroll(rows []string, cursorRow, height int) []string {
 	if cursorRow < m.offset {
 		m.offset = cursorRow
 	}
@@ -344,7 +349,10 @@ func (m *model) helpLine() string {
 
 	var sb strings.Builder
 	sb.WriteString(" ")
-	for i, b := range []key.Binding{m.keys.Up, m.keys.Down, m.keys.Choose, m.keys.Quit} {
+	// Up and down share one entry; j, k, g and G also work, and are
+	// described in the command's help.
+	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
+	for i, b := range []key.Binding{move, m.keys.Choose, m.keys.Quit} {
 		if i > 0 {
 			sb.WriteString("   ")
 		}
