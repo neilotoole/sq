@@ -192,3 +192,21 @@ func TestPreview(t *testing.T) {
 	require.Contains(t, plain, "+2         NICK        BERGER")
 	require.Contains(t, got, "\x1b[", "the preview is colored")
 }
+
+// TestModel_viewColors checks the browser's own styling: muted borders, and
+// the key that chooses a theme in bold.
+func TestModel_viewColors(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Pr = output.NewPrinting()
+	cfg.Pr.EnableColor(true)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 70, Height: 8})
+
+	v := m.content()
+	require.Contains(t, v, cfg.Pr.Muted.Sprint("│"))
+	require.Contains(t, v, "\x1b[1menter\x1b[22m")
+	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
+	for i, line := range strings.Split(v, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), 70, "line %d is too wide", i)
+	}
+}

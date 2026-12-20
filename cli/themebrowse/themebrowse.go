@@ -6,16 +6,17 @@ package themebrowse
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
-	lipgloss "charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -92,7 +93,6 @@ func defaultKeys() keyMap {
 }
 
 type model struct {
-	style    lipgloss.Style
 	previews map[int]string
 	chosen   string
 	keys     keyMap
@@ -104,13 +104,10 @@ type model struct {
 }
 
 func newModel(cfg Config) *model {
-	// The browser's own borders are drawn without color: the colors on
-	// screen are the previewed theme's and the active theme's.
 	m := &model{
 		cfg:      cfg,
 		keys:     defaultKeys(),
 		previews: map[int]string{},
-		style:    lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1),
 		width:    80,
 		height:   24,
 	}
@@ -173,27 +170,54 @@ func (m *model) content() string {
 	}
 
 	help := m.helpLine()
-	// Box height: the screen less the help line, and two border rows.
+	// Rows inside the boxes: the screen less the help line and the two
+	// border rows.
 	inner := max(m.height-1-2, 1)
 
 	list := m.listView(inner)
-	// In lipgloss v2, a box's size includes its border and padding.
-	listBox := m.style.Height(inner + 2).Render(list)
+	listWidth := 0
+	for _, line := range list {
+		listWidth = max(listWidth, ansi.StringWidth(line))
+	}
+	listBox := m.box(list, listWidth, inner)
 
 	// Preview width: what's left of the screen after the list box, less the
 	// preview box's borders and padding.
-	avail := m.width - lipgloss.Width(listBox) - 4
+	avail := m.width - (listWidth + 4) - 4
 	if avail < 10 {
-		return listBox + "\n" + help
+		return strings.Join(listBox, "\n") + "\n" + help
 	}
-	preview := m.previewView(avail, inner)
-	previewBox := m.style.Height(inner + 2).Width(avail + 4).Render(preview)
-	return lipgloss.JoinHorizontal(lipgloss.Top, listBox, previewBox) + "\n" + help
+	previewBox := m.box(m.previewView(avail, inner), avail, inner)
+
+	var sb strings.Builder
+	for i := range listBox {
+		sb.WriteString(listBox[i] + previewBox[i] + "\n")
+	}
+	return sb.String() + help
 }
 
-// listView returns the list of themes, scrolled so that the cursor is
-// within the height rows shown.
-func (m *model) listView(height int) string {
+// box draws a rounded border around lines, padded to width columns and
+// height rows. The border uses the muted style, so it recedes behind the
+// content.
+func (m *model) box(lines []string, width, height int) []string {
+	border := m.cfg.Pr.Muted
+	edge := strings.Repeat("─", width+2)
+	out := make([]string, 0, height+2)
+	out = append(out, border.Sprint("╭"+edge+"╮"))
+	for i := range height {
+		line := ""
+		if i < len(lines) {
+			line = lines[i]
+		}
+		pad := strings.Repeat(" ", max(width-ansi.StringWidth(line), 0))
+		out = append(out, border.Sprint("│")+" "+line+pad+" "+border.Sprint("│"))
+	}
+	return append(out, border.Sprint("╰"+edge+"╯"))
+}
+
+// listView returns the rows of the list of themes, scrolled so that the
+// cursor is within the height rows shown.
+func (m *model) listView(height int) []string {
 	pr := m.cfg.Pr
 	if m.cursor < m.offset {
 		m.offset = m.cursor
@@ -207,8 +231,8 @@ func (m *model) listView(height int) string {
 		nameWidth = max(nameWidth, len(it.Name)+1)
 	}
 
-	var sb strings.Builder
 	end := min(m.offset+height, len(m.cfg.Items))
+	rows := make([]string, 0, end-m.offset)
 	for i := m.offset; i < end; i++ {
 		it := m.cfg.Items[i]
 		marker := "  "
@@ -222,24 +246,19 @@ func (m *model) listView(height int) string {
 		case it.Active:
 			name, mark = pr.Active.Sprint(it.Name), pr.Muted.Sprint("*")
 		}
-		info := it.Info
+		info := pr.Muted.Sprint(it.Info)
 		if it.Unusable != "" {
 			info = pr.Warning.Sprint(it.Unusable)
-		} else {
-			info = pr.Muted.Sprint(info)
 		}
 		pad := strings.Repeat(" ", nameWidth-len(it.Name)-1)
-		sb.WriteString(marker + name + mark + pad + "  " + info)
-		if i < end-1 {
-			sb.WriteByte('\n')
-		}
+		rows = append(rows, marker+name+mark+pad+"  "+info)
 	}
-	return sb.String()
+	return rows
 }
 
-// previewView returns the preview of the item at the cursor, cut to fit
-// width columns and height rows.
-func (m *model) previewView(width, height int) string {
+// previewView returns the rows of the preview of the item at the cursor,
+// cut to fit width columns and height rows.
+func (m *model) previewView(width, height int) []string {
 	it := m.cfg.Items[m.cursor]
 	var text string
 	if it.Unusable != "" {
@@ -259,14 +278,30 @@ func (m *model) previewView(width, height int) string {
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, width, "…")
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
+// helpLine returns the key help, muted, with the key that chooses a theme
+// in bold.
 func (m *model) helpLine() string {
-	var parts []string
-	for _, b := range []key.Binding{m.keys.Up, m.keys.Down, m.keys.Choose, m.keys.Quit} {
-		h := b.Help()
-		parts = append(parts, h.Key+" "+h.Desc)
+	pr := m.cfg.Pr
+	bold := fmt.Sprint
+	if !pr.IsMonochrome() {
+		bold = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint
 	}
-	return m.cfg.Pr.Muted.Sprint(" " + strings.Join(parts, "   "))
+
+	var sb strings.Builder
+	sb.WriteString(" ")
+	for i, b := range []key.Binding{m.keys.Up, m.keys.Down, m.keys.Choose, m.keys.Quit} {
+		if i > 0 {
+			sb.WriteString("   ")
+		}
+		h := b.Help()
+		k := pr.Muted.Sprint(h.Key)
+		if i == 2 {
+			k = bold(h.Key)
+		}
+		sb.WriteString(k + pr.Muted.Sprint(" "+h.Desc))
+	}
+	return sb.String()
 }
