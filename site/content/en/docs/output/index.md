@@ -38,11 +38,9 @@ Available formats:
   markdown, html, xlsx, xml, yaml, raw
 ```
 
-The output format applies to queries (e.g. `sq .actor --json`), and also to
-other `sq` commands, e.g. `sq inspect @sakila --yaml`. Not every
-command implements each format. For example, there's no `markdown` output format
-for `sq version`. But every command (except for `help`) supports at least `text`
-and `json` output.
+Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
+(e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
+Use `sq help COMMAND` to see which formats it supports.
 
 ## Modifiers
 
@@ -156,22 +154,36 @@ carry no number-vs-string distinction. See the full list of output options in th
 
 ### json
 
-For query results, `json` (`-j`) outputs an array of JSON objects. Each object
-represents one row. Use `-c` (`--compact`) to print compact JSON.
+Use `--json` (`-j`) for machine-readable [JSON](https://www.json.org/) output.
+Use [`--compact`](#compact) (`-c`) to omit indentation and extra whitespace.
 
-Other commands return different JSON structures. For example, `sq inspect`
-returns an object for a table and an array for a catalog listing. Use
-[`sq help --json`](/docs/cmd/help) to find commands that support `--jsonschema`.
-A preview works even if the source does not exist.
-
-```sh
-sq inspect @sales.orders --jsonschema -M | jq '.required'
-sq inspect @sales --catalogs --jsonschema -M | jq '.examples[0]'
-```
-
-For structured errors on stderr, see [`sq jsonschema error`](/docs/cmd/jsonschema-error).
+For query results, `sq` prints an array of JSON objects, one per row.
 
 ![sq query --json](sq_query_json.png)
+
+Other commands can return different structures depending on their arguments and flags.
+For example, [`sq inspect`](/docs/cmd/inspect#json-output) returns an object for a
+table and an array for a list of catalogs.
+
+#### JSON Schema
+
+A [JSON Schema](https://json-schema.org/) describes the structure of a JSON document.
+It tells you which fields are required, what types their values have, and which values
+are allowed. You can use it to understand the output or to validate it in a script.
+
+On supported commands, replace `--json` with `--jsonschema` to print the schema
+without running the command. Both examples below work offline, even if `@sales`
+doesn't exist. The first schema tells you, for instance, that the `columns` field
+is a required array in the JSON for a table.
+
+```sh
+sq inspect @sales.orders --jsonschema
+sq inspect @sales --catalogs --jsonschema
+```
+
+Use [`sq help --json`](/docs/cmd/help#machine-readable-help) for a machine-readable
+inventory of commands, arguments, flags and available JSON Schemas.
+For structured errors on stderr, see [`sq jsonschema error`](/docs/cmd/jsonschema-error).
 
 ### jsona
 

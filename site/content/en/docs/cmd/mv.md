@@ -11,17 +11,22 @@ toc: true
 url: /docs/cmd/mv
 ---
 
-`sq mv` moves or renames sources and groups. See [move](/docs/source#move) in the sources guide.
+`sq mv` moves or renames sources and groups. See [move](/docs/source#move) in the
+sources guide.
 
-With `--json`, moving a source returns the source with its new handle. Renaming a
-group returns the group with its sources and subgroups.
+## JSON output
 
-Use `--jsonschema` to preview either result without moving anything.
+The first argument determines what `sq mv --json` returns. Use `--jsonschema` to
+preview either result **without moving or renaming anything**. The sources and groups
+in these examples don't need to exist.
 
-```sh
-sq mv @pg prod --jsonschema
-sq mv staging prod --jsonschema
-```
+| Preview command                   | Result of the move                               | Schema                             |
+| --------------------------------- | ------------------------------------------------ | ---------------------------------- |
+| `sq mv @pg prod --jsonschema`     | The source with its new handle, `@prod/pg`       | {{< jsonschema "mv/mv--source" >}} |
+| `sq mv staging prod --jsonschema` | The renamed group with its sources and subgroups | {{< jsonschema "mv/mv--group" >}}  |
+
+A handle such as `@pg` selects a source, even when the destination is a group.
+A group name such as `staging` selects the group tree.
 
 ## Reference
 

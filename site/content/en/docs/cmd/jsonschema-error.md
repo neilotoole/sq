@@ -11,19 +11,33 @@ toc: false
 url: /docs/cmd/jsonschema-error
 ---
 
-Use `sq jsonschema error` to get the schema for JSON errors from the installed build.
-For example, you can inspect a syntax error without running a query.
+`sq jsonschema error` prints the [JSON Schema](/docs/output#json-schema) for
+structured errors on stderr. The same schema applies across commands. You can read
+it offline, even when you have no sources configured.
+
+## Handling errors in a script
+
+Use `--json` to request JSON results on stdout and `--error.format=json` to request
+JSON errors on stderr. You can set them independently.
+
+```sh
+sq inspect @sales.orders --json --error.format=json
+```
+
+Capture the streams separately and check the exit status. On failure, look for the
+`error` field in the JSON on stderr. Be prepared for plain text if `sq` fails before
+it can select an error format, for example when it encounters an unknown flag.
+
+A query syntax error can also include a `parse_error` object with the query and
+the location of each problem. Use [jq](https://jqlang.github.io/jq/) to see a
+built-in example without running a query.
 
 ```sh
 sq jsonschema error -M | jq '.examples[] | select(.parse_error)'
 ```
 
-Use `--error.format=json` to request JSON diagnostics on stderr. Check the exit
-status first. Some failures, including invalid flags, can produce plain text before
-`sq` selects the error format.
-
-To see the schema for a command's successful output, use the command's own
-`--jsonschema` flag. See [`sq help`](/docs/cmd/help) for discovery.
+For the schema of a successful result, add `--jsonschema` to the command itself.
+See [`sq help`](/docs/cmd/help#finding-an-output-schema) to find supported commands.
 
 ## Reference
 

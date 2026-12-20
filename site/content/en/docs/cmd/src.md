@@ -11,17 +11,29 @@ toc: true
 url: /docs/cmd/src
 ---
 
-`sq src` gets or sets the [active source](/docs/source#active-source).
+`sq src` shows the [active source](/docs/source#active-source). Supply a handle,
+as in `sq src @pg`, to make that source active.
 
-When no source is active, `sq src` prints nothing. Use `sq src --json` or
-`sq src --yaml` to get an explicit `null` in that case.
+## JSON output
 
-Use `sq src --jsonschema` to see both cases. To try a filter on the built-in
-examples, run `sq src --jsonschema -M | jq '.examples[] | .handle'`.
+`sq src --json` returns a source object when a source is active. With no active
+source, JSON and YAML return `null` and text output is empty. If your script checks
+for empty stdout, switch to testing the parsed value.
 
-Source option types assume valid settings in `sq.yml`. If you edit the file by hand,
-`sq src --json` can show a null or invalid option value so you can correct it.
-That output can fail schema validation even when the command succeeds.
+```sh
+sq src --json | jq -r '.handle // "No active source"'
+```
+
+The {{< jsonschema "src/src" >}} covers both results. You can try the same filter
+on its two built-in examples without reading or changing your configuration.
+
+```sh
+sq src --jsonschema -M | jq -r '.examples[] | .handle // "No active source"'
+```
+
+The schema assumes valid source options. If you edit `sq.yml` by hand, `sq src` can
+show a null or invalid option value so you can correct it. In that case, the output
+can fail validation even when the command succeeds.
 
 ## Reference
 
