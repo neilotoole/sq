@@ -93,8 +93,8 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		if info.Description != "" {
 			lines = append(lines, pr.Muted.Sprint(info.Description))
 		}
-		lines = append(lines, pr.Muted.Sprint(coverageSentence(info.Coverage)+" "+
-			depthSentence(info.MinDepth, info.FullDepth)))
+		lines = append(lines, pr.Muted.Sprint(coverageSentence(info.Coverage)),
+			pr.Muted.Sprint(depthSentence(info.MinDepth, info.FullDepth)))
 		if bg != termBg {
 			lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
 				" colors: it has none for "+termBg.String()+" backgrounds."))

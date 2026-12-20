@@ -192,11 +192,14 @@ func TestPreview(t *testing.T) {
 	require.NoError(t, err)
 	t.Logf("\n%s", got)
 	plain := ansi.Strip(got)
-	require.Contains(t, plain, "actor_id")
-	require.Contains(t, plain, `{"actor_id": 1`)
-	require.Contains(t, plain, `SELECT "actor_id"`)
-	require.Contains(t, plain, "+2         NICK        BERGER")
+	require.Contains(t, plain, "id  name      rating  active  updated     notes")
+	require.Contains(t, plain, `{"id": 1, "name": "PENELOPE", "notes": null}`)
+	require.Contains(t, plain, `SELECT "id", "name"`)
+	require.Contains(t, plain, "+2   NICK      Drama")
 	require.Contains(t, got, "\x1b[", "the preview is colored")
+	for _, line := range strings.Split(plain, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), 56, line)
+	}
 }
 
 // TestModel_viewColors checks the browser's own styling: muted borders, and
@@ -236,5 +239,22 @@ func TestModel_gap(t *testing.T) {
 	}
 	require.Equal(t, maxGap, gapAt(120))
 	require.Equal(t, minGap, gapAt(70))
-	require.Equal(t, 10, gapAt(listWidth+10+minPreview))
+	require.Equal(t, 5, gapAt(listWidth+5+minPreview))
+}
+
+// TestModel_viewRule checks that the rule between the panes runs from the
+// header row to the end of the longer pane, not to the bottom of the screen.
+func TestModel_viewRule(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+
+	var ruled int
+	for _, line := range strings.Split(m.content(), "\n") {
+		if strings.Contains(line, "│") {
+			ruled++
+		}
+	}
+	// The header row, the blank row, and the four list rows.
+	require.Equal(t, 6, ruled)
 }

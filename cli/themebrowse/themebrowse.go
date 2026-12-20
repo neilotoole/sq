@@ -165,24 +165,29 @@ func (m *model) View() tea.View {
 
 const (
 	// maxGap and minGap bound the number of columns between the list and the
-	// preview. The gap shrinks from maxGap to leave the preview at least
-	// minPreview columns.
-	maxGap, minGap = 16, 4
-	minPreview     = 60
+	// preview, with the rule in the middle. The gap shrinks from maxGap to
+	// leave the preview at least minPreview columns.
+	maxGap, minGap = 7, 3
+	minPreview     = 56
 )
 
-// content returns the screen content: a blank row, the list and the preview
-// side by side, and the help line.
+// content returns the screen content: a blank row, the headers, the list
+// and the preview side by side, and the help line.
 func (m *model) content() string {
 	if len(m.cfg.Items) == 0 {
 		return "No themes.\n"
 	}
+	pr := m.cfg.Pr
+	const listHeader, previewHeader = "THEMES", "PREVIEW"
 
 	help := m.helpLine()
-	height := max(m.height-2, 1)
+	// Rows between the blank top row and the help line, and of those, the
+	// rows below the header row and the blank row under it.
+	height := max(m.height-2, 3)
+	bodyHeight := height - 2
 
-	list := m.listView(height)
-	listWidth := 0
+	list := m.listView(bodyHeight)
+	listWidth := len(listHeader) + 2
 	for _, line := range list {
 		listWidth = max(listWidth, ansi.StringWidth(line))
 	}
@@ -192,33 +197,44 @@ func (m *model) content() string {
 		gap--
 	}
 	avail := m.width - listWidth - gap
-	var preview []string
-	if avail >= 10 {
-		preview = m.previewView(avail, height)
+
+	if avail < 10 {
+		// No room for the preview.
+		rows := append([]string{"  " + pr.Header.Sprint(listHeader), ""}, list...)
+		return "\n" + strings.Join(rows, "\n") + strings.Repeat("\n", height-len(rows)+1) + help
+	}
+	preview := m.previewView(avail, bodyHeight)
+
+	left := (gap - 1) / 2
+	rule := strings.Repeat(" ", left) + pr.Muted.Sprint("│") + strings.Repeat(" ", gap-1-left)
+	noRule := strings.Repeat(" ", gap)
+	pad := func(s string) string {
+		return s + strings.Repeat(" ", max(listWidth-ansi.StringWidth(s), 0))
 	}
 
-	// A muted vertical rule in the middle of the gap separates the panes.
-	rule := ""
-	if preview != nil {
-		left := (gap - 1) / 2
-		rule = strings.Repeat(" ", left) + m.cfg.Pr.Muted.Sprint("│") +
-			strings.Repeat(" ", gap-1-left)
+	// The rule runs from the header row to the end of the longer pane.
+	ruleRows := 2 + max(len(list), len(preview))
+	rows := make([]string, 0, height)
+	rows = append(rows, pad("  "+pr.Header.Sprint(listHeader))+rule+pr.Header.Sprint(previewHeader), pad("")+rule)
+	for i := range bodyHeight {
+		var l, p string
+		if i < len(list) {
+			l = list[i]
+		}
+		if i < len(preview) {
+			p = preview[i]
+		}
+		sep := noRule
+		if 2+i < ruleRows {
+			sep = rule
+		}
+		rows = append(rows, pad(l)+sep+p)
 	}
 
 	var sb strings.Builder
 	sb.WriteString("\n")
-	for i := range height {
-		var line string
-		if i < len(list) {
-			line = list[i]
-		}
-		if rule != "" {
-			line += strings.Repeat(" ", listWidth-ansi.StringWidth(line)) + rule
-			if i < len(preview) {
-				line += preview[i]
-			}
-		}
-		sb.WriteString(strings.TrimRight(line, " ") + "\n")
+	for _, row := range rows {
+		sb.WriteString(strings.TrimRight(row, " ") + "\n")
 	}
 	return sb.String() + help
 }

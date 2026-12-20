@@ -16,17 +16,18 @@ const (
 	// sectionGap separates the parts of the preview: two blank lines.
 	sectionGap = "\n\n"
 
-	previewSQL = `SELECT "actor_id", "first_name", "rating" FROM "actor" WHERE "active" = TRUE LIMIT 2`
+	previewSQL = `SELECT "id", "name" FROM "actor" WHERE "active" = TRUE`
 
 	previewHunk = `@@ -1,3 +1,3 @@
- actor_id  first_name  last_name
--2         NICK        WAHLBERG
-+2         NICK        BERGER
+ id  name      notes
+-2   NICK      Comedy
++2   NICK      Drama
 `
 )
 
 // Preview renders sample output styled by pr, using sq's own writers: a
-// table, a record as JSON, a SQL statement, and a diff hunk.
+// table, a record as JSON, a SQL statement, and a diff hunk. No line is
+// wider than 56 columns.
 func Preview(pr *output.Printing) (string, error) {
 	ctx := context.Background()
 	meta, recs := tablew.SampleRecords()
@@ -40,8 +41,16 @@ func Preview(pr *output.Printing) (string, error) {
 	}
 
 	buf.WriteString(sectionGap)
+	// The JSON line shows three of the fields, to keep it short: a number, a
+	// string and a null.
+	fields := []int{0, 1, 5}
+	jmeta := make(record.Meta, len(fields))
+	jrec := make(record.Record, len(fields))
+	for i, f := range fields {
+		jmeta[i], jrec[i] = meta[f], recs[0][f]
+	}
 	jw := jsonw.NewObjectRecordWriter(buf, pr)
-	if err := writeRecords(ctx, jw, meta, recs[:1]); err != nil {
+	if err := writeRecords(ctx, jw, jmeta, []record.Record{jrec}); err != nil {
 		return "", err
 	}
 
