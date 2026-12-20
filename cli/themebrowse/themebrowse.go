@@ -193,7 +193,7 @@ const (
 
 	// rightMargin is the number of columns kept empty at the right edge, so
 	// that wrapped and cut lines don't touch it.
-	rightMargin = 1
+	rightMargin = 2
 )
 
 // content returns the screen content: a blank row, the headers, the list

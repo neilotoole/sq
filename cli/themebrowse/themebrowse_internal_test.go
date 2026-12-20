@@ -366,7 +366,7 @@ func TestModel_viewDescription(t *testing.T) {
 	for _, line := range strings.Split(m.content(), "\n") {
 		if _, r, ok := strings.Cut(line, "│"); ok {
 			right = append(right, strings.TrimSpace(r))
-			require.Less(t, ansi.StringWidth(line), 60, "the last column stays empty: %q", line)
+			require.LessOrEqual(t, ansi.StringWidth(line), 60-rightMargin, "the last columns stay empty: %q", line)
 		}
 		require.LessOrEqual(t, ansi.StringWidth(line), 60, line)
 	}
