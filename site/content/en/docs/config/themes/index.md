@@ -3,7 +3,8 @@ title: Themes
 description: Color themes for sq's output.
 lead: ""
 draft: false
-images: []
+images:
+  - sq_config_theme_browse.png
 weight: 1047
 toc: true
 url: /docs/config/themes
@@ -35,6 +36,8 @@ tokyonight  built-in  separate    hex
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
 the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
 diff. Press enter to use the highlighted theme, or `q` to quit without changing anything.
+
+![sq config theme browse, with the github theme highlighted: the theme list on the left, and on the right the theme's details and a table, JSON, SQL and diff in its colors](sq_config_theme_browse.png)
 
 Set the theme with [`sq config theme set`](/docs/cmd/config-theme-set), which is the same as
 `sq config set theme`. To use a theme for one command, use the `--theme` flag.
