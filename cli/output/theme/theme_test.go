@@ -500,7 +500,7 @@ func builtinNames(t *testing.T) []string {
 	l := NewLoader("")
 	names := l.Names()
 	require.Contains(t, names, DefaultName)
-	require.Contains(t, names, "high-contrast")
+	require.Contains(t, names, "contrast")
 	return names
 }
 
@@ -535,12 +535,12 @@ func TestDefault_complete(t *testing.T) {
 	}
 }
 
-// TestNamesOnly checks that default and high-contrast use only color names,
+// TestNamesOnly checks that default and contrast use only color names,
 // so they follow the terminal's palette and work at any color depth.
 func TestNamesOnly(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{DefaultName, "high-contrast"} {
+	for _, name := range []string{DefaultName, "contrast"} {
 		th, err := NewLoader("").Load(name)
 		require.NoError(t, err)
 		minDepth, full := Requirements(th)
@@ -553,7 +553,7 @@ func TestNamesOnly(t *testing.T) {
 func TestHighContrast_noFaint(t *testing.T) {
 	t.Parallel()
 
-	th, err := NewLoader("").Load("high-contrast")
+	th, err := NewLoader("").Load("contrast")
 	require.NoError(t, err)
 	for _, bg := range []Background{Dark, Light} {
 		for _, k := range AllKeys() {
@@ -596,15 +596,15 @@ func TestBuiltins_list(t *testing.T) {
 	t.Parallel()
 
 	want := map[string]Coverage{
-		"catppuccin":    CoverageSeparate,
-		"darcula":       CoverageSeparate,
-		DefaultName:     CoverageSame,
-		"github":        CoverageSeparate,
-		"gruvbox":       CoverageSeparate,
-		"high-contrast": CoverageSeparate,
-		"nord":          CoverageDarkOnly,
-		"solarized":     CoverageSeparate,
-		"tokyonight":    CoverageSeparate,
+		"catppuccin": CoverageSeparate,
+		"darcula":    CoverageSeparate,
+		DefaultName:  CoverageSame,
+		"github":     CoverageSeparate,
+		"gruvbox":    CoverageSeparate,
+		"contrast":   CoverageSeparate,
+		"nord":       CoverageDarkOnly,
+		"solarized":  CoverageSeparate,
+		"tokyonight": CoverageSeparate,
 	}
 
 	l := NewLoader("")

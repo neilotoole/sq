@@ -20,16 +20,16 @@ marked with `*`.
 
 ```shell
 $ sq config theme ls
-NAME           SOURCE    DARK/LIGHT  COLORS
-catppuccin     built-in  separate    256 (truecolor for full fidelity)
-darcula        built-in  separate    256 (truecolor for full fidelity)
-default*       built-in  same        any
-github         built-in  separate    256 (truecolor for full fidelity)
-gruvbox        built-in  separate    256 (truecolor for full fidelity)
-high-contrast  built-in  separate    any
-nord           built-in  dark only   256 (truecolor for full fidelity)
-solarized      built-in  separate    256 (truecolor for full fidelity)
-tokyonight     built-in  separate    256 (truecolor for full fidelity)
+NAME        SOURCE    DARK/LIGHT  COLORS
+catppuccin  built-in  separate    256 (truecolor for full fidelity)
+contrast    built-in  separate    any
+darcula     built-in  separate    256 (truecolor for full fidelity)
+default*    built-in  same        any
+github      built-in  separate    256 (truecolor for full fidelity)
+gruvbox     built-in  separate    256 (truecolor for full fidelity)
+nord        built-in  dark only   256 (truecolor for full fidelity)
+solarized   built-in  separate    256 (truecolor for full fidelity)
+tokyonight  built-in  separate    256 (truecolor for full fidelity)
 ```
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
@@ -41,7 +41,7 @@ Set the theme with [`sq config theme set`](/docs/cmd/config-theme-set), which is
 
 ```shell
 # Use the high-contrast theme from now on
-$ sq config theme set high-contrast
+$ sq config theme set contrast
 
 # Use the nord theme for this command only
 $ sq --theme nord inspect @sakila
@@ -52,19 +52,19 @@ element's style and, when the theme doesn't set the element itself, where the st
 parent theme, another element, or both. In a color terminal it also prints sample output with the
 theme applied.
 
-| Theme           | What it looks like                                                            |
-| --------------- | ----------------------------------------------------------------------------- |
-| `default`       | `sq`'s standard colors, in your terminal's own palette, on any background     |
-| `high-contrast` | No faint text, bright colors on dark backgrounds, strong colors on light ones |
-| `solarized`     | Solarized Dark, and Solarized Light on light backgrounds                      |
-| `gruvbox`       | gruvbox dark and light                                                        |
-| `catppuccin`    | Catppuccin Mocha, and Latte on light backgrounds                              |
-| `tokyonight`    | Tokyo Night, and Tokyo Night Day on light backgrounds                         |
-| `github`        | GitHub's dark and light syntax colors                                         |
-| `darcula`       | JetBrains Darcula, and IntelliJ Light on light backgrounds                    |
-| `nord`          | Nord. Designed for dark backgrounds only                                      |
+| Theme        | What it looks like                                                                           |
+| ------------ | -------------------------------------------------------------------------------------------- |
+| `default`    | `sq`'s standard colors, in your terminal's own palette, on any background                    |
+| `contrast`   | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
+| `solarized`  | Solarized Dark, and Solarized Light on light backgrounds                                     |
+| `gruvbox`    | gruvbox dark and light                                                                       |
+| `catppuccin` | Catppuccin Mocha, and Latte on light backgrounds                                             |
+| `tokyonight` | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
+| `github`     | GitHub's dark and light syntax colors                                                        |
+| `darcula`    | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
+| `nord`       | Nord. Designed for dark backgrounds only                                                     |
 
-`default` and `high-contrast` use your terminal's 16 colors (named colors such as `blue`), so they
+`default` and `contrast` use your terminal's 16 colors (named colors such as `blue`), so they
 follow whatever palette your terminal is set to. The others use exact hex colors.
 
 ## Dark and light backgrounds
@@ -76,7 +76,7 @@ output isn't a terminal, such as when it's piped; `sq config theme ls -v` shows 
 was decided.
 
 `default` uses the same colors on any background, as `jq` does, and leaves the rest to your
-terminal's palette. For colors chosen for light backgrounds, use `high-contrast` or one of the
+terminal's palette. For colors chosen for light backgrounds, use `contrast` or one of the
 palette themes.
 
 To skip the query, set the [`theme.background`](/docs/config#themebackground) option to `dark` or

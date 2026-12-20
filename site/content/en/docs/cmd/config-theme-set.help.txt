@@ -9,7 +9,7 @@ Usage:
 
 Examples:
   # Use the high-contrast theme
-  $ sq config theme set high-contrast
+  $ sq config theme set contrast
 
   # Go back to the default theme
   $ sq config theme set default

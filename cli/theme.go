@@ -47,7 +47,7 @@ theme takes precedence. Use "sq config theme ls" to list themes, and
 "sq config theme show" to see a theme's colors.
 
   theme: default
-  theme: high-contrast`,
+  theme: contrast`,
 		options.TagOutput,
 	)
 

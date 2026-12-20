@@ -21,7 +21,7 @@ Examples:
   $ sq config theme browse
 
   # Use the high-contrast theme
-  $ sq config theme set high-contrast
+  $ sq config theme set contrast
 
   # Show the active theme's colors
   $ sq config theme show
@@ -30,7 +30,7 @@ Examples:
   $ sq config theme show github --background light
 
   # Use a theme for one command
-  $ sq --theme high-contrast inspect @sakila
+  $ sq --theme contrast inspect @sakila
 
 Available Commands:
   ls          List color themes

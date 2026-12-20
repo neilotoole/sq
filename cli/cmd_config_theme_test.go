@@ -28,7 +28,7 @@ func writeUserTheme(t *testing.T, tr *testrun.TestRun, name, data string) {
 }
 
 const mineTheme = `description: Mine.
-extends: high-contrast
+extends: contrast
 styles:
   header: { fg: "#88C0D0", attrs: [bold, blink] }
   nope: { fg: red }
@@ -51,7 +51,7 @@ func TestCmdConfigTheme(t *testing.T) {
 	}
 	require.True(t, byName["default"].Active)
 	require.True(t, byName["default"].Builtin)
-	require.Contains(t, byName, "high-contrast")
+	require.Contains(t, byName, "contrast")
 	require.NotEmpty(t, list.Terminal.Background)
 	// Output goes to a buffer, so the terminal isn't queried.
 	require.Equal(t, "stdout isn't a terminal", list.Terminal.Skipped)
@@ -67,7 +67,7 @@ func TestCmdConfigTheme(t *testing.T) {
 			mine = ti
 		}
 	}
-	require.Equal(t, []string{"high-contrast", "default"}, mine.Extends)
+	require.Equal(t, []string{"contrast", "default"}, mine.Extends)
 	require.Len(t, mine.Problems, 2)
 	require.Equal(t, "256", mine.MinDepth)
 	require.Equal(t, "truecolor", mine.FullDepth)
@@ -90,7 +90,7 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.Equal(t, "mine", els["header"].FromTheme)
 	require.Equal(t, "header", els["header"].FromKey)
 	require.False(t, els["header"].FromBuiltin)
-	require.Equal(t, "high-contrast", els["key"].FromTheme)
+	require.Equal(t, "contrast", els["key"].FromTheme)
 	require.True(t, els["key"].FromBuiltin)
 	require.Equal(t, "default", els["update-available"].FromTheme)
 	require.NotContains(t, els, "unknown", "unknown is listed only with -v")
@@ -107,13 +107,13 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.Equal(t, "mine", els["table.header"].FromTheme)
 	require.Equal(t, "header", els["table.header"].FromKey)
 	// A variant resolved from the parent's base element.
-	require.Equal(t, "high-contrast", els["string.uuid"].FromTheme)
+	require.Equal(t, "contrast", els["string.uuid"].FromTheme)
 	require.Equal(t, "string", els["string.uuid"].FromKey)
 	require.True(t, els["string.uuid"].FromBuiltin)
 
 	// show --background light picks the light section.
 	tr = testrun.New(ctx, t, tr).Hush()
-	require.NoError(t, tr.Exec("config", "theme", "show", "high-contrast", "--background", "light", "--json"))
+	require.NoError(t, tr.Exec("config", "theme", "show", "contrast", "--background", "light", "--json"))
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
 	for _, el := range shown.Elements {
 		if el.Key == "header" {
@@ -140,8 +140,8 @@ func TestCmdConfigTheme(t *testing.T) {
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.Error(t, tr.Exec("config", "set", "theme", "../x"))
 	tr = testrun.New(ctx, t, tr).Hush()
-	require.NoError(t, tr.Exec("config", "set", "theme", "high-contrast"))
-	require.Equal(t, "high-contrast", tr.Run.Config.Options[cli.OptTheme.Key()])
+	require.NoError(t, tr.Exec("config", "set", "theme", "contrast"))
+	require.Equal(t, "contrast", tr.Run.Config.Options[cli.OptTheme.Key()])
 
 	// A broken theme: show fails, ls reports it.
 	writeUserTheme(t, tr, "broken", "styles: [\n")
@@ -179,14 +179,14 @@ func TestCompleteTheme(t *testing.T) {
 
 	got := testComplete(t, tr, "config", "theme", "set", "")
 	require.Contains(t, got.values, "default")
-	require.Contains(t, got.values, "high-contrast")
+	require.Contains(t, got.values, "contrast")
 	require.Contains(t, got.values, "mine")
 
 	got = testComplete(t, tr, "config", "theme", "set", "mine", "")
 	require.Empty(t, got.values)
 
-	got = testComplete(t, tr, "config", "theme", "show", "hi")
-	require.Equal(t, []string{"high-contrast"}, got.values)
+	got = testComplete(t, tr, "config", "theme", "show", "con")
+	require.Equal(t, []string{"contrast"}, got.values)
 
 	got = testComplete(t, tr, "config", "set", "theme", "")
 	require.Contains(t, got.values, "mine")
@@ -197,8 +197,8 @@ func TestCompleteTheme(t *testing.T) {
 	got = testComplete(t, tr, "config", "theme", "show", "--background", "")
 	require.Equal(t, []string{"dark", "light"}, got.values)
 
-	got = testComplete(t, tr, "version", "--theme", "hi")
-	require.Equal(t, []string{"high-contrast"}, got.values)
+	got = testComplete(t, tr, "version", "--theme", "con")
+	require.Equal(t, []string{"contrast"}, got.values)
 }
 
 // TestThemeFlag_errorHonorsMonochrome checks that a bad --theme error is

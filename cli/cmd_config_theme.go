@@ -43,7 +43,7 @@ is "dark" or "light".`,
   $ sq config theme browse
 
   # Use the high-contrast theme
-  $ sq config theme set high-contrast
+  $ sq config theme set contrast
 
   # Show the active theme's colors
   $ sq config theme show
@@ -52,7 +52,7 @@ is "dark" or "light".`,
   $ sq config theme show github --background light
 
   # Use a theme for one command
-  $ sq --theme high-contrast inspect @sakila`,
+  $ sq --theme contrast inspect @sakila`,
 	}
 	return cmd
 }
@@ -99,7 +99,7 @@ isn't set. Problems that only discard part of a theme are printed as
 warnings, and the theme is set.`,
 		RunE: execConfigThemeSet,
 		Example: `  # Use the high-contrast theme
-  $ sq config theme set high-contrast
+  $ sq config theme set contrast
 
   # Go back to the default theme
   $ sq config theme set default`,
