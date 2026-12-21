@@ -323,8 +323,10 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, path string, wi
 		lines = append(lines, "  "+themebrowse.Quiet(pr, pr.Location)(p))
 	}
 	lines = append(lines, "", "", themebrowse.Subheading(pr, "ERROR"), "")
+	// The error is quieter than the headline above it, like the path.
+	quietError := themebrowse.Quiet(pr, pr.Error)
 	for _, l := range strings.Split(ansi.Wrap(detail, width-2, ""), "\n") {
-		lines = append(lines, "  "+l)
+		lines = append(lines, "  "+quietError(l))
 	}
 	lines = append(lines, "", "")
 	lines = append(lines, strings.Split(ansi.Wrap(fix+", then press "+boldKey(pr, "r")+" to see it here.",

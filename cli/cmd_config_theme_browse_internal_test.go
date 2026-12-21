@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/themebrowse"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -171,4 +172,16 @@ func TestBrokenThemePane(t *testing.T) {
 		"",
 		"Fix the file, then press r to see it here.",
 	}, "\n"), got)
+}
+
+// TestBrokenThemePane_styles checks the pane's emphasis: the headline in
+// the error style, and the error itself in the error style, quieted.
+func TestBrokenThemePane_styles(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	info := output.ThemeInfo{Name: "cobalt", Broken: "theme cobalt: invalid YAML: [1:1] unexpected key name"}
+	got := brokenThemePane(pr, info, "~/.config/sq/themes/cobalt.yml", 60)
+	require.Contains(t, got, pr.Error.Sprint("This theme can't be used: its file has an error."))
+	require.Contains(t, got, "  "+themebrowse.Quiet(pr, pr.Error)("invalid YAML: [1:1] unexpected key name"))
 }
