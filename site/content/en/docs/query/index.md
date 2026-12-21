@@ -174,11 +174,11 @@ alice  90
 bob    85
 ```
 
-For CSV and TSV, `sq` detects a header row when a value in the first row is a different type from the
-values below it and doesn't fit them, such as the text `score` above a column of numbers. If the
-first row fits, as when every value is text (UUIDs count as text) or a number sits above text, `sq`
-reads the first row as data and names the columns `A`, `B`, and so on. Add `--ingest.header` to use
-the first row as the header:
+For CSV and TSV, `sq` detects a header row when a value in the first row is a different type from
+the values below it and doesn't fit them, such as the text `score` above a column of numbers. If
+the first row fits, as when every value is text (UUIDs count as text) or a number sits above text,
+`sq` reads the first row as data and names the columns `A`, `B`, and so on. Add `--ingest.header`
+to use the first row as the header:
 
 ```shell
 $ printf 'name,city\nalice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header '.data'

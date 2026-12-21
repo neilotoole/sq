@@ -92,8 +92,9 @@ names) is read as data.
 
 The header-detection algorithm is relatively naive, and can be defeated if the number
 of sample rows is small, or if the header's values fit the columns below: for example,
-when everything is a string, or when a header name such as `no` or `2024` sits above
-a column of text. If that happens, you can explicitly tell
+when everything is a string, or when a header name that reads as a boolean or number,
+such as `no` or `2024`, sits above a column of text. A column that is empty below the
+first row gives no evidence either way. If that happens, you can explicitly tell
 `sq` that a header row is present (or not):
 
 ```shell
