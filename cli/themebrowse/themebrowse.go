@@ -69,9 +69,11 @@ type Config struct {
 	// Preview returns the body of the preview pane for Items[i]: the theme's
 	// details and, for a usable theme, sq's output styled with it. The
 	// browser draws the pane's header row (the theme's title), and above the
-	// body the description, or for an Unusable theme its Problem. Preview is
-	// called at most once per item.
-	Preview func(i int) string
+	// body the description, or for an Unusable theme its Problem. width is
+	// the pane's width, for wrapping long values such as paths (see
+	// WrapPath); other lines wider than the pane are cut. Preview is called
+	// at most once per item and width.
+	Preview func(i, width int) string
 
 	// NoUserThemes, if its Name is set, is listed under the "user"
 	// subheading when there are no user themes, so that it's clear they're
@@ -79,13 +81,13 @@ type Config struct {
 	// and NoUserThemesBody, but not chosen.
 	NoUserThemes Item
 
-	// NoUserThemesBody is the body of NoUserThemes's preview pane, such as
-	// how to add a theme.
-	NoUserThemesBody string
+	// NoUserThemesBody returns the body of NoUserThemes's preview pane, such
+	// as how to add a theme, for a pane width columns wide.
+	NoUserThemesBody func(width int) string
 
 	// Reload, if non-nil, reads the themes again and returns new Items and
 	// a new Preview, for the r key.
-	Reload func() ([]Item, func(i int) string, error)
+	Reload func() ([]Item, func(i, width int) string, error)
 
 	// Items are the themes to list.
 	Items []Item
@@ -137,6 +139,7 @@ func defaultKeys() keyMap {
 }
 
 type model struct {
+	// previews caches Preview's result for each item, for previewWidth.
 	previews map[int]string
 	chosen   string
 	// notice, if set, replaces the status in the help line until the next
@@ -148,6 +151,8 @@ type model struct {
 	offset int
 	width  int
 	height int
+	// previewWidth is the pane width that previews were built for.
+	previewWidth int
 }
 
 func newModel(cfg Config) *model {
@@ -380,10 +385,8 @@ func (m *model) title() string {
 func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow int) {
 	pr := m.cfg.Pr
 	names := make([]string, len(m.cfg.Items))
-	nameWidth := 0
 	for i, it := range m.cfg.Items {
 		names[i] = ansi.Truncate(it.Name, nameLimit, "…")
-		nameWidth = max(nameWidth, ansi.StringWidth(names[i])+1)
 	}
 
 	for i, it := range m.cfg.Items {
@@ -400,20 +403,18 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 		if i == m.cursor {
 			marker, cursorRow = "▸ ", len(rows)
 		}
-		// An unusable theme's name keeps the normal style: the word next to
-		// it, in the error style, marks it.
+		// An unusable theme looks unavailable, muted and struck through,
+		// rather than urgent: its preview pane shows why, in the error style.
 		name, mark := pr.Name.Sprint(names[i]), " "
 		switch {
 		case it.placeholder:
 			name = pr.Hint.Sprint(names[i])
-		case it.Active && it.Unusable == "":
+		case it.Unusable != "":
+			name = Restyle(pr, pr.Muted, colorz.AttrStrikethrough, 0)(names[i])
+		case it.Active:
 			name, mark = pr.Active.Sprint(names[i]), pr.Muted.Sprint("*")
 		}
 		row := marker + name + mark
-		if it.Unusable != "" {
-			pad := strings.Repeat(" ", nameWidth-ansi.StringWidth(names[i])-1)
-			row += pad + " " + pr.Error.Sprint(it.Unusable)
-		}
 		// The placeholder isn't a theme, so "more" rows don't count it.
 		rows, isItem = append(rows, row), append(isItem, !it.placeholder)
 	}
@@ -490,12 +491,17 @@ func (m *model) withIndicators(rows []string, isItem []bool, inner int, top, bot
 // cut to fit width columns and height rows.
 func (m *model) previewView(width, height int) []string {
 	it := m.cfg.Items[m.cursor]
+	if width != m.previewWidth {
+		m.previews, m.previewWidth = map[int]string{}, width
+	}
 	text, ok := m.previews[m.cursor]
 	switch {
 	case it.placeholder:
-		text = m.cfg.NoUserThemesBody
+		if m.cfg.NoUserThemesBody != nil {
+			text = m.cfg.NoUserThemesBody(width)
+		}
 	case !ok:
-		text = m.cfg.Preview(m.cursor)
+		text = m.cfg.Preview(m.cursor, width)
 		m.previews[m.cursor] = text
 	}
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")

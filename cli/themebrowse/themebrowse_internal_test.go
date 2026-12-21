@@ -33,7 +33,7 @@ func testConfig(t *testing.T) (Config, *int) {
 		Items:  items,
 		Pr:     pr,
 		Status: "Terminal: dark background, 256 colors",
-		Preview: func(i int) string {
+		Preview: func(i, _ int) string {
 			*calls++
 			return "preview of " + items[i].Name + "\nactor_id  first_name"
 		},
@@ -117,7 +117,7 @@ func TestModel_view(t *testing.T) {
 	require.Contains(t, v, "▸ default*")
 	require.Contains(t, v, "preview of default")
 	require.Contains(t, v, "mine")
-	require.Contains(t, v, "broken")
+	require.NotContains(t, v, "broken", "a broken theme's name isn't tagged")
 	for i, line := range strings.Split(v, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), 70, "line %d is too wide", i)
 	}
@@ -137,7 +137,8 @@ func TestModel_view(t *testing.T) {
 	v = m.content()
 	require.Contains(t, v, "invalid YAML: [2:9] sequence end token ']' not found")
 	require.Contains(t, v, "preview of mine")
-	require.Equal(t, 2, *calls)
+	// The resize to 120 columns rebuilt default's preview for the new width.
+	require.Equal(t, 3, *calls)
 }
 
 func TestModel_viewScrolls(t *testing.T) {
@@ -155,7 +156,7 @@ func TestModel_viewScrolls(t *testing.T) {
 func TestModel_viewNarrow(t *testing.T) {
 	cfg, _ := testConfig(t)
 	m := newModel(cfg)
-	m.Update(tea.WindowSizeMsg{Width: 30, Height: 10})
+	m.Update(tea.WindowSizeMsg{Width: 25, Height: 10})
 
 	v := m.content()
 	require.Contains(t, v, "default")
@@ -223,8 +224,9 @@ func TestModel_viewColors(t *testing.T) {
 			"key %s is in the normal text color, its description muted", k)
 	}
 	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
-	require.Contains(t, v, cfg.Pr.Error.Sprint("broken"), "a broken theme is marked as an error")
-	require.Contains(t, v, cfg.Pr.Name.Sprint("mine"), "a broken theme's name keeps the normal style")
+	require.Contains(t, v, Restyle(cfg.Pr, cfg.Pr.Muted, colorz.AttrStrikethrough, 0)("mine"),
+		"a broken theme's name is muted and struck through")
+	require.NotContains(t, v, "broken")
 	for i, line := range strings.Split(v, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), 70, "line %d is too wide", i)
 	}
@@ -233,8 +235,8 @@ func TestModel_viewColors(t *testing.T) {
 // TestModel_gap checks that the gap between the list and the preview is wide
 // on a wide screen, and narrows to leave the preview room on a narrow one.
 func TestModel_gap(t *testing.T) {
-	// The widest list row is "  mine        broken": 20 columns.
-	const listWidth = 20
+	// The widest list row is "  catppuccin ": 13 columns.
+	const listWidth = 13
 	gapAt := func(width int) int {
 		cfg, _ := testConfig(t)
 		m := newModel(cfg)
@@ -285,7 +287,7 @@ func TestModel_viewGroups(t *testing.T) {
 		names = append(names, strings.TrimSpace(left))
 	}
 	require.Equal(t, []string{
-		"", "THEMES", "", "catppuccin", "▸ default*", "nord", "", "user", "mine        broken",
+		"", "THEMES", "", "catppuccin", "▸ default*", "nord", "", "user", "mine",
 	}, names[:9])
 	header := func() string {
 		_, right, _ := strings.Cut(strings.Split(m.content(), "\n")[1], "│")
@@ -382,7 +384,7 @@ func TestModel_viewDescription(t *testing.T) {
 // list doesn't fit, and "↓ more" when the preview is cut off.
 func TestModel_moreIndicators(t *testing.T) {
 	cfg, _ := testConfig(t)
-	cfg.Preview = func(int) string { return strings.Repeat("line\n", 20) }
+	cfg.Preview = func(int, int) string { return strings.Repeat("line\n", 20) }
 	m := newModel(cfg)
 	// Four list rows: the screen less the blank top row, the header and
 	// blank rows, and the two blank rows and help line at the bottom.
@@ -404,7 +406,7 @@ func TestModel_moreIndicators(t *testing.T) {
 	require.Equal(t, []string{"▸ catppuccin", "default*", "nord", "↓ 1 more"}, left(),
 		"the blank row and user subheading aren't counted")
 	send(m, "G")
-	require.Equal(t, []string{"↑ 3 more", "", "user", "▸ mine        broken"}, left())
+	require.Equal(t, []string{"↑ 3 more", "", "user", "▸ mine"}, left())
 
 	lines := strings.Split(m.content(), "\n")
 	_, last, _ := strings.Cut(lines[6], "│")
@@ -430,7 +432,7 @@ func TestModel_scrollCounts(t *testing.T) {
 	for i := range 10 {
 		items = append(items, Item{Name: fmt.Sprintf("u%02d", i), User: true})
 	}
-	m := newModel(Config{Items: items, Pr: pr, Preview: func(int) string { return "x" }})
+	m := newModel(Config{Items: items, Pr: pr, Preview: func(int, int) string { return "x" }})
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
 
 	check := func() {
@@ -494,7 +496,7 @@ func bigConfig(t *testing.T) Config {
 	for i := range 10 {
 		items = append(items, Item{Name: fmt.Sprintf("u%02d", i), User: true})
 	}
-	return Config{Items: items, Pr: pr, Preview: func(int) string { return "preview" }}
+	return Config{Items: items, Pr: pr, Preview: func(int, int) string { return "preview" }}
 }
 
 // leftRows returns the list pane's rows below the header, trimmed.
@@ -622,12 +624,12 @@ func TestModel_noReload(t *testing.T) {
 func TestModel_reload(t *testing.T) {
 	cfg, calls := testConfig(t)
 	var reloadErr error
-	cfg.Reload = func() ([]Item, func(int) string, error) {
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
 		if reloadErr != nil {
 			return nil, nil, reloadErr
 		}
 		items := []Item{{Name: "added"}, {Name: "catppuccin"}, {Name: "default", Active: true}, {Name: "nord"}}
-		return items, func(i int) string { return "new preview of " + items[i].Name }, nil
+		return items, func(i, _ int) string { return "new preview of " + items[i].Name }, nil
 	}
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
@@ -660,7 +662,7 @@ func TestModel_noUserThemes(t *testing.T) {
 	cfg, calls := testConfig(t)
 	cfg.Items = cfg.Items[:3] // No user themes.
 	cfg.NoUserThemes = Item{Name: "none yet", Title: "Your own themes", Description: "Add one."}
-	cfg.NoUserThemesBody = "Directory:  ~/.config/sq/themes"
+	cfg.NoUserThemesBody = func(int) string { return "Directory:  ~/.config/sq/themes" }
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 
@@ -732,9 +734,9 @@ func TestModel_paneFitsAt80(t *testing.T) {
 	}
 	line := strings.Repeat("x", 55) + "y"
 	cfg := Config{
-		Items: items, Pr: pr, Preview: func(int) string { return "preview" },
+		Items: items, Pr: pr, Preview: func(int, int) string { return "preview" },
 		NoUserThemes:     Item{Name: "none yet", Title: "Your own themes"},
-		NoUserThemesBody: line,
+		NoUserThemesBody: func(int) string { return line },
 	}
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 38})
@@ -746,7 +748,7 @@ func TestModel_paneFitsAt80(t *testing.T) {
 // columns, cut short if need be, though the terminal status doesn't fit.
 func TestModel_reloadErrorShown(t *testing.T) {
 	cfg, _ := testConfig(t)
-	cfg.Reload = func() ([]Item, func(int) string, error) {
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
 		return nil, nil, errors.New("open /home/alice/.config/sq/themes: permission denied")
 	}
 	m := newModel(cfg)
@@ -764,4 +766,28 @@ func TestModel_reloadErrorShown(t *testing.T) {
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
 	return lines[len(lines)-1]
+}
+
+// TestWrapPath checks that a long path breaks after separators where it
+// can, and within a segment only when the segment is too wide.
+func TestWrapPath(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		path  string
+		width int
+		want  []string
+	}{
+		{"~/.config/sq/themes", 40, []string{"~/.config/sq/themes"}},
+		{
+			"/tmp/sq-theme-walkthrough/themes/broken-example.yml", 34,
+			[]string{"/tmp/sq-theme-walkthrough/themes/", "broken-example.yml"},
+		},
+		{"/a/bbbbbbbbbbbb/c", 6, []string{"/a/", "bbbbbb", "bbbbbb", "/c"}},
+		{`C:\Users\alice\AppData\sq\themes`, 16, []string{`C:\Users\alice\`, `AppData\sq\`, `themes`}},
+		{"x", 0, []string{"x"}},
+	} {
+		got := WrapPath(tc.path, tc.width)
+		require.Equal(t, tc.want, got, "%q at %d", tc.path, tc.width)
+		require.Equal(t, tc.path, strings.Join(got, ""))
+	}
 }

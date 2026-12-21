@@ -49,7 +49,7 @@ func TestNoUserThemes(t *testing.T) {
 		pr := output.NewPrinting()
 		pr.EnableColor(color)
 		item := noUserThemes(pr)
-		body := noUserThemesBody(pr, "~/.config/sq/themes")
+		body := noUserThemesBody(pr, "~/.config/sq/themes", 80)
 
 		plain := ansi.Strip(body)
 		require.Contains(t, plain, "How to:      "+ownThemeText)
@@ -76,4 +76,25 @@ func TestNoUserThemes(t *testing.T) {
 			require.Equal(t, ansi.Strip(item.Description), item.Description)
 		}
 	}
+}
+
+// TestDetailPath checks that a long path in the browser's details wraps
+// under its value column rather than being cut, and that a suffix goes on
+// its own line when it doesn't fit.
+func TestDetailPath(t *testing.T) {
+	t.Parallel()
+	plain := func(s string) string { return s }
+	const path = "/tmp/sq-theme-walkthrough/themes/broken-example.yml"
+
+	got := detailPath(plain, "Source", path, plain, "", 47)
+	require.Equal(t, []string{
+		"Source:      /tmp/sq-theme-walkthrough/themes/",
+		"             broken-example.yml",
+	}, got)
+
+	got = detailPath(plain, "Source", path, plain, " (replaces the built-in)", 47)
+	require.Equal(t, "             (replaces the built-in)", got[len(got)-1])
+
+	got = detailPath(plain, "Source", "~/.config/sq/themes/nord.yml", plain, " (replaces the built-in)", 80)
+	require.Equal(t, []string{"Source:      ~/.config/sq/themes/nord.yml (replaces the built-in)"}, got)
 }

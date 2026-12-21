@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/output"
@@ -78,7 +79,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	home, _ := os.UserHomeDir()
 	// load reads the themes and builds the browser's items and their
 	// previews: at the start, and again when the user presses r.
-	load := func() ([]themebrowse.Item, func(int) string, error) {
+	load := func() ([]themebrowse.Item, func(int, int) string, error) {
 		loader := newThemeLoader(ru)
 		entries, lerr := loader.List()
 		if lerr != nil {
@@ -115,7 +116,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			items[i] = list[i].item
 		}
 
-		preview := func(i int) string {
+		preview := func(i, width int) string {
 			th, info := list[i].th, list[i].info
 			var lines []string
 			// Labels are muted and bold; values are quieter: muted, or for
@@ -126,18 +127,20 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			}
 			value := quiet(pr.Muted)
 			label := func(l, v string) {
-				lines = append(lines, key(fmt.Sprintf("%-11s", l+":"))+"  "+v)
+				lines = append(lines, detailLabel(key, l)+v)
 			}
-			source := value("built-in")
-			if !info.Builtin {
-				path := info.Path
-				path = tildePath(home, path)
-				source = quiet(pr.Location)(path)
+			if info.Builtin {
+				label("Source", value("built-in"))
+			} else {
+				// The path is wrapped, not cut: it's how to find the file,
+				// such as a broken theme's.
+				var suffix string
 				if info.Shadows {
-					source += value(" (replaces the built-in)")
+					suffix = value(" (replaces the built-in)")
 				}
+				lines = append(lines, detailPath(key, "Source", tildePath(home, info.Path),
+					quiet(pr.Location), suffix, width)...)
 			}
-			label("Source", source)
 			if th == nil {
 				// A broken theme: the browser shows the problem above this.
 				return strings.Join(lines, "\n")
@@ -188,8 +191,10 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	chosen, err := browseRun(cmd.Context(), ru.Stdin, ru.Stdout,
 		themebrowse.Config{
 			Items: items, Preview: preview, Reload: load, Pr: pr, Status: status,
-			NoUserThemes:     noUserThemes(pr),
-			NoUserThemesBody: noUserThemesBody(pr, tildePath(home, themesDir(ru))),
+			NoUserThemes: noUserThemes(pr),
+			NoUserThemesBody: func(width int) string {
+				return noUserThemesBody(pr, tildePath(home, themesDir(ru)), width)
+			},
 		})
 	if err != nil || chosen == "" {
 		return err
@@ -244,9 +249,46 @@ func noUserThemes(pr *output.Printing) themebrowse.Item {
 	}
 }
 
-// noUserThemesBody returns the preview pane's body for noUserThemes: where
-// theme files go, a link to how to write a theme, and an example.
-func noUserThemesBody(pr *output.Printing, dir string) string {
+// detailIndent is the column at which the values of the theme browser's
+// detail lines start: an 11-column label, then two spaces.
+const detailIndent = 13
+
+// detailLabel returns label, such as "Source", styled by key and padded to
+// detailIndent.
+func detailLabel(key func(string) string, label string) string {
+	return key(fmt.Sprintf("%-11s", label+":")) + "  "
+}
+
+// detailPath returns the detail lines for path, labeled with label styled
+// by key: the path, styled by style, is wrapped to fit width so that it's
+// shown in full, with suffix, if any, after it.
+func detailPath(key func(string) string, label, path string, style func(string) string,
+	suffix string, width int,
+) []string {
+	pieces := themebrowse.WrapPath(path, width-detailIndent)
+	lines := make([]string, 0, len(pieces)+1)
+	for i, p := range pieces {
+		lead := strings.Repeat(" ", detailIndent)
+		if i == 0 {
+			lead = detailLabel(key, label)
+		}
+		lines = append(lines, lead+style(p))
+	}
+	if suffix != "" {
+		last := len(lines) - 1
+		if detailIndent+ansi.StringWidth(pieces[last])+ansi.StringWidth(suffix) <= width {
+			lines[last] += suffix
+		} else {
+			lines = append(lines, strings.Repeat(" ", detailIndent)+strings.TrimPrefix(suffix, " "))
+		}
+	}
+	return lines
+}
+
+// noUserThemesBody returns the preview pane's body for noUserThemes, for a
+// pane width columns wide: where theme files go, a link to how to write a
+// theme, and an example.
+func noUserThemesBody(pr *output.Printing, dir string, width int) string {
 	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return themebrowse.Quiet(pr, st) }
 	link := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
@@ -255,15 +297,15 @@ func noUserThemesBody(pr *output.Printing, dir string) string {
 		link = colorz.Hyperlink(ownThemeURL, link)
 	}
 
-	lines := []string{
-		key(fmt.Sprintf("%-11s", "Directory:")) + "  " + quiet(pr.Location)(dir),
-		key(fmt.Sprintf("%-11s", "How to:")) + "  " + link,
+	lines := detailPath(key, "Directory", dir, quiet(pr.Location), "", width)
+	lines = append(lines,
+		detailLabel(key, "How to")+link,
 		"",
 		"",
-		// The directory is on the line above, so the file name is enough.
+		// The directory is above, so the file name is enough.
 		key("For example, personal.yml:"),
 		"",
-	}
+	)
 	example := string(yamlw.Colorize(pr, []byte(ownThemeExample)))
 	for _, l := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
 		lines = append(lines, "  "+l)

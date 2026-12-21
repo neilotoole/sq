@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -381,9 +382,13 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			require.NotEmpty(t, got.Items)
 			require.Equal(t, "default", got.Items[0].Name, "default is listed first")
 			require.Equal(t, "none yet", got.NoUserThemes.Name)
-			body := ansi.Strip(got.NoUserThemesBody)
-			// The placeholder says where theme files go.
-			require.Regexp(t, `Directory:\s+\S+`+regexp.QuoteMeta(string(filepath.Separator))+`themes\n`, body)
+			body := ansi.Strip(got.NoUserThemesBody(80))
+			// The placeholder says where theme files go, in full: a long
+			// path wraps onto more lines.
+			dir, _, ok := strings.Cut(body, "How to:")
+			require.True(t, ok)
+			dir = strings.Join(strings.Fields(strings.TrimPrefix(dir, "Directory:")), "")
+			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"), dir)
 			require.Contains(t, body, "For example, personal.yml:")
 		})
 	}
@@ -444,7 +449,7 @@ func TestCmdConfigThemeBrowse_reload(t *testing.T) {
 			for i, it := range items {
 				if it.Name == "later" {
 					require.True(t, it.User)
-					require.Contains(t, preview(i), "Source:")
+					require.Contains(t, preview(i, 80), "Source:")
 				}
 			}
 			return "", nil
@@ -487,7 +492,7 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
 			for i, it := range cfg.Items {
 				if it.Name == "mixed" {
-					require.Contains(t, string(colorz.Strip([]byte(cfg.Preview(i)))), "terminal (uses")
+					require.Contains(t, string(colorz.Strip([]byte(cfg.Preview(i, 80)))), "terminal (uses")
 				}
 			}
 			return "", nil
