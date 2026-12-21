@@ -3,7 +3,6 @@ package secret
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/url"
 	"strings"
 
@@ -58,22 +57,21 @@ func (r *Registry) Expand(ctx context.Context, template string) (string, error) 
 	return spliceWithEncoding(template, placeholders, resolved, userinfoIdx), nil
 }
 
-// userinfoSentinelFmt is the fmt template for the digit-only sentinel
-// substituted in for each placeholder during userinfo detection. It
-// must be all digits so it parses correctly even when a placeholder
-// occupies the URL port position (e.g. "postgres://host:${env:PORT}/db"
-// — Go's url.Parse rejects non-digit ports, which would otherwise
-// short-circuit detection and leak userinfo placeholders past the
-// URL-encoding step). The fixed leading/trailing "9999000" /
-// "9999" plus a 7-digit index yields an 18-digit string that is
-// extremely unlikely to collide with real URL data.
-const userinfoSentinelFmt = "9999000%07d9999"
+// userinfoSentinel is substituted for each placeholder so that
+// userinfoPlaceholders can parse the template as a URL. It must be all
+// digits so it parses correctly even when a placeholder occupies the URL
+// port position (e.g. "postgres://host:${env:PORT}/db"): Go's url.Parse
+// rejects non-digit ports, which would otherwise short-circuit detection
+// and leak userinfo placeholders past the URL-encoding step.
+const userinfoSentinel = "999900000000009999"
 
 // userinfoPlaceholders returns the set of indices (into placeholders)
 // whose substitution position lies inside the userinfo component of
-// template. Detected by replacing each placeholder with a digit-only
-// sentinel and parsing the resulting string as a URL. Returns an empty
-// map when template does not parse as a URL or has no userinfo.
+// template. Each placeholder is replaced with userinfoSentinel, and the
+// position of each replacement is compared with the userinfo's span in
+// the resulting URL. The sentinel text itself is never searched for, so
+// literal digits in template can't be mistaken for a placeholder. Returns
+// an empty map when template does not parse as a URL or has no userinfo.
 func userinfoPlaceholders(template string, placeholders []placeholder) map[int]bool {
 	out := make(map[int]bool)
 	if len(placeholders) == 0 {
@@ -81,10 +79,12 @@ func userinfoPlaceholders(template string, placeholders []placeholder) map[int]b
 	}
 
 	var b strings.Builder
+	starts := make([]int, len(placeholders))
 	pos := 0
 	for i, p := range placeholders {
 		b.WriteString(template[pos:p.start])
-		fmt.Fprintf(&b, userinfoSentinelFmt, i)
+		starts[i] = b.Len()
+		b.WriteString(userinfoSentinel)
 		pos = p.end
 	}
 	b.WriteString(template[pos:])
@@ -94,11 +94,18 @@ func userinfoPlaceholders(template string, placeholders []placeholder) map[int]b
 	if err != nil || u.User == nil {
 		return out
 	}
-	user := u.User.Username()
-	pass, _ := u.User.Password()
-	for i := range placeholders {
-		ref := fmt.Sprintf(userinfoSentinelFmt, i)
-		if strings.Contains(user, ref) || strings.Contains(pass, ref) {
+
+	// url.Parse found userinfo, so there is an authority: it starts after
+	// the first "//" and ends at the next '/', '?' or '#'. As in url.Parse,
+	// the last '@' in the authority ends the userinfo.
+	begin := strings.Index(sentinelled, "//") + len("//")
+	authority := sentinelled[begin:]
+	if i := strings.IndexAny(authority, "/?#"); i >= 0 {
+		authority = authority[:i]
+	}
+	end := begin + strings.LastIndex(authority, "@")
+	for i, start := range starts {
+		if start >= begin && start < end {
 			out[i] = true
 		}
 	}
