@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,7 +17,9 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -279,4 +282,302 @@ func TestGrips_OpenIngest_remoteCacheHit(t *testing.T) {
 			}
 		})
 	}
+}
+
+// readIngest returns an ingest func that reads src to the end, storing what
+// it read in data, as the CSV driver does: its reader is the ingesting one,
+// which seals a download stream. If fail is non-nil, the ingest then returns
+// fail.
+func readIngest(fs *files.Files, src *source.Source, data *string, fail error,
+) func(context.Context, driver.Grip) error {
+	return readIngestWith(fs, src, true, data, fail)
+}
+
+// readIngestWith is like readIngest, but its reader is the ingesting one
+// only if ingesting is true. The JSON and XLSX drivers read with ingesting
+// false, so a download stream isn't sealed by the ingest.
+func readIngestWith(fs *files.Files, src *source.Source, ingesting bool, data *string, fail error,
+) func(context.Context, driver.Grip) error {
+	return func(ctx context.Context, _ driver.Grip) error {
+		r, err := fs.NewReader(ctx, src, ingesting)
+		if err != nil {
+			return err
+		}
+		b, err := io.ReadAll(r)
+		if errClose := r.Close(); err == nil {
+			err = errClose
+		}
+		*data = string(b)
+		if err == nil {
+			err = fail
+		}
+		return err
+	}
+}
+
+// TestGrips_OpenIngest_remoteIngestTwiceInProcess verifies that a remote
+// source whose ingest isn't cached can be ingested again in the same
+// process, reading a fresh download: the first ingest sealed the download
+// stream, which can't be read again. The ingest isn't cached for a response
+// with "Cache-Control: no-store", or with download caching disabled
+// (#2080).
+func TestGrips_OpenIngest_remoteIngestTwiceInProcess(t *testing.T) {
+	testCases := []struct {
+		name         string
+		dlCache      bool
+		cacheControl string
+	}{
+		{name: "no_store", dlCache: true, cacheControl: "no-store"},
+		{name: "download_cache_off", dlCache: false},
+	}
+
+	for _, tc := range testCases {
+		for _, ingesting := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/ingesting=%v", tc.name, ingesting), func(t *testing.T) {
+				var body, cacheControl atomic.Value
+				body.Store(dlBody1)
+				cacheControl.Store(tc.cacheControl)
+				srvr := newSwitchingServer(t, &body, &cacheControl)
+				src := remoteSource(srvr.URL)
+				ctx, fs, gs := newDownloadCacheIngester(t, tu.TempDir(t, "cache"), tc.dlCache, nil)
+
+				for _, want := range []string{dlBody1, dlBody2} {
+					body.Store(want)
+					var got string
+					func() {
+						defer func() {
+							if r := recover(); r != nil {
+								t.Fatalf("ingest panicked: %v", r)
+							}
+						}()
+						g, err := gs.OpenIngest(ctx, src, true, readIngestWith(fs, src, ingesting, &got, nil))
+						require.NoError(t, err)
+						require.NoError(t, g.Close())
+					}()
+					require.Equal(t, want, got)
+				}
+			})
+		}
+	}
+}
+
+// TestGrips_OpenIngest_remoteStaleReads verifies that the downloads read by
+// an earlier ingest of a remote source in the same process don't keep a
+// later ingest from being cached. The earlier ingest failed, or had the
+// ingest cache disabled, so its record of the downloads read wasn't
+// consumed, and the download has since been replaced (#2080).
+func TestGrips_OpenIngest_remoteStaleReads(t *testing.T) {
+	for _, failFirst := range []bool{true, false} {
+		t.Run(fmt.Sprintf("failFirst=%v", failFirst), func(t *testing.T) {
+			var body, cacheControl atomic.Value
+			body.Store(dlBody1)
+			cacheControl.Store("max-age=3600")
+			srvr := newSwitchingServer(t, &body, &cacheControl)
+			src := remoteSource(srvr.URL)
+			cacheDir := tu.TempDir(t, "cache")
+
+			// Another process downloads src, so that both ingests read the
+			// download on disk, which is fresh.
+			ctx0, fs0, _ := newDownloadCacheIngester(t, cacheDir, true, nil)
+			r, err := fs0.NewReader(ctx0, src, false)
+			require.NoError(t, err)
+			_, err = io.ReadAll(r)
+			require.NoError(t, err)
+			require.NoError(t, r.Close())
+			require.NoError(t, fs0.Close())
+
+			ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, true, nil)
+
+			var got string
+			errIngest := errors.New("ingest failed")
+			if failFirst {
+				_, err = gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, errIngest))
+				require.ErrorIs(t, err, errIngest)
+			} else {
+				g, err := gs.OpenIngest(ctx, src, false, readIngest(fs, src, &got, nil))
+				require.NoError(t, err)
+				require.NoError(t, g.Close())
+			}
+			require.Equal(t, dlBody1, got)
+
+			// Another process puts a new download in place.
+			dlFile := downloadBodyPath(t, cacheDir, src)
+			tmp := filepath.Join(filepath.Dir(dlFile), "body.new")
+			require.NoError(t, os.WriteFile(tmp, []byte(dlBody2), 0o600))
+			require.NoError(t, os.Rename(tmp, dlFile))
+			want, err := checksum.ForFile(dlFile)
+			require.NoError(t, err)
+
+			g, err := gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+			require.NoError(t, err)
+			require.NoError(t, g.Close())
+			require.Equal(t, dlBody2, got)
+			requirePublishedChecksum(t, cacheDir, src, want)
+		})
+	}
+}
+
+// TestGrips_OpenIngest_remoteIngestTwiceNoStoreOlderDownload verifies that
+// a second ingest, in the same process, of a remote source whose response
+// wasn't stored reads a fresh response, not an older download that's still
+// on disk, which the server hasn't confirmed as current. An ingest into the
+// ingest cache checks the download's freshness before it reads it; an
+// ingest with the ingest cache disabled doesn't, so it must not take the
+// older download (#2080).
+func TestGrips_OpenIngest_remoteIngestTwiceNoStoreOlderDownload(t *testing.T) {
+	for _, allowCache := range []bool{true, false} {
+		t.Run(fmt.Sprintf("allowCache=%v", allowCache), func(t *testing.T) {
+			var body, cacheControl atomic.Value
+			body.Store(dlBody1)
+			srvr := newSwitchingServer(t, &body, &cacheControl)
+			src := remoteSource(srvr.URL)
+			cacheDir := tu.TempDir(t, "cache")
+
+			// Another process leaves a cacheable download on disk.
+			require.Equal(t, dlBody1, ingestRemote(t, cacheDir, src, nil))
+
+			cacheControl.Store("no-store")
+			ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, true, nil)
+			for _, want := range []string{dlBody2, "a,b\n5,6\n7,8\n9,10\n"} {
+				body.Store(want)
+				var got string
+				g, err := gs.OpenIngest(ctx, src, allowCache, readIngest(fs, src, &got, nil))
+				require.NoError(t, err)
+				require.NoError(t, g.Close())
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}
+
+// TestGrips_OpenIngest_remoteIngestTwiceDownloadCleared verifies that a
+// second ingest, in the same process, of a remote source downloads it again
+// if the download that the first ingest put on disk has since been cleared,
+// as by "sq cache clear" in another process (#2080).
+func TestGrips_OpenIngest_remoteIngestTwiceDownloadCleared(t *testing.T) {
+	var body, cacheControl atomic.Value
+	body.Store(dlBody1)
+	srvr := newSwitchingServer(t, &body, &cacheControl)
+	src := remoteSource(srvr.URL)
+	cacheDir := tu.TempDir(t, "cache")
+	ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, true, nil)
+
+	var got string
+	g, err := gs.OpenIngest(ctx, src, false, readIngest(fs, src, &got, nil))
+	require.NoError(t, err)
+	require.NoError(t, g.Close())
+	require.Equal(t, dlBody1, got)
+
+	dlFile := downloadBodyPath(t, cacheDir, src)
+	require.FileExists(t, dlFile)
+	require.NoError(t, os.RemoveAll(filepath.Dir(filepath.Dir(dlFile))))
+
+	body.Store(dlBody2)
+	g, err = gs.OpenIngest(ctx, src, false, readIngest(fs, src, &got, nil))
+	require.NoError(t, err)
+	require.NoError(t, g.Close())
+	require.Equal(t, dlBody2, got)
+}
+
+// TestGrips_OpenIngest_remoteFilesizeAfterFailedRetry verifies that the size
+// of a remote source's download that wasn't stored is still known after a
+// second ingest of the source, in the same process, fails to download it
+// again: a grip on the first ingest may still be open. That grip holds the
+// ingest cache's lock shared, so the second ingest is one with the ingest
+// cache disabled (#2080).
+func TestGrips_OpenIngest_remoteFilesizeAfterFailedRetry(t *testing.T) {
+	var failing atomic.Bool
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if failing.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(dlBody1))
+	}))
+	t.Cleanup(srvr.Close)
+	src := remoteSource(srvr.URL)
+	ctx, fs, gs := newDownloadCacheIngester(t, tu.TempDir(t, "cache"), true, nil)
+
+	var got string
+	g, err := gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, g.Close()) })
+	require.Equal(t, dlBody1, got)
+
+	failing.Store(true)
+	_, err = gs.OpenIngest(ctx, src, false, readIngest(fs, src, &got, nil))
+	require.Error(t, err)
+
+	size, err := fs.Filesize(ctx, src)
+	require.NoError(t, err)
+	require.Equal(t, int64(len(dlBody1)), size)
+}
+
+// TestGrips_OpenIngest_remoteIngestTwiceRevalidates verifies that a second
+// ingest, in the same process, of a remote source whose response was stored,
+// but must be revalidated ("Cache-Control: no-cache"), checks the download
+// with the server, as a new sq process does, rather than read the download
+// on disk. The ingests don't use the ingest cache, whose own check would
+// revalidate the download (#2080).
+func TestGrips_OpenIngest_remoteIngestTwiceRevalidates(t *testing.T) {
+	for _, ingesting := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ingesting=%v", ingesting), func(t *testing.T) {
+			var body, cacheControl atomic.Value
+			body.Store(dlBody1)
+			cacheControl.Store("no-cache")
+			srvr := newSwitchingServer(t, &body, &cacheControl)
+			src := remoteSource(srvr.URL)
+			ctx, fs, gs := newDownloadCacheIngester(t, tu.TempDir(t, "cache"), true, nil)
+
+			for _, want := range []string{dlBody1, dlBody2} {
+				body.Store(want)
+				var got string
+				g, err := gs.OpenIngest(ctx, src, false, readIngestWith(fs, src, ingesting, &got, nil))
+				require.NoError(t, err)
+				require.NoError(t, g.Close())
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}
+
+// TestGrips_OpenIngest_remoteAfterDetection verifies that a remote source
+// whose type was detected in the same process, which downloads the source
+// into the download dir of a source without a type, is downloaded into its
+// own download dir once the detection's download is retired, so that its
+// ingest is cached (#2080).
+func TestGrips_OpenIngest_remoteAfterDetection(t *testing.T) {
+	var body, cacheControl atomic.Value
+	body.Store(dlBody1)
+	srvr := newSwitchingServer(t, &body, &cacheControl)
+	src := remoteSource(srvr.URL)
+	cacheDir := tu.TempDir(t, "cache")
+	ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, true, nil)
+	fs.AddDriverDetectors(func(context.Context, files.NewReaderFunc) (drivertype.Type, float32, error) {
+		return drivertype.CSV, 1, nil
+	})
+
+	typ, err := fs.DetectType(ctx, src.Handle, src.Location)
+	require.NoError(t, err)
+	require.Equal(t, drivertype.CSV, typ)
+
+	// The first ingest reads the detection's download stream, which isn't
+	// in src's download dir, so the ingest isn't cached.
+	var got string
+	g, err := gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+	require.NoError(t, err)
+	require.NoError(t, g.Close())
+	require.Equal(t, dlBody1, got)
+
+	body.Store(dlBody2)
+	g, err = gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+	require.NoError(t, err)
+	require.NoError(t, g.Close())
+	require.Equal(t, dlBody2, got)
+	b, err := os.ReadFile(downloadBodyPath(t, cacheDir, src))
+	require.NoError(t, err)
+	require.Equal(t, dlBody2, string(b), "src is downloaded into its own download dir")
+	require.True(t, checksumsPublished(t, cacheDir, src))
 }

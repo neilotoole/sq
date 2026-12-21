@@ -479,9 +479,28 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 	// The response is not cacheable, so we can just wrap resp.Body in a
 	// streamcache and return it.
 	closeUnusedCachedResp(ctx, cachedResp, resp)
-	dlStream = streamcache.New(resp.Body)
+	dlStream = streamcache.New(&onceCloser{ReadCloser: resp.Body})
 	resp.Body = nil // Unnecessary, but just to be explicit.
 	return "", dlStream, nil
+}
+
+// onceCloser is an io.ReadCloser whose Close closes the wrapped ReadCloser
+// only once, and returns the result of that close every time. The source of
+// a download stream can be closed more than once: by the stream's last
+// reader, and by Files once the stream is done. A response body mustn't be:
+// closing an HTTP/2 response body again can return its unread bytes to the
+// connection's flow-control window twice. A responseCacher already closes
+// only once.
+type onceCloser struct {
+	io.ReadCloser
+	err  error
+	once sync.Once
+}
+
+// Close implements io.Closer.
+func (c *onceCloser) Close() error {
+	c.once.Do(func() { c.err = c.ReadCloser.Close() })
+	return c.err
 }
 
 // errUnexpectedStatus returns the error for resp, a response whose status
