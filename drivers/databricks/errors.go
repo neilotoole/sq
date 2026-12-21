@@ -14,15 +14,20 @@ import (
 // TABLE_OR_VIEW_NOT_FOUND.
 const sqlStateTableNotFound = "42P01"
 
+// sqlStateUndefinedObject is the SQLSTATE of error classes such as
+// SCHEMA_NOT_FOUND and CATALOG_NOT_FOUND.
+const sqlStateUndefinedObject = "42704"
+
 // errw wraps an error returned by the database or by databricks-sql-go, so
-// that the stack trace anchors at the sq call site. A table or view that
-// doesn't exist is returned as a driver.NotExistError. The mapping reads only
-// the error's typed SQLSTATE, never its text, so the error's Name is empty.
+// that the stack trace anchors at the sq call site. A table, view, schema or
+// other object that doesn't exist is returned as a driver.NotExistError. The
+// mapping reads only the error's typed SQLSTATE, never its text, so the
+// error's Name is empty.
 func errw(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case hasSQLState(err, sqlStateTableNotFound):
+	case hasSQLState(err, sqlStateTableNotFound), hasSQLState(err, sqlStateUndefinedObject):
 		return driver.NewNotExistError(err, "")
 	default:
 		return errz.Err(err)

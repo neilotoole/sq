@@ -47,7 +47,14 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	}
 	md.DBProduct, md.DBVersion, md.DBSemver = versionFields(sess.version)
 
-	if md.DBProperties, err = getDBProperties(ctx, db); err != nil {
+	// Check the schema while loading the properties, to save a round trip.
+	g, gCtx := errgroup.WithContext(ctx)
+	g.Go(func() error { return checkSchemaExists(gCtx, db, sess.schema) })
+	g.Go(func() (err error) {
+		md.DBProperties, err = getDBProperties(gCtx, db)
+		return err
+	})
+	if err = g.Wait(); err != nil {
 		return nil, err
 	}
 
@@ -88,6 +95,22 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		return nil, driver.NewNotExistError(errz.Errorf("table {%s} doesn't exist", tblName), "")
 	}
 	return tbls[0], nil
+}
+
+// checkSchemaExists returns a driver.NotExistError if schema schma doesn't
+// exist in the current catalog. A session opens even if its location's schema
+// doesn't exist, and information_schema then reports the schema as empty, so
+// source inspect checks it. DESCRIBE SCHEMA, unlike information_schema, also
+// works in hive_metastore.
+func checkSchemaExists(ctx context.Context, db sqlz.DB, schma string) error {
+	if schma == "" {
+		return nil
+	}
+	_, err := queryPairs(ctx, db, "DESCRIBE SCHEMA "+stringz.BacktickQuote(schma))
+	if errz.Has[*driver.NotExistError](err) {
+		return driver.NewNotExistError(errz.Errorf("schema {%s} doesn't exist or not referenceable", schma), "")
+	}
+	return err
 }
 
 // session holds facts about the current session.

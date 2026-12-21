@@ -234,6 +234,11 @@ func TestErrw_NotExist(t *testing.T) {
 	require.NotContains(t, err.Error(), "dapi")
 	require.NotContains(t, fmt.Sprintf("%+v", err), "dapi")
 
+	// SCHEMA_NOT_FOUND and other missing objects have SQLSTATE 42704.
+	schemaNotFound := &fakeExecError{msg: "[SCHEMA_NOT_FOUND] boom", sqlState: "42704"}
+	err = errw(scrub(schemaNotFound, secrets))
+	require.True(t, errz.Has[*driver.NotExistError](err))
+
 	// The error class in the text, with another SQLSTATE, doesn't map.
 	other := &fakeExecError{msg: "[TABLE_OR_VIEW_NOT_FOUND] 42P01", sqlState: "42601"}
 	err = errw(scrub(other, secrets))
