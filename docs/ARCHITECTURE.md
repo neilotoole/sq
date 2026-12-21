@@ -439,15 +439,15 @@ The gaps that table papers over:
    only as good as its least-complete driver, so an engine with no native equivalent still needs
    a deliberate substitution rather than being skipped.
 3. **Value scanning**, if the type needs a special scan destination: the driver's `RecordMeta`.
-4. **Ingest detection and widening**: `kind.Detector` in `libsq/core/kind/detect.go`, and its
-   munge func, if ingested values need to be normalized; `kind.Widener` in
-   `libsq/core/kind/widen.go`; and the ingest munging of document drivers, such as
-   `configureEmptyKeepMunge` in `drivers/csv/ingest.go` and `mungeColVal` in
-   `drivers/json/ingest.go`.
-5. **Header row detection**: CSV and XLSX compare the kinds of the first row with those of the
-   rest (`calcKindHash` in `drivers/csv/detect_header.go`, `uuidAsText` in
-   `drivers/xlsx/detect.go`). A kind that free text can't be mistaken for may need to count as
-   `Text` there.
+4. **Ingest detection and widening** use `kind.Detector` in `libsq/core/kind/detect.go`
+   and `kind.Widener` in `libsq/core/kind/widen.go`. If ingested values need normalization,
+   check the detector's munge func, `prepareIngest` in `libsq/ingest.go` and `mungeColVal`
+   in `drivers/json/ingest.go`.
+5. **Header row detection**: CSV, TSV and XLSX all use `driver.DetectHeaderRow` in
+   `libsq/driver/ingest.go`. The first row is a header if, in some column, its value is a different
+   kind from the values below it and doesn't fit them. It builds on `driver.DetectHeaderKinds`,
+   which uses `driver.HeaderDetectKind` to count UUIDs as text and compare numeric kinds alike,
+   even when a column needs text storage to preserve integer precision.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
    `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 7. **Insert munging**: `DefaultInsertMungeFunc` and `mungeSetZeroValue` in

@@ -90,6 +90,16 @@ func (fs *Files) sourceHandleDir(handle string) string {
 // checksum of the source document file vs the ingest DB. Thus, if the source
 // document changes, the checksum will no longer match, and the ingest DB
 // will be considered invalid.
+//
+// For a remote source, the checksum is that of the download that the ingest
+// read (see Files.downloadReads), which may no longer be the download on
+// disk: another download of the source, outside an ingest, such as for
+// format detection, holds only the download lock, and can replace the
+// download once the ingest's download completes. If the ingest didn't read a
+// single download that's on disk, as the source's download file, no
+// checksum is written, and the ingest DB isn't reused: the response may not
+// have been stored, as with "Cache-Control: no-store", or the download read
+// may have changed during the ingest.
 func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *source.Source) (err error) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -100,33 +110,18 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 		return err
 	}
 
-	if location.TypeOf(src.Location) == location.TypeHTTP {
-		// If the source is remote, check if there was a download,
-		// and if so, make sure it's completed.
-		stream, ok := fs.streams[src.Handle]
-		if ok {
-			select {
-			case <-stream.Filled():
-			case <-stream.Done():
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-
-			if err = stream.Err(); err != nil && !errors.Is(err, io.EOF) {
-				return err
-			}
-		}
-
-		// If we got this far, either there's no stream, or the stream is done,
-		// which means that the download cache has been updated, and contains
-		// the fresh cached body file that we'll use to calculate the checksum.
-		// So, we'll go ahead and do the checksum stuff below.
-	}
-
-	// Now, we need to write a checksum file that contains the computed checksum
-	// value from ingestFilePath.
 	var sum checksum.Checksum
-	if sum, err = checksum.ForFile(ingestFilePath); err != nil {
+	if location.TypeOf(src.Location) == location.TypeHTTP {
+		var ok bool
+		if sum, ok, err = fs.ingestedDownloadChecksum(ctx, src, ingestFilePath); err != nil {
+			return err
+		}
+		if !ok {
+			log.Info("Ingest cache not published: the ingest didn't read a single download on disk",
+				lga.Src, src, lga.Dest, backingSrc)
+			return nil
+		}
+	} else if sum, err = checksum.ForFile(ingestFilePath); err != nil {
 		log.Warn("Failed to compute checksum for source file; caching not in effect",
 			lga.Src, src, lga.Dest, backingSrc, lga.Path, ingestFilePath, lga.Err, err)
 		return err
@@ -149,6 +144,95 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 			lga.Src, src, lga.Dest, backingSrc, lga.Path, ingestFilePath, lga.Err, err)
 	}
 	return err
+}
+
+// ingestedDownloadChecksum returns the checksum of the download of src, a
+// remote source, that its readers read (see Files.downloadReads), and consumes
+// the record of the downloads read. A download error that a reader of any
+// stream read has already received is returned first, whatever else was read.
+// For a download stream read that writes the download to the cache, it waits
+// for the download to complete, and returns its error if it failed. It returns
+// false if no download was read; or if more than one was; or if the download
+// read isn't on disk as dlFile, src's download file. The download of a stream
+// that doesn't write it to the cache (see downloader.CacheFileOf) isn't on
+// disk, so for such a stream, it returns false at once, without waiting. A
+// download of src's location for format detection is in another file.
+func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Source, dlFile string) (
+	sum checksum.Checksum, ok bool, err error,
+) {
+	reads := fs.downloadReads[src.Handle]
+	delete(fs.downloadReads, src.Handle)
+
+	// A download error that a reader has already received fails the ingest,
+	// whatever else the record holds.
+	for _, read := range reads {
+		if read.stream != nil {
+			if err = downloadStreamErr(read.stream); err != nil {
+				return "", false, err
+			}
+		}
+	}
+
+	for _, read := range reads {
+		path, readSum := read.path, read.sum
+		if read.stream != nil {
+			if _, ok = downloader.CacheFileOf(read.stream); !ok {
+				// The stream doesn't write its download to disk, so there's
+				// no need to wait for it.
+				return "", false, nil
+			}
+			if err = awaitDownloadStream(ctx, read.stream); err != nil {
+				return "", false, err
+			}
+			if path, readSum, ok = downloader.CacheChecksumOf(read.stream); !ok {
+				return "", false, nil
+			}
+		}
+		if path != dlFile || (sum != "" && readSum != sum) {
+			return "", false, nil
+		}
+		sum = readSum
+	}
+	return sum, sum != "", nil
+}
+
+// awaitDownloadStream waits for stream, a download stream, to end: for its
+// download to be read to the end, or to fail, or for its readers all to be
+// closed. It returns the download's error, if it failed (see
+// downloadStreamErr), or the cause of ctx being done, if that ends the wait.
+// A stream that has ended takes precedence over ctx being done.
+func awaitDownloadStream(ctx context.Context, stream *streamcache.Stream) error {
+	select {
+	case <-stream.Filled():
+	case <-stream.Done():
+	case <-ctx.Done():
+		select {
+		case <-stream.Filled():
+		case <-stream.Done():
+		default:
+			return errz.Err(context.Cause(ctx))
+		}
+	}
+	return downloadStreamErr(stream)
+}
+
+// downloadStreamErr returns the error that stream, a download stream,
+// received from its download, if any, other than io.EOF. It doesn't wait
+// for the download. The stream records its download's error as it closes
+// the channel returned by Stream.Filled, so until then there's none. Once
+// it's closed, Stream.Total returns the error at once. Stream.Err isn't
+// used: it can wait for a reader of the stream that is closing the
+// response body.
+func downloadStreamErr(stream *streamcache.Stream) error {
+	select {
+	case <-stream.Filled():
+	default:
+		return nil
+	}
+	if _, err := stream.Total(context.Background()); err != nil {
+		return errz.Wrap(err, "ingest download")
+	}
+	return nil
 }
 
 // CachedBackingSourceFor returns the underlying backing source for src, if
@@ -370,9 +454,13 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     stored in columns declared "UUID TEXT COLLATE NOCASE" (#1483). Also
 //     columns widened for a value after the sample, and the other ingest
 //     fixes of #1481, which merged before v2 was released.
+//   - v3 widens columns before inserting the first value that doesn't fit,
+//     preserving numeric-looking text such as "0002" (#1486). Also the
+//     header row detection changes of PRs #1779 and #2081 (issues #1760
+//     and #2078), which merged before v3 was released.
 const (
-	cacheDBName        = "cache.v2.sqlite.db"
-	cacheChecksumsName = "checksums.v2.txt"
+	cacheDBName        = "cache.v3.sqlite.db"
+	cacheChecksumsName = "checksums.v3.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned

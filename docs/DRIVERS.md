@@ -664,8 +664,8 @@ Key considerations:
   `driveri` carries its type). Set `driver.Metadata.Monotable` for a format that holds a single
   table, as CSV does and an XLSX workbook doesn't.
 - **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
-  which manages the scratch database (SQLite) and the ingest cache, and returns a `Grip` on the
-  scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
+  which manages the scratch database (SQLite by default) and the ingest cache, and returns
+  a `Grip` on the scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It
   returns a type plus a confidence score, so that competing detectors can be ranked. A format
@@ -677,15 +677,27 @@ Key considerations:
   at high confidence.
 - **Column kind detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
-  Types are detected from a sample of the data (`ingest.sample-size` rows), so
-  pass every row to a [`kind.Widener`](../libsq/core/kind/widen.go) built from
-  the sample's detectors, and apply each munge func via `Widener.Munge`, which
-  handles a value that the munge func can't parse. After the insert, call
-  `driver.WidenIngestColKinds`. Otherwise a later value that
-  doesn't fit its column, such as `1.5` in an int column, is stored anyway and
-  every query of the source fails with a scan error. Treat the input as a stream
-  that is read once: don't read it again to redo the insert. The values inserted
-  before a column widens keep their conversion to the sampled type, so `"0001"`
-  in an int column becomes `"1"`.
+  CSV, TSV, JSONA and XLSX detect column kinds from a sample (`ingest.sample-size` rows).
+  Pass the sample's detectors and munge funcs to
+  [`libsq.NewIngestWriter`](../libsq/ingest.go) and send the raw rows, including the
+  sample, with `libsq.WriteIngestRecords`. If reading can block, pass the interrupt
+  function from `files.IngestReaderCleanup` and defer the returned close function.
+  The writer uses a [`kind.Widener`](../libsq/core/kind/widen.go) to check each value.
+  When a row changes one or more column kinds, the writer flushes the preceding rows,
+  alters the table and starts a new batch insert in the same transaction. On a database without
+  transactions, it keeps the same connection throughout. The row that caused the change
+  and subsequent rows use the new kinds and munge funcs. Integers outside the range
+  from -2^53 to 2^53 rule out `Float`, since even a float that represents the integer
+  exactly can lose digits when SQLite converts it to text.
+  For CSV with `driver.csv.empty-as-null=false`, a UUID column stored as text keeps
+  blanks as empty strings. A native UUID column in DuckDB uses NULL for blanks
+  before and after the change. Drivers pass `Dialect.TextKinds` to
+  `driver.DefaultInsertMungeFunc` for kinds stored as text.
+  JSON and JSONL handle schema changes in [`json/ingest.go`](../drivers/json/ingest.go)
+  because a row can also add columns.
+  Do not reread the source to convert earlier rows. In an int column that widens to text,
+  `"0001"` inserted before the change becomes `"1"`, while `"0002"` inserted after it keeps
+  its leading zeros.
 - **Header detection**: For tabular formats, detect whether the first row
-  contains headers. See [`csv/detect_header.go`](../drivers/csv/detect_header.go).
+  contains headers. Pass the sample rows to `driver.DetectHeaderRow` in
+  [`libsq/driver/ingest.go`](../libsq/driver/ingest.go), the rule that CSV and XLSX share.

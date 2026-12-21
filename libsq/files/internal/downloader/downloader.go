@@ -518,6 +518,27 @@ func CacheFileOf(dlStream *streamcache.Stream) (fp string, ok bool) {
 	return filepath.Join(rc.mainDir, "body"), true
 }
 
+// CacheChecksumOf returns the path of the file in the download cache that
+// dlStream, a stream returned by [Downloader.Get], wrote the download to
+// (see [CacheFileOf]), and the checksum of that file (see
+// [checksum.ForFile]) as dlStream put it in place, and true. The checksum is
+// computed before the file is put in place, so it's that of dlStream's
+// download, even if a later download has replaced the file. CacheChecksumOf
+// returns false if dlStream doesn't write the download to the cache, or if
+// it hasn't put a complete download in place: if it's still in progress, or
+// it failed.
+func CacheChecksumOf(dlStream *streamcache.Stream) (fp string, sum checksum.Checksum, ok bool) {
+	rc, ok := dlStream.Source().(*responseCacher)
+	if !ok {
+		return "", "", false
+	}
+	p := rc.promotedSum.Load()
+	if p == nil {
+		return "", "", false
+	}
+	return filepath.Join(rc.mainDir, "body"), *p, true
+}
+
 // do executes the request.
 func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()

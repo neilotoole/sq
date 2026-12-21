@@ -133,11 +133,16 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		}
 	}
 
-	dlFile, dlStream, err = dldr.Get(ctx)
+	// Cancel the request itself to unblock a read of the response body,
+	// even if the download started during type detection.
+	downloadCtx, cancel := context.WithCancel(ctx)
+	dlFile, dlStream, err = dldr.Get(downloadCtx)
 	switch {
 	case err != nil:
+		cancel()
 		return "", nil, err
 	case dlFile != "":
+		cancel()
 		// The file is already on disk, so we can just return it.
 		fs.downloadedFiles[src.Handle] = dlFile
 		return dlFile, nil, nil
@@ -145,6 +150,8 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		// A new download stream was created. Append it to Files.streams,
 		// and return the stream.
 		fs.streams[src.Handle] = dlStream
+		fs.interruptRead[src.Handle] = cancel
+		fs.clnup.Add(cancel)
 		return "", dlStream, nil
 	}
 }
