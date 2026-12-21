@@ -2,6 +2,9 @@ Show a theme's details and the style of each element. If THEME is
 omitted, the active theme is shown. In text output, sample output is also
 printed with the theme applied.
 
+THEME is the name of a built-in theme, or of a user theme: a file in
+<config dir>/themes, named without its .yml extension.
+
 The elements shown are the ones a theme typically sets, plus any other keys
 the theme sets. With --verbose, every element key is shown.
 

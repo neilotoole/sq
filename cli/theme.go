@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -154,6 +155,23 @@ func resolveTheme(ctx context.Context, ru *run.Run, o options.Options, completin
 	return nil
 }
 
+// themeNameError returns the error for name, given where a theme name is
+// expected, if it isn't a valid theme name, or nil. A path or a file name,
+// such as "mine.yml", is reported as such: a theme is named by its file in
+// the themes dir, without the extension.
+func themeNameError(name string) error {
+	switch {
+	case theme.ValidName(name):
+		return nil
+	case strings.ContainsAny(name, `/\`):
+		return errz.Errorf("%q is a file path, not a theme name", name)
+	case strings.HasSuffix(name, theme.Ext) || strings.HasSuffix(name, ".yaml"):
+		return errz.Errorf("%q is a file name, not a theme name", name)
+	default:
+		return errz.Errorf("invalid theme name %q", name)
+	}
+}
+
 // discoveryTheme returns the theme for JSON Schema and JSON help output.
 // That output is written before config is loaded, so only --theme applies;
 // the theme and theme.background options in config don't. It returns nil,
@@ -167,6 +185,9 @@ func discoveryTheme(cmd *cobra.Command, out io.Writer, color bool) (*theme.Palet
 		return nil, nil //nolint:nilnil // nil is the default theme.
 	}
 	name := cmd.Flag(OptTheme.Flag().Name).Value.String()
+	if err := themeNameError(name); err != nil {
+		return nil, err
+	}
 	th, err := theme.NewLoader(discoveryThemesDir(cmd)).Load(name)
 	if err != nil || !color {
 		return nil, err

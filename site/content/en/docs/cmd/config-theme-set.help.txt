@@ -1,5 +1,8 @@
 Set the color theme. This is equivalent to "sq config set theme THEME".
 
+THEME is the name of a built-in theme, or of a user theme: a file in
+<config dir>/themes, named without its .yml extension.
+
 The theme is checked first: a theme that doesn't exist or can't be read
 isn't set. Problems that only discard part of a theme are printed as
 warnings, and the theme is set.

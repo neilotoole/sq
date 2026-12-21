@@ -93,6 +93,9 @@ func newConfigThemeSetCmd() *cobra.Command {
 		Short:             "Set the color theme",
 		Long: `Set the color theme. This is equivalent to "sq config set theme THEME".
 
+THEME is the name of a built-in theme, or of a user theme: a file in
+<config dir>/themes, named without its .yml extension.
+
 The theme is checked first: a theme that doesn't exist or can't be read
 isn't set. Problems that only discard part of a theme are printed as
 warnings, and the theme is set.`,
@@ -119,6 +122,9 @@ func newConfigThemeShowCmd() *cobra.Command {
 		Long: `Show a theme's details and the style of each element. If THEME is
 omitted, the active theme is shown. In text output, sample output is also
 printed with the theme applied.
+
+THEME is the name of a built-in theme, or of a user theme: a file in
+<config dir>/themes, named without its .yml extension.
 
 The elements shown are the ones a theme typically sets, plus any other keys
 the theme sets. With --verbose, every element key is shown.
@@ -278,8 +284,8 @@ func setTheme(cmd *cobra.Command, name string) error {
 	ru, ctx := run.FromContext(cmd.Context()), cmd.Context()
 	// Reported as "sq config theme show" reports it, rather than as an
 	// error in the theme option, as "sq config set theme" does.
-	if !theme.ValidName(name) {
-		return errz.Errorf("invalid theme name %q", name)
+	if err := themeNameError(name); err != nil {
+		return err
 	}
 	o2, err := OptTheme.Process(options.Options{OptTheme.Key(): name})
 	if err != nil {
@@ -308,8 +314,8 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 	if len(args) > 0 {
 		name = args[0]
 	}
-	if !theme.ValidName(name) {
-		return errz.Errorf("invalid theme name %q", name)
+	if err = themeNameError(name); err != nil {
+		return err
 	}
 
 	loader := newThemeLoader(ru)

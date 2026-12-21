@@ -502,22 +502,30 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 }
 
-// TestThemeName_invalid checks how an invalid theme name, such as a path,
-// is reported: as an invalid theme name by the theme commands and --theme,
-// and as an invalid value of the theme option by "sq config set".
+// TestThemeName_invalid checks how an invalid theme name is reported by the
+// theme commands and --theme: a path or a file name is called out as such.
+// "sq config set" reports it as an invalid value of the theme option.
 func TestThemeName_invalid(t *testing.T) {
 	ctx := context.Background()
 	const name = "/tmp/x.yml"
-	for _, args := range [][]string{
-		{"config", "theme", "set", name},
-		{"config", "theme", "show", name},
-		{"--theme", name, "version"},
-		{"version", "--theme", name},
+	for arg, want := range map[string]string{
+		name:        `"/tmp/x.yml" is a file path, not a theme name`,
+		`themes\x`:  `"themes\\x" is a file path, not a theme name`,
+		"mine.yml":  `"mine.yml" is a file name, not a theme name`,
+		"mine.yaml": `"mine.yaml" is a file name, not a theme name`,
+		"Bad Name":  `invalid theme name "Bad Name"`,
 	} {
-		tr := testrun.New(ctx, t, nil).Hush()
-		err := tr.Exec(args...)
-		require.Error(t, err, args)
-		require.Equal(t, `invalid theme name "/tmp/x.yml"`, err.Error(), args)
+		for _, args := range [][]string{
+			{"config", "theme", "set", arg},
+			{"config", "theme", "show", arg},
+			{"--theme", arg, "version"},
+			{"version", "--theme", arg},
+		} {
+			tr := testrun.New(ctx, t, nil).Hush()
+			err := tr.Exec(args...)
+			require.Error(t, err, args)
+			require.Equal(t, want, err.Error(), args)
+		}
 	}
 
 	tr := testrun.New(ctx, t, nil).Hush()
