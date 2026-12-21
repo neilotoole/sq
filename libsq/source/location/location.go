@@ -888,14 +888,18 @@ const maxSaltAttempts = 1000
 // pickSentinelsFrom checks each candidate against loc alone, which misses a
 // sentinel formed by literal digits next to another sentinel, as in
 // "99990000000000${env:DB}". Restoring that would put the wrong placeholder
-// in place of the digits. So swapSentinels accepts sentinels only if each
-// one's tail, the sentinel less its first two digits, occurs exactly once in
-// the result and at most once in the URL-decoded result, counting overlapping
-// matches. The tail allows for formatting that escapes the byte before a
-// sentinel, as when "é" becomes "%C3%A9", supplying a leading digit. Decoding
-// can consume a sentinel's first digit, as in "%2" followed by a sentinel, so
-// the decoded result may hold no copy of the tail. It returns ok=false if the
-// salt search fails.
+// in place of the digits. So swapSentinels accepts sentinels only if, for
+// each, counting overlapping matches:
+//
+//   - Its tail, the sentinel less its first two digits, occurs exactly once in
+//     the result. The tail allows for formatting that escapes the byte before
+//     a sentinel, as when "é" becomes "%C3%A9", supplying a leading digit.
+//   - The whole sentinel occurs at most once in the URL-decoded result, so
+//     decoding, as of "%39", can't form another copy. Decoding can consume a
+//     sentinel's first digits, as in "%2" followed by a sentinel, so the
+//     decoded result may hold no copy.
+//
+// It returns ok=false if the salt search fails.
 func swapSentinels(loc string, refs []secret.Ref) (swapped string, sentinels, placeholders []string, ok bool) {
 	for salt := 0; salt < maxSaltAttempts; salt++ {
 		if sentinels, salt, ok = pickSentinelsFrom(loc, len(refs), salt); !ok {
@@ -909,8 +913,7 @@ func swapSentinels(loc string, refs []secret.Ref) (swapped string, sentinels, pl
 		}
 		decoded := decodeEscapes(swapped)
 		if !slices.ContainsFunc(sentinels, func(sen string) bool {
-			tail := sen[2:]
-			return !occursOnce(swapped, tail) || !occursAtMostOnce(decoded, tail)
+			return !occursOnce(swapped, sen[2:]) || !occursAtMostOnce(decoded, sen)
 		}) {
 			placeholders = make([]string, len(refs))
 			for i, ref := range refs {

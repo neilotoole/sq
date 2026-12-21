@@ -15,9 +15,9 @@ import (
 const sqlStateTableNotFound = "42P01"
 
 // sqlStateSchemaNotFound is the SQLSTATE of error class SCHEMA_NOT_FOUND. It's
-// shared by other classes, such as AMBIGUOUS_REFERENCE and FIELD_NOT_FOUND, so
-// it means a missing schema only for a statement that names nothing else,
-// such as DESCRIBE SCHEMA (see checkSchemaExists).
+// shared by other classes, such as AMBIGUOUS_REFERENCE, FIELD_NOT_FOUND and a
+// missing catalog, so it means a missing schema only for DESCRIBE SCHEMA of a
+// schema in the session's catalog, which exists (see checkSchemaExists).
 const sqlStateSchemaNotFound = "42704"
 
 // errw wraps an error returned by the database or by databricks-sql-go, so
