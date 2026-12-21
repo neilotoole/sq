@@ -56,6 +56,14 @@ func NewDetector() *Detector {
 	}
 }
 
+// NewHeaderDetector returns a detector for header comparisons. Integers
+// count as numbers even when storing them as floats would lose precision.
+func NewHeaderDetector() *Detector {
+	d := NewDetector()
+	d.forHeader = true
+	return d
+}
+
 // Sample adds a sample to the detector.
 func (d *Detector) Sample(v any) {
 	switch v.(type) {
@@ -350,44 +358,6 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	}
 
 	return Text, nil, nil
-}
-
-// DetectHeaderKinds detects column kinds for header comparison only.
-// Sample each column in order, since earlier values can rule out Decimal
-// and change how later numbers are parsed. UUIDs count as text and all
-// numeric kinds compare alike, even when storage requires Text (gh1486).
-func DetectHeaderKinds(rows [][]string) ([]Kind, error) {
-	if len(rows) == 0 || len(rows[0]) == 0 {
-		return nil, errz.New("no records")
-	}
-
-	detectors := make([]*Detector, 0, len(rows[0]))
-	for _, row := range rows {
-		for len(detectors) < len(row) {
-			d := NewDetector()
-			d.forHeader = true
-			detectors = append(detectors, d)
-		}
-		for i, v := range row {
-			detectors[i].Sample(v)
-		}
-	}
-
-	kinds := make([]Kind, len(detectors))
-	for i, d := range detectors {
-		k, _, err := d.Detect()
-		if err != nil {
-			return nil, err
-		}
-		switch k { //nolint:exhaustive
-		case UUID:
-			k = Text
-		case Int, Decimal:
-			k = Float
-		}
-		kinds[i] = k
-	}
-	return kinds, nil
 }
 
 // checkIntPrecision rules out Float for storage if it would round v.

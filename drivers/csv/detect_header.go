@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 
-	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -37,12 +36,12 @@ func detectHeaderRow(recs [][]string) (hasHeader bool, err error) {
 		return false, nil
 	}
 
-	first, err := kind.DetectHeaderKinds(recs[:1])
+	first, err := driver.DetectHeaderKinds(recs[:1])
 	if err != nil {
 		return false, err
 	}
 
-	rest, err := kind.DetectHeaderKinds(recs[1:])
+	rest, err := driver.DetectHeaderKinds(recs[1:])
 	if err != nil {
 		return false, err
 	}

@@ -306,48 +306,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 
 			case rec, ok := <-w.recordCh:
 				if !ok {
-					// No more results on recordCh, it has been closed.
-
-					// A closed recordCh alone is ambiguous: QuerySQL closes it
-					// (via defer) on both success and failure, and on failure it
-					// cancels ctx *before* the close. So if ctx is cancelled here,
-					// the source read failed (or was cancelled); roll back rather
-					// than committing a partially-written table. Checking ctx.Err
-					// makes commit-vs-rollback deterministic even when this
-					// select picks recordCh over the ctx.Done case above (gh1017).
-					if ctxErr := ctx.Err(); ctxErr != nil {
-						w.rollback(ctx, tx, ctxErr)
-						return
-					}
-
-					// It's time to commit the tx.
-					// Note that Commit automatically closes any stmts
-					// that were prepared by tx.
-
-					if err = w.flushBatch(); err != nil {
-						// rollback logs err and adds it to w.errs.
-						w.rollback(ctx, tx, err)
-						return
-					}
-
-					// The tx ctx can't be canceled (see above), so tx.Commit
-					// won't refuse on ctx's behalf. Check ctx here so that a
-					// cancel that arrived while the final batch was written
-					// still rolls back.
-					if ctxErr := ctx.Err(); ctxErr != nil {
-						w.rollback(ctx, tx, ctxErr)
-						return
-					}
-
-					commitErr := errz.Err(tx.Commit())
-					if commitErr != nil {
-						lg.FromContext(ctx).Error(commitErr.Error())
-						w.addErrs(commitErr)
-					} else {
-						lg.FromContext(ctx).Debug("Tx commit success",
-							lga.Target, source.Target(w.destGrip.Source(), w.destTbl))
-					}
-
+					w.commit(ctx, tx)
 					return
 				}
 
@@ -365,6 +324,38 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	}()
 
 	return w.recordCh, w.errCh, nil
+}
+
+// commit flushes the final batch and commits the transaction if the source
+// and destination both succeeded.
+func (w *DBWriter) commit(ctx context.Context, tx *sql.Tx) {
+	// QuerySQL closes recordCh on both success and failure. On failure it
+	// cancels ctx first, so check even if the select chose recordCh over
+	// ctx.Done (gh1017).
+	if err := ctx.Err(); err != nil {
+		w.rollback(ctx, tx, err)
+		return
+	}
+
+	if err := w.flushBatch(); err != nil {
+		w.rollback(ctx, tx, err)
+		return
+	}
+
+	// BeginTx used a non-cancelable context. Check again for cancellation
+	// while writing the final batch before calling Commit.
+	if err := ctx.Err(); err != nil {
+		w.rollback(ctx, tx, err)
+		return
+	}
+
+	if err := errz.Err(tx.Commit()); err != nil {
+		lg.FromContext(ctx).Error(err.Error())
+		w.addErrs(err)
+		return
+	}
+	lg.FromContext(ctx).Debug("Tx commit success",
+		lga.Target, source.Target(w.destGrip.Source(), w.destTbl))
 }
 
 // openNoTx is Open's path for a destination without real transactions

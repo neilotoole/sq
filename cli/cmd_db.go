@@ -10,14 +10,12 @@ import (
 
 func newDBCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "db",
-		Short: "Useful database actions",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
+		Use:     "db",
+		Short:   "Useful database actions",
 		Example: `  # TBD`,
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 

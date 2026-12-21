@@ -38,11 +38,9 @@ Available formats:
   markdown, html, xlsx, xml, yaml, raw
 ```
 
-The output format applies to queries (e.g. `sq .actor --json`), and also to
-other `sq` commands, e.g. `sq inspect @sakila --yaml`. Not every
-command implements each format. For example, there's no `markdown` output format
-for `sq version`. But every command (except for `help`) supports at least `text`
-and `json` output.
+Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
+(e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
+Use `sq help COMMAND` to see which formats it supports.
 
 ## Modifiers
 
@@ -156,10 +154,30 @@ carry no number-vs-string distinction. See the full list of output options in th
 
 ### json
 
-`json` (`-j`) outputs an array of JSON objects. Use `-c` (`--compact`) to output
-compact instead of pretty-printed JSON.
+Use `--json` (`-j`) for machine-readable [JSON](https://www.json.org/) output.
+Use [`--compact`](#compact) (`-c`) to omit indentation and extra whitespace.
+
+For query results, `sq` prints an array of JSON objects, one per row.
 
 ![sq query --json](sq_query_json.png)
+
+Other commands can return different structures depending on their arguments and flags.
+For example, [`sq inspect`](/docs/cmd/inspect#json-output) returns an object for a
+table and an array for a list of catalogs.
+
+#### JSON Schema
+
+On supported commands, replace `--json` with `--jsonschema` to see which fields
+the result contains and which are required. This works offline without running
+the command.
+
+```sh
+sq inspect @sales.orders --jsonschema
+sq inspect @sales --catalogs --jsonschema
+```
+
+See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,
+validate a result or browse the [schema catalog](/docs/jsonschema#schema-catalog).
 
 ### jsona
 

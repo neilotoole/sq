@@ -127,6 +127,20 @@ which IDEs set by absolute path, to a `-trimpath` binary, so turn it off for deb
 - **GoLand:** add `-trimpath=false` to **Go tool arguments** in the run configuration, or in the Go
   Build and Go Test configuration templates so that new configurations get it.
 
+### JSON Schemas
+
+After `make build`, run `dist/sq help inspect -jM` to see the available modes, then
+`dist/sq inspect .actor --jsonschema` to preview the table schema. The preview uses the
+types and comments compiled into the binary. Run `dist/sq jsonschema error` to see the
+schema for structured errors. Both work offline.
+
+Run `make jsonschemer` to build the standalone tool at `dist/jsonschemer`.
+Run `make jsonschema` after changes to command output, structured errors or their Go comments.
+This also runs as part of `make gen`. Check the result with `make jsonschema-check`.
+Use `make jsonschema-lint` for schema lint and `make jsonschema-test` for both validators.
+Use `make jsonschemer-test` and `make jsonschemer-lint` for the separate tool module.
+See [JSON Schemas](JSONSCHEMA.md) for the acceptance tests and revision lifecycle.
+
 ### Checking `sq` on other platforms
 
 [`scripts/compat/`](../scripts/compat/README.md) has manual scripts for checking a built `sq`

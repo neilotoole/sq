@@ -67,7 +67,7 @@ type TypeParams struct { //nolint:govet // field alignment; field order is outpu
 // present it holds exactly one of Clause and Name. Its zero value is omitted,
 // including for Postgres TIME and TIMESTAMP WITHOUT TIME ZONE.
 type TimeZone struct {
-	// Clause is WithTimeZone or WithLocalTimeZone.
+	// Clause is "with_time_zone" or "with_local_time_zone".
 	Clause string `json:"clause,omitempty" yaml:"clause,omitempty"`
 
 	// Name is the case-preserved zone name in a ClickHouse DateTime or

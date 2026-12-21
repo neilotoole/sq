@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/dev/cmd/driver/driver-ls.schema.json",
+  "title": "sq driver ls --json",
+  "description": "Drivers available to sq.",
+  "examples": [
+    [
+      {
+        "type": "postgres",
+        "description": "PostgreSQL",
+        "doc": "https://github.com/jackc/pgx",
+        "user_defined": false,
+        "is_sql": true,
+        "monotable": false,
+        "is_embedded_sql": false,
+        "default_port": 5432
+      },
+      {
+        "type": "sqlite3",
+        "description": "SQLite",
+        "doc": "https://github.com/mattn/go-sqlite3",
+        "user_defined": false,
+        "is_sql": true,
+        "monotable": false,
+        "is_embedded_sql": true,
+        "default_port": 0
+      }
+    ]
+  ],
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Driver"
+  },
+  "$defs": {
+    "Driver": {
+      "description": "A database or document driver available to sq.",
+      "examples": [
+        {
+          "type": "csv",
+          "description": "Comma-Separated Values",
+          "doc": "https://en.wikipedia.org/wiki/Comma-separated_values",
+          "user_defined": false,
+          "is_sql": false,
+          "monotable": true,
+          "is_embedded_sql": false,
+          "default_port": 0
+        }
+      ],
+      "type": "object",
+      "required": [
+        "default_port",
+        "description",
+        "is_embedded_sql",
+        "is_sql",
+        "monotable",
+        "type",
+        "user_defined"
+      ],
+      "properties": {
+        "default_port": {
+          "description": "default_port is the network port used when none is specified. Zero or a negative value means the driver has no default port.",
+          "examples": [
+            5432,
+            0
+          ],
+          "type": "integer"
+        },
+        "description": {
+          "description": "description gives the display name, such as \"MySQL\" or \"Microsoft Excel XLSX\".",
+          "type": "string"
+        },
+        "doc": {
+          "description": "doc points to driver documentation, usually a URL.",
+          "type": "string",
+          "minLength": 1
+        },
+        "is_embedded_sql": {
+          "description": "is_embedded_sql identifies in-process SQL engines such as SQLite and DuckDB.",
+          "type": "boolean"
+        },
+        "is_sql": {
+          "description": "is_sql indicates whether the driver connects directly to a SQL database.",
+          "type": "boolean"
+        },
+        "monotable": {
+          "description": "monotable indicates whether a document is treated as a single table, as with CSV.",
+          "type": "boolean"
+        },
+        "type": {
+          "description": "type identifies the driver, for example \"mysql\" or \"csv\".",
+          "examples": [
+            "postgres",
+            "sqlite3",
+            "csv"
+          ],
+          "type": "string"
+        },
+        "user_defined": {
+          "description": "user_defined indicates whether a user supplied the driver definition.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

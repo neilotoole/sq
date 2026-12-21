@@ -1074,6 +1074,41 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 	require.Equal(t, want, tr.BindCSV())
 }
 
+// TestIngestKindUUIDFirstRowHeaderless verifies that a headerless sheet
+// whose first row has the only UUID in a column, over blank cells, is not
+// taken to have a header row. Column A is kind.UUID across all the sample
+// rows but kind.Text without the first row, so the first data row is kept
+// only because header detection counts kind.UUID as kind.Text.
+func TestIngestKindUUIDFirstRowHeaderless(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_first_noheader_xlsx"
+		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{uuid1, "Alice"}))
+	require.NoError(t, xf.SetCellStr(sheet, "B2", "Bob"))
+	require.NoError(t, xf.SetCellStr(sheet, "B3", "Cara"))
+	fp := filepath.Join(tu.TempDir(t), "uuid_first_noheader.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+	want := [][]string{
+		{"A", "B"},
+		{uuid1, "Alice"},
+		{"", "Bob"},
+		{"", "Cara"},
+	}
+	require.Equal(t, want, tr.BindCSV())
+}
+
 // TestIngestKindUUIDNonUUIDText verifies that a non-UUID cell beyond the
 // sample, in a column detected as kind.UUID, widens the column to text, and
 // is stored unchanged. The cell 00123 looks like a number: the UUID column in
@@ -1116,4 +1151,83 @@ func TestIngestKindUUIDNonUUIDText(t *testing.T) {
 	var got []map[string]any
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
 	require.Equal(t, []map[string]any{{"A": uuid1}, {"A": "00123"}}, got)
+}
+
+// TestIngestKindNumericHeaderless verifies that a headerless sheet whose first
+// row has a decimal or scientific-notation float over whole numbers (or whole
+// numbers over decimals) is not taken to have a header row, while a real text
+// header over mixed numeric columns is still detected. See #1760.
+func TestIngestKindNumericHeaderless(t *testing.T) {
+	testCases := []struct {
+		name     string
+		rows     [][]any
+		want     [][]string
+		wantCol  string
+		wantKind kind.Kind
+	}{
+		{
+			name:     "decimal_then_int",
+			rows:     [][]any{{3, 1.5}, {4, 1}, {5, 2}},
+			want:     [][]string{{"A", "B"}, {"3", "1.5"}, {"4", "1"}, {"5", "2"}},
+			wantCol:  "B",
+			wantKind: kind.Decimal,
+		},
+		{
+			name:     "int_then_decimal",
+			rows:     [][]any{{3, 1}, {4, 1.5}, {5, 2.25}},
+			want:     [][]string{{"A", "B"}, {"3", "1"}, {"4", "1.5"}, {"5", "2.25"}},
+			wantCol:  "B",
+			wantKind: kind.Decimal,
+		},
+		{
+			name:     "scientific_then_decimal",
+			rows:     [][]any{{3, "1e5"}, {4, 1.5}, {5, 2.25}},
+			want:     [][]string{{"A", "B"}, {"3", "100000"}, {"4", "1.5"}, {"5", "2.25"}},
+			wantCol:  "B",
+			wantKind: kind.Float,
+		},
+		{
+			name:     "header_over_mixed_numeric",
+			rows:     [][]any{{"x", "y"}, {3, 1}, {4, 1.5}},
+			want:     [][]string{{"x", "y"}, {"3", "1"}, {"4", "1.5"}},
+			wantCol:  "y",
+			wantKind: kind.Decimal,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			const (
+				sheet  = "Sheet1"
+				handle = "@numeric_xlsx"
+			)
+
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			for i, row := range tc.rows {
+				cell := fmt.Sprintf("A%d", i+1)
+				r := row
+				require.NoError(t, xf.SetSheetRow(sheet, cell, &r))
+			}
+
+			fp := filepath.Join(tu.TempDir(t), tc.name+".xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			col := tblMeta.Column(tc.wantCol)
+			require.NotNil(t, col)
+			require.Equal(t, tc.wantKind, col.Kind)
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+			require.Equal(t, tc.want, tr.BindCSV())
+		})
+	}
 }

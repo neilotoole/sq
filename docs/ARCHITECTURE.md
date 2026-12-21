@@ -443,11 +443,11 @@ The gaps that table papers over:
    and `kind.Widener` in `libsq/core/kind/widen.go`. If ingested values need normalization,
    check the detector's munge func, `prepareIngest` in `libsq/ingest.go` and `mungeColVal`
    in `drivers/json/ingest.go`.
-5. **Header row detection** uses `kind.DetectHeaderKinds` in `libsq/core/kind/detect.go`.
+5. **Header row detection** uses `driver.DetectHeaderKinds` in `libsq/driver/ingest.go`.
    CSV and TSV compare the column kinds of the first row with those of the remaining sample.
    XLSX compares the column kinds of the full sample with those of the sample without the first
-   row. Each column is sampled in order. UUIDs count as text. Numeric values compare alike even
-   when the column needs text storage to preserve integer precision.
+   row. Both use `driver.HeaderDetectKind` to count UUIDs as text and compare numeric kinds
+   alike, even when a column needs text storage to preserve integer precision.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
    `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 7. **Insert munging**: `DefaultInsertMungeFunc` and `mungeSetZeroValue` in

@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -147,11 +148,11 @@ func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err er
 		return false, nil
 	}
 
-	all, err := kind.DetectHeaderKinds(sheet.sampleRows)
+	all, err := driver.DetectHeaderKinds(sheet.sampleRows)
 	if err != nil {
 		return false, err
 	}
-	rest, err := kind.DetectHeaderKinds(sheet.sampleRows[1:])
+	rest, err := driver.DetectHeaderKinds(sheet.sampleRows[1:])
 	if err != nil {
 		return false, err
 	}

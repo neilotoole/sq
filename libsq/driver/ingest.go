@@ -27,6 +27,57 @@ to detect the header.`,
 	options.TagIngestMutate,
 )
 
+// DetectHeaderKinds detects column kinds for header comparison only.
+// Sample each column in order, since earlier values can rule out Decimal
+// and change how later numbers are parsed. UUIDs count as text and all
+// numeric kinds compare alike, even when storage requires Text (gh1486).
+func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
+	if len(rows) == 0 || len(rows[0]) == 0 {
+		return nil, errz.New("no records")
+	}
+
+	detectors := make([]*kind.Detector, 0, len(rows[0]))
+	for _, row := range rows {
+		for len(detectors) < len(row) {
+			detectors = append(detectors, kind.NewHeaderDetector())
+		}
+		for i, v := range row {
+			detectors[i].Sample(v)
+		}
+	}
+
+	kinds := make([]kind.Kind, len(detectors))
+	for i, d := range detectors {
+		k, _, err := d.Detect()
+		if err != nil {
+			return nil, err
+		}
+		kinds[i] = HeaderDetectKind(k)
+	}
+	return kinds, nil
+}
+
+// HeaderDetectKind returns the kind that header row detection compares in
+// place of k. CSV and XLSX detect a header row by comparing column kinds
+// detected with and without the first row: CSV uses the first row alone,
+// XLSX uses all the sample rows. Some kinds differ without the first row
+// being a header: kind.UUID counts as kind.Text, and kind.Int and
+// kind.Decimal count as kind.Float. Otherwise a headerless first row with a
+// UUID where later rows have free text, or a whole number where later rows
+// have decimals, could be taken for a header and lost. Every other kind is
+// returned as is. The result is for comparison only; it is not a column's
+// ingest kind.
+func HeaderDetectKind(k kind.Kind) kind.Kind {
+	switch k { //nolint:exhaustive
+	case kind.UUID:
+		return kind.Text
+	case kind.Int, kind.Decimal:
+		return kind.Float
+	default:
+		return k
+	}
+}
+
 // OptIngestCache specifies whether ingested data is cached or not.
 var OptIngestCache = options.NewBool(
 	"ingest.cache",
