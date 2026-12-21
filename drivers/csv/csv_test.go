@@ -473,6 +473,12 @@ func TestIngest_MidstreamWiden(t *testing.T) {
 	}{
 		{"int", "csv", "a\n1\nword\n0002\n", [][]string{{"1"}, {"word"}, {"0002"}}},
 		{
+			// Both integers fit in float64, but SQLite rounds them when
+			// converting an intermediate REAL column to TEXT.
+			"large_integers", "csv", "a,b\n4611686018427387904,2\n3,-4611686018427387904\n1e3,1e3\nword,word\n",
+			[][]string{{"4611686018427387904", "2"}, {"3", "-4611686018427387904"}, {"1e3", "1e3"}, {"word", "word"}},
+		},
+		{
 			"date", "csv", "a\n2025-01-01\n2025-01-02\n007\n1e5\n",
 			[][]string{{"2025-01-01"}, {"2025-01-02"}, {"007"}, {"1e5"}},
 		},
@@ -1061,6 +1067,30 @@ func TestIngest_Kind_UUID_EmptyAsNull(t *testing.T) {
 			require.Equal(t, tc.want, tr.JQ(".[2].late"))
 		})
 	}
+}
+
+// TestIngest_LateUUIDDuckDB checks that blanks on either side of a late
+// UUID match the blanks in a column sampled as a native UUID.
+func TestIngest_LateUUIDDuckDB(t *testing.T) {
+	const uuid = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+	const input = "id,late,name\n" + uuid + ",,Alice\n," + uuid + ",Bob\n,,Carol\n"
+	ctx := t.Context()
+	tr := testrun.New(ctx, t, nil).Hush()
+	db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
+	require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("scratch", "@duck"))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), "1"))
+
+	tr = testrun.New(ctx, t, tr).Hush().PipeStdin(input)
+	require.NoError(t, tr.Exec("--ingest.driver", "csv", "--ingest.header",
+		"--"+csv.OptEmptyAsNull.Key()+"=false", "--json", ".data"))
+	require.Equal(t, uuid, tr.JQ(".[0].id"))
+	require.Nil(t, tr.JQ(".[1].id"))
+	require.Nil(t, tr.JQ(".[0].late"))
+	require.Equal(t, uuid, tr.JQ(".[1].late"))
+	require.Nil(t, tr.JQ(".[2].late"))
 }
 
 // TestIngest_Kind_UUID_NoHeader verifies that a UUID column doesn't make a

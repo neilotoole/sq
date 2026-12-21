@@ -136,12 +136,14 @@ func TestDetector(t *testing.T) {
 		{in: []any{1, "2", stdj.Number("1000")}, want: kind.Decimal},
 		{in: []any{1.0, "2.0"}, want: kind.Decimal},
 		{in: []any{1, float64(2.0), float32(7.7), int32(3)}, want: kind.Float},
-		// Only integers that round-trip through float64 can share a Float column.
+		// Integers outside the exact range of float64 rule out Float.
 		{in: []any{int64(1 << 53), 1.5}, want: kind.Float},
 		{in: []any{int64(1<<53 + 1), 1.5}, want: kind.Decimal},
 		{in: []any{1.5, int64(-1<<53 - 1)}, want: kind.Decimal},
 		{in: []any{int64(1<<63 - 1), 1.5}, want: kind.Decimal},
-		{in: []any{int64(-1 << 63), 1.5}, want: kind.Float},
+		{in: []any{int64(-1 << 53), 1.5}, want: kind.Float},
+		{in: []any{int64(-1 << 63), 1.5}, want: kind.Decimal},
+		{in: []any{int64(1 << 62), 1.5}, want: kind.Decimal},
 		{in: []any{"1e3", "9007199254740993"}, want: kind.Text},
 		{in: []any{nil, nil, nil}, want: kind.Null},
 		{in: []any{"1.0", "2.0", "3.0", "4", nil, int64(6)}, want: kind.Decimal},

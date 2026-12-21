@@ -686,8 +686,13 @@ Key considerations:
   When a row changes one or more column kinds, the writer flushes the preceding rows,
   alters the table and starts a new batch insert in the same transaction. On a database without
   transactions, it keeps the same connection throughout. The row that caused the change
-  and subsequent rows use the new kinds and munge funcs. An integer that would lose
-  precision as a float rules out `Float` for the column, even as an intermediate kind.
+  and subsequent rows use the new kinds and munge funcs. Integers outside the range
+  from -2^53 to 2^53 rule out `Float`, since even a float that represents the integer
+  exactly can lose digits when SQLite converts it to text.
+  For CSV with `driver.csv.empty-as-null=false`, a UUID column stored as text keeps
+  blanks as empty strings. A native UUID column in DuckDB uses NULL for blanks
+  before and after the change. Drivers pass `Dialect.TextKinds` to
+  `driver.DefaultInsertMungeFunc` for kinds stored as text.
   JSON and JSONL handle schema changes in [`json/ingest.go`](../drivers/json/ingest.go)
   because a row can also add columns.
   Do not reread the source to convert earlier rows. In an int column that widens to text,

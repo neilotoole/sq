@@ -360,7 +360,7 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	return Text, nil, nil
 }
 
-// checkIntPrecision rules out Float for storage if it would round v.
+// checkIntPrecision rules out Float when widening could round v.
 func (d *Detector) checkIntPrecision(v any) {
 	if !d.forHeader && !intFitsFloat(v) {
 		d.delete(Float)
@@ -424,9 +424,9 @@ func (d *Detector) has(kinds ...Kind) bool {
 	return true
 }
 
-// intFitsFloat reports whether an integer can round-trip through float64.
-// Even a temporary change to Float can round previously stored integers
-// when the database rebuilds a column (gh1486).
+// intFitsFloat limits Float to the range where every integer is exact.
+// Beyond it, even an exactly representable integer such as 2^62 can lose
+// digits when SQLite later formats the REAL value as text (gh1486).
 func intFitsFloat(v any) bool {
 	var n int64
 	switch v := v.(type) {
@@ -439,9 +439,7 @@ func intFitsFloat(v any) bool {
 		return true
 	}
 
-	f := float64(n)
-	// The largest int64 values round up to 2^63, outside int64's range.
-	return f < 1<<63 && int64(f) == n
+	return n >= -(1<<53) && n <= 1<<53
 }
 
 // isPlainNumber returns true if s has the form of a plain decimal number: an

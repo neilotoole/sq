@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -193,17 +194,18 @@ type IngestColChange struct {
 
 // AlterIngestColKinds applies all changes for a row before inserting it.
 // When a sample contained only blanks, the column was created as Text.
-// Convert those blanks to NULL as the new kind's insert would, except for
-// CSV UUID columns with empty-as-null disabled.
+// Apply the same blank handling as DefaultInsertMungeFunc. A native UUID
+// column needs NULL, while a UUID stored as text can keep an empty string.
 func AlterIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string,
 	changes []IngestColChange, keepEmpty bool,
 ) error {
-	enquote := drvr.Dialect().Enquote
+	dialect := drvr.Dialect()
+	enquote := dialect.Enquote
 	names := make([]string, len(changes))
 	kinds := make([]kind.Kind, len(changes))
 	for i, c := range changes {
 		names[i], kinds[i] = c.Name, c.To
-		if c.From != kind.Text || c.To == kind.Text || (c.To == kind.UUID && keepEmpty) {
+		if c.From != kind.Text || c.To == kind.Text || (keepEmpty && slices.Contains(dialect.TextKinds, c.To)) {
 			continue
 		}
 

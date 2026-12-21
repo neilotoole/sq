@@ -23,7 +23,7 @@ type IngestOptions struct {
 	Detectors  []*kind.Detector
 	MungeFuncs []kind.MungeFunc
 
-	// KeepEmpty preserves empty strings in CSV text and UUID columns.
+	// KeepEmpty preserves empty CSV fields in columns stored as text.
 	KeepEmpty bool
 }
 
@@ -63,8 +63,7 @@ func (w *DBWriter) prepareIngest(ctx context.Context, db sqlz.DB, rec record.Rec
 
 	for i, v := range rec {
 		if s.opts.KeepEmpty && v == "" {
-			// Leave the blank to the insert statement. It keeps it for
-			// Text and UUID, and converts it to NULL for other kinds.
+			// The insert statement knows which kinds store empty strings.
 			continue
 		}
 
