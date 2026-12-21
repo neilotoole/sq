@@ -56,10 +56,10 @@ func newOptDelim(defaultDelim string) options.String {
 		nil,
 		defaultDelim,
 		nil,
-		"Delimiter for ingest CSV or TSV data",
+		"Delimiter for ingest CSV data",
 		`Delimiter to use for CSV and TSV files. Default is "comma" for CSV and
-"tab" for TSV. Possible values are: comma, space, pipe, tab, colon, semi,
-period.`,
+"tab" for TSV. The value is one of comma, space, pipe, tab, colon, semi or
+period, or a single ASCII character such as "|".`,
 		options.TagSource,
 		options.TagIngestMutate,
 		string(drivertype.CSV),

@@ -89,6 +89,7 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 		}
 
 		o = src.Options
+		opt = optForSrcType(src.Type, opt)
 	}
 
 	if cmdFlagChanged(cmd, flag.ConfigDelete) {

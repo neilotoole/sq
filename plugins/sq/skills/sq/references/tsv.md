@@ -19,10 +19,15 @@ Use **`@handle.data`** like CSV.
 
 ## Delimiters
 
-For a file with a delimiter other than tab, use the `csv` driver with **`--driver.csv.delim`**,
-e.g. `sq add --driver=csv --driver.csv.delim=pipe ./data.txt`. See the
-[CSV driver page](https://sq.io/docs/drivers/csv/).
-
 The `tsv` driver honors the CSV options **`--driver.csv.delim`** and
 **`--driver.csv.empty-as-null`**, and `sq add --driver=tsv` saves them with the source. A TSV
 source's delimiter defaults to `tab`.
+
+For a file with a delimiter other than tab, the usual choice is the `csv` driver, e.g.
+`sq add --driver=csv --driver.csv.delim=pipe ./data.txt`, but
+`sq add --driver=tsv --driver.csv.delim=pipe ./data.txt` works too. The option takes an alias
+(`comma`, `tab`, `pipe`, etc.) or a single ASCII character. See the
+[CSV driver page](https://sq.io/docs/drivers/csv/).
+
+A `driver.csv.delim` set in the base config (`sq config set driver.csv.delim ...`) applies to
+TSV sources too, not only CSV. Set it per source with `sq config set --src @handle` instead.

@@ -315,17 +315,19 @@ func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt
 		return strings.HasPrefix(opt.Key(), "driver.") && !opt.HasTag(string(typ))
 	})
 
-	if typ == drivertype.TSV {
-		// A TSV source's delimiter defaults to tab, not comma.
-		opts = lo.Map(opts, func(opt options.Opt, _ int) options.Opt {
-			if opt.Key() == csv.OptDelim.Key() {
-				return csv.OptDelimTSV
-			}
-			return opt
-		})
-	}
+	return lo.Map(opts, func(opt options.Opt, _ int) options.Opt {
+		return optForSrcType(typ, opt)
+	})
+}
 
-	return opts
+// optForSrcType returns the variant of opt that applies to a source of driver
+// type typ. That is opt itself, except for csv.OptDelim on a TSV source, which
+// is csv.OptDelimTSV: a TSV source's delimiter defaults to tab, not comma.
+func optForSrcType(typ drivertype.Type, opt options.Opt) options.Opt {
+	if typ == drivertype.TSV && opt != nil && opt.Key() == csv.OptDelim.Key() {
+		return csv.OptDelimTSV
+	}
+	return opt
 }
 
 // addOptionFlag adds a flag derived from opt to flags, returning the

@@ -15,11 +15,11 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// TestCmdConfigLs_SrcDriverOptions verifies which driver options sq config ls
-// and sq config get list for a source, and the default they show for the CSV
-// delimiter. A TSV source lists the CSV options, with a default delimiter of
-// "tab". See #2100.
-func TestCmdConfigLs_SrcDriverOptions(t *testing.T) {
+// TestCmdConfig_SrcDriverOptions verifies which driver options sq config ls
+// and sq config get list for a source, and the default that they and sq config
+// set show for the CSV delimiter. A TSV source lists the CSV options, with a
+// default delimiter of "tab". See #2100.
+func TestCmdConfig_SrcDriverOptions(t *testing.T) {
 	type optJSON struct {
 		DefaultValue any  `json:"default_value"`
 		Value        any  `json:"value"`
@@ -93,6 +93,13 @@ func TestCmdConfigLs_SrcDriverOptions(t *testing.T) {
 			// for an unset option. See #2102.
 			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.DefaultValue)
 			require.Equal(t, tc.wantDelim.Value, gotOne.Value)
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "--src=@src", csv.OptDelim.Key(), "semi", "-v", "--json"))
+			gotOne = optJSON{}
+			tr.Bind(&gotOne)
+			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.DefaultValue)
+			require.Equal(t, "semi", gotOne.Value)
 		})
 	}
 }

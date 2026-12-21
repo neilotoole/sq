@@ -152,7 +152,7 @@ Flags:
       --ingest.driver string           Explicitly specify driver to use for ingesting data
       --ingest.header                  Ingest data has a header row
       --no-cache                       Don't cache ingest data
-      --driver.csv.delim string        Delimiter for ingest CSV or TSV data (default "comma")
+      --driver.csv.delim string        Delimiter for ingest CSV data (default "comma")
       --driver.csv.empty-as-null       Treat ingest empty CSV fields as NULL (default true)
       --render-sql                     Render the SLQ to SQL without executing it
       --version                        Print version info

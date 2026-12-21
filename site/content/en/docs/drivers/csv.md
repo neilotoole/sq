@@ -74,13 +74,13 @@ actor_id  first_name   last_name     last_update
 It's common to encounter delimiters other than comma. TSV (tab) is the most common, but other
 variants exist, e.g. pipe (`a|b|c`). Use the `--driver.csv.delim` flag to specify
 the delimiter. Because the delimiter is often a shell token (e.g. `|`), the `delim` option
-requires text aliases. For example:
+accepts text aliases. For example:
 
 ```shell
 sq add ./actor.csv --driver.csv.delim=pipe
 ```
 
-The accepted values are:
+The aliases are:
 
 | Delim    | Value                     |
 | -------- | ------------------------- |
@@ -91,6 +91,12 @@ The accepted values are:
 | `colon`  | `:`                       |
 | `semi`   | `;`                       |
 | `period` | `.`                       |
+
+The option also accepts a single ASCII character. Quote it if it's a shell token:
+
+```shell
+sq add ./actor.csv '--driver.csv.delim=|'
+```
 
 Note:
 
@@ -109,6 +115,9 @@ Note:
 - The `tsv` driver honors `--driver.csv.delim` and
   [`--driver.csv.empty-as-null`](/docs/config/#drivercsvempty-as-null), and `sq add` saves them
   with a TSV source. For a TSV source, the delimiter defaults to `tab`, not `comma`.
+- A `driver.csv.delim` value set in the base config, with `sq config set driver.csv.delim`,
+  applies to TSV sources as well as CSV sources. To change the delimiter for CSV files only,
+  set it on each source with `sq config set --src`.
 
 ## Header row
 

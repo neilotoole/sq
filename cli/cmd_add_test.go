@@ -1607,37 +1607,50 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 }
 
 // TestCmdAdd_DriverOptions verifies which driver option flags sq add saves to
-// the new source. A TSV source keeps the CSV driver options, which the TSV
-// driver honors; an option of another driver is dropped. See #2100.
+// the new source, and that querying the source honors them. A TSV source keeps
+// the CSV driver options, which the TSV driver honors; an option of another
+// driver is dropped. See #2100.
 func TestCmdAdd_DriverOptions(t *testing.T) {
+	const pipeData = "a|b\n1|2\n"
+
 	testCases := []struct {
 		name     string
 		driver   string
+		data     string // file contents; pipeData if empty
 		args     []string
 		wantOpts options.Options
-		// wantCols, when non-zero, is the number of columns that
-		// querying .data on the new source returns.
-		wantCols int
+		// wantRow, when non-nil, is the single row that querying .data on
+		// the new source returns.
+		wantRow map[string]any
 	}{
 		{
 			name:     "csv_delim",
 			driver:   "csv",
 			args:     []string{"--driver.csv.delim=pipe"},
 			wantOpts: options.Options{"driver.csv.delim": "pipe"},
-			wantCols: 2,
+			wantRow:  map[string]any{"a": float64(1), "b": float64(2)},
 		},
 		{
 			name:     "tsv_delim",
 			driver:   "tsv",
 			args:     []string{"--driver.csv.delim=pipe"},
 			wantOpts: options.Options{"driver.csv.delim": "pipe"},
-			wantCols: 2,
+			wantRow:  map[string]any{"a": float64(1), "b": float64(2)},
 		},
 		{
-			name:     "tsv_empty_as_null",
+			name:     "tsv_empty_as_null_default",
 			driver:   "tsv",
+			data:     "a\tb\n1\t\n",
+			wantOpts: options.Options{},
+			wantRow:  map[string]any{"a": float64(1), "b": nil},
+		},
+		{
+			name:     "tsv_empty_as_null_false",
+			driver:   "tsv",
+			data:     "a\tb\n1\t\n",
 			args:     []string{"--driver.csv.empty-as-null=false"},
 			wantOpts: options.Options{"driver.csv.empty-as-null": false},
+			wantRow:  map[string]any{"a": float64(1), "b": ""},
 		},
 		{
 			name:     "tsv_other_driver_opt",
@@ -1655,8 +1668,12 @@ func TestCmdAdd_DriverOptions(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			data := tc.data
+			if data == "" {
+				data = pipeData
+			}
 			fp := filepath.Join(tu.TempDir(t), "data.txt")
-			require.NoError(t, os.WriteFile(fp, []byte("a|b\n1|2\n"), 0o600))
+			require.NoError(t, os.WriteFile(fp, []byte(data), 0o600))
 
 			tr := testrun.New(context.Background(), t, nil)
 			args := append([]string{"add", fp, "--handle=@data", "--driver=" + tc.driver}, tc.args...)
@@ -1670,15 +1687,14 @@ func TestCmdAdd_DriverOptions(t *testing.T) {
 			}
 			require.Equal(t, tc.wantOpts, gotOpts)
 
-			if tc.wantCols == 0 {
+			if tc.wantRow == nil {
 				return
 			}
 
 			require.NoError(t, tr.Reset().Exec("@data.data", "--json"))
 			var results []map[string]any
 			tr.Bind(&results)
-			require.Len(t, results, 1)
-			require.Len(t, results[0], tc.wantCols)
+			require.Equal(t, []map[string]any{tc.wantRow}, results)
 		})
 	}
 }
