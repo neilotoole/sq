@@ -14,9 +14,10 @@ adding a built-in theme or a new themeable element. For choosing a theme, start 
 ## Writing a theme
 
 A theme is a YAML file in the `themes` directory of your
-[config dir](https://sq.io/docs/config#location), named `<name>.yml`. Theme names use lowercase
-letters, digits and hyphens. A theme with the same name as a built-in theme takes its place;
-`default` is reserved.
+[config dir](https://sq.io/docs/config#location), named `<name>.yml`. A `.yaml` extension works
+too, but if both `<name>.yml` and `<name>.yaml` exist, `sq` uses the `.yml` file. Theme names use
+lowercase letters, digits and hyphens. A theme with the same name as a built-in theme takes its
+place; `default` is reserved.
 
 A theme without `extends` builds on `default`, so it only needs the elements it changes. To build
 on another theme, name it. This theme, `~/.config/sq/themes/personal.yml`, builds on `nord`:

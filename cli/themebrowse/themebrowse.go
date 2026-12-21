@@ -212,7 +212,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case key.Matches(msg, m.keys.Bottom):
 			m.cursor = max(n-1, 0)
 		case key.Matches(msg, m.keys.Choose):
-			if n > 0 && m.cfg.Items[m.cursor].Unusable == "" && !m.cfg.Items[m.cursor].placeholder {
+			if m.canChoose() {
 				m.chosen = m.cfg.Items[m.cursor].Name
 				return m, tea.Quit
 			}
@@ -592,14 +592,29 @@ func (m *model) previewView(width, height int) []string {
 
 // helpLine returns the key help: each key in the normal text color, and
 // what it does, muted.
+// canChoose returns true if the highlighted item can be chosen with enter:
+// it's a usable theme, not a broken one or the placeholder for no user
+// themes.
+func (m *model) canChoose() bool {
+	if m.cursor < 0 || m.cursor >= len(m.cfg.Items) {
+		return false
+	}
+	it := m.cfg.Items[m.cursor]
+	return it.Unusable == "" && !it.placeholder
+}
+
 func (m *model) helpLine() string {
 	pr := m.cfg.Pr
 	var sb strings.Builder
 	sb.WriteString(" ")
 	// Up and down share one entry; j, k, g and G also work, and are
-	// described in the command's help.
+	// described in the command's help. Enter is listed only if it does
+	// something for the highlighted item.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
-	bindings := []key.Binding{move, m.keys.Choose}
+	bindings := []key.Binding{move}
+	if m.canChoose() {
+		bindings = append(bindings, m.keys.Choose)
+	}
 	if m.cfg.Reload != nil {
 		bindings = append(bindings, m.keys.Reload)
 	}

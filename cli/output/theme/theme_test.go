@@ -725,3 +725,44 @@ func TestYAMLProblem_noPosition(t *testing.T) {
 	require.Equal(t, 0, p.f.Problems[0].Line)
 	require.Equal(t, "invalid YAML: something's wrong", p.f.Problems[0].Msg)
 }
+
+// TestLoader_yamlExt checks that a user theme's file can end in .yaml as
+// well as .yml, and that a .yml file takes precedence over a .yaml file of
+// the same name, which is skipped.
+func TestLoader_yamlExt(t *testing.T) {
+	t.Parallel()
+	dir := tu.TempDir(t)
+	l := NewLoader(dir)
+	writeFile(t, dir, "alt.yaml", "title: Alt\nextends: also\n")
+	writeFile(t, dir, "also.yaml", "title: Also\n")
+	writeFile(t, dir, "both.yaml", "title: Both YAML\n")
+	writeFile(t, dir, "both.yml", "title: Both YML\n")
+	writeFile(t, dir, "notes.txt", "hi\n")
+
+	entries, err := l.List()
+	require.NoError(t, err)
+	flags := map[string]string{}
+	var names []string
+	for _, e := range entries {
+		if e.Flag != "" {
+			flags[e.Name] = e.Flag
+			continue
+		}
+		if !e.Builtin {
+			names = append(names, e.Name+" "+filepath.Base(e.Path))
+		}
+	}
+	require.Equal(t, []string{"also also.yaml", "alt alt.yaml", "both both.yml"}, names)
+	require.Equal(t, map[string]string{
+		"both.yaml": "skipped: both.yml has the same name",
+		"notes.txt": "skipped: not a .yml or .yaml file",
+	}, flags)
+
+	th, err := l.Load("alt")
+	require.NoError(t, err)
+	require.Equal(t, "Alt", th.File().Title)
+	require.Equal(t, "also", th.Chain()[1].Name, "a .yaml theme can extend another")
+	th, err = l.Load("both")
+	require.NoError(t, err)
+	require.Equal(t, "Both YML", th.File().Title)
+}

@@ -94,7 +94,7 @@ func newConfigThemeSetCmd() *cobra.Command {
 		Long: `Set the color theme. This is equivalent to "sq config set theme THEME".
 
 THEME is the name of a built-in theme, or of a user theme: a file in
-<config dir>/themes, named without its .yml extension.
+<config dir>/themes, named without its .yml or .yaml extension.
 
 The theme is checked first: a theme that doesn't exist or can't be read
 isn't set. Problems that only discard part of a theme are printed as
@@ -124,7 +124,7 @@ omitted, the active theme is shown. In text output, sample output is also
 printed with the theme applied.
 
 THEME is the name of a built-in theme, or of a user theme: a file in
-<config dir>/themes, named without its .yml extension.
+<config dir>/themes, named without its .yml or .yaml extension.
 
 The elements shown are the ones a theme typically sets, plus any other keys
 the theme sets. With --verbose, every element key is shown.

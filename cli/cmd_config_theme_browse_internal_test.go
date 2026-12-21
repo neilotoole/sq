@@ -58,14 +58,16 @@ func TestNoUserThemes(t *testing.T) {
 		pr := output.NewPrinting()
 		pr.EnableColor(color)
 		item := noUserThemes(pr)
-		body := noUserThemesBody(pr, "~/.config/sq/themes", 80)
+		// The pane is 56 columns wide in an 80-column terminal.
+		body := noUserThemesBody(pr, "~/.config/sq/themes", "gruvbox", 56)
 
 		plain := ansi.Strip(body)
-		require.Contains(t, plain, "Guide:       "+ownThemeText)
-		require.Contains(t, plain, "Theme dir:   ~/.config/sq/themes\n")
-		require.Contains(t, plain, "For example, personal.yml:")
-		// The whole example is shown, indented.
-		for _, line := range strings.Split(strings.TrimRight(ownThemeExample, "\n"), "\n") {
+		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes/\n",
+			"the guide is above the theme dir")
+		require.Contains(t, plain, "\nFor example, save this as personal.yml in the theme dir:\n")
+		// The whole example is shown, indented, extending the theme in use.
+		require.Contains(t, plain, "\n  extends: gruvbox\n")
+		for _, line := range strings.Split(strings.TrimRight(ownThemeExample("gruvbox"), "\n"), "\n") {
 			require.Contains(t, plain, "\n  "+line, "example line %q", line)
 		}
 		// No line is wider than the theme browser shows in full at 80
@@ -79,6 +81,8 @@ func TestNoUserThemes(t *testing.T) {
 			bold := colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("r")
 			require.Contains(t, item.Description, bold)
 			require.Contains(t, body, pr.Key.Sprint("title"), "the example's keys are styled as keys")
+			require.Contains(t, body, themebrowse.Quiet(pr, pr.Location)("personal.yml"),
+				"the file name is styled like the theme dir")
 			require.Contains(t, body, "\x1b]8;;"+ownThemeURL, "the link text links to the docs")
 		} else {
 			require.Equal(t, plain, body)
@@ -94,12 +98,14 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 	const width = 42 // The pane at 60 columns.
-	body := noUserThemesBody(pr, "~/.config/sq/themes", width)
+	body := noUserThemesBody(pr, "~/.config/sq/themes", "default", width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
+	require.Contains(t, body, "\nFor example, save this as personal.yml in\nthe theme dir:\n")
 	for _, line := range strings.Split(body, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 	}
-	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", 56), "Guide:       "+ownThemeText+"\n")
+	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", "default", 56),
+		"Guide:       "+ownThemeText+"\n")
 }
 
 // TestTildePath checks that a path is shortened with "~" and shown only as

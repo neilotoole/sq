@@ -674,6 +674,8 @@ func TestModel_noUserThemes(t *testing.T) {
 	require.Contains(t, v, "Your own themes")
 	require.Contains(t, v, "Add one.")
 	require.Contains(t, v, "Directory:  ~/.config/sq/themes")
+	lines := strings.Split(v, "\n")
+	require.NotContains(t, lines[len(lines)-1], "use theme", "the help line doesn't offer enter")
 	before := *calls
 
 	_, cmd := m.Update(keyMsg("enter"))
@@ -848,4 +850,22 @@ func TestModel_descPadding(t *testing.T) {
 	require.Equal(t, first, row(), "built-in themes ignore the user theme")
 	send(m, "G")
 	require.Greater(t, row(), first, "the user theme's description takes more rows")
+}
+
+// TestModel_helpChoose checks that the help line lists enter only for a
+// theme it can choose: not for a broken one.
+func TestModel_helpChoose(t *testing.T) {
+	cfg, _ := testConfig(t)
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
+	help := func() string {
+		lines := strings.Split(m.content(), "\n")
+		return lines[len(lines)-1]
+	}
+	require.Contains(t, help(), "enter use theme")
+	send(m, "G") // The broken user theme, mine.
+	require.NotContains(t, help(), "enter")
+	require.Contains(t, help(), "↑/↓ up/down   q quit")
+	send(m, "g")
+	require.Contains(t, help(), "enter use theme")
 }

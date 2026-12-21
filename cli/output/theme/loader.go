@@ -16,8 +16,13 @@ import (
 // UserDirName is the name of the user themes dir, inside sq's config dir.
 const UserDirName = "themes"
 
-// Ext is the theme file extension.
+// Ext is the theme file extension. A user theme's file can also end in
+// [AltExt].
 const Ext = ".yml"
+
+// AltExt is the other extension a user theme's file can have. A file with
+// [Ext] takes precedence over one with AltExt of the same name.
+const AltExt = ".yaml"
 
 // ErrNotFound is returned when a theme doesn't exist.
 var ErrNotFound = errors.New("not found")
@@ -92,16 +97,34 @@ func (l *Loader) userFiles() (usable map[string]string, flagged []Entry, err err
 		return nil, nil, errz.Wrapf(err, "read themes dir")
 	}
 
+	// A .yml file takes precedence over a .yaml file of the same name.
+	yml := map[string]bool{}
+	for _, e := range ents {
+		if name, ok := strings.CutSuffix(e.Name(), Ext); ok && !e.IsDir() {
+			yml[name] = true
+		}
+	}
+
 	for _, e := range ents {
 		fname := e.Name()
 		if strings.HasPrefix(fname, ".") || e.IsDir() {
 			continue
 		}
 		path := filepath.Join(l.UserDir, fname)
-		name, isYml := strings.CutSuffix(fname, Ext)
+		name, ok := strings.CutSuffix(fname, Ext)
+		isAlt := false
+		if !ok {
+			name, ok = strings.CutSuffix(fname, AltExt)
+			isAlt = ok
+		}
 		switch {
-		case !isYml:
-			flagged = append(flagged, Entry{Name: fname, Path: path, Flag: "skipped: not a .yml file"})
+		case !ok:
+			flagged = append(flagged, Entry{Name: fname, Path: path, Flag: "skipped: not a .yml or .yaml file"})
+		case isAlt && yml[name]:
+			flagged = append(flagged, Entry{
+				Name: fname, Path: path,
+				Flag: "skipped: " + name + Ext + " has the same name",
+			})
 		case !ValidName(name):
 			flagged = append(flagged, Entry{
 				Name: fname, Path: path,

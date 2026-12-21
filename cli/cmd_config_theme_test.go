@@ -386,13 +386,45 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			body := ansi.Strip(got.NoUserThemesBody(80))
 			// The placeholder says where theme files go, in full: a long
 			// path wraps onto more lines.
-			dir, _, ok := strings.Cut(body, "Guide:")
+			_, dir, ok := strings.Cut(body, "Theme dir:")
 			require.True(t, ok)
-			dir = strings.Join(strings.Fields(strings.TrimPrefix(dir, "Theme dir:")), "")
-			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"), dir)
-			require.Contains(t, body, "For example, personal.yml:")
+			dir, _, ok = strings.Cut(dir, "\n\n")
+			require.True(t, ok)
+			dir = strings.Join(strings.Fields(dir), "")
+			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"+string(filepath.Separator)), dir)
+			require.Contains(t, body, "For example, save this as personal.yml in the theme dir:")
+			// The example extends the theme in use, here from --theme.
+			require.Contains(t, body, "\n  extends: default\n")
 		})
 	}
+}
+
+// TestCmdConfigThemeBrowse_exampleExtends checks that the example theme in
+// the browser's pane for no user themes extends the theme in use: the
+// configured theme, or the default if none is.
+func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	var body string
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			body = ansi.Strip(cfg.NoUserThemesBody(80))
+			return "", nil
+		})
+	defer restore()
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	require.Contains(t, body, "\n  extends: default\n")
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "set", "gruvbox"))
+	// The test's output gets 16 colors, too few for gruvbox's hex colors,
+	// so the default is shown: the example still extends gruvbox.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	require.Contains(t, body, "\n  extends: gruvbox\n")
 }
 
 // TestCmdConfigThemeBrowse_needs checks the browser's preconditions: a

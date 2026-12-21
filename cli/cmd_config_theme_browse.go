@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -171,13 +172,20 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	// The theme in use, for the example of a theme of your own: the
+	// default, if the configured theme can't be loaded. It's the theme
+	// requested, even if the terminal has too few colors to show it.
+	inUse := theme.DefaultName
+	if ru.Theme != nil && ru.Theme.Requested() != nil {
+		inUse = ru.Theme.Requested().Name()
+	}
 
 	chosen, err := browseRun(cmd.Context(), ru.Stdin, ru.Stdout,
 		themebrowse.Config{
 			Items: items, Preview: preview, Reload: load, Pr: pr, Status: status,
 			NoUserThemes: noUserThemes(pr),
 			NoUserThemesBody: func(width int) string {
-				return noUserThemesBody(pr, tildePath(home, themesDir(ru)), width)
+				return noUserThemesBody(pr, tildePath(home, themesDir(ru)), inUse, width)
 			},
 		})
 	if err != nil || chosen == "" {
@@ -211,13 +219,15 @@ const (
 	ownThemeText = "https://sq.io/docs/config/themes"
 )
 
-// ownThemeExample is the example theme shown in the browser when there are
-// no user themes. It matches the example on sq.io.
-const ownThemeExample = `title: Personal
-extends: solarized
-styles:
-  header: { fg: magenta, attrs: [bold] }
-`
+// ownThemeExample returns the example theme shown in the browser when
+// there are no user themes: sq.io's example, but extending theme extends,
+// the theme in use, since a first theme of your own most likely changes
+// that one. Every built-in theme's header is blue, so the yellow header is
+// a change whichever it extends, and yellow is a terminal color, as are the
+// other colors on the page, rather than a hex one.
+func ownThemeExample(extends string) string {
+	return "title: Personal\nextends: " + extends + "\nstyles:\n  header: { fg: yellow, attrs: [bold] }\n"
+}
 
 // noUserThemes returns the item listed in the browser when there are no
 // user themes. Its description shows the reload key in bold, as a key.
@@ -562,9 +572,10 @@ func boldKey(pr *output.Printing, key string) string {
 }
 
 // noUserThemesBody returns the preview pane's body for noUserThemes, for a
-// pane width columns wide: where theme files go, a link to how to write a
-// theme, and an example.
-func noUserThemesBody(pr *output.Printing, dir string, width int) string {
+// pane width columns wide: a link to how to write a theme, where theme
+// files go, dir, shown with a trailing separator so that it reads as a dir,
+// and an example that extends theme extends.
+func noUserThemesBody(pr *output.Printing, dir, extends string, width int) string {
 	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return themebrowse.Quiet(pr, st) }
 	link := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
@@ -573,22 +584,37 @@ func noUserThemesBody(pr *output.Printing, dir string, width int) string {
 		link = colorz.Hyperlink(ownThemeURL, link)
 	}
 
-	lines := detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)
+	if !strings.HasSuffix(dir, string(filepath.Separator)) {
+		dir += string(filepath.Separator)
+	}
 	// The URL isn't wrapped, so that it can be copied: if it doesn't fit
 	// beside its label, it's on the line below.
+	var lines []string
 	if detailIndent+ansi.StringWidth(ownThemeText) <= width {
 		lines = append(lines, detailLabel(key, "Guide")+link)
 	} else {
 		lines = append(lines, strings.TrimRight(detailLabel(key, "Guide"), " "), "  "+link)
 	}
+	// The theme dir is right above the example, which is saved there.
+	lines = append(lines, detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)...)
 	lines = append(lines,
 		"",
 		"",
-		// The directory is above, so the file name is enough.
-		key("For example, personal.yml:"),
-		"",
 	)
-	example := string(yamlw.Colorize(pr, []byte(ownThemeExample)))
+	// The theme dir is above, so the file name is enough. It's styled like
+	// the dir, as a path.
+	const file = "personal.yml"
+	for _, l := range strings.Split(ansi.Wrap("For example, save this as "+file+" in the theme dir:",
+		width, ""), "\n") {
+		before, after, ok := strings.Cut(l, file)
+		if !ok {
+			lines = append(lines, key(l))
+			continue
+		}
+		lines = append(lines, key(before)+quiet(pr.Location)(file)+key(after))
+	}
+	lines = append(lines, "")
+	example := string(yamlw.Colorize(pr, []byte(ownThemeExample(extends))))
 	for _, l := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
 		lines = append(lines, "  "+l)
 	}

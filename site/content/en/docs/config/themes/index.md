@@ -112,15 +112,15 @@ Themes only change colors. Whether output is colored at all is unchanged: see
 ## Customizing a theme
 
 A theme of your own can change as much or as little as you like, and start from any theme. A
-theme is a YAML file, `<name>.yml`, in the `themes` directory of your
+theme is a YAML file, `<name>.yml` (or `.yaml`), in the `themes` directory of your
 [config dir](/docs/config#location). This one, `~/.config/sq/themes/personal.yml`, starts from
-`solarized` and makes table headers magenta:
+`solarized` and makes table headers yellow:
 
 ```yaml
 title: Personal
 extends: solarized
 styles:
-  header: { fg: magenta, attrs: [bold] }
+  header: { fg: yellow, attrs: [bold] }
 ```
 
 ```shell
