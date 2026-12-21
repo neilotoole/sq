@@ -118,6 +118,7 @@ theme is a YAML file, `<name>.yml` (or `.yaml`), in the `themes` directory of yo
 
 ```yaml
 title: Personal
+description: Yellow headers.
 extends: solarized
 styles:
   header: { fg: yellow, attrs: [bold] }

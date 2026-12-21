@@ -129,10 +129,11 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			return env.details(list[i].info, list[i].th, width)
 		}
 
-		// The details are padded to the most lines any built-in theme's
-		// details take at the pane's width, so that the examples below start
-		// on the same row whichever built-in theme is highlighted. A user
-		// theme's details can take more, such as for a long path.
+		// A built-in theme's details are padded to the most lines any
+		// built-in theme's details take at the pane's width, so that the
+		// examples below start on the same row whichever built-in theme is
+		// highlighted. A user theme's details aren't padded: like its
+		// description, they take the lines they need.
 		mostDetails := map[int]int{}
 		detailsHeight := func(width int) int {
 			if n, ok := mostDetails[width]; ok {
@@ -155,7 +156,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 				return brokenThemePane(pr, list[i].info, list[i].err, home, width)
 			}
 			lines, palette := details(i, width)
-			for len(lines) < detailsHeight(width) {
+			for list[i].info.Builtin && len(lines) < detailsHeight(width) {
 				lines = append(lines, "")
 			}
 			lines = append(lines, "", "", themebrowse.Subheading(pr, "EXAMPLES"), "")
@@ -266,7 +267,8 @@ func createOwnTheme(dir, extends string) (string, error) {
 // a change whichever it extends, and yellow is a terminal color, as are the
 // other colors on the page, rather than a hex one.
 func ownThemeExample(extends string) string {
-	return "title: Personal\nextends: " + extends + "\nstyles:\n  header: { fg: yellow, attrs: [bold] }\n"
+	return "title: Personal\ndescription: Yellow headers.\nextends: " + extends +
+		"\nstyles:\n  header: { fg: yellow, attrs: [bold] }\n"
 }
 
 // noUserThemes returns the item listed in the browser when there are no

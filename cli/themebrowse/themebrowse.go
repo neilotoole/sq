@@ -165,10 +165,10 @@ type model struct {
 	// previewWidth is the pane width that previews were built for.
 	previewWidth int
 	// descHeight is the most rows any built-in theme's description wraps to
-	// at previewWidth. Shorter descriptions are padded to it, so that a
-	// theme's details don't move up and down as the cursor moves through the
-	// built-in themes. A longer user theme description isn't cut, and
-	// doesn't add rows to the others.
+	// at previewWidth. Shorter built-in descriptions are padded to it, so
+	// that a theme's details don't move up and down as the cursor moves
+	// through the built-in themes. A user theme's description isn't padded
+	// or cut, and doesn't add rows to the others.
 	descHeight int
 }
 
@@ -586,13 +586,13 @@ func (m *model) previewView(width, height int) []string {
 			top = ansi.Wrap(top, width, "")
 		}
 	default:
-		// A usable theme's description is padded to the tallest one's
-		// height.
+		// A usable built-in theme's description is padded to the tallest
+		// one's height; a user theme's takes the rows it needs.
 		var desc []string
 		if top != "" {
 			desc = strings.Split(ansi.Wrap(top, width, ""), "\n")
 		}
-		for len(desc) < m.descHeight {
+		for !it.User && len(desc) < m.descHeight {
 			desc = append(desc, "")
 		}
 		top = strings.Join(desc, "\n")

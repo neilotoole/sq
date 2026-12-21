@@ -570,7 +570,7 @@ func TestThemeName_invalid(t *testing.T) {
 // TestCmdConfigThemeBrowse_detailsPadded checks that every built-in theme's
 // details take the same number of lines, with or without a URL, so that the
 // examples start on the same row whichever is highlighted, and that a user
-// theme's details take at least as many.
+// theme's details aren't padded.
 func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
@@ -604,10 +604,11 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 				require.Equal(t, want, row(i), it.Name)
 			}
 			require.Len(t, theme.NewLoader("").Names(), builtins)
-			// A user theme is padded to the built-in themes' height, and
-			// can take more, as here for its long, wrapped path.
+			// A user theme's details aren't padded: the line above the two
+			// blank lines before EXAMPLES is a detail, not padding.
 			require.NotEqual(t, -1, user)
-			require.GreaterOrEqual(t, row(user), want)
+			lines := strings.Split(cfg.Preview(user, 60), "\n")
+			require.NotEmpty(t, strings.TrimSpace(ansi.Strip(lines[row(user)-3])))
 			return "", nil
 		})
 	defer restore()

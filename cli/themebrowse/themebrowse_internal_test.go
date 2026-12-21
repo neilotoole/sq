@@ -851,6 +851,15 @@ func TestModel_descPadding(t *testing.T) {
 	require.Equal(t, first, row(), "built-in themes ignore the user theme")
 	send(m, "G")
 	require.Greater(t, row(), first, "the user theme's description takes more rows")
+
+	// A user theme without a description isn't padded: its details are
+	// right below the header.
+	items = append(items[:3], Item{Name: "plain", User: true})
+	cfg.Items = items
+	m = newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 40})
+	send(m, "G")
+	require.Less(t, row(), first, "the user theme's details move up")
 }
 
 // TestModel_helpChoose checks that the help line lists enter only for a
