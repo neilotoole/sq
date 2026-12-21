@@ -299,23 +299,24 @@ func brokenTheme(name, msg string) (headline, fix, detail string) {
 	detail = strings.TrimPrefix(strings.TrimPrefix(msg, "read theme "+name+": "), "theme "+name+": ")
 	switch {
 	case strings.HasPrefix(msg, "read theme "+name+": "):
-		return cant + "its file can't be read.", "Fix the file", detail
+		return "This theme file can't be read.", "Fix the file", detail
 	case strings.HasPrefix(detail, "extends: cycle"):
 		return cant + "its extends chain loops back on itself.", "Fix its extends line", detail
 	case strings.HasPrefix(detail, "extends: theme ") && strings.HasSuffix(detail, " not found"):
 		return cant + "the theme it extends doesn't exist.", "Fix its extends line", detail
 	case detail == msg && strings.HasPrefix(msg, "theme "):
 		// The error names another theme: one this theme extends.
-		return cant + "a theme it extends has an error.", "Fix that theme", detail
+		parent, _, _ := strings.Cut(strings.TrimPrefix(msg, "theme "), ":")
+		return cant + "the theme it extends, " + parent + ", is broken.", "Fix that theme", detail
 	default:
-		return cant + "its file has an error.", "Fix the file", detail
+		return "This theme file is broken and can't be used.", "Fix the file", detail
 	}
 }
 
 // brokenThemePane returns the theme browser's preview pane for a theme that
-// can't be used, for a pane width columns wide: what's wrong, the file with
-// the problem, the error, the lines around it if its position is known, and
-// how to see a fix. err is the error loading the theme; home is the user's
+// can't be used, for a pane width columns wide: what's wrong, the path of
+// the file with the problem, the errors, the lines around the first if its
+// position is known, and how to see a fix. err is the error loading the theme; home is the user's
 // home dir, for shortening paths.
 func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home string, width int) string {
 	headline, fix, detail := brokenTheme(info.Name, info.Broken)
@@ -354,11 +355,16 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 	for i := range lines {
 		lines[i] = pr.Error.Sprint(lines[i])
 	}
-	lines = append(lines, "", "", themebrowse.Subheading(pr, "FILE"), "")
+	// The path is right below the headline, which says whose file it is.
+	lines = append(lines, "")
 	for _, p := range themebrowse.WrapPath(tildePath(home, path), width-2) {
 		lines = append(lines, "  "+themebrowse.Quiet(pr, pr.Location)(p))
 	}
-	lines = append(lines, "", "", themebrowse.Subheading(pr, "ERROR"), "")
+	heading := "ERROR"
+	if len(msgs) > 1 {
+		heading = "ERRORS"
+	}
+	lines = append(lines, "", "", themebrowse.Subheading(pr, heading), "")
 	// The errors are quieter than the headline above them, like the path.
 	// Each is on its own lines; after the first few, the rest are counted.
 	const maxErrors = 3

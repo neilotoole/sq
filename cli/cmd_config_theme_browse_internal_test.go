@@ -130,25 +130,31 @@ func TestBrokenTheme(t *testing.T) {
 	write("badparent", "extends: yamlbad\n")
 
 	for name, want := range map[string]struct{ headline, fix, detail string }{
-		"yamlbad":  {"its file has an error.", "Fix the file", "line 1, column 9: invalid YAML: "},
-		"noparent": {"the theme it extends doesn't exist.", "Fix its extends line", "extends: theme nosuch not found"},
-		"cyc1":     {"its extends chain loops back on itself.", "Fix its extends line", "extends: cycle at theme"},
+		"yamlbad": {"This theme file is broken and can't be used.", "Fix the file", "line 1, column 9: invalid YAML: "},
+		"noparent": {
+			"This theme can't be used: the theme it extends doesn't exist.", "Fix its extends line",
+			"extends: theme nosuch not found",
+		},
+		"cyc1": {
+			"This theme can't be used: its extends chain loops back on itself.", "Fix its extends line",
+			"extends: cycle at theme",
+		},
 		"badparent": {
-			"a theme it extends has an error.", "Fix that theme",
+			"This theme can't be used: the theme it extends, yamlbad, is broken.", "Fix that theme",
 			"theme yamlbad: line 1, column 9: invalid YAML: ",
 		},
 	} {
 		_, err := theme.NewLoader(dir).Load(name)
 		require.Error(t, err, name)
 		headline, fix, detail := brokenTheme(name, err.Error())
-		require.Equal(t, "This theme can't be used: "+want.headline, headline, name)
+		require.Equal(t, want.headline, headline, name)
 		require.Equal(t, want.fix, fix, name)
 		require.True(t, strings.HasPrefix(detail, want.detail), "%s: %q", name, detail)
 	}
 
 	headline, fix, detail := brokenTheme("locked",
 		"read theme locked: open /home/alice/.config/sq/themes/locked.yml: permission denied")
-	require.Equal(t, "This theme can't be used: its file can't be read.", headline)
+	require.Equal(t, "This theme file can't be read.", headline)
 	require.Equal(t, "Fix the file", fix)
 	require.Equal(t, "open /home/alice/.config/sq/themes/locked.yml: permission denied", detail)
 }
@@ -185,10 +191,7 @@ func TestBrokenThemePane(t *testing.T) {
 		"title: Cobalt\nstyles:\n  header: { fg: red\n  key: { fg: blue }\n")
 	got := brokenThemePane(pr, info, err, "", 200)
 	require.Equal(t, strings.Join([]string{
-		"This theme can't be used: its file has an error.",
-		"",
-		"",
-		"FILE",
+		"This theme file is broken and can't be used.",
 		"",
 		"  " + info.Path,
 		"",
@@ -248,7 +251,7 @@ func TestBrokenThemePane_styles(t *testing.T) {
 	pr.EnableColor(true)
 	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
 	got := brokenThemePane(pr, info, err, "", 70)
-	require.Contains(t, got, pr.Error.Sprint("This theme can't be used: its file has an error."))
+	require.Contains(t, got, pr.Error.Sprint("This theme file is broken and can't be used."))
 	quietError := themebrowse.Quiet(pr, pr.Error)
 	require.Contains(t, got, "  "+quietError("line 1, column 9: invalid YAML: sequence end token ']' not found"))
 	require.Contains(t, got, pr.Error.Sprint(">"))
@@ -286,7 +289,7 @@ func TestBrokenThemePane_files(t *testing.T) {
 			"line 152, column 3: invalid YAML", "  150 │   el147: { fg: red }", "> 152 │",
 		}},
 		"several": {"title: [1]\ndescription: [2]\nextends: \"Bad Name\"\nstyles: 7\n", []string{
-			"  line 1: title: must be a string\n  line 2: description: must be a string\n" +
+			"ERRORS\n\n  line 1: title: must be a string\n  line 2: description: must be a string\n" +
 				"  line 3: extends: invalid theme name \"Bad Name\"\n  and 1 more\n",
 			"> 1 │ title: [1]",
 		}},
