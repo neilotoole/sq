@@ -90,8 +90,8 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		return "", nil, err
 	}
 	if _, ok = fs.refetch[src.Handle]; ok {
-		// The last download of src wasn't put on disk, so the download on
-		// disk, if any, is an earlier one: check it with the server.
+		// src's download stream was retired: check a download on disk with
+		// the server, as a new sq process does.
 		checkFresh = true
 	}
 
@@ -212,6 +212,7 @@ func (fs *Files) retireSealedStream(handle string) error {
 
 	delete(fs.streams, handle)
 	delete(fs.sealedStreams, stream)
+	closeDoneStreamSource(stream)
 	if cancel := fs.interruptRead[handle]; cancel != nil {
 		// The download's request has ended, or isn't read any more.
 		cancel()

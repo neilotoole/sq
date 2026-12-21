@@ -1256,3 +1256,33 @@ func TestFilesize_retiredSize(t *testing.T) {
 		require.Equal(t, int64(len(streamBody)), size)
 	})
 }
+
+// TestEndIngest_closesPartlyReadDownload verifies that EndIngest closes the
+// source of a download stream that an ingest read only partway, through a
+// reader that didn't seal the stream: sealing a stream with no readers open
+// doesn't close its source, so the download's response body and staging
+// file would stay open, and its staging dir on disk (#2080).
+func TestEndIngest_closesPartlyReadDownload(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(streamBody))
+	}))
+	t.Cleanup(srvr.Close)
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+
+	r, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = io.ReadFull(r, make([]byte, 4))
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+
+	dlDir, _, err := fs.downloadPaths(src)
+	require.NoError(t, err)
+	stagingDir := filepath.Join(dlDir, "staging")
+	require.DirExists(t, stagingDir, "the partly read download is being written")
+
+	fs.EndIngest(src)
+	require.NoDirExists(t, stagingDir)
+}

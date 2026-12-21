@@ -69,9 +69,10 @@ type Files struct {
 	sealedStreams map[*streamcache.Stream]struct{}
 
 	// refetch holds the handles of remote sources whose next download must
-	// check the download's freshness with the server: the download of the
-	// stream that retireSealedStream retired wasn't put on disk, so a
-	// download on disk is an earlier one.
+	// check the freshness of a download on disk with the server, as a new sq
+	// process does, rather than read it from disk as it is: retireSealedStream
+	// retired the source's download stream, and the source hasn't been
+	// downloaded since.
 	refetch map[string]struct{}
 
 	// retiredSizes holds, by handle, the size of the download of a stream
@@ -635,6 +636,26 @@ func (fs *Files) EndIngest(src *source.Source) {
 	}
 	stream.Seal()
 	fs.sealedStreams[stream] = struct{}{}
+	closeDoneStreamSource(stream)
+}
+
+// closeDoneStreamSource closes the source of stream, such as a download's
+// response body, if the stream is done: sealed, with all its readers closed.
+// The last reader to close closes the source, but a stream sealed when it
+// has no readers open, as by Files.EndIngest, isn't closed by any. The
+// source of a download that was read only partway then stays open, and so
+// does the download's staging file in the download cache. With no readers,
+// nothing reads the source, so it's safe to close; closing it again does no
+// harm.
+func closeDoneStreamSource(stream *streamcache.Stream) {
+	select {
+	case <-stream.Done():
+	default:
+		return
+	}
+	if c, ok := stream.Source().(io.Closer); ok {
+		_ = c.Close()
+	}
 }
 
 // ClearDownloadReads clears fs's record of the downloads that the readers of
