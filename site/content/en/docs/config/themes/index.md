@@ -22,20 +22,20 @@ marked with `*`.
 ```shell
 $ sq config theme ls
 NAME        SOURCE    DARK/LIGHT  COLORS
-default*    built-in  same        palette
-catppuccin  built-in  separate    hex
-contrast    built-in  separate    palette
-darcula     built-in  separate    hex
-github      built-in  separate    hex
-gruvbox     built-in  separate    hex
-nord        built-in  dark only   hex
-solarized   built-in  separate    hex
-tokyonight  built-in  separate    hex
+default*    built-in  same        terminal
+catppuccin  built-in  separate    exact
+contrast    built-in  separate    terminal
+darcula     built-in  separate    exact
+github      built-in  separate    exact
+gruvbox     built-in  separate    exact
+nord        built-in  dark only   exact
+solarized   built-in  separate    exact
+tokyonight  built-in  separate    exact
 ```
 
-The `COLORS` column shows the kind of colors a theme uses. `palette` themes, `default` and
-`contrast`, use your terminal's 16 named colors (such as `blue`), so they follow your terminal's
-color scheme. `hex` themes set their own exact colors, whatever your terminal's color scheme.
+The `COLORS` column shows whose colors a theme uses. `default` and `contrast` use your
+`terminal`'s 16 named colors (such as `blue`), so they follow your terminal's color scheme. The
+other themes set their own `exact` colors, whatever your terminal's color scheme.
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
 the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
@@ -98,14 +98,14 @@ $ sq config set theme.background light
 
 `default` uses the same colors on any background, as `jq` does, and leaves the rest to your
 terminal's palette. For colors chosen for light backgrounds, use `contrast`, or one of the themes
-with `separate` dark and light colors. A theme with colors for one background only, such as `nord`, always uses that
-background.
+with `separate` dark and light colors. A theme with colors for one background only, such as
+`nord`, always uses that background.
 
 ## Color depth
 
-`hex` themes need a terminal with 256 colors or more. On a 16-color terminal, they fall back to
-`default`. A truecolor terminal shows their exact colors; a 256-color one shows the nearest of
-its 256. If your terminal supports truecolor but `sq` doesn't detect it, set
+Themes with `exact` colors need a terminal with 256 colors or more. On a 16-color terminal, they
+fall back to `default`. A truecolor terminal shows their exact colors; a 256-color one shows the
+nearest of its 256. If your terminal supports truecolor but `sq` doesn't detect it, set
 `COLORTERM=truecolor`.
 
 Themes only change colors. Whether output is colored at all is unchanged: see

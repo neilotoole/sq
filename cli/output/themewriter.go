@@ -49,18 +49,14 @@ func (t ThemeTerminal) Colors() string {
 }
 
 // ColorKind describes the kind of colors the theme uses, with a short note
-// on what that means: "palette" for the terminal's own 16 named colors,
-// "hex" for exact colors, or "256" for the 256-color palette. Hex and 256
-// themes need a terminal with 256 colors or more.
+// on what that means: "terminal" for the terminal's own 16 named colors,
+// which follow its color scheme, or "exact" for the theme's own hex or
+// 256-color palette colors, which need a terminal with 256 colors or more.
 func (t ThemeInfo) ColorKind() (kind, note string) {
-	switch {
-	case t.MinDepth == "" || t.MinDepth == "16":
-		return "palette", "your terminal's 16 colors"
-	case t.FullDepth == "truecolor":
-		return "hex", "needs 256 colors"
-	default:
-		return "256", "needs 256 colors"
+	if t.MinDepth == "" || t.MinDepth == "16" {
+		return "terminal", "uses your terminal's color scheme"
 	}
+	return "exact", "needs 256 colors"
 }
 
 // ThemeInfo describes a theme, or a file in the user themes dir that isn't

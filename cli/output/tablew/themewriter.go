@@ -81,8 +81,8 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 	return nil
 }
 
-// colorsText describes the kind of colors a theme uses, such as "hex", or
-// if long, "hex (needs 256 colors)".
+// colorsText describes the kind of colors a theme uses, such as "exact",
+// or if long, "exact (needs 256 colors)".
 func colorsText(pr *output.Printing, info output.ThemeInfo, long bool) string {
 	colors, note := info.ColorKind()
 	if !long {

@@ -131,11 +131,11 @@ func TestThemeWriter_colors(t *testing.T) {
 		{Name: "nord", Builtin: true, Coverage: "dark only", MinDepth: "256", FullDepth: "truecolor"},
 	}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).List(themes, output.ThemeTerminal{}))
-	require.Regexp(t, `(?m)dark only\s+hex$`, buf.String())
+	require.Regexp(t, `(?m)dark only\s+exact$`, buf.String())
 
 	buf.Reset()
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(themes[0], nil, output.ThemeTerminal{}, nil))
-	require.Contains(t, buf.String(), "hex"+pr.Muted.Sprint(" (needs 256 colors)"))
+	require.Contains(t, buf.String(), "exact"+pr.Muted.Sprint(" (needs 256 colors)"))
 
 	buf.Reset()
 	info := output.ThemeInfo{Name: "default", Builtin: true, Coverage: "separate"}
@@ -176,9 +176,9 @@ func TestThemeWriter_colors16(t *testing.T) {
 
 	buf := &bytes.Buffer{}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).List([]output.ThemeInfo{info}, output.ThemeTerminal{}))
-	require.Regexp(t, `(?m)^default\s+built-in\s+same\s+palette\s*$`, buf.String())
+	require.Regexp(t, `(?m)^default\s+built-in\s+same\s+terminal\s*$`, buf.String())
 
 	buf.Reset()
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))
-	require.Contains(t, buf.String(), "Colors:       palette (your terminal's 16 colors)\n")
+	require.Contains(t, buf.String(), "Colors:       terminal (uses your terminal's color scheme)\n")
 }

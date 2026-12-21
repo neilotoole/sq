@@ -17,10 +17,10 @@ func TestThemeInfo_ColorKind(t *testing.T) {
 		minDepth, fullDepth string
 		wantKind, wantNote  string
 	}{
-		{"", "", "palette", "your terminal's 16 colors"},
-		{"16", "16", "palette", "your terminal's 16 colors"},
-		{"256", "truecolor", "hex", "needs 256 colors"},
-		{"256", "256", "256", "needs 256 colors"},
+		{"", "", "terminal", "uses your terminal's color scheme"},
+		{"16", "16", "terminal", "uses your terminal's color scheme"},
+		{"256", "truecolor", "exact", "needs 256 colors"},
+		{"256", "256", "exact", "needs 256 colors"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.minDepth+"/"+tc.fullDepth, func(t *testing.T) {
