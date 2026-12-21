@@ -784,23 +784,28 @@ func TestWriteIngestChecksum_uncachedStream(t *testing.T) {
 
 // TestAwaitDownloadStream verifies that a download stream that has ended
 // takes precedence over the context being done, and that the download's
-// error is returned.
+// error is returned. When several cases of a select are ready, Go picks one
+// at random, so each check is repeated, so that a regression fails reliably.
 func TestAwaitDownloadStream(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-
-	require.NoError(t, awaitDownloadStream(canceled, newFilledStream(t, streamBody)))
+	filled := newFilledStream(t, streamBody)
 
 	pr, pw := io.Pipe()
 	t.Cleanup(func() { _ = pw.Close() })
-	require.ErrorIs(t, awaitDownloadStream(canceled, streamcache.New(pr)), context.Canceled)
+	unfinished := streamcache.New(pr)
 
 	errDownload := errors.New("download failed")
-	stream := streamcache.New(iotest.ErrReader(errDownload))
-	r := stream.NewReader(context.Background())
+	failed := streamcache.New(iotest.ErrReader(errDownload))
+	r := failed.NewReader(context.Background())
 	_, _ = io.ReadAll(r)
 	require.NoError(t, r.Close())
-	require.ErrorIs(t, awaitDownloadStream(canceled, stream), errDownload)
+
+	for range 100 {
+		require.NoError(t, awaitDownloadStream(canceled, filled))
+		require.ErrorIs(t, awaitDownloadStream(canceled, unfinished), context.Canceled)
+		require.ErrorIs(t, awaitDownloadStream(canceled, failed), errDownload)
+	}
 }
 
 // TestWriteIngestChecksum_replacedAfterOpen verifies that the ingest cache
