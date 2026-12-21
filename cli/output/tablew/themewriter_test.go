@@ -118,8 +118,8 @@ func TestThemeWriter_List_skipped(t *testing.T) {
 }
 
 // TestThemeWriter_colors checks the styles that are easy to get wrong: ls
-// has no colors column, show's colors note is muted, and an empty style's
-// "{}" is muted.
+// has no colors column, show describes the colors for the terminal, and
+// an empty style's "{}" is muted.
 func TestThemeWriter_colors(t *testing.T) {
 	t.Parallel()
 
@@ -135,8 +135,8 @@ func TestThemeWriter_colors(t *testing.T) {
 	require.NotContains(t, buf.String(), "COLORS")
 
 	buf.Reset()
-	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(themes[0], nil, output.ThemeTerminal{}, nil))
-	require.Contains(t, buf.String(), "exact"+pr.Muted.Sprint(" (needs 256 colors)"))
+	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(themes[0], nil, output.ThemeTerminal{Depth: "256"}, nil))
+	require.Contains(t, buf.String(), "set by the theme, approximated in 256 colors\n")
 
 	buf.Reset()
 	info := output.ThemeInfo{Name: "default", Builtin: true, Coverage: "separate"}
@@ -185,7 +185,7 @@ func TestThemeWriter_colors16(t *testing.T) {
 
 	buf.Reset()
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))
-	require.Contains(t, buf.String(), "Colors:       terminal (uses your terminal's color scheme)\n")
+	require.Contains(t, buf.String(), "Colors:       from your terminal's color scheme\n")
 }
 
 // TestThemeWriter_Show_printablePath checks that show prints a user theme's

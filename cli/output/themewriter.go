@@ -48,21 +48,38 @@ func (t ThemeTerminal) Colors() string {
 	return t.Depth + " colors"
 }
 
-// ColorKind describes the kind of colors the theme uses, with a short note
-// on what that means: "terminal" for the terminal's own 16 named colors,
-// which follow its color scheme, or "exact" for the theme's own hex or
-// 256-color palette colors, which need a terminal with 256 colors or more.
-// It describes the background in ShownMinDepth if that's set, and otherwise
-// both backgrounds.
-func (t ThemeInfo) ColorKind() (kind, note string) {
-	depth := t.MinDepth
+// Colors describes where the theme's colors come from, for a terminal with
+// color depth termDepth ("16", "256" or "truecolor"; empty if unknown):
+//
+//   - "from your terminal's color scheme": the theme uses only the 16 named
+//     colors, which the terminal's own scheme defines.
+//   - "set by the theme, the same in any terminal": it uses index or hex
+//     colors, which the terminal shows as they are.
+//   - "set by the theme, approximated in 256 colors": its hex colors, on a
+//     256-color terminal.
+//   - "set by the theme; needs 256 colors, so default is used here": on a
+//     16-color terminal, where such a theme falls back to the built-in
+//     default (see theme.NewPalette).
+//
+// It describes the background in ShownMinDepth and ShownFullDepth, if set:
+// a theme can use the terminal's colors on one background and its own on
+// the other.
+func (t ThemeInfo) Colors(termDepth string) string {
+	minDepth, fullDepth := t.MinDepth, t.FullDepth
 	if t.ShownMinDepth != "" {
-		depth = t.ShownMinDepth
+		minDepth, fullDepth = t.ShownMinDepth, t.ShownFullDepth
 	}
-	if depth == "" || depth == "16" {
-		return "terminal", "uses your terminal's color scheme"
+	if minDepth == "" || minDepth == "16" {
+		return "from your terminal's color scheme"
 	}
-	return "exact", "needs 256 colors"
+	switch {
+	case termDepth == "16":
+		return "set by the theme; needs 256 colors, so default is used here"
+	case termDepth == "256" && fullDepth == "truecolor":
+		return "set by the theme, approximated in 256 colors"
+	default:
+		return "set by the theme, the same in any terminal"
+	}
 }
 
 // ThemeInfo describes a theme, or a file in the user themes dir that isn't
@@ -93,9 +110,11 @@ type ThemeInfo struct {
 	MinDepth string `json:"min_color_depth,omitempty"`
 
 	// ShownMinDepth, if set, is MinDepth for the background the theme is
-	// shown for. ColorKind uses it: a theme can use the terminal's colors on
-	// one background and its own on the other.
-	ShownMinDepth string `json:"-" yaml:"-"`
+	// shown for, and ShownFullDepth is FullDepth for it. Colors uses them: a
+	// theme can use the terminal's colors on one background and its own on
+	// the other.
+	ShownMinDepth  string `json:"-" yaml:"-"`
+	ShownFullDepth string `json:"-" yaml:"-"`
 
 	// FullDepth is the color depth that shows every color exactly ("16",
 	// "256" or "truecolor").

@@ -81,13 +81,6 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 	return nil
 }
 
-// colorsText describes the kind of colors a theme uses, such as "exact
-// (needs 256 colors)", with the note muted.
-func colorsText(pr *output.Printing, info output.ThemeInfo) string {
-	colors, note := info.ColorKind()
-	return colors + pr.Muted.Sprint(" ("+note+")")
-}
-
 // coverageText returns a theme's coverage for the ls table, such as
 // "separate". The usual cases are muted; a theme for one background stands
 // out.
@@ -198,7 +191,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		return nil
 	}
 	label("Dark/light", describeCoverage(pr, info.Coverage))
-	label("Colors", colorsText(pr, info))
+	label("Colors", info.Colors(term.Depth))
 	w.printTerminal(term)
 
 	if len(info.Problems) > 0 {

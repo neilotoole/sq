@@ -99,12 +99,13 @@ with `separate` dark and light colors. A theme with colors for one background on
 
 ## Color depth
 
-`default` and `contrast` use your terminal's 16 named colors (such as `blue`), so they follow your
-terminal's color scheme. The other themes set their own exact colors, whatever your terminal's
-color scheme, and need a terminal with 256 colors or more. On a 16-color terminal, they fall back
-to `default`. A truecolor terminal shows their exact colors; a 256-color one shows the
-nearest of its 256. If your terminal supports truecolor but `sq` doesn't detect it, set
-`COLORTERM=truecolor`.
+`default` and `contrast` use your terminal's 16 named colors (such as `blue`), so their colors come
+from your terminal's color scheme and match the rest of your terminal. The other themes' colors
+are set by the theme, the same in any terminal. Those themes need a terminal with 256 colors or
+more: a truecolor terminal shows their colors as they are, a 256-color one approximates them, and
+on a 16-color terminal they fall back to `default`. `sq config theme show` and the theme browser
+say which kind a theme is, and what your terminal does with it, on its `Colors` line. If your terminal supports truecolor but `sq`
+doesn't detect it, set `COLORTERM=truecolor`.
 
 Themes only change colors. Whether output is colored at all is unchanged: see
 [`--monochrome`, `NO_COLOR` and `FORCE_COLOR`](/docs/output#no_color-and-force_color).

@@ -353,8 +353,8 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		override = &bg
 	}
 	term, bg, depth := themeTerminal(ru, o, th, override)
-	shownMin, _ := theme.RequirementsFor(th, bg)
-	info.ShownMinDepth = shownMin.String()
+	shownMin, shownFull := theme.RequirementsFor(th, bg)
+	info.ShownMinDepth, info.ShownFullDepth = shownMin.String(), shownFull.String()
 
 	palette := theme.NewPalette(th, bg, depth)
 	colored := !ru.Writers.PrOut.IsMonochrome()

@@ -364,11 +364,10 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 
 	_, bg, depth := themeTerminal(ru, o, th, nil)
 	palette := theme.NewPalette(th, bg, depth)
-	shownMin, _ := theme.RequirementsFor(th, bg)
-	info.ShownMinDepth = shownMin.String()
+	shownMin, shownFull := theme.RequirementsFor(th, bg)
+	info.ShownMinDepth, info.ShownFullDepth = shownMin.String(), shownFull.String()
 	label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
-	kind, note := info.ColorKind()
-	label("Colors", value(kind+" ("+note+")"))
+	label("Colors", value(info.Colors(depth.String())))
 	if info.URL != "" {
 		// A link, so no underline, even if the location style has one:
 		// terminals underline links on hover. The URL is from the theme
@@ -384,9 +383,6 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 	if bg != termBg {
 		lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
 			" colors: it has none for "+termBg.String()+" backgrounds."))
-	}
-	if fb := palette.Fallback(); fb != "" {
-		lines = append(lines, pr.Warning.Sprint(fb))
 	}
 	return lines, palette
 }

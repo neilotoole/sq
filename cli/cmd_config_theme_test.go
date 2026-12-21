@@ -502,9 +502,11 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 	writeUserTheme(t, tr, "mixed",
 		"dark:\n  styles:\n    header: { fg: blue }\nlight:\n  styles:\n    header: { fg: \"#123456\" }\n")
 
+	// A truecolor terminal, so that the hex colors are shown as they are.
+	t.Setenv("COLORTERM", "truecolor")
 	for bg, want := range map[string]string{
-		"dark":  "Colors:       terminal (uses your terminal's color scheme)\n",
-		"light": "Colors:       exact (needs 256 colors)\n",
+		"dark":  "Colors:       from your terminal's color scheme\n",
+		"light": "Colors:       set by the theme, the same in any terminal\n",
 	} {
 		tr = testrun.New(ctx, t, tr).Hush()
 		require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--background", bg))
@@ -525,7 +527,7 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
 			for i, it := range cfg.Items {
 				if it.Name == "mixed" {
-					require.Contains(t, string(colorz.Strip([]byte(cfg.Preview(i, 80)))), "terminal (uses")
+					require.Contains(t, string(colorz.Strip([]byte(cfg.Preview(i, 80)))), "from your terminal's color scheme")
 				}
 			}
 			return "", nil
@@ -604,6 +606,15 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 				require.Equal(t, want, row(i), it.Name)
 			}
 			require.Len(t, theme.NewLoader("").Names(), builtins)
+			// The test's terminal has 16 colors: a hex theme's Colors line
+			// says it falls back, with no separate warning.
+			for i, it := range cfg.Items {
+				if it.Name == "nord" {
+					details := ansi.Strip(cfg.Preview(i, 80))
+					require.Contains(t, details, "set by the theme; needs 256 colors, so default is used here")
+					require.NotContains(t, details, "the terminal reports 16")
+				}
+			}
 			// A user theme's details aren't padded: the line above the two
 			// blank lines before EXAMPLES is a detail, not padding.
 			require.NotEqual(t, -1, user)

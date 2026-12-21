@@ -40,8 +40,8 @@ Description:  Bold underlined headers, italic nulls.
 Source:       /home/alice/.config/sq/themes/personal.yml
 Extends:      nord → default
 Dark/light:   colors for dark backgrounds only
-Colors:       exact (needs 256 colors)
-Terminal:     dark background (the theme has colors for one background only), 16 colors
+Colors:       set by the theme, the same in any terminal
+Terminal:     dark background (the theme has colors for one background only), truecolor
 
 ELEMENT            FROM             STYLE
 header                              fg:#ebcb8b attrs:bold,underline
