@@ -37,11 +37,6 @@ var (
 	// dbxWorkspaceIDRe matches a workspace ID, the value of the ?o= routing
 	// key.
 	dbxWorkspaceIDRe = regexp.MustCompile(`^[0-9]+$`)
-
-	// dbxDecodedOSuffixRe matches the "?o=<workspace-id>" routing suffix at
-	// the end of a decoded path segment. The key is only a lowercase "o",
-	// the only form the driver reads as the workspace ID.
-	dbxDecodedOSuffixRe = regexp.MustCompile(`\?o=[0-9]+$`)
 )
 
 // errDBXOnlyPAT is the message of the error for a JDBC URL with an AuthMech
@@ -413,16 +408,31 @@ func hasPrefixFold(s, prefix string) bool {
 	return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
 }
 
-// shortDatabricks returns the short form of a parsed databricks:// location:
-// the host, with the port unless it's the default 443; the compute ID, which is
-// the last non-empty segment of the HTTP path (the warehouse ID, or the cluster
-// ID); then the catalog and schema parameters, whichever are set, as a query
-// string. The user is shown only if it isn't the PAT user "token". Other query
-// parameters aren't shown, and neither is the workspace ID (a "?o=<id>" suffix
-// or cluster path segment), which is routing detail. The compute ID is
-// path-escaped and the values are query-escaped, so a "/", "?" or control
-// character in the compute ID, or a reserved or control character in a value,
-// can't move a boundary or split the line.
+// dbxCloudDomains are the domains of Databricks workspace hosts on AWS, GCP
+// and Azure. shortDatabricks drops them, leaving the workspace name, such as
+// "dbc-1a2b3c4d-5e6f" or "adb-1234567890123456.7".
+var dbxCloudDomains = []string{
+	".cloud.databricks.com",
+	".gcp.databricks.com",
+	".azuredatabricks.net",
+}
+
+// shortDatabricks returns the short form of a parsed databricks:// location,
+// "[user@]workspace[:port][/catalog[.schema]]":
+//
+//   - The user is shown only if it isn't the PAT user "token".
+//   - The workspace is the host, less a known cloud domain (dbxCloudDomains).
+//     Any other host is shown whole.
+//   - The port is shown only if it isn't the default 443.
+//   - The catalog and schema follow a "/", joined by ".". A schema with no
+//     catalog is shown as "/?schema=<schema>".
+//
+// The HTTP path (the warehouse or cluster ID and the workspace ID) and other
+// query parameters aren't shown: like a Postgres port, they say how sq
+// connects, not which data the source holds. "sq ls -v" shows the full
+// location. The catalog and schema are escaped (see dbxEscapeName), so a
+// reserved or control character in either can't move a boundary or split the
+// line.
 func shortDatabricks(u *url.URL) string {
 	sb := strings.Builder{}
 	if u.User != nil {
@@ -432,47 +442,54 @@ func shortDatabricks(u *url.URL) string {
 		}
 	}
 
-	if u.Port() == dbxDefaultPort {
-		// Trim the port from u.Host rather than use u.Hostname, which
-		// drops the brackets of an IPv6 address.
-		sb.WriteString(strings.TrimSuffix(u.Host, ":"+dbxDefaultPort))
-	} else {
-		sb.WriteString(u.Host)
+	// Trim the port from u.Host rather than use u.Hostname, which drops the
+	// brackets of an IPv6 address.
+	host, port := u.Host, u.Port()
+	if port != "" {
+		host = strings.TrimSuffix(host, ":"+port)
 	}
-
-	// Split the escaped path, so that an encoded "/" inside a segment doesn't
-	// move a segment boundary, then decode each segment. Strip the
-	// workspace-ID suffix from the last segment before dropping empty ones:
-	// sq stores ".../<id>/?o=<wsid>" as ".../<id>/%3Fo%3D<wsid>", and the
-	// driver decodes any other encoding of "?o=" to the same routing suffix.
-	segs := strings.Split(u.EscapedPath(), "/")
-	for i, seg := range segs {
-		if dec, err := url.PathUnescape(seg); err == nil {
-			segs[i] = dec
+	for _, domain := range dbxCloudDomains {
+		if len(host) > len(domain) && hasSuffixFold(host, domain) {
+			host = host[:len(host)-len(domain)]
+			break
 		}
 	}
-	segs[len(segs)-1] = dbxDecodedOSuffixRe.ReplaceAllString(segs[len(segs)-1], "")
-	for len(segs) > 0 && segs[len(segs)-1] == "" {
-		segs = segs[:len(segs)-1]
-	}
-	if len(segs) > 0 {
-		sb.WriteString("/")
-		sb.WriteString(url.PathEscape(segs[len(segs)-1]))
+	sb.WriteString(host)
+	if port != "" && port != dbxDefaultPort {
+		sb.WriteString(":")
+		sb.WriteString(port)
 	}
 
-	sep := "?"
 	q := dbxQuery(u.RawQuery)
-	for _, key := range []string{"catalog", "schema"} {
-		if v := q[key]; v != "" {
-			sb.WriteString(sep)
-			sb.WriteString(key)
-			sb.WriteString("=")
-			sb.WriteString(url.QueryEscape(v))
-			sep = "&"
+	catalog, schema := q["catalog"], q["schema"]
+	switch {
+	case catalog != "":
+		sb.WriteString("/")
+		sb.WriteString(dbxEscapeName(catalog))
+		if schema != "" {
+			sb.WriteString(".")
+			sb.WriteString(dbxEscapeName(schema))
 		}
+	case schema != "":
+		sb.WriteString("/?schema=")
+		sb.WriteString(url.QueryEscape(schema))
 	}
 
 	return sb.String()
+}
+
+// dbxEscapeName escapes a catalog or schema name for shortDatabricks: every
+// byte other than a letter, digit, "-", "_" or "~" is percent-encoded. A "."
+// is encoded too, so it can't be mistaken for the catalog.schema separator.
+func dbxEscapeName(name string) string {
+	s := url.QueryEscape(name)
+	s = strings.ReplaceAll(s, "+", "%20")
+	return strings.ReplaceAll(s, ".", "%2E")
+}
+
+// hasSuffixFold is strings.HasSuffix, ignoring case.
+func hasSuffixFold(s, suffix string) bool {
+	return len(s) >= len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix)
 }
 
 // dbxQuery returns the first value of each key in rawQuery. Like the
