@@ -1,7 +1,7 @@
 {
   "name": "sq",
-  "version": "1.2.7",
-  "description": "Agent skill for the sq CLI: SLQ and native SQL, sources and handles, output formats, inspect/diff/tbl, and per-driver notes for databases and file formats.",
+  "version": "1.2.8",
+  "description": "Agent skill for the sq CLI: SLQ and native SQL, sources and handles, output formats, JSON Schemas, inspect/diff/tbl, and per-driver notes for databases and file formats.",
   "author": {
     "name": "Todd Papaioannou",
     "email": "drluckyspin@gmail.com",
@@ -9,5 +9,6 @@
   },
   "homepage": "https://sq.io",
   "repository": "https://github.com/neilotoole/sq",
-  "license": "MIT"
+  "license": "MIT",
+  "keywords": ["sq", "sql", "data", "cli", "slq"]
 }
