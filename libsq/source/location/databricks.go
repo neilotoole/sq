@@ -93,15 +93,14 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	}
 
 	// Swap each placeholder for a digit-only sentinel, which is valid in
-	// every URL position, and swap them back afterwards. If swapSentinels
-	// refuses the input, as for a placeholder after a partial percent
-	// escape, the placeholders stay as they are: the input is then likely
-	// to be invalid, and a result that changed it is refused below.
-	s, sentinels, placeholders := input, []string(nil), []string(nil)
-	hasRefs := refsErr == nil && len(refs) > 0
-	if hasRefs {
+	// every URL position, and swap them back afterwards. If that fails,
+	// which is astronomically unlikely, the placeholders stay as they are,
+	// and an input with one is likely to be invalid.
+	s, sentinels, placeholders, prefixes := input, []string(nil), []string(nil), []string(nil)
+	if refsErr == nil && len(refs) > 0 {
 		if swapped, picked, phs, swapOK := swapSentinels(input, refs); swapOK {
 			s, sentinels, placeholders = swapped, picked, phs
+			prefixes = partialEscapePrefixes(swapped, picked)
 		}
 	}
 
@@ -116,17 +115,10 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 		return "", false, nil
 	}
 
-	switch {
-	case sentinels != nil:
-		// A changed sentinel can't be restored, and the canonical form
-		// would hold its digits in place of the placeholder.
-		var restored bool
-		if loc, restored = restoreSentinels(loc, sentinels, placeholders); !restored {
-			return "", false, errz.New("databricks: invalid location")
-		}
-	case hasRefs && loc != input:
-		// The placeholders were classified as literal text, which can
-		// escape them, so the canonical form would lose them.
+	// A placeholder after a partial percent escape can't be restored if
+	// classifying decoded the escape (see restoreSentinels). The canonical
+	// form would then hold the sentinel's digits, or lose the escape.
+	if loc, ok = restoreSentinels(loc, sentinels, placeholders, prefixes); !ok {
 		return "", false, errz.New("databricks: invalid location")
 	}
 	return loc, true, nil

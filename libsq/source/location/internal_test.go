@@ -673,10 +673,11 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 
 // TestPlaceholders_PartialEscape verifies that a placeholder right after a
 // partial percent escape, a "%" with zero or one hex digit, is never shown
-// or stored as sentinel digits (gh2095). Where formatting decodes the
-// escape together with the sentinel's first digits, display falls back to
-// the location as typed, and ClassifyDatabricks returns an error. Where it
-// doesn't decode, the placeholder survives as before.
+// or stored as sentinel digits, or without its escape (gh2095). Where
+// formatting decodes the escape together with the sentinel's first digits,
+// display falls back to formatting without preserving placeholders, and
+// ClassifyDatabricks returns an error. Where it doesn't decode, the
+// placeholder survives as before.
 func TestPlaceholders_PartialEscape(t *testing.T) {
 	const dbxHost = "ws.cloud.databricks.com"
 
@@ -690,6 +691,8 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		{Short, "postgres://u:${env:P}@h/db%4${env:X}", "postgres://u:xxxxx@h/db%4${env:X}"},
 		{Short, "postgres://u:${env:P}@h/db%${env:X}", "postgres://u:xxxxx@h/db%${env:X}"},
 		{Short, "sqlserver://u:${env:P}@h?database=%4${env:X}", "sqlserver://u:xxxxx@h?database=%4${env:X}"},
+		{Short, "postgres://u:${env:P}@h/db%3${env:X}", "postgres://u:xxxxx@h/db%3${env:X}"},
+		{Short, "sqlserver://u:${env:P}@h?database=%3${env:X}", "sqlserver://u:xxxxx@h?database=%3${env:X}"},
 		{Short, "postgres://u:%2${env:P}@h/db", "u@h/db"},
 		{Short, "databricks://token:${env:P}@" + dbxHost + "/sql/1.0/warehouses/abc?catalog=%2${env:X}", "ws/%2${env:X}"},
 
@@ -719,7 +722,7 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
 			got := tc.fn(tc.loc)
 			require.Equal(t, tc.want, got)
-			require.NotRegexp(t, `\d{14}9999`, strings.ReplaceAll(got, "999%39", ""), "no sentinel digits")
+			require.NotRegexp(t, `\d{10}9999`, strings.ReplaceAll(got, "999%39", ""), "no sentinel digits")
 		})
 	}
 
@@ -731,6 +734,11 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		// The classifier decodes the userinfo, so the PAT would be stored
 		// as "I" and sentinel digits.
 		{loc: "databricks://token:%4${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc", wantErr: true},
+		{
+			// "%3" and "9" decode to "9", which rebuilds the sentinel, so
+			// the PAT would be stored without its "%3".
+			loc: "databricks://token:%3${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc", wantErr: true,
+		},
 		{
 			// It escapes ")" again as "%29", so the sentinel survives.
 			loc:  "databricks://token:%2${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc",
@@ -770,58 +778,66 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 	}
 }
 
-// TestClassifyDatabricks_SaltSearchFails verifies that when the salt search
-// fails, ClassifyDatabricks refuses an unswapped result that changed the
-// input, here a JDBC location whose PWD placeholder would be escaped.
-func TestClassifyDatabricks_SaltSearchFails(t *testing.T) {
-	remnants := make([]string, maxSaltAttempts)
-	for salt := range remnants {
-		remnants[salt] = sentinelRemnant(fmt.Sprintf("9999%03d%07d9999", salt, 0))
-	}
-	loc := "jdbc:databricks://ws.cloud.databricks.com:443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=${env:P}" +
-		";ConnCatalog=" + strings.Join(remnants, "-")
+// TestPlaceholders_EscapedDigitsNoPartialEscape verifies that a location
+// with no partial escape before a placeholder formats as it did before the
+// partial escape check, even when an escape the formatter adds supplies
+// digits next to a run of zeros and nines like a sentinel's.
+func TestPlaceholders_EscapedDigitsNoPartialEscape(t *testing.T) {
+	const dbxHost = "ws.cloud.databricks.com"
 
-	refs, err := secret.ExtractRefs(loc)
+	got, ok, err := ClassifyDatabricks("jdbc:databricks://"+dbxHost+
+		":443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=${env:P};ConnCatalog=a@0000000009999", false)
 	require.NoError(t, err)
-	_, _, _, ok := swapSentinels(loc, refs)
-	require.False(t, ok, "the salt search must fail")
+	require.True(t, ok)
+	require.Equal(t, "databricks://token:${env:P}@"+dbxHost+":443/sql/1.0/warehouses/abc?catalog=a%400000000009999", got)
 
-	for _, strict := range []bool{false, true} {
-		got, ok, err := ClassifyDatabricks(loc, strict)
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "invalid location")
-		require.False(t, ok)
-		require.Empty(t, got)
-	}
+	got, ok, err = ClassifyDatabricks("databricks://token:${env:P}@"+dbxHost+
+		"/sql/1.0/warehouses/abc 0000000009999", false)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "databricks://token:${env:P}@"+dbxHost+":443/sql/1.0/warehouses/abc%200000000009999", got)
+
+	require.Equal(t, "postgres://u:xxxxx@h/${env:DB}/a%200000000009999",
+		Redact("postgres://u:pw@h/${env:DB}/a 0000000009999"))
 }
 
 // TestRestoreSentinels checks that restoreSentinels restores kept
-// sentinels, skips dropped ones, and fails on a sentinel's remnant.
+// sentinels, skips dropped ones, and fails for a sentinel with a partial
+// escape prefix that wasn't kept right after its prefix.
 func TestRestoreSentinels(t *testing.T) {
 	sentinels := []string{"999900000000009999", "999900000000019999"}
 	placeholders := []string{"${env:A}", "${env:B}"}
+	noPrefixes := []string{"", ""}
 
-	got, ok := restoreSentinels("x/999900000000019999", sentinels, placeholders)
+	got, ok := restoreSentinels("x/999900000000019999", sentinels, placeholders, noPrefixes)
 	require.True(t, ok)
 	require.Equal(t, "x/${env:B}", got)
 
-	// "%2" decoded with the first digit of the second sentinel.
-	_, ok = restoreSentinels("x/)99900000000019999", sentinels, placeholders)
+	prefixed := []string{"", "%2"}
+	got, ok = restoreSentinels("x/%2999900000000019999", sentinels, placeholders, prefixed)
+	require.True(t, ok, "kept after its prefix")
+	require.Equal(t, "x/%2${env:B}", got)
+
+	got, ok = restoreSentinels("x/%252999900000000019999", sentinels, placeholders, prefixed)
+	require.True(t, ok, "kept after its prefix with the %% escaped")
+	require.Equal(t, "x/%252${env:B}", got)
+
+	got, ok = restoreSentinels("x/y", sentinels, placeholders, prefixed)
+	require.True(t, ok, "dropped without a trace")
+	require.Equal(t, "x/y", got)
+
+	// "%2" decoded with the sentinel's first digit.
+	_, ok = restoreSentinels("x/)99900000000019999", sentinels, placeholders, prefixed)
 	require.False(t, ok)
 
-	// A copy of the first sentinel, spelled by literal digits and the
-	// start of the second, was restored in place of the second's digits.
-	_, ok = restoreSentinels("x/99990000000000999900000000019999", sentinels, placeholders)
+	// "%3" decoded with the sentinel's first digit rebuilds the sentinel,
+	// but the prefix is gone.
+	_, ok = restoreSentinels("x/999900000000019999", sentinels, placeholders, []string{"", "%3"})
 	require.False(t, ok)
-}
 
-// TestPlaceholders_LiteralRemnant verifies that a literal copy of a
-// sentinel's remnant (see sentinelRemnant) makes the salt search move on,
-// rather than making restoreSentinels see a changed sentinel and fall back.
-func TestPlaceholders_LiteralRemnant(t *testing.T) {
-	const loc = "postgres://u:${env:P}@h/db?n=00000000009999"
-	require.Equal(t, loc, StripSecrets(loc))
-	require.Equal(t, "postgres://u:xxxxx@h/db?n=00000000009999", Redact(loc))
+	// A copy of the sentinel elsewhere, not after the prefix.
+	_, ok = restoreSentinels("x/999900000000009999", sentinels, placeholders, []string{"%", ""})
+	require.False(t, ok)
 }
 
 // TestSwapSentinels checks that swapSentinels moves past a salt whose
