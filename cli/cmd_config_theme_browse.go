@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -261,7 +260,8 @@ func noUserThemesBody(pr *output.Printing, dir string) string {
 		key(fmt.Sprintf("%-11s", "How to:")) + "  " + link,
 		"",
 		"",
-		key("For example, " + filepath.Join(dir, "personal.yml") + ":"),
+		// The directory is on the line above, so the file name is enough.
+		key("For example, personal.yml:"),
 		"",
 	}
 	example := string(yamlw.Colorize(pr, []byte(ownThemeExample)))

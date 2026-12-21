@@ -715,3 +715,53 @@ func TestModel_userGroupStyles(t *testing.T) {
 	require.Contains(t, v, Restyle(cfg.Pr, cfg.Pr.Muted, colorz.AttrBold, 0)("user"))
 	require.Contains(t, v, cfg.Pr.Hint.Sprint("none yet"))
 }
+
+// TestModel_paneFitsAt80 checks that at 80 columns, with the built-in
+// theme names in the list, a 56-column line in the "none yet" pane shows in
+// full. The cli package's TestNoUserThemes keeps that pane's lines within 56
+// columns.
+func TestModel_paneFitsAt80(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	var items []Item
+	for _, name := range []string{
+		"default", "catppuccin", "contrast", "darcula", "github",
+		"gruvbox", "nord", "solarized", "tokyonight",
+	} {
+		items = append(items, Item{Name: name})
+	}
+	line := strings.Repeat("x", 55) + "y"
+	cfg := Config{
+		Items: items, Pr: pr, Preview: func(int) string { return "preview" },
+		NoUserThemes:     Item{Name: "none yet", Title: "Your own themes"},
+		NoUserThemesBody: line,
+	}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 38})
+	send(m, "G")
+	require.Contains(t, m.content(), line)
+}
+
+// TestModel_reloadErrorShown checks that a failed reload is reported at 80
+// columns, cut short if need be, though the terminal status doesn't fit.
+func TestModel_reloadErrorShown(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Reload = func() ([]Item, func(int) string, error) {
+		return nil, nil, errors.New("open /home/alice/.config/sq/themes: permission denied")
+	}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 14})
+	require.NotContains(t, m.content(), "Terminal:", "the status doesn't fit at 80 columns")
+
+	send(m, "r")
+	help := lastLine(m.content())
+	require.Contains(t, help, "r reload themes   q quit")
+	require.Contains(t, help, "reload: open")
+	require.True(t, strings.HasSuffix(help, "…"), "the notice is cut short: %q", help)
+	require.LessOrEqual(t, ansi.StringWidth(help), 80-rightMargin)
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return lines[len(lines)-1]
+}

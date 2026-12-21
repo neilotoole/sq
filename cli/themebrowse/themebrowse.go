@@ -265,6 +265,10 @@ const (
 	// rightMargin is the number of columns kept empty at the right edge, so
 	// that wrapped and cut lines don't touch it.
 	rightMargin = 2
+
+	// minNoticeGap is the fewest columns between the help line's keys and a
+	// reload's notice.
+	minNoticeGap = 3
 )
 
 // content returns the screen content: a blank row, the headers, a blank
@@ -548,14 +552,21 @@ func (m *model) helpLine() string {
 		h := b.Help()
 		sb.WriteString(h.Key + pr.Muted.Sprint(" "+h.Desc))
 	}
-	// The status, or a reload's notice, is right-aligned at the margin, if
-	// it fits with a few columns to spare: the keys matter more.
-	status := pr.Muted.Sprint(m.cfg.Status)
+	// A reload's notice is right-aligned at the margin, cut short if need
+	// be, so that a failed reload doesn't look like nothing happened.
+	// Otherwise the status is, if it fits with a few columns to spare: the
+	// keys matter more.
+	used := ansi.StringWidth(sb.String())
 	if m.notice != "" {
-		status = m.notice
+		if avail := m.width - rightMargin - used - minNoticeGap; avail > 0 {
+			notice := ansi.Truncate(m.notice, avail, "…")
+			sb.WriteString(strings.Repeat(" ", m.width-rightMargin-used-ansi.StringWidth(notice)) + notice)
+		}
+		return sb.String()
 	}
-	if status != "" {
-		space := m.width - rightMargin - ansi.StringWidth(sb.String()) - ansi.StringWidth(status)
+	status := pr.Muted.Sprint(m.cfg.Status)
+	if m.cfg.Status != "" {
+		space := m.width - rightMargin - used - ansi.StringWidth(status)
 		if space >= 4 {
 			sb.WriteString(strings.Repeat(" ", space) + status)
 		}

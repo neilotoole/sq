@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
@@ -52,8 +53,17 @@ func TestNoUserThemes(t *testing.T) {
 
 		plain := ansi.Strip(body)
 		require.Contains(t, plain, "How to:      "+ownThemeText)
-		require.Contains(t, plain, "For example, ~/.config/sq/themes/personal.yml:")
-		require.Contains(t, plain, "  title: Personal\n")
+		require.Contains(t, plain, "Directory:   ~/.config/sq/themes\n")
+		require.Contains(t, plain, "For example, personal.yml:")
+		// The whole example is shown, indented.
+		for _, line := range strings.Split(strings.TrimRight(ownThemeExample, "\n"), "\n") {
+			require.Contains(t, plain, "\n  "+line, "example line %q", line)
+		}
+		// No line is wider than the theme browser shows in full at 80
+		// columns (TestModel_paneFitsAt80 in package themebrowse).
+		for _, line := range strings.Split(plain, "\n") {
+			require.LessOrEqual(t, ansi.StringWidth(line), 56, "line %q", line)
+		}
 		require.Contains(t, ansi.Strip(item.Description), "press r to see it here")
 
 		if color {
