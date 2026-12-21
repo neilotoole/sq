@@ -27,6 +27,25 @@ to detect the header.`,
 	options.TagIngestMutate,
 )
 
+// HeaderDetectKind returns the kind that header row detection compares in
+// place of k. CSV and XLSX detect a header row by comparing the column kinds
+// of the first row with those of the rows below it. Some kinds differ from
+// others without the first row being a header: kind.UUID counts as kind.Text,
+// and kind.Int and kind.Decimal count as kind.Float. Otherwise a headerless
+// first row holding a UUID over free text, or a whole number over decimals,
+// would be taken for a header and lost. Every other kind is returned as is.
+// The result is for comparison only; it is not a column's ingest kind.
+func HeaderDetectKind(k kind.Kind) kind.Kind {
+	switch k { //nolint:exhaustive
+	case kind.UUID:
+		return kind.Text
+	case kind.Int, kind.Decimal:
+		return kind.Float
+	default:
+		return k
+	}
+}
+
 // OptIngestCache specifies whether ingested data is cached or not.
 var OptIngestCache = options.NewBool(
 	"ingest.cache",

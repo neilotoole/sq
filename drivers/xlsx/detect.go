@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -139,11 +140,8 @@ func hasXLSXEntry(buf []byte) bool {
 
 // detectHeaderRow reports whether the first sample row of sheet is a
 // header row. It compares the column kinds of all the sample rows with the
-// column kinds of the sample rows after the first. It counts kind.UUID as
-// kind.Text and numeric kinds (kind.Int, kind.Float, kind.Decimal) as the
-// same kind, as the CSV driver does, so that a headerless sheet whose first
-// row mixes text and UUIDs or mixes whole numbers, decimals, and scientific
-// notation with later rows doesn't look like it has a header.
+// column kinds of the sample rows after the first, with each kind mapped by
+// driver.HeaderDetectKind, as the CSV driver does.
 func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err error) {
 	if len(sheet.sampleRows) < 2 {
 		// If zero records, obviously no header row.
@@ -160,8 +158,12 @@ func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err er
 	if err != nil {
 		return false, err
 	}
-	normalizeHeaderKinds(kinds1)
-	normalizeHeaderKinds(kinds2)
+	for i := range kinds1 {
+		kinds1[i] = driver.HeaderDetectKind(kinds1[i])
+	}
+	for i := range kinds2 {
+		kinds2[i] = driver.HeaderDetectKind(kinds2[i])
+	}
 
 	if len(kinds1) == len(kinds2) {
 		return !slices.Equal(kinds1, kinds2), nil
@@ -176,20 +178,6 @@ func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err er
 	kinds2 = kinds2[:length]
 
 	return !slices.Equal(kinds1, kinds2), nil
-}
-
-// normalizeHeaderKinds normalizes column kinds for header detection.
-// It maps kind.UUID to kind.Text and numeric kinds (kind.Int, kind.Decimal)
-// to kind.Float, matching the CSV driver.
-func normalizeHeaderKinds(kinds []kind.Kind) {
-	for i := range kinds {
-		switch kinds[i] { //nolint:exhaustive
-		case kind.UUID:
-			kinds[i] = kind.Text
-		case kind.Int, kind.Decimal:
-			kinds[i] = kind.Float
-		}
-	}
 }
 
 // detectSheetColumnKinds calculates the lowest-common-denominator kind
