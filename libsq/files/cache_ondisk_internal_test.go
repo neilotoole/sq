@@ -647,3 +647,75 @@ func TestFilesize_downloadNotCached(t *testing.T) {
 	require.Equal(t, 2, *stats)
 	require.NoFileExists(t, dlFile)
 }
+
+// TestWriteIngestChecksum_downloadReads verifies that the ingest cache
+// checksum of a remote source is that of the download its readers read, and
+// that it isn't written unless they read a single download, in src's
+// download file (#1774).
+func TestWriteIngestChecksum_downloadReads(t *testing.T) {
+	testCases := []struct {
+		name string
+		// reads returns the downloads read, given src's download file.
+		reads func(dlFile string) []downloadRead
+		want  checksum.Checksum
+	}{
+		{
+			name:  "none",
+			reads: func(string) []downloadRead { return nil },
+		},
+		{
+			name: "one",
+			reads: func(dlFile string) []downloadRead {
+				return []downloadRead{{path: dlFile, sum: "aaaa"}}
+			},
+			want: "aaaa",
+		},
+		{
+			name: "same_twice",
+			reads: func(dlFile string) []downloadRead {
+				return []downloadRead{{path: dlFile, sum: "aaaa"}, {path: dlFile, sum: "aaaa"}}
+			},
+			want: "aaaa",
+		},
+		{
+			name: "two_different",
+			reads: func(dlFile string) []downloadRead {
+				return []downloadRead{{path: dlFile, sum: "aaaa"}, {path: dlFile, sum: "bbbb"}}
+			},
+		},
+		{
+			name: "other_file",
+			reads: func(dlFile string) []downloadRead {
+				return []downloadRead{{path: dlFile + ".other", sum: "aaaa"}}
+			},
+		},
+		{
+			name: "uncached_stream",
+			reads: func(string) []downloadRead {
+				return []downloadRead{{stream: newFilledStream(t, streamBody)}}
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs, src, dlFile := newOnDiskCache(t)
+			ctx := lg.NewContext(context.Background(), lgt.New(t))
+			_, _, checksums, err := fs.CachePaths(src)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(checksums))
+
+			fs.downloadReads[src.Handle] = tc.reads(dlFile)
+			require.NoError(t, fs.WriteIngestChecksum(ctx, src, nil))
+			require.Empty(t, fs.downloadReads[src.Handle], "the record is consumed")
+
+			if tc.want == "" {
+				require.NoFileExists(t, checksums)
+				return
+			}
+			sums, err := checksum.ReadFile(checksums)
+			require.NoError(t, err)
+			require.Equal(t, map[string]checksum.Checksum{dlFile: tc.want}, sums)
+		})
+	}
+}
