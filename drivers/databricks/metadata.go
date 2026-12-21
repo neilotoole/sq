@@ -49,7 +49,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 
 	// Check the schema while loading the properties, to save a round trip.
 	g, gCtx := errgroup.WithContext(ctx)
-	g.Go(func() error { return checkSchemaExists(gCtx, db, sess.schema) })
+	g.Go(func() error { return checkSchemaExists(gCtx, db, sess.catalog, sess.schema) })
 	g.Go(func() (err error) {
 		md.DBProperties, err = getDBProperties(gCtx, db)
 		return err
@@ -98,16 +98,19 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 }
 
 // checkSchemaExists returns a driver.NotExistError if schema schma doesn't
-// exist in the current catalog. A session opens even if its location's schema
-// doesn't exist, and information_schema then reports the schema as empty, so
-// source inspect checks it. DESCRIBE SCHEMA, unlike information_schema, also
-// works in hive_metastore.
-func checkSchemaExists(ctx context.Context, db sqlz.DB, schma string) error {
+// exist in catalog. A session opens even if its location's schema doesn't
+// exist, and information_schema then reports the schema as empty, so source
+// inspect checks it.
+func checkSchemaExists(ctx context.Context, db sqlz.DB, catalog, schma string) error {
 	if schma == "" {
 		return nil
 	}
-	_, err := queryPairs(ctx, db, "DESCRIBE SCHEMA "+stringz.BacktickQuote(schma))
-	if errz.Has[*driver.NotExistError](err) {
+	name := stringz.BacktickQuote(schma)
+	if catalog != "" {
+		name = stringz.BacktickQuote(catalog) + "." + name
+	}
+	_, err := queryPairs(ctx, db, "DESCRIBE SCHEMA "+name)
+	if hasSQLState(err, sqlStateSchemaNotFound) {
 		return driver.NewNotExistError(errz.Errorf("schema {%s} doesn't exist or not referenceable", schma), "")
 	}
 	return err

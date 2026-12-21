@@ -90,22 +90,6 @@ func TestLive_InspectFKComposite(t *testing.T) {
 }
 
 // TestLive_DBProperties checks that the DB properties are the allowlisted
-// TestLive_InspectMissingSchema checks that source inspect of a location
-// whose schema doesn't exist fails with a not-exist error, as --src.schema
-// does, rather than reporting an empty schema. The session opens, and pings,
-// even though the schema doesn't exist.
-func TestLive_InspectMissingSchema(t *testing.T) {
-	const missing = "sq_no_such_schema_gh1853"
-	tr, _ := newLiveRunParams(t, testContext(t), url.Values{"schema": {missing}})
-	require.NoError(t, dbxfixture.Redact(tr.Exec("ping", sakila.DBX)))
-
-	tr.Reset()
-	err := tr.Exec("inspect", sakila.DBX, "--json")
-	require.Error(t, err)
-	require.True(t, errz.Has[*driver.NotExistError](err), "%v", dbxfixture.Redact(err))
-	require.Contains(t, dbxfixture.Redact(err).Error(), "schema {"+missing+"} doesn't exist or not referenceable")
-}
-
 // session settings, plus the version.
 func TestLive_DBProperties(t *testing.T) {
 	tr := newLiveRun(t)
@@ -122,6 +106,22 @@ func TestLive_DBProperties(t *testing.T) {
 	require.NotEmpty(t, props["version"])
 	require.NotEmpty(t, props["timezone"])
 	require.NotEmpty(t, props["ansi_mode"])
+}
+
+// TestLive_InspectMissingSchema checks that source inspect of a location
+// whose schema doesn't exist fails with a not-exist error, as --src.schema
+// does, rather than reporting an empty schema. The session opens, and pings,
+// even though the schema doesn't exist.
+func TestLive_InspectMissingSchema(t *testing.T) {
+	const missing = "sq_no_such_schema_gh1853"
+	tr, _ := newLiveRunParams(t, testContext(t), url.Values{"schema": {missing}})
+	require.NoError(t, dbxfixture.Redact(tr.Exec("ping", sakila.DBX)))
+
+	tr.Reset()
+	err := tr.Exec("inspect", sakila.DBX, "--json")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "%v", dbxfixture.Redact(err))
+	require.Contains(t, dbxfixture.Redact(err).Error(), "schema {"+missing+"} doesn't exist or not referenceable")
 }
 
 // TestLive_ListSchemasHive checks that ListSchemas works on hive_metastore,
