@@ -444,8 +444,8 @@ The gaps that table papers over:
    `libsq/core/kind/widen.go`; and the ingest munging of document drivers, such as
    `configureEmptyKeepMunge` in `drivers/csv/ingest.go` and `mungeColVal` in
    `drivers/json/ingest.go`.
-5. **Header row detection**: CSV and XLSX compare the kinds of the first row with those of the
-   rest, after mapping each kind with `driver.HeaderDetectKind` in `libsq/driver/ingest.go`. It
+5. **Header row detection**: CSV and XLSX compare column kinds detected with and without the first
+   row, after mapping each kind with `driver.HeaderDetectKind` in `libsq/driver/ingest.go`. It
    counts `UUID` as `Text`, and `Int` and `Decimal` as `Float`. A new kind that free text or another
    kind's values can be mistaken for may need a mapping there.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
