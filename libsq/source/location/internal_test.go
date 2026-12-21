@@ -550,6 +550,97 @@ func TestPickSentinels(t *testing.T) {
 	}
 }
 
+// TestPlaceholders_AdjacentDigitsFormSentinel checks that a placeholder
+// stays in place when literal digits next to another placeholder spell its
+// sentinel: "99990000000000" before the second sentinel spells the first,
+// for salt 0. The first placeholder is the password, or the warehouse ID in
+// the Databricks short form, which formatting drops, so restoring by first
+// match used to put it in place of the digits (#2085). A percent-encoded copy
+// of the digits does the same once decoded.
+func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
+	const digits = "99990000000000"
+	const escaped = "%39%39%39%390000000000"
+
+	testCases := []struct {
+		name string
+		got  func() string
+		want string
+	}{
+		{
+			name: "short_postgres",
+			got:  func() string { return Short("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "short_sqlserver",
+			got:  func() string { return Short("sqlserver://u:${env:P}@h?database=" + digits + "${env:DB}") },
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "short_databricks",
+			got: func() string {
+				return Short("databricks://token:fake@ws.cloud.databricks.com:443/sql/1.0/warehouses/${env:WH}?catalog=" +
+					digits + "${env:CAT}")
+			},
+			want: "ws/" + digits + "${env:CAT}",
+		},
+		{
+			name: "redact_postgres",
+			got:  func() string { return Redact("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			want: "postgres://u:xxxxx@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "redact_postgres_escaped",
+			got:  func() string { return Redact("postgres://u:${env:P}@h/" + escaped + "${env:DB}") },
+			want: "postgres://u:xxxxx@h/" + escaped + "${env:DB}",
+		},
+		{
+			name: "strip_postgres",
+			got:  func() string { return StripSecrets("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			want: "postgres://u:${env:P}@h/" + digits + "${env:DB}",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, tc.got())
+		})
+	}
+}
+
+// TestSwapSentinels checks that swapSentinels moves past a salt whose
+// sentinels occur more than once in the swapped location, raw or decoded,
+// and that each sentinel it returns occurs exactly once.
+func TestSwapSentinels(t *testing.T) {
+	for _, loc := range []string{
+		"postgres://u:${env:P}@h/db",
+		"postgres://u:${env:P}@h/99990000000000${env:DB}",
+		"postgres://u:${env:P}@h/%39%39%39%390000000000${env:DB}",
+		"postgres://u:${env:P}@h/99990000000000${env:DB}?n=99990010000000${env:X}",
+	} {
+		t.Run(loc, func(t *testing.T) {
+			refs, err := secret.ExtractRefs(loc)
+			require.NoError(t, err)
+
+			swapped, sentinels, placeholders, ok := swapSentinels(loc, refs)
+			require.True(t, ok)
+			require.Len(t, sentinels, len(refs))
+			require.Len(t, placeholders, len(refs))
+			decoded, err := url.PathUnescape(swapped)
+			require.NoError(t, err)
+			for i, sen := range sentinels {
+				require.True(t, occursOnce(swapped, sen), sen)
+				require.True(t, occursOnce(decoded, sen), sen)
+				require.Equal(t, "${"+refs[i].Scheme+":"+refs[i].Path+"}", placeholders[i])
+			}
+		})
+	}
+
+	require.True(t, occursOnce("a99b", "99"))
+	require.False(t, occursOnce("999", "99"), "overlapping matches count")
+	require.False(t, occursOnce("ab", "99"))
+}
+
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
 // Redact's restoration step picks the right occurrence of the sentinel
 // even when loc legitimately contains the default-salt sentinel string.

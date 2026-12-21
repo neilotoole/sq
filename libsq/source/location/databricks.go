@@ -98,17 +98,8 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	// and an input with one is likely to be invalid.
 	s, sentinels, placeholders := input, []string(nil), []string(nil)
 	if refsErr == nil && len(refs) > 0 {
-		if picked, pickOK := pickSentinels(input, len(refs)); pickOK {
-			swapped, swapErr := secret.ReplaceRefs(input, func(i int, _ secret.Ref) string {
-				return picked[i]
-			})
-			if swapErr == nil {
-				s, sentinels = swapped, picked
-				placeholders = make([]string, len(refs))
-				for i, ref := range refs {
-					placeholders[i] = "${" + ref.Scheme + ":" + ref.Path + "}"
-				}
-			}
+		if swapped, picked, phs, swapOK := swapSentinels(input, refs); swapOK {
+			s, sentinels, placeholders = swapped, picked, phs
 		}
 	}
 
