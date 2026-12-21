@@ -521,14 +521,13 @@ func (p *fileParser) parseAttrs(keyStr string, f *ast.MappingValueNode) (colorz.
 	}
 }
 
-// oneLine returns the first line of s.
 // yamlProblem records err, from parsing the file's YAML, as a problem that
 // breaks the theme, with its position if the error has one. The parser's
 // message has the position in a "[line:col]" prefix; the problem records it
 // in Line and Column instead.
 func (p *fileParser) yamlProblem(err error) {
 	var ye goyaml.Error
-	if !errors.As(err, &ye) || ye.GetToken() == nil {
+	if !errors.As(err, &ye) || ye.GetToken() == nil || ye.GetToken().Position == nil {
 		p.problemf(SeverityBroken, nil, "invalid YAML: %s", oneLine(err.Error()))
 		return
 	}
@@ -542,6 +541,7 @@ func (p *fileParser) yamlProblem(err error) {
 	})
 }
 
+// oneLine returns the first line of s.
 func oneLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return s

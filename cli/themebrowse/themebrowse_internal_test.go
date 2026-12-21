@@ -801,22 +801,12 @@ func TestWrapPath(t *testing.T) {
 // empty shows its problem, in the error style.
 func TestModel_unusableNoPreview(t *testing.T) {
 	cfg, _ := testConfig(t)
+	cfg.Pr.EnableColor(true)
 	cfg.Preview = func(int, int) string { return "" }
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
 	send(m, "G")
-	require.Contains(t, m.content(), "invalid YAML: [2:9] sequence end token ']' not found")
-}
-
-// TestPrintable checks that text from a theme file can't change the
-// terminal: tabs, other control characters and invalid UTF-8 are shown as
-// visible characters, and other text is unchanged.
-func TestPrintable(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, "Nord, cool blues. 日本", Printable("Nord, cool blues. 日本"))
-	require.Equal(t, "→key: x", Printable("\tkey: x"))
-	require.Equal(t, "·[31mred·[0m", Printable("\x1b[31mred\x1b[0m"))
-	require.Equal(t, "a·b·c", Printable("a\x00b\xffc"))
+	require.Contains(t, m.content(), cfg.Pr.Error.Sprint("invalid YAML: [2:9] sequence end token ']' not found"))
 }
 
 // TestModel_descPadding checks that a short description is padded to the

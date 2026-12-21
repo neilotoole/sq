@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
 // Item is a theme in the browser's list.
@@ -386,7 +387,7 @@ func (m *model) maxDescHeight(width int) int {
 		if it.User || it.Unusable != "" || it.placeholder || it.Description == "" {
 			continue
 		}
-		most = max(most, strings.Count(ansi.Wrap(Printable(it.Description), width, ""), "\n")+1)
+		most = max(most, strings.Count(ansi.Wrap(stringz.Printable(it.Description), width, ""), "\n")+1)
 	}
 	return most
 }
@@ -395,7 +396,7 @@ func (m *model) maxDescHeight(width int) int {
 func (m *model) title() string {
 	it := m.cfg.Items[m.cursor]
 	if it.Title != "" {
-		return Printable(it.Title)
+		return stringz.Printable(it.Title)
 	}
 	return it.Name
 }
@@ -539,13 +540,13 @@ func (m *model) previewView(width, height int) []string {
 	// sq's own, and can be styled.
 	top := it.Description
 	if !it.placeholder {
-		top = Printable(top)
+		top = stringz.Printable(top)
 	}
 	switch {
 	case it.Unusable != "" && strings.TrimSpace(text) != "":
 		top = ""
 	case it.Unusable != "":
-		top = Printable(it.Problem)
+		top = stringz.Printable(it.Problem)
 		if top == "" {
 			top = it.Unusable
 		}

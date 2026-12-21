@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
@@ -277,11 +278,13 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 	label("Colors", value(kind+" ("+note+")"))
 	if info.URL != "" {
 		// A link, so no underline, even if the location style has one:
-		// terminals underline links on hover.
+		// terminals underline links on hover. The URL is from the theme
+		// file, so it's shown only as visible characters.
+		target := stringz.Printable(info.URL)
 		url := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
-			colorz.AttrBold|colorz.AttrUnderline)(info.URL)
+			colorz.AttrBold|colorz.AttrUnderline)(target)
 		if !pr.IsMonochrome() {
-			url = colorz.Hyperlink(info.URL, url)
+			url = colorz.Hyperlink(target, url)
 		}
 		label("URL", url)
 	}
@@ -338,47 +341,75 @@ func detailPath(key func(string) string, label, path string, style func(string) 
 	return lines
 }
 
-// brokenTheme describes why a theme can't be used, from the error loading
-// it, msg: a headline, what to fix, and the error's detail, without the
-// theme name the pane's title already shows.
-func brokenTheme(name, msg string) (headline, fix, detail string) {
+// brokenTheme describes why theme name can't be used, from err, the error
+// loading it: a headline, what to fix, the error's detail without the
+// theme name the pane's title already shows, and the path of the file with
+// the problem, which can be a theme it extends. path is the theme's own
+// file.
+func brokenTheme(name, path string, err error) (headline, fix, detail, problemPath string) {
 	const cant = "This theme can't be used: "
-	detail = strings.TrimPrefix(strings.TrimPrefix(msg, "read theme "+name+": "), "theme "+name+": ")
+	parentBroken := func(parent string) string {
+		return cant + "the theme it extends, " + parent + ", is broken."
+	}
+	var (
+		readErr   *theme.ReadError
+		brokenErr *theme.BrokenError
+		extErr    *theme.ExtendsError
+		cycleErr  *theme.CycleError
+	)
 	switch {
-	case strings.HasPrefix(msg, "read theme "+name+": "):
-		return "This theme file can't be read.", "Fix the file", detail
-	case strings.HasPrefix(detail, "extends: cycle"):
-		return cant + "its extends chain loops back on itself.", "Fix its extends line", detail
-	case strings.HasPrefix(detail, "extends: theme ") && strings.HasSuffix(detail, " not found"):
-		return cant + "the theme it extends doesn't exist.", "Fix its extends line", detail
-	case detail == msg && strings.HasPrefix(msg, "theme "):
-		// The error names another theme: one this theme extends.
-		parent, _, _ := strings.Cut(strings.TrimPrefix(msg, "theme "), ":")
-		return cant + "the theme it extends, " + parent + ", is broken.", "Fix that theme", detail
+	case errors.As(err, &readErr):
+		if readErr.Name == name {
+			return "This theme file can't be read.", "Fix the file", readErr.Err.Error(), readErr.Path
+		}
+		return cant + "the theme it extends, " + readErr.Name + ", can't be read.", "Fix that theme",
+			readErr.Error(), readErr.Path
+	case errors.As(err, &brokenErr) && brokenErr.File != nil:
+		detail = strings.TrimPrefix(err.Error(), "theme "+name+": ")
+		if brokenErr.File.Path != "" {
+			path = brokenErr.File.Path
+		}
+		if brokenErr.File.Name == name {
+			return "This theme file is broken and can't be used.", "Fix the file", detail, path
+		}
+		return parentBroken(brokenErr.File.Name), "Fix that theme", detail, path
+	case errors.As(err, &extErr):
+		if extErr.Name == name {
+			return cant + "the theme it extends doesn't exist.", "Fix its extends line",
+				strings.TrimPrefix(extErr.Error(), "theme "+name+": "), extErr.Path
+		}
+		return parentBroken(extErr.Name), "Fix that theme", extErr.Error(), extErr.Path
+	case errors.As(err, &cycleErr):
+		detail = strings.TrimPrefix(cycleErr.Error(), "theme "+name+": ")
+		if cycleErr.At == name || cycleErr.Path == "" {
+			return cant + "its extends chain loops back on itself.", "Fix its extends line", detail, path
+		}
+		return parentBroken(cycleErr.At), "Fix that theme", detail, cycleErr.Path
 	default:
-		return "This theme file is broken and can't be used.", "Fix the file", detail
+		detail = strings.TrimPrefix(err.Error(), "theme "+name+": ")
+		return "This theme file is broken and can't be used.", "Fix the file", detail, path
 	}
 }
 
 // brokenThemePane returns the theme browser's preview pane for a theme that
 // can't be used, for a pane width columns wide: what's wrong, the path of
 // the file with the problem, the errors, the lines around the first if its
-// position is known, and how to see a fix. err is the error loading the theme; home is the user's
-// home dir, for shortening paths.
+// position is known, and how to see a fix. err is the error loading the
+// theme; home is the user's home dir, for shortening paths.
 func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home string, width int) string {
-	headline, fix, detail := brokenTheme(info.Name, info.Broken)
-	path := info.Path
+	headline, fix, detail, path := brokenTheme(info.Name, info.Path, err)
 
 	// For a theme whose file has problems, which can be a theme it extends,
-	// the problems' file, and each problem: the first's position shows the
-	// lines around it.
+	// each problem: the first's position shows the lines around it, from
+	// the file as it was loaded.
 	msgs := []string{detail}
-	var problem theme.Problem
-	var broken *theme.BrokenError
+	var (
+		problem theme.Problem
+		data    []byte
+		broken  *theme.BrokenError
+	)
 	if errors.As(err, &broken) && broken.File != nil {
-		if broken.File.Path != "" {
-			path = broken.File.Path
-		}
+		data = broken.Data
 		var prefix string
 		if broken.File.Name != info.Name {
 			prefix = "theme " + broken.File.Name + ": "
@@ -421,15 +452,13 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 			lines = append(lines, "  "+quietError(fmt.Sprintf("and %d more", len(msgs)-maxErrors)))
 			break
 		}
-		for _, l := range strings.Split(ansi.Wrap(themebrowse.Printable(msg), width-2, ""), "\n") {
+		for _, l := range strings.Split(ansi.Wrap(stringz.Printable(msg), width-2, ""), "\n") {
 			lines = append(lines, "  "+quietError(l))
 		}
 	}
-	if problem.Line > 0 {
-		if data, rerr := os.ReadFile(path); rerr == nil {
-			lines = append(lines, "")
-			lines = append(lines, errorContext(pr, data, problem.Line, problem.Column)...)
-		}
+	if problem.Line > 0 && data != nil {
+		lines = append(lines, "")
+		lines = append(lines, errorContext(pr, data, problem.Line, problem.Column, width)...)
 	}
 	lines = append(lines, "", "")
 	lines = append(lines, strings.Split(ansi.Wrap(fix+", then press "+boldKey(pr, "r")+" to reload the themes.",
@@ -439,40 +468,74 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 
 // errorContext returns the lines of data around line, numbered, with line
 // marked, and if col is known, a caret under that column: up to two lines
-// before and after it. A tab is shown as "→", so that it's visible (a tab
-// can be the problem) and the caret lines up; see themebrowse.Printable.
-func errorContext(pr *output.Printing, data []byte, line, col int) []string {
+// before and after it, for a pane width columns wide. A tab is shown as
+// "→", so that it's visible (a tab can be the problem) and the caret lines
+// up; see stringz.Printable. If the caret would be past the pane's right
+// edge, the lines are shifted left, behind a "…", so that it's in view.
+func errorContext(pr *output.Printing, data []byte, line, col, width int) []string {
 	const around = 2
-	src := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	first, last := max(line-around, 1), min(line+around, len(src))
-	if line > len(src) {
-		// The error is at the end of the file, such as an unclosed bracket.
-		first, last = max(len(src)-around, 1), len(src)
+	// A file can have Windows line endings. The last line ends at the
+	// file's last newline; blank lines before it are lines.
+	src := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	for i := range src {
+		src[i] = stringz.Printable(strings.TrimSuffix(src[i], "\r"))
 	}
+	// An error at the end of the file, such as an unclosed bracket, can be
+	// on the line after the last.
+	first := max(min(line, len(src)+1)-around, 1)
+	last := min(line+around, len(src))
 	numWidth := len(strconv.Itoa(max(last, line)))
 	muted := pr.Muted.Sprint
 	gutter := func(marker, num string) string {
 		return "  " + marker + " " + muted(fmt.Sprintf("%*s │", numWidth, num)) + " "
 	}
 
+	// The caret's cell: the parser counts columns in characters, and some,
+	// such as CJK characters, take two cells.
+	caret := -1
+	if col > 0 {
+		var text string
+		if line <= len(src) {
+			text = src[line-1]
+		}
+		runes := []rune(text)
+		n := min(col-1, len(runes))
+		caret = ansi.StringWidth(string(runes[:n])) + (col - 1 - n)
+	}
+	// If the caret is past the pane's right edge, every line is shifted
+	// left by the same cells, so that they stay lined up.
+	shift := 0
+	if room := width - ansi.StringWidth(gutter(" ", "")); caret >= room && room > 8 {
+		shift = caret - room*2/3
+	}
+	clip := func(text string) string {
+		if shift == 0 {
+			return text
+		}
+		if ansi.StringWidth(text) <= shift {
+			return ""
+		}
+		return ansi.TruncateLeft(text, shift+1, "…")
+	}
+	caretLine := func() string {
+		return gutter(" ", "") + strings.Repeat(" ", caret-shift) + pr.Error.Sprint("^")
+	}
+
 	var out []string
-	for n := first; n <= last; n++ {
-		// Control characters and invalid UTF-8 are shown as visible
-		// characters: the file could be anything, even binary.
-		text := themebrowse.Printable(src[n-1])
+	for n := first; n <= max(last, line); n++ {
+		var text string
+		if n <= len(src) {
+			text = clip(src[n-1])
+		}
 		if n != line {
-			out = append(out, gutter(" ", strconv.Itoa(n))+muted(text))
+			if n <= len(src) {
+				out = append(out, gutter(" ", strconv.Itoa(n))+muted(text))
+			}
 			continue
 		}
 		out = append(out, gutter(pr.Error.Sprint(">"), strconv.Itoa(n))+text)
-		if col > 0 {
-			out = append(out, gutter(" ", "")+strings.Repeat(" ", col-1)+pr.Error.Sprint("^"))
-		}
-	}
-	if line > len(src) {
-		out = append(out, gutter(pr.Error.Sprint(">"), strconv.Itoa(line)))
-		if col > 0 {
-			out = append(out, gutter(" ", "")+strings.Repeat(" ", col-1)+pr.Error.Sprint("^"))
+		if caret >= 0 {
+			out = append(out, caretLine())
 		}
 	}
 	return out

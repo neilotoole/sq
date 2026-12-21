@@ -160,34 +160,35 @@ func (l *Loader) Names() []string {
 }
 
 // readFile reads and parses theme name, from the user dir if user is true,
-// else from the built-in themes. It returns ErrNotFound if there's no such
-// theme.
-func (l *Loader) readFile(name string, user bool) (*File, error) {
+// else from the built-in themes, and returns the file and its contents. It
+// returns ErrNotFound if there's no such theme, and a [ReadError] if the
+// file can't be read.
+func (l *Loader) readFile(name string, user bool) (*File, []byte, error) {
 	if !user {
 		data, err := fs.ReadFile(l.builtin, name+Ext)
 		if err != nil {
-			return nil, errz.Wrapf(ErrNotFound, "theme %s", name)
+			return nil, nil, errz.Wrapf(ErrNotFound, "theme %s", name)
 		}
 		f := ParseFile(name, data)
 		f.Builtin = true
-		return f, nil
+		return f, data, nil
 	}
 
 	usable, _, err := l.userFiles()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	path, ok := usable[name]
 	if !ok {
-		return nil, errz.Wrapf(ErrNotFound, "theme %s", name)
+		return nil, nil, errz.Wrapf(ErrNotFound, "theme %s", name)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, errz.Wrapf(err, "read theme %s", name)
+		return nil, nil, errz.Err(&ReadError{Name: name, Path: path, Err: err})
 	}
 	f := ParseFile(name, data)
 	f.Path = path
-	return f, nil
+	return f, data, nil
 }
 
 // hasUser returns true if there's a usable user theme name.
@@ -202,7 +203,9 @@ func (l *Loader) hasUser(name string) bool {
 // Load loads theme name and its extends chain. A user theme shadows a
 // built-in of the same name, and extends naming the theme's own name refers
 // to the built-in. It returns an error if the theme doesn't exist (wrapping
-// [ErrNotFound]) or is broken. The returned theme's [Theme.Problems] lists
+// [ErrNotFound]), or if it or a theme in its extends chain can't be used: a
+// [ReadError], [BrokenError], [ExtendsError] or [CycleError], each naming
+// the theme with the problem. The returned theme's [Theme.Problems] lists
 // any warnings.
 func (l *Loader) Load(name string) (*Theme, error) {
 	if !ValidName(name) {
@@ -227,20 +230,26 @@ func (l *Loader) Load(name string) (*Theme, error) {
 			break
 		}
 		if seen[cur] {
-			return nil, errz.Errorf("theme %s: extends: cycle at theme %s", name, cur.name)
+			cerr := &CycleError{Name: name, At: cur.name}
+			for _, f := range chain {
+				if f.Name == cur.name && f.Builtin != cur.user {
+					cerr.Path = f.Path
+				}
+			}
+			return nil, errz.Err(cerr)
 		}
 		seen[cur] = true
 
-		f, err := l.readFile(cur.name, cur.user)
+		f, data, err := l.readFile(cur.name, cur.user)
 		if err != nil {
 			if len(chain) > 0 && errors.Is(err, ErrNotFound) {
-				return nil, errz.Errorf("theme %s: extends: theme %s not found", chain[len(chain)-1].Name,
-					cur.name)
+				last := chain[len(chain)-1]
+				return nil, errz.Err(&ExtendsError{Name: last.Name, Path: last.Path, Extends: cur.name})
 			}
 			return nil, err
 		}
 		if f.Broken() {
-			return nil, &BrokenError{File: f}
+			return nil, &BrokenError{File: f, Data: data}
 		}
 		chain = append(chain, f)
 
@@ -274,7 +283,12 @@ func FromFile(f *File) (*Theme, error) {
 
 // BrokenError is returned when a theme file is broken.
 type BrokenError struct {
+	// File is the broken file, which can be a theme's parent's.
 	File *File
+
+	// Data is the file's contents, as read when it was loaded, or nil if
+	// it isn't known.
+	Data []byte
 }
 
 // Error implements error.
@@ -286,6 +300,66 @@ func (e *BrokenError) Error() string {
 		}
 	}
 	return "theme " + e.File.Name + ": " + strings.Join(msgs, "; ")
+}
+
+// ReadError is returned when a theme file, a theme's own or one in its
+// extends chain, can't be read.
+type ReadError struct {
+	// Err is the error reading the file.
+	Err error
+
+	// Name is the theme whose file can't be read.
+	Name string
+
+	// Path is the file's path.
+	Path string
+}
+
+// Error implements error.
+func (e *ReadError) Error() string {
+	return "read theme " + e.Name + ": " + e.Err.Error()
+}
+
+// Unwrap returns the error reading the file.
+func (e *ReadError) Unwrap() error {
+	return e.Err
+}
+
+// ExtendsError is returned when a theme, the one loaded or one in its
+// extends chain, extends a theme that doesn't exist.
+type ExtendsError struct {
+	// Name is the theme whose extends names the missing theme.
+	Name string
+
+	// Path is the file of theme Name, or empty for a built-in theme.
+	Path string
+
+	// Extends is the name of the missing theme.
+	Extends string
+}
+
+// Error implements error.
+func (e *ExtendsError) Error() string {
+	return "theme " + e.Name + ": extends: theme " + e.Extends + " not found"
+}
+
+// CycleError is returned when a theme's extends chain loops back on
+// itself.
+type CycleError struct {
+	// Name is the theme loaded.
+	Name string
+
+	// At is the theme the chain loops back to. It's Name if the theme is
+	// part of the loop, else a theme it extends.
+	At string
+
+	// Path is the file of theme At, or empty for a built-in theme.
+	Path string
+}
+
+// Error implements error.
+func (e *CycleError) Error() string {
+	return "theme " + e.Name + ": extends: cycle at theme " + e.At
 }
 
 // Default returns the built-in default theme. It panics if the embedded file

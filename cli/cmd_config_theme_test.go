@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/cli/themebrowse"
 	"github.com/neilotoole/sq/libsq/core/colorz"
@@ -556,27 +557,49 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 				t.Fatalf("no EXAMPLES in %s", cfg.Items[i].Name)
 				return 0
 			}
-			want := -1
+			want, builtins, user := -1, 0, -1
 			for i, it := range cfg.Items {
-				switch it.Name {
-				case "default", "github", "nord":
-					if want == -1 {
-						want = row(i)
+				if it.User {
+					if it.Name == "personal" {
+						user = i
 					}
-					require.Equal(t, want, row(i), it.Name)
+					continue
 				}
+				builtins++
+				if want == -1 {
+					want = row(i)
+				}
+				require.Equal(t, want, row(i), it.Name)
 			}
-			require.NotEqual(t, -1, want)
+			require.Len(t, theme.NewLoader("").Names(), builtins)
 			// A user theme is padded to the built-in themes' height, and
 			// can take more, as here for its long, wrapped path.
-			for i, it := range cfg.Items {
-				if it.Name == "personal" {
-					require.GreaterOrEqual(t, row(i), want)
-				}
-			}
+			require.NotEqual(t, -1, user)
+			require.GreaterOrEqual(t, row(user), want)
 			return "", nil
 		})
 	defer restore()
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
+}
+
+// TestCmdConfigThemeShow_printable checks that show prints a theme file's
+// title, description and URL only as visible characters, in color too:
+// the file can't send escape codes to the terminal.
+func TestCmdConfigThemeShow_printable(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "sneaky", `title: "Sneaky\e[2J"`+"\n"+
+		`description: "Two\nlines"`+"\n"+
+		`url: "https://example.com/\e]52;c;aGk=\a"`+"\n")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "sneaky"))
+	out := ansi.Strip(tr.Out.String())
+	require.Contains(t, out, "Sneaky·[2J")
+	require.Contains(t, out, "Two·lines")
+	require.Contains(t, out, "https://example.com/·]52;c;aGk=·")
+	require.NotContains(t, out, "\a")
+	require.NotContains(t, tr.Out.String(), "]52;c;aGk=\a")
 }

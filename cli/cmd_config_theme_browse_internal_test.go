@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -116,47 +117,112 @@ func TestDetailPath(t *testing.T) {
 	require.Equal(t, []string{"Source:", "/tmp/", "themes/", "x.yml"}, got)
 }
 
-// TestBrokenTheme checks the theme browser's explanation of each way a
-// user theme can be broken, using the theme loader's own errors.
+// TestBrokenTheme checks the headline, fix, detail and file for each way a
+// user theme can be broken, using the theme loader's own errors. A problem
+// in a theme it extends names that theme, and that theme's file.
 func TestBrokenTheme(t *testing.T) {
 	dir := tu.TempDir(t)
 	write := func(name, data string) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yml"), []byte(data), 0o600))
 	}
+	path := func(name string) string { return filepath.Join(dir, name+".yml") }
 	write("yamlbad", "styles: [\n")
 	write("noparent", "extends: nosuch\n")
 	write("cyc1", "extends: cyc2\n")
 	write("cyc2", "extends: cyc1\n")
 	write("badparent", "extends: yamlbad\n")
+	write("noparentchild", "extends: noparent\n")
+	write("cycchild", "extends: cyc1\n")
 
-	for name, want := range map[string]struct{ headline, fix, detail string }{
-		"yamlbad": {"This theme file is broken and can't be used.", "Fix the file", "line 1, column 9: invalid YAML: "},
+	for name, want := range map[string]struct{ headline, fix, detail, path string }{
+		"yamlbad": {
+			"This theme file is broken and can't be used.", "Fix the file", "line 1, column 9: invalid YAML: ",
+			path("yamlbad"),
+		},
 		"noparent": {
 			"This theme can't be used: the theme it extends doesn't exist.", "Fix its extends line",
-			"extends: theme nosuch not found",
+			"extends: theme nosuch not found", path("noparent"),
 		},
 		"cyc1": {
 			"This theme can't be used: its extends chain loops back on itself.", "Fix its extends line",
-			"extends: cycle at theme",
+			"extends: cycle at theme", path("cyc1"),
 		},
 		"badparent": {
 			"This theme can't be used: the theme it extends, yamlbad, is broken.", "Fix that theme",
-			"theme yamlbad: line 1, column 9: invalid YAML: ",
+			"theme yamlbad: line 1, column 9: invalid YAML: ", path("yamlbad"),
+		},
+		"noparentchild": {
+			"This theme can't be used: the theme it extends, noparent, is broken.", "Fix that theme",
+			"theme noparent: extends: theme nosuch not found", path("noparent"),
+		},
+		"cycchild": {
+			"This theme can't be used: the theme it extends, cyc1, is broken.", "Fix that theme",
+			"extends: cycle at theme cyc1", path("cyc1"),
 		},
 	} {
 		_, err := theme.NewLoader(dir).Load(name)
 		require.Error(t, err, name)
-		headline, fix, detail := brokenTheme(name, err.Error())
+		headline, fix, detail, gotPath := brokenTheme(name, path(name), err)
 		require.Equal(t, want.headline, headline, name)
 		require.Equal(t, want.fix, fix, name)
 		require.True(t, strings.HasPrefix(detail, want.detail), "%s: %q", name, detail)
+		require.Equal(t, want.path, gotPath, name)
 	}
 
-	headline, fix, detail := brokenTheme("locked",
-		"read theme locked: open /home/alice/.config/sq/themes/locked.yml: permission denied")
+	locked := "/home/alice/.config/sq/themes/locked.yml"
+	readErr := &theme.ReadError{Name: "locked", Path: locked, Err: fs.ErrPermission}
+	headline, fix, detail, gotPath := brokenTheme("locked", locked, readErr)
 	require.Equal(t, "This theme file can't be read.", headline)
 	require.Equal(t, "Fix the file", fix)
-	require.Equal(t, "open /home/alice/.config/sq/themes/locked.yml: permission denied", detail)
+	require.Equal(t, "permission denied", detail)
+	require.Equal(t, locked, gotPath)
+
+	headline, fix, detail, gotPath = brokenTheme("child", "/home/alice/.config/sq/themes/child.yml", readErr)
+	require.Equal(t, "This theme can't be used: the theme it extends, locked, can't be read.", headline)
+	require.Equal(t, "Fix that theme", fix)
+	require.Equal(t, "read theme locked: permission denied", detail)
+	require.Equal(t, locked, gotPath)
+}
+
+// TestBrokenThemePane_parent checks that the pane for a theme whose parent
+// has the problem shows the parent's file, not the theme's own.
+func TestBrokenThemePane_parent(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	dir := tu.TempDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "child.yml"), []byte("extends: parent\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.yml"), []byte("extends: nosuch\n"), 0o600))
+	loader := theme.NewLoader(dir)
+	entries, err := loader.List()
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.Name != "child" {
+			continue
+		}
+		info, _, err := themeInfo(loader, e, "")
+		require.Error(t, err)
+		got := brokenThemePane(pr, info, err, "", 200)
+		require.Contains(t, got, "the theme it extends, parent, is broken.")
+		require.Contains(t, got, filepath.Join(dir, "parent.yml"))
+		require.NotContains(t, got, filepath.Join(dir, "child.yml"))
+		return
+	}
+	t.Fatal("no entry for child")
+}
+
+// TestBrokenThemePane_loadedData checks that the lines around an error are
+// from the file as it was loaded: if it's changed since, the error's
+// position still matches the lines shown.
+func TestBrokenThemePane_loadedData(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info, err := brokenThemeErr(t, "cobalt", "title: Cobalt\nstyles: [\n")
+	require.NoError(t, os.WriteFile(info.Path, []byte("title: Fixed\n"), 0o600))
+	got := brokenThemePane(pr, info, err, "", 200)
+	require.Contains(t, got, "1 │ title: Cobalt")
+	require.NotContains(t, got, "Fixed")
 }
 
 // brokenThemeErr loads theme name, written to a themes dir as data, and
@@ -235,12 +301,67 @@ func TestErrorContext(t *testing.T) {
 		"    1 │ styles:",
 		"  > 2 │ →header: { fg: red }",
 		"      │ ^",
-	}, errorContext(pr, []byte("styles:\n\theader: { fg: red }\n"), 2, 1))
+	}, errorContext(pr, []byte("styles:\n\theader: { fg: red }\n"), 2, 1, 200))
 	require.Equal(t, []string{
 		"    1 │ styles: [",
 		"  > 2 │ ",
 		"      │ ^",
-	}, errorContext(pr, []byte("styles: [\n"), 2, 1))
+	}, errorContext(pr, []byte("styles: [\n"), 2, 1, 200))
+}
+
+// TestErrorContext_files checks the lines shown around an error in files
+// that aren't plain ASCII with Unix line endings, and around an error at
+// the end of a file.
+func TestErrorContext_files(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	for name, tc := range map[string]struct {
+		data      string
+		line, col int
+		want      []string
+	}{
+		// Windows line endings aren't shown.
+		"crlf": {"title: x\r\nstyles: [\r\n", 2, 9, []string{
+			"    1 │ title: x",
+			"  > 2 │ styles: [",
+			"      │         ^",
+		}},
+		// The caret is under the character, after two-cell characters.
+		"wide": {"日本: [\n", 1, 5, []string{
+			"  > 1 │ 日本: [",
+			"      │       ^",
+		}},
+		// At the end of a file, two lines before the error are shown, and
+		// blank lines are lines.
+		"eof": {"a: 1\nb: 2\nc: 3\nstyles: [\n\n", 6, 1, []string{
+			"    4 │ styles: [",
+			"    5 │ ",
+			"  > 6 │ ",
+			"      │ ^",
+		}},
+	} {
+		require.Equal(t, tc.want, errorContext(pr, []byte(tc.data), tc.line, tc.col, 200), name)
+	}
+}
+
+// TestErrorContext_shift checks that a caret past the pane's right edge is
+// brought into view, with the lines shifted left by the same cells.
+func TestErrorContext_shift(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	data := "styles:\n  header: { fg: red, bg: blue, attrs: [bold], other: { fg: green, x ]\n"
+	got := errorContext(pr, []byte(data), 2, 69, 40)
+	require.Len(t, got, 3)
+	for _, l := range got {
+		require.LessOrEqual(t, ansi.StringWidth(l), 40, l)
+	}
+	require.True(t, strings.HasSuffix(got[2], "^"), got[2])
+	caret := ansi.StringWidth(got[2]) - 1
+	// The marked line's character under the caret is the error's.
+	require.Equal(t, "]", ansi.Cut(got[1], caret, caret+1))
+	require.Contains(t, got[1], "…")
 }
 
 // TestBrokenThemePane_styles checks the pane's emphasis: the headline in

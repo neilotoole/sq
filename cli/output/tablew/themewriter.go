@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
 var _ output.ThemeWriter = (*themeWriter)(nil)
@@ -166,10 +167,12 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		fmt.Fprintln(w.out, v)
 	}
 
+	// The title, description and URL come from the theme file, so they're
+	// printed only as visible characters: a file can't send escape codes.
 	label("Theme", pr.Name.Sprint(info.Name))
-	label("Title", info.Title)
-	label("Description", info.Description)
-	url := info.URL
+	label("Title", stringz.Printable(info.Title))
+	label("Description", stringz.Printable(info.Description))
+	url := stringz.Printable(info.URL)
 	if url != "" && !pr.IsMonochrome() {
 		// A URL is a location, styled as the Source line below is, but as a
 		// link it's without bold or underline: terminals underline links
