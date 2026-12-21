@@ -671,6 +671,159 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 	}
 }
 
+// TestPlaceholders_PartialEscape verifies that a placeholder right after a
+// partial percent escape, a "%" with zero or one hex digit, is never shown
+// or stored as sentinel digits (gh2095). Where formatting decodes the
+// escape together with the sentinel's first digits, display falls back to
+// the location as typed, and ClassifyDatabricks returns an error. Where it
+// doesn't decode, the placeholder survives as before.
+func TestPlaceholders_PartialEscape(t *testing.T) {
+	const dbxHost = "ws.cloud.databricks.com"
+
+	testCases := []struct {
+		fn   func(string) string
+		loc  string
+		want string
+	}{
+		// Short decodes the path and the SQL Server database name.
+		{Short, "postgres://u:${env:P}@h/db%2${env:X}", "postgres://u:xxxxx@h/db%2${env:X}"},
+		{Short, "postgres://u:${env:P}@h/db%4${env:X}", "postgres://u:xxxxx@h/db%4${env:X}"},
+		{Short, "postgres://u:${env:P}@h/db%${env:X}", "postgres://u:xxxxx@h/db%${env:X}"},
+		{Short, "sqlserver://u:${env:P}@h?database=%4${env:X}", "sqlserver://u:xxxxx@h?database=%4${env:X}"},
+		{Short, "postgres://u:%2${env:P}@h/db", "u@h/db"},
+		{Short, "databricks://token:${env:P}@" + dbxHost + "/sql/1.0/warehouses/abc?catalog=%2${env:X}", "ws/%2${env:X}"},
+
+		// Redact and StripSecrets don't decode, so the placeholders
+		// survive. A secret value that mixes literal text and a
+		// placeholder is masked or dropped like a literal secret.
+		{Redact, "postgres://u:${env:P}@h/db%2${env:X}", "postgres://u:xxxxx@h/db%2${env:X}"},
+		{Redact, "postgres://u:${env:P}@h/db?password=%2${env:X}", "postgres://u:xxxxx@h/db?password=xxxxx"},
+		{Redact, "postgres://u:%4${env:P}@h/db", "postgres://u:xxxxx@h/db"},
+		{StripSecrets, "postgres://u:${env:P}@h/db%4${env:X}", "postgres://u:${env:P}@h/db%4${env:X}"},
+		{
+			StripSecrets, "postgres://u:${env:P}@h/db?application_name=%${env:X}",
+			"postgres://u:${env:P}@h/db?application_name=%${env:X}",
+		},
+		{StripSecrets, "postgres://u:${env:P}@h/db?password=%2${env:X}", "postgres://u:${env:P}@h/db?password="},
+
+		// The "%" makes "%99", which decoding consumes along with the
+		// dropped password's sentinel. "%39" decodes to the digits that,
+		// with the start of the ${env:DB} sentinel, spell a copy of it.
+		{Short, "postgres://u:%${env:P}@h/999%390000000000${env:DB}", "postgres://u:xxxxx@h/999%390000000000${env:DB}"},
+		{
+			Short, "sqlserver://u:%${env:P}@h?database=999%390000000000${env:DB}",
+			"sqlserver://u:xxxxx@h?database=999%390000000000${env:DB}",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			got := tc.fn(tc.loc)
+			require.Equal(t, tc.want, got)
+			require.NotRegexp(t, `\d{14}9999`, strings.ReplaceAll(got, "999%39", ""), "no sentinel digits")
+		})
+	}
+
+	classifyCases := []struct {
+		loc     string
+		want    string
+		wantErr bool
+	}{
+		// The classifier decodes the userinfo, so the PAT would be stored
+		// as "I" and sentinel digits.
+		{loc: "databricks://token:%4${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc", wantErr: true},
+		{
+			// It escapes ")" again as "%29", so the sentinel survives.
+			loc:  "databricks://token:%2${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc",
+			want: "databricks://token:%2${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			loc:  "databricks://token:%${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc",
+			want: "databricks://token:%${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			loc:  "databricks://token:${env:P}@" + dbxHost + "/sql/1.0/warehouses/abc?catalog=%2${env:X}",
+			want: "databricks://token:${env:P}@" + dbxHost + ":443/sql/1.0/warehouses/abc?catalog=%2${env:X}",
+		},
+		{
+			// A JDBC value isn't URL-escaped, so "%4" is literal text and
+			// its "%" is escaped in the canonical form.
+			loc:  "jdbc:databricks://" + dbxHost + ":443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=%4${env:X}",
+			want: "databricks://token:%254${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
+		},
+	}
+	for _, tc := range classifyCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			for _, strict := range []bool{false, true} {
+				got, ok, err := ClassifyDatabricks(tc.loc, strict)
+				if tc.wantErr {
+					require.Error(t, err)
+					require.Contains(t, err.Error(), "invalid location")
+					require.False(t, ok)
+					require.Empty(t, got)
+					continue
+				}
+				require.NoError(t, err)
+				require.True(t, ok)
+				require.Equal(t, tc.want, got)
+			}
+		})
+	}
+}
+
+// TestClassifyDatabricks_SaltSearchFails verifies that when the salt search
+// fails, ClassifyDatabricks refuses an unswapped result that changed the
+// input, here a JDBC location whose PWD placeholder would be escaped.
+func TestClassifyDatabricks_SaltSearchFails(t *testing.T) {
+	remnants := make([]string, maxSaltAttempts)
+	for salt := range remnants {
+		remnants[salt] = sentinelRemnant(fmt.Sprintf("9999%03d%07d9999", salt, 0))
+	}
+	loc := "jdbc:databricks://ws.cloud.databricks.com:443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=${env:P}" +
+		";ConnCatalog=" + strings.Join(remnants, "-")
+
+	refs, err := secret.ExtractRefs(loc)
+	require.NoError(t, err)
+	_, _, _, ok := swapSentinels(loc, refs)
+	require.False(t, ok, "the salt search must fail")
+
+	for _, strict := range []bool{false, true} {
+		got, ok, err := ClassifyDatabricks(loc, strict)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "invalid location")
+		require.False(t, ok)
+		require.Empty(t, got)
+	}
+}
+
+// TestRestoreSentinels checks that restoreSentinels restores kept
+// sentinels, skips dropped ones, and fails on a sentinel's remnant.
+func TestRestoreSentinels(t *testing.T) {
+	sentinels := []string{"999900000000009999", "999900000000019999"}
+	placeholders := []string{"${env:A}", "${env:B}"}
+
+	got, ok := restoreSentinels("x/999900000000019999", sentinels, placeholders)
+	require.True(t, ok)
+	require.Equal(t, "x/${env:B}", got)
+
+	// "%2" decoded with the first digit of the second sentinel.
+	_, ok = restoreSentinels("x/)99900000000019999", sentinels, placeholders)
+	require.False(t, ok)
+
+	// A copy of the first sentinel, spelled by literal digits and the
+	// start of the second, was restored in place of the second's digits.
+	_, ok = restoreSentinels("x/99990000000000999900000000019999", sentinels, placeholders)
+	require.False(t, ok)
+}
+
+// TestPlaceholders_LiteralRemnant verifies that a literal copy of a
+// sentinel's remnant (see sentinelRemnant) makes the salt search move on,
+// rather than making restoreSentinels see a changed sentinel and fall back.
+func TestPlaceholders_LiteralRemnant(t *testing.T) {
+	const loc = "postgres://u:${env:P}@h/db?n=00000000009999"
+	require.Equal(t, loc, StripSecrets(loc))
+	require.Equal(t, "postgres://u:xxxxx@h/db?n=00000000009999", Redact(loc))
+}
+
 // TestSwapSentinels checks that swapSentinels moves past a salt whose
 // sentinels' tails occur more than once in the swapped location, or whose
 // whole sentinels occur more than once decoded, and that the sentinels it
