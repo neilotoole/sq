@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"github.com/neilotoole/streamcache"
@@ -19,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -71,6 +73,13 @@ type Files struct {
 	// using downloader.Downloader (which typically makes an HTTP
 	// call to check the freshness of an already downloaded file).
 	downloadedFiles map[string]string
+
+	// downloadReads is a map of source handles to the downloads that the
+	// readers of a remote source, returned by NewReader, read. The ingest
+	// cache's checksum is that of the download an ingest read, which may no
+	// longer be the download on disk when the ingest completes. See
+	// recordDownloadRead and WriteIngestChecksum, which consumes the record.
+	downloadReads map[string][]downloadRead
 
 	// closed is closed by Close.
 	closed chan struct{}
@@ -163,6 +172,7 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		clnup:           cleanup.New(),
 		downloaders:     map[string]*downloader.Downloader{},
 		downloadedFiles: map[string]string{},
+		downloadReads:   map[string][]downloadRead{},
 		streams:         map[string]*streamcache.Stream{},
 		interruptRead:   map[string]func(){},
 		closed:          make(chan struct{}),
@@ -513,13 +523,14 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 	}
 
 	// Is there a download in progress?
-	if _, ok := fs.streams[src.Handle]; ok {
+	if dlStream, ok := fs.streams[src.Handle]; ok {
+		fs.recordDownloadRead(src, downloadRead{stream: dlStream})
 		return fs.newStreamReader(ctx, src.Handle, finalRdr), nil
 	}
 
 	// Is the file already downloaded?
 	if fp, ok := fs.downloadedFiles[src.Handle]; ok {
-		return errz.Return(os.Open(fp))
+		return fs.openDownload(src, fp)
 	}
 
 	// One of dlFile, dlStream, or err is guaranteed to be non-nil.
@@ -528,14 +539,64 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 	case err != nil:
 		return nil, err
 	case dlFile != "":
-		return errz.Return(os.Open(dlFile))
+		return fs.openDownload(src, dlFile)
 	case dlStream != nil:
+		fs.recordDownloadRead(src, downloadRead{stream: dlStream})
 		return fs.newStreamReader(ctx, src.Handle, finalRdr), nil
 	default:
 		// Should be impossible.
 		panic("Files.maybeStartDownload returned all nils")
 	}
 }
+
+// downloadRead is a download of a remote source that a reader returned by
+// Files.NewReader reads: either a download stream, or a file of a completed
+// download, and its checksum as it was opened.
+type downloadRead struct {
+	// stream is the download stream read, or nil if a file was read.
+	stream *streamcache.Stream
+
+	// path is the path of the file read, if stream is nil.
+	path string
+
+	// sum is the checksum of the file read, if stream is nil.
+	sum checksum.Checksum
+}
+
+// recordDownloadRead records that a reader of src, a remote source, reads
+// the download in read. See Files.downloadReads.
+func (fs *Files) recordDownloadRead(src *source.Source, read downloadRead) {
+	if slices.Contains(fs.downloadReads[src.Handle], read) {
+		return
+	}
+	fs.downloadReads[src.Handle] = append(fs.downloadReads[src.Handle], read)
+}
+
+// openDownload opens dlFile, the file of a completed download of src, a
+// remote source, for reading, and records the download read. Another
+// download of src can replace the file at dlFile at any time after it's
+// opened, so its checksum is computed from the open file.
+func (fs *Files) openDownload(src *source.Source, dlFile string) (io.ReadCloser, error) {
+	f, err := os.Open(dlFile)
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+	if openDownloadHook != nil {
+		openDownloadHook(dlFile)
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, errz.Wrap(err, "open download")
+	}
+	fs.recordDownloadRead(src, downloadRead{path: dlFile, sum: checksum.ForFileInfo(fi)})
+	return f, nil
+}
+
+// openDownloadHook, if non-nil, is called by openDownload with the path of
+// the file it has just opened, before it computes the file's checksum.
+// Tests use it to replace the file at that path; it is always nil otherwise.
+var openDownloadHook func(dlFile string)
 
 // Ping implements a ping mechanism for document
 // sources (local or remote files).
