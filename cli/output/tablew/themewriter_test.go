@@ -145,8 +145,8 @@ func TestThemeWriter_colors(t *testing.T) {
 	require.Contains(t, buf.String(), pr.Muted.Sprint("{}"))
 }
 
-// TestThemeWriter_Show_url checks that the URL is a terminal hyperlink when
-// color is on, and plain text when it's off.
+// TestThemeWriter_Show_url checks that the URL is a terminal hyperlink in
+// the location style when color is on, and plain text when it's off.
 func TestThemeWriter_Show_url(t *testing.T) {
 	t.Parallel()
 
@@ -158,7 +158,11 @@ func TestThemeWriter_Show_url(t *testing.T) {
 		pr.EnableColor(color)
 		require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))
 		if color {
-			require.Contains(t, buf.String(), colorz.Hyperlink(url, url))
+			// A link, in the location style without bold or underline.
+			spec := pr.Location.Spec()
+			spec.Attrs &^= colorz.AttrBold | colorz.AttrUnderline
+			require.Contains(t, buf.String(), colorz.Hyperlink(url, colorz.NewStyle(spec).Sprint(url)))
+			require.NotEqual(t, url, colorz.NewStyle(spec).Sprint(url), "the URL is styled")
 		} else {
 			require.Contains(t, buf.String(), "URL:          "+url+"\n")
 			require.NotContains(t, buf.String(), "\x1b]8;")

@@ -171,7 +171,12 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 	label("Description", info.Description)
 	url := info.URL
 	if url != "" && !pr.IsMonochrome() {
-		url = colorz.Hyperlink(url, url)
+		// A URL is a location, styled as the Source line below is, but as a
+		// link it's without bold or underline: terminals underline links
+		// on hover. The theme browser does the same.
+		spec := pr.Location.Spec()
+		spec.Attrs &^= colorz.AttrBold | colorz.AttrUnderline
+		url = colorz.Hyperlink(url, colorz.NewStyle(spec).Sprint(url))
 	}
 	label("URL", url)
 	source := "built-in"
