@@ -250,27 +250,38 @@ func TestResolver_PerCallerCtxCancel(t *testing.T) {
 	// closure so the second caller is forced to wait. t.Context() is
 	// cancelled at test cleanup, which kills the hanging op process.
 	leaderCtx := t.Context()
+	leaderErr := make(chan error, 1)
 	go func() {
-		_, _ = r.Resolve(leaderCtx, "//v/i/f")
+		_, err := r.Resolve(leaderCtx, "//v/i/f")
+		leaderErr <- err
 	}()
 
 	// Wait deterministically for the leader to enter singleflight: the
-	// stub touches startedFile right before sleeping.
-	require.Eventually(t, func() bool {
-		_, err := os.Stat(startedFile)
-		return err == nil
-	}, 5*time.Second, 10*time.Millisecond, "leader op stub never started")
+	// stub touches startedFile right before sleeping. There's no time
+	// limit, because a busy machine can take seconds to start the stub.
+	// If the stub can't start, the leader returns, and its error says why.
+	for {
+		if _, err := os.Stat(startedFile); err == nil {
+			break
+		}
+		select {
+		case err := <-leaderErr:
+			require.FailNow(t, "leader returned before its op stub started", "leader error: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 
 	// Second caller has a tight deadline; it must abort on its own ctx
 	// without waiting for the leader's hang to complete.
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	start := time.Now()
 	_, err := r.Resolve(ctx, "//v/i/f")
-	elapsed := time.Since(start)
 	require.Error(t, err)
-	require.Less(t, elapsed, time.Second,
-		"follower must bail on its own ctx, not wait for leader")
+	select {
+	case err := <-leaderErr:
+		require.FailNow(t, "follower must bail on its own ctx, not wait for leader", "leader error: %v", err)
+	default:
+	}
 	require.True(t,
 		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled),
 		"follower error should chain to a context sentinel; got %v", err)
