@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -935,4 +936,57 @@ func TestModel_create(t *testing.T) {
 	require.Contains(t, help(), "Created ~/.config/sq/themes/personal.yml")
 	require.NotContains(t, leftRows(m.content()), "none yet")
 	require.NotContains(t, help(), "create theme")
+}
+
+// TestModel_edit checks the e key: on an item with an EditPath, it runs the
+// editor and, when the editor exits, reloads the themes and stays on the
+// theme; on others it does nothing, and it's in the help line only where
+// it works. An editor's error is shown.
+func TestModel_edit(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Items[3].EditPath = "/x/mine.yml"
+	reloads := 0
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+		reloads++
+		return cfg.Items, cfg.Preview, nil
+	}
+	var edited []string
+	cfg.Editor = func(path string) *exec.Cmd {
+		edited = append(edited, path)
+		return exec.Command("true")
+	}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	help := func() string {
+		lines := strings.Split(m.content(), "\n")
+		return lines[len(lines)-1]
+	}
+
+	// A built-in theme can't be edited.
+	require.NotContains(t, help(), "edit theme")
+	_, cmd := m.Update(keyMsg("e"))
+	require.Nil(t, cmd)
+	require.Empty(t, edited)
+
+	send(m, "G")
+	require.Contains(t, help(), "e edit theme")
+	_, cmd = m.Update(keyMsg("e"))
+	require.NotNil(t, cmd, "the editor runs")
+	require.Equal(t, []string{"/x/mine.yml"}, edited)
+
+	m.Update(editedMsg{name: "mine"})
+	require.Equal(t, 1, reloads)
+	require.Equal(t, "mine", m.cfg.Items[m.cursor].Name)
+	require.Contains(t, help(), "reloaded")
+
+	m.Update(editedMsg{name: "mine", err: errors.New("exit status 1")})
+	require.Equal(t, 2, reloads)
+	require.Contains(t, help(), "edit theme: exit status 1")
+
+	// Without an editor, there's no e key.
+	cfg.Editor = nil
+	m = newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	send(m, "G")
+	require.NotContains(t, help(), "edit theme")
 }

@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -12,6 +14,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
+
+	"github.com/neilotoole/shelleditor"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
@@ -38,6 +42,10 @@ Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without changing anything. Press r to read the themes again,
 for example after editing a theme file. If you have no themes of your own,
 press c on "none yet" to create one, personal.yml, from the example shown.
+
+On a theme of your own, press e to open its file in your editor, from
+$SQ_EDITOR or $EDITOR; the themes are read again when the editor exits.
+Without either envar set, there's no e key.
 
 The preview uses the terminal's background and color depth. To see a
 theme's colors for the other background, use "sq config theme show THEME
@@ -86,6 +94,8 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	home, _ := os.UserHomeDir()
 	// load reads the themes and builds the browser's items and their
 	// previews: at the start, and again when the user presses r.
+	// The editor for the e key, if the user has set one.
+	editor := themeEditor(cmd.Context())
 	load := func() ([]themebrowse.Item, func(int, int) string, error) {
 		loader := newThemeLoader(ru)
 		entries, lerr := loader.List()
@@ -111,10 +121,16 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 				Name: info.Name, Title: info.Title, Description: info.Description,
 				Active: info.Active, User: !info.Builtin,
 			}
+			if !info.Builtin {
+				it.EditPath = info.Path
+			}
 			if th == nil {
 				// The header row names the theme, so the problem needn't.
 				it.Unusable = "broken"
 				it.Problem = strings.TrimPrefix(info.Broken, "theme "+info.Name+": ")
+				// The e key opens the file with the problem, which can be
+				// a theme this one extends: the file the pane shows.
+				_, _, _, it.EditPath = brokenTheme(info.Name, info.Path, loadErr)
 			}
 			list = append(list, entry{th: th, err: loadErr, info: info, item: it})
 		}
@@ -153,7 +169,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		preview := func(i, width int) string {
 			if list[i].th == nil {
 				// A broken theme: say what's wrong and how to fix it.
-				return brokenThemePane(pr, list[i].info, list[i].err, home, width)
+				return brokenThemePane(pr, list[i].info, list[i].err, home, editor != nil, width)
 			}
 			lines, palette := details(i, width)
 			for list[i].info.Builtin && len(lines) < detailsHeight(width) {
@@ -185,7 +201,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	}
 
 	cfg := themebrowse.Config{
-		Items: items, Preview: preview, Reload: load, Pr: pr, Status: status,
+		Items: items, Preview: preview, Reload: load, Pr: pr, Status: status, Editor: editor,
 		NoUserThemes: noUserThemes(),
 		NoUserThemesBody: func(width int) string {
 			return noUserThemesBody(pr, tildePath(home, themesDir(ru)), inUse, width)
@@ -232,6 +248,32 @@ const (
 	ownThemeURL  = "https://sq.io/docs/config/themes/#customizing-a-theme"
 	ownThemeText = "https://sq.io/docs/config/themes"
 )
+
+// themeEditor returns a function that makes the command to open a file
+// in the user's editor, as "sq config edit" finds it ($SQ_EDITOR, then
+// $EDITOR), for the theme browser's e key. It returns nil if neither is
+// set: unlike "sq config edit", the browser doesn't fall back to a default
+// editor such as vi, which the user might not know how to use.
+func themeEditor(ctx context.Context) func(path string) *exec.Cmd {
+	if !slices.ContainsFunc(editorEnvs, func(env string) bool { return os.Getenv(env) != "" }) {
+		return nil
+	}
+	ed := shelleditor.NewDefaultEditor(editorEnvs...)
+	if len(ed.Args) == 0 {
+		return nil
+	}
+	return func(path string) *exec.Cmd {
+		// As shelleditor's Launch does: an editor given as a shell
+		// command gets the path quoted at its end.
+		args := slices.Clone(ed.Args)
+		if ed.Shell {
+			args[len(args)-1] = fmt.Sprintf("%s %q", args[len(args)-1], path)
+		} else {
+			args = append(args, path)
+		}
+		return exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // The user's own editor, by design.
+	}
+}
 
 // ownThemeName is the name of the theme the browser's c key creates, from
 // ownThemeExample.
@@ -450,7 +492,9 @@ func brokenTheme(name, path string, err error) (headline, fix, detail, problemPa
 // the file with the problem, the errors, the lines around the first if its
 // position is known, and how to see a fix. err is the error loading the
 // theme; home is the user's home dir, for shortening paths.
-func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home string, width int) string {
+func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home string, canEdit bool,
+	width int,
+) string {
 	headline, fix, detail, path := brokenTheme(info.Name, info.Path, err)
 
 	// For a theme whose file has problems, which can be a theme it extends,
@@ -517,6 +561,10 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 	lines = append(lines, "", "")
 	lines = append(lines, strings.Split(ansi.Wrap(fix+", then press "+boldKey(pr, "r")+" to reload the themes.",
 		width, ""), "\n")...)
+	if canEdit {
+		lines = append(lines, strings.Split(ansi.Wrap("Press "+boldKey(pr, "e")+" to open the file in your editor.",
+			width, ""), "\n")...)
+	}
 	return strings.Join(lines, "\n")
 }
 

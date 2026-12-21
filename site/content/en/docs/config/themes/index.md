@@ -135,8 +135,10 @@ The elements most often changed are `header`, `key`, `string`, `number`, `null`,
 and `diff.deletion`. `sq config theme show -v` lists every element, with its current style.
 
 While you edit, `sq config theme browse` previews your theme: press `r` to read the theme files
-again. Until you have a theme of your own, the browser lists `none yet` under `user`; highlight it
-and press `c` to create `personal.yml` in the `themes` directory, starting from the theme you use.
+again. If `$EDITOR` (or `$SQ_EDITOR`) is set, press `e` on your theme to open it in your editor;
+the browser reads the themes again when you close it. Until you have a theme of your own, the
+browser lists `none yet` under `user`; highlight it and press `c` to create `personal.yml` in the
+`themes` directory, starting from the theme you use.
 
 For the file format, every element, and how `sq` decides which style applies, see
 [Themes](https://github.com/neilotoole/sq/blob/master/docs/THEMES.md) in `sq`'s developer docs.

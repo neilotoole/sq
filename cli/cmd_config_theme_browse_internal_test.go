@@ -2,10 +2,12 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode"
@@ -240,7 +242,7 @@ func TestBrokenThemePane_parent(t *testing.T) {
 		}
 		info, _, err := themeInfo(loader, e, "")
 		require.Error(t, err)
-		got := brokenThemePane(pr, info, err, "", 200)
+		got := brokenThemePane(pr, info, err, "", false, 200)
 		require.Contains(t, got, "the theme it extends, parent, is broken.")
 		require.Contains(t, got, filepath.Join(dir, "parent.yml"))
 		require.NotContains(t, got, filepath.Join(dir, "child.yml"))
@@ -258,7 +260,7 @@ func TestBrokenThemePane_loadedData(t *testing.T) {
 	pr.EnableColor(false)
 	info, err := brokenThemeErr(t, "cobalt", "title: Cobalt\nstyles: [\n")
 	require.NoError(t, os.WriteFile(info.Path, []byte("title: Fixed\n"), 0o600))
-	got := brokenThemePane(pr, info, err, "", 200)
+	got := brokenThemePane(pr, info, err, "", false, 200)
 	require.Contains(t, got, "1 │ title: Cobalt")
 	require.NotContains(t, got, "Fixed")
 }
@@ -293,7 +295,7 @@ func TestBrokenThemePane(t *testing.T) {
 	pr.EnableColor(false)
 	info, err := brokenThemeErr(t, "cobalt",
 		"title: Cobalt\nstyles:\n  header: { fg: red\n  key: { fg: blue }\n")
-	got := brokenThemePane(pr, info, err, "", 200)
+	got := brokenThemePane(pr, info, err, "", false, 200)
 	require.Equal(t, strings.Join([]string{
 		"This theme file is broken and can't be used.",
 		"",
@@ -322,7 +324,7 @@ func TestBrokenThemePane_noPosition(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 	info, err := brokenThemeErr(t, "orphan", "extends: nosuch\n")
-	got := brokenThemePane(pr, info, err, "", 70)
+	got := brokenThemePane(pr, info, err, "", false, 70)
 	require.Contains(t, got, "This theme can't be used: the theme it extends doesn't exist.")
 	require.NotContains(t, got, "│")
 	require.Contains(t, got, "Fix its extends line, then press r to reload the themes.")
@@ -443,7 +445,7 @@ func TestBrokenThemePane_styles(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
 	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
-	got := brokenThemePane(pr, info, err, "", 70)
+	got := brokenThemePane(pr, info, err, "", false, 70)
 	require.Contains(t, got, pr.Error.Sprint("This theme file is broken and can't be used."))
 	quietError := themebrowse.Quiet(pr, pr.Error)
 	require.Contains(t, got, "  "+quietError("line 1, column 9: invalid YAML: sequence end token ']' not found"))
@@ -488,7 +490,7 @@ func TestBrokenThemePane_files(t *testing.T) {
 		}},
 	} {
 		info, err := brokenThemeErr(t, "x", tc.data)
-		got := brokenThemePane(pr, info, err, "", 200)
+		got := brokenThemePane(pr, info, err, "", false, 200)
 		for _, want := range tc.want {
 			require.Contains(t, got, want, name)
 		}
@@ -523,4 +525,40 @@ func TestCreateOwnTheme(t *testing.T) {
 	data, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "title: Mine\n", string(data), "the file isn't replaced")
+}
+
+// TestThemeEditor checks the editor for the browser's e key: none if
+// neither $SQ_EDITOR nor $EDITOR is set, $SQ_EDITOR before $EDITOR, and an
+// editor given with arguments split as "sq config edit" splits it.
+func TestThemeEditor(t *testing.T) {
+	t.Setenv("SQ_EDITOR", "")
+	t.Setenv("EDITOR", "")
+	require.Nil(t, themeEditor(context.Background()), "no default editor, such as vi")
+
+	t.Setenv("EDITOR", "nano")
+	require.Equal(t, []string{"nano", "/x/personal.yml"}, themeEditor(context.Background())("/x/personal.yml").Args)
+
+	t.Setenv("SQ_EDITOR", "code --wait")
+	require.Equal(t, []string{"code", "--wait", "/x/personal.yml"},
+		themeEditor(context.Background())("/x/personal.yml").Args)
+
+	if runtime.GOOS != "windows" {
+		// Quotes mean a shell command, with the path quoted at its end.
+		t.Setenv("SHELL", "/bin/sh")
+		t.Setenv("SQ_EDITOR", `code "--wait"`)
+		require.Equal(t, []string{"/bin/sh", "-c", `code "--wait" "/x/personal.yml"`},
+			themeEditor(context.Background())("/x/personal.yml").Args)
+	}
+}
+
+// TestBrokenThemePane_edit checks that the pane for a broken theme says
+// that e opens the file, if there's an editor for it.
+func TestBrokenThemePane_edit(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
+	require.NotContains(t, brokenThemePane(pr, info, err, "", false, 70), "Press e")
+	require.True(t, strings.HasSuffix(brokenThemePane(pr, info, err, "", true, 70),
+		"Fix the file, then press r to reload the themes.\nPress e to open the file in your editor."))
 }

@@ -5,6 +5,10 @@ or q to quit without changing anything. Press r to read the themes again,
 for example after editing a theme file. If you have no themes of your own,
 press c on "none yet" to create one, personal.yml, from the example shown.
 
+On a theme of your own, press e to open its file in your editor, from
+$SQ_EDITOR or $EDITOR; the themes are read again when the editor exits.
+Without either envar set, there's no e key.
+
 The preview uses the terminal's background and color depth. To see a
 theme's colors for the other background, use "sq config theme show THEME
 --background light" (or dark); a theme with colors for one background only

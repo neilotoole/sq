@@ -670,3 +670,48 @@ func TestCmdConfigThemeBrowse_create(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(data), "extends: default\n")
 }
+
+// TestCmdConfigThemeBrowse_edit checks what the browser's e key opens: a
+// user theme's file, or for a broken theme the file with the problem,
+// which can be a theme it extends; never a built-in theme. Without
+// $SQ_EDITOR or $EDITOR, there's no e key.
+func TestCmdConfigThemeBrowse_edit(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("EDITOR", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "personal", "title: Personal\nextends: nord\n")
+	writeUserTheme(t, tr, "child", "extends: parent\n")
+	writeUserTheme(t, tr, "parent", "styles: [\n")
+	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+	require.True(t, ok)
+	dir := filepath.Join(filepath.Dir(store.Path), "themes")
+
+	var got themebrowse.Config
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			got = cfg
+			return "", nil
+		})
+	defer restore()
+
+	t.Setenv("SQ_EDITOR", "")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	require.Nil(t, got.Editor, "no editor is set")
+
+	t.Setenv("SQ_EDITOR", "nano")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	require.NotNil(t, got.Editor)
+	paths := map[string]string{}
+	for _, it := range got.Items {
+		paths[it.Name] = it.EditPath
+	}
+	require.Empty(t, paths["nord"], "a built-in theme can't be edited")
+	require.Equal(t, filepath.Join(dir, "personal.yml"), paths["personal"])
+	require.Equal(t, filepath.Join(dir, "parent.yml"), paths["parent"])
+	require.Equal(t, filepath.Join(dir, "parent.yml"), paths["child"], "the file with the problem")
+	require.Equal(t, []string{"nano", paths["personal"]}, got.Editor(paths["personal"]).Args)
+}
