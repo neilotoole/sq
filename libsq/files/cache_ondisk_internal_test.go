@@ -1287,3 +1287,47 @@ func TestEndIngest_closesPartlyReadDownload(t *testing.T) {
 	_, err = os.Lstat(stagingDir)
 	require.ErrorIs(t, err, os.ErrNotExist, "the staging dir is removed")
 }
+
+// TestUnlockWhenFilled_closesSourceFirst verifies that, for a stream that's
+// done, unlockWhenFilled releases the download lock only once the stream's
+// source is closed, so that a partly read download's staging dir is removed
+// before another process can take the lock and write its own download there.
+// The stream is sealed with no readers open, as by Files.EndIngest, so no
+// reader closes its source (#2080).
+func TestUnlockWhenFilled_closesSourceFirst(t *testing.T) {
+	fs := newInternalFiles(t)
+	src := &gatedCloser{
+		Reader:  strings.NewReader(streamBody),
+		closing: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	release := sync.OnceFunc(func() { close(src.release) })
+	t.Cleanup(release)
+	stream := streamcache.New(src)
+	stream.Seal()
+
+	unlocked := make(chan struct{})
+	fs.mu.Lock()
+	fs.unlockWhenFilled(stream, func() { close(unlocked) })
+	fs.mu.Unlock()
+
+	select {
+	case <-src.closing:
+	case <-unlocked:
+		t.Fatal("unlocked without closing the source")
+	case <-time.After(5 * time.Second):
+		t.Fatal("the source wasn't closed")
+	}
+	select {
+	case <-unlocked:
+		t.Fatal("unlocked while the source was still closing")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	release()
+	select {
+	case <-unlocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not unlocked once the source was closed")
+	}
+}

@@ -8,16 +8,22 @@
 package downloader
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestGetDate tests the [getDate] function, which parses the HTTP Date header
@@ -922,4 +928,30 @@ func TestOnceCloser(t *testing.T) {
 	require.Error(t, err1)
 	require.Equal(t, err1, oc.Close())
 	require.Equal(t, 1, cc.closes)
+}
+
+// TestGet_uncachedBodyClosesOnce verifies that a download stream of a
+// response that isn't stored ("Cache-Control: no-store") has the response
+// body, wrapped in onceCloser, as its source, so that closing the source
+// more than once closes the body only once (#2080).
+func TestGet_uncachedBodyClosesOnce(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte("a,b\n1,2\n"))
+	}))
+	t.Cleanup(srvr.Close)
+	ctx := options.NewContext(lg.NewContext(context.Background(), lgt.New(t)),
+		options.Options{OptCache.Key(): true})
+
+	dl, err := New("uncached", httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
+	require.NoError(t, err)
+	dlFile, dlStream, err := dl.Get(ctx)
+	require.NoError(t, err)
+	require.Empty(t, dlFile)
+	require.NotNil(t, dlStream)
+
+	src, ok := dlStream.Source().(*onceCloser)
+	require.True(t, ok, "the stream's source is %T", dlStream.Source())
+	require.NoError(t, src.Close())
+	require.NoError(t, src.Close())
 }
