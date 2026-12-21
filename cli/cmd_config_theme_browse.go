@@ -360,32 +360,35 @@ func brokenTheme(name, path string, err error) (headline, fix, detail, problemPa
 	)
 	switch {
 	case errors.As(err, &readErr):
-		if readErr.Name == name {
+		if readErr.Path == path {
 			return "This theme file can't be read.", "Fix the file", readErr.Err.Error(), readErr.Path
 		}
 		return cant + "the theme it extends, " + readErr.Name + ", can't be read.", "Fix that theme",
 			readErr.Error(), readErr.Path
 	case errors.As(err, &brokenErr) && brokenErr.File != nil:
 		detail = strings.TrimPrefix(err.Error(), "theme "+name+": ")
+		if brokenErr.File.Path == path {
+			return "This theme file is broken and can't be used.", "Fix the file", detail, path
+		}
 		if brokenErr.File.Path != "" {
 			path = brokenErr.File.Path
 		}
-		if brokenErr.File.Name == name {
-			return "This theme file is broken and can't be used.", "Fix the file", detail, path
-		}
 		return parentBroken(brokenErr.File.Name), "Fix that theme", detail, path
 	case errors.As(err, &extErr):
-		if extErr.Name == name {
+		if extErr.Path == path {
 			return cant + "the theme it extends doesn't exist.", "Fix its extends line",
 				strings.TrimPrefix(extErr.Error(), "theme "+name+": "), extErr.Path
 		}
 		return parentBroken(extErr.Name), "Fix that theme", extErr.Error(), extErr.Path
 	case errors.As(err, &cycleErr):
 		detail = strings.TrimPrefix(cycleErr.Error(), "theme "+name+": ")
-		if cycleErr.At == name || cycleErr.Path == "" {
+		if cycleErr.Path == path {
 			return cant + "its extends chain loops back on itself.", "Fix its extends line", detail, path
 		}
-		return parentBroken(cycleErr.At), "Fix that theme", detail, cycleErr.Path
+		if cycleErr.Path != "" {
+			path = cycleErr.Path
+		}
+		return parentBroken(cycleErr.At), "Fix that theme", detail, path
 	default:
 		detail = strings.TrimPrefix(err.Error(), "theme "+name+": ")
 		return "This theme file is broken and can't be used.", "Fix the file", detail, path
@@ -475,14 +478,16 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 // edge, the lines are shifted left, behind a "…", so that it's in view.
 func errorContext(pr *output.Printing, data []byte, line, col, width int) []string {
 	const around = 2
-	// A file can have Windows line endings. The last line ends at the
-	// file's last newline; blank lines before it are lines.
-	src := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	// Lines end as the parser counts them: a Windows line ending, or a
+	// lone carriage return, is one line break. The last line ends at the
+	// file's last line break; blank lines before it are lines.
+	text := strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n")
+	src := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
 	for i := range src {
-		src[i] = stringz.Printable(strings.TrimSuffix(src[i], "\r"))
+		src[i] = stringz.Printable(src[i])
 	}
-	// An error at the end of the file, such as an unclosed bracket, can be
-	// on the line after the last.
+	// The parser reports an error on a line of the file, but if a line is
+	// past the last, the last lines are shown, and it's marked after them.
 	first := max(min(line, len(src)+1)-around, 1)
 	last := min(line+around, len(src))
 	numWidth := len(strconv.Itoa(max(last, line)))
@@ -503,10 +508,11 @@ func errorContext(pr *output.Printing, data []byte, line, col, width int) []stri
 		n := min(col-1, len(runes))
 		caret = ansi.StringWidth(string(runes[:n])) + (col - 1 - n)
 	}
-	// If the caret is past the pane's right edge, every line is shifted
-	// left by the same cells, so that they stay lined up.
+	// If the caret is in or past the pane's last cell, which the browser
+	// cuts to "…", every line is shifted left by the same cells, so that
+	// they stay lined up.
 	shift := 0
-	if room := width - ansi.StringWidth(gutter(" ", "")); caret >= room && room > 8 {
+	if room := width - ansi.StringWidth(gutter(" ", "")); caret >= room-1 && room > 2 {
 		shift = caret - room*2/3
 	}
 	clip := func(text string) string {
@@ -516,28 +522,32 @@ func errorContext(pr *output.Printing, data []byte, line, col, width int) []stri
 		if ansi.StringWidth(text) <= shift {
 			return ""
 		}
-		return ansi.TruncateLeft(text, shift+1, "…")
+		out := ansi.TruncateLeft(text, shift+1, "…")
+		if ansi.StringWidth(out) > ansi.StringWidth(text)-shift {
+			// A two-cell character is cut in half: it's left out, and its
+			// second cell is blank, so that the line stays lined up.
+			out = "… " + ansi.TruncateLeft(text, shift+2, "")
+		}
+		return out
 	}
-	caretLine := func() string {
-		return gutter(" ", "") + strings.Repeat(" ", caret-shift) + pr.Error.Sprint("^")
+	mark := func(n int, text string) []string {
+		lines := []string{gutter(pr.Error.Sprint(">"), strconv.Itoa(n)) + text}
+		if caret >= 0 {
+			lines = append(lines, gutter(" ", "")+strings.Repeat(" ", caret-shift)+pr.Error.Sprint("^"))
+		}
+		return lines
 	}
 
 	var out []string
-	for n := first; n <= max(last, line); n++ {
-		var text string
-		if n <= len(src) {
-			text = clip(src[n-1])
-		}
-		if n != line {
-			if n <= len(src) {
-				out = append(out, gutter(" ", strconv.Itoa(n))+muted(text))
-			}
+	for n := first; n <= last; n++ {
+		if n == line {
+			out = append(out, mark(n, clip(src[n-1]))...)
 			continue
 		}
-		out = append(out, gutter(pr.Error.Sprint(">"), strconv.Itoa(n))+text)
-		if caret >= 0 {
-			out = append(out, caretLine())
-		}
+		out = append(out, gutter(" ", strconv.Itoa(n))+muted(clip(src[n-1])))
+	}
+	if line > len(src) {
+		out = append(out, mark(line, "")...)
 	}
 	return out
 }
@@ -564,8 +574,14 @@ func noUserThemesBody(pr *output.Printing, dir string, width int) string {
 	}
 
 	lines := detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)
+	// The URL isn't wrapped, so that it can be copied: if it doesn't fit
+	// beside its label, it's on the line below.
+	if detailIndent+ansi.StringWidth(ownThemeText) <= width {
+		lines = append(lines, detailLabel(key, "Guide")+link)
+	} else {
+		lines = append(lines, strings.TrimRight(detailLabel(key, "Guide"), " "), "  "+link)
+	}
 	lines = append(lines,
-		detailLabel(key, "Guide")+link,
 		"",
 		"",
 		// The directory is above, so the file name is enough.
@@ -579,10 +595,11 @@ func noUserThemesBody(pr *output.Printing, dir string, width int) string {
 	return strings.Join(lines, "\n")
 }
 
-// tildePath returns path with home, if it's a prefix, replaced by "~".
+// tildePath returns path for display: with home, if it's a prefix,
+// replaced by "~", and only visible characters (see stringz.Printable).
 func tildePath(home, path string) string {
 	if home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
-		return "~" + path[len(home):]
+		path = "~" + path[len(home):]
 	}
-	return path
+	return stringz.Printable(path)
 }

@@ -184,7 +184,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 	label("URL", url)
 	source := "built-in"
 	if !info.Builtin {
-		source = info.Path
+		source = stringz.Printable(info.Path)
 		if info.Shadows {
 			source += " (replaces the built-in)"
 		}
@@ -194,7 +194,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		label("Extends", strings.Join(info.Extends, " → "))
 	}
 	if info.Broken != "" {
-		label("Broken", pr.Error.Sprint(info.Broken))
+		label("Broken", pr.Error.Sprint(stringz.Printable(info.Broken)))
 		return nil
 	}
 	label("Dark/light", describeCoverage(pr, info.Coverage))

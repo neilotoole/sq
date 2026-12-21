@@ -187,3 +187,20 @@ func TestThemeWriter_colors16(t *testing.T) {
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))
 	require.Contains(t, buf.String(), "Colors:       terminal (uses your terminal's color scheme)\n")
 }
+
+// TestThemeWriter_Show_printablePath checks that show prints a user theme's
+// path, and the reason it's broken, only as visible characters.
+func TestThemeWriter_Show_printablePath(t *testing.T) {
+	t.Parallel()
+	info := output.ThemeInfo{
+		Name: "odd", Path: "/tmp/odd\ndir/themes/odd.yml",
+		Broken: "read theme odd: open /tmp/odd\ndir/themes/odd.yml: permission denied",
+	}
+	buf := &bytes.Buffer{}
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))
+	require.Contains(t, buf.String(), "Source:       /tmp/odd·dir/themes/odd.yml\n")
+	require.Contains(t, buf.String(), "open /tmp/odd·dir/themes/odd.yml: permission denied\n")
+	require.NotContains(t, buf.String(), "odd\ndir")
+}

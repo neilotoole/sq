@@ -12,6 +12,7 @@ import (
 	"testing/fstest"
 	"unicode/utf8"
 
+	"github.com/goccy/go-yaml/token"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/colorz"
@@ -695,4 +696,32 @@ func TestParseFile_yamlPosition(t *testing.T) {
 		require.NotRegexp(t, `^invalid YAML: \[\d+:\d+\]`, p.Msg, name)
 		require.Equal(t, fmt.Sprintf("line %d, column %d: %s", p.Line, p.Column, p.Msg), p.String(), name)
 	}
+}
+
+// TestParseFile_urlTrimmed checks that a URL written as a YAML block has
+// no trailing newline, as a title and description don't.
+func TestParseFile_urlTrimmed(t *testing.T) {
+	t.Parallel()
+	f := ParseFile("x", []byte("url: |\n  https://example.com\n"))
+	require.Equal(t, "https://example.com", f.URL)
+}
+
+// noPositionError is a YAML error whose token has no position, and whose
+// Error, which formats the position, mustn't be called.
+type noPositionError struct{}
+
+func (noPositionError) Error() string                 { panic("Error formats the position") }
+func (noPositionError) GetToken() *token.Token        { return &token.Token{} }
+func (noPositionError) GetMessage() string            { return "something's wrong" }
+func (noPositionError) FormatError(bool, bool) string { panic("FormatError formats the position") }
+
+// TestYAMLProblem_noPosition checks that a YAML error with no position is
+// recorded by its message, without a position.
+func TestYAMLProblem_noPosition(t *testing.T) {
+	t.Parallel()
+	p := &fileParser{f: &File{Name: "x"}}
+	p.yamlProblem(noPositionError{})
+	require.Len(t, p.f.Problems, 1)
+	require.Equal(t, 0, p.f.Problems[0].Line)
+	require.Equal(t, "invalid YAML: something's wrong", p.f.Problems[0].Msg)
 }

@@ -87,6 +87,30 @@ func TestNoUserThemes(t *testing.T) {
 	}
 }
 
+// TestNoUserThemes_narrow checks that in a pane too narrow for the guide's
+// URL beside its label, the URL is on the line below, in full.
+func TestNoUserThemes_narrow(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	const width = 42 // The pane at 60 columns.
+	body := noUserThemesBody(pr, "~/.config/sq/themes", width)
+	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
+	for _, line := range strings.Split(body, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
+	}
+	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", 56), "Guide:       "+ownThemeText+"\n")
+}
+
+// TestTildePath checks that a path is shortened with "~" and shown only as
+// visible characters.
+func TestTildePath(t *testing.T) {
+	t.Parallel()
+	home := filepath.Join(string(filepath.Separator)+"home", "alice")
+	require.Equal(t, "~"+string(filepath.Separator)+"x.yml", tildePath(home, filepath.Join(home, "x.yml")))
+	require.Equal(t, "/tmp/a·b·", tildePath(home, "/tmp/a\nb\x1b"))
+}
+
 // TestDetailPath checks that a long path in the browser's details wraps
 // under its value column rather than being cut, and that a suffix goes on
 // its own line when it doesn't fit.
@@ -182,6 +206,15 @@ func TestBrokenTheme(t *testing.T) {
 	require.Equal(t, "Fix that theme", fix)
 	require.Equal(t, "read theme locked: permission denied", detail)
 	require.Equal(t, locked, gotPath)
+
+	// A user theme extending the built-in theme of its own name: a problem
+	// in the built-in is the parent's, though the names are the same.
+	mine := "/home/alice/.config/sq/themes/nord.yml"
+	builtinErr := &theme.BrokenError{File: &theme.File{Name: "nord", Builtin: true}}
+	headline, fix, _, gotPath = brokenTheme("nord", mine, builtinErr)
+	require.Equal(t, "This theme can't be used: the theme it extends, nord, is broken.", headline)
+	require.Equal(t, "Fix that theme", fix)
+	require.Equal(t, mine, gotPath)
 }
 
 // TestBrokenThemePane_parent checks that the pane for a theme whose parent
@@ -332,13 +365,29 @@ func TestErrorContext_files(t *testing.T) {
 			"  > 1 │ 日本: [",
 			"      │       ^",
 		}},
-		// At the end of a file, two lines before the error are shown, and
-		// blank lines are lines.
-		"eof": {"a: 1\nb: 2\nc: 3\nstyles: [\n\n", 6, 1, []string{
-			"    4 │ styles: [",
+		// A lone carriage return is a line break, as the parser counts
+		// lines.
+		"cr": {"title: x\rstyles: [\r", 2, 9, []string{
+			"    1 │ title: x",
+			"  > 2 │ styles: [",
+			"      │         ^",
+		}},
+		// Blank lines at the end of a file are lines. The position is the
+		// parser's, for an unclosed bracket.
+		"blank-end": {"a: 1\nb: 2\nc: 3\nstyles: [\n\n", 4, 9, []string{
+			"    2 │ b: 2",
+			"    3 │ c: 3",
+			"  > 4 │ styles: [",
+			"      │         ^",
 			"    5 │ ",
-			"  > 6 │ ",
-			"      │ ^",
+		}},
+		// A line past the last is marked after the last lines, without
+		// counting up to it.
+		"past-end": {"a: 1\nb: 2\nc: 3\n", 100000000, 1, []string{
+			"            2 │ b: 2",
+			"            3 │ c: 3",
+			"  > 100000000 │ ",
+			"              │ ^",
 		}},
 	} {
 		require.Equal(t, tc.want, errorContext(pr, []byte(tc.data), tc.line, tc.col, 200), name)
@@ -362,6 +411,24 @@ func TestErrorContext_shift(t *testing.T) {
 	// The marked line's character under the caret is the error's.
 	require.Equal(t, "]", ansi.Cut(got[1], caret, caret+1))
 	require.Contains(t, got[1], "…")
+
+	// A two-cell character cut in half by the shift is left out, so the
+	// caret is still under the error's character.
+	data = strings.Repeat("日", 30) + "x]\n"
+	got = errorContext(pr, []byte(data), 1, 32, 40)
+	require.Len(t, got, 2)
+	caret = ansi.StringWidth(got[1]) - 1
+	require.Equal(t, "]", ansi.Cut(got[0], caret, caret+1), got[0])
+	require.LessOrEqual(t, ansi.StringWidth(got[0]), 40)
+
+	// The caret isn't left in the pane's last cell, which the browser cuts
+	// to "…" for a longer line.
+	room := 40 - ansi.StringWidth("  > 1 │ ")
+	data = strings.Repeat("a", room-1) + "[value\n"
+	got = errorContext(pr, []byte(data), 1, room, 40)
+	caret = ansi.StringWidth(got[1]) - 1
+	require.Less(t, caret, 40-1)
+	require.Equal(t, "[", ansi.Cut(got[0], caret, caret+1), got[0])
 }
 
 // TestBrokenThemePane_styles checks the pane's emphasis: the headline in

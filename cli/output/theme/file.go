@@ -359,7 +359,7 @@ func (p *fileParser) parse(data []byte) {
 			case "description":
 				p.f.Description = strings.TrimSpace(v)
 			case "url":
-				p.f.URL = v
+				p.f.URL = strings.TrimSpace(v)
 			default:
 				if v != "" && !ValidName(v) {
 					p.problemf(SeverityBroken, mv.Key, "extends: invalid theme name %q", v)
@@ -527,8 +527,14 @@ func (p *fileParser) parseAttrs(keyStr string, f *ast.MappingValueNode) (colorz.
 // in Line and Column instead.
 func (p *fileParser) yamlProblem(err error) {
 	var ye goyaml.Error
-	if !errors.As(err, &ye) || ye.GetToken() == nil || ye.GetToken().Position == nil {
+	if !errors.As(err, &ye) {
 		p.problemf(SeverityBroken, nil, "invalid YAML: %s", oneLine(err.Error()))
+		return
+	}
+	if ye.GetToken() == nil || ye.GetToken().Position == nil {
+		// The parser's Error formats the position, so only its message is
+		// safe to use here.
+		p.problemf(SeverityBroken, nil, "invalid YAML: %s", oneLine(ye.GetMessage()))
 		return
 	}
 	pos := ye.GetToken().Position

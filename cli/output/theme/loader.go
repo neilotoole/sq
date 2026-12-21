@@ -249,7 +249,7 @@ func (l *Loader) Load(name string) (*Theme, error) {
 			return nil, err
 		}
 		if f.Broken() {
-			return nil, &BrokenError{File: f, Data: data}
+			return nil, errz.Err(&BrokenError{File: f, Data: data})
 		}
 		chain = append(chain, f)
 
