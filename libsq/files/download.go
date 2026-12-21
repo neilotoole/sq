@@ -150,6 +150,7 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 	dlFile, dlStream, err = dldr.Get(downloadCtx)
 	if err == nil {
 		delete(fs.refetch, src.Handle)
+		delete(fs.retiredSizes, src.Handle)
 	}
 	switch {
 	case err != nil:
@@ -174,13 +175,16 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 // it's sealed, and has ended: no reader can be created for a sealed stream,
 // so it can't be read again, such as by a second ingest of the source in
 // this process. The next read of the source then gets the download as a new
-// sq process does, from the downloader. If the stream's download wasn't put
-// on disk (see downloader.CacheChecksumOf), as for a response that wasn't
-// stored, or a download that failed, the download on disk, if any, is an
-// earlier one: the next download checks its freshness with the server (see
-// Files.refetch). A stream that isn't sealed stays registered, so that its
-// readers share the download. retireSealedStream returns an error if the
-// stream is sealed, but hasn't ended: a reader is still reading it.
+// sq process does: the next download checks the freshness of a download on
+// disk with the server (see Files.refetch), rather than read it from disk as
+// it is. If the stream's download wasn't put on disk (see
+// downloader.CacheChecksumOf), as for a response that wasn't stored, or a
+// download that failed, the download on disk, if any, is an earlier one, and
+// the stream's download size is kept, for Files.Filesize. A stream is sealed
+// by its ingesting reader, or when an ingest ends (see Files.EndIngest). A
+// stream that isn't sealed stays registered, so that its readers share the
+// download. retireSealedStream returns an error if the stream is sealed, but
+// hasn't ended: a reader is still reading it.
 //
 // The caller must hold fs.mu.
 func (fs *Files) retireSealedStream(handle string) error {
@@ -214,11 +218,11 @@ func (fs *Files) retireSealedStream(handle string) error {
 	}
 	delete(fs.interruptRead, handle)
 
+	fs.refetch[handle] = struct{}{}
 	if _, _, onDisk := downloader.CacheChecksumOf(stream); onDisk {
 		delete(fs.retiredSizes, handle)
 		return nil
 	}
-	fs.refetch[handle] = struct{}{}
 	if filled {
 		// Filled is closed, so Total returns at once.
 		if size, err := stream.Total(context.Background()); err == nil {
@@ -295,16 +299,19 @@ func (fs *Files) downloadPaths(src *source.Source) (dlDir, dlFile string, err er
 }
 
 // downloaderFor returns the downloader.Downloader for src, creating
-// and caching it if necessary.
+// and caching it if necessary. Downloaders are cached by download dir, not
+// by handle: a source's download dir depends on the rest of the source too
+// (see Files.sourceHash), and type detection downloads a source without a
+// type, under the same handle, into another dir.
 func (fs *Files) downloaderFor(ctx context.Context, src *source.Source) (*downloader.Downloader, error) {
-	dl, ok := fs.downloaders[src.Handle]
-	if ok {
-		return dl, nil
-	}
-
 	dlDir, _, err := fs.downloadPaths(src)
 	if err != nil {
 		return nil, err
+	}
+
+	dl, ok := fs.downloaders[dlDir]
+	if ok {
+		return dl, nil
 	}
 	if err = ioz.RequireDir(dlDir); err != nil {
 		return nil, err
@@ -314,7 +321,7 @@ func (fs *Files) downloaderFor(ctx context.Context, src *source.Source) (*downlo
 	if dl, err = downloader.New(src.Handle, c, src.Location, dlDir); err != nil {
 		return nil, err
 	}
-	fs.downloaders[src.Handle] = dl
+	fs.downloaders[dlDir] = dl
 	return dl, nil
 }
 

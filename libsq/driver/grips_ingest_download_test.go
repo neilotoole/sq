@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -284,11 +285,21 @@ func TestGrips_OpenIngest_remoteCacheHit(t *testing.T) {
 }
 
 // readIngest returns an ingest func that reads src to the end, storing what
-// it read in data. If fail is non-nil, the ingest then returns fail.
+// it read in data, as the CSV driver does: its reader is the ingesting one,
+// which seals a download stream. If fail is non-nil, the ingest then returns
+// fail.
 func readIngest(fs *files.Files, src *source.Source, data *string, fail error,
 ) func(context.Context, driver.Grip) error {
+	return readIngestWith(fs, src, true, data, fail)
+}
+
+// readIngestWith is like readIngest, but its reader is the ingesting one
+// only if ingesting is true. The JSON and XLSX drivers read with ingesting
+// false, so a download stream isn't sealed by the ingest.
+func readIngestWith(fs *files.Files, src *source.Source, ingesting bool, data *string, fail error,
+) func(context.Context, driver.Grip) error {
 	return func(ctx context.Context, _ driver.Grip) error {
-		r, err := fs.NewReader(ctx, src, true)
+		r, err := fs.NewReader(ctx, src, ingesting)
 		if err != nil {
 			return err
 		}
@@ -321,30 +332,32 @@ func TestGrips_OpenIngest_remoteIngestTwiceInProcess(t *testing.T) {
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			var body, cacheControl atomic.Value
-			body.Store(dlBody1)
-			cacheControl.Store(tc.cacheControl)
-			srvr := newSwitchingServer(t, &body, &cacheControl)
-			src := remoteSource(srvr.URL)
-			ctx, fs, gs := newDownloadCacheIngester(t, tu.TempDir(t, "cache"), tc.dlCache, nil)
+		for _, ingesting := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/ingesting=%v", tc.name, ingesting), func(t *testing.T) {
+				var body, cacheControl atomic.Value
+				body.Store(dlBody1)
+				cacheControl.Store(tc.cacheControl)
+				srvr := newSwitchingServer(t, &body, &cacheControl)
+				src := remoteSource(srvr.URL)
+				ctx, fs, gs := newDownloadCacheIngester(t, tu.TempDir(t, "cache"), tc.dlCache, nil)
 
-			for _, want := range []string{dlBody1, dlBody2} {
-				body.Store(want)
-				var got string
-				func() {
-					defer func() {
-						if r := recover(); r != nil {
-							t.Fatalf("ingest panicked: %v", r)
-						}
+				for _, want := range []string{dlBody1, dlBody2} {
+					body.Store(want)
+					var got string
+					func() {
+						defer func() {
+							if r := recover(); r != nil {
+								t.Fatalf("ingest panicked: %v", r)
+							}
+						}()
+						g, err := gs.OpenIngest(ctx, src, true, readIngestWith(fs, src, ingesting, &got, nil))
+						require.NoError(t, err)
+						require.NoError(t, g.Close())
 					}()
-					g, err := gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
-					require.NoError(t, err)
-					require.NoError(t, g.Close())
-				}()
-				require.Equal(t, want, got)
-			}
-		})
+					require.Equal(t, want, got)
+				}
+			})
+		}
 	}
 }
 
@@ -500,4 +513,71 @@ func TestGrips_OpenIngest_remoteFilesizeAfterFailedRetry(t *testing.T) {
 	size, err := fs.Filesize(ctx, src)
 	require.NoError(t, err)
 	require.Equal(t, int64(len(dlBody1)), size)
+}
+
+// TestGrips_OpenIngest_remoteIngestTwiceRevalidates verifies that a second
+// ingest, in the same process, of a remote source whose response was stored,
+// but must be revalidated ("Cache-Control: no-cache"), checks the download
+// with the server, as a new sq process does, rather than read the download
+// on disk. The ingests don't use the ingest cache, whose own check would
+// revalidate the download (#2080).
+func TestGrips_OpenIngest_remoteIngestTwiceRevalidates(t *testing.T) {
+	for _, ingesting := range []bool{true, false} {
+		t.Run(fmt.Sprintf("ingesting=%v", ingesting), func(t *testing.T) {
+			var body, cacheControl atomic.Value
+			body.Store(dlBody1)
+			cacheControl.Store("no-cache")
+			srvr := newSwitchingServer(t, &body, &cacheControl)
+			src := remoteSource(srvr.URL)
+			ctx, fs, gs := newDownloadCacheIngester(t, tu.TempDir(t, "cache"), true, nil)
+
+			for _, want := range []string{dlBody1, dlBody2} {
+				body.Store(want)
+				var got string
+				g, err := gs.OpenIngest(ctx, src, false, readIngestWith(fs, src, ingesting, &got, nil))
+				require.NoError(t, err)
+				require.NoError(t, g.Close())
+				require.Equal(t, want, got)
+			}
+		})
+	}
+}
+
+// TestGrips_OpenIngest_remoteAfterDetection verifies that a remote source
+// whose type was detected in the same process, which downloads the source
+// into the download dir of a source without a type, is downloaded into its
+// own download dir once the detection's download is retired, so that its
+// ingest is cached (#2080).
+func TestGrips_OpenIngest_remoteAfterDetection(t *testing.T) {
+	var body, cacheControl atomic.Value
+	body.Store(dlBody1)
+	srvr := newSwitchingServer(t, &body, &cacheControl)
+	src := remoteSource(srvr.URL)
+	cacheDir := tu.TempDir(t, "cache")
+	ctx, fs, gs := newDownloadCacheIngester(t, cacheDir, true, nil)
+	fs.AddDriverDetectors(func(context.Context, files.NewReaderFunc) (drivertype.Type, float32, error) {
+		return drivertype.CSV, 1, nil
+	})
+
+	typ, err := fs.DetectType(ctx, src.Handle, src.Location)
+	require.NoError(t, err)
+	require.Equal(t, drivertype.CSV, typ)
+
+	// The first ingest reads the detection's download stream, which isn't
+	// in src's download dir, so the ingest isn't cached.
+	var got string
+	g, err := gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+	require.NoError(t, err)
+	require.NoError(t, g.Close())
+	require.Equal(t, dlBody1, got)
+
+	body.Store(dlBody2)
+	g, err = gs.OpenIngest(ctx, src, true, readIngest(fs, src, &got, nil))
+	require.NoError(t, err)
+	require.NoError(t, g.Close())
+	require.Equal(t, dlBody2, got)
+	b, err := os.ReadFile(downloadBodyPath(t, cacheDir, src))
+	require.NoError(t, err)
+	require.Equal(t, dlBody2, string(b), "src is downloaded into its own download dir")
+	require.True(t, checksumsPublished(t, cacheDir, src))
 }

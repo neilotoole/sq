@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -251,6 +250,12 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 		if !OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options)) {
 			return nil, false, nil
 		}
+		if _, ok = fs.refetch[src.Handle]; ok {
+			// This process retired a download of src that may not be the
+			// one on disk, and hasn't downloaded src since: see
+			// retireSealedStream.
+			return nil, false, nil
+		}
 		_, dlFile, err := fs.downloadPaths(src)
 		if err != nil {
 			return nil, false, err
@@ -296,7 +301,11 @@ func streamOnDisk(stream *streamcache.Stream, dlFile string) bool {
 	}
 	select {
 	case <-stream.Filled():
-		return errors.Is(stream.Err(), io.EOF)
+		// Filled is closed, so Total returns at once, without taking the
+		// stream's lock, which a reader closing the response body holds.
+		// It returns no error if the download was read to io.EOF.
+		_, err := stream.Total(context.Background())
+		return err == nil
 	default:
 		return false
 	}

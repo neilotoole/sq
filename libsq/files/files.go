@@ -79,8 +79,8 @@ type Files struct {
 	// the ingest of that download may still be open: see Files.Filesize.
 	retiredSizes map[string]int64
 
-	// downloaders is a cache map of source handles to the downloader for
-	// that source: we only ever want to have one downloader per source.
+	// downloaders is a cache map of download dirs to the downloader for
+	// that dir: we only ever want to have one downloader per download.
 	// See Files.downloaderFor.
 	downloaders map[string]*downloader.Downloader
 
@@ -232,19 +232,19 @@ func (fs *Files) Filesize(ctx context.Context, src *source.Source) (size int64, 
 		return streamTotal(ctx, stdinStream)
 
 	case location.TypeHTTP:
-		var dlStream *streamcache.Stream
-		size, dlStream, err = fs.downloadFilesize(ctx, src)
-		if errors.Is(err, os.ErrNotExist) {
-			// The download wasn't put on disk. If it was retired, after a
-			// grip on its ingest was opened, its size is still known.
-			fs.mu.Lock()
-			retiredSize, ok := fs.retiredSizes[src.Handle]
-			fs.mu.Unlock()
-			if ok {
-				return retiredSize, nil
-			}
+		// A retired download that wasn't put on disk, whose ingest a grip
+		// may still have open, is the latest until the next download of src:
+		// a download on disk is an earlier one (see retireSealedStream).
+		fs.mu.Lock()
+		_, pending := fs.refetch[src.Handle]
+		retiredSize, retired := fs.retiredSizes[src.Handle]
+		fs.mu.Unlock()
+		if pending && retired {
+			return retiredSize, nil
 		}
-		if err != nil || dlStream == nil {
+
+		var dlStream *streamcache.Stream
+		if size, dlStream, err = fs.downloadFilesize(ctx, src); err != nil || dlStream == nil {
 			return size, err
 		}
 
@@ -611,6 +611,30 @@ func (fs *Files) recordDownloadRead(src *source.Source, read downloadRead) {
 		return
 	}
 	fs.downloadReads[src.Handle] = append(fs.downloadReads[src.Handle], read)
+}
+
+// EndIngest is called when an ingest of src, a remote source, ends, whether
+// it succeeded or failed. It seals src's download stream, if one is
+// registered, as the ingesting reader of src does (see NewReader): not every
+// driver's ingest uses that reader. Then the stream is retired when src is
+// next read (see retireSealedStream), and src's next ingest, in this
+// process, gets the download as a new sq process does. Until then, the
+// stream stays registered, such as for Files.Filesize.
+func (fs *Files) EndIngest(src *source.Source) {
+	if location.TypeOf(src.Location) != location.TypeHTTP {
+		return
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	stream, ok := fs.streams[src.Handle]
+	if !ok {
+		return
+	}
+	if _, sealed := fs.sealedStreams[stream]; sealed {
+		return
+	}
+	stream.Seal()
+	fs.sealedStreams[stream] = struct{}{}
 }
 
 // ClearDownloadReads clears fs's record of the downloads that the readers of

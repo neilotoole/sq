@@ -919,7 +919,8 @@ func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.Close())
 	require.Len(t, fs.downloadReads[src.Handle], 1)
-	_, ok := downloader.CacheFileOf(fs.downloadReads[src.Handle][0].stream)
+	stream := fs.downloadReads[src.Handle][0].stream
+	_, ok := downloader.CacheFileOf(stream)
 	require.True(t, ok, "the stream writes its download to the cache")
 
 	// If WriteIngestChecksum waits, the context ends the wait, so that the
@@ -938,8 +939,13 @@ func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
 		case err = <-done:
 			t.Fatalf("WriteIngestChecksum waited for the stream, until canceled: %v", err)
 		case <-time.After(5 * time.Second):
-			t.Fatal("WriteIngestChecksum waited for the stream, and ignored cancellation")
 		}
+		// WriteIngestChecksum ignores cancellation, and holds fs.mu, which
+		// fs.Close needs: read the stream to its end, so that it returns.
+		r = stream.NewReader(context.Background())
+		_, _ = io.ReadAll(r)
+		_ = r.Close()
+		t.Fatalf("WriteIngestChecksum waited for the stream, and ignored cancellation: %v", <-done)
 	}
 
 	_, _, checksums, err := fs.CachePaths(src)
@@ -949,8 +955,8 @@ func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
 
 // TestRetireSealedStream verifies that a sealed download stream that has
 // ended is retired, so that the next read gets the download afresh from the
-// downloader; that if its download wasn't put on disk, the next download
-// checks freshness with the server, and the download's size is kept; that a
+// downloader, whose next download checks freshness with the server; that if
+// its download wasn't put on disk, the download's size is kept; that a
 // stream that isn't sealed stays registered; and that a sealed stream that's
 // still being read is reported, rather than reused (#2080).
 func TestRetireSealedStream(t *testing.T) {
@@ -1020,6 +1026,7 @@ func TestRetireSealedStream(t *testing.T) {
 				return nil
 			},
 			wantRetired: true,
+			wantRefetch: true,
 			wantSize:    -1,
 		},
 		{
@@ -1067,6 +1074,7 @@ func TestRetireSealedStream(t *testing.T) {
 				return []io.Closer{r2}
 			},
 			wantRetired: true,
+			wantRefetch: true,
 			wantSize:    -1,
 		},
 		{
@@ -1169,4 +1177,82 @@ func TestRetireSealedStream_closingReader(t *testing.T) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	require.NotContains(t, fs.streams, "@remote")
+}
+
+// TestCachedBackingSourceOnDisk_refetchPending verifies that a remote
+// source's cache isn't valid against the download on disk while the next
+// download of the source must check freshness with the server: the last
+// download that this process retired wasn't put on disk, so the download on
+// disk is an earlier one (#2080).
+func TestCachedBackingSourceOnDisk_refetchPending(t *testing.T) {
+	fs, src, _ := newOnDiskCache(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	_, ok, err := fs.CachedBackingSourceOnDisk(ctx, src)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	fs.mu.Lock()
+	fs.refetch[src.Handle] = struct{}{}
+	fs.mu.Unlock()
+	_, ok, err = fs.CachedBackingSourceOnDisk(ctx, src)
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+// TestFilesize_retiredSize verifies that Filesize reports the size of a
+// retired download that wasn't put on disk while the next download of the
+// source is pending, rather than the size of an earlier download on disk;
+// and that a successful download clears it (#2080).
+func TestFilesize_retiredSize(t *testing.T) {
+	const retiredSize = 99
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	t.Run("pending", func(t *testing.T) {
+		fs, src, _ := newOnDiskCache(t)
+		fs.mu.Lock()
+		fs.retiredSizes[src.Handle] = retiredSize
+		fs.mu.Unlock()
+
+		size, err := fs.Filesize(ctx, src)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(onDiskBody)), size, "no download is pending")
+
+		fs.mu.Lock()
+		fs.refetch[src.Handle] = struct{}{}
+		fs.mu.Unlock()
+		size, err = fs.Filesize(ctx, src)
+		require.NoError(t, err)
+		require.Equal(t, int64(retiredSize), size)
+	})
+
+	t.Run("cleared", func(t *testing.T) {
+		srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/csv")
+			_, _ = w.Write([]byte(streamBody))
+		}))
+		t.Cleanup(srvr.Close)
+		fs := newInternalFiles(t)
+		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+		fs.mu.Lock()
+		fs.refetch[src.Handle] = struct{}{}
+		fs.retiredSizes[src.Handle] = retiredSize
+		fs.mu.Unlock()
+
+		r, err := fs.NewReader(ctx, src, false)
+		require.NoError(t, err)
+		_, err = io.ReadAll(r)
+		require.NoError(t, err)
+		require.NoError(t, r.Close())
+
+		fs.mu.Lock()
+		_, refetch := fs.refetch[src.Handle]
+		_, retired := fs.retiredSizes[src.Handle]
+		fs.mu.Unlock()
+		require.False(t, refetch)
+		require.False(t, retired)
+		size, err := fs.Filesize(ctx, src)
+		require.NoError(t, err)
+		require.Equal(t, int64(len(streamBody)), size)
+	})
 }
