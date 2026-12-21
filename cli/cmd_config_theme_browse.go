@@ -204,10 +204,11 @@ func detectBackgroundNow(ru *run.Run, o options.Options) {
 }
 
 // ownThemeURL is the docs section on writing a theme of your own, and
-// ownThemeText is the shorter text shown for its link.
+// ownThemeText is the text shown for its link: the page's URL, which fits
+// beside its label at 80 columns.
 const (
 	ownThemeURL  = "https://sq.io/docs/config/themes/#customizing-a-theme"
-	ownThemeText = "sq.io/docs/config/themes"
+	ownThemeText = "https://sq.io/docs/config/themes"
 )
 
 // ownThemeExample is the example theme shown in the browser when there are
@@ -562,9 +563,9 @@ func noUserThemesBody(pr *output.Printing, dir string, width int) string {
 		link = colorz.Hyperlink(ownThemeURL, link)
 	}
 
-	lines := detailPath(key, "Directory", dir, quiet(pr.Location), "", nil, width)
+	lines := detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)
 	lines = append(lines,
-		detailLabel(key, "How to")+link,
+		detailLabel(key, "Guide")+link,
 		"",
 		"",
 		// The directory is above, so the file name is enough.

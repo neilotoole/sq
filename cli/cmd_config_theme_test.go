@@ -386,9 +386,9 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			body := ansi.Strip(got.NoUserThemesBody(80))
 			// The placeholder says where theme files go, in full: a long
 			// path wraps onto more lines.
-			dir, _, ok := strings.Cut(body, "How to:")
+			dir, _, ok := strings.Cut(body, "Guide:")
 			require.True(t, ok)
-			dir = strings.Join(strings.Fields(strings.TrimPrefix(dir, "Directory:")), "")
+			dir = strings.Join(strings.Fields(strings.TrimPrefix(dir, "Theme dir:")), "")
 			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"), dir)
 			require.Contains(t, body, "For example, personal.yml:")
 		})

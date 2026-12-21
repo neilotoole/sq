@@ -49,8 +49,8 @@ func TestDetectBackgroundNow(t *testing.T) {
 }
 
 // TestNoUserThemes checks the browser's pane for when there are no user
-// themes: the reload key is bold, the link text is short, and the example
-// is colored as YAML, unless color is off.
+// themes: the reload key is bold, the guide's link text is a URL, and the
+// example is colored as YAML, unless color is off.
 func TestNoUserThemes(t *testing.T) {
 	t.Parallel()
 
@@ -61,8 +61,8 @@ func TestNoUserThemes(t *testing.T) {
 		body := noUserThemesBody(pr, "~/.config/sq/themes", 80)
 
 		plain := ansi.Strip(body)
-		require.Contains(t, plain, "How to:      "+ownThemeText)
-		require.Contains(t, plain, "Directory:   ~/.config/sq/themes\n")
+		require.Contains(t, plain, "Guide:       "+ownThemeText)
+		require.Contains(t, plain, "Theme dir:   ~/.config/sq/themes\n")
 		require.Contains(t, plain, "For example, personal.yml:")
 		// The whole example is shown, indented.
 		for _, line := range strings.Split(strings.TrimRight(ownThemeExample, "\n"), "\n") {
