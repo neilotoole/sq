@@ -396,9 +396,10 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 			if i > 0 {
 				rows, isItem = append(rows, ""), append(isItem, false)
 			}
-			// The subheading is muted and bold, like the detail labels, so that it
-			// differs from the hint-styled placeholder under it in any theme.
-			user := Restyle(pr, pr.Muted, colorz.AttrBold, 0)("user")
+			// The subheading is styled like the list's THEMES heading, so that
+			// it differs from the hint-styled placeholder and the muted names
+			// of broken themes under it, in any theme.
+			user := pr.Header.Sprint("user")
 			rows, isItem = append(rows, "  "+user), append(isItem, false)
 		}
 		marker := "  "
@@ -406,7 +407,9 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 			marker, cursorRow = "▸ ", len(rows)
 		}
 		// An unusable theme looks unavailable, muted and struck through,
-		// rather than urgent: its preview pane shows why, in the error style.
+		// rather than urgent: its preview pane shows why. The muted style is
+		// distinct from the name style in every built-in theme, which the
+		// warning style isn't.
 		name, mark := pr.Name.Sprint(names[i]), " "
 		switch {
 		case it.placeholder:

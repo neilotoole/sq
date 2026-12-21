@@ -715,7 +715,8 @@ func TestModel_userGroupStyles(t *testing.T) {
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	v := m.content()
-	require.Contains(t, v, Restyle(cfg.Pr, cfg.Pr.Muted, colorz.AttrBold, 0)("user"))
+	require.Contains(t, v, cfg.Pr.Header.Sprint("user"), "the user subheading is styled like THEMES")
+	require.Contains(t, v, cfg.Pr.Header.Sprint("THEMES"))
 	require.Contains(t, v, cfg.Pr.Hint.Sprint("none yet"))
 }
 
