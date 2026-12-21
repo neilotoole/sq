@@ -1006,6 +1006,41 @@ func TestIngestKindUUIDHeaderless(t *testing.T) {
 	require.Equal(t, want, tr.BindCSV())
 }
 
+// TestIngestKindUUIDFirstRowHeaderless verifies that a headerless sheet
+// whose first row has the only UUID in a column, over blank cells, is not
+// taken to have a header row. Column A is kind.UUID across all the sample
+// rows but kind.Text without the first row, so the first data row is kept
+// only because header detection counts kind.UUID as kind.Text.
+func TestIngestKindUUIDFirstRowHeaderless(t *testing.T) {
+	const (
+		sheet  = "Sheet1"
+		handle = "@uuid_first_noheader_xlsx"
+		uuid1  = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+	)
+
+	xf := excelize.NewFile()
+	t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+	require.NoError(t, xf.SetSheetRow(sheet, "A1", &[]any{uuid1, "Alice"}))
+	require.NoError(t, xf.SetCellStr(sheet, "B2", "Bob"))
+	require.NoError(t, xf.SetCellStr(sheet, "B3", "Cara"))
+	fp := filepath.Join(tu.TempDir(t), "uuid_first_noheader.xlsx")
+	require.NoError(t, xf.SaveAs(fp))
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+	want := [][]string{
+		{"A", "B"},
+		{uuid1, "Alice"},
+		{"", "Bob"},
+		{"", "Cara"},
+	}
+	require.Equal(t, want, tr.BindCSV())
+}
+
 // TestIngestKindUUIDNonUUIDText verifies that a non-UUID cell beyond the
 // sample, in a column detected as kind.UUID, widens the column to text, and
 // is stored unchanged. The cell 00123 looks like a number: the UUID column in
