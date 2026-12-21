@@ -599,6 +599,44 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			got:  func() string { return StripSecrets("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
 			want: "postgres://u:${env:P}@h/" + digits + "${env:DB}",
 		},
+		{
+			// Escaping "é" as "%C3%A9" supplies the digit that completes
+			// the first sentinel.
+			name: "redact_escaped_byte_before_digits",
+			got:  func() string { return Redact("postgres://u:${env:P}@h/é999" + digits[4:] + "${env:DB}") },
+			want: "postgres://u:xxxxx@h/%C3%A9999" + digits[4:] + "${env:DB}",
+		},
+		{
+			// Decoding "%2" and a sentinel consumes the sentinel's first
+			// digit. The placeholders must survive.
+			name: "strip_percent_before_placeholder",
+			got:  func() string { return StripSecrets("postgres://u:${env:P}@h/db?application_name=%2${env:HEX}") },
+			want: "postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
+		},
+		{
+			name: "classify_databricks_percent_before_placeholder",
+			got: func() string {
+				loc, _, err := ClassifyDatabricks(
+					"databricks://token:${env:PAT}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc%2${env:HEX}", false,
+				)
+				require.NoError(t, err)
+				return loc
+			},
+			want: "databricks://token:${env:PAT}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc%2${env:HEX}",
+		},
+		{
+			// Escaping ")" as "%29" supplies the digits that complete the
+			// sentinel.
+			name: "classify_databricks_escaped_byte_before_digits",
+			got: func() string {
+				loc, _, err := ClassifyDatabricks(
+					"databricks://token:p)999"+digits[4:]+"${env:P}@ws.cloud.databricks.com/sql/1.0/warehouses/abc", false,
+				)
+				require.NoError(t, err)
+				return loc
+			},
+			want: "databricks://token:p%29999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -609,14 +647,17 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 }
 
 // TestSwapSentinels checks that swapSentinels moves past a salt whose
-// sentinels occur more than once in the swapped location, raw or decoded,
-// and that each sentinel it returns occurs exactly once.
+// sentinels' tails occur more than once in the swapped location, raw or
+// decoded, and that each tail it returns occurs exactly once raw and at most
+// once decoded.
 func TestSwapSentinels(t *testing.T) {
 	for _, loc := range []string{
 		"postgres://u:${env:P}@h/db",
 		"postgres://u:${env:P}@h/99990000000000${env:DB}",
 		"postgres://u:${env:P}@h/%39%39%39%390000000000${env:DB}",
 		"postgres://u:${env:P}@h/99990000000000${env:DB}?n=99990010000000${env:X}",
+		"postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
+		"postgres://u:${env:P}@h/é9990000000000${env:DB}",
 	} {
 		t.Run(loc, func(t *testing.T) {
 			refs, err := secret.ExtractRefs(loc)
@@ -626,11 +667,10 @@ func TestSwapSentinels(t *testing.T) {
 			require.True(t, ok)
 			require.Len(t, sentinels, len(refs))
 			require.Len(t, placeholders, len(refs))
-			decoded, err := url.PathUnescape(swapped)
-			require.NoError(t, err)
+			decoded := decodeEscapes(swapped)
 			for i, sen := range sentinels {
-				require.True(t, occursOnce(swapped, sen), sen)
-				require.True(t, occursOnce(decoded, sen), sen)
+				require.True(t, occursOnce(swapped, sen[2:]), sen)
+				require.True(t, occursAtMostOnce(decoded, sen[2:]), sen)
 				require.Equal(t, "${"+refs[i].Scheme+":"+refs[i].Path+"}", placeholders[i])
 			}
 		})
@@ -639,6 +679,9 @@ func TestSwapSentinels(t *testing.T) {
 	require.True(t, occursOnce("a99b", "99"))
 	require.False(t, occursOnce("999", "99"), "overlapping matches count")
 	require.False(t, occursOnce("ab", "99"))
+	require.True(t, occursAtMostOnce("ab", "99"))
+	require.True(t, occursAtMostOnce("a99b", "99"))
+	require.False(t, occursAtMostOnce("999", "99"))
 }
 
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
