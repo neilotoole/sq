@@ -52,8 +52,14 @@ func (t ThemeTerminal) Colors() string {
 // on what that means: "terminal" for the terminal's own 16 named colors,
 // which follow its color scheme, or "exact" for the theme's own hex or
 // 256-color palette colors, which need a terminal with 256 colors or more.
+// It describes the background in ShownMinDepth if that's set, and otherwise
+// both backgrounds.
 func (t ThemeInfo) ColorKind() (kind, note string) {
-	if t.MinDepth == "" || t.MinDepth == "16" {
+	depth := t.MinDepth
+	if t.ShownMinDepth != "" {
+		depth = t.ShownMinDepth
+	}
+	if depth == "" || depth == "16" {
 		return "terminal", "uses your terminal's color scheme"
 	}
 	return "exact", "needs 256 colors"
@@ -82,8 +88,14 @@ type ThemeInfo struct {
 	// backgrounds: "same", "separate", "dark only" or "light only".
 	Coverage string `json:"coverage,omitempty"`
 
-	// MinDepth is the minimum color depth the theme needs ("16" or "256").
+	// MinDepth is the minimum color depth the theme needs ("16" or "256"),
+	// on either background.
 	MinDepth string `json:"min_color_depth,omitempty"`
+
+	// ShownMinDepth, if set, is MinDepth for the background the theme is
+	// shown for. ColorKind uses it: a theme can use the terminal's colors on
+	// one background and its own on the other.
+	ShownMinDepth string `json:"-" yaml:"-"`
 
 	// FullDepth is the color depth that shows every color exactly ("16",
 	// "256" or "truecolor").

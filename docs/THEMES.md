@@ -242,7 +242,10 @@ sq: terminal background detection timed out after 1s
 
 `sq` works out the terminal's color depth from the `COLORTERM` and `TERM` envars (and on Windows,
 from the console). On a 256-color terminal, hex colors are converted to the nearest of the 256
-colors. On a 16-color terminal, a theme that uses hex colors falls back to `default`.
+colors. On a 16-color terminal, a theme that uses hex colors falls back to `default`. The check is
+per background: a theme with named colors for dark backgrounds and hex colors for light ones still
+works on a dark 16-color terminal. `sq config theme show` and the theme browser describe the colors
+for the background they show.
 
 `sq config theme ls -v` shows the background and color depth `sq` detected, and how.
 

@@ -115,18 +115,27 @@ func (p *Palette) Fallback() string {
 	return p.fallback
 }
 
-// Requirements returns the color depth t needs: min, the minimum usable
-// depth (256 if it uses index or hex colors, since hex is downsampled; else
-// 16), and full, the depth that shows every color exactly (truecolor if it
-// uses hex).
-// Both backgrounds are considered.
+// Requirements returns the color depth t needs on either background: min,
+// the minimum usable depth (256 if it uses index or hex colors, since hex is
+// downsampled; else 16), and full, the depth that shows every color exactly
+// (truecolor if it uses hex). See RequirementsFor for one background.
 func Requirements(t *Theme) (minDepth, full colorz.Depth) {
 	for _, bg := range []Background{Dark, Light} {
-		for _, k := range allKeys() {
-			spec, _ := t.Resolve(k, bg)
-			minDepth = max(minDepth, spec.Requires())
-			full = max(full, spec.Fidelity())
-		}
+		m, f := RequirementsFor(t, bg)
+		minDepth, full = max(minDepth, m), max(full, f)
+	}
+	return minDepth, full
+}
+
+// RequirementsFor is like Requirements, for background bg only. A theme can
+// use named colors for one background and hex colors for the other, and on
+// a 16-color terminal falls back to default only for the background that
+// needs more colors.
+func RequirementsFor(t *Theme, bg Background) (minDepth, full colorz.Depth) {
+	for _, k := range allKeys() {
+		spec, _ := t.Resolve(k, bg)
+		minDepth = max(minDepth, spec.Requires())
+		full = max(full, spec.Fidelity())
 	}
 	return minDepth, full
 }

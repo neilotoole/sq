@@ -145,6 +145,8 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 
 			_, bg, depth := themeTerminal(ru, o, th, nil)
 			palette := theme.NewPalette(th, bg, depth)
+			shownMin, _ := theme.RequirementsFor(th, bg)
+			info.ShownMinDepth = shownMin.String()
 			label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
 			kind, note := info.ColorKind()
 			label("Colors", value(kind+" ("+note+")"))

@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/cli/themebrowse"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 // writeUserTheme writes a user theme file into tr's config dir.
@@ -448,5 +449,48 @@ func TestCmdConfigThemeBrowse_reload(t *testing.T) {
 		})
 	defer restore()
 
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+}
+
+// TestCmdConfigTheme_mixedColors checks how a theme with named colors on dark
+// backgrounds and hex colors on light ones is described: show and the theme
+// browser describe the background they show, while the JSON color depths
+// cover both backgrounds.
+func TestCmdConfigTheme_mixedColors(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "mixed",
+		"dark:\n  styles:\n    header: { fg: blue }\nlight:\n  styles:\n    header: { fg: \"#123456\" }\n")
+
+	for bg, want := range map[string]string{
+		"dark":  "Colors:       terminal (uses your terminal's color scheme)\n",
+		"light": "Colors:       exact (needs 256 colors)\n",
+	} {
+		tr = testrun.New(ctx, t, tr).Hush()
+		require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--background", bg))
+		require.Contains(t, tr.Out.String(), want, bg)
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--background", "dark", "--json"))
+	var info output.ThemeInfo
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &info))
+	require.Equal(t, "256", info.MinDepth)
+
+	// The browser describes the background it previews: dark here, since
+	// the test's output isn't a terminal.
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			for i, it := range cfg.Items {
+				if it.Name == "mixed" {
+					require.Contains(t, string(colorz.Strip([]byte(cfg.Preview(i)))), "terminal (uses")
+				}
+			}
+			return "", nil
+		})
+	defer restore()
+	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 }
