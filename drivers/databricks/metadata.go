@@ -35,21 +35,17 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	progress.Incr(ctx, 1)
 
 	md := &metadata.Source{
-		Handle:    src.Handle,
-		Location:  src.RedactedLocation(),
-		Driver:    src.Type,
-		DBDriver:  Type,
-		DBProduct: productName + " " + sess.version,
-		DBVersion: sess.version,
-		Catalog:   sess.catalog,
-		Schema:    sess.schema,
-		Name:      sess.catalog,
-		FQName:    sess.catalog + "." + sess.schema,
-		User:      sess.user,
+		Handle:   src.Handle,
+		Location: src.RedactedLocation(),
+		Driver:   src.Type,
+		DBDriver: Type,
+		Catalog:  sess.catalog,
+		Schema:   sess.schema,
+		Name:     sess.catalog,
+		FQName:   sess.catalog + "." + sess.schema,
+		User:     sess.user,
 	}
-	if md.DBSemver, err = semverFromVersion(sess.version); err != nil {
-		return nil, err
-	}
+	md.DBProduct, md.DBVersion, md.DBSemver = versionFields(sess.version)
 
 	if md.DBProperties, err = getDBProperties(ctx, db); err != nil {
 		return nil, err
@@ -715,6 +711,18 @@ func getDBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 		return "", err
 	}
 	return semverFromVersion(ver)
+}
+
+// versionFields returns the DBProduct, DBVersion and DBSemver fields of source
+// metadata for the dbsql_version ver. An all-purpose cluster has no
+// dbsql_version, so ver is empty there: the product is then "Databricks", and
+// the version and semver are left empty, as unknown.
+func versionFields(ver string) (product, dbVersion, semver string) {
+	if ver == "" {
+		return productName, "", ""
+	}
+	semver, _ = semverFromVersion(ver)
+	return productName + " " + ver, ver, semver
 }
 
 // semverFromVersion returns the semver for the dbsql_version ver, such as
