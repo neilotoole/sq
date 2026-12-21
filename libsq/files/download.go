@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/streamcache"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
@@ -84,6 +85,10 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 ) {
 	var ok bool
 
+	if err = fs.retireSealedStream(src.Handle); err != nil {
+		return "", nil, err
+	}
+
 	// If the file has just been downloaded, just return it. It doesn't
 	// matter about checkFresh.
 	if dlFile, ok = fs.downloadedFiles[src.Handle]; ok {
@@ -154,6 +159,46 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		fs.clnup.Add(cancel)
 		return "", dlStream, nil
 	}
+}
+
+// retireSealedStream retires the download stream registered for handle, if
+// it's sealed, and has ended: no reader can be created for a sealed stream,
+// so it can't be read again, such as by a second ingest of the source in
+// this process. If the stream put its download on disk (see
+// downloader.CacheChecksumOf), that file is recorded as downloaded, and read
+// from then on. Otherwise, as for a response that wasn't stored, or a
+// download that failed, the next read starts a fresh download. A stream that
+// isn't sealed stays registered, so that its readers share the download. It
+// returns an error if the stream is sealed, but a reader is still reading
+// it: then the download can't be read again yet.
+//
+// The caller must hold fs.mu.
+func (fs *Files) retireSealedStream(handle string) error {
+	stream, ok := fs.streams[handle]
+	if !ok {
+		return nil
+	}
+
+	select {
+	case <-stream.Done():
+		// Done is closed only once the stream is sealed.
+	case <-stream.Filled():
+		if !stream.Sealed() {
+			return nil
+		}
+	default:
+		if stream.Sealed() {
+			return errz.Errorf("download of %s is still being read", handle)
+		}
+		return nil
+	}
+
+	delete(fs.streams, handle)
+	delete(fs.interruptRead, handle)
+	if fp, _, onDisk := downloader.CacheChecksumOf(stream); onDisk {
+		fs.downloadedFiles[handle] = fp
+	}
+	return nil
 }
 
 // DownloadLockAcquire acquires the download lock of src, a remote source:

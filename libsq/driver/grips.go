@@ -576,6 +576,10 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 		return nil, err
 	}
 
+	// The ingest cache's checksum is that of the download the ingest reads:
+	// forget the downloads read before it.
+	gs.files.ClearDownloadReads(src)
+
 	start := time.Now()
 	err = ingestFn(ctx, impl)
 	elapsed := time.Since(start)

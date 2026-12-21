@@ -113,7 +113,7 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 	var sum checksum.Checksum
 	if location.TypeOf(src.Location) == location.TypeHTTP {
 		var ok bool
-		if sum, ok, err = fs.ingestedDownloadChecksum(ctx, src, ingestFilePath); err != nil {
+		if sum, ok, err = fs.ingestedDownloadChecksum(src, ingestFilePath); err != nil {
 			return err
 		}
 		if !ok {
@@ -150,14 +150,17 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 // remote source, that its readers read (see Files.downloadReads), and consumes
 // the record of the downloads read. A download error that a reader of any
 // stream read has already received is returned first, whatever else was read.
-// For a download stream read that writes the download to the cache, it waits
-// for the download to complete, and returns its error if it failed. It returns
-// false if no download was read; or if more than one was; or if the download
-// read isn't on disk as dlFile, src's download file. The download of a stream
-// that doesn't write it to the cache (see downloader.CacheFileOf) isn't on
-// disk, so for such a stream, it returns false at once, without waiting. A
-// download of src's location for format detection is in another file.
-func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Source, dlFile string) (
+// It returns false if no download was read; or if more than one was; or if
+// the download read isn't on disk as dlFile, src's download file.
+//
+// It doesn't wait for a download stream. The ingest is over, and a stream
+// that it read to the end has put its download in place: the stream does
+// that before its readers receive io.EOF (see downloader.CacheChecksumOf).
+// A stream that hasn't is one that doesn't write its download to the cache,
+// as for a response that wasn't stored; or one that the ingest read only
+// partway, which may never end. Neither download is on disk. A download of
+// src's location for format detection is in another file.
+func (fs *Files) ingestedDownloadChecksum(src *source.Source, dlFile string) (
 	sum checksum.Checksum, ok bool, err error,
 ) {
 	reads := fs.downloadReads[src.Handle]
@@ -176,14 +179,6 @@ func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Sourc
 	for _, read := range reads {
 		path, readSum := read.path, read.sum
 		if read.stream != nil {
-			if _, ok = downloader.CacheFileOf(read.stream); !ok {
-				// The stream doesn't write its download to disk, so there's
-				// no need to wait for it.
-				return "", false, nil
-			}
-			if err = awaitDownloadStream(ctx, read.stream); err != nil {
-				return "", false, err
-			}
 			if path, readSum, ok = downloader.CacheChecksumOf(read.stream); !ok {
 				return "", false, nil
 			}
@@ -194,26 +189,6 @@ func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Sourc
 		sum = readSum
 	}
 	return sum, sum != "", nil
-}
-
-// awaitDownloadStream waits for stream, a download stream, to end: for its
-// download to be read to the end, or to fail, or for its readers all to be
-// closed. It returns the download's error, if it failed (see
-// downloadStreamErr), or the cause of ctx being done, if that ends the wait.
-// A stream that has ended takes precedence over ctx being done.
-func awaitDownloadStream(ctx context.Context, stream *streamcache.Stream) error {
-	select {
-	case <-stream.Filled():
-	case <-stream.Done():
-	case <-ctx.Done():
-		select {
-		case <-stream.Filled():
-		case <-stream.Done():
-		default:
-			return errz.Err(context.Cause(ctx))
-		}
-	}
-	return downloadStreamErr(stream)
 }
 
 // downloadStreamErr returns the error that stream, a download stream,

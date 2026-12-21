@@ -522,6 +522,11 @@ func (fs *Files) newReader(ctx context.Context, src *source.Source, finalRdr boo
 		// It's a remote file.
 	}
 
+	// A sealed download stream can't be read again.
+	if err := fs.retireSealedStream(src.Handle); err != nil {
+		return nil, err
+	}
+
 	// Is there a download in progress?
 	if dlStream, ok := fs.streams[src.Handle]; ok {
 		fs.recordDownloadRead(src, downloadRead{stream: dlStream})
@@ -570,6 +575,18 @@ func (fs *Files) recordDownloadRead(src *source.Source, read downloadRead) {
 		return
 	}
 	fs.downloadReads[src.Handle] = append(fs.downloadReads[src.Handle], read)
+}
+
+// ClearDownloadReads clears fs's record of the downloads that the readers of
+// src, a remote source, read (see Files.downloadReads). An ingest into the
+// ingest cache calls it as it starts, so that the record holds only the
+// downloads that the ingest itself reads. Otherwise the reads of an earlier
+// ingest of src, which failed, or didn't use the ingest cache, and so didn't
+// consume the record, could keep the ingest from being cached.
+func (fs *Files) ClearDownloadReads(src *source.Source) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	delete(fs.downloadReads, src.Handle)
 }
 
 // openDownload opens dlFile, the file of a completed download of src, a

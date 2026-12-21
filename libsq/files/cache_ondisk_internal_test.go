@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/files/internal/downloader"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -808,54 +809,6 @@ func TestWriteIngestChecksum_uncachedStream(t *testing.T) {
 	}
 }
 
-// TestAwaitDownloadStream verifies that a download stream that has ended
-// takes precedence over the context being done, and that the download's
-// error is returned. When several cases of a select are ready, Go picks one
-// at random; each check is repeated so that a regression fails reliably.
-func TestAwaitDownloadStream(t *testing.T) {
-	canceled, cancel := context.WithCancel(context.Background())
-	cancel()
-	filled := newFilledStream(t, streamBody)
-
-	pr, pw := io.Pipe()
-	t.Cleanup(func() { _ = pw.Close() })
-	unfinished := streamcache.New(pr)
-
-	errDownload := errors.New("download failed")
-	failed := streamcache.New(iotest.ErrReader(errDownload))
-	r := failed.NewReader(context.Background())
-	_, _ = io.ReadAll(r)
-	require.NoError(t, r.Close())
-
-	// A sealed stream whose only reader closed partway through the download
-	// has ended, although it isn't filled.
-	pr2, pw2 := io.Pipe()
-	t.Cleanup(func() { _ = pw2.Close() })
-	closedEarly := streamcache.New(io.MultiReader(strings.NewReader("a,b\n"), pr2))
-	r = closedEarly.NewReader(context.Background())
-	closedEarly.Seal()
-	_, err := io.ReadFull(r, make([]byte, 4))
-	require.NoError(t, err)
-	require.NoError(t, r.Close())
-	select {
-	case <-closedEarly.Done():
-	default:
-		t.Fatal("stream isn't done")
-	}
-	select {
-	case <-closedEarly.Filled():
-		t.Fatal("stream is filled")
-	default:
-	}
-
-	for range 100 {
-		require.NoError(t, awaitDownloadStream(canceled, filled))
-		require.NoError(t, awaitDownloadStream(canceled, closedEarly))
-		require.ErrorIs(t, awaitDownloadStream(canceled, unfinished), context.Canceled)
-		require.ErrorIs(t, awaitDownloadStream(canceled, failed), errDownload)
-	}
-}
-
 // TestWriteIngestChecksum_replacedAfterOpen verifies that the ingest cache
 // checksum of a remote source's download on disk is that of the file a
 // reader opened, although another download replaces the file just after
@@ -942,4 +895,132 @@ func TestDownloadStreamErr_closingReader(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("downloadStreamErr waited for the closing reader")
 	}
+}
+
+// TestWriteIngestChecksum_cachedStreamReadPartway verifies that
+// WriteIngestChecksum doesn't wait for a download stream that writes its
+// download to the cache, but that the ingest read only partway, through a
+// reader that doesn't seal the stream: such a stream never ends. No checksum
+// is written (#2080).
+func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(streamBody))
+	}))
+	t.Cleanup(srvr.Close)
+
+	fs := newInternalFiles(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+
+	r, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = io.ReadFull(r, make([]byte, 4))
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	require.Len(t, fs.downloadReads[src.Handle], 1)
+	_, ok := downloader.CacheFileOf(fs.downloadReads[src.Handle][0].stream)
+	require.True(t, ok, "the stream writes its download to the cache")
+
+	// If WriteIngestChecksum waits, the context ends the wait, so that the
+	// test fails rather than hangs: WriteIngestChecksum holds fs.mu, which
+	// fs.Close needs.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- fs.WriteIngestChecksum(ctx, src, nil) }()
+	select {
+	case err = <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatalf("WriteIngestChecksum waited for the stream, until canceled: %v", <-done)
+	}
+
+	_, _, checksums, err := fs.CachePaths(src)
+	require.NoError(t, err)
+	require.NoFileExists(t, checksums)
+}
+
+// TestRetireSealedStream verifies that a sealed download stream that has
+// ended is retired, and its download recorded as downloaded if it's on disk;
+// that a stream that isn't sealed stays registered; and that a sealed stream
+// that's still being read is reported, rather than reused (#2080).
+func TestRetireSealedStream(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte(streamBody))
+	}))
+	t.Cleanup(srvr.Close)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+
+	// readStream starts a download of src in fs, and reads it with a single
+	// reader, to the end if all is true, and seals the stream if seal is.
+	readStream := func(t *testing.T, fs *Files, src *source.Source, seal, all bool) io.ReadCloser {
+		t.Helper()
+		r, err := fs.NewReader(ctx, src, seal)
+		require.NoError(t, err)
+		if all {
+			b, err := io.ReadAll(r)
+			require.NoError(t, err)
+			require.Equal(t, streamBody, string(b))
+		} else {
+			_, err = io.ReadFull(r, make([]byte, 4))
+			require.NoError(t, err)
+		}
+		return r
+	}
+
+	t.Run("sealed_on_disk", func(t *testing.T) {
+		fs := newInternalFiles(t)
+		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+		require.NoError(t, readStream(t, fs, src, true, true).Close())
+
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		require.NoError(t, fs.retireSealedStream(src.Handle))
+		require.NotContains(t, fs.streams, src.Handle)
+		require.NotContains(t, fs.interruptRead, src.Handle)
+		_, dlFile, err := fs.downloadPaths(src)
+		require.NoError(t, err)
+		require.Equal(t, dlFile, fs.downloadedFiles[src.Handle])
+	})
+
+	t.Run("sealed_not_on_disk", func(t *testing.T) {
+		fs := newInternalFiles(t)
+		src := &source.Source{
+			Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL,
+			Options: options.Options{OptDownloadCache.Key(): false},
+		}
+		require.NoError(t, readStream(t, fs, src, true, true).Close())
+
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		require.NoError(t, fs.retireSealedStream(src.Handle))
+		require.NotContains(t, fs.streams, src.Handle)
+		require.NotContains(t, fs.downloadedFiles, src.Handle)
+	})
+
+	t.Run("not_sealed", func(t *testing.T) {
+		fs := newInternalFiles(t)
+		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+		require.NoError(t, readStream(t, fs, src, false, true).Close())
+
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		require.NoError(t, fs.retireSealedStream(src.Handle))
+		require.Contains(t, fs.streams, src.Handle)
+	})
+
+	t.Run("sealed_being_read", func(t *testing.T) {
+		fs := newInternalFiles(t)
+		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+		r := readStream(t, fs, src, true, false)
+		t.Cleanup(func() { require.NoError(t, r.Close()) })
+
+		fs.mu.Lock()
+		defer fs.mu.Unlock()
+		require.Error(t, fs.retireSealedStream(src.Handle))
+		require.Contains(t, fs.streams, src.Handle)
+	})
 }
