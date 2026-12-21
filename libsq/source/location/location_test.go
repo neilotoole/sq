@@ -1608,3 +1608,27 @@ func TestScheme(t *testing.T) {
 		})
 	}
 }
+
+// TestPlaceholders_SentinelFormedByNeighbor verifies that a placeholder
+// that formatting drops isn't restored at a spot where literal digits and
+// the next placeholder's sentinel together spell its sentinel (gh2085).
+func TestPlaceholders_SentinelFormedByNeighbor(t *testing.T) {
+	// The literal digits plus the first "9999" of the second sentinel
+	// spell the first sentinel, "999900000000009999".
+	const digits = "99990000000000"
+
+	pg := "postgres://u:${env:P}@h/" + digits + "${env:DB}"
+	ms := "sqlserver://u:${env:P}@h?database=" + digits + "${env:DB}"
+	mixed := "postgres://u:pw${env:P}@h/" + digits + "${env:DB}"
+
+	require.Equal(t, "u@h/"+digits+"${env:DB}", location.Short(pg))
+	require.Equal(t, "u@h/"+digits+"${env:DB}", location.Short(ms))
+	require.Equal(t, "postgres://u:xxxxx@h/"+digits+"${env:DB}", location.Redact(pg))
+	require.Equal(t, "sqlserver://u:xxxxx@h?database="+digits+"${env:DB}", location.Redact(ms))
+	require.Equal(t, "postgres://u@h/"+digits+"${env:DB}", location.StripSecrets(mixed))
+
+	// The digits can also be formed by a percent-escape that decodes to
+	// a digit ("%39" is "9").
+	escaped := "postgres://u:${env:P}@h/%39999" + digits[4:] + "${env:DB}"
+	require.Equal(t, "postgres://u:xxxxx@h/%39999"+digits[4:]+"${env:DB}", location.Redact(escaped))
+}

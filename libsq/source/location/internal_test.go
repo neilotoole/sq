@@ -505,55 +505,89 @@ func TestAbsTemplatePath_RootedNoVolume_Windows(t *testing.T) {
 	require.Equal(t, wantAbs, secret.Unescape(got))
 }
 
-// TestPickSentinels verifies that the placeholder-substitution sentinel
-// chooser avoids collisions with literal strings in loc. The sentinel
-// format is "9999%03d%07d9999" (4 + salt(3) + idx(7) + 4 = 18 digits);
-// if loc legitimately contains such a substring (e.g. an 18-digit
-// number in a query parameter), the chooser must bump the salt until
-// no candidate collides.
-func TestPickSentinels(t *testing.T) {
+// TestSwapPlaceholders verifies that the placeholder-substitution
+// sentinel chooser avoids collisions with literal strings in loc. The
+// sentinel format is "9999%03d%07d9999" (4 + salt(3) + idx(7) + 4 = 18
+// digits); if loc legitimately contains such a substring (e.g. an
+// 18-digit number in a query parameter), or literal digits and a
+// neighboring sentinel spell one, the chooser must bump the salt until
+// each sentinel occurs exactly once.
+func TestSwapPlaceholders(t *testing.T) {
 	tests := []struct {
 		name string
 		loc  string
-		n    int
+		// wantSalt is the salt of the chosen sentinels.
+		wantSalt string
 	}{
 		{
-			name: "no collision",
-			loc:  "postgres://alice:pw@host/db",
-			n:    2,
+			name:     "no collision",
+			loc:      "postgres://alice:${env:PW}@host/${env:DB}",
+			wantSalt: "000",
 		},
 		{
 			name: "collision on salt=0",
 			// Embed exactly the default-salt sentinel "999900000000009999"
 			// in a query parameter; the chooser must move past salt=0.
-			loc: "postgres://alice:${env:PW}@host/db?nonce=999900000000009999",
-			n:   1,
+			loc:      "postgres://alice:${env:PW}@host/db?nonce=999900000000009999",
+			wantSalt: "001",
 		},
 		{
 			name: "collision on multiple consecutive salts",
-			// Embed sentinels for salt 0, 1, 2 — the chooser should
-			// find salt=3 (or later) and succeed.
-			loc: "postgres://alice:${env:PW}@host/db?nonce=999900000000009999&n=999900100000009999&m=999900200000009999",
-			n:   1,
+			// Embed sentinels for salt 0, 1, 2; the chooser should
+			// find salt=3.
+			loc:      "postgres://alice:${env:PW}@host/db?nonce=999900000000009999&n=999900100000009999&m=999900200000009999",
+			wantSalt: "003",
+		},
+		{
+			// Literal digits plus the start of the second sentinel spell
+			// the first sentinel (gh2085).
+			name:     "sentinel formed by literal and neighbor",
+			loc:      "postgres://alice:${env:PW}@host/99990000000000${env:DB}",
+			wantSalt: "001",
+		},
+		{
+			// As above, but the literal digits come from an escape.
+			name:     "sentinel formed by decoded literal and neighbor",
+			loc:      "postgres://alice:${env:PW}@host/%399990000000000${env:DB}",
+			wantSalt: "001",
+		},
+		{
+			// A literal "%" before a sentinel decodes away its first
+			// digits. That removes an occurrence rather than adding one.
+			name:     "escape consumes sentinel digits",
+			loc:      "postgres://alice:${env:PW}@host/db?x=%${env:X}",
+			wantSalt: "000",
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := pickSentinels(tc.loc, tc.n)
+			refs, err := secret.ExtractRefs(tc.loc)
+			require.NoError(t, err)
+
+			swapped, sw, ok := swapPlaceholders(tc.loc)
 			require.True(t, ok)
-			require.Len(t, got, tc.n)
-			for _, s := range got {
-				require.NotContains(t, tc.loc, s,
-					"sentinel %q must not already appear in loc", s)
+			require.Len(t, sw.sentinels, len(refs))
+			require.Len(t, sw.placeholders, len(refs))
+			for i, sentinel := range sw.sentinels {
+				require.Equal(t, tc.wantSalt, sentinel[4:7])
+				require.NotContains(t, tc.loc, sentinel,
+					"sentinel %q must not already appear in loc", sentinel)
+				require.Equal(t, strings.Index(swapped, sentinel), strings.LastIndex(swapped, sentinel),
+					"sentinel %q must occur exactly once in %q", sentinel, swapped)
+				require.Equal(t, "${"+refs[i].Scheme+":"+refs[i].Path+"}", sw.placeholders[i])
 			}
+			require.Equal(t, tc.loc, sw.restore(swapped))
 		})
 	}
+
+	_, _, ok := swapPlaceholders("postgres://alice:hunter2@host/db")
+	require.False(t, ok, "no placeholders")
 }
 
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
 // Redact's restoration step picks the right occurrence of the sentinel
 // even when loc legitimately contains the default-salt sentinel string.
-// Without the salt-bump in pickSentinels, the literal nonce in the
+// Without the salt-bump in swapPlaceholders, the literal nonce in the
 // query parameter would be rewritten as the placeholder text on
 // restoration.
 func TestRedact_SentinelCollisionDoesNotMangleQueryParam(t *testing.T) {

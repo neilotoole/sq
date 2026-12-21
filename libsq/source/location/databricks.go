@@ -98,23 +98,12 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	// every URL position, and swap them back afterwards. If that fails,
 	// which is astronomically unlikely, the placeholders stay as they are,
 	// and an input with one is likely to be invalid.
-	s, sentinels, placeholders := input, []string(nil), []string(nil)
-	if refsErr == nil && len(refs) > 0 {
-		if picked, pickOK := pickSentinels(input, len(refs)); pickOK {
-			swapped, swapErr := secret.ReplaceRefs(input, func(i int, _ secret.Ref) string {
-				return picked[i]
-			})
-			if swapErr == nil {
-				s, sentinels = swapped, picked
-				placeholders = make([]string, len(refs))
-				for i, ref := range refs {
-					placeholders[i] = "${" + ref.Scheme + ":" + ref.Path + "}"
-				}
-			}
-		}
+	s, sw := input, placeholderSwap{}
+	if swapped, picked, swapOK := swapPlaceholders(input); swapOK {
+		s, sw = swapped, picked
 	}
 
-	c := dbxClassifier{sentinels: sentinels}
+	c := dbxClassifier{sentinels: sw.sentinels}
 	loc, ok, err = c.classify(s)
 	switch {
 	case err != nil:
@@ -125,10 +114,7 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 		return "", false, nil
 	}
 
-	for i := range sentinels {
-		loc = strings.Replace(loc, sentinels[i], placeholders[i], 1)
-	}
-	return loc, true, nil
+	return sw.restore(loc), true, nil
 }
 
 // DatabricksWithTokenUser returns the canonical Databricks location loc with
