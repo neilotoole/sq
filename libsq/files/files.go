@@ -550,6 +550,9 @@ func (fs *Files) openDownload(src *source.Source, dlFile string) (io.ReadCloser,
 	if err != nil {
 		return nil, errz.Err(err)
 	}
+	if openDownloadHook != nil {
+		openDownloadHook(dlFile)
+	}
 	fi, err := f.Stat()
 	if err != nil {
 		_ = f.Close()
@@ -558,6 +561,11 @@ func (fs *Files) openDownload(src *source.Source, dlFile string) (io.ReadCloser,
 	fs.recordDownloadRead(src, downloadRead{path: dlFile, sum: checksum.ForFileInfo(fi)})
 	return f, nil
 }
+
+// openDownloadHook, if non-nil, is called by openDownload with the path of
+// the file it has just opened, before it computes the file's checksum.
+// Tests use it to replace the file at that path; it is always nil otherwise.
+var openDownloadHook func(dlFile string)
 
 // Ping implements a ping mechanism for document
 // sources (local or remote files).

@@ -2,15 +2,18 @@ package files
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -720,24 +723,122 @@ func TestWriteIngestChecksum_downloadReads(t *testing.T) {
 	}
 }
 
-// TestWriteIngestChecksum_uncachedStreamNoWait verifies that the ingest cache
+// TestWriteIngestChecksum_uncachedStream verifies that the ingest cache
 // checksum isn't written for a download stream that doesn't write its
 // download to the cache, and that WriteIngestChecksum doesn't wait for such
 // a stream: an ingest may read it only partway, and leave it unsealed, so
-// that it never completes (#1774).
-func TestWriteIngestChecksum_uncachedStreamNoWait(t *testing.T) {
-	fs, src, _ := newOnDiskCache(t)
+// that it never ends. The context is already canceled, so a wait would end
+// in an error at once. A download error that a reader has already received
+// still fails WriteIngestChecksum (#1774).
+func TestWriteIngestChecksum_uncachedStream(t *testing.T) {
+	errDownload := errors.New("download failed")
+	testCases := []struct {
+		name    string
+		stream  func(t *testing.T) *streamcache.Stream
+		wantErr error
+	}{
+		{
+			name: "unfinished",
+			stream: func(t *testing.T) *streamcache.Stream {
+				t.Helper()
+				pr, pw := io.Pipe()
+				t.Cleanup(func() { _ = pw.Close() })
+				return streamcache.New(pr)
+			},
+		},
+		{
+			name: "failed",
+			stream: func(t *testing.T) *streamcache.Stream {
+				t.Helper()
+				stream := streamcache.New(iotest.ErrReader(errDownload))
+				r := stream.NewReader(context.Background())
+				_, err := io.ReadAll(r)
+				require.ErrorIs(t, err, errDownload)
+				require.NoError(t, r.Close())
+				return stream
+			},
+			wantErr: errDownload,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs, src, _ := newOnDiskCache(t)
+			_, _, checksums, err := fs.CachePaths(src)
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(checksums))
+			fs.downloadReads[src.Handle] = []downloadRead{{stream: tc.stream(t)}}
+
+			ctx, cancel := context.WithCancel(lg.NewContext(context.Background(), lgt.New(t)))
+			cancel()
+			err = fs.WriteIngestChecksum(ctx, src, nil)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.NoFileExists(t, checksums)
+		})
+	}
+}
+
+// TestAwaitDownloadStream verifies that a download stream that has ended
+// takes precedence over the context being done, and that the download's
+// error is returned.
+func TestAwaitDownloadStream(t *testing.T) {
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	require.NoError(t, awaitDownloadStream(canceled, newFilledStream(t, streamBody)))
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pw.Close() })
+	require.ErrorIs(t, awaitDownloadStream(canceled, streamcache.New(pr)), context.Canceled)
+
+	errDownload := errors.New("download failed")
+	stream := streamcache.New(iotest.ErrReader(errDownload))
+	r := stream.NewReader(context.Background())
+	_, _ = io.ReadAll(r)
+	require.NoError(t, r.Close())
+	require.ErrorIs(t, awaitDownloadStream(canceled, stream), errDownload)
+}
+
+// TestWriteIngestChecksum_replacedAfterOpen verifies that the ingest cache
+// checksum of a remote source's download on disk is that of the file a
+// reader opened, although another download replaces the file just after
+// it's opened, before its checksum is computed (#1774).
+func TestWriteIngestChecksum_replacedAfterOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows doesn't allow a file to be renamed over while it's open")
+	}
+	fs, src, dlFile := newOnDiskCache(t)
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	want, err := checksum.ForFile(dlFile)
+	require.NoError(t, err)
 	_, _, checksums, err := fs.CachePaths(src)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(checksums))
 
-	pr, pw := io.Pipe()
-	t.Cleanup(func() { _ = pw.Close() })
-	fs.downloadReads[src.Handle] = []downloadRead{{stream: streamcache.New(pr)}}
+	openDownloadHook = func(path string) {
+		tmp := path + ".new"
+		require.NoError(t, os.WriteFile(tmp, []byte(streamBody), 0o600))
+		require.NoError(t, os.Rename(tmp, path))
+	}
+	t.Cleanup(func() { openDownloadHook = nil })
 
-	ctx, cancel := context.WithTimeout(lg.NewContext(context.Background(), lgt.New(t)), 5*time.Second)
-	t.Cleanup(cancel)
+	fs.downloadedFiles[src.Handle] = dlFile
+	r, err := fs.NewReader(ctx, src, true)
+	require.NoError(t, err)
+	b, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	require.Equal(t, onDiskBody, string(b), "the reader reads the file it opened")
+
 	require.NoError(t, fs.WriteIngestChecksum(ctx, src, nil))
-	require.NoError(t, ctx.Err(), "WriteIngestChecksum waited for the stream")
-	require.NoFileExists(t, checksums)
+	sums, err := checksum.ReadFile(checksums)
+	require.NoError(t, err)
+	require.Equal(t, map[string]checksum.Checksum{dlFile: want}, sums)
+	gotNow, err := checksum.ForFile(dlFile)
+	require.NoError(t, err)
+	require.NotEqual(t, want, gotNow, "the file at the path is the replacement")
 }

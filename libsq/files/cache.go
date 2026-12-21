@@ -167,17 +167,12 @@ func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Sourc
 		if read.stream != nil {
 			if _, ok = downloader.CacheFileOf(read.stream); !ok {
 				// The stream doesn't write its download to disk, so there's
-				// no need to wait for it.
-				return "", false, nil
+				// no need to wait for it. But a download error that a reader
+				// has already received still fails the ingest.
+				return "", false, downloadStreamErr(read.stream)
 			}
-			select {
-			case <-read.stream.Filled():
-			case <-read.stream.Done():
-			case <-ctx.Done():
-				return "", false, errz.Err(ctx.Err())
-			}
-			if err = read.stream.Err(); err != nil && !errors.Is(err, io.EOF) {
-				return "", false, errz.Wrap(err, "ingest download")
+			if err = awaitDownloadStream(ctx, read.stream); err != nil {
+				return "", false, err
 			}
 			if path, readSum, ok = downloader.CacheChecksumOf(read.stream); !ok {
 				return "", false, nil
@@ -189,6 +184,36 @@ func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Sourc
 		sum = readSum
 	}
 	return sum, sum != "", nil
+}
+
+// awaitDownloadStream waits for stream, a download stream, to end: for its
+// download to be read to the end, or to fail, or for its readers all to be
+// closed. It returns the download's error, if it failed (see
+// downloadStreamErr), or the cause of ctx being done, if that ends the wait.
+// A stream that has ended takes precedence over ctx being done.
+func awaitDownloadStream(ctx context.Context, stream *streamcache.Stream) error {
+	select {
+	case <-stream.Filled():
+	case <-stream.Done():
+	case <-ctx.Done():
+		select {
+		case <-stream.Filled():
+		case <-stream.Done():
+		default:
+			return errz.Err(context.Cause(ctx))
+		}
+	}
+	return downloadStreamErr(stream)
+}
+
+// downloadStreamErr returns the error that stream, a download stream,
+// received from its download, if any, other than io.EOF. It doesn't wait
+// for the download.
+func downloadStreamErr(stream *streamcache.Stream) error {
+	if err := stream.Err(); err != nil && !errors.Is(err, io.EOF) {
+		return errz.Wrap(err, "ingest download")
+	}
+	return nil
 }
 
 // CachedBackingSourceFor returns the underlying backing source for src, if
