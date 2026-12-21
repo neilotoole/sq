@@ -17,6 +17,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -169,6 +170,17 @@ func needsYAMLEscape(r rune) bool {
 	default:
 		return unicode.IsControl(r)
 	}
+}
+
+// Colorize returns the YAML text b colored with pr's YAML styles, as in
+// sq's YAML output. If pr is monochrome, or b can't be colored without
+// changing its text, b is returned as is.
+func Colorize(pr *output.Printing, b []byte) []byte {
+	p := newPrinter(pr.Scoped(theme.ScopeYAML))
+	if p == nil {
+		return b
+	}
+	return colorizeYAML(p, b)
 }
 
 func colorizeYAML(p *printer.Printer, b []byte) []byte {

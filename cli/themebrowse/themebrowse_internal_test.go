@@ -605,6 +605,17 @@ func TestDeemphasis(t *testing.T) {
 	require.Regexp(t, `\x1b\[(\d+;)*3[;m]`, got, "italic")
 }
 
+// TestModel_noReload checks that the help line lists r only when the
+// browser can reload the themes.
+func TestModel_noReload(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Reload = nil
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
+	require.NotContains(t, m.content(), "reload")
+	require.Contains(t, m.content(), "enter use theme   q quit")
+}
+
 // TestModel_reload checks the r key: the themes are read again, previews
 // are rebuilt, the cursor stays on the same theme, and the help line says
 // what happened.
@@ -622,7 +633,7 @@ func TestModel_reload(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 14})
 	send(m, "j") // Nord.
 	require.Contains(t, m.content(), "preview of nord")
-	require.NotContains(t, m.content(), "r reload", "r isn't listed in the help line")
+	require.Contains(t, m.content(), "r reload themes   q quit", "r is listed before q")
 	before := *calls
 
 	send(m, "r")

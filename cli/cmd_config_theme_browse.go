@@ -11,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/themebrowse"
 	"github.com/neilotoole/sq/libsq/core/colorz"
@@ -188,7 +189,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	chosen, err := browseRun(cmd.Context(), ru.Stdin, ru.Stdout,
 		themebrowse.Config{
 			Items: items, Preview: preview, Reload: load, Pr: pr, Status: status,
-			NoUserThemes:     noUserThemes,
+			NoUserThemes:     noUserThemes(pr),
 			NoUserThemesBody: noUserThemesBody(pr, tildePath(home, themesDir(ru))),
 		})
 	if err != nil || chosen == "" {
@@ -214,44 +215,58 @@ func detectBackgroundNow(ru *run.Run, o options.Options) {
 	}
 }
 
-// ownThemeURL is the docs section on writing a theme of your own.
-const ownThemeURL = "https://sq.io/docs/config/themes/#customizing-a-theme"
+// ownThemeURL is the docs section on writing a theme of your own, and
+// ownThemeText is the shorter text shown for its link.
+const (
+	ownThemeURL  = "https://sq.io/docs/config/themes/#customizing-a-theme"
+	ownThemeText = "sq.io/docs/config/themes"
+)
 
-// noUserThemes is listed in the browser when there are no user themes.
-var noUserThemes = themebrowse.Item{
-	Name:  "none yet",
-	Title: "Your own themes",
-	Description: "Add a theme of your own by saving a YAML file in sq's themes " +
-		"directory, then press r to see it here.",
+// ownThemeExample is the example theme shown in the browser when there are
+// no user themes. It matches the example on sq.io.
+const ownThemeExample = `title: Personal
+extends: solarized
+styles:
+  header: { fg: magenta, attrs: [bold] }
+`
+
+// noUserThemes returns the item listed in the browser when there are no
+// user themes. Its description shows the reload key in bold, as a key.
+func noUserThemes(pr *output.Printing) themebrowse.Item {
+	r := "r"
+	if !pr.IsMonochrome() {
+		r = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint(r)
+	}
+	return themebrowse.Item{
+		Name:  "none yet",
+		Title: "Your own themes",
+		Description: "Add a theme of your own by saving a YAML file in sq's themes " +
+			"directory, then press " + r + " to see it here.",
+	}
 }
 
 // noUserThemesBody returns the preview pane's body for noUserThemes: where
-// theme files go, an example, and a link to the docs.
+// theme files go, a link to how to write a theme, and an example.
 func noUserThemesBody(pr *output.Printing, dir string) string {
 	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return themebrowse.Quiet(pr, st) }
 	link := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
-		colorz.AttrBold|colorz.AttrUnderline)(ownThemeURL)
+		colorz.AttrBold|colorz.AttrUnderline)(ownThemeText)
 	if !pr.IsMonochrome() {
 		link = colorz.Hyperlink(ownThemeURL, link)
-	}
-	example := []string{
-		"title: Mine",
-		"extends: nord",
-		"styles:",
-		`  header: { fg: "#ebcb8b", attrs: [bold] }`,
 	}
 
 	lines := []string{
 		key(fmt.Sprintf("%-11s", "Directory:")) + "  " + quiet(pr.Location)(dir),
-		key(fmt.Sprintf("%-11s", "Docs:")) + "  " + link,
+		key(fmt.Sprintf("%-11s", "How to:")) + "  " + link,
 		"",
 		"",
-		key("For example, " + filepath.Join(dir, "mine.yml") + ":"),
+		key("For example, " + filepath.Join(dir, "personal.yml") + ":"),
 		"",
 	}
-	for _, l := range example {
-		lines = append(lines, "  "+quiet(pr.String)(l))
+	example := string(yamlw.Colorize(pr, []byte(ownThemeExample)))
+	for _, l := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
+		lines = append(lines, "  "+l)
 	}
 	return strings.Join(lines, "\n")
 }

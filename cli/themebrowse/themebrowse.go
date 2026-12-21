@@ -131,7 +131,7 @@ func defaultKeys() keyMap {
 		Top:    key.NewBinding(key.WithKeys("g", "home"), key.WithHelp("g", "top")),
 		Bottom: key.NewBinding(key.WithKeys("G", "end"), key.WithHelp("G", "bottom")),
 		Choose: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "use theme")),
-		Reload: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "reload")),
+		Reload: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "reload themes")),
 		Quit:   key.NewBinding(key.WithKeys("q", "esc", "ctrl+c"), key.WithHelp("q", "quit")),
 	}
 }
@@ -536,9 +536,12 @@ func (m *model) helpLine() string {
 	// Up and down share one entry; j, k, g and G also work, and are
 	// described in the command's help.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
-	// r (reload) isn't listed: it's for theme authors, and the command's help
-	// and the "none yet" pane describe it.
-	for i, b := range []key.Binding{move, m.keys.Choose, m.keys.Quit} {
+	bindings := []key.Binding{move, m.keys.Choose}
+	if m.cfg.Reload != nil {
+		bindings = append(bindings, m.keys.Reload)
+	}
+	bindings = append(bindings, m.keys.Quit)
+	for i, b := range bindings {
 		if i > 0 {
 			sb.WriteString("   ")
 		}

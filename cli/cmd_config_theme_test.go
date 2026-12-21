@@ -381,7 +381,7 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			require.NotEmpty(t, got.Items)
 			require.Equal(t, "default", got.Items[0].Name, "default is listed first")
 			require.Equal(t, "none yet", got.NoUserThemes.Name)
-			require.Contains(t, ansi.Strip(got.NoUserThemesBody), filepath.Join("themes", "mine.yml"),
+			require.Contains(t, ansi.Strip(got.NoUserThemesBody), filepath.Join("themes", "personal.yml"),
 				"the placeholder says where theme files go")
 		})
 	}
