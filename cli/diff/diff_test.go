@@ -915,8 +915,7 @@ func TestDiff_Data_TimeOffsetChange(t *testing.T) {
 	}
 }
 
-// diffDataFormats are the formats that TestDiff_Data_SubsecondChange runs
-// the diff in. Text, CSV and TSV have their own diff writers, and the rest
+// Text, CSV and TSV have their own diff writers. The other data formats
 // go through the diff.RecordHunkWriter adapter.
 var diffDataFormats = []string{
 	"text", "csv", "tsv", "json", "jsona", "jsonl", "yaml", "markdown", "html", "xml",
@@ -975,7 +974,7 @@ func TestDiff_Data_SubsecondChange(t *testing.T) {
 // and TSV prints a hunk with a changed record that renders the same in both
 // tables, here because format.datetime omits fractional seconds. The hunk
 // prints each run of changed records, as removed and then added, under a
-// header that gives the run's first row and number of lines, and leaves out
+// header that gives the run's first row and row counts, and leaves out
 // the unchanged records: here, the context records, and those between runs.
 func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT, ts DATETIME)`
@@ -1036,7 +1035,7 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 			},
 		},
 		{
-			// In json, each record is several lines, which the headers count.
+			// Each run is one row even though it renders as seven JSON lines.
 			name:   "hidden_and_visible_apart_json",
 			format: "json",
 			insertRight: insert + strings.Join([]string{
@@ -1044,7 +1043,7 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 				val("4", "d", "100"), val("5", "e", "200"), val("6", "f", "100"),
 			}, ", "),
 			lines:       "3",
-			wantHeaders: []string{"@@ -2,7 +2,7 @@", "@@ -5,7 +5,7 @@"},
+			wantHeaders: []string{"@@ -2 +2 @@", "@@ -5 +5 @@"},
 		},
 		{
 			name: "hidden_with_removed_and_added",
@@ -1072,13 +1071,7 @@ func TestDiff_Data_HiddenChangeHunk(t *testing.T) {
 			)
 			require.Error(t, err)
 			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted")
-			var gotHeaders []string
-			for _, line := range strings.Split(got, "\n") {
-				if strings.HasPrefix(line, "@@") {
-					gotHeaders = append(gotHeaders, line)
-				}
-			}
-			require.Equal(t, tc.wantHeaders, gotHeaders)
+			require.Equal(t, tc.wantHeaders, parseHunkHeaders(got))
 			if tc.want != nil {
 				require.Equal(t, tc.want, diffDataLines(got))
 			}
@@ -2469,10 +2462,9 @@ func TestDiff_Data_MissingTable(t *testing.T) {
 	}
 }
 
-// TestDiff_Data_HunkHeaderCounts verifies the unified-diff hunk headers that
-// the native text and csv writers emit, against the exact headers GNU diff
-// produces for the same line sequences (one line per row). The expected values
-// were generated with "diff -U<n>" over files with one line per row.
+// TestDiff_Data_HunkHeaderCounts verifies that all formats number hunks by
+// row, even if the rendered document has extra lines (#1855). The expected
+// headers were generated with "diff -U<n>" over files with one line per row.
 //
 // With key-aligned diffs, an ADDED pair (Rec1()==nil) contributes zero lines to
 // the left side and one to the right; a REMOVED pair is the inverse. The header
@@ -2481,9 +2473,8 @@ func TestDiff_Data_MissingTable(t *testing.T) {
 // line 1 is "-1,0", and an empty side is "0,0". Tools such as patch(1) place
 // the change using that start, so an off-by-one there misplaces the row.
 //
-// These cases each produce a single hunk. With multiple hunks, the left start
-// line drifts once the sides have different row counts (a known limitation,
-// tracked separately), so exact headers aren't asserted for that shape.
+// When the sides have different row counts we check only a single hunk:
+// the left start line can drift in later hunks (#1390).
 func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 	const tbl = "items"
 
@@ -2524,6 +2515,12 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 			want:        []string{"@@ -2 +2 @@"},
 		},
 		{
+			name:        "separate_changes",
+			leftInsert:  `INSERT INTO "items" VALUES (1,'a'),(2,'b'),(3,'c'),(4,'d'),(5,'e'),(6,'f'),(7,'g')`,
+			rightInsert: `INSERT INTO "items" VALUES (1,'A'),(2,'b'),(3,'C'),(4,'d'),(5,'E'),(6,'f'),(7,'g')`,
+			want:        []string{"@@ -1 +1 @@", "@@ -3 +3 @@", "@@ -5 +5 @@"},
+		},
+		{
 			// A changed row and an added row in one hunk, with context.
 			name:        "mixed_with_context",
 			unified:     1,
@@ -2533,7 +2530,7 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 		},
 	}
 
-	for _, format := range []string{"text", "csv"} {
+	for _, format := range diffDataFormats {
 		t.Run(format, func(t *testing.T) {
 			for _, tc := range testCases {
 				t.Run(tc.name, func(t *testing.T) {
@@ -2543,6 +2540,24 @@ func TestDiff_Data_HunkHeaderCounts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Adjacent changed rows form one hunk, even if the rendered JSON has
+// enough unchanged lines between the changes to split the text diff.
+func TestDiff_Data_AdjacentJSONChanges(t *testing.T) {
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`
+	got, err := runSQLiteDiff(t, ddl, ddl,
+		`INSERT INTO t VALUES (1,'a'),(2,'b'),(3,'c')`,
+		`INSERT INTO t VALUES (1,'a'),(2,'B'),(3,'C')`,
+		"--unified", "0", "--format", "json",
+	)
+	require.Error(t, err)
+	require.Equal(t, 1, errz.ExitCode(err))
+	require.Equal(t, []string{"@@ -2,2 +2,2 @@"}, parseHunkHeaders(got))
+	require.Equal(t, []string{
+		`-    "name": "b"`, `+    "name": "B"`,
+		`-    "name": "c"`, `+    "name": "C"`,
+	}, diffDataLines(got))
 }
 
 // runDiffHunkHeader creates two SQLite databases with the given table and
@@ -2579,6 +2594,7 @@ func runDiffHunkHeader(t *testing.T, format, tbl string, unified int, leftInsert
 	}
 
 	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
+	tr.Run.Config.Options["monochrome"] = true
 	args := []string{"diff", "--data", "--unified", strconv.Itoa(unified), "--stop", "0"}
 	if format != "text" {
 		args = append(args, "-f", format)
