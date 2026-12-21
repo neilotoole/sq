@@ -106,6 +106,10 @@ Note:
   $ sq add ./actor.tsv
   ```
 
+- The `tsv` driver honors `--driver.csv.delim` and
+  [`--driver.csv.empty-as-null`](/docs/config/#drivercsvempty-as-null), and `sq add` saves them
+  with a TSV source. For a TSV source, the delimiter defaults to `tab`, not `comma`.
+
 ## Header row
 
 CSV files will often have a header row containing column names. If the sheet

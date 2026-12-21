@@ -123,7 +123,7 @@
           "type": "boolean"
         },
         "driver.csv.delim": {
-          "description": "Delimiter for ingest CSV data",
+          "description": "Delimiter for ingest CSV or TSV data",
           "type": "string"
         },
         "driver.csv.empty-as-null": {

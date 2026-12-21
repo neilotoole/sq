@@ -53,7 +53,7 @@ Flags:
       --ingest.driver string                       Explicitly specify driver to use for ingesting data
       --ingest.header[=true|false]                 Ingest data has a header row
       --no-cache[=true|false]                      Don't cache ingest data
-      --driver.csv.delim string                    Delimiter for ingest CSV data (default "comma")
+      --driver.csv.delim string                    Delimiter for ingest CSV or TSV data (default "comma")
       --driver.csv.empty-as-null[=true|false]      Treat ingest empty CSV fields as NULL (default true)
       --driver.databricks.ansi-mode[=true|false]   Set the Databricks ansi_mode session setting (default true)
       --readonly[=true|false]                      Open sources read-only, if the driver supports it

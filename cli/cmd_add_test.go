@@ -1605,3 +1605,80 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 		}
 	}
 }
+
+// TestCmdAdd_DriverOptions verifies which driver option flags sq add saves to
+// the new source. A TSV source keeps the CSV driver options, which the TSV
+// driver honors; an option of another driver is dropped. See #2100.
+func TestCmdAdd_DriverOptions(t *testing.T) {
+	testCases := []struct {
+		name     string
+		driver   string
+		args     []string
+		wantOpts options.Options
+		// wantCols, when non-zero, is the number of columns that
+		// querying .data on the new source returns.
+		wantCols int
+	}{
+		{
+			name:     "csv_delim",
+			driver:   "csv",
+			args:     []string{"--driver.csv.delim=pipe"},
+			wantOpts: options.Options{"driver.csv.delim": "pipe"},
+			wantCols: 2,
+		},
+		{
+			name:     "tsv_delim",
+			driver:   "tsv",
+			args:     []string{"--driver.csv.delim=pipe"},
+			wantOpts: options.Options{"driver.csv.delim": "pipe"},
+			wantCols: 2,
+		},
+		{
+			name:     "tsv_empty_as_null",
+			driver:   "tsv",
+			args:     []string{"--driver.csv.empty-as-null=false"},
+			wantOpts: options.Options{"driver.csv.empty-as-null": false},
+		},
+		{
+			name:     "tsv_other_driver_opt",
+			driver:   "tsv",
+			args:     []string{"--driver.databricks.ansi-mode=false"},
+			wantOpts: options.Options{},
+		},
+		{
+			name:     "csv_other_driver_opt",
+			driver:   "csv",
+			args:     []string{"--driver.databricks.ansi-mode=false"},
+			wantOpts: options.Options{},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fp := filepath.Join(tu.TempDir(t), "data.txt")
+			require.NoError(t, os.WriteFile(fp, []byte("a|b\n1|2\n"), 0o600))
+
+			tr := testrun.New(context.Background(), t, nil)
+			args := append([]string{"add", fp, "--handle=@data", "--driver=" + tc.driver}, tc.args...)
+			require.NoError(t, tr.Exec(args...))
+
+			gotSrc, err := tr.Run.Config.Collection.Get("@data")
+			require.NoError(t, err)
+			gotOpts := gotSrc.Options
+			if gotOpts == nil {
+				gotOpts = options.Options{}
+			}
+			require.Equal(t, tc.wantOpts, gotOpts)
+
+			if tc.wantCols == 0 {
+				return
+			}
+
+			require.NoError(t, tr.Reset().Exec("@data.data", "--json"))
+			var results []map[string]any
+			tr.Bind(&results)
+			require.Len(t, results, 1)
+			require.Len(t, results[0], tc.wantCols)
+		})
+	}
+}

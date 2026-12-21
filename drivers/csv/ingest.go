@@ -36,22 +36,36 @@ var OptEmptyAsNull = options.NewBool(
 the zero value for that type is used, e.g. empty string or 0.`,
 	options.TagSource,
 	options.TagIngestMutate,
-	"csv",
+	string(drivertype.CSV),
+	string(drivertype.TSV),
 )
 
-// OptDelim specifies the CSV delimiter to use.
-var OptDelim = options.NewString(
-	"driver.csv.delim",
-	nil,
-	delimCommaKey,
-	nil,
-	"Delimiter for ingest CSV data",
-	`Delimiter to use for CSV files. Default is "comma".
-Possible values are: comma, space, pipe, tab, colon, semi, period.`,
-	options.TagSource,
-	options.TagIngestMutate,
-	"csv",
-)
+// OptDelim specifies the CSV delimiter to use. It applies to TSV sources too;
+// see OptDelimTSV.
+var OptDelim = newOptDelim(delimCommaKey)
+
+// OptDelimTSV is OptDelim as it applies to a TSV source: it has the same key,
+// but its default is "tab". It isn't registered; code that lists the options
+// of a TSV source uses it in place of OptDelim, so that the default it shows
+// is the delimiter the TSV driver actually uses.
+var OptDelimTSV = newOptDelim(delimTabKey)
+
+func newOptDelim(defaultDelim string) options.String {
+	return options.NewString(
+		"driver.csv.delim",
+		nil,
+		defaultDelim,
+		nil,
+		"Delimiter for ingest CSV or TSV data",
+		`Delimiter to use for CSV and TSV files. Default is "comma" for CSV and
+"tab" for TSV. Possible values are: comma, space, pipe, tab, colon, semi,
+period.`,
+		options.TagSource,
+		options.TagIngestMutate,
+		string(drivertype.CSV),
+		string(drivertype.TSV),
+	)
+}
 
 // ingestCSV loads the src CSV data into destGrip.
 func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip driver.Grip) error {
