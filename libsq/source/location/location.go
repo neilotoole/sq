@@ -858,22 +858,10 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 		return fn(loc, nil)
 	}
 
-	sentinels, ok := pickSentinels(loc, len(refs))
+	sentinelled, sentinels, placeholders, ok := swapSentinels(loc, refs)
 	if !ok {
 		// Couldn't find non-colliding sentinels in the salt-search
 		// budget. Astronomically unlikely path.
-		return fn(loc, nil)
-	}
-	placeholders := make([]string, len(refs))
-	for i, ref := range refs {
-		placeholders[i] = "${" + ref.Scheme + ":" + ref.Path + "}"
-	}
-	// Swap at each reference's parsed position, so a $$-escaped copy of
-	// a placeholder (literal text) is left alone.
-	sentinelled, err := secret.ReplaceRefs(loc, func(i int, _ secret.Ref) string {
-		return sentinels[i]
-	})
-	if err != nil {
 		return fn(loc, nil)
 	}
 	out := fn(sentinelled, sentinels)
@@ -886,25 +874,97 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 // percentEscape matches one valid URL percent-escape.
 var percentEscape = regexp.MustCompile(`%[[:xdigit:]]{2}`)
 
-// pickSentinels chooses n digit-only sentinel strings, valid in every URL
-// position including the port. It rejects a candidate if its suffix after
-// the first two digits occurs in the raw or URL-decoded input. Escaping
-// can supply those first digits, as when ")" becomes "%29".
+// maxSaltAttempts bounds the salt search of pickSentinelsFrom and
+// swapSentinels.
+const maxSaltAttempts = 1000
+
+// swapSentinels swaps each of loc's placeholder references refs, which must
+// be secret.ExtractRefs(loc), for a digit-only sentinel (see
+// pickSentinelsFrom), at the reference's parsed position, so a $$-escaped
+// copy of a placeholder (literal text) is left alone. It returns the result,
+// the sentinels and the placeholder text of each reference, to restore after
+// formatting by replacing each sentinel's first match.
 //
-// The search bumps the salt when a candidate collides and returns
-// ok=false after maxSaltAttempts unsuccessful tries.
-func pickSentinels(loc string, n int) ([]string, bool) {
-	const maxSaltAttempts = 1000
-	decoded, err := url.PathUnescape(loc)
+// pickSentinelsFrom checks each candidate against loc alone, which misses a
+// sentinel formed by literal digits next to another sentinel, as in
+// "99990000000000${env:DB}". Restoring that would put the wrong placeholder
+// in place of the digits. So swapSentinels accepts sentinels only if, for
+// each, counting overlapping matches:
+//
+//   - Its tail, the sentinel less its first two digits, occurs exactly once in
+//     the result. The tail allows for formatting that escapes the byte before
+//     a sentinel, as when "é" becomes "%C3%A9", supplying a leading digit.
+//   - The whole sentinel occurs at most once in the URL-decoded result, so
+//     decoding, as of "%39", can't form another copy. Decoding can consume a
+//     sentinel's first digits, as in "%2" followed by a sentinel, so the
+//     decoded result may hold no copy.
+//
+// It returns ok=false if the salt search fails.
+func swapSentinels(loc string, refs []secret.Ref) (swapped string, sentinels, placeholders []string, ok bool) {
+	for salt := 0; salt < maxSaltAttempts; salt++ {
+		if sentinels, salt, ok = pickSentinelsFrom(loc, len(refs), salt); !ok {
+			return "", nil, nil, false
+		}
+		var err error
+		if swapped, err = secret.ReplaceRefs(loc, func(i int, _ secret.Ref) string {
+			return sentinels[i]
+		}); err != nil {
+			return "", nil, nil, false
+		}
+		decoded := decodeEscapes(swapped)
+		if !slices.ContainsFunc(sentinels, func(sen string) bool {
+			return !occursOnce(swapped, sen[2:]) || !occursAtMostOnce(decoded, sen)
+		}) {
+			placeholders = make([]string, len(refs))
+			for i, ref := range refs {
+				placeholders[i] = "${" + ref.Scheme + ":" + ref.Path + "}"
+			}
+			return swapped, sentinels, placeholders, true
+		}
+	}
+	return "", nil, nil, false
+}
+
+// occursOnce reports whether sub occurs in s exactly once, counting
+// overlapping matches.
+func occursOnce(s, sub string) bool {
+	i := strings.Index(s, sub)
+	return i >= 0 && !strings.Contains(s[i+1:], sub)
+}
+
+// occursAtMostOnce reports whether sub occurs in s at most once, counting
+// overlapping matches.
+func occursAtMostOnce(s, sub string) bool {
+	i := strings.Index(s, sub)
+	return i < 0 || !strings.Contains(s[i+1:], sub)
+}
+
+// decodeEscapes returns s with its URL escapes decoded. If s has a malformed
+// escape, which can coexist with valid escapes in another field, each valid
+// escape is decoded.
+func decodeEscapes(s string) string {
+	decoded, err := url.PathUnescape(s)
 	if err != nil {
-		// A malformed escape in one field can coexist with valid escapes
-		// in another. Decode each valid escape for the collision check.
-		decoded = percentEscape.ReplaceAllStringFunc(loc, func(s string) string {
-			unescaped, _ := url.PathUnescape(s)
+		decoded = percentEscape.ReplaceAllStringFunc(s, func(e string) string {
+			unescaped, _ := url.PathUnescape(e)
 			return unescaped
 		})
 	}
-	for salt := range maxSaltAttempts {
+	return decoded
+}
+
+// pickSentinelsFrom chooses n digit-only sentinel strings, valid in every
+// URL position including the port, starting the salt search at salt start.
+// It rejects a candidate if its suffix after the first two digits occurs in
+// the raw or URL-decoded input. Escaping can supply those first digits, as
+// when ")" becomes "%29". It returns the sentinels and their salt. To swap
+// the sentinels into loc, use swapSentinels, which also checks the result.
+//
+// The search bumps the salt when a candidate collides and returns
+// ok=false once it reaches maxSaltAttempts.
+func pickSentinelsFrom(loc string, n, start int) (sentinels []string, salt int, ok bool) {
+	decoded := decodeEscapes(loc)
+	for salt = start; salt < maxSaltAttempts; salt++ {
 		candidates := make([]string, n)
 		clash := false
 		for i := range candidates {
@@ -917,10 +977,10 @@ func pickSentinels(loc string, n int) ([]string, bool) {
 			candidates[i] = candidate
 		}
 		if !clash {
-			return candidates, true
+			return candidates, salt, true
 		}
 	}
-	return nil, false
+	return nil, salt, false
 }
 
 // redactRaw is the underlying URL/DSN redactor. It masks the userinfo
@@ -1421,19 +1481,13 @@ func StripSecrets(loc string) string {
 	if err != nil || len(refs) == 0 {
 		return stripSecretsRaw(loc, nil)
 	}
-	sentinels, ok := pickSentinels(loc, len(refs))
+	sentinelled, sentinels, placeholders, ok := swapSentinels(loc, refs)
 	if !ok {
 		// No non-colliding sentinels found (astronomically unlikely).
 		// Strip without placeholder preservation: placeholder-valued
 		// passwords get dropped along with literal ones, which leaks
 		// nothing.
 		return stripSecretsRaw(loc, nil)
-	}
-	placeholders := make([]string, len(refs))
-	sentinelled := loc
-	for i, ref := range refs {
-		placeholders[i] = "${" + ref.Scheme + ":" + ref.Path + "}"
-		sentinelled = strings.Replace(sentinelled, placeholders[i], sentinels[i], 1)
 	}
 	stripped := stripSecretsRaw(sentinelled, sentinels)
 	// Restore surviving sentinels. Sentinels dropped by stripping

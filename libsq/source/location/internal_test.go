@@ -1,6 +1,7 @@
 package location
 
 import (
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -539,7 +540,7 @@ func TestPickSentinels(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := pickSentinels(tc.loc, tc.n)
+			got, _, ok := pickSentinelsFrom(tc.loc, tc.n, 0)
 			require.True(t, ok)
 			require.Len(t, got, tc.n)
 			for _, s := range got {
@@ -550,10 +551,168 @@ func TestPickSentinels(t *testing.T) {
 	}
 }
 
+// TestPlaceholders_AdjacentDigitsFormSentinel checks that a placeholder
+// stays in place when literal digits next to another placeholder spell its
+// sentinel: "99990000000000" before the second sentinel spells the first,
+// for salt 0. The first placeholder is the password, or the warehouse ID in
+// the Databricks short form, which formatting drops, so restoring by first
+// match used to put it in place of the digits (#2085). A percent-encoded copy
+// of the digits does the same once decoded.
+// decodedTailPairs holds a query pair for every salt, each "%39%39" followed by
+// the salt and seven zeros, then a placeholder: decoded, a copy of the tail of
+// that salt's first sentinel.
+var decodedTailPairs = func() string {
+	pairs := make([]string, maxSaltAttempts)
+	for i := range pairs {
+		pairs[i] = fmt.Sprintf("item=%%39%%39%03d0000000${env:X}", i)
+	}
+	return strings.Join(pairs, "&")
+}()
+
+func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
+	const digits = "99990000000000"
+	const escaped = "%39%39%39%390000000000"
+
+	testCases := []struct {
+		name string
+		got  func(t *testing.T) string
+		want string
+	}{
+		{
+			name: "short_postgres",
+			got:  func(*testing.T) string { return Short("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "short_sqlserver",
+			got:  func(*testing.T) string { return Short("sqlserver://u:${env:P}@h?database=" + digits + "${env:DB}") },
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "short_databricks",
+			got: func(*testing.T) string {
+				return Short("databricks://token:fake@ws.cloud.databricks.com:443/sql/1.0/warehouses/${env:WH}?catalog=" +
+					digits + "${env:CAT}")
+			},
+			want: "ws/" + digits + "${env:CAT}",
+		},
+		{
+			name: "redact_postgres",
+			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			want: "postgres://u:xxxxx@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "redact_postgres_escaped",
+			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/" + escaped + "${env:DB}") },
+			want: "postgres://u:xxxxx@h/" + escaped + "${env:DB}",
+		},
+		{
+			name: "strip_postgres",
+			got:  func(*testing.T) string { return StripSecrets("postgres://u:${env:P}@h/" + digits + "${env:DB}") },
+			want: "postgres://u:${env:P}@h/" + digits + "${env:DB}",
+		},
+		{
+			// Escaping "é" as "%C3%A9" supplies the digit that completes
+			// the first sentinel.
+			name: "redact_escaped_byte_before_digits",
+			got:  func(*testing.T) string { return Redact("postgres://u:${env:P}@h/é999" + digits[4:] + "${env:DB}") },
+			want: "postgres://u:xxxxx@h/%C3%A9999" + digits[4:] + "${env:DB}",
+		},
+		{
+			// Decoding "%2" and a sentinel consumes the sentinel's first
+			// digit. The placeholders must survive.
+			name: "strip_percent_before_placeholder",
+			got: func(*testing.T) string {
+				return StripSecrets("postgres://u:${env:P}@h/db?application_name=%2${env:HEX}")
+			},
+			want: "postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
+		},
+		{
+			name: "classify_databricks_percent_before_placeholder",
+			got: func(t *testing.T) string {
+				t.Helper()
+				loc, _, err := ClassifyDatabricks(
+					"databricks://token:${env:PAT}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc%2${env:HEX}", false,
+				)
+				require.NoError(t, err)
+				return loc
+			},
+			want: "databricks://token:${env:PAT}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc%2${env:HEX}",
+		},
+		{
+			// Each pair decodes to a copy of one salt's first tail, but no
+			// whole sentinel, so the salt search mustn't run out.
+			name: "strip_decoded_tails_every_salt",
+			got: func(*testing.T) string {
+				return StripSecrets("postgres://u:${env:P}@h/db?" + decodedTailPairs)
+			},
+			want: "postgres://u:${env:P}@h/db?" + decodedTailPairs,
+		},
+		{
+			// Escaping ")" as "%29" supplies the digits that complete the
+			// sentinel.
+			name: "classify_databricks_escaped_byte_before_digits",
+			got: func(t *testing.T) string {
+				t.Helper()
+				loc, _, err := ClassifyDatabricks(
+					"databricks://token:p)999"+digits[4:]+"${env:P}@ws.cloud.databricks.com/sql/1.0/warehouses/abc", false,
+				)
+				require.NoError(t, err)
+				return loc
+			},
+			want: "databricks://token:p%29999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, tc.got(t))
+		})
+	}
+}
+
+// TestSwapSentinels checks that swapSentinels moves past a salt whose
+// sentinels' tails occur more than once in the swapped location, or whose
+// whole sentinels occur more than once decoded, and that the sentinels it
+// returns meet both rules.
+func TestSwapSentinels(t *testing.T) {
+	for _, loc := range []string{
+		"postgres://u:${env:P}@h/db",
+		"postgres://u:${env:P}@h/99990000000000${env:DB}",
+		"postgres://u:${env:P}@h/%39%39%39%390000000000${env:DB}",
+		"postgres://u:${env:P}@h/99990000000000${env:DB}?n=99990010000000${env:X}",
+		"postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
+		"postgres://u:${env:P}@h/é9990000000000${env:DB}",
+	} {
+		t.Run(loc, func(t *testing.T) {
+			refs, err := secret.ExtractRefs(loc)
+			require.NoError(t, err)
+
+			swapped, sentinels, placeholders, ok := swapSentinels(loc, refs)
+			require.True(t, ok)
+			require.Len(t, sentinels, len(refs))
+			require.Len(t, placeholders, len(refs))
+			decoded := decodeEscapes(swapped)
+			for i, sen := range sentinels {
+				require.True(t, occursOnce(swapped, sen[2:]), sen)
+				require.True(t, occursAtMostOnce(decoded, sen), sen)
+				require.Equal(t, "${"+refs[i].Scheme+":"+refs[i].Path+"}", placeholders[i])
+			}
+		})
+	}
+
+	require.True(t, occursOnce("a99b", "99"))
+	require.False(t, occursOnce("999", "99"), "overlapping matches count")
+	require.False(t, occursOnce("ab", "99"))
+	require.True(t, occursAtMostOnce("ab", "99"))
+	require.True(t, occursAtMostOnce("a99b", "99"))
+	require.False(t, occursAtMostOnce("999", "99"))
+}
+
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
 // Redact's restoration step picks the right occurrence of the sentinel
 // even when loc legitimately contains the default-salt sentinel string.
-// Without the salt-bump in pickSentinels, the literal nonce in the
+// Without the salt-bump in pickSentinelsFrom, the literal nonce in the
 // query parameter would be rewritten as the placeholder text on
 // restoration.
 func TestRedact_SentinelCollisionDoesNotMangleQueryParam(t *testing.T) {

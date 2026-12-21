@@ -522,6 +522,9 @@ sales_by_store              view          store, manager, total_sales
 staff_list                  view          ID, name, address, zip code, phone, city, country, SID
 ```
 
+If the location's `schema` doesn't exist, `sq inspect` fails with a not-found error, as
+`--src.schema` does, rather than listing an empty schema.
+
 ### Row counts
 
 `sq` counts the rows of Delta tables only, in one statement for all of them. Counting a view, or a
@@ -554,15 +557,15 @@ A materialized view is reported with type `materialized_view`, and counts as a v
 
 ### Source-level fields
 
-| Field        | Source                                         |
-| ------------ | ---------------------------------------------- |
-| `name`       | `current_catalog()`                            |
-| `catalog`    | `current_catalog()`                            |
-| `schema`     | `current_schema()`                             |
-| `user`       | `current_user()`                               |
-| `db_product` | `Databricks` followed by `db_version`          |
-| `db_version` | `current_version().dbsql_version`              |
-| `size`       | not reported: `information_schema` has no size |
+| Field        | Source                                                |
+| ------------ | ----------------------------------------------------- |
+| `name`       | `current_catalog()`                                   |
+| `catalog`    | `current_catalog()`                                   |
+| `schema`     | `current_schema()`                                    |
+| `user`       | `current_user()`                                      |
+| `db_product` | `Databricks` followed by `db_version`, if known       |
+| `db_version` | `current_version().dbsql_version`; empty on a cluster |
+| `size`       | not reported: `information_schema` has no size        |
 
 ### Per-table fields
 
@@ -624,7 +627,7 @@ Unset the envar, or set it to `warn` or a less verbose level, to avoid the line.
   `databricks-sql-go` v2.1.0.
 - Pro and classic warehouses aren't tested in CI.
 - Real-Time warehouses aren't supported: they don't accept the protocol the driver uses, and
-  connecting to one fails.
+  connecting to one fails with an error that names the warehouse type.
 
 ## Related
 
