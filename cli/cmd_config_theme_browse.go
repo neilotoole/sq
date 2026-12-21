@@ -129,21 +129,20 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			label := func(l, v string) {
 				lines = append(lines, detailLabel(key, l)+v)
 			}
+			if th == nil {
+				// A broken theme: say what's wrong and how to fix it.
+				return brokenThemePane(pr, info, tildePath(home, info.Path), width)
+			}
 			if info.Builtin {
 				label("Source", value("built-in"))
 			} else {
-				// The path is wrapped, not cut: it's how to find the file,
-				// such as a broken theme's.
+				// The path is wrapped, not cut: it's how to find the file.
 				var suffix string
 				if info.Shadows {
 					suffix = " (replaces the built-in)"
 				}
 				lines = append(lines, detailPath(key, "Source", tildePath(home, info.Path),
 					quiet(pr.Location), suffix, value, width)...)
-			}
-			if th == nil {
-				// A broken theme: the browser shows the problem above this.
-				return strings.Join(lines, "\n")
 			}
 
 			_, bg, depth := themeTerminal(ru, o, th, nil)
@@ -237,10 +236,7 @@ styles:
 // noUserThemes returns the item listed in the browser when there are no
 // user themes. Its description shows the reload key in bold, as a key.
 func noUserThemes(pr *output.Printing) themebrowse.Item {
-	r := "r"
-	if !pr.IsMonochrome() {
-		r = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint(r)
-	}
+	r := boldKey(pr, "r")
 	return themebrowse.Item{
 		Name:  "none yet",
 		Title: "Your own themes",
@@ -290,6 +286,59 @@ func detailPath(key func(string) string, label, path string, style func(string) 
 		}
 	}
 	return lines
+}
+
+// brokenTheme describes why a theme can't be used, from the error loading
+// it, msg: a headline, what to fix, and the error's detail, without the
+// theme name the pane's title already shows.
+func brokenTheme(name, msg string) (headline, fix, detail string) {
+	const cant = "This theme can't be used: "
+	detail = strings.TrimPrefix(strings.TrimPrefix(msg, "read theme "+name+": "), "theme "+name+": ")
+	switch {
+	case strings.HasPrefix(msg, "read theme "+name+": "):
+		return cant + "its file can't be read.", "Fix the file", detail
+	case strings.HasPrefix(detail, "extends: cycle"):
+		return cant + "its extends chain loops back on itself.", "Fix its extends line", detail
+	case strings.HasPrefix(detail, "extends: theme ") && strings.HasSuffix(detail, " not found"):
+		return cant + "the theme it extends doesn't exist.", "Fix its extends line", detail
+	case detail == msg && strings.HasPrefix(msg, "theme "):
+		// The error names another theme: one this theme extends.
+		return cant + "a theme it extends has an error.", "Fix that theme", detail
+	default:
+		return cant + "its file has an error.", "Fix the file", detail
+	}
+}
+
+// brokenThemePane returns the theme browser's preview pane for a theme
+// that can't be used, for a pane width columns wide: what's wrong, the
+// theme's file, the error, and how to see a fix.
+func brokenThemePane(pr *output.Printing, info output.ThemeInfo, path string, width int) string {
+	headline, fix, detail := brokenTheme(info.Name, info.Broken)
+	lines := strings.Split(ansi.Wrap(headline, width, ""), "\n")
+	for i := range lines {
+		lines[i] = pr.Error.Sprint(lines[i])
+	}
+	lines = append(lines, "", "", themebrowse.Subheading(pr, "FILE"), "")
+	for _, p := range themebrowse.WrapPath(path, width-2) {
+		lines = append(lines, "  "+themebrowse.Quiet(pr, pr.Location)(p))
+	}
+	lines = append(lines, "", "", themebrowse.Subheading(pr, "ERROR"), "")
+	for _, l := range strings.Split(ansi.Wrap(detail, width-2, ""), "\n") {
+		lines = append(lines, "  "+l)
+	}
+	lines = append(lines, "", "")
+	lines = append(lines, strings.Split(ansi.Wrap(fix+", then press "+boldKey(pr, "r")+" to see it here.",
+		width, ""), "\n")...)
+	return strings.Join(lines, "\n")
+}
+
+// boldKey returns key, such as "r", in bold, as the theme browser shows keys
+// in its text.
+func boldKey(pr *output.Printing, key string) string {
+	if pr.IsMonochrome() {
+		return key
+	}
+	return colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint(key)
 }
 
 // noUserThemesBody returns the preview pane's body for noUserThemes, for a

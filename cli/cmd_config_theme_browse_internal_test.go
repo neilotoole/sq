@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,10 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestDetectBackgroundNow checks that the theme browser's background is
@@ -106,4 +110,65 @@ func TestDetailPath(t *testing.T) {
 	require.Equal(t, []string{"Source:", "/tmp/themes/x.yml"}, got)
 	got = detailPath(plain, "Source", "/tmp/themes/x.yml", plain, "", nil, 10)
 	require.Equal(t, []string{"Source:", "/tmp/", "themes/", "x.yml"}, got)
+}
+
+// TestBrokenTheme checks the theme browser's explanation of each way a
+// user theme can be broken, using the theme loader's own errors.
+func TestBrokenTheme(t *testing.T) {
+	dir := tu.TempDir(t)
+	write := func(name, data string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yml"), []byte(data), 0o600))
+	}
+	write("yamlbad", "styles: [\n")
+	write("noparent", "extends: nosuch\n")
+	write("cyc1", "extends: cyc2\n")
+	write("cyc2", "extends: cyc1\n")
+	write("badparent", "extends: yamlbad\n")
+
+	for name, want := range map[string]struct{ headline, fix, detail string }{
+		"yamlbad":   {"its file has an error.", "Fix the file", "invalid YAML: "},
+		"noparent":  {"the theme it extends doesn't exist.", "Fix its extends line", "extends: theme nosuch not found"},
+		"cyc1":      {"its extends chain loops back on itself.", "Fix its extends line", "extends: cycle at theme"},
+		"badparent": {"a theme it extends has an error.", "Fix that theme", "theme yamlbad: invalid YAML: "},
+	} {
+		_, err := theme.NewLoader(dir).Load(name)
+		require.Error(t, err, name)
+		headline, fix, detail := brokenTheme(name, err.Error())
+		require.Equal(t, "This theme can't be used: "+want.headline, headline, name)
+		require.Equal(t, want.fix, fix, name)
+		require.True(t, strings.HasPrefix(detail, want.detail), "%s: %q", name, detail)
+	}
+
+	headline, fix, detail := brokenTheme("locked",
+		"read theme locked: open /home/alice/.config/sq/themes/locked.yml: permission denied")
+	require.Equal(t, "This theme can't be used: its file can't be read.", headline)
+	require.Equal(t, "Fix the file", fix)
+	require.Equal(t, "open /home/alice/.config/sq/themes/locked.yml: permission denied", detail)
+}
+
+// TestBrokenThemePane checks the layout of a broken theme's preview pane:
+// the headline, then the file and the error under their own headings, then
+// how to see a fix.
+func TestBrokenThemePane(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info := output.ThemeInfo{Name: "cobalt", Broken: "theme cobalt: invalid YAML: [1:1] unexpected key name"}
+	got := brokenThemePane(pr, info, "~/.config/sq/themes/cobalt.yml", 60)
+	require.Equal(t, strings.Join([]string{
+		"This theme can't be used: its file has an error.",
+		"",
+		"",
+		"FILE",
+		"",
+		"  ~/.config/sq/themes/cobalt.yml",
+		"",
+		"",
+		"ERROR",
+		"",
+		"  invalid YAML: [1:1] unexpected key name",
+		"",
+		"",
+		"Fix the file, then press r to see it here.",
+	}, "\n"), got)
 }

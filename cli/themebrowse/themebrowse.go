@@ -41,8 +41,8 @@ type Item struct {
 	Unusable string
 
 	// Problem is the full reason an Unusable theme can't be used, such as
-	// the error from loading it. It's shown wrapped at the top of the
-	// preview, in the error style.
+	// the error from loading it. If the theme's Preview is empty, it's shown
+	// wrapped in the preview, in the error style.
 	Problem string
 
 	// Active is true for the active theme.
@@ -68,9 +68,10 @@ type Config struct {
 	Status string
 
 	// Preview returns the body of the preview pane for Items[i]: the theme's
-	// details and, for a usable theme, sq's output styled with it. The
-	// browser draws the pane's header row (the theme's title), and above the
-	// body the description, or for an Unusable theme its Problem. width is
+	// details and, for a usable theme, sq's output styled with it, or for an
+	// Unusable theme, what's wrong and how to fix it. The browser draws the
+	// pane's header row (the theme's title), and above the body the
+	// description, or for an Unusable theme with no body, its Problem. width is
 	// the pane's width, for wrapping long values such as paths (see
 	// WrapPath); other lines wider than the pane are cut. Preview is called
 	// once per item until the pane's width changes.
@@ -507,10 +508,14 @@ func (m *model) previewView(width, height int) []string {
 	}
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 
-	// The description, or for an unusable theme the problem, is prose: wrap
-	// it to the pane, rather than cut it.
+	// The description is prose: wrap it to the pane, rather than cut it. An
+	// unusable theme's preview explains the problem itself; if it's empty,
+	// the problem is shown instead.
 	top := it.Description
-	if it.Unusable != "" {
+	switch {
+	case it.Unusable != "" && strings.TrimSpace(text) != "":
+		top = ""
+	case it.Unusable != "":
 		top = it.Problem
 		if top == "" {
 			top = it.Unusable
@@ -521,7 +526,7 @@ func (m *model) previewView(width, height int) []string {
 			styled = append(styled, m.cfg.Pr.Error.Sprint(line))
 		}
 		top = strings.Join(styled, "\n")
-	} else if top != "" {
+	case top != "":
 		top = ansi.Wrap(top, width, "")
 	}
 	if top != "" {

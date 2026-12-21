@@ -132,11 +132,12 @@ func TestModel_view(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 12})
 	require.Contains(t, m.content(), "Terminal: dark background, 256 colors")
 
-	// A broken theme shows why, above its preview (here, its details).
+	// A broken theme's preview explains it, so the browser doesn't repeat
+	// its problem.
 	send(m, "G")
 	v = m.content()
-	require.Contains(t, v, "invalid YAML: [2:9] sequence end token ']' not found")
 	require.Contains(t, v, "preview of mine")
+	require.NotContains(t, v, "invalid YAML")
 	// The resize to 120 columns rebuilt default's preview for the new width.
 	require.Equal(t, 3, *calls)
 }
@@ -793,4 +794,15 @@ func TestWrapPath(t *testing.T) {
 		require.Equal(t, tc.want, got, "%q at %d", tc.path, tc.width)
 		require.Equal(t, tc.path, strings.Join(got, ""))
 	}
+}
+
+// TestModel_unusableNoPreview checks that an unusable theme whose preview is
+// empty shows its problem, in the error style.
+func TestModel_unusableNoPreview(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Preview = func(int, int) string { return "" }
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 14})
+	send(m, "G")
+	require.Contains(t, m.content(), "invalid YAML: [2:9] sequence end token ']' not found")
 }
