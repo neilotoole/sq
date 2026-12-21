@@ -13,9 +13,10 @@ url: /docs/agent-skills
 
 The **sq** [Agent Skill](https://agentskills.io/) helps coding assistants use an
 already-installed `sq` CLI: SLQ and native SQL, `@` handles, output formats,
-`inspect`, `diff`, and `tbl`, plus driver-specific notes under `references/`. It
-does **not** install the `sq` binary: [install `sq` first](/docs/install), then
-[add the skill](#install-the-skill) to your assistant.
+[JSON Schemas](/docs/jsonschema) for scripting, `inspect`, `diff`, and `tbl`, plus
+driver-specific notes under `references/`. It does **not** install the `sq` binary:
+[install `sq` first](/docs/install), then [add the skill](#install-the-skill) to your
+assistant.
 
 Canonical sources live in the GitHub repository under
 [`plugins/sq/skills/sq/`](https://github.com/neilotoole/sq/tree/master/plugins/sq/skills/sq/)

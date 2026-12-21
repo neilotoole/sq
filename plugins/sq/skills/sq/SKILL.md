@@ -113,8 +113,30 @@ sq --insert @pg.actor_copy '@sakila.actor'                   # write rows to a t
 To write into a new local database, add an empty SQLite file first:
 `sq add --driver=sqlite3 ./out.db --handle @out`, then `--insert @out.tbl`.
 
-For programmatic use, prefer `-j` and `--error.format json`; errors then go to
-stderr as `{"error": "..."}`.
+## JSON output and schemas
+
+For programmatic use, prefer `-j` and `--error.format json`. Errors then go to stderr as
+`{"error": "..."}` with a non-zero exit status, and stdout carries only the result. Query results
+(`sq '...' -j`, `sq sql ... -j`) are an array of row objects keyed by column name.
+
+From v0.57.0, the JSON output of these commands has a JSON Schema: `inspect`, `ls`, `src`, `add`,
+`mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`, `config location` and
+`help`. Replace `-j` with `--jsonschema` to print the schema without running the command. It reads
+no config and makes no connection, and the source doesn't have to exist, so you can learn the shape
+of the output before you write a `jq` filter:
+
+```shell
+sq inspect @sakila.actor --jsonschema | jq '.required'     # ["columns","name","row_count"]
+sq inspect @sakila.actor --jsonschema | jq '.examples[0]'  # sample output
+sq inspect @sakila --overview --jsonschema                 # arguments and flags pick the schema
+sq help inspect --json | jq '.commands.inspect.modes'      # each schema and its selecting flag
+sq jsonschema error                                        # schema for --error.format json
+```
+
+A field not listed in `required` can be absent. `sq help <command> --json` describes a command's
+arguments, flags and examples; name the command, because `sq help --json` alone is about 500 KB.
+An older `sq` fails with `unknown flag: --jsonschema`. See
+[JSON Schema](https://sq.io/docs/jsonschema/).
 
 ## Piping data in
 
