@@ -94,12 +94,12 @@ func TestCmdConfigTheme(t *testing.T) {
 	}
 	require.Equal(t, "#88c0d0", els["header"].Fg)
 	require.Equal(t, []string{"bold"}, els["header"].Attrs)
-	require.Equal(t, "mine", els["header"].From.Theme)
-	require.Equal(t, "header", els["header"].From.Key)
-	require.False(t, els["header"].From.Builtin)
-	require.Equal(t, "contrast", els["key"].From.Theme)
-	require.True(t, els["key"].From.Builtin)
-	require.Equal(t, "default", els["update-available"].From.Theme)
+	require.Equal(t, "mine", els["header"].Origin.Theme)
+	require.Equal(t, "header", els["header"].Origin.Key)
+	require.False(t, els["header"].Origin.Builtin)
+	require.Equal(t, "contrast", els["key"].Origin.Theme)
+	require.True(t, els["key"].Origin.Builtin)
+	require.Equal(t, "default", els["update-available"].Origin.Theme)
 	require.NotContains(t, els, "unknown", "unknown is listed only with -v")
 
 	tr = testrun.New(ctx, t, tr).Hush()
@@ -111,12 +111,12 @@ func TestCmdConfigTheme(t *testing.T) {
 		els[el.Key] = el
 	}
 	// A scoped key resolved from the theme's own base element.
-	require.Equal(t, "mine", els["table.header"].From.Theme)
-	require.Equal(t, "header", els["table.header"].From.Key)
+	require.Equal(t, "mine", els["table.header"].Origin.Theme)
+	require.Equal(t, "header", els["table.header"].Origin.Key)
 	// A variant resolved from the parent's base element.
-	require.Equal(t, "contrast", els["string.uuid"].From.Theme)
-	require.Equal(t, "string", els["string.uuid"].From.Key)
-	require.True(t, els["string.uuid"].From.Builtin)
+	require.Equal(t, "contrast", els["string.uuid"].Origin.Theme)
+	require.Equal(t, "string", els["string.uuid"].Origin.Key)
+	require.True(t, els["string.uuid"].Origin.Builtin)
 
 	// show --mode light picks the light section.
 	tr = testrun.New(ctx, t, tr).Hush()
@@ -268,10 +268,10 @@ func TestCmdConfigTheme_shadowedBuiltin(t *testing.T) {
 	for _, el := range shown.Elements {
 		els[el.Key] = el
 	}
-	require.Equal(t, "nord", els["header"].From.Theme)
-	require.False(t, els["header"].From.Builtin)
-	require.Equal(t, "nord", els["key"].From.Theme)
-	require.True(t, els["key"].From.Builtin)
+	require.Equal(t, "nord", els["header"].Origin.Theme)
+	require.False(t, els["header"].Origin.Builtin)
+	require.Equal(t, "nord", els["key"].Origin.Theme)
+	require.True(t, els["key"].Origin.Builtin)
 
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "show", "nord", "-M"))
@@ -724,5 +724,4 @@ func TestCmdConfigThemeBrowse_edit(t *testing.T) {
 	require.Equal(t, filepath.Join(dir, "personal.yml"), paths["personal"])
 	require.Equal(t, filepath.Join(dir, "parent.yml"), paths["parent"])
 	require.Equal(t, filepath.Join(dir, "parent.yml"), paths["child"], "the file with the problem")
-	require.Equal(t, []string{"nano", paths["personal"]}, got.Editor(paths["personal"]).Args)
 }

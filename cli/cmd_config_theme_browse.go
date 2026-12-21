@@ -1,12 +1,10 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -94,7 +92,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	// load reads the themes and builds the browser's items and their
 	// previews: at the start, and again when the user presses r.
 	// The editor for the e key, if the user has set one.
-	editor := themeEditor(cmd.Context())
+	editor := themeEditor()
 	load := func() ([]themebrowse.Item, func(int, int) string, error) {
 		loader := newThemeLoader(ru)
 		entries, lerr := loader.List()
@@ -248,29 +246,18 @@ const (
 	ownThemeText = "https://sq.io/docs/config/themes"
 )
 
-// themeEditor returns a function that makes the command to open a file
-// in the user's editor, as "sq config edit" finds it ($SQ_EDITOR, then
-// $EDITOR), for the theme browser's e key. It returns nil if neither is
-// set: unlike "sq config edit", the browser doesn't fall back to a default
-// editor such as vi, which the user might not know how to use.
-func themeEditor(ctx context.Context) func(path string) *exec.Cmd {
+// themeEditor returns a function that opens a file in the user's editor,
+// as "sq config edit" finds it ($SQ_EDITOR, then $EDITOR), for the theme
+// browser's e key. It returns nil if neither is set: unlike "sq config
+// edit", the browser doesn't fall back to a default editor such as vi,
+// which the user might not know how to use.
+func themeEditor() func(path string) error {
 	if !slices.ContainsFunc(editorEnvs, func(env string) bool { return os.Getenv(env) != "" }) {
 		return nil
 	}
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
-	if len(ed.Args) == 0 {
-		return nil
-	}
-	return func(path string) *exec.Cmd {
-		// As shelleditor's Launch does: an editor given as a shell
-		// command gets the path quoted at its end.
-		args := slices.Clone(ed.Args)
-		if ed.Shell {
-			args[len(args)-1] = fmt.Sprintf("%s %q", args[len(args)-1], path)
-		} else {
-			args = append(args, path)
-		}
-		return exec.CommandContext(ctx, args[0], args[1:]...) //nolint:gosec // The user's own editor, by design.
+	return func(path string) error {
+		return errz.Err(ed.Launch(path))
 	}
 }
 

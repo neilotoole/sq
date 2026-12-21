@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -528,27 +527,29 @@ func TestCreateOwnTheme(t *testing.T) {
 }
 
 // TestThemeEditor checks the editor for the browser's e key: none if
-// neither $SQ_EDITOR nor $EDITOR is set, $SQ_EDITOR before $EDITOR, and an
-// editor given with arguments split as "sq config edit" splits it.
+// neither $SQ_EDITOR nor $EDITOR is set, $SQ_EDITOR before $EDITOR, and the
+// editor's failure reported. An editor given as a shell command gets the
+// file's path as one argument, even with a space in it.
 func TestThemeEditor(t *testing.T) {
 	t.Setenv("SQ_EDITOR", "")
 	t.Setenv("EDITOR", "")
-	require.Nil(t, themeEditor(context.Background()), "no default editor, such as vi")
-
-	t.Setenv("EDITOR", "nano")
-	require.Equal(t, []string{"nano", "/x/personal.yml"}, themeEditor(context.Background())("/x/personal.yml").Args)
-
-	t.Setenv("SQ_EDITOR", "code --wait")
-	require.Equal(t, []string{"code", "--wait", "/x/personal.yml"},
-		themeEditor(context.Background())("/x/personal.yml").Args)
-
-	if runtime.GOOS != "windows" {
-		// Quotes mean a shell command, with the path quoted at its end.
-		t.Setenv("SHELL", "/bin/sh")
-		t.Setenv("SQ_EDITOR", `code "--wait"`)
-		require.Equal(t, []string{"/bin/sh", "-c", `code "--wait" "/x/personal.yml"`},
-			themeEditor(context.Background())("/x/personal.yml").Args)
+	require.Nil(t, themeEditor(), "no default editor, such as vi")
+	if runtime.GOOS == "windows" {
+		t.Skip("The editors below are POSIX commands.")
 	}
+
+	path := filepath.Join(tu.TempDir(t), "my themes", "personal.yml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("title: Personal\n"), 0o600))
+
+	t.Setenv("EDITOR", "false")
+	require.Error(t, themeEditor()(path), "the editor's failure is returned")
+
+	t.Setenv("SQ_EDITOR", `sh -c 'echo "title: Edited" > "$0"'`)
+	require.NoError(t, themeEditor()(path), "$SQ_EDITOR comes first")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "title: Edited\n", string(data))
 }
 
 // TestBrokenThemePane_edit checks that the pane for a broken theme says

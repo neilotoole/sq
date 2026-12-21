@@ -23,11 +23,11 @@ func TestThemeWriter_Show_from(t *testing.T) {
 
 	info := output.ThemeInfo{Name: "mine", Coverage: "separate"}
 	elements := []output.ThemeElement{
-		{Key: "header", From: &output.ThemeElementFrom{Theme: "mine", Key: "header"}, Fg: "blue"},
-		{Key: "label", From: &output.ThemeElementFrom{Theme: "mine", Key: "muted"}, Attrs: []string{"faint"}},
-		{Key: "key", From: &output.ThemeElementFrom{Theme: "nord", Key: "key", Builtin: true}, Fg: "#81a1c1"},
-		{Key: "hint", From: &output.ThemeElementFrom{Theme: "nord", Key: "muted", Builtin: true}, Fg: "#4c566a"},
-		{Key: "sql.type", From: &output.ThemeElementFrom{Theme: "mine", Key: "sql.type"}},
+		{Key: "header", Origin: &output.ThemeElementOrigin{Theme: "mine", Key: "header"}, Fg: "blue"},
+		{Key: "label", Origin: &output.ThemeElementOrigin{Theme: "mine", Key: "muted"}, Attrs: []string{"faint"}},
+		{Key: "key", Origin: &output.ThemeElementOrigin{Theme: "nord", Key: "key", Builtin: true}, Fg: "#81a1c1"},
+		{Key: "hint", Origin: &output.ThemeElementOrigin{Theme: "nord", Key: "muted", Builtin: true}, Fg: "#4c566a"},
+		{Key: "sql.type", Origin: &output.ThemeElementOrigin{Theme: "mine", Key: "sql.type"}},
 	}
 	err := tablew.NewThemeWriter(buf, pr).Show(info, elements, output.ThemeTerminal{}, nil)
 	require.NoError(t, err)
@@ -49,9 +49,9 @@ func TestThemeWriter_Show_from(t *testing.T) {
 	buf.Reset()
 	info = output.ThemeInfo{Name: "nord", Coverage: "dark only", Shadows: true}
 	elements = []output.ThemeElement{
-		{Key: "header", From: &output.ThemeElementFrom{Theme: "nord", Key: "header"}, Fg: "red"},
-		{Key: "key", From: &output.ThemeElementFrom{Theme: "nord", Key: "key", Builtin: true}, Fg: "#81a1c1"},
-		{Key: "label", From: &output.ThemeElementFrom{Theme: "nord", Key: "muted", Builtin: true}, Fg: "#7b88a1"},
+		{Key: "header", Origin: &output.ThemeElementOrigin{Theme: "nord", Key: "header"}, Fg: "red"},
+		{Key: "key", Origin: &output.ThemeElementOrigin{Theme: "nord", Key: "key", Builtin: true}, Fg: "#81a1c1"},
+		{Key: "label", Origin: &output.ThemeElementOrigin{Theme: "nord", Key: "muted", Builtin: true}, Fg: "#7b88a1"},
 	}
 	err = tablew.NewThemeWriter(buf, pr).Show(info, elements, output.ThemeTerminal{}, nil)
 	require.NoError(t, err)
@@ -140,7 +140,9 @@ func TestThemeWriter_colors(t *testing.T) {
 
 	buf.Reset()
 	info := output.ThemeInfo{Name: "default", Builtin: true, Coverage: "separate"}
-	elements := []output.ThemeElement{{Key: "sql.type", From: &output.ThemeElementFrom{Theme: "default", Key: "sql.type"}}}
+	elements := []output.ThemeElement{
+		{Key: "sql.type", Origin: &output.ThemeElementOrigin{Theme: "default", Key: "sql.type"}},
+	}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, elements, output.ThemeTerminal{}, nil))
 	require.Contains(t, buf.String(), pr.Muted.Sprint("{}"))
 }

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"slices"
 	"strings"
 
@@ -99,11 +98,12 @@ type Config struct {
 	// a new Preview, for the r key.
 	Reload func() ([]Item, func(i, width int) string, error)
 
-	// Editor, if non-nil, returns the command that opens the file at path
-	// in the user's editor, for the e key on an item with an EditPath. The
-	// browser hands the terminal to the editor until it exits, then reloads
-	// the themes, which needs Reload.
-	Editor func(path string) *exec.Cmd
+	// Editor, if non-nil, opens the file at path in the user's editor, for
+	// the e key on an item with an EditPath, and returns when the editor
+	// exits. The browser releases the terminal while it runs, then reloads
+	// the themes, which needs Reload. The editor uses the process's own
+	// stdin and stdout, the terminal the browser runs in.
+	Editor func(path string) error
 
 	// Create, if non-nil, creates a user theme, for the c key while
 	// NoUserThemes is highlighted. It returns the new theme's name and a
@@ -279,11 +279,28 @@ type editedMsg struct {
 // edit returns the command that runs Config.Editor on the highlighted
 // item's file, pausing the browser until the editor exits.
 func (m *model) edit() tea.Cmd {
-	it := m.cfg.Items[m.cursor]
-	return tea.ExecProcess(m.cfg.Editor(it.EditPath), func(err error) tea.Msg {
+	it, editor := m.cfg.Items[m.cursor], m.cfg.Editor
+	run := editorRun(func() error { return editor(it.EditPath) })
+	return tea.Exec(run, func(err error) tea.Msg {
 		return editedMsg{name: it.Name, err: err}
 	})
 }
+
+// editorRun runs an editor for tea.Exec. The editor uses the process's own
+// stdin and stdout, so the streams tea.Exec offers are ignored.
+type editorRun func() error
+
+// Run implements tea.ExecCommand.
+func (r editorRun) Run() error { return r() }
+
+// SetStdin implements tea.ExecCommand.
+func (editorRun) SetStdin(io.Reader) {}
+
+// SetStdout implements tea.ExecCommand.
+func (editorRun) SetStdout(io.Writer) {}
+
+// SetStderr implements tea.ExecCommand.
+func (editorRun) SetStderr(io.Writer) {}
 
 // create creates a user theme with Config.Create, reloads the themes, and
 // highlights the new theme. The notice says what was created, or what went

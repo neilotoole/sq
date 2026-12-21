@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -951,9 +950,9 @@ func TestModel_edit(t *testing.T) {
 		return cfg.Items, cfg.Preview, nil
 	}
 	var edited []string
-	cfg.Editor = func(path string) *exec.Cmd {
+	cfg.Editor = func(path string) error {
 		edited = append(edited, path)
-		return exec.Command("true")
+		return nil
 	}
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
@@ -971,8 +970,8 @@ func TestModel_edit(t *testing.T) {
 	send(m, "G")
 	require.Contains(t, help(), "e edit theme")
 	_, cmd = m.Update(keyMsg("e"))
-	require.NotNil(t, cmd, "the editor runs")
-	require.Equal(t, []string{"/x/mine.yml"}, edited)
+	require.NotNil(t, cmd, "the editor runs, when Bubble Tea runs the command")
+	require.Empty(t, edited, "not before")
 
 	m.Update(editedMsg{name: "mine"})
 	require.Equal(t, 1, reloads)
@@ -989,4 +988,20 @@ func TestModel_edit(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
 	send(m, "G")
 	require.NotContains(t, help(), "edit theme")
+}
+
+// TestEditorRun checks the adapter that runs Config.Editor for tea.Exec:
+// Run runs the editor and returns its error.
+func TestEditorRun(t *testing.T) {
+	t.Parallel()
+	var ran bool
+	run := editorRun(func() error {
+		ran = true
+		return errors.New("exit status 1")
+	})
+	run.SetStdin(nil)
+	run.SetStdout(nil)
+	run.SetStderr(nil)
+	require.EqualError(t, run.Run(), "exit status 1")
+	require.True(t, ran)
 }

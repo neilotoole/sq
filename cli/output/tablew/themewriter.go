@@ -233,7 +233,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 // theme, "nord" for el inherited from a parent, and "muted in nord" for both.
 // A parent that's the built-in theme a user theme shadows is "nord (built-in)".
 func originText(el output.ThemeElement, info output.ThemeInfo) string {
-	o := el.From
+	o := el.Origin
 	if o == nil || o.Theme == "" {
 		return ""
 	}

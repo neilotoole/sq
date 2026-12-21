@@ -391,7 +391,7 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 			Attrs: spec.Attrs.Names(),
 		}
 		if origin.Found {
-			el.From = &output.ThemeElementFrom{
+			el.Origin = &output.ThemeElementOrigin{
 				Theme: origin.Theme, Key: origin.Key.String(), Builtin: origin.Builtin,
 			}
 		}

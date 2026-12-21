@@ -145,7 +145,7 @@ type ThemeInfo struct {
 }
 
 // ThemeElement is one element of a resolved theme.
-type ThemeElement struct { //nolint:govet // Keep from after the style in JSON and YAML.
+type ThemeElement struct { //nolint:govet // Keep origin after the style in JSON and YAML.
 	// Style is the resolved style, for rendering a sample. It's nil in
 	// monochrome mode.
 	Style *colorz.Style `json:"-"`
@@ -161,14 +161,14 @@ type ThemeElement struct { //nolint:govet // Keep from after the style in JSON a
 	// Attrs are the text attributes.
 	Attrs []string `json:"attrs,omitempty"`
 
-	// From is where the style came from, or nil if no theme sets it.
-	From *ThemeElementFrom `json:"from,omitempty"`
+	// Origin is where the style came from, or nil if no theme sets it.
+	Origin *ThemeElementOrigin `json:"origin,omitempty"`
 }
 
-// ThemeElementFrom is where a theme element's style came from: the theme
-// in the extends chain that sets it, and the key it's set under, which is
-// another key if the element falls back to it.
-type ThemeElementFrom struct {
+// ThemeElementOrigin is where a theme element's style came from: the
+// theme in the extends chain that sets it, and the key it's set under,
+// which is another key if the element falls back to it.
+type ThemeElementOrigin struct {
 	// Theme is the theme that sets the style.
 	Theme string `json:"theme"`
 
