@@ -439,16 +439,15 @@ The gaps that table papers over:
    only as good as its least-complete driver, so an engine with no native equivalent still needs
    a deliberate substitution rather than being skipped.
 3. **Value scanning**, if the type needs a special scan destination: the driver's `RecordMeta`.
-4. **Ingest detection and widening**: `kind.Detector` in `libsq/core/kind/detect.go`, and its
-   munge func, if ingested values need to be normalized; `kind.Widener` in
-   `libsq/core/kind/widen.go`; and the ingest munging of document drivers, such as
-   `configureEmptyKeepMunge` in `drivers/csv/ingest.go` and `mungeColVal` in
-   `drivers/json/ingest.go`.
-5. **Header row detection**: CSV and XLSX compare the kinds of the first row with those of the
-   rest (`headerDetectKind` in `drivers/csv/detect_header.go`, `normalizeHeaderKinds` in
-   `drivers/xlsx/detect.go`). A kind that differs from a compatible value kind without indicating a
-   header (such as `UUID` with `Text`, or `Int`, `Float` and `Decimal` with each other) may need to
-   be normalized there.
+4. **Ingest detection and widening** use `kind.Detector` in `libsq/core/kind/detect.go`
+   and `kind.Widener` in `libsq/core/kind/widen.go`. If ingested values need normalization,
+   check the detector's munge func, `prepareIngest` in `libsq/ingest.go` and `mungeColVal`
+   in `drivers/json/ingest.go`.
+5. **Header row detection** uses `driver.DetectHeaderKinds` in `libsq/driver/ingest.go`.
+   CSV and TSV compare the column kinds of the first row with those of the remaining sample.
+   XLSX compares the column kinds of the full sample with those of the sample without the first
+   row. Both use `driver.HeaderDetectKind` to count UUIDs as text and compare numeric kinds
+   alike, even when a column needs text storage to preserve integer precision.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
    `tablew`, `xlsxw`, `xmlw` and `yamlw`.
 7. **Insert munging**: `DefaultInsertMungeFunc` and `mungeSetZeroValue` in

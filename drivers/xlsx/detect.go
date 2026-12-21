@@ -13,6 +13,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -137,13 +138,8 @@ func hasXLSXEntry(buf []byte) bool {
 	return false
 }
 
-// detectHeaderRow reports whether the first sample row of sheet is a
-// header row. It compares the column kinds of all the sample rows with the
-// column kinds of the sample rows after the first. It counts kind.UUID as
-// kind.Text and numeric kinds (kind.Int, kind.Float, kind.Decimal) as the
-// same kind, as the CSV driver does, so that a headerless sheet whose first
-// row mixes text and UUIDs or mixes whole numbers, decimals, and scientific
-// notation with later rows doesn't look like it has a header.
+// detectHeaderRow reports whether removing the first row from the sample
+// changes the detected column kinds.
 func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err error) {
 	if len(sheet.sampleRows) < 2 {
 		// If zero records, obviously no header row.
@@ -152,44 +148,21 @@ func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err er
 		return false, nil
 	}
 
-	kinds1, _, _, err := detectSheetColumnKinds(sheet, 0)
+	all, err := driver.DetectHeaderKinds(sheet.sampleRows)
 	if err != nil {
 		return false, err
 	}
-	kinds2, _, _, err := detectSheetColumnKinds(sheet, 1)
+	rest, err := driver.DetectHeaderKinds(sheet.sampleRows[1:])
 	if err != nil {
 		return false, err
 	}
-	normalizeHeaderKinds(kinds1)
-	normalizeHeaderKinds(kinds2)
-
-	if len(kinds1) == len(kinds2) {
-		return !slices.Equal(kinds1, kinds2), nil
+	if len(all) != len(rest) {
+		lg.FromContext(ctx).Warn("Excel sheet has ragged edges", laSheet, sheet.name)
+		length := min(len(all), len(rest))
+		all, rest = all[:length], rest[:length]
 	}
 
-	// The rows differ in length (ragged edges). Unfortunately this does
-	// happen in the real world, so we must deal with it.
-	lg.FromContext(ctx).Warn("Excel sheet has ragged edges", laSheet, sheet.name)
-
-	length := min(len(kinds1), len(kinds2))
-	kinds1 = kinds1[:length]
-	kinds2 = kinds2[:length]
-
-	return !slices.Equal(kinds1, kinds2), nil
-}
-
-// normalizeHeaderKinds normalizes column kinds for header detection.
-// It maps kind.UUID to kind.Text and numeric kinds (kind.Int, kind.Decimal)
-// to kind.Float, matching the CSV driver.
-func normalizeHeaderKinds(kinds []kind.Kind) {
-	for i := range kinds {
-		switch kinds[i] { //nolint:exhaustive
-		case kind.UUID:
-			kinds[i] = kind.Text
-		case kind.Int, kind.Decimal:
-			kinds[i] = kind.Float
-		}
-	}
+	return !slices.Equal(all, rest), nil
 }
 
 // detectSheetColumnKinds calculates the lowest-common-denominator kind
