@@ -490,10 +490,9 @@ func shortDatabricks(u *url.URL) string {
 	return sb.String()
 }
 
-// dbxEscapeName escapes a user, catalog or schema name for shortDatabricks:
-// every byte other than a letter, digit, "-", "_" or "~" is percent-encoded. A
-// "." is encoded too, so it can't be mistaken for the catalog.schema
-// separator.
+// dbxEscapeName escapes a catalog or schema name for shortDatabricks: every
+// byte other than a letter, digit, "-", "_" or "~" is percent-encoded. A "."
+// is encoded too, so it can't be mistaken for the catalog.schema separator.
 func dbxEscapeName(name string) string {
 	s := url.QueryEscape(name)
 	s = strings.ReplaceAll(s, "+", "%20")
@@ -502,13 +501,14 @@ func dbxEscapeName(name string) string {
 
 // dbxEscapeHost percent-encodes the UTF-8 bytes of each rune in host that
 // isn't a printable, non-space character, such as a control character, a line
-// separator or a bidi control, and each byte that isn't valid UTF-8. Other
+// separator or a bidi control, and each byte that isn't valid UTF-8. A "%" is
+// encoded too, so it can't be mistaken for the start of an escape. Other
 // characters are kept, so the host stays readable.
 func dbxEscapeHost(host string) string {
 	var sb strings.Builder
 	for i := 0; i < len(host); {
 		r, size := utf8.DecodeRuneInString(host[i:])
-		if (r == utf8.RuneError && size == 1) || r == ' ' || !unicode.IsPrint(r) {
+		if (r == utf8.RuneError && size == 1) || r == ' ' || r == '%' || !unicode.IsPrint(r) {
 			for _, b := range []byte(host[i : i+size]) {
 				fmt.Fprintf(&sb, "%%%02X", b)
 			}

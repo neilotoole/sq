@@ -414,6 +414,21 @@ func TestShort_Databricks(t *testing.T) {
 			loc:  "databricks://token:dapiSECRET@x%C2%85y.example:443" + wh + "?catalog=c",
 			want: "x%C2%85y.example/c",
 		},
+		{
+			name: "host_invalid_utf8_escaped",
+			loc:  "databricks://token:dapiSECRET@x%FFy.example:443" + wh + "?catalog=c",
+			want: "x%FFy.example/c",
+		},
+		{
+			name: "host_percent_escaped",
+			loc:  "databricks://token:dapiSECRET@x%25FFy.example:443" + wh + "?catalog=c",
+			want: "x%25FFy.example/c",
+		},
+		{
+			name: "host_bidi_escaped",
+			loc:  "databricks://token:dapiSECRET@x%E2%80%AEy.example:443" + wh + "?catalog=c",
+			want: "x%E2%80%AEy.example/c",
+		},
 	}
 
 	for _, tc := range testCases {
