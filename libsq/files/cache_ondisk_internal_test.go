@@ -1283,6 +1283,7 @@ func TestEndIngest_closesPartlyReadDownload(t *testing.T) {
 	stagingDir := filepath.Join(dlDir, "staging")
 	require.DirExists(t, stagingDir, "the partly read download is being written")
 
-	fs.EndIngest(src)
-	require.NoDirExists(t, stagingDir)
+	fs.EndIngest(ctx, src)
+	_, err = os.Lstat(stagingDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "the staging dir is removed")
 }

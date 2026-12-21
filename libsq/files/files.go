@@ -621,7 +621,7 @@ func (fs *Files) recordDownloadRead(src *source.Source, read downloadRead) {
 // next read (see retireSealedStream), and src's next ingest, in this
 // process, gets the download as a new sq process does. Until then, the
 // stream stays registered, such as for Files.Filesize.
-func (fs *Files) EndIngest(src *source.Source) {
+func (fs *Files) EndIngest(ctx context.Context, src *source.Source) {
 	if location.TypeOf(src.Location) != location.TypeHTTP {
 		return
 	}
@@ -636,7 +636,7 @@ func (fs *Files) EndIngest(src *source.Source) {
 	}
 	stream.Seal()
 	fs.sealedStreams[stream] = struct{}{}
-	closeDoneStreamSource(stream)
+	closeDoneStreamSource(lg.FromContext(ctx), stream)
 }
 
 // closeDoneStreamSource closes the source of stream, such as a download's
@@ -646,15 +646,15 @@ func (fs *Files) EndIngest(src *source.Source) {
 // source of a download that was read only partway then stays open, and so
 // does the download's staging file in the download cache. With no readers,
 // nothing reads the source, so it's safe to close; closing it again does no
-// harm.
-func closeDoneStreamSource(stream *streamcache.Stream) {
+// harm. A close error is logged to log.
+func closeDoneStreamSource(log *slog.Logger, stream *streamcache.Stream) {
 	select {
 	case <-stream.Done():
 	default:
 		return
 	}
 	if c, ok := stream.Source().(io.Closer); ok {
-		_ = c.Close()
+		lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, c)
 	}
 }
 

@@ -471,7 +471,7 @@ func (gs *Grips) openIngestGripNoCache(ctx context.Context, src *source.Source,
 	start := time.Now()
 	err = ingestFn(ctx, impl)
 	elapsed := time.Since(start)
-	gs.files.EndIngest(src)
+	gs.files.EndIngest(ctx, src)
 
 	// The ingest isn't cached, so the record of the downloads it read isn't
 	// needed (see files.Files.ClearDownloadReads).
@@ -588,7 +588,7 @@ func (gs *Grips) openIngestGripCache(ctx context.Context, src *source.Source,
 	start := time.Now()
 	err = ingestFn(ctx, impl)
 	elapsed := time.Since(start)
-	gs.files.EndIngest(src)
+	gs.files.EndIngest(ctx, src)
 
 	if err != nil {
 		log.Error("Ingest failed", lga.Src, src, lga.Dest, impl.Source(), lga.Elapsed, elapsed, lga.Err, err)

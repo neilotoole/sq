@@ -9,7 +9,9 @@ package downloader
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -895,4 +897,29 @@ func TestLogResp(t *testing.T) {
 
 	// req non-nil, err nil -> happy-path Info branch with request fields.
 	logResp(log, req, &http.Response{StatusCode: http.StatusOK}, time.Second, nil)
+}
+
+// countingCloser counts the calls to its Close.
+type countingCloser struct {
+	io.Reader
+	closes int
+}
+
+func (c *countingCloser) Close() error {
+	c.closes++
+	return errors.New("close failed")
+}
+
+// TestOnceCloser verifies that onceCloser closes the wrapped ReadCloser only
+// once, and returns the result of that close every time.
+func TestOnceCloser(t *testing.T) {
+	cc := &countingCloser{Reader: strings.NewReader("body")}
+	oc := &onceCloser{ReadCloser: cc}
+	b, err := io.ReadAll(oc)
+	require.NoError(t, err)
+	require.Equal(t, "body", string(b))
+	err1 := oc.Close()
+	require.Error(t, err1)
+	require.Equal(t, err1, oc.Close())
+	require.Equal(t, 1, cc.closes)
 }

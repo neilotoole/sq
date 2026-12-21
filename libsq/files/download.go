@@ -212,7 +212,6 @@ func (fs *Files) retireSealedStream(handle string) error {
 
 	delete(fs.streams, handle)
 	delete(fs.sealedStreams, stream)
-	closeDoneStreamSource(stream)
 	if cancel := fs.interruptRead[handle]; cancel != nil {
 		// The download's request has ended, or isn't read any more.
 		cancel()
@@ -268,7 +267,10 @@ var downloadLockHook func()
 // unlockWhenFilled invokes unlock, which releases the download lock (see
 // DownloadLockAcquire), once stream's download completes or fails, or its
 // readers are all closed, which ends the download, or when fs is closed,
-// whichever happens first.
+// whichever happens first. If the stream is done, its source is closed
+// first (see closeDoneStreamSource), so that a partly read download's
+// staging dir is removed before another process can take the lock and
+// write its own download there.
 func (fs *Files) unlockWhenFilled(stream *streamcache.Stream, unlock func()) {
 	unlock = sync.OnceFunc(unlock)
 	fs.downloadUnlocks = append(fs.downloadUnlocks, unlock)
@@ -278,6 +280,7 @@ func (fs *Files) unlockWhenFilled(stream *streamcache.Stream, unlock func()) {
 		case <-stream.Done():
 		case <-fs.closed:
 		}
+		closeDoneStreamSource(fs.log, stream)
 		unlock()
 	}()
 }
