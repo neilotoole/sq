@@ -349,6 +349,46 @@ func TestShort_Databricks(t *testing.T) {
 			loc:  "databricks://token:${env:PAT}@" + host + ":443" + wh + "?catalog=c&schema=${env:SCHEMA}",
 			want: ws + "/c.${env:SCHEMA}",
 		},
+		{
+			name: "empty_port",
+			loc:  "databricks://token:dapiSECRET@" + host + ":" + wh + "?catalog=c",
+			want: ws + "/c",
+		},
+		{
+			name: "ipv6_empty_port",
+			loc:  "databricks://token:dapiSECRET@[2001:db8::1]:" + wh + "?catalog=c",
+			want: "[2001:db8::1]/c",
+		},
+		{
+			name: "fqdn_trailing_dot",
+			loc:  "databricks://token:dapiSECRET@" + host + ".:443" + wh + "?catalog=c",
+			want: ws + "/c",
+		},
+		{
+			name: "fqdn_trailing_dot_other_port",
+			loc:  "databricks://token:dapiSECRET@" + host + ".:8443" + wh + "?catalog=c",
+			want: ws + ":8443/c",
+		},
+		{
+			name: "user_escaped",
+			loc:  "databricks://ali%0Ace%40team:dapiSECRET@" + host + ":443" + wh + "?catalog=c",
+			want: "ali%0Ace%40team@" + ws + "/c",
+		},
+		{
+			name: "placeholder_user",
+			loc:  "databricks://${env:U}:dapiSECRET@" + host + ":443" + wh + "?catalog=c",
+			want: "${env:U}@" + ws + "/c",
+		},
+		{
+			name: "slash_in_names_escaped",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?catalog=a%2Fb&schema=c%2Fd",
+			want: ws + "/a%2Fb.c%2Fd",
+		},
+		{
+			name: "schema_only_dot_space_escaped",
+			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?schema=a+b.c",
+			want: ws + "/?schema=a%20b%2Ec",
+		},
 	}
 
 	for _, tc := range testCases {

@@ -299,8 +299,8 @@ func TestClassifyDatabricks_ORouting(t *testing.T) {
 }
 
 // TestClassifyDatabricks_JDBCShort verifies the short form of a JDBC URL
-// after classification: the cluster ID, a non-default port written as "0443",
-// and an escaped "=" in the schema.
+// after classification: the cluster path is dropped, a non-default port
+// written as "0443" is kept, and the "=" in the schema is escaped.
 func TestClassifyDatabricks_JDBCShort(t *testing.T) {
 	const in = "jdbc:spark://" + dbxHost + ":0443/default;httpPath=/sql/protocolv1/o/123/0123-456789-abcdefgh;" +
 		"ConnSchema=a=b;UID=token;PWD=" + dbxPAT
@@ -315,8 +315,8 @@ func TestClassifyDatabricks_JDBCShort(t *testing.T) {
 }
 
 // TestClassifyDatabricks_ORoutingTrailingSlash verifies that a trailing
-// slash before ?o= in a canonical location keeps the warehouse ID in the
-// short form. The DSN forms reject a trailing slash.
+// slash before ?o= in a canonical location is kept by the classifier and
+// doesn't show in the short form. The DSN forms reject a trailing slash.
 func TestClassifyDatabricks_ORoutingTrailingSlash(t *testing.T) {
 	const in = dbxCanon + "/?o=123&catalog=cat1"
 

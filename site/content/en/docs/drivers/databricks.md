@@ -35,7 +35,7 @@ $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sq
 ```
 
 The user in the location is always `token`, and the PAT is the password. `sq` lists the source as
-its hostname and warehouse ID, followed by its `catalog` and `schema` parameters. Without
+its workspace name (the hostname without the cloud domain), followed by `catalog.schema`. Without
 `--handle`, `sq` names the source after its catalog, or if there's no catalog, after the first label
 of the hostname:
 

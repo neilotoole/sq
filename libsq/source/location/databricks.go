@@ -421,23 +421,23 @@ var dbxCloudDomains = []string{
 // "[user@]workspace[:port][/catalog[.schema]]":
 //
 //   - The user is shown only if it isn't the PAT user "token".
-//   - The workspace is the host, less a known cloud domain (dbxCloudDomains).
-//     Any other host is shown whole.
-//   - The port is shown only if it isn't the default 443.
+//   - The workspace is the host, less a trailing "." and a known cloud domain
+//     (dbxCloudDomains). Any other host is shown whole.
+//   - The port is shown only if it isn't the default 443. An empty port, as
+//     in "host:", is ignored.
 //   - The catalog and schema follow a "/", joined by ".". A schema with no
 //     catalog is shown as "/?schema=<schema>".
 //
 // The HTTP path (the warehouse or cluster ID and the workspace ID) and other
-// query parameters aren't shown: like a Postgres port, they say how sq
-// connects, not which data the source holds. "sq ls -v" shows the full
-// location. The catalog and schema are escaped (see dbxEscapeName), so a
-// reserved or control character in either can't move a boundary or split the
-// line.
+// query parameters aren't shown: they say how sq connects, not which data the
+// source holds. "sq ls -v" shows the full location. The user, catalog and
+// schema are escaped (see dbxEscapeName), so a reserved or control character
+// in any of them can't move a boundary or split the line.
 func shortDatabricks(u *url.URL) string {
 	sb := strings.Builder{}
 	if u.User != nil {
 		if name := u.User.Username(); name != "" && name != dbxPATUser {
-			sb.WriteString(name)
+			sb.WriteString(dbxEscapeName(name))
 			sb.WriteString("@")
 		}
 	}
@@ -445,8 +445,10 @@ func shortDatabricks(u *url.URL) string {
 	// Trim the port from u.Host rather than use u.Hostname, which drops the
 	// brackets of an IPv6 address.
 	host, port := u.Host, u.Port()
-	if port != "" {
-		host = strings.TrimSuffix(host, ":"+port)
+	host = strings.TrimSuffix(host, ":"+port)
+	if !strings.HasSuffix(host, "]") {
+		// A trailing "." marks a fully qualified domain name.
+		host = strings.TrimSuffix(host, ".")
 	}
 	for _, domain := range dbxCloudDomains {
 		if len(host) > len(domain) && hasSuffixFold(host, domain) {
@@ -472,15 +474,16 @@ func shortDatabricks(u *url.URL) string {
 		}
 	case schema != "":
 		sb.WriteString("/?schema=")
-		sb.WriteString(url.QueryEscape(schema))
+		sb.WriteString(dbxEscapeName(schema))
 	}
 
 	return sb.String()
 }
 
-// dbxEscapeName escapes a catalog or schema name for shortDatabricks: every
-// byte other than a letter, digit, "-", "_" or "~" is percent-encoded. A "."
-// is encoded too, so it can't be mistaken for the catalog.schema separator.
+// dbxEscapeName escapes a user, catalog or schema name for shortDatabricks:
+// every byte other than a letter, digit, "-", "_" or "~" is percent-encoded. A
+// "." is encoded too, so it can't be mistaken for the catalog.schema
+// separator.
 func dbxEscapeName(name string) string {
 	s := url.QueryEscape(name)
 	s = strings.ReplaceAll(s, "+", "%20")
