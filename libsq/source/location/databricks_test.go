@@ -257,7 +257,9 @@ func TestClassifyDatabricks(t *testing.T) {
 		// with the placeholders swapped for sentinels.
 		{in: "databricks://bob:${env:P}@" + dbxHost + dbxWH, wantErr: `user must be "token"`},
 		{
-			in:      "jdbc:databricks://" + dbxHost + ":443;httpPath=" + dbxWH + ";AuthMech=1;UID=token;PWD=${env:P}",
+			// Classified as literal text, the port placeholder would give
+			// "invalid location".
+			in:      "jdbc:databricks://" + dbxHost + ":${env:PORT};httpPath=" + dbxWH + ";AuthMech=1;UID=token;PWD=${env:P}",
 			wantErr: "AuthMech",
 		},
 	}
@@ -276,6 +278,26 @@ func TestClassifyDatabricks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestClassifyDatabricks_SpelledSentinels verifies that when crafted
+// digit runs stop the salts agreeing, a JDBC location is refused rather
+// than classified with its placeholders escaped as literal text.
+func TestClassifyDatabricks_SpelledSentinels(t *testing.T) {
+	const prefix = "jdbc:databricks://" + dbxHost + ":443/${env:S};httpPath=" + dbxWH +
+		";AuthMech=3;UID=token;PWD=${env:P};ConnSchema=s;ConnCatalog="
+
+	got, ok, err := location.ClassifyDatabricks(prefix+spellSentinels(15), false)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "databricks://token:${env:P}@"+dbxHost+":443"+dbxWH+
+		"?catalog="+spellSentinels(15)+"&schema=s", got)
+
+	got, ok, err = location.ClassifyDatabricks(prefix+spellSentinels(16), false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "invalid location")
+	require.False(t, ok)
+	require.Empty(t, got)
 }
 
 // TestClassifyDatabricks_ORouting verifies that the encoded ?o= suffix the

@@ -1750,3 +1750,30 @@ func TestStripSecrets_ManyLiteralSentinels(t *testing.T) {
 	loc := "postgres://u:${env:P}@h/99990000000000${env:DB}?x=" + strings.Join(nonces, ",")
 	require.Equal(t, loc, location.StripSecrets(loc))
 }
+
+// spellSentinels returns n placeholders, each preceded by digits that,
+// with the start of the placeholder's own sentinel, spell the sentinel of
+// the placeholder at index 0 for salt 1, 3, 5 and so on. Each of those
+// salts gives a wrong result if the index-0 placeholder is dropped, so
+// with n at maxAgreementRuns/2 no two consecutive salts agree.
+func spellSentinels(n int) string {
+	var b strings.Builder
+	for i := range n {
+		fmt.Fprintf(&b, "9999%06d0000${env:A%d}", 2*i+1, i)
+	}
+	return b.String()
+}
+
+// TestStripSecrets_SpelledSentinels verifies where crafted digit runs
+// stop the salts agreeing: with one fewer than the limit, StripSecrets
+// keeps a placeholder secret value; at the limit, it falls back and
+// drops the value like a literal secret, which leaks nothing.
+func TestStripSecrets_SpelledSentinels(t *testing.T) {
+	const prefix = "postgres://u:pw${env:P}@h/db?a="
+
+	loc := prefix + spellSentinels(15) + "&token=${env:T}"
+	require.Equal(t, "postgres://u@h/db?a="+spellSentinels(15)+"&token=${env:T}", location.StripSecrets(loc))
+
+	loc = prefix + spellSentinels(16) + "&token=${env:T}"
+	require.Equal(t, "postgres://u@h/db?a="+spellSentinels(16)+"&token=", location.StripSecrets(loc))
+}

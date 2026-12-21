@@ -596,14 +596,20 @@ func TestAgreeAcrossSalts(t *testing.T) {
 	t.Run("escape before kept placeholder", func(t *testing.T) {
 		// Short decodes the "%" with the sentinel's first two digits, so
 		// the restored results differ for every salt.
-		var runs int
-		_, ok := agreeAcrossSalts("postgres://u@h/db%${env:X}",
+		const loc = "postgres://u@h/db%${env:X}"
+		results := map[string]bool{}
+		_, ok := agreeAcrossSalts(loc,
 			func(s string, sentinels []string, restore func(string) string) string {
-				runs++
-				return restore(short(s, drivertype.None, sentinels))
+				got := restore(short(s, drivertype.None, sentinels))
+				results[got] = true
+				return got
 			})
 		require.False(t, ok)
-		require.Equal(t, maxAgreementRuns, runs)
+		require.Len(t, results, maxAgreementRuns, "each run's result must be distinct")
+
+		// Short then falls back to formatting loc with the placeholder as
+		// literal text.
+		require.Equal(t, loc, Short(loc))
 	})
 }
 
