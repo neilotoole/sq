@@ -83,13 +83,17 @@ generated column names can be [configured](/docs/config/#ingestcolumnrename).)
 
 For the first case, the column names are present in the first row of the file,
 and `sq` is generally able to figure this out.
-It does this by running an algorithm on a sample of the data, and if
-the first row of data appears to be different from the other rows, `sq` marks
-that first row as a header row, and thus can determine the correct column names.
+It does this by running an algorithm on a sample of the data. If, in some column,
+the value in the first row is a different kind from the values below it and doesn't
+fit them (such as the text `actor_id` above a column of numbers), `sq` marks that
+first row as a header row, and thus can determine the correct column names. A first
+row whose values do fit the columns below (such as the number `42` above a column of
+names) is read as data.
 
 The header-detection algorithm is relatively naive, and can be defeated if the number
-of sample rows is small, or if the header row and data rows are all the same data kind
-(e.g. everything is a string). If that happens, you can explicitly tell
+of sample rows is small, or if the header's values fit the columns below: for example,
+when everything is a string, or when a header name such as `no` or `2024` sits above
+a column of text. If that happens, you can explicitly tell
 `sq` that a header row is present (or not):
 
 ```shell
