@@ -155,7 +155,7 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.Error(t, tr.Exec("config", "theme", "show", "broken"))
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
-	require.Contains(t, tr.Out.String(), `"broken": "theme broken: invalid YAML`)
+	require.Contains(t, tr.Out.String(), `"broken": "theme broken: line 1, column 9: invalid YAML`)
 }
 
 func TestThemeFlag(t *testing.T) {

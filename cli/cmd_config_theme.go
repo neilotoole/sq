@@ -146,9 +146,9 @@ The command fails if the theme can't be used.`,
 	return cmd
 }
 
-// themeInfo returns the output description of entry. If the theme can't be
-// loaded, Broken is set.
-func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.ThemeInfo, *theme.Theme) {
+// themeInfo returns the output description of entry, and the theme. If the
+// theme can't be loaded, Broken is set, and the error is returned too.
+func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.ThemeInfo, *theme.Theme, error) {
 	info := output.ThemeInfo{
 		Name:    entry.Name,
 		Path:    entry.Path,
@@ -158,13 +158,13 @@ func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.T
 		Active:  entry.Flag == "" && entry.Name == active,
 	}
 	if entry.Flag != "" {
-		return info, nil
+		return info, nil, nil
 	}
 
 	th, err := loader.Load(entry.Name)
 	if err != nil {
 		info.Broken = err.Error()
-		return info, nil
+		return info, nil, err
 	}
 
 	f := th.File()
@@ -180,7 +180,7 @@ func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.T
 	for _, p := range th.Problems() {
 		info.Problems = append(info.Problems, p.Theme+": "+p.String())
 	}
-	return info, th
+	return info, th, nil
 }
 
 // themeTerminal describes the terminal for theme output, and returns the
@@ -253,7 +253,7 @@ func execConfigThemeLs(cmd *cobra.Command, _ []string) error {
 	infos := make([]output.ThemeInfo, 0, len(entries))
 	var activeTheme *theme.Theme
 	for _, e := range entries {
-		info, th := themeInfo(loader, e, active)
+		info, th, _ := themeInfo(loader, e, active)
 		if info.Active {
 			activeTheme = th
 		}
@@ -319,7 +319,7 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	info, th := themeInfo(loader, entry, OptTheme.Get(o))
+	info, th, _ := themeInfo(loader, entry, OptTheme.Get(o))
 	if th == nil {
 		if err = ru.Writers.Theme.Show(info, nil, output.ThemeTerminal{}, nil); err != nil {
 			return err

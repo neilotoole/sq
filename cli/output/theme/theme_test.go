@@ -1,6 +1,7 @@
 package theme
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -649,5 +650,30 @@ func TestFile_title(t *testing.T) {
 		th, err := l.Load(name)
 		require.NoError(t, err, name)
 		require.NotEmpty(t, th.File().Title, name)
+	}
+}
+
+// TestParseFile_yamlPosition checks that invalid YAML is reported with its
+// line and column, which the browser uses to show the lines around it, and
+// that the message doesn't repeat them.
+func TestParseFile_yamlPosition(t *testing.T) {
+	t.Parallel()
+	for name, data := range map[string]string{
+		"unclosed sequence":  "styles: [\n",
+		"unclosed mapping":   "styles:\n  header: { fg: red\n",
+		"bad indent":         "styles:\n  header: { fg: red }\n   key: { fg: blue }\n",
+		"tab":                "styles:\n\theader: { fg: red }\n",
+		"unterminated quote": "title: \"Mine\nstyles: {}\n",
+		"duplicate key":      "title: a\ntitle: b\n",
+		"missing colon":      "styles\n  header: { fg: red }\n",
+	} {
+		f := ParseFile("x", []byte(data))
+		require.True(t, f.Broken(), name)
+		p := f.Problems[0]
+		require.Positive(t, p.Line, name)
+		require.Positive(t, p.Column, name)
+		require.True(t, strings.HasPrefix(p.Msg, "invalid YAML: "), name)
+		require.NotRegexp(t, `^invalid YAML: \[\d+:\d+\]`, p.Msg, name)
+		require.Equal(t, fmt.Sprintf("line %d, column %d: %s", p.Line, p.Column, p.Msg), p.String(), name)
 	}
 }

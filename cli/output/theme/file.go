@@ -1,12 +1,14 @@
 package theme
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	goyaml "github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/parser"
 
@@ -62,17 +64,25 @@ type Problem struct {
 	// Line is the 1-based line number in the theme file, or 0 if unknown.
 	Line int
 
+	// Column is the 1-based column in the theme file, or 0 if unknown. It's
+	// known for invalid YAML.
+	Column int
+
 	// Severity is the problem's severity.
 	Severity Severity
 }
 
-// String returns the problem as "line N: msg", or just msg if the line is
-// unknown.
+// String returns the problem as "line N, column C: msg", "line N: msg" if
+// the column is unknown, or just msg if the line is unknown too.
 func (p Problem) String() string {
-	if p.Line > 0 {
+	switch {
+	case p.Line > 0 && p.Column > 0:
+		return fmt.Sprintf("line %d, column %d: %s", p.Line, p.Column, p.Msg)
+	case p.Line > 0:
 		return fmt.Sprintf("line %d: %s", p.Line, p.Msg)
+	default:
+		return p.Msg
 	}
-	return p.Msg
 }
 
 // decl is a declaration: an element key and its style, in a section.
@@ -312,7 +322,7 @@ func (p *fileParser) checkAliases(node ast.Node) {
 func (p *fileParser) parse(data []byte) {
 	file, err := parser.ParseBytes(data, 0)
 	if err != nil {
-		p.problemf(SeverityBroken, nil, "invalid YAML: %s", oneLine(err.Error()))
+		p.yamlProblem(err)
 		return
 	}
 
@@ -512,6 +522,26 @@ func (p *fileParser) parseAttrs(keyStr string, f *ast.MappingValueNode) (colorz.
 }
 
 // oneLine returns the first line of s.
+// yamlProblem records err, from parsing the file's YAML, as a problem that
+// breaks the theme, with its position if the error has one. The parser's
+// message has the position in a "[line:col]" prefix; the problem records it
+// in Line and Column instead.
+func (p *fileParser) yamlProblem(err error) {
+	var ye goyaml.Error
+	if !errors.As(err, &ye) || ye.GetToken() == nil {
+		p.problemf(SeverityBroken, nil, "invalid YAML: %s", oneLine(err.Error()))
+		return
+	}
+	pos := ye.GetToken().Position
+	p.f.Problems = append(p.f.Problems, Problem{
+		Theme:    p.f.Name,
+		Line:     pos.Line,
+		Column:   pos.Column,
+		Msg:      "invalid YAML: " + oneLine(ye.GetMessage()),
+		Severity: SeverityBroken,
+	})
+}
+
 func oneLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return s

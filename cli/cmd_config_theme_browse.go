@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -89,6 +91,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		active := OptTheme.Get(o)
 		type entry struct {
 			th   *theme.Theme
+			err  error
 			item themebrowse.Item
 			info output.ThemeInfo
 		}
@@ -98,7 +101,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 				// Not a theme, such as a file with an invalid name.
 				continue
 			}
-			info, th := themeInfo(loader, e, active)
+			info, th, loadErr := themeInfo(loader, e, active)
 			it := themebrowse.Item{
 				Name: info.Name, Title: info.Title, Description: info.Description,
 				Active: info.Active, User: !info.Builtin,
@@ -108,7 +111,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 				it.Unusable = "broken"
 				it.Problem = strings.TrimPrefix(info.Broken, "theme "+info.Name+": ")
 			}
-			list = append(list, entry{th: th, info: info, item: it})
+			list = append(list, entry{th: th, err: loadErr, info: info, item: it})
 		}
 		slices.SortStableFunc(list, func(a, b entry) int { return compareThemes(a.info, b.info) })
 		items := make([]themebrowse.Item, len(list))
@@ -131,7 +134,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			}
 			if th == nil {
 				// A broken theme: say what's wrong and how to fix it.
-				return brokenThemePane(pr, info, tildePath(home, info.Path), width)
+				return brokenThemePane(pr, info, list[i].err, home, width)
 			}
 			if info.Builtin {
 				label("Source", value("built-in"))
@@ -309,17 +312,37 @@ func brokenTheme(name, msg string) (headline, fix, detail string) {
 	}
 }
 
-// brokenThemePane returns the theme browser's preview pane for a theme
-// that can't be used, for a pane width columns wide: what's wrong, the
-// theme's file, the error, and how to see a fix.
-func brokenThemePane(pr *output.Printing, info output.ThemeInfo, path string, width int) string {
+// brokenThemePane returns the theme browser's preview pane for a theme that
+// can't be used, for a pane width columns wide: what's wrong, the file with
+// the problem, the error, the lines around it if its position is known, and
+// how to see a fix. err is the error loading the theme; home is the user's
+// home dir, for shortening paths.
+func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home string, width int) string {
 	headline, fix, detail := brokenTheme(info.Name, info.Broken)
+	path := info.Path
+
+	// For a theme whose file has a problem, which can be a theme it
+	// extends, the problem's file and position.
+	var problem theme.Problem
+	var broken *theme.BrokenError
+	if errors.As(err, &broken) && broken.File != nil {
+		if broken.File.Path != "" {
+			path = broken.File.Path
+		}
+		for _, p := range broken.File.Problems {
+			if p.Severity == theme.SeverityBroken {
+				problem = p
+				break
+			}
+		}
+	}
+
 	lines := strings.Split(ansi.Wrap(headline, width, ""), "\n")
 	for i := range lines {
 		lines[i] = pr.Error.Sprint(lines[i])
 	}
 	lines = append(lines, "", "", themebrowse.Subheading(pr, "FILE"), "")
-	for _, p := range themebrowse.WrapPath(path, width-2) {
+	for _, p := range themebrowse.WrapPath(tildePath(home, path), width-2) {
 		lines = append(lines, "  "+themebrowse.Quiet(pr, pr.Location)(p))
 	}
 	lines = append(lines, "", "", themebrowse.Subheading(pr, "ERROR"), "")
@@ -328,10 +351,55 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, path string, wi
 	for _, l := range strings.Split(ansi.Wrap(detail, width-2, ""), "\n") {
 		lines = append(lines, "  "+quietError(l))
 	}
+	if problem.Line > 0 {
+		if data, rerr := os.ReadFile(path); rerr == nil {
+			lines = append(lines, "")
+			lines = append(lines, errorContext(pr, data, problem.Line, problem.Column)...)
+		}
+	}
 	lines = append(lines, "", "")
-	lines = append(lines, strings.Split(ansi.Wrap(fix+", then press "+boldKey(pr, "r")+" to see it here.",
+	lines = append(lines, strings.Split(ansi.Wrap(fix+", then press "+boldKey(pr, "r")+" to reload the themes.",
 		width, ""), "\n")...)
 	return strings.Join(lines, "\n")
+}
+
+// errorContext returns the lines of data around line, numbered, with line
+// marked, and if col is known, a caret under that column: up to two lines
+// before and after it. A tab is shown as "→", so that it's visible (a tab
+// can be the problem) and the caret lines up.
+func errorContext(pr *output.Printing, data []byte, line, col int) []string {
+	const around = 2
+	src := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	first, last := max(line-around, 1), min(line+around, len(src))
+	if line > len(src) {
+		// The error is at the end of the file, such as an unclosed bracket.
+		first, last = max(len(src)-around, 1), len(src)
+	}
+	numWidth := len(strconv.Itoa(max(last, line)))
+	muted := pr.Muted.Sprint
+	gutter := func(marker, num string) string {
+		return "  " + marker + " " + muted(fmt.Sprintf("%*s │", numWidth, num)) + " "
+	}
+
+	var out []string
+	for n := first; n <= last; n++ {
+		text := strings.ReplaceAll(src[n-1], "\t", "→")
+		if n != line {
+			out = append(out, gutter(" ", strconv.Itoa(n))+muted(text))
+			continue
+		}
+		out = append(out, gutter(pr.Error.Sprint(">"), strconv.Itoa(n))+text)
+		if col > 0 {
+			out = append(out, gutter(" ", "")+strings.Repeat(" ", col-1)+pr.Error.Sprint("^"))
+		}
+	}
+	if line > len(src) {
+		out = append(out, gutter(pr.Error.Sprint(">"), strconv.Itoa(line)))
+		if col > 0 {
+			out = append(out, gutter(" ", "")+strings.Repeat(" ", col-1)+pr.Error.Sprint("^"))
+		}
+	}
+	return out
 }
 
 // boldKey returns key, such as "r", in bold, as the theme browser shows keys

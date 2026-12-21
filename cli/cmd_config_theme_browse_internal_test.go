@@ -127,10 +127,13 @@ func TestBrokenTheme(t *testing.T) {
 	write("badparent", "extends: yamlbad\n")
 
 	for name, want := range map[string]struct{ headline, fix, detail string }{
-		"yamlbad":   {"its file has an error.", "Fix the file", "invalid YAML: "},
-		"noparent":  {"the theme it extends doesn't exist.", "Fix its extends line", "extends: theme nosuch not found"},
-		"cyc1":      {"its extends chain loops back on itself.", "Fix its extends line", "extends: cycle at theme"},
-		"badparent": {"a theme it extends has an error.", "Fix that theme", "theme yamlbad: invalid YAML: "},
+		"yamlbad":  {"its file has an error.", "Fix the file", "line 1, column 9: invalid YAML: "},
+		"noparent": {"the theme it extends doesn't exist.", "Fix its extends line", "extends: theme nosuch not found"},
+		"cyc1":     {"its extends chain loops back on itself.", "Fix its extends line", "extends: cycle at theme"},
+		"badparent": {
+			"a theme it extends has an error.", "Fix that theme",
+			"theme yamlbad: line 1, column 9: invalid YAML: ",
+		},
 	} {
 		_, err := theme.NewLoader(dir).Load(name)
 		require.Error(t, err, name)
@@ -147,31 +150,91 @@ func TestBrokenTheme(t *testing.T) {
 	require.Equal(t, "open /home/alice/.config/sq/themes/locked.yml: permission denied", detail)
 }
 
+// brokenThemeErr loads theme name, written to a themes dir as data, and
+// returns its info and the error loading it.
+func brokenThemeErr(t *testing.T, name, data string) (output.ThemeInfo, error) {
+	t.Helper()
+	dir := tu.TempDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yml"), []byte(data), 0o600))
+	loader := theme.NewLoader(dir)
+	entries, err := loader.List()
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.Name == name {
+			info, th, err := themeInfo(loader, e, "")
+			require.Nil(t, th)
+			require.Error(t, err)
+			return info, err
+		}
+	}
+	t.Fatalf("no entry for %s", name)
+	return output.ThemeInfo{}, nil
+}
+
 // TestBrokenThemePane checks the layout of a broken theme's preview pane:
-// the headline, then the file and the error under their own headings, then
-// how to see a fix.
+// the headline, the file, the error with its position and the lines around
+// it, and how to see a fix.
 func TestBrokenThemePane(t *testing.T) {
 	t.Parallel()
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
-	info := output.ThemeInfo{Name: "cobalt", Broken: "theme cobalt: invalid YAML: [1:1] unexpected key name"}
-	got := brokenThemePane(pr, info, "~/.config/sq/themes/cobalt.yml", 60)
+	info, err := brokenThemeErr(t, "cobalt",
+		"title: Cobalt\nstyles:\n  header: { fg: red\n  key: { fg: blue }\n")
+	got := brokenThemePane(pr, info, err, "", 200)
 	require.Equal(t, strings.Join([]string{
 		"This theme can't be used: its file has an error.",
 		"",
 		"",
 		"FILE",
 		"",
-		"  ~/.config/sq/themes/cobalt.yml",
+		"  " + info.Path,
 		"",
 		"",
 		"ERROR",
 		"",
-		"  invalid YAML: [1:1] unexpected key name",
+		"  line 4, column 3: invalid YAML: ',' or '}' must be specified",
+		"",
+		"    2 │ styles:",
+		"    3 │   header: { fg: red",
+		"  > 4 │   key: { fg: blue }",
+		"      │   ^",
 		"",
 		"",
-		"Fix the file, then press r to see it here.",
+		"Fix the file, then press r to reload the themes.",
 	}, "\n"), got)
+}
+
+// TestBrokenThemePane_noPosition checks a broken theme whose error has no
+// position, such as a missing parent theme: no lines from the file are
+// shown.
+func TestBrokenThemePane_noPosition(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info, err := brokenThemeErr(t, "orphan", "extends: nosuch\n")
+	got := brokenThemePane(pr, info, err, "", 70)
+	require.Contains(t, got, "This theme can't be used: the theme it extends doesn't exist.")
+	require.NotContains(t, got, "│")
+	require.Contains(t, got, "Fix its extends line, then press r to reload the themes.")
+}
+
+// TestErrorContext checks the lines shown around an error: a tab is shown
+// as an arrow so it's visible and the caret lines up, and an error past the
+// last line is marked after it.
+func TestErrorContext(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	require.Equal(t, []string{
+		"    1 │ styles:",
+		"  > 2 │ →header: { fg: red }",
+		"      │ ^",
+	}, errorContext(pr, []byte("styles:\n\theader: { fg: red }\n"), 2, 1))
+	require.Equal(t, []string{
+		"    1 │ styles: [",
+		"  > 2 │ ",
+		"      │ ^",
+	}, errorContext(pr, []byte("styles: [\n"), 2, 1))
 }
 
 // TestBrokenThemePane_styles checks the pane's emphasis: the headline in
@@ -180,8 +243,10 @@ func TestBrokenThemePane_styles(t *testing.T) {
 	t.Parallel()
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
-	info := output.ThemeInfo{Name: "cobalt", Broken: "theme cobalt: invalid YAML: [1:1] unexpected key name"}
-	got := brokenThemePane(pr, info, "~/.config/sq/themes/cobalt.yml", 60)
+	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
+	got := brokenThemePane(pr, info, err, "", 70)
 	require.Contains(t, got, pr.Error.Sprint("This theme can't be used: its file has an error."))
-	require.Contains(t, got, "  "+themebrowse.Quiet(pr, pr.Error)("invalid YAML: [1:1] unexpected key name"))
+	quietError := themebrowse.Quiet(pr, pr.Error)
+	require.Contains(t, got, "  "+quietError("line 1, column 9: invalid YAML: sequence end token ']' not found"))
+	require.Contains(t, got, pr.Error.Sprint(">"))
 }
