@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -244,7 +245,8 @@ func runBatches(ctx context.Context, r batchRun) error {
 //   - Any other name can't be spelled so that both agree.
 //
 // Even when every name can be spelled, clickhouse-go can't find the list if
-// the parentheses in the names don't suit its parsing (see parenListBreak).
+// the parentheses in the names don't suit its parsing (see parenListBreak)
+// or a name looks like a SETTINGS clause (see settingsListBreak).
 //
 // If the list can't be used, the statement omits it, which is possible only
 // when cols are all of tbl's insertable columns (see
@@ -271,6 +273,9 @@ func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string
 		bad = parenListBreak(quotedCols)
 	}
 	if bad < 0 {
+		bad = settingsListBreak(tblQuoted, quotedCols)
+	}
+	if bad < 0 {
 		return fmt.Sprintf("INSERT INTO %s (%s)", tblQuoted, strings.Join(quotedCols, ", ")), nil
 	}
 
@@ -287,6 +292,34 @@ func batchInsertQuery(ctx context.Context, db sqlz.DB, tbl string, cols []string
 			" column list for a batch insert",
 		tbl, cols[bad],
 	)
+}
+
+// clickhouse-go v2.52.0 looks for a trailing SETTINGS clause before
+// extracting the column list. The closing backtick supplies the required
+// text after '=', even when the name ends there.
+var insertSettings = regexp.MustCompile(`(?i)\bSETTINGS\s+\w+\s*=`)
+
+// settingsListBreak returns the index of the column that clickhouse-go
+// would mistake for a SETTINGS clause, or -1. It checks only the first
+// match in the statement, even if that match fails its keyword boundary
+// check. A match in the table name therefore masks all column matches.
+func settingsListBreak(quotedTable string, quotedCols []string) int {
+	if insertSettings.MatchString(quotedTable) {
+		return -1
+	}
+	for i, col := range quotedCols {
+		if loc := insertSettings.FindStringIndex(col); loc != nil {
+			// The opening backtick guarantees a byte before SETTINGS.
+			start := loc[0]
+			const keyword = "SETTINGS"
+			if strings.IndexByte(" \t\r\n\v\f;)", col[start-1]) >= 0 &&
+				strings.EqualFold(col[start:start+len(keyword)], keyword) {
+				return i
+			}
+			return -1
+		}
+	}
+	return -1
 }
 
 // parenListBreak returns -1 if clickhouse-go (v2.51.0) finds the column list
