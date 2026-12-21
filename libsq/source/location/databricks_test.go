@@ -252,6 +252,14 @@ func TestClassifyDatabricks(t *testing.T) {
 		{in: "databricks://" + dbxHost + ":443?catalog=c&o=7474651956624955", wantErr: "HTTP path"},
 		{in: "token:SENTINEL@" + dbxHost + dbxWH + "#SENTINEL", wantErr: "invalid location"},
 		{in: "token:SENTINEL@" + dbxHost + ":SENTINEL" + dbxWH, wantErr: "invalid location"},
+
+		// The error from an input with a placeholder comes from the runs
+		// with the placeholders swapped for sentinels.
+		{in: "databricks://bob:${env:P}@" + dbxHost + dbxWH, wantErr: `user must be "token"`},
+		{
+			in:      "jdbc:databricks://" + dbxHost + ":443;httpPath=" + dbxWH + ";AuthMech=1;UID=token;PWD=${env:P}",
+			wantErr: "AuthMech",
+		},
 	}
 
 	for i, tc := range invalid {

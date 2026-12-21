@@ -592,6 +592,19 @@ func TestAgreeAcrossSalts(t *testing.T) {
 		require.False(t, ok)
 		require.Equal(t, maxAgreementRuns, runs)
 	})
+
+	t.Run("escape before kept placeholder", func(t *testing.T) {
+		// Short decodes the "%" with the sentinel's first two digits, so
+		// the restored results differ for every salt.
+		var runs int
+		_, ok := agreeAcrossSalts("postgres://u@h/db%${env:X}",
+			func(s string, sentinels []string, restore func(string) string) string {
+				runs++
+				return restore(short(s, drivertype.None, sentinels))
+			})
+		require.False(t, ok)
+		require.Equal(t, maxAgreementRuns, runs)
+	})
 }
 
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that

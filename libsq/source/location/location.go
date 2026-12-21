@@ -845,8 +845,9 @@ func RedactForDiagnostics(loc string, literal bool) string {
 // position) is not restored, so its placeholder text is dropped too. fn
 // receives the sentinels, or nil when loc has no placeholders.
 //
-// If loc has no parseable placeholders, or the salts don't agree, fn runs
-// on loc unchanged with nil sentinels. For the callers here that is safe:
+// If loc has no parseable placeholders, has more than maxSentinelRefs, or
+// the salts don't agree (as when a literal "%" comes just before a
+// placeholder), fn runs on loc unchanged with nil sentinels. For the callers here that is safe:
 // placeholders are then treated like any literal text, and no credential
 // leaks.
 func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string) string) string {
@@ -874,7 +875,11 @@ const (
 	maxSentinelRefs = 10_000
 
 	// maxAgreementRuns caps how many times agreeAcrossSalts calls its fn.
-	maxAgreementRuns = 1000
+	// Runs that never agree are usually caused by a literal "%" before a
+	// placeholder, which fn decodes along with the sentinel's first digits,
+	// so more runs wouldn't help. Salts that the pre-check skips don't
+	// count.
+	maxAgreementRuns = 32
 )
 
 // agreeAcrossSalts calls fn with each ${scheme:path} placeholder in loc
@@ -980,9 +985,9 @@ func decodeEscapes(s string) string {
 // sentinels, it passes them here so that a query value composed entirely
 // of sentinels is recognized as a placeholder template, not a literal
 // secret, and left intact. sentinels is nil when loc has no placeholders
-// to preserve, and on Redact's astronomically-unlikely fallback path
-// where placeholders remain in loc and are masked like any literal
-// secret.
+// to preserve, and on Redact's fallback path (see
+// withPlaceholdersPreserved) where placeholders remain in loc and are
+// masked like any literal secret.
 func redactRaw(loc string, sentinels []string) string {
 	if loc == "" {
 		return loc
@@ -1468,9 +1473,8 @@ func IsSecretQueryParam(key string) bool {
 // of placeholders passes through verbatim. Mixed literal/placeholder
 // values are dropped like any literal secret.
 func StripSecrets(loc string) string {
-	// If no suitable sentinels can be found (astronomically unlikely),
-	// placeholder-valued passwords get dropped along with literal ones,
-	// which leaks nothing.
+	// On withPlaceholdersPreserved's fallback path, placeholder-valued
+	// passwords get dropped along with literal ones, which leaks nothing.
 	return withPlaceholdersPreserved(loc, stripSecretsRaw)
 }
 

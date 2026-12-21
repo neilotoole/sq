@@ -1628,11 +1628,12 @@ func TestPlaceholders_SentinelFormedByNeighbor(t *testing.T) {
 	const digits = "99990000000000"
 	const dbxHost = "dbc-1a2b3c4d-5e6f.cloud.databricks.com"
 
-	fns := map[string]func(string) string{
-		"Short":        location.Short,
-		"Redact":       location.Redact,
-		"StripSecrets": location.StripSecrets,
-		"ClassifyDatabricks": func(loc string) string {
+	fns := map[string]func(t *testing.T, loc string) string{
+		"Short":        func(_ *testing.T, loc string) string { return location.Short(loc) },
+		"Redact":       func(_ *testing.T, loc string) string { return location.Redact(loc) },
+		"StripSecrets": func(_ *testing.T, loc string) string { return location.StripSecrets(loc) },
+		"ClassifyDatabricks": func(t *testing.T, loc string) string {
+			t.Helper()
 			got, ok, err := location.ClassifyDatabricks(loc, true)
 			require.NoError(t, err)
 			require.True(t, ok)
@@ -1733,7 +1734,7 @@ func TestPlaceholders_SentinelFormedByNeighbor(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.fn+"/"+tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, fns[tc.fn](tc.loc))
+			require.Equal(t, tc.want, fns[tc.fn](t, tc.loc))
 		})
 	}
 }
