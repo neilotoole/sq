@@ -21,8 +21,8 @@ Examples:
   # Show the active theme
   $ sq config theme show
 
-  # Show the github theme's colors for a light background
-  $ sq config theme show github --background light
+  # Show the github theme's light mode colors
+  $ sq config theme show github --mode light
 
   # Show every element key
   $ sq config theme show -v
@@ -33,7 +33,7 @@ Flags:
   -H, --no-header[=true|false]   Don't print header row
   -j, --json[=true|false]        Output JSON
   -y, --yaml[=true|false]        Output YAML
-      --background string        Show the theme for a dark or light background
+      --mode string              Show the theme's dark or light mode colors
       --help[=true|false]        help for show
 
 Global Flags:

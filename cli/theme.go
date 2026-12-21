@@ -22,11 +22,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
-// Background values for OptThemeBackground.
+// Values for OptThemeMode.
 const (
-	themeBgAuto  = "auto"
-	themeBgDark  = "dark"
-	themeBgLight = "light"
+	themeModeAuto  = "auto"
+	themeModeDark  = "dark"
+	themeModeLight = "light"
 )
 
 var (
@@ -55,25 +55,25 @@ theme takes precedence. Use "sq config theme ls" to list themes, and
 		options.TagOutput,
 	)
 
-	// OptThemeBackground describes the terminal's background.
-	OptThemeBackground = options.NewString(
-		"theme.background",
+	// OptThemeMode is whether themes use their dark or light mode colors.
+	OptThemeMode = options.NewString(
+		"theme.mode",
 		nil,
-		themeBgAuto,
+		themeModeAuto,
 		func(s string) error {
 			switch s {
-			case themeBgAuto, themeBgDark, themeBgLight:
+			case themeModeAuto, themeModeDark, themeModeLight:
 				return nil
 			default:
-				return errz.Errorf("option {theme.background} must be one of: %s, %s, %s",
-					themeBgAuto, themeBgDark, themeBgLight)
+				return errz.Errorf("option {theme.mode} must be one of: %s, %s, %s",
+					themeModeAuto, themeModeDark, themeModeLight)
 			}
 		},
-		"Terminal background: auto, dark or light",
-		`The terminal's background, which decides whether a theme's dark or light
-colors are used. "auto" (the default) queries the terminal. "dark" or "light"
-skips the query. A theme that only has colors for one background always uses
-that background.`,
+		"Theme mode: auto, dark or light",
+		`Whether themes use their dark or light mode colors. "auto" (the default)
+asks the terminal for its background color, and picks the matching mode.
+"dark" or "light" skips the query. A theme with one mode only always uses
+that mode.`,
 		options.TagOutput,
 	)
 )
@@ -174,7 +174,7 @@ func themeNameError(name string) error {
 
 // discoveryTheme returns the theme for JSON Schema and JSON help output.
 // That output is written before config is loaded, so only --theme applies;
-// the theme and theme.background options in config don't. It returns nil,
+// the theme and theme.mode options in config don't. It returns nil,
 // meaning the built-in default, if --theme isn't given or the output isn't
 // colored. As for any command, a theme named by --theme must load, even
 // when the output isn't colored. out is the output stream, used for its
@@ -197,7 +197,7 @@ func discoveryTheme(cmd *cobra.Command, out io.Writer, color bool) (*theme.Palet
 }
 
 // discoveryBackground returns the background to resolve th for on the
-// discovery path. Without config, theme.background can't skip the terminal
+// discovery path. Without config, theme.mode can't skip the terminal
 // query, and the output may be an error on stderr while stdout is piped, so
 // the terminal isn't queried: a theme with colors for one background uses
 // that background, and otherwise COLORFGBG decides, defaulting to dark.
@@ -233,10 +233,10 @@ func discoveryThemesDir(cmd *cobra.Command) string {
 // detection result.
 func themeBackground(ru *run.Run, o options.Options, th *theme.Theme, outColor bool,
 ) (theme.Background, termz.Background) {
-	switch OptThemeBackground.Get(o) {
-	case themeBgDark:
+	switch OptThemeMode.Get(o) {
+	case themeModeDark:
 		return theme.Dark, termz.Background{Method: "option"}
-	case themeBgLight:
+	case themeModeLight:
 		return theme.Light, termz.Background{Method: "option", Light: true}
 	}
 

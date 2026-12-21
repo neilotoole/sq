@@ -96,7 +96,7 @@ func coverageText(pr *output.Printing, coverage string) string {
 }
 
 // describeCoverage returns a theme's coverage as a phrase for show, such as
-// "separate dark and light colors", styled as coverageText
+// "separate colors for dark and light mode", styled as coverageText
 // styles the short form.
 func describeCoverage(pr *output.Printing, coverage string) string {
 	d := theme.Coverage(coverage).Describe()
@@ -110,34 +110,33 @@ func describeCoverage(pr *output.Printing, coverage string) string {
 	}
 }
 
-// printTerminal prints the terminal's background and color depth.
+// printTerminal prints the terminal's mode and color depth.
 func (w *themeWriter) printTerminal(term output.ThemeTerminal) {
 	pr := w.pr
 	pr.Label.Fprint(w.out, "Terminal:     ")
-	source := backgroundSourceText(term.BackgroundSource)
-	if term.Skipped != "" && term.BackgroundSource == "default" {
+	source := modeSourceText(term.ModeSource)
+	if term.Skipped != "" && term.ModeSource == "default" {
 		// Without this, "the default" reads as if the terminal was asked.
 		source = "not detected: " + term.Skipped
 	}
-	s := term.Background + " background (" + source + "), " + term.Colors()
+	s := term.Mode + " mode (" + source + "), " + term.Colors()
 	if term.TimedOut {
 		s += "; background detection timed out"
 	}
 	pr.Muted.Fprintln(w.out, s)
 }
 
-// backgroundSourceText describes how the background was determined, for
-// text output.
-func backgroundSourceText(source string) string {
+// modeSourceText describes how the mode was determined, for text output.
+func modeSourceText(source string) string {
 	switch source {
 	case "option":
-		return "theme.background option"
+		return "theme.mode option"
 	case "flag":
-		return "--background flag"
+		return "--mode flag"
 	case "pinned":
-		return "the theme has colors for one background only"
+		return "the theme has one mode only"
 	case "osc11":
-		return "detected"
+		return "detected from the terminal's background"
 	case "colorfgbg":
 		return "COLORFGBG"
 	case "default":

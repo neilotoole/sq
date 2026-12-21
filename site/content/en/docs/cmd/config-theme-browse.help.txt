@@ -9,10 +9,9 @@ On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR; the themes are read again when the editor exits.
 Without either envar set, there's no e key.
 
-The preview uses the terminal's background and color depth. To see a
-theme's colors for the other background, use "sq config theme show THEME
---background light" (or dark); a theme with colors for one background only
-always shows those.
+The preview uses the terminal's mode (dark or light) and color depth. To
+see a theme's colors for the other mode, use "sq config theme show THEME
+--mode light" (or dark); a theme with one mode only always shows that one.
 
 The command needs a terminal, and color output.
 

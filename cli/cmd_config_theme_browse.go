@@ -47,10 +47,9 @@ On a theme of your own, press e to open its file in your editor, from
 $SQ_EDITOR or $EDITOR; the themes are read again when the editor exits.
 Without either envar set, there's no e key.
 
-The preview uses the terminal's background and color depth. To see a
-theme's colors for the other background, use "sq config theme show THEME
---background light" (or dark); a theme with colors for one background only
-always shows those.
+The preview uses the terminal's mode (dark or light) and color depth. To
+see a theme's colors for the other mode, use "sq config theme show THEME
+--mode light" (or dark); a theme with one mode only always shows that one.
 
 The command needs a terminal, and color output.`,
 		RunE: execConfigThemeBrowse,
@@ -88,7 +87,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	// The terminal's own background, as used by a theme with separate dark
 	// and light colors.
 	term, termBg, _ := themeTerminal(ru, o, theme.Default(), nil)
-	status := "Terminal: " + term.Background + " background, " + term.Colors()
+	status := "Terminal: " + term.Mode + " mode, " + term.Colors()
 
 	pr := ru.Writers.PrOut
 	home, _ := os.UserHomeDir()
@@ -381,8 +380,8 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 		label("URL", url)
 	}
 	if bg != termBg {
-		lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
-			" colors: it has none for "+termBg.String()+" backgrounds."))
+		lines = append(lines, pr.Warning.Sprint("Shown in "+bg.String()+
+			" mode: the theme has no "+termBg.String()+" mode."))
 	}
 	return lines, palette
 }

@@ -32,9 +32,9 @@ built-in themes. To add your own, create <config dir>/themes/<name>.yml; a
 user theme with the same name as a built-in theme takes precedence.
 
 The active theme is set by the "theme" option, or for one command by the
---theme flag. Whether a theme's dark or light colors are used depends on the
-terminal's background, which sq detects unless the "theme.background" option
-is "dark" or "light".`,
+--theme flag. Whether a theme's dark or light mode colors are used depends
+on the terminal's background, which sq detects unless the "theme.mode"
+option is "dark" or "light".`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
@@ -50,8 +50,8 @@ is "dark" or "light".`,
   # Show the active theme's colors
   $ sq config theme show
 
-  # Show a theme's colors for a light background
-  $ sq config theme show github --background light
+  # Show a theme's light mode colors
+  $ sq config theme show github --mode light
 
   # Use a theme for one command
   $ sq --theme contrast inspect @sakila`,
@@ -138,8 +138,8 @@ The command fails if the theme can't be used.`,
 		Example: `  # Show the active theme
   $ sq config theme show
 
-  # Show the github theme's colors for a light background
-  $ sq config theme show github --background light
+  # Show the github theme's light mode colors
+  $ sq config theme show github --mode light
 
   # Show every element key
   $ sq config theme show -v`,
@@ -147,8 +147,8 @@ The command fails if the theme can't be used.`,
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
-	cmd.Flags().String(flag.ThemeBackground, "", flag.ThemeBackgroundUsage)
-	setFlagSupportedValues(cmd, flag.ThemeBackground, themeBgDark, themeBgLight)
+	cmd.Flags().String(flag.ThemeMode, "", flag.ThemeModeUsage)
+	setFlagSupportedValues(cmd, flag.ThemeMode, themeModeDark, themeModeLight)
 	return cmd
 }
 
@@ -191,7 +191,7 @@ func themeInfo(loader *theme.Loader, entry theme.Entry, active string) (output.T
 
 // themeTerminal describes the terminal for theme output, and returns the
 // background and depth to resolve th for. If override is non-nil, it's the
-// background to use (the --background flag of "show"); a theme pinned to one
+// background to use (the --mode flag of "show"); a theme pinned to one
 // background still uses that background. The terminal is queried at most
 // once per run: the result from preRun is reused.
 func themeTerminal(ru *run.Run, o options.Options, th *theme.Theme, override *theme.Background,
@@ -223,11 +223,11 @@ func themeTerminal(ru *run.Run, o options.Options, th *theme.Theme, override *th
 	}
 
 	return output.ThemeTerminal{
-		Background:       bg.String(),
-		BackgroundSource: detect.Method,
-		Depth:            depth.String(),
-		Skipped:          detect.Skipped,
-		TimedOut:         detect.TimedOut,
+		Mode:       bg.String(),
+		ModeSource: detect.Method,
+		Depth:      depth.String(),
+		Skipped:    detect.Skipped,
+		TimedOut:   detect.TimedOut,
 	}, bg, depth
 }
 
@@ -339,16 +339,16 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 	}
 
 	var override *theme.Background
-	if cmdFlagChanged(cmd, flag.ThemeBackground) {
-		v, _ := cmd.Flags().GetString(flag.ThemeBackground)
+	if cmdFlagChanged(cmd, flag.ThemeMode) {
+		v, _ := cmd.Flags().GetString(flag.ThemeMode)
 		var bg theme.Background
 		switch v {
-		case themeBgDark:
+		case themeModeDark:
 			bg = theme.Dark
-		case themeBgLight:
+		case themeModeLight:
 			bg = theme.Light
 		default:
-			return errz.Errorf("--%s must be %s or %s", flag.ThemeBackground, themeBgDark, themeBgLight)
+			return errz.Errorf("--%s must be %s or %s", flag.ThemeMode, themeModeDark, themeModeLight)
 		}
 		override = &bg
 	}

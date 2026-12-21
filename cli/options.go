@@ -250,7 +250,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		OptPrintHeader,
 		OptMonochrome,
 		OptTheme,
-		OptThemeBackground,
+		OptThemeMode,
 		secret.OptSecretsReveal,
 		OptProgress,
 		OptProgressDelay,

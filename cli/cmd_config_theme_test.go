@@ -59,7 +59,7 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.True(t, byName["default"].Active)
 	require.True(t, byName["default"].Builtin)
 	require.Contains(t, byName, "contrast")
-	require.NotEmpty(t, list.Terminal.Background)
+	require.NotEmpty(t, list.Terminal.Mode)
 	// Output goes to a buffer, so the terminal isn't queried.
 	require.Equal(t, "stdout isn't a terminal", list.Terminal.Skipped)
 
@@ -118,17 +118,17 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.Equal(t, "string", els["string.uuid"].FromKey)
 	require.True(t, els["string.uuid"].FromBuiltin)
 
-	// show --background light picks the light section.
+	// show --mode light picks the light section.
 	tr = testrun.New(ctx, t, tr).Hush()
-	require.NoError(t, tr.Exec("config", "theme", "show", "contrast", "--background", "light", "--json"))
+	require.NoError(t, tr.Exec("config", "theme", "show", "contrast", "--mode", "light", "--json"))
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
 	for _, el := range shown.Elements {
 		if el.Key == "header" {
 			require.Equal(t, "blue", el.Fg)
 		}
 	}
-	require.Equal(t, "light", shown.Terminal.Background)
-	require.Equal(t, "flag", shown.Terminal.BackgroundSource)
+	require.Equal(t, "light", shown.Terminal.Mode)
+	require.Equal(t, "flag", shown.Terminal.ModeSource)
 
 	// set: warnings are printed, and the theme is set.
 	tr = testrun.New(ctx, t, tr).Hush()
@@ -198,10 +198,10 @@ func TestCompleteTheme(t *testing.T) {
 	got = testComplete(t, tr, "config", "set", "theme", "")
 	require.Contains(t, got.values, "mine")
 
-	got = testComplete(t, tr, "config", "set", "theme.background", "")
+	got = testComplete(t, tr, "config", "set", "theme.mode", "")
 	require.Equal(t, []string{"auto", "dark", "light"}, got.values)
 
-	got = testComplete(t, tr, "config", "theme", "show", "--background", "")
+	got = testComplete(t, tr, "config", "theme", "show", "--mode", "")
 	require.Equal(t, []string{"dark", "light"}, got.values)
 
 	got = testComplete(t, tr, "version", "--theme", "con")
@@ -296,12 +296,12 @@ func TestCmdConfigTheme_skippedReused(t *testing.T) {
 	// The JSON is colored: strip the escape codes.
 	plain := regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAll(tr.Out.Bytes(), nil)
 	require.NoError(t, json.Unmarshal(plain, &list))
-	require.Equal(t, "default", list.Terminal.BackgroundSource)
+	require.Equal(t, "default", list.Terminal.ModeSource)
 	require.Equal(t, "stdout isn't a terminal", list.Terminal.Skipped)
 
 	tr = testrun.New(ctx, t, nil).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "ls", "-v"))
-	require.Contains(t, tr.Out.String(), "dark background (not detected: stdout isn't a terminal)")
+	require.Contains(t, tr.Out.String(), "dark mode (not detected: stdout isn't a terminal)")
 }
 
 // TestCmdConfigThemeBrowse_needsTerminal checks that the browser fails
@@ -509,12 +509,12 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 		"light": "Colors:       set by the theme, the same in any terminal\n",
 	} {
 		tr = testrun.New(ctx, t, tr).Hush()
-		require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--background", bg))
+		require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--mode", bg))
 		require.Contains(t, tr.Out.String(), want, bg)
 	}
 
 	tr = testrun.New(ctx, t, tr).Hush()
-	require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--background", "dark", "--json"))
+	require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--mode", "dark", "--json"))
 	var info output.ThemeInfo
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &info))
 	require.Equal(t, "256", info.MinDepth)

@@ -5,9 +5,9 @@ built-in themes. To add your own, create <config dir>/themes/<name>.yml; a
 user theme with the same name as a built-in theme takes precedence.
 
 The active theme is set by the "theme" option, or for one command by the
---theme flag. Whether a theme's dark or light colors are used depends on the
-terminal's background, which sq detects unless the "theme.background" option
-is "dark" or "light".
+--theme flag. Whether a theme's dark or light mode colors are used depends
+on the terminal's background, which sq detects unless the "theme.mode"
+option is "dark" or "light".
 
 Usage:
   sq config theme
@@ -26,8 +26,8 @@ Examples:
   # Show the active theme's colors
   $ sq config theme show
 
-  # Show a theme's colors for a light background
-  $ sq config theme show github --background light
+  # Show a theme's light mode colors
+  $ sq config theme show github --mode light
 
   # Use a theme for one command
   $ sq --theme contrast inspect @sakila

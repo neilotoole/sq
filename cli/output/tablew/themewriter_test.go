@@ -79,25 +79,25 @@ func TestThemeWriter_List_skipped(t *testing.T) {
 		{
 			name: "default",
 			term: output.ThemeTerminal{
-				Background: "dark", BackgroundSource: "default", Depth: "16",
+				Mode: "dark", ModeSource: "default", Depth: "16",
 				Skipped: "stdout isn't a terminal",
 			},
-			want: "Terminal:     dark background (not detected: stdout isn't a terminal), 16 colors",
+			want: "Terminal:     dark mode (not detected: stdout isn't a terminal), 16 colors",
 		},
 		{
 			name: "colorfgbg",
 			term: output.ThemeTerminal{
-				Background: "light", BackgroundSource: "colorfgbg", Depth: "16",
+				Mode: "light", ModeSource: "colorfgbg", Depth: "16",
 				Skipped: "stdout isn't a terminal",
 			},
-			want: "Terminal:     light background (COLORFGBG), 16 colors",
+			want: "Terminal:     light mode (COLORFGBG), 16 colors",
 		},
 		{
 			name: "no_reply",
 			term: output.ThemeTerminal{
-				Background: "dark", BackgroundSource: "default", Depth: "truecolor",
+				Mode: "dark", ModeSource: "default", Depth: "truecolor",
 			},
-			want: "Terminal:     dark background (the default), truecolor",
+			want: "Terminal:     dark mode (the default), truecolor",
 		},
 	}
 

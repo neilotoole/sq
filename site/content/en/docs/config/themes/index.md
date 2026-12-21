@@ -81,21 +81,21 @@ The same output with `default`, then with `solarized`:
 
 ![The same table in the solarized theme: magenta ids, olive names and teal dates](sq_theme_solarized.png)
 
-## Dark and light backgrounds
+## Dark and light mode
 
-Most themes have separate colors for dark and light backgrounds. `sq` asks the terminal for its
-background color, and picks the matching colors. If it can't tell, it assumes a dark background.
-If `sq` picks the wrong one, or your terminal is slow to answer, set the
-[`theme.background`](/docs/config#themebackground) option to `dark` or `light`.
+Most themes have separate colors for dark and light mode. `sq` asks the terminal for its background
+color, and picks the matching mode. If it can't tell, it uses dark mode. If `sq` picks the wrong
+one, or your terminal is slow to answer, set the [`theme.mode`](/docs/config#thememode) option to
+`dark` or `light`.
 
 ```shell
-$ sq config set theme.background light
+$ sq config set theme.mode light
 ```
 
-`default` uses the same colors on any background, as `jq` does, and leaves the rest to your
-terminal's palette. For colors chosen for light backgrounds, use `contrast`, or one of the themes
-with `separate` dark and light colors. A theme with colors for one background only, such as
-`nord`, always uses that background.
+`default` uses the same colors in dark and light mode, as `jq` does, and leaves the rest to your
+terminal's palette. For colors chosen for light mode, use `contrast`, or one of the themes with
+`separate` dark and light colors. A theme with one mode only, such as `nord`, always uses that
+mode.
 
 ## Color depth
 

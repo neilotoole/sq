@@ -39,9 +39,9 @@ Theme:        personal
 Description:  Bold underlined headers, italic nulls.
 Source:       /home/alice/.config/sq/themes/personal.yml
 Extends:      nord → default
-Dark/light:   colors for dark backgrounds only
+Dark/light:   dark mode only
 Colors:       set by the theme, the same in any terminal
-Terminal:     dark background (the theme has colors for one background only), truecolor
+Terminal:     dark mode (the theme has one mode only), truecolor
 
 ELEMENT            FROM             STYLE
 header                              fg:#ebcb8b attrs:bold,underline
@@ -227,12 +227,13 @@ a `dark` section or only a `light` section, and no `styles`, always uses that ba
 theme that needs more colors than the terminal has (hex colors on a 16-color terminal) falls back
 to `default`.
 
-## Background and color depth
+## Dark and light mode, and color depth
 
-`sq` asks the terminal for its background color (an OSC 11 query) when its output is a terminal.
-If the terminal doesn't answer, `sq` uses the `COLORFGBG` envar if it's set, and otherwise
-assumes a dark background. `sq` doesn't ask when its output isn't a terminal, such as when it's
-piped. The [`theme.background`](https://sq.io/docs/config#themebackground) option skips the query.
+`sq` picks dark or light mode from the terminal's background color, which it asks the terminal for
+(an OSC 11 query) when its output is a terminal. If the terminal doesn't answer, `sq` uses the
+`COLORFGBG` envar if it's set, and otherwise uses dark mode. `sq` doesn't ask when its output isn't
+a terminal, such as when it's piped. The [`theme.mode`](https://sq.io/docs/config#thememode) option
+skips the query.
 JSON Schema output and `sq help --json` never ask: see [JSON Schemas](./JSONSCHEMA.md).
 
 If the terminal is slow to answer, `sq` waits up to one second and then prints:
@@ -244,16 +245,16 @@ sq: terminal background detection timed out after 1s
 `sq` works out the terminal's color depth from the `COLORTERM` and `TERM` envars (and on Windows,
 from the console). On a 256-color terminal, hex colors are converted to the nearest of the 256
 colors. On a 16-color terminal, a theme that uses hex colors falls back to `default`. The check is
-per background: a theme with named colors for dark backgrounds and hex colors for light ones still
-works on a dark 16-color terminal. `sq config theme show` and the theme browser describe the colors
-for the background they show.
+per mode: a theme with named colors for dark mode and hex colors for light mode still works in dark
+mode on a 16-color terminal. `sq config theme show` and the theme browser describe the colors for
+the mode they show.
 
-`sq config theme ls -v` shows the background and color depth `sq` detected, and how.
+`sq config theme ls -v` shows the mode and color depth `sq` picked, and how.
 
 ## Trying a theme
 
 - `sq config theme show <name>` lists every element's style and where it comes from, and prints
-  sample output. Add `--background light` or `--background dark` to see the other variant.
+  sample output. Add `--mode light` or `--mode dark` to see the other mode.
 - `sq config theme browse` previews every theme. Press `r` to read the theme files again after an
   edit.
 - `sq --theme <name> …` uses a theme for one command.

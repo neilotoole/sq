@@ -48,7 +48,7 @@ type Coverage string
 // The coverage values.
 const (
 	// CoverageSame means the theme declares only top-level styles (or
-	// nothing): it uses the same colors on any background.
+	// nothing): it uses the same colors in dark and light mode.
 	CoverageSame Coverage = "same"
 
 	// CoverageSeparate means the theme declares both background sections, or
@@ -70,13 +70,13 @@ const (
 func (c Coverage) Describe() string {
 	switch c {
 	case CoverageSeparate:
-		return "separate dark and light colors"
+		return "separate colors for dark and light mode"
 	case CoverageSame:
-		return "the same colors on any background"
+		return "the same colors in dark and light mode"
 	case CoverageDarkOnly:
-		return "colors for dark backgrounds only"
+		return "dark mode only"
 	case CoverageLightOnly:
-		return "colors for light backgrounds only"
+		return "light mode only"
 	default:
 		return string(c)
 	}

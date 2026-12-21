@@ -378,11 +378,11 @@ detection.
 
 See [Themes](/docs/config/themes).
 
-### `theme.background`
+### `theme.mode`
 
-{{< readfile file="../cmd/options/theme.background.help.txt" code="true" lang="text" >}}
+{{< readfile file="../cmd/options/theme.mode.help.txt" code="true" lang="text" >}}
 
-See [Themes: dark and light backgrounds](/docs/config/themes#dark-and-light-backgrounds).
+See [Themes: dark and light mode](/docs/config/themes#dark-and-light-mode).
 
 ### `verbose`
 

@@ -11,7 +11,7 @@ with a keyboard and without relying on color. This page covers the CLI and the
 - **Use the high-contrast theme.** Run `sq config theme set contrast`, or pass
   `--theme contrast` for one command. It uses no faint text, bright colors on dark
   backgrounds, and on light backgrounds only colors that read well on white. If `sq`
-  picks the wrong background, set the `theme.background` option to `dark` or `light`.
+  picks the wrong mode, set the `theme.mode` option to `dark` or `light`.
   See [Themes](https://sq.io/docs/config/themes).
 - **Change specific colors.** A theme file in your config directory can override any
   element, for example the red and green of diff lines. See

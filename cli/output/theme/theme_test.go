@@ -766,3 +766,13 @@ func TestLoader_yamlExt(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Both YML", th.File().Title)
 }
+
+// TestCoverage_Describe checks how show and the theme browser describe a
+// theme's dark and light mode colors.
+func TestCoverage_Describe(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "separate colors for dark and light mode", CoverageSeparate.Describe())
+	require.Equal(t, "the same colors in dark and light mode", CoverageSame.Describe())
+	require.Equal(t, "dark mode only", CoverageDarkOnly.Describe())
+	require.Equal(t, "light mode only", CoverageLightOnly.Describe())
+}

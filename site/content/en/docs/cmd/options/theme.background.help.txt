@@ -1,7 +1,0 @@
-Usage:
-  sq config set theme.background auto
-
-The terminal's background, which decides whether a theme's dark or light
-colors are used. "auto" (the default) queries the terminal. "dark" or "light"
-skips the query. A theme that only has colors for one background always uses
-that background.

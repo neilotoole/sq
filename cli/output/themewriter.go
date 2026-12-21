@@ -17,16 +17,16 @@ type ThemeWriter interface {
 
 // ThemeTerminal describes the terminal, as relevant to themes.
 type ThemeTerminal struct {
-	// Background is "dark" or "light": the background themes are resolved
-	// for.
-	Background string `json:"background"`
+	// Mode is "dark" or "light": the mode themes are resolved for, which
+	// decides whether a theme's dark or light colors are used.
+	Mode string `json:"mode"`
 
-	// BackgroundSource is how the background was determined: "option" (the
-	// theme.background option), "flag" (the --background flag of "sq config
-	// theme show"), "pinned" (the theme covers one background only), "osc11"
-	// (the terminal replied to the query), "colorfgbg" (the COLORFGBG envar),
-	// or "default".
-	BackgroundSource string `json:"background_source"`
+	// ModeSource is how the mode was determined: "option" (the theme.mode
+	// option), "flag" (the --mode flag of "sq config theme show"), "pinned"
+	// (the theme has one mode only), "osc11" (the terminal replied to the
+	// query for its background), "colorfgbg" (the COLORFGBG envar), or
+	// "default".
+	ModeSource string `json:"mode_source"`
 
 	// Depth is the detected color depth: "16", "256" or "truecolor".
 	Depth string `json:"color_depth"`
