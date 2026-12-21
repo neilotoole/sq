@@ -651,68 +651,68 @@ func TestFilesize_downloadNotCached(t *testing.T) {
 	require.NoFileExists(t, dlFile)
 }
 
-// errReadsDownload is the download error of a failed stream in
-// TestWriteIngestChecksum_downloadReads.
-var errReadsDownload = errors.New("download failed")
-
 // TestWriteIngestChecksum_downloadReads verifies that the ingest cache
 // checksum of a remote source is that of the download its readers read, and
 // that it isn't written unless they read a single download, in src's
 // download file (#1774).
 func TestWriteIngestChecksum_downloadReads(t *testing.T) {
+	errDownload := errors.New("download failed")
 	testCases := []struct {
 		name string
 		// reads returns the downloads read, given src's download file.
-		reads   func(dlFile string) []downloadRead
+		reads   func(t *testing.T, dlFile string) []downloadRead
 		want    checksum.Checksum
 		wantErr error
 	}{
 		{
 			name:  "none",
-			reads: func(string) []downloadRead { return nil },
+			reads: func(*testing.T, string) []downloadRead { return nil },
 		},
 		{
 			name: "one",
-			reads: func(dlFile string) []downloadRead {
+			reads: func(_ *testing.T, dlFile string) []downloadRead {
 				return []downloadRead{{path: dlFile, sum: "aaaa"}}
 			},
 			want: "aaaa",
 		},
 		{
 			name: "same_twice",
-			reads: func(dlFile string) []downloadRead {
+			reads: func(_ *testing.T, dlFile string) []downloadRead {
 				return []downloadRead{{path: dlFile, sum: "aaaa"}, {path: dlFile, sum: "aaaa"}}
 			},
 			want: "aaaa",
 		},
 		{
 			name: "two_different",
-			reads: func(dlFile string) []downloadRead {
+			reads: func(_ *testing.T, dlFile string) []downloadRead {
 				return []downloadRead{{path: dlFile, sum: "aaaa"}, {path: dlFile, sum: "bbbb"}}
 			},
 		},
 		{
 			name: "other_file",
-			reads: func(dlFile string) []downloadRead {
+			reads: func(_ *testing.T, dlFile string) []downloadRead {
 				return []downloadRead{{path: dlFile + ".other", sum: "aaaa"}}
 			},
 		},
 		{
 			name: "uncached_stream",
-			reads: func(string) []downloadRead {
+			reads: func(t *testing.T, _ string) []downloadRead {
+				t.Helper()
 				return []downloadRead{{stream: newFilledStream(t, streamBody)}}
 			},
 		},
 		{
 			name: "other_file_then_failed_stream",
-			reads: func(dlFile string) []downloadRead {
-				stream := streamcache.New(iotest.ErrReader(errReadsDownload))
+			reads: func(t *testing.T, dlFile string) []downloadRead {
+				t.Helper()
+				stream := streamcache.New(iotest.ErrReader(errDownload))
 				r := stream.NewReader(context.Background())
-				_, _ = io.ReadAll(r)
+				_, err := io.ReadAll(r)
+				require.ErrorIs(t, err, errDownload)
 				require.NoError(t, r.Close())
 				return []downloadRead{{path: dlFile + ".other", sum: "aaaa"}, {stream: stream}}
 			},
-			wantErr: errReadsDownload,
+			wantErr: errDownload,
 		},
 	}
 
@@ -724,7 +724,7 @@ func TestWriteIngestChecksum_downloadReads(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.Remove(checksums))
 
-			fs.downloadReads[src.Handle] = tc.reads(dlFile)
+			fs.downloadReads[src.Handle] = tc.reads(t, dlFile)
 			err = fs.WriteIngestChecksum(ctx, src, nil)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -811,7 +811,7 @@ func TestWriteIngestChecksum_uncachedStream(t *testing.T) {
 // TestAwaitDownloadStream verifies that a download stream that has ended
 // takes precedence over the context being done, and that the download's
 // error is returned. When several cases of a select are ready, Go picks one
-// at random, so each check is repeated, so that a regression fails reliably.
+// at random; each check is repeated so that a regression fails reliably.
 func TestAwaitDownloadStream(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -827,8 +827,25 @@ func TestAwaitDownloadStream(t *testing.T) {
 	_, _ = io.ReadAll(r)
 	require.NoError(t, r.Close())
 
+	// A sealed stream whose only reader closed partway through the download
+	// has ended, although it isn't filled.
+	pr2, pw2 := io.Pipe()
+	t.Cleanup(func() { _ = pw2.Close() })
+	closedEarly := streamcache.New(io.MultiReader(strings.NewReader("a,b\n"), pr2))
+	r = closedEarly.NewReader(context.Background())
+	closedEarly.Seal()
+	_, err := io.ReadFull(r, make([]byte, 4))
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	select {
+	case <-closedEarly.Filled():
+		t.Fatal("stream is filled")
+	case <-closedEarly.Done():
+	}
+
 	for range 100 {
 		require.NoError(t, awaitDownloadStream(canceled, filled))
+		require.NoError(t, awaitDownloadStream(canceled, closedEarly))
 		require.ErrorIs(t, awaitDownloadStream(canceled, unfinished), context.Canceled)
 		require.ErrorIs(t, awaitDownloadStream(canceled, failed), errDownload)
 	}

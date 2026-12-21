@@ -147,14 +147,15 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 }
 
 // ingestedDownloadChecksum returns the checksum of the download of src, a
-// remote source, that its readers read (see Files.downloadReads), and
-// consumes the record of the downloads read. For a download stream read
-// that writes the download to the cache, it waits for the download to
-// complete, and returns its error if it failed. It returns false if no
-// download was read; or if more than one was; or if the download read isn't
-// on disk as dlFile, src's download file. The download of a stream that
-// doesn't write it to the cache (see downloader.CacheFileOf) isn't on disk,
-// so for such a stream, it returns false at once, without waiting. A
+// remote source, that its readers read (see Files.downloadReads), and consumes
+// the record of the downloads read. A download error that a reader of any
+// stream read has already received is returned first, whatever else was read.
+// For a download stream read that writes the download to the cache, it waits
+// for the download to complete, and returns its error if it failed. It returns
+// false if no download was read; or if more than one was; or if the download
+// read isn't on disk as dlFile, src's download file. The download of a stream
+// that doesn't write it to the cache (see downloader.CacheFileOf) isn't on
+// disk, so for such a stream, it returns false at once, without waiting. A
 // download of src's location for format detection is in another file.
 func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Source, dlFile string) (
 	sum checksum.Checksum, ok bool, err error,
@@ -217,8 +218,16 @@ func awaitDownloadStream(ctx context.Context, stream *streamcache.Stream) error 
 
 // downloadStreamErr returns the error that stream, a download stream,
 // received from its download, if any, other than io.EOF. It doesn't wait
-// for the download.
+// for the download. The stream records its download's error as it closes
+// the channel returned by Stream.Filled, so until then there's none, and
+// Stream.Err isn't called: it can wait for a reader of the stream that is
+// closing the response body.
 func downloadStreamErr(stream *streamcache.Stream) error {
+	select {
+	case <-stream.Filled():
+	default:
+		return nil
+	}
 	if err := stream.Err(); err != nil && !errors.Is(err, io.EOF) {
 		return errz.Wrap(err, "ingest download")
 	}
