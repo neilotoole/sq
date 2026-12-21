@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -1109,6 +1110,13 @@ func TestStripSecrets(t *testing.T) {
 			want: "postgres://alice@${env:PGHOST}/sakila?application_name=app1",
 		},
 		{
+			// The $$-escaped copy is literal text, so the password value
+			// is still a placeholder.
+			name: "escaped copy before placeholder secret query value",
+			loc:  "postgres://u@h/db?note=$${env:P}&password=${env:P}",
+			want: "postgres://u@h/db?note=$${env:P}&password=${env:P}",
+		},
+		{
 			name: "no scheme query still scrubbed",
 			loc:  "/data/app.db?_auth_pass=hunter2",
 			want: "/data/app.db?_auth_pass=",
@@ -1610,31 +1618,134 @@ func TestScheme(t *testing.T) {
 }
 
 // TestPlaceholders_SentinelFormedByNeighbor verifies that a placeholder
-// that formatting drops isn't restored at a spot where literal digits and
-// the next placeholder's sentinel together spell its sentinel (gh2085).
+// that formatting drops isn't restored at a spot where other text spells
+// its sentinel (gh2085). The digits can come from literal text, the start
+// of the next placeholder's sentinel, a percent-escape that decoding turns
+// into a digit, or an escape that formatting adds.
 func TestPlaceholders_SentinelFormedByNeighbor(t *testing.T) {
-	// The literal digits plus the first "9999" of the second sentinel
-	// spell the first sentinel, "999900000000009999".
+	// The literal digits plus the first "9999" of the next sentinel spell
+	// the first sentinel, "999900000000009999".
 	const digits = "99990000000000"
+	const dbxHost = "dbc-1a2b3c4d-5e6f.cloud.databricks.com"
 
-	pg := "postgres://u:${env:P}@h/" + digits + "${env:DB}"
-	ms := "sqlserver://u:${env:P}@h?database=" + digits + "${env:DB}"
-	mixed := "postgres://u:pw${env:P}@h/" + digits + "${env:DB}"
+	fns := map[string]func(string) string{
+		"Short":        location.Short,
+		"Redact":       location.Redact,
+		"StripSecrets": location.StripSecrets,
+		"ClassifyDatabricks": func(loc string) string {
+			got, ok, err := location.ClassifyDatabricks(loc, true)
+			require.NoError(t, err)
+			require.True(t, ok)
+			return got
+		},
+	}
 
-	require.Equal(t, "u@h/"+digits+"${env:DB}", location.Short(pg))
-	require.Equal(t, "u@h/"+digits+"${env:DB}", location.Short(ms))
-	require.Equal(t, "postgres://u:xxxxx@h/"+digits+"${env:DB}", location.Redact(pg))
-	require.Equal(t, "sqlserver://u:xxxxx@h?database="+digits+"${env:DB}", location.Redact(ms))
-	require.Equal(t, "postgres://u@h/"+digits+"${env:DB}", location.StripSecrets(mixed))
+	testCases := []struct {
+		name string
+		fn   string
+		loc  string
+		want string
+	}{
+		{
+			name: "postgres",
+			fn:   "Short",
+			loc:  "postgres://u:${env:P}@h/" + digits + "${env:DB}",
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "sqlserver",
+			fn:   "Short",
+			loc:  "sqlserver://u:${env:P}@h?database=" + digits + "${env:DB}",
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "postgres",
+			fn:   "Redact",
+			loc:  "postgres://u:${env:P}@h/" + digits + "${env:DB}",
+			want: "postgres://u:xxxxx@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "sqlserver",
+			fn:   "Redact",
+			loc:  "sqlserver://u:${env:P}@h?database=" + digits + "${env:DB}",
+			want: "sqlserver://u:xxxxx@h?database=" + digits + "${env:DB}",
+		},
+		{
+			name: "mixed password",
+			fn:   "StripSecrets",
+			loc:  "postgres://u:pw${env:P}@h/" + digits + "${env:DB}",
+			want: "postgres://u@h/" + digits + "${env:DB}",
+		},
+		{
+			// The Databricks short form drops the warehouse ID as well as
+			// the password.
+			name: "databricks",
+			fn:   "Short",
+			loc: "databricks://token:${env:P}@" + dbxHost + ":443/sql/1.0/warehouses/${env:WH}" +
+				"?catalog=" + digits + "${env:CAT}",
+			want: "dbc-1a2b3c4d-5e6f/" + digits + "${env:CAT}",
+		},
+		{
+			// "%39" decodes to "9", and Short shows the decoded path.
+			name: "decoded digit",
+			fn:   "Short",
+			loc:  "postgres://u:${env:P}@h/999%39" + digits[4:] + "${env:DB}",
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			// The "%" before the password placeholder makes "%99", which
+			// decoding consumes, so the real sentinel is gone from the
+			// decoded text.
+			name: "escape before dropped placeholder",
+			fn:   "Short",
+			loc:  "postgres://u:%${env:P}@h/999%39" + digits[4:] + "${env:DB}",
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			name: "escape before dropped placeholder, sqlserver",
+			fn:   "Short",
+			loc:  "sqlserver://u:%${env:P}@h?database=999%39" + digits[4:] + "${env:DB}",
+			want: "u@h/" + digits + "${env:DB}",
+		},
+		{
+			// Formatting escapes ")" as "%29", which supplies a "9".
+			name: "escape added by formatting",
+			fn:   "Redact",
+			loc:  "postgres://u:${env:P}@h/ )" + digits[1:] + "${env:DB}",
+			want: "postgres://u:xxxxx@h/%20%29" + digits[1:] + "${env:DB}",
+		},
+		{
+			name: "escape added by formatting, databricks",
+			fn:   "Short",
+			loc:  "databricks://token:${env:P}@h/sql/1.0/warehouses/w?catalog=)" + digits[1:] + "${env:CAT}",
+			want: "h/%29" + digits[1:] + "${env:CAT}",
+		},
+		{
+			// ConnSchema overrides the /<schema> segment, so the ${env:SCHEMA}
+			// placeholder is dropped.
+			name: "escape added by formatting, jdbc",
+			fn:   "ClassifyDatabricks",
+			loc: "jdbc:databricks://h/${env:SCHEMA};httpPath=/sql/1.0/warehouses/w;ConnSchema=public" +
+				";ConnCatalog=)" + digits[1:] + "${env:CAT}",
+			want: "databricks://h:443/sql/1.0/warehouses/w?catalog=%29" + digits[1:] + "${env:CAT}&schema=public",
+		},
+	}
 
-	// The Databricks short form drops the warehouse ID as well as the
-	// password.
-	dbx := "databricks://token:${env:P}@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
-		"/sql/1.0/warehouses/${env:WH}?catalog=" + digits + "${env:CAT}"
-	require.Equal(t, "dbc-1a2b3c4d-5e6f/"+digits+"${env:CAT}", location.Short(dbx))
+	for _, tc := range testCases {
+		t.Run(tc.fn+"/"+tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, fns[tc.fn](tc.loc))
+		})
+	}
+}
 
-	// The digits can also be formed by a percent-escape that decodes to
-	// a digit ("%39" is "9").
-	escaped := "postgres://u:${env:P}@h/%39999" + digits[4:] + "${env:DB}"
-	require.Equal(t, "postgres://u:xxxxx@h/%39999"+digits[4:]+"${env:DB}", location.Redact(escaped))
+// TestStripSecrets_ManyLiteralSentinels verifies that the sentinel search
+// gets past a location that holds the sentinels for many salts, and keeps
+// a placeholder password.
+func TestStripSecrets_ManyLiteralSentinels(t *testing.T) {
+	nonces := make([]string, 1000)
+	for i := range nonces {
+		nonces[i] = fmt.Sprintf("9999%06d00009999", i+1)
+	}
+	loc := "postgres://u:${env:P}@h/99990000000000${env:DB}?x=" + strings.Join(nonces, ",")
+	require.Equal(t, loc, location.StripSecrets(loc))
 }

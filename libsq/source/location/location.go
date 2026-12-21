@@ -839,70 +839,73 @@ func RedactForDiagnostics(loc string, literal bool) string {
 }
 
 // withPlaceholdersPreserved applies fn to loc with each ${scheme:path}
-// placeholder swapped for a digit-only sentinel (see swapPlaceholders),
-// then swaps the sentinels that survive fn back to their placeholders. A
+// placeholder swapped for a digit-only sentinel, then swaps the sentinels
+// that survive fn back to their placeholders (see agreeAcrossSalts). A
 // sentinel that fn drops (for example because it sat in the password
 // position) is not restored, so its placeholder text is dropped too. fn
 // receives the sentinels, or nil when loc has no placeholders.
 //
-// If loc has no parseable placeholders, or no suitable sentinels can be
-// found, fn runs on loc unchanged with nil sentinels. For the callers
-// here that is safe: placeholders are then treated like any literal
-// text, and no credential leaks.
+// If loc has no parseable placeholders, or the salts don't agree, fn runs
+// on loc unchanged with nil sentinels. For the callers here that is safe:
+// placeholders are then treated like any literal text, and no credential
+// leaks.
 func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string) string) string {
 	if !strings.Contains(loc, "${") {
 		return fn(loc, nil)
 	}
-	swapped, sw, ok := swapPlaceholders(loc)
+	out, ok := agreeAcrossSalts(loc, func(s string, sentinels []string, restore func(string) string) string {
+		return restore(fn(s, sentinels))
+	})
 	if !ok {
 		return fn(loc, nil)
 	}
-	return sw.restore(fn(swapped, sw.sentinels))
+	return out
 }
 
-// placeholderSwap holds the sentinels that swapPlaceholders put in place
-// of a location's placeholders.
-type placeholderSwap struct {
-	sentinels    []string
-	placeholders []string
-}
+const (
+	// sentinelFmt formats a sentinel from a salt and a placeholder index.
+	// The sentinel is 18 digits, so it is valid in every URL position,
+	// including the port, and fits in an int64.
+	sentinelFmt = "9999%06d%04d9999"
 
-// restore swaps the first occurrence of each sentinel in s back to its
-// placeholder. A sentinel that isn't in s is skipped.
-func (sw placeholderSwap) restore(s string) string {
-	for i := range sw.sentinels {
-		s = strings.Replace(s, sw.sentinels[i], sw.placeholders[i], 1)
-	}
-	return s
-}
+	// maxSentinelSalt and maxSentinelRefs are the limits of sentinelFmt's
+	// salt and index fields.
+	maxSentinelSalt = 1_000_000
+	maxSentinelRefs = 10_000
 
-// percentEscape matches one valid URL percent-escape.
-var percentEscape = regexp.MustCompile(`%[[:xdigit:]]{2}`)
+	// maxAgreementRuns caps how many times agreeAcrossSalts calls its fn.
+	maxAgreementRuns = 1000
+)
 
-// swapPlaceholders returns loc with each ${scheme:path} placeholder
-// replaced by a digit-only sentinel, which is valid in every URL position
-// including the port. The swap happens at each placeholder's parsed
-// position, so a $$-escaped copy of a placeholder (literal text) is left
-// alone.
+// agreeAcrossSalts calls fn with each ${scheme:path} placeholder in loc
+// swapped for a digit-only sentinel, built from a salt and the
+// placeholder's index (see sentinelFmt). fn returns its result with the
+// surviving sentinels swapped back to their placeholders by restore.
+// agreeAcrossSalts repeats this with successive salts, and returns the
+// first result that two consecutive runs produce.
 //
-// Restoring a sentinel replaces its first occurrence, so the sentinels
-// must not be confused with other text. A candidate is rejected if its
-// suffix after the first two digits occurs in the raw or URL-decoded
-// input; escaping can supply those first digits, as when ")" becomes
-// "%29". After the swap, each sentinel must occur exactly once in the
-// result, and at most once in the URL-decoded result. That catches a
-// sentinel spelled by literal digits and the start of the next
-// sentinel: if formatting drops the real one, restoring would otherwise
-// put its placeholder in the wrong place (gh2085).
+// restore replaces the first match of each sentinel, so the result is
+// wrong if fn's output has a copy of a sentinel before the real one, or
+// has a copy and fn dropped the real one. A copy can be spelled by literal
+// text, by literal digits and part of a neighboring sentinel, or by digits
+// that fn itself produces by escaping or decoding (gh2085). Each of these
+// needs the salt's digits in the literal text, and literal text can't
+// spell two different salts at the same spot. So two salts that give the
+// same result have both restored every placeholder to its real position.
 //
-// The search bumps the salt when a candidate is rejected. ok is false if
-// loc has no parseable placeholders, or after maxSaltAttempts
-// unsuccessful tries.
-func swapPlaceholders(loc string) (swapped string, sw placeholderSwap, ok bool) {
-	const maxSaltAttempts = 1000
+// Before running fn, a salt is skipped if a sentinel's suffix after its
+// first two digits occurs in the raw or URL-decoded loc. That saves runs
+// that would likely disagree. Escaping can supply the first two digits,
+// as when "ę" becomes "%C4%99".
+//
+// ok is false if loc has no parseable placeholders, has more than
+// maxSentinelRefs, or no two runs agree within the salt and run budgets.
+func agreeAcrossSalts[T comparable](loc string,
+	fn func(s string, sentinels []string, restore func(string) string) T,
+) (result T, ok bool) {
 	refs, err := secret.ExtractRefs(loc)
-	if err != nil || len(refs) == 0 {
-		return loc, placeholderSwap{}, false
+	if err != nil || len(refs) == 0 || len(refs) > maxSentinelRefs {
+		return result, false
 	}
 	placeholders := make([]string, len(refs))
 	for i, ref := range refs {
@@ -910,52 +913,52 @@ func swapPlaceholders(loc string) (swapped string, sw placeholderSwap, ok bool) 
 	}
 
 	decoded := decodeEscapes(loc)
-	for salt := range maxSaltAttempts {
-		sentinels := make([]string, len(refs))
-		clash := false
-		for i := range sentinels {
-			candidate := fmt.Sprintf("9999%03d%07d9999", salt, i)
-			tail := candidate[2:]
-			if strings.Contains(loc, tail) || strings.Contains(decoded, tail) {
-				clash = true
-				break
-			}
-			sentinels[i] = candidate
-		}
-		if clash {
+	var prev T
+	runs := 0
+	for salt := 0; salt < maxSentinelSalt && runs < maxAgreementRuns; salt++ {
+		sentinels, ok := sentinelsForSalt(loc, decoded, salt, len(refs))
+		if !ok {
 			continue
 		}
-
-		swapped, err = secret.ReplaceRefs(loc, func(i int, _ secret.Ref) string {
+		swapped, err := secret.ReplaceRefs(loc, func(i int, _ secret.Ref) string {
 			return sentinels[i]
 		})
 		if err != nil {
-			return loc, placeholderSwap{}, false
+			return result, false
 		}
-		if sentinelsUnique(swapped, sentinels) {
-			return swapped, placeholderSwap{sentinels: sentinels, placeholders: placeholders}, true
+		got := fn(swapped, sentinels, func(s string) string {
+			for i := range sentinels {
+				s = strings.Replace(s, sentinels[i], placeholders[i], 1)
+			}
+			return s
+		})
+		if runs > 0 && got == prev {
+			return got, true
 		}
+		prev = got
+		runs++
 	}
-	return loc, placeholderSwap{}, false
+	return result, false
 }
 
-// sentinelsUnique reports whether each sentinel occurs exactly once in s,
-// and at most once in s URL-decoded. Decoding can remove an occurrence,
-// as when a literal "%" precedes a sentinel, but must not add one.
-// Overlapping occurrences count.
-func sentinelsUnique(s string, sentinels []string) bool {
-	decoded := decodeEscapes(s)
-	for _, sentinel := range sentinels {
-		i := strings.Index(s, sentinel)
-		if i < 0 || i != strings.LastIndex(s, sentinel) {
-			return false
+// sentinelsForSalt returns the n sentinels for salt, or ok=false if the
+// suffix of any of them after its first two digits occurs in loc or in
+// decoded, the URL-decoded loc.
+func sentinelsForSalt(loc, decoded string, salt, n int) (sentinels []string, ok bool) {
+	sentinels = make([]string, n)
+	for i := range sentinels {
+		sentinel := fmt.Sprintf(sentinelFmt, salt, i)
+		tail := sentinel[2:]
+		if strings.Contains(loc, tail) || strings.Contains(decoded, tail) {
+			return nil, false
 		}
-		if strings.Index(decoded, sentinel) != strings.LastIndex(decoded, sentinel) {
-			return false
-		}
+		sentinels[i] = sentinel
 	}
-	return true
+	return sentinels, true
 }
+
+// percentEscape matches one valid URL percent-escape.
+var percentEscape = regexp.MustCompile(`%[[:xdigit:]]{2}`)
 
 // decodeEscapes returns s with its URL percent-escapes decoded. If s has
 // a malformed escape, which can coexist with valid escapes in another

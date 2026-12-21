@@ -1,6 +1,7 @@
 package location
 
 import (
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -505,89 +506,98 @@ func TestAbsTemplatePath_RootedNoVolume_Windows(t *testing.T) {
 	require.Equal(t, wantAbs, secret.Unescape(got))
 }
 
-// TestSwapPlaceholders verifies that the placeholder-substitution
-// sentinel chooser avoids collisions with literal strings in loc. The
-// sentinel format is "9999%03d%07d9999" (4 + salt(3) + idx(7) + 4 = 18
-// digits); if loc legitimately contains such a substring (e.g. an
-// 18-digit number in a query parameter), or literal digits and a
-// neighboring sentinel spell one, the chooser must bump the salt until
-// each sentinel occurs exactly once.
-func TestSwapPlaceholders(t *testing.T) {
+// TestAgreeAcrossSalts verifies that agreeAcrossSalts skips salts whose
+// sentinels collide with literal text, and returns only a result that two
+// salts agree on. The sentinel format is sentinelFmt: "9999", a 6-digit
+// salt, a 4-digit placeholder index and "9999".
+func TestAgreeAcrossSalts(t *testing.T) {
+	sentinel := func(salt, i int) string { return fmt.Sprintf(sentinelFmt, salt, i) }
+
 	tests := []struct {
 		name string
 		loc  string
-		// wantSalt is the salt of the chosen sentinels.
-		wantSalt string
+		want string
+		// wantSalts are the salts whose runs produce the result.
+		wantSalts []string
 	}{
 		{
-			name:     "no collision",
-			loc:      "postgres://alice:${env:PW}@host/${env:DB}",
-			wantSalt: "000",
+			name:      "no collision",
+			loc:       "postgres://alice:${env:PW}@host/${env:DB}",
+			want:      "postgres://alice:xxxxx@host/${env:DB}",
+			wantSalts: []string{"000000", "000001"},
 		},
 		{
-			name: "collision on salt=0",
-			// Embed exactly the default-salt sentinel "999900000000009999"
-			// in a query parameter; the chooser must move past salt=0.
-			loc:      "postgres://alice:${env:PW}@host/db?nonce=999900000000009999",
-			wantSalt: "001",
+			// The query holds the salt-0 sentinel, so salt 0 is skipped.
+			name:      "literal sentinel",
+			loc:       "postgres://alice:${env:PW}@host/db?nonce=" + sentinel(0, 0),
+			want:      "postgres://alice:xxxxx@host/db?nonce=" + sentinel(0, 0),
+			wantSalts: []string{"000001", "000002"},
 		},
 		{
-			name: "collision on multiple consecutive salts",
-			// Embed sentinels for salt 0, 1, 2; the chooser should
-			// find salt=3.
-			loc:      "postgres://alice:${env:PW}@host/db?nonce=999900000000009999&n=999900100000009999&m=999900200000009999",
-			wantSalt: "003",
+			// The literal digits plus the start of the salt-0 sentinel for
+			// ${env:DB} spell the salt-0 sentinel for ${env:PW}, which
+			// redaction drops. Salt 0 restores ${env:PW} in the path, and
+			// salts 1 and 2 agree (gh2085).
+			name:      "sentinel formed by literal and neighbor",
+			loc:       "postgres://alice:${env:PW}@host/" + sentinel(0, 0)[:14] + "${env:DB}",
+			want:      "postgres://alice:xxxxx@host/" + sentinel(0, 0)[:14] + "${env:DB}",
+			wantSalts: []string{"000001", "000002"},
 		},
 		{
-			// Literal digits plus the start of the second sentinel spell
-			// the first sentinel (gh2085).
-			name:     "sentinel formed by literal and neighbor",
-			loc:      "postgres://alice:${env:PW}@host/99990000000000${env:DB}",
-			wantSalt: "001",
-		},
-		{
-			// As above, but the literal digits come from an escape.
-			name:     "sentinel formed by decoded literal and neighbor",
-			loc:      "postgres://alice:${env:PW}@host/%399990000000000${env:DB}",
-			wantSalt: "001",
-		},
-		{
-			// A literal "%" before a sentinel decodes away its first
-			// digits. That removes an occurrence rather than adding one.
-			name:     "escape consumes sentinel digits",
-			loc:      "postgres://alice:${env:PW}@host/db?x=%${env:X}",
-			wantSalt: "000",
+			// A literal "%" before a sentinel makes "%99", which decoding
+			// would consume. Redaction keeps the raw bytes, so all salts
+			// agree.
+			name:      "escape before sentinel",
+			loc:       "postgres://alice:${env:PW}@host/db?x=%${env:X}",
+			want:      "postgres://alice:xxxxx@host/db?x=%${env:X}",
+			wantSalts: []string{"000000", "000001"},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			refs, err := secret.ExtractRefs(tc.loc)
-			require.NoError(t, err)
-
-			swapped, sw, ok := swapPlaceholders(tc.loc)
+			var salts []string
+			got, ok := agreeAcrossSalts(tc.loc, func(s string, sentinels []string, restore func(string) string) string {
+				salts = append(salts, sentinels[0][4:10])
+				return restore(redactRaw(s, sentinels))
+			})
 			require.True(t, ok)
-			require.Len(t, sw.sentinels, len(refs))
-			require.Len(t, sw.placeholders, len(refs))
-			for i, sentinel := range sw.sentinels {
-				require.Equal(t, tc.wantSalt, sentinel[4:7])
-				require.NotContains(t, tc.loc, sentinel,
-					"sentinel %q must not already appear in loc", sentinel)
-				require.Equal(t, strings.Index(swapped, sentinel), strings.LastIndex(swapped, sentinel),
-					"sentinel %q must occur exactly once in %q", sentinel, swapped)
-				require.Equal(t, "${"+refs[i].Scheme+":"+refs[i].Path+"}", sw.placeholders[i])
-			}
-			require.Equal(t, tc.loc, sw.restore(swapped))
+			require.Equal(t, tc.want, got)
+			require.GreaterOrEqual(t, len(salts), 2, "a result needs two agreeing runs")
+			require.Equal(t, tc.wantSalts, salts[len(salts)-2:])
 		})
 	}
 
-	_, _, ok := swapPlaceholders("postgres://alice:hunter2@host/db")
-	require.False(t, ok, "no placeholders")
+	t.Run("no placeholders", func(t *testing.T) {
+		_, ok := agreeAcrossSalts("postgres://alice:hunter2@host/db",
+			func(s string, _ []string, _ func(string) string) string { return s })
+		require.False(t, ok)
+	})
+
+	t.Run("too many placeholders", func(t *testing.T) {
+		loc := strings.Repeat("${env:X}", maxSentinelRefs+1)
+		_, ok := agreeAcrossSalts(loc,
+			func(s string, _ []string, _ func(string) string) string { return s })
+		require.False(t, ok)
+	})
+
+	t.Run("never agrees", func(t *testing.T) {
+		// A result that differs for every salt is never accepted, and the
+		// search stops after maxAgreementRuns.
+		var runs int
+		_, ok := agreeAcrossSalts("postgres://alice:${env:PW}@host/db",
+			func(s string, _ []string, _ func(string) string) string {
+				runs++
+				return s
+			})
+		require.False(t, ok)
+		require.Equal(t, maxAgreementRuns, runs)
+	})
 }
 
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
 // Redact's restoration step picks the right occurrence of the sentinel
 // even when loc legitimately contains the default-salt sentinel string.
-// Without the salt-bump in swapPlaceholders, the literal nonce in the
+// Without the salt-bump in agreeAcrossSalts, the literal nonce in the
 // query parameter would be rewritten as the placeholder text on
 // restoration.
 func TestRedact_SentinelCollisionDoesNotMangleQueryParam(t *testing.T) {

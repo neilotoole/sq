@@ -66,13 +66,16 @@ const errDBXOnlyPAT = "databricks: JDBC AuthMech isn't supported: " +
 //     gives the PAT; with no PWD, or with neither, the location has no
 //     credentials.
 //
-// A missing port becomes 443. A "?o=<workspace-id>" routing key, as a query
+// A missing port becomes 443, unless the host has a placeholder, which can
+// supply the port too. A "?o=<workspace-id>" routing key, as a query
 // parameter or inside a JDBC httpPath, moves into the HTTP path, encoded as
 // "%3Fo%3D<workspace-id>".
 //
-// ${scheme:path} placeholders are kept intact, wherever they are. A
-// location that is a single placeholder is never classified: ok is false
-// and err is nil, even if strict.
+// ${scheme:path} placeholders are kept intact in the parts of the location
+// that the canonical form keeps. A placeholder in a part that it drops,
+// such as a JDBC /<schema> segment that ConnSchema overrides, is dropped
+// too. A location that is a single placeholder is never classified: ok is
+// false and err is nil, even if strict.
 //
 // The results are:
 //
@@ -93,26 +96,39 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	}
 
 	// Swap each placeholder for a digit-only sentinel, which is valid in
-	// every URL position, and swap them back afterwards. If that fails,
-	// which is astronomically unlikely, the placeholders stay as they are,
-	// and an input with one is likely to be invalid.
-	s, sw := input, placeholderSwap{}
-	if swapped, picked, swapOK := swapPlaceholders(input); swapOK {
-		s, sw = swapped, picked
+	// every URL position, and swap them back afterwards (see
+	// agreeAcrossSalts). If the salts don't agree, which needs contrived
+	// input, the placeholders stay as they are, and an input with one is
+	// likely to be invalid.
+	type outcome struct {
+		loc    string
+		errMsg string
+		ok     bool
+	}
+	var classifyErr error
+	run := func(s string, sentinels []string, restore func(string) string) outcome {
+		c := dbxClassifier{sentinels: sentinels}
+		got, gotOK, gotErr := c.classify(s)
+		classifyErr = gotErr
+		if gotErr != nil {
+			return outcome{errMsg: gotErr.Error()}
+		}
+		return outcome{loc: restore(got), ok: gotOK}
+	}
+	res, agreed := agreeAcrossSalts(input, run)
+	if !agreed {
+		res = run(input, nil, func(s string) string { return s })
 	}
 
-	c := dbxClassifier{sentinels: sw.sentinels}
-	loc, ok, err = c.classify(s)
 	switch {
-	case err != nil:
-		return "", false, err
-	case !ok && strict:
+	case classifyErr != nil:
+		return "", false, classifyErr
+	case !res.ok && strict:
 		return "", false, errz.New("databricks: location isn't a Databricks location")
-	case !ok:
+	case !res.ok:
 		return "", false, nil
 	}
-
-	return sw.restore(loc), true, nil
+	return res.loc, true, nil
 }
 
 // DatabricksWithTokenUser returns the canonical Databricks location loc with
