@@ -847,12 +847,14 @@ func RedactForDiagnostics(loc string, literal bool) string {
 //
 // If loc has no parseable placeholders, has more than maxSentinelRefs, or
 // the salts don't agree, fn runs on loc unchanged with nil sentinels. The
-// salts don't agree when fn decodes a literal "%" just before a
-// placeholder that it keeps, or when literal digit runs are crafted to
-// spell the sentinels of many salts. For the callers here the fallback is
-// safe: placeholders are then treated like any literal text, so a
-// placeholder in a credential position is masked or dropped, and no
-// credential leaks.
+// salts can fail to agree when fn decodes a literal "%" just before a
+// placeholder that it keeps and the decoded byte survives formatting, or
+// when literal digit runs are crafted to spell the sentinels of many
+// salts. For the callers here the fallback is safe: fn applies its rules
+// for literal text, so a placeholder can be masked, dropped or shown as
+// text, and no credential leaks. Characters inside a placeholder, such as
+// the "/" in ${file:/path}, can change where those rules find the
+// credentials.
 func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string) string) string {
 	if !strings.Contains(loc, "${") {
 		return fn(loc, nil)
@@ -878,12 +880,13 @@ const (
 	maxSentinelRefs = 10_000
 
 	// maxAgreementRuns caps how many times agreeAcrossSalts calls its fn.
-	// Salts that the pre-check skips don't count. Runs never agree when fn
-	// decodes a literal "%" just before a placeholder it keeps, together
-	// with the sentinel's first digits, so more runs wouldn't help. Literal
-	// digit runs can also be crafted to spell the sentinel of every other
-	// salt; that takes about maxAgreementRuns/2 placeholders, each preceded
-	// by its own digit run, and leads to the callers' safe fallback.
+	// Salts that the pre-check skips don't count. When fn decodes a literal
+	// "%" just before a placeholder it keeps, together with the sentinel's
+	// first digits, and the decoded byte survives formatting, runs never
+	// agree, so more runs wouldn't help. Literal digit runs can also be
+	// crafted to change the result of every other run; that takes about
+	// maxAgreementRuns/2 placeholders, each preceded by its own digit run,
+	// and leads to the callers' safe fallback.
 	maxAgreementRuns = 32
 )
 

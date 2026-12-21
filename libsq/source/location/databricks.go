@@ -97,11 +97,12 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 
 	// Swap each placeholder for a digit-only sentinel, which is valid in
 	// every URL position, and swap them back afterwards (see
-	// agreeAcrossSalts). If the salts don't agree, which needs contrived
-	// input, classify the input as it is. Placeholders are then literal
-	// text, which is likely to be invalid, but a JDBC location can still
-	// classify with its placeholders escaped. That result is refused, so
-	// that a canonical form never loses a placeholder.
+	// agreeAcrossSalts). If the salts don't agree, or there are too many
+	// placeholders, both of which need contrived input, classify the input
+	// as it is. Placeholders are then literal text, which is likely to be
+	// invalid, but the input can still classify, with its placeholders
+	// escaped. A result that differs from the input is refused for that
+	// reason.
 	type outcome struct {
 		loc    string
 		errMsg string
@@ -120,7 +121,7 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	res, agreed := agreeAcrossSalts(input, run)
 	if !agreed {
 		res = run(input, nil, func(s string) string { return s })
-		if res.ok && refsErr == nil && len(refs) > 0 {
+		if res.ok && refsErr == nil && len(refs) > 0 && res.loc != input {
 			return "", false, errz.New("databricks: invalid location")
 		}
 	}

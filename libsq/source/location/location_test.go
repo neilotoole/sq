@@ -1752,10 +1752,11 @@ func TestStripSecrets_ManyLiteralSentinels(t *testing.T) {
 }
 
 // spellSentinels returns n placeholders, each preceded by digits that,
-// with the start of the placeholder's own sentinel, spell the sentinel of
-// the placeholder at index 0 for salt 1, 3, 5 and so on. Each of those
-// salts gives a wrong result if the index-0 placeholder is dropped, so
-// with n at maxAgreementRuns/2 no two consecutive salts agree.
+// with the start of the placeholder's own sentinel, spell the sentinel
+// for salt 1, 3, 5 and so on of the location's first placeholder (index
+// 0). That placeholder must come before the result in the location, and
+// formatting must drop it. Each of those salts then gives a wrong result,
+// so with n at maxAgreementRuns/2 (16) no two consecutive salts agree.
 func spellSentinels(n int) string {
 	var b strings.Builder
 	for i := range n {
@@ -1765,9 +1766,9 @@ func spellSentinels(n int) string {
 }
 
 // TestStripSecrets_SpelledSentinels verifies where crafted digit runs
-// stop the salts agreeing: with one fewer than the limit, StripSecrets
-// keeps a placeholder secret value; at the limit, it falls back and
-// drops the value like a literal secret, which leaks nothing.
+// stop the salts agreeing: with 15 digit runs, StripSecrets keeps a
+// placeholder secret value; with 16 (maxAgreementRuns/2), it falls back
+// and drops the value like a literal secret, which leaks nothing.
 func TestStripSecrets_SpelledSentinels(t *testing.T) {
 	const prefix = "postgres://u:pw${env:P}@h/db?a="
 

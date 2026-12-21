@@ -1,6 +1,7 @@
 package location_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -293,11 +294,23 @@ func TestClassifyDatabricks_SpelledSentinels(t *testing.T) {
 	require.Equal(t, "databricks://token:${env:P}@"+dbxHost+":443"+dbxWH+
 		"?catalog="+spellSentinels(15)+"&schema=s", got)
 
-	got, ok, err = location.ClassifyDatabricks(prefix+spellSentinels(16), false)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "invalid location")
-	require.False(t, ok)
-	require.Empty(t, got)
+	for _, strict := range []bool{false, true} {
+		got, ok, err = location.ClassifyDatabricks(prefix+spellSentinels(16), strict)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "invalid location")
+		require.False(t, ok)
+		require.Empty(t, got)
+	}
+
+	// The raw classification of a canonical location with too many
+	// placeholders to swap keeps them intact, so it is accepted.
+	many := dbxNoCreds + "?catalog=" + strings.Repeat("${env:X}", 10_001)
+	for _, strict := range []bool{false, true} {
+		got, ok, err = location.ClassifyDatabricks(many, strict)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, many, got)
+	}
 }
 
 // TestClassifyDatabricks_ORouting verifies that the encoded ?o= suffix the
