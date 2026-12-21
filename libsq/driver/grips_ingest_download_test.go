@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +82,18 @@ func checksumsPublished(t *testing.T, cacheDir string, src *source.Source) bool 
 	return ioz.FileAccessible(checksums)
 }
 
+// requirePublishedChecksum requires that src's ingest cache in cacheDir is
+// published with the checksum want, of src's download file.
+func requirePublishedChecksum(t *testing.T, cacheDir string, src *source.Source, want checksum.Checksum) {
+	t.Helper()
+	_, fs, _ := newDownloadCacheIngester(t, cacheDir, true, nil)
+	_, _, checksums, err := fs.CachePaths(src)
+	require.NoError(t, err)
+	sums, err := checksum.ReadFile(checksums)
+	require.NoError(t, err)
+	require.Equal(t, map[string]checksum.Checksum{downloadBodyPath(t, cacheDir, src): want}, sums)
+}
+
 // cacheValidOnDisk returns true if src's ingest cache in cacheDir is valid
 // against the download on disk, as another sq process checks it while an
 // ingest of src holds the cache lock.
@@ -119,6 +132,7 @@ func TestGrips_OpenIngest_remoteNoStore(t *testing.T) {
 		cacheControl.Store("no-store")
 		require.Equal(t, dlBody1, ingestRemote(t, cacheDir, src, nil))
 		require.False(t, checksumsPublished(t, cacheDir, src))
+		require.NoFileExists(t, downloadBodyPath(t, cacheDir, src), "the response isn't stored")
 
 		body.Store(dlBody2)
 		require.Equal(t, dlBody2, ingestRemote(t, cacheDir, src, nil))
@@ -137,6 +151,9 @@ func TestGrips_OpenIngest_remoteNoStore(t *testing.T) {
 		cacheControl.Store("no-store")
 		require.Equal(t, dlBody2, ingestRemote(t, cacheDir, src, nil))
 		require.False(t, checksumsPublished(t, cacheDir, src))
+		b, err := os.ReadFile(downloadBodyPath(t, cacheDir, src))
+		require.NoError(t, err)
+		require.Equal(t, dlBody1, string(b), "the earlier download stays on disk")
 		require.False(t, cacheValidOnDisk(t, cacheDir, src),
 			"the download on disk is the earlier one, not the one ingested")
 
@@ -159,7 +176,14 @@ func TestGrips_OpenIngest_remoteReplacedAfterStream(t *testing.T) {
 	src := remoteSource(srvr.URL)
 	cacheDir := tu.TempDir(t, "cache")
 
+	dlFile := downloadBodyPath(t, cacheDir, src)
+	var want checksum.Checksum
 	got := ingestRemote(t, cacheDir, src, func() {
+		// The ingest's download is complete, and on disk.
+		var err error
+		want, err = checksum.ForFile(dlFile)
+		require.NoError(t, err)
+
 		body.Store(dlBody2)
 		ctx2, fs2, _ := newDownloadCacheIngester(t, cacheDir, true, nil)
 		_, ok, err := fs2.CachedBackingSourceFor(ctx2, src)
@@ -174,9 +198,10 @@ func TestGrips_OpenIngest_remoteReplacedAfterStream(t *testing.T) {
 	})
 	require.Equal(t, dlBody1, got)
 
-	b, err := os.ReadFile(downloadBodyPath(t, cacheDir, src))
+	b, err := os.ReadFile(dlFile)
 	require.NoError(t, err)
 	require.Equal(t, dlBody2, string(b), "the download on disk is the new one")
+	requirePublishedChecksum(t, cacheDir, src, want)
 	require.False(t, cacheValidOnDisk(t, cacheDir, src),
 		"the ingest cache holds the earlier download")
 }
@@ -203,6 +228,8 @@ func TestGrips_OpenIngest_remoteReplacedAfterOpen(t *testing.T) {
 	require.NoError(t, fs0.Close())
 
 	dlFile := downloadBodyPath(t, cacheDir, src)
+	want, err := checksum.ForFile(dlFile)
+	require.NoError(t, err)
 	got := ingestRemote(t, cacheDir, src, func() {
 		// Another process puts a new download in place, as the downloader
 		// does: by renaming it over the earlier one.
@@ -211,27 +238,44 @@ func TestGrips_OpenIngest_remoteReplacedAfterOpen(t *testing.T) {
 		require.NoError(t, os.Rename(tmp, dlFile))
 	})
 	require.Equal(t, dlBody1, got)
+	requirePublishedChecksum(t, cacheDir, src, want)
 	require.False(t, cacheValidOnDisk(t, cacheDir, src),
 		"the ingest cache holds the earlier download")
 }
 
 // TestGrips_OpenIngest_remoteCacheHit verifies that the ingest cache of a
 // remote source is reused while its download is unchanged, whether the
-// download is fresh, or is revalidated with the server.
+// download is fresh, or stale and revalidated with the server, which answers
+// "304 Not Modified".
 func TestGrips_OpenIngest_remoteCacheHit(t *testing.T) {
-	for _, cc := range []string{"max-age=3600", ""} {
-		t.Run("cache_control="+cc, func(t *testing.T) {
-			var body, cacheControl atomic.Value
-			body.Store(dlBody1)
-			cacheControl.Store(cc)
-			srvr := newSwitchingServer(t, &body, &cacheControl)
+	const etag = `"v1"`
+	for _, revalidate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("revalidate=%v", revalidate), func(t *testing.T) {
+			var notModified atomic.Int32
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !revalidate {
+					w.Header().Set("Cache-Control", "max-age=3600")
+				} else {
+					w.Header().Set("Cache-Control", "no-cache")
+					w.Header().Set("ETag", etag)
+					if r.Header.Get("If-None-Match") == etag {
+						notModified.Add(1)
+						w.WriteHeader(http.StatusNotModified)
+						return
+					}
+				}
+				w.Header().Set("Content-Type", "text/csv")
+				_, _ = w.Write([]byte(dlBody1))
+			}))
+			t.Cleanup(srvr.Close)
 			src := remoteSource(srvr.URL)
 			cacheDir := tu.TempDir(t, "cache")
 
 			require.Equal(t, dlBody1, ingestRemote(t, cacheDir, src, nil))
 			require.True(t, cacheValidOnDisk(t, cacheDir, src))
-			if cc != "" {
-				require.Empty(t, ingestRemote(t, cacheDir, src, nil), "the ingest cache is reused")
+			require.Empty(t, ingestRemote(t, cacheDir, src, nil), "the ingest cache is reused")
+			if revalidate {
+				require.Equal(t, int32(1), notModified.Load(), "the download is revalidated")
 			}
 		})
 	}

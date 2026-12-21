@@ -117,7 +117,7 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 			return err
 		}
 		if !ok {
-			log.Info("Ingest of download not cached: the download read isn't the one on disk",
+			log.Info("Ingest cache not published: the ingest didn't read a single download on disk",
 				lga.Src, src, lga.Dest, backingSrc)
 			return nil
 		}
@@ -164,14 +164,19 @@ func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Sourc
 	for _, read := range reads {
 		path, readSum := read.path, read.sum
 		if read.stream != nil {
+			if _, ok = downloader.CacheFileOf(read.stream); !ok {
+				// The stream doesn't write its download to disk, so there's
+				// no need to wait for it.
+				return "", false, nil
+			}
 			select {
 			case <-read.stream.Filled():
 			case <-read.stream.Done():
 			case <-ctx.Done():
-				return "", false, ctx.Err()
+				return "", false, errz.Err(ctx.Err())
 			}
 			if err = read.stream.Err(); err != nil && !errors.Is(err, io.EOF) {
-				return "", false, err
+				return "", false, errz.Err(err)
 			}
 			if path, readSum, ok = downloader.CacheChecksumOf(read.stream); !ok {
 				return "", false, nil
