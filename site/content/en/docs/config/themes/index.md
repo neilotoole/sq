@@ -21,21 +21,17 @@ marked with `*`.
 
 ```shell
 $ sq config theme ls
-NAME        SOURCE    DARK/LIGHT  COLORS
-default*    built-in  same        terminal
-catppuccin  built-in  separate    exact
-contrast    built-in  separate    terminal
-darcula     built-in  separate    exact
-github      built-in  separate    exact
-gruvbox     built-in  separate    exact
-nord        built-in  dark only   exact
-solarized   built-in  separate    exact
-tokyonight  built-in  separate    exact
+NAME        SOURCE    DARK/LIGHT
+default*    built-in  same
+catppuccin  built-in  separate
+contrast    built-in  separate
+darcula     built-in  separate
+github      built-in  separate
+gruvbox     built-in  separate
+nord        built-in  dark only
+solarized   built-in  separate
+tokyonight  built-in  separate
 ```
-
-The `COLORS` column shows whose colors a theme uses. `default` and `contrast` use your
-`terminal`'s 16 named colors (such as `blue`), so they follow your terminal's color scheme. The
-other themes set their own `exact` colors, whatever your terminal's color scheme.
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
 the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
@@ -103,8 +99,10 @@ with `separate` dark and light colors. A theme with colors for one background on
 
 ## Color depth
 
-Themes with `exact` colors need a terminal with 256 colors or more. On a 16-color terminal, they
-fall back to `default`. A truecolor terminal shows their exact colors; a 256-color one shows the
+`default` and `contrast` use your terminal's 16 named colors (such as `blue`), so they follow your
+terminal's color scheme. The other themes set their own exact colors, whatever your terminal's
+color scheme, and need a terminal with 256 colors or more. On a 16-color terminal, they fall back
+to `default`. A truecolor terminal shows their exact colors; a 256-color one shows the
 nearest of its 256. If your terminal supports truecolor but `sq` doesn't detect it, set
 `COLORTERM=truecolor`.
 

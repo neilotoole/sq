@@ -117,9 +117,9 @@ func TestThemeWriter_List_skipped(t *testing.T) {
 	}
 }
 
-// TestThemeWriter_colors checks the styles of the ls and show cells that are
-// easy to get wrong: the colors kind is plain in ls and its note is muted in
-// show, and an empty style's "{}" is muted.
+// TestThemeWriter_colors checks the styles that are easy to get wrong: ls
+// has no colors column, show's colors note is muted, and an empty style's
+// "{}" is muted.
 func TestThemeWriter_colors(t *testing.T) {
 	t.Parallel()
 
@@ -131,7 +131,8 @@ func TestThemeWriter_colors(t *testing.T) {
 		{Name: "nord", Builtin: true, Coverage: "dark only", MinDepth: "256", FullDepth: "truecolor"},
 	}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).List(themes, output.ThemeTerminal{}))
-	require.Regexp(t, `(?m)dark only\s+exact$`, buf.String())
+	require.Regexp(t, `(?m)dark only$`, buf.String())
+	require.NotContains(t, buf.String(), "COLORS")
 
 	buf.Reset()
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(themes[0], nil, output.ThemeTerminal{}, nil))
@@ -165,8 +166,8 @@ func TestThemeWriter_Show_url(t *testing.T) {
 	}
 }
 
-// TestThemeWriter_colors16 checks how a theme that uses only the 16 named
-// colors is described: "16" in ls, and with the reason in show.
+// TestThemeWriter_colors16 checks how show describes a theme that uses only
+// the 16 named colors.
 func TestThemeWriter_colors16(t *testing.T) {
 	t.Parallel()
 
@@ -176,7 +177,7 @@ func TestThemeWriter_colors16(t *testing.T) {
 
 	buf := &bytes.Buffer{}
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).List([]output.ThemeInfo{info}, output.ThemeTerminal{}))
-	require.Regexp(t, `(?m)^default\s+built-in\s+same\s+terminal\s*$`, buf.String())
+	require.Regexp(t, `(?m)^default\s+built-in\s+same\s*$`, buf.String())
 
 	buf.Reset()
 	require.NoError(t, tablew.NewThemeWriter(buf, pr).Show(info, nil, output.ThemeTerminal{}, nil))

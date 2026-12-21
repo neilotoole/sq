@@ -52,7 +52,7 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 			}
 		}
 
-		var coverage, colors string
+		var coverage string
 		switch {
 		case t.Skipped != "":
 			coverage = pr.Warning.Sprint(t.Skipped)
@@ -60,12 +60,11 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 			coverage = pr.Error.Sprint("broken")
 		default:
 			coverage = coverageText(pr, t.Coverage)
-			colors = colorsText(pr, t, false)
 		}
-		rows = append(rows, []string{name, source, coverage, colors})
+		rows = append(rows, []string{name, source, coverage})
 	}
 
-	w.tbl.tblImpl.SetHeader([]string{"NAME", "SOURCE", "DARK/LIGHT", "COLORS"})
+	w.tbl.tblImpl.SetHeader([]string{"NAME", "SOURCE", "DARK/LIGHT"})
 	if err := w.tbl.appendRowsAndRenderAll(context.TODO(), rows); err != nil {
 		return err
 	}
@@ -81,13 +80,10 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 	return nil
 }
 
-// colorsText describes the kind of colors a theme uses, such as "exact",
-// or if long, "exact (needs 256 colors)".
-func colorsText(pr *output.Printing, info output.ThemeInfo, long bool) string {
+// colorsText describes the kind of colors a theme uses, such as "exact
+// (needs 256 colors)", with the note muted.
+func colorsText(pr *output.Printing, info output.ThemeInfo) string {
 	colors, note := info.ColorKind()
-	if !long {
-		return colors
-	}
 	return colors + pr.Muted.Sprint(" ("+note+")")
 }
 
@@ -194,7 +190,7 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 		return nil
 	}
 	label("Dark/light", describeCoverage(pr, info.Coverage))
-	label("Colors", colorsText(pr, info, true))
+	label("Colors", colorsText(pr, info))
 	w.printTerminal(term)
 
 	if len(info.Problems) > 0 {
