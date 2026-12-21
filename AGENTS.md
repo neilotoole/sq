@@ -380,7 +380,7 @@ Adding a new driver type also requires updating
 The skill lives inside the `sq` plugin directory, [`plugins/sq/`](plugins/sq/), which
 the root [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) names as
 the plugin source. Claude Code and Codex copy only that directory when they install
-the plugin. Codex loads skills only from `skills/<name>/` inside the plugin and doesn't
+the plugin. Codex looks for the skill in `skills/<name>/` inside the plugin and doesn't
 follow symlinks, so keep the files there.
 
 When you change anything under `plugins/sq/`, bump `version` in both

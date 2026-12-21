@@ -82,8 +82,8 @@ supports more than 20 different agents out of the box.
 ### Manual copy
 
 Copy the
-[`plugins/sq/skills/sq/`](https://github.com/neilotoole/sq/tree/master/plugins/sq/skills/sq) directory
-into your agent’s skills location (see your tool’s Agent Skills documentation
+[`plugins/sq/skills/sq/`](https://github.com/neilotoole/sq/tree/master/plugins/sq/skills/sq)
+directory into your agent’s skills location (see your tool’s Agent Skills documentation
 for the expected directory layout), or open
 [`SKILL.md`](https://github.com/neilotoole/sq/blob/master/plugins/sq/skills/sq/SKILL.md) and
 follow its headings.
@@ -100,7 +100,8 @@ disclosure**:
 
 The skill intentionally defers to **`sq help`**, **`sq <cmd> --help`**, and
 [sq.io](https://sq.io/) rather than duplicating full reference material.
-For the raw source, see [`SKILL.md` on GitHub](https://github.com/neilotoole/sq/blob/master/plugins/sq/skills/sq/SKILL.md).
+For the raw source, see
+[`SKILL.md` on GitHub](https://github.com/neilotoole/sq/blob/master/plugins/sq/skills/sq/SKILL.md).
 
 ## Updating
 
