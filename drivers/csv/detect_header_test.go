@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -11,14 +12,34 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+// Test_detectHeaderRow verifies header detection on the Sakila CSV and TSV
+// fixtures: every headered table has a header row, and no headerless table
+// does. Before #2078, the headerless address table lost its first record,
+// whose blank postal code and phone sat over numeric values.
 func Test_detectHeaderRow(t *testing.T) {
-	testCases := []struct {
+	type testCase struct {
 		fp    string
 		comma rune // zero value uses comma
 		want  bool
+	}
+
+	var testCases []testCase
+	for _, dir := range []struct {
+		glob  string
+		comma rune
+		want  bool
 	}{
-		{fp: "testdata/sakila-csv/actor.csv", want: true},
-		{fp: "testdata/sakila-csv-noheader/actor.csv", want: false},
+		{"testdata/sakila-csv/*.csv", 0, true},
+		{"testdata/sakila-tsv/*.tsv", '\t', true},
+		{"testdata/sakila-csv-noheader/*.csv", 0, false},
+		{"testdata/sakila-tsv-noheader/*.tsv", '\t', false},
+	} {
+		fps, err := filepath.Glob(dir.glob)
+		require.NoError(t, err)
+		require.NotEmpty(t, fps)
+		for _, fp := range fps {
+			testCases = append(testCases, testCase{fp: fp, comma: dir.comma, want: dir.want})
+		}
 	}
 
 	for i, tc := range testCases {

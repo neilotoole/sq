@@ -320,7 +320,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 		hasHeader = *srcIngestHeader
 	} else {
 		var err error
-		if hasHeader, err = detectHeaderRow(ctx, sheet); err != nil {
+		if hasHeader, err = detectHeaderRow(sheet); err != nil {
 			return nil, err
 		}
 

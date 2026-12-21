@@ -1275,6 +1275,66 @@ func TestIngest_Headerless_Numeric(t *testing.T) {
 	})
 }
 
+// TestIngest_Headerless_NumberOverText verifies that a headerless column
+// whose first value is a number over text keeps that first row as data, as
+// the number fits a text column. See #2078.
+func TestIngest_Headerless_NumberOverText(t *testing.T) {
+	ctx := context.Background()
+	const input = "42\nAlice\nBob\n"
+	want := [][]string{{"A"}, {"42"}, {"Alice"}, {"Bob"}}
+
+	for _, ext := range []string{"csv", "tsv"} {
+		t.Run(ext+"_file", func(t *testing.T) {
+			handle := "@num_text_" + ext
+			fp := filepath.Join(tu.TempDir(t), "num_text."+ext)
+			require.NoError(t, os.WriteFile(fp, []byte(input), 0o600))
+
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec("add", fp, "--handle", handle))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", handle+".data"))
+			require.Equal(t, want, tr.BindCSV())
+		})
+	}
+
+	t.Run("csv_stdin", func(t *testing.T) {
+		tr := testrun.New(ctx, t, nil).Hush().PipeStdin(input)
+		require.NoError(t, tr.Exec("--ingest.driver", "csv", "--csv", ".data"))
+		require.Equal(t, want, tr.BindCSV())
+	})
+}
+
+// TestIngest_HeaderOverride_PandasIndex verifies that --ingest.header
+// recovers a header that detection doesn't find: pandas writes a blank name
+// for its index column, and the other names fit the text columns below.
+// See #2078.
+func TestIngest_HeaderOverride_PandasIndex(t *testing.T) {
+	ctx := context.Background()
+	const input = ",name,city\n0,Alice,Paris\n1,Bob,Oslo\n"
+
+	t.Run("detected", func(t *testing.T) {
+		tr := testrun.New(ctx, t, nil).Hush().PipeStdin(input)
+		require.NoError(t, tr.Exec("--ingest.driver", "csv", "--csv", ".data"))
+		require.Equal(t, [][]string{
+			{"A", "B", "C"},
+			{"", "name", "city"},
+			{"0", "Alice", "Paris"},
+			{"1", "Bob", "Oslo"},
+		}, tr.BindCSV())
+	})
+
+	t.Run("override", func(t *testing.T) {
+		tr := testrun.New(ctx, t, nil).Hush().PipeStdin(input)
+		require.NoError(t, tr.Exec("--ingest.driver", "csv", "--ingest.header", "--csv", ".data"))
+		require.Equal(t, [][]string{
+			{"", "name", "city"},
+			{"0", "Alice", "Paris"},
+			{"1", "Bob", "Oslo"},
+		}, tr.BindCSV())
+	})
+}
+
 // TestGenerateTimestampVals is a utility test that prints out a bunch
 // of timestamp values in various time formats and locations.
 // It was used to generate values for use in testdata/test_timestamp.tsv.

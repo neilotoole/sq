@@ -455,7 +455,9 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     columns widened for a value after the sample, and the other ingest
 //     fixes of #1481, which merged before v2 was released.
 //   - v3 widens columns before inserting the first value that doesn't fit,
-//     preserving numeric-looking text such as "0002" (#1486).
+//     preserving numeric-looking text such as "0002" (#1486). Also the
+//     header row detection changes of PRs #1779 and #2081 (issues #1760
+//     and #2078), which merged before v3 was released.
 const (
 	cacheDBName        = "cache.v3.sqlite.db"
 	cacheChecksumsName = "checksums.v3.txt"

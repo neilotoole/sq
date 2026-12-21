@@ -2,7 +2,6 @@ package csv
 
 import (
 	"context"
-	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -25,26 +24,8 @@ func hasHeaderRow(ctx context.Context, recs [][]string, opts options.Options) (b
 	return detectHeaderRow(recs)
 }
 
-// detectHeaderRow returns true if recs has a header row.
-// The recs arg should be regularly shaped: each rec should
-// have the same number of fields.
+// detectHeaderRow returns true if recs has a header row, by the rule of
+// driver.DetectHeaderRow, which the XLSX driver also uses.
 func detectHeaderRow(recs [][]string) (hasHeader bool, err error) {
-	if len(recs) < 2 {
-		// If zero records, obviously no header row.
-		// If one record... well, is there any way of determining if
-		// it's a header row or not? Probably best to treat it as a data row.
-		return false, nil
-	}
-
-	first, err := driver.DetectHeaderKinds(recs[:1])
-	if err != nil {
-		return false, err
-	}
-
-	rest, err := driver.DetectHeaderKinds(recs[1:])
-	if err != nil {
-		return false, err
-	}
-
-	return !slices.Equal(first, rest), nil
+	return driver.DetectHeaderRow(recs)
 }
