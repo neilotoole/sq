@@ -1,0 +1,171 @@
+package main
+
+import (
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+type fieldChange struct {
+	path, change, before, after string
+}
+
+var pathIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+func fieldPath(parent, key string) string {
+	if !pathIdentifier.MatchString(key) {
+		return parent + "[" + string(canonical(key)) + "]"
+	}
+	if parent == "$" {
+		return key
+	}
+	return parent + "." + key
+}
+
+func unionKeys[T any](left, right map[string]T) []string {
+	keys := slices.AppendSeq(slices.Collect(maps.Keys(left)), maps.Keys(right))
+	slices.Sort(keys)
+	return slices.Compact(keys)
+}
+
+// Compare explicit constraints at one output path, then follow object members,
+// array items and dictionary values. Summarize an added object once at its root.
+func compareShapes(path string, a, b shape) []fieldChange {
+	var changes []fieldChange
+	for _, key := range unionKeys(a, b) {
+		switch key {
+		case "properties", "required":
+			continue
+		case "enum":
+			before, _ := a[key].([]any)
+			after, _ := b[key].([]any)
+			if len(before) > 0 && len(after) > 0 {
+				changes = append(changes, enumChanges(path, before, after)...)
+				continue
+			}
+		case "items", "additionalProperties":
+			left, _ := a[key].(shape)
+			right, _ := b[key].(shape)
+			suffix := "[]"
+			if key == "additionalProperties" {
+				suffix = "[*]"
+			}
+			if disallowed(left) || disallowed(right) {
+				if left["schema"] != right["schema"] {
+					changes = append(changes, fieldChange{path, key, describeShape(left), describeShape(right)})
+				}
+				continue
+			}
+			changes = append(changes, compareShapes(path+suffix, left, right)...)
+			continue
+		}
+		if before, after := ruleValue(a, key), ruleValue(b, key); before != after {
+			changes = append(changes, fieldChange{path, key, before, after})
+		}
+	}
+	return append(changes, compareFields(path, a, b)...)
+}
+
+func compareFields(path string, a, b shape) []fieldChange {
+	left, _ := a["properties"].(map[string]shape)
+	right, _ := b["properties"].(map[string]shape)
+	reqA, _ := a["required"].([]string)
+	reqB, _ := b["required"].([]string)
+	keys := append(unionKeys(left, right), reqA...)
+	keys = append(keys, reqB...)
+	slices.Sort(keys)
+	var changes []fieldChange
+	for _, key := range slices.Compact(keys) {
+		p := fieldPath(path, key)
+		old, was := left[key]
+		next, now := right[key]
+		wasRequired, isRequired := slices.Contains(reqA, key), slices.Contains(reqB, key)
+		switch {
+		case !was && now:
+			kind, prev := "Field added", "not allowed"
+			if extra, _ := a["additionalProperties"].(shape); !disallowed(extra) {
+				kind, prev = "Field declared", fieldValue(extra, wasRequired)
+			}
+			changes = append(changes, fieldChange{p, kind, prev, fieldValue(next, isRequired)})
+		case was && !now:
+			kind, value := "Field removed", "not allowed"
+			if extra, _ := b["additionalProperties"].(shape); !disallowed(extra) {
+				kind, value = "Field declaration removed", fieldValue(extra, isRequired)
+			}
+			changes = append(changes, fieldChange{p, kind, fieldValue(old, wasRequired), value})
+		default:
+			if wasRequired != isRequired {
+				changes = append(changes, fieldChange{p, "Presence", presence(wasRequired), presence(isRequired)})
+			}
+			if was {
+				changes = append(changes, compareShapes(p, old, next)...)
+			}
+		}
+	}
+	return changes
+}
+
+func presence(required bool) string {
+	if required {
+		return "required"
+	}
+	return "optional"
+}
+
+func fieldValue(s shape, required bool) string {
+	if len(s) == 0 {
+		return presence(required) + ", any value"
+	}
+	return presence(required) + " " + describeShape(s)
+}
+
+func disallowed(s shape) bool {
+	allowed, ok := s["schema"].(bool)
+	return ok && !allowed
+}
+
+func describeShape(s shape) string {
+	if disallowed(s) {
+		return "not allowed"
+	}
+	if _, ok := s["type"]; ok {
+		return ruleValue(s, "type")
+	}
+	if len(s) == 0 {
+		return "any value"
+	}
+	return string(canonical(s))
+}
+
+func ruleValue(s shape, key string) string {
+	v, ok := s[key]
+	if !ok {
+		return "unspecified"
+	}
+	if key == "type" {
+		return strings.Join(v.([]string), " or ")
+	}
+	return string(canonical(v))
+}
+
+func enumChanges(path string, before, after []any) []fieldChange {
+	values := func(list []any) map[string]bool {
+		set := map[string]bool{}
+		for _, v := range list {
+			set[string(canonical(v))] = true
+		}
+		return set
+	}
+	left, right := values(before), values(after)
+	var changes []fieldChange
+	for _, value := range unionKeys(left, right) {
+		switch {
+		case !left[value]:
+			changes = append(changes, fieldChange{path, "Enum value added", "absent", value})
+		case !right[value]:
+			changes = append(changes, fieldChange{path, "Enum value removed", value, "absent"})
+		}
+	}
+	return changes
+}
