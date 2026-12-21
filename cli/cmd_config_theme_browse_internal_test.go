@@ -49,7 +49,7 @@ func TestDetectBackgroundNow(t *testing.T) {
 }
 
 // TestNoUserThemes checks the browser's pane for when there are no user
-// themes: the reload key is bold, the guide's link text is a URL, and the
+// themes: the c key is bold, the guide's link text is a URL, and the
 // example is colored as YAML, unless color is off.
 func TestNoUserThemes(t *testing.T) {
 	t.Parallel()
@@ -57,7 +57,7 @@ func TestNoUserThemes(t *testing.T) {
 	for _, color := range []bool{true, false} {
 		pr := output.NewPrinting()
 		pr.EnableColor(color)
-		item := noUserThemes(pr)
+		item := noUserThemes()
 		// The pane is 56 columns wide in an 80-column terminal.
 		body := noUserThemesBody(pr, "~/.config/sq/themes", "gruvbox", 56)
 
@@ -75,11 +75,9 @@ func TestNoUserThemes(t *testing.T) {
 		for _, line := range strings.Split(plain, "\n") {
 			require.LessOrEqual(t, ansi.StringWidth(line), 56, "line %q", line)
 		}
-		require.Contains(t, ansi.Strip(item.Description), "press r to see your changes here")
+		require.Equal(t, "Create your own themes by adding YAML files to sq's themes directory.", item.Description)
 
 		if color {
-			bold := colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("r")
-			require.Contains(t, item.Description, bold)
 			require.Contains(t, body, colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("c"),
 				"the c key is bold, as in the help line")
 			require.Contains(t, body, pr.Key.Sprint("title"), "the example's keys are styled as keys")
@@ -88,7 +86,6 @@ func TestNoUserThemes(t *testing.T) {
 			require.Contains(t, body, "\x1b]8;;"+ownThemeURL, "the link text links to the docs")
 		} else {
 			require.Equal(t, plain, body)
-			require.Equal(t, ansi.Strip(item.Description), item.Description)
 		}
 	}
 }

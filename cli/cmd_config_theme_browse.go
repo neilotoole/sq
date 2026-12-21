@@ -186,7 +186,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 
 	cfg := themebrowse.Config{
 		Items: items, Preview: preview, Reload: load, Pr: pr, Status: status,
-		NoUserThemes: noUserThemes(pr),
+		NoUserThemes: noUserThemes(),
 		NoUserThemesBody: func(width int) string {
 			return noUserThemesBody(pr, tildePath(home, themesDir(ru)), inUse, width)
 		},
@@ -272,14 +272,12 @@ func ownThemeExample(extends string) string {
 }
 
 // noUserThemes returns the item listed in the browser when there are no
-// user themes. Its description shows the reload key in bold, as a key.
-func noUserThemes(pr *output.Printing) themebrowse.Item {
-	r := boldKey(pr, "r")
+// user themes. Its pane's body, noUserThemesBody, says how to create one.
+func noUserThemes() themebrowse.Item {
 	return themebrowse.Item{
-		Name:  "none yet",
-		Title: "Your own themes",
-		Description: "A theme of your own is a YAML file in sq's themes directory. " +
-			"Edit it, then press " + r + " to see your changes here.",
+		Name:        "none yet",
+		Title:       "Your own themes",
+		Description: "Create your own themes by adding YAML files to sq's themes directory.",
 	}
 }
 
