@@ -145,7 +145,7 @@ type ThemeInfo struct {
 }
 
 // ThemeElement is one element of a resolved theme.
-type ThemeElement struct {
+type ThemeElement struct { //nolint:govet // Keep from after the style in JSON and YAML.
 	// Style is the resolved style, for rendering a sample. It's nil in
 	// monochrome mode.
 	Style *colorz.Style `json:"-"`
@@ -158,16 +158,25 @@ type ThemeElement struct {
 	// Bg is the background color, in theme file syntax, or empty.
 	Bg string `json:"bg,omitempty"`
 
-	// FromTheme is the theme the style came from.
-	FromTheme string `json:"from_theme,omitempty"`
-
-	// FromKey is the key that supplied the style.
-	FromKey string `json:"from_key,omitempty"`
-
 	// Attrs are the text attributes.
 	Attrs []string `json:"attrs,omitempty"`
 
-	// FromBuiltin is true if FromTheme is a built-in theme. It tells a
-	// built-in apart from a user theme of the same name that shadows it.
-	FromBuiltin bool `json:"from_builtin,omitempty"`
+	// From is where the style came from, or nil if no theme sets it.
+	From *ThemeElementFrom `json:"from,omitempty"`
+}
+
+// ThemeElementFrom is where a theme element's style came from: the theme
+// in the extends chain that sets it, and the key it's set under, which is
+// another key if the element falls back to it.
+type ThemeElementFrom struct {
+	// Theme is the theme that sets the style.
+	Theme string `json:"theme"`
+
+	// Key is the key the style is set under, such as "number" for the
+	// element "number.int".
+	Key string `json:"key"`
+
+	// Builtin is true if Theme is a built-in theme. It tells a built-in
+	// apart from a user theme of the same name that shadows it.
+	Builtin bool `json:"builtin"`
 }

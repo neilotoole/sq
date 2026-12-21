@@ -233,25 +233,26 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 // theme, "nord" for el inherited from a parent, and "muted in nord" for both.
 // A parent that's the built-in theme a user theme shadows is "nord (built-in)".
 func originText(el output.ThemeElement, info output.ThemeInfo) string {
-	if el.FromTheme == "" {
+	o := el.From
+	if o == nil || o.Theme == "" {
 		return ""
 	}
-	sameKey := el.FromKey == "" || el.FromKey == el.Key
-	sameName := el.FromTheme == info.Name
-	sameTheme := sameName && el.FromBuiltin == info.Builtin
-	from := el.FromTheme
-	if sameName && !sameTheme && el.FromBuiltin {
+	sameKey := o.Key == "" || o.Key == el.Key
+	sameName := o.Theme == info.Name
+	sameTheme := sameName && o.Builtin == info.Builtin
+	from := o.Theme
+	if sameName && !sameTheme && o.Builtin {
 		from += " (built-in)"
 	}
 	switch {
 	case sameKey && sameTheme:
 		return ""
 	case sameTheme:
-		return "via " + el.FromKey
+		return "via " + o.Key
 	case sameKey:
 		return from
 	default:
-		return el.FromKey + " in " + from
+		return o.Key + " in " + from
 	}
 }
 
