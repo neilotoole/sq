@@ -694,11 +694,21 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		{Short, "postgres://u:${env:P}@h/db%3${env:X}", "postgres://u:xxxxx@h/db%3${env:X}"},
 		{Short, "sqlserver://u:${env:P}@h?database=%3${env:X}", "sqlserver://u:xxxxx@h?database=%3${env:X}"},
 		{Short, "postgres://u:%2${env:P}@h/db", "u@h/db"},
+		{
+			// Decoding "%25" puts a literal "%2" before a copy of the
+			// password's sentinel, spelled by decoded digits and the start
+			// of the ${env:DB} sentinel.
+			Short, "postgres://u:%2${env:P}@h/%252999%390000000000${env:DB}",
+			"postgres://u:xxxxx@h/%252999%390000000000${env:DB}",
+		},
+		// Redact re-escapes the username with uppercase hex.
+		{Redact, "postgres://%a${env:A}:secret@h/db", "postgres://%A${env:A}:xxxxx@h/db"},
 		{Short, "databricks://token:${env:P}@" + dbxHost + "/sql/1.0/warehouses/abc?catalog=%2${env:X}", "ws/%2${env:X}"},
 
-		// Redact and StripSecrets don't decode, so the placeholders
-		// survive. A secret value that mixes literal text and a
-		// placeholder is masked or dropped like a literal secret.
+		// Redact and StripSecrets don't decode the path, password or
+		// query, so the placeholders there survive. A secret value that
+		// mixes literal text and a placeholder is masked or dropped like a
+		// literal secret.
 		{Redact, "postgres://u:${env:P}@h/db%2${env:X}", "postgres://u:xxxxx@h/db%2${env:X}"},
 		{Redact, "postgres://u:${env:P}@h/db?password=%2${env:X}", "postgres://u:xxxxx@h/db?password=xxxxx"},
 		{Redact, "postgres://u:%4${env:P}@h/db", "postgres://u:xxxxx@h/db"},
@@ -735,6 +745,16 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		// as "I" and sentinel digits.
 		{loc: "databricks://token:%4${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc", wantErr: true},
 		{
+			// It re-escapes "%a" and the sentinel's first digit as "%A9".
+			loc:  "databricks://token:%a${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc",
+			want: "databricks://token:%A${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			// The literal "%25" and "3" decode to "%3", which is escaped
+			// again as "%253", but the partial escape "%3" is lost.
+			loc: "databricks://token:%253%3${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc", wantErr: true,
+		},
+		{
 			// "%3" and "9" decode to "9", which rebuilds the sentinel, so
 			// the PAT would be stored without its "%3".
 			loc: "databricks://token:%3${env:X}@" + dbxHost + "/sql/1.0/warehouses/abc", wantErr: true,
@@ -757,6 +777,19 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 			// its "%" is escaped in the canonical form.
 			loc:  "jdbc:databricks://" + dbxHost + ":443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=%4${env:X}",
 			want: "databricks://token:%254${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			loc:  "jdbc:databricks://" + dbxHost + ":443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=%3${env:X}",
+			want: "databricks://token:%253${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			// The dropped property's placeholder follows "%2", and
+			// escaping "Ù" as "%C3%99" puts "99" before digits like its
+			// sentinel's. JDBC values have no partial escapes, so neither
+			// matters.
+			loc: "jdbc:databricks://" + dbxHost + ":443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=${env:P}" +
+				";Ignored=%2${env:X};ConnCatalog=Ù00000000019999",
+			want: "databricks://token:${env:P}@" + dbxHost + ":443/sql/1.0/warehouses/abc?catalog=%C3%9900000000019999",
 		},
 	}
 	for _, tc := range classifyCases {
@@ -818,9 +851,12 @@ func TestRestoreSentinels(t *testing.T) {
 	require.True(t, ok, "kept after its prefix")
 	require.Equal(t, "x/%2${env:B}", got)
 
-	got, ok = restoreSentinels("x/%252999900000000019999", sentinels, placeholders, prefixed)
-	require.True(t, ok, "kept after its prefix with the %% escaped")
-	require.Equal(t, "x/%252${env:B}", got)
+	got, ok = restoreSentinels("x/%a999900000000019999", sentinels, placeholders, []string{"", "%A"})
+	require.True(t, ok, "kept after its prefix, in another case")
+	require.Equal(t, "x/%a${env:B}", got)
+
+	_, ok = restoreSentinels("x/%252999900000000019999", sentinels, placeholders, prefixed)
+	require.False(t, ok, "an escaped %25 is not the prefix")
 
 	got, ok = restoreSentinels("x/y", sentinels, placeholders, prefixed)
 	require.True(t, ok, "dropped without a trace")
@@ -838,6 +874,17 @@ func TestRestoreSentinels(t *testing.T) {
 	// A copy of the sentinel elsewhere, not after the prefix.
 	_, ok = restoreSentinels("x/999900000000009999", sentinels, placeholders, []string{"%", ""})
 	require.False(t, ok)
+
+	// A copy of the first sentinel after the same prefix took the second
+	// sentinel's first digits, leaving its remnant.
+	_, ok = restoreSentinels("x/%2"+"999900000000009999"+"00000000019999",
+		sentinels, placeholders, []string{"%2", ""})
+	require.False(t, ok)
+
+	// Without a partial escape prefix, a remnant doesn't matter.
+	got, ok = restoreSentinels("x/00000000019999", sentinels, placeholders, noPrefixes)
+	require.True(t, ok)
+	require.Equal(t, "x/00000000019999", got)
 }
 
 // TestSwapSentinels checks that swapSentinels moves past a salt whose

@@ -100,7 +100,13 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	if refsErr == nil && len(refs) > 0 {
 		if swapped, picked, phs, swapOK := swapSentinels(input, refs); swapOK {
 			s, sentinels, placeholders = swapped, picked, phs
-			prefixes = partialEscapePrefixes(swapped, picked)
+			if hasPrefixFold(input, "jdbc:") {
+				// A JDBC value isn't URL-escaped, so it has no
+				// partial escapes.
+				prefixes = make([]string, len(picked))
+			} else {
+				prefixes = partialEscapePrefixes(swapped, picked)
+			}
 		}
 	}
 

@@ -902,31 +902,44 @@ func isHexDigit(c byte) bool {
 // placeholder. A sentinel that isn't in s, because formatting dropped it, is
 // skipped. prefixes are from partialEscapePrefixes.
 //
-// For a sentinel with a partial escape prefix, ok is false unless formatting
-// kept the sentinel right after its prefix, or dropped it without a trace.
-// Formatting that decodes the escape takes the sentinel's first digits with
-// it (gh2095): "%4" and "9" decode to "I", leaving the sentinel's other
-// digits, and "%3" and "9" decode to "9", which rebuilds the sentinel but
-// loses the "%3". A copy of the sentinel, spelled elsewhere by other text,
-// isn't right after the prefix either. The prefix can be kept as typed, or,
-// where formatting escapes literal text, as in a JDBC value, with its "%"
-// escaped as "%25".
+// If any sentinel has a partial escape prefix, ok is false unless formatting
+// kept each prefixed sentinel right after its prefix (in either case, since
+// formatting can re-escape "%a" as "%A"), and left no trace of any sentinel
+// it dropped. Formatting that decodes the escape takes the sentinel's first
+// digits with it (gh2095): "%4" and "9" decode to "I", leaving the
+// sentinel's other digits, and "%3" and "9" decode to "9", which rebuilds
+// the sentinel but loses the "%3". A copy of a sentinel, spelled elsewhere
+// by decoded text and the start of the next sentinel, isn't right after the
+// prefix, or, if decoding happens to put the prefix there too, leaves the
+// next sentinel's remnant behind.
+//
+// The check is on the formatted text, so it can't tell an escape decoded
+// from the location's own text from the partial escape. Short shows
+// "db%253%3${env:X}" as "db%3${env:X}", one "%3" short.
+//
+// Without a partial escape prefix, sentinels are restored as they are.
 func restoreSentinels(s string, sentinels, placeholders, prefixes []string) (restored string, ok bool) {
+	partial := slices.ContainsFunc(prefixes, func(p string) bool { return p != "" })
 	for i, sen := range sentinels {
 		j := strings.Index(s, sen)
-		prefix := prefixes[i]
 		switch {
-		case j < 0 && prefix != "" && strings.Contains(s, sen[2:]):
+		case j < 0 && partial && strings.Contains(s, sentinelRemnant(sen)):
 			return "", false
 		case j < 0:
 			continue
-		case prefix != "" && !strings.HasSuffix(s[:j], prefix) &&
-			!strings.HasSuffix(s[:j], "%25"+prefix[1:]):
+		case prefixes[i] != "" && !hasSuffixFold(s[:j], prefixes[i]):
 			return "", false
 		}
 		s = s[:j] + placeholders[i] + s[j+len(sen):]
 	}
 	return s, true
+}
+
+// sentinelRemnant returns the part of sentinel after its opening "9999": the
+// salt, the index and the closing "9999". It is what's left of the sentinel
+// when other text borrows or consumes its first digits.
+func sentinelRemnant(sentinel string) string {
+	return sentinel[4:]
 }
 
 // percentEscape matches one valid URL percent-escape.
