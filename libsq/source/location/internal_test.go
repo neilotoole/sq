@@ -630,6 +630,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 		{
 			name: "classify_databricks_percent_before_placeholder",
 			got: func(t *testing.T) string {
+				t.Helper()
 				loc, _, err := ClassifyDatabricks(
 					"databricks://token:${env:PAT}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc%2${env:HEX}", false,
 				)
@@ -652,6 +653,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			// sentinel.
 			name: "classify_databricks_escaped_byte_before_digits",
 			got: func(t *testing.T) string {
+				t.Helper()
 				loc, _, err := ClassifyDatabricks(
 					"databricks://token:p)999"+digits[4:]+"${env:P}@ws.cloud.databricks.com/sql/1.0/warehouses/abc", false,
 				)
