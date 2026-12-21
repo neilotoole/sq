@@ -719,3 +719,25 @@ func TestWriteIngestChecksum_downloadReads(t *testing.T) {
 		})
 	}
 }
+
+// TestWriteIngestChecksum_uncachedStreamNoWait verifies that the ingest cache
+// checksum isn't written for a download stream that doesn't write its
+// download to the cache, and that WriteIngestChecksum doesn't wait for such
+// a stream: an ingest may read it only partway, and leave it unsealed, so
+// that it never completes (#1774).
+func TestWriteIngestChecksum_uncachedStreamNoWait(t *testing.T) {
+	fs, src, _ := newOnDiskCache(t)
+	_, _, checksums, err := fs.CachePaths(src)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(checksums))
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() { _ = pw.Close() })
+	fs.downloadReads[src.Handle] = []downloadRead{{stream: streamcache.New(pr)}}
+
+	ctx, cancel := context.WithTimeout(lg.NewContext(context.Background(), lgt.New(t)), 5*time.Second)
+	t.Cleanup(cancel)
+	require.NoError(t, fs.WriteIngestChecksum(ctx, src, nil))
+	require.NoError(t, ctx.Err(), "WriteIngestChecksum waited for the stream")
+	require.NoFileExists(t, checksums)
+}

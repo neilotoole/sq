@@ -148,13 +148,14 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 
 // ingestedDownloadChecksum returns the checksum of the download of src, a
 // remote source, that its readers read (see Files.downloadReads), and
-// consumes the record of the downloads read. It waits for a download stream
-// read to complete, and returns its error if it failed. It returns false if
-// no download was read; or if more than one was; or if the download read
-// isn't on disk as dlFile, src's download file: the download of a stream
-// that doesn't write it to the cache isn't on disk (see
-// downloader.CacheChecksumOf), and a download of src's location for format
-// detection is in another file.
+// consumes the record of the downloads read. For a download stream read
+// that writes the download to the cache, it waits for the download to
+// complete, and returns its error if it failed. It returns false if no
+// download was read; or if more than one was; or if the download read isn't
+// on disk as dlFile, src's download file. The download of a stream that
+// doesn't write it to the cache (see downloader.CacheFileOf) isn't on disk,
+// so for such a stream, it returns false at once, without waiting. A
+// download of src's location for format detection is in another file.
 func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Source, dlFile string) (
 	sum checksum.Checksum, ok bool, err error,
 ) {
@@ -176,7 +177,7 @@ func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Sourc
 				return "", false, errz.Err(ctx.Err())
 			}
 			if err = read.stream.Err(); err != nil && !errors.Is(err, io.EOF) {
-				return "", false, errz.Err(err)
+				return "", false, errz.Wrap(err, "ingest download")
 			}
 			if path, readSum, ok = downloader.CacheChecksumOf(read.stream); !ok {
 				return "", false, nil
