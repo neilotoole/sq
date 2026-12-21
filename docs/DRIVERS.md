@@ -172,17 +172,17 @@ past drivers shipped without some of them. Work through the list.
 11. **Counts**: `AGENTS.md`, this file and [ARCHITECTURE.md](./ARCHITECTURE.md) count the SQL
     drivers and engines in places. Search them for the old count when you add one.
 12. **End-user agent skill**: required for every new driver:
-    - Add `skills/sq/references/{driver}.md` (short CLI-focused summary;
+    - Add `plugins/sq/skills/sq/references/{driver}.md` (short CLI-focused summary;
       **canonical detail stays on sq.io**). Copy
-      [`skills/sq/references/postgres.md`](../skills/sq/references/postgres.md)
-      (SQL) or [`skills/sq/references/csv.md`](../skills/sq/references/csv.md)
+      [`references/postgres.md`](../plugins/sq/skills/sq/references/postgres.md)
+      (SQL) or [`references/csv.md`](../plugins/sq/skills/sq/references/csv.md)
       (document).
     - Update the frontmatter `description`, the driver table and the `sq driver ls` examples in
-      [`skills/sq/SKILL.md`](../skills/sq/SKILL.md).
-    - Bump `version` in `.claude-plugin/plugin.json` and
+      [`plugins/sq/skills/sq/SKILL.md`](../plugins/sq/skills/sq/SKILL.md).
+    - Bump `version` in `plugins/sq/.claude-plugin/plugin.json` and
       `.claude-plugin/marketplace.json`, so Claude Code plugin users get the update.
     - Run `make fmt` to format the markdown (or `make fmt-check` to verify);
-      `skills/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
+      `plugins/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
 13. **Suggested CHANGELOG entry.** In the
     [PR description](./PULL_REQUESTS.md#pr-description), name the new driver and
     describe what users can do with it. Mention any preview status or important limitations.
