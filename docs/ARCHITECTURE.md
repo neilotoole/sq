@@ -446,7 +446,7 @@ The gaps that table papers over:
    `drivers/json/ingest.go`.
 5. **Header row detection**: CSV compares the column kinds of the first row with those of the rest.
    XLSX compares the column kinds of all the sample rows with those of the rows after the first.
-   Both map each kind with `driver.HeaderDetectKind` in `libsq/driver/ingest.go` first. It
+   Both first map each kind with `driver.HeaderDetectKind` in `libsq/driver/ingest.go`, which
    counts `UUID` as `Text`, and `Int` and `Decimal` as `Float`. A new kind that free text or another
    kind's values can be mistaken for may need a mapping there.
 6. **Output writers**: the record writers under `cli/output/` that switch on kind, such as
