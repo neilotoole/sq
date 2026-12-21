@@ -533,3 +533,43 @@ func TestThemeName_invalid(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, `option {theme}: invalid theme name "/tmp/x.yml"`, err.Error())
 }
+
+// TestCmdConfigThemeBrowse_detailsPadded checks that every usable theme's
+// details take the same number of lines, so that the examples start on the
+// same row whichever theme is highlighted: themes with and without a URL,
+// and a user theme.
+func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "personal", "title: Personal\nextends: nord\n")
+
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			row := func(i int) int {
+				for n, line := range strings.Split(cfg.Preview(i, 60), "\n") {
+					if strings.Contains(ansi.Strip(line), "EXAMPLES") {
+						return n
+					}
+				}
+				t.Fatalf("no EXAMPLES in %s", cfg.Items[i].Name)
+				return 0
+			}
+			want := -1
+			for i, it := range cfg.Items {
+				switch it.Name {
+				case "default", "github", "nord", "personal":
+					if want == -1 {
+						want = row(i)
+					}
+					require.Equal(t, want, row(i), it.Name)
+				}
+			}
+			require.NotEqual(t, -1, want)
+			return "", nil
+		})
+	defer restore()
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+}

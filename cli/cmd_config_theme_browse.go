@@ -119,58 +119,38 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			items[i] = list[i].item
 		}
 
-		preview := func(i, width int) string {
-			th, info := list[i].th, list[i].info
-			var lines []string
-			// Labels are muted and bold; values are quieter: muted, or for
-			// numbers, paths and URLs their own styles, quieted.
-			key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
-			quiet := func(st *colorz.Style) func(string) string {
-				return themebrowse.Quiet(pr, st)
-			}
-			value := quiet(pr.Muted)
-			label := func(l, v string) {
-				lines = append(lines, detailLabel(key, l)+v)
-			}
-			if th == nil {
-				// A broken theme: say what's wrong and how to fix it.
-				return brokenThemePane(pr, info, list[i].err, home, width)
-			}
-			if info.Builtin {
-				label("Source", value("built-in"))
-			} else {
-				// The path is wrapped, not cut: it's how to find the file.
-				var suffix string
-				if info.Shadows {
-					suffix = " (replaces the built-in)"
-				}
-				lines = append(lines, detailPath(key, "Source", tildePath(home, info.Path),
-					quiet(pr.Location), suffix, value, width)...)
-			}
+		details := func(i, width int) ([]string, *theme.Palette) {
+			env := browseEnv{ru: ru, o: o, pr: pr, home: home, termBg: termBg}
+			return env.details(list[i].info, list[i].th, width)
+		}
 
-			_, bg, depth := themeTerminal(ru, o, th, nil)
-			palette := theme.NewPalette(th, bg, depth)
-			shownMin, _ := theme.RequirementsFor(th, bg)
-			info.ShownMinDepth = shownMin.String()
-			label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
-			kind, note := info.ColorKind()
-			label("Colors", value(kind+" ("+note+")"))
-			if info.URL != "" {
-				// A link, so no underline, even if the location style has one:
-				// terminals underline links on hover.
-				url := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
-					colorz.AttrBold|colorz.AttrUnderline)(info.URL)
-				if !pr.IsMonochrome() {
-					url = colorz.Hyperlink(info.URL, url)
+		// The details are padded to the most lines any usable theme's details
+		// take at the pane's width, so that the examples below start on the
+		// same row whichever theme is highlighted.
+		mostDetails := map[int]int{}
+		detailsHeight := func(width int) int {
+			if n, ok := mostDetails[width]; ok {
+				return n
+			}
+			n := 0
+			for i := range list {
+				if list[i].th != nil {
+					lines, _ := details(i, width)
+					n = max(n, len(lines))
 				}
-				label("URL", url)
 			}
-			if bg != termBg {
-				lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
-					" colors: it has none for "+termBg.String()+" backgrounds."))
+			mostDetails[width] = n
+			return n
+		}
+
+		preview := func(i, width int) string {
+			if list[i].th == nil {
+				// A broken theme: say what's wrong and how to fix it.
+				return brokenThemePane(pr, list[i].info, list[i].err, home, width)
 			}
-			if fb := palette.Fallback(); fb != "" {
-				lines = append(lines, pr.Warning.Sprint(fb))
+			lines, palette := details(i, width)
+			for len(lines) < detailsHeight(width) {
+				lines = append(lines, "")
 			}
 			lines = append(lines, "", "", themebrowse.Subheading(pr, "EXAMPLES"), "")
 
@@ -246,6 +226,72 @@ func noUserThemes(pr *output.Printing) themebrowse.Item {
 		Description: "Add a theme of your own by saving a YAML file in sq's themes " +
 			"directory, then press " + r + " to see it here.",
 	}
+}
+
+// browseEnv is what the theme browser's previews need from the run: the
+// options, the styles for the browser's own text, the user's home dir (for
+// shortening paths), and the terminal's background.
+type browseEnv struct {
+	ru     *run.Run
+	o      options.Options
+	pr     *output.Printing
+	home   string
+	termBg theme.Background
+}
+
+// details returns the theme browser's detail lines for usable theme th,
+// described by info, for a pane width columns wide, and the theme resolved
+// for the terminal.
+func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([]string, *theme.Palette) {
+	ru, o, pr, home, termBg := e.ru, e.o, e.pr, e.home, e.termBg
+	// Labels are muted and bold; values are quieter: muted, or for numbers,
+	// paths and URLs their own styles, quieted.
+	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
+	quiet := func(st *colorz.Style) func(string) string {
+		return themebrowse.Quiet(pr, st)
+	}
+	value := quiet(pr.Muted)
+	var lines []string
+	label := func(l, v string) {
+		lines = append(lines, detailLabel(key, l)+v)
+	}
+	if info.Builtin {
+		label("Source", value("built-in"))
+	} else {
+		// The path is wrapped, not cut: it's how to find the file.
+		var suffix string
+		if info.Shadows {
+			suffix = " (replaces the built-in)"
+		}
+		lines = append(lines, detailPath(key, "Source", tildePath(home, info.Path),
+			quiet(pr.Location), suffix, value, width)...)
+	}
+
+	_, bg, depth := themeTerminal(ru, o, th, nil)
+	palette := theme.NewPalette(th, bg, depth)
+	shownMin, _ := theme.RequirementsFor(th, bg)
+	info.ShownMinDepth = shownMin.String()
+	label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
+	kind, note := info.ColorKind()
+	label("Colors", value(kind+" ("+note+")"))
+	if info.URL != "" {
+		// A link, so no underline, even if the location style has one:
+		// terminals underline links on hover.
+		url := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
+			colorz.AttrBold|colorz.AttrUnderline)(info.URL)
+		if !pr.IsMonochrome() {
+			url = colorz.Hyperlink(info.URL, url)
+		}
+		label("URL", url)
+	}
+	if bg != termBg {
+		lines = append(lines, pr.Warning.Sprint("Shown with its "+bg.String()+
+			" colors: it has none for "+termBg.String()+" backgrounds."))
+	}
+	if fb := palette.Fallback(); fb != "" {
+		lines = append(lines, pr.Warning.Sprint(fb))
+	}
+	return lines, palette
 }
 
 // detailIndent is the column at which the values of the theme browser's
