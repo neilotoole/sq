@@ -1627,6 +1627,12 @@ func TestPlaceholders_SentinelFormedByNeighbor(t *testing.T) {
 	require.Equal(t, "sqlserver://u:xxxxx@h?database="+digits+"${env:DB}", location.Redact(ms))
 	require.Equal(t, "postgres://u@h/"+digits+"${env:DB}", location.StripSecrets(mixed))
 
+	// The Databricks short form drops the warehouse ID as well as the
+	// password.
+	dbx := "databricks://token:${env:P}@dbc-1a2b3c4d-5e6f.cloud.databricks.com:443" +
+		"/sql/1.0/warehouses/${env:WH}?catalog=" + digits + "${env:CAT}"
+	require.Equal(t, "dbc-1a2b3c4d-5e6f/"+digits+"${env:CAT}", location.Short(dbx))
+
 	// The digits can also be formed by a percent-escape that decodes to
 	// a digit ("%39" is "9").
 	escaped := "postgres://u:${env:P}@h/%39999" + digits[4:] + "${env:DB}"
