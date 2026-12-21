@@ -162,14 +162,23 @@ func (fs *Files) ingestedDownloadChecksum(ctx context.Context, src *source.Sourc
 	reads := fs.downloadReads[src.Handle]
 	delete(fs.downloadReads, src.Handle)
 
+	// A download error that a reader has already received fails the ingest,
+	// whatever else the record holds.
+	for _, read := range reads {
+		if read.stream != nil {
+			if err = downloadStreamErr(read.stream); err != nil {
+				return "", false, err
+			}
+		}
+	}
+
 	for _, read := range reads {
 		path, readSum := read.path, read.sum
 		if read.stream != nil {
 			if _, ok = downloader.CacheFileOf(read.stream); !ok {
 				// The stream doesn't write its download to disk, so there's
-				// no need to wait for it. But a download error that a reader
-				// has already received still fails the ingest.
-				return "", false, downloadStreamErr(read.stream)
+				// no need to wait for it.
+				return "", false, nil
 			}
 			if err = awaitDownloadStream(ctx, read.stream); err != nil {
 				return "", false, err

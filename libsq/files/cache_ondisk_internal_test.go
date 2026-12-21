@@ -651,6 +651,10 @@ func TestFilesize_downloadNotCached(t *testing.T) {
 	require.NoFileExists(t, dlFile)
 }
 
+// errReadsDownload is the download error of a failed stream in
+// TestWriteIngestChecksum_downloadReads.
+var errReadsDownload = errors.New("download failed")
+
 // TestWriteIngestChecksum_downloadReads verifies that the ingest cache
 // checksum of a remote source is that of the download its readers read, and
 // that it isn't written unless they read a single download, in src's
@@ -659,8 +663,9 @@ func TestWriteIngestChecksum_downloadReads(t *testing.T) {
 	testCases := []struct {
 		name string
 		// reads returns the downloads read, given src's download file.
-		reads func(dlFile string) []downloadRead
-		want  checksum.Checksum
+		reads   func(dlFile string) []downloadRead
+		want    checksum.Checksum
+		wantErr error
 	}{
 		{
 			name:  "none",
@@ -698,6 +703,17 @@ func TestWriteIngestChecksum_downloadReads(t *testing.T) {
 				return []downloadRead{{stream: newFilledStream(t, streamBody)}}
 			},
 		},
+		{
+			name: "other_file_then_failed_stream",
+			reads: func(dlFile string) []downloadRead {
+				stream := streamcache.New(iotest.ErrReader(errReadsDownload))
+				r := stream.NewReader(context.Background())
+				_, _ = io.ReadAll(r)
+				require.NoError(t, r.Close())
+				return []downloadRead{{path: dlFile + ".other", sum: "aaaa"}, {stream: stream}}
+			},
+			wantErr: errReadsDownload,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -709,7 +725,12 @@ func TestWriteIngestChecksum_downloadReads(t *testing.T) {
 			require.NoError(t, os.Remove(checksums))
 
 			fs.downloadReads[src.Handle] = tc.reads(dlFile)
-			require.NoError(t, fs.WriteIngestChecksum(ctx, src, nil))
+			err = fs.WriteIngestChecksum(ctx, src, nil)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
 			require.Empty(t, fs.downloadReads[src.Handle], "the record is consumed")
 
 			if tc.want == "" {
@@ -738,12 +759,17 @@ func TestWriteIngestChecksum_uncachedStream(t *testing.T) {
 		wantErr error
 	}{
 		{
-			name: "unfinished",
+			name: "read_partway",
 			stream: func(t *testing.T) *streamcache.Stream {
 				t.Helper()
 				pr, pw := io.Pipe()
 				t.Cleanup(func() { _ = pw.Close() })
-				return streamcache.New(pr)
+				stream := streamcache.New(io.MultiReader(strings.NewReader("a,b\n"), pr))
+				r := stream.NewReader(context.Background())
+				_, err := io.ReadFull(r, make([]byte, 4))
+				require.NoError(t, err)
+				require.NoError(t, r.Close())
+				return stream
 			},
 		},
 		{
