@@ -138,10 +138,8 @@ func hasXLSXEntry(buf []byte) bool {
 	return false
 }
 
-// detectHeaderRow reports whether the first sample row of sheet is a
-// header row. It compares the column kinds of all the sample rows with the
-// column kinds of the sample rows after the first, with each kind mapped by
-// driver.HeaderDetectKind, as the CSV driver does.
+// detectHeaderRow reports whether removing the first row from the sample
+// changes the detected column kinds.
 func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err error) {
 	if len(sheet.sampleRows) < 2 {
 		// If zero records, obviously no header row.
@@ -150,34 +148,21 @@ func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err er
 		return false, nil
 	}
 
-	kinds1, _, _, err := detectSheetColumnKinds(sheet, 0)
+	all, err := driver.DetectHeaderKinds(sheet.sampleRows)
 	if err != nil {
 		return false, err
 	}
-	kinds2, _, _, err := detectSheetColumnKinds(sheet, 1)
+	rest, err := driver.DetectHeaderKinds(sheet.sampleRows[1:])
 	if err != nil {
 		return false, err
 	}
-	for i := range kinds1 {
-		kinds1[i] = driver.HeaderDetectKind(kinds1[i])
-	}
-	for i := range kinds2 {
-		kinds2[i] = driver.HeaderDetectKind(kinds2[i])
-	}
-
-	if len(kinds1) == len(kinds2) {
-		return !slices.Equal(kinds1, kinds2), nil
+	if len(all) != len(rest) {
+		lg.FromContext(ctx).Warn("Excel sheet has ragged edges", laSheet, sheet.name)
+		length := min(len(all), len(rest))
+		all, rest = all[:length], rest[:length]
 	}
 
-	// The rows differ in length (ragged edges). Unfortunately this does
-	// happen in the real world, so we must deal with it.
-	lg.FromContext(ctx).Warn("Excel sheet has ragged edges", laSheet, sheet.name)
-
-	length := min(len(kinds1), len(kinds2))
-	kinds1 = kinds1[:length]
-	kinds2 = kinds2[:length]
-
-	return !slices.Equal(kinds1, kinds2), nil
+	return !slices.Equal(all, rest), nil
 }
 
 // detectSheetColumnKinds calculates the lowest-common-denominator kind

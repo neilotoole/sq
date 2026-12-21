@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -472,6 +473,59 @@ func TestDetectHeaderRow(t *testing.T) {
 	}
 }
 
+// TestIngestNumericHeader checks automatic header detection for numeric
+// values, including those that need text storage (gh1486).
+func TestIngestNumericHeader(t *testing.T) {
+	withNames := func(first, second, third string) [][]string {
+		return [][]string{{first, "Alice"}, {second, "Bob"}, {third, "Carol"}}
+	}
+	numbers := withNames("9007199254740993", "1e3", "1e3")
+	withHeader := slices.Concat([][]string{{"amount", "name"}}, numbers)
+
+	// The Decimal check overflows for n alone, but "1e3" rules out
+	// Decimal before n is sampled, so it parses as a finite Float.
+	n := "17976931348623158079" + strings.Repeat("0", 289)
+	for _, tc := range []struct {
+		name string
+		rows [][]string
+		want [][]string // Defaults to all input rows with generated column names.
+	}{
+		{"no_header", numbers, nil},
+		{"header", withHeader, withHeader},
+		{"overflow_exponent", withNames("1e309", "", ""), nil},
+		{"overflow_integer", withNames(strings.Repeat("9", 309), "", ""), nil},
+		{"rounding", withNames("9007199254740993", "1e3", n), nil},
+		{"blank_then_int", [][]string{{"Alice", ""}, {"Bob", "2"}, {"Carol", "3"}}, nil},
+		{"rounding_reordered", withNames("9007199254740993", n, "1e3"), nil},
+		{
+			"int_then_bool",
+			withNames("1", "yes", "no"),
+			[][]string{{"A", "B"}, {"true", "Alice"}, {"true", "Bob"}, {"false", "Carol"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const sheet = "Sheet1"
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			for i, row := range tc.rows {
+				require.NoError(t, xf.SetSheetRow(sheet, fmt.Sprintf("A%d", i+1), &row))
+			}
+			fp := filepath.Join(tu.TempDir(t), "numbers.xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			require.NoError(t, tr.Exec("add", fp))
+			tr = testrun.New(t.Context(), t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", "."+sheet))
+			want := tc.want
+			if want == nil {
+				want = slices.Concat([][]string{{"A", "B"}}, tc.rows)
+			}
+			require.Equal(t, want, tr.BindCSV())
+		})
+	}
+}
+
 var datetimeFormats = map[string]string{
 	"RFC3339":              time.RFC3339,
 	"RFC3339Z":             timez.RFC3339Z,
@@ -709,6 +763,13 @@ func TestIngestLateValue(t *testing.T) {
 		{"int_then_decimal", []any{"a"}, [][]any{{1}, {2}, {1.5}}, []kind.Kind{kind.Decimal}, nil},
 		{"int_then_text", []any{"a"}, [][]any{{1}, {2}, {"abc"}}, []kind.Kind{kind.Text}, nil},
 		{
+			"widen_before_insert",
+			[]any{"a", "b"},
+			[][]any{{1, "2025-01-01"}, {"word", "007"}, {"0002", "1e5"}},
+			[]kind.Kind{kind.Text, kind.Text},
+			nil,
+		},
+		{
 			"leading_zero_then_text",
 			[]any{"a"},
 			[][]any{{"0001"}, {"foo"}},
@@ -727,6 +788,13 @@ func TestIngestLateValue(t *testing.T) {
 			nil,
 		},
 		{"blank_then_int", []any{"a", "b"}, [][]any{{nil, 1}, {42, 2}}, []kind.Kind{kind.Int, kind.Int}, nil},
+		{
+			"blank_then_date",
+			[]any{"a", "b"},
+			[][]any{{nil, 1}, {"02 Jan 2025", 2}, {"03 Jan 2025", 3}},
+			[]kind.Kind{kind.Date, kind.Int},
+			nil,
+		},
 		{"int_fits", []any{"a"}, [][]any{{1}, {2}, {3}}, []kind.Kind{kind.Int}, nil},
 	}
 
