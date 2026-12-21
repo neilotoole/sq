@@ -135,7 +135,7 @@ and `diff.deletion`. `sq config theme show -v` lists every element, with its cur
 
 While you edit, `sq config theme browse` previews your theme: press `r` to read the theme files
 again. Until you have a theme of your own, the browser lists `none yet` under `user`; highlight it
-to see where theme files go.
+and press `c` to create `personal.yml` in the `themes` directory, starting from the theme you use.
 
 For the file format, every element, and how `sq` decides which style applies, see
 [Themes](https://github.com/neilotoole/sq/blob/master/docs/THEMES.md) in `sq`'s developer docs.

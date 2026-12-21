@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -868,4 +869,61 @@ func TestModel_helpChoose(t *testing.T) {
 	require.Contains(t, help(), "↑/↓ up/down   q quit")
 	send(m, "g")
 	require.Contains(t, help(), "enter use theme")
+}
+
+// TestModel_create checks the c key: on the placeholder for no user
+// themes, it creates a theme, reloads, highlights the new theme and shows
+// the notice; elsewhere it does nothing, and it's in the help line only on
+// the placeholder. A failure is shown as an error.
+func TestModel_create(t *testing.T) {
+	cfg, _ := testConfig(t)
+	builtins := cfg.Items[:3]
+	cfg.Items = builtins
+	cfg.NoUserThemes = Item{Name: "none yet", Title: "Your own themes"}
+	cfg.NoUserThemesBody = func(int) string { return "" }
+	var created bool
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+		items := slices.Clone(builtins)
+		if created {
+			items = append(items, Item{Name: "personal", User: true})
+		}
+		return items, cfg.Preview, nil
+	}
+	var createErr error
+	calls := 0
+	cfg.Create = func() (string, string, error) {
+		calls++
+		if createErr != nil {
+			return "", "", createErr
+		}
+		created = true
+		return "personal", "Created ~/.config/sq/themes/personal.yml", nil
+	}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	help := func() string {
+		lines := strings.Split(m.content(), "\n")
+		return lines[len(lines)-1]
+	}
+
+	// On a built-in theme, c does nothing and isn't offered.
+	require.NotContains(t, help(), "create theme")
+	send(m, "c")
+	require.Equal(t, 0, calls)
+
+	send(m, "G")
+	require.Contains(t, help(), "c create theme")
+	createErr = errors.New("permission denied")
+	send(m, "c")
+	require.Equal(t, 1, calls)
+	require.Contains(t, help(), "create theme: permission denied")
+	require.True(t, m.cfg.Items[m.cursor].placeholder, "a failure leaves the cursor where it was")
+
+	createErr = nil
+	send(m, "c")
+	require.Equal(t, 2, calls)
+	require.Equal(t, "personal", m.cfg.Items[m.cursor].Name, "the new theme is highlighted")
+	require.Contains(t, help(), "Created ~/.config/sq/themes/personal.yml")
+	require.NotContains(t, leftRows(m.content()), "none yet")
+	require.NotContains(t, help(), "create theme")
 }

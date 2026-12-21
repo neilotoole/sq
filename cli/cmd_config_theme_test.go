@@ -392,7 +392,7 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 			require.True(t, ok)
 			dir = strings.Join(strings.Fields(dir), "")
 			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"+string(filepath.Separator)), dir)
-			require.Contains(t, body, "For example, save this as personal.yml in the theme dir:")
+			require.Contains(t, body, "Press c to create personal.yml in the theme dir:")
 			// The example extends the theme in use, here from --theme.
 			require.Contains(t, body, "\n  extends: default\n")
 		})
@@ -634,4 +634,38 @@ func TestCmdConfigThemeShow_printable(t *testing.T) {
 	require.Contains(t, out, "https://example.com/·]52;c;aGk=·")
 	require.NotContains(t, out, "\a")
 	require.NotContains(t, tr.Out.String(), "]52;c;aGk=\a")
+}
+
+// TestCmdConfigThemeBrowse_create checks the browser's c key end to end:
+// Create writes personal.yml to the config's themes dir, and the themes
+// read again then list it.
+func TestCmdConfigThemeBrowse_create(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			require.NotNil(t, cfg.Create)
+			name, notice, err := cfg.Create()
+			require.NoError(t, err)
+			require.Equal(t, "personal", name)
+			require.Contains(t, notice, "personal.yml: edit it, then press r")
+			items, _, err := cfg.Reload()
+			require.NoError(t, err)
+			var found bool
+			for _, it := range items {
+				found = found || (it.Name == "personal" && it.User && it.Unusable == "")
+			}
+			require.True(t, found, "personal is listed as a usable user theme")
+			return "", nil
+		})
+	defer restore()
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+	require.True(t, ok)
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(store.Path), "themes", "personal.yml"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "extends: default\n")
 }

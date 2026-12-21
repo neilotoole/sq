@@ -92,6 +92,12 @@ type Config struct {
 	// a new Preview, for the r key.
 	Reload func() ([]Item, func(i, width int) string, error)
 
+	// Create, if non-nil, creates a user theme, for the c key while
+	// NoUserThemes is highlighted. It returns the new theme's name and a
+	// notice saying what it did. The browser then reloads the themes, which
+	// needs Reload, and highlights the new theme.
+	Create func() (name, notice string, err error)
+
 	// Items are the themes to list.
 	Items []Item
 }
@@ -125,6 +131,7 @@ type keyMap struct {
 	Top    key.Binding
 	Bottom key.Binding
 	Choose key.Binding
+	Create key.Binding
 	Reload key.Binding
 	Quit   key.Binding
 }
@@ -136,6 +143,7 @@ func defaultKeys() keyMap {
 		Top:    key.NewBinding(key.WithKeys("g", "home"), key.WithHelp("g", "top")),
 		Bottom: key.NewBinding(key.WithKeys("G", "end"), key.WithHelp("G", "bottom")),
 		Choose: key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "use theme")),
+		Create: key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "create theme")),
 		Reload: key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "reload themes")),
 		Quit:   key.NewBinding(key.WithKeys("q", "esc", "ctrl+c"), key.WithHelp("q", "quit")),
 	}
@@ -196,7 +204,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		n := len(m.cfg.Items)
 		switch {
 		case key.Matches(msg, m.keys.Reload) && m.cfg.Reload != nil:
-			m.reload()
+			m.reload("")
+		case key.Matches(msg, m.keys.Create) && m.canCreate():
+			m.create()
 		case key.Matches(msg, m.keys.Quit):
 			return m, tea.Quit
 		case key.Matches(msg, m.keys.Up):
@@ -237,16 +247,30 @@ func (m *model) withPlaceholder(items []Item) []Item {
 	return append(slices.Clone(items), ph)
 }
 
-// reload reads the themes again, keeping the cursor on the same theme if
-// it's still there.
-func (m *model) reload() {
+// create creates a user theme with Config.Create, reloads the themes, and
+// highlights the new theme. The notice says what was created, or what went
+// wrong.
+func (m *model) create() {
+	name, notice, err := m.cfg.Create()
+	if err != nil {
+		m.notice = m.cfg.Pr.Error.Sprint("create theme: " + err.Error())
+		return
+	}
+	if m.reload(name) {
+		m.notice = m.cfg.Pr.Muted.Sprint(notice)
+	}
+}
+
+// reload reads the themes again, putting the cursor on theme name, or if
+// that's empty, keeping it on the same theme if it's still there. It
+// returns false if the themes couldn't be read, which the notice says.
+func (m *model) reload(name string) bool {
 	items, preview, err := m.cfg.Reload()
 	if err != nil {
 		m.notice = m.cfg.Pr.Error.Sprint("reload: " + err.Error())
-		return
+		return false
 	}
-	var name string
-	if m.cursor < len(m.cfg.Items) {
+	if name == "" && m.cursor < len(m.cfg.Items) {
 		name = m.cfg.Items[m.cursor].Name
 	}
 	m.cfg.Items, m.cfg.Preview = m.withPlaceholder(items), preview
@@ -260,6 +284,7 @@ func (m *model) reload() {
 		}
 	}
 	m.notice = m.cfg.Pr.Muted.Sprint("reloaded")
+	return true
 }
 
 // View implements tea.Model.
@@ -592,6 +617,13 @@ func (m *model) previewView(width, height int) []string {
 
 // helpLine returns the key help: each key in the normal text color, and
 // what it does, muted.
+// canCreate returns true if the c key creates a theme: the placeholder for
+// no user themes is highlighted, and Config has Create and Reload.
+func (m *model) canCreate() bool {
+	return m.cfg.Create != nil && m.cfg.Reload != nil &&
+		m.cursor >= 0 && m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].placeholder
+}
+
 // canChoose returns true if the highlighted item can be chosen with enter:
 // it's a usable theme, not a broken one or the placeholder for no user
 // themes.
@@ -608,12 +640,15 @@ func (m *model) helpLine() string {
 	var sb strings.Builder
 	sb.WriteString(" ")
 	// Up and down share one entry; j, k, g and G also work, and are
-	// described in the command's help. Enter is listed only if it does
-	// something for the highlighted item.
+	// described in the command's help. Enter and c are listed only if they
+	// do something for the highlighted item.
 	move := key.NewBinding(key.WithHelp("↑/↓", "up/down"))
 	bindings := []key.Binding{move}
 	if m.canChoose() {
 		bindings = append(bindings, m.keys.Choose)
+	}
+	if m.canCreate() {
+		bindings = append(bindings, m.keys.Create)
 	}
 	if m.cfg.Reload != nil {
 		bindings = append(bindings, m.keys.Reload)

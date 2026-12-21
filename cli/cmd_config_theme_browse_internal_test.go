@@ -64,7 +64,7 @@ func TestNoUserThemes(t *testing.T) {
 		plain := ansi.Strip(body)
 		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes/\n",
 			"the guide is above the theme dir")
-		require.Contains(t, plain, "\nFor example, save this as personal.yml in the theme dir:\n")
+		require.Contains(t, plain, "\nPress c to create personal.yml in the theme dir:\n")
 		// The whole example is shown, indented, extending the theme in use.
 		require.Contains(t, plain, "\n  extends: gruvbox\n")
 		for _, line := range strings.Split(strings.TrimRight(ownThemeExample("gruvbox"), "\n"), "\n") {
@@ -75,11 +75,13 @@ func TestNoUserThemes(t *testing.T) {
 		for _, line := range strings.Split(plain, "\n") {
 			require.LessOrEqual(t, ansi.StringWidth(line), 56, "line %q", line)
 		}
-		require.Contains(t, ansi.Strip(item.Description), "press r to see it here")
+		require.Contains(t, ansi.Strip(item.Description), "press r to see your changes here")
 
 		if color {
 			bold := colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("r")
 			require.Contains(t, item.Description, bold)
+			require.Contains(t, body, colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("c"),
+				"the c key is bold, as in the help line")
 			require.Contains(t, body, pr.Key.Sprint("title"), "the example's keys are styled as keys")
 			require.Contains(t, body, themebrowse.Quiet(pr, pr.Location)("personal.yml"),
 				"the file name is styled like the theme dir")
@@ -100,7 +102,7 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	const width = 42 // The pane at 60 columns.
 	body := noUserThemesBody(pr, "~/.config/sq/themes", "default", width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
-	require.Contains(t, body, "\nFor example, save this as personal.yml in\nthe theme dir:\n")
+	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
 	for _, line := range strings.Split(body, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 	}
@@ -498,4 +500,30 @@ func TestBrokenThemePane_files(t *testing.T) {
 		}
 		require.True(t, utf8.ValidString(got), name)
 	}
+}
+
+// TestCreateOwnTheme checks that the browser's c key writes the example,
+// extending the theme in use, to personal.yml, creating the themes dir if
+// need be, and never replaces a file.
+func TestCreateOwnTheme(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(tu.TempDir(t), "themes")
+	path, err := createOwnTheme(dir, "gruvbox")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, ownThemeExample("gruvbox"), string(data))
+
+	// The theme it writes loads, extending the theme in use.
+	th, err := theme.NewLoader(dir).Load("personal")
+	require.NoError(t, err)
+	require.Equal(t, "gruvbox", th.Chain()[1].Name)
+
+	require.NoError(t, os.WriteFile(path, []byte("title: Mine\n"), 0o600))
+	_, err = createOwnTheme(dir, "nord")
+	require.EqualError(t, err, "personal.yml already exists")
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "title: Mine\n", string(data), "the file isn't replaced")
 }

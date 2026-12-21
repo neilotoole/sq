@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"github.com/neilotoole/sq/cli/themebrowse"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -34,7 +36,8 @@ func newConfigThemeBrowseCmd() *cobra.Command {
 with the arrow keys (or j and k; g and G for the first and last theme).
 Press enter to use the highlighted theme, the same as "sq config theme set",
 or q to quit without changing anything. Press r to read the themes again,
-for example after editing a theme file.
+for example after editing a theme file. If you have no themes of your own,
+press c on "none yet" to create one, personal.yml, from the example shown.
 
 The preview uses the terminal's background and color depth. To see a
 theme's colors for the other background, use "sq config theme show THEME
@@ -180,14 +183,24 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		inUse = ru.Theme.Requested().Name()
 	}
 
-	chosen, err := browseRun(cmd.Context(), ru.Stdin, ru.Stdout,
-		themebrowse.Config{
-			Items: items, Preview: preview, Reload: load, Pr: pr, Status: status,
-			NoUserThemes: noUserThemes(pr),
-			NoUserThemesBody: func(width int) string {
-				return noUserThemesBody(pr, tildePath(home, themesDir(ru)), inUse, width)
-			},
-		})
+	cfg := themebrowse.Config{
+		Items: items, Preview: preview, Reload: load, Pr: pr, Status: status,
+		NoUserThemes: noUserThemes(pr),
+		NoUserThemesBody: func(width int) string {
+			return noUserThemesBody(pr, tildePath(home, themesDir(ru)), inUse, width)
+		},
+	}
+	if dir := themesDir(ru); dir != "" {
+		cfg.Create = func() (name, notice string, err error) {
+			path, err := createOwnTheme(dir, inUse)
+			if err != nil {
+				return "", "", err
+			}
+			return ownThemeName, "Created " + tildePath(home, path) + ": edit it, then press r", nil
+		}
+	}
+
+	chosen, err := browseRun(cmd.Context(), ru.Stdin, ru.Stdout, cfg)
 	if err != nil || chosen == "" {
 		return err
 	}
@@ -219,6 +232,33 @@ const (
 	ownThemeText = "https://sq.io/docs/config/themes"
 )
 
+// ownThemeName is the name of the theme the browser's c key creates, from
+// ownThemeExample.
+const ownThemeName = "personal"
+
+// createOwnTheme creates the user theme ownThemeName in dir, the user
+// themes dir, creating dir if need be, from ownThemeExample extending
+// theme extends. It returns the file's path. It doesn't replace a file
+// that exists.
+func createOwnTheme(dir, extends string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", errz.Err(err)
+	}
+	path := filepath.Join(dir, ownThemeName+theme.Ext)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, ioz.RWPerms)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return "", errz.Errorf("%s already exists", filepath.Base(path))
+		}
+		return "", errz.Err(err)
+	}
+	if _, err = f.WriteString(ownThemeExample(extends)); err != nil {
+		_ = f.Close()
+		return "", errz.Err(err)
+	}
+	return path, errz.Err(f.Close())
+}
+
 // ownThemeExample returns the example theme shown in the browser when
 // there are no user themes: sq.io's example, but extending theme extends,
 // the theme in use, since a first theme of your own most likely changes
@@ -236,8 +276,8 @@ func noUserThemes(pr *output.Printing) themebrowse.Item {
 	return themebrowse.Item{
 		Name:  "none yet",
 		Title: "Your own themes",
-		Description: "Add a theme of your own by saving a YAML file in sq's themes " +
-			"directory, then press " + r + " to see it here.",
+		Description: "A theme of your own is a YAML file in sq's themes directory. " +
+			"Edit it, then press " + r + " to see your changes here.",
 	}
 }
 
@@ -601,17 +641,23 @@ func noUserThemesBody(pr *output.Printing, dir, extends string, width int) strin
 		"",
 		"",
 	)
-	// The theme dir is above, so the file name is enough. It's styled like
-	// the dir, as a path.
-	const file = "personal.yml"
-	for _, l := range strings.Split(ansi.Wrap("For example, save this as "+file+" in the theme dir:",
+	// The c key saves the example. The theme dir is above, so the file
+	// name is enough. The key is bold, as in the help line, and the file is
+	// styled like the dir, as a path.
+	const press = "Press c "
+	file := ownThemeName + theme.Ext
+	for _, l := range strings.Split(ansi.Wrap(press+"to create "+file+" in the theme dir:",
 		width, ""), "\n") {
+		var lead string
+		if rest, ok := strings.CutPrefix(l, press); ok {
+			lead, l = key("Press ")+boldKey(pr, "c")+key(" "), rest
+		}
 		before, after, ok := strings.Cut(l, file)
 		if !ok {
-			lines = append(lines, key(l))
+			lines = append(lines, lead+key(l))
 			continue
 		}
-		lines = append(lines, key(before)+quiet(pr.Location)(file)+key(after))
+		lines = append(lines, lead+key(before)+quiet(pr.Location)(file)+key(after))
 	}
 	lines = append(lines, "")
 	example := string(yamlw.Colorize(pr, []byte(ownThemeExample(extends))))
