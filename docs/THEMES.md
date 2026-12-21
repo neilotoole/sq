@@ -19,7 +19,7 @@ letters, digits and hyphens. A theme with the same name as a built-in theme take
 `default` is reserved.
 
 A theme without `extends` builds on `default`, so it only needs the elements it changes. To build
-on another theme, name it. This theme, `~/.config/sq/themes/mine.yml`, builds on `nord`:
+on another theme, name it. This theme, `~/.config/sq/themes/personal.yml`, builds on `nord`:
 
 ```yaml
 description: Bold underlined headers, italic nulls.
@@ -33,10 +33,10 @@ dark:
 ```
 
 ```shell
-$ sq config theme show mine
-Theme:        mine
+$ sq config theme show personal
+Theme:        personal
 Description:  Bold underlined headers, italic nulls.
-Source:       /home/alice/.config/sq/themes/mine.yml
+Source:       /home/alice/.config/sq/themes/personal.yml
 Extends:      nord → default
 Dark/light:   colors for dark backgrounds only
 Colors:       exact (needs 256 colors)

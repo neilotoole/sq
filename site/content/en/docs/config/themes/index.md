@@ -111,27 +111,31 @@ Themes only change colors. Whether output is colored at all is unchanged: see
 
 ## Customizing a theme
 
-To change one thing, write a theme that sets only that. A theme is a YAML file, `<name>.yml`, in
-the `themes` directory of your [config dir](/docs/config#location). This theme,
-`~/.config/sq/themes/mine.yml`, is `default` with magenta headers:
+A theme of your own can change as much or as little as you like, and start from any theme. A
+theme is a YAML file, `<name>.yml`, in the `themes` directory of your
+[config dir](/docs/config#location). This one, `~/.config/sq/themes/personal.yml`, starts from
+`solarized` and makes table headers magenta:
 
 ```yaml
-title: Mine
+title: Personal
+extends: solarized
 styles:
   header: { fg: magenta, attrs: [bold] }
 ```
 
 ```shell
-$ sq config theme set mine
+$ sq config theme set personal
 ```
 
-Everything the theme doesn't set comes from `default`. To start from another theme instead, name
-it: `extends: nord`.
+`extends` names the theme to start from, and anything your theme doesn't set comes from it.
+Without `extends`, a theme starts from `default`.
 
 The elements most often changed are `header`, `key`, `string`, `number`, `null`, `diff.insertion`
-and `diff.deletion`. `sq config theme show -v` lists them all. In `sq config theme browse`, press
-`r` to read the theme files again and see your changes. Until you have a theme of your own, the
-browser lists `none yet` under `user`; highlight it to see where theme files go.
+and `diff.deletion`. `sq config theme show -v` lists every element, with its current style.
+
+While you edit, `sq config theme browse` previews your theme: press `r` to read the theme files
+again. Until you have a theme of your own, the browser lists `none yet` under `user`; highlight it
+to see where theme files go.
 
 For the file format, every element, and how `sq` decides which style applies, see
 [Themes](https://github.com/neilotoole/sq/blob/master/docs/THEMES.md) in `sq`'s developer docs.
