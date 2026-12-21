@@ -115,28 +115,36 @@ To write into a new local database, add an empty SQLite file first:
 
 ## JSON output and schemas
 
-For programmatic use, prefer `-j` and `--error.format json`. Errors then go to stderr as
-`{"error": "..."}` with a non-zero exit status, and stdout carries only the result. Query results
-(`sq '...' -j`, `sq sql ... -j`) are an array of row objects keyed by column name.
+For programmatic use, prefer `-j`, and put `--error.format json` right after `sq`:
+`sq --error.format json inspect @h`. A failing command exits non-zero and writes an object with an
+`error` field to stderr. A flag error before `--error.format json` is still plain text, so check the
+exit status before you parse stderr. If `FORCE_COLOR` is set, add `-M` to keep color codes out of
+the JSON.
 
-From v0.57.0, the JSON output of these commands has a JSON Schema: `inspect`, `ls`, `src`, `add`,
-`mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`, `config location` and
-`help`. Replace `-j` with `--jsonschema` to print the schema without running the command. It reads
-no config and makes no connection, and the source doesn't have to exist, so you can learn the shape
-of the output before you write a `jq` filter:
+Query results with `-j` are an array of row objects keyed by column name. `--insert` and
+statements run with `sq sql` print an object with `target` and `rows_affected` instead.
+
+From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
+`ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,
+`config location` and `help`. Queries and `sq sql` have none. Put `--jsonschema` after the full
+command, in place of `-j`, to print the schema without running the command. It reads no config and
+makes no connection, and the source doesn't have to exist, so you can learn the shape of the output
+before you write a `jq` filter:
 
 ```shell
-sq inspect @sakila.actor --jsonschema | jq '.required'     # ["columns","name","row_count"]
 sq inspect @sakila.actor --jsonschema | jq '.examples[0]'  # sample output
+sq inspect @sakila.actor --jsonschema | jq '.required'     # ["columns","name","row_count"]
 sq inspect @sakila --overview --jsonschema                 # arguments and flags pick the schema
-sq help inspect --json | jq '.commands.inspect.modes'      # each schema and its selecting flag
+sq help inspect --json | jq '.commands.inspect.modes'      # each schema and what selects it
 sq jsonschema error                                        # schema for --error.format json
 ```
 
-A field not listed in `required` can be absent. `sq help <command> --json` describes a command's
-arguments, flags and examples; name the command, because `sq help --json` alone is about 500 KB.
-An older `sq` fails with `unknown flag: --jsonschema`. See
-[JSON Schema](https://sq.io/docs/jsonschema/).
+`required` lists the fields that are always present in the object it describes; other fields can
+be absent. Array items and nested objects are described under `$defs`, each with its own
+`required`. `sq src -j` prints `null` when no source is active. `sq help <command> --json`
+describes a command's arguments, flags and examples; name the command, because `sq help --json`
+alone is about 500 KB. An older `sq` rejects `--jsonschema` and `help --json` as unknown flags;
+use `sq <command> --help` instead. See [JSON Schema](https://sq.io/docs/jsonschema/).
 
 ## Piping data in
 
