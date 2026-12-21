@@ -86,15 +86,24 @@ func TestDetailPath(t *testing.T) {
 	plain := func(s string) string { return s }
 	const path = "/tmp/sq-theme-walkthrough/themes/broken-example.yml"
 
-	got := detailPath(plain, "Source", path, plain, "", 47)
+	got := detailPath(plain, "Source", path, plain, "", nil, 47)
 	require.Equal(t, []string{
 		"Source:      /tmp/sq-theme-walkthrough/themes/",
 		"             broken-example.yml",
 	}, got)
 
-	got = detailPath(plain, "Source", path, plain, " (replaces the built-in)", 47)
-	require.Equal(t, "             (replaces the built-in)", got[len(got)-1])
+	// A suffix that doesn't fit goes on its own line, without its leading
+	// space, even when styled.
+	styled := func(s string) string { return "<" + s + ">" }
+	got = detailPath(plain, "Source", path, plain, " (replaces the built-in)", styled, 47)
+	require.Equal(t, "             <(replaces the built-in)>", got[len(got)-1])
 
-	got = detailPath(plain, "Source", "~/.config/sq/themes/nord.yml", plain, " (replaces the built-in)", 80)
+	got = detailPath(plain, "Source", "~/.config/sq/themes/nord.yml", plain, " (replaces the built-in)", plain, 80)
 	require.Equal(t, []string{"Source:      ~/.config/sq/themes/nord.yml (replaces the built-in)"}, got)
+
+	// Too narrow for the path beside the label: it goes below, in full.
+	got = detailPath(plain, "Source", "/tmp/themes/x.yml", plain, "", nil, 18)
+	require.Equal(t, []string{"Source:", "/tmp/themes/x.yml"}, got)
+	got = detailPath(plain, "Source", "/tmp/themes/x.yml", plain, "", nil, 10)
+	require.Equal(t, []string{"Source:", "/tmp/", "themes/", "x.yml"}, got)
 }

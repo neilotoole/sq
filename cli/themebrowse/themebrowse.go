@@ -35,8 +35,9 @@ type Item struct {
 	Description string
 
 	// Unusable, if non-empty, is a short word for why the theme can't be
-	// used, such as "broken", shown next to it in the list. The theme can't
-	// be chosen, and its preview shows Problem instead of examples.
+	// used, such as "broken". The theme is listed muted and struck through,
+	// can't be chosen, and its preview shows Problem (or if that's empty,
+	// Unusable) instead of examples.
 	Unusable string
 
 	// Problem is the full reason an Unusable theme can't be used, such as
@@ -72,7 +73,7 @@ type Config struct {
 	// body the description, or for an Unusable theme its Problem. width is
 	// the pane's width, for wrapping long values such as paths (see
 	// WrapPath); other lines wider than the pane are cut. Preview is called
-	// at most once per item and width.
+	// once per item until the pane's width changes.
 	Preview func(i, width int) string
 
 	// NoUserThemes, if its Name is set, is listed under the "user"

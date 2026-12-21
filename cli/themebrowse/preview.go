@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -211,6 +212,12 @@ func WrapPath(path string, width int) []string {
 				lines, line = append(lines, line), ""
 			}
 			head := ansi.Truncate(seg, width, "")
+			if head == "" {
+				// A character wider than width: take it anyway, so the
+				// loop always makes progress.
+				_, size := utf8.DecodeRuneInString(seg)
+				head = seg[:size]
+			}
 			lines, seg = append(lines, head), seg[len(head):]
 		}
 		if ansi.StringWidth(line+seg) > width {

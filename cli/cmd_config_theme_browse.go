@@ -136,10 +136,10 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 				// such as a broken theme's.
 				var suffix string
 				if info.Shadows {
-					suffix = value(" (replaces the built-in)")
+					suffix = " (replaces the built-in)"
 				}
 				lines = append(lines, detailPath(key, "Source", tildePath(home, info.Path),
-					quiet(pr.Location), suffix, width)...)
+					quiet(pr.Location), suffix, value, width)...)
 			}
 			if th == nil {
 				// A broken theme: the browser shows the problem above this.
@@ -261,25 +261,32 @@ func detailLabel(key func(string) string, label string) string {
 
 // detailPath returns the detail lines for path, labeled with label styled
 // by key: the path, styled by style, is wrapped to fit width so that it's
-// shown in full, with suffix, if any, after it.
+// shown in full, followed by suffix, if any, styled by suffixStyle. If the
+// pane is too narrow for the path beside the label, the path goes on the
+// lines below it.
 func detailPath(key func(string) string, label, path string, style func(string) string,
-	suffix string, width int,
+	suffix string, suffixStyle func(string) string, width int,
 ) []string {
-	pieces := themebrowse.WrapPath(path, width-detailIndent)
-	lines := make([]string, 0, len(pieces)+1)
+	const minPathWidth = 8
+	indent, lead := detailIndent, detailLabel(key, label)
+	var lines []string
+	if width-detailIndent < minPathWidth {
+		lines = append(lines, strings.TrimRight(lead, " "))
+		indent, lead = 0, ""
+	}
+	pieces := themebrowse.WrapPath(path, width-indent)
 	for i, p := range pieces {
-		lead := strings.Repeat(" ", detailIndent)
-		if i == 0 {
-			lead = detailLabel(key, label)
+		if i > 0 || lead == "" {
+			lead = strings.Repeat(" ", indent)
 		}
 		lines = append(lines, lead+style(p))
 	}
 	if suffix != "" {
 		last := len(lines) - 1
-		if detailIndent+ansi.StringWidth(pieces[last])+ansi.StringWidth(suffix) <= width {
-			lines[last] += suffix
+		if indent+ansi.StringWidth(pieces[len(pieces)-1])+ansi.StringWidth(suffix) <= width {
+			lines[last] += suffixStyle(suffix)
 		} else {
-			lines = append(lines, strings.Repeat(" ", detailIndent)+strings.TrimPrefix(suffix, " "))
+			lines = append(lines, strings.Repeat(" ", indent)+suffixStyle(strings.TrimPrefix(suffix, " ")))
 		}
 	}
 	return lines
@@ -297,7 +304,7 @@ func noUserThemesBody(pr *output.Printing, dir string, width int) string {
 		link = colorz.Hyperlink(ownThemeURL, link)
 	}
 
-	lines := detailPath(key, "Directory", dir, quiet(pr.Location), "", width)
+	lines := detailPath(key, "Directory", dir, quiet(pr.Location), "", nil, width)
 	lines = append(lines,
 		detailLabel(key, "How to")+link,
 		"",

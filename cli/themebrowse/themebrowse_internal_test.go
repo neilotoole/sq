@@ -785,6 +785,9 @@ func TestWrapPath(t *testing.T) {
 		{"/a/bbbbbbbbbbbb/c", 6, []string{"/a/", "bbbbbb", "bbbbbb", "/c"}},
 		{`C:\Users\alice\AppData\sq\themes`, 16, []string{`C:\Users\alice\`, `AppData\sq\`, `themes`}},
 		{"x", 0, []string{"x"}},
+		// A character wider than the width still makes progress.
+		{"/日本/x", 1, []string{"/", "日", "本", "/", "x"}},
+		{"/home/日本語/x.yml", 5, []string{"/", "home/", "日本", "語/", "x.yml"}},
 	} {
 		got := WrapPath(tc.path, tc.width)
 		require.Equal(t, tc.want, got, "%q at %d", tc.path, tc.width)
