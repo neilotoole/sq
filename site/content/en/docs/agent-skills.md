@@ -1,8 +1,8 @@
 ---
 title: "Agent Skills"
 description: >-
-  Install the sq Agent Skill for Claude Code, Cursor, and other assistants that
-  support the Agent Skills format.
+  Install the sq Agent Skill for Claude Code, Codex, Cursor, and other assistants
+  that support the Agent Skills format.
 lead: ""
 draft: false
 images: []
@@ -11,7 +11,7 @@ toc: true
 url: /docs/agent-skills
 ---
 
-The **sq** [Agent Skill](https://agentskills.io/) helps coding assistants use an
+The `sq` [Agent Skill](https://agentskills.io/) helps coding assistants use an
 already-installed `sq` CLI: SLQ and native SQL, `@` handles, output formats,
 [JSON Schemas](/docs/jsonschema) for scripting, `inspect`, `diff`, and `tbl`, plus
 driver-specific notes under `references/`. It does **not** install the `sq` binary:
@@ -36,18 +36,21 @@ sq driver ls
 ## Install the skill {#install-the-skill}
 
 Pick one route. Each installs the same skill, but they track different versions of it (see
-[Updating](#updating)). Install it only once per agent: a Claude Code plugin plus a copy from
-`npx skills` or `gh skill` loads two skills, `sq:sq` and `sq`, which can be at different versions.
+[Updating](#updating)). Install it only once per agent: a Claude Code or Codex plugin plus a copy
+from `npx skills` or `gh skill` loads two skills, `sq:sq` and `sq`, which can be at different
+versions.
 
 ### `npx skills` (recommended)
 
 ```shell
-npx skills add neilotoole/sq --skill sq
+npx skills add neilotoole/sq --skill sq --global
 ```
 
-The [Skills CLI](https://skills.sh/docs/cli) installs the skill for more than 20 agents, and asks
-which ones. It installs from the default branch, `master`. The repository also holds skills for
-`sq` maintainers; `--skill sq` installs only the one for using `sq`.
+The [Skills CLI](https://skills.sh/docs/cli) installs the skill for more than 20 agents. It needs
+Node.js 22.20 or later, and installs from the default branch, `master`. `--global` installs the
+skill for all your projects; without it, the skill goes into the current project only. Add `--agent`
+to name the agents instead of choosing them at a prompt. The repository also holds skills for `sq`
+maintainers; `--skill sq` installs only the one for using `sq`.
 
 ### Claude Code plugin
 
@@ -60,14 +63,15 @@ claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
 claude plugin install sq@sq-io
 ```
 
-`--sparse` limits Claude Code's copy of the repository to the two directories the plugin needs,
-about 1 MB instead of over 300 MB. The installed plugin is about 80 KB either way. Inside a
-session, the same steps are `/plugin marketplace add neilotoole/sq` and `/plugin install sq@sq-io`;
-run `/reload-plugins` if the skill doesn't appear. The skill is named `sq:sq`.
+`--sparse` keeps Claude Code's copy of the repository to about 1 MB instead of over 300 MB, by
+leaving out the directories the plugin doesn't need. The installed plugin is about 80 KB either way.
+Inside a session, `/plugin marketplace add neilotoole/sq` and `/plugin install sq@sq-io` do the same
+without `--sparse`, so they copy the whole repository; run `/reload-plugins` if the skill doesn't
+appear. The skill is named `sq:sq`.
 
 ### Codex plugin
 
-[Codex](https://developers.openai.com/codex) reads the same marketplace:
+[Codex](https://developers.openai.com/codex/plugins) reads the same marketplace:
 
 ```shell
 codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
@@ -84,17 +88,18 @@ gh skill install neilotoole/sq sq --agent claude-code --scope user
 ```
 
 [`gh skill`](https://cli.github.com/manual/gh_skill), a preview feature of the GitHub CLI, installs
-the skill from the latest `sq` release rather than `master`. Name your agent with `--agent`;
+the skill from the latest `sq` release rather than `master`. It needs a GitHub login
+(`gh auth login`), even though the repository is public. Name your agent with `--agent`;
 `gh skill install --help` lists the values. Without `--agent`, a non-interactive install targets
 GitHub Copilot. `--scope user` installs the skill for every project; the default, `project`,
-installs it into the current repository. Add `--pin` and a release tag for a specific release.
-`gh skill` has no uninstall command, so delete the installed `sq` directory to remove the skill.
+installs it into the current repository. Add `--pin` and a release tag for a specific release;
+`gh skill update` skips a pinned skill. `gh skill` has no uninstall command, so delete the installed
+`sq` directory to remove the skill.
 
 ### Cursor and other editors
 
-Follow your editor’s documentation for **Agent Skills** or **project skills** paths. The payload is
-the same tree as `plugins/sq/skills/sq/` in this repository; only the install location differs by
-product and version. `npx skills` supports most editors, so it's usually the easiest route.
+`npx skills` and `gh skill` both install for Cursor and most other editors; pass `--agent cursor`,
+for example. For an editor they don't support, copy the skill manually.
 
 ### Manual copy
 
@@ -122,22 +127,28 @@ For the raw source, see
 
 ## Updating {#updating}
 
-| Route              | Installs from             | Update with                                                                    |
-| ------------------ | ------------------------- | ------------------------------------------------------------------------------ |
-| `npx skills`       | `master`                  | `npx skills update`                                                            |
-| Claude Code plugin | `master`, when you update | `claude plugin marketplace update sq-io`, then `claude plugin update sq@sq-io` |
-| Codex plugin       | `master`, when you update | `codex plugin marketplace upgrade`                                             |
-| `gh skill`         | The latest `sq` release   | `gh skill update`                                                              |
-| Manual copy        | Whatever you copied       | Copy it again                                                                  |
+| Route              | Installs from           | Update with                                                              |
+| ------------------ | ----------------------- | ------------------------------------------------------------------------ |
+| `npx skills`       | `master`                | `npx skills update sq`                                                   |
+| Claude Code plugin | `master`                | `claude plugin update sq@sq-io`                                          |
+| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq-io` |
+| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                     |
+| Manual copy        | Whatever you copied     | Copy it again                                                            |
+
+Codex refreshes the `sq-io` marketplace and its plugins in the background each time it starts. The
+other routes keep the version you installed until you update. Claude Code updates the plugin only
+when its version changes.
 
 Claude Code doesn't update plugins from third-party marketplaces such as `sq-io` on its own. To
 have it update the skill automatically, run `/plugin`, open the **Marketplaces** tab, select
-`sq-io` and turn on auto-update.
+`sq-io` and turn on auto-update. After an update from the shell, run `/reload-plugins` or start a
+new session to load the new version.
 
 `gh skill update` finds the skill by its path in the repository, and the skill moved from
 `skills/sq/` to `plugins/sq/skills/sq/` after `sq` v0.57.0. If you installed it from v0.57.0 or
-earlier, `gh skill update` won't find newer versions. Once a later release is out, run
-`gh skill install` again with `--force` and the same `--agent` and `--scope`.
+earlier, `gh skill update` won't find newer versions, and reports the skill as up to date. Once a
+later release is out, run `gh skill install` again with `--force` and the same `--agent` and
+`--scope`.
 
 Upgrade the `sq` binary separately, with your package manager. The skill and the CLI are versioned
 independently, and the skill describes the latest `sq`, so an older `sq` may lack features the
@@ -153,7 +164,7 @@ skill mentions.
 
 No. It steers assistants toward this website and `sq --help` output.
 
-### Do I need the skill to use sq?
+### Do I need the skill to use `sq`?
 
 No. It is optional context for AI-assisted workflows.
 
@@ -164,5 +175,4 @@ clone; you do not need `npx` if you install manually.
 
 ### Can I use a fork?
 
-Yes. Point `npx skills add` and marketplace URLs at your fork’s GitHub URL or
-local path.
+Yes. Replace `neilotoole/sq` with your fork's `owner/repo` in any of the install commands.
