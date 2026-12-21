@@ -1049,3 +1049,82 @@ func TestIngestKindUUIDNonUUIDText(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
 	require.Equal(t, []map[string]any{{"A": uuid1}, {"A": "00123"}}, got)
 }
+
+// TestIngestKindNumericHeaderless verifies that a headerless sheet whose first
+// row has a decimal or scientific-notation float over whole numbers (or whole
+// numbers over decimals) is not taken to have a header row, while a real text
+// header over mixed numeric columns is still detected. See #1760.
+func TestIngestKindNumericHeaderless(t *testing.T) {
+	testCases := []struct {
+		name     string
+		rows     [][]any
+		want     [][]string
+		wantCol  string
+		wantKind kind.Kind
+	}{
+		{
+			name:     "decimal_then_int",
+			rows:     [][]any{{3, 1.5}, {4, 1}, {5, 2}},
+			want:     [][]string{{"A", "B"}, {"3", "1.5"}, {"4", "1"}, {"5", "2"}},
+			wantCol:  "B",
+			wantKind: kind.Decimal,
+		},
+		{
+			name:     "int_then_decimal",
+			rows:     [][]any{{3, 1}, {4, 1.5}, {5, 2.25}},
+			want:     [][]string{{"A", "B"}, {"3", "1"}, {"4", "1.5"}, {"5", "2.25"}},
+			wantCol:  "B",
+			wantKind: kind.Decimal,
+		},
+		{
+			name:     "scientific_then_decimal",
+			rows:     [][]any{{3, "1e5"}, {4, 1.5}, {5, 2.25}},
+			want:     [][]string{{"A", "B"}, {"3", "100000"}, {"4", "1.5"}, {"5", "2.25"}},
+			wantCol:  "B",
+			wantKind: kind.Float,
+		},
+		{
+			name:     "header_over_mixed_numeric",
+			rows:     [][]any{{"x", "y"}, {3, 1}, {4, 1.5}},
+			want:     [][]string{{"x", "y"}, {"3", "1"}, {"4", "1.5"}},
+			wantCol:  "y",
+			wantKind: kind.Decimal,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			const (
+				sheet  = "Sheet1"
+				handle = "@numeric_xlsx"
+			)
+
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			for i, row := range tc.rows {
+				cell := fmt.Sprintf("A%d", i+1)
+				r := row
+				require.NoError(t, xf.SetSheetRow(sheet, cell, &r))
+			}
+
+			fp := filepath.Join(tu.TempDir(t), tc.name+".xlsx")
+			require.NoError(t, xf.SaveAs(fp))
+
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec("add", "--handle", handle, fp))
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("inspect", "--json", handle+"."+sheet))
+			tblMeta := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tblMeta))
+			col := tblMeta.Column(tc.wantCol)
+			require.NotNil(t, col)
+			require.Equal(t, tc.wantKind, col.Kind)
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
+			require.Equal(t, tc.want, tr.BindCSV())
+		})
+	}
+}
