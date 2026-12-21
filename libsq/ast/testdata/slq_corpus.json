@@ -244,6 +244,10 @@
     "result": "line 1, col 19: unexpected 'gibberish'"
   },
   {
+    "query": ".actor | )",
+    "result": "line 1, col 10: unexpected ')'"
+  },
+  {
     "query": ".actor | .\"first name\", .\"last name\"",
     "result": "ok"
   },
