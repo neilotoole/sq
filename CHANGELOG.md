@@ -90,7 +90,6 @@ For several people, list their linked handles after `🫡:` in the entry's last 
   - Text and YAML no longer show midnight or `0001-01-01` as `NULL`. Some invalid dates also display as `0001-01-01` ([#1825], [#1826], [#1832]). YAML preserves control characters. JSON writes invalid UTF-8 as `�` ([#1365], [#1904]).
   - Text tables no longer pad blank cells at the end of a line, even when a value spans multiple lines ([#1985]).
   - Text tables now allow two columns for symbols with an emoji variation selector. This improves alignment in iTerm2 and Ghostty but can shift columns in terminals that draw them one column wide ([#1956]). Output write errors now cause the command to fail ([#1830]).
-- **File ingestion** ([#1760]). Header detection for CSV, TSV and Excel sources now treats numeric kinds (`int`, `float`, `decimal`) as equivalent, so a headerless first row such as `3,1` over `4,1.5` is no longer treated as a header and lost.
 
 ### Security
 
@@ -2024,7 +2023,6 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1748]: https://github.com/neilotoole/sq/issues/1748
 [#1750]: https://github.com/neilotoole/sq/issues/1750
 [#1758]: https://github.com/neilotoole/sq/issues/1758
-[#1760]: https://github.com/neilotoole/sq/issues/1760
 [#1764]: https://github.com/neilotoole/sq/issues/1764
 [#1773]: https://github.com/neilotoole/sq/issues/1773
 [#1775]: https://github.com/neilotoole/sq/issues/1775
