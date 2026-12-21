@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -244,4 +245,35 @@ func splitAfterSeparators(path string) []string {
 		segs = append(segs, path[start:])
 	}
 	return segs
+}
+
+// Printable returns s with characters that would change the terminal rather
+// than print shown as visible ones: a tab as "→", and other control
+// characters and invalid UTF-8 as "·". Text from a theme file, such as its
+// description or the lines around an error, goes through it, so that a file
+// can't move the cursor or change colors.
+func Printable(s string) string {
+	ok := true
+	for _, r := range s {
+		if r == utf8.RuneError || unicode.IsControl(r) {
+			ok = false
+			break
+		}
+	}
+	if ok {
+		return s
+	}
+	var sb strings.Builder
+	for i, r := range s {
+		_, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == '\t':
+			sb.WriteString("→")
+		case r == utf8.RuneError && size == 1, unicode.IsControl(r):
+			sb.WriteString("·")
+		default:
+			sb.WriteRune(r)
+		}
+	}
+	return sb.String()
 }

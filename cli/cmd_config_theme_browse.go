@@ -321,19 +321,32 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 	headline, fix, detail := brokenTheme(info.Name, info.Broken)
 	path := info.Path
 
-	// For a theme whose file has a problem, which can be a theme it
-	// extends, the problem's file and position.
+	// For a theme whose file has problems, which can be a theme it extends,
+	// the problems' file, and each problem: the first's position shows the
+	// lines around it.
+	msgs := []string{detail}
 	var problem theme.Problem
 	var broken *theme.BrokenError
 	if errors.As(err, &broken) && broken.File != nil {
 		if broken.File.Path != "" {
 			path = broken.File.Path
 		}
+		var prefix string
+		if broken.File.Name != info.Name {
+			prefix = "theme " + broken.File.Name + ": "
+		}
+		msgs = nil
 		for _, p := range broken.File.Problems {
-			if p.Severity == theme.SeverityBroken {
-				problem = p
-				break
+			if p.Severity != theme.SeverityBroken {
+				continue
 			}
+			if len(msgs) == 0 {
+				problem = p
+			}
+			msgs = append(msgs, prefix+p.String())
+		}
+		if len(msgs) == 0 {
+			msgs = []string{detail}
 		}
 	}
 
@@ -346,10 +359,18 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 		lines = append(lines, "  "+themebrowse.Quiet(pr, pr.Location)(p))
 	}
 	lines = append(lines, "", "", themebrowse.Subheading(pr, "ERROR"), "")
-	// The error is quieter than the headline above it, like the path.
+	// The errors are quieter than the headline above them, like the path.
+	// Each is on its own lines; after the first few, the rest are counted.
+	const maxErrors = 3
 	quietError := themebrowse.Quiet(pr, pr.Error)
-	for _, l := range strings.Split(ansi.Wrap(detail, width-2, ""), "\n") {
-		lines = append(lines, "  "+quietError(l))
+	for i, msg := range msgs {
+		if i == maxErrors {
+			lines = append(lines, "  "+quietError(fmt.Sprintf("and %d more", len(msgs)-maxErrors)))
+			break
+		}
+		for _, l := range strings.Split(ansi.Wrap(themebrowse.Printable(msg), width-2, ""), "\n") {
+			lines = append(lines, "  "+quietError(l))
+		}
 	}
 	if problem.Line > 0 {
 		if data, rerr := os.ReadFile(path); rerr == nil {
@@ -366,7 +387,7 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 // errorContext returns the lines of data around line, numbered, with line
 // marked, and if col is known, a caret under that column: up to two lines
 // before and after it. A tab is shown as "→", so that it's visible (a tab
-// can be the problem) and the caret lines up.
+// can be the problem) and the caret lines up; see themebrowse.Printable.
 func errorContext(pr *output.Printing, data []byte, line, col int) []string {
 	const around = 2
 	src := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
@@ -383,7 +404,9 @@ func errorContext(pr *output.Printing, data []byte, line, col int) []string {
 
 	var out []string
 	for n := first; n <= last; n++ {
-		text := strings.ReplaceAll(src[n-1], "\t", "→")
+		// Control characters and invalid UTF-8 are shown as visible
+		// characters: the file could be anything, even binary.
+		text := themebrowse.Printable(src[n-1])
 		if n != line {
 			out = append(out, gutter(" ", strconv.Itoa(n))+muted(text))
 			continue

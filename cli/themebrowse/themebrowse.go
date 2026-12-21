@@ -155,6 +155,10 @@ type model struct {
 	height int
 	// previewWidth is the pane width that previews were built for.
 	previewWidth int
+	// descHeight is the most rows any usable theme's description wraps to
+	// at previewWidth. Shorter descriptions are padded to it, so that a
+	// theme's details don't move up and down as the cursor moves.
+	descHeight int
 }
 
 func newModel(cfg Config) *model {
@@ -244,6 +248,7 @@ func (m *model) reload() {
 	}
 	m.cfg.Items, m.cfg.Preview = m.withPlaceholder(items), preview
 	m.previews = map[int]string{}
+	m.previewWidth = 0 // Recompute descHeight for the new items.
 	m.cursor = min(m.cursor, max(len(m.cfg.Items)-1, 0))
 	for i, it := range m.cfg.Items {
 		if it.Name == name {
@@ -371,11 +376,24 @@ func (m *model) content() string {
 	return strings.Join(rows, "\n")
 }
 
+// maxDescHeight returns the most rows any usable theme's description wraps
+// to at width.
+func (m *model) maxDescHeight(width int) int {
+	most := 0
+	for _, it := range m.cfg.Items {
+		if it.Unusable != "" || it.placeholder || it.Description == "" {
+			continue
+		}
+		most = max(most, strings.Count(ansi.Wrap(Printable(it.Description), width, ""), "\n")+1)
+	}
+	return most
+}
+
 // title returns the display name of the item at the cursor.
 func (m *model) title() string {
 	it := m.cfg.Items[m.cursor]
 	if it.Title != "" {
-		return it.Title
+		return Printable(it.Title)
 	}
 	return it.Name
 }
@@ -498,6 +516,7 @@ func (m *model) previewView(width, height int) []string {
 	it := m.cfg.Items[m.cursor]
 	if width != m.previewWidth {
 		m.previews, m.previewWidth = map[int]string{}, width
+		m.descHeight = m.maxDescHeight(width)
 	}
 	text, ok := m.previews[m.cursor]
 	switch {
@@ -514,12 +533,17 @@ func (m *model) previewView(width, height int) []string {
 	// The description is prose: wrap it to the pane, rather than cut it. An
 	// unusable theme's preview explains the problem itself; if it's empty,
 	// the problem is shown instead.
+	// Text from a theme file is made printable; the placeholder's text is
+	// sq's own, and can be styled.
 	top := it.Description
+	if !it.placeholder {
+		top = Printable(top)
+	}
 	switch {
 	case it.Unusable != "" && strings.TrimSpace(text) != "":
 		top = ""
 	case it.Unusable != "":
-		top = it.Problem
+		top = Printable(it.Problem)
 		if top == "" {
 			top = it.Unusable
 		}
@@ -529,11 +553,28 @@ func (m *model) previewView(width, height int) []string {
 			styled = append(styled, m.cfg.Pr.Error.Sprint(line))
 		}
 		top = strings.Join(styled, "\n")
-	case top != "":
-		top = ansi.Wrap(top, width, "")
+	case it.placeholder:
+		if top != "" {
+			top = ansi.Wrap(top, width, "")
+		}
+	default:
+		// A usable theme's description is padded to the tallest one's
+		// height.
+		var desc []string
+		if top != "" {
+			desc = strings.Split(ansi.Wrap(top, width, ""), "\n")
+		}
+		for len(desc) < m.descHeight {
+			desc = append(desc, "")
+		}
+		top = strings.Join(desc, "\n")
+		if len(desc) > 0 {
+			// Keep the blank row below, even if the description is blank.
+			top += "\n"
+		}
 	}
 	if top != "" {
-		lines = append(append(strings.Split(top, "\n"), ""), lines...)
+		lines = append(append(strings.Split(strings.TrimSuffix(top, "\n"), "\n"), ""), lines...)
 	}
 	for i, line := range lines {
 		lines[i] = ansi.Truncate(line, width, "…")

@@ -2,10 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
@@ -249,4 +252,53 @@ func TestBrokenThemePane_styles(t *testing.T) {
 	quietError := themebrowse.Quiet(pr, pr.Error)
 	require.Contains(t, got, "  "+quietError("line 1, column 9: invalid YAML: sequence end token ']' not found"))
 	require.Contains(t, got, pr.Error.Sprint(">"))
+}
+
+// TestBrokenThemePane_files checks the pane for files that aren't the
+// theme they should be: nothing from the file reaches the terminal as a
+// control character, and several problems are listed one per line, up to
+// three.
+func TestBrokenThemePane_files(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+
+	bin := make([]byte, 0, 512)
+	for i := range 512 {
+		bin = append(bin, byte(i))
+	}
+	big := []string{"title: Big", "styles:"}
+	for i := range 300 {
+		big = append(big, fmt.Sprintf("  el%d: { fg: red }", i))
+	}
+	big[150] = "  broken: { fg: red"
+
+	for name, tc := range map[string]struct {
+		data string
+		want []string
+	}{
+		"binary": {string(bin), []string{"line 1: theme file must be a YAML mapping", "> 1 │"}},
+		"csv": {"id,name\n1,PENELOPE\n", []string{
+			"line 1: theme file must be a YAML mapping", "> 1 │ id,name", "  2 │ 1,PENELOPE",
+		}},
+		"json-array": {`[{"id": 1}]` + "\n", []string{"line 1: theme file must be a YAML mapping"}},
+		"big": {strings.Join(big, "\n") + "\n", []string{
+			"line 152, column 3: invalid YAML", "  150 │   el147: { fg: red }", "> 152 │",
+		}},
+		"several": {"title: [1]\ndescription: [2]\nextends: \"Bad Name\"\nstyles: 7\n", []string{
+			"  line 1: title: must be a string\n  line 2: description: must be a string\n" +
+				"  line 3: extends: invalid theme name \"Bad Name\"\n  and 1 more\n",
+			"> 1 │ title: [1]",
+		}},
+	} {
+		info, err := brokenThemeErr(t, "x", tc.data)
+		got := brokenThemePane(pr, info, err, "", 200)
+		for _, want := range tc.want {
+			require.Contains(t, got, want, name)
+		}
+		for _, r := range got {
+			require.True(t, r == '\n' || !unicode.IsControl(r), "%s: control character %q", name, r)
+		}
+		require.True(t, utf8.ValidString(got), name)
+	}
 }

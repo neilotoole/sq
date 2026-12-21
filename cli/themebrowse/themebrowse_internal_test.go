@@ -807,3 +807,45 @@ func TestModel_unusableNoPreview(t *testing.T) {
 	send(m, "G")
 	require.Contains(t, m.content(), "invalid YAML: [2:9] sequence end token ']' not found")
 }
+
+// TestPrintable checks that text from a theme file can't change the
+// terminal: tabs, other control characters and invalid UTF-8 are shown as
+// visible characters, and other text is unchanged.
+func TestPrintable(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "Nord, cool blues. 日本", Printable("Nord, cool blues. 日本"))
+	require.Equal(t, "→key: x", Printable("\tkey: x"))
+	require.Equal(t, "·[31mred·[0m", Printable("\x1b[31mred\x1b[0m"))
+	require.Equal(t, "a·b·c", Printable("a\x00b\xffc"))
+}
+
+// TestModel_descPadding checks that a short description is padded to the
+// height of the longest, so that the details below start on the same row
+// whichever theme is highlighted.
+func TestModel_descPadding(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	items := []Item{
+		{Name: "one", Description: "Short."},
+		{Name: "two", Description: strings.Repeat("A longer description that wraps. ", 3)},
+		{Name: "three"},
+	}
+	cfg := Config{Items: items, Pr: pr, Preview: func(int, int) string { return "Source: built-in" }}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 30})
+
+	row := func() int {
+		for i, line := range strings.Split(m.content(), "\n") {
+			if strings.Contains(line, "Source: built-in") {
+				return i
+			}
+		}
+		t.Fatal("details not found")
+		return 0
+	}
+	first := row()
+	send(m, "j")
+	require.Equal(t, first, row(), "the details don't move")
+	send(m, "j")
+	require.Equal(t, first, row(), "nor for a theme without a description")
+}
