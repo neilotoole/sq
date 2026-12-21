@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -1228,6 +1229,81 @@ func TestIngestKindNumericHeaderless(t *testing.T) {
 			tr = testrun.New(ctx, t, tr)
 			require.NoError(t, tr.Exec("--csv", handle+"."+sheet))
 			require.Equal(t, tc.want, tr.BindCSV())
+		})
+	}
+}
+
+// TestHeaderDetectionParity verifies that the CSV and XLSX drivers reach
+// the same header decision for the same values, written to the sheet as
+// text cells. Both use driver.DetectHeaderRow. See #2078.
+func TestHeaderDetectionParity(t *testing.T) {
+	testCases := []struct {
+		name string
+		rows [][]string
+		want [][]string
+	}{
+		{
+			name: "number_over_text",
+			rows: [][]string{{"42"}, {"Alice"}, {"Bob"}},
+			want: [][]string{{"A"}, {"42"}, {"Alice"}, {"Bob"}},
+		},
+		{
+			name: "mixed_date_layouts",
+			rows: [][]string{{"2024/01/01"}, {"2024-01-02"}, {"2024-01-03"}},
+			want: [][]string{{"A"}, {"2024/01/01"}, {"2024-01-02"}, {"2024-01-03"}},
+		},
+		{
+			name: "blank_over_ints",
+			rows: [][]string{{"", "1"}, {"2", "3"}, {"4", "5"}},
+			want: [][]string{{"A", "B"}, {"", "1"}, {"2", "3"}, {"4", "5"}},
+		},
+		{
+			name: "header",
+			rows: [][]string{{"id", "name"}, {"1", "Alice"}, {"2", "Bob"}},
+			want: [][]string{{"id", "name"}, {"1", "Alice"}, {"2", "Bob"}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			const sheet = "Sheet1"
+			ctx := context.Background()
+			dir := tu.TempDir(t)
+
+			var sb strings.Builder
+			for _, row := range tc.rows {
+				sb.WriteString(strings.Join(row, ",") + "\n")
+			}
+			csvPath := filepath.Join(dir, tc.name+".csv")
+			require.NoError(t, os.WriteFile(csvPath, []byte(sb.String()), 0o600))
+
+			xf := excelize.NewFile()
+			t.Cleanup(func() { assert.NoError(t, xf.Close()) })
+			for i, row := range tc.rows {
+				for j, val := range row {
+					if val == "" {
+						continue
+					}
+					cell, err := excelize.CoordinatesToCellName(j+1, i+1)
+					require.NoError(t, err)
+					require.NoError(t, xf.SetCellStr(sheet, cell, val))
+				}
+			}
+			xlsxPath := filepath.Join(dir, tc.name+".xlsx")
+			require.NoError(t, xf.SaveAs(xlsxPath))
+
+			tr := testrun.New(ctx, t, nil).Hush()
+			require.NoError(t, tr.Exec("add", csvPath, "--handle", "@parity_csv"))
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("add", xlsxPath, "--handle", "@parity_xlsx"))
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", "@parity_csv.data"))
+			require.Equal(t, tc.want, tr.BindCSV(), "csv")
+
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("--csv", "@parity_xlsx."+sheet))
+			require.Equal(t, tc.want, tr.BindCSV(), "xlsx")
 		})
 	}
 }
