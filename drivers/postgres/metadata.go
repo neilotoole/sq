@@ -1129,9 +1129,15 @@ WHERE con.contype = 'c' AND n.nspname = current_schema()`
 		debugz.DebugSleep(ctx)
 
 		cc := &metadata.CheckConstraint{}
-		if err = rows.Scan(&cc.Table, &cc.Name, &cc.Clause); err != nil {
+		var clause sql.NullString
+		if err = rows.Scan(&cc.Table, &cc.Name, &clause); err != nil {
 			return nil, errw(err)
 		}
+		// The constraint may have been dropped before its definition was read.
+		if !clause.Valid {
+			continue
+		}
+		cc.Clause = clause.String
 		checks = append(checks, cc)
 	}
 	return checks, errw(rows.Err())
@@ -1191,11 +1197,15 @@ WHERE NOT t.tgisinternal AND n.nspname = current_schema()`
 			onDelete   bool
 			onUpdate   bool
 			enabled    bool
-			definition string
+			definition sql.NullString
 		)
 		if err = rows.Scan(&tblNameVal, &trigName, &timing,
 			&onInsert, &onDelete, &onUpdate, &enabled, &definition); err != nil {
 			return nil, errw(err)
+		}
+		// The trigger may have been dropped before its definition was read.
+		if !definition.Valid {
+			continue
 		}
 
 		var events []string
@@ -1218,7 +1228,7 @@ WHERE NOT t.tgisinternal AND n.nspname = current_schema()`
 			Timing:     timing,
 			Events:     events,
 			Enabled:    &enabledVal,
-			Definition: definition,
+			Definition: definition.String,
 		})
 	}
 	return triggers, errw(rows.Err())
