@@ -319,8 +319,9 @@ func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Sou
 	if _, dlFileExists := fs.downloadedFiles[src.Handle]; !dlFileExists {
 		// It's NOT the case that the file has just been downloaded.
 		// So, we check if there's an active download happening. A
-		// download's stream stays registered after the download completes;
-		// once it has, and the download is on disk, as src's download file,
+		// download's stream stays registered after the download completes,
+		// until it's retired (see retireSealedStream); once it has
+		// completed, and the download is on disk, as src's download file,
 		// it's checked below like any other.
 		if dlStream, ok := fs.streams[src.Handle]; ok && !streamOnDisk(dlStream, srcFilepath) {
 			lg.FromContext(ctx).Debug("Source has download stream, so backing cache DB not valid", lga.Src, src)
@@ -402,10 +403,9 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 	}
 
 	// The stream is that of a download of src that this process has already
-	// completed: it stays registered (see maybeStartDownload). The download
-	// is on disk, so check the cache against it. Otherwise src would be
-	// ingested again, although its cache may well be valid: by now the
-	// stream is typically sealed, and can't be read again.
+	// completed, and that hasn't been retired: it isn't sealed (see
+	// retireSealedStream). The download is on disk, so check the cache
+	// against it, rather than ingest src again.
 	log.Debug("Found completed download", lga.Src, src, lga.Path, dlFile)
 	return fs.cachedBackingSourceForFile(ctx, src)
 }

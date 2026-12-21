@@ -934,7 +934,12 @@ func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
 		require.NoError(t, err)
 	case <-time.After(5 * time.Second):
 		cancel()
-		t.Fatalf("WriteIngestChecksum waited for the stream, until canceled: %v", <-done)
+		select {
+		case err = <-done:
+			t.Fatalf("WriteIngestChecksum waited for the stream, until canceled: %v", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("WriteIngestChecksum waited for the stream, and ignored cancellation")
+		}
 	}
 
 	_, _, checksums, err := fs.CachePaths(src)
@@ -943,9 +948,11 @@ func TestWriteIngestChecksum_cachedStreamReadPartway(t *testing.T) {
 }
 
 // TestRetireSealedStream verifies that a sealed download stream that has
-// ended is retired, and its download recorded as downloaded if it's on disk;
-// that a stream that isn't sealed stays registered; and that a sealed stream
-// that's still being read is reported, rather than reused (#2080).
+// ended is retired, so that the next read gets the download afresh from the
+// downloader; that if its download wasn't put on disk, the next download
+// checks freshness with the server, and the download's size is kept; that a
+// stream that isn't sealed stays registered; and that a sealed stream that's
+// still being read is reported, rather than reused (#2080).
 func TestRetireSealedStream(t *testing.T) {
 	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/csv")
@@ -953,74 +960,213 @@ func TestRetireSealedStream(t *testing.T) {
 	}))
 	t.Cleanup(srvr.Close)
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	newSrc := func(dlCache bool) *source.Source {
+		return &source.Source{
+			Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL,
+			Options: options.Options{OptDownloadCache.Key(): dlCache},
+		}
+	}
 
-	// readStream starts a download of src in fs, and reads it with a single
-	// reader, to the end if all is true, and seals the stream if seal is.
-	readStream := func(t *testing.T, fs *Files, src *source.Source, seal, all bool) io.ReadCloser {
+	// read reads r, to the end if all is true, else partway.
+	read := func(t *testing.T, r io.Reader, all bool) {
 		t.Helper()
-		r, err := fs.NewReader(ctx, src, seal)
-		require.NoError(t, err)
 		if all {
 			b, err := io.ReadAll(r)
 			require.NoError(t, err)
 			require.Equal(t, streamBody, string(b))
-		} else {
-			_, err = io.ReadFull(r, make([]byte, 4))
-			require.NoError(t, err)
+			return
 		}
-		return r
+		_, err := io.ReadFull(r, make([]byte, 4))
+		require.NoError(t, err)
 	}
 
-	t.Run("sealed_on_disk", func(t *testing.T) {
-		fs := newInternalFiles(t)
-		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
-		require.NoError(t, readStream(t, fs, src, true, true).Close())
-
-		fs.mu.Lock()
-		defer fs.mu.Unlock()
-		require.NoError(t, fs.retireSealedStream(src.Handle))
+	// requireRetired requires that fs has retired src's stream, and whether
+	// the next download checks freshness, and the download's kept size.
+	requireRetired := func(t *testing.T, fs *Files, src *source.Source, refetch bool, size int64) {
+		t.Helper()
 		require.NotContains(t, fs.streams, src.Handle)
+		require.Empty(t, fs.sealedStreams)
 		require.NotContains(t, fs.interruptRead, src.Handle)
-		_, dlFile, err := fs.downloadPaths(src)
-		require.NoError(t, err)
-		require.Equal(t, dlFile, fs.downloadedFiles[src.Handle])
-	})
-
-	t.Run("sealed_not_on_disk", func(t *testing.T) {
-		fs := newInternalFiles(t)
-		src := &source.Source{
-			Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL,
-			Options: options.Options{OptDownloadCache.Key(): false},
-		}
-		require.NoError(t, readStream(t, fs, src, true, true).Close())
-
-		fs.mu.Lock()
-		defer fs.mu.Unlock()
-		require.NoError(t, fs.retireSealedStream(src.Handle))
-		require.NotContains(t, fs.streams, src.Handle)
 		require.NotContains(t, fs.downloadedFiles, src.Handle)
-	})
+		require.Equal(t, refetch, func() bool { _, ok := fs.refetch[src.Handle]; return ok }())
+		gotSize, ok := fs.retiredSizes[src.Handle]
+		require.Equal(t, size >= 0, ok)
+		if ok {
+			require.Equal(t, size, gotSize)
+		}
+	}
 
-	t.Run("not_sealed", func(t *testing.T) {
-		fs := newInternalFiles(t)
-		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
-		require.NoError(t, readStream(t, fs, src, false, true).Close())
+	testCases := []struct {
+		name    string
+		dlCache bool
+		// open opens and reads readers of src in fs, and returns those
+		// still open.
+		open        func(t *testing.T, fs *Files, src *source.Source) []io.Closer
+		wantErr     bool
+		wantRetired bool
+		wantRefetch bool
+		// wantSize is the kept size, or -1 for none.
+		wantSize int64
+	}{
+		{
+			name:    "on_disk",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				read(t, r, true)
+				require.NoError(t, r.Close())
+				return nil
+			},
+			wantRetired: true,
+			wantSize:    -1,
+		},
+		{
+			name: "not_on_disk",
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				read(t, r, true)
+				require.NoError(t, r.Close())
+				return nil
+			},
+			wantRetired: true,
+			wantRefetch: true,
+			wantSize:    int64(len(streamBody)),
+		},
+		{
+			// Done, but not Filled.
+			name:    "closed_early",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				read(t, r, false)
+				require.NoError(t, r.Close())
+				return nil
+			},
+			wantRetired: true,
+			wantRefetch: true,
+			wantSize:    -1,
+		},
+		{
+			// Filled, but the final reader is still open.
+			name:    "filled_reader_open",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r1, err := fs.NewReader(ctx, src, false)
+				require.NoError(t, err)
+				read(t, r1, true)
+				require.NoError(t, r1.Close())
+				r2, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				return []io.Closer{r2}
+			},
+			wantRetired: true,
+			wantSize:    -1,
+		},
+		{
+			name:    "not_sealed",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, false)
+				require.NoError(t, err)
+				read(t, r, true)
+				require.NoError(t, r.Close())
+				return nil
+			},
+		},
+		{
+			name:    "being_read",
+			dlCache: true,
+			open: func(t *testing.T, fs *Files, src *source.Source) []io.Closer {
+				t.Helper()
+				r, err := fs.NewReader(ctx, src, true)
+				require.NoError(t, err)
+				read(t, r, false)
+				return []io.Closer{r}
+			},
+			wantErr: true,
+		},
+	}
 
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := newInternalFiles(t)
+			src := newSrc(tc.dlCache)
+			for _, c := range tc.open(t, fs, src) {
+				t.Cleanup(func() { require.NoError(t, c.Close()) })
+			}
+
+			fs.mu.Lock()
+			defer fs.mu.Unlock()
+			err := fs.retireSealedStream(src.Handle)
+			if tc.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+			if !tc.wantRetired {
+				require.Contains(t, fs.streams, src.Handle)
+				return
+			}
+			requireRetired(t, fs, src, tc.wantRefetch, tc.wantSize)
+		})
+	}
+}
+
+// TestRetireSealedStream_closingReader verifies that retireSealedStream
+// doesn't wait for a stream's last reader, which closes the stream's source,
+// such as the response body, while it holds the stream's lock (#2080).
+func TestRetireSealedStream_closingReader(t *testing.T) {
+	fs := newInternalFiles(t)
+	src := &gatedCloser{
+		Reader:  strings.NewReader(streamBody),
+		closing: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	stream := streamcache.New(src)
+	r := stream.NewReader(context.Background())
+	stream.Seal()
+	fs.mu.Lock()
+	fs.streams["@remote"] = stream
+	fs.sealedStreams[stream] = struct{}{}
+	fs.mu.Unlock()
+	_, err := io.ReadAll(r)
+	require.NoError(t, err)
+
+	closed := make(chan error, 1)
+	go func() { closed <- r.Close() }()
+	<-src.closing
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			close(src.release)
+			require.NoError(t, <-closed)
+		}
+	}
+	t.Cleanup(release)
+
+	got := make(chan error, 1)
+	go func() {
 		fs.mu.Lock()
 		defer fs.mu.Unlock()
-		require.NoError(t, fs.retireSealedStream(src.Handle))
-		require.Contains(t, fs.streams, src.Handle)
-	})
-
-	t.Run("sealed_being_read", func(t *testing.T) {
-		fs := newInternalFiles(t)
-		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
-		r := readStream(t, fs, src, true, false)
-		t.Cleanup(func() { require.NoError(t, r.Close()) })
-
-		fs.mu.Lock()
-		defer fs.mu.Unlock()
-		require.Error(t, fs.retireSealedStream(src.Handle))
-		require.Contains(t, fs.streams, src.Handle)
-	})
+		got <- fs.retireSealedStream("@remote")
+	}()
+	select {
+	case err = <-got:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		release()
+		t.Fatalf("retireSealedStream waited for the closing reader: %v", <-got)
+	}
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	require.NotContains(t, fs.streams, "@remote")
 }

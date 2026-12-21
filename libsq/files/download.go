@@ -64,10 +64,11 @@ Contrast with http.request.timeout.`,
 //   - If src's download path is already recorded in Files.downloadedFiles, it
 //     is returned.
 //   - If a download stream for src is already registered in Files.streams, it
-//     is returned. Note that a stream stays registered for the lifetime of this
-//     Files instance: it is not removed when the download completes. So a
-//     completed download is re-served from its stream here. The cache checks
-//     (cachedBackingSourceForFile and cachedBackingSourceForRemoteFile)
+//     is returned. A stream stays registered when the download completes, so
+//     a completed download is re-served from its stream here, until the
+//     stream is sealed: then it's retired once it has ended (see
+//     retireSealedStream), and the download is resolved afresh. The cache
+//     checks (cachedBackingSourceForFile and cachedBackingSourceForRemoteFile)
 //     treat src as still downloading until the stream completes, and the
 //     download is on disk: see streamOnDisk.
 //   - Otherwise a downloader is consulted, under the download lock (see
@@ -87,6 +88,11 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 
 	if err = fs.retireSealedStream(src.Handle); err != nil {
 		return "", nil, err
+	}
+	if _, ok = fs.refetch[src.Handle]; ok {
+		// The last download of src wasn't put on disk, so the download on
+		// disk, if any, is an earlier one: check it with the server.
+		checkFresh = true
 	}
 
 	// If the file has just been downloaded, just return it. It doesn't
@@ -142,6 +148,9 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 	// even if the download started during type detection.
 	downloadCtx, cancel := context.WithCancel(ctx)
 	dlFile, dlStream, err = dldr.Get(downloadCtx)
+	if err == nil {
+		delete(fs.refetch, src.Handle)
+	}
 	switch {
 	case err != nil:
 		cancel()
@@ -164,13 +173,14 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 // retireSealedStream retires the download stream registered for handle, if
 // it's sealed, and has ended: no reader can be created for a sealed stream,
 // so it can't be read again, such as by a second ingest of the source in
-// this process. If the stream put its download on disk (see
-// downloader.CacheChecksumOf), that file is recorded as downloaded, and read
-// from then on. Otherwise, as for a response that wasn't stored, or a
-// download that failed, the next read starts a fresh download. A stream that
-// isn't sealed stays registered, so that its readers share the download. It
-// returns an error if the stream is sealed, but a reader is still reading
-// it: then the download can't be read again yet.
+// this process. The next read of the source then gets the download as a new
+// sq process does, from the downloader. If the stream's download wasn't put
+// on disk (see downloader.CacheChecksumOf), as for a response that wasn't
+// stored, or a download that failed, the download on disk, if any, is an
+// earlier one: the next download checks its freshness with the server (see
+// Files.refetch). A stream that isn't sealed stays registered, so that its
+// readers share the download. retireSealedStream returns an error if the
+// stream is sealed, but hasn't ended: a reader is still reading it.
 //
 // The caller must hold fs.mu.
 func (fs *Files) retireSealedStream(handle string) error {
@@ -178,25 +188,42 @@ func (fs *Files) retireSealedStream(handle string) error {
 	if !ok {
 		return nil
 	}
-
-	select {
-	case <-stream.Done():
-		// Done is closed only once the stream is sealed.
-	case <-stream.Filled():
-		if !stream.Sealed() {
-			return nil
-		}
-	default:
-		if stream.Sealed() {
-			return errz.Errorf("download of %s is still being read", handle)
-		}
+	if _, sealed := fs.sealedStreams[stream]; !sealed {
 		return nil
 	}
 
+	// Check Filled first: a stream can be both filled and done, and a
+	// select with both ready picks one at random.
+	var filled bool
+	select {
+	case <-stream.Filled():
+		filled = true
+	default:
+		select {
+		case <-stream.Done():
+		default:
+			return errz.Errorf("download of %s is still being read", handle)
+		}
+	}
+
 	delete(fs.streams, handle)
+	delete(fs.sealedStreams, stream)
+	if cancel := fs.interruptRead[handle]; cancel != nil {
+		// The download's request has ended, or isn't read any more.
+		cancel()
+	}
 	delete(fs.interruptRead, handle)
-	if fp, _, onDisk := downloader.CacheChecksumOf(stream); onDisk {
-		fs.downloadedFiles[handle] = fp
+
+	if _, _, onDisk := downloader.CacheChecksumOf(stream); onDisk {
+		delete(fs.retiredSizes, handle)
+		return nil
+	}
+	fs.refetch[handle] = struct{}{}
+	if filled {
+		// Filled is closed, so Total returns at once.
+		if size, err := stream.Total(context.Background()); err == nil {
+			fs.retiredSizes[handle] = int64(size)
+		}
 	}
 	return nil
 }

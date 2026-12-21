@@ -420,14 +420,15 @@ func TestGrips_OpenIngest_remoteTwoProcesses(t *testing.T) {
 // TestGrips_OpenIngest_remoteTwiceInProcess verifies that a second open of a
 // remote source in the same process reads the cache DB that the first open
 // ingested, whether the first grip is still open or already closed. It must
-// not ingest the source again. While the first grip is open, that would need
-// the lock exclusive, which the first grip holds shared. And in either case,
-// the download's stream, which stays registered, is sealed, and can't be
-// read again: an ingest that tries to panics.
+// not ingest the source again: while the first grip is open, that would need
+// the lock exclusive, which the first grip holds shared. The download is
+// fresh, so once the first grip is closed, the second open finds the cache
+// DB valid without downloading the source again, as a new sq process would.
 func TestGrips_OpenIngest_remoteTwiceInProcess(t *testing.T) {
 	for _, closeFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("closeFirst=%v", closeFirst), func(t *testing.T) {
 			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Cache-Control", "max-age=3600")
 				w.Header().Set("Content-Type", "text/csv")
 				_, _ = w.Write([]byte("a,b\n1,2\n"))
 			}))
