@@ -1,10 +1,12 @@
 package postgres_test
 
 import (
+	"context"
 	"database/sql"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/postgres"
@@ -20,6 +22,39 @@ import (
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+func TestSourceMetadata_DroppedTable(t *testing.T) {
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	ctx := th.Context
+	schema := stringz.UniqSuffix("inspect_drop")
+	require.NoError(t, drvr.CreateSchema(ctx, db, schema))
+	t.Cleanup(func() { require.NoError(t, drvr.DropSchema(ctx, db, schema)) })
+
+	src = src.Clone()
+	src.Handle += "_inspect_drop"
+	src.Schema = schema
+	scanDB := th.OpenDB(src)
+	_, err := scanDB.ExecContext(ctx, "CREATE TABLE disappearing (id int)")
+	require.NoError(t, err)
+
+	md, err := postgres.GetSourceMetadata(ctx, src, dropBeforeColumnMetadata{DB: scanDB}, false)
+	require.NoError(t, err)
+	require.Equal(t, schema, md.Schema)
+	require.Empty(t, md.Tables, "the table dropped during the scan should be omitted")
+}
+
+// dropBeforeColumnMetadata drops the table after the scan has listed and
+// counted it, then injects the XX000 that a concurrent DROP can cause (#1025).
+type dropBeforeColumnMetadata struct{ *sql.DB }
+
+func (db dropBeforeColumnMetadata) BeginTx(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) {
+	if _, err := db.ExecContext(ctx, "DROP TABLE disappearing"); err != nil {
+		return nil, errz.Err(err)
+	}
+	return nil, &pgconn.PgError{Severity: "ERROR", Code: "XX000", Message: "could not open relation with OID 12345"}
+}
 
 func pgIndexByName(idxs []*metadata.Index, name string) *metadata.Index {
 	for _, idx := range idxs {
