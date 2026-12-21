@@ -539,7 +539,7 @@ func TestPickSentinels(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := pickSentinels(tc.loc, tc.n)
+			got, _, ok := pickSentinelsFrom(tc.loc, tc.n, 0)
 			require.True(t, ok)
 			require.Len(t, got, tc.n)
 			for _, s := range got {
@@ -644,7 +644,7 @@ func TestSwapSentinels(t *testing.T) {
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that
 // Redact's restoration step picks the right occurrence of the sentinel
 // even when loc legitimately contains the default-salt sentinel string.
-// Without the salt-bump in pickSentinels, the literal nonce in the
+// Without the salt-bump in pickSentinelsFrom, the literal nonce in the
 // query parameter would be rewritten as the placeholder text on
 // restoration.
 func TestRedact_SentinelCollisionDoesNotMangleQueryParam(t *testing.T) {

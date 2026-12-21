@@ -874,23 +874,23 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 // percentEscape matches one valid URL percent-escape.
 var percentEscape = regexp.MustCompile(`%[[:xdigit:]]{2}`)
 
-// maxSaltAttempts bounds the salt search of pickSentinels and
+// maxSaltAttempts bounds the salt search of pickSentinelsFrom and
 // swapSentinels.
 const maxSaltAttempts = 1000
 
-// swapSentinels swaps each of loc's placeholder references refs for a
-// digit-only sentinel (see pickSentinels), at the reference's parsed position,
-// so a $$-escaped copy of a placeholder (literal text) is left alone. It
-// returns the result, the sentinels and the placeholder text of each
-// reference, to restore after formatting by replacing each sentinel's first
-// match.
+// swapSentinels swaps each of loc's placeholder references refs, which must
+// be secret.ExtractRefs(loc), for a digit-only sentinel (see
+// pickSentinelsFrom), at the reference's parsed position, so a $$-escaped
+// copy of a placeholder (literal text) is left alone. It returns the result,
+// the sentinels and the placeholder text of each reference, to restore after
+// formatting by replacing each sentinel's first match.
 //
 // It accepts sentinels only if each occurs exactly once in the result, raw
-// and URL-decoded, counting overlapping matches. pickSentinels checks each
+// and URL-decoded, counting overlapping matches. pickSentinelsFrom checks each
 // candidate against loc alone, which misses a sentinel formed by literal
 // digits next to another sentinel, as in "99990000000000${env:DB}". Restoring
 // that would put the wrong placeholder in place of the digits. It returns
-// ok=false if the salt search fails, or refs don't match loc.
+// ok=false if the salt search fails.
 func swapSentinels(loc string, refs []secret.Ref) (swapped string, sentinels, placeholders []string, ok bool) {
 	for salt := 0; salt < maxSaltAttempts; salt++ {
 		if sentinels, salt, ok = pickSentinelsFrom(loc, len(refs), salt); !ok {
@@ -937,21 +937,15 @@ func decodeEscapes(s string) string {
 	return decoded
 }
 
-// pickSentinels chooses n digit-only sentinel strings, valid in every URL
-// position including the port. It rejects a candidate if its suffix after
-// the first two digits occurs in the raw or URL-decoded input. Escaping
-// can supply those first digits, as when ")" becomes "%29". To swap the
-// sentinels into loc, use swapSentinels, which also checks the result.
+// pickSentinelsFrom chooses n digit-only sentinel strings, valid in every
+// URL position including the port, starting the salt search at salt start.
+// It rejects a candidate if its suffix after the first two digits occurs in
+// the raw or URL-decoded input. Escaping can supply those first digits, as
+// when ")" becomes "%29". It returns the sentinels and their salt. To swap
+// the sentinels into loc, use swapSentinels, which also checks the result.
 //
 // The search bumps the salt when a candidate collides and returns
-// ok=false after maxSaltAttempts unsuccessful tries.
-func pickSentinels(loc string, n int) ([]string, bool) {
-	sentinels, _, ok := pickSentinelsFrom(loc, n, 0)
-	return sentinels, ok
-}
-
-// pickSentinelsFrom is pickSentinels, starting the salt search at salt
-// start. It also returns the salt of the chosen sentinels.
+// ok=false once it reaches maxSaltAttempts.
 func pickSentinelsFrom(loc string, n, start int) (sentinels []string, salt int, ok bool) {
 	decoded := decodeEscapes(loc)
 	for salt = start; salt < maxSaltAttempts; salt++ {
