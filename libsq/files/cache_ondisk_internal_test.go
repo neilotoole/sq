@@ -838,9 +838,14 @@ func TestAwaitDownloadStream(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, r.Close())
 	select {
+	case <-closedEarly.Done():
+	default:
+		t.Fatal("stream isn't done")
+	}
+	select {
 	case <-closedEarly.Filled():
 		t.Fatal("stream is filled")
-	case <-closedEarly.Done():
+	default:
 	}
 
 	for range 100 {
@@ -889,4 +894,52 @@ func TestWriteIngestChecksum_replacedAfterOpen(t *testing.T) {
 	gotNow, err := checksum.ForFile(dlFile)
 	require.NoError(t, err)
 	require.NotEqual(t, want, gotNow, "the file at the path is the replacement")
+}
+
+// gatedCloser is a source whose Close waits until release is closed. It
+// signals closing as Close starts.
+type gatedCloser struct {
+	io.Reader
+	closing, release chan struct{}
+}
+
+func (g *gatedCloser) Close() error {
+	close(g.closing)
+	<-g.release
+	return nil
+}
+
+// TestDownloadStreamErr_closingReader verifies that downloadStreamErr
+// returns the error of a download that has ended, without waiting for the
+// stream's last reader, which closes the source, such as the response body,
+// while it holds the stream's lock.
+func TestDownloadStreamErr_closingReader(t *testing.T) {
+	errDownload := errors.New("download failed")
+	src := &gatedCloser{
+		Reader:  iotest.ErrReader(errDownload),
+		closing: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	stream := streamcache.New(src)
+	r := stream.NewReader(context.Background())
+	stream.Seal()
+	_, err := io.ReadAll(r)
+	require.ErrorIs(t, err, errDownload)
+
+	closed := make(chan error, 1)
+	go func() { closed <- r.Close() }()
+	<-src.closing
+	t.Cleanup(func() {
+		close(src.release)
+		require.NoError(t, <-closed)
+	})
+
+	got := make(chan error, 1)
+	go func() { got <- downloadStreamErr(stream) }()
+	select {
+	case err = <-got:
+		require.ErrorIs(t, err, errDownload)
+	case <-time.After(5 * time.Second):
+		t.Fatal("downloadStreamErr waited for the closing reader")
+	}
 }

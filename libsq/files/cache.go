@@ -219,16 +219,17 @@ func awaitDownloadStream(ctx context.Context, stream *streamcache.Stream) error 
 // downloadStreamErr returns the error that stream, a download stream,
 // received from its download, if any, other than io.EOF. It doesn't wait
 // for the download. The stream records its download's error as it closes
-// the channel returned by Stream.Filled, so until then there's none, and
-// Stream.Err isn't called: it can wait for a reader of the stream that is
-// closing the response body.
+// the channel returned by Stream.Filled, so until then there's none. Once
+// it's closed, Stream.Total returns the error at once. Stream.Err isn't
+// used: it can wait for a reader of the stream that is closing the
+// response body.
 func downloadStreamErr(stream *streamcache.Stream) error {
 	select {
 	case <-stream.Filled():
 	default:
 		return nil
 	}
-	if err := stream.Err(); err != nil && !errors.Is(err, io.EOF) {
+	if _, err := stream.Total(context.Background()); err != nil {
 		return errz.Wrap(err, "ingest download")
 	}
 	return nil
