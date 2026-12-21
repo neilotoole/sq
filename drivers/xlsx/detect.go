@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -138,31 +137,11 @@ func hasXLSXEntry(buf []byte) bool {
 	return false
 }
 
-// detectHeaderRow reports whether removing the first row from the sample
-// changes the detected column kinds.
-func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err error) {
-	if len(sheet.sampleRows) < 2 {
-		// If zero records, obviously no header row.
-		// If one record... well, is there any way of determining if
-		// it's a header row or not? Probably best to treat it as a data row.
-		return false, nil
-	}
-
-	all, err := driver.DetectHeaderKinds(sheet.sampleRows)
-	if err != nil {
-		return false, err
-	}
-	rest, err := driver.DetectHeaderKinds(sheet.sampleRows[1:])
-	if err != nil {
-		return false, err
-	}
-	if len(all) != len(rest) {
-		lg.FromContext(ctx).Warn("Excel sheet has ragged edges", laSheet, sheet.name)
-		length := min(len(all), len(rest))
-		all, rest = all[:length], rest[:length]
-	}
-
-	return !slices.Equal(all, rest), nil
+// detectHeaderRow reports whether the first sample row of sheet is a
+// header row, by the rule of driver.DetectHeaderRow, which the CSV driver
+// also uses.
+func detectHeaderRow(sheet *xSheet) (hasHeader bool, err error) {
+	return driver.DetectHeaderRow(sheet.sampleRows)
 }
 
 // detectSheetColumnKinds calculates the lowest-common-denominator kind
