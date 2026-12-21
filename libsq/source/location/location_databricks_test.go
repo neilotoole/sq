@@ -389,6 +389,31 @@ func TestShort_Databricks(t *testing.T) {
 			loc:  "databricks://token:dapiSECRET@" + host + ":443" + wh + "?schema=a+b.c",
 			want: ws + "/?schema=a%20b%2Ec",
 		},
+		{
+			name: "user_dot_kept",
+			loc:  "databricks://alice%40example.com:dapiSECRET@" + host + ":443" + wh + "?catalog=c",
+			want: "alice%40example.com@" + ws + "/c",
+		},
+		{
+			name: "dot_only_host",
+			loc:  "databricks://token:dapiSECRET@.:443" + wh + "?catalog=c",
+			want: "./c",
+		},
+		{
+			name: "ipv6_unbracketed_double_colon",
+			loc:  "databricks://token:dapiSECRET@2001:db8::" + wh + "?catalog=c",
+			want: "2001:db8::/c",
+		},
+		{
+			name: "host_line_separator_escaped",
+			loc:  "databricks://token:dapiSECRET@x%E2%80%A8y.cloud.databricks.com:443" + wh + "?catalog=c",
+			want: "x%E2%80%A8y/c",
+		},
+		{
+			name: "host_nel_escaped",
+			loc:  "databricks://token:dapiSECRET@x%C2%85y.example:443" + wh + "?catalog=c",
+			want: "x%C2%85y.example/c",
+		},
 	}
 
 	for _, tc := range testCases {

@@ -1,9 +1,12 @@
 package location
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/secret"
@@ -422,7 +425,7 @@ var dbxCloudDomains = []string{
 //
 //   - The user is shown only if it isn't the PAT user "token".
 //   - The workspace is the host, less a trailing "." and a known cloud domain
-//     (dbxCloudDomains). Any other host is shown whole.
+//     (dbxCloudDomains). Any other host keeps its domain.
 //   - The port is shown only if it isn't the default 443. An empty port, as
 //     in "host:", is ignored.
 //   - The catalog and schema follow a "/", joined by ".". A schema with no
@@ -430,14 +433,15 @@ var dbxCloudDomains = []string{
 //
 // The HTTP path (the warehouse or cluster ID and the workspace ID) and other
 // query parameters aren't shown: they say how sq connects, not which data the
-// source holds. "sq ls -v" shows the full location. The user, catalog and
-// schema are escaped (see dbxEscapeName), so a reserved or control character
-// in any of them can't move a boundary or split the line.
+// source holds. "sq ls -v" shows the full location. The user is query-escaped,
+// the catalog and schema are escaped by dbxEscapeName, and a non-printing
+// character in the host is percent-encoded, so no part can move a boundary or
+// split the line.
 func shortDatabricks(u *url.URL) string {
 	sb := strings.Builder{}
 	if u.User != nil {
 		if name := u.User.Username(); name != "" && name != dbxPATUser {
-			sb.WriteString(dbxEscapeName(name))
+			sb.WriteString(url.QueryEscape(name))
 			sb.WriteString("@")
 		}
 	}
@@ -445,8 +449,14 @@ func shortDatabricks(u *url.URL) string {
 	// Trim the port from u.Host rather than use u.Hostname, which drops the
 	// brackets of an IPv6 address.
 	host, port := u.Host, u.Port()
-	host = strings.TrimSuffix(host, ":"+port)
-	if !strings.HasSuffix(host, "]") {
+	switch {
+	case port != "":
+		host = strings.TrimSuffix(host, ":"+port)
+	case strings.HasSuffix(host, "]:") || strings.Count(host, ":") == 1:
+		// An empty port. Leave the colons of an unbracketed IPv6 address.
+		host = strings.TrimSuffix(host, ":")
+	}
+	if len(host) > 1 && !strings.HasSuffix(host, "]") {
 		// A trailing "." marks a fully qualified domain name.
 		host = strings.TrimSuffix(host, ".")
 	}
@@ -456,7 +466,7 @@ func shortDatabricks(u *url.URL) string {
 			break
 		}
 	}
-	sb.WriteString(host)
+	sb.WriteString(dbxEscapeHost(host))
 	if port != "" && port != dbxDefaultPort {
 		sb.WriteString(":")
 		sb.WriteString(port)
@@ -488,6 +498,26 @@ func dbxEscapeName(name string) string {
 	s := url.QueryEscape(name)
 	s = strings.ReplaceAll(s, "+", "%20")
 	return strings.ReplaceAll(s, ".", "%2E")
+}
+
+// dbxEscapeHost percent-encodes the UTF-8 bytes of each rune in host that
+// isn't a printable, non-space character, such as a control character, a line
+// separator or a bidi control, and each byte that isn't valid UTF-8. Other
+// characters are kept, so the host stays readable.
+func dbxEscapeHost(host string) string {
+	var sb strings.Builder
+	for i := 0; i < len(host); {
+		r, size := utf8.DecodeRuneInString(host[i:])
+		if (r == utf8.RuneError && size == 1) || r == ' ' || !unicode.IsPrint(r) {
+			for _, b := range []byte(host[i : i+size]) {
+				fmt.Fprintf(&sb, "%%%02X", b)
+			}
+		} else {
+			sb.WriteString(host[i : i+size])
+		}
+		i += size
+	}
+	return sb.String()
 }
 
 // hasSuffixFold is strings.HasSuffix, ignoring case.
