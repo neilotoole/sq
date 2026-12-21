@@ -79,6 +79,12 @@ theme applied.
 [darcula]: https://www.jetbrains.com/help/idea/user-interface-themes.html
 [nord]: https://www.nordtheme.com
 
+The same output with `default`, then with `solarized`:
+
+![A table of actors in the default theme: cyan ids, green names and faint gray dates](sq_theme_default.png)
+
+![The same table in the solarized theme: magenta ids, olive names and teal dates](sq_theme_solarized.png)
+
 ## Dark and light backgrounds
 
 Most themes have separate colors for dark and light backgrounds. `sq` asks the terminal for its
@@ -109,12 +115,12 @@ Themes only change colors. Whether output is colored at all is unchanged: see
 
 To change one thing, write a theme that sets only that. A theme is a YAML file, `<name>.yml`, in
 the `themes` directory of your [config dir](/docs/config#location). This theme,
-`~/.config/sq/themes/mine.yml`, is `default` with magenta, underlined headers:
+`~/.config/sq/themes/mine.yml`, is `default` with magenta headers:
 
 ```yaml
 title: Mine
 styles:
-  header: { fg: magenta, attrs: [bold, underline] }
+  header: { fg: magenta, attrs: [bold] }
 ```
 
 ```shell
