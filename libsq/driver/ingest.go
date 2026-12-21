@@ -63,8 +63,9 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 // DetectHeaderRow reports whether the first of the sample rows is a header
 // row. It is, if in some column the first row's value is a different kind
 // from the values below it, and doesn't fit them: including it changes the
-// kind of the column. A column whose first cell is blank, or that is blank
-// below the first row, gives no evidence either way. A missing cell in a
+// kind of the column. These columns give no evidence either way: one whose
+// first cell is blank, one that is blank below the first row, and one that
+// is text below the first row, as any value fits text. A missing cell in a
 // ragged row counts as blank. The CSV and XLSX drivers use this rule.
 //
 // So a text value over numbers marks a header, while a number over text
@@ -91,7 +92,10 @@ func DetectHeaderRow(rows [][]string) (bool, error) {
 	}
 
 	for c := range all {
-		if c >= len(first) || c >= len(below) || rows[0][c] == "" || !hasValueBelow(rows, c) {
+		if c >= len(first) || c >= len(below) || below[c] == kind.Text ||
+			rows[0][c] == "" || !hasValueBelow(rows, c) {
+			// A text column below fits any first value, and a blank column
+			// gives no evidence.
 			continue
 		}
 		if first[c] != below[c] && all[c] != below[c] {

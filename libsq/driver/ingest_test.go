@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -91,6 +92,16 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"ragged_rows", [][]string{{"id"}, {"1", "extra"}, {"2"}}, true},
 		{"empty_second_row", [][]string{{"id"}, nil, {"1"}}, true},
 	}
+
+	// A number too large for float64 makes the column below the first row
+	// text, but sampling "1e3" first rules out decimal, so the whole column
+	// reads as float. Nothing fails to fit a text column, so "1e3" is data.
+	huge := "17976931348623158079" + strings.Repeat("0", 289)
+	testCases = append(testCases, struct {
+		name string
+		rows [][]string
+		want bool
+	}{"number_over_text_by_sample_order", [][]string{{"1e3"}, {huge}, {"1e3"}}, false})
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
