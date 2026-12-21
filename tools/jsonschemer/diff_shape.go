@@ -108,13 +108,22 @@ func (w *shapeWalker) walk(s *validator.Schema, path string) (shape, error) {
 		return node, nil
 	}
 	target, err := w.walk(s.Ref, path)
-	if err != nil || len(node) == 0 {
+	if err != nil || len(node) == 0 || disallowed(target) {
 		return target, err
 	}
-	// In Draft 2020-12 a sibling constraint applies alongside the reference.
-	both := []shape{node, target}
-	sortByJSON(both)
-	return shape{"allOf": both}, nil
+	// A sibling constraint applies at the same output path as the reference.
+	// Keep additionalProperties scoped to its own set of declared properties.
+	if (node["properties"] != nil && target["additionalProperties"] != nil) ||
+		(node["additionalProperties"] != nil && target["properties"] != nil) {
+		return nil, errz.Errorf("unsupported $ref comparison at %s: separate properties and additionalProperties", path)
+	}
+	for _, key := range slices.Sorted(maps.Keys(target)) {
+		if v, ok := node[key]; ok && !bytes.Equal(canonical(v), canonical(target[key])) {
+			return nil, errz.Errorf("unsupported $ref comparison at %s: conflicting %s constraints", path, key)
+		}
+		node[key] = target[key]
+	}
+	return node, nil
 }
 
 func constraints(s *validator.Schema) shape {

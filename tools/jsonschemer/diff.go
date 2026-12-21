@@ -20,19 +20,23 @@ func diffCommand() *cobra.Command {
 		Long: `Compare the schemas in two local Git revisions or collection directories.
 AFTER defaults to the current checkout's jsonschema/ directory, including edits.
 Use git:REF to disambiguate a Git revision from an existing directory.
+Use --generated instead of AFTER to compare with fresh schemas built in memory
+from this checkout. Rebuild jsonschemer after changing Go types.
 
 Write aligned text to stdout by default. Use --markdown for tables with links
 to the catalogs and schemas. Save the report in the current directory so
 relative links to the working tree resolve.
 Differences exit successfully. Invalid inputs fail.
-No files are regenerated, checked out or downloaded.`,
+No files are written, checked out or downloaded.`,
 		Example: `  jsonschemer diff v0.57.0
   jsonschemer diff v0.57.0 HEAD --command inspect
+  jsonschemer diff HEAD --generated
   jsonschemer diff v0.57.0 HEAD --command inspect --markdown > inspect.md
   jsonschemer diff ./before ./after --command "driver ls"`,
 		Args: cobra.RangeArgs(1, 2), RunE: runDiff,
 	}
 	cmd.Flags().String("command", "", "only this command, including all its output modes")
+	cmd.Flags().Bool("generated", false, "generate the second collection in memory from this checkout")
 	cmd.Flags().Bool("markdown", false, "write the report as Markdown")
 	return cmd
 }
@@ -67,22 +71,63 @@ func readDiffInput(ctx context.Context, arg string) (diffInput, error) {
 		if err != nil {
 			return in, errz.Wrapf(err, "resolve %q", ref)
 		}
-		in.label = ref + " (" + hash[:12] + ")"
+		if ref == hash {
+			in.label = "commit " + hash[:12]
+		} else {
+			in.label = ref + " (" + hash[:12] + ")"
+		}
 		in.files, err = readDevelopment(ctx, root, hash)
 	}
 	if err != nil {
 		return in, err
 	}
+	if err = in.validate(); err != nil {
+		return in, err
+	}
+	if hash != "" {
+		in.base = gitDiffBase(hash)
+	}
+	return in, nil
+}
+
+func (in *diffInput) validate() error {
 	rev := strings.TrimSpace(string(in.files[revisionFile]))
 	if rev != "dev" && !revisionPattern.MatchString(rev) {
-		return in, errz.Errorf("%s has no valid schema collection", in.label)
+		return errz.Errorf("%s has no valid schema collection", in.label)
 	}
-	if err = checkCatalog(in.files, rev); err != nil {
-		return in, errz.Wrap(err, in.label)
+	if err := checkCatalog(in.files, rev); err != nil {
+		return errz.Wrap(err, in.label)
 	}
 	in.revision = rev
-	if hash != "" {
-		in.base = gitDiffBase(ctx, root, ref, hash, rev)
+	return nil
+}
+
+// Link generated schemas to HEAD only if the committed files match exactly.
+// A PR that forgot to regenerate them still gets the actual comparison.
+func generatedDiffInput(ctx context.Context, warnings io.Writer) (diffInput, error) {
+	var in diffInput
+	root, err := findRoot()
+	if err != nil {
+		return in, err
+	}
+	hash, err := commitAt(ctx, root, "HEAD")
+	if err != nil {
+		return in, err
+	}
+	in.label = "generated at " + hash[:12]
+	in.files, err = generateCheckout(filepath.Join(root, "jsonschema"), warnings, false)
+	if err != nil {
+		return in, err
+	}
+	if err = in.validate(); err != nil {
+		return in, err
+	}
+	committed, err := readDevelopment(ctx, root, hash)
+	if err != nil {
+		return in, err
+	}
+	if in.files.equal(committed) {
+		in.base = gitDiffBase(hash)
 	}
 	return in, nil
 }
@@ -101,16 +146,9 @@ func checkoutBase(root string) string {
 	return filepath.ToSlash(rel) + publicSchema
 }
 
-// Only an explicitly named release tag can identify a published revision.
-// Pin other refs to the commit we read, even when they carry a frozen revision.
-func gitDiffBase(ctx context.Context, root, ref, hash, rev string) string {
-	version := strings.TrimPrefix(ref, "refs/tags/")
-	if rev != "dev" && versionOK(version) {
-		tag, err := commitAt(ctx, root, "refs/tags/"+version)
-		if err == nil && tag == hash {
-			return production + publicSchema + rev + "/"
-		}
-	}
+// A local tag can refer to an unpublished release. Offline comparisons link
+// to the exact Git input. Release reports use the publication history.
+func gitDiffBase(hash string) string {
 	return "https://" + modulePath + "/blob/" + hash + publicSchema
 }
 
@@ -120,15 +158,23 @@ func isDirectory(name string) bool {
 }
 
 func runDiff(cmd *cobra.Command, args []string) error {
+	generated, _ := cmd.Flags().GetBool("generated")
+	if generated && len(args) > 1 {
+		return errz.New("cannot use --generated with AFTER")
+	}
 	before, err := readDiffInput(cmd.Context(), args[0])
 	if err != nil {
 		return err
 	}
-	var target string
-	if len(args) == 2 {
-		target = args[1]
+	var after diffInput
+	switch {
+	case generated:
+		after, err = generatedDiffInput(cmd.Context(), cmd.ErrOrStderr())
+	case len(args) == 2:
+		after, err = readDiffInput(cmd.Context(), args[1])
+	default:
+		after, err = readDiffInput(cmd.Context(), "")
 	}
-	after, err := readDiffInput(cmd.Context(), target)
 	if err != nil {
 		return err
 	}

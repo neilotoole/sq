@@ -69,37 +69,10 @@ func runGenerate(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	dir := filepath.Join(root, "jsonschema")
-	rev, err := readRevision(dir)
-	if err != nil {
+	check := cmd.Name() == "check"
+	files, err := generateCheckout(dir, cmd.ErrOrStderr(), check)
+	if err != nil || check {
 		return err
-	}
-	files, err := generate(rev, cmd.ErrOrStderr())
-	if err != nil {
-		return err
-	}
-	current, err := readCollection(dir)
-	if err != nil {
-		return err
-	}
-	if cmd.Name() == "check" {
-		var repeat collection
-		repeat, err = generate(rev, io.Discard)
-		if err != nil {
-			return err
-		}
-		if !files.equal(repeat) {
-			return errz.New("non-deterministic schema generation")
-		}
-		if !files.equal(current) {
-			return errz.New("stale schema collection: run make jsonschema")
-		}
-		return nil
-	}
-	if rev != "dev" && !files.equal(current) {
-		files, err = generate("dev", io.Discard)
-		if err != nil {
-			return err
-		}
 	}
 	out, err := cmd.Flags().GetString("output")
 	if err != nil {
@@ -109,6 +82,44 @@ func runGenerate(cmd *cobra.Command, _ []string) error {
 		dir = out
 	}
 	return files.write(dir)
+}
+
+// generateCheckout keeps a numbered revision only when its bytes still match.
+// A freshness check also requires a second, identical generation.
+func generateCheckout(dir string, warnings io.Writer, check bool) (collection, error) {
+	rev, err := readRevision(dir)
+	if err != nil {
+		return nil, err
+	}
+	files, err := generate(rev, warnings)
+	if err != nil {
+		return nil, err
+	}
+	current, err := readCollection(dir)
+	if err != nil {
+		return nil, err
+	}
+	if check {
+		var repeat collection
+		repeat, err = generate(rev, io.Discard)
+		if err != nil {
+			return nil, err
+		}
+		if !files.equal(repeat) {
+			return nil, errz.New("non-deterministic schema generation")
+		}
+		if !files.equal(current) {
+			return nil, errz.New("stale schema collection: run make jsonschema")
+		}
+		return files, nil
+	}
+	if rev != "dev" && !files.equal(current) {
+		files, err = generate("dev", io.Discard)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return files, nil
 }
 
 func runValidate(cmd *cobra.Command, args []string) error {

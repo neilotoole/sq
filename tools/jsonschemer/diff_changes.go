@@ -83,17 +83,29 @@ func compareFields(path string, a, b shape) []fieldChange {
 		wasRequired, isRequired := slices.Contains(reqA, key), slices.Contains(reqB, key)
 		switch {
 		case !was && now:
-			kind, prev := "Field added", "not allowed"
-			if extra, _ := a["additionalProperties"].(shape); !disallowed(extra) {
-				kind, prev = "Field declared", fieldValue(extra, wasRequired)
+			extra, _ := a["additionalProperties"].(shape)
+			if disallowed(extra) {
+				changes = append(changes, fieldChange{p, "Field added", "not allowed", fieldValue(next, isRequired)})
+				continue
 			}
-			changes = append(changes, fieldChange{p, kind, prev, fieldValue(next, isRequired)})
+			changes = append(changes, fieldChange{
+				p, "Field declared", mapValue(extra, wasRequired), fieldValue(next, isRequired),
+			})
+			if len(extra) > 0 {
+				changes = append(changes, declarationConstraints(p, extra, next)...)
+			}
 		case was && !now:
-			kind, value := "Field removed", "not allowed"
-			if extra, _ := b["additionalProperties"].(shape); !disallowed(extra) {
-				kind, value = "Field declaration removed", fieldValue(extra, isRequired)
+			extra, _ := b["additionalProperties"].(shape)
+			if disallowed(extra) {
+				changes = append(changes, fieldChange{p, "Field removed", fieldValue(old, wasRequired), "not allowed"})
+				continue
 			}
-			changes = append(changes, fieldChange{p, kind, fieldValue(old, wasRequired), value})
+			changes = append(changes, fieldChange{
+				p, "Field declaration removed", fieldValue(old, wasRequired), mapValue(extra, isRequired),
+			})
+			if len(extra) > 0 {
+				changes = append(changes, declarationConstraints(p, old, extra)...)
+			}
 		default:
 			if wasRequired != isRequired {
 				changes = append(changes, fieldChange{p, "Presence", presence(wasRequired), presence(isRequired)})
@@ -104,6 +116,22 @@ func compareFields(path string, a, b shape) []fieldChange {
 		}
 	}
 	return changes
+}
+
+func mapValue(s shape, required bool) string {
+	value := fieldValue(s, required)
+	if len(s) > 0 {
+		value += " (dictionary value)"
+	}
+	return value
+}
+
+// The declaration row already describes presence and type. Compare the other
+// rules inherited from the dictionary at the specific key, including subfields.
+func declarationConstraints(path string, before, after shape) []fieldChange {
+	return slices.DeleteFunc(compareShapes(path, before, after), func(c fieldChange) bool {
+		return c.path == path && c.change == "type"
+	})
 }
 
 func presence(required bool) string {

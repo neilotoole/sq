@@ -63,6 +63,79 @@ func TestDiffReferences(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestDiffReferenceConstraints(t *testing.T) {
+	// Both output paths share the same closed object. Only one gets the bound.
+	const doc = `{"$defs":{"TimeZone":{"type":"object","additionalProperties":false,
+		"properties":{"clause":{"type":"string"},"name":{"type":"string"}},
+		"oneOf":[{"required":["clause"]},{"required":["name"]}]}},
+		"properties":{"a":{"$ref":"#/$defs/TimeZone"},"b":{"$ref":"#/$defs/TimeZone"}}}`
+	bounded := strings.Replace(doc, `"a":{`, `"a":{"minProperties":1,`, 1)
+	require.Equal(t, []fieldChange{{"a", "minProperties", "unspecified", "1"}}, changesFor(t, doc, bounded))
+	require.Empty(t, changesFor(t,
+		`{"$ref":"#/$defs/I","minimum":1,"$defs":{"I":{"type":"integer"}}}`,
+		`{"type":"integer","minimum":1}`))
+	require.Empty(t, changesFor(t,
+		`{"$ref":"#/$defs/I","type":"integer","$defs":{"I":{"type":"integer"}}}`,
+		`{"type":"integer"}`))
+
+	for _, input := range []string{
+		`{"$ref":"#/$defs/I","minimum":1,"$defs":{"I":{"minimum":2}}}`,
+		`{"$ref":"#/$defs/I","properties":{"x":{}},"$defs":{"I":{"additionalProperties":false}}}`,
+		`{"$ref":"#/$defs/I","additionalProperties":false,"$defs":{"I":{"properties":{"x":{}}}}}`,
+	} {
+		_, err := outputShape([]byte(input))
+		require.ErrorContains(t, err, "unsupported $ref comparison at $", input)
+	}
+}
+
+func TestDiffUnsupported(t *testing.T) {
+	for _, input := range []string{
+		`{"if":{"type":"integer"},"then":{"minimum":1},"else":{"type":"string"}}`,
+		`{"not":{"type":"null"}}`,
+		`{"patternProperties":{"^x":{"type":"string"}}}`,
+		`{"prefixItems":[{"type":"integer"}]}`,
+		`{"contains":{"type":"string"}}`,
+		`{"dependentRequired":{"x":["y"]}}`,
+		`{"dependentSchemas":{"x":{"required":["y"]}}}`,
+		`{"unevaluatedProperties":false}`,
+		`{"unevaluatedItems":false}`,
+		`{"propertyNames":{"minLength":1}}`,
+		`{"$schema":"https://json-schema.org/draft/2019-09/schema","type":"object"}`,
+	} {
+		_, err := outputShape([]byte(input))
+		require.ErrorContains(t, err, "unsupported comparison at $", input)
+	}
+}
+
+func TestDiffDictionaryDeclarations(t *testing.T) {
+	const dict = `{"additionalProperties":{"type":"integer","minimum":0}}`
+	const declared = `{"additionalProperties":{"type":"integer","minimum":0},
+		"properties":{"x.y":{"type":"integer","minimum":2}}}`
+	const key = `$["x.y"]`
+	const inherited = "optional integer (dictionary value)"
+	require.Equal(t, []fieldChange{
+		{key, "Field declared", inherited, "optional integer"},
+		{key, "minimum", "0", "2"},
+	}, changesFor(t, dict, declared))
+	require.Equal(t, []fieldChange{
+		{key, "Field declaration removed", "optional integer", inherited},
+		{key, "minimum", "2", "0"},
+	}, changesFor(t, declared, dict))
+	require.Equal(t, []fieldChange{
+		{"x", "Field declared", inherited, "required string"},
+		{"x", "minimum", "0", "unspecified"},
+		{"x", "pattern", "unspecified", `"^A"`},
+	}, changesFor(t, dict, `{"additionalProperties":{"type":"integer","minimum":0},
+		"properties":{"x":{"type":"string","pattern":"^A"}},"required":["x"]}`))
+	const object = `{"type":"object","properties":{"id":{"type":"string"}}}`
+	const changed = `{"type":"object","properties":{"id":{"type":"integer"}}}`
+	require.Equal(t, []fieldChange{
+		{"x", "Field declared", "optional object (dictionary value)", "optional object"},
+		{"x.id", "type", "string", "integer"},
+	}, changesFor(t, `{"additionalProperties":`+object+`}`,
+		`{"additionalProperties":`+object+`,"properties":{"x":`+changed+`}}`))
+}
+
 func TestDiffAnnotations(t *testing.T) {
 	before := `{"$id":"https://sq.io/jsonschema/rev1/x","title":"Old","examples":[{"type":false}],
 		"properties":{"description":{"type":"string","description":"A"},"type":{"type":"boolean"}},
@@ -86,6 +159,22 @@ func TestDiffConstraints(t *testing.T) {
 		{`{"type":"boolean","const":true}`, `{"type":"boolean"}`, fieldChange{"$", "const", "true", "unspecified"}},
 		{`{"enum":["null",null]}`, `{"enum":["null"]}`, fieldChange{"$", "Enum value removed", "null", "absent"}},
 		{`{"additionalProperties":false}`, `{}`, fieldChange{"$", "additionalProperties", "not allowed", "any value"}},
+		{`{"items":false}`, `{"items":{"type":"integer"}}`, fieldChange{"$", "items", "not allowed", "integer"}},
+		{
+			`{"additionalProperties":{"type":"integer"}}`, `{"additionalProperties":false}`,
+			fieldChange{"$", "additionalProperties", "integer", "not allowed"},
+		},
+		{`{}`, `{"enum":["a","b"]}`, fieldChange{"$", "enum", "unspecified", `["a","b"]`}},
+		{`{"enum":["a","b"]}`, `{}`, fieldChange{"$", "enum", `["a","b"]`, "unspecified"}},
+		{
+			`{"properties":{"x":{"type":"string"}}}`, `{}`,
+			fieldChange{"x", "Field declaration removed", "optional string", "optional, any value"},
+		},
+		{
+			`{"properties":{"foo":{"properties":{"next":{"$ref":"#"}}}}}`,
+			`{"properties":{"foo":{"properties":{"next":{"$ref":"#/properties/foo"}}}}}`,
+			fieldChange{"foo.next", "recursive", `"$"`, `"foo"`},
+		},
 		{
 			`{"additionalProperties":{"properties":{"description":{"type":"number"}}}}`,
 			`{"additionalProperties":{"properties":{"description":{"type":"integer"}}}}`,
@@ -190,13 +279,13 @@ func TestDiffLinkTargets(t *testing.T) {
 	git("branch", "v0.57.1")
 	hash := git("rev-parse", "HEAD")
 	pinned := "https://github.com/neilotoole/sq/blob/" + hash + "/jsonschema/"
-	release, err := readDiffInput(t.Context(), "git:"+first)
-	require.NoError(t, err)
-	require.Equal(t, "https://sq.io/jsonschema/rev1/", release.base)
-	require.Equal(t, release.base, gitDiffBase(t.Context(), dir, "refs/tags/"+first, hash, "rev1"))
-	require.Equal(t, pinned, gitDiffBase(t.Context(), dir, "v0.57.1", hash, "rev1"))
-	require.Equal(t, pinned, gitDiffBase(t.Context(), dir, first, hash, "dev"))
-	require.Equal(t, pinned, gitDiffBase(t.Context(), dir, "HEAD", hash, "rev1"))
+	// Even a version tag with a numbered revision can be unpublished.
+	for _, ref := range []string{first, "refs/tags/" + first, "v0.57.1", "HEAD"} {
+		in, readErr := readDiffInput(t.Context(), "git:"+ref)
+		require.NoError(t, readErr)
+		require.Equal(t, pinned, in.base)
+		require.Contains(t, in.markdownLabel(), pinned+catalogFile)
+	}
 
 	// Even a checkout of a released revision can contain local edits.
 	for _, arg := range []string{"", "./jsonschema"} {
@@ -208,6 +297,44 @@ func TestDiffLinkTargets(t *testing.T) {
 	in, err := readDiffInput(t.Context(), "")
 	require.NoError(t, err)
 	require.Equal(t, "../jsonschema/", in.base)
+	t.Chdir(dir)
+
+	generated, err := generatedDiffInput(t.Context(), io.Discard)
+	require.NoError(t, err)
+	require.Equal(t, pinned, generated.base)
+	require.True(t, generated.files.equal(files))
+
+	// Simulate an old field constraint committed in a PR. The in-memory
+	// comparison must show the actual generated value without fixing the file.
+	const name = "cmd/inspect/inspect--table.schema.json"
+	stale := bytes.Replace(files[name], []byte(`"uuid"`), []byte(`"legacy"`), 1)
+	require.NotEqual(t, files[name], stale)
+	path := filepath.Join(dir, "jsonschema", name)
+	require.NoError(t, os.WriteFile(path, stale, 0o600))
+	git("add", "--", "jsonschema")
+	git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--no-gpg-sign", "-qm", "stale")
+	var stdout bytes.Buffer
+	cmd := command()
+	cmd.SetOut(&stdout)
+	head := git("rev-parse", "HEAD")
+	cmd.SetArgs([]string{"diff", "git:" + head, "--generated", "--markdown"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
+	md := stdout.String()
+	require.Contains(t, md, "`commit "+head[:12]+"`")
+	require.Contains(t, md, "generated at "+head[:12])
+	require.Contains(t, md, "`\"legacy\"`")
+	require.Contains(t, md, "`\"uuid\"`")
+	require.Contains(t, md, "[Before](")
+	require.NotContains(t, md, "[After](")
+	require.NotContains(t, md, "[dev catalog]")
+	require.Empty(t, git("status", "--porcelain", "--", "jsonschema"))
+	cmd = command()
+	cmd.SetArgs([]string{"check"})
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "stale schema collection")
+
+	cmd = command()
+	cmd.SetArgs([]string{"diff", "HEAD", "HEAD", "--generated"})
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "cannot use --generated with AFTER")
 }
 
 func TestDiffCollections(t *testing.T) {

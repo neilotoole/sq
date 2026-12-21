@@ -31,14 +31,17 @@ Build with `make jsonschemer` and run these examples from the repository root.
 dist/jsonschemer diff v0.57.0
 dist/jsonschemer diff v0.57.0 HEAD --command inspect
 dist/jsonschemer diff HEAD --command "driver ls"
+dist/jsonschemer diff HEAD --generated
 dist/jsonschemer diff v0.57.0 HEAD --command inspect --markdown > inspect.md
 ```
 
 Each input is a local Git revision or a directory containing `REVISION`,
 `schemacatalog.json` and the schemas. Use `git:REF` if a directory has the same name.
-Omitting the second input compares against `jsonschema/` on disk. To include changes
-to Go types before regenerating the checked-in files, run `dist/jsonschemer generate
---output scratch/candidate` and use `scratch/candidate` as the second input.
+Omitting the second input compares against `jsonschema/` on disk. Use `--generated`
+in place of the second input to compare with fresh schemas in memory. Rebuild
+`jsonschemer` after editing Go types. This mode uses the current Git checkout and leaves
+the files on disk untouched. It links to `HEAD` only if the generated collection matches
+the committed files byte for byte.
 
 The report groups changes by command and mode. By default it prints aligned text columns.
 Use `--markdown` for Markdown tables and `--command "jsonschema error"` for the shared
@@ -46,22 +49,37 @@ error document. Paths use `[]` for array items and `[*]` for dictionary
 values. A key such as `options["driver.mysql.tinyint1-as"]` contains literal dots.
 
 In Markdown, the report header links to each catalog. The **Before** and **After** headings
-link to the schema on each side of the comparison. Release tags use the versioned files on
-[sq.io](https://sq.io). Other Git refs link to the exact commit on GitHub. For a working tree
+link to the schema on each side of the comparison. Offline comparisons link all Git inputs
+to exact commits on GitHub. This includes tags because a failed release can leave a tag
+whose schemas were never published. For a working tree
 comparison, save the report in the directory where you ran the command so the relative links
 to `jsonschema/` work. Other directories, such as `scratch/candidate`, have no links.
 
 The comparison covers the constraints emitted by `sq`. It follows local references and
-ignores annotations. A new object gets one row. A driver can change how it spells a
+ignores annotations. A new object gets one row. When a field replaces a dictionary's
+default rule, the report also shows changes to the constraints at that key. The same
+applies when a declaration is removed. A driver can change how it spells a
 value without changing its type. Review those changes separately. A difference exits
 successfully. A malformed collection or unknown command fails.
+
+The tool combines independent constraints alongside a local `$ref` with the referenced
+definition. Conflicting constraints on the same keyword or separate scopes for
+`properties` and `additionalProperties` stop the comparison. Other unsupported constructs
+include conditionals, `patternProperties` and tuple validation.
 
 ## Preparing a release
 
 Use `go run . release prepare VERSION` to update an untagged candidate and write its
-archive. Once tagged, preparation only verifies the existing candidate. Use
-`go run . release verify VERSION` for a read-only check at either stage. Both commands use
-Git and the GitHub CLI to check published history. Run `go run . release archive` to reproduce
+archive. It prints structural changes since the previous published release and writes
+`comparison.md` and `comparison-inspect.md` beside the archive in `dist-jsonschema/`.
+These reports link to the permanent revision URLs on [sq.io](https://sq.io). A new
+revision's links work after publication. Once tagged, preparation only verifies the
+existing candidate.
+
+Use `go run . release verify VERSION` for a read-only check at either stage. Verification
+checks the candidate on disk and then builds the comparison in memory. An unsupported
+comparison fails verification. Add `--markdown` to print the full report. Both commands
+use Git and the GitHub CLI to check published history. Run `go run . release archive` to reproduce
 the archive at `dist-jsonschema/sq-jsonschema.tar`. Use `--output` to change its location
 and `--root` to package another checkout. See [release preparation](../../docs/RELEASING.md)
 before using `--supersede`.
