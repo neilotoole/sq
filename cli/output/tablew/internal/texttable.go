@@ -352,7 +352,7 @@ func (t *Table) printHeading() {
 		if i == end {
 			// Trim the padding from the final column
 			// head = strings.TrimRightFunc(head, unicode.IsPunct)
-			head = t.headerTrans(h)
+			head = t.styleHeader(h, h)
 		} else {
 			head = t.styleHeader(padFunc(h, Space, v), h) + " " + pad + " "
 		}
@@ -371,8 +371,12 @@ func (t *Table) printHeading() {
 // column's width, styling only h and not the padding: a style with an
 // underline or background would otherwise run across the column gap.
 func (t *Table) styleHeader(text, h string) string {
+	if strings.TrimSpace(h) == "" {
+		// A blank header has no text to style.
+		return text
+	}
 	i := strings.Index(text, h)
-	if h == "" || i < 0 {
+	if i < 0 {
 		return t.headerTrans(text)
 	}
 	return text[:i] + t.headerTrans(h) + text[i+len(h):]

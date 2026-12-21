@@ -12,20 +12,27 @@ import (
 // header's text, not the padding around it: an underlined header would
 // otherwise be underlined across the gap between columns.
 func TestTable_headerStyleSkipsPadding(t *testing.T) {
-	headers := []string{"a", "bb", "c"}
-	for _, align := range []int{AlignLeft, AlignRight, AlignCenter} {
-		plain := renderHeader(t, align, nil, headers)
-		styled := renderHeader(t, align, func(a ...any) string {
-			return "<" + a[0].(string) + ">"
-		}, headers)
+	trans := func(a ...any) string { return "<" + a[0].(string) + ">" }
+	for _, headers := range [][]string{
+		{"a", "bb", "c"},
+		{"", "bb", "c"}, // A blank header gets no style.
+		{"a", "bb", ""}, // Nor does a blank final header.
+	} {
+		for _, align := range []int{AlignLeft, AlignRight, AlignCenter} {
+			plain := renderHeader(t, align, nil, headers)
+			styled := renderHeader(t, align, trans, headers)
 
-		// Each header is wrapped on its own, with no padding inside.
-		for _, h := range headers {
-			require.Contains(t, styled, "<"+h+">")
+			// Each header is wrapped on its own, with no padding inside.
+			for _, h := range headers {
+				if h != "" {
+					require.Contains(t, styled, "<"+h+">")
+				}
+			}
+			require.NotContains(t, styled, "<>")
+			require.NotRegexp(t, `<[^>]* [^>]*>`, styled)
+			// Removing the style gives the unstyled header.
+			require.Equal(t, plain, strings.NewReplacer("<", "", ">", "").Replace(styled))
 		}
-		require.NotRegexp(t, `<[^>]* [^>]*>`, styled)
-		// Removing the style gives the unstyled header.
-		require.Equal(t, plain, strings.NewReplacer("<", "", ">", "").Replace(styled))
 	}
 }
 

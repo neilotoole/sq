@@ -232,6 +232,7 @@ to `default`.
 If the terminal doesn't answer, `sq` uses the `COLORFGBG` envar if it's set, and otherwise
 assumes a dark background. `sq` doesn't ask when its output isn't a terminal, such as when it's
 piped. The [`theme.background`](https://sq.io/docs/config#themebackground) option skips the query.
+JSON Schema output and `sq help --json` never ask: see [JSON Schemas](./JSONSCHEMA.md).
 
 If the terminal is slow to answer, `sq` waits up to one second and then prints:
 

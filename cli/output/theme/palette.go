@@ -117,7 +117,8 @@ func (p *Palette) Fallback() string {
 
 // Requirements returns the color depth t needs: min, the minimum usable
 // depth (256 if it uses index or hex colors, since hex is downsampled; else
-// 16), and full, the depth for full fidelity (truecolor if it uses hex).
+// 16), and full, the depth that shows every color exactly (truecolor if it
+// uses hex).
 // Both backgrounds are considered.
 func Requirements(t *Theme) (minDepth, full colorz.Depth) {
 	for _, bg := range []Background{Dark, Light} {

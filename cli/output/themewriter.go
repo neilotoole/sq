@@ -85,8 +85,8 @@ type ThemeInfo struct {
 	// MinDepth is the minimum color depth the theme needs ("16" or "256").
 	MinDepth string `json:"min_color_depth,omitempty"`
 
-	// FullDepth is the color depth for full fidelity ("16", "256" or
-	// "truecolor").
+	// FullDepth is the color depth that shows every color exactly ("16",
+	// "256" or "truecolor").
 	FullDepth string `json:"full_color_depth,omitempty"`
 
 	// Broken, if non-empty, is why the theme can't be used.
