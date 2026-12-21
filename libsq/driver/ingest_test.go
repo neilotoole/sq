@@ -68,12 +68,20 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"zero_rows", nil, false},
 		{"one_row", [][]string{{"a", "b"}}, false},
 		{"all_blank_col", [][]string{{"", "x"}, {"", "y"}, {"", "z"}}, false},
+		{"first_row_wider", [][]string{{"Alice", "1"}, {"Bob"}, {"Cara"}}, false},
+		{"empty_second_row_only", [][]string{{"id"}, {}}, false},
+		{"empty_first_row", [][]string{{}, {"1"}}, false},
 
 		// Known cost: a real header whose values fit the columns below
 		// isn't detected. Use --ingest.header for these.
 		{"pandas_index", [][]string{{"", "name", "city"}, {"0", "Alice", "Paris"}, {"1", "Bob", "Oslo"}}, false},
 		{"bool_name_over_text", [][]string{{"no", "name"}, {"A1", "Alice"}, {"A2", "Bob"}}, false},
 		{"year_over_text", [][]string{{"2024", "2025"}, {"open", "closed"}, {"pending", "open"}}, false},
+		{"year_name_over_blank_col", [][]string{{"2024", "name"}, {"", "Alice"}, {"", "Bob"}}, false},
+
+		// Known limit: still taken for a header, as before #2078.
+		{"date_over_datetimes", [][]string{{"2024-01-01"}, {"2024-01-02T10:00:00Z"}, {"2024-01-03T10:00:00Z"}}, true},
+		{"true_over_ones_zeros", [][]string{{"true"}, {"1"}, {"0"}}, true},
 
 		// Header: the first row doesn't fit some column below it.
 		{"text_over_ints", [][]string{{"id", "name"}, {"1", "Alice"}, {"2", "Bob"}}, true},
@@ -81,6 +89,7 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"multi_col_header", [][]string{{"", "name", "age"}, {"x", "Alice", "30"}, {"y", "Bob", "40"}}, true},
 		{"two_rows_header", [][]string{{"a", "b"}, {"1", "2"}}, true},
 		{"ragged_rows", [][]string{{"id"}, {"1", "extra"}, {"2"}}, true},
+		{"empty_second_row", [][]string{{"id"}, nil, {"1"}}, true},
 	}
 
 	for _, tc := range testCases {

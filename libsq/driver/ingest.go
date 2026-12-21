@@ -32,12 +32,14 @@ to detect the header.`,
 // Sample each column in order, since earlier values can rule out Decimal
 // and change how later numbers are parsed. UUIDs count as text and all
 // numeric kinds compare alike, even when storage requires Text (gh1486).
+// The result has one kind per column of the widest row; rows may be ragged
+// or empty. It is an error for rows itself to be empty.
 func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
-	if len(rows) == 0 || len(rows[0]) == 0 {
+	if len(rows) == 0 {
 		return nil, errz.New("no records")
 	}
 
-	detectors := make([]*kind.Detector, 0, len(rows[0]))
+	var detectors []*kind.Detector
 	for _, row := range rows {
 		for len(detectors) < len(row) {
 			detectors = append(detectors, kind.NewHeaderDetector())

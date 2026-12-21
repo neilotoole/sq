@@ -1258,6 +1258,11 @@ func TestHeaderDetectionParity(t *testing.T) {
 			want: [][]string{{"A", "B"}, {"", "1"}, {"2", "3"}, {"4", "5"}},
 		},
 		{
+			name: "typed_over_blanks",
+			rows: [][]string{{"1", "Alice"}, {"", "Bob"}, {"", "Cara"}},
+			want: [][]string{{"A", "B"}, {"1", "Alice"}, {"", "Bob"}, {"", "Cara"}},
+		},
+		{
 			name: "header",
 			rows: [][]string{{"id", "name"}, {"1", "Alice"}, {"2", "Bob"}},
 			want: [][]string{{"id", "name"}, {"1", "Alice"}, {"2", "Bob"}},
