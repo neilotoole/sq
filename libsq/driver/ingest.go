@@ -65,8 +65,9 @@ func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
 // from the values below it, and doesn't fit them: including it changes the
 // kind of the column. These columns give no evidence either way: one whose
 // first cell is blank, one that is blank below the first row, and one that
-// is text below the first row, as any value fits text. A missing cell in a
-// ragged row counts as blank. The CSV and XLSX drivers use this rule.
+// is text (or UUID) below the first row, as any value fits text. A missing
+// cell in a ragged row counts as blank. The CSV and XLSX drivers use this
+// rule.
 //
 // So a text value over numbers marks a header, while a number over text
 // doesn't, as the number fits a text column. Nor does a date in a layout

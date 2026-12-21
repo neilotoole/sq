@@ -48,6 +48,11 @@ func TestDetectHeaderRow(t *testing.T) {
 		uuid2 = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
 	)
 
+	// A number too large for float64 makes the column below the first row
+	// text, but sampling "1e3" first rules out decimal, so the whole column
+	// reads as float. Nothing fails to fit a text column, so "1e3" is data.
+	huge := "17976931348623158079" + strings.Repeat("0", 289)
+
 	testCases := []struct {
 		name string
 		rows [][]string
@@ -69,6 +74,7 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"zero_rows", nil, false},
 		{"one_row", [][]string{{"a", "b"}}, false},
 		{"all_blank_col", [][]string{{"", "x"}, {"", "y"}, {"", "z"}}, false},
+		{"number_over_text_by_sample_order", [][]string{{"1e3"}, {huge}, {"1e3"}}, false},
 		{"first_row_wider", [][]string{{"Alice", "1"}, {"Bob"}, {"Cara"}}, false},
 		{"empty_second_row_only", [][]string{{"id"}, {}}, false},
 		{"empty_first_row", [][]string{{}, {"1"}}, false},
@@ -92,16 +98,6 @@ func TestDetectHeaderRow(t *testing.T) {
 		{"ragged_rows", [][]string{{"id"}, {"1", "extra"}, {"2"}}, true},
 		{"empty_second_row", [][]string{{"id"}, nil, {"1"}}, true},
 	}
-
-	// A number too large for float64 makes the column below the first row
-	// text, but sampling "1e3" first rules out decimal, so the whole column
-	// reads as float. Nothing fails to fit a text column, so "1e3" is data.
-	huge := "17976931348623158079" + strings.Repeat("0", 289)
-	testCases = append(testCases, struct {
-		name string
-		rows [][]string
-		want bool
-	}{"number_over_text_by_sample_order", [][]string{{"1e3"}, {huge}, {"1e3"}}, false})
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
