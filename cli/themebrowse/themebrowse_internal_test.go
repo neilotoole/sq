@@ -851,7 +851,8 @@ func TestModel_descPadding(t *testing.T) {
 
 	// A user theme's long description doesn't add rows to the built-in
 	// themes: it takes its own.
-	cfg.Items = append(items, Item{Name: "mine", User: true, Description: strings.Repeat("Very long. ", 40)})
+	items = append(items, Item{Name: "mine", User: true, Description: strings.Repeat("Very long. ", 40)})
+	cfg.Items = items
 	m = newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 90, Height: 40})
 	require.Equal(t, first, row(), "built-in themes ignore the user theme")
