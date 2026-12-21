@@ -185,7 +185,7 @@ func toNullableScanType(log *slog.Logger, colName, dbTypeName string, knd kind.K
 	return nullableScanType
 }
 
-// loadWithRetry runs a bulk metadata loader with vanished-relation retry, so a
+// loadWithRetry runs a metadata loader with vanished-relation retry, so a
 // table dropped mid-scan by concurrent DDL doesn't fail the whole source scan.
 func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error) {
 	var result T
@@ -264,12 +264,8 @@ current_setting('server_version'), version(), "current_user"()`
 			default:
 			}
 
-			var tblMeta *metadata.Table
-			var mdErr error
-
-			mdErr = doRetry(gCtx, func() error {
-				tblMeta, mdErr = getTableMetadata(gCtx, db, tblNames[i])
-				return mdErr
+			tblMeta, mdErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
+				return getTableMetadata(gCtx, db, tblNames[i])
 			})
 
 			if mdErr != nil {
