@@ -501,3 +501,27 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 }
+
+// TestThemeName_invalid checks how an invalid theme name, such as a path,
+// is reported: as an invalid theme name by the theme commands and --theme,
+// and as an invalid value of the theme option by "sq config set".
+func TestThemeName_invalid(t *testing.T) {
+	ctx := context.Background()
+	const name = "/tmp/x.yml"
+	for _, args := range [][]string{
+		{"config", "theme", "set", name},
+		{"config", "theme", "show", name},
+		{"--theme", name, "version"},
+		{"version", "--theme", name},
+	} {
+		tr := testrun.New(ctx, t, nil).Hush()
+		err := tr.Exec(args...)
+		require.Error(t, err, args)
+		require.Equal(t, `invalid theme name "/tmp/x.yml"`, err.Error(), args)
+	}
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	err := tr.Exec("config", "set", "theme", name)
+	require.Error(t, err)
+	require.Equal(t, `option {theme}: invalid theme name "/tmp/x.yml"`, err.Error())
+}

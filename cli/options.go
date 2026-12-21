@@ -11,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/xlsxw"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
@@ -98,6 +99,12 @@ func getOptionsFromFlags(flags *pflag.FlagSet, reg *options.Registry) (options.O
 	}
 	if revealChanged {
 		o[secret.OptSecretsReveal.Key()] = reveal
+	}
+
+	// --theme names a theme, so a bad name is reported as the theme
+	// commands report it, rather than as an error in the theme option.
+	if fl := flags.Lookup(OptTheme.Flag().Name); fl != nil && fl.Changed && !theme.ValidName(fl.Value.String()) {
+		return nil, errz.Errorf("invalid theme name %q", fl.Value.String())
 	}
 
 	o, err = reg.Process(o)

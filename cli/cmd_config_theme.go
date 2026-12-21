@@ -276,6 +276,11 @@ func execConfigThemeSet(cmd *cobra.Command, args []string) error {
 // does: it validates the theme, saves the config, and prints the option.
 func setTheme(cmd *cobra.Command, name string) error {
 	ru, ctx := run.FromContext(cmd.Context()), cmd.Context()
+	// Reported as "sq config theme show" reports it, rather than as an
+	// error in the theme option, as "sq config set theme" does.
+	if !theme.ValidName(name) {
+		return errz.Errorf("invalid theme name %q", name)
+	}
 	o2, err := OptTheme.Process(options.Options{OptTheme.Key(): name})
 	if err != nil {
 		return err
