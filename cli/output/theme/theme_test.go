@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
@@ -614,6 +615,24 @@ func TestBuiltins_list(t *testing.T) {
 		th, err := l.Load(name)
 		require.NoError(t, err, name)
 		require.Equal(t, cov, th.Coverage(), name)
+	}
+}
+
+// TestBuiltins_descriptionLength checks that every built-in theme has a
+// description of at most 100 characters: two lines in the theme browser at
+// 80 columns, where the built-in themes' descriptions are padded to the
+// longest. See "Adding a built-in theme" in docs/THEMES.md.
+func TestBuiltins_descriptionLength(t *testing.T) {
+	t.Parallel()
+	const maxLen = 100
+	l := NewLoader("")
+	for _, name := range l.Names() {
+		th, err := l.Load(name)
+		require.NoError(t, err, name)
+		desc := th.File().Description
+		require.NotEmpty(t, desc, "theme %s has no description", name)
+		require.LessOrEqual(t, utf8.RuneCountInString(desc), maxLen,
+			"theme %s: description is longer than %d characters: %q", name, maxLen, desc)
 	}
 }
 

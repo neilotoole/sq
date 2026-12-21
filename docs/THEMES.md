@@ -289,7 +289,8 @@ for the background they show.
    ```
 
 2. Write the `description` as what the theme looks like, then the variants by name, then the
-   author, if there is one. Keep it to a sentence or two; the browser wraps it.
+   author, if there is one. Keep it to at most 100 characters, which is two lines in the theme
+   browser at 80 columns; `TestBuiltins_descriptionLength` checks it.
 
 3. Give it `dark` and `light` sections where the palette has both, in hex colors. A palette with
    one variant gets one section, which pins the theme to that background.

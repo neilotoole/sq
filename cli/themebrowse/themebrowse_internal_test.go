@@ -848,4 +848,13 @@ func TestModel_descPadding(t *testing.T) {
 	require.Equal(t, first, row(), "the details don't move")
 	send(m, "j")
 	require.Equal(t, first, row(), "nor for a theme without a description")
+
+	// A user theme's long description doesn't add rows to the built-in
+	// themes: it takes its own.
+	cfg.Items = append(items, Item{Name: "mine", User: true, Description: strings.Repeat("Very long. ", 40)})
+	m = newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 90, Height: 40})
+	require.Equal(t, first, row(), "built-in themes ignore the user theme")
+	send(m, "G")
+	require.Greater(t, row(), first, "the user theme's description takes more rows")
 }

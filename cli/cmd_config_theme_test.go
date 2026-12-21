@@ -534,10 +534,10 @@ func TestThemeName_invalid(t *testing.T) {
 	require.Equal(t, `option {theme}: invalid theme name "/tmp/x.yml"`, err.Error())
 }
 
-// TestCmdConfigThemeBrowse_detailsPadded checks that every usable theme's
-// details take the same number of lines, so that the examples start on the
-// same row whichever theme is highlighted: themes with and without a URL,
-// and a user theme.
+// TestCmdConfigThemeBrowse_detailsPadded checks that every built-in theme's
+// details take the same number of lines, with or without a URL, so that the
+// examples start on the same row whichever is highlighted, and that a user
+// theme's details take at least as many.
 func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
@@ -559,7 +559,7 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 			want := -1
 			for i, it := range cfg.Items {
 				switch it.Name {
-				case "default", "github", "nord", "personal":
+				case "default", "github", "nord":
 					if want == -1 {
 						want = row(i)
 					}
@@ -567,6 +567,13 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 				}
 			}
 			require.NotEqual(t, -1, want)
+			// A user theme is padded to the built-in themes' height, and
+			// can take more, as here for its long, wrapped path.
+			for i, it := range cfg.Items {
+				if it.Name == "personal" {
+					require.GreaterOrEqual(t, row(i), want)
+				}
+			}
 			return "", nil
 		})
 	defer restore()

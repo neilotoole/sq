@@ -124,9 +124,10 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			return env.details(list[i].info, list[i].th, width)
 		}
 
-		// The details are padded to the most lines any usable theme's details
-		// take at the pane's width, so that the examples below start on the
-		// same row whichever theme is highlighted.
+		// The details are padded to the most lines any built-in theme's
+		// details take at the pane's width, so that the examples below start
+		// on the same row whichever built-in theme is highlighted. A user
+		// theme's details can take more, such as for a long path.
 		mostDetails := map[int]int{}
 		detailsHeight := func(width int) int {
 			if n, ok := mostDetails[width]; ok {
@@ -134,7 +135,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			}
 			n := 0
 			for i := range list {
-				if list[i].th != nil {
+				if list[i].th != nil && list[i].info.Builtin {
 					lines, _ := details(i, width)
 					n = max(n, len(lines))
 				}

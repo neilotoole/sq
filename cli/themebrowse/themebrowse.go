@@ -155,9 +155,11 @@ type model struct {
 	height int
 	// previewWidth is the pane width that previews were built for.
 	previewWidth int
-	// descHeight is the most rows any usable theme's description wraps to
+	// descHeight is the most rows any built-in theme's description wraps to
 	// at previewWidth. Shorter descriptions are padded to it, so that a
-	// theme's details don't move up and down as the cursor moves.
+	// theme's details don't move up and down as the cursor moves through the
+	// built-in themes. A longer user theme description isn't cut, and
+	// doesn't add rows to the others.
 	descHeight int
 }
 
@@ -376,12 +378,12 @@ func (m *model) content() string {
 	return strings.Join(rows, "\n")
 }
 
-// maxDescHeight returns the most rows any usable theme's description wraps
-// to at width.
+// maxDescHeight returns the most rows any usable built-in theme's
+// description wraps to at width.
 func (m *model) maxDescHeight(width int) int {
 	most := 0
 	for _, it := range m.cfg.Items {
-		if it.Unusable != "" || it.placeholder || it.Description == "" {
+		if it.User || it.Unusable != "" || it.placeholder || it.Description == "" {
 			continue
 		}
 		most = max(most, strings.Count(ansi.Wrap(Printable(it.Description), width, ""), "\n")+1)
