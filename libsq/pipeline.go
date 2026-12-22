@@ -46,6 +46,9 @@ type pipeline struct {
 	// session is nil when rendering without executing (SLQ2SQL).
 	session *querySession
 
+	// tableSemver caches the version of the single-source query's database.
+	tableSemver *string
+
 	// targetSQL is the ultimate SQL query to be executed against targetGrip.
 	targetSQL string
 
@@ -426,7 +429,7 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 		Renderer: rndr,
 		Args:     p.qc.Args,
 		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: dbSemverOf(ctx, fromGrip),
+		DBSemver: p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.FromTable(p.rc, tblSel)
@@ -435,6 +438,17 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	}
 
 	return fromClause, fromGrip, nil
+}
+
+// tableDBSemver keeps the version used when checking a group key, even
+// when the lookup failed. Retrying through the pool while rendering the
+// same table or join could wait on the query's own connection.
+func (p *pipeline) tableDBSemver(ctx context.Context, grip driver.Grip) string {
+	if p.tableSemver == nil {
+		version := dbSemverOf(ctx, grip)
+		p.tableSemver = &version
+	}
+	return *p.tableSemver
 }
 
 // dbSemverOf returns grip's canonical semver, or "" if it can't be determined.
@@ -531,7 +545,7 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 		Renderer: rndr,
 		Args:     p.qc.Args,
 		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: dbSemverOf(ctx, fromGrip),
+		DBSemver: p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.Join(p.rc, jc.leftTbl, jc.joins)
