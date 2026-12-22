@@ -9,8 +9,10 @@ toc: true
 url: /docs/jsonschema
 ---
 
-`sq` can print [JSON](/docs/output#json) for other programs to read. A JSON Schema describes
-that output: which fields are always there, which can be missing and what values each can hold.
+`sq` can print [JSON](/docs/output#json) for other programs to read.
+[JSON Schema](https://json-schema.org/overview/what-is-jsonschema) is a widely used standard for
+describing JSON, and `sq` includes a schema for each supported command. It tells you which fields
+are always there, which can be missing and what values each can hold.
 
 You don't need schemas to query data or read results in your terminal. They help when you want to:
 
@@ -47,9 +49,6 @@ jq: error (at <stdin>:106): Cannot iterate over null (null)
 couldn't tell you that. The {{< jsonschema "inspect/inspect--table" >}} for
 [table metadata](/docs/inspect/table) does: `columns` is required, but `indexes` is optional.
 Knowing that, you'd write `.indexes[]?.name`, which skips a missing field.
-
-[JSON Schema](https://json-schema.org/overview/what-is-jsonschema) is a widely used standard,
-so many editors and testing tools can read the same files. A schema is itself a JSON document.
 
 ## Preview a command
 
