@@ -1,6 +1,7 @@
 package termz
 
 import (
+	"io"
 	"os"
 
 	"golang.org/x/sys/windows"

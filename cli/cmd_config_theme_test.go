@@ -214,12 +214,12 @@ func TestCompleteTheme(t *testing.T) {
 func TestThemeFlag_errorHonorsMonochrome(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "") // NO_COLOR beats FORCE_COLOR.
-	tr := testrun.New(context.Background(), t, nil).Hush()
+	tr := testrun.New(context.Background(), t, nil).Hush().UseColorEnv()
 	require.Error(t, tr.Exec("--theme", "nonexistent", "-M", "version"))
 	require.Contains(t, tr.ErrOut.String(), "theme nonexistent: not found")
 	require.NotContains(t, tr.ErrOut.String(), "\x1b[")
 
-	tr = testrun.New(context.Background(), t, nil).Hush()
+	tr = testrun.New(context.Background(), t, nil).Hush().UseColorEnv()
 	require.Error(t, tr.Exec("--theme", "nonexistent", "version"))
 	require.Contains(t, tr.ErrOut.String(), "\x1b[", "without -M, the forced color applies")
 }
@@ -288,7 +288,7 @@ func TestCmdConfigTheme_skippedReused(t *testing.T) {
 	t.Setenv("COLORFGBG", "")
 	ctx := context.Background()
 
-	tr := testrun.New(ctx, t, nil).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
 	var list struct {
 		Terminal output.ThemeTerminal `json:"terminal"`
@@ -299,7 +299,7 @@ func TestCmdConfigTheme_skippedReused(t *testing.T) {
 	require.Equal(t, "default", list.Terminal.ModeSource)
 	require.Equal(t, "stdout isn't a terminal", list.Terminal.Skipped)
 
-	tr = testrun.New(ctx, t, nil).Hush()
+	tr = testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "ls", "-v"))
 	require.Contains(t, tr.Out.String(), "dark mode (not detected: stdout isn't a terminal)")
 }
@@ -371,7 +371,7 @@ func TestCmdConfigThemeBrowse_choose(t *testing.T) {
 				})
 			defer restore()
 
-			tr := testrun.New(ctx, t, nil).Hush()
+			tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 			err := tr.Exec("config", "theme", "browse", "--theme", "default")
 			if tc.wantErr != "" {
 				require.Error(t, err)
@@ -414,15 +414,15 @@ func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
 		})
 	defer restore()
 
-	tr := testrun.New(ctx, t, nil).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 	require.Contains(t, body, "\n  extends: default\n")
 
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "set", "gruvbox"))
 	// The test's output gets 16 colors, too few for gruvbox's hex colors,
 	// so the default is shown: the example still extends gruvbox.
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 	require.Contains(t, body, "\n  extends: gruvbox\n")
 }
@@ -462,7 +462,7 @@ func TestCmdConfigThemeBrowse_reload(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
 	ctx := context.Background()
-	tr := testrun.New(ctx, t, nil).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 
 	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
 		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
@@ -536,7 +536,7 @@ func TestCmdConfigTheme_mixedColors(t *testing.T) {
 			return "", nil
 		})
 	defer restore()
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 }
 
@@ -583,7 +583,7 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 	t.Setenv("COLORTERM", "")
 	t.Setenv("COLORFGBG", "")
 	ctx := context.Background()
-	tr := testrun.New(ctx, t, nil).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	writeUserTheme(t, tr, "personal", "title: Personal\nextends: nord\n")
 
 	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
@@ -634,7 +634,7 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 			return "", nil
 		})
 	defer restore()
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 }
 
@@ -645,11 +645,11 @@ func TestCmdConfigThemeShow_printable(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
 	ctx := context.Background()
-	tr := testrun.New(ctx, t, nil).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	writeUserTheme(t, tr, "sneaky", `title: "Sneaky\e[2J"`+"\n"+
 		`description: "Two\nlines"`+"\n"+
 		`url: "https://example.com/\e]52;c;aGk=\a"`+"\n")
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "show", "sneaky"))
 	out := ansi.Strip(tr.Out.String())
 	require.Contains(t, out, "Sneaky·[2J")
@@ -684,7 +684,7 @@ func TestCmdConfigThemeBrowse_create(t *testing.T) {
 		})
 	defer restore()
 
-	tr := testrun.New(ctx, t, nil).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
 	require.True(t, ok)
@@ -702,7 +702,7 @@ func TestCmdConfigThemeBrowse_edit(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("EDITOR", "")
 	ctx := context.Background()
-	tr := testrun.New(ctx, t, nil).Hush()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
 	writeUserTheme(t, tr, "personal", "title: Personal\nextends: nord\n")
 	writeUserTheme(t, tr, "child", "extends: parent\n")
 	writeUserTheme(t, tr, "parent", "styles: [\n")
@@ -719,12 +719,12 @@ func TestCmdConfigThemeBrowse_edit(t *testing.T) {
 	defer restore()
 
 	t.Setenv("SQ_EDITOR", "")
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 	require.Nil(t, got.Editor, "no editor is set")
 
 	t.Setenv("SQ_EDITOR", "nano")
-	tr = testrun.New(ctx, t, tr).Hush()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
 	require.NoError(t, tr.Exec("config", "theme", "browse"))
 	require.NotNil(t, got.Editor)
 	paths := map[string]string{}
