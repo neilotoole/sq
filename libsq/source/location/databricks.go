@@ -305,11 +305,13 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 }
 
 // build returns the canonical location from its parts: userinfo is empty or
-// ends with "@", and path and query are escaped. If port is empty, port 443
-// is added, unless host contains a placeholder sentinel, since the
-// placeholder may carry the port.
+// ends with "@", host is as in url.URL.Host, with "%25" decoded, and path
+// and query are escaped. A "%" in host is escaped again, so that classifying
+// the canonical location yields the same host. If port is empty, port 443 is
+// added, unless host contains a placeholder sentinel, since the placeholder
+// may carry the port.
 func (c dbxClassifier) build(userinfo, host, port, path, query string) string {
-	host = strings.TrimSuffix(host, ":")
+	host = strings.ReplaceAll(strings.TrimSuffix(host, ":"), "%", "%25")
 	if port == "" && !c.hasSentinel(host) {
 		host += ":" + dbxDefaultPort
 	}

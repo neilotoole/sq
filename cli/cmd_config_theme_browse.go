@@ -15,6 +15,7 @@ import (
 
 	"github.com/neilotoole/shelleditor"
 
+	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/yamlw"
@@ -183,7 +184,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			for list[i].info.Builtin && len(lines) < detailsHeight(width) {
 				lines = append(lines, "")
 			}
-			lines = append(lines, "", "", themebrowse.Subheading(pr, "EXAMPLES"), "")
+			lines = append(lines, "", "", browse.Subheading(pr, "EXAMPLES"), "")
 
 			sample := pr.Clone()
 			sample.SetTheme(palette)
@@ -379,9 +380,9 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 	ru, o, pr, home, termBg := e.ru, e.o, e.pr, e.home, e.termBg
 	// Labels are muted and bold; values are quieter: muted, or for numbers,
 	// paths and URLs their own styles, quieted.
-	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
+	key := browse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string {
-		return themebrowse.Quiet(pr, st)
+		return browse.Quiet(pr, st)
 	}
 	value := quiet(pr.Muted)
 	var lines []string
@@ -426,7 +427,7 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 		// terminals underline links on hover. The URL is from the theme
 		// file, so it's shown only as visible characters.
 		target := stringz.Printable(info.URL)
-		url := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
+		url := browse.Restyle(pr, pr.Location, browse.Deemphasis(pr),
 			colorz.AttrBold|colorz.AttrUnderline)(target)
 		if !pr.IsMonochrome() {
 			url = colorz.Hyperlink(target, url)
@@ -469,7 +470,7 @@ func detailPath(key func(string) string, label, path string, style func(string) 
 		lines = append(lines, strings.TrimRight(lead, " "))
 		indent, lead = 0, ""
 	}
-	pieces := themebrowse.WrapPath(path, width-indent)
+	pieces := browse.WrapPath(path, width-indent)
 	for i, p := range pieces {
 		if i > 0 || lead == "" {
 			lead = strings.Repeat(" ", indent)
@@ -586,18 +587,18 @@ func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home
 	}
 	// The path is right below the headline, which says whose file it is.
 	lines = append(lines, "")
-	for _, p := range themebrowse.WrapPath(tildePath(home, path), width-2) {
-		lines = append(lines, "  "+themebrowse.Quiet(pr, pr.Location)(p))
+	for _, p := range browse.WrapPath(tildePath(home, path), width-2) {
+		lines = append(lines, "  "+browse.Quiet(pr, pr.Location)(p))
 	}
 	heading := "ERROR"
 	if len(msgs) > 1 {
 		heading = "ERRORS"
 	}
-	lines = append(lines, "", "", themebrowse.Subheading(pr, heading), "")
+	lines = append(lines, "", "", browse.Subheading(pr, heading), "")
 	// The errors are quieter than the headline above them, like the path.
 	// Each is on its own lines; after the first few, the rest are counted.
 	const maxErrors = 3
-	quietError := themebrowse.Quiet(pr, pr.Error)
+	quietError := browse.Quiet(pr, pr.Error)
 	for i, msg := range msgs {
 		if i == maxErrors {
 			lines = append(lines, "  "+quietError(fmt.Sprintf("and %d more", len(msgs)-maxErrors)))
@@ -717,9 +718,9 @@ func boldKey(pr *output.Printing, key string) string {
 // files go, dir (if it's known), shown with a trailing separator so that it
 // reads as a dir, and example, the theme the c key creates if canCreate.
 func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, width int) string {
-	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
-	quiet := func(st *colorz.Style) func(string) string { return themebrowse.Quiet(pr, st) }
-	link := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
+	key := browse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
+	quiet := func(st *colorz.Style) func(string) string { return browse.Quiet(pr, st) }
+	link := browse.Restyle(pr, pr.Location, browse.Deemphasis(pr),
 		colorz.AttrBold|colorz.AttrUnderline)(ownThemeText)
 	if !pr.IsMonochrome() {
 		link = colorz.Hyperlink(ownThemeURL, link)
