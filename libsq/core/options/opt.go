@@ -2,6 +2,7 @@ package options
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -385,24 +386,48 @@ func (op Int) Get(o Options) int {
 
 // convert coerces v into an int, including from the string form that a config
 // file yields. See [String.convert] for why Get needs this.
+// convertUint returns u, the value of raw, as an int, or an error if it's
+// outside the int range. See #2158.
+func (op Int) convertUint(raw any, u uint64) (int, error) {
+	if u > math.MaxInt {
+		return 0, errz.Errorf("invalid int value for {%s}: %v: out of range", op.key, raw)
+	}
+	return int(u), nil
+}
+
+// convertFloat returns f, the value of raw, as an int, or an error if it isn't
+// a whole number within the int range. See #2158.
+func (op Int) convertFloat(raw any, f float64) (int, error) {
+	if f != math.Trunc(f) { // Also true for NaN.
+		return 0, errz.Errorf("invalid int value for {%s}: %v: not a whole number", op.key, raw)
+	}
+	// -float64(math.MinInt) is 2 to the power of one less than the int size:
+	// the first whole number above math.MaxInt, which float64 represents
+	// exactly, unlike math.MaxInt itself on 64-bit platforms.
+	if f < float64(math.MinInt) || f >= -float64(math.MinInt) {
+		return 0, errz.Errorf("invalid int value for {%s}: %v: out of range", op.key, raw)
+	}
+	return int(f), nil
+}
+
 func (op Int) convert(v any) (int, error) {
 	switch v := v.(type) {
 	case int:
 		return v, nil
 	case float32:
-		return int(v), nil
+		return op.convertFloat(v, float64(v))
 	case float64:
-		return int(v), nil
+		return op.convertFloat(v, v)
 	case uint:
-		return int(v), nil
+		return op.convertUint(v, uint64(v))
 	case uint8:
 		return int(v), nil
 	case uint16:
 		return int(v), nil
 	case uint32:
-		return int(v), nil
+		return op.convertUint(v, uint64(v))
 	case uint64:
-		return int(v), nil //nolint:gosec
+		return op.convertUint(v, v)
 	case int8:
 		return int(v), nil
 	case int16:
@@ -410,6 +435,9 @@ func (op Int) convert(v any) (int, error) {
 	case int32:
 		return int(v), nil
 	case int64:
+		if v < math.MinInt || v > math.MaxInt {
+			return 0, errz.Errorf("invalid int value for {%s}: %v: out of range", op.key, v)
+		}
 		return int(v), nil
 	case string:
 		i, err := strconv.Atoi(v)
