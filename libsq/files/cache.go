@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -90,6 +89,16 @@ func (fs *Files) sourceHandleDir(handle string) string {
 // checksum of the source document file vs the ingest DB. Thus, if the source
 // document changes, the checksum will no longer match, and the ingest DB
 // will be considered invalid.
+//
+// For a remote source, the checksum is that of the download that the ingest
+// read (see Files.downloadReads), which may no longer be the download on
+// disk: another download of the source, outside an ingest, such as for
+// format detection, holds only the download lock, and can replace the
+// download once the ingest's download completes. If the ingest didn't read a
+// single download that's on disk, as the source's download file, no
+// checksum is written, and the ingest DB isn't reused: the response may not
+// have been stored, as with "Cache-Control: no-store", or the download read
+// may have changed during the ingest.
 func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *source.Source) (err error) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -100,33 +109,18 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 		return err
 	}
 
-	if location.TypeOf(src.Location) == location.TypeHTTP {
-		// If the source is remote, check if there was a download,
-		// and if so, make sure it's completed.
-		stream, ok := fs.streams[src.Handle]
-		if ok {
-			select {
-			case <-stream.Filled():
-			case <-stream.Done():
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-
-			if err = stream.Err(); err != nil && !errors.Is(err, io.EOF) {
-				return err
-			}
-		}
-
-		// If we got this far, either there's no stream, or the stream is done,
-		// which means that the download cache has been updated, and contains
-		// the fresh cached body file that we'll use to calculate the checksum.
-		// So, we'll go ahead and do the checksum stuff below.
-	}
-
-	// Now, we need to write a checksum file that contains the computed checksum
-	// value from ingestFilePath.
 	var sum checksum.Checksum
-	if sum, err = checksum.ForFile(ingestFilePath); err != nil {
+	if location.TypeOf(src.Location) == location.TypeHTTP {
+		var ok bool
+		if sum, ok, err = fs.ingestedDownloadChecksum(src, ingestFilePath); err != nil {
+			return err
+		}
+		if !ok {
+			log.Info("Ingest cache not published: the ingest didn't read a single download on disk",
+				lga.Src, src, lga.Dest, backingSrc)
+			return nil
+		}
+	} else if sum, err = checksum.ForFile(ingestFilePath); err != nil {
 		log.Warn("Failed to compute checksum for source file; caching not in effect",
 			lga.Src, src, lga.Dest, backingSrc, lga.Path, ingestFilePath, lga.Err, err)
 		return err
@@ -149,6 +143,70 @@ func (fs *Files) WriteIngestChecksum(ctx context.Context, src, backingSrc *sourc
 			lga.Src, src, lga.Dest, backingSrc, lga.Path, ingestFilePath, lga.Err, err)
 	}
 	return err
+}
+
+// ingestedDownloadChecksum returns the checksum of the download of src, a
+// remote source, that its readers read (see Files.downloadReads), and consumes
+// the record of the downloads read. A download error that a reader of any
+// stream read has already received is returned first, whatever else was read.
+// It returns false if no download was read; or if more than one was; or if
+// the download read isn't on disk as dlFile, src's download file.
+//
+// It doesn't wait for a download stream. The ingest is over, and a stream
+// that it read to the end has put its download in place: the stream does
+// that before its readers receive io.EOF (see downloader.CacheChecksumOf).
+// A stream that hasn't is one that doesn't write its download to the cache,
+// as for a response that wasn't stored; or one that the ingest read only
+// partway, which may never end. Neither download is on disk. A download of
+// src's location for format detection is in another file.
+func (fs *Files) ingestedDownloadChecksum(src *source.Source, dlFile string) (
+	sum checksum.Checksum, ok bool, err error,
+) {
+	reads := fs.downloadReads[src.Handle]
+	delete(fs.downloadReads, src.Handle)
+
+	// A download error that a reader has already received fails the ingest,
+	// whatever else the record holds.
+	for _, read := range reads {
+		if read.stream != nil {
+			if err = downloadStreamErr(read.stream); err != nil {
+				return "", false, err
+			}
+		}
+	}
+
+	for _, read := range reads {
+		path, readSum := read.path, read.sum
+		if read.stream != nil {
+			if path, readSum, ok = downloader.CacheChecksumOf(read.stream); !ok {
+				return "", false, nil
+			}
+		}
+		if path != dlFile || (sum != "" && readSum != sum) {
+			return "", false, nil
+		}
+		sum = readSum
+	}
+	return sum, sum != "", nil
+}
+
+// downloadStreamErr returns the error that stream, a download stream,
+// received from its download, if any, other than io.EOF. It doesn't wait
+// for the download. The stream records its download's error as it closes
+// the channel returned by Stream.Filled, so until then there's none. Once
+// it's closed, Stream.Total returns the error at once. Stream.Err isn't
+// used: it can wait for a reader of the stream that is closing the
+// response body.
+func downloadStreamErr(stream *streamcache.Stream) error {
+	select {
+	case <-stream.Filled():
+	default:
+		return nil
+	}
+	if _, err := stream.Total(context.Background()); err != nil {
+		return errz.Wrap(err, "ingest download")
+	}
+	return nil
 }
 
 // CachedBackingSourceFor returns the underlying backing source for src, if
@@ -190,6 +248,12 @@ func (fs *Files) CachedBackingSourceOnDisk(ctx context.Context, src *source.Sour
 		return fs.cachedBackingSourceForFile(ctx, src)
 	case location.TypeHTTP:
 		if !OptDownloadCache.Get(options.Merge(options.FromContext(ctx), src.Options)) {
+			return nil, false, nil
+		}
+		if _, ok = fs.refetch[src.Handle]; ok {
+			// This process retired a download of src that may not be the
+			// one on disk, and hasn't downloaded src since: see
+			// retireSealedStream.
 			return nil, false, nil
 		}
 		_, dlFile, err := fs.downloadPaths(src)
@@ -237,7 +301,11 @@ func streamOnDisk(stream *streamcache.Stream, dlFile string) bool {
 	}
 	select {
 	case <-stream.Filled():
-		return errors.Is(stream.Err(), io.EOF)
+		// Filled is closed, so Total returns at once, without taking the
+		// stream's lock, which a reader closing the response body holds.
+		// It returns no error if the download was read to io.EOF.
+		_, err := stream.Total(context.Background())
+		return err == nil
 	default:
 		return false
 	}
@@ -260,8 +328,9 @@ func (fs *Files) cachedBackingSourceForFile(ctx context.Context, src *source.Sou
 	if _, dlFileExists := fs.downloadedFiles[src.Handle]; !dlFileExists {
 		// It's NOT the case that the file has just been downloaded.
 		// So, we check if there's an active download happening. A
-		// download's stream stays registered after the download completes;
-		// once it has, and the download is on disk, as src's download file,
+		// download's stream stays registered after the download completes,
+		// until it's retired (see retireSealedStream); once it has
+		// completed, and the download is on disk, as src's download file,
 		// it's checked below like any other.
 		if dlStream, ok := fs.streams[src.Handle]; ok && !streamOnDisk(dlStream, srcFilepath) {
 			lg.FromContext(ctx).Debug("Source has download stream, so backing cache DB not valid", lga.Src, src)
@@ -343,10 +412,9 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 	}
 
 	// The stream is that of a download of src that this process has already
-	// completed: it stays registered (see maybeStartDownload). The download
-	// is on disk, so check the cache against it. Otherwise src would be
-	// ingested again, although its cache may well be valid: by now the
-	// stream is typically sealed, and can't be read again.
+	// completed, and that hasn't been retired: it isn't sealed (see
+	// retireSealedStream). The download is on disk, so check the cache
+	// against it, rather than ingest src again.
 	log.Debug("Found completed download", lga.Src, src, lga.Path, dlFile)
 	return fs.cachedBackingSourceForFile(ctx, src)
 }
@@ -370,9 +438,15 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     stored in columns declared "UUID TEXT COLLATE NOCASE" (#1483). Also
 //     columns widened for a value after the sample, and the other ingest
 //     fixes of #1481, which merged before v2 was released.
+//   - v3 widens columns before inserting the first value that doesn't fit,
+//     preserving numeric-looking text such as "0002" (#1486). Also the
+//     header row detection changes of PRs #1779 and #2081 (issues #1760
+//     and #2078), and the TSV delimiter fix of PR #2104 (a null
+//     driver.csv.delim reads as tab, not comma), which merged before v3
+//     was released.
 const (
-	cacheDBName        = "cache.v2.sqlite.db"
-	cacheChecksumsName = "checksums.v2.txt"
+	cacheDBName        = "cache.v3.sqlite.db"
+	cacheChecksumsName = "checksums.v3.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned
@@ -996,20 +1070,38 @@ func (c *cacheClearer) clearDir(ctx context.Context, dir string) error {
 	return errs
 }
 
+// defaultSweepTimeout is the time budget of doCacheSweep, which runs as sq
+// exits: the sweep is best-effort, and mustn't hold up the exit. Taking the
+// config lock counts against the budget: if that fails because the budget
+// runs out, the sweep is skipped.
+const defaultSweepTimeout = 500 * time.Millisecond
+
 // doCacheSweep sweeps the cache dir, making a best-effort attempt
 // to remove any empty directories. Note that this operation is
-// distinct from Files.CacheClearAll.
+// distinct from Files.CacheClearAll. Its context has a deadline of
+// fs.sweepTimeout, which bounds the work that checks the context.
 //
 // REVISIT: This doesn't really do as much as desired. It should
 // also be able to detect orphaned src cache dirs and delete those.
 func (fs *Files) doCacheSweep() {
-	ctx, cancelFn := context.WithTimeout(context.Background(), time.Millisecond*500)
-	defer cancelFn()
-
 	log := fs.log.With(lga.Dir, fs.cacheDir)
 
+	// Until sq first writes to the cache, the cache dir doesn't exist, and
+	// there's nothing to sweep. Any other problem with the dir is left to the
+	// sweep, which logs it. See #2136.
+	if _, err := os.Stat(fs.cacheDir); errors.Is(err, os.ErrNotExist) {
+		log.Debug("Sweep cache dir: skipped, dir doesn't exist")
+		return
+	}
+
+	// The ctx carries fs's logger, so that a lock failure logs its details,
+	// such as the attempts made (see #2126). It's fs.log rather than log, as
+	// the cache dir isn't the dir of the config lock.
+	ctx, cancelFn := context.WithTimeout(lg.NewContext(context.Background(), fs.log), fs.sweepTimeout)
+	defer cancelFn()
+
 	if unlock, err := fs.cfgLockFn(ctx); err != nil {
-		log.Warn("Sweep cache dir: failed to acquire config lock", lga.Lock, fs.cfgLockFn, lga.Err, err)
+		log.Warn("Sweep cache dir: failed to acquire config lock", lga.Err, err)
 		return
 	} else {
 		defer unlock()

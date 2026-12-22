@@ -78,8 +78,8 @@ func (l *Layout) String() string {
 
 // Partitioning describes how a table is split into partitions.
 type Partitioning struct { //nolint:govet // field alignment
-	// Method is how rows are assigned to partitions: one of [PartitionRange],
-	// [PartitionList], [PartitionHash], [PartitionKey] or [PartitionValue].
+	// Method is how rows are assigned to partitions. Its value is "range",
+	// "list", "hash", "key" or "value".
 	Method string `json:"method" yaml:"method"`
 
 	// Count is the number of partitions, where the database fixes it, as it
@@ -139,11 +139,11 @@ func (k *KeyPart) Clone() *KeyPart {
 type SortKeyPart struct {
 	KeyPart `yaml:",inline"`
 
-	// Direction is [SortAsc] or [SortDesc]. It's always set.
+	// Direction is "asc" or "desc". It's always set.
 	Direction string `json:"direction" yaml:"direction"`
 
-	// Nulls is where nulls sort, [NullsFirst] or [NullsLast], when the
-	// database reports it. It's empty otherwise.
+	// Nulls is where nulls sort, "first" or "last", when the database
+	// reports it. It is omitted otherwise.
 	Nulls string `json:"nulls,omitempty" yaml:"nulls,omitempty"`
 }
 

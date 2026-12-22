@@ -1,9 +1,34 @@
 package termz
 
 import (
+	"io"
 	"os"
 	"strings"
 )
+
+type monochromeWriter struct{ io.Writer }
+
+// WithoutColor wraps w so [IsColorTerminal] returns false even with FORCE_COLOR
+// set. It passes writes through unchanged, including binary data.
+func WithoutColor(w io.Writer) io.Writer {
+	return monochromeWriter{w}
+}
+
+// IsColorTerminal reports whether w supports color. Unless wrapped by
+// [WithoutColor], it respects [NO_COLOR], [FORCE_COLOR] and TERM=dumb.
+//
+// [NO_COLOR]: https://no-color.org/
+// [FORCE_COLOR]: https://force-color.org/
+func IsColorTerminal(w io.Writer) bool {
+	if _, ok := w.(monochromeWriter); ok {
+		return false
+	}
+	if enabled, ok := colorEnvOverride(); ok {
+		return enabled
+	}
+	f, ok := w.(*os.File)
+	return ok && isColorTerminal(f)
+}
 
 // colorEnvOverride reports an explicit color preference derived from the
 // NO_COLOR, FORCE_COLOR, and TERM environment variables. The returned ok is

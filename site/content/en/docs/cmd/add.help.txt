@@ -169,6 +169,7 @@ Flags:
       --driver.csv.empty-as-null[=true|false]      Treat ingest empty CSV fields as NULL (default true)
       --driver.csv.delim string                    Delimiter for ingest CSV data (default "comma")
       --driver.databricks.ansi-mode[=true|false]   Set the Databricks ansi_mode session setting (default true)
+      --jsonschema[=true|false]                    Print the JSON Schema to stdout without running the command
       --help[=true|false]                          help for add
 
 Global Flags:
@@ -185,4 +186,5 @@ Global Flags:
       --no-progress[=true|false]   Don't show progress bar
       --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
       --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
   -v, --verbose[=true|false]       Print verbose output

@@ -1,0 +1,7 @@
+Usage:
+  sq config set theme.mode auto
+
+Whether themes use their dark or light mode colors. "auto" (the default)
+asks the terminal for its background color, and picks the matching mode.
+"dark" or "light" skips the query. A theme with one mode only always uses
+that mode.

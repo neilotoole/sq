@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 )
 
 var _ output.KeyringWriter = (*keyringWriter)(nil)
@@ -16,6 +17,7 @@ type keyringWriter struct {
 
 // NewKeyringWriter returns a JSON output.KeyringWriter.
 func NewKeyringWriter(out io.Writer, pr *output.Printing) output.KeyringWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &keyringWriter{out: out, pr: pr}
 }
 

@@ -6,13 +6,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -138,53 +138,10 @@ func hasXLSXEntry(buf []byte) bool {
 }
 
 // detectHeaderRow reports whether the first sample row of sheet is a
-// header row. It compares the column kinds of all the sample rows with the
-// column kinds of the sample rows after the first. It counts kind.UUID as
-// kind.Text, as the CSV driver does, so that header detection behaves as it
-// did before kind.UUID existed. Otherwise a headerless sheet whose first row
-// has free text in a column where later rows have UUIDs would look like it
-// has a header, and the first data row would be lost.
-func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err error) {
-	if len(sheet.sampleRows) < 2 {
-		// If zero records, obviously no header row.
-		// If one record... well, is there any way of determining if
-		// it's a header row or not? Probably best to treat it as a data row.
-		return false, nil
-	}
-
-	kinds1, _, _, err := detectSheetColumnKinds(sheet, 0)
-	if err != nil {
-		return false, err
-	}
-	kinds2, _, _, err := detectSheetColumnKinds(sheet, 1)
-	if err != nil {
-		return false, err
-	}
-	uuidAsText(kinds1)
-	uuidAsText(kinds2)
-
-	if len(kinds1) == len(kinds2) {
-		return !slices.Equal(kinds1, kinds2), nil
-	}
-
-	// The rows differ in length (ragged edges). Unfortunately this does
-	// happen in the real world, so we must deal with it.
-	lg.FromContext(ctx).Warn("Excel sheet has ragged edges", laSheet, sheet.name)
-
-	length := min(len(kinds1), len(kinds2))
-	kinds1 = kinds1[:length]
-	kinds2 = kinds2[:length]
-
-	return !slices.Equal(kinds1, kinds2), nil
-}
-
-// uuidAsText replaces each kind.UUID in kinds with kind.Text.
-func uuidAsText(kinds []kind.Kind) {
-	for i := range kinds {
-		if kinds[i] == kind.UUID {
-			kinds[i] = kind.Text
-		}
-	}
+// header row, by the rule of driver.DetectHeaderRow, which the CSV driver
+// also uses.
+func detectHeaderRow(sheet *xSheet) (hasHeader bool, err error) {
+	return driver.DetectHeaderRow(sheet.sampleRows)
 }
 
 // detectSheetColumnKinds calculates the lowest-common-denominator kind

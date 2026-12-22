@@ -1,10 +1,10 @@
 name: Main Pipeline
 on:
+  # No paths-ignore on pull_request: ci-ok, the required status check, must
+  # report on every PR. Instead, the changes job skips lint and the Go test
+  # jobs on a PR that touches only Markdown, sq.json or site/, apart from
+  # files that tests or lint read.
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "sq.json" # Updated by scoop; no need to run a new build.
-      - "site/**"
   push:
     # No paths-ignore on push: master merges and release tags must always run
     # (paths filtering on tag pushes is unreliable and could skip a release).
@@ -39,9 +39,25 @@ permissions:
 
 jobs:
   test-nix:
+    # macOS runs as two shards, because unsplit it was the job an ordinary PR
+    # waited on longest (about 6 minutes). Linux stays unsplit: at 3.5 to 5
+    # minutes it is close to a macOS shard. See scripts/go-test-shard.sh for
+    # how packages are split.
+    #
+    # No custom job name: test-nix skips on a docs-only PR, and a skipped
+    # matrix job isn't expanded, so a name built from matrix values would show
+    # up unrendered. GitHub's default names list the matrix values, such as
+    # "test-nix (macos-15, 1, 2)".
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     strategy:
+      # Let the other shards finish, so one failure doesn't hide another.
+      fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        include:
+          - { os: ubuntu-24.04, shard: 1, shards: 1 }
+          - { os: macos-15, shard: 1, shards: 2 }
+          - { os: macos-15, shard: 2, shards: 2 }
 
     runs-on: ${{ matrix.os }}
 
@@ -69,6 +85,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -93,6 +114,9 @@ jobs:
 
       - name: "Go tests"
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
         run: |
           # pipefail so a `go test` failure isn't masked by the `| tee` below.
           set -eo pipefail
@@ -104,8 +128,20 @@ jobs:
             test_args=(-short)
           fi
 
+          go list -tags '${{ env.BUILD_TAGS }}' ./... > "$RUNNER_TEMP/packages.txt"
+          bash scripts/go-test-shard.sh "$SHARD" "$SHARDS" < "$RUNNER_TEMP/packages.txt" > "$RUNNER_TEMP/shard.txt"
+          # A read loop, not mapfile: the macOS runner's bash may be 3.2.
+          pkgs=()
+          while IFS= read -r pkg; do pkgs+=("$pkg"); done < "$RUNNER_TEMP/shard.txt"
+          # With no package arguments, go test would test only the root package.
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "::error::Shard $SHARD of $SHARDS has no packages"
+            exit 1
+          fi
+          echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(grep -c '' "$RUNNER_TEMP/packages.txt") packages"
+
           go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json \
-            "${test_args[@]}" ./... | tee gotest.out.json
+            "${test_args[@]}" "${pkgs[@]}" | tee gotest.out.json
 
       - name: "Test output"
         if: always()
@@ -117,11 +153,12 @@ jobs:
 
       # The release binaries' minimum macOS version is pinned in
       # .goreleaser-darwin.yml and must equal Go's own minimum. The release
-      # job checks the built binaries; this checks the pins on every PR, so a
-      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
+      # job checks the built binaries; this checks the pins on every PR that
+      # runs test-nix, so a Go upgrade that raises Go's minimum fails here, not
+      # at release (#1435).
       # Last, and run even if the tests fail, so neither result hides the other.
       - name: Check minimum macOS version pin
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && matrix.shard == 1 }}
         run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
 
   test-race:
@@ -196,12 +233,15 @@ jobs:
 
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches
-    # CGO/SQLite breakage) and run only the focused smoke suite. Runs on every
-    # PR and on master merges. The full suite runs nightly, on release tags, and
+    # CGO/SQLite breakage) and run only the focused smoke suite. Runs on PRs
+    # (unless the changes job finds only Markdown, sq.json or site/ changes)
+    # and on master merges. The full suite runs nightly, on release tags, and
     # on a PR that touches paths listed in the changes job.
+    needs: [changes]
     if: >-
-      github.event_name == 'pull_request'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+      needs.changes.outputs.code == 'true'
+      && (github.event_name == 'pull_request'
+        || (github.event_name == 'push' && github.ref == 'refs/heads/master'))
     runs-on: windows-2022
     steps:
       - name: Checkout
@@ -219,16 +259,25 @@ jobs:
         run: go test -tags '${{ env.BUILD_TAGS }}' -timeout 10m -v ./test/smoke/...
 
   changes:
-    # Decides whether a PR runs test-windows-full. It does when the PR touches
-    # code where Windows-only bugs have slipped past the smoke suite, such as
-    # file type detection relying on the Windows registry (#1434), or shell
-    # completion of file paths, which depends on the path separator (#372).
-    # The job runs on every event, not only PRs: test-windows-full needs it,
-    # and a skipped job in the needs chain would also skip publish and
-    # docker-publish, which need test-windows-full.
+    # Decides which jobs a PR runs. code is false when the PR touches only
+    # Markdown, sq.json (the Scoop manifest, which the release updates) or
+    # site/, and then lint, test-nix and test-windows-smoke skip.
+    # Files that tests or lint read count as code; see the step below.
+    #
+    # windows_full decides whether a PR runs test-windows-full. It does when
+    # the PR touches code where Windows-only bugs have slipped past the smoke
+    # suite, such as file type detection relying on the Windows registry
+    # (#1434), or shell completion of file paths, which depends on the path
+    # separator (#372).
+    #
+    # The job runs on every event, not only PRs, and sets code=true off a PR:
+    # the build, test and lint jobs need it, and a skipped job in the needs
+    # chain would also skip publish and docker-publish.
     runs-on: ubuntu-24.04
     outputs:
+      code: ${{ steps.diff.outputs.code }}
       windows_full: ${{ steps.diff.outputs.windows_full }}
+      jsonschema_lint: ${{ steps.diff.outputs.jsonschema_lint }}
     steps:
       # A PR checks out its merge commit, whose first parent is the base
       # branch tip. Diffing against that parent yields only the PR's changes.
@@ -244,13 +293,42 @@ jobs:
         run: |
           set -eo pipefail
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=true"
+              echo "windows_full=false"
+              echo "jsonschema_lint=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          changed="$(git diff --name-only HEAD^1 HEAD)"
+          # --no-renames lists both sides of a rename, so moving code into
+          # site/ or to a .md name still counts as a code change.
+          # core.quotePath=false keeps non-ASCII paths unquoted for the
+          # matching below.
+          changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
+          # Everything except Markdown, sq.json and site/, but keeping files
+          # that tests or lint read: anything under a testdata/ directory
+          # (fixtures, including the published copies in site/static/testdata/,
+          # and golden Markdown such as the release notes), and the site's
+          # shell scripts, some of which lint checks with ShellCheck (matching
+          # them all saves tracking which).
+          # windows_full is computed from this too, so a README.md under
+          # drivers/ doesn't run the full Windows suite.
+          code_changed="$(awk '/^jsonschema\// || /(^|\/)testdata\// || /^site\/.*\.(sh|bash)$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
+          if [ -z "$changed" ] || [ -n "$code_changed" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Freshness runs for every code PR. Set up Bun for the external
+          # schema linters only when their inputs or configuration change.
+          if grep -qE '^(jsonschema/.*\.schema\.json$|tools/vacuum/|scripts/lint-jsonschema\.sh$|package\.json$|bun\.lock$|Makefile$|\.github/workflows/main\.yml$)' <<< "$code_changed"; then
+            echo "jsonschema_lint=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "jsonschema_lint=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|scripts/go-test-shard\.sh$)' <<< "$code_changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
@@ -270,6 +348,19 @@ jobs:
     # Every run is the full suite, PRs included. Unlike test-nix, a PR doesn't
     # pass -short: on Windows it cut the test step only from 6.0m to 5.7m
     # (measured on #1436).
+    #
+    # Three shards, because the full Windows suite is the slowest job: 9 to
+    # 12.5 minutes unsplit, about 5 to 7 split. See scripts/go-test-shard.sh
+    # for how packages are split. publish and docker-publish wait for every
+    # shard.
+    #
+    # No custom job name: a skipped matrix job isn't expanded, so a name built
+    # from matrix values would show up unrendered on every PR that skips it.
+    strategy:
+      # Let the other shards finish, so one failure doesn't hide another.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       # Copied from https://github.com/mattn/go-sqlite3/blob/master/.github/workflows/go.yaml#L73
       #    - uses: msys2/setup-msys2@v2
@@ -287,6 +378,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -315,14 +411,26 @@ jobs:
       #        go test -tags '${{ env.BUILD_TAGS }}' -v ./...
       ##      shell: msys2 {0}
 
-      - name: "Go tests"
+      - name: "Go tests (shard ${{ matrix.shard }} of ${{ strategy.job-total }})"
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
         run: |
-          # set -e
+          set -euo pipefail
+          go list -tags '${{ env.BUILD_TAGS }}' ./... > "$RUNNER_TEMP/packages.txt"
+          bash scripts/go-test-shard.sh "$SHARD" "$SHARDS" < "$RUNNER_TEMP/packages.txt" > "$RUNNER_TEMP/shard.txt"
+          mapfile -t pkgs < "$RUNNER_TEMP/shard.txt"
+          # With no package arguments, go test would test only the root package.
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "::error::Shard $SHARD of $SHARDS has no packages"
+            exit 1
+          fi
+          echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(wc -l < "$RUNNER_TEMP/packages.txt") packages"
 
           # We send the Go test output to a file, so that "tparse" can
           # render pretty output below.
-          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json ./... > gotest.out.json
+          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json "${pkgs[@]}" > gotest.out.json
 
       - name: "Test output"
         if: always()
@@ -332,7 +440,56 @@ jobs:
           go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
           tparse -all -sort=elapsed -file gotest.out.json
 
+  # A separate, advisory PR report. The lint job still verifies freshness.
+  jsonschema-diff:
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build the proposed types without unrelated changes from the base branch.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
+
+      - name: Compare generated JSON Schemas with the merge base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          collection="$(git ls-tree "$base" -- jsonschema)"
+          if [[ -z "$collection" ]]; then
+            echo "No JSON Schema collection at merge base ${base:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          make jsonschemer
+          # The workflow can be newer than the tool on the PR branch.
+          help="$(dist/jsonschemer help diff 2>&1)"
+          if [[ "$help" != *--generated* ]]; then
+            echo "Update this branch from the base branch to enable JSON Schema comparison." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          dist/jsonschemer diff "git:$base" --generated --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
   lint:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -382,16 +539,37 @@ jobs:
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
+          bash scripts/release-checks_test.sh
           bash scripts/docker-publish_test.sh
           bash scripts/docker-sbom_test.sh
           bash scripts/repology-check_test.sh
           bash scripts/cpe-check_test.sh
           bash scripts/assert-go-test-leaves_test.sh
+          bash scripts/go-test-shard_test.sh
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
+
+      - name: Check JSON Schema freshness and test release tooling
+        run: make jsonschema-check jsonschemer-test jsonschemer-lint
+
+      - name: Set up Bun for JSON Schema linting
+        if: needs.changes.outputs.jsonschema_lint == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # Keep in sync with format.yml.
+          bun-version: 1.4.5
+
+      - name: Lint JSON Schemas with Vacuum and Sourcemeta
+        if: needs.changes.outputs.jsonschema_lint == 'true'
+        run: make jsonschema-lint
 
       - name: Check Docker DuckDB version pin
         run: bash scripts/check-duckdb-pin.sh
@@ -432,6 +610,33 @@ jobs:
           install-mode: "binary"
           version: ${{ env.GOLANGCI_LINT_VERSION }}
 
+  ci-ok:
+    # The required status check for master's branch protection. Requiring
+    # this one job, not each job it needs, means a PR that skips them (a
+    # Markdown or site-only PR, or test-windows-full on most PRs) still gets a
+    # result, and jobs can be added or renamed without changing the settings.
+    # A skipped job counts as passing; a failed or cancelled one fails ci-ok.
+    #
+    # !cancelled(), not always(): when a run is cancelled, such as by a newer
+    # push to the PR, GitHub marks ci-ok cancelled, or it reports nothing if
+    # the run was still queued. Either way the required check isn't met. With
+    # always(), ci-ok would run and fail, leaving a failed ci-ok on the old
+    # commit for automations that react to CI failures to pick up.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: [changes, lint, test-nix, test-windows-smoke, test-windows-full]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -eo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          if jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' <<< "$RESULTS" >/dev/null; then
+            echo "A job that ci-ok needs failed or was cancelled." >&2
+            exit 1
+          fi
+
   binaries-darwin:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
@@ -454,6 +659,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-darwin.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -496,6 +702,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-linux-amd64.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -532,6 +739,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-linux-arm64.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -563,6 +771,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-windows.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -572,26 +781,55 @@ jobs:
           name: dist-windows
           path: dist-windows
 
+  release-verify:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
+
+      - name: Verify schema release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          bash scripts/release-verify.sh "$VERSION" --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
   db-release:
     # Every engine at every supported version, gating publish and
     # docker-publish (gh #1133). Legs run in parallel, so this adds roughly
     # 12 minutes of wall clock to a release, more when the legs queue behind
     # the other release jobs (the account runs at most 20 jobs at once).
     # fail-fast is off inside db-integration.yml, so one flaky leg can be
-    # rerun alone. Waits for lint so a tag with a lint or workflow error does
-    # not spin up nineteen legs first.
+    # rerun alone. Wait for lint and schema verification before starting the matrix.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint]
+    needs: [lint, release-verify]
     uses: ./.github/workflows/db-integration.yml
     with:
       selection: '{"*":["all"]}'
 
   db-release-databricks:
     # Databricks gates the release too, beside db-release (gh #698). It is
-    # hosted, so not part of the sakiladb matrix. Waits for lint like
+    # hosted, so not part of the sakiladb matrix. Waits for lint and schema verification like
     # db-release.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint]
+    needs: [lint, release-verify]
     uses: ./.github/workflows/db-databricks.yml
     secrets:
       SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
@@ -601,6 +839,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - lint
+      - release-verify
       - test-nix
       - test-windows-full
       - binaries-darwin
@@ -622,6 +861,11 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -657,17 +901,49 @@ jobs:
         shell: bash
         run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
 
-      - name: GoReleaser (publish)
+      - name: Rebuild and verify the schema archive
+        working-directory: tools/jsonschemer
+        run: go run -tags "$BUILD_TAGS" . release archive
+
+      - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
           version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser.yml --release-notes ${{ runner.temp }}/release-notes.md
+          install-only: true
+
+      - name: Recheck schema release history
         env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/release-verify.sh "$VERSION"
+
+      - name: GoReleaser (publish)
+        env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
           AUR_PRIVATE_KEY: ${{ secrets.AUR_PRIVATE_KEY }}
+        run: |
+          bash scripts/check-release-tag.sh "$GORELEASER_CURRENT_TAG" &&
+            exec goreleaser release -f .goreleaser.yml --release-notes "$RUNNER_TEMP/release-notes.md"
+
+  # Checking an uploaded file can be retried independently of publishing it.
+  verify-schema-asset:
+    runs-on: ubuntu-24.04
+    needs: [publish]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Verify the published schema archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/verify-schema-asset.sh "$VERSION"
 
   # SLSA build provenance for every file listed in the release's checksums.txt,
   # stored in GitHub's attestation store (gh attestation verify). It's a
@@ -738,6 +1014,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: &docker_release_needs
       - lint
+      - release-verify
       - test-nix
       - test-windows-full
       - binaries-linux-amd64
@@ -761,6 +1038,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Check the release tag
+        run: bash scripts/check-release-tag.sh "$GITHUB_REF_NAME"
 
       - name: Download linux-amd64 artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -999,6 +1279,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Check the release tag
+        run: bash scripts/check-release-tag.sh "$GITHUB_REF_NAME"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

@@ -1,0 +1,643 @@
+package cli
+
+import (
+	"bytes"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/themebrowse"
+	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+// TestDetectBackgroundNow checks that the theme browser's background is
+// settled before it starts: a background that startup didn't detect (as for
+// a theme with colors for one background only) is detected and saved, and
+// one that was detected is kept.
+func TestDetectBackgroundNow(t *testing.T) {
+	t.Setenv("COLORFGBG", "")
+	ru := &run.Run{Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	o := options.Options{}
+
+	ru.ThemeBackground = &termz.Background{Method: "pinned"}
+	detectBackgroundNow(ru, o)
+	require.NotNil(t, ru.ThemeBackground)
+	require.True(t, isDetected(ru.ThemeBackground.Method), ru.ThemeBackground.Method)
+
+	ru.ThemeBackground = nil
+	detectBackgroundNow(ru, o)
+	require.NotNil(t, ru.ThemeBackground)
+
+	detected := &termz.Background{Method: "osc11", Light: true}
+	ru.ThemeBackground = detected
+	detectBackgroundNow(ru, o)
+	require.Same(t, detected, ru.ThemeBackground)
+}
+
+// TestNoUserThemes checks the browser's pane for when there are no user
+// themes: the c key is bold, the guide's link text is a URL, and the
+// example is colored as YAML, unless color is off.
+func TestNoUserThemes(t *testing.T) {
+	t.Parallel()
+
+	for _, color := range []bool{true, false} {
+		pr := output.NewPrinting()
+		pr.EnableColor(color)
+		item := noUserThemes()
+		// The pane is 56 columns wide in an 80-column terminal.
+		example := ownThemeExample("gruvbox", []theme.Background{theme.Dark, theme.Light})
+		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56)
+
+		plain := ansi.Strip(body)
+		sep := string(filepath.Separator)
+		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes"+sep+"\n",
+			"the guide is above the theme dir")
+		require.Contains(t, plain, "\nPress c to create personal.yml in the theme dir:\n")
+		// The whole example is shown, indented, extending the theme in use.
+		require.Contains(t, plain, "\n  extends: gruvbox\n")
+		for _, line := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
+			require.Contains(t, plain, "\n  "+line, "example line %q", line)
+		}
+		// No line is wider than the theme browser shows in full at 80
+		// columns (TestModel_paneFitsAt80 in package themebrowse).
+		for _, line := range strings.Split(plain, "\n") {
+			require.LessOrEqual(t, ansi.StringWidth(line), 56, "line %q", line)
+		}
+		require.Equal(t, "Create your own themes by adding YAML files to sq's themes directory.", item.Description)
+
+		if color {
+			require.Contains(t, body, colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("c"),
+				"the c key is bold, as in the help line")
+			require.Contains(t, body, pr.Key.Sprint("title"), "the example's keys are styled as keys")
+			require.Contains(t, body, themebrowse.Quiet(pr, pr.Location)("personal.yml"),
+				"the file name is styled like the theme dir")
+			require.Contains(t, body, "\x1b]8;;"+ownThemeURL, "the link text links to the docs")
+		} else {
+			require.Equal(t, plain, body)
+		}
+	}
+}
+
+// TestNoUserThemes_narrow checks that in a pane too narrow for the guide's
+// URL beside its label, the URL is on the line below, in full.
+func TestNoUserThemes_narrow(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	const width = 42 // The pane at 60 columns.
+	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
+	body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
+	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
+	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
+	// Every line but the example's fits; the example is YAML, so it isn't
+	// wrapped, and its section's lines are cut to the pane by the browser.
+	before, _, ok := strings.Cut(body, "\n\n  title:")
+	require.True(t, ok)
+	for _, line := range strings.Split(before, "\n") {
+		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
+	}
+	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56),
+		"Guide:       "+ownThemeText+"\n")
+}
+
+// TestTildePath checks that a path is shortened with "~" and shown only as
+// visible characters.
+func TestTildePath(t *testing.T) {
+	t.Parallel()
+	home := filepath.Join(string(filepath.Separator)+"home", "alice")
+	require.Equal(t, "~"+string(filepath.Separator)+"x.yml", tildePath(home, filepath.Join(home, "x.yml")))
+	require.Equal(t, "/tmp/a·b·", tildePath(home, "/tmp/a\nb\x1b"))
+}
+
+// TestDetailPath checks that a long path in the browser's details wraps
+// under its value column rather than being cut, and that a suffix goes on
+// its own line when it doesn't fit.
+func TestDetailPath(t *testing.T) {
+	t.Parallel()
+	plain := func(s string) string { return s }
+	const path = "/tmp/sq-theme-walkthrough/themes/broken-example.yml"
+
+	got := detailPath(plain, "Source", path, plain, "", nil, 47)
+	require.Equal(t, []string{
+		"Source:      /tmp/sq-theme-walkthrough/themes/",
+		"             broken-example.yml",
+	}, got)
+
+	// A suffix that doesn't fit goes on its own line, without its leading
+	// space, even when styled.
+	styled := func(s string) string { return "<" + s + ">" }
+	got = detailPath(plain, "Source", path, plain, " (replaces the built-in)", styled, 47)
+	require.Equal(t, "             <(replaces the built-in)>", got[len(got)-1])
+
+	got = detailPath(plain, "Source", "~/.config/sq/themes/nord.yml", plain, " (replaces the built-in)", plain, 80)
+	require.Equal(t, []string{"Source:      ~/.config/sq/themes/nord.yml (replaces the built-in)"}, got)
+
+	// Too narrow for the path beside the label: it goes below, in full.
+	got = detailPath(plain, "Source", "/tmp/themes/x.yml", plain, "", nil, 18)
+	require.Equal(t, []string{"Source:", "/tmp/themes/x.yml"}, got)
+	got = detailPath(plain, "Source", "/tmp/themes/x.yml", plain, "", nil, 10)
+	require.Equal(t, []string{"Source:", "/tmp/", "themes/", "x.yml"}, got)
+}
+
+// TestBrokenTheme checks the headline, fix, detail and file for each way a
+// user theme can be broken, using the theme loader's own errors. A problem
+// in a theme it extends names that theme, and that theme's file.
+func TestBrokenTheme(t *testing.T) {
+	dir := tu.TempDir(t)
+	write := func(name, data string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yml"), []byte(data), 0o600))
+	}
+	path := func(name string) string { return filepath.Join(dir, name+".yml") }
+	write("yamlbad", "styles: [\n")
+	write("noparent", "extends: nosuch\n")
+	write("cyc1", "extends: cyc2\n")
+	write("cyc2", "extends: cyc1\n")
+	write("badparent", "extends: yamlbad\n")
+	write("noparentchild", "extends: noparent\n")
+	write("cycchild", "extends: cyc1\n")
+
+	for name, want := range map[string]struct{ headline, fix, detail, path string }{
+		"yamlbad": {
+			"This theme file is broken and can't be used.", "Fix the file", "line 1, column 9: invalid YAML: ",
+			path("yamlbad"),
+		},
+		"noparent": {
+			"This theme can't be used: the theme it extends doesn't exist.", "Fix its extends line",
+			"extends: theme nosuch not found", path("noparent"),
+		},
+		"cyc1": {
+			"This theme can't be used: its extends chain loops back on itself.", "Fix its extends line",
+			"extends: cycle at theme", path("cyc1"),
+		},
+		"badparent": {
+			"This theme can't be used: the theme it extends, yamlbad, is broken.", "Fix that theme",
+			"theme yamlbad: line 1, column 9: invalid YAML: ", path("yamlbad"),
+		},
+		"noparentchild": {
+			"This theme can't be used: the theme it extends, noparent, is broken.", "Fix that theme",
+			"theme noparent: extends: theme nosuch not found", path("noparent"),
+		},
+		"cycchild": {
+			"This theme can't be used: the theme it extends, cyc1, is broken.", "Fix that theme",
+			"extends: cycle at theme cyc1", path("cyc1"),
+		},
+	} {
+		_, err := theme.NewLoader(dir).Load(name)
+		require.Error(t, err, name)
+		headline, fix, detail, gotPath := brokenTheme(name, path(name), err)
+		require.Equal(t, want.headline, headline, name)
+		require.Equal(t, want.fix, fix, name)
+		require.True(t, strings.HasPrefix(detail, want.detail), "%s: %q", name, detail)
+		require.Equal(t, want.path, gotPath, name)
+	}
+
+	locked := "/home/alice/.config/sq/themes/locked.yml"
+	readErr := &theme.ReadError{Name: "locked", Path: locked, Err: fs.ErrPermission}
+	headline, fix, detail, gotPath := brokenTheme("locked", locked, readErr)
+	require.Equal(t, "This theme file can't be read.", headline)
+	require.Equal(t, "Fix the file", fix)
+	require.Equal(t, "permission denied", detail)
+	require.Equal(t, locked, gotPath)
+
+	headline, fix, detail, gotPath = brokenTheme("child", "/home/alice/.config/sq/themes/child.yml", readErr)
+	require.Equal(t, "This theme can't be used: the theme it extends, locked, can't be read.", headline)
+	require.Equal(t, "Fix that theme", fix)
+	require.Equal(t, "read theme locked: permission denied", detail)
+	require.Equal(t, locked, gotPath)
+
+	// A user theme extending the built-in theme of its own name: a problem
+	// in the built-in is the parent's, though the names are the same.
+	mine := "/home/alice/.config/sq/themes/nord.yml"
+	builtinErr := &theme.BrokenError{File: &theme.File{Name: "nord", Builtin: true}}
+	headline, fix, _, gotPath = brokenTheme("nord", mine, builtinErr)
+	require.Equal(t, "This theme can't be used: the theme it extends, nord, is broken.", headline)
+	require.Equal(t, "Fix that theme", fix)
+	require.Equal(t, mine, gotPath)
+}
+
+// TestBrokenThemePane_parent checks that the pane for a theme whose parent
+// has the problem shows the parent's file, not the theme's own.
+func TestBrokenThemePane_parent(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	dir := tu.TempDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "child.yml"), []byte("extends: parent\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "parent.yml"), []byte("extends: nosuch\n"), 0o600))
+	loader := theme.NewLoader(dir)
+	entries, err := loader.List()
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.Name != "child" {
+			continue
+		}
+		info, _, err := themeInfo(loader, e, "")
+		require.Error(t, err)
+		got := brokenThemePane(pr, info, err, "", false, 200)
+		require.Contains(t, got, "the theme it extends, parent, is broken.")
+		require.Contains(t, got, filepath.Join(dir, "parent.yml"))
+		require.NotContains(t, got, filepath.Join(dir, "child.yml"))
+		return
+	}
+	t.Fatal("no entry for child")
+}
+
+// TestBrokenThemePane_loadedData checks that the lines around an error are
+// from the file as it was loaded: if it's changed since, the error's
+// position still matches the lines shown.
+func TestBrokenThemePane_loadedData(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info, err := brokenThemeErr(t, "cobalt", "title: Cobalt\nstyles: [\n")
+	require.NoError(t, os.WriteFile(info.Path, []byte("title: Fixed\n"), 0o600))
+	got := brokenThemePane(pr, info, err, "", false, 200)
+	require.Contains(t, got, "1 │ title: Cobalt")
+	require.NotContains(t, got, "Fixed")
+}
+
+// brokenThemeErr loads theme name, written to a themes dir as data, and
+// returns its info and the error loading it.
+func brokenThemeErr(t *testing.T, name, data string) (output.ThemeInfo, error) {
+	t.Helper()
+	dir := tu.TempDir(t)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yml"), []byte(data), 0o600))
+	loader := theme.NewLoader(dir)
+	entries, err := loader.List()
+	require.NoError(t, err)
+	for _, e := range entries {
+		if e.Name == name {
+			info, th, err := themeInfo(loader, e, "")
+			require.Nil(t, th)
+			require.Error(t, err)
+			return info, err
+		}
+	}
+	t.Fatalf("no entry for %s", name)
+	return output.ThemeInfo{}, nil
+}
+
+// TestBrokenThemePane checks the layout of a broken theme's preview pane:
+// the headline, the file, the error with its position and the lines around
+// it, and how to see a fix.
+func TestBrokenThemePane(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info, err := brokenThemeErr(t, "cobalt",
+		"title: Cobalt\nstyles:\n  header: { fg: red\n  key: { fg: blue }\n")
+	got := brokenThemePane(pr, info, err, "", false, 200)
+	require.Equal(t, strings.Join([]string{
+		"This theme file is broken and can't be used.",
+		"",
+		"  " + info.Path,
+		"",
+		"",
+		"ERROR",
+		"",
+		"  line 4, column 3: invalid YAML: ',' or '}' must be specified",
+		"",
+		"    2 │ styles:",
+		"    3 │   header: { fg: red",
+		"  > 4 │   key: { fg: blue }",
+		"      │   ^",
+		"",
+		"",
+		"Fix the file, then press r to reload the themes.",
+	}, "\n"), got)
+}
+
+// TestBrokenThemePane_noPosition checks a broken theme whose error has no
+// position, such as a missing parent theme: no lines from the file are
+// shown.
+func TestBrokenThemePane_noPosition(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info, err := brokenThemeErr(t, "orphan", "extends: nosuch\n")
+	got := brokenThemePane(pr, info, err, "", false, 70)
+	require.Contains(t, got, "This theme can't be used: the theme it extends doesn't exist.")
+	require.NotContains(t, got, "│")
+	require.Contains(t, got, "Fix its extends line, then press r to reload the themes.")
+}
+
+// TestErrorContext checks the lines shown around an error: a tab is shown
+// as an arrow so it's visible and the caret lines up, and an error past the
+// last line is marked after it.
+func TestErrorContext(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	require.Equal(t, []string{
+		"    1 │ styles:",
+		"  > 2 │ →header: { fg: red }",
+		"      │ ^",
+	}, errorContext(pr, []byte("styles:\n\theader: { fg: red }\n"), 2, 1, 200))
+	require.Equal(t, []string{
+		"    1 │ styles: [",
+		"  > 2 │ ",
+		"      │ ^",
+	}, errorContext(pr, []byte("styles: [\n"), 2, 1, 200))
+}
+
+// TestErrorContext_files checks the lines shown around an error in files
+// that aren't plain ASCII with Unix line endings, and around an error at
+// the end of a file.
+func TestErrorContext_files(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	for name, tc := range map[string]struct {
+		data      string
+		line, col int
+		want      []string
+	}{
+		// Windows line endings aren't shown.
+		"crlf": {"title: x\r\nstyles: [\r\n", 2, 9, []string{
+			"    1 │ title: x",
+			"  > 2 │ styles: [",
+			"      │         ^",
+		}},
+		// The caret is under the character, after two-cell characters.
+		"wide": {"日本: [\n", 1, 5, []string{
+			"  > 1 │ 日本: [",
+			"      │       ^",
+		}},
+		// A lone carriage return is a line break, as the parser counts
+		// lines.
+		"cr": {"title: x\rstyles: [\r", 2, 9, []string{
+			"    1 │ title: x",
+			"  > 2 │ styles: [",
+			"      │         ^",
+		}},
+		// Blank lines at the end of a file are lines. The position is the
+		// parser's, for an unclosed bracket.
+		"blank-end": {"a: 1\nb: 2\nc: 3\nstyles: [\n\n", 4, 9, []string{
+			"    2 │ b: 2",
+			"    3 │ c: 3",
+			"  > 4 │ styles: [",
+			"      │         ^",
+			"    5 │ ",
+		}},
+		// A line past the last is marked after the last lines, without
+		// counting up to it.
+		"past-end": {"a: 1\nb: 2\nc: 3\n", 100000000, 1, []string{
+			"            2 │ b: 2",
+			"            3 │ c: 3",
+			"  > 100000000 │ ",
+			"              │ ^",
+		}},
+	} {
+		require.Equal(t, tc.want, errorContext(pr, []byte(tc.data), tc.line, tc.col, 200), name)
+	}
+}
+
+// TestErrorContext_shift checks that a caret past the pane's right edge is
+// brought into view, with the lines shifted left by the same cells.
+func TestErrorContext_shift(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	data := "styles:\n  header: { fg: red, bg: blue, attrs: [bold], other: { fg: green, x ]\n"
+	got := errorContext(pr, []byte(data), 2, 69, 40)
+	require.Len(t, got, 3)
+	for _, l := range got {
+		require.LessOrEqual(t, ansi.StringWidth(l), 40, l)
+	}
+	require.True(t, strings.HasSuffix(got[2], "^"), got[2])
+	caret := ansi.StringWidth(got[2]) - 1
+	// The marked line's character under the caret is the error's.
+	require.Equal(t, "]", ansi.Cut(got[1], caret, caret+1))
+	require.Contains(t, got[1], "…")
+
+	// A two-cell character cut in half by the shift is left out, so the
+	// caret is still under the error's character.
+	data = strings.Repeat("日", 30) + "x]\n"
+	got = errorContext(pr, []byte(data), 1, 32, 40)
+	require.Len(t, got, 2)
+	caret = ansi.StringWidth(got[1]) - 1
+	require.Equal(t, "]", ansi.Cut(got[0], caret, caret+1), got[0])
+	require.LessOrEqual(t, ansi.StringWidth(got[0]), 40)
+
+	// The caret isn't left in the pane's last cell, which the browser cuts
+	// to "…" for a longer line.
+	room := 40 - ansi.StringWidth("  > 1 │ ")
+	data = strings.Repeat("a", room-1) + "[value\n"
+	got = errorContext(pr, []byte(data), 1, room, 40)
+	caret = ansi.StringWidth(got[1]) - 1
+	require.Less(t, caret, 40-1)
+	require.Equal(t, "[", ansi.Cut(got[0], caret, caret+1), got[0])
+}
+
+// TestBrokenThemePane_styles checks the pane's emphasis: the headline in
+// the error style, and the error itself in the error style, quieted.
+func TestBrokenThemePane_styles(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
+	got := brokenThemePane(pr, info, err, "", false, 70)
+	require.Contains(t, got, pr.Error.Sprint("This theme file is broken and can't be used."))
+	quietError := themebrowse.Quiet(pr, pr.Error)
+	require.Contains(t, got, "  "+quietError("line 1, column 9: invalid YAML: sequence end token ']' not found"))
+	require.Contains(t, got, pr.Error.Sprint(">"))
+}
+
+// TestBrokenThemePane_files checks the pane for files that aren't the
+// theme they should be: nothing from the file reaches the terminal as a
+// control character, and several problems are listed one per line, up to
+// three.
+func TestBrokenThemePane_files(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+
+	bin := make([]byte, 0, 512)
+	for i := range 512 {
+		bin = append(bin, byte(i))
+	}
+	big := []string{"title: Big", "styles:"}
+	for i := range 300 {
+		big = append(big, fmt.Sprintf("  el%d: { fg: red }", i))
+	}
+	big[150] = "  broken: { fg: red"
+
+	for name, tc := range map[string]struct {
+		data string
+		want []string
+	}{
+		"binary": {string(bin), []string{"line 1: theme file must be a YAML mapping", "> 1 │"}},
+		"csv": {"id,name\n1,PENELOPE\n", []string{
+			"line 1: theme file must be a YAML mapping", "> 1 │ id,name", "  2 │ 1,PENELOPE",
+		}},
+		"json-array": {`[{"id": 1}]` + "\n", []string{"line 1: theme file must be a YAML mapping"}},
+		"big": {strings.Join(big, "\n") + "\n", []string{
+			"line 152, column 3: invalid YAML", "  150 │   el147: { fg: red }", "> 152 │",
+		}},
+		"several": {"title: [1]\ndescription: [2]\nextends: \"Bad Name\"\nstyles: 7\n", []string{
+			"ERRORS\n\n  line 1: title: must be a string\n  line 2: description: must be a string\n" +
+				"  line 3: extends: invalid theme name \"Bad Name\"\n  and 1 more\n",
+			"> 1 │ title: [1]",
+		}},
+	} {
+		info, err := brokenThemeErr(t, "x", tc.data)
+		got := brokenThemePane(pr, info, err, "", false, 200)
+		for _, want := range tc.want {
+			require.Contains(t, got, want, name)
+		}
+		for _, r := range got {
+			require.True(t, r == '\n' || !unicode.IsControl(r), "%s: control character %q", name, r)
+		}
+		require.True(t, utf8.ValidString(got), name)
+	}
+}
+
+// TestCreateOwnTheme checks that the browser's c key writes the example to
+// personal.yml, creating the themes dir if need be, and never replaces a
+// file, with either extension.
+func TestCreateOwnTheme(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(tu.TempDir(t), "themes")
+	example := ownThemeExample("gruvbox", []theme.Background{theme.Dark, theme.Light})
+	path, err := createOwnTheme(dir, example)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, example, string(data))
+
+	// The theme it writes loads, extending the theme in use.
+	th, err := theme.NewLoader(dir).Load("personal")
+	require.NoError(t, err)
+	require.Equal(t, "gruvbox", th.Chain()[1].Name)
+
+	require.NoError(t, os.WriteFile(path, []byte("title: Mine\n"), 0o600))
+	_, err = createOwnTheme(dir, example)
+	require.EqualError(t, err, "personal.yml already exists")
+	data, err = os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "title: Mine\n", string(data), "the file isn't replaced")
+
+	// A personal.yaml counts too: a new personal.yml would take its place.
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "personal.yaml"), []byte("title: Mine\n"), 0o600))
+	_, err = createOwnTheme(dir, example)
+	require.EqualError(t, err, "personal.yaml already exists")
+	require.NoFileExists(t, path)
+}
+
+// TestOwnThemeBase checks the theme the example of a theme of your own
+// extends, and the modes it changes: the theme in use and both modes, or
+// for a theme with one mode only, that mode, so that the new theme keeps
+// it; and the default for a theme in use that's gone. A theme made from
+// the example has the coverage its base calls for: separate colors for a
+// theme with both modes (including the default), and one mode for nord,
+// and for sunny, a user theme with light mode only.
+func TestOwnThemeBase(t *testing.T) {
+	t.Parallel()
+	const sunny = "light:\n  styles:\n    header: { fg: blue }\n"
+	themesDir := func() string {
+		dir := tu.TempDir(t)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "sunny.yml"), []byte(sunny), 0o600))
+		return dir
+	}
+	loader := theme.NewLoader(themesDir())
+	both := []theme.Background{theme.Dark, theme.Light}
+	for _, tc := range []struct {
+		inUse     string
+		wantName  string
+		wantModes []theme.Background
+		wantCover theme.Coverage
+	}{
+		{"default", "default", both, theme.CoverageSeparate},
+		{"gruvbox", "gruvbox", both, theme.CoverageSeparate},
+		{"nord", "nord", []theme.Background{theme.Dark}, theme.CoverageDarkOnly},
+		{"sunny", "sunny", []theme.Background{theme.Light}, theme.CoverageLightOnly},
+		{"gone", "default", both, theme.CoverageSeparate},
+	} {
+		name, modes := ownThemeBase(loader, tc.inUse)
+		require.Equal(t, tc.wantName, name, tc.inUse)
+		require.Equal(t, tc.wantModes, modes, tc.inUse)
+
+		dir := themesDir()
+		_, err := createOwnTheme(dir, ownThemeExample(name, modes))
+		require.NoError(t, err)
+		th, err := theme.NewLoader(dir).Load("personal")
+		require.NoError(t, err, tc.inUse)
+		require.Equal(t, tc.wantCover, th.Coverage(), tc.inUse)
+	}
+	require.Contains(t, ownThemeExample("default", both), "dark:\n  styles:\n")
+	require.Contains(t, ownThemeExample("default", both), "light:\n  styles:\n")
+	light := ownThemeExample("sunny", []theme.Background{theme.Light})
+	require.Contains(t, light, "description: Bold underlined headers.\n")
+	require.Contains(t, light, "light:\n  styles:\n")
+	require.NotContains(t, light, "dark:")
+}
+
+// TestNoUserThemes_noCreate checks the pane when there's no themes dir to
+// create a theme in: no theme dir, and no c key, just the example.
+func TestNoUserThemes_noCreate(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	body := noUserThemesBody(pr, "", ownThemeExample("default", []theme.Background{theme.Dark, theme.Light}), false, 56)
+	require.NotContains(t, body, "Theme dir")
+	require.NotContains(t, body, "Press c")
+	require.Contains(t, body, "For example, personal.yml:")
+}
+
+// TestThemeEditor checks the editor for the browser's e key: none if
+// neither $SQ_EDITOR nor $EDITOR is set, $SQ_EDITOR before $EDITOR, and the
+// editor's failure reported. An editor given as a shell command gets the
+// file's path as one argument, even with a space in it.
+func TestThemeEditor(t *testing.T) {
+	t.Setenv("SQ_EDITOR", "")
+	t.Setenv("EDITOR", "")
+	require.Nil(t, themeEditor(), "no default editor, such as vi")
+	t.Setenv("SQ_EDITOR", "  ")
+	require.Nil(t, themeEditor(), "a blank editor is no editor")
+	t.Setenv("SQ_EDITOR", "")
+	if runtime.GOOS == "windows" {
+		t.Skip("The editors below are POSIX commands.")
+	}
+
+	path := filepath.Join(tu.TempDir(t), "my themes", "personal.yml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("title: Personal\n"), 0o600))
+
+	t.Setenv("EDITOR", "false")
+	require.Error(t, themeEditor()(path), "the editor's failure is returned")
+
+	t.Setenv("SQ_EDITOR", `sh -c 'echo "title: Edited" > "$0"'`)
+	require.NoError(t, themeEditor()(path), "$SQ_EDITOR comes first")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "title: Edited\n", string(data))
+}
+
+// TestBrokenThemePane_edit checks that the pane for a broken theme says
+// that e opens the file, if there's an editor for it.
+func TestBrokenThemePane_edit(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
+	require.NotContains(t, brokenThemePane(pr, info, err, "", false, 70), "Press e")
+	require.True(t, strings.HasSuffix(brokenThemePane(pr, info, err, "", true, 70),
+		"Fix the file, then press r to reload the themes.\nPress e to open the file in your editor."))
+}

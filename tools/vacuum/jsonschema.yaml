@@ -1,0 +1,4 @@
+extends: [[vacuum:json-schema, recommended]]
+rules:
+  # Titles name command entry points. Individual properties use descriptions.
+  json-schema-title-description-type: off

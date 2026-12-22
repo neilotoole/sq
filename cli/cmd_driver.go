@@ -12,18 +12,16 @@ func newDriverCmd() *cobra.Command {
 		Use:   "driver",
 		Short: "Manage drivers",
 		Long:  "Manage drivers.",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 
 		Example: `  # List drivers
   $ sq driver ls`,
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 
-func newDriverListCmd() *cobra.Command {
+func newDriverListCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls",
 		Short: "List installed drivers",
@@ -32,10 +30,13 @@ func newDriverListCmd() *cobra.Command {
 Use --verbose to show more driver details in text output.`,
 		Args: cobra.NoArgs,
 		RunE: execDriverList,
+		Example: `  # Show the JSON Schema for the list of drivers.
+  $ sq driver ls --jsonschema`,
 	}
 
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
+	schemas.add(cmd, driverListContracts, nil)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
 

@@ -12,9 +12,10 @@ import (
 
 const (
 	// dbxPAT is a fake personal access token.
-	dbxPAT  = "dapiFAKE0123456789"
-	dbxHost = "dbc-1a2b3c4d-5e6f.cloud.databricks.com"
-	dbxWH   = "/sql/1.0/warehouses/0123456789abcdef"
+	dbxPAT       = "dapiFAKE0123456789"
+	dbxWorkspace = "dbc-1a2b3c4d-5e6f"
+	dbxHost      = dbxWorkspace + ".cloud.databricks.com"
+	dbxWH        = "/sql/1.0/warehouses/0123456789abcdef"
 	// dbxCanon is the canonical form A of the test location.
 	dbxCanon = "databricks://token:" + dbxPAT + "@" + dbxHost + ":443" + dbxWH
 	// dbxNoCreds is dbxCanon without credentials.
@@ -289,7 +290,7 @@ func TestClassifyDatabricks_ORouting(t *testing.T) {
 	require.Equal(t, 443, fields.Port)
 
 	short := location.Short(got)
-	require.Equal(t, dbxHost+"/0123456789abcdef?catalog=cat1", short)
+	require.Equal(t, dbxWorkspace+"/cat1", short)
 	require.NotContains(t, short, "?o=")
 
 	redacted := location.Redact(got)
@@ -298,8 +299,8 @@ func TestClassifyDatabricks_ORouting(t *testing.T) {
 }
 
 // TestClassifyDatabricks_JDBCShort verifies the short form of a JDBC URL
-// after classification: the cluster ID, a non-default port written as "0443",
-// and an escaped "=" in the schema.
+// after classification: the cluster path is dropped, a non-default port
+// written as "0443" is kept, and the "=" in the schema is escaped.
 func TestClassifyDatabricks_JDBCShort(t *testing.T) {
 	const in = "jdbc:spark://" + dbxHost + ":0443/default;httpPath=/sql/protocolv1/o/123/0123-456789-abcdefgh;" +
 		"ConnSchema=a=b;UID=token;PWD=" + dbxPAT
@@ -309,13 +310,13 @@ func TestClassifyDatabricks_JDBCShort(t *testing.T) {
 	require.True(t, ok)
 
 	short := location.Short(got)
-	require.Equal(t, dbxHost+":0443/0123-456789-abcdefgh?schema=a%3Db", short)
+	require.Equal(t, dbxWorkspace+":0443/?schema=a%3Db", short)
 	require.NotContains(t, short, dbxPAT)
 }
 
 // TestClassifyDatabricks_ORoutingTrailingSlash verifies that a trailing
-// slash before ?o= in a canonical location keeps the warehouse ID in the
-// short form. The DSN forms reject a trailing slash.
+// slash before ?o= in a canonical location is kept by the classifier and
+// doesn't show in the short form. The DSN forms reject a trailing slash.
 func TestClassifyDatabricks_ORoutingTrailingSlash(t *testing.T) {
 	const in = dbxCanon + "/?o=123&catalog=cat1"
 
@@ -323,7 +324,7 @@ func TestClassifyDatabricks_ORoutingTrailingSlash(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, dbxCanon+"/%3Fo%3D123?catalog=cat1", got)
-	require.Equal(t, dbxHost+"/0123456789abcdef?catalog=cat1", location.Short(got))
+	require.Equal(t, dbxWorkspace+"/cat1", location.Short(got))
 }
 
 // TestClassifyDatabricks_ORoutingPlaceholder verifies that a placeholder
@@ -334,7 +335,7 @@ func TestClassifyDatabricks_ORoutingPlaceholder(t *testing.T) {
 	got, ok, err := location.ClassifyDatabricks(in, false)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, dbxHost+"/0123456789abcdef?catalog=cat1", location.Short(got))
+	require.Equal(t, dbxWorkspace+"/cat1", location.Short(got))
 }
 
 func TestDatabricksWithTokenUser(t *testing.T) {

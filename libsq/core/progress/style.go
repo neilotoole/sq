@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fatih/color"
 	mpb "github.com/vbauerster/mpb/v8"
 	"github.com/vbauerster/mpb/v8/decor"
 
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/runtimez"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
@@ -37,32 +37,73 @@ func newAlignment() *alignment {
 	}
 }
 
-// DefaultColors returns the default colors used for the progress bars.
+// DefaultColors returns the default colors used for the progress bars. They
+// match sq's built-in default theme on a dark background; the CLI replaces
+// them with the user's theme.
 func DefaultColors() *Colors {
+	style := func(fg uint8, attrs colorz.Attr) *colorz.Style {
+		spec := colorz.Spec{Attrs: attrs}
+		if fg != noFg {
+			spec.Fg = colorz.Color{Kind: colorz.ColorANSI, N: fg}
+		}
+		return colorz.NewStyle(spec)
+	}
+	const red, green, yellow, cyan = 1, 2, 3, 6
 	return &Colors{
-		Error:    color.New(color.FgRed, color.Bold),
-		Filler:   color.New(color.FgGreen, color.Bold, color.Faint),
-		MemUsage: color.New(color.FgGreen, color.Faint),
-		Message:  color.New(color.Faint),
-		Percent:  color.New(color.FgCyan, color.Faint),
-		Size:     color.New(color.Faint),
-		Waiting:  color.New(color.FgYellow, color.Faint),
-		Timer:    color.New(color.FgYellow, color.Faint),
-		Warning:  color.New(color.FgYellow),
+		Error:    style(red, colorz.AttrBold),
+		Filler:   style(green, colorz.AttrBold|colorz.AttrFaint),
+		MemUsage: style(green, colorz.AttrFaint),
+		Message:  style(noFg, colorz.AttrFaint),
+		Percent:  style(cyan, colorz.AttrFaint),
+		Size:     style(noFg, colorz.AttrFaint),
+		Waiting:  style(yellow, colorz.AttrFaint),
+		Timer:    style(yellow, colorz.AttrFaint),
+		Warning:  style(yellow, 0),
 	}
 }
 
+// noFg means no foreground color, for DefaultColors.
+const noFg = 255
+
 // Colors is the set of colors used for the progress bars.
 type Colors struct {
-	Error    *color.Color
-	Filler   *color.Color
-	MemUsage *color.Color
-	Message  *color.Color
-	Percent  *color.Color
-	Size     *color.Color
-	Timer    *color.Color
-	Waiting  *color.Color
-	Warning  *color.Color
+	Error    *colorz.Style
+	Filler   *colorz.Style
+	MemUsage *colorz.Style
+	Message  *colorz.Style
+	Percent  *colorz.Style
+	Size     *colorz.Style
+	Timer    *colorz.Style
+	Waiting  *colorz.Style
+	Warning  *colorz.Style
+
+	// disabled is controlled by EnableColor.
+	disabled bool
+}
+
+func (c *Colors) styles() []**colorz.Style {
+	return []**colorz.Style{
+		&c.Error, &c.Filler, &c.MemUsage, &c.Message, &c.Percent,
+		&c.Size, &c.Timer, &c.Waiting, &c.Warning,
+	}
+}
+
+// Clone returns a deep copy of c, or nil if c is nil.
+func (c *Colors) Clone() *Colors {
+	if c == nil {
+		return nil
+	}
+	c2 := &Colors{disabled: c.disabled}
+	src, dst := c.styles(), c2.styles()
+	for i := range src {
+		*dst[i] = (*src[i]).Clone()
+	}
+	return c2
+}
+
+// IsEnabled returns true if color is enabled for c. A nil c is not enabled.
+func (c *Colors) IsEnabled() bool {
+	return c != nil && !c.disabled
 }
 
 // EnableColor enables or disables color for the progress bars.
@@ -71,37 +112,23 @@ func (c *Colors) EnableColor(enable bool) {
 		return
 	}
 
-	if enable {
-		c.Error.EnableColor()
-		c.Filler.EnableColor()
-		c.MemUsage.EnableColor()
-		c.Message.EnableColor()
-		c.Percent.EnableColor()
-		c.Size.EnableColor()
-		c.Timer.EnableColor()
-		c.Waiting.EnableColor()
-		c.Warning.EnableColor()
-		return
+	c.disabled = !enable
+	for _, s := range c.styles() {
+		if enable {
+			(*s).EnableColor()
+		} else {
+			(*s).DisableColor()
+		}
 	}
-
-	c.Error.DisableColor()
-	c.Filler.DisableColor()
-	c.MemUsage.DisableColor()
-	c.Message.DisableColor()
-	c.Percent.DisableColor()
-	c.Size.DisableColor()
-	c.Timer.DisableColor()
-	c.Waiting.DisableColor()
-	c.Warning.DisableColor()
 }
 
-func colorize(decorator decor.Decorator, c *color.Color) decor.Decorator {
+func colorize(decorator decor.Decorator, c *colorz.Style) decor.Decorator {
 	return decor.Meta(decorator, func(s string) string {
 		return c.Sprint(s)
 	})
 }
 
-func spinnerStyle(c *color.Color) mpb.SpinnerStyleComposer {
+func spinnerStyle(c *colorz.Style) mpb.SpinnerStyleComposer {
 	// REVISIT: maybe use ascii chars only, in case it's a weird terminal?
 	frames := []string{"∙∙∙", "●∙∙", "●∙∙", "∙●∙", "∙●∙", "∙∙●", "∙∙●", "∙∙∙"}
 	style := mpb.SpinnerStyle(frames...)
@@ -113,7 +140,7 @@ func spinnerStyle(c *color.Color) mpb.SpinnerStyleComposer {
 	return style
 }
 
-func barStyle(c *color.Color) mpb.BarStyleComposer {
+func barStyle(c *colorz.Style) mpb.BarStyleComposer {
 	clr := func(s string) string {
 		return c.Sprint(s)
 	}

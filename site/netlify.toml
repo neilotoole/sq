@@ -22,13 +22,13 @@ command = "bun run build"
 ignore = "exit 0"
 
 [context.deploy-preview]
-command = "bun run build -- -b $DEPLOY_PRIME_URL"
+command = 'bun run build:current -- -b "$DEPLOY_PRIME_URL"'
 
 [context.branch-deploy]
-command = "bun run build -- -b $DEPLOY_PRIME_URL"
+command = 'bun run build:current -- -b "$DEPLOY_PRIME_URL"'
 
 [context.next]
-command = "bun run build"
+command = "bun run build:current"
 
 [context.next.environment]
 HUGO_ENV = "next"
@@ -131,6 +131,22 @@ Cache-Control = "public, max-age=31536000, immutable"
 for = "/fonts/*"
 [headers.values]
 Cache-Control = "public, max-age=31536000, immutable"
+
+# Revalidate all JSON Schema resources, including mutable aliases.
+[[headers]]
+for = "/jsonschema"
+[headers.values]
+Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+for = "/jsonschema/"
+[headers.values]
+Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+for = "/jsonschema/*"
+[headers.values]
+Cache-Control = "public, max-age=0, must-revalidate"
 
 [[headers]]
 for = "/version.json"

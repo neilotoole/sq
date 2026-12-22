@@ -118,9 +118,15 @@ func (e monoEncoder) encodeAny(b []byte, v any) ([]byte, error) {
 // colorEncoder provides methods for encoding JSON values
 // with color.
 type colorEncoder struct {
-	formatDatetime         func(time.Time) string
-	formatDate             func(time.Time) string
-	formatTime             func(time.Time) string
+	formatDatetime func(time.Time) string
+	formatDate     func(time.Time) string
+	formatTime     func(time.Time) string
+
+	// kindClr, if non-nil, is the color for the column's kind, used for
+	// every non-null value. If nil (a column of unknown kind), the value's
+	// runtime type picks the color.
+	kindClr *internal.Color
+
 	clrs                   internal.Colors
 	formatDatetimeAsNumber bool
 	formatDateAsNumber     bool
@@ -140,20 +146,30 @@ func (e *colorEncoder) encodeDate(b []byte, v any) ([]byte, error) {
 	return e.doEncodeTime(b, v, e.formatDate, e.formatDateAsNumber)
 }
 
+// clr returns the color for a non-null value whose runtime type has color
+// def: the column kind's color if known, else def.
+func (e *colorEncoder) clr(def internal.Color) internal.Color {
+	if e.kindClr != nil {
+		return *e.kindClr
+	}
+	return def
+}
+
 func (e *colorEncoder) doEncodeTime(b []byte, v any, fn func(time.Time) string, asNumber bool) ([]byte, error) {
 	start := len(b)
+	clr := e.clr(e.clrs.Time)
 
 	switch v := v.(type) {
 	case nil:
 		return e.clrs.AppendNull(b), nil
 	case time.Time:
-		b = append(b, e.clrs.Time.Prefix...)
+		b = append(b, clr.Prefix...)
 		s := fn(v)
 
 		if asNumber {
 			if i, err := strconv.ParseInt(s, 10, 64); err == nil {
 				b = strconv.AppendInt(b, i, 10)
-				b = append(b, e.clrs.Time.Suffix...)
+				b = append(b, clr.Suffix...)
 				return b, nil
 			}
 		}
@@ -161,18 +177,18 @@ func (e *colorEncoder) doEncodeTime(b []byte, v any, fn func(time.Time) string, 
 		b = append(b, '"')
 		b = append(b, []byte(s)...)
 		b = append(b, '"')
-		b = append(b, e.clrs.Time.Suffix...)
+		b = append(b, clr.Suffix...)
 		return b, nil
 
 	case string:
 		// If we've got a string, assume it's in the correct format
-		b = append(b, e.clrs.Time.Prefix...)
+		b = append(b, clr.Prefix...)
 		var err error
 		b, err = encodeString(b, v, false)
 		if err != nil {
 			return b[0:start], err
 		}
-		b = append(b, e.clrs.Time.Suffix...)
+		b = append(b, clr.Suffix...)
 		return b, nil
 	default:
 		return b, errz.Errorf("unsupported time type %T: %v", v, v)
@@ -188,51 +204,51 @@ func (e *colorEncoder) encodeAny(b []byte, v any) ([]byte, error) {
 		return e.clrs.AppendNull(b), nil
 
 	case int64:
-		b = append(b, e.clrs.Number.Prefix...)
+		b = append(b, e.clr(e.clrs.Int).Prefix...)
 		b = strconv.AppendInt(b, v, 10)
-		return append(b, e.clrs.Number.Suffix...), nil
+		return append(b, e.clr(e.clrs.Int).Suffix...), nil
 
 	case float64:
-		b = append(b, e.clrs.Number.Prefix...)
+		b = append(b, e.clr(e.clrs.Float).Prefix...)
 		b = append(b, stringz.FormatFloat(v)...)
-		return append(b, e.clrs.Number.Suffix...), nil
+		return append(b, e.clr(e.clrs.Float).Suffix...), nil
 
 	case bool:
-		b = append(b, e.clrs.Bool.Prefix...)
+		b = append(b, e.clr(e.clrs.Bool).Prefix...)
 		b = strconv.AppendBool(b, v)
-		return append(b, e.clrs.Bool.Suffix...), nil
+		return append(b, e.clr(e.clrs.Bool).Suffix...), nil
 
 	case []byte:
 		var err error
-		b = append(b, e.clrs.Bytes.Prefix...)
+		b = append(b, e.clr(e.clrs.Bytes).Prefix...)
 		b, err = encodeBytes(b, v)
 		if err != nil {
 			return b, errz.Err(err)
 		}
-		b = append(b, e.clrs.Bytes.Suffix...)
+		b = append(b, e.clr(e.clrs.Bytes).Suffix...)
 		return b, nil
 
 	case string:
-		b = append(b, e.clrs.String.Prefix...)
+		b = append(b, e.clr(e.clrs.String).Prefix...)
 		var err error
 		b, err = encodeString(b, v, false)
 		if err != nil {
 			return b, errz.Err(err)
 		}
-		return append(b, e.clrs.String.Suffix...), nil
+		return append(b, e.clr(e.clrs.String).Suffix...), nil
 
 	case decimal.Decimal:
-		b = append(b, e.clrs.Number.Prefix...)
+		b = append(b, e.clr(e.clrs.Decimal).Prefix...)
 		if e.decimalAsNumber {
 			b = append(b, stringz.FormatDecimal(v)...)
-			return append(b, e.clrs.Number.Suffix...), nil
+			return append(b, e.clr(e.clrs.Decimal).Suffix...), nil
 		}
 		var err error
 		b, err = encodeString(b, stringz.FormatDecimal(v), false)
 		if err != nil {
 			return b, errz.Err(err)
 		}
-		return append(b, e.clrs.Number.Suffix...), nil
+		return append(b, e.clr(e.clrs.Decimal).Suffix...), nil
 
 	case time.Time:
 		// We really shouldn't be hitting this path? Instead should
@@ -313,7 +329,7 @@ func getFieldEncoders(recMeta record.Meta, pr *output.Printing) []func(b []byte,
 	clrs := internal.NewColors(pr)
 
 	// Else, we want color encoders
-	enc := &colorEncoder{
+	enc := colorEncoder{
 		clrs:                   clrs,
 		formatDatetime:         pr.FormatDatetime,
 		formatDatetimeAsNumber: pr.FormatDatetimeAsNumber,
@@ -324,19 +340,54 @@ func getFieldEncoders(recMeta record.Meta, pr *output.Printing) []func(b []byte,
 		decimalAsNumber:        pr.DecimalAsNumber,
 	}
 	for i := range recMeta {
+		// Each column gets its own encoder, carrying the color for the
+		// column's kind. An actual null is always colored as null.
+		colEnc := enc
+		colEnc.kindClr = kindColor(clrs, recMeta[i].Kind())
 		switch recMeta[i].Kind() { //nolint:exhaustive
 		case kind.Time:
-			encodeFns[i] = enc.encodeTime
+			encodeFns[i] = colEnc.encodeTime
 		case kind.Date:
-			encodeFns[i] = enc.encodeDate
+			encodeFns[i] = colEnc.encodeDate
 		case kind.Datetime:
-			encodeFns[i] = enc.encodeDatetime
+			encodeFns[i] = colEnc.encodeDatetime
 		default:
-			encodeFns[i] = enc.encodeAny
+			encodeFns[i] = colEnc.encodeAny
 		}
 	}
 
 	return encodeFns
+}
+
+// kindColor returns the color for values of kind k, or nil for kind.Unknown
+// (and kind.Null), whose values are colored by their runtime type.
+func kindColor(clrs internal.Colors, k kind.Kind) *internal.Color {
+	var c internal.Color
+	switch k { //nolint:exhaustive // Unknown and Null use the value's runtime type.
+	case kind.Text:
+		c = clrs.String
+	case kind.UUID:
+		c = clrs.UUID
+	case kind.Int:
+		c = clrs.Int
+	case kind.Float:
+		c = clrs.Float
+	case kind.Decimal:
+		c = clrs.Decimal
+	case kind.Bool:
+		c = clrs.Bool
+	case kind.Bytes:
+		c = clrs.Bytes
+	case kind.Datetime:
+		c = clrs.Time
+	case kind.Date:
+		c = clrs.Date
+	case kind.Time:
+		c = clrs.TimeOfDay
+	default:
+		return nil
+	}
+	return &c
 }
 
 // encodeString encodes s, appending to b and returning
