@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	stdj "encoding/json"
-	"errors"
 	"io"
 	"math"
 	"sort"
@@ -919,24 +918,6 @@ func cannotBeJSON(r io.Reader) bool {
 	}
 
 	return false
-}
-
-// unmarshalNumbers is like json.Unmarshal into a []any, but numbers are
-// decoded without first being rounded to a float64. See normalizeNumbers.
-func unmarshalNumbers(data []byte, v *[]any) error {
-	dec := stdj.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(v); err != nil {
-		return errz.Err(err)
-	}
-
-	// Like json.Unmarshal, reject anything after the first JSON value.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errz.New("invalid character after top-level value")
-	}
-
-	_, err := normalizeNumbers(*v)
-	return err
 }
 
 // normalizeObject is normalizeNumbers for a JSON object. It modifies m in

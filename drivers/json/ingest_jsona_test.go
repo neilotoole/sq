@@ -19,6 +19,39 @@ import (
 	"github.com/neilotoole/sq/testh"
 )
 
+func TestIngestJSONA_NestedValues(t *testing.T) {
+	t.Parallel()
+
+	const input = `[1, 42, null]
+[2, [10, 20], {"city": "Galway"}]
+[3, [], {}]
+[4, {"z": [18446744073709551616], "a": true}, [{"name": "a b"}, null]]`
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+
+	// Exercise nested values both in the sample and after an integer column
+	// has already been created.
+	for _, sampleSize := range []int{1000, 1} {
+		th := testh.New(t)
+		grip, err := th.Grips().OpenEphemeral(th.Context)
+		require.NoError(t, err)
+		job := json.NewIngestJob(grip.Source(), newRdrFn, grip, sampleSize, true)
+		require.NoError(t, json.IngestJSONA(th.Context, job))
+
+		sink, err := th.QuerySQL(grip.Source(), nil, "SELECT * FROM data ORDER BY a")
+		require.NoError(t, err)
+		require.Equal(t, []string{"a", "b", "c"}, sink.RecMeta.Names())
+		require.Equal(t, []kind.Kind{kind.Int, kind.Text, kind.Text}, sink.RecMeta.Kinds())
+		require.Equal(t, []record.Record{
+			{int64(1), "42", nil},
+			{int64(2), `[10,20]`, `{"city":"Galway"}`},
+			{int64(3), `[]`, `{}`},
+			{int64(4), `{"z":[18446744073709551616],"a":true}`, `[{"name":"a b"},null]`},
+		}, sink.Recs)
+	}
+}
+
 // waitSpy records whether Wait was invoked. It defers cancellation until
 // Wait, so only the writer's error channel can interrupt a blocked Scan.
 type waitSpy struct {
