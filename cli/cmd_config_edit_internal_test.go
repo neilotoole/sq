@@ -2,16 +2,22 @@ package cli
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/cli/config/yamlstore"
+	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestSourceEditableText_RoundTrip verifies that the text sq config edit
@@ -71,7 +77,7 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 			srcReg := &options.Registry{}
 			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
 
-			text, err := sourceEditableText(context.Background(), src, srcReg, tc.verbose)
+			text, err := sourceEditableText(context.Background(), src, srcReg, reg, tc.verbose)
 			require.NoError(t, err)
 			got := string(text)
 
@@ -120,13 +126,15 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 }
 
 // TestSourceEditableText_MisplacedOptions verifies that the text sq config
-// edit presents for a source shows the options saved on it that don't apply
-// to it, such as another driver's, so that saving an unrelated edit keeps
-// them. See #2150.
+// edit presents for a source shows the options saved on it that don't apply to
+// it, such as another driver's, so that saving an unrelated edit keeps them,
+// and that they parse back to the same values. Unknown keys and null values
+// aren't shown: saving the config drops them anyway. See #2150.
 func TestSourceEditableText_MisplacedOptions(t *testing.T) {
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
 
+	multiline := "a\nb\n\n"
 	src := &source.Source{
 		Handle:   "@data",
 		Type:     drivertype.CSV,
@@ -134,85 +142,206 @@ func TestSourceEditableText_MisplacedOptions(t *testing.T) {
 		Options: options.Options{
 			mysql.OptTinyint1As.Key():    "int",
 			OptFormat.Key():              "json",
+			OptLogFile.Key():             multiline,
 			driver.OptIngestHeader.Key(): true,
+			OptDiffDataFormat.Key():      nil,
+			"no.such.option":             1,
 		},
 	}
 
-	srcReg := &options.Registry{}
-	srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
+	for _, verbose := range []bool{false, true} {
+		t.Run(tu.Name("verbose", verbose), func(t *testing.T) {
+			srcReg := &options.Registry{}
+			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
 
-	text, err := sourceEditableText(context.Background(), src, srcReg, false)
-	require.NoError(t, err)
-	got := string(text)
-	require.Contains(t, got, "\n  "+mysql.OptTinyint1As.Key()+": int\n")
-	require.Contains(t, got, "\n  "+OptFormat.Key()+": json\n")
-	require.Contains(t, got, "\n  "+driver.OptIngestHeader.Key()+": true\n")
+			text, err := sourceEditableText(context.Background(), src, srcReg, reg, verbose)
+			require.NoError(t, err)
+			got := string(text)
+			require.Contains(t, got, "\n  "+mysql.OptTinyint1As.Key()+": int\n")
+			require.Contains(t, got, "\n  "+OptFormat.Key()+": json\n")
+			require.NotContains(t, got, "no.such.option")
+			require.NotContains(t, got, "\n\n\n", "no doubled blank line")
 
-	// Saving the text as is keeps every option.
-	src2, err := parseEditedSource(text)
-	require.NoError(t, err)
-	require.Len(t, src2.Options, len(src.Options))
-	require.NoError(t, checkEditedSourceOptions(reg, src, src2))
+			// Saving the text as is keeps every option that was shown, with
+			// the same value, and the check accepts it.
+			src2, err := parseEditedSource(text)
+			require.NoError(t, err)
+			require.Equal(t, "int", src2.Options[mysql.OptTinyint1As.Key()])
+			require.Equal(t, "json", src2.Options[OptFormat.Key()])
+			require.Equal(t, multiline, src2.Options[OptLogFile.Key()])
+			require.Equal(t, true, src2.Options[driver.OptIngestHeader.Key()])
+			require.NotContains(t, src2.Options, "no.such.option")
+			require.NoError(t, checkEditedSourceOptions(reg, src.Handle, src2, src2))
+		})
+	}
 }
 
 // TestCheckEditedSourceOptions verifies which option changes sq config edit
 // accepts for a source: an option that doesn't apply to the source (a
 // base-only option, or another driver's) is an error if the edit adds it or
-// changes its value, but one already saved can be kept or deleted. See #2150.
+// changes its value from what the editor showed, but one already shown can be
+// kept or deleted. See #2150.
 func TestCheckEditedSourceOptions(t *testing.T) {
 	reg := &options.Registry{}
 	RegisterDefaultOpts(reg)
 
 	tinyint := mysql.OptTinyint1As.Key()
+	otherDriverErr := "option {" + tinyint + "} does not apply to csv source @data"
 	testCases := []struct {
 		name    string
 		typ     drivertype.Type
-		before  options.Options
+		shown   options.Options
 		after   options.Options
 		wantErr string
 	}{
 		{name: "add_applicable", typ: drivertype.CSV, after: options.Options{driver.OptIngestSampleSize.Key(): 100}},
 		{name: "add_csv_opt_to_tsv", typ: drivertype.TSV, after: options.Options{"driver.csv.delim": "pipe"}},
-		{
-			name:    "add_other_driver",
-			typ:     drivertype.CSV,
-			after:   options.Options{tinyint: "int"},
-			wantErr: "option {" + tinyint + "} does not apply to csv source @data",
-		},
+		{name: "add_other_driver", typ: drivertype.CSV, after: options.Options{tinyint: "int"}, wantErr: otherDriverErr},
 		{
 			name:    "add_base_only",
 			typ:     drivertype.CSV,
 			after:   options.Options{OptFormat.Key(): "json"},
-			wantErr: "option {" + OptFormat.Key() + "} does not apply to csv source @data",
+			wantErr: "config option {" + OptFormat.Key() + "} does not apply to source config",
 		},
 		{
-			name:   "keep_misplaced",
-			typ:    drivertype.CSV,
-			before: options.Options{tinyint: "int"},
-			after:  options.Options{tinyint: "int"},
+			name:  "keep_misplaced",
+			typ:   drivertype.CSV,
+			shown: options.Options{tinyint: "int"},
+			after: options.Options{tinyint: "int"},
 		},
-		{name: "delete_misplaced", typ: drivertype.CSV, before: options.Options{tinyint: "int"}},
+		{name: "delete_misplaced", typ: drivertype.CSV, shown: options.Options{tinyint: "int"}},
 		{
 			name:    "change_misplaced",
 			typ:     drivertype.CSV,
-			before:  options.Options{tinyint: "int"},
+			shown:   options.Options{tinyint: "int"},
 			after:   options.Options{tinyint: "bool"},
-			wantErr: "option {" + tinyint + "} does not apply to csv source @data",
+			wantErr: otherDriverErr,
+		},
+		{
+			// fmt.Sprint would format both as "<nil>".
+			name:    "null_to_string",
+			typ:     drivertype.CSV,
+			shown:   options.Options{tinyint: nil},
+			after:   options.Options{tinyint: "<nil>"},
+			wantErr: otherDriverErr,
+		},
+		{
+			// fmt.Sprint would format both as "[a b]".
+			name:    "list_to_string",
+			typ:     drivertype.CSV,
+			shown:   options.Options{tinyint: []any{"a", "b"}},
+			after:   options.Options{tinyint: "[a b]"},
+			wantErr: otherDriverErr,
+		},
+		{
+			// An edit that changes only the driver keeps an option that no
+			// longer applies: the edit didn't add or change it.
+			name:  "driver_changed",
+			typ:   drivertype.MySQL,
+			shown: options.Options{"driver.csv.delim": "comma"},
+			after: options.Options{"driver.csv.delim": "comma"},
 		},
 		{name: "unknown_key", typ: drivertype.CSV, after: options.Options{"no.such.option": 1}},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			before := &source.Source{Handle: "@data", Type: tc.typ, Options: tc.before}
-			after := &source.Source{Handle: "@data", Type: tc.typ, Options: tc.after}
-			err := checkEditedSourceOptions(reg, before, after)
+			shown := &source.Source{Handle: "@data", Type: drivertype.CSV, Options: tc.shown}
+			after := &source.Source{Handle: "@renamed", Type: tc.typ, Options: tc.after}
+			err := checkEditedSourceOptions(reg, "@data", shown, after)
 			if tc.wantErr == "" {
 				require.NoError(t, err)
 				return
 			}
 			require.Error(t, err)
 			require.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}
+
+// TestApplySourceEdit verifies the steps sq config edit takes after the
+// editor exits, with a config store on disk: a valid edit is saved, and an
+// edit that adds an option that doesn't apply to the source is rejected,
+// leaving the config file unchanged. See #2150.
+func TestApplySourceEdit(t *testing.T) {
+	ctx := context.Background()
+	reg := &options.Registry{}
+	RegisterDefaultOpts(reg)
+
+	testCases := []struct {
+		name    string
+		edit    func(text string) string
+		wantErr string
+		check   func(t *testing.T, src *source.Source)
+	}{
+		{
+			name: "valid",
+			edit: func(text string) string {
+				return strings.Replace(text, "  #"+driver.OptIngestSampleSize.Key()+":",
+					"  "+driver.OptIngestSampleSize.Key()+": 100 #", 1)
+			},
+			check: func(t *testing.T, src *source.Source) {
+				t.Helper()
+				require.Equal(t, 100, driver.OptIngestSampleSize.Get(src.Options))
+				require.Equal(t, "int", src.Options[mysql.OptTinyint1As.Key()], "misplaced option kept")
+			},
+		},
+		{
+			name: "add_other_driver",
+			edit: func(text string) string {
+				return strings.Replace(text, "options:\n", "options:\n  driver.databricks.ansi-mode: false\n", 1)
+			},
+			wantErr: "option {driver.databricks.ansi-mode} does not apply to csv source @data",
+		},
+		{
+			name: "change_misplaced",
+			edit: func(text string) string {
+				return strings.Replace(text, mysql.OptTinyint1As.Key()+": int", mysql.OptTinyint1As.Key()+": bool", 1)
+			},
+			wantErr: "option {" + mysql.OptTinyint1As.Key() + "} does not apply to csv source @data",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfgPath := filepath.Join(tu.TempDir(t), "sq.yml")
+			store := &yamlstore.Store{Path: cfgPath, OptionsRegistry: reg}
+			cfg := config.New()
+			src := &source.Source{
+				Handle:   "@data",
+				Type:     drivertype.CSV,
+				Location: "/tmp/data.csv",
+				Options:  options.Options{mysql.OptTinyint1As.Key(): "int"},
+			}
+			require.NoError(t, cfg.Collection.Add(src))
+			require.NoError(t, store.Save(ctx, cfg))
+			saved, err := os.ReadFile(cfgPath)
+			require.NoError(t, err)
+
+			ru := &run.Run{Config: cfg, ConfigStore: store, OptionsRegistry: reg}
+			srcReg := &options.Registry{}
+			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
+			before, err := sourceEditableText(ctx, src, srcReg, reg, false)
+			require.NoError(t, err)
+			after := tc.edit(string(before))
+			require.NotEqual(t, string(before), after, "the edit changes the text")
+
+			err = applySourceEdit(ctx, ru, src, before, []byte(after))
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				got, err := os.ReadFile(cfgPath)
+				require.NoError(t, err)
+				require.Equal(t, string(saved), string(got), "the config file is unchanged")
+				return
+			}
+			require.NoError(t, err)
+
+			cfg2, err := store.Load(ctx)
+			require.NoError(t, err)
+			src2, err := cfg2.Collection.Get("@data")
+			require.NoError(t, err)
+			tc.check(t, src2)
 		})
 	}
 }
