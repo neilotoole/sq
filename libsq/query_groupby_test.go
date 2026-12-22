@@ -210,7 +210,12 @@ func TestRowNumGroupOrder(t *testing.T) {
 				rows  int
 			}{
 				{".actor | group_by(.rn) | order_by(.rn) | rownum():rn", "`rn`", sakila.TblActorCount},
-				{".actor | .[1:6] | rownum():RN | group_by(.rn) | order_by(.rn-)", "`rn` DESC", 5},
+				{".actor | .[1:6] | rownum():RN | group_by(.rn) | order_by(.rn-)", "`RN` DESC", 5},
+				// The outer SELECT must retain the group's descending order.
+				{
+					".actor | .[0:5] | group_by(.rn) | order_by(.rn-) | rownum():rn, count:n | .rn",
+					"`actor`.`rn` DESC", 5,
+				},
 				// Sorting before the projection uses the real customer_id.
 				{
 					".payment:p | group_by(.customer_id) | order_by(.customer_id-) | rownum():customer_id, count:n",
@@ -231,6 +236,13 @@ func TestRowNumGroupOrder(t *testing.T) {
 				sink, err := th.QuerySLQ(query, nil)
 				require.NoError(t, err, query)
 				require.Len(t, sink.Recs, tc.rows, query)
+				if tc.order == "`actor`.`rn` DESC" {
+					// Check the order independently of the step between
+					// successive row numbers on MariaDB (#1631).
+					for i := 1; i < len(sink.Recs); i++ {
+						require.Greater(t, sink.Recs[i-1][0], sink.Recs[i][0], query)
+					}
+				}
 			}
 		})
 	}

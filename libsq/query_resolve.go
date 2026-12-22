@@ -73,7 +73,7 @@ type colRef struct {
 // holds an ordering: see queryModel.orderResultCols.
 //
 // The resolver doesn't look up a table's columns, so a name isn't always
-// known to be a column. See inputColOf and pipeline.resolveRowNumGroupOrder.
+// known to be a column. See inputColOf and queryModel.resolveRowNumGroupOrder.
 type resolver struct {
 	qm *queryModel
 
@@ -453,6 +453,9 @@ func (r *resolver) orderRef(sel ast.Node, beforeProj bool) colRef {
 	col, known := r.inputColOf(sel)
 	result := -1
 	if bare, ok := sel.(*ast.ColSelectorNode); ok {
+		if i, alias := r.qm.rowNumOrderAliases[bare.ColName()]; alias {
+			return colRef{kind: refResult, result: i}
+		}
 		result = r.resultNamed(bare.ColName())
 		if (beforeProj || result < 0) && (!known || !r.canSortOn(col)) {
 			if key, isKey := r.groupKeyNamed(bare.ColName()); isKey {

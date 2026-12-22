@@ -124,7 +124,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	// one, the ORDER BY can't change the outer query's result. And SQL
 	// Server rejects an ORDER BY in a subquery that has no OFFSET.
 	if qm.OrderBy != nil && (!isInner || qm.Range != nil) {
-		if frags.OrderBy, err = p.renderOrderBy(ctx, qm, isInner); err != nil {
+		if frags.OrderBy, err = p.renderOrderBy(qm, isInner); err != nil {
 			return "", err
 		}
 	}
@@ -527,7 +527,7 @@ func (p *pipeline) skipRepeatedOrderTerms(qm *queryModel) {
 }
 
 // renderOrderBy renders qm's ORDER BY.
-func (p *pipeline) renderOrderBy(ctx context.Context, qm *queryModel, isInner bool) (string, error) {
+func (p *pipeline) renderOrderBy(qm *queryModel, isInner bool) (string, error) {
 	sc := p.rc.SubqueryCols
 	byPosition := p.rc.Renderer.DistinctOrderByPosition && qm.Distinct != nil && len(qm.Cols) > 0
 	if sc != nil && qm.sortsOnInnerCols() {
@@ -546,9 +546,6 @@ func (p *pipeline) renderOrderBy(ctx context.Context, qm *queryModel, isInner bo
 
 	refs, err := p.clauseRefs(qm, isInner, clauseOrderBy)
 	if err != nil {
-		return "", err
-	}
-	if err = p.resolveRowNumGroupOrder(ctx, qm, refs); err != nil {
 		return "", err
 	}
 	p.rc.ColRefs = refs
@@ -575,40 +572,6 @@ func (p *pipeline) renderOrderBy(ctx context.Context, qm *queryModel, isInner bo
 		defer func() { sc.Qualify, sc.PreferAliases = qualify, prefer }()
 	}
 	return p.rc.Renderer.OrderBy(p.rc, qm.OrderBy)
-}
-
-// resolveRowNumGroupOrder makes ORDER BY name the same group key as GROUP BY.
-// MySQL and MariaDB prefer an input column in GROUP BY but a result alias
-// in ORDER BY. Check the input only when the key could be either (#1922).
-func (p *pipeline) resolveRowNumGroupOrder(ctx context.Context, qm *queryModel, refs map[string]string) error {
-	isAlias := p.rc.Renderer.RowNumGroupKeyIsAlias
-	if isAlias == nil || qm.GroupBy == nil || !qm.numbersRows() {
-		return nil
-	}
-
-	r := p.resolver(qm)
-	for name := range refs {
-		if !qm.orderBeforeProj() && r.resultNamed(name) >= 0 {
-			// The sort names the result column directly.
-			continue
-		}
-		key := r.groupKeySelector(name)
-		if key == nil || !r.groupRef(key, qm.groupBeforeProj, false).rowNumAlias {
-			continue
-		}
-		db, err := p.targetGrip.DB(ctx)
-		if err != nil {
-			return err
-		}
-		alias, err := isAlias(ctx, db, p.rc.Fragments.From, name)
-		if err != nil {
-			return err
-		}
-		if alias {
-			refs[name] = p.rc.Dialect.Enquote(name)
-		}
-	}
-	return nil
 }
 
 // rowNumOrder returns the ORDER BY clause of the window of rownum() in qm,

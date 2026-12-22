@@ -1,6 +1,7 @@
 package libsq
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 	"slices"
@@ -33,6 +34,10 @@ type queryModel struct {
 
 	// projSeg is the segment of the query's projection, Cols, or nil.
 	projSeg *ast.SegmentNode
+
+	// rowNumOrderAliases maps an ambiguous group key to the result column
+	// that supplies its ordering, if the input has no column of that name.
+	rowNumOrderAliases map[string]int
 
 	// orderCols holds the columns of the subquery that the query sorts on,
 	// if orderFromInner or orderOutOfInner is true.
@@ -876,7 +881,7 @@ func (qm *queryModel) isCrossSource() bool {
 // buildQueryModel creates a queryModel instance from the AST. If the query
 // needs subqueries, the returned model reads from a chain of one or more
 // inner models: see planQuery.
-func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
+func buildQueryModel(ctx context.Context, qc *QueryContext, a *ast.AST) (*queryModel, error) {
 	if len(a.Segments()) == 0 {
 		return nil, errz.Errorf("invalid query: no segments")
 	}
@@ -897,6 +902,9 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 	for _, chunk := range chunks {
 		outer, err := buildSingleQueryModel(qc, chunk, qm)
 		if err != nil {
+			return nil, err
+		}
+		if err = outer.resolveRowNumGroupOrder(ctx, qc); err != nil {
 			return nil, err
 		}
 
@@ -945,6 +953,79 @@ func buildQueryModel(qc *QueryContext, a *ast.AST) (*queryModel, error) {
 
 	qm.discardUnusedOrderCols()
 	return qm, nil
+}
+
+// resolveRowNumGroupOrder decides whether an ORDER BY on a group key names
+// a rownum() alias. MySQL and MariaDB prefer an input column in GROUP BY
+// but a result alias in ORDER BY. Resolve the name before the next SELECT
+// decides which result columns carry the ordering (#1922).
+func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, qc *QueryContext) error {
+	if qm.OrderBy == nil || qm.GroupBy == nil || qm.sortsOnInnerCols() || !qm.numbersRows() {
+		return nil
+	}
+
+	r := qm.resolver()
+	seen := map[string]bool{}
+	for _, term := range qm.OrderBy.Terms() {
+		sel, ok := term.Selector().(*ast.ColSelectorNode)
+		if !ok || seen[sel.ColName()] {
+			continue
+		}
+		name := sel.ColName()
+		seen[name] = true
+		if !qm.orderBeforeProj() && r.resultNamed(name) >= 0 {
+			// The sort names the result column directly.
+			continue
+		}
+		key := r.groupKeySelector(name)
+		if key == nil || !r.groupRef(key, qm.groupBeforeProj, false).rowNumAlias {
+			continue
+		}
+		alias, err := qm.rowNumGroupKeyIsAlias(ctx, qc, name)
+		if err != nil {
+			return err
+		}
+		if alias {
+			if qm.rowNumOrderAliases == nil {
+				qm.rowNumOrderAliases = map[string]int{}
+			}
+			qm.rowNumOrderAliases[name] = r.aggregateNamedFold(name)
+		}
+	}
+	return nil
+}
+
+// rowNumGroupKeyIsAlias checks a name only when the input columns are
+// unknown. The input is a table or a SELECT * over a table or join.
+func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, qc *QueryContext, name string) (bool, error) {
+	tbl := qm.sourceTable()
+	if tbl == nil || qm.isCrossSource() {
+		return false, nil
+	}
+	p := pipeline{qc: qc}
+	from, grip, err := p.prepareFromTable(ctx, tbl)
+	if err != nil {
+		return false, err
+	}
+	isAlias := p.rc.Renderer.RowNumGroupKeyIsAlias
+	if isAlias == nil {
+		return false, nil
+	}
+	if qm.Inner != nil {
+		if joins := qm.Inner.colsLevel().Joins; len(joins) > 0 {
+			if from, err = p.rc.Renderer.Join(p.rc, tbl, joins); err != nil {
+				return false, err
+			}
+		}
+		// SELECT * omits invisible columns that the table itself exposes.
+		p.rc.Subquery = "SELECT * " + from
+		from = render.FromSubquery(p.rc, subqueryAlias)
+	}
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return false, err
+	}
+	return isAlias(ctx, db, from, name)
 }
 
 // discardUnusedOrderCols removes keys that were carried toward an outer query

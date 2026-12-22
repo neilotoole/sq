@@ -92,7 +92,7 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 		return nil, err
 	}
 
-	qModel, err := buildQueryModel(qc, a)
+	qModel, err := buildQueryModel(ctx, qc, a)
 	if err != nil {
 		return nil, err
 	}
