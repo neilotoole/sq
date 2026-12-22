@@ -231,6 +231,11 @@ func TestJSONSchemaFlagValidation(t *testing.T) {
 		{"add postgres://localhost/db --store keyring", "requires a password"},
 		{"add op://vault/item --store inline", "placeholder"},
 		{"add ${env:BAD", "parse placeholders"},
+		{
+			"add jdbc:databricks://h.cloud.databricks.com:443;httpPath=/sql/1.0/warehouses/abc;" +
+				"UID=token;PWD=${env:P};ConnCatalog=${bad",
+			"parse placeholders",
+		},
 		{"mv @one", "accepts 2"},
 		{"mv @one @active", "handle reserved"},
 		{"mv @one @stdin/archive", "handle reserved"},
