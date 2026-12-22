@@ -65,7 +65,8 @@ func (w *configWriter) CacheStat(loc string, enabled bool, size int64) error {
 }
 
 // Opt implements output.ConfigWriter.
-func (w *configWriter) Opt(o options.Options, opt options.Opt) error {
+func (w *configWriter) Opt(cfg output.ConfigOptions, opt options.Opt) error {
+	o := cfg.Values
 	if o == nil || opt == nil {
 		return nil
 	}
@@ -87,109 +88,77 @@ func (w *configWriter) Opt(o options.Options, opt options.Opt) error {
 	}
 	reg2 := &options.Registry{}
 	reg2.Add(opt)
-	return w.Options(reg2, o2)
+	cfg.Values = o2
+	return w.Options(reg2, cfg)
 }
 
 // Options implements output.ConfigWriter.
-func (w *configWriter) Options(reg *options.Registry, o options.Options) error {
+func (w *configWriter) Options(reg *options.Registry, cfg output.ConfigOptions) error {
+	w.tbl.pr.ShowHeader = w.tbl.pr.Verbose
+	return w.doPrintOptions(reg, cfg)
+}
+
+func (w *configWriter) doPrintOptions(reg *options.Registry, cfg output.ConfigOptions) error {
+	o := cfg.Values
 	if o == nil {
 		return nil
 	}
 
-	if w.tbl.pr.Verbose {
-		w.tbl.pr.ShowHeader = true
-	} else {
-		w.tbl.pr.ShowHeader = false
-	}
-
-	return w.doPrintOptions(reg, o, true)
-}
-
-// Options implements output.ConfigWriter.
-// If printUnset is true and we're in verbose mode, unset options
-// are also printed.
-func (w *configWriter) doPrintOptions(reg *options.Registry, o options.Options, printUnset bool) error {
-	if o == nil {
-		return nil
-	}
-
-	t, pr, verbose := w.tbl.tblImpl, w.tbl.pr, w.tbl.pr.Verbose
-
+	t, pr := w.tbl.tblImpl, w.tbl.pr
+	showSource := pr.Verbose && cfg.Source != nil
 	if pr.ShowHeader {
 		headers := []string{"KEY", "VALUE"}
-		if verbose {
-			headers = []string{"KEY", "VALUE", "DEFAULT"}
+		if pr.Verbose {
+			headers = append(headers, "DEFAULT")
 		}
-
+		if showSource {
+			headers = append(headers, "SOURCE")
+		}
 		t.SetHeader(headers)
 	}
 	t.SetColTrans(0, pr.Key.SprintFunc())
 
-	var rows [][]string
-
 	keys := o.Keys()
+	if pr.Verbose {
+		unset, _ := lo.Difference(reg.Keys(), keys)
+		keys = append(keys, unset...)
+	}
+
+	rows := make([][]string, 0, len(keys))
 	for _, k := range keys {
 		opt := reg.Get(k)
-		if opt == nil {
-			// Shouldn't happen, but print anyway just in case
-			row := []string{
-				k,
-				pr.Error.Sprintf("%v", o[k]),
-			}
-			if verbose {
-				// Can't know default in this situation.
-				row = append(row, "")
-			}
-
-			rows = append(rows, row)
-			continue
-		}
-
+		val, set := o[k]
+		key := k
 		clr := getOptColor(pr, opt)
-
-		val, ok := o[k]
-		if !ok || val == nil {
-			if verbose {
-				val = ""
-			} else {
-				val = "NULL"
-			}
+		switch {
+		case opt == nil:
+			// Keep unrecognized settings visible for repair.
+			clr = pr.Error
+		case showSource:
+			val = opt.GetAny(o)
+		case val == nil && pr.Verbose:
+			val = ""
+		case val == nil:
+			val = "NULL"
 			clr = pr.Null
 		}
 
-		row := []string{
-			k,
-			clr.Sprintf("%v", val),
+		if !set {
+			key = pr.Faint.Sprint(k)
 		}
-
-		if verbose {
-			defaultVal := pr.Faint.Sprintf("%v", opt.GetAny(nil))
-			row = append(row, defaultVal)
+		row := []string{key, clr.Sprintf("%v", val)}
+		if pr.Verbose {
+			var def string
+			if opt != nil {
+				def = pr.Faint.Sprintf("%v", opt.GetAny(nil))
+			}
+			row = append(row, def)
 		}
-
+		if showSource {
+			row = append(row, cfg.Origin(k))
+		}
 		rows = append(rows, row)
 	}
-
-	if !printUnset || !verbose {
-		return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
-	}
-
-	// Also print the unset opts
-	allKeys := reg.Keys()
-	setKeys := o.Keys()
-	unsetKeys, _ := lo.Difference(allKeys, setKeys)
-
-	for _, k := range unsetKeys {
-		opt := reg.Get(k)
-		row := []string{
-			pr.Faint.Sprintf("%v", k),
-			"", // opt is unset, so it doesn't have a value
-			pr.Faint.Sprintf("%v", opt.GetAny(nil)),
-		}
-
-		rows = append(rows, row)
-	}
-
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
 }
 
@@ -207,7 +176,7 @@ func (w *configWriter) SetOption(o options.Options, opt options.Opt) error {
 	// It's verbose
 	o = options.Effective(o, opt)
 	w.tbl.pr.ShowHeader = true
-	return w.doPrintOptions(reg2, o, false)
+	return w.doPrintOptions(reg2, output.ConfigOptions{Values: o})
 }
 
 // UnsetOption implements output.ConfigWriter.
@@ -221,7 +190,7 @@ func (w *configWriter) UnsetOption(opt options.Opt) error {
 	reg.Add(opt)
 	o := options.Options{}
 
-	return w.doPrintOptions(reg, o, true)
+	return w.doPrintOptions(reg, output.ConfigOptions{Values: o})
 }
 
 func getOptColor(pr *output.Printing, opt options.Opt) *color.Color {

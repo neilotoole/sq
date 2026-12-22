@@ -80,27 +80,42 @@ If you want a wall of text, try `sq config ls -yv` (the `-y` flag is for
 `--yaml` output). That's the maximum amount of detail available.
 {{< /alert >}}
 
-As well as listing base config, you can view config options for a source.
+With `--src`, `sq config ls` lists options set on the source and those it inherits from
+the base config. A source setting takes precedence, even if it equals the default.
+Use `-v` to include defaults and see where each value comes from.
 
 ```shell
+$ sq config set conn.max-open 5
 $ sq config ls --src @actor_csv -v
+KEY                         VALUE  DEFAULT  SOURCE
+conn.max-open               5      0        base
+...
 ```
 
-![sq config ls --src @actor_csv -v](sq_config_ls_src_v.png)
+The `SOURCE` column shows `source` for a setting on the source, `base` for an inherited
+setting and `default` when neither sets the option. Verbose JSON and YAML use the
+`source` field. With `--src`, `is_set` is true only if the source itself sets the option.
+An inherited value has `source: base` and `is_set: false`.
 
 ### `get`
 
-`sq config get` is like the single-friend counterpart of `sq ls`. It gets the
-value of a single option.
+`sq config get` shows a single option. It follows the same precedence as `sq config ls`.
 
 ```shell
 # Get base value of "format" option
 $ sq config get format
 text
 
-# Get the "conn.max-open" option value for a particular source
+# Override the inherited value for this source
+$ sq config set --src @actor_csv conn.max-open 10
+$ sq config get --src @actor_csv conn.max-open -v
+KEY            VALUE  DEFAULT  SOURCE
+conn.max-open  10     0        source
+
+# Remove the override to inherit the base value again
+$ sq config set --src @actor_csv -D conn.max-open
 $ sq config get --src @actor_csv conn.max-open
-10
+5
 ```
 
 ### `set`

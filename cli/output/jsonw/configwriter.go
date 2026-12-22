@@ -91,29 +91,27 @@ func verboseOptJSON(vo commonw.VerboseOpt) commonw.VerboseOpt {
 }
 
 // Opt implements output.ConfigWriter.
-func (w *configWriter) Opt(o options.Options, opt options.Opt) error {
-	if o == nil || opt == nil {
+func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
+	if o.Values == nil || opt == nil {
 		return nil
 	}
 
 	if !w.pr.Verbose {
-		return writeJSON(w.out, w.pr, options.Options{opt.Key(): o[opt.Key()]})
+		return writeJSON(w.out, w.pr, options.Options{opt.Key(): o.Values[opt.Key()]})
 	}
 
-	// Pass o itself, not a copy holding opt's key: the key's presence
-	// is what marks opt as set.
 	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, o))
 	return writeJSON(w.out, w.pr, vo)
 }
 
 // Options implements output.ConfigWriter.
-func (w *configWriter) Options(reg *options.Registry, o options.Options) error {
-	if len(o) == 0 && !w.pr.Verbose {
+func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) error {
+	if len(o.Values) == 0 && !w.pr.Verbose {
 		return nil
 	}
 
 	if !w.pr.Verbose {
-		return writeJSON(w.out, w.pr, o)
+		return writeJSON(w.out, w.pr, o.Values)
 	}
 
 	opts := reg.Opts()
@@ -131,7 +129,7 @@ func (w *configWriter) SetOption(o options.Options, opt options.Opt) error {
 		return nil
 	}
 
-	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, o))
+	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, output.ConfigOptions{Values: o}))
 	return writeJSON(w.out, w.pr, vo)
 }
 
@@ -141,6 +139,6 @@ func (w *configWriter) UnsetOption(opt options.Opt) error {
 		return nil
 	}
 
-	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, options.Options{}))
+	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, output.ConfigOptions{}))
 	return writeJSON(w.out, w.pr, vo)
 }

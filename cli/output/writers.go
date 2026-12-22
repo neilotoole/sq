@@ -159,6 +159,29 @@ type VersionWriter interface {
 	Version(bi buildinfo.Info, latestVersion string, si hostinfo.Info) error
 }
 
+// ConfigOptions holds the configured values for config get and ls.
+type ConfigOptions struct {
+	// Values includes any settings inherited from the base config.
+	Values options.Options
+	// Source holds only the source's own settings. It is nil for base config.
+	Source options.Options
+}
+
+// Origin reports where a source option gets its value.
+// Base config listings omit the origin.
+func (o ConfigOptions) Origin(key string) string {
+	if o.Source == nil {
+		return ""
+	}
+	if o.Values[key] == nil {
+		return "default"
+	}
+	if _, ok := o.Source[key]; ok {
+		return "source"
+	}
+	return "base"
+}
+
 // ConfigWriter prints config.
 type ConfigWriter interface {
 	// Location prints the config location. The origin may be empty, or one
@@ -166,10 +189,10 @@ type ConfigWriter interface {
 	Location(loc string, origin config.Origin) error
 
 	// Opt prints a single options.Opt.
-	Opt(o options.Options, opt options.Opt) error
+	Opt(o ConfigOptions, opt options.Opt) error
 
 	// Options prints config options.
-	Options(reg *options.Registry, o options.Options) error
+	Options(reg *options.Registry, o ConfigOptions) error
 
 	// SetOption is called when an option is set.
 	SetOption(o options.Options, opt options.Opt) error

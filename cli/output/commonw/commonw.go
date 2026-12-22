@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -21,19 +22,26 @@ type VerboseOpt struct { //nolint:govet // field alignment
 	IsSet        bool   `json:"is_set"`
 	DefaultValue any    `json:"default_value"`
 	Value        any    `json:"value"`
+	Source       string `json:"source,omitempty"`
 	// FIXME: Append Flag?
 	Help string `json:"help"`
 }
 
 // NewVerboseOpt returns a VerboseOpt built from opt and o.
-func NewVerboseOpt(opt options.Opt, o options.Options) VerboseOpt {
+func NewVerboseOpt(opt options.Opt, o output.ConfigOptions) VerboseOpt {
+	// An inherited value doesn't count as set on the source.
+	scope := o.Values
+	if o.Source != nil {
+		scope = o.Source
+	}
 	v := VerboseOpt{
 		Key:          opt.Key(),
 		Usage:        opt.Usage(),
 		DefaultValue: opt.GetAny(nil),
-		IsSet:        o.IsSet(opt),
+		IsSet:        scope.IsSet(opt),
+		Source:       o.Origin(opt.Key()),
 		Help:         opt.Help(),
-		Value:        opt.GetAny(o),
+		Value:        opt.GetAny(o.Values),
 		Type:         reflect.TypeOf(opt.GetAny(nil)).String(),
 	}
 
