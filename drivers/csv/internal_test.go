@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -218,4 +220,44 @@ func TestDetectType_TSVWithCommas(t *testing.T) {
 	require.Equal(t, drivertype.TSV, gotType)
 	require.Equal(t, scoreYes, tsvScore)
 	require.Less(t, csvScore, tsvScore, "CSV must score below TSV")
+}
+
+// TestGetDelimiter verifies the delimiter used to read a source. A TSV source
+// defaults to tab, including when driver.csv.delim is present in the source's
+// options with a null value, as config ls --src reports it. See #2104.
+func TestGetDelimiter(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		typ     drivertype.Type
+		opts    options.Options
+		want    rune
+		wantErr bool
+	}{
+		{name: "csv_unset", typ: drivertype.CSV, want: ','},
+		{name: "tsv_unset", typ: drivertype.TSV, want: '\t'},
+		{name: "csv_null", typ: drivertype.CSV, opts: options.Options{OptDelim.Key(): nil}, want: ','},
+		{name: "tsv_null", typ: drivertype.TSV, opts: options.Options{OptDelim.Key(): nil}, want: '\t'},
+		{name: "csv_alias", typ: drivertype.CSV, opts: options.Options{OptDelim.Key(): "pipe"}, want: '|'},
+		{name: "tsv_alias", typ: drivertype.TSV, opts: options.Options{OptDelim.Key(): "pipe"}, want: '|'},
+		{name: "tsv_comma", typ: drivertype.TSV, opts: options.Options{OptDelim.Key(): "comma"}, want: ','},
+		{name: "tsv_char", typ: drivertype.TSV, opts: options.Options{OptDelim.Key(): ";"}, want: ';'},
+		{name: "csv_unknown", typ: drivertype.CSV, opts: options.Options{OptDelim.Key(): "nope"}, wantErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			src := &source.Source{Handle: "@data", Type: tc.typ, Options: tc.opts}
+			got, err := getDelimiter(src)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, string(tc.want), string(got))
+		})
+	}
 }
