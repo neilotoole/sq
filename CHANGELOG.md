@@ -8,7 +8,8 @@ upgrade.
 
 ## [v0.58.1] - 2026-12-22
 
-`v0.58.0` was tagged but not fully released, so these notes cover every change since `v0.57.0`.
+There's no `v0.58.0` release: its build failed partway through, so we fixed it and moved on to
+`v0.58.1`.
 
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
 customizable [color themes](https://sq.io/docs/config/themes), a command that teaches AI agents to
