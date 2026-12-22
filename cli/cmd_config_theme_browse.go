@@ -335,7 +335,7 @@ func ownThemeBase(loader *theme.Loader, inUse string) (string, []theme.Backgroun
 // reads poorly, the terminal's own text color, underlined. Both are
 // terminal colors, as on the rest of the page.
 func ownThemeExample(extends string, modes []theme.Background) string {
-	description := "Yellow headers in dark mode."
+	description := "Yellow headers; underlined in light mode."
 	if len(modes) == 1 && modes[0] == theme.Light {
 		description = "Bold underlined headers."
 	}
