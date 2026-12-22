@@ -24,8 +24,8 @@ results in your terminal. They help when you want to:
 - **Write a color theme.** [Get suggestions](#theme-files) in your editor as you type.
 
 {{< alert icon="👉" >}}
-JSON Schemas currently cover commands such as [`sq inspect`](/docs/cmd/inspect) and
-[`sq ls`](/docs/cmd/ls), but not query results.
+JSON Schema support in `sq` is new. See the [commands covered so far](#schema-catalog), and
+expect the list to grow.
 {{< /alert >}}
 
 ## How a JSON Schema helps
