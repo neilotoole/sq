@@ -877,36 +877,38 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 // withPlaceholderTokens is the fallback for withPlaceholdersPreserved. It
 // applies fn to loc with each placeholder swapped for a token of lowercase
 // letters, then swaps the tokens that survive fn back to their placeholders.
-// fn receives nil sentinels, so it treats the tokens as literal text.
+// fn receives the tokens as its sentinels, so a value made up only of
+// placeholders is kept, as on the sentinel path.
 //
 // fn mustn't see the raw placeholder text: a "#", ":", "/" or "@" in a
 // placeholder would move where fn splits the location, and leave a literal
 // secret elsewhere in it unmasked. A token has no URL delimiters, and no hex
 // digits, so a partial escape before it stays a partial escape and isn't
-// decoded with it. If no tokens are free of loc's text, each placeholder is
-// shown as "xxxxx".
+// decoded with it. If no tokens occur only where they were swapped in, each
+// placeholder is shown as "xxxxx".
 func withPlaceholderTokens(loc string, refs []secret.Ref, fn func(s string, sentinels []string) string) string {
-	// fn may decode escapes or fold case, so check both forms of loc.
-	lower := strings.ToLower(loc)
-	lowerDecoded := strings.ToLower(decodeEscapes(loc))
 	tokens := make([]string, len(refs))
 	for salt := 0; salt < maxSaltAttempts; salt++ {
-		collides := false
 		for i := range refs {
 			tokens[i] = placeholderToken(salt, i)
-			if strings.Contains(lower, tokens[i]) || strings.Contains(lowerDecoded, tokens[i]) {
-				collides = true
-				break
-			}
-		}
-		if collides {
-			continue
 		}
 		swapped, err := secret.ReplaceRefs(loc, func(i int, _ secret.Ref) string { return tokens[i] })
 		if err != nil {
 			break
 		}
-		out := fn(swapped, nil)
+		// Each token must occur only where it was swapped in, even with
+		// the location's own text next to it, and after fn decodes
+		// escapes or folds case. Otherwise restoring the first match
+		// could put a placeholder in the wrong place. Decoding can't
+		// change a token, which has no "%", so a copy in the plain text
+		// is also a copy in the decoded text.
+		decoded := strings.ToLower(decodeEscapes(swapped))
+		if slices.ContainsFunc(tokens, func(tok string) bool {
+			return !occursOnce(decoded, tok)
+		}) {
+			continue
+		}
+		out := fn(swapped, tokens)
 		for i, ref := range refs {
 			out = strings.Replace(out, tokens[i], "${"+ref.Scheme+":"+ref.Path+"}", 1)
 		}
@@ -923,7 +925,8 @@ func withPlaceholderTokens(loc string, refs []secret.Ref, fn func(s string, sent
 // placeholderToken returns the token for the i-th placeholder: "zq", salt
 // and i spelled in letters, separated by "y", and "qz". The letters used for
 // salt and i exclude "q", "y" and "z", so "zq" occurs only at the start of a
-// token, and no token occurs inside another.
+// token, and no token occurs inside another. withPlaceholderTokens checks
+// that a token doesn't also occur in the location's own text.
 func placeholderToken(salt, i int) string {
 	return "zq" + spellInLetters(salt) + "y" + spellInLetters(i) + "qz"
 }
@@ -1125,10 +1128,9 @@ func pickSentinelsFrom(loc string, n, start int) (sentinels []string, salt int, 
 // When Redact has swapped the location's ${scheme:path} placeholders for
 // sentinels, it passes them here so that a query value composed entirely
 // of sentinels is recognized as a placeholder template, not a literal
-// secret, and left intact. sentinels is nil when loc has no placeholders
-// to preserve, and on Redact's astronomically-unlikely fallback path
-// where placeholders remain in loc and are masked like any literal
-// secret.
+// secret, and left intact. On the fallback path (see withPlaceholderTokens)
+// the sentinels are letter tokens instead. sentinels is nil when loc has
+// no placeholders to preserve.
 func redactRaw(loc string, sentinels []string) string {
 	if loc == "" {
 		return loc

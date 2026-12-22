@@ -749,6 +749,29 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		// The path's digits are the remnant of the password's sentinel, so
 		// the fallback runs.
 		{Redact, "u:s3cret%${env:P}@h/00000000009999", "u:xxxxx@h/00000000009999"},
+		// In the fallback, a location whose base is a placeholder still
+		// has its query masked, and a value that is only a placeholder is
+		// kept.
+		{
+			Short, "${env:URL}?token=s3cret&password=%2${env:P}&x=00000000019999",
+			"${env:URL}?token=xxxxx&password=xxxxx&x=00000000019999",
+		},
+		{
+			Short, "clickhouse://u:s3cret@h:5432/db%2${env:Z}?token=${env:Y}",
+			"clickhouse://u:xxxxx@h:5432/db%2${env:Z}?token=${env:Y}",
+		},
+		// Text next to a placeholder, or decoded or case-folded text, that
+		// spells a token moves the fallback to the next salt, so no
+		// placeholder is restored in the wrong place.
+		{Short, "https://h/zqgygq${env:B}/a%2${env:X}.csv", "https://h/zqgygq${env:B}/a%2${env:X}.csv"},
+		{Short, "postgres://u:${env:A}@h/zqgygq${env:B}%2${env:C}", "postgres://u:xxxxx@h/zqgygq${env:B}%2${env:C}"},
+		{Short, "postgres://u@h/zqgygqz%2${env:X}", "postgres://u@h/zqgygqz%2${env:X}"},
+		{Short, "postgres://u@h/%7Aqgygqz%2${env:X}", "postgres://u@h/%7Aqgygqz%2${env:X}"},
+		{
+			// Redact lowercases the scheme.
+			Redact, "postgres+ZQGYGQ${env:S}://u@h/db?token=%2${env:P}&x=00000000019999",
+			"postgres+zqgygq${env:S}://u@h/db?token=xxxxx&x=00000000019999",
+		},
 
 		// The "%" makes "%99", which decoding consumes along with the
 		// dropped password's sentinel. "%39" decodes to the digits that,
@@ -1196,6 +1219,19 @@ func distinctiveSecrets(loc string) []string {
 		secrets = append(secrets, c)
 	}
 	return secrets
+}
+
+// TestPlaceholderTokens_AllCollide verifies that when the location holds
+// every salt's first token, the fallback shows each placeholder as "xxxxx"
+// and still masks the password.
+func TestPlaceholderTokens_AllCollide(t *testing.T) {
+	tokens := make([]string, maxSaltAttempts)
+	for salt := range tokens {
+		tokens[salt] = placeholderToken(salt, 0)
+	}
+	app := strings.Join(tokens, "-")
+	loc := "postgres://u:s3cret@h/db%2${env:X}?application_name=" + app
+	require.Equal(t, "postgres://u:xxxxx@h/db%2xxxxx?application_name="+app, Short(loc))
 }
 
 // TestPlaceholderToken verifies that placeholder tokens are distinct, have
