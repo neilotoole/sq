@@ -547,8 +547,8 @@ PENELOPE
 NICK
 ```
 
-Some SLQ keywords, such as `count`, work as bare aliases. Others, such as `sum`,
-require double quotes. For example, use `.first_name:"sum"`.
+An SLQ keyword, such as `count`, `sum` or `where`, works as a bare alias, as in
+`sum(.amount):sum`.
 An [argument](#predefined-variables) reference such as `$x` can't be used as
 an alias, however.
 

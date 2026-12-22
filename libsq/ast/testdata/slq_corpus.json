@@ -2297,7 +2297,7 @@
   },
   {
     "query": "@q.a | .v :count",
-    "result": "line 1, col 11: unexpected whitespace before ':count'"
+    "result": "line 1, col 11: unexpected whitespace before ':'"
   },
   {
     "query": "@q.a | .v :x",
