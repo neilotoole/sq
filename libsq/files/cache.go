@@ -1084,13 +1084,14 @@ const defaultSweepTimeout = 500 * time.Millisecond
 func (fs *Files) doCacheSweep() {
 	log := fs.log.With(lga.Dir, fs.cacheDir)
 
-	// The ctx carries the logger, so that a lock failure logs its details,
-	// such as the attempts made (see #2126).
-	ctx, cancelFn := context.WithTimeout(lg.NewContext(context.Background(), log), fs.sweepTimeout)
+	// The ctx carries fs's logger, so that a lock failure logs its details,
+	// such as the attempts made (see #2126). It's fs.log rather than log, as
+	// the cache dir isn't the dir of the config lock.
+	ctx, cancelFn := context.WithTimeout(lg.NewContext(context.Background(), fs.log), fs.sweepTimeout)
 	defer cancelFn()
 
 	if unlock, err := fs.cfgLockFn(ctx); err != nil {
-		log.Warn("Sweep cache dir: failed to acquire config lock", lga.Lock, fs.cfgLockFn, lga.Err, err)
+		log.Warn("Sweep cache dir: failed to acquire config lock", lga.Err, err)
 		return
 	} else {
 		defer unlock()

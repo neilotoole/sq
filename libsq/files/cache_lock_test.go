@@ -727,6 +727,10 @@ func TestFiles_Close_sweepTimeout(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
+			// The dirs are made outside the bubble, so that their cleanup,
+			// which on Windows retries for a while, runs on the real clock.
+			tmpDir, cacheDir := tu.TempDir(t, "temp"), tu.TempDir(t, "cache")
+
 			synctest.Test(t, func(t *testing.T) {
 				ctx := lg.NewContext(context.Background(), lgt.New(t))
 				slowLock := func(ctx context.Context) (func(), error) {
@@ -737,7 +741,7 @@ func TestFiles_Close_sweepTimeout(t *testing.T) {
 						return nil, errz.Err(context.Cause(ctx))
 					}
 				}
-				fs, err := files.New(ctx, nil, slowLock, tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+				fs, err := files.New(ctx, nil, slowLock, tmpDir, cacheDir)
 				require.NoError(t, err)
 				require.Less(t, files.SweepTimeout(fs), lockDelay)
 				if tc.budget != 0 {
@@ -747,7 +751,11 @@ func TestFiles_Close_sweepTimeout(t *testing.T) {
 				emptyDir := filepath.Join(fs.CacheDir(), "sources", "grp")
 				require.NoError(t, os.MkdirAll(emptyDir, 0o700))
 
+				// On the fake clock, Close takes as long as the lock, or the
+				// budget if that's shorter: the lock gives up at the deadline.
+				start := time.Now()
 				require.NoError(t, fs.Close())
+				require.Equal(t, min(lockDelay, files.SweepTimeout(fs)), time.Since(start))
 				require.Equal(t, !tc.wantPruned, ioz.DirExists(emptyDir))
 			})
 		})
