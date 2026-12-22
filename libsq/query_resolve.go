@@ -72,8 +72,8 @@ type colRef struct {
 // same decision tells a query that reads from this one which result column
 // holds an ordering: see queryModel.orderResultCols.
 //
-// sq doesn't look up a table's columns, so a name isn't always known to be a
-// column: see inputColOf.
+// The resolver doesn't look up a table's columns, so a name isn't always
+// known to be a column. See inputColOf and pipeline.resolveRowNumGroupOrder.
 type resolver struct {
 	qm *queryModel
 

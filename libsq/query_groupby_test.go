@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/oracle/orshared"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -196,6 +197,43 @@ func TestOracleGroupAliasCharset(t *testing.T) {
 	require.ErrorContains(t, err, "MISSING")
 	var fe *driver.FeatureUnavailableError
 	require.NotErrorAs(t, err, &fe)
+}
+
+// TestRowNumGroupOrder checks which column ORDER BY uses when a group key
+// could be either an input column or a rownum() alias (#1922).
+func TestRowNumGroupOrder(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			for _, tc := range []struct {
+				query string
+				order string
+				rows  int
+			}{
+				{".actor | group_by(.rn) | order_by(.rn) | rownum():rn", "`rn`", sakila.TblActorCount},
+				{".actor | .[1:6] | rownum():RN | group_by(.rn) | order_by(.rn-)", "`rn` DESC", 5},
+				// Sorting before the projection uses the real customer_id.
+				{
+					".payment:p | group_by(.customer_id) | order_by(.customer_id-) | rownum():customer_id, count:n",
+					"`p`.`customer_id` DESC", 599,
+				},
+				// Sorting after the projection uses the alias.
+				{
+					".payment:p | group_by(.customer_id) | rownum():customer_id, count:n | order_by(.customer_id-)",
+					"`customer_id` DESC", 599,
+				},
+			} {
+				th := testh.New(t, testh.OptReadOnly())
+				query := handle + tc.query
+				qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
+				res, err := libsq.SLQ2SQL(th.Context, qc, query)
+				require.NoError(t, err, query)
+				require.True(t, strings.HasSuffix(res.SQL, "ORDER BY "+tc.order), "%s: %s", query, res.SQL)
+				sink, err := th.QuerySLQ(query, nil)
+				require.NoError(t, err, query)
+				require.Len(t, sink.Recs, tc.rows, query)
+			}
+		})
+	}
 }
 
 //nolint:exhaustive,lll

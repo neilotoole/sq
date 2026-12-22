@@ -2,6 +2,8 @@
 package render
 
 import (
+	"context"
+	"database/sql"
 	"slices"
 	"strings"
 
@@ -525,6 +527,11 @@ type Renderer struct {
 	// SLQ query. It must preserve the original error and keep SQL private.
 	QueryError func(rc *Context, handle, sql string, err error) error
 
+	// RowNumGroupKeyIsAlias is set on databases where GROUP BY can name a
+	// rownum() alias. If ORDER BY needs the same key, it reports whether
+	// the name binds to the alias or to a column of the FROM clause.
+	RowNumGroupKeyIsAlias func(ctx context.Context, db *sql.DB, from, name string) (bool, error)
+
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
 	PreRender []func(rc *Context, f *Fragments) error
@@ -539,11 +546,6 @@ type Renderer struct {
 	// GROUP BY names, so it rejects an expression that reads any other
 	// column, though the query groups by that very expression.
 	HavingAlias bool
-
-	// GroupByRowNumAlias allows GROUP BY to name a rownum() alias.
-	// MySQL and MariaDB implement rownum() with a session variable.
-	// A window function can't be a group key.
-	GroupByRowNumAlias bool
 
 	// DistinctOrderByPosition uses the select list position for a renamed
 	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against
