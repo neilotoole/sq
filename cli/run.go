@@ -297,11 +297,17 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 		// configs don't share the same cache/temp dir.
 		sum := checksum.Sum([]byte(ru.ConfigStore.Location()))
 
+		var tmpDir string
+		if tmpDir, err = files.MakeDefaultTempDir(); err != nil {
+			lg.WarnIfFuncError(log, lga.Cleanup, ru.Cleanup.Run)
+			return err
+		}
+
 		ru.Files, err = files.New(
 			ctx,
 			ru.OptionsRegistry,
 			cfgLockFunc,
-			filepath.Join(files.DefaultTempDir(), sum),
+			filepath.Join(tmpDir, sum),
 			filepath.Join(files.DefaultCacheDir(), sum),
 		)
 		if err != nil {

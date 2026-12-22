@@ -1729,3 +1729,17 @@ func TestCmdAdd_DriverOptions(t *testing.T) {
 		})
 	}
 }
+
+func TestCmdAdd_MalformedPlaceholder(t *testing.T) {
+	const canary = "SqPlaceholderCanary"
+	var log bytes.Buffer
+	ctx := lg.NewContext(t.Context(),
+		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	tr := testrun.New(ctx, t, nil)
+	err := tr.Exec("add", "postgres://alice:${"+canary+"}@db.example.test/sakila")
+	require.ErrorContains(t, err, "missing ':' separator")
+	require.Contains(t, tr.ErrOut.String(), "offset 17")
+	require.Contains(t, log.String(), "EXECUTION FAILED")
+	require.NotContains(t, tr.ErrOut.String(), canary)
+	require.NotContains(t, log.String(), canary)
+}

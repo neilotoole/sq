@@ -329,13 +329,13 @@ func TestReplaceSecretQueryValues_UnescapeFallback(t *testing.T) {
 	// "%zz" is not a valid percent-escape, so QueryUnescape fails and
 	// the raw key is used for the secret check. The raw key still ends
 	// in "password", so the value is masked.
-	got := replaceSecretQueryValues("my%zzpassword=hunter2", "xxxxx", nil)
+	got := replaceSecretQueryValues("my%zzpassword=hunter2", "xxxxx", nil, false)
 	require.NotContains(t, got, "hunter2")
 	require.Contains(t, got, "xxxxx")
 
 	// A non-secret key with an invalid escape: unescape fails, raw key
 	// used, no match, value left intact.
-	got = replaceSecretQueryValues("my%zzkey=plainval", "xxxxx", nil)
+	got = replaceSecretQueryValues("my%zzkey=plainval", "xxxxx", nil, false)
 	require.Equal(t, "my%zzkey=plainval", got)
 }
 
