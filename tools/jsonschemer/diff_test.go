@@ -133,8 +133,32 @@ func TestDiffRecursiveReferenceScope(t *testing.T) {
 	require.Empty(t, changesFor(t, repeatRoot, `{"minProperties":1,"properties":{"child":{"$ref":"#"}}}`))
 }
 
+func TestDiffRecursiveBranch(t *testing.T) {
+	// Only the reference to the entire schema repeats minProperties on child.
+	const input = `{"child":{}}`
+	for _, key := range []string{"allOf", "oneOf", "anyOf"} {
+		root := `{"minProperties":1,"` + key + `":[{"properties":{"child":{"$ref":"#"}}}]}`
+		branch := strings.Replace(root, `"#"`, `"#/`+key+`/0"`, 1)
+		require.ErrorContains(t, validate(strings.NewReader(root), strings.NewReader(input)), "minProperties")
+		require.NoError(t, validate(strings.NewReader(branch), strings.NewReader(input)))
+		_, err := outputShape([]byte(root))
+		require.NoError(t, err)
+		_, err = outputShape([]byte(branch))
+		require.ErrorContains(t, err, "recursive target inside "+key)
+	}
+
+	const defs = `"$defs":{"B":{"properties":{"child":{"$ref":"#/$defs/B"}}}}`
+	_, err := outputShape([]byte(`{"minProperties":1,"allOf":[{"$ref":"#/$defs/B"}],` + defs + `}`))
+	require.ErrorContains(t, err, "recursive target inside allOf")
+	// A nested property has its own output path, distinct from the branch.
+	_, err = outputShape([]byte(`{"allOf":[{"properties":{"tree":{"$ref":"#/$defs/B"}}}],` + defs + `}`))
+	require.NoError(t, err)
+}
+
 func TestDiffUnsupported(t *testing.T) {
 	for _, input := range []string{
+		`{"dependencies":{"x":["y"]}}`,
+		`{"$recursiveRef":"#/$defs/X","$defs":{"X":{"type":"string"}}}`,
 		`{"if":{"type":"integer"},"then":{"minimum":1},"else":{"type":"string"}}`,
 		`{"not":{"type":"null"}}`,
 		`{"patternProperties":{"^x":{"type":"string"}}}`,

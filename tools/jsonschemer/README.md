@@ -66,10 +66,14 @@ successfully. A malformed collection or unknown command fails.
 The tool combines independent constraints alongside a local `$ref` with the referenced
 definition. It takes the union of both `required` lists. Other conflicting constraints
 on the same keyword or separate scopes for `properties` and `additionalProperties`
-stop the comparison. So do constraints alongside a reference to a recursive definition
-when merging them would lose track of which levels they apply to. For example, a
-minimum on the root group can differ from a minimum on every subgroup. Other unsupported
-constructs include conditionals, `patternProperties` and tuple validation.
+stop the comparison.
+
+The tool also stops when it cannot tell which rules repeat during recursion. For
+example, a `minProperties` bound on the root group can differ from a bound on every
+subgroup. This ambiguity can arise when a recursive `$ref` has sibling constraints
+or when recursion targets one branch of `allOf`, `anyOf` or `oneOf` at the same
+output path. Other unsupported constructs include `dependencies`, `$recursiveRef`,
+conditionals, `patternProperties` and tuple validation.
 
 ## Preparing a release
 

@@ -32,7 +32,7 @@ type shapeWalker struct {
 }
 
 type shapeVisit struct {
-	referrer        *shapeVisit // Only direct $ref links, including aliases.
+	referrer        *shapeVisit // References and branches at the same output path.
 	path            string
 	recursiveTarget bool
 }
@@ -45,8 +45,8 @@ func (w *shapeWalker) walk(s *validator.Schema, path string) (shape, error) {
 // fields must be compared at both paths, even if its public name has changed.
 func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeVisit) (shape, error) {
 	if target, ok := w.active[s]; ok {
-		// The recursion repeats the target's rules, but skips any constraints
-		// on the references that led to it. Don't flatten across that boundary.
+		// Recursion repeats the target's rules and skips any references or
+		// alternatives that led to it. Don't flatten across that boundary.
 		for v := target.referrer; v != nil; v = v.referrer {
 			v.recursiveTarget = true
 		}
@@ -60,9 +60,10 @@ func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeV
 	w.active[s] = visit
 	defer delete(w.active, s)
 
-	if s.DraftVersion != 2020 || s.DynamicRef != nil || s.Not != nil || s.If != nil ||
-		s.Then != nil || s.Else != nil || s.PropertyNames != nil || len(s.PatternProperties) != 0 ||
-		len(s.DependentRequired) != 0 || len(s.DependentSchemas) != 0 ||
+	if s.DraftVersion != 2020 || s.DynamicRef != nil || s.RecursiveRef != nil ||
+		s.Not != nil || s.If != nil || s.Then != nil || s.Else != nil ||
+		s.PropertyNames != nil || len(s.PatternProperties) != 0 ||
+		len(s.Dependencies) != 0 || len(s.DependentRequired) != 0 || len(s.DependentSchemas) != 0 ||
 		s.UnevaluatedProperties != nil || s.UnevaluatedItems != nil ||
 		s.Contains != nil || len(s.PrefixItems) != 0 {
 		return nil, errz.Errorf("unsupported comparison at %s (%s)", path, s.Location)
@@ -103,22 +104,30 @@ func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeV
 		}
 	}
 
-	for key, alternatives := range map[string][]*validator.Schema{
-		"oneOf": s.OneOf, "anyOf": s.AnyOf, "allOf": s.AllOf,
+	for _, group := range []struct {
+		key          string
+		alternatives []*validator.Schema
+	}{
+		{"oneOf", s.OneOf}, {"anyOf", s.AnyOf}, {"allOf", s.AllOf},
 	} {
-		if len(alternatives) == 0 {
+		if len(group.alternatives) == 0 {
 			continue
 		}
 		var branches []shape
-		for _, alt := range alternatives {
-			branch, err := w.walk(alt, path)
+		for _, alt := range group.alternatives {
+			branch, err := w.walkRef(alt, path, visit)
 			if err != nil {
 				return nil, err
+			}
+			// A path alone can't distinguish repeating this branch from
+			// repeating the entire schema containing the alternatives.
+			if visit.recursiveTarget {
+				return nil, errz.Errorf("unsupported comparison at %s: recursive target inside %s", path, group.key)
 			}
 			branches = append(branches, branch)
 		}
 		sortByJSON(branches)
-		node[key] = branches
+		node[group.key] = branches
 	}
 	if s.Ref == nil {
 		return node, nil
