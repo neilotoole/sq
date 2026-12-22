@@ -9,11 +9,11 @@ upgrade.
 ## [v0.58.0] - 2026-12-22
 
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
-an interactive data browser ([`sq explore`](https://sq.io/docs/cmd/explore), early beta),
 customizable [color themes](https://sq.io/docs/config/themes), a command that teaches AI agents to
 use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
-[UUID detection](https://sq.io/docs/detect#uuid-detection) and primary-key matching in
-[`sq diff --data`](https://sq.io/docs/diff#row-matching).
+[UUID detection](https://sq.io/docs/detect#uuid-detection), primary-key matching in
+[`sq diff --data`](https://sq.io/docs/diff#row-matching) and an early beta of
+[`sq explore`](https://sq.io/docs/cmd/explore), an interactive data browser.
 
 > [!IMPORTANT]
 > **Before upgrading**, review the breaking changes (☢️), particularly if you use `sq` in scripts or
@@ -36,9 +36,6 @@ use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
   [`sq sql`](https://sq.io/docs/cmd/sql).
   - 🫡: [@arturbordignon](https://github.com/arturbordignon),
     [@zerafachris](https://github.com/zerafachris), [@dodoshell](https://github.com/dodoshell)
-- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626], [#2169]). Browse
-  sources, filter tables and inspect columns in the terminal without changing the active source.
-  Preview rows, then freeze columns, search and sort the fetched rows, or copy values as CSV or TSV.
 - ☢️ **[UUID detection](https://sq.io/docs/detect#uuid-detection)** ([#1488]). `sq` recognizes
   UUIDs in CSV, TSV, JSON and Excel, stores them in lowercase and creates native UUID columns on
   Postgres, SQL Server, DuckDB and ClickHouse.
@@ -70,6 +67,9 @@ use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
   [`layout`](https://sq.io/docs/inspect#layout) in JSON and YAML.
 - **Release verification** ([#2031]). GitHub releases include a Sigstore signature for
   `checksums.txt` and build provenance attestations for the listed archives and packages.
+- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626], [#2169]). Browse
+  sources, filter tables and inspect columns in the terminal without changing the active source.
+  Preview rows, then freeze columns, search and sort the fetched rows, or copy values as CSV or TSV.
 
 ### Changed
 
