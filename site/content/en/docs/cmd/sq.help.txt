@@ -81,7 +81,7 @@ Available Commands:
   mv          Move/rename sources and groups
   rm          Remove data source or group
   inspect     Inspect data source schema and stats
-  explore     Inspect data source schema interactively (TUI)
+  explore     EARLY BETA: Interactively explore data sources
   ping        Ping data sources
   sql         Execute DB-native SQL query or statement
   tbl         Useful table actions (copy, truncate, drop)

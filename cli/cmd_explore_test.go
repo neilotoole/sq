@@ -16,6 +16,7 @@ func TestCmdExplore_HelpFlag(t *testing.T) {
 	err := tr.Exec("explore", "--help")
 	require.NoError(t, err)
 	out := tr.Out.String()
+	require.Contains(t, out, "EARLY BETA")
 	require.Contains(t, out, "Browse sources")
 	require.Contains(t, out, "--emit-handle")
 	require.Contains(t, out, "--no-tui")
@@ -60,6 +61,7 @@ func TestCmdExplore_Completion(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.SL3)
 	tr := testrun.New(th.Context, t, nil).Add(*src)
+	require.Contains(t, testComplete(t, tr, "exp").stdout, "explore\tEARLY BETA")
 	require.Contains(t, testComplete(t, tr, "explore", "@").values, src.Handle)
 	require.Contains(t, testComplete(t, tr, "explore", src.Handle+".act").values, src.Handle+".actor")
 }

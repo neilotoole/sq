@@ -30,13 +30,14 @@ const (
 )
 
 // Frame draws a list and the selected item's preview, with a footer
-// for the keys, an optional status and a one-line notice.
+// for the keys, an optional status, a label and a one-line notice.
 type Frame struct {
 	Pr             *output.Printing
 	Preview        func(width, height int) []string
 	ShortHelp      map[string]string
 	Header, Title  string
 	Notice, Status string
+	FooterLabel    string
 	Keys           []key.Binding
 	Width, Height  int
 	PreviewFocused bool
@@ -93,6 +94,14 @@ func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) 
 	noticeAbove := helpPad > 0 && m.Notice != ""
 	if noticeAbove {
 		helpRows[helpPad-1] = " " + ansi.Truncate(m.Notice, max(m.Width-rightMargin-1, 1), "…")
+	}
+	// Use spare room above the keys. A notice always takes priority.
+	if helpPad > 0 && m.FooterLabel != "" {
+		line := helpRows[helpPad-1]
+		space := m.Width - rightMargin - ansi.StringWidth(line) - ansi.StringWidth(m.FooterLabel)
+		if space >= minNoticeGap {
+			helpRows[helpPad-1] = line + strings.Repeat(" ", space) + pr.Muted.Sprint(m.FooterLabel)
+		}
 	}
 	rows := make([]string, 0, m.Height)
 	rows = append(rows, make([]string, topPad)...)

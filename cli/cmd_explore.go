@@ -24,8 +24,13 @@ func newExploreCmd() *cobra.Command {
 			max: 1,
 		}).complete,
 		RunE:  execExplore,
-		Short: "Inspect data source schema interactively (TUI)",
-		Long: `Browse sources, tables and columns with a live preview of their metadata.
+		Short: "EARLY BETA: Interactively explore data sources",
+		Long: `EARLY BETA: Browse sources, tables and columns in the terminal.
+
+Expect bugs and incomplete features. Keyboard shortcuts, flags and
+behavior may change between releases. Please report bugs at
+https://github.com/neilotoole/sq/issues/new/choose
+
 Start on the active source, or give @HANDLE to open its tables directly.
 Use @HANDLE.TABLE or .TABLE to start on a specific table.
 

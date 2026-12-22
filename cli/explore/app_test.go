@@ -267,6 +267,25 @@ func TestModel_Copy(t *testing.T) {
 	require.NotContains(t, m.content(), "no clipboard")
 }
 
+func TestModel_BetaFooter(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"actor"}})
+	for _, keys := range [][]string{nil, {"enter"}, {"/", "a"}} {
+		press(m, keys...)
+		lines := strings.Split(m.content(), "\n")
+		require.Contains(t, lines[22], "EARLY BETA")
+		require.Equal(t, 78, ansi.StringWidth(lines[22]))
+		require.NotContains(t, lines[23], "…")
+	}
+	require.Contains(t, m.content(), "/a▏")
+	require.Contains(t, m.content(), "enter apply")
+	press(m, "esc")
+	m.notice = strings.Repeat("x", 75)
+	require.Contains(t, m.content(), m.notice)
+	require.NotContains(t, m.content(), "EARLY BETA")
+}
+
 func TestModel_Layout(t *testing.T) {
 	m := newTestModel(t)
 	m.Update(tea.WindowSizeMsg{Width: 155, Height: 26})

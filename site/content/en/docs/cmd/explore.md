@@ -1,6 +1,6 @@
 ---
 title: "sq explore"
-description: "Browse sources, tables and rows in the terminal"
+description: "Browse sources, tables and rows in the terminal (early beta)"
 group: query
 draft: false
 images: []
@@ -10,6 +10,13 @@ menu:
 toc: true
 url: /docs/cmd/explore
 ---
+
+{{< alert icon="🐥" >}}
+`sq explore` is in **early beta**. Expect bugs and incomplete features. Keyboard shortcuts,
+flags and behavior may change between releases.
+[Report a bug](https://github.com/neilotoole/sq/issues/new/choose) or
+[share feedback](https://github.com/neilotoole/sq/discussions).
+{{< /alert >}}
 
 `sq explore` lets you browse the metadata from [`sq inspect`](/docs/cmd/inspect) in your terminal.
 Move the cursor to see details on the right. The `*` marks the active source. Browsing leaves that

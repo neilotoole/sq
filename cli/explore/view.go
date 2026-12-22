@@ -12,6 +12,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
+const betaLabel = "EARLY BETA"
+
 func marker(selected bool) string {
 	if selected {
 		return "▸ "
@@ -33,7 +35,8 @@ func (m *Model) content() string {
 	pr := m.cfg.Pr
 	f := browse.Frame{
 		Pr: pr, Width: m.width, Height: m.height,
-		Title: stringz.Printable(m.currentAddress()), Preview: m.detailView,
+		FooterLabel: betaLabel,
+		Title:       stringz.Printable(m.currentAddress()), Preview: m.detailView,
 		PreviewFocused: m.focused == paneDetail, Notice: m.notice, Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
 	var rows []string
@@ -144,7 +147,7 @@ func (m *Model) helpView() string {
 	} {
 		lines = append(lines, fmt.Sprintf("  %-16s", line[0])+pr.Muted.Sprint(line[1]))
 	}
-	lines = append(lines, "", " ?"+pr.Muted.Sprint(" back"))
+	lines = append(lines, "", " ?"+pr.Muted.Sprint(" back    "+betaLabel))
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, m.width, "…")
 	}
