@@ -15,10 +15,10 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/cli/themebrowse"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
@@ -84,7 +84,7 @@ func TestNoUserThemes(t *testing.T) {
 			require.Contains(t, body, colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint("c"),
 				"the c key is bold, as in the help line")
 			require.Contains(t, body, pr.Key.Sprint("title"), "the example's keys are styled as keys")
-			require.Contains(t, body, themebrowse.Quiet(pr, pr.Location)("personal.yml"),
+			require.Contains(t, body, browse.Quiet(pr, pr.Location)("personal.yml"),
 				"the file name is styled like the theme dir")
 			require.Contains(t, body, "\x1b]8;;"+ownThemeURL, "the link text links to the docs")
 		} else {
@@ -453,7 +453,7 @@ func TestBrokenThemePane_styles(t *testing.T) {
 	info, err := brokenThemeErr(t, "cobalt", "styles: [\n")
 	got := brokenThemePane(pr, info, err, "", false, 70)
 	require.Contains(t, got, pr.Error.Sprint("This theme file is broken and can't be used."))
-	quietError := themebrowse.Quiet(pr, pr.Error)
+	quietError := browse.Quiet(pr, pr.Error)
 	require.Contains(t, got, "  "+quietError("line 1, column 9: invalid YAML: sequence end token ']' not found"))
 	require.Contains(t, got, pr.Error.Sprint(">"))
 }
