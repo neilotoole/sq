@@ -2,6 +2,9 @@
 # Capture the same fixtures with two sq binaries. See docs/RELEASING.md.
 set -euo pipefail
 
+# Only the piped input examples should supply stdin to sq.
+exec </dev/null
+
 if (( $# < 2 || $# > 3 )); then
   echo "Usage: $0 BEFORE_BINARY AFTER_BINARY [OUTPUT_DIR]" >&2
   exit 2

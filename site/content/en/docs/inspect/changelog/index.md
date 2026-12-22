@@ -162,9 +162,9 @@ If your filter infers the time zone from `base_type`, switch to `type_params.tim
 - On Postgres, `timestamptz` becomes `timestamp` and `timetz` becomes `time`.
 - On DuckDB and Oracle, `TIMESTAMP WITH TIME ZONE` becomes `TIMESTAMP`. Oracle also uses
   `TIMESTAMP` for `TIMESTAMP WITH LOCAL TIME ZONE`. Check `clause` to distinguish the two.
-- ClickHouse previously put the full `DateTime64(0, 'America/Denver')` in `base_type`. It now
-  reports `DateTime64`, `datetime_precision` of `0` and the zone name with its case preserved
-  and SQL quotes removed. For `DateTime('UTC')`, `type_params.time_zone.name` is `UTC`.
+- On ClickHouse, `base_type` changed from `DateTime64(0, 'America/Denver')` to `DateTime64`
+  and from `DateTime('UTC')` to `DateTime`. Read `America/Denver` or `UTC` from
+  `type_params.time_zone.name`. For the first column, `type_params.datetime_precision` is `0`.
 
 Postgres keeps `without time zone` in `column_type` and omits `time_zone`. SQL Server
 `datetimeoffset`, MySQL `timestamp` and ClickHouse `DateTime` or `DateTime64` without a
@@ -238,9 +238,9 @@ used to inspect `@sales.data`. It now inspects the columns in `actor.csv`.
 cat actor.csv | sq inspect .data --json
 ```
 
-Use `@stdin.data` to name the piped table explicitly. Use `--ingest.driver` to override
-format detection. To keep inspecting the configured source, name it explicitly, as in
-`sq inspect @sales.data`. This leaves the pipe unread.
+Starting in `v0.58.0`, use `@stdin.data` to name the piped table explicitly and
+`--ingest.driver` to override format detection. To keep inspecting the configured source,
+name it explicitly, as in `sq inspect @sales.data`. This leaves the pipe unread.
 
 ### Tables, catalogs and text output
 
