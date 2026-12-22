@@ -93,6 +93,26 @@ func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 	require.EqualValues(t, 1, sink.Recs[0][0])
 }
 
+func TestQueryFuncClassInvalidFilters(t *testing.T) {
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.CSVActor)
+	// An empty registry makes any attempt to open the CSV fail. Report
+	// the repeated filter before sq starts reading the input.
+	grips := driver.NewGrips(driver.NewRegistry(th.Log()), th.Files(), nil, nil)
+	t.Cleanup(func() { require.NoError(t, grips.Close()) })
+	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
+	q := sakila.CSVActor + ".data | where(.actor_id > 1) | where(_abs(.actor_id) < 4)"
+	_, err := libsq.SLQ2SQL(th.Context, qc, q)
+	require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2")
+
+	// A range puts the filters in separate SELECTs.
+	qc.Grips = th.Grips()
+	q = sakila.CSVActor + ".data | where(.actor_id > 1) | order_by(.actor_id) | .[0:3] | where(_abs(.actor_id) < 4)"
+	sink, err := th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 2)
+}
+
 func TestQueryFuncClassCachedSQL(t *testing.T) {
 	th := testh.New(t, testh.OptReadOnly())
 	coll := th.NewCollection(sakila.Duck)

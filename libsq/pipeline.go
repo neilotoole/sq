@@ -129,6 +129,11 @@ func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
 	if !slices.ContainsFunc(fns, (*ast.FuncNode).IsProprietary) {
 		return nil
 	}
+	// Opening a document source can consume the entire input. Reject
+	// repeated filters that must share the first SELECT before doing so.
+	if err := checkInitialWhereClauses(a); err != nil {
+		return err
+	}
 	drvr, err := p.queryDriver(ctx, a)
 	if err != nil {
 		return err
