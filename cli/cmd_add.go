@@ -235,6 +235,9 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 	if loc == "" {
 		return errz.New("empty source location")
 	}
+	if _, err := hasLocationPlaceholder(loc); err != nil {
+		return err
+	}
 	loc, err := classifyDatabricksForAdd(cmd, loc, false)
 	if err != nil {
 		return err
@@ -295,6 +298,12 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	}()
 
 	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
+	// Check placeholder syntax on the location as typed. The Databricks
+	// classifier treats a location with a malformed placeholder as literal
+	// text and percent-encodes it, which hides the syntax error.
+	if _, err = hasLocationPlaceholder(loc); err != nil {
+		return err
+	}
 	// The Databricks classifier runs before location.Abs, which would
 	// otherwise turn a scheme-less DSN into a file path.
 	if loc, err = classifyDatabricksForAdd(cmd, loc, true); err != nil {

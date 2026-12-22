@@ -174,6 +174,40 @@ func TestCmdAdd_DatabricksPlaceholderHandle(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_DatabricksMalformedPlaceholder verifies that sq add rejects a
+// Databricks location with a malformed placeholder, as it does for other
+// drivers, instead of storing its placeholders percent-encoded. See #2096.
+func TestCmdAdd_DatabricksMalformedPlaceholder(t *testing.T) {
+	testCases := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "jdbc",
+			in: "jdbc:databricks://" + dbxTestHost + ":443;httpPath=" + dbxTestWH +
+				";UID=token;PWD=${env:P};ConnCatalog=${bad",
+		},
+		{
+			name: "raw",
+			in:   "token:${env:P}@" + dbxTestHost + dbxTestWH + "?catalog=${bad",
+		},
+		{
+			name: "canonical",
+			in:   "databricks://token:${env:P}@" + dbxTestHost + ":443" + dbxTestWH + "?catalog=${bad",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil)
+			err := tr.Exec("add", tc.in, "--skip-verify", "--handle", "@dbx_mal")
+			require.ErrorContains(t, err, "parse placeholders in location")
+			require.Empty(t, tr.Run.Config.Collection.Sources())
+		})
+	}
+}
+
 // TestCmdAdd_DatabricksPrecedence verifies the order in which sq add
 // decides what an input is: an explicit other --driver, then an existing
 // local file, then the Databricks classifier; and that --driver databricks
