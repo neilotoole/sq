@@ -40,6 +40,30 @@
     "result": "ok"
   },
   {
+    "query": ".[0:3] | _abs(.actor_id):n | where(.n > 1) | where(.n < 4)",
+    "result": "ok"
+  },
+  {
+    "query": ".[0:3] | _total(.actor_id):n | where(.n > 1) | where(.n < 4)",
+    "result": "ok"
+  },
+  {
+    "query": ".[0:3] | order_by(.actor_id) | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".[0:3] | where(.actor_id > 1) | _abs(.actor_id):n | where(1 == 1)",
+    "result": "ok"
+  },
+  {
+    "query": ".[0:3] | where(.actor_id > 1) | where(.actor_id < 4) | _total(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".[0:3] | where(.actor_id > 1) | where(_abs(.actor_id) < 4)",
+    "result": "ok"
+  },
+  {
     "query": ".a != .b <= .c",
     "result": "ok"
   },
@@ -196,6 +220,10 @@
     "result": "ok"
   },
   {
+    "query": ".a | .b",
+    "result": "ok"
+  },
+  {
     "query": ".a || .b || .c",
     "result": "ok"
   },
@@ -242,6 +270,10 @@
   {
     "query": ".actor | \"café\" | gibberish",
     "result": "line 1, col 19: unexpected 'gibberish'"
+  },
+  {
+    "query": ".actor | )",
+    "result": "line 1, col 10: unexpected ')'"
   },
   {
     "query": ".actor | .\"first name\", .\"last name\"",
@@ -292,6 +324,14 @@
     "result": "ok"
   },
   {
+    "query": ".actor | .[0:5] | group_by(.rn) | order_by(.RN-) | rownum():rn, count:n",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[0:5] | group_by(.rn) | order_by(.rn-) | rownum():rn, count:n | .rn",
+    "result": "ok"
+  },
+  {
     "query": ".actor | .[0]",
     "result": "ok"
   },
@@ -305,6 +345,10 @@
   },
   {
     "query": ".actor | .[1:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | .[1:6] | rownum():RN | group_by(.rn) | order_by(.rn-)",
     "result": "ok"
   },
   {
@@ -508,6 +552,22 @@
     "result": "ok"
   },
   {
+    "query": ".actor | group_by(.rn) | .[0:5] | order_by(.rn-) | rownum():rn, count:n",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | group_by(.rn) | order_by(.rn) | rownum():rn",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | group_by(.rn) | order_by(.rn) | rownum():rn | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | group_by(.rn) | order_by(.rn) | rownum():rn, _abs(1):x",
+    "result": "ok"
+  },
+  {
     "query": ".actor | join(.film_actor, .actor.actor_id == .film_actor.actor_id)",
     "result": "ok"
   },
@@ -564,6 +624,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor | join(.film_text:f, .actor.actor_id == .f.film_id) | .[0:5] | group_by(.film_id, .actor.actor_id) | order_by(.film_id) | rownum():film_id, .actor.actor_id:k, count:n",
+    "result": "ok"
+  },
+  {
     "query": ".actor | join(.x",
     "result": "line 1, col 17: unexpected end of input"
   },
@@ -605,6 +669,14 @@
   },
   {
     "query": ".actor | order_by(.actor_id) | .[0:3] | .first_name:last_name | .last_name",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | order_by(.actor_id) | .[0:3] | _array_to_string(_max(.actor_id, 2), \",\"):ids",
+    "result": "ok"
+  },
+  {
+    "query": ".actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name):names",
     "result": "ok"
   },
   {
@@ -844,6 +916,10 @@
     "result": "ok"
   },
   {
+    "query": ".actor, .actor_id) | _total(.actor_id)",
+    "result": "line 1, col 18: unexpected ')'"
+  },
+  {
     "query": ".actor.actor_id:actor_id | .[0:3]",
     "result": "ok"
   },
@@ -984,11 +1060,19 @@
     "result": "ok"
   },
   {
+    "query": ".data | .ExternalID",
+    "result": "ok"
+  },
+  {
     "query": ".data | .[0:1]",
     "result": "ok"
   },
   {
     "query": ".data | .[0:3]",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .[0:3] | join(.data:other, .actor_id) | _abs(.actor_id)",
     "result": "ok"
   },
   {
@@ -1001,6 +1085,10 @@
   },
   {
     "query": ".data | .code",
+    "result": "ok"
+  },
+  {
+    "query": ".data | .first_name, .actor_id | unique | order_by(.actor_id) | _lower(.first_name):name | unique | .[0:3]",
     "result": "ok"
   },
   {
@@ -1021,6 +1109,38 @@
   },
   {
     "query": ".data | .title, .release_year | .[2:5]",
+    "result": "ok"
+  },
+  {
+    "query": ".data | _abs(.actor_id) | having(.actor_id > 1)",
+    "result": "expected preceding segment to have child of type {*ast.GroupByNode} but got {*ast.FuncNode}"
+  },
+  {
+    "query": ".data | count",
+    "result": "ok"
+  },
+  {
+    "query": ".data | order_by(.actor_id) | .[0:2] | _total(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".data | order_by(.actor_id) | .[0:3] | where(.actor_id > 1) | _total(.actor_id):n | where(1 == 1)",
+    "result": "ok"
+  },
+  {
+    "query": ".data | sum(.a), min(.b), max(.b)",
+    "result": "ok"
+  },
+  {
+    "query": ".data | unique | group_by(.actor_id) | .[0:3] | where(.actor_id > 1) | where(.actor_id < 4) | .actor_id, sum(.actor_id), _abs(1)",
+    "result": "ok"
+  },
+  {
+    "query": ".data | unique | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
+    "result": "ok"
+  },
+  {
+    "query": ".data | where(.actor_id > 1) | order_by(.actor_id) | .[0:3] | where(_abs(.actor_id) < 4)",
     "result": "ok"
   },
   {
@@ -1052,6 +1172,10 @@
     "result": "ok"
   },
   {
+    "query": ".film_actor, .actor_id) | .[0:3] | _max(.film_id, 2)",
+    "result": "line 1, col 23: unexpected ')'"
+  },
+  {
     "query": ".film_category | count",
     "result": "ok"
   },
@@ -1077,6 +1201,10 @@
   },
   {
     "query": ".first_name:x | order_by(.x-)",
+    "result": "ok"
+  },
+  {
+    "query": ".future_table | group_by(.id) | order_by(.id) | rownum():id, count:n",
     "result": "ok"
   },
   {
@@ -1313,6 +1441,14 @@
   },
   {
     "query": ".payment.customer_id,.payment.payment_id | .[0:2]",
+    "result": "ok"
+  },
+  {
+    "query": ".payment:p | group_by(.customer_id) | order_by(.customer_id-) | rownum():customer_id, count:n",
+    "result": "ok"
+  },
+  {
+    "query": ".payment:p | group_by(.customer_id) | rownum():customer_id, count:n | order_by(.customer_id-)",
     "result": "ok"
   },
   {
@@ -1701,6 +1837,10 @@
   },
   {
     "query": "@handle1",
+    "result": "ok"
+  },
+  {
+    "query": "@inv.data | join(@ord.data, .ExternalID) | .Item, .Ordered | order_by(.Item)",
     "result": "ok"
   },
   {
@@ -2324,6 +2464,14 @@
     "result": "line 1, col 12: unexpected whitespace before '\"x y\"'"
   },
   {
+    "query": "@q.a | .v: count",
+    "result": "line 1, col 12: unexpected whitespace before 'count'"
+  },
+  {
+    "query": "@q.a | .v: where",
+    "result": "line 1, col 12: unexpected whitespace before 'where'"
+  },
+  {
     "query": "@q.a | .v: x",
     "result": "line 1, col 12: unexpected whitespace before 'x'"
   },
@@ -2697,6 +2845,10 @@
   },
   {
     "query": "@sakila | .actor | .[0:5] | count(.actor.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | .[1:6] | rownum():RN | group_by(.rn)",
     "result": "ok"
   },
   {
@@ -3640,6 +3792,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | .first_name:where",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | .first_name:x, .actor_id:y | unique | .x, .y | order_by(.x, .y-) | .y:x, .x:y | .[0:3]",
     "result": "ok"
   },
@@ -4004,6 +4160,22 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.actor_id) | .[0:3] | _length(_GROUP_CONCAT(.first_name)):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.actor_id) | .[0:3] | _max(.actor_id):v",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.actor_id) | .[0:3] | _max(.actor_id, 2):v",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | order_by(.actor_id) | .[0:3] | join(.film_actor, .actor_id) | .actor.first_name, .film_actor.film_id",
     "result": "ok"
   },
@@ -4057,6 +4229,18 @@
   },
   {
     "query": "@sakila | .actor | order_by(.actor_id) | .[0:5] | where(.actor_id > 3) | count",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.actor_id) | .[1:2] | _first_value(.actor_id):a, _last_value(.actor_id):b",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.actor_id) | .[1:3] | _length(_string_agg(.first_name, \",\")):n",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | order_by(.actor_id) | .[1:3] | _lower(.first_name):s, _strftime(\"%Y\", .last_update):y",
     "result": "ok"
   },
   {
@@ -4212,6 +4396,10 @@
     "result": "ok"
   },
   {
+    "query": "@sakila | .actor | rownum():rn | group_by(.rn) | .[0:3]",
+    "result": "ok"
+  },
+  {
     "query": "@sakila | .actor | rownum():rn, .actor_id | .[0:5] | order_by(.actor_id-)",
     "result": "ok"
   },
@@ -4221,6 +4409,10 @@
   },
   {
     "query": "@sakila | .actor | rownum():rn, .actor_id:id | order_by(.id-) | .[0:5] | where(.id > 197)",
+    "result": "ok"
+  },
+  {
+    "query": "@sakila | .actor | rownum():rn, .first_name | group_by(.rn, .first_name) | .[0:3]",
     "result": "ok"
   },
   {
