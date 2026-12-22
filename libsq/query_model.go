@@ -1016,6 +1016,9 @@ func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, p *pipeline, na
 	if tbl == nil || qm.isCrossSource() {
 		return false, nil
 	}
+	if p.checkOnly {
+		return false, errNeedsMetadata
+	}
 	from, grip, err := p.prepareFromTable(ctx, tbl)
 	if err != nil {
 		return false, err
@@ -1085,27 +1088,6 @@ func (qm *queryModel) keepInnerOrder() {
 	}
 }
 
-const msgMultipleWhere = "only one WHERE clause is supported, but found %d"
-
-// checkQueryPlan validates the plan and each SELECT's filters without
-// opening a source or resolving column names against a database.
-func checkQueryPlan(a *ast.AST) error {
-	chunks, err := planQuery(a)
-	if err != nil {
-		return err
-	}
-	for _, chunk := range chunks {
-		clauses, err := ast.NewInspector(chunk).FindWhereClauses()
-		if err != nil {
-			return err
-		}
-		if len(clauses) > 1 {
-			return errz.Errorf(msgMultipleWhere, len(clauses))
-		}
-	}
-	return nil
-}
-
 // buildSingleQueryModel creates a queryModel instance from the AST, treating
 // it as a single query. If inner is non-nil, the query reads from inner.
 func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*queryModel, error) {
@@ -1171,7 +1153,7 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 	}
 
 	if len(whereClauses) > 1 {
-		return nil, errz.Errorf(msgMultipleWhere, len(whereClauses))
+		return nil, errz.Errorf("only one WHERE clause is supported, but found %d", len(whereClauses))
 	} else if len(whereClauses) == 1 {
 		qm.Where = whereClauses[0]
 	}

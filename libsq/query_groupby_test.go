@@ -212,6 +212,9 @@ func TestRowNumGroupOrder(t *testing.T) {
 				rows  int
 			}{
 				{".actor | group_by(.rn) | order_by(.rn) | rownum():rn", "`rn`", sakila.TblActorCount},
+				// A native projection needs classification. The final model
+				// still checks whether rn names a column of actor.
+				{".actor | group_by(.rn) | order_by(.rn) | rownum():rn, _abs(1):x", "`rn`", sakila.TblActorCount},
 				{".actor | .[1:6] | rownum():RN | group_by(.rn) | order_by(.rn-)", "`RN` DESC", 5},
 				// The outer SELECT must retain the group's descending order.
 				{

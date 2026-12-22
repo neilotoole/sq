@@ -28,6 +28,8 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
+var errNeedsMetadata = errors.New("query model requires database metadata")
+
 const (
 	msgNoQuerySource    = "query does not specify source, and no active source"
 	msgJoinWithoutTable = "invalid query: join doesn't have a preceding table selector"
@@ -70,6 +72,9 @@ type pipeline struct {
 	// with "database is locked" (gh975), while its source reads still overlap
 	// (#995).
 	tasksSingleWriter bool
+
+	// checkOnly stops model validation at the first live metadata lookup.
+	checkOnly bool
 }
 
 // checkHandles returns an error if a source handle in a isn't in
@@ -134,7 +139,7 @@ func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
 	// Opening a document source can consume the entire input. Reject
 	// invalid plans before doing so.
 	fns := ast.FindNodes[*ast.FuncNode](a)
-	if err := p.checkInitialPlan(a, fns); err != nil {
+	if err := p.checkInitialPlan(ctx, a, fns); err != nil {
 		return err
 	}
 	drvr, err := p.queryDriver(ctx, a)
@@ -152,8 +157,17 @@ func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
 // registered dialect can make it valid. For example, a native aggregate
 // can put two filters in separate SELECTs where a scalar would leave
 // them in the same SELECT. Try other classifications only on failure.
-func (p *pipeline) checkInitialPlan(a *ast.AST, fns []*ast.FuncNode) error {
-	initial := checkQueryPlan(a)
+func (p *pipeline) checkInitialPlan(ctx context.Context, a *ast.AST, fns []*ast.FuncNode) error {
+	probe := &pipeline{qc: p.qc, checkOnly: true}
+	check := func() error {
+		_, err := probe.buildQueryModel(ctx, a)
+		if errors.Is(err, errNeedsMetadata) {
+			// Only the final plan can check the database's column names.
+			return nil
+		}
+		return err
+	}
+	initial := check()
 	if initial == nil || p.qc.Grips == nil {
 		return initial
 	}
@@ -170,7 +184,7 @@ func (p *pipeline) checkInitialPlan(a *ast.AST, fns []*ast.FuncNode) error {
 			fn.Classify(classify)
 			changed = changed || fn.Class() != before
 		}
-		if changed && checkQueryPlan(a) == nil {
+		if changed && check() == nil {
 			// classifyFunctions will bind the actual connection's dialect.
 			return nil
 		}

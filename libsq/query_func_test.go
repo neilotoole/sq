@@ -127,6 +127,10 @@ func TestQueryFuncClassValidation(t *testing.T) {
 		".data | .[0:3] | join(.data:other, .actor_id) | _abs(.actor_id)")
 	require.ErrorContains(t, err, "column {.actor_id} doesn't name its table")
 
+	_, err = libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | .first_name, .actor_id | "+
+		"unique | order_by(.actor_id) | _lower(.first_name):name | unique | .[0:3]")
+	require.ErrorContains(t, err, "can't reach the row range")
+
 	// A range puts the filters in separate SELECTs.
 	qc.Grips = th.Grips()
 	q := sakila.CSVActor + ".data | where(.actor_id > 1) | order_by(.actor_id) | .[0:3] | where(_abs(.actor_id) < 4)"
