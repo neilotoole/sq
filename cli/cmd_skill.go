@@ -242,10 +242,10 @@ func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
 }
 
 // warnPlugin warns if the agent also has the sq plugin installed. It checks
-// every marketplace in the plugin cache: the plugin's own marketplace was
-// renamed from "sq-io" to "sq" in plugin 1.2.11, and Claude Code keeps the name
-// a marketplace had when the user added it, while Anthropic's directory
-// installs the plugin under a marketplace name of its own.
+// every marketplace in the plugin cache, not just "sq-io": Claude Code keeps
+// the name a marketplace had when the user added it, so a renamed marketplace
+// leaves installs under the old name, and Anthropic's directory installs the
+// plugin under a marketplace name of its own.
 //
 // Claude Code keeps a replaced or uninstalled plugin version in the cache for
 // a while, marked with an ".orphaned_at" file, so those versions are skipped.

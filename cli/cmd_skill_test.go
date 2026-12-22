@@ -240,9 +240,9 @@ func writePluginCache(t *testing.T, pluginsDir, mkt, version string, orphaned bo
 }
 
 func TestCmdSkillInstall_Global(t *testing.T) {
-	// The plugin's marketplace was renamed from sq-io to sq, an older Claude
-	// Code install keeps the old name, and Anthropic's directory uses its own.
-	for _, mkt := range []string{"sq", "sq-io", "anthropic-plugin-directory"} {
+	// The plugin's marketplace is sq-io, an install from Anthropic's directory
+	// uses its own name, and any other name must be found too.
+	for _, mkt := range []string{"sq-io", "anthropic-plugin-directory", "sq"} {
 		t.Run(mkt, func(t *testing.T) {
 			want := "found sq@" + mkt + " in "
 			home := skillWorkspace(t)
