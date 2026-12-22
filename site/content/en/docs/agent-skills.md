@@ -94,8 +94,9 @@ maintainers; `--skill sq` installs only the one for using `sq`.
 [Claude Code](https://code.claude.com/docs/en/plugins) installs the skill as the plugin `sq` from
 the marketplace `sq`, which the repository defines in
 [`.claude-plugin/marketplace.json`](https://github.com/neilotoole/sq/blob/master/.claude-plugin/marketplace.json).
-If you already have the plugin as `sq@sq-io`, skip these commands, or you'll have two copies; see
-[If you installed the plugin as `sq@sq-io`](#sq-io).
+
+If you [already installed `sq@sq-io`](#sq-io), keep using that name. Running these commands
+would install a second copy.
 
 ```shell
 claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
@@ -111,7 +112,7 @@ doesn't appear. The skill is named `sq:sq`.
 ### Codex plugin
 
 [Codex](https://developers.openai.com/codex/plugins) reads the same marketplace. If you already
-have the plugin as `sq@sq-io`, see [If you installed the plugin as `sq@sq-io`](#sq-io) instead.
+installed `sq@sq-io`, [switch marketplaces](#sq-io) to keep getting updates.
 
 ```shell
 codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
@@ -197,14 +198,14 @@ may describe features your version of `sq` lacks.
 
 ### If you installed the plugin as `sq@sq-io` {#sq-io}
 
-Before plugin version 1.2.12, the marketplace was named `sq-io`.
+The marketplace name changed from `sq-io` to `sq` in plugin version 1.2.13.
 
-- **Claude Code:** nothing to do. Claude Code keeps the name the marketplace had when you added it,
-  so the plugin stays `sq@sq-io` and keeps updating. Use `sq-io` and `sq@sq-io` in place of `sq`
-  and `sq@sq` in the commands on this page.
-- **Codex:** the plugin stops updating, and `codex plugin marketplace upgrade` reports that the
-  marketplace name `sq` doesn't match the configured `sq-io`. Remove the old plugin and
-  marketplace, then add them again:
+- **Claude Code** keeps the name the marketplace had when you added it. You don't need to
+  reinstall. Update with `claude plugin marketplace update sq-io` followed by
+  `claude plugin update sq@sq-io`.
+- **Codex** stops updating the plugin. `codex plugin marketplace upgrade` reports that the new
+  name `sq` doesn't match the configured name `sq-io`. Remove the old plugin and marketplace,
+  then add them again.
 
   ```shell
   codex plugin remove sq@sq-io

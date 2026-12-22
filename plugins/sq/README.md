@@ -19,16 +19,41 @@ The skill needs the `sq` CLI on your `PATH`. See [Install](https://sq.io/docs/in
 
 ## Install
 
-In Claude Code, from your shell:
+The marketplace is now `sq`. For a new install, use `sq@sq` even if older instructions say
+`sq@sq-io`.
+
+**Already installed `sq@sq-io`?** Skip the install commands below. In Claude Code, keep using
+`sq@sq-io` for updates. Installing `sq@sq` as well would give you two copies. In Codex,
+[switch marketplaces](#update-an-existing-codex-installation) to keep getting updates.
+
+### Claude Code
 
 ```shell
 claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
 claude plugin install sq@sq
 ```
 
-See [Agent Skills](https://sq.io/docs/agent-skills/) for Codex and the other install routes, and
-how each one updates. You can also install the skill that matches your `sq` version with
-`sq skill install`.
+### Codex
+
+```shell
+codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
+codex plugin add sq@sq
+```
+
+See [Agent Skills](https://sq.io/docs/agent-skills/) for other install routes and how each
+one updates. You can also install the skill that matches your `sq` version with `sq skill install`.
+
+## Update an existing Codex installation
+
+If you installed `sq@sq-io`, Codex stops updating the plugin because the marketplace name changed.
+Remove the old plugin and marketplace, then add them again under the new name.
+
+```shell
+codex plugin remove sq@sq-io
+codex plugin marketplace remove sq-io
+codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
+codex plugin add sq@sq
+```
 
 ## What the plugin runs
 
