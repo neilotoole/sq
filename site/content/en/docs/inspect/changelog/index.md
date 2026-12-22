@@ -73,6 +73,7 @@ SQLite and DuckDB.
 
 | Driver and field                      | Before              | After                    |
 | ------------------------------------- | ------------------- | ------------------------ |
+| Postgres `title.base_type`            | `varchar`           | `character varying`      |
 | Postgres `title.column_type`          | `character varying` | `character varying(255)` |
 | Postgres `film_id.base_type`          | `int4`              | `integer`                |
 | SQLite and DuckDB `amount.base_type`  | `DECIMAL(10,2)`     | `DECIMAL`                |
@@ -82,8 +83,12 @@ SQLite and DuckDB.
 | Oracle `FILM_ID.column_type`          | `NUMBER(5)`         | `NUMBER(5,0)`            |
 | MySQL and MariaDB `title.type_params` | Omitted             | `{"length":128}`         |
 
-For example, this [jq](https://jqlang.github.io/jq/) filter used to find the Postgres
-`title` column. Now it only matches `character varying` without a length.
+On Postgres, check filters that use internal type names. For built-in scalar types,
+`base_type` now uses SQL names such as `integer` for `int4` and `boolean` for `bool`.
+For a `CHAR(2)` column, `bpchar` becomes `character` and `type_params.length` is `2`.
+
+This [jq](https://jqlang.github.io/jq/) filter used to find the Postgres `title` column.
+Now it only matches `character varying` without a length.
 
 ```sh
 sq inspect @postgres.film --json |
@@ -101,8 +106,9 @@ sq inspect @postgres.film --json |
 
 ### Domains and user-defined types
 
-Postgres used to report `film.release_year` as `integer`. It now reports the domain
-itself and describes the underlying integer separately.
+On Postgres, `film.release_year` uses the domain `public.year`. Previously, `base_type`
+was `int4` and `column_type` was `integer`. Now the column describes the domain and
+reports the underlying integer separately.
 
 ```json
 {
@@ -118,8 +124,13 @@ schemas. For Postgres domains and SQL Server aliases, use
 `(.underlying_type // .).base_type` to match the built-in type across both ordinary and
 user-defined columns. Read its parameters from the same object.
 
+For example, on SQL Server a column declared with the alias `dbo.event_code` for
+`VARCHAR(11)` used to have `column_type: varchar(11)`. Now `column_type` is
+`dbo.event_code` and `underlying_type.column_type` is `varchar(11)`.
+
 A Postgres enum like `film.rating` now has `column_type` of `public.mpaa_rating` in
-place of `USER-DEFINED`. The array `film.special_features` changed from `ARRAY` to `text[]`.
+place of `USER-DEFINED`. For the array `film.special_features`, `column_type` changed from
+`ARRAY` to `text[]`. Its `base_type` remains `_text`.
 
 ### Time zones
 
@@ -146,10 +157,14 @@ declaration. When present, it has exactly one key.
 | Oracle `WITH LOCAL TIME ZONE`                | `{"clause":"with_local_time_zone"}`  |
 | ClickHouse `DateTime64(0, 'America/Denver')` | `{"name":"America/Denver"}`          |
 
-On DuckDB, `TIMESTAMP WITH TIME ZONE` now has `base_type` of `TIMESTAMP`. ClickHouse
-previously put the full `DateTime64(0, 'America/Denver')` in `base_type`. It now reports
-`DateTime64`, `datetime_precision` of `0` and the zone name with its case preserved and
-SQL quotes removed. `DateTime` also reports an explicit zone name.
+If your filter infers the time zone from `base_type`, switch to `type_params.time_zone`.
+
+- On Postgres, `timestamptz` becomes `timestamp` and `timetz` becomes `time`.
+- On DuckDB and Oracle, `TIMESTAMP WITH TIME ZONE` becomes `TIMESTAMP`. Oracle also uses
+  `TIMESTAMP` for `TIMESTAMP WITH LOCAL TIME ZONE`. Check `clause` to distinguish the two.
+- ClickHouse previously put the full `DateTime64(0, 'America/Denver')` in `base_type`. It now
+  reports `DateTime64`, `datetime_precision` of `0` and the zone name with its case preserved
+  and SQL quotes removed. For `DateTime('UTC')`, `type_params.time_zone.name` is `UTC`.
 
 Postgres keeps `without time zone` in `column_type` and omits `time_zone`. SQL Server
 `datetimeoffset`, MySQL `timestamp` and ClickHouse `DateTime` or `DateTime64` without a
@@ -178,6 +193,10 @@ with the stored value `G` will miss that default.
 | Oracle `FILM.RELEASE_YEAR`   | Omitted            | `NULL`                    |
 | SQLite and rqlite expression | `1 + 6`            | `(1 + 6)`                 |
 
+Postgres also qualifies sequence names. For `film.film_id`, the default changed from
+`nextval('film_film_id_seq'::regclass)` to `nextval('public.film_film_id_seq'::regclass)`.
+Allow for the schema name if you match sequence defaults.
+
 An explicit SQL `NULL` can appear as the string `"NULL"`. Use `has("default_value")`
 in jq to check whether the field is present.
 
@@ -203,6 +222,26 @@ Allow `uuid` in any list of recognized `kind` values. A `UUID` column that used 
 `unknown` on SQLite or `text` on DuckDB now reports `uuid`. [UUID detection](/docs/detect#uuid-detection)
 also applies to document sources.
 
+### Files and piped input
+
+With the default SQLite scratch database, a CSV column containing `0.1234567890123456789`
+and `1.5` used to report `kind: decimal` and `base_type: NUMERIC`. It now reports
+`kind: text` and `base_type: TEXT` to [preserve precision](/docs/detect#number-precision).
+If you select columns by numeric `kind`, check for expected columns that now contain text.
+Use a decimal parser if you need exact arithmetic.
+
+When you pipe data into `sq inspect .data` or `sq inspect @active.data`, the pipe now takes
+precedence over the configured active source. For example, with `@sales` active, this command
+used to inspect `@sales.data`. It now inspects the columns in `actor.csv`.
+
+```sh
+cat actor.csv | sq inspect .data --json
+```
+
+Use `@stdin.data` to name the piped table explicitly. Use `--ingest.driver` to override
+format detection. To keep inspecting the configured source, name it explicitly, as in
+`sq inspect @sales.data`. This leaves the pipe unread.
+
 ### Tables, catalogs and text output
 
 - Treat `row_count: -1` as **unknown**. A new Databricks source can report this for a view.
@@ -210,13 +249,16 @@ also applies to document sources.
 - ClickHouse tables can now include [`layout`](/docs/inspect/table#table-layout). For
   `PARTITION BY day ORDER BY raw`, read `day` at `.layout.partitioning.keys[0].column`
   and `raw` at `.layout.sort_order[0].column`. Check for `layout` before reading it.
-- ClickHouse now recognizes a nullable type inside `LowCardinality`. For
-  `LowCardinality(Nullable(String))`, `nullable` changed from `false` to `true`.
+- ClickHouse now reports `type_params.low_cardinality: true` for `LowCardinality` columns.
+  For `LowCardinality(Nullable(String))`, `nullable` also changed from `false` to `true`.
 - SQLite and rqlite now report rowid aliases such as `id INTEGER PRIMARY KEY` as
-  `nullable: false`. User tables with names like `SQLiteInfo` now appear in source output.
-- DuckDB and ClickHouse now honor schema overrides when inspecting a table even if the
-  default schema contains a table of the same name. For piped data, `--ingest.driver` can
-  override format detection.
+  `nullable: false`.
+- On SQLite, if a user table named `SQLiteInfo` references `orders`, inspecting `orders`
+  directly now lists that reference in `fk.incoming`. Inspecting the whole source already
+  showed it in `v0.57.0`.
+- DuckDB and ClickHouse now honor `--src.schema` when the default schema contains a table
+  of the same name. For example, on DuckDB, `sq inspect @duck.payment --src.schema reporting`
+  now returns `reporting.payment` in `name_fq` where it used to return `main.payment`.
 - Oracle `--catalogs` previously returned an error. It now returns the database name.
   On Sakila, `--schemata` now reports `"catalog": "SAKILA"` in place of `"catalog": ""`.
 - In verbose text output for sources and tables, `sq inspect -v` now shows full column types.

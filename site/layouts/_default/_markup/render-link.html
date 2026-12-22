@@ -1,15 +1,18 @@
 {{- $dest := .Destination -}}
 {{- $text := .Text -}}
-{{- /* An unreleased changelog can refer to its planned revision. Until it
-       appears in the inventory, link to the development collection. */ -}}
+{{- /* Only the current collection is staged in local and Netlify previews.
+       Keep links to historical revisions on sq.io. */ -}}
 {{- with .Page.Params.preview_revision -}}
+  {{- $current := trim (resources.Get "jsonschema/REVISION").Content "\r\n" -}}
   {{- $prefix := printf "https://sq.io/jsonschema/%s/" . -}}
-  {{- if and (hasPrefix $dest $prefix) (eq (trim (resources.Get "jsonschema/REVISION").Content "\r\n") "dev") -}}
+  {{- if and (eq $current "dev") (hasPrefix $dest $prefix) -}}
     {{- $history := (resources.Get "jsonschema/revisions.json").Content | transform.Unmarshal -}}
     {{- if not (isset $history.revisions .) -}}
-      {{- $dest = replace $dest $prefix "https://sq.io/jsonschema/dev/" -}}
+      {{- $dest = replace $dest $prefix "/jsonschema/dev/" -}}
       {{- $text = replace $text . "dev" -}}
     {{- end -}}
+  {{- else if hasPrefix $dest (printf "https://sq.io/jsonschema/%s/" $current) -}}
+    {{- $dest = strings.TrimPrefix "https://sq.io" $dest -}}
   {{- end -}}
 {{- end -}}
 {{- $isExternal := or (hasPrefix $dest "http://") (hasPrefix $dest "https://") (hasPrefix $dest "//") (hasPrefix $dest "mailto:") -}}

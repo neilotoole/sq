@@ -44,11 +44,12 @@ bun run preview
 
 ### Linting and Testing
 
-The site's own test/lint suite is **link-checking only** (lychee):
+Site CI runs the Bun tests under `scripts/` and checks internal links with lychee.
 
 ```bash
-make site-test        # internal link check (bun run test:ci); matches Site CI
+make site-test        # script tests and internal links (bun run test:ci)
 make site-test-full   # + external link crawl (bun run test:full)
+bun run test:scripts  # script tests only, including Hugo link rendering
 bun run lint:links:internal   # the internal check directly
 ```
 

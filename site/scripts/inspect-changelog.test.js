@@ -34,33 +34,44 @@ const preview = report(
 test("development preview matches the release tables without standalone report headings", () => {
   const result = fragment(released);
   expect(fragment(preview, "rev2")).toBe(result);
+  expect(fragment(preview.replaceAll("\n", "\r\n"), "rev2")).toBe(result);
   expect(result).toContain("**`sq inspect` (`table`)**");
   expect(result).toContain(released.slice(released.indexOf("| Field |")));
   expect(result).not.toContain("catalog");
   expect(result).not.toContain("##");
 });
 
-test("a behavior-only change can have no table", () => {
-  const unchanged =
-    released.split("Structural changes")[0] + "No structural changes (6 compared).\n";
-  expect(fragment(unchanged)).toContain("No structural changes (6 compared).");
-});
+function unchanged(report) {
+  return report.split("Structural changes")[0] + "No structural changes (6 compared).\n";
+}
 
-test("a checkout that retains the previous revision links both sides to it", () => {
+test("a behavior-only release may retain the previous revision", () => {
   const local = report(
     "https://github.com/neilotoole/sq/blob/abc/jsonschema/",
     "./jsonschema/",
     "rev1",
   );
   const baseline = "https://sq.io/jsonschema/rev1/";
-  expect(fragment(local, "rev1")).toBe(fragment(report(baseline, baseline, "rev1")));
-  expect(() => fragment(local, "rev2")).toThrow();
+  const expected = fragment(unchanged(report(baseline, baseline, "rev1")));
+  expect(expected).toContain("No structural changes (6 compared).");
+  expect(fragment(unchanged(local), "rev1")).toBe(expected);
+  expect(fragment(unchanged(preview), "rev1")).toBe(expected);
+  expect(() => fragment(unchanged(local), "rev2")).toThrow();
+  expect(() => fragment(local, "rev1")).toThrow();
+});
+
+test("a changed collection needs a newer revision even across digit boundaries", () => {
+  const fromNine = preview.replace("rev1 catalog", "rev9 catalog");
+  expect(() => fragment(fromNine, "rev8")).toThrow();
+  expect(() => fragment(fromNine, "rev9")).toThrow();
+  expect(fragment(fromNine, "rev10")).toContain("/jsonschema/rev10/");
 });
 
 test("reject unrelated reports and ambiguous or unpublished links", () => {
   expect(() => fragment(released.replace("sq inspect", "sq ls"))).toThrow();
   expect(() => fragment(preview)).toThrow();
   expect(() => fragment(preview, "latest")).toThrow();
+  expect(() => fragment(preview, "rev1")).toThrow();
   expect(() => fragment(released, "rev3")).toThrow();
   expect(() => fragment(released.replace("rev1 catalog", "dev catalog"))).toThrow();
 });

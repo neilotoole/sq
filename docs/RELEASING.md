@@ -171,10 +171,13 @@ types. Keep the field references focused on current behavior.
    ```
 
    The script needs Docker and jq. It starts [Sakila](SAKILA.md) containers one at a time
-   on temporary loopback ports and uses separate temporary configs. Each run records the
-   fixtures, commands, versions, JSON, schemas and selected verbose text in a new directory
-   under `dist-jsonschema/inspect-examples/`. Pass a third argument to change that location.
-   It validates each full JSON document against the schema from the same binary.
+   on temporary loopback ports and gives each binary a temporary home, config and cache.
+   Each run records fixtures, commands, versions, JSON, schemas and selected verbose text
+   in a new directory under `dist-jsonschema/inspect-examples/`. Pass a third argument to
+   change that location.
+   It validates each successful `sq inspect` JSON response against that binary's schema.
+   Check the saved Oracle catalog error on `v0.57.0` and compare the MySQL and MariaDB
+   query results with and without the integer override.
    Add fixtures for new behavior. Copy short excerpts into the release section, preserving
    omitted fields, nulls and zeros. Leave raw captures out of Git.
 2. Put the structural comparison below the migration notes. During development you can
@@ -190,8 +193,9 @@ types. Keep the field references focused on current behavior.
    Use a new filename for each release. Keep past fragments and excerpts unchanged.
    Set `preview_revision: rev2` in the page's front matter and use the planned permanent
    URLs in the Markdown. On a `dev` checkout Hugo links that revision to the development
-   files until the inventory includes it. If the checkout retains the previous numbered
-   revision, use that number for both the preview and catalog links.
+   files until the inventory includes it. Check that the current links open the staged
+   files on the preview host and historical links open sq.io. If the checkout retains the
+   previous numbered revision, use that number for both the preview and catalog links.
 3. After [schema preparation](#preparing-the-json-schemas), check the preview against the
    actual report. Substitute the version being released throughout.
 
