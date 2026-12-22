@@ -8,6 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
@@ -35,4 +38,34 @@ func TestCmdSrc(t *testing.T) {
 	err = tr.Reset().Exec(".data | .[0:5]")
 	require.NoError(t, err)
 	t.Log(tr.Out.String())
+}
+
+// TestCmdSrc_SetTakesConfigLock verifies that sq src @HANDLE takes the config
+// lock, and reloads config under it, before it saves config. Otherwise it
+// could overwrite a change saved by a concurrent sq process. The get form
+// only reads config, so it doesn't wait on the lock.
+func TestCmdSrc_SetTakesConfigLock(t *testing.T) {
+	ctx := newNoWaitConfigLockContext(t)
+	tr := testrun.New(ctx, t, nil).Add(
+		source.Source{Handle: "@lock_a", Type: drivertype.Pg, Location: "postgres://localhost/a"},
+		source.Source{Handle: "@lock_b", Type: drivertype.Pg, Location: "postgres://localhost/b"},
+	)
+
+	release := holdConfigLockShared(t, tr)
+	require.NoError(t, testrun.New(ctx, t, tr).Exec("src"))
+	err := testrun.New(ctx, t, tr).Exec("src", "@lock_b")
+	require.ErrorIs(t, err, lockfile.ErrBusy)
+	release()
+
+	// The stale run loads config before @lock_c is added. Setting the active
+	// source must not drop @lock_c.
+	stale := testrun.New(ctx, t, tr)
+	testrun.New(ctx, t, tr).Add(
+		source.Source{Handle: "@lock_c", Type: drivertype.Pg, Location: "postgres://localhost/c"},
+	)
+	require.NoError(t, stale.Exec("src", "@lock_b"))
+
+	coll := testrun.New(ctx, t, tr).Run.Config.Collection
+	require.Equal(t, "@lock_b", coll.ActiveHandle())
+	require.True(t, coll.IsExistingSource("@lock_c"))
 }

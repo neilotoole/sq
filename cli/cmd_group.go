@@ -53,12 +53,11 @@ func validateGroupArg(_ *cobra.Command, args []string) error {
 
 func execGroup(cmd *cobra.Command, args []string) error {
 	ru := run.FromContext(cmd.Context())
-	cfg := ru.Config
 
 	if len(args) == 0 {
 		// Get the active group
-		groupName := cfg.Collection.ActiveGroup()
-		tree, err := cfg.Collection.Tree(groupName)
+		groupName := ru.Config.Collection.ActiveGroup()
+		tree, err := ru.Config.Collection.Tree(groupName)
 		if err != nil {
 			return err
 		}
@@ -71,11 +70,21 @@ func execGroup(cmd *cobra.Command, args []string) error {
 	if group == "/" {
 		group = ""
 	}
-	if err := cfg.Collection.SetActiveGroup(group); err != nil {
+
+	// Setting the active group changes config, so take the config lock.
+	// This reloads ru.Config, so read it only after the lock is acquired.
+	unlock, err := lockReloadConfig(cmd)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	cfg := ru.Config
+	if err = cfg.Collection.SetActiveGroup(group); err != nil {
 		return err
 	}
 
-	if err := ru.ConfigStore.Save(cmd.Context(), cfg); err != nil {
+	if err = ru.ConfigStore.Save(cmd.Context(), cfg); err != nil {
 		return err
 	}
 

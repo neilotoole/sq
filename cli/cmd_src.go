@@ -43,14 +43,22 @@ func validateSourceArg(_ *cobra.Command, args []string) error {
 func execSrc(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
-	cfg := ru.Config
 
 	if len(args) == 0 {
 		// Get the active data source.
-		src := cfg.Collection.Active()
-		return ru.Writers.Source.Source(cfg.Collection, src)
+		src := ru.Config.Collection.Active()
+		return ru.Writers.Source.Source(ru.Config.Collection, src)
 	}
 
+	// Setting the active source changes config, so take the config lock.
+	// This reloads ru.Config, so read it only after the lock is acquired.
+	unlock, err := lockReloadConfig(cmd)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	cfg := ru.Config
 	src, err := cfg.Collection.SetActive(args[0], false)
 	if err != nil {
 		return err
