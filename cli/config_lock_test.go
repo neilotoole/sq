@@ -10,7 +10,9 @@ import (
 
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
 // newNoWaitConfigLockContext returns a context whose config lock timeout is
@@ -42,4 +44,38 @@ func holdConfigLockShared(tb testing.TB, tr *testrun.TestRun) (release func()) {
 	}
 	tb.Cleanup(release)
 	return release
+}
+
+// configLockWriter is a stdout for a test run that records, on each write,
+// whether any file handle holds the config lock. Unlike the lockfile package,
+// lockfiletest.Held sees holds by this process too.
+type configLockWriter struct {
+	tb       testing.TB
+	lockPath string
+
+	// wrote is true if any output was written.
+	wrote bool
+
+	// heldOnWrite is true if the config lock was held during any write.
+	heldOnWrite bool
+}
+
+// newConfigLockWriter returns a configLockWriter for tr's config lock, and
+// sets it as tr's stdout.
+func newConfigLockWriter(tb testing.TB, tr *testrun.TestRun) *configLockWriter {
+	tb.Helper()
+	lock, err := tr.Run.ConfigStore.Lockfile()
+	require.NoError(tb, err)
+	w := &configLockWriter{tb: tb, lockPath: string(lock)}
+	tr.Run.Stdout = termz.WithoutColor(w)
+	return w
+}
+
+// Write implements io.Writer.
+func (w *configLockWriter) Write(p []byte) (int, error) {
+	w.wrote = true
+	if lockfiletest.Held(w.tb, w.lockPath) {
+		w.heldOnWrite = true
+	}
+	return len(p), nil
 }

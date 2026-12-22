@@ -71,7 +71,28 @@ func execGroup(cmd *cobra.Command, args []string) error {
 		group = ""
 	}
 
-	// Setting the active group changes config, so take the config lock.
+	if err := setActiveGroup(cmd, group); err != nil {
+		return err
+	}
+
+	groupName := ru.Config.Collection.ActiveGroup()
+	tree, err := ru.Config.Collection.Tree(groupName)
+	if err != nil {
+		return err
+	}
+
+	return ru.Writers.Source.Group(tree)
+}
+
+// setActiveGroup sets group as the active group, and saves config. It holds
+// the config lock while it reloads, changes and saves config, but not while
+// the caller writes output, which can be slow: --expand can resolve secrets.
+// It replaces ru.Config with config reloaded under the lock, so the caller
+// must read ru.Config only after it returns.
+func setActiveGroup(cmd *cobra.Command, group string) error {
+	ctx := cmd.Context()
+	ru := run.FromContext(ctx)
+
 	// This reloads ru.Config, so read it only after the lock is acquired.
 	unlock, err := lockReloadConfig(cmd)
 	if err != nil {
@@ -79,20 +100,9 @@ func execGroup(cmd *cobra.Command, args []string) error {
 	}
 	defer unlock()
 
-	cfg := ru.Config
-	if err = cfg.Collection.SetActiveGroup(group); err != nil {
+	if err = ru.Config.Collection.SetActiveGroup(group); err != nil {
 		return err
 	}
 
-	if err = ru.ConfigStore.Save(cmd.Context(), cfg); err != nil {
-		return err
-	}
-
-	groupName := cfg.Collection.ActiveGroup()
-	tree, err := cfg.Collection.Tree(groupName)
-	if err != nil {
-		return err
-	}
-
-	return ru.Writers.Source.Group(tree)
+	return ru.ConfigStore.Save(ctx, ru.Config)
 }

@@ -43,7 +43,8 @@ func TestCmdSrc(t *testing.T) {
 // TestCmdSrc_SetTakesConfigLock verifies that sq src @HANDLE takes the config
 // lock, and reloads config under it, before it saves config. Otherwise it
 // could overwrite a change saved by a concurrent sq process. The get form
-// only reads config, so it doesn't wait on the lock.
+// only reads config, so it doesn't need the lock, and succeeds while
+// another process holds it.
 func TestCmdSrc_SetTakesConfigLock(t *testing.T) {
 	ctx := newNoWaitConfigLockContext(t)
 	tr := testrun.New(ctx, t, nil).Add(
@@ -68,4 +69,12 @@ func TestCmdSrc_SetTakesConfigLock(t *testing.T) {
 	coll := testrun.New(ctx, t, tr).Run.Config.Collection
 	require.Equal(t, "@lock_b", coll.ActiveHandle())
 	require.True(t, coll.IsExistingSource("@lock_c"))
+
+	// The lock is released before output is written, which can be slow:
+	// --expand can resolve secrets.
+	tr = testrun.New(ctx, t, tr)
+	w := newConfigLockWriter(t, tr)
+	require.NoError(t, tr.Exec("src", "@lock_a"))
+	require.True(t, w.wrote)
+	require.False(t, w.heldOnWrite)
 }

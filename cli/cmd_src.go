@@ -50,23 +50,38 @@ func execSrc(cmd *cobra.Command, args []string) error {
 		return ru.Writers.Source.Source(ru.Config.Collection, src)
 	}
 
-	// Setting the active source changes config, so take the config lock.
+	src, err := setActiveSource(cmd, args[0])
+	if err != nil {
+		return err
+	}
+
+	return ru.Writers.Source.Source(ru.Config.Collection, src)
+}
+
+// setActiveSource sets handle as the active source, and saves config. It
+// holds the config lock while it reloads, changes and saves config, but not
+// while the caller writes output, which can be slow: --expand can resolve
+// secrets. It replaces ru.Config with config reloaded under the lock, so the
+// caller must read ru.Config only after it returns.
+func setActiveSource(cmd *cobra.Command, handle string) (*source.Source, error) {
+	ctx := cmd.Context()
+	ru := run.FromContext(ctx)
+
 	// This reloads ru.Config, so read it only after the lock is acquired.
 	unlock, err := lockReloadConfig(cmd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer unlock()
 
-	cfg := ru.Config
-	src, err := cfg.Collection.SetActive(args[0], false)
+	src, err := ru.Config.Collection.SetActive(handle, false)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	if err = ru.ConfigStore.Save(ctx, cfg); err != nil {
-		return err
+	if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
+		return nil, err
 	}
 
-	return ru.Writers.Source.Source(cfg.Collection, src)
+	return src, nil
 }
