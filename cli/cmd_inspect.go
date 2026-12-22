@@ -390,23 +390,25 @@ func errBinaryFormatToTerminal(fm format.Format, fileOutputSet, stdoutIsTerminal
 func (req inspectRequest) resolveSource(ctx context.Context, ru *run.Run) (*source.Source, error) {
 	coll := ru.Config.Collection
 
-	// Piped data is the @stdin source, and the active source, whether or not
-	// an argument is given, as for the query command. Previously inspect
-	// read stdin only without an argument, so @stdin couldn't be named
-	// ("unknown source @stdin"), and with an argument the piped data, and
-	// --ingest.driver with it, were silently ignored. See #1709.
-	stdinSrc, err := checkStdinSource(ctx, ru)
-	if err != nil {
-		return nil, err
-	}
-	if stdinSrc != nil {
-		if err = coll.Add(stdinSrc); err != nil {
+	// Piped data is the @stdin source, and the active source, as for the
+	// query command, when the target can refer to it: no argument, a table in
+	// the active source (.TABLE), @stdin or @active. A target that names
+	// another source, such as @sakila or @sakila.actor, doesn't read stdin, so
+	// sq inspect works in a shell loop that pipes in its own input. See #1709.
+	if req.handle == "" || req.handle == source.StdinHandle || req.handle == source.ActiveHandle {
+		stdinSrc, err := checkStdinSource(ctx, ru)
+		if err != nil {
 			return nil, err
 		}
-		// Set the stdin pipe data source as the active source,
-		// as it's commonly the only data source the user is acting upon.
-		if _, err = coll.SetActive(stdinSrc.Handle, false); err != nil {
-			return nil, err
+		if stdinSrc != nil {
+			if err = coll.Add(stdinSrc); err != nil {
+				return nil, err
+			}
+			// Set the stdin pipe data source as the active source,
+			// as it's commonly the only data source the user is acting upon.
+			if _, err = coll.SetActive(stdinSrc.Handle, false); err != nil {
+				return nil, err
+			}
 		}
 	}
 

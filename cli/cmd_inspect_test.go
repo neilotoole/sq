@@ -1020,24 +1020,50 @@ func TestCmdInspect_stdin_withArg(t *testing.T) {
 	}
 }
 
-// TestCmdInspect_stdin_otherSource verifies that an argument naming another
-// source inspects that source, though data is piped in.
+// TestCmdInspect_stdin_otherSource verifies that a target naming another
+// source inspects that source without reading stdin, whatever stdin holds:
+// detectable data, an empty pipe, or text no driver detects. A shell loop such
+// as `sq ls -H | while read h; do sq inspect "$h"; done` relies on it.
 func TestCmdInspect_stdin_otherSource(t *testing.T) {
 	t.Parallel()
 
-	th := testh.New(t)
-	src := th.Source(sakila.SL3)
-	f, err := os.Open(proj.Abs(sakila.PathCSVActor)) // Files.AddStdin takes ownership
+	csvData, err := os.ReadFile(proj.Abs(sakila.PathCSVActor))
 	require.NoError(t, err)
 
-	tr := testrun.New(th.Context, t, nil).Add(*src)
-	tr.Run.Stdin = f
-	require.NoError(t, tr.Exec("inspect", "--json", src.Handle+"."+sakila.TblActor))
+	testCases := []struct {
+		name  string
+		input []byte
+	}{
+		{"csv", csvData},
+		{"empty", nil},
+		{"undetectable", []byte("not csv\n")},
+	}
 
-	tbl := &metadata.Table{}
-	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tbl))
-	require.Equal(t, sakila.TblActor, tbl.Name)
-	require.Len(t, tbl.Columns, len(sakila.TblActorCols()))
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+
+			r, w, err := os.Pipe()
+			require.NoError(t, err)
+			go func() {
+				_, _ = w.Write(tc.input)
+				_ = w.Close()
+			}()
+			t.Cleanup(func() { _ = r.Close() })
+
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			tr.Run.Stdin = r
+			require.NoError(t, tr.Exec("inspect", "--json", src.Handle+"."+sakila.TblActor))
+
+			tbl := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tbl))
+			require.Equal(t, sakila.TblActor, tbl.Name)
+			require.Len(t, tbl.Columns, len(sakila.TblActorCols()))
+		})
+	}
 }
 
 func TestCmdInspect_mode_schemata(t *testing.T) {
