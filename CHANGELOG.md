@@ -185,9 +185,11 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   truncated downloads in the same process.
   - 🫡: [@khoipn21](https://github.com/khoipn21), [@jaden2dev](https://github.com/jaden2dev),
     [@hackandtoss](https://github.com/hackandtoss)
-- **Piped input** ([#1927], [#1947]). `sq sql --readonly` no longer checks an unused active source.
-  [`--ingest.driver`](https://sq.io/docs/inspect#inspect-source) now works with `sq inspect` and
-  accepts only document drivers, `sqlite3` and `duckdb`.
+- **Piped input** ([#1927], [#1947], [#1949]). In `sq inspect`, you can now name the piped source
+  (`@stdin`) or a table (`@stdin.data` or `.data`). Naming another source leaves stdin unread.
+  [`--ingest.driver`](https://sq.io/docs/inspect#inspect-source) works with `sq inspect` and
+  accepts only document drivers, `sqlite3` and `duckdb`. `sq sql --readonly` no longer checks an
+  unused active source.
   - 🫡: [@hackandtoss](https://github.com/hackandtoss),
     [@arturbordignon](https://github.com/arturbordignon)
 - **Source handles and secrets** ([#1784], [#1794]). Fixed
@@ -2129,6 +2131,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1946]: https://github.com/neilotoole/sq/pull/1946
 [#1947]: https://github.com/neilotoole/sq/pull/1947
 [#1948]: https://github.com/neilotoole/sq/pull/1948
+[#1949]: https://github.com/neilotoole/sq/pull/1949
 [#1951]: https://github.com/neilotoole/sq/pull/1951
 [#1977]: https://github.com/neilotoole/sq/issues/1977
 [#1980]: https://github.com/neilotoole/sq/pull/1980
