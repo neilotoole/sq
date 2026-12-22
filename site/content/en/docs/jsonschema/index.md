@@ -20,8 +20,9 @@ Can your script count on both fields being there for every table?
 describing the structure of JSON data. A schema is itself a JSON document. It tells
 you which fields are required, which are optional and what values each can hold.
 
-The {{< jsonschema "inspect/inspect--table" >}} for [table metadata](/docs/inspect/table)
-gives a different answer for each field.
+Your script reads [table metadata](/docs/inspect/table). The
+{{< jsonschema "inspect/inspect--table" >}} for that output shows that you can count on
+`columns`, but not on `comment`.
 
 - `columns` is a required array. Your script can loop over it even when it's empty.
 - `comment` is an optional string. If the table has no comment, `sq` leaves the field out.
