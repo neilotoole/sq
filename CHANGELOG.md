@@ -24,23 +24,33 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 [`sq diff --data`](https://sq.io/docs/diff#row-matching).
 
 > [!IMPORTANT]
-> This release includes several breaking changes (☢️). [`sq inspect`](https://sq.io/docs/inspect) reports column metadata differently, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require syntax changes.
+> **Before upgrading**, review the breaking changes (☢️), particularly if you use `sq` in scripts or
+> other tools.
 >
-> This release is part of a longer-term effort to [improve how `sq` translates SLQ into SQL][#1622], with a focus on correctness and performance. Further changes are likely over the next several releases. Even if your SLQ queries remain unchanged, the generated SQL may change, potentially affecting both query results and performance.
+> Existing SLQ queries may produce different results, run more slowly or require syntax changes.
+> Compare generated SQL across versions with [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql)
+> and test representative queries against your own data.
 >
-> **Before upgrading**, review the breaking changes below, particularly if you use `sq` in scripts or other tools. Use [`--render-sql`](https://sq.io/docs/cmd/sq#render-sql) to compare the generated SQL across versions, and verify that your queries produce the expected results. For performance-sensitive workflows, benchmark representative queries against your own data. If you query files, also check that inferred column types and converted values are what you expect. To preserve digits, `sq` may now store a numeric column as text, so `10` sorts before `2`.
+> If you query files, check inferred column types and converted values. If you use
+> [`sq inspect`](https://sq.io/docs/inspect), [`sq diff`](https://sq.io/docs/diff) or
+> [`sq config`](https://sq.io/docs/config) programmatically, review the changes to column metadata,
+> row matching, exit statuses and configuration output.
 
 ### Added
 
-- 🐥 **[Databricks](https://sq.io/docs/drivers/databricks) driver** ([#1747]). Connect to a SQL
-  warehouse with a personal access token. Join tables across sources or run native SQL with
-  [`sq sql`](https://sq.io/docs/cmd/sql). [`sq add`](https://sq.io/docs/cmd/add) preserves
-  [percent escapes in Databricks URLs][#2166].
+- 🐥 **[Databricks](https://sq.io/docs/drivers/databricks) driver** ([#1747], [#2166]). Connect to
+  a SQL warehouse with a personal access token. Join tables across sources or run native SQL with
+  [`sq sql`](https://sq.io/docs/cmd/sql).
   - 🫡: [@arturbordignon](https://github.com/arturbordignon),
     [@zerafachris](https://github.com/zerafachris), [@dodoshell](https://github.com/dodoshell)
 - 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626]). Browse sources,
   filter tables, inspect columns and preview rows in the terminal without changing the active
   source.
+- ☢️ **[UUID detection](https://sq.io/docs/detect#uuid-detection)** ([#1488]). `sq` recognizes
+  UUIDs in CSV, TSV, JSON and Excel, stores them in lowercase and creates native UUID columns on
+  Postgres, SQL Server, DuckDB and ClickHouse.
+  - Check scripts for `kind: uuid` where they expected `text` or `unknown`. Copying invalid UUIDs
+    from SQLite or rqlite to a native UUID column can fail.
 - **[Color themes](https://sq.io/docs/config/themes)** ([#2129]). Preview nine built-in themes with
   [`sq config theme browse`](https://sq.io/docs/cmd/config-theme-browse) or write your own in YAML.
   Themes adapt to light and dark terminals. Use `--theme` for a single command.
@@ -48,19 +58,48 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`sq skill install`](https://sq.io/docs/cmd/skill-install) offline to install the skill matching
   your binary. [`sq skill status`](https://sq.io/docs/cmd/skill-status) checks installed copies. If
   you used `gh skill install`, reinstall to pick up the new path.
-- **[UUID detection](https://sq.io/docs/detect#uuid-detection)** ([#1488]). `sq` recognizes UUIDs in
-  CSV, TSV, JSON and Excel, stores them in lowercase and creates native UUID columns on Postgres,
-  SQL Server, DuckDB and ClickHouse.
-  - ☢️ Check scripts for `kind: uuid` where they expected `text` or `unknown`. Copying invalid UUIDs
-    from SQLite or rqlite to a native UUID column can fail.
 - **[JSON Schemas](https://sq.io/docs/jsonschema)** ([#2156]). Preview config and theme output with
   `--jsonschema`. Use [`sq jsonschema theme`](https://sq.io/docs/cmd/jsonschema-theme) to validate
   YAML themes in your editor.
 - **ClickHouse table layout** ([#1645]). `sq inspect` reports sorting and partition keys under
   [`layout`](https://sq.io/docs/inspect#layout) in JSON and YAML.
+- **Release verification** ([#2031]). GitHub releases include a Sigstore signature for
+  `checksums.txt` and build provenance attestations for the listed archives and packages.
 
 ### Changed
 
+- ☢️ **[SLQ pipeline order](https://sq.io/docs/query#segment-order)** ([#1606]). `unique` and row
+  ranges now run before later steps. On Sakila, `.actor | .first_name | unique | count` counts 128
+  distinct names instead of 200 actors.
+  - Before a range or `unique`, join any other sources and select the columns you'll need later.
+    Qualify columns in joins after a subquery. Subqueries can [slow down large queries][#1977].
+  - As [work on SLQ translation][#1622] continues, the SQL that `sq` generates for the same query
+    may change again in future releases.
+- ☢️ **[Joins](https://sq.io/docs/query#cross-source-joins) and schemas** ([#1707], [#1946]).
+  Unqualified tables in a join use the leftmost table's source. Name other sources explicitly,
+  including `@stdin.data` for piped data.
+  - [`--src.schema`](https://sq.io/docs/source#source-override) applies to the source the query
+    reads and rejects ambiguous overrides. Use `catalog.schema` without spaces. DuckDB also sets the
+    current schema for native SQL.
+  - 🫡: [@dirtyvanity](https://github.com/dirtyvanity),
+    [@JuanMCanchala](https://github.com/JuanMCanchala),
+    [@arturbordignon](https://github.com/arturbordignon)
+- ☢️ **SLQ syntax** ([#1531], [#1584]). `sq` rejects extra tokens and second statements. Omit spaces
+  around dots and alias colons and before sort suffixes, as in `.actor.first_name:name` and
+  `order_by(.actor_id-)`.
+  - SLQ accepts `-sum(.amount)`, `3e4` and trailing `#` comments after whitespace.
+    [`count(*)`](https://sq.io/docs/query#count) is the only built-in that accepts `*`.
+- ☢️ **File ingestion** ([#2137], [#2059]). After upgrading, `sq` re-ingests cached files on first
+  use, reusing cached downloads. CSV, TSV, JSON, JSONL and JSONA imports can store numeric columns
+  as text to [preserve precision](https://sq.io/docs/detect#number-precision). In a text column,
+  `10` sorts before `2`.
+  - CSV, TSV and Excel now share a [header detection rule](https://sq.io/docs/detect#header-row).
+    Override it with `--ingest.header`. JSON and JSONL convert dates, times and booleans.
+    [JSONA](https://sq.io/docs/drivers/json#json-array) keeps nested arrays and objects as compact
+    JSON text.
+  - 🫡: [@lee3Q](https://github.com/lee3Q), [@emreocell](https://github.com/emreocell),
+    [@JuanMCanchala](https://github.com/JuanMCanchala), [@stan270](https://github.com/stan270),
+    [@SMAbbasHussain](https://github.com/SMAbbasHussain)
 - ☢️ **`sq inspect` [column metadata](https://sq.io/docs/inspect/table#column)** ([#1884], [#1936]).
   `base_type` gives the bare type, `column_type` the full declaration and `default_value` the SQL
   default. Column `position` starts at 1 across drivers.
@@ -76,35 +115,6 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   - [`sq diff --data`](https://sq.io/docs/diff#row-matching) matches rows by key when both primary
     keys have the same column names and consist of non-nullable integers. An inserted row then
     appears as one addition. Otherwise, `sq` compares by position.
-- ☢️ **[SLQ pipeline order](https://sq.io/docs/query#segment-order)** ([#1606]). `unique` and row
-  ranges now run before later steps. On Sakila, `.actor | .first_name | unique | count` counts 128
-  distinct names instead of 200 actors.
-  - Before a range or `unique`, join any other sources and select the columns you'll need later.
-    Qualify columns in joins after a subquery. Subqueries can [slow down large queries][#1977].
-- ☢️ **SLQ syntax** ([#1531], [#1584]). `sq` rejects extra tokens and second statements. Omit spaces
-  around dots and alias colons and before sort suffixes, as in `.actor.first_name:name` and
-  `order_by(.actor_id-)`.
-  - SLQ accepts `-sum(.amount)`, `3e4` and trailing `#` comments after whitespace.
-    [`count(*)`](https://sq.io/docs/query#count) is the only built-in that accepts `*`.
-- ☢️ **[Joins](https://sq.io/docs/query#cross-source-joins) and schemas** ([#1707], [#1946]).
-  Unqualified tables in a join use the leftmost table's source. Name other sources explicitly,
-  including `@stdin.data` for piped data.
-  - [`--src.schema`](https://sq.io/docs/source#source-override) applies to the source the query
-    reads and rejects ambiguous overrides. Use `catalog.schema` without spaces. DuckDB also sets the
-    current schema for native SQL.
-  - 🫡: [@dirtyvanity](https://github.com/dirtyvanity),
-    [@JuanMCanchala](https://github.com/JuanMCanchala),
-    [@arturbordignon](https://github.com/arturbordignon)
-- ☢️ **File ingestion** ([#2137], [#2059]). After upgrading, `sq` re-ingests cached files on first
-  use, reusing cached downloads. CSV, TSV, JSON, JSONL and JSONA imports can store numeric columns
-  as text to [preserve precision](https://sq.io/docs/detect#number-precision).
-  - CSV, TSV and Excel now share a [header detection rule](https://sq.io/docs/detect#header-row).
-    Override it with `--ingest.header`. JSON and JSONL convert dates, times and booleans.
-    [JSONA](https://sq.io/docs/drivers/json#json-array) keeps nested arrays and objects as compact
-    JSON text.
-  - 🫡: [@lee3Q](https://github.com/lee3Q), [@emreocell](https://github.com/emreocell),
-    [@JuanMCanchala](https://github.com/JuanMCanchala), [@stan270](https://github.com/stan270),
-    [@SMAbbasHussain](https://github.com/SMAbbasHussain)
 - ☢️ **Document sources and inserts** ([#2038], [#2046]). Documents are read-only. `sq sql` accepts
   one read query. Both query commands reject documents as
   [`--insert`](https://sq.io/docs/output#insert) destinations. SLQ option flags apply only to
@@ -118,9 +128,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`sq config get`](https://sq.io/docs/cmd/config-get) and
   [`sq config ls`](https://sq.io/docs/cmd/config-ls) include inherited values. Filter verbose JSON
   or YAML by `is_set: true` for overrides. An empty `sq config ls` now prints `{}` in these formats.
-- ☢️ **Source options** ([#2146], [#2155]). `sq add`, `sq config set --src` and
-  [`sq config edit`](https://sq.io/docs/cmd/config-edit) reject options for other drivers. Remove an
-  old setting with `sq config set --src @handle KEY -D`.
+- ☢️ **Source options** ([#2146], [#2155]). [`sq add`](https://sq.io/docs/cmd/add),
+  `sq config set --src` and [`sq config edit`](https://sq.io/docs/cmd/config-edit) reject options
+  for other drivers. Remove an old setting with `sq config set --src @handle KEY -D`.
 - ☢️ **Command names and output** ([#2120], [#1980]). Replace `sq config keyring list` with
   [`sq config keyring ls`](https://sq.io/docs/cmd/config-keyring-ls). Use
   [`sq driver ls --verbose`](https://sq.io/docs/cmd/driver-ls) for the full table.
@@ -129,6 +139,8 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 - ☢️ **Config, cache and SQLite files** ([#1688], [#1609]). Keep the config and ingest cache on a
   filesystem with OS file locking. Read-only commands now fail on missing SQLite databases. Create
   the file first with `sq add`.
+- **Cancellation** ([#1830]). On SIGTERM, `sq` now removes temporary files and exits with status 1,
+  like Ctrl-C. (🫡: [@jmichelsen](https://github.com/jmichelsen))
 - ☢️ **[Docker images](https://sq.io/docs/install#docker)** ([#1987]). `:latest` and version tags
   now pull the slim image. Switch to `:full` or `:v0.58.0-full` for Vim and database clients such as
   `psql`. Per-architecture tags are gone. The MariaDB client requires TLS and verifies certificates
@@ -137,11 +149,13 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   unavailable and `upper()`, `lower()` and `LIKE` handle ASCII case only.
 - **[Scoop](https://sq.io/docs/install#windows)** ([#1933]). To migrate from the deprecated
   `neilotoole/sq` bucket, run `scoop uninstall sq`, `scoop bucket rm sq`, then `scoop install sq`.
-- **Cancellation** ([#1830]). On SIGTERM, `sq` now removes temporary files and exits with status 1,
-  like Ctrl-C. (🫡: [@jmichelsen](https://github.com/jmichelsen))
 
 ### Fixed
 
+- **Credentials** ([#1740], [#1951], [#1889]). Fixed password and token leaks in `sq add`,
+  [`sq ls`](https://sq.io/docs/cmd/ls), `sq diff --overview`, connection errors and
+  [logs](https://sq.io/docs/config#logging). `SQ_LOG_LEVEL` now takes effect. (🫡:
+  [@iefken](https://github.com/iefken))
 - **SLQ** ([#1647], [#1685], [#1912]). Fixed `null` comparisons, operator precedence and quoting of
   strings and [`--arg`](https://sq.io/docs/query#predefined-variables) values. Restored
   `count_unique`. (🫡: [@aloneangel45](https://github.com/aloneangel45))
@@ -157,6 +171,18 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 - **Database rows** ([#1669], [#1696]). Fixed DuckDB hangs inserting `NULL`, incorrect affected-row
   counts on rqlite and crashes reading ClickHouse arrays. (🫡:
   [@AmmarBasha2011](https://github.com/AmmarBasha2011))
+- **Output** ([#1937], [#2105], [#1700]). JSON, JSONA and JSONL now write floating-point `NaN`,
+  `+Inf` and `-Inf` as `null`. Fixed multiline YAML strings and Markdown escaping. Markdown and HTML
+  show `NULL` as an empty cell.
+  - 🫡: [@pfalor](https://github.com/pfalor), [@iefken](https://github.com/iefken),
+    [@dmitriybabichev](https://github.com/dmitriybabichev),
+    [@hackandtoss](https://github.com/hackandtoss),
+    [@arturbordignon](https://github.com/arturbordignon)
+- **Remote files** ([#2079], [#2086]). Fixed hangs and duplicate downloads.
+  `Cache-Control: no-store` responses work with default settings. Library callers can retry
+  truncated downloads in the same process.
+  - 🫡: [@khoipn21](https://github.com/khoipn21), [@jaden2dev](https://github.com/jaden2dev),
+    [@hackandtoss](https://github.com/hackandtoss)
 - **Piped input** ([#1927], [#1947]). `sq sql --readonly` no longer checks an unused active source.
   [`--ingest.driver`](https://sq.io/docs/inspect#inspect-source) now works with `sq inspect` and
   accepts only document drivers, `sqlite3` and `duckdb`.
@@ -168,34 +194,14 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`sq mv`](https://sq.io/docs/cmd/mv).
   - 🫡: [@tonycoder-hub](https://github.com/tonycoder-hub),
     [@MentalOfCrow](https://github.com/MentalOfCrow)
-- **Remote files** ([#2079], [#2086]). Fixed hangs and duplicate downloads.
-  `Cache-Control: no-store` responses work with default settings. Library callers can retry
-  truncated downloads in the same process.
-  - 🫡: [@khoipn21](https://github.com/khoipn21), [@jaden2dev](https://github.com/jaden2dev),
-    [@hackandtoss](https://github.com/hackandtoss)
 - **Configuration** ([#2104], [#2121], [#2164]). TSV sources keep their CSV options. The editor no
   longer saves blank catalogs or schemas. Integer options reject fractions and out-of-range values.
+  Pressing Ctrl-C to quit the editor no longer cancels `sq` ([#2171]).
 - **Arguments and completion** ([#1883], [#1839]). [`sq` and `sq slq`](https://sq.io/docs/cmd/sq)
   accept the same `--arg` forms. Fixed grouped flags and shell completion after global flags and on
   Windows.
   - 🫡: [@Jelly-RayTian](https://github.com/Jelly-RayTian),
     [@KoustavaRamesha](https://github.com/KoustavaRamesha)
-- **Output** ([#1937], [#2105], [#1700]). JSON, JSONA and JSONL now write floating-point `NaN`,
-  `+Inf` and `-Inf` as `null`. Fixed multiline YAML strings and Markdown escaping. Markdown and HTML
-  show `NULL` as an empty cell.
-  - 🫡: [@pfalor](https://github.com/pfalor), [@iefken](https://github.com/iefken),
-    [@dmitriybabichev](https://github.com/dmitriybabichev),
-    [@hackandtoss](https://github.com/hackandtoss),
-    [@arturbordignon](https://github.com/arturbordignon)
-
-### Security
-
-- **Credentials** ([#1740], [#1951], [#1889]). Fixed password and token leaks in `sq add`,
-  [`sq ls`](https://sq.io/docs/cmd/ls), `sq diff --overview`, connection errors and
-  [logs](https://sq.io/docs/config#logging). `SQ_LOG_LEVEL` now takes effect. (🫡:
-  [@iefken](https://github.com/iefken))
-- **Release verification** ([#2031]). GitHub releases include a Sigstore signature for
-  `checksums.txt` and build provenance attestations for the listed archives and packages.
 - **Go dependencies** ([#1995]). Release binaries include security fixes from `golang.org/x/net`
   v0.64.0.
 
@@ -2145,6 +2151,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2160]: https://github.com/neilotoole/sq/pull/2160
 [#2164]: https://github.com/neilotoole/sq/pull/2164
 [#2166]: https://github.com/neilotoole/sq/pull/2166
+[#2171]: https://github.com/neilotoole/sq/pull/2171
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
