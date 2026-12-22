@@ -113,8 +113,9 @@ Note:
   $ sq add ./actor.tsv
   ```
 
-- The `tsv` driver honors `--driver.csv.delim` and
-  [`--driver.csv.empty-as-null`](/docs/config/#drivercsvempty-as-null), and `sq add` saves them
+- The `tsv` driver honors `--driver.csv.delim`,
+  [`--driver.csv.empty-as-null`](/docs/config/#drivercsvempty-as-null) and
+  [`--driver.csv.text-columns`](/docs/config/#drivercsvtext-columns), and `sq add` saves them
   with a TSV source. For a TSV source, the delimiter defaults to `tab`, not `comma`.
 - A `driver.csv.delim` value set in the base config, with `sq config set driver.csv.delim`,
   applies to TSV sources as well as CSV sources. To change the delimiter for CSV files only,
@@ -204,3 +205,8 @@ several columns, separate them with commas. To set the option on a source you've
 ```shell
 sq config set --src @inventory driver.csv.text-columns ExternalID
 ```
+
+A name must match a column name exactly, after `ingest.column.rename`, and can't contain a
+comma. Naming a column that isn't in the file is an error. So set the option on the source it
+applies to, as above, rather than in the base config or as a flag on a query that reads other
+CSV sources, which have different columns.
