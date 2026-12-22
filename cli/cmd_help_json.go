@@ -149,6 +149,16 @@ func (reg commandRegistry) inventory(target *cobra.Command) (helpInventory, erro
 	return result, err
 }
 
+// queryCommand supplies the flags accepted by bare queries in both help views.
+func queryCommand(root *cobra.Command) *cobra.Command {
+	for _, child := range root.Commands() {
+		if child.Name() == "slq" {
+			return child
+		}
+	}
+	return root
+}
+
 func (reg commandRegistry) commandHelp(cmd *cobra.Command, opts *options.Registry) (helpCommand, error) {
 	key := commandKey(cmd)
 	info := helpCommand{
@@ -166,12 +176,7 @@ func (reg commandRegistry) commandHelp(cmd *cobra.Command, opts *options.Registr
 		// Bare queries are dispatched to slq before flag parsing.
 		info.Path = []string{}
 		info.Runnable = true
-		for _, child := range cmd.Commands() {
-			if child.Name() == "slq" {
-				flagsFrom = child
-				break
-			}
-		}
+		flagsFrom = queryCommand(cmd)
 	}
 	info.Flags = commandFlags(flagsFrom, opts)
 	hasDocs := info.Runnable || key == "config keyring" || key == "config theme" || key == "completion"

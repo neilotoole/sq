@@ -134,7 +134,7 @@
           "type": "boolean"
         },
         "ingest.sample-size": {
-          "description": "Ingest data sample size for type detection",
+          "description": "Initial sample size for document ingest",
           "type": "integer"
         },
         "retry.max-interval": {

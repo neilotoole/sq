@@ -347,6 +347,12 @@ func isOtherDriverOpt(typ drivertype.Type, opt options.Opt) bool {
 	return strings.HasPrefix(opt.Key(), "driver.") && !opt.HasTag(string(typ))
 }
 
+// errBaseOnlyOpt returns the error for setting opt, a base-only option (one
+// without options.TagSource), on a source.
+func errBaseOnlyOpt(opt options.Opt) error {
+	return errz.Errorf("config option {%s} does not apply to source config", opt.Key())
+}
+
 // errOtherDriverOpt returns the error for setting opt, an option of another
 // driver (see isOtherDriverOpt), on the source with the given handle and
 // driver type.

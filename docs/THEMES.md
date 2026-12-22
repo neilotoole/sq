@@ -143,8 +143,8 @@ The base elements apply to all output:
 | `update-available`, `enabled`, `disabled`               | Status                                                        |
 
 In `sq help` and `--help` output, `header` styles section headings and `name` styles command
-and flag names. `muted` styles example comments, shell prompts and flag types, including
-`[=true|false]`. `hint` styles flag defaults.
+and flag names. `muted` styles example comments, shell prompts and flag value placeholders
+such as `FILE`. In the full reference, `hint` styles flag defaults.
 
 ### Data kinds
 

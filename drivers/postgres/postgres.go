@@ -107,6 +107,8 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		// Unconstrained DECIMAL limits from https://www.postgresql.org/docs/current/datatype-numeric.html.
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 131072, FractionalDigits: 16383},
 		Type:           drivertype.Pg,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,

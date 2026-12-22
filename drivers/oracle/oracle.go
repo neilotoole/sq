@@ -99,6 +99,13 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		// go-ora binds float64 as NUMBER, whose exponent can wrap before
+		// Oracle gets a chance to convert the value to BINARY_DOUBLE.
+		// Bind without a decimal point so NLS_NUMERIC_CHARACTERS cannot
+		// change how the session parses either numeric type.
+		IngestDecimal: kind.DecimalRange{
+			IntegerDigits: 126, FractionalDigits: 130, SignificantDigits: 38, BindAsExponent: true,
+		},
 		Type:           drivertype.Oracle,
 		Placeholders:   placeholders,
 		Enquote:        enquoteOracle,

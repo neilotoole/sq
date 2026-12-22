@@ -109,6 +109,14 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 			stmtCache:  map[string]map[string]*driver.StmtExecer{},
 		}
 
+		if !destGrip.SQLDriver().Dialect().CanWidenIngest {
+			open, closeReaders, err := d.files.TwoPassReader(ctx, src)
+			if err != nil {
+				return err
+			}
+			defer closeReaders()
+			job.newRdrFn = open
+		}
 		return d.ingestFn(ctx, job)
 	}
 

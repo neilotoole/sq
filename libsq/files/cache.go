@@ -444,9 +444,10 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     and #2078), and the TSV delimiter fix of PR #2104 (a null
 //     driver.csv.delim reads as tab, not comma), which merged before v3
 //     was released.
+//   - v4 stores numbers that would lose digits as text (#1517).
 const (
-	cacheDBName        = "cache.v3.sqlite.db"
-	cacheChecksumsName = "checksums.v3.txt"
+	cacheDBName        = "cache.v4.sqlite.db"
+	cacheChecksumsName = "checksums.v4.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned

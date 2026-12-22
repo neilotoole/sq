@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -13,31 +14,47 @@ import (
 	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
-// captureHelp lets Cobra and pflag finish aligning the text before we add
-// color. The caller writes it after execution so theme and write errors can
-// be returned even though Cobra's help callback has no error result.
-func captureHelp(root *cobra.Command, ru *run.Run) *strings.Builder {
-	var text strings.Builder
-	plain := root.HelpFunc()
-	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		// Use the parsed argument so a trailing --theme value can't
-		// be mistaken for the option name.
-		if ru.OptionsRegistry != nil && cmd.Flags().NArg() == 1 && commandKey(cmd) == "config set" {
-			if opt := ru.OptionsRegistry.Get(cmd.Flags().Arg(0)); opt != nil {
-				text.WriteString(helpConfigSet(opt))
-				return
-			}
-		}
-
-		out := cmd.OutOrStdout()
-		cmd.SetOut(&text)
-		defer cmd.SetOut(out)
-		plain(cmd, args)
-	})
-	return &text
+// Cobra reports the target to the help callback. The invoking command
+// (which owns --all and --theme) is available when execution returns.
+type capturedHelp struct {
+	target *cobra.Command
 }
 
-func writeTextHelp(cmd *cobra.Command, ru *run.Run, text string) error {
+func captureHelp(root *cobra.Command) *capturedHelp {
+	h := &capturedHelp{}
+	root.SetHelpFunc(func(cmd *cobra.Command, _ []string) {
+		h.target = cmd
+	})
+	return h
+}
+
+func (h *capturedHelp) render(cmd *cobra.Command, ru *run.Run) string {
+	// Only the help command selects a view. In particular, --all on diff
+	// or config keyring migrate has a different meaning.
+	var topic string
+	var full bool
+	if cmd.Name() == "help" && !cmdFlagIsSetTrue(cmd, flag.Help) {
+		_, topic = splitHelpTopic(cmd.Flags().Args())
+		full = cmdFlagIsSetTrue(cmd, flag.HelpAll)
+	}
+
+	target := h.target
+	if !target.HasParent() {
+		return rootHelp(target, topic, full)
+	}
+	if ru.OptionsRegistry != nil && commandKey(target) == "config set" && target.Flags().NArg() == 1 {
+		if opt := ru.OptionsRegistry.Get(target.Flags().Arg(0)); opt != nil {
+			return helpConfigSet(opt)
+		}
+	}
+	return subcommandHelp(target, topic, full)
+}
+
+func (h *capturedHelp) write(cmd *cobra.Command, ru *run.Run) error {
+	if h.target == nil {
+		return nil
+	}
+	text := h.render(cmd, ru)
 	out := ru.Stdout
 	if out == nil {
 		out = cmd.OutOrStdout()
@@ -89,7 +106,7 @@ func resolveHelpTheme(cmd *cobra.Command, ru *run.Run) error {
 	return resolveTheme(cmd.Context(), ru, options.Merge(ru.Config.Options, flags), false)
 }
 
-// colorHelp styles only the recognizable parts of Cobra's text. Leave the
+// colorHelp styles the rendered text after column alignment. Leave the
 // command definitions plain for completion, man pages and JSON help.
 func colorHelp(text string, pr *output.Printing) string {
 	var out strings.Builder
@@ -99,11 +116,16 @@ func colorHelp(text string, pr *output.Printing) string {
 		line, newline := strings.CutSuffix(chunk, "\n")
 		switch line {
 		case "Usage:", "Aliases:", "Examples:", "Available Commands:", "Additional Commands:",
-			"Flags:", "Global Flags:", "Additional help topics:":
+			"Flags:", "Global Flags:", "Additional help topics:", "Commands:", "More help:":
 			section = line
 			line = pr.Header.Sprint(line)
 		default:
-			line = colorHelpLine(line, section, pr)
+			if strings.HasSuffix(line, " flags:") && !strings.HasPrefix(line, " ") {
+				section = "Flags:"
+				line = pr.Header.Sprint(line)
+			} else {
+				line = colorHelpLine(line, section, pr)
+			}
 		}
 		out.WriteString(line)
 		if newline {
@@ -125,6 +147,16 @@ func colorHelpLine(line, section string, pr *output.Printing) string {
 		return "  " + pr.Muted.Sprint("$") + " " + example
 	}
 	switch section {
+	case "Commands:":
+		if row, ok := strings.CutPrefix(line, "  "); ok {
+			label, names, _ := strings.Cut(row, " ")
+			return "  " + label + " " + pr.Name.Sprint(names)
+		}
+	case "More help:":
+		if row, ok := strings.CutPrefix(line, "  "); ok {
+			name, desc, _ := strings.Cut(row, "  ")
+			return "  " + pr.Name.Sprint(name) + "  " + desc
+		}
 	case "Usage:":
 		if strings.HasPrefix(line, "  sq ") {
 			return "  " + pr.Name.Sprint("sq") + line[4:]
@@ -139,6 +171,9 @@ func colorHelpLine(line, section string, pr *output.Printing) string {
 			return "  " + pr.Name.Sprint(names)
 		}
 	case "Flags:", "Global Flags:":
+		if hint := strings.TrimLeft(line, " "); strings.HasPrefix(hint, "(default ") {
+			return strings.TrimSuffix(line, hint) + pr.Hint.Sprint(hint)
+		}
 		if m := helpFlagLine.FindStringSubmatch(line); m != nil {
 			return m[1] + pr.Name.Sprint(m[2]) + m[3] + pr.Name.Sprint(m[4]) +
 				pr.Muted.Sprint(m[5]) + m[6] + pr.Hint.Sprint(m[7])
@@ -147,6 +182,7 @@ func colorHelpLine(line, section string, pr *output.Printing) string {
 	return line
 }
 
-// pflag prints an optional shorthand, the long name, a type or boolean
-// annotation, padding and description, and an optional default.
-var helpFlagLine = regexp.MustCompile(`^( +)(?:(-\S)(, ))?(--[\w.-]+)(\[=[^\]]+\]| \S+)?(  +.*?)( \(default .*\))?$`)
+// Match the shorthand, long name, value placeholder, description and default.
+var helpFlagLine = regexp.MustCompile(
+	`^( +)(?:(-\S)(, ))?(--[\w.-]+)( NAME VALUE| \S+)?(  +.*?)( \(default .*\))?$`,
+)

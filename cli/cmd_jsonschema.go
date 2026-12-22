@@ -37,8 +37,9 @@ func newJSONSchemaThemeCmd(reg commandRegistry) *cobra.Command {
 		Use:   "theme",
 		Short: "Print the JSON Schema for color theme files",
 		Long: `Print the schema for YAML color theme files. Save it in the configuration
-directory, one level above themes/. To get editor suggestions, use this
-first line in your theme file.
+directory, one level above themes/.
+
+For editor suggestions, put this line at the top of your theme file.
   # yaml-language-server: $schema=../theme.schema.json`,
 		Example: `  $ sq jsonschema theme -M > theme.schema.json`,
 	}

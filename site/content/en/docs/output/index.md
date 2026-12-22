@@ -40,7 +40,7 @@ Available formats:
 
 Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
 (e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
-Use `sq help COMMAND` to see which formats it supports.
+Use `sq help COMMAND flags` to see all supported formats, for example `sq help sql flags`.
 
 ## Modifiers
 

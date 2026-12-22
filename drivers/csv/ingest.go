@@ -73,7 +73,19 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 	log := lg.FromContext(ctx)
 	startUTC := time.Now().UTC()
 
-	rc, err := d.files.NewReader(ctx, src, true)
+	dialect := destGrip.SQLDriver().Dialect()
+	open := func(ctx context.Context) (io.ReadCloser, error) {
+		return d.files.NewReader(ctx, src, true)
+	}
+	if !dialect.CanWidenIngest {
+		twoPass, cleanup, err := d.files.TwoPassReader(ctx, src)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		open = twoPass
+	}
+	rc, err := open(ctx)
 	if err != nil {
 		return err
 	}
@@ -144,8 +156,30 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 			kinds[i] = kind.Text
 		}
 		mungers = make([]kind.MungeFunc, len(header))
-	} else if kinds, mungers, detectors, err = detectColKinds(recs); err != nil {
-		return err
+	} else {
+		var rest *csv.Reader
+		if !dialect.CanWidenIngest {
+			rest = cr
+		}
+		kinds, mungers, detectors, err = detectColKinds(ctx, recs, rest, dialect.IngestDecimal)
+		if err != nil {
+			return err
+		}
+	}
+
+	if !dialect.CanWidenIngest {
+		replay, openErr := open(ctx)
+		if openErr != nil {
+			return openErr
+		}
+		defer replay.Close()
+		cr = newCSVReader(replay, delim)
+		if headerPresent {
+			if _, err = cr.Read(); err != nil {
+				return errz.Err(err)
+			}
+		}
+		recs = nil
 	}
 
 	// And now we need to create the dest table in scratchDB

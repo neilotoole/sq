@@ -51,7 +51,7 @@ credentials.`,
   psql -d 'postgres://alice:abc123@db.acme.com:5432/sales' -f query.sql
 
   # Execute against an alternative catalog or schema
-  $ sq db exec @sakila_pg --schema inventory.public -f query.sql`,
+  $ sq db exec @sakila_pg --src.schema inventory.public -f query.sql`,
 	}
 
 	cmdMarkPlainStdout(cmd)
