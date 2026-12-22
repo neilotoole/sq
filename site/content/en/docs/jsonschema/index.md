@@ -23,8 +23,8 @@ You don't need schemas to query data or read results in your terminal. They help
 - **Write a color theme.** [Get suggestions](#theme-files) in your editor as you type.
 
 {{< alert icon="👉" >}}
-Schemas cover commands such as [`sq inspect`](/docs/cmd/inspect) and [`sq ls`](/docs/cmd/ls).
-Query results don't have one, because their fields are the columns you select.
+Schemas currently cover commands such as [`sq inspect`](/docs/cmd/inspect) and
+[`sq ls`](/docs/cmd/ls), but not query results.
 {{< /alert >}}
 
 ## How a schema helps
