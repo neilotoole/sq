@@ -210,8 +210,9 @@ func TestFlagActiveSchema_Stdin(t *testing.T) {
 
 // TestIngestDriver_ClientServerDriverRejected verifies that --ingest.driver
 // rejects a driver that can't read piped input, with an error that names the
-// flag, in each command that takes it. Previously the input failed as
-// "cannot parse `@stdin`: failed to parse as keyword/value". See #1709.
+// flag, in each command that takes it. Previously the input failed with an
+// unrelated driver error, such as "invalid PostgreSQL connection string". See
+// #1709.
 func TestIngestDriver_ClientServerDriverRejected(t *testing.T) {
 	t.Parallel()
 
@@ -233,10 +234,7 @@ func TestIngestDriver_ClientServerDriverRejected(t *testing.T) {
 			tr.Run.Stdin = f
 			err = tr.Exec(args...)
 			require.Error(t, err)
-			require.Equal(t,
-				"--ingest.driver: driver {postgres} can't read piped input: "+
-					"use a document driver such as csv or json, or sqlite3 or duckdb",
-				err.Error())
+			require.Equal(t, "--ingest.driver: driver {postgres} can't read piped input", err.Error())
 		})
 	}
 }

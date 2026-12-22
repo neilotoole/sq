@@ -590,20 +590,12 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 	return modified, nil
 }
 
-// checkStdinSource checks if there's stdin data (on pipe/redirect). If there
-// is, that pipe is inspected, and if it has recognizable input, a new source
-// instance with handle @stdin is constructed and returned. If stdin is neither
-// a pipe nor a redirect of a non-empty file (see stdinHasInput), then
-// (nil,nil) is returned. An empty pipe is read, and fails type detection.
-//
-// There's special handling for a SQLite db on stdin: the input is copied to
-// a temp file, and a Source returned with handle @stdin, but with the location
-// set to the temp file path.
 // readsStdin reports whether the driver of type typ can read piped input:
 // a document driver, which ingests it, or SQLite or DuckDB, whose database
 // file checkStdinSource copies to a temp file. A client/server driver reads
 // from a server, not from stdin: with --ingest.driver postgres, piped input
-// failed as "cannot parse `@stdin`: failed to parse as keyword/value" (#1709).
+// failed with an unrelated driver error, such as "invalid PostgreSQL
+// connection string" (#1709).
 func readsStdin(reg *driver.Registry, typ drivertype.Type) bool {
 	if typ == drivertype.SQLite || typ == drivertype.DuckDB {
 		return true
@@ -615,6 +607,15 @@ func readsStdin(reg *driver.Registry, typ drivertype.Type) bool {
 	return !drvr.DriverMetadata().IsSQL
 }
 
+// checkStdinSource checks if there's stdin data (on pipe/redirect). If there
+// is, that pipe is inspected, and if it has recognizable input, a new source
+// instance with handle @stdin is constructed and returned. If stdin is neither
+// a pipe nor a redirect of a non-empty file (see stdinHasInput), then
+// (nil,nil) is returned. An empty pipe is read, and fails type detection.
+//
+// There's special handling for a SQLite db on stdin: the input is copied to
+// a temp file, and a Source returned with handle @stdin, but with the location
+// set to the temp file path.
 func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) {
 	f := ru.Stdin
 	fi, err := f.Stat()
@@ -644,10 +645,7 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 			return nil, errz.Errorf("unknown driver type: %s", typ)
 		}
 		if !readsStdin(ru.DriverRegistry, typ) {
-			return nil, errz.Errorf(
-				"--%s: driver {%s} can't read piped input: use a document driver such as csv or json, or %s or %s",
-				flag.IngestDriver, typ, drivertype.SQLite, drivertype.DuckDB,
-			)
+			return nil, errz.Errorf("--%s: driver {%s} can't read piped input", flag.IngestDriver, typ)
 		}
 	}
 
