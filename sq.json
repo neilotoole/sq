@@ -1,12 +1,12 @@
 {
-    "version": "0.58.1",
+    "version": "0.58.2",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/neilotoole/sq/releases/download/v0.58.1/sq-0.58.1-windows-amd64.zip",
+            "url": "https://github.com/neilotoole/sq/releases/download/v0.58.2/sq-0.58.2-windows-amd64.zip",
             "bin": [
                 "sq.exe"
             ],
-            "hash": "f7ec322a89f8c74d5bce9b69849a1f8c34758194f635913b11874d33e367150e"
+            "hash": "b9a0095b33831af524664d216091cdf4d4479424bfc3cefae478eb47ca367d82"
         }
     },
     "homepage": "https://sq.io",
