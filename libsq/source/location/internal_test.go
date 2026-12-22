@@ -649,8 +649,8 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			want: "postgres://u:${env:P}@h/db?" + decodedTailPairs,
 		},
 		{
-			// Escaping ")" as "%29" supplies the digits that complete the
-			// sentinel.
+			// The userinfo is kept as typed, so ")" isn't escaped as "%29",
+			// which would supply the digits that complete the sentinel.
 			name: "classify_databricks_escaped_byte_before_digits",
 			got: func(t *testing.T) string {
 				t.Helper()
@@ -660,7 +660,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 				require.NoError(t, err)
 				return loc
 			},
-			want: "databricks://token:p%29999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+			want: "databricks://token:p)999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
 		},
 	}
 
@@ -775,11 +775,11 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 			want: "databricks://token:50%25${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?schema=default",
 		},
 		{
-			// Escaping ")" as "%29" forms a sentinel's tail, but not a whole
-			// sentinel, so restoring succeeds.
+			// The userinfo is kept as typed, so ")" isn't escaped as "%29",
+			// which would form a sentinel's tail.
 			name: "classify_databricks_escaped_byte_forms_tail",
 			got:  classify("databricks://token:p)900000000009999@" + ws + "/sql/1.0/warehouses/${env:WH}"),
-			want: "databricks://token:p%29900000000009999@" + ws + ":443/sql/1.0/warehouses/${env:WH}",
+			want: "databricks://token:p)900000000009999@" + ws + ":443/sql/1.0/warehouses/${env:WH}",
 		},
 		{
 			name: "redact_escaped_byte_forms_tail",
@@ -844,10 +844,11 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		require.EqualError(t, err, "databricks: invalid location", in)
 	}
 
-	// A complete escape before a placeholder in the host leaves the host and
-	// port placeholders intact, and a partial escape in the schema is literal.
+	// A complete escape before a placeholder in the host is kept as typed,
+	// with the host and port placeholders intact, and a partial escape in the
+	// schema is literal.
 	for in, want := range map[string]string{
-		"jdbc:databricks://h%C3%A9${env:X}:${env:P}" + props: "databricks://token:p@h\u00e9${env:X}:${env:P}" +
+		"jdbc:databricks://h%C3%A9${env:X}:${env:P}" + props: "databricks://token:p@h%C3%A9${env:X}:${env:P}" +
 			"/sql/1.0/warehouses/abc",
 		"jdbc:spark://" + ws + ":443/a%${env:S}" + props: "databricks://token:p@" + ws +
 			":443/sql/1.0/warehouses/abc?schema=a%25${env:S}",
