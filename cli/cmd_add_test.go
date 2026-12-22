@@ -3,6 +3,7 @@ package cli_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -927,6 +928,29 @@ func TestCmdAdd_Placeholder_StoreRejected(t *testing.T) {
 	}
 }
 
+func TestPasswordPromptStderr(t *testing.T) {
+	gokeyring.MockInit()
+	require.NoError(t, gokeyring.Set("sq", "existing", "test"))
+	for _, args := range [][]string{
+		{"add", "postgres://alice@localhost/db", "--skip-verify", "-j"},
+		{"config", "keyring", "create", "new"},
+		{"config", "keyring", "update", "existing"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			// The null device is a character device, so it exercises the
+			// prompt but fails the terminal read without blocking.
+			in, err := os.Open(os.DevNull)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, in.Close()) })
+			tr.Run.Stdin = in
+			require.Error(t, tr.Exec(append(args, "-p", "-M")...))
+			require.Empty(t, tr.Out.String())
+			require.True(t, strings.HasPrefix(tr.ErrOut.String(), "Password: [ENTER] \n"), tr.ErrOut.String())
+		})
+	}
+}
+
 // TestCmdAdd_StoreKeyring_PromptsWhenNoPassword verifies that when
 // --store=keyring is set with --password, sq reads the password from
 // stdin and splices it into the URL before storing the full DSN in
@@ -942,8 +966,10 @@ func TestCmdAdd_StoreKeyring_PromptsWhenNoPassword(t *testing.T) {
 	err := tr.Exec("add",
 		"postgres://alice@localhost:5432/sakila", // no inline password
 		"--handle", handle, "--store", "keyring", "--password",
-		"--driver", "postgres", "--skip-verify")
+		"--driver", "postgres", "--skip-verify", "-jM")
 	require.NoError(t, err)
+	require.True(t, json.Valid(tr.Out.Bytes()))
+	require.Empty(t, tr.ErrOut.String())
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
@@ -1577,5 +1603,98 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 				require.Equal(t, drvr.fname, entries[0].Name())
 			})
 		}
+	}
+}
+
+// TestCmdAdd_DriverOptions verifies which driver option flags sq add saves to
+// the new source, and that querying the source honors them. A TSV source keeps
+// the CSV driver options, which the TSV driver honors; an option of another
+// driver is dropped. See #2100.
+func TestCmdAdd_DriverOptions(t *testing.T) {
+	const pipeData = "a|b\n1|2\n"
+
+	testCases := []struct {
+		name     string
+		driver   string
+		data     string // file contents; pipeData if empty
+		args     []string
+		wantOpts options.Options
+		// wantRow, when non-nil, is the single row that querying .data on
+		// the new source returns.
+		wantRow map[string]any
+	}{
+		{
+			name:     "csv_delim",
+			driver:   "csv",
+			args:     []string{"--driver.csv.delim=pipe"},
+			wantOpts: options.Options{"driver.csv.delim": "pipe"},
+			wantRow:  map[string]any{"a": float64(1), "b": float64(2)},
+		},
+		{
+			name:     "tsv_delim",
+			driver:   "tsv",
+			args:     []string{"--driver.csv.delim=pipe"},
+			wantOpts: options.Options{"driver.csv.delim": "pipe"},
+			wantRow:  map[string]any{"a": float64(1), "b": float64(2)},
+		},
+		{
+			name:     "tsv_empty_as_null_default",
+			driver:   "tsv",
+			data:     "a\tb\n1\t\n",
+			wantOpts: options.Options{},
+			wantRow:  map[string]any{"a": float64(1), "b": nil},
+		},
+		{
+			name:     "tsv_empty_as_null_false",
+			driver:   "tsv",
+			data:     "a\tb\n1\t\n",
+			args:     []string{"--driver.csv.empty-as-null=false"},
+			wantOpts: options.Options{"driver.csv.empty-as-null": false},
+			wantRow:  map[string]any{"a": float64(1), "b": ""},
+		},
+		{
+			name:     "tsv_other_driver_opt",
+			driver:   "tsv",
+			args:     []string{"--driver.databricks.ansi-mode=false"},
+			wantOpts: options.Options{},
+		},
+		{
+			name:     "csv_other_driver_opt",
+			driver:   "csv",
+			args:     []string{"--driver.databricks.ansi-mode=false"},
+			wantOpts: options.Options{},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := tc.data
+			if data == "" {
+				data = pipeData
+			}
+			fp := filepath.Join(tu.TempDir(t), "data.txt")
+			require.NoError(t, os.WriteFile(fp, []byte(data), 0o600))
+
+			tr := testrun.New(context.Background(), t, nil)
+			args := append([]string{"add", fp, "--handle=@data", "--driver=" + tc.driver}, tc.args...)
+			require.NoError(t, tr.Exec(args...))
+
+			gotSrc, err := tr.Run.Config.Collection.Get("@data")
+			require.NoError(t, err)
+			gotOpts := gotSrc.Options
+			if gotOpts == nil {
+				gotOpts = options.Options{}
+			}
+			require.Equal(t, tc.wantOpts, gotOpts)
+
+			if tc.wantRow == nil {
+				return
+			}
+
+			require.NoError(t, tr.Reset().Exec("@data.data", "--json"))
+			var results []map[string]any
+			tr.Bind(&results)
+			require.Equal(t, []map[string]any{tc.wantRow}, results)
+		})
 	}
 }

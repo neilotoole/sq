@@ -29,6 +29,10 @@
   ],
   "excludes": [
     "**/node_modules",
+    "jsonschema/*.schema.json",
+    "jsonschema/cmd/**/*.schema.json",
+    "jsonschema/schemacatalog.json",
+    "jsonschema/revisions.json",
     "**/testdata/**",
     "scratch/**",
     "**/scratch/**",

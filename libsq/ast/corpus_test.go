@@ -54,7 +54,7 @@ type corpusEntry struct {
 // TestParse_Corpus parses each query in testdata/slq_corpus.json and checks
 // that the result, success or the error message, is the one recorded there.
 // The corpus is the SLQ queries that extractCorpus finds in the repo's Go
-// test files, the markdown under site/content and skills, README.md and
+// test files, the markdown under site/content and plugins, README.md and
 // grammar/testdata, so a grammar change that alters how one of them parses
 // shows up as a diff of the golden file.
 //
@@ -282,7 +282,7 @@ var (
 //     by '+' and something other than a literal, or one ending in '|' bound
 //     to a name not in corpusNames, is skipped as the start of a query built
 //     at runtime.
-//   - In the markdown under site/content and skills, and in README.md, the
+//   - In the markdown under site/content and plugins, and in README.md, the
 //     query of an sq command, its args joined as sq does, that starts with
 //     '@', '.' or a function call.
 //
@@ -307,7 +307,7 @@ func extractCorpus(root string) ([]string, error) {
 		var (
 			isTest = strings.HasSuffix(name, "_test.go")
 			isDoc  = strings.HasSuffix(name, ".md") && (strings.HasPrefix(rel, "site/content/") ||
-				strings.HasPrefix(rel, "skills/") || rel == "README.md")
+				strings.HasPrefix(rel, "plugins/") || rel == "README.md")
 			isGrammar = strings.HasPrefix(rel, "grammar/testdata/") && strings.HasSuffix(name, ".slq")
 		)
 		if (!isTest && !isDoc && !isGrammar) || rel == corpusSelf {

@@ -1,0 +1,13 @@
+{
+  "revisions": {
+    "rev1": {
+      "introduced": "v0.57.0",
+      "archive": {
+        "name": "sq-jsonschema.tar",
+        "url": "https://github.com/neilotoole/sq/releases/download/v0.57.0/sq-jsonschema.tar",
+        "size": 150016,
+        "sha256": "59f3dcafa47f2d84f93f56708bfb6050200479f126d204594dc8e4a06933ebe7"
+      }
+    }
+  }
+}

@@ -8,12 +8,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
@@ -418,14 +418,12 @@ func TestIngest_LateValue(t *testing.T) {
 		name     string
 		vals     []string
 		wantKind kind.Kind
+		wantVals []any // If set, check the fully sampled values too.
 		// lossy holds, by sample size, the values ingested where they differ
 		// from those ingested with every row sampled. The input is read
 		// once, so values inserted before the column widened keep their
 		// conversion to the sampled kind.
 		lossy map[int][]any
-		// formats, if set, are the names of the formats to run the case
-		// for, where it doesn't apply to every format.
-		formats []string
 	}{
 		{
 			name:     "leading_zero_then_text",
@@ -434,15 +432,24 @@ func TestIngest_LateValue(t *testing.T) {
 			lossy:    map[int][]any{1: {"1", "foo"}},
 		},
 		{
+			// Widening through float on the way to decimal must not
+			// round two distinct integers to the same value (gh1486).
+			name:     "bigint_float_decimal",
+			vals:     []string{`null`, `9007199254740992`, `9007199254740993`, `1.5`, `"2"`},
+			wantKind: kind.Decimal,
+			wantVals: []any{
+				nil, decimal.NewFromInt(9007199254740992), decimal.NewFromInt(9007199254740993),
+				decimal.New(15, -1), decimal.NewFromInt(2),
+			},
+		},
+		{
 			name:     "float_bigint_text",
 			vals:     []string{`1.5`, `9007199254740993`, `"x"`},
 			wantKind: kind.Text,
-			lossy: map[int][]any{
-				1: {"1.5", "9007199254740992.0", "x"},
-				2: {"1.5", "9007199254740992.0", "x"},
-			},
 		},
 		{name: "int_then_text", vals: []string{`1`, `2`, `"abc"`}, wantKind: kind.Text},
+		{name: "int_text_digits", vals: []string{`1`, `"word"`, `"0002"`}, wantKind: kind.Text},
+		{name: "date_digits", vals: []string{`"2025-01-01"`, `"007"`, `"1e5"`}, wantKind: kind.Text},
 		{name: "null_then_int", vals: []string{`null`, `42`}, wantKind: kind.Int},
 		{
 			// The blanks, inserted while the column was text, become null
@@ -454,12 +461,18 @@ func TestIngest_LateValue(t *testing.T) {
 		{name: "date_then_text", vals: []string{`"2025-01-01"`, `"unknown"`}, wantKind: kind.Text},
 		{name: "date_other_layout", vals: []string{`"2025-01-01"`, `"2025/01/02"`}, wantKind: kind.Text},
 		{
-			// The sample is null, so the column is text: it can't widen to
-			// bool, as "yes" was inserted without conversion to "true".
 			name:     "null_then_bool",
-			vals:     []string{`null`, `null`, `"yes"`},
+			vals:     []string{`null`, `null`, `"yes"`, `"no"`},
 			wantKind: kind.Bool,
-			lossy:    map[int][]any{1: {nil, nil, "yes"}, 2: {nil, nil, "yes"}},
+		},
+		{name: "bool_then_strings", vals: []string{`true`, `"yes"`, `"no"`}, wantKind: kind.Bool},
+		{name: "bool_blank_then_strings", vals: []string{`true`, `""`, `"yes"`, `"no"`}, wantKind: kind.Bool},
+		{name: "blank_then_date", vals: []string{`""`, `"02 Jan 2025"`, `"03 Jan 2025"`}, wantKind: kind.Date},
+		{name: "blank_then_time", vals: []string{`""`, `"2:30 PM"`, `"3:45 PM"`}, wantKind: kind.Time},
+		{
+			name:     "blank_then_uuid",
+			vals:     []string{`""`, `"F47AC10B-58CC-4372-A567-0E02B2C3D479"`, `""`},
+			wantKind: kind.UUID,
 		},
 		{
 			// "Jan 12, 2025" matches both "Jan _2, 2006" and "Jan 2, 2006";
@@ -522,22 +535,10 @@ func TestIngest_LateValue(t *testing.T) {
 			wantKind: kind.Text,
 		},
 		{
-			// JSON and JSONL widen the column to text when "x" arrives, so the
-			// blank after it stays blank: the insert no longer converts it as
-			// for the int column that it was.
+			// The new insert statement must keep the blank as text.
 			name:     "int_text_blank",
 			vals:     []string{`1`, `"x"`, `""`},
 			wantKind: kind.Text,
-			formats:  []string{"json", "jsonl"},
-		},
-		{
-			// JSONA widens the column after the insert, so with a sample of
-			// one row, the blank is inserted into the int column, as null.
-			name:     "int_text_blank_jsona",
-			vals:     []string{`1`, `"x"`, `""`},
-			wantKind: kind.Text,
-			lossy:    map[int][]any{1: {"1", "x", nil}},
-			formats:  []string{"jsona"},
 		},
 		{
 			// The sampled value fits a layout that requires "Z", and the
@@ -559,15 +560,14 @@ func TestIngest_LateValue(t *testing.T) {
 
 	for _, format := range singleColFormats {
 		for _, tc := range testCases {
-			if tc.formats != nil && !slices.Contains(tc.formats, format.name) {
-				continue
-			}
-
 			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 
 				wantKind, wantVals := ingestSingleCol(t, format, tc.vals, 0)
 				require.Equal(t, tc.wantKind, wantKind)
+				if tc.wantVals != nil {
+					require.Equal(t, tc.wantVals, wantVals)
+				}
 
 				for _, sampleSize := range []int{1, 2} {
 					gotKind, gotVals := ingestSingleCol(t, format, tc.vals, sampleSize)
@@ -639,7 +639,10 @@ func ingestSingleCol(t *testing.T, format singleColFormat, vals []string, sample
 		return io.NopCloser(strings.NewReader(input)), nil
 	}
 
-	th, src, _, grip, _ := testh.NewWith(t, testsrc.EmptyDB)
+	th := testh.New(t)
+	grip, err := th.Grips().OpenEphemeral(th.Context)
+	require.NoError(t, err)
+	src := grip.Source()
 	job := json.NewIngestJob(src, newRdrFn, grip, sampleSize, true)
 	require.NoError(t, format.ingestFn(th.Context, job))
 
@@ -1357,15 +1360,13 @@ func TestIngest_MixedDateLayouts(t *testing.T) {
 	}
 }
 
-// TestIngest_MungeFuncs verifies that JSON and JSONL ingest apply the
+// TestIngest_MungeFuncs verifies that JSON, JSONL and JSONA ingest apply the
 // kind.Detector munge funcs for Date, Time, Datetime, Bool, and UUID columns,
 // including when layouts narrow across rows, when a bool column transitions
 // from native booleans to string booleans, and when a late value widens a
 // column to text.
 func TestIngest_MungeFuncs(t *testing.T) {
 	t.Parallel()
-
-	jsonAndJSONL := singleColFormats[:2] // json and jsonl.
 
 	t.Run("values", func(t *testing.T) {
 		t.Parallel()
@@ -1467,7 +1468,7 @@ func TestIngest_MungeFuncs(t *testing.T) {
 			},
 		}
 
-		for _, format := range jsonAndJSONL {
+		for _, format := range singleColFormats {
 			for _, sampleSize := range []int{0, 1} {
 				for _, tc := range testCases {
 					name := format.name + "/" + tc.name
@@ -1541,7 +1542,7 @@ func TestIngest_MungeFuncs(t *testing.T) {
 			},
 		}
 
-		for _, format := range jsonAndJSONL {
+		for _, format := range singleColFormats {
 			for _, tc := range testCases {
 				t.Run(format.name+"/"+tc.name, func(t *testing.T) {
 					t.Parallel()

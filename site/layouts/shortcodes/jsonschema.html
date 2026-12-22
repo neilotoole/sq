@@ -1,0 +1,21 @@
+{{- $name := "" -}}
+{{- if and (not .IsNamedParams) (eq (len .Params) 1) -}}
+  {{- $name = .Get 0 -}}
+{{- end -}}
+{{- if not (findRE `^[a-z0-9-]+(/[a-z0-9-]+)*$` $name) -}}
+  {{- errorf "%s: jsonschema expects one path under jsonschema/cmd without the .schema.json suffix" .Position -}}
+{{- else -}}
+  {{- $file := printf "jsonschema/cmd/%s.schema.json" $name -}}
+  {{- with resources.Get $file -}}
+    {{- $schema := .Content | transform.Unmarshal -}}
+    {{- $id := index $schema "$id" -}}
+    {{- $pattern := printf `^https://sq\.io/jsonschema/(dev|rev[1-9][0-9]*)/cmd/%s\.schema\.json$` $name -}}
+    {{- if and (eq (printf "%T" $id) "string") (findRE $pattern $id) -}}
+      <a href="{{ (urls.Parse $id).Path }}">JSON Schema</a>
+    {{- else -}}
+      {{- errorf "%s: missing or invalid canonical $id in %s" $.Position $file -}}
+    {{- end -}}
+  {{- else -}}
+    {{- errorf "%s: JSON Schema file %s not found" .Position $file -}}
+  {{- end -}}
+{{- end -}}

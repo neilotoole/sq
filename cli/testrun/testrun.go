@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
@@ -52,6 +53,8 @@ type TestRun struct {
 // New returns a new run instance for testing sq commands.
 // If from is non-nil, its config is used. This allows sequential
 // commands to use the same config.
+// Output defaults to monochrome even with FORCE_COLOR set. Use
+// [TestRun.UseColorEnv] to test the CLI's color detection.
 //
 // You can also use TestRun.Reset to reuse a TestRun instance.
 func New(ctx context.Context, tb testing.TB, from *TestRun) *TestRun { //nolint:thelper
@@ -113,9 +116,9 @@ func newRun(ctx context.Context, tb testing.TB,
 
 	ru = &run.Run{
 		Stdin:           os.Stdin,
-		Stdout:          out,
+		Stdout:          termz.WithoutColor(out),
 		Out:             out,
-		Stderr:          errOut,
+		Stderr:          termz.WithoutColor(errOut),
 		ErrOut:          errOut,
 		Config:          cfg,
 		ConfigStore:     cfgStore,
@@ -171,6 +174,13 @@ func newRun(ctx context.Context, tb testing.TB,
 func (tr *TestRun) Reset() *TestRun {
 	tr2 := New(tr.Context, tr.T, tr)
 	*tr = *tr2
+	return tr
+}
+
+// UseColorEnv lets the CLI honor FORCE_COLOR and NO_COLOR for this run.
+func (tr *TestRun) UseColorEnv() *TestRun {
+	tr.Run.Stdout = tr.Out
+	tr.Run.Stderr = tr.ErrOut
 	return tr
 }
 

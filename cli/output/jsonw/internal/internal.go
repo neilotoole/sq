@@ -1,13 +1,10 @@
 package internal
 
 import (
-	"bytes"
-	"slices"
 	"strconv"
 
-	fcolor "github.com/fatih/color"
-
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 // Colors encapsulates colorization of JSON output.
@@ -20,6 +17,34 @@ type Colors struct {
 	Bytes  Color
 	Time   Color
 	Punc   Color
+
+	// The styles below are for record output, which sq encodes itself, so
+	// it can color by column kind and punctuation mark. The jsoncolor
+	// palette (see JSONPalette) has only the fields above.
+
+	// UUID is for values of the uuid kind.
+	UUID Color
+
+	// Int is for values of the int kind.
+	Int Color
+
+	// Float is for values of the float kind.
+	Float Color
+
+	// Decimal is for values of the decimal kind.
+	Decimal Color
+
+	// Date is for values of the date kind.
+	Date Color
+
+	// TimeOfDay is for values of the time kind. (Time is for datetime.)
+	TimeOfDay Color
+
+	// Comma, Colon, Brace and Bracket are the punctuation variants.
+	Comma   Color
+	Colon   Color
+	Brace   Color
+	Bracket Color
 }
 
 // AppendNull appends a colorized "null" to b.
@@ -63,11 +88,23 @@ func (c Colors) AppendUint64(b []byte, v uint64) []byte {
 	return append(b, c.Number.Suffix...)
 }
 
-// AppendPunc appends the colorized punctuation mark v to b.
+// AppendPunc appends the colorized punctuation mark v to b, using the style
+// of v's punctuation variant: comma, colon, brace or bracket.
 func (c Colors) AppendPunc(b []byte, v byte) []byte {
-	b = append(b, c.Punc.Prefix...)
+	clr := c.Punc
+	switch v {
+	case ',':
+		clr = c.Comma
+	case ':':
+		clr = c.Colon
+	case '{', '}':
+		clr = c.Brace
+	case '[', ']':
+		clr = c.Bracket
+	}
+	b = append(b, clr.Prefix...)
 	b = append(b, v)
-	return append(b, c.Punc.Suffix...)
+	return append(b, clr.Suffix...)
 }
 
 // Color is used to render terminal colors. The Prefix
@@ -80,32 +117,11 @@ type Color struct {
 	Suffix []byte
 }
 
-// newColor creates a Color instance from a fatih/color instance.
-func newColor(c *fcolor.Color) Color {
-	// Dirty conversion function ahead: print
-	// a space using c, then grab the bytes printed
-	// before and after the space, and those are the
-	// bytes we need for the prefix and suffix.
-
-	if c == nil {
-		return Color{}
-	}
-
-	// Make a copy because the pkg-level color.NoColor could be false.
-	c2 := *c
-	c2.EnableColor()
-
-	b := []byte(c2.Sprint(" "))
-	i := bytes.IndexByte(b, ' ')
-	if i <= 0 {
-		return Color{}
-	}
-
-	// Clip both halves. They are cut from the same buffer, so without this
-	// each retains the other's bytes, and an append to one would write into
-	// the shared backing array instead of allocating. These slices outlive b:
-	// JSONPalette hands them to a long-lived *jsoncolor.Colors.
-	return Color{Prefix: slices.Clip(b[:i]), Suffix: slices.Clip(b[i+1:])}
+// newColor creates a Color instance from a style. The sequences are taken
+// even if the style is disabled: NewColors checks for monochrome itself.
+func newColor(s *colorz.Style) Color {
+	seqs := s.RawSeqs()
+	return Color{Prefix: seqs.Prefix, Suffix: seqs.Suffix}
 }
 
 // NewColors builds a Colors instance from a Printing instance.
@@ -115,13 +131,23 @@ func NewColors(pr *output.Printing) Colors {
 	}
 
 	return Colors{
-		Null:   newColor(pr.Null),
-		Bool:   newColor(pr.Bool),
-		Bytes:  newColor(pr.Bytes),
-		Number: newColor(pr.Number),
-		String: newColor(pr.String),
-		Time:   newColor(pr.Datetime),
-		Key:    newColor(pr.Key),
-		Punc:   newColor(pr.Punc),
+		Null:      newColor(pr.Null),
+		Bool:      newColor(pr.Bool),
+		Bytes:     newColor(pr.Bytes),
+		Number:    newColor(pr.Number),
+		String:    newColor(pr.String),
+		Time:      newColor(pr.Datetime),
+		Key:       newColor(pr.Key),
+		Punc:      newColor(pr.Punc),
+		UUID:      newColor(pr.StringUUID),
+		Int:       newColor(pr.NumberInt),
+		Float:     newColor(pr.NumberFloat),
+		Decimal:   newColor(pr.NumberDecimal),
+		Date:      newColor(pr.DatetimeDate),
+		TimeOfDay: newColor(pr.DatetimeTime),
+		Comma:     newColor(pr.PuncComma),
+		Colon:     newColor(pr.PuncColon),
+		Brace:     newColor(pr.PuncBrace),
+		Bracket:   newColor(pr.PuncBracket),
 	}
 }

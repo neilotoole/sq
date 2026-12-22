@@ -127,7 +127,14 @@ func ForFile(path string) (Checksum, error) {
 	if err != nil {
 		return "", errz.Wrap(err, "calculate file checksum")
 	}
+	return ForFileInfo(fi), nil
+}
 
+// ForFileInfo returns the checksum of the file described by fi, as ForFile
+// does for a path. It's for a file that's already open: the checksum of
+// [os.File.Stat] is that of the file read, even if another file has since
+// been put at its path.
+func ForFileInfo(fi os.FileInfo) Checksum {
 	buf := bytes.Buffer{}
 	buf.WriteString(fi.Name())
 	buf.WriteString(strconv.FormatInt(fi.ModTime().UnixNano(), 10))
@@ -135,5 +142,5 @@ func ForFile(path string) (Checksum, error) {
 	buf.WriteString(strconv.FormatUint(uint64(fi.Mode()), 10))
 	buf.WriteString(strconv.FormatBool(fi.IsDir()))
 
-	return Checksum(Sum(buf.Bytes())), nil
+	return Checksum(Sum(buf.Bytes()))
 }
