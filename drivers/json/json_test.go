@@ -14,8 +14,35 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+func TestDetectNestedArraysAndObjects(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  drivertype.Type
+	}{
+		{"array_field", "[1, [10, 20]]\n[2, [30]]", drivertype.JSONA},
+		{"object_field", `[1, {"city":"Galway"}]`, drivertype.JSONA},
+		{"object_rows", `[{"a":1}]` + "\n" + `[{"a":2}]`, drivertype.JSONA},
+		// A single array of objects still belongs to the JSON driver.
+		{"objects", `[{"a":1},{"a":2}]`, drivertype.JSON},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			path := tu.TempFile(t, "input")
+			require.NoError(t, os.WriteFile(path, []byte(tc.input), 0o600))
+			typ, err := th.Files().DetectType(th.Context, "@test", path)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, typ)
+		})
+	}
+}
 
 func TestDriverDetectorFuncs(t *testing.T) {
 	const sampleSize = 1000
