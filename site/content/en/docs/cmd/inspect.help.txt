@@ -102,6 +102,9 @@ Input flags:
       --ingest.driver DRIVER  Choose the driver for input data
       --no-cache              Don't cache ingest data
 
+Driver flags:
+      --driver.csv.text-columns COLUMNS  Ingest these CSV columns as text
+
 Formatting flags:
       --format.html.embed-assets  Embed assets (Mermaid.js) in HTML output for
                                   offline use

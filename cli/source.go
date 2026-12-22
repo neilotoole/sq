@@ -590,6 +590,23 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 	return modified, nil
 }
 
+// readsStdin reports whether the driver of type typ can read piped input:
+// a document driver, which ingests it, or SQLite or DuckDB, whose database
+// file checkStdinSource copies to a temp file. A client/server driver reads
+// from a server, not from stdin: with --ingest.driver postgres, piped input
+// failed with an unrelated driver error, such as "invalid PostgreSQL
+// connection string" (#1709).
+func readsStdin(reg *driver.Registry, typ drivertype.Type) bool {
+	if typ == drivertype.SQLite || typ == drivertype.DuckDB {
+		return true
+	}
+	drvr, err := reg.DriverFor(typ)
+	if err != nil {
+		return false
+	}
+	return !drvr.DriverMetadata().IsSQL
+}
+
 // checkStdinSource checks if there's stdin data (on pipe/redirect). If there
 // is, that pipe is inspected, and if it has recognizable input, a new source
 // instance with handle @stdin is constructed and returned. If stdin is neither
@@ -626,6 +643,9 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 		typ = drivertype.Type(val)
 		if ru.DriverRegistry.ProviderFor(typ) == nil {
 			return nil, errz.Errorf("unknown driver type: %s", typ)
+		}
+		if !readsStdin(ru.DriverRegistry, typ) {
+			return nil, errz.Errorf("--%s: driver {%s} can't read piped input", flag.IngestDriver, typ)
 		}
 	}
 

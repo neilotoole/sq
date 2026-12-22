@@ -165,7 +165,8 @@ you give `--src`, or the query reads another source instead.
 
 `sq` detects the format of the piped data. If it can't, or it detects the wrong format, specify
 the driver with `--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only
-one or two columns.
+one or two columns. The driver must be one that reads a file: a document driver, such as `csv` or
+`json`, or `sqlite3` or `duckdb`. A server driver, such as `postgres`, is refused.
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
@@ -546,8 +547,8 @@ PENELOPE
 NICK
 ```
 
-Some SLQ keywords, such as `count`, work as bare aliases. Others, such as `sum`,
-require double quotes. For example, use `.first_name:"sum"`.
+An SLQ keyword, such as `count`, `sum` or `where`, works as a bare alias, as in
+`sum(.amount):sum`.
 An [argument](#predefined-variables) reference such as `$x` can't be used as
 an alias, however.
 

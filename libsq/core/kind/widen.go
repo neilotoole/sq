@@ -39,7 +39,8 @@ type Widener struct {
 
 // NewWidener takes ownership of kinds and the detectors that sampled the
 // columns. A column sampled from only blanks or nulls starts as Text but
-// can still take the kind of its first non-blank value.
+// can still take the kind of its first non-blank value. A nil detector fixes
+// its column's kind: the column's values aren't sampled, and it never widens.
 func NewWidener(kinds []Kind, detectors []*Detector) *Widener {
 	return &Widener{
 		kinds:     kinds,
@@ -52,7 +53,8 @@ func NewWidener(kinds []Kind, detectors []*Detector) *Widener {
 // it to v. The sample is v as passed to the detector, which may differ from
 // the value to insert. A nil Widener just applies fns[i].
 func (w *Widener) Munge(fns []MungeFunc, i int, v, sample any) (any, error) {
-	if w != nil && i < len(w.detectors) && i < len(w.kinds) && !w.candidates(i).keeps(sample) {
+	if w != nil && i < len(w.detectors) && i < len(w.kinds) && w.detectors[i] != nil &&
+		!w.candidates(i).keeps(sample) {
 		// Parsing a time is the check. Only sample it again if it
 		// needs a different layout or the column must become Text.
 		if fn := fns[i]; fn != nil && w.cands[i].isTime {

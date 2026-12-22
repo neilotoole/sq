@@ -208,6 +208,37 @@ func TestFlagActiveSchema_Stdin(t *testing.T) {
 	}
 }
 
+// TestIngestDriver_ClientServerDriverRejected verifies that --ingest.driver
+// rejects a driver that can't read piped input, with an error that names the
+// flag, in each command that takes it. Previously the input failed with an
+// unrelated driver error, such as "invalid PostgreSQL connection string". See
+// #1709.
+func TestIngestDriver_ClientServerDriverRejected(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{".data", "--ingest.driver=postgres"},
+		{"sql", "SELECT 1", "--ingest.driver=postgres"},
+		{"inspect", "--ingest.driver=postgres"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			t.Parallel()
+
+			// Files.AddStdin takes ownership of f, and Files.Close closes it.
+			// The cleanup covers a failure before f is handed over.
+			f, err := os.Open(proj.Abs(sakila.PathCSVActor))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = f.Close() })
+
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			tr.Run.Stdin = f
+			err = tr.Exec(args...)
+			require.Error(t, err)
+			require.Equal(t, "--ingest.driver: driver {postgres} can't read piped input", err.Error())
+		})
+	}
+}
+
 // TestFlagActiveSchema_NoActiveSourceSLQ verifies that an SLQ query naming
 // @active, with --src.schema and no active source, reports the missing
 // source, as it does without the flag.
