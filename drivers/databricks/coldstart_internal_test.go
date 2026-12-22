@@ -9,11 +9,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	dbsqlerr "github.com/databricks/databricks-sql-go/v2/errors"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 )
 
 // coldStartPAT is a fake PAT for the cold-start tests.
@@ -21,7 +24,8 @@ const coldStartPAT = "dapiCOLDSTART0123"
 
 // newStateServer returns a TLS server that answers the warehouse state
 // endpoint for warehouse "abc" with handler, and a dsnParts pointing at it
-// with the given HTTP path. The returned counter counts requests.
+// with the given HTTP path and the driver's default lookup timeout.
+// The returned counter counts requests.
 func newStateServer(t *testing.T, httpPath string, handler http.HandlerFunc) (dsnParts, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
@@ -41,7 +45,6 @@ func newStateServer(t *testing.T, httpPath string, handler http.HandlerFunc) (ds
 		token:    coldStartPAT,
 		httpPath: httpPath,
 		hc:       srv.Client(),
-		timeout:  200 * time.Millisecond,
 	}
 	return p, &calls
 }
@@ -130,18 +133,6 @@ func TestDiagnoseColdStart(t *testing.T) {
 			wantCall: true,
 		},
 		{
-			name:     "timeout",
-			httpPath: warehousePath,
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				select {
-				case <-r.Context().Done():
-				case <-time.After(5 * time.Second):
-				}
-				stateHandler("STARTING")(w, r)
-			},
-			wantCall: true,
-		},
-		{
 			name:     "cluster_path",
 			httpPath: "/sql/protocolv1/o/1/2",
 			handler:  stateHandler("STARTING"),
@@ -190,6 +181,33 @@ func TestDiagnoseColdStart(t *testing.T) {
 			require.Equal(t, tc.wantMsg, got.Error())
 		})
 	}
+}
+
+func TestDiagnoseColdStart_timeout(t *testing.T) {
+	// Let the request deadline expire on the fake clock without a TLS handshake.
+	synctest.Test(t, func(t *testing.T) {
+		origErr := errz.Wrap(context.DeadlineExceeded, "open ping @dbx")
+		p := dsnParts{
+			host:     "host.example:443",
+			token:    coldStartPAT,
+			httpPath: "/sql/1.0/warehouses/abc",
+			timeout:  200 * time.Millisecond,
+			hc: &http.Client{
+				Transport: httpz.RoundTrip(nil, func(_ http.RoundTripper, r *http.Request) (*http.Response, error) {
+					ctx := r.Context()
+					_, bounded := ctx.Deadline()
+					require.True(t, bounded, "warehouse state request must have a deadline")
+					<-ctx.Done()
+					require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+					return nil, errz.Err(ctx.Err())
+				}),
+			},
+		}
+
+		start := time.Now()
+		require.Same(t, origErr, diagnoseColdStart(context.Background(), p, origErr))
+		require.Equal(t, p.timeout, time.Since(start))
+	})
 }
 
 // TestDiagnoseColdStart_ctx verifies that an expired caller context, as
@@ -248,4 +266,63 @@ func TestDsnPartsOf_Routed(t *testing.T) {
 	id, ok := warehouseID(p.httpPath)
 	require.True(t, ok)
 	require.Equal(t, "abc", id)
+}
+
+// TestDiagnoseOpenErr_RealTime checks the error for a Real-Time warehouse,
+// for both error chains databricks-sql-go v2.1.0 returns: on the first
+// connect, its kernel error joined with the Thrift rejection; on a later
+// connect, which skips Thrift for a warehouse it has cached as Real-Time, only
+// the kernel error, which tells the user to rebuild sq. Each chain passes
+// through the scrubbing connector and the opening ping's wrap, as in Open. The
+// error is one line, names the warehouse type, keeps the driver's errors in
+// its chain, and skips the cold-start lookup.
+func TestDiagnoseOpenErr_RealTime(t *testing.T) {
+	kernelErr := fmt.Errorf("databricks: %w; rebuild with -tags databricks_kernel and "+
+		"CGO_ENABLED=1, or unset WithUseKernel", dbsqlerr.ErrKernelNotCompiled)
+	thriftErr := fmt.Errorf("databricks: request error: open session request error: %w",
+		dbsqlerr.ErrReydenThriftUnsupported)
+
+	testCases := []struct {
+		name     string
+		err      error
+		isThrift bool // The chain has the Thrift rejection, and spans lines.
+	}{
+		{name: "first_connect", err: errors.Join(kernelErr, thriftErr), isThrift: true},
+		{
+			name: "cached",
+			err: fmt.Errorf("databricks: warehouse abc is cached as Reyden so Thrift was skipped, "+
+				"but the kernel backend could not be created: %w", kernelErr),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, calls := newStateServer(t, "/sql/1.0/warehouses/abc", stateHandler("RUNNING"))
+			err := errz.Wrapf(scrub(tc.err, nil), "open ping %s", "@dbx")
+			require.Equal(t, tc.isThrift, strings.Contains(err.Error(), "\n"))
+
+			got := diagnoseOpenErr(context.Background(), p, "open ping @dbx", err)
+			require.Equal(t,
+				"open ping @dbx: databricks: warehouse abc is a Real-Time warehouse, which isn't supported",
+				got.Error())
+			require.ErrorIs(t, got, dbsqlerr.ErrKernelNotCompiled)
+			require.Equal(t, tc.isThrift, errors.Is(got, dbsqlerr.ErrReydenThriftUnsupported))
+			require.Zero(t, calls.Load(), "no warehouse state lookup")
+		})
+	}
+
+	t.Run("cluster_path", func(t *testing.T) {
+		p := dsnParts{httpPath: "/sql/protocolv1/o/123/0123-456789-abcdefgh"}
+		got := diagnoseOpenErr(context.Background(), p, "ping @dbx", kernelErr)
+		require.Equal(t, "ping @dbx: databricks: Real-Time warehouses aren't supported", got.Error())
+		require.ErrorIs(t, got, dbsqlerr.ErrKernelNotCompiled)
+	})
+
+	t.Run("other_error", func(t *testing.T) {
+		p, calls := newStateServer(t, "/sql/1.0/warehouses/abc", stateHandler("STARTING"))
+		err := errz.Wrap(context.DeadlineExceeded, "open ping @dbx")
+		got := diagnoseOpenErr(context.Background(), p, "open ping @dbx", err)
+		require.Equal(t, "databricks: warehouse abc is starting: open ping @dbx: context deadline exceeded", got.Error())
+		require.Equal(t, int32(1), calls.Load(), "the cold-start lookup runs")
+	})
 }

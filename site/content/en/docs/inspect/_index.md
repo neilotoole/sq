@@ -489,19 +489,19 @@ information:
   index name adds nothing.
 - **UNIQUE-constraint-backing indexes are shown muted**, with the
   index name wrapped in parentheses and rendered in a subdued style
-  (italic + faint, on color terminals). The UC name also appears
-  under `UNIQUE CONSTRAINTS`, so the parens signal "this is the
+  (italic + faint, on color terminals). The constraint name also appears
+  under `UNIQUE`, so the parens signal "this is the
   implicit backing index" while keeping the name visible. The match
   is by column-set, not name, so SQLite's auto-generated
   `sqlite_autoindex_*` entries pair up with the right UC.
 
 ```text
-NAME     TYPE   ROWS  COLS  NAME        TYPE     PK  FK  INDEXES                                 UNIQUE CONSTRAINTS
-demo_uc  table  0     5     id          int4     pk
-                            email       varchar          (demo_uc_email_key), idx_solo_unique    demo_uc_email_key
-                            first_name  varchar          (uniq_full_name)                        uniq_full_name
-                            last_name   varchar          (uniq_full_name)                        uniq_full_name
-                            nickname    varchar          idx_demo_nickname
+NAME     TYPE   ROWS  COLS  NAME        TYPE               PK  AUTO  FK  INDEXES                               UNIQUE
+demo_uc  table  0     5     id          integer            pk
+                            email       character varying                (demo_uc_email_key), idx_solo_unique  demo_uc_email_key
+                            first_name  character varying                (uniq_full_name)                      uniq_full_name
+                            last_name   character varying                (uniq_full_name)                      uniq_full_name
+                            nickname    character varying                idx_demo_nickname
 ```
 
 A user-declared `CREATE UNIQUE INDEX` that doesn't back any formal

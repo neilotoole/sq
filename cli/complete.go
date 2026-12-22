@@ -14,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -143,7 +145,7 @@ func completeHandleFlag(includeActive bool) completionFunc {
 func completeCatalog(srcArgPos int) completionFunc {
 	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		log, ru := lg.From(cmd), getRun(cmd)
-		if err := preRun(cmd, ru); err != nil {
+		if err := preRun(cmd, ru, true); err != nil {
 			lg.Unexpected(log, err)
 			return nil, cobra.ShellCompDirectiveError
 		}
@@ -234,59 +236,19 @@ func completeHandleOrGroup(cmd *cobra.Command, args []string, toComplete string)
 // completes the "table select" segment (that is, the @HANDLE.NAME)
 // segment.
 func completeSLQ(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	// Space-form --arg pairs ("--arg NAME VALUE") leave VALUE as a fake
-	// positional because preprocessFlagArgVars doesn't run during completion,
-	// so cobra treats the next word as a positional instead of the pair's
-	// VALUE. Count those fake positionals so we can skip them.
-	//
-	// The "=" form ("--arg=NAME:VALUE") is consumed by pflag as a single token,
-	// so it contributes no fake positionals. We tell the two apart by ":": a
-	// joined NAME:VALUE always contains one, a dangling NAME never does. This
-	// assumes valid input (NAME is a bare identifier, per stringz.ValidIdent);
-	// malformed input like "--arg fo:o" or "--arg=foo" is misclassified, but
-	// such input is rejected at exec time, so the cost is only stray completion.
-	//
-	// Cobra traverses the arg list once per positional during completion (to
-	// check each intermediate word), and StringArray is cumulative, so vals may
-	// contain duplicate entries. Deduplicate before counting. This relies on
-	// each space-form pair having a distinct NAME; genuinely duplicate keys
-	// (e.g. "--arg x A --arg x B", itself a misuse warned about at exec time)
-	// undercount, at worst suppressing completion of a following query word.
-	spaceFormArgCount := 0
-	if vals, _ := cmd.Flags().GetStringArray(flag.Arg); len(vals) > 0 {
-		seen := make(map[string]struct{}, len(vals))
-		for _, v := range vals {
-			if _, dup := seen[v]; dup {
-				continue
-			}
-			seen[v] = struct{}{}
-			if !strings.Contains(v, ":") {
-				spaceFormArgCount++
-			}
-		}
-	}
-
-	// Fewer positionals than expected VALUEs: we're still in the VALUE slot.
-	if len(args) < spaceFormArgCount {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	// Strip the fake positionals. If any real args remain, there is already a
-	// complete query positional and nothing more to suggest.
-	realArgs := args[spaceFormArgCount:]
-	if len(realArgs) != 0 {
+	if len(args) != 0 {
 		return nil, cobra.ShellCompDirectiveError
 	}
 
 	c := &handleTableCompleter{}
-	return c.complete(cmd, realArgs, toComplete)
+	return c.complete(cmd, args, toComplete)
 }
 
 // completeDriverType is a completionFunc that suggests drivers.
 func completeDriverType(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 	ru := getRun(cmd)
 	if ru.Grips == nil {
-		if err := preRun(cmd, ru); err != nil {
+		if err := preRun(cmd, ru, true); err != nil {
 			lg.Unexpected(lg.From(cmd), err)
 			return nil, cobra.ShellCompDirectiveError
 		}
@@ -371,6 +333,7 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 	}
 
 	var a []string
+	directive := cobra.ShellCompDirectiveNoFileComp
 	switch opt.(type) {
 	case options.String:
 		switch opt.Key() {
@@ -383,6 +346,15 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		case pprofile.OptMode.Key():
 			// REVISIT: We really need a generic mechanism for this.
 			return pprofile.Modes(), cobra.ShellCompDirectiveNoFileComp
+		case csv.OptDelim.Key():
+			a = csv.NamedDelims()
+			directive |= cobra.ShellCompDirectiveKeepOrder
+		case mysql.OptTinyint1As.Key():
+			a = mysql.Tinyint1AsValues()
+		case OptTheme.Key():
+			a = newThemeLoader(ru).Names()
+		case OptThemeMode.Key():
+			a = []string{themeModeAuto, themeModeDark, themeModeLight}
 		}
 
 	case LogLevelOpt:
@@ -404,7 +376,7 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		return strings.HasPrefix(item, toComplete)
 	})
 
-	return a, cobra.ShellCompDirectiveNoFileComp
+	return a, directive
 }
 
 // completeTblCopy is a completionFunc for the "tbl copy" command.
@@ -480,7 +452,7 @@ func (c activeSchemaCompleter) complete(cmd *cobra.Command, args []string, toCom
 	const baseDirective = cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveKeepOrder
 
 	log, ru := lg.From(cmd), getRun(cmd)
-	if err := preRun(cmd, ru); err != nil {
+	if err := preRun(cmd, ru, true); err != nil {
 		lg.Unexpected(log, err)
 		return nil, cobra.ShellCompDirectiveError
 	}
@@ -680,7 +652,7 @@ func (c *handleTableCompleter) complete(cmd *cobra.Command, args []string,
 	toComplete string,
 ) ([]string, cobra.ShellCompDirective) {
 	ru := getRun(cmd)
-	if err := preRun(cmd, ru); err != nil {
+	if err := preRun(cmd, ru, true); err != nil {
 		lg.Unexpected(lg.From(cmd), err)
 		return nil, cobra.ShellCompDirectiveError
 	}

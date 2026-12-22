@@ -113,6 +113,7 @@ func TestCmdConfigKeyringCreate_PromptedFromStdin(t *testing.T) {
 
 	err := tr.Exec("config", "keyring", "create", "my_db_pw", "-p")
 	require.NoError(t, err)
+	require.Empty(t, tr.ErrOut.String())
 
 	got, err := gokeyring.Get("sq", "my_db_pw")
 	require.NoError(t, err)

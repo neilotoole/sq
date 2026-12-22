@@ -46,7 +46,18 @@ const (
 	// UUID indicates a UUID kind. The canonical text form is lowercase
 	// 8-4-4-4-12 hex, for example "01234567-89ab-cdef-0123-456789abcdef".
 	UUID
+
+	kindCount = iota
 )
+
+// All returns every kind in declaration order, including Unknown and Null.
+func All() []Kind {
+	kinds := make([]Kind, kindCount)
+	for i := range kinds {
+		kinds[i] = Kind(i)
+	}
+	return kinds
+}
 
 // Kind models a generic data kind, which ultimately maps
 // to some more specific implementation data type,

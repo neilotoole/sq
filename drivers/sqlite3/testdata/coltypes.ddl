@@ -22,6 +22,9 @@ CREATE TABLE coltypes (
   col_bigint BIGINT NOT NULL,
   col_bigint_n BIGINT NULL,
   col_bigint_d BIGINT DEFAULT 9223372036854775807 NOT NULL,
+  col_unsigned_big_int UNSIGNED BIG INT NOT NULL,
+  col_unsigned_big_int_n UNSIGNED BIG INT NULL,
+  col_unsigned_big_int_d UNSIGNED BIG INT DEFAULT 7 NOT NULL,
   col_boolean BOOLEAN NOT NULL,
   col_boolean_n BOOLEAN NULL,
   col_boolean_d BOOLEAN DEFAULT TRUE NOT NULL,
@@ -40,12 +43,24 @@ CREATE TABLE coltypes (
   col_decimal_10_5 DECIMAL(10,5) NOT NULL,
   col_decimal_10_5_n DECIMAL(10,5) NULL,
   col_decimal_10_5_d DECIMAL(10,5) DEFAULT 77.77 NOT NULL,
+  col_decimal_padded DECIMAL(05,+02) NOT NULL,
+  col_decimal_padded_n DECIMAL(05,+02) NULL,
+  col_decimal_padded_d DECIMAL(05,+02) DEFAULT 77.77 NOT NULL,
+  col_decimal_0_0 DECIMAL(0,0) NOT NULL,
+  col_decimal_0_0_n DECIMAL(0,0) NULL,
+  col_decimal_0_0_d DECIMAL(0,0) DEFAULT 77.77 NOT NULL,
+  col_numeric_5 NUMERIC(5) NOT NULL,
+  col_numeric_5_n NUMERIC(5) NULL,
+  col_numeric_5_d NUMERIC(5) DEFAULT 77.77 NOT NULL,
   col_text TEXT NOT NULL,
   col_text_n TEXT NULL,
   col_text_d TEXT DEFAULT 'seven' NOT NULL,
   col_varchar_16 VARCHAR(16) NOT NULL,
   col_varchar_16_n VARCHAR(16) NULL,
   col_varchar_16_d VARCHAR(16) DEFAULT '0123456789abcdef' NOT NULL,
+  col_varchar_commented VARCHAR /* INT */ (16) NOT NULL,
+  col_varchar_commented_n VARCHAR /* INT */ (16) NULL,
+  col_varchar_commented_d VARCHAR /* INT */ (16) DEFAULT 7 NOT NULL,
   col_char_10 CHAR(10) NOT NULL,
   col_char_10_n CHAR(10) NULL,
   col_char_10_d CHAR(10) DEFAULT 'seven' NOT NULL,
@@ -85,6 +100,12 @@ CREATE TABLE coltypes (
   col_widget WIDGET NOT NULL,
   col_widget_n WIDGET NULL,
   col_widget_d WIDGET DEFAULT 'seven' NOT NULL,
+  col_whatever WHATEVER(7, 2) NOT NULL,
+  col_whatever_n WHATEVER(7, 2) NULL,
+  col_whatever_d WHATEVER(7, 2) DEFAULT 'seven' NOT NULL,
+  col_parenthesized_name " (INTEGER)(7)" NOT NULL,
+  col_parenthesized_name_n " (INTEGER)(7)" NULL,
+  col_parenthesized_name_d " (INTEGER)(7)" DEFAULT 'seven' NOT NULL,
   col_integer_affinity INTEGER NOT NULL,
   col_integer_affinity_n INTEGER NULL,
   col_integer_affinity_d INTEGER DEFAULT 'seven' NOT NULL,
@@ -98,6 +119,9 @@ CREATE TABLE coltypes (
   col_expr_randomblob_d BLOB DEFAULT (randomblob(4)) NOT NULL,
   col_expr_seven_d INTEGER DEFAULT (1 + 6) NOT NULL,
   col_expr_lower_d TEXT DEFAULT (lower('SEVEN')) NOT NULL,
+  col_expr_empty_d TEXT DEFAULT '' NOT NULL,
+  col_expr_apostrophe_d TEXT DEFAULT 'it''s' NOT NULL,
+  col_expr_nested_d INTEGER DEFAULT ((7)) NOT NULL,
   col_gen_int_v_g INTEGER GENERATED ALWAYS AS (row_id * 2) VIRTUAL,
   col_gen_int_s_g INTEGER GENERATED ALWAYS AS (row_id * 2) STORED,
   col_gen_text_g TEXT GENERATED ALWAYS AS ('g' || row_id) VIRTUAL,
@@ -116,6 +140,8 @@ INSERT INTO coltypes (
   col_tinyint_n,
   col_bigint,
   col_bigint_n,
+  col_unsigned_big_int,
+  col_unsigned_big_int_n,
   col_boolean,
   col_boolean_n,
   col_real,
@@ -128,10 +154,18 @@ INSERT INTO coltypes (
   col_numeric_n,
   col_decimal_10_5,
   col_decimal_10_5_n,
+  col_decimal_padded,
+  col_decimal_padded_n,
+  col_decimal_0_0,
+  col_decimal_0_0_n,
+  col_numeric_5,
+  col_numeric_5_n,
   col_text,
   col_text_n,
   col_varchar_16,
   col_varchar_16_n,
+  col_varchar_commented,
+  col_varchar_commented_n,
   col_char_10,
   col_char_10_n,
   col_clob,
@@ -158,6 +192,10 @@ INSERT INTO coltypes (
   col_untyped_n,
   col_widget,
   col_widget_n,
+  col_whatever,
+  col_whatever_n,
+  col_parenthesized_name,
+  col_parenthesized_name_n,
   col_integer_affinity,
   col_integer_affinity_n,
   col_coll_nocase,
@@ -181,6 +219,10 @@ INSERT INTO coltypes (
   0,
   -- col_bigint_n
   0,
+  -- col_unsigned_big_int
+  0,
+  -- col_unsigned_big_int_n
+  0,
   -- col_boolean
   FALSE,
   -- col_boolean_n
@@ -205,6 +247,18 @@ INSERT INTO coltypes (
   0,
   -- col_decimal_10_5_n
   0,
+  -- col_decimal_padded
+  0,
+  -- col_decimal_padded_n
+  0,
+  -- col_decimal_0_0
+  0,
+  -- col_decimal_0_0_n
+  0,
+  -- col_numeric_5
+  0,
+  -- col_numeric_5_n
+  0,
   -- col_text
   '',
   -- col_text_n
@@ -213,6 +267,10 @@ INSERT INTO coltypes (
   '',
   -- col_varchar_16_n
   '',
+  -- col_varchar_commented
+  0,
+  -- col_varchar_commented_n
+  0,
   -- col_char_10
   '',
   -- col_char_10_n
@@ -265,6 +323,14 @@ INSERT INTO coltypes (
   0,
   -- col_widget_n
   0,
+  -- col_whatever
+  '',
+  -- col_whatever_n
+  '',
+  -- col_parenthesized_name
+  '',
+  -- col_parenthesized_name_n
+  '',
   -- col_integer_affinity
   0,
   -- col_integer_affinity_n
@@ -285,6 +351,8 @@ INSERT INTO coltypes (
   col_tinyint_n,
   col_bigint,
   col_bigint_n,
+  col_unsigned_big_int,
+  col_unsigned_big_int_n,
   col_boolean,
   col_boolean_n,
   col_real,
@@ -297,10 +365,18 @@ INSERT INTO coltypes (
   col_numeric_n,
   col_decimal_10_5,
   col_decimal_10_5_n,
+  col_decimal_padded,
+  col_decimal_padded_n,
+  col_decimal_0_0,
+  col_decimal_0_0_n,
+  col_numeric_5,
+  col_numeric_5_n,
   col_text,
   col_text_n,
   col_varchar_16,
   col_varchar_16_n,
+  col_varchar_commented,
+  col_varchar_commented_n,
   col_char_10,
   col_char_10_n,
   col_clob,
@@ -327,6 +403,10 @@ INSERT INTO coltypes (
   col_untyped_n,
   col_widget,
   col_widget_n,
+  col_whatever,
+  col_whatever_n,
+  col_parenthesized_name,
+  col_parenthesized_name_n,
   col_integer_affinity,
   col_integer_affinity_n,
   col_coll_nocase,
@@ -350,6 +430,10 @@ INSERT INTO coltypes (
   9223372036854775807,
   -- col_bigint_n
   9223372036854775807,
+  -- col_unsigned_big_int
+  7,
+  -- col_unsigned_big_int_n
+  7,
   -- col_boolean
   TRUE,
   -- col_boolean_n
@@ -374,6 +458,18 @@ INSERT INTO coltypes (
   77.77,
   -- col_decimal_10_5_n
   77.77,
+  -- col_decimal_padded
+  77.77,
+  -- col_decimal_padded_n
+  77.77,
+  -- col_decimal_0_0
+  77.77,
+  -- col_decimal_0_0_n
+  77.77,
+  -- col_numeric_5
+  77.77,
+  -- col_numeric_5_n
+  77.77,
   -- col_text
   'seven',
   -- col_text_n
@@ -382,6 +478,10 @@ INSERT INTO coltypes (
   '0123456789abcdef',
   -- col_varchar_16_n
   '0123456789abcdef',
+  -- col_varchar_commented
+  7,
+  -- col_varchar_commented_n
+  7,
   -- col_char_10
   'seven',
   -- col_char_10_n
@@ -434,6 +534,14 @@ INSERT INTO coltypes (
   'seven',
   -- col_widget_n
   'seven',
+  -- col_whatever
+  'seven',
+  -- col_whatever_n
+  'seven',
+  -- col_parenthesized_name
+  'seven',
+  -- col_parenthesized_name_n
+  'seven',
   -- col_integer_affinity
   'seven',
   -- col_integer_affinity_n
@@ -454,6 +562,8 @@ INSERT INTO coltypes (
   col_tinyint_n,
   col_bigint,
   col_bigint_n,
+  col_unsigned_big_int,
+  col_unsigned_big_int_n,
   col_boolean,
   col_boolean_n,
   col_real,
@@ -466,10 +576,18 @@ INSERT INTO coltypes (
   col_numeric_n,
   col_decimal_10_5,
   col_decimal_10_5_n,
+  col_decimal_padded,
+  col_decimal_padded_n,
+  col_decimal_0_0,
+  col_decimal_0_0_n,
+  col_numeric_5,
+  col_numeric_5_n,
   col_text,
   col_text_n,
   col_varchar_16,
   col_varchar_16_n,
+  col_varchar_commented,
+  col_varchar_commented_n,
   col_char_10,
   col_char_10_n,
   col_clob,
@@ -496,6 +614,10 @@ INSERT INTO coltypes (
   col_untyped_n,
   col_widget,
   col_widget_n,
+  col_whatever,
+  col_whatever_n,
+  col_parenthesized_name,
+  col_parenthesized_name_n,
   col_integer_affinity,
   col_integer_affinity_n,
   col_coll_nocase,
@@ -518,6 +640,10 @@ INSERT INTO coltypes (
   -- col_bigint
   9223372036854775807,
   -- col_bigint_n
+  NULL,
+  -- col_unsigned_big_int
+  7,
+  -- col_unsigned_big_int_n
   NULL,
   -- col_boolean
   TRUE,
@@ -543,6 +669,18 @@ INSERT INTO coltypes (
   77.77,
   -- col_decimal_10_5_n
   NULL,
+  -- col_decimal_padded
+  77.77,
+  -- col_decimal_padded_n
+  NULL,
+  -- col_decimal_0_0
+  77.77,
+  -- col_decimal_0_0_n
+  NULL,
+  -- col_numeric_5
+  77.77,
+  -- col_numeric_5_n
+  NULL,
   -- col_text
   'seven',
   -- col_text_n
@@ -550,6 +688,10 @@ INSERT INTO coltypes (
   -- col_varchar_16
   '0123456789abcdef',
   -- col_varchar_16_n
+  NULL,
+  -- col_varchar_commented
+  7,
+  -- col_varchar_commented_n
   NULL,
   -- col_char_10
   'seven',
@@ -602,6 +744,14 @@ INSERT INTO coltypes (
   -- col_widget
   'seven',
   -- col_widget_n
+  NULL,
+  -- col_whatever
+  'seven',
+  -- col_whatever_n
+  NULL,
+  -- col_parenthesized_name
+  'seven',
+  -- col_parenthesized_name_n
   NULL,
   -- col_integer_affinity
   'seven',

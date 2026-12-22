@@ -344,6 +344,9 @@ func planFor(cols []destCol) (bindPlan, error) {
 // A string for a DATE, TIME or timestamp column goes as is, for the server to
 // parse. A type not listed, such as one the driver doesn't know, gets ?,
 // with the value as is.
+// See the [Databricks type rules] for how the server coerces values.
+//
+// [Databricks type rules]: https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-datatype-rules
 func bindFor(col destCol) (colBind, error) {
 	base := baseTypeName(col.FullType)
 	switch base {
@@ -506,9 +509,13 @@ func decimalConv(col, typ string, precision, scale int) func(any) (any, error) {
 
 // decimalFits reports whether d, rounded half up to scale, as Databricks'
 // CAST rounds it, fits DECIMAL(precision,scale): that is, whether its
-// integer part has at most precision-scale digits.
+// integer part has at most precision-scale digits. Databricks allows scales
+// from 0 to 38.
 func decimalFits(d decimal.Decimal, precision, scale int) bool {
-	intPart := d.Round(int32(scale)).Abs().Truncate(0) //nolint:gosec // Scale is at most 38.
+	if scale < 0 || scale > 38 {
+		return false
+	}
+	intPart := d.Round(int32(scale)).Abs().Truncate(0)
 	digits := 0
 	if !intPart.IsZero() {
 		digits = len(intPart.BigInt().String())

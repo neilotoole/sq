@@ -41,6 +41,7 @@ var shiftMinVersion = map[drivertype.Type]string{
 
 //nolint:exhaustive,lll
 func TestQuery_where(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "operator/eq",

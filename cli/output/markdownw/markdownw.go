@@ -12,8 +12,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
@@ -145,18 +148,20 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 
 // escapeMarkdown escapes text for Markdown output, such as a table cell, the
 // table summary line, or the table comment. It HTML-escapes s, escapes the
-// pipe character, and replaces each line ending ("\r\n", "\n", or a lone
-// "\r", all of which CommonMark treats as line endings) with "<br/>" so the
-// text can't split a table row or a paragraph. It also backslash-escapes
-// the characters that start a link, an image, or a code span (see
-// mdInlineEscaper).
+// pipe character, and replaces each line ending, all of which CommonMark
+// treats as ending a line, so the text can't split a table row or a
+// paragraph: "\r\n" and "\n" become "<br/>", and a lone "\r" becomes the
+// character reference "&#13;". A lone "\r" isn't written as "<br/>", so that
+// a value with one differs from the same value with "\n" instead, as in a
+// diff of the output. It also backslash-escapes the characters that start a
+// link, an image, or a code span (see mdInlineEscaper).
 func escapeMarkdown(s string) string {
 	s = html.EscapeString(s)
 	s = mdInlineEscaper.Replace(s)
 	s = strings.ReplaceAll(s, "|", "&vert;")
 	s = strings.ReplaceAll(s, "\r\n", "<br/>")
 	s = strings.ReplaceAll(s, "\n", "<br/>")
-	s = strings.ReplaceAll(s, "\r", "<br/>")
+	s = strings.ReplaceAll(s, "\r", "&#13;")
 	return s
 }
 
@@ -171,13 +176,11 @@ var mdInlineEscaper = strings.NewReplacer(`\`, `\\`, "[", `\[`, "]", `\]`, "`", 
 
 // writeTablesTOC writes a compact one-line table of contents: a middot-
 // separated list of links to each table/view section (in the given order).
-// The link targets use mdAnchor so they match the heading anchors that
-// Markdown renderers (e.g. GitHub) auto-generate from the `### `+"`name`"
-// headings.
-func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
+// anchors[i] is the anchor of tables[i]'s heading (see headingSlugger).
+func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table, anchors []string) {
 	links := make([]string, len(tables))
 	for i, tbl := range tables {
-		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), mdAnchor(codeSpanText(oneLine(tbl.Name))))
+		link := fmt.Sprintf("[%s](#%s)", mdCode(tbl.Name), anchors[i])
 		if commonw.IsView(tbl) {
 			// Markdown can't tint the link like HTML; italicize views instead.
 			link = "*" + link + "*"
@@ -187,22 +190,48 @@ func writeTablesTOC(buf *bytes.Buffer, tables []*metadata.Table) {
 	buf.WriteString(strings.Join(links, " · ") + "\n")
 }
 
-// mdAnchor returns the heading anchor a Markdown renderer generates for a
-// table heading (`### `+"`name`"), given the name as the heading shows it
-// (see oneLine and codeSpanText): lower-cased, with characters outside
-// [a-z0-9_-] dropped and spaces turned into hyphens. For ordinary snake_case
-// identifiers this is just the name.
-func mdAnchor(name string) string {
+// mdAnchor returns the anchor GitHub generates for a heading, given the
+// text the heading shows (for a table, see oneLine and codeSpanText), before
+// GitHub numbers repeated anchors (see headingSlugger). It keeps alphabetic
+// characters, marks, decimal digits, connector punctuation, join controls,
+// and hyphens. It turns spaces into hyphens.
+func mdAnchor(text string) string {
+	// GitHub uses context-independent lowercase mappings. This preserves the
+	// combining dot in lowercase İ and maps Σ to σ even at the end of a word.
+	lower := cases.Lower(language.Und, cases.HandleFinalSigma(false))
 	var b strings.Builder
-	for _, r := range strings.ToLower(name) {
+	for _, r := range lower.String(text) {
 		switch {
-		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_' || r == '-':
+		case unicode.IsLetter(r), unicode.IsMark(r), unicode.IsDigit(r),
+			unicode.In(r, unicode.Nl, unicode.Other_Alphabetic, unicode.Pc, unicode.Join_Control), r == '-':
 			b.WriteRune(r)
 		case r == ' ':
 			b.WriteByte('-')
 		}
 	}
 	return b.String()
+}
+
+// headingSlugger assigns anchors to a document's headings in document order,
+// as GitHub does: the first heading with a given anchor keeps it, and later
+// ones get "-1", "-2" and so on, skipping any anchor already taken. A link
+// can only find its heading if every heading before it went through the
+// same headingSlugger, including the ones sq writes itself.
+type headingSlugger map[string]int
+
+// slug returns the anchor of the next heading, which shows text.
+func (s headingSlugger) slug(text string) string {
+	base := mdAnchor(text)
+	anchor := base
+	for {
+		if _, taken := s[anchor]; !taken {
+			break
+		}
+		s[base]++
+		anchor = base + "-" + strconv.Itoa(s[base])
+	}
+	s[anchor] = 0
+	return anchor
 }
 
 // checkMark returns "✓" when b is true, else "". It's used for centered

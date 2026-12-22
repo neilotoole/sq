@@ -112,7 +112,12 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 // execute executes the pipeline, writing results to recw.
 func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error) {
 	log := lg.FromContext(ctx)
-	log.Info("Execute SQL query", lga.Src, p.targetGrip.Source(), lga.SQL, p.targetSQL)
+	hideSQL := len(p.qc.Args) > 0
+	if hideSQL {
+		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source())
+	} else {
+		log.Info("Execute SQL query", lga.Src, p.targetGrip.Source(), lga.SQL, p.targetSQL)
+	}
 
 	errw := p.targetGrip.SQLDriver().ErrWrapFunc()
 
@@ -195,7 +200,8 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 		hints = p.rc.ResultColumnKinds
 	}
 
-	if err := QuerySQL(ctx, p.targetGrip, conn, recw, hints, p.targetSQL); err != nil {
+	query := sqlQuery{rc: p.rc, text: p.targetSQL, hideSQL: hideSQL}
+	if err := querySQL(ctx, p.targetGrip, conn, recw, hints, query); err != nil {
 		return err
 	}
 

@@ -32,7 +32,10 @@ const (
 	// Type is the Databricks driver type.
 	Type = drivertype.Databricks
 
-	// defaultPort is the default port of a Databricks SQL warehouse (HTTPS).
+	// productName appears in both the driver listing and source metadata.
+	productName = "Databricks"
+
+	// defaultPort is the HTTPS port for SQL warehouses on Databricks.
 	defaultPort = 443
 )
 
@@ -97,7 +100,7 @@ func (d *driveri) ErrWrapFunc() func(error) error {
 func (d *driveri) DriverMetadata() driver.Metadata {
 	return driver.Metadata{
 		Type:        Type,
-		Description: "Databricks SQL",
+		Description: productName,
 		Doc:         "https://github.com/databricks/databricks-sql-go",
 		IsSQL:       true,
 		DefaultPort: defaultPort,
@@ -115,6 +118,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Ops:            dialect.DefaultOps(),
 		Joins:          jointype.All(),
 		Catalog:        true,
+		CatalogConnect: true,
 		TxSupport:      dialect.TxNone,
 
 		// databricks-sql-go reports a missing affected count as 0.
@@ -155,8 +159,8 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 }
 
 // Open implements driver.Driver. If the opening ping fails while the SQL
-// warehouse is starting or stopped, the error says so (see
-// diagnoseColdStart).
+// warehouse is starting or stopped, or because it's a Real-Time warehouse,
+// the error says so (see diagnoseOpenErr).
 func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
 	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
 
@@ -167,7 +171,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 
 	ver, err := driver.OpeningPing(ctx, src, db, d.DBSemver)
 	if err != nil {
-		return nil, diagnoseColdStart(ctx, dsnPartsOf(src.Location), err)
+		return nil, diagnoseOpenErr(ctx, dsnPartsOf(src.Location), "open ping "+src.Handle, err)
 	}
 
 	g := &grip{log: d.log, db: db, src: src, drvr: d}
@@ -215,7 +219,8 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 }
 
 // Ping implements driver.Driver. If the ping fails while the SQL warehouse
-// is starting or stopped, the error says so (see diagnoseColdStart).
+// is starting or stopped, or because it's a Real-Time warehouse, the error
+// says so (see diagnoseOpenErr).
 func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessMode) error {
 	db, err := d.doOpen(ctx, src)
 	if err != nil {
@@ -224,7 +229,7 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 	defer lg.WarnIfCloseError(d.log, lgm.CloseDB, db)
 
 	if err = db.PingContext(ctx); err != nil {
-		return diagnoseColdStart(ctx, dsnPartsOf(src.Location), errz.Wrapf(err, "ping %s", src.Handle))
+		return diagnoseOpenErr(ctx, dsnPartsOf(src.Location), "ping "+src.Handle, errz.Wrapf(err, "ping %s", src.Handle))
 	}
 	return nil
 }

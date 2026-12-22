@@ -13,6 +13,20 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
+func TestMetadataWriter_CatalogColorReset(t *testing.T) {
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	pr.ShowHeader = false
+	var buf bytes.Buffer
+	w := NewMetadataWriter(&buf, pr)
+	// The continuation line needs the column formatter's reset even though
+	// the only content from the catalog name is a background change.
+	require.NoError(t, w.Catalogs("", []string{"one\n\x1b[41m", "next  \x1b[31m"}))
+	want := pr.String.Sprint("one") + "\n" + pr.String.Sprint("\x1b[41m") + "\n" +
+		pr.String.Sprint("next\x1b[31m") + "\n"
+	require.Equal(t, want, buf.String())
+}
+
 // TestSourceMetadata_nilSize verifies that a source whose driver doesn't
 // report a size renders "-" in the SIZE column rather than "0.0B" (gh744).
 func TestSourceMetadata_nilSize(t *testing.T) {
@@ -45,6 +59,54 @@ func TestSourceMetadata_nilSize(t *testing.T) {
 	fields := strings.Fields(dataRow)
 	require.Len(t, fields, 8, "data row should have 8 columns")
 	require.Equal(t, "-", fields[4], "SIZE column should render as dash for nil size")
+}
+
+func TestMetadataWriter_VerboseColumnTypes(t *testing.T) {
+	tbl := &metadata.Table{
+		Name:      "demo",
+		TableType: "table",
+		Columns: []*metadata.Column{
+			{Name: "amount", BaseType: "DECIMAL", ColumnType: "DECIMAL(8,2)"},
+			{Name: "starts_at", BaseType: "TIMESTAMP", ColumnType: "TIMESTAMP WITH TIME ZONE"},
+			{Name: "label", BaseType: "TEXT"},
+			{Name: "untyped"},
+			{Name: "code", ColumnType: "VARCHAR(12)"},
+		},
+	}
+	wantTypes := []string{"DECIMAL(8,2)", "TIMESTAMP WITH TIME ZONE", "TEXT", "", "VARCHAR(12)"}
+
+	for _, tc := range []struct {
+		name  string
+		write func(output.MetadataWriter) error
+	}{
+		{"source", func(w output.MetadataWriter) error {
+			return w.SourceMetadata(&metadata.Source{
+				Handle: "@test", Driver: drivertype.Pg, TableCount: 1, Tables: []*metadata.Table{tbl},
+			}, true)
+		}},
+		{"table", func(w output.MetadataWriter) error {
+			return w.TableMetadata(tbl)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			pr := output.NewPrinting()
+			pr.EnableColor(false)
+			pr.Verbose = true
+			require.NoError(t, tc.write(NewMetadataWriter(&buf, pr)))
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Greater(t, len(lines), len(tbl.Columns))
+			rows := lines[len(lines)-len(tbl.Columns):]
+			for i, col := range tbl.Columns {
+				t.Run(col.Name, func(t *testing.T) {
+					_, typeCell, found := strings.Cut(rows[i]+" ", " "+col.Name+" ")
+					require.True(t, found, "column %q missing from row %q", col.Name, rows[i])
+					require.Equal(t, wantTypes[i], strings.TrimSpace(typeCell))
+				})
+			}
+		})
+	}
 }
 
 // TestIndexEntriesByColumn_TagMatrix pins the verbose-text dedup
@@ -149,7 +211,7 @@ func TestIndexEntriesByColumn_TagMatrix(t *testing.T) {
 	}, got["nickname"], "plain non-unique secondary index always present and untagged")
 }
 
-// TestUniqueNamesByColumn pins the UNIQUE CONSTRAINTS column's
+// TestUniqueNamesByColumn pins the UNIQUE column's
 // per-column rendering: each composite UC's name shows under every
 // member column.
 func TestUniqueNamesByColumn(t *testing.T) {
@@ -449,7 +511,7 @@ func TestPrintTablesVerbose_AutoPopulationMarkers(t *testing.T) {
 // alongside [indexEntriesByColumn] / [formatIdxCell]. It pins:
 //
 //   - the header row order (NAME / TYPE / ROWS / COLS / NAME / TYPE /
-//     PK / AUTO / FK / INDEXES / UNIQUE CONSTRAINTS) so a header reorder or
+//     PK / AUTO / FK / INDEXES / UNIQUE) so a header reorder or
 //     rename in the writer surfaces as a test failure rather than as
 //     a silent CLI UX regression.
 //   - the UC-backing index rendering (parens-wrap, surviving even
@@ -496,22 +558,12 @@ func TestPrintTablesVerbose_GoldenLayout(t *testing.T) {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	require.GreaterOrEqual(t, len(lines), 4, "expected header + 3 column rows: got %q", out)
 
-	// lines[0] is the header row with this writer. The columns are
-	// whitespace-padded in declaration order, so an in-order substring
-	// search is enough to pin the layout.
-	header := lines[0]
-	wantHeaders := []string{
+	// Compare every heading, ignoring padding between columns.
+	require.Equal(t, []string{
 		"NAME", "TYPE", "ROWS", "COLS",
 		"NAME", "TYPE", "PK", "AUTO", "FK",
-		"INDEXES", "UNIQUE CONSTRAINTS",
-	}
-	pos := 0
-	for _, h := range wantHeaders {
-		idx := strings.Index(header[pos:], h)
-		require.NotEqual(t, -1, idx,
-			"header %q not found in expected position in row %q", h, header)
-		pos += idx + len(h)
-	}
+		"INDEXES", "UNIQUE",
+	}, strings.Fields(lines[0]))
 
 	// Locate the per-column rows. The "id" row is the table's leading
 	// row (starts with "demo"); the "email" and "nickname" rows are
@@ -536,15 +588,15 @@ func TestPrintTablesVerbose_GoldenLayout(t *testing.T) {
 	// regression that double-wraps the name (e.g. "((demo_email_key))")
 	// — a substring-only Contains check would silently pass on that.
 	require.Equal(t, 1, strings.Count(emailRow, "(demo_email_key)"),
-		"UC-backing index name must render exactly once parens-wrapped to mark it as secondary to UNIQUE CONSTRAINTS")
+		"UC-backing index name must render exactly once parens-wrapped to mark it as secondary to UNIQUE")
 	require.Contains(t, emailRow, "idx_email_solo",
 		"standalone unique index must appear in INDEXES")
 	require.NotContains(t, emailRow, "(idx_email_solo)",
 		"standalone unique index must NOT be parens-wrapped — only UC-backing entries get that styling")
 	// The UC name must appear at least twice: once parens-wrapped in
-	// the INDEXES cell, and once bare in the UNIQUE CONSTRAINTS cell.
+	// the INDEXES cell, and once bare in the UNIQUE cell.
 	require.GreaterOrEqual(t, strings.Count(emailRow, "demo_email_key"), 2,
-		"the UC name must appear in both the INDEXES (wrapped) and UNIQUE CONSTRAINTS (bare) cells")
+		"the UC name must appear in both the INDEXES (wrapped) and UNIQUE (bare) cells")
 }
 
 // TestTableWriter_UnknownRowCount checks that a row count of -1, which means

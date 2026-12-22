@@ -2,6 +2,7 @@ package typetest_test
 
 import (
 	"flag"
+	"fmt"
 	"math"
 	"strings"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/typetest"
 )
@@ -50,8 +52,9 @@ var duckCases = []typetest.Case{
 		Zero: decimal.RequireFromString("0"),
 		Val:  decimal.RequireFromString("999.99"),
 		Want: typetest.Want{
-			BaseType:   typetest.Is("DECIMAL(5,2)"),
+			BaseType:   typetest.Is("DECIMAL"),
 			ColumnType: typetest.Is("DECIMAL(5,2)"),
+			TypeParams: typetest.Is(sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}),
 			Kind:       typetest.Is(kind.Decimal),
 		},
 		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("999.99")}},
@@ -77,17 +80,18 @@ var duckCases = []typetest.Case{
 		Zero: "x",
 		Val:  "y",
 		Want: typetest.Want{
-			BaseType:      typetest.Is("ENUM('x', 'y')"),
+			BaseType:      typetest.Is("ENUM"),
 			ColumnType:    typetest.Is("ENUM('x', 'y')"),
 			Kind:          typetest.Is(kind.Text),
-			RebuildExempt: typetest.Is("enum labels have no type_params field (#1365)"),
+			RebuildExempt: typetest.Is("enum labels have no type_params field (#1833)"),
 		},
 		PerVariant: typetest.PerVariant{Defaulted: typetest.Want{Default: typetest.Is("'y'")}},
 	},
 	// Expression defaults: one that gives a new value each row, and one that
 	// always gives the same value.
 	typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time.Time](),
-		"TIMESTAMP WITH TIME ZONE", "TIMESTAMP WITH TIME ZONE", kind.Datetime).
+		"TIMESTAMP", "TIMESTAMP WITH TIME ZONE", kind.Datetime).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}).
 		WithWantDefault("now()"),
 	typetest.NewExprCase("expr_seven", "INTEGER", "(1 + 6)", int64(7), "INTEGER", "INTEGER", kind.Int).
 		WithWantDefault("(1 + 6)"),
@@ -114,10 +118,9 @@ func seqIntCase() typetest.Case {
 }
 
 // TestRun_DuckDB runs the harness end to end against an embedded source, so
-// that it's proven without an external database. Its rebuild rule returns
-// base_type, which is DuckDB's whole column_type today (DECIMAL(5,2)), and
-// counts its calls: Run must pass the rule on, and rebuild every column on
-// both inspect paths, except the exempt enum, on which the rule fails.
+// that it's proven without an external database. Its rebuild rule counts
+// its calls. Run must pass the rule on and rebuild every column on both
+// inspect paths except the exempt enum, on which the rule fails.
 // Test_diffColumns tests that a failing rule is reported. It also sets
 // DefaultRoundTrip, so the default round trip runs on DuckDB's defaults, and
 // counts the Defaulted columns its ColumnDecl declares, so that a round trip
@@ -173,10 +176,17 @@ func TestRun_DuckDB(t *testing.T) {
 		},
 		Rebuild: func(f typetest.TypeFields) string {
 			rebuilds.Add(1)
-			if strings.HasPrefix(f.BaseType, "ENUM") {
+			p := f.TypeParams
+			switch {
+			case f.BaseType == "ENUM":
 				return "exempt enum passed to the rule"
+			case p != nil && p.Precision != nil && p.Scale != nil:
+				return fmt.Sprintf("%s(%d,%d)", f.BaseType, *p.Precision, *p.Scale)
+			case p != nil && p.TimeZone.Clause == sqlz.WithTimeZone:
+				return f.BaseType + " WITH TIME ZONE"
+			default:
+				return f.BaseType
 			}
-			return f.BaseType
 		},
 	})
 }

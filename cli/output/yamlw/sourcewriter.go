@@ -7,13 +7,14 @@ import (
 	"github.com/goccy/go-yaml/printer"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
 var _ output.SourceWriter = (*sourceWriter)(nil)
 
 type sourceWriter struct {
-	p   printer.Printer
+	p   *printer.Printer
 	out io.Writer
 	pr  *output.Printing
 }
@@ -21,6 +22,7 @@ type sourceWriter struct {
 // NewSourceWriter returns a source writer that outputs source
 // details in text table format.
 func NewSourceWriter(out io.Writer, pr *output.Printing) output.SourceWriter {
+	pr = pr.Scoped(theme.ScopeYAML)
 	return &sourceWriter{out: out, pr: pr, p: newPrinter(pr)}
 }
 
@@ -75,7 +77,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 // Source implements output.SourceWriter.
 func (w *sourceWriter) Source(_ *source.Collection, src *source.Source) error {
 	if src == nil {
-		return nil
+		return writeYAML(w.out, w.p, nil)
 	}
 
 	src = src.Clone()
@@ -97,18 +99,12 @@ func (w *sourceWriter) Moved(coll *source.Collection, _, nu *source.Source) erro
 
 // Removed implements output.SourceWriter.
 func (w *sourceWriter) Removed(srcs ...*source.Source) error {
-	if !w.pr.Verbose || len(srcs) == 0 {
-		return nil
+	if len(srcs) == 0 {
+		srcs = []*source.Source{}
+	} else if w.pr.Redact {
+		srcs = source.RedactSources(srcs...)
 	}
-
-	srcs2 := make([]*source.Source, len(srcs))
-	for i := range srcs {
-		srcs2[i] = srcs[i].Clone()
-		if w.pr.Redact {
-			srcs2[i].Location = srcs2[i].RedactedLocation()
-		}
-	}
-	return writeYAML(w.out, w.p, srcs2)
+	return writeYAML(w.out, w.p, srcs)
 }
 
 // Group implements output.SourceWriter.

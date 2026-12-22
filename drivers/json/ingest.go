@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	stdj "encoding/json"
-	"errors"
 	"io"
 	"math"
 	"sort"
@@ -18,7 +17,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -127,26 +125,6 @@ var (
 	_ ingestFunc = ingestJSONL
 )
 
-// getRecMeta returns record.Meta to use with RecordWriter.Open.
-func getRecMeta(ctx context.Context, grip driver.Grip, tblDef *schema.Table) (record.Meta, error) {
-	db, err := grip.DB(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	colTypes, err := grip.SQLDriver().TableColumnTypes(ctx, db, tblDef.Name, tblDef.ColNames())
-	if err != nil {
-		return nil, err
-	}
-
-	destMeta, _, err := grip.SQLDriver().RecordMeta(ctx, colTypes, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return destMeta, nil
-}
-
 const (
 	leftBrace    = stdj.Delim('{')
 	rightBrace   = stdj.Delim('}')
@@ -249,22 +227,10 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 				}
 
 				colName := p.calcColName(e, field)
-				if curCol := p.curSchemaCol(colName); curCol != nil {
-					// The column already holds values, which are not
-					// inserted again: see kind.WidenKind.
-					if wk := kind.WidenKind(curCol.Kind, k); wk != k {
-						k, mungeFn = wk, nil
-					}
-				}
-
-				if k == kind.Null {
-					k = kind.Text
-				}
-
 				colDef := &schema.Column{
 					Name:  colName,
 					Table: tblDef,
-					Kind:  k,
+					Kind:  kind.IngestKind(k),
 				}
 
 				colDefs = append(colDefs, colDef)
@@ -423,20 +389,37 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 }
 
 // fieldValAllowed samples val with detector, and returns true if the column
-// col keeps its kind (see kind.WidenKind). A Text column is sampled too: it may
+// col keeps its kind. A Text column is sampled too, since it may
 // have been created from a sample of only nulls, which decides nothing.
+//
+// When col keeps its kind and matches detector's detected kind, col's entry in
+// p.curSchema.colMungeFns is updated from detector, so that a narrowed time
+// layout or newly acquired munge func (such as a bool column seeing its first
+// string value) is applied to val and subsequent rows.
 func (p *processor) fieldValAllowed(detector *kind.Detector, col *schema.Column, val any) bool {
 	if val == nil || col == nil {
 		return true
 	}
 
 	detector.Sample(val)
-	k, _, err := detector.Detect()
+	k, mungeFn, err := detector.Detect()
 	if err != nil {
 		return false
 	}
 
-	return kind.WidenKind(col.Kind, k) == col.Kind
+	if kind.IngestKind(k) != col.Kind {
+		return false
+	}
+
+	if k == col.Kind && p.curSchema != nil {
+		if mungeFn != nil {
+			p.curSchema.colMungeFns[col] = mungeFn
+		} else {
+			delete(p.curSchema.colMungeFns, col)
+		}
+	}
+
+	return true
 }
 
 // getColDef returns the schema.Column, or nil if not existing.
@@ -504,25 +487,6 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	return insertions, nil
 }
 
-// curSchemaCol returns the column named colName of the current schema's
-// table, or nil if there is no current schema or no such column.
-func (p *processor) curSchemaCol(colName string) *schema.Column {
-	if p.curSchema == nil {
-		return nil
-	}
-
-	tbl := p.curSchema.getTable(source.MonotableName)
-	if tbl == nil {
-		return nil
-	}
-
-	col, err := tbl.FindCol(colName)
-	if err != nil {
-		return nil
-	}
-	return col
-}
-
 // flushSchemaFlat builds the schema from the objects proc has processed,
 // applies any change to the DB, and inserts the objects not yet written.
 func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
@@ -564,12 +528,7 @@ func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDrive
 }
 
 // mungeColVal applies the munge func (if any) that schma holds for column
-// colName of tblDef to val, but only for a kind.UUID column, whose munge
-// func returns the lowercase form of the UUID. Values of other kinds are
-// returned unchanged: the Date, Time and Datetime munge funcs parse only
-// the layout of the last sampled value, so applying them would fail the
-// ingest of a column with mixed layouts. A JSON null (nil val) is returned
-// as nil.
+// colName of tblDef to val. A JSON null (nil val) is returned as nil.
 func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val any) (any, error) {
 	if val == nil {
 		return nil, nil //nolint:nilnil
@@ -580,10 +539,6 @@ func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val 
 		// No column definition: leave the value alone, and let the insert
 		// report the missing column.
 		return val, nil //nolint:nilerr
-	}
-
-	if colDef.Kind != kind.UUID {
-		return val, nil
 	}
 
 	mungeFn, ok := schma.colMungeFns[colDef]
@@ -768,24 +723,21 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	tblName := newTbl.Name
 
 	var createCols []*schema.Column
-	var wantAlterColNames []string
-	var fromColKinds, wantAlterColKinds []kind.Kind
+	var changes []driver.IngestColChange
 
 	for _, newCol := range newTbl.Cols {
 		oldCol, err := oldTbl.FindCol(newCol.Name)
 		if err != nil {
 			createCols = append(createCols, newCol)
 		} else if newCol.Kind != oldCol.Kind {
-			wantAlterColNames = append(wantAlterColNames, newCol.Name)
-			fromColKinds = append(fromColKinds, oldCol.Kind)
-			wantAlterColKinds = append(wantAlterColKinds, newCol.Kind)
+			changes = append(changes, driver.IngestColChange{
+				Name: newCol.Name, From: oldCol.Kind, To: newCol.Kind,
+			})
 		}
 	}
 
-	if len(wantAlterColNames) > 0 {
-		err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, wantAlterColNames, fromColKinds,
-			wantAlterColKinds)
-		if err != nil {
+	if len(changes) > 0 {
+		if err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, changes, false); err != nil {
 			return err
 		}
 	}
@@ -966,24 +918,6 @@ func cannotBeJSON(r io.Reader) bool {
 	}
 
 	return false
-}
-
-// unmarshalNumbers is like json.Unmarshal into a []any, but numbers are
-// decoded without first being rounded to a float64. See normalizeNumbers.
-func unmarshalNumbers(data []byte, v *[]any) error {
-	dec := stdj.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(v); err != nil {
-		return errz.Err(err)
-	}
-
-	// Like json.Unmarshal, reject anything after the first JSON value.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errz.New("invalid character after top-level value")
-	}
-
-	_, err := normalizeNumbers(*v)
-	return err
 }
 
 // normalizeObject is normalizeNumbers for a JSON object. It modifies m in

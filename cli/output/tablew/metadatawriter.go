@@ -13,6 +13,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -30,6 +31,7 @@ type mdWriter struct {
 // NewMetadataWriter returns a new output.MetadataWriter instance
 // that outputs metadata in table format.
 func NewMetadataWriter(out io.Writer, pr *output.Printing) output.MetadataWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	tbl := &table{out: out, pr: pr, header: true}
 	w := &mdWriter{tbl: tbl}
 	w.tbl.reset()
@@ -38,13 +40,21 @@ func NewMetadataWriter(out io.Writer, pr *output.Printing) output.MetadataWriter
 
 // DriverMetadata implements output.MetadataWriter.
 func (w *mdWriter) DriverMetadata(drvrs []driver.Metadata) error {
-	headers := []string{"DRIVER", "DESCRIPTION", "USER-DEFINED", "DOC"}
+	verbose := w.tbl.pr.Verbose
+	headers := []string{"DRIVER", "DESCRIPTION"}
+	if verbose {
+		headers = append(headers, "USER-DEFINED", "DOC")
+		w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Bool.SprintFunc())
+	}
 	w.tbl.tblImpl.SetHeader(headers)
-	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Bool.SprintFunc())
 
-	var rows [][]string
+	rows := make([][]string, 0, len(drvrs))
 	for _, md := range drvrs {
-		row := []string{string(md.Type), md.Description, strconv.FormatBool(md.UserDefined), md.Doc}
+		row := make([]string, 0, len(headers))
+		row = append(row, string(md.Type), md.Description)
+		if verbose {
+			row = append(row, strconv.FormatBool(md.UserDefined), md.Doc)
+		}
 		rows = append(rows, row)
 	}
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
@@ -74,10 +84,10 @@ func (w *mdWriter) doTableMeta(md *metadata.Table) error {
 	headers = []string{"NAME", "TYPE", "ROWS", "COLS"}
 
 	w.tbl.tblImpl.SetHeader(headers)
-	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Muted.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Number.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.String.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.Name.SprintFunc())
 
 	row := []string{
 		md.Name,
@@ -113,11 +123,11 @@ func (w *mdWriter) doSourceMetaNoSchema(md *metadata.Source) error {
 		"LOCATION",
 	}
 	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.Handle.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(4, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(5, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(4, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(5, w.tbl.pr.Muted.SprintFunc())
 
 	loc := md.Location
 	if w.tbl.pr.Redact {
@@ -150,20 +160,20 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 		"AUTO",
 		"FK",
 		"INDEXES",
-		"UNIQUE CONSTRAINTS",
+		"UNIQUE",
 	}
 	w.tbl.tblImpl.SetHeader(headers)
-	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Muted.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Number.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.Number.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(4, w.tbl.pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(5, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(6, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(7, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(8, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(9, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(10, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(4, w.tbl.pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(5, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(6, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(7, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(8, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(9, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(10, w.tbl.pr.Muted.SprintFunc())
 
 	var rows [][]string
 	var row []string
@@ -173,15 +183,15 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 			return ""
 		}
 
-		return w.tbl.pr.Bool.Sprint("pk")
+		return w.tbl.pr.Tag.Sprint("pk")
 	}
 
 	// getAuto returns a color-styled auto-population label for col, delegating
-	// label selection to commonw.ColumnAutoLabel and applying pr.Bool styling.
+	// label selection to commonw.ColumnAutoLabel and applying pr.Tag styling.
 	// Returns "" for plain columns.
 	getAuto := func(col *metadata.Column) string {
 		if s := commonw.ColumnAutoLabel(col); s != "" {
-			return w.tbl.pr.Bool.Sprint(s)
+			return w.tbl.pr.Tag.Sprint(s)
 		}
 		return ""
 	}
@@ -190,7 +200,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 	// comma-joined cell. UC-backing entries are wrapped in parens and
 	// styled with [Printing.Subdued] (italic + faint) so they read as
 	// secondary citizens: still visible, but visually deemphasized
-	// because UNIQUE CONSTRAINTS already names the same thing. PK
+	// because UNIQUE already names the same thing. PK
 	// filtering happens upstream in [indexEntriesByColumn]; nothing
 	// to do here for PK-backing entries.
 	formatIdxCell := func(entries []indexEntry) string {
@@ -200,7 +210,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 		parts := make([]string, len(entries))
 		for i, e := range entries {
 			if e.backing {
-				parts[i] = w.tbl.pr.Subdued.Sprint("(" + e.name + ")")
+				parts[i] = w.tbl.pr.Hint.Sprint("(" + e.name + ")")
 			} else {
 				parts[i] = e.name
 			}
@@ -240,7 +250,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 			formatRowCount(tbl.RowCount),
 			strconv.Itoa(len(tbl.Columns)),
 			tbl.Columns[0].Name,
-			tbl.Columns[0].BaseType,
+			cmp.Or(tbl.Columns[0].ColumnType, tbl.Columns[0].BaseType),
 			getPK(tbl.Columns[0]),
 			getAuto(tbl.Columns[0]),
 			formatFKRefs(fkByCol[tbl.Columns[0].Name]),
@@ -257,7 +267,7 @@ func (w *mdWriter) printTablesVerbose(tbls []*metadata.Table) error {
 				"",
 				"",
 				tbl.Columns[i].Name,
-				tbl.Columns[i].BaseType,
+				cmp.Or(tbl.Columns[i].ColumnType, tbl.Columns[i].BaseType),
 				getPK(tbl.Columns[i]),
 				getAuto(tbl.Columns[i]),
 				formatFKRefs(fkByCol[tbl.Columns[i].Name]),
@@ -332,11 +342,9 @@ func formatFKRefs(fks []*metadata.ForeignKey) string {
 	return strings.Join(parts, ", ")
 }
 
-// indexEntry is a single entry in the INDEXES column. The backing
-// flag signals that the index merely backs a UNIQUE constraint
-// already listed under UNIQUE CONSTRAINTS — the renderer mutes those
-// entries (parens + [Printing.Subdued]) so they read as secondary
-// citizens without being hidden entirely.
+// indexEntry represents an index in the INDEXES column. If the index
+// backs a constraint listed under UNIQUE, the renderer puts the index
+// name in parentheses and uses [Printing.Subdued].
 type indexEntry struct {
 	name    string
 	backing bool
@@ -441,10 +449,10 @@ func (w *mdWriter) printTables(tables []*metadata.Table) error {
 
 	headers := []string{"NAME", "TYPE", "ROWS", "COLS"}
 	w.tbl.tblImpl.SetHeader(headers)
-	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Muted.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Number.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.Muted.SprintFunc())
 
 	var rows [][]string
 	var row []string
@@ -460,7 +468,7 @@ func (w *mdWriter) printTables(tables []*metadata.Table) error {
 			tbl.Name,
 			tbl.TableType,
 			formatRowCount(tbl.RowCount),
-			w.tbl.pr.String.Sprint(strings.Join(colNames, ", ")),
+			w.tbl.pr.Name.Sprint(strings.Join(colNames, ", ")),
 		}
 
 		rows = append(rows, row)
@@ -484,13 +492,13 @@ func (w *mdWriter) doSourceMetaFull(md *metadata.Source) error {
 		"LOCATION",
 	}
 	w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.Handle.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(4, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(3, w.tbl.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(4, w.tbl.pr.Muted.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(5, w.tbl.pr.Number.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(6, w.tbl.pr.Number.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(7, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(7, w.tbl.pr.Muted.SprintFunc())
 
 	loc := md.Location
 	if w.tbl.pr.Redact {
@@ -543,7 +551,7 @@ func (w *mdWriter) DBProperties(props map[string]any) error {
 
 	// For nested values, we make use of yamlw's rendering.
 	yamlPr := w.tbl.pr.Clone()
-	yamlPr.Key = yamlPr.Faint
+	yamlPr.Key = yamlPr.Muted
 
 	headers := []string{"KEY", "VALUE"}
 	w.tbl.tblImpl.SetHeader(headers)
@@ -586,14 +594,16 @@ func (w *mdWriter) DBProperties(props map[string]any) error {
 					s := strings.Join(item, " ")
 					elements = append(elements, s)
 				default:
-					s := w.tbl.renderResultCell(kind.Text, item)
+					// Properties have no declared kind: the value's Go type
+					// picks the style.
+					s := w.tbl.renderResultCell(kind.Unknown, item)
 					elements = append(elements, s)
 				}
 			}
 
 			row = []string{key, strings.Join(elements, "\n")}
 		default:
-			s := w.tbl.renderResultCell(kind.Text, val)
+			s := w.tbl.renderResultCell(kind.Unknown, val)
 			row = []string{key, s}
 		}
 
@@ -615,7 +625,7 @@ func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
 			headers := []string{"CATALOG"}
 			w.tbl.tblImpl.SetHeader(headers)
 		}
-		w.tbl.tblImpl.SetColTrans(0, pr.String.SprintFunc())
+		w.tbl.tblImpl.SetColTrans(0, pr.Name.SprintFunc())
 
 		var rows [][]string
 		for _, catalog := range catalogs {
@@ -633,15 +643,15 @@ func (w *mdWriter) Catalogs(currentCatalog string, catalogs []string) error {
 		w.tbl.tblImpl.SetHeader(headers)
 	}
 
-	w.tbl.tblImpl.SetColTrans(0, pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(1, pr.Bool.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(0, pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, pr.Tag.SprintFunc())
 
 	var rows [][]string
 	for _, catalog := range catalogs {
 		var active string
 		if catalog == currentCatalog {
 			catalog = pr.Active.Sprint(catalog)
-			active = pr.Bool.Sprint("active")
+			active = pr.Tag.Sprint("active")
 		}
 		rows = append(rows, []string{catalog, active})
 	}
@@ -659,7 +669,7 @@ func (w *mdWriter) Schemata(currentSchema string, schemas []*metadata.Schema) er
 			headers := []string{"SCHEMA"}
 			w.tbl.tblImpl.SetHeader(headers)
 		}
-		w.tbl.tblImpl.SetColTrans(0, pr.String.SprintFunc())
+		w.tbl.tblImpl.SetColTrans(0, pr.Name.SprintFunc())
 		var rows [][]string
 		for _, schema := range schemas {
 			s := schema.Name
@@ -677,10 +687,10 @@ func (w *mdWriter) Schemata(currentSchema string, schemas []*metadata.Schema) er
 		w.tbl.tblImpl.SetHeader(headers)
 	}
 
-	w.tbl.tblImpl.SetColTrans(0, pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(1, pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(2, pr.String.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(3, pr.Bool.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(0, pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(2, pr.Name.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(3, pr.Tag.SprintFunc())
 
 	var rows [][]string
 	for _, schema := range schemas {

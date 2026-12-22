@@ -110,7 +110,10 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err = applyCollectionOptions(cmd, coll); err != nil {
+	// Option flags apply to the sources the query reads, but not to an
+	// --insert destination that the query doesn't read (gh1811).
+	destHandle, inputHandles := insertDestAndInputHandles(ru)
+	if err = applyQueryCollectionOptions(cmd, coll, destHandle, inputHandles); err != nil {
 		return err
 	}
 
@@ -150,6 +153,52 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	}
 
 	return execSLQInsert(ctx, ru, mArgs, destSrc, destTbl)
+}
+
+// insertDestAndInputHandles returns the handle of the --insert destination
+// of ru.Cmd, and the handles of the sources that the query in ru.Args reads
+// (see newQuerySources), with the @active alias resolved to the active
+// source's handle. If --insert isn't set, or its value or the query doesn't
+// parse, it returns an empty destHandle: the caller reports those errors
+// later.
+func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []string) {
+	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
+		return "", nil
+	}
+	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
+	h, _, err := source.ParseTableHandle(insertTo)
+	if err != nil || h == "" {
+		return "", nil
+	}
+
+	query, err := buildSLQ(ru.Args)
+	if err != nil {
+		return "", nil
+	}
+	qs, err := newQuerySources(query)
+	if err != nil {
+		return "", nil
+	}
+
+	// Resolve each handle through the collection, so that the @active alias
+	// matches the source it names. In qs.reads, "" is the active source.
+	coll := ru.Config.Collection
+	resolve := func(handle string) string {
+		if handle == "" {
+			return coll.ActiveHandle()
+		}
+		if src, err := coll.Get(handle); err == nil {
+			return src.Handle
+		}
+		return handle
+	}
+
+	for _, read := range qs.reads {
+		if read = resolve(read); read != "" {
+			inputHandles = append(inputHandles, read)
+		}
+	}
+	return resolve(h), inputHandles
 }
 
 // execSQLInsert executes the SLQ and inserts resulting records
@@ -425,14 +474,8 @@ func addTextFormatFlags(cmd *cobra.Command) {
 func addQueryCmdFlags(cmd *cobra.Command) {
 	addOptionFlag(cmd.Flags(), OptFormat)
 	addOptionFlag(cmd.Flags(), OptFormatDecimal)
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormat.Flag().Name,
-		completeStrings(stringz.Strings(format.All())...),
-	))
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormatDecimal.Flag().Name,
-		completeStrings("string", "number"),
-	))
+	setFlagSupportedValues(cmd, OptFormat.Flag().Name, stringz.Strings(format.All())...)
+	setFlagSupportedValues(cmd, OptFormatDecimal.Flag().Name, "string", "number")
 	addResultFormatFlags(cmd)
 	cmd.MarkFlagsMutuallyExclusive(append(
 		[]string{OptFormat.Flag().Name},
@@ -538,56 +581,87 @@ func extractFlagArgsValues(cmd *cobra.Command) (map[string]string, error) {
 	return mArgs, nil
 }
 
-// preprocessFlagArgVars is a hack to support the predefined
-// variables "--arg" mechanism. We implement the mechanism in alignment
-// with how jq does it: "--arg name value".
-// See: https://jqlang.github.io/jq/manual/v1.6/
-//
-// For example:
-//
-//	sq --arg first TOM --arg last MIRANDA '.actor | .first_name == $first && .last_name == $last'
-//
-// However, cobra (or rather, pflag) doesn't support this type of flag input.
-// So, we have a hack. In the example above, the two elements "first" and "TOM"
-// are concatenated into a single flag value "first:TOM". Thus, the returned
-// slice will be shorter.
-//
-// This function needs to be called before cobra/pflag starts processing
-// the program args.
-//
-// Any code making use of flagArg will need to deconstruct the flag value.
-// Specifically, that means extractFlagArgsValues.
-func preprocessFlagArgVars(args []string) ([]string, error) {
+// preprocessFlagArgVars rewrites "--arg name value" as "--arg name:value"
+// before cobra parses the query flags. cmd is the root command for an
+// implicit query, or slq when the user named it explicitly. Completion
+// keeps the flag with an empty value so Cobra diagnostics cannot expose
+// the binding. The word being completed cannot finish a binding.
+func preprocessFlagArgVars(cmd *cobra.Command, args []string, completing bool) ([]string, error) {
 	const flg = "--" + flag.Arg
-
-	if len(args) == 0 {
+	const emptyBinding = flg + "="
+	if !slices.ContainsFunc(args, func(arg string) bool {
+		return arg == flg || completing && strings.HasPrefix(arg, emptyBinding)
+	}) {
 		return args, nil
 	}
 
-	if !slices.Contains(args, flg) {
-		return args, nil
+	var word string
+	if completing {
+		args, word = args[:len(args)-1], args[len(args)-1]
 	}
+	var firstErr error
+	rez := make([]string, 0, len(args)+1)
+	for i := 0; i < len(args); {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			rez = append(rez, args[i:]...)
+			if completing {
+				rez = append(rez, word)
+			}
+			return rez, firstErr
+		case completing && strings.HasPrefix(arg, emptyBinding):
+			rez = append(rez, emptyBinding)
+			i++
+		case arg == flg:
+			n := leadingFlagArgCount(cmd.Flags(), args[i:])
+			if completing {
+				rez = append(rez, emptyBinding)
+				if i+n > len(args) {
+					// Complete the free-form binding, even when the
+					// unfinished word looks like a flag or source.
+					return rez, firstErr
+				}
+				i += n
+				continue
+			}
 
-	rez := make([]string, 0, len(args))
+			// A joined name:value already fits in one flag value.
+			if n == 2 {
+				rez = append(rez, args[i:i+2]...)
+				i += 2
+				continue
+			}
 
-	var i int
-	for i = 0; i < len(args); {
-		if args[i] == flg {
 			val, err := extractFlagArgsSingleArg(args[i:])
 			if err != nil {
-				return nil, err
+				// Skip the invalid binding, including its value, but keep
+				// scanning for bootstrap flags such as --config.
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				rez = append(rez, flg, val)
 			}
-			rez = append(rez, flg)
-			rez = append(rez, val)
 			i += 3
-			continue
+		default:
+			// Another flag's value can itself be "--arg" or "--".
+			n := 1
+			if i+1 < len(args) && flagArgCount(cmd.Flags(), arg) == 2 {
+				n++
+			}
+			rez = append(rez, args[i:i+n]...)
+			i += n
 		}
-
-		rez = append(rez, args[i])
-		i++
 	}
 
-	return rez, nil
+	if completing {
+		if strings.HasPrefix(word, emptyBinding) {
+			word = emptyBinding
+		}
+		rez = append(rez, word)
+	}
+	return rez, firstErr
 }
 
 // args will look like ["--arg", "key", "value", "--other-flag"].

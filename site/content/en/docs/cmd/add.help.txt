@@ -38,8 +38,11 @@ note the "\?" in the unquoted location below.
 A significant advantage of not quoting LOCATION is that sq provides extensive
 shell completion when inputting the location value.
 
-If flag --handle is omitted, sq will generate a handle based
-on LOCATION and the source driver type.
+If you omit --handle, sq normally generates a handle from LOCATION
+and the source driver type. If the handle could include part of a
+URL password, sq uses a generic handle such as @source or @source2.
+If logging is enabled, sq also logs a warning. Logging is off by
+default. Use --handle to choose your own handle.
 
 It's a security hazard to expose the data source password via
 the LOCATION string. If flag --password (-p) is set, sq prompt the
@@ -80,7 +83,7 @@ minimum, the following drivers are bundled:
   mysql      MySQL
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
-  databricks Databricks SQL (beta)
+  databricks Databricks (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -128,7 +131,7 @@ More examples:
   # Add an Oracle source (experimental)
   $ sq add 'oracle://user:pass@localhost:1521/ORCLPDB1'
 
-  # Add a Databricks SQL warehouse (beta), prompting for the token
+  # Add a SQL warehouse on Databricks (beta), prompting for the token
   $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
 
   # Add a SQLite DB, and immediately make it the active source
@@ -166,6 +169,7 @@ Flags:
       --driver.csv.empty-as-null[=true|false]      Treat ingest empty CSV fields as NULL (default true)
       --driver.csv.delim string                    Delimiter for ingest CSV data (default "comma")
       --driver.databricks.ansi-mode[=true|false]   Set the Databricks ansi_mode session setting (default true)
+      --jsonschema[=true|false]                    Print the JSON Schema to stdout without running the command
       --help[=true|false]                          help for add
 
 Global Flags:
@@ -182,4 +186,5 @@ Global Flags:
       --no-progress[=true|false]   Don't show progress bar
       --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
       --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
   -v, --verbose[=true|false]       Print verbose output

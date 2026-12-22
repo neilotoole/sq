@@ -1,22 +1,22 @@
 # CI
 
-How sq's continuous integration works, for two readers: contributors who want to know what
+How `sq`'s continuous integration works, for two readers: contributors who want to know what
 runs on their pull request and what a release does, and maintainers who need to change it.
-The local development loop (Makefile targets, hooks, the inner loop) is in
-[`DEVELOPER.md`](./DEVELOPER.md); the release procedure is in [`RELEASING.md`](./RELEASING.md).
+The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release procedure is in
+[`RELEASING.md`](./RELEASING.md).
 
 ## The 30-second version
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
-  Windows smoke suite, a formatting gate, and a dependency review. Four to five minutes.
+  Windows smoke suite, a formatting check, a dependency review and CodeQL for Go and the site's
+  JavaScript. Four to five minutes. One job, `ci-ok`, sums up lint and the Go test jobs, and it's
+  the only required check.
 - Every merge to master also runs the suite under the race detector, which is too slow for the
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
   newest and oldest supported versions.
-- Touch `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
-  (`cli/complete*`) or `.github/workflows/main.yml` and the PR also runs the full Windows suite,
-  about eight minutes. File handling is where Windows-only bugs have slipped past the smoke suite,
-  and the smoke suite doesn't run the file-locking tests at all.
+- Touch file handling or shell completion and the PR also runs the full Windows suite (see
+  [Main Pipeline](#main-pipeline) for the paths).
 - Every night the full suite runs against every SQL engine at both version bookends; every
   week against every supported version.
 - A `v*` tag runs everything, including every engine at every version, and only then publishes
@@ -26,265 +26,293 @@ The local development loop (Makefile targets, hooks, the inner loop) is in
 
 All workflows live in [`.github/workflows/`](../.github/workflows).
 
-| Workflow                    | File                        | Trigger                                                                                                                                                                                                           | Purpose                                                                                                                                                    | Gates                                              |
-| --------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                                                                                                                                                          | Build, test, lint; on tags build, publish and canary the release                                                                                           | `publish`, `docker-publish`, `docker-publish-hub`  |
-| Format                      | `format.yml`                | push `master`/`develop` or PR touching formatted file types                                                                                                                                                       | `dprint check`, Biome, CHANGELOG release notes check                                                                                                       | nothing (advisory)                                 |
-| Dev Container               | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch                                                                                                                                                       | Build the dev container; `make gen`, `lint`, `test-short` in it                                                                                            | nothing                                            |
-| Dependency Review           | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`                                                                                                                                                                  | Flags risky dependency changes                                                                                                                             | nothing (advisory)                                 |
-| DB integration              | `db-integration.yml`        | `workflow_call`, dispatch                                                                                                                                                                                         | One job per engine:version, `go test ./...` against a live container                                                                                       | callers decide                                     |
-| DB integration (scheduled)  | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch                                                                                                                                                            | Every engine at bookends nightly, every version weekly, with coverage                                                                                      | nothing                                            |
-| DB integration (PR)         | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                                                                                                                                                                      | That engine's bookends, or every engine's for machinery changes                                                                                            | nothing (advisory)                                 |
-| DB integration (Databricks) | `db-databricks.yml`         | PR touching `drivers/databricks/**`, the DB machinery, `go.mod`/`go.sum` or the fixture's dependencies; nightly 04:30 UTC except Monday; `workflow_call` from the Monday 05:00 UTC run and release tags; dispatch | Builds a per-run Sakila catalog in a hosted Databricks workspace; runs the driver and the shared suites (`./drivers/databricks/... ./libsq/... ./cli/...`) | release (as `db-release-databricks`); else nothing |
-| Coverage                    | `coverage.yml`              | nightly 09:37 UTC, dispatch                                                                                                                                                                                       | Full suite with coverage, uploaded to Codecov                                                                                                              | nothing                                            |
-| Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                                                                                                                                           | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                                                                                                     | nothing                                            |
-| CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                                                                                                                                             | Go security analysis                                                                                                                                       | nothing                                            |
-| CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                                                                                                                                               | JavaScript security analysis for the site                                                                                                                  | nothing                                            |
-| Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                                                                                                                                                         | Installs the published release on eight platforms (eleven legs)                                                                                            | nothing (post-publish canary)                      |
-| Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                                                                                                                                                      | Runs the checked-out `install.sh` in containers, one job per case                                                                                          | nothing                                            |
-| Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                                                                                                                                                               | Reports downstream packages behind the latest release                                                                                                      | nothing                                            |
-| Site CI                     | `site-ci.yml`               | push/PR on `site/**`                                                                                                                                                                                              | Lint and build the site (`make ci`)                                                                                                                        | nothing                                            |
-| Site Publish (dispatch)     | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                                                                                                                                                                           | Manual production publish                                                                                                                                  | n/a                                                |
-| Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                                                                                                                                                          | Auto-publish sq.io                                                                                                                                         | n/a                                                |
-| Site Publish to Netlify     | `site-publish-netlify.yml`  | `workflow_call`                                                                                                                                                                                                   | Shared build, upload, post-deploy smoke                                                                                                                    | n/a                                                |
-| Site data (nightly)         | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                                                                                                                                                                         | Refresh `site/data/github.toml`                                                                                                                            | n/a                                                |
-| Site Links (nightly)        | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                                                                                                                                                                         | External link crawl                                                                                                                                        | n/a                                                |
+| Workflow                    | File                        | Trigger                                                                                | Purpose                                                               | Gates                                              |
+| --------------------------- | --------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------- |
+| Main Pipeline               | `main.yml`                  | PR, push `master`, tag `v*`, nightly 09:17 UTC, dispatch                               | Build, test, lint; on tags build, publish and canary the release      | `publish`, `docker-publish*`                       |
+| Format                      | `format.yml`                | push `master`/`develop` or PR touching formatted file types                            | `dprint check`, Biome, CHANGELOG release notes check                  | nothing (advisory)                                 |
+| Dev Container               | `devcontainer.yml`          | push/PR on `.devcontainer/**`, `Makefile`; weekly; dispatch                            | Build the dev container; `make gen`, `lint`, `test-short` in it       | nothing                                            |
+| Dependency Review           | `dependency-review.yml`     | PR, ignoring `**.md`, `sq.json` and `.github/**`                                       | Flags risky dependency changes                                        | nothing (advisory)                                 |
+| DB integration              | `db-integration.yml`        | `workflow_call`, dispatch                                                              | One job per engine:version, `go test ./...` against a live container  | callers decide                                     |
+| DB integration (scheduled)  | `db-scheduled.yml`          | 04:00 UTC daily except Monday, Mon 05:00 UTC, dispatch                                 | Full-suite coverage plus DB bookends nightly and every version weekly | nothing                                            |
+| DB integration (PR)         | `db-pr.yml`                 | PR touching `drivers/**` or the DB machinery                                           | That engine's bookends, or every engine's for machinery changes       | nothing (advisory)                                 |
+| DB integration (Databricks) | `db-databricks.yml`         | PR on the Databricks driver and more, nightly except Monday, `workflow_call`, dispatch | Tests against a hosted workspace; see [Databricks](#databricks)       | release (as `db-release-databricks`); else nothing |
+| Coverage                    | `coverage.yml`              | `workflow_call` from `db-scheduled.yml`                                                | Full suite with coverage, uploaded to Codecov                         | nothing                                            |
+| Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                            |
+| SLQ parse corpus            | `slq-corpus.yml`            | Mon 07:23 UTC, dispatch                                                                | Refreshes the [parse corpus](#slq-parse-corpus) through a PR          | nothing                                            |
+| CodeQL                      | `codeql.yml`                | every PR, tag `v*`, nightly 10:36 UTC, dispatch                                        | Go security analysis                                                  | nothing                                            |
+| CodeQL site                 | `codeql-site.yml`           | every PR, push on `site/**` or its CodeQL files, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                            |
+| Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                              | Installs the published release on each channel                        | nothing (post-publish canary)                      |
+| Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch      | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
+| Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                           | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                            |
+| Repology check              | `repology.yml`              | PR on its script or config, Thu 08:53 UTC, dispatch                                    | Reports downstream packages behind the latest release                 | nothing                                            |
+| Site CI                     | `site-ci.yml`               | push/PR on `site/**` or `jsonschema/**`                                                | Lint and build the site (`make ci`)                                   | nothing                                            |
+| Site Publish (dispatch)     | `site-publish-dispatch.yml` | dispatch, type `DEPLOY`                                                                | Manual production publish                                             | n/a                                                |
+| Site Publish (release)      | `site-publish-release.yml`  | stable release published                                                               | Auto-publish sq.io                                                    | n/a                                                |
+| Site Publish to Netlify     | `site-publish-netlify.yml`  | `workflow_call`                                                                        | Shared build, upload, post-deploy smoke                               | n/a                                                |
+| Site data (nightly)         | `site-data-nightly.yml`     | daily 07:00 UTC, dispatch                                                              | Refresh `site/data/github.toml`                                       | n/a                                                |
+| Site Links (nightly)        | `site-links-nightly.yml`    | daily 07:15 UTC, dispatch                                                              | External link crawl                                                   | n/a                                                |
 
-"Gates" means a `needs:` edge that stops a later job. Master has no required status checks (see
-[What gates what](#what-gates-what)), so on a PR every workflow is advisory in the strict sense;
-"gates" in this table is about the release path.
+"Gates" means a `needs:` edge that stops a later job on the release path. On a PR the only
+required check is Main Pipeline's `ci-ok`; every other workflow is advisory (see
+[What gates what](#what-gates-what)).
 
 ## What runs when
 
 ### On a pull request
 
+> [!NOTE]
+> **First-time contributors.** If you submit a PR from a fork and haven't yet had a commit
+> or PR merged into `sq`, GitHub Actions waits for a maintainer with write access to
+> [approve the workflow runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks).
+> You don't need to do anything while approval is pending. Workflow approval and PR
+> review are separate steps.
+
 ```mermaid
 flowchart TD
-  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix ×2 (-short) · test-windows-smoke"]
-  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete* or main.yml"| twf["Main Pipeline<br/>test-windows-full"]
+  PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke → ci-ok"]
+  PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh (Markdown counts only under testdata/)"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
+  PR -->|code changes| schemas["Main Pipeline<br/>jsonschema-diff (advisory)"]
   PR --> dep[Dependency Review]
+  PR --> cq["CodeQL<br/>Go"]
+  PR --> cqs[CodeQL site]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
   PR -->|".devcontainer/** or Makefile"| dc[Dev Container]
-  PR -->|"site/**"| site[Site CI]
-  PR -->|"site/**"| cqs[CodeQL site]
+  PR -->|"site/** or jsonschema/**"| site[Site CI]
   PR -->|"install.sh or its test"| tis[Test install.sh]
+  PR -->|"packages/docker/**, the image's GoReleaser configs, or the workflow and its scripts"| dsm[Docker Smoke]
   PR -->|"Repology check or its config"| rep["Repology check<br/>report only"]
 ```
 
-Main Pipeline skips PRs that touch only `**.md`, `sq.json` or `site/**`: a docs edit does not
-need a Go build, and `sq.json` is the Scoop manifest, which the release itself updates. Those
-PRs are not unchecked, though. Format runs on every Markdown, Go, JSON, YAML, TOML, SCSS, CSS
-and JS change, precisely so that doc-only and site-only changes still meet a formatting gate, and
-`site/**` changes get Site CI and CodeQL site. Dependency Review ignores `.github/**` as well,
-so a workflow-only PR skips it.
+On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
+`site/**`, Main Pipeline's `changes` job skips lint, the Go tests and `jsonschema-diff`. The
+`ci-ok` check still passes. Exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
+published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
+which `lint` checks with ShellCheck. Docs-only PRs still get both CodeQL workflows, which run on
+every PR, and Format, which runs on every Markdown, Go, JSON, YAML, TOML, SCSS, CSS and JS change.
+`site/**` changes also get Site CI.
 
-Pushing again to the same PR cancels the in-flight Main Pipeline run: its `concurrency` group is
-keyed on workflow, event and ref, with `cancel-in-progress` evaluated to true for anything that
-is neither `master` nor a `v*` tag. Master merges and release tags therefore always run to
-completion. On master the group is keyed on the commit instead of the ref. A group holds one
-running and one pending run, and a newer run replaces the pending one even without
-`cancel-in-progress`, so with one group for master, a burst of merges skipped a commit. `db-pr.yml` cancels superseded runs too, unconditionally, since it only ever runs on
-a pull request.
+Pushing again to a PR cancels its in-flight Main Pipeline, CodeQL, CodeQL site and `db-pr.yml`
+runs. Master merges and release tags always run to completion. On master the concurrency group is
+keyed on the commit, not the ref: a group holds one running and one pending run, and a newer run
+replaces the pending one, so with one group for master a burst of merges skipped a commit.
 
-`db-pr.yml` computes its selection from the PR's changed files (see
-[DB integration](#db-integration)) rather than from a hand-maintained path list: the engine names
-come from the keys of `.github/sakila-db.json`, which are the `drivers/<engine>/` directory
-names, except where an entry's `driver` field names another driver's directory (`mariadb` has
-`"driver": "mysql"`, so a `drivers/mysql/` change selects both `mysql` and `mariadb`). A PR
-touching only an embedded driver such as `drivers/duckdb/` matches the `drivers/**` trigger, selects no external engine, and then skips the run job, which is why an embedded-only
-change shows the workflow as green with nothing under it. Selection is computed over the PR's
-whole diff against its base, the same set GitHub's `paths:` filter uses, so every push to a PR
-that touches a driver re-runs that driver's legs; `cancel-in-progress` keeps only the newest run
-alive.
+`db-pr.yml` selects engines from the PR's whole diff against its base, using the engine keys of
+[`sakila-db.json`](#sakila-dbjson-is-the-source-of-truth), not a hand-maintained path list. A PR
+touching only an embedded driver such as `drivers/duckdb/` matches the `drivers/**` trigger but
+selects no external engine, so the run job skips and the workflow shows green with nothing under
+it.
 
 ### On merge to master
 
-Main Pipeline runs the same fast loop it runs on a PR (lint, `test-nix` with `-short` on Linux
-and macOS, `test-windows-smoke`), but without cancel-on-push: every commit that lands on master
-is tested to completion. It also runs `test-race`, which PRs skip (see
-[Main Pipeline](#main-pipeline)).
-
-Format, Site CI, CodeQL site and Test install.sh run if their paths changed. Nothing else runs
-on a master merge: no DB integration, no coverage, no CodeQL for Go. Master relies on the nightly
-schedule for everything expensive, which is a deliberate trade of "known good within a day" for a
-merge queue that stays minutes rather than tens of minutes long.
+Main Pipeline runs the full fast loop, without cancel-on-push, plus `test-race`. Unlike on a PR, it
+doesn't skip lint and the Go jobs for docs-only changes. Format, Site CI, CodeQL site, Test
+install.sh and Dev Container run if their paths changed. Nothing else runs: no DB integration, no
+coverage, no CodeQL for Go. Master relies on the nightly schedule for everything expensive, trading
+"known good within a day" for a merge loop that stays minutes long.
 
 ### Nightly and weekly
 
 All times UTC.
 
-| Time                      | Workflow                    | What                                                                              |
-| ------------------------- | --------------------------- | --------------------------------------------------------------------------------- |
-| 02:41 Sunday              | Fuzz                        | each `libsq` fuzz target for five minutes                                         |
-| 04:00 daily except Monday | DB integration (scheduled)  | every engine at bookends, with coverage to Codecov                                |
-| 04:30 daily except Monday | DB integration (Databricks) | the Databricks tests against the hosted workspace (see [Databricks](#databricks)) |
-| 05:00 Monday              | DB integration (scheduled)  | every engine at every version, with coverage; also calls the Databricks workflow  |
-| 06:23 Tuesday             | Dev Container               | build image; run gen, lint, `-short` tests                                        |
-| 07:00 daily               | Site data (nightly)         | refresh `site/data/github.toml`, commit if changed                                |
-| 07:15 daily               | Site Links (nightly)        | lychee external link crawl                                                        |
-| 08:41 Wednesday           | Test install.sh             | every `install.sh` case, against the package repos as they are now                |
-| 08:53 Thursday            | Repology check              | downstream packages behind the latest release; updates the tracking issue         |
-| 09:17 daily               | Main Pipeline               | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux     |
-| 09:37 daily               | Coverage                    | full suite with coverage to Codecov                                               |
-| 10:36 daily               | CodeQL                      | Go analysis                                                                       |
-| 11:00 Friday              | CodeQL site                 | JavaScript analysis                                                               |
+| Time                      | Workflow                    | What                                                                          |
+| ------------------------- | --------------------------- | ----------------------------------------------------------------------------- |
+| 02:41 Sunday              | Fuzz                        | each `libsq` fuzz target for five minutes                                     |
+| 04:00 daily except Monday | DB integration (scheduled)  | full-suite coverage plus DB coverage at the version bookends                  |
+| 04:30 daily except Monday | DB integration (Databricks) | the Databricks tests against the hosted workspace                             |
+| 05:00 Monday              | DB integration (scheduled)  | full-suite coverage plus DB coverage at every version, and Databricks tests   |
+| 06:23 Tuesday             | Dev Container               | build image; run gen, lint, `-short` tests                                    |
+| 07:00 daily               | Site data (nightly)         | refresh `site/data/github.toml`, commit if changed                            |
+| 07:15 daily               | Site Links (nightly)        | lychee external link crawl                                                    |
+| 07:23 Monday              | SLQ parse corpus            | refresh the corpus and open or update a PR if needed                          |
+| 08:41 Wednesday           | Test install.sh             | every `install.sh` case, against the package repos as they are now            |
+| 08:53 Thursday            | Repology check              | downstream packages behind the latest release; updates the tracking issue     |
+| 09:17 daily               | Main Pipeline               | full suite (no `-short`) on Linux, macOS, Windows; also with `-race` on Linux |
+| 10:36 daily               | CodeQL                      | Go analysis                                                                   |
+| 11:00 Friday              | CodeQL site                 | JavaScript analysis                                                           |
 
-The nightly skips Monday, because the weekly run an hour later is a superset of it (the same
-legs plus every intermediate version). The Monday 05:00 run is the same workflow; `db-scheduled.yml` distinguishes
-them by matching `github.event.schedule` against the weekly cron string, because
-`github.event.inputs.mode` is empty on a cron trigger.
+The nightly DB runs skip Monday, because the weekly run is a superset of them.
 
 ### On a release tag
 
 ```mermaid
 flowchart LR
-  tag["push tag v*"] --> lint & tnix[test-nix full] & twin[test-windows-full] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
+  tag["push tag v*"] --> lint & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & rv[release-verify]
+  lint & rv --> dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
   lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
-  lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish]
+  lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
+  publish --> prov[release-provenance]
+  publish --> verify-schema-asset
   docker --> hub[docker-publish-hub]
   docker --> tidg[test-install-docker-ghcr]
   hub --> tidh[test-install-docker-hub]
+  dfull --> hfull[docker-publish-hub-full]
+  dfull --> tfg[test-install-docker-ghcr-full]
+  hfull --> tfh[test-install-docker-hub-full]
   publish -. GitHub release published .-> sp["Site Publish (release)"]
   tag --> cq[CodeQL]
 ```
 
-`publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
-pushes to every channel: archives and
-checksums, the Scoop bucket, the nfpm packages, Gemfury and the AUR (see
-[Release](#release)).
-
-`docker-publish` is a sibling of `publish`, not downstream of it, so the image ships with the
-release rather than being withheld by an unrelated install-test failure. It shares most of
-`publish`'s gates, minus the darwin and windows binary builds, which it does not consume.
-
-`docker-publish-hub` runs after `docker-publish` and copies the exact image it pushed to Docker
-Hub, so a Docker Hub failure leaves the ghcr.io image published and verified.
-
-`test-install` runs after `publish`, `test-install-docker-ghcr` after `docker-publish`, and
-`test-install-docker-hub` after `docker-publish-hub`, so each runs once the artifacts it checks
-are published, whether or not the other publish jobs have finished. None gates anything: what it
-checks is already live, so a failure means users are already affected. They are three calls of
-the same `test-install.yml`, split so that a Docker failure can't skip the package checks
-([#1439](https://github.com/neilotoole/sq/issues/1439)).
-Treat a red `test-install` or `test-install-docker-*` job as an incident to fix forward, not
-as a release that can be held back.
-
-The site auto-publishes on the `release: published` event, but only for stable releases: the job
-in `site-publish-release.yml` requires a `v`-prefixed tag name and rejects prereleases and
-drafts. CodeQL for Go also runs on the tag, as part of release validation.
+- `publish` cuts the GitHub release with GoReleaser, its body generated from `CHANGELOG.md`, and
+  pushes to every package [channel](#channels). It signs `checksums.txt` with cosign first.
+- `release-provenance` attests SLSA build provenance for every file in the release's
+  `checksums.txt`. See [Signed release files](#signed-release-files).
+- Both Docker publishers run alongside `publish` and consume the Linux binaries.
+  Each has its own Docker Hub mirror job. A failure in one variant's publisher or
+  mirror leaves the other variant's jobs eligible to run.
+- The [`test-install`](#test-install-the-post-publish-canary) jobs check the published artifacts
+  and gate nothing.
+- The site auto-publishes on the `release: published` event, but only for a `v`-prefixed tag that
+  is neither a prerelease nor a draft.
 
 ### Manual dispatch
 
-| Workflow                       | Inputs                                                       | Use it to                                                                              |
-| ------------------------------ | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Main Pipeline                  | none                                                         | run the full suite against a branch                                                    |
-| DB integration (scheduled)     | `mode: bookends \| all`                                      | every engine, at bookends or every version                                             |
-| DB integration                 | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
-| Coverage, CodeQL, Test Install | none                                                         | on demand                                                                              |
-| Test install.sh                | none                                                         | test a branch's `install.sh`                                                           |
-| Repology check                 | none                                                         | check downstream packages, e.g. a few days after a release                             |
-| Site Publish (dispatch)        | `confirm: DEPLOY`, optional message                          | publish sq.io from a branch or tag before a release                                    |
-| Site data, Site Links          | none                                                         | on demand                                                                              |
+| Workflow                   | Inputs                                                       | Use it to                                                                              |
+| -------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| Main Pipeline              | none                                                         | run the full suite against a branch                                                    |
+| DB integration (scheduled) | `mode: bookends \| all`                                      | run both coverage suites, with DB legs at bookends or every supported version          |
+| DB integration             | one input per engine, comma-separated selectors; blank skips | specific engines and versions, e.g. `postgres=all`, or `postgres=10 mysql=8 rqlite=10` |
+| CodeQL, Test Install       | none                                                         | on demand                                                                              |
+| Test install.sh            | none                                                         | test a branch's `install.sh`                                                           |
+| Docker Smoke               | none                                                         | build and smoke-test a branch's Docker images                                          |
+| Repology check             | none                                                         | check downstream packages, e.g. a few days after a release                             |
+| SLQ parse corpus           | none                                                         | refresh the corpus from `master` on demand                                             |
+| Site Publish (dispatch)    | `confirm: DEPLOY`, optional message                          | publish sq.io from `master` between releases                                           |
+| Site data, Site Links      | none                                                         | on demand                                                                              |
 
-Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Note that
-every job in `test-install.yml` carries `if: startsWith(github.ref, 'refs/tags/v')`, so dispatch
-it against a release tag; against a branch it starts and skips every job.
+Dispatch from the Actions tab or `gh workflow run <file> --ref <branch> -f key=value`. Every job
+in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a release tag;
+against a branch it skips every job.
+
+For the [first development schema deployment](./RELEASING.md#first-publication-and-integration),
+dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.0` before publishing from
+`master`.
 
 ## Main Pipeline
 
-[`main.yml`](../.github/workflows/main.yml) is the core Go workflow.
+The lint job checks the generated JSON Schemas and tests the separate `jsonschemer`
+module. On PRs that change a `*.schema.json` file under `jsonschema/`, the lint
+script, Vacuum configuration or tool dependencies, the job also runs
+`make jsonschema-lint` with Vacuum and Sourcemeta. Changes to the Makefile and the
+main workflow trigger this check too. See [JSON Schemas](./JSONSCHEMA.md) for
+the driver acceptance tests.
 
-- `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. `FULL_RUN` is true on
-  schedule, on `v*` tags and on dispatch; otherwise the run passes `-short`, which skips tests
-  marked with `tu.SkipShort` (large-fixture ingest and other slow tests). Tests against the
-  external engines are gated by `testh.Helper.Source`, which skips them under `-short`, and also
-  whenever the engine's `SQ_TEST_SRC__*` envar is unset. `test-nix` sets no such envar, so the
-  external engines only run in the [DB integration](#db-integration) workflow.
-  Output goes through `tparse` for a sorted summary. The `macos-15` leg also checks the minimum
-  macOS version pin (see [Minimum macOS version](#minimum-macos-version)).
-  - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP test fixtures are otherwise served from
-    a local test server (`testh/fixtsrv`), so the suite makes no external fixture fetches. The one
-    test that deliberately uses a real remote host, `TestDownloader_liveNetwork`, skips via
-    `tu.SkipNoNetwork` unless that envar is true. It is deliberately narrower than `FULL_RUN`:
-    release tags run the full suite, and a flaky external fetch must not be able to block a
-    release.
-- `test-race`: the Go suite under the race detector (`go test -race`), on `ubuntu-24.04` only.
-  A racy test usually passes, so without this job races such as #1510 and #1514 went unreported
-  until someone ran `-race` by hand. It runs on master merges, the nightly, tags and dispatch,
-  but not on PRs: with `-short` it took 6m40s, against 2m38s for the Linux `test-nix` leg and
-  4m24s for macOS (measured on #1516), so it would add about two minutes to every PR. Running
-  it on every master merge still ties a race to one commit. To run it on a branch, dispatch the
-  workflow (`gh workflow run main.yml --ref <branch>`, which runs the full suite) or run
-  `make test-race` locally. Same `FULL_RUN` rule as `test-nix`: `-short` on master merges, the
-  full suite nightly, on tags and on dispatch. It passes `-count=1`, because setup-go restores
-  the build cache, which holds test results, and a cached pass would skip the run. The race
-  detector fails a test that races even if its assertions pass, and the `Test output` step
-  counts the `WARNING: DATA RACE` reports. It doesn't gate `publish`: a race found at release
-  time is fixed forward. It runs only the in-repo engines; the external SQL engines' tests in
-  [DB integration](#db-integration) don't use `-race`.
-- `test-windows-smoke`: PRs and master merges only. Builds everything (catching CGO/SQLite
-  breakage) and runs `./test/smoke/...`. Compiling everything is half the point: it catches
-  CGO/SQLite breakage cheaply, while the focused smoke suite keeps the dev loop fast.
-- `test-windows-full`: the full Windows suite on schedule, tags and dispatch. It gates
-  `publish`. It also runs on a PR that touches `drivers/`, `libsq/files/`,
-  `libsq/core/ioz/lockfile/`, the shell completion code (`cli/complete*`) or `main.yml` itself,
-  without `-short`, which on Windows saves only about 5% of the test time. The smoke suite
-  missed a Windows-only bug in file type detection (#1434), caught only by the nightly, and shell
-  completion of file paths depends on the path separator (#372). The `changes` job makes that
-  call. It runs on every event, because a skipped job anywhere in `publish`'s needs chain would
-  skip `publish` too.
-- `lint`: actionlint over the workflow files, shellcheck over `install.sh` and its test
-  (`scripts/test-install-sh.sh`), `scripts/fmt-go-imports.sh`, `scripts/check-darwin-minos.sh`, the
-  four DB-matrix scripts, the two release notes scripts and the Repology check script, the
-  hermetic tests of those scripts, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
-  changed files only on a PR, the whole module otherwise), and golangci-lint. Import grouping is
-  enforced here because build, vet and golangci-lint do not catch it; run `make fmt` before pushing.
-  On a `v*` tag, `lint` first generates the release notes (see [Release notes](#release-notes)), so
-  a bad CHANGELOG section fails within seconds, before `db-release` starts.
-- `binaries-*`: four per-platform GoReleaser builds on `v*` tags, each with its own config
-  (`.goreleaser-darwin.yml`, `-linux-amd64`, `-linux-arm64`, `-windows`), uploaded as
-  artifacts. `binaries-darwin` also runs `scripts/check-darwin-minos.sh` on its output (see
-  [Minimum macOS version](#minimum-macos-version)).
-- `db-release`, `db-release-databricks`, `publish`, `docker-publish`, `docker-publish-hub`,
-  `test-install`, `test-install-docker-ghcr`, `test-install-docker-hub`: see
-  [Release](#release).
+[`main.yml`](../.github/workflows/main.yml) is the core Go workflow. `FULL_RUN` is true on
+schedule, on `v*` tags and on dispatch; otherwise `test-nix` and `test-race` pass `-short`, which
+skips tests marked with `tu.SkipShort` and every test against an external engine.
 
-Pinned tool versions live in the `env:` block at the top of the file (`GORELEASER_VERSION`,
-`GOLANGCI_LINT_VERSION`, `TPARSE_VERSION`) and `BUILD_TAGS` is the SQLite feature set the file's
-`go build` and `go test` steps use. The `binaries-*` jobs take their tags from the per-platform
-GoReleaser configs instead. `coverage.yml`, `db-integration.yml` and `fuzz.yml` each set their own
-`BUILD_TAGS`. All four workflows must have the same SQLite tags as `BUILD_TAGS` in the `Makefile`,
-the build `tags` in the four per-platform GoReleaser configs, and the `go install` line in
-`README.md` and the install docs, so that SQLite behaves the same in local builds, CI and releases.
+- `test-nix`: `go build` then `go test` on `ubuntu-24.04` and `macos-15`. It sets no
+  `SQ_TEST_SRC__*` envar, so the external engines only run in
+  [DB integration](#db-integration). Output goes through `tparse`. macOS is the slower platform,
+  so it runs as two jobs, `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)`, each testing a share
+  of the packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks
+  the [minimum macOS version](#minimum-macos-version) pin.
+  - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP fixtures are otherwise served from a
+    local test server (`testh/fixtsrv`); the one test that uses a real remote host,
+    `TestDownloader_liveNetwork`, skips via `tu.SkipNoNetwork` unless it's set. It's narrower
+    than `FULL_RUN` so that a flaky external fetch can't block a release.
+- `test-race`: the suite under `go test -race`, on `ubuntu-24.04`, on master merges, the
+  nightly, tags and dispatch, with the same `FULL_RUN` rule. A racy test usually passes, so
+  without this job races went unreported until someone ran `-race` by hand. It skips PRs because
+  it would add about two minutes to each, and running it on every master merge still ties a race
+  to one commit. To run it on a branch, dispatch the workflow or run `make test-race`. It passes
+  `-count=1`, because the restored build cache holds test results. It doesn't gate `publish`,
+  and the external engines' tests don't use `-race`.
+- `changes` runs first on every event. On a PR it diffs against the base and decides whether to
+  run the code checks, `test-windows-full` and JSON Schema linting. Markdown, `sq.json` and
+  `site/**` usually skip the code checks. Files under `jsonschema/` or `testdata/` and the site's
+  shell scripts always count as code.
+- `jsonschema-diff` runs on code PRs independently of `ci-ok`. Open the Main Pipeline
+  run summary to see structural changes by command and output field. It builds
+  `jsonschemer` from the PR head and compares freshly generated schemas with the
+  committed collection at the merge base. This excludes unrelated changes on the base
+  branch. The summary explains when the merge base predates the first collection or
+  the PR's version of `jsonschemer` lacks `diff --generated`. In the latter case,
+  update the branch to get the comparison. The report also appears in the job log.
+  Differences alone succeed. Invalid inputs and
+  [unsupported comparisons](../tools/jsonschemer/README.md#comparing-collections) fail this advisory job
+  and block release preparation and verification. Resolve those failures before
+  release. The required freshness check in `lint` still catches stale files.
+- `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
+  breakage cheaply, and runs the focused `./test/smoke/...` suite.
+- `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
+  touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
+  (`cli/complete*`), `main.yml` or `scripts/go-test-shard.sh`, Markdown aside (except under
+  `testdata/`). File handling is where Windows-only bugs have slipped past the smoke suite
+  ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the file-locking tests,
+  and path completion depends on the path separator
+  ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
+  saves only about 5%. It gates `publish`. The `changes` job that decides whether it runs on a PR
+  runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
+  It runs as three jobs, `test-windows-full (1)` to `(3)`; see
+  [Sharded test jobs](#sharded-test-jobs).
+- `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `test-nix`,
+  `test-windows-smoke` and `test-windows-full`, and fails if any of them failed or was cancelled. A
+  skipped job counts as passing. If the run is cancelled, `ci-ok` comes out cancelled, or reports
+  nothing if the run was still queued. Either way the required check isn't met, and a commit whose
+  run a newer push cancelled isn't left with a failed `ci-ok`.
+- `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
+  over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
+  the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
+  changed files only on a PR), and golangci-lint.
+  On a `v*` tag it first generates the [release notes](#release-notes), so a bad CHANGELOG
+  section fails within seconds.
+- `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
+  [Why six GoReleaser configs](#why-six-goreleaser-configs)).
+- `db-release`, `db-release-databricks`, `publish`, `release-provenance`, and the
+  `docker-publish*` and `test-install*` jobs: see [Release](#release).
+
+Pinned tool versions live in the `env:` block at the top of `main.yml`. It sets `BUILD_TAGS` for
+`go build` and `go test`. `coverage.yml`, `db-integration.yml`, `db-databricks.yml` and `fuzz.yml`
+also define `BUILD_TAGS`. Keep the SQLite tags in all five workflows, the `Makefile`, and the four
+per-platform GoReleaser configs in sync. The source installation instructions use `make install`,
+which takes its tags from the `Makefile`.
+
+### Sharded test jobs
+
+The slowest test jobs run as several parallel jobs, each testing a share of the packages:
+
+| Job                 | Shards | Job names                                          |
+| ------------------- | ------ | -------------------------------------------------- |
+| `test-windows-full` | 3      | `test-windows-full (1)` to `(3)`                   |
+| `test-nix` on macOS | 2      | `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)` |
+| `test-nix` on Linux | 1      | `test-nix (ubuntu-24.04, 1, 1)`, all packages      |
+
+[`scripts/go-test-shard.sh`](../scripts/go-test-shard.sh) decides which packages each shard tests,
+with the same rule for every platform; its header explains the rule. A new package needs no
+listing. To change a platform's shard count, edit its matrix in `main.yml`.
+
+When a shard fails, open that job: its `Test output` step lists only its own packages. "Re-run
+failed jobs" reruns only the shards that failed. Jobs that need a sharded job, such as `publish`,
+wait for every shard.
 
 ## DB integration
 
-SQL drivers are tested against real databases from the
-[`sakiladb`](https://github.com/sakiladb) images. The design is recorded in #1133.
+SQL drivers are tested against real databases from the [`sakiladb`](https://github.com/sakiladb)
+images (see [SAKILA.md](./SAKILA.md)). The design is recorded in
+[#1133](https://github.com/neilotoole/sq/issues/1133).
 
 ### Topology: one engine per job
 
-Every job starts exactly one engine as a service container and runs `go test ./...` against
-it. SQLite and DuckDB are embedded, so every job also has two live embedded sources, which is
-how cross-source coverage works: each leg runs {embedded} × {engine} in both directions
-(`sakila.CrossSourceDests`). No job ever runs two server engines at once; the tests that used
-to need that were rewritten onto embedded handles (#964, #1143).
+Every job starts exactly one engine container and runs `go test ./...` against it.
+SQLite and DuckDB are embedded, so every job also has two live embedded sources, which is how
+cross-source coverage works: each leg runs {embedded} × {engine} in both directions
+(`sakila.CrossSourceDests`). No job runs two server engines at once
+([#964](https://github.com/neilotoole/sq/issues/964),
+[#1143](https://github.com/neilotoole/sq/issues/1143)).
 
-Why not all engines in one job: a single leg already deletes about 20 GB of preinstalled
-toolchains to avoid running out of disk, one runner cannot host seven servers plus a parallel
-`go test ./...`, and a shared job loses the ability to name which engine failed. The price is
-that the engine-independent part of the suite runs once per leg, which on the runs measured so
-far works out at roughly 4x the aggregate compute of one shared job. Wall clock, not aggregate
-compute, is what anyone waits on.
+A single runner can't host every engine plus a parallel `go test ./...`, and a shared job couldn't
+name which engine failed. The price is that the engine-independent part of the suite runs once per
+leg. Wall clock, not aggregate compute, is what anyone waits on.
 
 ```mermaid
 flowchart LR
   subgraph dbi["db-integration.yml"]
-    setup["setup<br/>build-db-matrix.sh → dedup-db-matrix.sh"] --> test["test (matrix)<br/>one job per engine:tag<br/>service container → wait healthy → go test ./..."]
+    setup["setup<br/>build-db-matrix.sh → dedup-db-matrix.sh"] --> test["test (matrix)<br/>one job per engine:tag<br/>start DB in background → wait healthy → go test ./..."]
   end
   sched["db-scheduled.yml<br/>cron or dispatch"] -->|selection| dbi
+  sched --> cov["coverage.yml<br/>full suite with coverage"]
   pr["db-pr.yml<br/>select job"] -->|selection| dbi
   rel["main.yml<br/>db-release"] -->|selection| dbi
   disp["db-integration.yml<br/>dispatch inputs"] --> dbi
@@ -293,22 +321,23 @@ flowchart LR
 ### `sakila-db.json` is the source of truth
 
 [`.github/sakila-db.json`](../.github/sakila-db.json) maps each engine to its port, the
-`SQ_TEST_SRC__*` envar the test harness reads, the DSN, and the supported `tags`, newest
-first. The engine keys are the `drivers/<engine>/` directory names, and `db-pr.yml` depends on
-that. An engine served by another engine's driver names that driver's directory in a `driver`
-field: `mariadb` is served by `drivers/mysql/`. `port` is the host port the DSN uses. An entry
-whose image listens on another port sets it as `container_port`: `mariadb` publishes its 3306 on
-3307, so that it can run alongside `mysql` locally. `latest` is a floating tag and is never
-listed. The hermetic test `scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first,
-if two engines share a port or an envar, or if an entry's driver directory doesn't exist.
+`SQ_TEST_SRC__*` envar the test harness reads, the DSN, and the supported `tags`, newest first.
+`latest` is a floating tag and is never listed.
 
-To add a version: add the tag to `tags` in the right position. To add an engine: add an entry
-and publish a `sakiladb/<engine>` image with a `HEALTHCHECK`. Name the driver directory
-`drivers/<engine>/`, or, for an engine served by an existing driver, set `driver` to that
-driver's directory name. The scheduled, PR and release paths pick the new engine up automatically
-through the `*` expansion; to be able to dispatch it on its own, also add a matching per-engine
-`workflow_dispatch` input (and its `INPUT_*` wiring in the `setup` step) to
-`db-integration.yml`.
+- The engine keys are the `drivers/<engine>/` directory names, which `db-pr.yml` depends on. An
+  engine served by another engine's driver names that driver's directory in a `driver` field:
+  `mariadb` has `"driver": "mysql"`, so a `drivers/mysql/` change selects both.
+- `port` is the host port the DSN uses. An image that listens on another port sets it as
+  `container_port`: `mariadb` publishes its 3306 on 3307, so it can run alongside `mysql`
+  locally.
+- The hermetic test `scripts/build-db-matrix_test.sh` fails if `tags` is not newest-first, if two
+  engines share a port or an envar, or if an entry's driver directory doesn't exist.
+
+To add a version, add the tag to `tags` in the right position. To add an engine, add an entry and
+publish a `sakiladb/<engine>` image with a `HEALTHCHECK`; the scheduled, PR and release paths pick
+it up through the `*` expansion. To dispatch it on its own, also add a per-engine
+`workflow_dispatch` input, and its wiring in the `setup` step, to `db-integration.yml` (see the
+[driver ship checklist](./DRIVERS.md#driver-ship-checklist)).
 
 ### The selection grammar
 
@@ -325,110 +354,100 @@ A selection is `{engine: [selector, ...]}`. Selectors:
 
 The engine key `*` means every engine; explicit keys alongside it append to that engine, so
 `{"*":["latest"],"postgres":["9"]}` gives postgres `["latest","9"]` and every other engine
-`["latest"]`. Any other word fails the `setup` job with
-`unknown selector "<word>" for engine <engine>`. Resolution is in
-[`scripts/build-db-matrix.sh`](../scripts/build-db-matrix.sh), which also drops exact-string
-duplicate tags (first occurrence wins), which is why `bookends` on a single-tag engine is one
-leg, not two; then [`scripts/dedup-db-matrix.sh`](../scripts/dedup-db-matrix.sh) drops entries
-whose image digest matches an earlier one.
+`["latest"]`. Any other word fails the `setup` job with `unknown selector "<word>" for engine
+<engine>`. Resolution is in [`scripts/build-db-matrix.sh`](../scripts/build-db-matrix.sh), which
+drops duplicate tags (so `bookends` on a single-tag engine is one leg); then
+[`scripts/dedup-db-matrix.sh`](../scripts/dedup-db-matrix.sh) drops entries whose image digest
+matches an earlier one, keeping any whose digest can't be resolved.
 
-Only `latest` names a floating image, and no scheduled or PR selection uses it. Every other
-selector resolves to a tag listed in `sakila-db.json`, so a run doesn't change when sakiladb
-publishes a new release under `:latest`. A new release is tested once its tag is added to
-`tags`, or by dispatching it by name or as `latest` beforehand.
-Dedup is best-effort: if a digest cannot be resolved the entry is kept.
+No scheduled or PR selection uses `latest`, so a run doesn't change when sakiladb publishes a new
+`:latest`. A new release is tested once its tag is added to `tags`, or by dispatching it.
 
 ### Scenarios
 
-| Scenario     | Trigger                                        | Selection                   | Legs           |
-| ------------ | ---------------------------------------------- | --------------------------- | -------------- |
-| Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        | 13             |
-| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             | 27             |
-| Release      | tag `v*`, gates `publish` and `docker-publish` | `{"*":["all"]}`             | 27             |
-| Driver PR    | paths `drivers/<engine>/**`                    | `{"<engine>":["bookends"]}` | 1-2 per engine |
-| Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        | 13             |
-| Ad hoc       | dispatch                                       | as given                    |                |
+| Scenario     | Trigger                                        | Selection                   |
+| ------------ | ---------------------------------------------- | --------------------------- |
+| Nightly      | 04:00 UTC, not Monday                          | `{"*":["bookends"]}`        |
+| Weekly       | Monday 05:00 UTC                               | `{"*":["all"]}`             |
+| Release      | tag `v*`, gates package and image publication  | `{"*":["all"]}`             |
+| Driver PR    | paths `drivers/<engine>/**`                    | `{"<engine>":["bookends"]}` |
+| Machinery PR | DB workflows, matrix scripts, `sakila-db.json` | `{"*":["bookends"]}`        |
+| Ad hoc       | dispatch                                       | as given                    |
 
-A driver PR selects every engine that the driver serves: a `drivers/mysql/` change selects
-`{"mariadb":["bookends"],"mysql":["bookends"]}`, four legs. Thirteen bookend legs, not
-fourteen, because rqlite has one tag. Legs run
-in parallel with `fail-fast` off, so the wall clock of a thirteen-leg or twenty-seven-leg run is the
-slowest leg plus queueing: about 6 to 8 minutes per leg in practice, most of it setup rather
-than tests. The disk cleanup alone costs 55 to 108 seconds, and the largest images (Oracle, SQL
-Server) add a multi-minute pull before the first test runs.
+Legs run in parallel with `fail-fast` off, so the wall clock of a run is its slowest leg plus
+queueing. The largest images take a while to pull: 80 to 110 seconds for Oracle, 30 to 50 seconds
+for SQL Server. The job pulls in the background so that the pull overlaps with the rest of the
+setup.
 
 ### The `test` job, step by step
 
-After checkout and Go setup:
-
-1. `Free disk space`: removes preinstalled toolchains (Android, CodeQL, .NET, GHC, Swift) to
-   reclaim inodes and about 20 GB. 55 to 108 seconds on average.
-2. `Wait for DB healthy`: polls the service container's Docker healthcheck for up to five
-   minutes (60 attempts, 5 seconds apart). Every `sakiladb` image declares one; an image without
-   a `HEALTHCHECK` is not waited on. On timeout the step prints the last 100 lines of
-   `docker logs` and fails.
-3. `Build`, then `Integration tests`: exports the engine's `SQ_TEST_SRC__*` envar from the DSN
-   in `sakila-db.json` (looked up at runtime so the credential never travels through job
-   outputs, where GitHub's secret masking would drop it) and runs
-   `go test -timeout 25m ./...`. Every other engine's envar is unset, so their tests skip via
-   `testh.Helper.Source`. The embedded sources need no envar, so the whole SQLite and DuckDB
-   suite runs in every leg. When the caller sets the `coverage` input, the run adds
+1. `Start DB container (background)`: pulls the engine's image and starts it as the container
+   `sakila-db`, in a background process. The pull is anonymous, so the images must be public, and
+   it tries up to three times. The engine is not a `services:` container, because GitHub runs no
+   step until a service container has been pulled and is healthy.
+2. `Check disk space`: logs free space and inodes on `/`. Below 30 GB free, it removes
+   preinstalled toolchains (Android, CodeQL, .NET, GHC, Swift) and warns. A runner starts with
+   about 89 GB free, and the heaviest leg (Oracle, with coverage) peaks at about 18.5 GB used, so
+   the removal is a fallback for a runner image with less room.
+3. Checkout, Go setup and the DuckDB extension cache.
+4. `Build`.
+5. `Wait for DB healthy`: waits up to ten minutes for the pull and `docker run` to finish, printing
+   their log, then polls the container's Docker healthcheck for up to five minutes, failing at once
+   if the container exits. An image without a `HEALTHCHECK` is not waited on. On timeout the step
+   prints the last 100 lines of `docker logs` and fails.
+6. `Integration tests`: exports the engine's `SQ_TEST_SRC__*` envar from the DSN
+   in `sakila-db.json`, looked up at runtime so the credential never travels through job outputs
+   (see [gotchas](#reusable-workflow-gotchas-learned-the-hard-way)), and runs
+   `go test -timeout 25m ./...`. Every other engine's envar is unset, so their tests skip; the
+   whole SQLite and DuckDB suite runs in every leg. With the `coverage` input, the run adds
    `-coverpkg=./... -coverprofile=coverage.out`.
-4. `Upload coverage to Codecov`: only with the `coverage` input, which only `db-scheduled.yml`
-   sets. Uploads the leg's profile with flag `db-<engine>` (see [Coverage](#coverage)).
+7. `Upload coverage to Codecov`: only with the `coverage` input, which only `db-scheduled.yml`
+   sets, with flag `db-<engine>` (see [Coverage](#coverage)).
+8. `DB container log`: only when an earlier step failed. Prints the pull and start log and the
+   last 300 lines of the server's `docker logs`.
 
 ## Databricks
 
-Databricks is hosted only: there is no `sakiladb/databricks` image, so it is not part of the
-container matrix above. [`db-databricks.yml`](../.github/workflows/db-databricks.yml) tests it
-against a real workspace instead, using the fixture in
-[`drivers/databricks/dbxfixture`](../drivers/databricks/dbxfixture). See
-[SAKILA.md](./SAKILA.md#databricks) for how the fixture builds Sakila.
+Databricks is hosted only, so it is not part of the container matrix.
+[`db-databricks.yml`](../.github/workflows/db-databricks.yml) tests it against a real workspace,
+using the fixture described in [SAKILA.md](./SAKILA.md#databricks).
 
-- **Triggers:** nightly at 04:30 UTC except Monday, manual dispatch, and PRs touching
-  `drivers/databricks/**`, `go.mod`, `go.sum`, any `db-*.yml` workflow, `.github/sakila-db.json`,
-  the `db-matrix` scripts, or the fixture's dependencies that only this workflow runs live
-  (`libsq/core/ioz/lockfile/**`, `testh/sakila/**`). It is also a reusable workflow:
-  `db-scheduled.yml`'s Monday 05:00 run calls it, and so does `main.yml`'s
-  `db-release-databricks` job on a release tag. Its own nightly cron skips Monday, so Monday runs
-  once. Fork PRs and Dependabot PRs get no Actions secrets, so the job's `if` skips them
-  (Dependabot by the PR's author, so a maintainer re-running one still skips). A new workflow can
-  only be dispatched once it is on the default branch.
-- **Concurrency:** one run per ref (group `db-databricks-<ref>`). A newer push to a PR cancels the
-  running PR run, whose drop step still runs; other events wait for the running one.
-- **Per-run catalog:** each run builds a private Sakila copy, catalog
-  `sq_test_run_gh<run_id>_<run_attempt>` with schema `sakila`, then drops it in a step that
-  runs whatever happened before it, once the secret check has passed (a rejected secret is never
-  sent). A failed drop is a warning, not a failure: the next run's sweep removes any
-  `sq_test_run_*` catalog older than its age threshold.
-- **Steps:** mask the bare access token (`::add-mask::`), build the `dbxfixture` command,
-  `check-env --ci` (fails on an empty, malformed or query-bearing secret, or one whose token is
-  not exactly the masked text), sweep, test, drop.
-  A failed sweep, like a failed drop, is a warning, so it never blocks the tests. Each step has its
-  own timeout, and the job's (40 minutes) exceeds their sum, so a slow step
-  cannot pre-empt the drop. The test step's `go test -timeout` (12 minutes) is about twice the
-  first CI run's test time; the step's own timeout (15 minutes) also covers compiling.
-- **Coverage:** `go test -json` runs `./drivers/databricks/...`, `./libsq/...` and `./cli/...`,
-  so the shared Sakila suites exercise `@sakila_dbx` like every other engine. Every other
-  `SQ_TEST_SRC__*` source is unset in this job. A parent test passes when all of its children
-  skip, so a green run alone does not show that anything ran against Databricks.
-  [`scripts/assert-go-test-leaves.sh`](../scripts/assert-go-test-leaves.sh) reads the JSON and
-  fails unless named leaf tests report `pass`: `drivers/databricks:TestDriverSmoke`, a live SLQ
-  join with `@sakila_dbx` as origin and destination (`cli`),
-  `libsq/driver:TestGrip_SourceMetadata/@sakila_dbx`, `cli:TestCmdTblCopy/@sakila_dbx`, and an
-  `--insert` from `@sakila_dbx` into `@sakila_dbx` (`cli`). It prints only test names and
-  actions, never test output, since that can contain secrets.
-- **Release gate:** `db-release-databricks` in `main.yml` runs on a `v*` tag and joins `db-release`
-  in the `needs` of `publish` and `docker-publish`, so a broken Databricks driver holds a release.
-- **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, sq's `databricks://` location
+- **Triggers:** nightly at 04:30 UTC except Monday; called by `db-scheduled.yml`'s Monday run and
+  by `main.yml`'s `db-release-databricks` job on a release tag; dispatch; and PRs touching
+  `drivers/databricks/**`, `go.mod`, `go.sum`, any `db-*.yml` workflow, `sakila-db.json`, the
+  matrix scripts, or the fixture's dependencies (`libsq/core/ioz/lockfile/**`,
+  `testh/sakila/**`). Fork and Dependabot PRs get no secrets, so the job's `if` skips them
+  (Dependabot by the PR's author, so a maintainer's re-run still skips).
+- **Concurrency:** one run per ref. A newer push to a PR cancels the running PR run, whose drop
+  step still runs; other events wait.
+- **Per-run catalog:** each run builds catalog `sq_test_run_gh<run_id>_<run_attempt>` and drops
+  it in a step that runs whatever happened before it, once the secret check has passed. A failed
+  drop or sweep is a warning: the next run's sweep removes old `sq_test_run_*` catalogs.
+- **Steps:** mask the bare access token, build the `dbxfixture` command, `check-env --ci` (fails
+  on an empty, malformed or query-bearing secret), sweep, test, drop. Each step has its own
+  timeout, and the job's exceeds their sum, so a slow step can't pre-empt the drop.
+- **What runs:** `./drivers/databricks/...`, `./libsq/...` and `./cli/...`, so the shared Sakila
+  suites exercise `@sakila_dbx` like every other engine. A parent test passes when all of its
+  children skip, so a green run alone doesn't show that anything ran against Databricks:
+  [`scripts/assert-go-test-leaves.sh`](../scripts/assert-go-test-leaves.sh) reads the
+  `go test -json` output and fails unless named leaf tests pass. It prints only test names and
+  actions, since test output can contain secrets.
+- **Failures:** the raw test output is never printed or uploaded. `dbxfixture failures` prints each
+  failed test's name, elapsed time and error text. If a test binary times out or exits early (for
+  example, on a panic in a goroutine), it also prints the tests that were still running, as
+  `UNFINISHED`. It redacts the token, the workspace host, the warehouse ID, and the workspace ID if
+  it's in the secret's path. In error text, it also redacts URLs and email addresses. It leaves out
+  all other output, such as log lines and panics. A failure after 10 to 15 seconds suggests a
+  stalled connection: `conn.open-timeout` defaults to 10 seconds, and the check for a stopped
+  warehouse that follows can take 5 more. The workspace's query history shows whether the test's
+  query was received.
+- **Secret:** `SQ_TEST_SRC__SAKILA_DBX`, `sq`'s `databricks://` location
   (`databricks://token:<PAT>@<host>:443/sql/1.0/warehouses/<id>`) with no query string, since the
-  workflow appends `?catalog=`. The token is a personal access token scoped to `sql` and
-  `unity-catalog` only, with auto-scoping off, so it cannot create tokens, run jobs or call the
-  Secrets API.
+  workflow appends `?catalog=`. The token is scoped to `sql` and `unity-catalog` only, so it
+  can't create tokens, run jobs or call the Secrets API.
 - **Accepted risk:** scopes limit APIs, not data. Through SQL the token can read and write
-  anything its owner can, including the values of any secret scope its owner can read (SQL's
-  `secret()` function). The workspace holds only test data, so a leaked token exposes nothing
-  beyond Sakila and the test catalogs.
+  anything its owner can, including secret values via SQL's `secret()` function. The workspace
+  holds only test data.
 
 ## Release
 
@@ -437,275 +456,310 @@ tag triggers.
 
 ### Why six GoReleaser configs
 
-Each platform builds on its own runner (`macos-15` for darwin, `windows-2022` for windows,
-`ubuntu-24.04` for linux, with a cross-compiler installed for arm64), using a per-platform
-config that does nothing but build the CGO binary with sq's SQLite tags and emit it as a bare
-`binary` archive. `publish` downloads all four artifact sets and runs `.goreleaser.yml`, whose
-`builder: prebuilt` picks those binaries up rather than rebuilding them, then produces the
-archives, checksums, packages and channel pushes. `docker-publish` runs
-`.goreleaser-docker.yml` (`dockers_v2`) against the two linux artifact sets. GoReleaser Pro is used
-(`GORELEASER_KEY`). `make goreleaser-verify-config` validates the umbrella config, the four
-per-platform configs and the docker config locally.
+Each platform builds on its own runner (`macos-15`, `windows-2022`, `ubuntu-24.04` with a
+cross-compiler for arm64), using a per-platform config that only builds the CGO binary with `sq`'s
+SQLite tags. `publish` downloads the four artifact sets and runs `.goreleaser.yml`, whose
+`builder: prebuilt` picks them up and produces the archives, checksums, packages and channel
+pushes. `docker-publish` and `docker-publish-full` each run `.goreleaser-docker.yml`
+(`dockers_v2`) against the same two Linux artifact sets. GoReleaser Pro is used
+(`GORELEASER_KEY`). `make goreleaser-verify-config`
+validates all six configs locally.
 
-The release itself is `draft: false`, `prerelease: auto`. sq doesn't cut prerelease tags, and CI
-is not set up for them (see [No prereleases](./RELEASING.md#no-prereleases)).
+The release itself is `draft: false`, `prerelease: auto`, but `sq` doesn't cut prerelease tags (see
+[No prereleases](./RELEASING.md#no-prereleases)).
 
 ### Release notes
 
-[`CHANGELOG.md`](../CHANGELOG.md) is written by hand before the tag, per
-[`RELEASING.md`](./RELEASING.md), and the GitHub release body is generated from it.
-[`scripts/release-notes.sh`](../scripts/release-notes.sh) takes the tag's section without its
-heading, joins each paragraph's wrapped lines (GitHub renders a single newline in a release body
-as a line break), and appends the link definitions the section uses, so `[#N]` references
-resolve. `publish` passes the result to `goreleaser release --release-notes`. GoReleaser's own
-changelog stays unconfigured rather than `disable: true`, which would make it ignore
-`--release-notes` too.
+[`scripts/release-notes.sh`](../scripts/release-notes.sh) turns the tag's
+[`CHANGELOG.md`](../CHANGELOG.md) section into the GitHub release body: it drops the heading,
+joins each paragraph's wrapped lines (GitHub renders a single newline in a release body as a line
+break), and appends the link definitions the section uses. `publish` passes the result to
+`goreleaser release --release-notes`. GoReleaser's own changelog stays unconfigured rather than
+`disable: true`, which would make it ignore `--release-notes` too.
 
-The script fails if the tag has no section or the section
-references an undefined `[#N]`. It runs in three places: `format.yml` on any Markdown change,
-`lint` on the tag, and `publish`. `scripts/release-notes_test.sh` checks it against the
-published v0.56.0 and v0.55.0 release bodies.
+The script fails if the tag has no section or the section references an undefined `[#N]`. It runs
+in `format.yml` on any Markdown change, in `lint` on the tag, and in `publish`.
+`scripts/release-notes_test.sh` checks it against published release bodies.
 
 ### Minimum macOS version
 
-The darwin binaries are built with cgo, so clang does the final link, and clang records the build
+The darwin binaries are built with cgo, so clang does the final link and records the build
 machine's macOS version as the binary's minimum (`minos` in `otool -l`) unless told otherwise.
-`.goreleaser-darwin.yml` pins it to Go's own minimum (13.0 as of Go 1.27) with
-`-mmacosx-version-min` in `CGO_CFLAGS`, `CGO_CXXFLAGS` and `CGO_LDFLAGS`. It uses those rather
-than the `MACOSX_DEPLOYMENT_TARGET` envar because the cgo flags are part of the Go build cache key:
-with the envar, a warm cache reuses C objects compiled for the runner's version.
+`.goreleaser-darwin.yml` pins it to Go's own minimum with `-mmacosx-version-min` in
+`CGO_CFLAGS`, `CGO_CXXFLAGS` and `CGO_LDFLAGS`, rather than the `MACOSX_DEPLOYMENT_TARGET`
+envar, because the cgo flags are part of the Go build cache key.
 
-The binary's `minos` only reflects the final link, not what each object was compiled for, so
-`CGO_LDFLAGS` also carries `-Wl,-fatal_warnings`. An object compiled for a newer macOS than 13.0
-(a dropped `CGO_CFLAGS` pin, or a prebuilt library such as DuckDB's) makes ld warn, and the
-warning fails the build. `-Wl,-no_warn_duplicate_libraries` silences the one harmless warning the
-build emits today (a duplicate `-lm`). A future Xcode that adds some other linker warning will also
-fail the release build, and the fix is to silence that warning specifically.
+`minos` only reflects the final link, so `CGO_LDFLAGS` also carries `-Wl,-fatal_warnings`: an
+object compiled for a newer macOS (a dropped pin, or a prebuilt library such as DuckDB's) makes
+ld warn, and the warning fails the build. `-Wl,-no_warn_duplicate_libraries` silences the one
+harmless warning the build emits today. A future Xcode that adds another linker warning will also
+fail the build; silence that warning specifically.
 
-`scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary (Go's own linker
-writes it) and checks against it in two places:
-
-- On every run, the `macos-15` leg of `test-nix` ends by running it with
-  `--config .goreleaser-darwin.yml`, which checks the config without building `sq`: each of the
-  three envars must be assigned exactly once in the file, as a plain env list entry carrying the
-  pin (a flag in a comment doesn't count, and a second assignment such as a top-level `env` plus a
-  build-level override fails), and `CGO_LDFLAGS` must carry `-Wl,-fatal_warnings`. A Go upgrade
-  that raises Go's minimum fails its own PR until the pins are raised to match.
-- On a release tag, `binaries-darwin` runs it on the built binaries (every architecture slice), so
-  a runner image bump or a config change can't alter the declared minimum silently.
-
-GitHub-hosted runners only go back to `macos-15`, so CI checks the declared minimum but does not
-run `sq` on older macOS versions.
+`scripts/check-darwin-minos.sh` reads Go's minimum from a pure Go probe binary and checks against it
+twice: on every run of `test-nix`, its first macOS shard (`test-nix (macos-15, 1, 2)`) checks the
+config (each envar assigned exactly once, carrying the pin, plus `-Wl,-fatal_warnings`), so a Go
+upgrade that raises the minimum fails its own PR; and on a release tag, `binaries-darwin` checks
+every architecture slice of the built binaries. GitHub-hosted runners only go back to `macos-15`, so
+CI doesn't run `sq` on older macOS (see [`scripts/compat/`](../scripts/compat/README.md)).
 
 ### Channels
 
-| Channel                                                                                                                                     | Config                       | Job                                    | Secret                                                                      |
-| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------------------- | --------------------------------------------------------------------------- |
-| GitHub release with archives and checksums                                                                                                  | `.goreleaser.yml` `release:` | `publish`                              | `GH_PAT`                                                                    |
-| Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`                              | `GH_PAT`                                                                    |
-| apk, deb, rpm, termux.deb, archlinux packages                                                                                               | `.goreleaser.yml` `nfpms:`   | `publish`                              |                                                                             |
-| Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`                              | `FURY_TOKEN`                                                                |
-| AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`                              | `AUR_PRIVATE_KEY`                                                           |
-| `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish`, `docker-publish-hub` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
+| Channel                                                                                                                                     | Config                       | Job               | Secret                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | ----------------- | --------------------------------------------------------------------------- |
+| GitHub release with archives, packages and checksums, signed and with SLSA provenance ([details](#signed-release-files))                    | `.goreleaser.yml` `release:` | `publish`         | `GH_PAT`                                                                    |
+| Scoop bucket (`neilotoole/sq`), deprecated ([#1446](https://github.com/neilotoole/sq/issues/1446))                                          | `.goreleaser.yml` `scoops:`  | `publish`         | `GH_PAT`                                                                    |
+| apk, deb, rpm, archlinux packages                                                                                                           | `.goreleaser.yml` `nfpms:`   | `publish`         |                                                                             |
+| Gemfury (deb and rpm)                                                                                                                       | `.goreleaser.yml` `gemfury:` | `publish`         | `FURY_TOKEN`                                                                |
+| AUR (`sq-bin`)                                                                                                                              | `.goreleaser.yml` `aurs:`    | `publish`         | `AUR_PRIVATE_KEY`                                                           |
+| `ghcr.io/neilotoole/sq` and `docker.io/neilotoole/sq` (linux/amd64 and linux/arm64 image index, cosign-signed, SLSA provenance + SPDX SBOM) | `.goreleaser-docker.yml`     | `docker-publish*` | `GITHUB_TOKEN` (ghcr.io); `DOCKER_USERNAME`, `DOCKER_PASSWORD` (Docker Hub) |
 
-The image is published by two jobs, each serialized by its own global concurrency group
-(`docker-publish-ghcr`, `docker-publish-hub`), so overlapping releases write to a registry one at
-a time.
+### JSON Schema release checks
 
-`docker-publish` builds the image with GoReleaser's `dockers_v2`: one multi-platform
-`buildx build --push` of `linux/amd64` and `linux/arm64` to `ghcr.io/neilotoole/sq:<tag>`, with no
-per-architecture tags. The pushed index holds exactly those two platform manifests (no buildx
-attestation manifests). The job then signs the index with keyless cosign (which is why it needs
-`id-token: write`), attests SLSA build provenance and an SPDX SBOM against its digest, and
-re-reads them with `gh attestation verify` and `cosign verify`. Each attestation is pushed to the
-registry as an OCI referrer and recorded in this repo's GitHub attestation store, which is why the
-job needs `attestations: write`. Only then does it promote `latest`. This job holds no Docker Hub
-credentials.
+On a tag, `release-verify` checks the candidate against upstream release history before
+the full database matrix runs. Local and tag verification both check that the comparison
+can be generated. The job log and summary show changes since the previous published
+collection, skipping unpublished tags. Publication verifies the candidate again and
+rebuilds `dist-jsonschema/sq-jsonschema.tar`. GoReleaser includes it in the release and in
+`checksums.txt`. The separate `verify-schema-asset` job downloads the published archive
+and verifies its size and checksum. Retry that job independently for a transient
+download failure.
 
-`docker-publish-hub` is the only job with the Docker Hub secrets. It does not build: it copies
-the ghcr.io image by digest to `docker.io/neilotoole/sq:<tag>`, so both registries serve the same
-index digest, then signs, attests, verifies and promotes `latest` there the same way. It attests
-the SBOM file that `docker-publish` generated, passed between the jobs by artifact ID.
+### Signed release files
 
-All registry reads and writes go through
-[`scripts/docker-publish.sh`](../scripts/docker-publish.sh), which fails closed:
+`checksums.txt` lists every archive and package GoReleaser uploads to the GitHub release, so
+signing it covers them all. It doesn't list `install.sh`, which is attached separately (see
+[`install.sh`](./RELEASING.md#installsh)), or the source archives GitHub adds to every release,
+so neither the signature nor the provenance covers those.
 
-- A lookup of a version tag has three outcomes: found, confirmed missing, or error. Only confirmed
-  missing permits a build or copy, and a version tag is never overwritten.
-- A rerun resumes. If `<tag>` already exists on ghcr.io, the script checks that it is this
-  release's image (the revision and version labels, and the provenance if present) and reuses it
-  instead of building again. On Docker Hub, an existing tag at the intended digest is reused, and
-  one at any other digest fails the job.
-- GoReleaser runs with a single attempt (`retry.attempts: 1`); the script's own loop retries, and
-  re-resolves the tag before each write.
-- `latest` moves only after that registry's verification passes, only for a `vX.Y.Z` tag that is
-  the highest in a fresh `git ls-remote`, and only if the registry's current `latest` is not
-  newer. So a rerun of an older release cannot roll `latest` back. A failed lookup or an
-  unreadable current `latest` leaves it alone and fails the step. The two registries' `latest`
-  can differ, for example after a Docker Hub failure, until the Hub job is rerun; version tags
-  cannot.
+- **Signature.** `publish` signs `checksums.txt` with keyless cosign (`signs:` in
+  `.goreleaser.yml`) and uploads `checksums.txt.sigstore.json` with the other files. The bundle
+  holds the signature, a short-lived certificate naming `main.yml` at the release tag, and the
+  transparency log entry. GoReleaser signs before it creates the release, so a Sigstore outage
+  fails `publish` before anything is published; rerun it.
+- **Provenance.** `release-provenance` runs after `publish`. It checks the signature, then
+  attests SLSA build provenance for each file in `checksums.txt` with
+  `actions/attest-build-provenance`, and verifies one archive as a user would. A failure leaves
+  the release as published, and no other job waits for it; rerun the job.
 
-The version tag is public as soon as the push completes, before verification, on both registries.
-Someone who pulls `<tag>` in that window gets an image that could still fail verification.
-`latest` has no such window.
+To verify a release by hand, with cosign v3 or later and a logged-in `gh` (`gh attestation verify`
+reads the attestations API):
 
-These guarantees hold for tags cut after the move to `dockers_v2`. Rerunning a tag cut before it
-runs that tag's own, older workflow.
+```shell
+v=X.Y.Z
+gh release download "v$v" --repo neilotoole/sq --pattern checksums.txt \
+  --pattern checksums.txt.sigstore.json --pattern "sq-$v-linux-amd64.tar.gz" &&
+  cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-identity "https://github.com/neilotoole/sq/.github/workflows/main.yml@refs/tags/v$v" &&
+  sha256sum --check --ignore-missing checksums.txt &&
+  gh attestation verify "sq-$v-linux-amd64.tar.gz" --repo neilotoole/sq \
+    --signer-workflow neilotoole/sq/.github/workflows/main.yml --source-ref "refs/tags/v$v"
+```
+
+### Docker images
+
+On a release tag such as `v0.58.0`, `docker-publish` and `docker-publish-full` build two multi-platform
+indexes of `linux/amd64` and `linux/arm64` for `ghcr.io/neilotoole/sq`.
+The slim variant uses `v0.58.0` and `latest`. The full variant uses `v0.58.0-full`
+and `full`. Each release leg signs the index with keyless cosign, attests SLSA build
+provenance against the index, and scans each platform digest with Syft. It attests
+each platform's SPDX SBOM to that platform digest. `docker-publish-hub` mirrors
+slim to `docker.io/neilotoole/sq` by digest and `docker-publish-hub-full` mirrors
+full. Each mirror job signs its index and attests the same platform SBOMs.
+Only the mirror jobs use Docker Hub credentials.
+
+Each registry serializes updates to the floating tag for a variant.
+[`scripts/docker-publish.sh`](../scripts/docker-publish.sh) enforces these rules:
+
+- A version tag is built or copied only when a lookup confirms it is missing.
+  Reruns reuse the image for that release and variant. Conflicting tags fail the job.
+- `latest` and `full` move only after verification, only for the highest `vX.Y.Z`
+  Git tag, and only if the current floating tag is absent or points at an image
+  of that release or an older one.
+- Version tags become public when pushed. Floating tags move after verification.
+
+ClickHouse's `<release>-full-source` companion is required on each registry before
+publishing the corresponding full image there. It contains the tagged ClickHouse
+source, its pinned submodules, and instructions for rebuilding with modified
+LGPL libraries. Keep each source tag available while its full image is available.
+Use the [source notice](../packages/docker/clickhouse-sources.md) to locate it.
+
+The [Docker CLI installer](../packages/docker/alpine-cli-tools-install.sh) downloads
+full-image archives using the versions and checksums in
+[`cli-tools.json`](../packages/docker/cli-tools.json). The release job uses the
+same pins to add the standalone ClickHouse and DuckDB packages to the full
+platform SBOMs before attesting them. These SBOMs record the versions and source
+revisions of ClickHouse's statically linked LGPL libraries, including its copy of
+MariaDB Connector/C. The full build compares the DuckDB version reported by `sq`
+with the standalone CLI. The release canary checks file compatibility.
+
+The images are first built for a release on the tag, so
+[`docker-smoke.yml`](../.github/workflows/docker-smoke.yml) builds them on a PR that touches
+`packages/docker/**`, `.goreleaser-docker.yml`, the Linux GoReleaser configs, or the workflow and
+its scripts. It builds `sq` from the PR merge commit with the release's Linux GoReleaser configs, as
+a snapshot with the OSS distribution. It also runs GoReleaser Pro's `goreleaser check`, which needs
+no key, on `.goreleaser-docker.yml`. Then, like `docker-publish`, it uses Buildx on an amd64 runner,
+with `linux/arm64` under QEMU. One job per variant and platform runs
+[`scripts/docker-smoke-build.sh`](../scripts/docker-smoke-build.sh), which assembles the build
+context from `.goreleaser-docker.yml` (the Dockerfile and its `extra_files`), builds the target and
+loads it into the runner. The script reproduces or tracks the rest of the config, such as the binary
+paths, build flags and platforms, rather than rendering GoReleaser's templates. It compares the
+config with a copy embedded in the script and fails if they differ. The comparison ignores the image
+names and tags, and the Dockerfile path and `extra_files`, which the script reads. So when you
+change the rest of the config, update the script's build to match, then its embedded copy. The job
+then runs the canary's checks in [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh)
+against it. The workflow has a read-only token and pushes nothing. It catches a failed pinned
+download, APK install or DuckDB version check before the tag. It doesn't cover signing, SBOMs or the
+registry steps.
+
+PR lint uses `go list -m` to compare the Docker DuckDB pin with the selected Go
+wrapper and both Linux engine modules. When updating a DuckDB dependency,
+including in a Dependabot PR, update the CLI archive pins and notices if the
+engine version changes.
+
+When changing an archive pin, use the tagged GitHub release digests for Databricks and DuckDB
+or the upstream SHA-512 files for ClickHouse. Refresh the versioned [notices](../packages/docker/licenses/)
+when updating Databricks or DuckDB. For Databricks, use `go version -m` on both Linux binaries
+to identify the linked module versions, then include the upstream `NOTICE`, module and Go
+runtime license texts, and embedded asset licenses. For DuckDB, review the tagged source
+licenses, the bundled extensions, and their data licenses. The build requires a notice file
+matching each selected version.
+
+Both variants install Alpine's signed `yq-go` APK from the
+[checked-in mirror](../packages/docker/apk/). Update both APKs and their SHA-256
+pins together. Use `go version -m` on the new executables from both architectures
+to refresh the module and Go runtime notices for that package revision. When
+bumping ClickHouse, update its source and binary pins and check the
+`lgpl_libraries` pins and license files against the release's linked libraries.
 
 ### `test-install`, the post-publish canary
 
 [`test-install.yml`](../.github/workflows/test-install.yml) installs the just-published release
-on eight platforms (Docker image from ghcr.io and Docker Hub, `install.sh` on Linux, Alpine,
-Arch via pacman and via yay, Void Linux, Nix, Windows Scoop) and checks `sq version` reports the
-tag. The `install.sh` jobs run the `install.sh` attached to the tag's release, the file
-`sq.io/install.sh` serves once that release is the latest (see
-[`docs/RELEASING.md`](./RELEASING.md#installsh)). The `install.sh` job is itself a three-container matrix (Ubuntu, Fedora, Rocky 9), and the
-Docker job has one leg per registry, so the eight jobs expand to eleven legs. The Docker legs also
-check that the image's `sqlcmd` runs. Homebrew is not tested: `sq` is a homebrew-core formula,
-which Homebrew's maintainers bump some time after the release. Void Linux, Nix and Scoop are the
-three exceptions to the version check: Void's package is updated by hand, nixpkgs packages a
-release some time after it ships, and the Scoop job installs from Scoop's `main` bucket, which
-Scoop's Excavator workflow updates by polling our GitHub releases every 4 hours, so it can lag a
-release by up to about 4 hours. Those legs only assert that `sq` runs. The Nix leg
-runs in `nixos/nix`, a classic install with a `nixpkgs` channel, so it covers the `nix-env` path.
-The deprecated `neilotoole/sq` Scoop bucket that `publish` still bumps is not tested.
+from each channel (the Docker image from both registries; `install.sh` on Ubuntu, Fedora, Rocky,
+Alpine, Arch via pacman and yay, Void Linux and Nix; Windows Scoop) and checks that `sq version`
+reports the tag. The `install.sh` jobs run the copy attached to the tag's release (see
+[`install.sh`](./RELEASING.md#installsh)). The Docker legs run on native amd64 and arm64 runners
+and check both variants with [`scripts/docker-smoke-test.sh`](../scripts/docker-smoke-test.sh),
+which `docker-smoke.yml` also runs on PRs. They verify `yq` and `sqlite3` in each, and check
+that the full image's clients start and its DuckDB CLI can read a database that
+`sq` creates. Void, Nix and Scoop only check that `sq` runs,
+since their packages are updated by others after a release. Homebrew (a homebrew-core formula)
+and the deprecated `neilotoole/sq` Scoop bucket aren't tested.
 
-`main.yml` calls it three times, with the `channels` and `registry` inputs: `test-install`
-(`packages`, every job but the Docker one) after `publish`; `test-install-docker-ghcr` (`docker`,
-`ghcr.io`) after `docker-publish`; and `test-install-docker-hub` (`docker`, `docker.io`) after
-`docker-publish-hub`. So a Docker failure skips only the image check, and a Docker Hub failure
-leaves the ghcr.io check alone. None gates anything. A failure here is a live incident, not a
-blocked release. A manual dispatch runs every job.
+`main.yml` calls it five times. The `test-install` job checks the package channels
+after `publish`. Each registry and variant has its own Docker call after its
+publisher or mirror job. A failure on one variant cannot skip the other
+variant's canaries or the package checks
+([#1439](https://github.com/neilotoole/sq/issues/1439)), and each check runs as soon as what it
+checks is live. A red `test-install` job is a live incident to fix forward, not a held release. A
+manual dispatch runs every job.
 
 ### `test-install-sh`, `install.sh` before release
 
-[`test-install-sh.yml`](../.github/workflows/test-install-sh.yml) runs the checked-out
-`install.sh` in containers, so a change is tested before it ships with a release (#1625). It runs
-on a PR or a master push that touches `install.sh`, its test script or the workflow, weekly, and
-on dispatch. A `cases` job lists the cases from
-[`scripts/test-install-sh.sh`](../scripts/test-install-sh.sh) `--list`, and the `test` job runs
-one leg per case, so adding a case to the script adds a leg.
+[`test-install-sh.yml`](../.github/workflows/test-install-sh.yml) runs the checked-out `install.sh`
+in containers, so a change is tested before it ships with a release
+([#1625](https://github.com/neilotoole/sq/issues/1625)). A `cases` job lists the cases from
+[`scripts/test-install-sh.sh`](../scripts/test-install-sh.sh) `--list`, and the `test` job runs one
+leg per case, so adding a case to the script adds a leg.
 
-Each case starts from a fresh container and runs `install.sh` as a user would
-(`/bin/sh -c "$(...)"`). A case that installs `sq` runs it twice, and checks that both runs
-succeed and that `sq version` reports the latest release; Void, Nix and Homebrew only check that
-`sq` runs, since others update those packages after a release. A case where `install.sh` must fail also checks its output for the expected
-error, so it can't pass by failing for some other reason. The cases cover:
+Each case starts from a fresh container and runs `install.sh` as a user would. The cases cover each
+package manager path except paru, an older or newer release already installed, our repo being
+unreachable, and a wrong signing key, and they check that `install.sh` never installs Sequoia, the
+distros' own `sq`, nor replaces it. A case where `install.sh` must fail also checks for the expected
+error, so it can't pass by failing for another reason. See the script for the cases.
 
-- Each package manager path except paru: apt (Ubuntu, Ubuntu 22.04, Debian), yum (Fedora, Rocky 9
-  and 8, Amazon Linux 2023), apk, pacman, yay, xbps, Homebrew on Linux, and Nix through `nix-env`
-  (not `nix profile`, which flake-only installs use). The Homebrew case runs in an Ubuntu image
-  with `/etc/debian_version` hidden, standing in for a distro `install.sh` has no package manager
-  for.
-- The yum cases check that yum imported our key, which it does only to verify the repo metadata's
-  signature (`repo_gpgcheck`). `yum-wrong-key` runs `install.sh` with its `gpgkey` changed to a
-  throwaway key: yum must reject our repo's metadata, and not fall back to Fedora's `sequoia-sq`.
-- An older and a newer release `.deb` already installed: `install.sh` upgrades the older and keeps
-  the newer, and a later `apt-get upgrade` doesn't replace either with Sequoia.
-- Sequoia, the distros' own `sq`, already installed (Debian, Fedora), or only unpacked (Debian):
-  `install.sh` fails and leaves it alone, and on Debian writes no apt config.
-- Our repo unreachable: on Debian, `apt.fury.io` blocked for apt but not for the key download,
-  where `apt update` only warns; on Fedora, `yum.fury.io` blocked. `install.sh` fails and installs
-  nothing, Sequoia included.
+The cases install from the real package repos, not this checkout's build, so they also catch
+changes on the repos' side, which is what the weekly run is for. Right after a release, until the
+repos have it, the version checks fail.
 
-The cases install from the real package repos, not from this checkout's build. So they also
-catch a change on the repos' side, which is what the weekly run is for. Right after a release,
-until the repos have it, the version checks fail.
-
-Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required). The Arch images are
-amd64 only, so run those cases on an amd64 machine. Docker uses a cached image if there is one, so
-`docker pull` the image first to test the current one.
+Run a case locally with `scripts/test-install-sh.sh CASE` (Docker required; the Arch images are
+amd64 only). `docker pull` the image first to test the current one.
 
 ### `repology`, downstream package versions
 
-Most packages of `sq` are maintained by others, and catch up with a release days to months
-later. [`repology.yml`](../.github/workflows/repology.yml) checks weekly, and on dispatch,
-which of them are behind the latest release (#1559). It runs
-[`scripts/repology-check.sh`](../scripts/repology-check.sh), which reads sq's entry in the
-[Repology API](https://repology.org/api/v1/project/sq) (one request per run) and our releases
-from `gh release list`, and compares them using
+Most packages of `sq` are maintained by others, and catch up with a release days to months later.
+[`repology.yml`](../.github/workflows/repology.yml) runs
+[`scripts/repology-check.sh`](../scripts/repology-check.sh) weekly
+([#1559](https://github.com/neilotoole/sq/issues/1559)). It compares `sq`'s
+[Repology](https://repology.org/api/v1/project/sq) entry with our releases, using
 [`.github/repology.json`](../.github/repology.json), the list of repositories to track.
 
 A tracked package counts as behind once the first release newer than its version is more than
-`graceDays` (14) old, so each package has time to catch up after a release. The report flags those
-packages, a tracked repository where Repology stops listing an `sq` package, and any repository it
-lists that isn't in the config, so a new package gets noticed. Frozen stable branches (`alpine_3_*`,
-`nix_stable_*`) are listed but never flagged. Subpackages such as `sq-doc` are skipped.
+`graceDays` (14) old. The report also flags a tracked repository that stops listing `sq`, and any
+listed repository that isn't in the config. Frozen stable branches (`alpine_3_*`,
+`nix_stable_*`) are never flagged.
 
-The report goes to the job summary. On master, the script also keeps one issue, "Downstream packages
-are behind the latest sq release" (label `packaging`), in step with it: created or updated while
-anything is flagged, closed when nothing is. Editing an issue body notifies no one, so when a
-package is newly flagged, the run also comments on the issue; the body carries a hidden list of what
-was flagged, for the next run to compare with. The issue is found by its title and its author, the
-Actions bot, so `--issue` only runs in Actions. Closing the issue by hand doesn't silence a package,
-and neither does removing it from `tracked`, which only makes it unknown: the next run flags it
-again. To set a stuck package aside, add it to `ignored` with a reason; the report then lists it in
-its own table and never flags it. A run on a PR that changes the script, the config or the workflow,
-or a dispatch from another branch, writes only the summary. Packages being behind doesn't fail the
-run, since nothing here can fix it; only the check itself breaking does, such as Repology being
-unreachable or returning unexpected data.
+The report goes to the job summary. On master the script also keeps one issue ("Downstream
+packages are behind the latest sq release", label `packaging`) in step with it, commenting when a
+package is newly flagged, since editing a body notifies no one. Closing the issue or removing a
+package from `tracked` doesn't silence it; add it to `ignored` with a reason. A PR or a dispatch
+from another branch writes only the summary. Packages being behind doesn't fail the run; only
+the check itself breaking does.
 
 Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). The hermetic
-`scripts/repology-check_test.sh`, run by `make lint` and the `lint` job, uses saved Repology and
-release data and a stub `gh`.
+`scripts/repology-check_test.sh` runs in `make lint` and the `lint` job.
 
 ## Quality, security, supply chain
 
-- **Format** (`format.yml`): `dprint check` (Markdown, Go via gofumpt, JSON, YAML, TOML, SCSS,
-  CSS, site JS) plus `biome lint` for site JS, on push to `master`/`develop` and on PR whenever
-  a formatted file type changes. The `pre-commit` hook activated by `make init` runs
-  `dprint check` on staged files, so this workflow is the backstop. It also generates the release
-  notes for the newest `CHANGELOG.md` section, so the PR that finalizes a release catches an
-  undefined `[#N]` reference before the tag is pushed (`main.yml` skips Markdown-only PRs).
-- **CodeQL** (`codeql.yml`, `codeql-site.yml`): scheduled Go and JavaScript analysis; the Go run
-  also fires on release tags. Results land in the repository's Security tab.
+- **Format** (`format.yml`): `dprint check` and `biome lint` (see the
+  [inventory](#workflow-inventory)). The `pre-commit` hook runs `dprint check` on staged files,
+  so this workflow is the backstop. It also checks the newest `CHANGELOG.md` section's
+  [release notes](#release-notes), so the PR that finalizes a release catches an undefined
+  `[#N]` before the tag.
+- **CodeQL** (`codeql.yml`, `codeql-site.yml`): results land in the repository's Security tab.
+  On a PR, new alerts also show on the PR's changed lines. GitHub finds them by comparing the PR's
+  results with its base branch's, so both workflows run on every PR: with one missing, it can't
+  tell which alerts are new. Both are advisory, so an alert, or a false positive, doesn't block a merge.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
-- **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the sq module and the
+- **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
+  don't affect `sq` or the site build, each with a reason. OSV Scanner, and OpenSSF Scorecard's
+  Vulnerabilities check, apply each file only to the manifests in its own directory. The root
+  file covers `go.mod` and matches the Dependency Review allowlist. The site file covers
+  `site/bun.lock`; its entries expire, so they come back for review (see
+  [`site/AGENTS.md`](../site/AGENTS.md)).
+- **Dependabot** (`.github/dependabot.yml`): weekly for Go modules (the `sq` module and the
   `tools/*` modules), root Bun packages, `site/` Bun packages, Dockerfiles, and GitHub Actions
   pins. Triage with the [`sq-dependabot`](../.agents/skills/sq-dependabot/) maintainer skill.
-- **Release image provenance**: the published image is cosign-signed and carries SLSA build
-  provenance and an SPDX SBOM on both registries, verified in the same job that pushes them.
-  See [Channels](#channels).
-- **Coverage**: see [Coverage](#coverage).
-- **Fuzzing**: see [Fuzzing](#fuzzing).
+- **Release provenance**: see [Signed release files](#signed-release-files) and
+  [Docker images](#docker-images).
 
 ## Coverage
 
-The Codecov figure (the README badge) merges two sets of uploads, both with
-`-coverpkg=./...`:
+[`db-scheduled.yml`](../.github/workflows/db-scheduled.yml) calls both coverage workflows in
+parallel. Both check out the triggering event's commit and use its SHA for their Codecov uploads.
+Codecov merges the reports for the README badge, and both suites use `-coverpkg=./...`.
 
-| Source                                                  | Flag          | Measures                                                    |
-| ------------------------------------------------------- | ------------- | ----------------------------------------------------------- |
-| `coverage.yml`, 09:37 UTC                               | `nightly`     | the full suite with no external engine, so their tests skip |
-| `db-integration.yml` legs, called by `db-scheduled.yml` | `db-<engine>` | the full suite against one live engine, per leg             |
+| Source                    | Flag          | Measures                                                    |
+| ------------------------- | ------------- | ----------------------------------------------------------- |
+| `coverage.yml`            | `nightly`     | the full suite with no external engine, so their tests skip |
+| `db-integration.yml` legs | `db-<engine>` | the full suite against one live engine, per leg             |
 
-Neither alone is the real number: most server-driver code (`drivers/postgres`, `drivers/mysql`
-and so on) is exercised only by tests that skip without their engine. The DB uploads run
-at 04:00 and the `nightly` upload at 09:37, so they often land on different master commits (the
-07:00 site data refresh commits in between). `carryforward` in [`codecov.yml`](../codecov.yml)
-fills in each flag a commit did not receive from the nearest ancestor that did. The PR and
-release calls of `db-integration.yml` do not upload.
+To run both suites manually, dispatch `db-scheduled.yml` with `mode=bookends` (the default) or
+`mode=all`. The caller queues overlapping runs on the same ref, up to 100 pending, and lets the
+active run finish. This moves concurrency control from the standalone coverage suite to the whole
+scheduled workflow. The two coverage workflows run as sibling jobs within that group. The Monday
+Databricks call still uses its separate group and runs without coverage instrumentation.
+
+`carryforward` in [`codecov.yml`](../codecov.yml) remains a fallback for missing flags. The PR
+and release calls of `db-integration.yml` run the suite without coverage instrumentation.
 
 `codecov.yml` ignores the generated ANTLR parsers (`drivers/sqlite3/sqlparser/sqlite`,
 `libsq/ast/internal/slq`), which would otherwise be a third of all measured lines. Coverage is
-never a gate and never runs on PRs: the Codecov checks are informational.
+never a gate and never runs on PRs.
 
 ### What the figure does not see
 
-- **Version-specific code between the bookends.** The nightly `db-scheduled.yml` legs test each
-  engine's oldest and newest tag only. A single "added in version X" check is still covered on
-  both sides, because the oldest tag is below X and the newest is above it (see
+- **Version-specific code between the bookends.** The nightly DB legs test each engine's oldest
+  and newest tag only. A single "added in version X" check is still covered on both sides (see
   `supportsCastAsDouble` in `drivers/mysql/metadata.go`). Code taken only by a middle version is
-  measured by the Monday all-versions run, then drops out again when the next nightly DB run
-  uploads its `db-<engine>` flags to a newer commit, because carryforward only fills in flags a
-  commit did not receive.
+  measured by the Monday all-versions run, then drops out when the next nightly uploads its
+  `db-<engine>` flags to a newer commit.
 - **Which way a condition went.** Go coverage counts statements, so
-  `return semver.Compare(v, "v8.0.17") >= 0` is covered whichever way it evaluates, and version
-  differences in what the server returns do not show up at all. Cross-version correctness comes
-  from the weekly and release all-versions runs, not from the coverage figure.
+  `return semver.Compare(v, "v8.0.17") >= 0` is covered whichever way it evaluates. Cross-version
+  correctness comes from the all-versions runs, not from the coverage figure.
 - **Code built only for other platforms.** Coverage runs on Linux, where files such as
-  `libsq/core/termz/termz_windows.go` are not compiled. They are absent from the report rather
+  `libsq/core/termz/termz_windows.go` aren't compiled. They are absent from the report rather
   than counted as missed.
 
 ## Fuzzing
@@ -733,12 +787,11 @@ hang. Each target checks that, plus the function's own invariants:
 
 Each target sits next to the table test it is seeded from, sharing that test's case table, so
 `go test` runs every seed as an ordinary test case on every PR. Only the scheduled **Fuzz**
-workflow (`fuzz.yml`, Sunday 02:41 UTC) runs the fuzzing engine: [`scripts/fuzz.sh`](../scripts/fuzz.sh)
-finds every `Fuzz*` under `./libsq` with `go test -list` (skipping the vendored go-udiff copy)
-and runs each for five minutes. The engine's corpus of interesting inputs (`GOCACHE/fuzz`) is
-cached between runs, so each week continues where the last left off. It is saved even when a
-target fails. A manual dispatch takes the time per target as an input; targets run one after
-another, so the whole run takes that times the number of targets.
+workflow runs the fuzzing engine: [`scripts/fuzz.sh`](../scripts/fuzz.sh) finds every `Fuzz*`
+under `./libsq` with `go test -list` (skipping the vendored go-udiff copy) and runs each for five
+minutes. The engine's corpus (`GOCACHE/fuzz`) is cached between runs, even when a target fails,
+so each week continues where the last left off. A manual dispatch takes the time per target as an
+input; targets run one after another.
 
 `make fuzz` runs the same script locally, one minute per target; `FUZZTIME=10s make fuzz`
 shortens it. To fuzz one target:
@@ -749,40 +802,81 @@ go test -run '^$' -fuzz '^FuzzParse$' -fuzztime 2m ./libsq/ast
 
 When a target fails, Go writes the input to `<package>/testdata/fuzz/<FuzzName>/`, and the
 workflow uploads the new files as the `fuzz-failures` artifact. Copy the file into the same path
-in a checkout and `go test` on that package reproduces the failure. Fix the bug and commit the
-file with the fix: from then on it runs as a regression case in every `go test`.
+in a checkout and `go test` on that package reproduces the failure. Commit the file with the fix:
+from then on it runs as a regression case in every `go test`.
 
 To add a target, put the `Fuzz*` function in the package that owns the parser, next to its table
 test, and seed it from that table. The script and the workflow pick it up without changes.
 
+## SLQ parse corpus
+
+[`slq-corpus.yml`](../.github/workflows/slq-corpus.yml) regenerates and tests
+[`slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json) on `master` every Monday and on manual
+dispatch. If it changes, the workflow opens or updates a PR from `chore/regenerate-slq-corpus`.
+Review new errors and changes to existing parse results before merging.
+
+Set the `SLQ_CORPUS_PR_TOKEN` Actions secret to a fine-grained personal access token scoped to
+`neilotoole/sq` with **Contents: Read and write** and **Pull requests: Read and write**. This token
+lets the workflow open the PR and lets the usual PR checks start automatically.
+
 ## Site CI
 
-The sq.io site under `site/` has its own build (Hugo, Bun) and its own workflows. Site CI lints
-and builds on `site/**` changes and never deploys. Production deploys go through GitHub
-Actions and the Netlify CLI only; Netlify's own git integration is disabled. Manual publish is
-`site-publish-dispatch.yml` (type `DEPLOY`); a stable release auto-publishes via
-`site-publish-release.yml`; both call `site-publish-netlify.yml`, which needs
-`NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID`. The nightly data refresh pushes to master with
-`SITE_DATA_PUSH_TOKEN`. See [`site/README.md`](../site/README.md) and
-[`site/AGENTS.md`](../site/AGENTS.md).
+Changes under `jsonschema/` also trigger Site CI. A preview stages the checkout's
+collection. Production assembles published revisions from the release tags and reads
+development schemas from `origin/master`. Site Links (nightly) checks the live
+schemas, aliases and revision inventory with `jsonschemer site verify --nightly`.
+
+The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
+on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the site's shell scripts.
+Production deploys go through GitHub Actions and the Netlify CLI only. Netlify's own git integration
+is disabled. Both publish workflows call `site-publish-netlify.yml`. See
+[`site/README.md`](../site/README.md) and [`site/AGENTS.md`](../site/AGENTS.md).
 
 ## Maintainer guide
 
 ### Changing a workflow
 
-- `lint` runs actionlint over every workflow file on every PR. Install it locally
-  (`brew install actionlint`) to get the same check before pushing.
-- dprint formats YAML. Run `bunx dprint fmt .github/workflows/<file>` before committing;
-  the `pre-commit` hook will otherwise reject it.
-- Third-party actions are pinned to a commit SHA with a version comment; GitHub-owned actions
-  (`actions/*`, `github/codeql-action`) are pinned to a release tag. Dependabot bumps both. Keep
-  new actions pinned the same way.
-- A change to `db-*.yml` (except `db-databricks.yml`, which is not part of the container matrix),
-  the matrix scripts or `sakila-db.json` triggers `db-pr.yml` with every engine at bookends, so
-  the PR that changes the machinery is its own smoke test. The same change also triggers
-  `db-databricks.yml`.
-- Test a change from a branch with `gh workflow run <file> --ref <branch>`; every dispatchable
-  workflow accepts a ref.
+- `lint` runs actionlint over every workflow file on every PR that isn't docs-only (see `changes`
+  above), which includes any PR that changes a workflow. To run the same check before pushing,
+  install it (`brew install actionlint`) and run this from the repo root:
+
+  ```bash
+  shellcheck_bin="$(.devcontainer/shellcheck.sh --print-path)"
+  actionlint -shellcheck "$shellcheck_bin" -ignore 'unexpected key "queue" for "concurrency" section'
+  ```
+
+  `--print-path` installs ShellCheck before actionlint starts its parallel checks.
+  Without the `-ignore`, actionlint fails on the `concurrency.queue` keys, which it doesn't
+  support yet.
+- dprint formats YAML. Run `bunx dprint fmt .github/workflows/<file>` before committing; the
+  `pre-commit` hook will otherwise reject it.
+- Every workflow sets `permissions: contents: read` at the top level. Grant any other scope on the
+  job that needs it, not on the whole workflow. A job-level block replaces the top-level one, so
+  list `contents: read` there too if the job checks out the repo or reads it through the API. A job
+  that calls a reusable workflow can't pass on more than its own permissions, so if a called job
+  needs a new scope, grant it on the calling job as well. Otherwise the run fails when it starts.
+- `lint` downloads a pinned actionlint release and checks its SHA-256. Dependabot doesn't track it,
+  so bump the version and checksum together in `main.yml`.
+- `GORELEASER_VERSION` is set in both `main.yml` and `docker-smoke.yml`. `lint` fails if they
+  differ, so bump them together.
+- Update the ShellCheck version and archive digests together in
+  [`.devcontainer/shellcheck.sh`](../.devcontainer/shellcheck.sh) and update the version in the
+  [development guide](./DEVELOPER.md#development-tools).
+- Every action is pinned to a full commit SHA with a version comment, such as
+  `actions/checkout@<sha> # v7.0.1`, including GitHub-owned ones. A tag can be moved to other
+  code; a commit SHA can't. Dependabot moves the SHA and the comment together. Pin a new action the
+  same way: look up the commit with `gh api repos/<owner>/<repo>/commits/<tag> --jq .sha`.
+- Dockerfile base images are pinned by tag and digest (`alpine:3.25@sha256:...`). Docker pulls by
+  the digest and ignores the tag, so change both together. Use the digest of the multi-platform
+  index, from `docker buildx imagetools inspect <image>:<tag>`, not a single-platform one.
+  Dependabot's weekly check proposes a new digest when the image behind a tag has been rebuilt, so
+  the published image picks up Alpine patch releases through those PRs, not on its own.
+- A change to `db-*.yml` (except `db-databricks.yml`, which is not part of the container
+  matrix), the matrix scripts or `sakila-db.json` triggers `db-pr.yml` with every engine at
+  bookends. `db-databricks.yml` runs on its own path filter, which includes all of those files.
+  So the PR that changes the machinery is its own smoke test.
+- Test a change from a branch with `gh workflow run <file> --ref <branch>`. A new workflow can
+  only be dispatched once it is on the default branch.
 
 ### Reusable-workflow gotchas, learned the hard way
 
@@ -796,27 +890,27 @@ Actions and the Netlify CLI only; Netlify's own git integration is disabled. Man
 - `db-integration.yml`'s `setup` fails on an empty selection rather than skipping, so a caller
   that might select nothing (`db-pr.yml`) must guard the call with an `if`.
 - A `uses:` job can carry `if:` and `needs:` but not `steps:`; put logic in a preceding job.
-- A called workflow sees no repository secrets unless the caller passes them, so
-  `secrets.CODECOV_TOKEN` is empty in `db-integration.yml` unless the `uses:` job has a
-  `secrets:` block, as `db-scheduled.yml` does.
+- A called workflow sees no repository secrets unless the caller passes them. `db-scheduled.yml`
+  passes `CODECOV_TOKEN` explicitly to both `coverage.yml` and `db-integration.yml`.
 - `github.event.inputs.<name>` is empty on a cron trigger, so a workflow with two schedules
   tells them apart by matching `github.event.schedule` against the cron string, as
   `db-scheduled.yml` does for its weekly run.
 
 ### Secrets inventory
 
-| Secret                                  | Used by                                                                                                         | For                                                                                                                 |
-| --------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `GH_PAT`                                | `binaries-*`, `publish`                                                                                         | GoReleaser: release and bucket pushes                                                                               |
-| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`                                                                       | GoReleaser Pro                                                                                                      |
-| `FURY_TOKEN`                            | `publish`                                                                                                       | Gemfury upload                                                                                                      |
-| `AUR_PRIVATE_KEY`                       | `publish`                                                                                                       | AUR package push                                                                                                    |
-| `GITHUB_TOKEN` (built in)               | `docker-publish`, `docker-publish-hub`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; PR file listing; site data fetch; Repology tracking issue                                   |
-| `CODECOV_TOKEN`                         | `coverage`; `db-integration.yml`, passed in by `db-scheduled.yml`                                               | Codecov upload                                                                                                      |
-| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                      | production deploy                                                                                                   |
-| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                         | push the data commit to master                                                                                      |
-| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`                                                                                            | Docker Hub login: image push and attestation referrers                                                              |
-| `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                                             | Databricks workspace location with a scoped access token; must hold no query string (see [Databricks](#databricks)) |
+| Secret                                  | Used by                                                                                                          | For                                                                                                                 |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `GH_PAT`                                | `binaries-*`, `publish`                                                                                          | GoReleaser: release and bucket pushes                                                                               |
+| `GORELEASER_KEY`                        | `binaries-*`, `publish`, `docker-publish`, `docker-publish-full`                                                 | GoReleaser Pro                                                                                                      |
+| `FURY_TOKEN`                            | `publish`                                                                                                        | Gemfury upload                                                                                                      |
+| `AUR_PRIVATE_KEY`                       | `publish`                                                                                                        | AUR package push                                                                                                    |
+| `GITHUB_TOKEN` (built in)               | `docker-publish*`, `release-provenance`; as `github.token` in `db-pr.yml`, `repology.yml` and the site workflows | ghcr.io login and pull; release download and attestation; PR file listing; site data fetch; Repology tracking issue |
+| `CODECOV_TOKEN`                         | `coverage.yml` and `db-integration.yml`, passed in by `db-scheduled.yml`                                         | Codecov upload                                                                                                      |
+| `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | `site-publish-netlify.yml`                                                                                       | production deploy                                                                                                   |
+| `SITE_DATA_PUSH_TOKEN`                  | `site-data-nightly.yml`                                                                                          | push the data commit to master                                                                                      |
+| `SLQ_CORPUS_PR_TOKEN`                   | `slq-corpus.yml`                                                                                                 | open and update the [SLQ parse corpus refresh PR](#slq-parse-corpus)                                                |
+| `DOCKER_USERNAME`, `DOCKER_PASSWORD`    | `docker-publish-hub`, `docker-publish-hub-full`                                                                  | Docker Hub login: image push and attestation referrers                                                              |
+| `SQ_TEST_SRC__SAKILA_DBX`               | `db-databricks.yml`                                                                                              | Databricks workspace location with a scoped access token (see [Databricks](#databricks))                            |
 
 ### Adding a release channel
 
@@ -827,39 +921,50 @@ channel and checks `sq version`.
 
 ## What gates what
 
-Branch protection on `master` requires one approving review (stale reviews dismissed) and no
-status checks. A PR with red checks is mergeable. The checks are a signal to the reviewer, not a
-lock. Admin enforcement is off, so a maintainer can merge their own PR with
-`gh pr merge --squash --admin`. If a path-filtered workflow such as `DB integration (PR)` were
-ever made a required check, every PR that does not touch its paths would be blocked waiting for
-a check that never runs.
+Branch protection on `master` requires one approving review (stale reviews dismissed) and one
+status check, `ci-ok`. Other red checks, such as Format or the DB legs, don't block a merge: they
+are a signal to the reviewer, not a lock. Admin enforcement is off, so a maintainer can merge their
+own PR with `gh pr merge --squash --admin`, which also bypasses `ci-ok`.
 
-The real gates are `needs:` edges on the release path: `publish` and `docker-publish` will not
-run unless `lint`, `test-nix`, `test-windows-full`, the `binaries-*` jobs each consumes and
-`db-release` and `db-release-databricks` all succeed, and `docker-publish-hub` needs
-`docker-publish`. `test-race` is not in that chain. `test-install`, `test-install-docker-ghcr`, `test-install-docker-hub` and the site
-publish are downstream of the publish jobs and gate nothing.
+Require `ci-ok`, not the jobs it sums up. A required check that never reports blocks the PR, and a
+path-filtered workflow such as `DB integration (PR)` never reports on a PR outside its paths.
+`ci-ok` reports on every PR because Main Pipeline has no PR path filter; the `changes` job does
+the skipping inside the workflow. To gate a PR on another Main Pipeline job, add it to `ci-ok`'s
+`needs:`.
+
+On the release path, `publish`, `docker-publish`, and `docker-publish-full` depend on
+`lint`, `test-nix`, `test-windows-full`, their respective `binaries-*` jobs, `db-release`,
+and `db-release-databricks`. Each Docker Hub mirror depends on the GHCR job for its variant.
+`test-race`, `release-provenance`, the `test-install` jobs and the site publish gate nothing.
 
 ## Troubleshooting
 
 - **`lint` fails on Go import grouping.** Run `make fmt` and commit. Build, vet and golangci-lint
   do not catch this; only the `fmt-go-imports.sh` step does.
 - **`test-race` fails with `WARNING: DATA RACE`.** The report shows two stacks: the access that
-  raced and the earlier one it conflicts with. Fix the race; don't skip the test (see the
-  flaky-test rule in [`AGENTS.md`](../AGENTS.md#flaky-tests)). The failing test is often the
-  victim, not the cause: #1510's `getOutputConfig` race surfaced in a `drivers/xlsx` test.
-  Reproduce with `make test-race`, or `go test -race -run <Test> ./<pkg>/`.
+  raced and the earlier one it conflicts with. Fix the race; don't skip the test (see the flaky-test
+  rule in [`AGENTS.md`](../AGENTS.md#flaky-tests)). The failing test is often the victim, not the
+  cause: [#1510](https://github.com/neilotoole/sq/issues/1510)'s `getOutputConfig` race surfaced in
+  a `drivers/xlsx` test. Reproduce with `make test-race`, or `go test -race -run <Test> ./<pkg>/`.
 - **`Format` or the pre-commit hook fails.** Run `bunx dprint fmt` on the file. Do not chase
   markdownlint; dprint is the gate.
-- **A DB leg dies with "no space left on device".** The `Free disk space` step should prevent
-  it; if it recurs, the runner image has grown and the `rm` list in `db-integration.yml` needs
-  another directory.
+- **A DB leg dies with "no space left on device".** Compare the `Check disk space` log, which shows
+  both free space and free inodes, with the numbers in
+  [The `test` job, step by step](#the-test-job-step-by-step). If the runner started with much less
+  room, raise the threshold in that step or add a directory to its `rm` list. If it started with
+  about 89 GB and 18.4M inodes free, something in the job now writes far more than before.
 - **One DB leg is red and the rest are green.** Rerun that leg alone:
   `gh run rerun <run-id> --failed`. `fail-fast` is off, so the others are not affected.
-- **`Wait for DB healthy` times out.** `docker logs` for the container are printed in the step.
-  Oracle can legitimately take over a minute; the wait allows five.
+- **`Wait for DB healthy` fails.** The step prints the pull and start log first. "failed to pull
+  or start" or "did not pull and start within ten minutes" means the image never ran: the log
+  shows each pull attempt and any `docker run` error. "did not become healthy" or "exited (or
+  dead) during startup" means the engine ran but didn't come up, and the step prints the
+  container's `docker logs`.
+  Oracle can legitimately take over a minute; the health wait allows five.
+- **Tests fail against a DB that was healthy.** The `DB container log` step prints the last 300
+  lines of the server's log.
 - **Image pull is rate-limited.** Images are pulled from `ghcr.io/sakiladb`, which has no
-  anonymous rate limit, precisely to avoid this. If a leg is pulling from Docker Hub, the
-  `SAKILADB_REGISTRY` env in `db-integration.yml` has been changed.
+  anonymous rate limit. If a leg is pulling from Docker Hub, the `SAKILADB_REGISTRY` env in
+  `db-integration.yml` has been changed.
 - **`setup` says `unknown selector`.** A dispatch input has a typo. Valid selectors are listed
   under [The selection grammar](#the-selection-grammar).

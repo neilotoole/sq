@@ -1,8 +1,6 @@
 package diffdoc
 
 import (
-	"github.com/fatih/color"
-
 	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
@@ -15,7 +13,7 @@ type Colors struct {
 	//
 	// The command text is typically only displayed when multiple diffs are
 	// printed back-to-back.
-	CmdTitle *color.Color
+	CmdTitle *colorz.Style
 
 	// Header is the color for diff header elements.
 	//
@@ -23,31 +21,31 @@ type Colors struct {
 	//  +++ @diff/sakila_b.actor
 	//
 	// A header should appear at the top of each diff.
-	Header *color.Color
+	Header *colorz.Style
 
 	// Section is the color for diff hunk section range elements.
 	//
 	//  @@ -8,9 +8,9 @@
 	//
 	// The above is a section.
-	Section *color.Color
+	Section *colorz.Style
 
 	// SectionComment is the color for (optional) diff hunk section comments.
 	//
 	//  @@ -8,9 +8,9 @@ Here's some context.
 	//
 	// The text after the second @@ is a section comment.
-	SectionComment *color.Color
+	SectionComment *colorz.Style
 
 	// Insertion is the color for diff insertion "+" elements.
-	Insertion *color.Color
+	Insertion *colorz.Style
 
 	// Deletion is the color for diff deletion "-" elements.
-	Deletion *color.Color
+	Deletion *colorz.Style
 
 	// Context is the color for context lines, i.e. the lines above and below
 	// the insertions and deletions.
-	Context *color.Color
+	Context *colorz.Style
 
 	// monochrome is controlled by EnableColor.
 	monochrome bool
@@ -59,18 +57,23 @@ type Colors struct {
 	ShowHeader bool
 }
 
-// NewColors returns a Colors instance. Coloring is enabled by default.
+// NewColors returns a Colors instance. Coloring is enabled by default. The
+// colors match sq's built-in default theme on a dark background; the CLI
+// replaces them with the user's theme.
 func NewColors() *Colors {
+	fg := func(n uint8, attrs colorz.Attr) *colorz.Style {
+		return colorz.NewStyle(colorz.Spec{Fg: colorz.Color{Kind: colorz.ColorANSI, N: n}, Attrs: attrs})
+	}
 	c := &Colors{
 		ShowHeader:     true,
 		monochrome:     false,
-		CmdTitle:       color.New(color.FgBlue),
-		Header:         color.New(color.Bold),
-		Deletion:       color.New(color.FgRed),
-		Context:        color.New(color.Faint),
-		Insertion:      color.New(color.FgGreen),
-		Section:        color.New(color.FgHiMagenta, color.Bold),
-		SectionComment: color.New(color.FgBlue),
+		CmdTitle:       fg(4, 0), // blue
+		Header:         colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}),
+		Deletion:       fg(1, 0), // red
+		Context:        colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrFaint}),
+		Insertion:      fg(2, 0),                // green
+		Section:        fg(13, colorz.AttrBold), // bright-magenta
+		SectionComment: fg(4, 0),                // blue
 	}
 
 	c.EnableColor(true)
@@ -88,19 +91,19 @@ func (c *Colors) Clone() *Colors {
 		ShowHeader: c.ShowHeader,
 	}
 
-	c2.CmdTitle = colorz.Clone(c.CmdTitle)
-	c2.Header = colorz.Clone(c.Header)
-	c2.Section = colorz.Clone(c.Section)
-	c2.SectionComment = colorz.Clone(c.SectionComment)
-	c2.Deletion = colorz.Clone(c.Deletion)
-	c2.Insertion = colorz.Clone(c.Insertion)
-	c2.Context = colorz.Clone(c.Context)
+	c2.CmdTitle = c.CmdTitle.Clone()
+	c2.Header = c.Header.Clone()
+	c2.Section = c.Section.Clone()
+	c2.SectionComment = c.SectionComment.Clone()
+	c2.Deletion = c.Deletion.Clone()
+	c2.Insertion = c.Insertion.Clone()
+	c2.Context = c.Context.Clone()
 
 	return c2
 }
 
-func (c *Colors) colors() []*color.Color {
-	return []*color.Color{
+func (c *Colors) colors() []*colorz.Style {
+	return []*colorz.Style{
 		c.CmdTitle,
 		c.Header,
 		c.Section,

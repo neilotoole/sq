@@ -3,7 +3,7 @@ name: sq-dependabot
 description: >-
   Use when handling Dependabot pull requests on neilotoole/sq in any ecosystem:
   Go modules (go.mod, tools/*), Bun (repo root or site/bun.lock), Dockerfiles
-  (.devcontainer, packages/docker) or GitHub Actions pins. Use for clearing the
+  (.devcontainer, site, packages/docker) or GitHub Actions pins. Use for clearing the
   weekly batch of dependency PRs, rolling bumps into one PR, or triaging a
   single failing Dependabot PR or Netlify deploy preview.
 license: MIT
@@ -12,6 +12,7 @@ compatibility: >-
   in site/netlify.toml, make and jq. Netlify CLI validation of site/ changes
   needs NETLIFY_AUTH_TOKEN and NETLIFY_SITE_ID in site/.env.
 metadata:
+  internal: "true"
   author: Todd Papaioannou
   homepage: https://sq.io
   version: "1.0.0"
@@ -50,14 +51,14 @@ Classify by `headRefName`, never by title. A title such as "bump
 golangci-lint-action" matches a `go` filter but is an Actions PR. Check the
 prefixes in this order, because the first two overlap the ones after them:
 
-| Branch prefix                  | Ecosystem                         | Reference                             |
-| ------------------------------ | --------------------------------- | ------------------------------------- |
-| `dependabot/go_modules/tools/` | Go tool module (`tools/<name>`)   | [gomod.md](references/gomod.md)       |
-| `dependabot/bun/site/`         | sq.io site (`site/bun.lock`)      | [site.md](references/site.md)         |
-| `dependabot/go_modules/`       | Go, the sq module (`go.mod`)      | [gomod.md](references/gomod.md)       |
-| `dependabot/bun/`              | Root dev tooling (dprint, Biome)  | [bun-root.md](references/bun-root.md) |
-| `dependabot/docker/`           | Dev container, published sq image | [docker.md](references/docker.md)     |
-| `dependabot/github_actions/`   | Workflow `uses:` pins             | [actions.md](references/actions.md)   |
+| Branch prefix                  | Ecosystem                                 | Reference                             |
+| ------------------------------ | ----------------------------------------- | ------------------------------------- |
+| `dependabot/go_modules/tools/` | Go tool module (`tools/<name>`)           | [gomod.md](references/gomod.md)       |
+| `dependabot/bun/site/`         | sq.io site (`site/bun.lock`)              | [site.md](references/site.md)         |
+| `dependabot/go_modules/`       | Go, the `sq` module (`go.mod`)            | [gomod.md](references/gomod.md)       |
+| `dependabot/bun/`              | Root dev tooling (dprint, Biome)          | [bun-root.md](references/bun-root.md) |
+| `dependabot/docker/`           | Dev container, site, published `sq` image | [docker.md](references/docker.md)     |
+| `dependabot/github_actions/`   | Workflow `uses:` pins                     | [actions.md](references/actions.md)   |
 
 For each PR, read its ecosystem reference and record the version change, the
 bump type (patch, minor, major), and the risk level the reference gives.
@@ -88,12 +89,12 @@ same lockfile from a different base.
 
 | Ecosystem | Apply                                                                                                                                                                                                                     |
 | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Go, sq    | `go get <module>@<version> && go mod tidy`                                                                                                                                                                                |
+| Go, `sq`  | `go get <module>@<version> && go mod tidy`                                                                                                                                                                                |
 | Go, tool  | `cd tools/<name> && go get <module>@<version> && go mod tidy`                                                                                                                                                             |
 | Bun, site | If Dependabot changed the `package.json` specifier, set the same one, then `cd site && bun install`. If it changed only `bun.lock`, run `cd site && bun update <package>`; a plain `bun install` keeps the locked version |
 | Bun, root | Same, at the repo root                                                                                                                                                                                                    |
-| Docker    | Edit the `FROM` tag                                                                                                                                                                                                       |
-| Actions   | Copy the new `uses:` ref (a tag, or a SHA plus its `# vX` comment) from the Dependabot diff to every place the action is used                                                                                             |
+| Docker    | Copy the whole `FROM` ref (`tag@sha256:...`) from the Dependabot diff; a new tag with the old digest still builds the old image                                                                                           |
+| Actions   | Copy the new `uses:` ref (a SHA plus its `# vX` comment) from the Dependabot diff to every place the action is used                                                                                                       |
 
 Before any `bun install`, check that `bun --version` equals `BUN_VERSION` in
 [`site/netlify.toml`](../../../site/netlify.toml). Another Bun version rewrites
@@ -125,15 +126,19 @@ because the PR's own checks do not cover them:
 
 ## 4. Open the PR
 
-Title: `Bump Dependabot dependencies (<date>)`. No `CHANGELOG.md` entry unless
-a bump changes something users see.
-
-The body has one table per ecosystem, then the validation list:
+Use the title `Bump Dependabot dependencies (<date>)`. Leave `CHANGELOG.md` unchanged.
+Follow the [PR guidelines](../../../docs/PULL_REQUESTS.md#submitting-a-pr) and the
+[PR template](../../../.github/pull_request_template.md). Include a table for each ecosystem,
+report the checks you ran and adjust the
+[suggested CHANGELOG entry](../../../docs/PULL_REQUESTS.md#pr-description)
+if a bump changes what users see. Check each box only after completing that step.
 
 ```markdown
+## What changes and why?
+
 Rolls up the N open Dependabot PRs into one change.
 
-## Go modules
+### Go modules
 
 | Module                           | From   | To     | Supersedes |
 | -------------------------------- | ------ | ------ | ---------- |
@@ -142,30 +147,43 @@ Rolls up the N open Dependabot PRs into one change.
 
 `go mod tidy` drops the indirect `kr/pretty`, which `q` 1.1.0 no longer pulls in.
 
-## Site dev dependencies
+### Site dev dependencies
 
 | Package | From | To | Supersedes |
 | ------- | ---- | -- | ---------- |
 
 `bun.lock` was regenerated with the pinned Bun (`BUN_VERSION` in `netlify.toml`).
 
-## Not included
+### Not included
 
 - #1505 (`netlify-cli` 27.20.1 to 27.21.0): deploy preview fails at install; stays open.
 
-## Validation
+## How did you check it?
 
 - `make test-short`: pass
 - `make lint`: pass
 - `site/` `make ci`: pass
 - DB integration, mysql + mariadb bookends: <run link>
+
+## Suggested CHANGELOG entry
+
+None (dependency updates with no user-visible changes).
+
+## Checklist
+
+- [ ] I read the [pull request guidelines].
+- [ ] I checked open and recently merged PRs for similar work and explained any overlap above.
+- [ ] I reviewed the whole diff and can explain the change and respond to feedback.
+
+[pull request guidelines]: https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md
 ```
 
 ## 5. Merge and close
 
 Merge only when the user asks. The roll-up is the maintainer's own PR, and
-`master` requires a review its author cannot give, so once the required checks
-pass on the current head:
+`master` requires a review its author cannot give, so once the PR's checks
+pass on the current head (`ci-ok` is the only required one, so also check the
+ones the ecosystem reference lists, such as Site CI):
 
 ```bash
 gh pr merge <n> --squash --admin --delete-branch --match-head-commit <headRefOid>
@@ -204,7 +222,7 @@ whole sequence. Another PR on the same lockfile then needs
 
 - [gomod.md](references/gomod.md): Go modules, tool modules, DB driver dispatch
 - [bun-root.md](references/bun-root.md): root dev tooling (dprint, Biome)
-- [docker.md](references/docker.md): dev container and published image bases
+- [docker.md](references/docker.md): dev container, site and published image bases
 - [actions.md](references/actions.md): GitHub Actions pins
 - [site.md](references/site.md): sq.io site entry point (Netlify Layers A and B)
 - [site-risk-tiers.md](references/site-risk-tiers.md),

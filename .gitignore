@@ -101,3 +101,6 @@ site/.env.new
 # Local Netlify folder
 .netlify
 /.ai/
+
+# CPE submission file written by scripts/cpe-check.sh (docs/CPE.md)
+/sq-cpe.json

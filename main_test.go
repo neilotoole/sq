@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -19,48 +18,6 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// envarRunMain, when set, makes the test binary run sq's main function
-// instead of the tests, so that a test can run sq as a child process.
-const envarRunMain = "SQ_TEST_RUN_MAIN"
-
-func TestMain(m *testing.M) {
-	if os.Getenv(envarRunMain) != "" {
-		main()
-		os.Exit(0)
-	}
-
-	os.Exit(m.Run())
-}
-
-// newSQCmd returns a command that runs this test binary as sq with args,
-// with stdin as its input. Its config, cache and temp dirs are in tmpDir.
-func newSQCmd(t *testing.T, tmpDir, stdin string, args ...string) *exec.Cmd {
-	t.Helper()
-
-	cmd := exec.Command(os.Args[0], args...)
-	// Drop SQ_ROOT: the test harness, which is in this binary too, warns on
-	// stderr if it's set. Drop the color envars, so stderr is plain text.
-	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		for _, name := range []string{"SQ_ROOT", "FORCE_COLOR", "NO_COLOR"} {
-			if strings.HasPrefix(kv, name+"=") {
-				return true
-			}
-		}
-		return false
-	})
-	env = append(env,
-		envarRunMain+"=1",
-		"HOME="+tmpDir,
-		"XDG_CACHE_HOME="+filepath.Join(tmpDir, "cache"),
-		"XDG_CONFIG_HOME="+filepath.Join(tmpDir, "config"),
-		"SQ_CONFIG="+filepath.Join(tmpDir, "sqconfig"),
-		"TMPDIR="+tmpDir,
-	)
-	cmd.Env = env
-	cmd.Stdin = strings.NewReader(stdin)
-	return cmd
-}
-
 // sqTempDirs returns the per-process temp dirs that sq left in tmpDir.
 func sqTempDirs(t *testing.T, tmpDir string) []string {
 	t.Helper()
@@ -68,6 +25,27 @@ func sqTempDirs(t *testing.T, tmpDir string) []string {
 	matches, err := filepath.Glob(filepath.Join(tmpDir, "sq", "*", "files_*"))
 	require.NoError(t, err)
 	return matches
+}
+
+func TestDiffFailedSecretReadExitCode(t *testing.T) {
+	t.Parallel()
+
+	tmpDir := tu.TempDir(t)
+	const stub = "#!/bin/sh\necho 'mock sign-in failure' >&2\nexit 1\n"
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "op"), []byte(stub), 0o700))
+
+	cmd := newSQCmd(t, tmpDir, "", "add", "--skip-verify", "--driver=sqlite3",
+		"--handle=@src", "op://Private/test/dsn")
+	out, err := cmd.CombinedOutput()
+	require.NoError(t, err, string(out))
+
+	cmd = newSQCmd(t, tmpDir, "", "diff", "--schema", "@src", "@src")
+	cmd.Env = append(cmd.Env, "PATH="+tmpDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	out, err = cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	require.Contains(t, string(out), "mock sign-in failure")
+	require.Equal(t, 2, exitErr.ExitCode())
 }
 
 // TestBrokenPipe verifies that when the reader of sq's stdout goes away, as in

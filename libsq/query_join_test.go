@@ -18,6 +18,7 @@ import (
 )
 
 func TestQuery_join_args(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:          "error/missing-predicate",
@@ -54,6 +55,7 @@ func TestQuery_join_args(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_join_inner(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:         "n1/equals-no-alias",
@@ -154,6 +156,7 @@ func TestQuery_join_inner(t *testing.T) {
 //
 //nolint:lll
 func TestQuery_join_multi_source(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name: "n1/equals-no-alias",
@@ -258,6 +261,7 @@ func TestQuery_join_multi_source(t *testing.T) {
 //
 //nolint:exhaustive,lll
 func TestQuery_join_others(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "left_join",
@@ -541,6 +545,7 @@ func TestQuery_join_cross_source_case_insensitive_collision(t *testing.T) {
 //
 //nolint:exhaustive,lll
 func TestQuery_table_alias(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "table-alias",
@@ -745,15 +750,26 @@ func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 	testCases := []struct {
 		name string
 		in   string
+		want int
 	}{
 		{
 			name: "single-source",
 			in:   sakila.Duck + `.actor | join(.film_actor, .actor_id) | .first_name`,
+			want: sakila.TblFilmActorCount,
 		},
 		{
 			name: "cross-source",
 			in: fmt.Sprintf(`%s.actor | join(%s.data, .actor_id) | join(.film_actor, .actor_id) | .film_id`,
 				sakila.Duck, sakila.CSVActor),
+			want: sakila.TblFilmActorCount,
+		},
+		{
+			// The join follows a row range, so it joins the range's SELECT,
+			// read as a subquery. The leftmost table is the one that the
+			// subquery reads from. The first five actors have 117 films.
+			name: "after-subquery",
+			in:   sakila.Duck + `.actor | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor_id) | .actor.first_name`,
+			want: 117,
 		},
 	}
 
@@ -772,7 +788,7 @@ func TestQuery_join_unqualified_uses_leftmost_source(t *testing.T) {
 			require.NoError(t, libsq.ExecSLQ(th.Context, qc, tc.in, recw))
 			_, err = recw.Wait()
 			require.NoError(t, err)
-			require.Len(t, sink.Recs, sakila.TblFilmActorCount)
+			require.Len(t, sink.Recs, tc.want)
 		})
 	}
 }
@@ -793,9 +809,15 @@ func TestQuery_join_unqualified_inherits_leftmost_schema(t *testing.T) {
 	require.NoError(t, err)
 
 	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
-	q := sakila.Duck + `.actor | join(.film_actor, .actor_id) | .first_name`
-	res, err := libsq.SLQ2SQL(th.Context, qc, q)
-	require.NoError(t, err)
-	require.Contains(t, res.SQL, `"chosen"."actor"`)
-	require.Contains(t, res.SQL, `"chosen"."film_actor"`)
+	queries := []string{
+		`.actor | join(.film_actor, .actor_id) | .first_name`,
+		// The join follows a row range, so it joins a subquery.
+		`.actor | order_by(.actor_id) | .[0:5] | join(.film_actor, .actor_id) | .actor.first_name`,
+	}
+	for _, q := range queries {
+		res, err := libsq.SLQ2SQL(th.Context, qc, sakila.Duck+q)
+		require.NoError(t, err, q)
+		require.Contains(t, res.SQL, `"chosen"."actor"`, q)
+		require.Contains(t, res.SQL, `"chosen"."film_actor"`, q)
+	}
 }

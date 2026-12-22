@@ -1,6 +1,9 @@
-Show config. By default, only explicitly set options are shown.
-Use the -v flag to see all options. When flag --src is provided, show config
-just for that source.
+List explicitly set config options. Use -v to include unset options
+and defaults.
+
+With --src, include base values that apply to the source unless the
+source overrides them. Use -v to see where each value comes from
+(source, base or default).
 
 Usage:
   sq config ls [--src @HANDLE]
@@ -18,7 +21,7 @@ Examples:
   # Show config for source
   $ sq config ls --src @sakila
 
-  # Show config for source, including defaults and unset options
+  # Show where each value comes from
   $ sq config ls --src @sakila -v
 
   # Show config for active source
@@ -48,4 +51,5 @@ Global Flags:
       --no-progress[=true|false]   Don't show progress bar
       --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
       --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
   -v, --verbose[=true|false]       Print verbose output

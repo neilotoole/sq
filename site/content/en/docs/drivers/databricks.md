@@ -8,11 +8,10 @@ toc: true
 url: /docs/drivers/databricks
 ---
 
-The `sq` Databricks driver implements connectivity for
-[Databricks SQL](https://www.databricks.com/product/databricks-sql) warehouses, and the
-[Unity Catalog](https://docs.databricks.com/aws/en/data-governance/unity-catalog/) data behind
-them. It uses [`databricks-sql-go`](https://github.com/databricks/databricks-sql-go), the official
-Go driver, which talks to the warehouse over HTTPS.
+The `sq` Databricks driver connects to [SQL warehouses](https://www.databricks.com/product/databricks-sql)
+to query [Unity Catalog](https://docs.databricks.com/aws/en/data-governance/unity-catalog/) data.
+It uses [`databricks-sql-go`](https://github.com/databricks/databricks-sql-go), the official Go
+driver, which talks to the warehouse over HTTPS.
 
 {{< alert icon="🐥" >}}
 The Databricks driver is in beta. Databricks has no transactions for `sq` to use, so a write that
@@ -32,17 +31,17 @@ workspace:
 
 ```shell
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @sakila_dbx
-@sakila_dbx  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
+@sakila_dbx  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 ```
 
 The user in the location is always `token`, and the PAT is the password. `sq` lists the source as
-its hostname and warehouse ID, followed by its `catalog` and `schema` parameters. Without
+its workspace name (the hostname without the cloud domain), followed by `catalog.schema`. Without
 `--handle`, `sq` names the source after its catalog, or if there's no catalog, after the first label
 of the hostname:
 
 ```shell
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila'
-@main  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
+@main  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 ```
 
 To keep the token off the command line, leave it out of the location and pass `-p`. `sq` reads the
@@ -50,7 +49,7 @@ token from stdin, or prompts for it:
 
 ```shell
 $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @dbx_p -p
-@dbx_p  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
+@dbx_p  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 ```
 
 To keep the token out of `sq`'s [config](/docs/config) file, store it as a
@@ -69,17 +68,17 @@ The Go driver's DSN, with or without an `https://` prefix:
 
 ```shell
 $ sq add 'token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @dbx_raw
-@dbx_raw  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
+@dbx_raw  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 
 $ sq add 'https://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila' --handle @dbx_https
-@dbx_https  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
+@dbx_https  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 ```
 
 A JDBC URL, starting with `jdbc:databricks://` or `jdbc:spark://`:
 
 ```shell
 $ sq add 'jdbc:databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sakila;transportMode=http;ssl=1;AuthMech=3;httpPath=/sql/1.0/warehouses/abcdef1234567890;ConnCatalog=main;UID=token;PWD=xxxxx' --handle @dbx_jdbc
-@dbx_jdbc  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
+@dbx_jdbc  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 ```
 
 For a JDBC URL:
@@ -251,7 +250,7 @@ before the `--insert`, for example with `sq tbl copy --data=false`.
 
 ```shell
 $ sq inspect -v @sakila_dbx.actor_copy
-NAME        TYPE   ROWS  COLS  NAME         TYPE           PK  AUTO  FK  INDEXES  UNIQUE CONSTRAINTS
+NAME        TYPE   ROWS  COLS  NAME         TYPE           PK  AUTO  FK  INDEXES  UNIQUE
 actor_copy  table  3     4     actor_id     bigint
                                first_name   string
                                last_name    string
@@ -273,7 +272,7 @@ If your table is not on the required protocol version it will be upgraded. Colum
 `sq` doesn't enable column mapping, or any other table feature. Likewise, a table needs the
 `timestampNtz` feature to hold a `TIMESTAMP_NTZ` column, and the `timeType` feature to hold a
 `TIME` column. A table created with such a column has the feature, but adding such a column to a
-table without the feature fails. `TIME` is in beta on Databricks, and needs Databricks SQL or
+table without the feature fails. `TIME` is in beta on Databricks and requires a SQL warehouse or
 Databricks Runtime 18 LTS or later.
 
 ### Values
@@ -331,8 +330,9 @@ error, never a silent NULL. That's also the warehouse default.
 
 To turn it off, set the [`driver.databricks.ansi-mode`](/docs/config#driverdatabricksansi-mode)
 option to `false`, for one source, all sources, or one command, or add `ansi_mode=false` to the
-location. If the option is set, it overrides the location. The flag doesn't reach the destination
-of `sq sql --insert` when that's a different source, so set the option in the config instead.
+location. If the option is set, it overrides the location. Like every option flag, the flag applies
+only to the sources a query reads, not to an [`--insert`](/docs/output#insert) destination, so for
+a destination, set the option in the config instead.
 
 With `ansi_mode` off, the warehouse returns NULL for an invalid cast, and lets an integer overflow
 wrap around, in a query or an `--insert`:
@@ -450,7 +450,7 @@ whatever the time zone, and so does a `TIMESTAMP_NTZ`:
 
 ```shell
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila&timezone=America/Los_Angeles' --handle @dbx_la
-@dbx_la  databricks  dbc-xxxxxxxx-xxxx.cloud.databricks.com/abcdef1234567890?catalog=main&schema=sakila
+@dbx_la  databricks  dbc-xxxxxxxx-xxxx/main.sakila
 
 $ sq sql --src @sakila_dbx "SELECT DATE'2006-02-15' AS d, TIMESTAMP'2006-02-15 04:34:33' AS ts"
 d           ts
@@ -522,6 +522,9 @@ sales_by_store              view          store, manager, total_sales
 staff_list                  view          ID, name, address, zip code, phone, city, country, SID
 ```
 
+If the location's `schema` doesn't exist, `sq inspect` fails with a not-found error, as
+`--src.schema` does, rather than listing an empty schema.
+
 ### Row counts
 
 `sq` counts the rows of Delta tables only, in one statement for all of them. Counting a view, or a
@@ -554,15 +557,15 @@ A materialized view is reported with type `materialized_view`, and counts as a v
 
 ### Source-level fields
 
-| Field        | Source                                         |
-| ------------ | ---------------------------------------------- |
-| `name`       | `current_catalog()`                            |
-| `catalog`    | `current_catalog()`                            |
-| `schema`     | `current_schema()`                             |
-| `user`       | `current_user()`                               |
-| `db_product` | `Databricks SQL`                               |
-| `db_version` | `current_version().dbsql_version`              |
-| `size`       | not reported: `information_schema` has no size |
+| Field        | Source                                                |
+| ------------ | ----------------------------------------------------- |
+| `name`       | `current_catalog()`                                   |
+| `catalog`    | `current_catalog()`                                   |
+| `schema`     | `current_schema()`                                    |
+| `user`       | `current_user()`                                      |
+| `db_product` | `Databricks` followed by `db_version`, if known       |
+| `db_version` | `current_version().dbsql_version`; empty on a cluster |
+| `size`       | not reported: `information_schema` has no size        |
 
 ### Per-table fields
 
@@ -620,11 +623,11 @@ Unset the envar, or set it to `warn` or a less verbose level, to avoid the line.
 
 ## Tested versions
 
-- Tested in CI against a serverless SQL warehouse on AWS, running Databricks SQL 2026.48, with
+- Tested in CI against a serverless SQL warehouse on AWS running version 2026.48, with
   `databricks-sql-go` v2.1.0.
 - Pro and classic warehouses aren't tested in CI.
 - Real-Time warehouses aren't supported: they don't accept the protocol the driver uses, and
-  connecting to one fails.
+  connecting to one fails with an error that names the warehouse type.
 
 ## Related
 

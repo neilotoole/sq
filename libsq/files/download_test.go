@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,6 +67,31 @@ func TestFiles_NewReader_HTTP(t *testing.T) {
 	got2, err := readAllAndClose(t, r2)
 	require.NoError(t, err)
 	require.Equal(t, body, string(got2))
+}
+
+// TestFiles_InterruptDownload starts a download with a sampling reader.
+// The ingest reader must still be able to interrupt the underlying request.
+func TestFiles_InterruptDownload(t *testing.T) {
+	const head = "a,b\n"
+	srvr, release := newBlockingCSVServer(t, head, "1,2\n")
+	ctx, fs := newTestFiles(t)
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	sample, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = io.ReadFull(sample, make([]byte, len(head)))
+	require.NoError(t, err)
+	require.NoError(t, sample.Close())
+
+	r, err := fs.NewReader(ctx, src, true)
+	require.NoError(t, err)
+	interrupt, closeReader := files.IngestReaderCleanup(ctx, r)
+	defer closeReader()
+	timer := time.AfterFunc(5*time.Second, release)
+	time.AfterFunc(20*time.Millisecond, interrupt)
+	got, err := io.ReadAll(r)
+	require.True(t, timer.Stop(), "read waited for the rest of the response")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, head, string(got))
 }
 
 // TestFiles_NewReader_HTTP_Final exercises the finalRdr seal path when
@@ -151,12 +177,17 @@ func TestFiles_Ping(t *testing.T) {
 	})
 
 	t.Run("http_ok", func(t *testing.T) {
+		const query = "sig=SqRemoteCanary1816"
 		srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			require.Equal(t, http.MethodHead, r.Method)
+			if r.Method != http.MethodHead || r.URL.RawQuery != query {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(http.StatusOK)
 		}))
 		t.Cleanup(srvr.Close)
-		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+		loc := "hTtP" + strings.TrimPrefix(srvr.URL, "http") + "?" + query
+		src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: loc}
 		require.NoError(t, fs.Ping(ctx, src))
 	})
 
@@ -470,8 +501,23 @@ func TestFiles_Ping_HTTP_BadRequestURL(t *testing.T) {
 	// Classified as an HTTP location, but http.NewRequestWithContext can't
 	// parse it.
 	const secret = "S3CRET"
-	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "http://\x7f/x.csv?sig=" + secret}
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: "HTTP://\x7f/x.csv?sig=" + secret}
 	err := fs.Ping(ctx, src)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "ping: @remote")
 	require.NotContains(t, err.Error(), secret)
+}
+
+func TestFiles_Ping_HTTP_InvalidNumericPort(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+
+	const oversizedPort = "999999999999999999999999"
+	src := &source.Source{
+		Handle:   "@remote",
+		Type:     drivertype.CSV,
+		Location: "hTtP://127.0.0.1:" + oversizedPort + "/data.csv",
+	}
+	err := fs.Ping(ctx, src)
+	require.ErrorContains(t, err, "invalid port")
+	require.NotContains(t, err.Error(), oversizedPort)
 }

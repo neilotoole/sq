@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/raww"
 	"github.com/neilotoole/sq/cli/output/sqlw"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/xlsxw"
 	"github.com/neilotoole/sq/cli/output/xmlw"
 	"github.com/neilotoole/sq/cli/output/yamlw"
@@ -122,8 +123,8 @@ formats such as CSV are no-ops.
 		&options.Flag{Short: 'E'},
 		false,
 		"Print error stack trace to stderr",
-		`Print error stack trace to stderr. This only applies when error.format is
-"text"; when error.format is "json", the stack trace is always printed.`,
+		`Include a stack trace in text errors on stderr. For JSON errors, use
+--verbose to include available stack traces.`,
 		options.TagOutput,
 	)
 
@@ -349,7 +350,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	// Invoke getFormat to see if the format was specified
 	// via config or flag.
 	fm := getFormat(cmd, o)
-	outCfg = getOutputConfig(cmd, fs, clnup, fm, o, stdout, stderr)
+	outCfg = getOutputConfig(cmd, fs, clnup, fm, o, ru.Theme, stdout, stderr)
 	log := lg.From(cmd)
 
 	// Package tablew has writer impls for each of the writer interfaces,
@@ -370,6 +371,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		Version: tablew.NewVersionWriter(outCfg.out, outCfg.outPr),
 		Config:  tablew.NewConfigWriter(outCfg.out, outCfg.outPr),
 		Keyring: tablew.NewKeyringWriter(outCfg.out, outCfg.outPr),
+		Theme:   tablew.NewThemeWriter(outCfg.out, outCfg.outPr),
 		SQL:     sqlw.NewTextWriter(outCfg.out, outCfg.outPr),
 	}
 
@@ -389,6 +391,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		w.Ping = jsonw.NewPingWriter(outCfg.out, outCfg.outPr)
 		w.Config = jsonw.NewConfigWriter(outCfg.out, outCfg.outPr)
 		w.Keyring = jsonw.NewKeyringWriter(outCfg.out, outCfg.outPr)
+		w.Theme = jsonw.NewThemeWriter(outCfg.out, outCfg.outPr)
 		w.SQL = sqlw.NewJSONWriter(outCfg.out, outCfg.outPr)
 
 	case format.JSONL:
@@ -409,6 +412,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		w.Metadata = yamlw.NewMetadataWriter(outCfg.out, outCfg.outPr)
 		w.Source = yamlw.NewSourceWriter(outCfg.out, outCfg.outPr)
 		w.Version = yamlw.NewVersionWriter(outCfg.out, outCfg.outPr)
+		w.Theme = yamlw.NewThemeWriter(outCfg.out, outCfg.outPr)
 		w.SQL = sqlw.NewYAMLWriter(outCfg.out, outCfg.outPr)
 
 	case format.Markdown:
@@ -515,6 +519,15 @@ type outputConfig struct {
 	stderr io.Writer
 }
 
+// colorableWriter adapts console files for Windows. FORCE_COLOR can also
+// enable color on buffers and other writers that accept ANSI directly.
+func colorableWriter(out io.Writer) io.Writer {
+	if f, ok := out.(*os.File); ok {
+		return colorable.NewColorable(f)
+	}
+	return out
+}
+
 // getOutputConfig returns the configured output writers for cmd. Generally
 // speaking, the caller should use the outputConfig.out and outputConfig.errOut
 // writers for program output, as they are decorated appropriately for dealing
@@ -534,9 +547,12 @@ type outputConfig struct {
 //
 // The returned outputConfig and all of its fields are guaranteed to be non-nil.
 //
+// If palette is non-nil, it's the theme to apply; otherwise the built-in
+// default theme is used.
+//
 // See also: [OptMonochrome], [OptProgress], newWriters.
-func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup,
-	fm format.Format, o options.Options, stdout, stderr io.Writer,
+func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup, //nolint:revive // Args may be nil.
+	fm format.Format, o options.Options, palette *theme.Palette, stdout, stderr io.Writer,
 ) (outCfg *outputConfig) {
 	if o == nil {
 		o = options.Options{}
@@ -592,7 +608,6 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		prog       *progress.Progress
 		noProg     = !OptProgress.Get(o) || OptProgressMaxBars.Get(o) < 1
 		forceProg  = debugz.OptProgressDebugForce.Get(o)
-		progColors = progress.DefaultColors()
 		monochrome = OptMonochrome.Get(o)
 	)
 
@@ -600,11 +615,14 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		noProg = false
 	}
 
-	// Don't set fatih/color's package-level color.NoColor here. Every
-	// *color.Color in pr and progColors carries its own enabled flag, set by
-	// EnableColor, which takes precedence over the global. And because
-	// getOutputConfig runs for every command, a write to the global races
-	// when commands execute concurrently, as they do in tests (#1510).
+	// Apply the theme resolved in preRun, if any (decision 58 of the theme
+	// design); otherwise pr keeps NewPrinting's built-in default theme. Every
+	// style carries its own enabled flag, so stdout, stderr and the progress
+	// bars are colored independently.
+	if palette != nil {
+		pr.SetTheme(palette)
+	}
+	progColors := pr.Progress.Clone()
 	pr.EnableColor(!monochrome)
 	progColors.EnableColor(!monochrome)
 
@@ -665,17 +683,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		outCfg.out = stdout
 		outCfg.outPr.EnableColor(false)
 	case termz.IsColorTerminal(stdout) && !monochrome:
-		// stdout should be colorized (TTY or FORCE_COLOR). Guard the type
-		// assertion: IsColorTerminal can return true when color is forced via
-		// FORCE_COLOR, in which case stdout may not be an *os.File (e.g. a
-		// bytes.Buffer in tests, or a pipe). go-colorable's NewColorable
-		// requires an *os.File, so fall back to writing raw ANSI to non-file
-		// writers, which pass through unchanged on non-Windows.
-		if f, ok := stdout.(*os.File); ok {
-			outCfg.out = colorable.NewColorable(f)
-		} else {
-			outCfg.out = stdout
-		}
+		outCfg.out = colorableWriter(stdout)
 		outCfg.outPr.EnableColor(true)
 	default:
 		// stdout is either a non-color terminal or not a terminal at all, and
@@ -685,6 +693,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		// NewStripWriter, unlike colorable.NewNonColorable, returns write
 		// errors, so that sq stops when the reader of a pipe goes away.
 		outCfg.out = colorz.NewStripWriter(stdout)
+		outCfg.outPr.StripANSI = true
 		outCfg.outPr.EnableColor(false)
 	}
 

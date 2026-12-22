@@ -54,17 +54,23 @@ env:
   # Single source of truth for the sakiladb registry. GHCR isn't subject to
   # Docker Hub's anonymous pull rate limits (easily tripped from shared runner
   # IPs) and mirrors the same images with identical digests. build-db-matrix.sh
-  # reads it and stamps each matrix entry's `image` ref; the test service and
-  # dedup-db-matrix.sh then both consume that ref, so the registry lives here only.
+  # reads it and stamps each matrix entry's `image` ref; the test job's
+  # docker pull and dedup-db-matrix.sh then both consume that ref, so the
+  # registry lives here only.
   SAKILADB_REGISTRY: ghcr.io/sakiladb
 
+permissions:
+  contents: read
+
 jobs:
+  # Both checkouts default to the triggering event's commit. For coverage,
+  # db-scheduled.yml shares that commit with the full-suite job.
   setup:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.build.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: build
         shell: bash
         env:
@@ -127,18 +133,82 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
-    services:
-      db:
-        image: ${{ matrix.image }}
-        ports:
-          - ${{ matrix.port }}:${{ matrix.container_port }}
     steps:
-      - uses: actions/checkout@v7
+      # The image pull (80-110s for Oracle, 30-50s for SQL Server) doesn't
+      # depend on the checkout. As a services: container, it blocked every
+      # step. It now starts in the background here, overlapping with checkout,
+      # Go setup and the build, and "Wait for DB healthy" joins it. The
+      # background job writes its exit status to db-start.rc in RUNNER_TEMP.
+      #
+      # The pull is anonymous, so the sakiladb images must stay public. It
+      # tries up to three times, as the runner did for a services: container.
+      - name: Start DB container (background)
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+          PORTS: ${{ matrix.port }}:${{ matrix.container_port }}
+        run: |
+          set -euo pipefail
+          (
+            set +e
+            rc=1
+            for attempt in 1 2 3; do
+              echo "pull attempt $attempt start $(date -u +%T)"
+              docker pull --quiet "$IMAGE"
+              rc=$?
+              if [ "$rc" = 0 ]; then break; fi
+              if [ "$attempt" -lt 3 ]; then sleep $((attempt * 10)); fi
+            done
+            if [ "$rc" = 0 ]; then
+              echo "pull done $(date -u +%T)"
+              docker run --detach --name sakila-db --publish "$PORTS" "$IMAGE"
+              rc=$?
+            fi
+            echo "$rc" > "$RUNNER_TEMP/db-start.rc"
+          ) < /dev/null > "$RUNNER_TEMP/db-start.log" 2>&1 &
+
+      # A leg once ran out of disk ("no space left on device" on a pg17 leg),
+      # so every leg deleted these preinstalled toolchains, at 80-137s a leg.
+      # Measured since (run 50218701124, coverage on, no deletion), each leg
+      # starts with about 89 GB and 18.4M inodes free on /, and the heaviest,
+      # oracle:23, peaks at 18.5 GB used, leaving 70 GB. The deletion is now
+      # a fallback for a runner image that ships with less room. The reading is
+      # taken as the background pull starts, before the image lands, and the
+      # 30 GB threshold leaves room for the largest image (about 8 GB).
+      - name: Check disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          df -i /
+          avail=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          if [ -z "$avail" ]; then
+            echo "::error::Could not read free space on / from df"
+            exit 1
+          fi
+          if [ "$avail" -lt 30 ]; then
+            echo "::warning::Only ${avail}G free on /; removing preinstalled toolchains"
+            sudo rm -rf \
+              /usr/local/lib/android \
+              /opt/hostedtoolcache/CodeQL \
+              /usr/share/dotnet \
+              /opt/ghc \
+              /usr/local/.ghcup \
+              /usr/share/swift
+            df -h /
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -151,54 +221,53 @@ jobs:
         run: echo "engine=$(go list -m -f '{{.Version}}' github.com/duckdb/duckdb-go/v2)" >> "$GITHUB_OUTPUT"
 
       - name: Cache DuckDB extensions
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.duckdb/extensions
           key: duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-${{ hashFiles('drivers/duckdb/**/*_test.go') }}
           restore-keys: |
             duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-
 
-      # go test ./... exhausts the runner's root filesystem: many embedded
-      # SQLite/DuckDB temp databases plus large test binaries (observed: a
-      # pg17 leg hit "no space left on device", and compile/link of ./libsq/...
-      # and ./cli/... has hit ENOSPC on mysql and sqlserver legs). The runner
-      # has ~86 GB free on / but the preinstalled toolchains removed below are
-      # millions of small files, so the rm reclaims inodes as much as the
-      # ~20 GB. It costs 55-108s per leg on average; reducing that is tracked
-      # separately from gh #1133.
-      - name: Free disk space
-        shell: bash
-        run: |
-          set -euo pipefail
-          before=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-          sudo rm -rf \
-            /usr/local/lib/android \
-            /opt/hostedtoolcache/CodeQL \
-            /usr/share/dotnet \
-            /opt/ghc \
-            /usr/local/.ghcup \
-            /usr/share/swift
-          after=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
-          echo "Freed disk on /: ${before}G -> ${after}G available"
+      - name: Build
+        run: go build -tags '${{ env.BUILD_TAGS }}' ./...
 
       - name: Wait for DB healthy
         shell: bash
         run: |
           set -euo pipefail
-          cid='${{ job.services.db.id }}'
+          rcfile="$RUNNER_TEMP/db-start.rc"
+          for _ in $(seq 1 300); do
+            [ -s "$rcfile" ] && break
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/db-start.log" || true
+          if [ ! -s "$rcfile" ]; then
+            echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} image did not pull and start within ten minutes"
+            exit 1
+          fi
+          rc=$(cat "$rcfile")
+          if [ "$rc" != 0 ]; then
+            echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} failed to pull or start (exit $rc)"
+            exit 1
+          fi
           for i in $(seq 1 60); do
-            status=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid")
+            # A container that exits during startup never turns healthy; fail
+            # now instead of polling it for five minutes. One inspect reads
+            # both fields, so an exit can't fall between the two reads.
+            read -r state status < <(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' sakila-db)
+            if [ "$state" = exited ] || [ "$state" = dead ]; then
+              echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} container $state during startup"
+              docker logs sakila-db 2>&1 | tail -100 || true
+              exit 1
+            fi
             echo "attempt $i: $status"
             if [ "$status" = healthy ]; then exit 0; fi
             if [ "$status" = none ]; then echo "image has no HEALTHCHECK; proceeding"; exit 0; fi
             sleep 5
           done
           echo "::error::DB ${{ matrix.engine }}:${{ matrix.tag }} did not become healthy"
-          docker logs "$cid" | tail -100 || true
+          docker logs sakila-db 2>&1 | tail -100 || true
           exit 1
-
-      - name: Build
-        run: go build -tags '${{ env.BUILD_TAGS }}' ./...
 
       - name: Integration tests (${{ matrix.engine }}:${{ matrix.tag }})
         shell: bash
@@ -208,7 +277,7 @@ jobs:
           COVERAGE: ${{ inputs.coverage }}
         run: |
           set -euo pipefail
-          # Look up the DSN from the manifest at runtime — it carries credentials
+          # Look up the DSN from the manifest at runtime. It carries credentials
           # that GitHub masks, so it must not travel through the job-output matrix.
           dsn=$(jq -r --arg e "$ENGINE" '.[$e].dsn' .github/sakila-db.json)
           export "$ENV_NAME=$dsn"
@@ -230,5 +299,17 @@ jobs:
           files: ./coverage.out
           flags: db-${{ matrix.engine }}
           name: ${{ matrix.engine }}-${{ matrix.tag }}
+          override_commit: ${{ github.sha }}
           token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
+
+      # A services: container's log was printed when the job ended. Keep that
+      # for failures, so a server that crashes mid-test leaves its log.
+      - name: DB container log
+        if: failure()
+        shell: bash
+        run: |
+          cat "$RUNNER_TEMP/db-start.log" 2>/dev/null || true
+          if docker inspect sakila-db > /dev/null 2>&1; then
+            docker logs sakila-db 2>&1 | tail -300 || true
+          fi

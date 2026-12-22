@@ -12,6 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
@@ -71,6 +72,10 @@ type Dialect struct {
 	// example, MySQL doesn't support jointype.FullOuter.
 	Joins []jointype.Type
 
+	// TextKinds lists kinds in addition to kind.Text that store empty
+	// strings as text during inserts and ingest column changes.
+	TextKinds []kind.Kind
+
 	// StableRead describes how to read all of a table's rows in an order that
 	// repeats from one read to the next. The zero value means that the table
 	// is read as is, with a plain read. See [StableRead].
@@ -97,6 +102,14 @@ type Dialect struct {
 	// and schema (sakila.public.actor), whereas MySQL only supports schema
 	// (sakila.actor).
 	Catalog bool
+
+	// CatalogConnect indicates that the driver connects to the source's
+	// catalog override, when one is set: the connection's current catalog
+	// is then the override, and an unqualified table name resolves in the
+	// override's default schema. For example, the Postgres and SQL Server
+	// drivers open the connection to that database, whereas DuckDB stays in
+	// the source's own database. It applies only when Catalog is true.
+	CatalogConnect bool
 
 	// IsRowsAffectedUnsupported indicates that this dialect does not reliably
 	// report rows affected for DML operations via sql.Result.RowsAffected().

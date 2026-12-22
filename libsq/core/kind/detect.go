@@ -32,6 +32,10 @@ type Detector struct {
 	// foundString is set to true if any of the values passed
 	// to Detector.Sample had type string.
 	foundString bool
+
+	// forHeader lets integers that would lose precision as floats
+	// count as numbers when comparing columns for a header.
+	forHeader bool
 }
 
 // NewDetector returns a new instance.
@@ -52,6 +56,14 @@ func NewDetector() *Detector {
 	}
 }
 
+// NewHeaderDetector returns a detector for header comparisons. Integers
+// count as numbers even when storing them as floats would lose precision.
+func NewHeaderDetector() *Detector {
+	d := NewDetector()
+	d.forHeader = true
+	return d
+}
+
 // Sample adds a sample to the detector.
 func (d *Detector) Sample(v any) {
 	switch v.(type) {
@@ -70,6 +82,7 @@ func (d *Detector) Sample(v any) {
 		return
 	case int, int8, int16, int32, int64:
 		d.retain(Int, Float, Decimal)
+		d.checkIntPrecision(v)
 		return
 	case bool:
 		d.retain(Bool)
@@ -143,10 +156,11 @@ func (d *Detector) doSampleString(s string) {
 		}
 	}
 
-	if d.has(Int) {
-		if _, err = strconv.ParseInt(s, 10, 64); err != nil {
+	if d.has(Int) || d.has(Float) {
+		if n, intErr := strconv.ParseInt(s, 10, 64); intErr != nil {
 			d.delete(Int)
 		} else {
+			d.checkIntPrecision(n)
 			// s can be parsed as int, can't be time
 			d.delete(Time, Date, Datetime)
 		}
@@ -346,6 +360,13 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	return Text, nil, nil
 }
 
+// checkIntPrecision rules out Float when widening could round v.
+func (d *Detector) checkIntPrecision(v any) {
+	if !d.forHeader && !intFitsFloat(v) {
+		d.delete(Float)
+	}
+}
+
 // mungeUUID is the MungeFunc for UUID. It returns nil for nil or empty
 // input, the lowercase form of a valid UUID string, and an error for any
 // other value.
@@ -401,6 +422,24 @@ func (d *Detector) has(kinds ...Kind) bool {
 	}
 
 	return true
+}
+
+// intFitsFloat limits Float to the range where every integer is exact.
+// Beyond it, even an exactly representable integer such as 2^62 can lose
+// digits when SQLite later formats the REAL value as text (gh1486).
+func intFitsFloat(v any) bool {
+	var n int64
+	switch v := v.(type) {
+	case int64:
+		n = v
+	case int:
+		n = int64(v)
+	default:
+		// Every int8, int16 and int32 fits.
+		return true
+	}
+
+	return n >= -(1<<53) && n <= 1<<53
 }
 
 // isPlainNumber returns true if s has the form of a plain decimal number: an

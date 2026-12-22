@@ -1,15 +1,78 @@
 package libsq
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 )
+
+func TestStartQuery_Canceled(t *testing.T) {
+	const (
+		query        = "SELECT 'test-query-value'"
+		driverMarker = "test-driver-error-marker"
+	)
+	for _, tc := range []struct {
+		name    string
+		hideSQL bool
+	}{
+		{name: "slq_with_args", hideSQL: true},
+		{name: "raw_sql"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			db := cancelingQueryDB{cancel: cancel, err: errors.New(driverMarker)}
+			errw := func(err error) error { return errz.Err(err) }
+			var logs bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+			rows, err := startQuery(ctx, log, startQueryGrip{}, db, errw, sqlQuery{text: query, hideSQL: tc.hideSQL})
+			require.Nil(t, rows)
+			require.ErrorIs(t, err, context.Canceled)
+
+			got := logs.String()
+			require.Contains(t, got, `"level":"DEBUG","msg":"Error received, but context was done","handle":"@test"`)
+			if tc.hideSQL {
+				require.Contains(t, got, context.Canceled.Error())
+				require.NotContains(t, got, driverMarker)
+				require.NotContains(t, got, query)
+			} else {
+				require.Contains(t, got, driverMarker)
+				require.Contains(t, got, query)
+			}
+		})
+	}
+}
+
+type cancelingQueryDB struct {
+	sqlz.DB
+	cancel context.CancelFunc
+	err    error
+}
+
+func (db cancelingQueryDB) QueryContext(context.Context, string, ...any) (*sql.Rows, error) {
+	db.cancel()
+	return nil, db.err
+}
+
+type startQueryGrip struct {
+	driver.Grip
+}
+
+func (startQueryGrip) Source() *source.Source {
+	return &source.Source{Handle: "@test"}
+}
 
 func TestStopQuery(t *testing.T) {
 	queryErr := errors.New("query failed")

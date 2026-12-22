@@ -23,6 +23,8 @@ func setField(t *testing.T, f reflect.Value, name string, n int64) {
 		v := reflect.New(f.Type().Elem())
 		v.Elem().SetInt(n)
 		f.Set(v)
+	case f.Type() == reflect.TypeFor[sqlz.TimeZone]():
+		f.Set(reflect.ValueOf(sqlz.TimeZone{Name: "America/Denver"}))
 	case f.Kind() == reflect.Bool:
 		f.SetBool(true)
 	case f.Kind() == reflect.String:
@@ -123,8 +125,10 @@ func TestTypeParams_JSONKeys(t *testing.T) {
 	require.ElementsMatch(t, []string{
 		"length", "length_max", "precision", "precision_max", "scale", "display_width",
 		"datetime_precision", "binary_precision", "unsigned", "zerofill", "low_cardinality",
-		"length_unit", "time_zone", "tz_name",
+		"length_unit", "time_zone",
 	}, keys)
+
+	require.Equal(t, map[string]any{"name": "America/Denver"}, m["time_zone"])
 
 	b, err = json.Marshal(&sqlz.TypeParams{Scale: i64(0)})
 	require.NoError(t, err)

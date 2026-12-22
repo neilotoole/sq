@@ -70,6 +70,15 @@ var validHandleTests = []struct {
 	{in: "@h__1__a___"},
 }
 
+func TestValidNewHandle(t *testing.T) {
+	for _, handle := range []string{"@in", "@active", "@stdin/archive"} {
+		require.NoError(t, source.ValidHandle(handle))
+		require.ErrorContains(t, source.ValidNewHandle(handle), "handle reserved for system use")
+	}
+	require.NoError(t, source.ValidNewHandle("@prod/active"))
+	require.EqualError(t, source.ValidNewHandle("@bad-name"), source.ValidHandle("@bad-name").Error())
+}
+
 func TestValidHandle(t *testing.T) {
 	for i, tc := range validHandleTests {
 		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
@@ -233,6 +242,46 @@ var suggestHandleTests = []struct {
 	taken []string
 }{
 	{
+		loc:  "/path/to/actor@home.csv",
+		want: "@actor_home",
+	},
+	{
+		loc:  "https://example.test/actor@home.csv",
+		want: "@actor_home",
+	},
+	{
+		loc:  "https://[2001:db8::1]/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "https://[2001:db8::1]:8443/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "https://reader@[2001:db8::1]/report@home.csv",
+		want: "@report_home",
+	},
+	{
+		loc:  "postgres://app@db.example:5432/sakila?application_name=worker@batch",
+		want: "@sakila",
+	},
+	{
+		loc:  "postgres://app@db.example:5432/sakila?application_name=worker%40batch",
+		want: "@sakila",
+	},
+	{
+		loc:  "https://[2001:db8::1]/report.csv?contact=team%40example.test",
+		want: "@report",
+	},
+	{
+		loc:  "https://alice:pass%2Fword@example.test:8443/actor.csv",
+		want: "@actor",
+	},
+	{
+		loc:  "postgres://alice:${file:/dir/pw}@db.test/sakila",
+		want: "@sakila",
+	},
+	{
 		typ:  drivertype.CSV,
 		loc:  "/path/to/actor.csv",
 		want: "@actor",
@@ -354,6 +403,33 @@ func TestSuggestHandle(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+func TestSuggestHandle_AmbiguousUserinfo(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	for _, loc := range []string{
+		"http://alice:1234/" + canary + "@host.csv",
+		"hTtPs://alice:1234/" + canary + "%40host.csv",
+		"https://alice:1234/" + canary + "?arg@host.csv",
+		"postgres://alice:1234/" + canary + "#tail@db.test/sakila",
+	} {
+		handle, err := source.SuggestHandle(&source.Collection{}, drivertype.None, loc)
+		require.NoError(t, err)
+		require.Equal(t, "@source", handle)
+	}
+}
+
+func TestSuggestHandle_AmbiguousUserinfoInGroup(t *testing.T) {
+	coll := &source.Collection{}
+	for _, h := range []string{"@prod/source", "@prod/source2/actor"} {
+		require.NoError(t, coll.Add(&source.Source{
+			Handle: h, Type: drivertype.CSV, Location: "/tmp/actor.csv",
+		}))
+	}
+	require.NoError(t, coll.SetActiveGroup("prod"))
+	handle, err := source.SuggestHandle(coll, drivertype.CSV, "https://example.test:8443/report@home.csv")
+	require.NoError(t, err)
+	require.Equal(t, "@prod/source3", handle)
 }
 
 func TestSuggestHandle_Databricks(t *testing.T) {

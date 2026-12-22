@@ -17,6 +17,7 @@ import (
 	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -347,6 +348,23 @@ func ExecSQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	recw RecordWriter, hints map[int]kind.Kind, query string, args ...any,
 ) error {
+	return querySQL(ctx, grip, db, recw, hints, sqlQuery{text: query, args: args})
+}
+
+type sqlQuery struct {
+	// rc is set for a rendered SLQ query, never for raw SQL.
+	rc *render.Context
+
+	text string
+	args []any
+
+	// hideSQL is set when text can contain inlined SLQ arguments.
+	hideSQL bool
+}
+
+func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
+	recw RecordWriter, hints map[int]kind.Kind, query sqlQuery,
+) error {
 	log := lg.FromContext(ctx)
 	errw := grip.SQLDriver().ErrWrapFunc()
 
@@ -369,7 +387,7 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 		}
 	}()
 
-	rows, err := startQuery(ctx, log, grip, db, errw, query, args...)
+	rows, err := startQuery(ctx, log, grip, db, errw, query)
 	if err != nil {
 		return err
 	}
@@ -602,25 +620,34 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 // startQuery executes query against db, showing a progress waiter until the
 // query returns its rows. It's part of QuerySQL.
 func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz.DB,
-	errw func(error) error, query string, args ...any,
+	errw func(error) error, query sqlQuery,
 ) (*sql.Rows, error) {
 	bar := progress.FromContext(ctx).NewWaiter("Execute query")
-	rows, err := db.QueryContext(ctx, query, args...)
+	rows, err := db.QueryContext(ctx, query.text, query.args...)
 	bar.Stop()
 	if err == nil {
 		return rows, nil
 	}
 
-	err = errz.Wrapf(errw(err), `SQL query against %s failed: %s`, grip.Source().Handle, query)
-	select {
-	case <-ctx.Done():
-		// If the context was canceled, it's probably more accurate
-		// to just return the context error.
-		log.Debug("Error received, but context was done", lga.Err, err)
-		return nil, ctx.Err()
-	default:
-		return nil, err
+	handle := grip.Source().Handle
+	if rc := query.rc; rc != nil && rc.Renderer.QueryError != nil {
+		err = rc.Renderer.QueryError(rc, handle, query.text, err)
 	}
+	if query.hideSQL {
+		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
+	} else {
+		err = errz.Wrapf(errw(err), "SQL query against %s failed: %s", handle, query.text)
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		// The driver's error may include query text or values.
+		logErr := err
+		if query.hideSQL {
+			logErr = ctxErr
+		}
+		log.Debug("Error received, but context was done", lga.Handle, handle, lga.Err, logErr)
+		return nil, ctxErr
+	}
+	return nil, err
 }
 
 // PreferWriterErr returns waitErr, the error from a RecordWriter's Wait, in

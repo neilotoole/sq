@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -36,7 +37,7 @@ var oracleTableAliasASRE = regexp.MustCompile(
 
 // oracleSQL returns s with every double-quoted identifier uppercased inside the
 // quotes (matching drivers/oracle.enquoteOracle) and the AS keyword removed
-// from table-alias positions (matching drivers/oracle.preRenderOracle).
+// from table-alias positions (matching render.Renderer.OmitTableAliasAS).
 func oracleSQL(s string) string {
 	s = oracleDoubleQuotedRE.ReplaceAllStringFunc(s, func(m string) string {
 		inner := m[1 : len(m)-1]
@@ -247,9 +248,13 @@ type queryTestCase struct {
 
 	// minDBVersion maps a driver type to the oldest server version, as a
 	// canonical semver such as "v16.0.0", that can execute the query. On an
-	// older server the rendered SQL is still checked, but the query isn't
-	// executed. MariaDB runs as drivertype.MySQL and reports its own version.
+	// older server the rendered SQL is still checked. Execution is skipped
+	// unless wantErrBelowMinVersion is set. MariaDB reports its own version.
 	minDBVersion map[drivertype.Type]string
+
+	// wantErrBelowMinVersion checks a version-specific feature error
+	// on servers older than minDBVersion.
+	wantErrBelowMinVersion func(*testing.T, *driver.FeatureUnavailableError)
 
 	// skipExec indicates that the resulting query should not be executed.
 	// Some SLQ inputs we wantSQL to test don't actually have corresponding
@@ -278,13 +283,34 @@ type queryTestCase struct {
 	repeatReplace []string
 }
 
-// skipExecBelowMinDBVersion skips the rest of the test if src's server is
-// older than tc.minDBVersion requires for src's type.
-func skipExecBelowMinDBVersion(t *testing.T, th *testh.Helper, tc queryTestCase, src *source.Source) {
+// checkQueryResult checks the rows or the expected error on an older server.
+func checkQueryResult(t *testing.T, th *testh.Helper, qc *libsq.QueryContext, tc queryTestCase,
+	src *source.Source, in string,
+) {
 	t.Helper()
 	minVer, ok := tc.minDBVersion[src.Type]
-	if ok && !th.DBSemverAtLeast(src.Handle, minVer) {
+	older := ok && !th.DBSemverAtLeast(src.Handle, minVer)
+	if older && tc.wantErrBelowMinVersion == nil {
 		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type, minVer)
+	}
+
+	sink, err := th.QuerySLQWithContext(in, qc)
+	if older {
+		var fe *driver.FeatureUnavailableError
+		require.ErrorAs(t, err, &fe)
+		require.Equal(t, driver.ReasonVersion, fe.Reason)
+		require.Equal(t, src.Handle, fe.Handle)
+		require.Equal(t, src.Type, fe.Driver)
+		require.Equal(t, minVer, fe.MinDBSemver)
+		tc.wantErrBelowMinVersion(t, fe)
+		return
+	}
+	require.NoError(t, err)
+	sink.SrcType = src.Type
+	require.Equal(t, tc.wantRecCount, len(sink.Recs))
+
+	for _, fn := range tc.sinkFns {
+		fn(t, sink)
 	}
 }
 
@@ -293,11 +319,17 @@ type SinkTestFunc func(t testing.TB, sink *testh.RecordSink)
 
 // execQueryTestCase is called by test functions to execute
 // a queryTestCase.
+//
+// It runs the test case in parallel with others, because a test case against a
+// hosted engine such as Databricks spends most of its time on network round
+// trips. Call it at most once per t, from a subtest of a parallel test. A test
+// case must not write to its source, or to state that other test cases use.
 func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 	if tc.skip {
 		t.Skip()
 	}
 	t.Helper()
+	t.Parallel()
 
 	switch len(tc.repeatReplace) {
 	case 0:
@@ -343,7 +375,8 @@ func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 	t.Helper()
 
-	th := testh.New(t)
+	// Query test cases don't write to their sources (see execQueryTestCase).
+	th := testh.New(t, testh.OptReadOnly())
 	var handles []string
 	for _, handle := range sakila.SQLAll() {
 		if reason := th.SourceSkipReason(handle); reason != "" {
@@ -406,7 +439,9 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				tc.beforeRun(tc, th, qc)
 			}
 
-			gotRes, gotErr := libsq.SLQ2SQL(th.Context, qc, in)
+			// Rendering may add setup and cleanup statements to its context.
+			renderQC := *qc
+			gotRes, gotErr := libsq.SLQ2SQL(th.Context, &renderQC, in)
 			if tc.wantErr || tc.wantErrContains != "" {
 				require.Error(t, gotErr)
 				if tc.wantErrContains != "" {
@@ -427,16 +462,7 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				return
 			}
 
-			skipExecBelowMinDBVersion(t, th, tc, src)
-
-			sink, err := th.QuerySLQ(in, tc.args)
-			require.NoError(t, err)
-			sink.SrcType = src.Type
-			require.Equal(t, tc.wantRecCount, len(sink.Recs))
-
-			for i := range tc.sinkFns {
-				tc.sinkFns[i](t, sink)
-			}
+			checkQueryResult(t, th, qc, tc, src, in)
 		})
 	}
 }
@@ -491,8 +517,6 @@ func assertSinkCellInt(rowi, coli int, n int64) SinkTestFunc {
 
 // assertSinkColValue returns a SinkTestFunc that asserts that
 // the column with index coli of each record matches val.
-//
-//nolint:unparam // coli is kept for parity with the assertSinkCol family.
 func assertSinkColValue(coli int, val any) SinkTestFunc {
 	return func(tb testing.TB, sink *testh.RecordSink) {
 		tb.Helper()

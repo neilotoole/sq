@@ -83,13 +83,18 @@ generated column names can be [configured](/docs/config/#ingestcolumnrename).)
 
 For the first case, the column names are present in the first row of the file,
 and `sq` is generally able to figure this out.
-It does this by running an algorithm on a sample of the data, and if
-the first row of data appears to be different from the other rows, `sq` marks
-that first row as a header row, and thus can determine the correct column names.
+It does this by running an algorithm on a sample of the data. If, in some column,
+the value in the first row is a different kind from the values below it and doesn't
+fit them (such as the text `actor_id` above a column of numbers), `sq` marks that
+first row as a header row, and thus can determine the correct column names. A first
+row whose values do fit the columns below (such as the number `42` above a column of
+names) is read as data.
 
 The header-detection algorithm is relatively naive, and can be defeated if the number
-of sample rows is small, or if the header row and data rows are all the same data kind
-(e.g. everything is a string). If that happens, you can explicitly tell
+of sample rows is small, or if the header's values fit the columns below: for example,
+when everything is a string, or when a header name that reads as a boolean or number,
+such as `no` or `2024`, sits above a column of text. A column that is empty below the
+first row gives no evidence either way. If that happens, you can explicitly tell
 `sq` that a header row is present (or not):
 
 ```shell
@@ -126,8 +131,8 @@ actor_id,first_name,last_name,last_update
 And [inspect](/docs/inspect) that source:
 
 ```shell
-$ sq inspect -v  @actor.data
-NAME  TYPE   ROWS  COLS  NAME         TYPE      PK
+$ sq inspect -v @actor.data
+NAME  TYPE   ROWS  COLS  NAME         TYPE      PK  AUTO  FK  INDEXES  UNIQUE
 data  table  200   4     actor_id     INTEGER
                          first_name   TEXT
                          last_name    TEXT
@@ -142,16 +147,16 @@ SQLite data type `INTEGER`.
 For the equivalent Postgres source, note the different `TYPE` value:
 
 ```shell
-$ sq inspect @sakila/pg12.actor -v
-NAME   TYPE   ROWS  COLS  NAME         TYPE       PK
-actor  table  200   4     actor_id     int4       pk
-                          first_name   varchar
-                          last_name    varchar
-                          last_update  timestamp
+$ sq inspect @sakila_pg.actor -v
+NAME   TYPE   ROWS  COLS  NAME         TYPE                         PK  AUTO  FK  INDEXES              UNIQUE
+actor  table  200   4     actor_id     integer                      pk
+                          first_name   character varying(45)
+                          last_name    character varying(45)                      idx_actor_last_name
+                          last_update  timestamp without time zone
 ```
 
 In the CSV case, the `actor_id` column ultimately maps to SQLite `INTEGER`,
-while in Postgres, the type is `int4`. Because `sq` supports multiple backend
+while in Postgres, the type is `integer`. Because `sq` supports multiple backend
 DB implementations, there is an internal `sq` representation of data types: _**kind**_.
 
 If we run `inspect` again on the sources, but this time output in YAML, we can see
@@ -182,7 +187,7 @@ columns:
 ```
 
 ```yaml
-# sq inspect --yaml @sakila/pg12.actor
+# sq inspect --yaml @sakila_pg.actor
 name: actor
 name_fq: sakila.public.actor
 table_type: table
@@ -193,16 +198,18 @@ columns:
   - name: actor_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('actor_actor_id_seq'::regclass)
+    default_value: nextval('public.actor_actor_id_seq'::regclass)
   - name: first_name
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   # [Truncated for brevity]
