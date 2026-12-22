@@ -53,15 +53,19 @@ Knowing that, you'd write `.indexes[]?.name`, which skips a missing field.
 ## Preview a command
 
 On supported commands, replace `--json` with `--jsonschema` to print the schema instead
-of the output. **The command itself doesn't run.**
+of the output.
+
+{{< alert icon="👉" >}}
+**The command itself doesn't run.** You can even preview [`sq rm`](/docs/cmd/rm) without
+removing anything.
+{{< /alert >}}
 
 ```shell
 $ sq inspect @tutorial_db.actor --jsonschema > table.schema.json
 ```
 
 This works offline, even if you haven't added `@tutorial_db`. `sq` checks the arguments and
-flags without reading your configuration or connecting to a source. You can even preview
-[`sq rm`](/docs/cmd/rm) without removing anything.
+flags without reading your configuration or connecting to a source.
 
 The `required` list names the fields that are always present. Any other field can be missing.
 
