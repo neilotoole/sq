@@ -1070,20 +1070,30 @@ func (c *cacheClearer) clearDir(ctx context.Context, dir string) error {
 	return errs
 }
 
+// defaultSweepTimeout is the time budget of doCacheSweep, which runs as sq
+// exits: the sweep is best-effort, and mustn't hold up the exit. Taking the
+// config lock counts against the budget: if that fails because the budget
+// runs out, the sweep is skipped.
+const defaultSweepTimeout = 500 * time.Millisecond
+
 // doCacheSweep sweeps the cache dir, making a best-effort attempt
 // to remove any empty directories. Note that this operation is
-// distinct from Files.CacheClearAll.
+// distinct from Files.CacheClearAll. Its context has a deadline of
+// fs.sweepTimeout, which bounds the work that checks the context.
 //
 // REVISIT: This doesn't really do as much as desired. It should
 // also be able to detect orphaned src cache dirs and delete those.
 func (fs *Files) doCacheSweep() {
-	ctx, cancelFn := context.WithTimeout(context.Background(), time.Millisecond*500)
-	defer cancelFn()
-
 	log := fs.log.With(lga.Dir, fs.cacheDir)
 
+	// The ctx carries fs's logger, so that a lock failure logs its details,
+	// such as the attempts made (see #2126). It's fs.log rather than log, as
+	// the cache dir isn't the dir of the config lock.
+	ctx, cancelFn := context.WithTimeout(lg.NewContext(context.Background(), fs.log), fs.sweepTimeout)
+	defer cancelFn()
+
 	if unlock, err := fs.cfgLockFn(ctx); err != nil {
-		log.Warn("Sweep cache dir: failed to acquire config lock", lga.Lock, fs.cfgLockFn, lga.Err, err)
+		log.Warn("Sweep cache dir: failed to acquire config lock", lga.Err, err)
 		return
 	} else {
 		defer unlock()

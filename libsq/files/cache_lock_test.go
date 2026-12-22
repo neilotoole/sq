@@ -12,11 +12,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
@@ -98,7 +100,7 @@ func TestFiles_downloadLock_heldUntilDownloadCompletes(t *testing.T) {
 func TestFiles_downloadLock_releasedOnClose(t *testing.T) {
 	srvr, _ := newBlockingCSVServer(t, "a,b,c\n", "1,2,3\n")
 
-	ctx, fs := newTestFiles(t)
+	ctx, fs := newSweepingTestFiles(t)
 	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
 	lockPath := downloadLockPath(t, fs, src)
 
@@ -623,7 +625,7 @@ func TestFiles_CacheLockAcquireIngest(t *testing.T) {
 // private cache dirs that no process holds the lock of, as left by a killed
 // process, and leaves the others alone.
 func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
-	ctx, fs := newTestFiles(t)
+	ctx, fs := newSweepingTestFiles(t)
 	priv := filepath.Join(fs.CacheDir(), "private")
 
 	staleDir := filepath.Join(priv, "stale")
@@ -663,7 +665,7 @@ func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
 func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 	for _, topFile := range []bool{false, true} {
 		t.Run(tu.Name("top_file", topFile), func(t *testing.T) {
-			_, fs := newTestFiles(t)
+			_, fs := newSweepingTestFiles(t)
 			sources := filepath.Join(fs.CacheDir(), "sources")
 			// The dir of the grp group, as left by "sq cache clear @grp/data".
 			emptyDir := filepath.Join(sources, "grp")
@@ -679,6 +681,86 @@ func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 			require.False(t, ioz.DirExists(emptyDir), "the empty dir is pruned")
 			require.True(t, ioz.FileAccessible(leafDB), "a leaf with a cache DB is left alone")
 			require.Equal(t, topFile, ioz.FileAccessible(topFilePath))
+		})
+	}
+}
+
+// sweepTestTimeout is the cache sweep budget for tests that assert the
+// sweep's effects. On a slow machine, taking the config lock alone can
+// outlast the default budget, which skips the sweep. See #2126.
+const sweepTestTimeout = time.Minute
+
+// newSweepingTestFiles is newTestFiles, with a cache sweep budget long enough
+// that a slow machine doesn't skip the sweep that Close runs.
+func newSweepingTestFiles(t *testing.T) (context.Context, *files.Files) {
+	t.Helper()
+	ctx, fs := newTestFiles(t)
+	files.SetSweepTimeout(fs, sweepTestTimeout)
+	return ctx, fs
+}
+
+// TestFiles_New_sweepTimeout verifies the default budget of the cache sweep
+// that Close runs. Tests that assert the sweep's effects override it, so this
+// is what keeps sq's own budget covered.
+func TestFiles_New_sweepTimeout(t *testing.T) {
+	_, fs := newTestFiles(t)
+	require.Equal(t, 500*time.Millisecond, files.SweepTimeout(fs))
+}
+
+// TestFiles_Close_sweepTimeout verifies that the cache sweep that Close runs
+// is skipped when taking the config lock outlasts the default budget, as on
+// the loaded CI runner of #2126, and runs with the budget that
+// newSweepingTestFiles sets. The test runs in a synctest bubble, so the lock's
+// delay and the sweep's deadline use a fake clock, and the outcome doesn't
+// depend on how fast the machine is.
+func TestFiles_Close_sweepTimeout(t *testing.T) {
+	const lockDelay = 700 * time.Millisecond
+
+	testCases := []struct {
+		name       string
+		budget     time.Duration // zero for the default
+		wantPruned bool
+	}{
+		{name: "default", wantPruned: false},
+		{name: "long", budget: sweepTestTimeout, wantPruned: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The dirs are made outside the bubble, so that their cleanup,
+			// which on Windows retries for a while, runs on the real clock.
+			tmpDir, cacheDir := tu.TempDir(t, "temp"), tu.TempDir(t, "cache")
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx := lg.NewContext(context.Background(), lgt.New(t))
+				slowLock := func(ctx context.Context) (func(), error) {
+					select {
+					case <-time.After(lockDelay):
+						return func() {}, nil
+					case <-ctx.Done():
+						return nil, errz.Err(context.Cause(ctx))
+					}
+				}
+				fs, err := files.New(ctx, nil, slowLock, tmpDir, cacheDir)
+				require.NoError(t, err)
+				// If an assertion fails before the Close below, this releases
+				// fs's temp lock. A second Close is a no-op.
+				t.Cleanup(func() { _ = fs.Close() })
+				require.Less(t, files.SweepTimeout(fs), lockDelay)
+				if tc.budget != 0 {
+					files.SetSweepTimeout(fs, tc.budget)
+				}
+
+				emptyDir := filepath.Join(fs.CacheDir(), "sources", "grp")
+				require.NoError(t, os.MkdirAll(emptyDir, 0o700))
+
+				// On the fake clock, Close takes as long as the lock, or the
+				// budget if that's shorter: the lock gives up at the deadline.
+				start := time.Now()
+				require.NoError(t, fs.Close())
+				require.Equal(t, min(lockDelay, files.SweepTimeout(fs)), time.Since(start))
+				require.Equal(t, !tc.wantPruned, ioz.DirExists(emptyDir))
+			})
 		})
 	}
 }
