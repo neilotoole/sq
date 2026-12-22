@@ -766,6 +766,10 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		{Short, "https://h/zqgygq${env:B}/a%2${env:X}.csv", "https://h/zqgygq${env:B}/a%2${env:X}.csv"},
 		{Short, "postgres://u:${env:A}@h/zqgygq${env:B}%2${env:C}", "postgres://u:xxxxx@h/zqgygq${env:B}%2${env:C}"},
 		{Short, "postgres://u@h/zqgygqz%2${env:X}", "postgres://u@h/zqgygqz%2${env:X}"},
+		// A token in a placeholder's own text would match there when a
+		// later token is restored.
+		{Short, "https://h/${file:/zqgyhqz}/a%2${env:X}.csv", "https://h/${file:/zqgyhqz}/a%2${env:X}.csv"},
+		{Short, "postgres://u%2${env:zqgyhqz}@h/db?token=${env:B}", "postgres://u%2${env:zqgyhqz}@h/db?token=${env:B}"},
 		{Short, "postgres://u@h/%7Aqgygqz%2${env:X}", "postgres://u@h/%7Aqgygqz%2${env:X}"},
 		{
 			// Redact lowercases the scheme.

@@ -884,8 +884,8 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 // placeholder would move where fn splits the location, and leave a literal
 // secret elsewhere in it unmasked. A token has no URL delimiters, and no hex
 // digits, so a partial escape before it stays a partial escape and isn't
-// decoded with it. If no tokens occur only where they were swapped in, each
-// placeholder is shown as "xxxxx".
+// decoded with it. If every salt up to maxSaltAttempts gives a token that
+// collides with loc's text, each placeholder is shown as "xxxxx" instead.
 func withPlaceholderTokens(loc string, refs []secret.Ref, fn func(s string, sentinels []string) string) string {
 	tokens := make([]string, len(refs))
 	for salt := 0; salt < maxSaltAttempts; salt++ {
@@ -896,15 +896,17 @@ func withPlaceholderTokens(loc string, refs []secret.Ref, fn func(s string, sent
 		if err != nil {
 			break
 		}
-		// Each token must occur only where it was swapped in, even with
-		// the location's own text next to it, and after fn decodes
-		// escapes or folds case. Otherwise restoring the first match
-		// could put a placeholder in the wrong place. Decoding can't
-		// change a token, which has no "%", so a copy in the plain text
-		// is also a copy in the decoded text.
+		// Restoring swaps the first match of each token in turn, so a
+		// token must occur nowhere else. It mustn't be in loc, including
+		// in a placeholder's own text, which is back in the output when
+		// a later token is restored. And it must occur exactly once in
+		// the swapped text, even with loc's text next to it, and after
+		// fn decodes escapes or folds case. Decoding can't change a
+		// token, which has no "%", so a copy in the plain swapped text is
+		// also a copy in the decoded text.
 		decoded := strings.ToLower(decodeEscapes(swapped))
 		if slices.ContainsFunc(tokens, func(tok string) bool {
-			return !occursOnce(decoded, tok)
+			return strings.Contains(loc, tok) || !occursOnce(decoded, tok)
 		}) {
 			continue
 		}
@@ -926,7 +928,7 @@ func withPlaceholderTokens(loc string, refs []secret.Ref, fn func(s string, sent
 // and i spelled in letters, separated by "y", and "qz". The letters used for
 // salt and i exclude "q", "y" and "z", so "zq" occurs only at the start of a
 // token, and no token occurs inside another. withPlaceholderTokens checks
-// that a token doesn't also occur in the location's own text.
+// each token against the location's text.
 func placeholderToken(salt, i int) string {
 	return "zq" + spellInLetters(salt) + "y" + spellInLetters(i) + "qz"
 }
