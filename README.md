@@ -235,8 +235,8 @@ and the additional standalone database clients.
 <a name="source"></a>
 <a name="build-from-source"></a>
 
-See the [installation guide](https://sq.io/docs/install) for other package managers,
-release binaries, and [building from source](https://sq.io/docs/install#source).
+See the [installation guide](https://sq.io/docs/install/other) for other package managers,
+release binaries, and [building from source](https://sq.io/docs/install/other#source).
 
 ## Try it
 
