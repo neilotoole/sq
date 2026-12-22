@@ -1,10 +1,13 @@
 package postgres_test
 
 import (
+	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/postgres"
@@ -20,6 +23,107 @@ import (
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+func TestSourceMetadata_DroppedTable(t *testing.T) {
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	ctx := th.Context
+	schema := stringz.UniqSuffix("inspect_drop")
+	require.NoError(t, drvr.CreateSchema(ctx, db, schema))
+	t.Cleanup(func() { require.NoError(t, drvr.DropSchema(ctx, db, schema)) })
+
+	src = src.Clone()
+	src.Handle += "_inspect_drop"
+	src.Schema = schema
+	scanDB := th.OpenDB(src)
+	_, err := scanDB.ExecContext(ctx, "CREATE TABLE disappearing (id int)")
+	require.NoError(t, err)
+
+	md, err := postgres.GetSourceMetadata(ctx, src, dropBeforeColumnMetadata{DB: scanDB}, false)
+	require.NoError(t, err)
+	require.Equal(t, schema, md.Schema)
+	require.Empty(t, md.Tables, "the table dropped during the scan should be omitted")
+}
+
+// dropBeforeColumnMetadata drops the table after the scan has listed and
+// counted it, then injects the XX000 that a concurrent DROP can cause (#1025).
+type dropBeforeColumnMetadata struct{ *sql.DB }
+
+func (db dropBeforeColumnMetadata) BeginTx(ctx context.Context, _ *sql.TxOptions) (*sql.Tx, error) {
+	if _, err := db.ExecContext(ctx, "DROP TABLE disappearing"); err != nil {
+		return nil, errz.Err(err)
+	}
+	return nil, &pgconn.PgError{Severity: "ERROR", Code: "XX000", Message: "could not open relation with OID 12345"}
+}
+
+func TestSourceMetadata_MissingDefinitions(t *testing.T) {
+	t.Parallel()
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.Pg)
+	ctx := th.Context
+	schema := stringz.UniqSuffix("inspect_definitions")
+	require.NoError(t, drvr.CreateSchema(ctx, db, schema))
+	t.Cleanup(func() { require.NoError(t, drvr.DropSchema(ctx, db, schema)) })
+
+	src = src.Clone()
+	src.Handle += "_inspect_definitions"
+	src.Schema = schema
+	scanDB := th.OpenDB(src)
+	_, err := scanDB.ExecContext(ctx, `CREATE TABLE probe (
+  id int,
+  CONSTRAINT a_missing CHECK (id > 0),
+  CONSTRAINT b_retained CHECK (id < 100)
+);
+CREATE FUNCTION probe_fn() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$;
+CREATE TRIGGER a_missing BEFORE INSERT ON probe FOR EACH ROW EXECUTE PROCEDURE probe_fn();
+CREATE TRIGGER b_retained BEFORE INSERT ON probe FOR EACH ROW EXECUTE PROCEDURE probe_fn();`)
+	require.NoError(t, err)
+
+	t.Run("check_constraint", func(t *testing.T) {
+		t.Parallel()
+
+		db := nullDefinitionDB{DB: scanDB, replace: strings.NewReplacer(
+			"pg_get_constraintdef(con.oid, TRUE)",
+			"pg_get_constraintdef(CASE WHEN con.conname = 'a_missing' THEN 0::oid ELSE con.oid END, TRUE)",
+		)}
+		md, err := postgres.GetSourceMetadata(ctx, src, db, false)
+		require.NoError(t, err)
+		tbl := md.Table("probe")
+		require.NotNil(t, tbl)
+		require.Len(t, tbl.CheckConstraints, 1)
+		require.Equal(t, "b_retained", tbl.CheckConstraints[0].Name)
+		require.Contains(t, tbl.CheckConstraints[0].Clause, "id < 100")
+	})
+
+	t.Run("trigger", func(t *testing.T) {
+		t.Parallel()
+
+		db := nullDefinitionDB{DB: scanDB, replace: strings.NewReplacer(
+			"pg_get_triggerdef(t.oid, TRUE)",
+			"pg_get_triggerdef(CASE WHEN t.tgname = 'a_missing' THEN 0::oid ELSE t.oid END, TRUE)",
+		)}
+		md, err := postgres.GetSourceMetadata(ctx, src, db, false)
+		require.NoError(t, err)
+		tbl := md.Table("probe")
+		require.NotNil(t, tbl)
+		require.Len(t, tbl.Triggers, 1)
+		require.Equal(t, "b_retained", tbl.Triggers[0].Name)
+		require.Contains(t, tbl.Triggers[0].Definition, "CREATE TRIGGER b_retained")
+	})
+}
+
+// nullDefinitionDB makes Postgres deparse a missing OID for a catalog row,
+// which returns the same NULL as when a definition vanishes mid-scan (#1025).
+type nullDefinitionDB struct {
+	*sql.DB
+	replace *strings.Replacer
+}
+
+func (db nullDefinitionDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	rows, err := db.DB.QueryContext(ctx, db.replace.Replace(query), args...)
+	return rows, errz.Err(err)
+}
 
 func pgIndexByName(idxs []*metadata.Index, name string) *metadata.Index {
 	for _, idx := range idxs {

@@ -9,12 +9,16 @@
  */
 
 const path = require("path");
-const { spawn, spawnSync } = require("child_process");
+const { execFileSync, spawn, spawnSync } = require("child_process");
 const { requireHugoBin } = require("./resolve-hugo.js");
 
 const PORT = Number(process.env.PORT) || 1313;
 
 const hugoBin = requireHugoBin();
+
+execFileSync(path.join(__dirname, "stage-jsonschema.sh"), [".generated"], {
+  stdio: "inherit",
+});
 
 // Bake the GitHub data file before Hugo starts (honors SQ_SITE_OFFLINE).
 spawnSync("bun", [path.join(__dirname, "gen-site-data.js")], {
@@ -29,6 +33,8 @@ const hugoArgs = [
   String(PORT),
   "--bind",
   "0.0.0.0",
+  "--environment",
+  "development",
   "--disableFastRender",
   "--logLevel",
   "info",
@@ -39,7 +45,7 @@ if (process.env.HUGO_BASEURL) {
 const hugo = spawn(hugoBin, hugoArgs, {
   stdio: "inherit",
   cwd: process.cwd(),
-  env: { ...process.env, HUGO_ENV: "development" },
+  env: process.env,
 });
 
 hugo.on("error", (err) => {

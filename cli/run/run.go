@@ -11,6 +11,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -18,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
@@ -112,6 +114,17 @@ type Run struct {
 	// Writers holds the various writer types that
 	// the CLI uses to print output.
 	Writers *output.Writers
+
+	// Theme is the color theme resolved for this run: the theme named by
+	// the theme option or --theme flag, resolved for the terminal's
+	// background and color depth. It's set by preRun before the writers are
+	// created; if nil, the writers use the built-in default theme.
+	Theme *theme.Palette
+
+	// ThemeBackground is the result of terminal background detection for
+	// this run, if it ran. It's for diagnostics, such as "sq config theme
+	// ls".
+	ThemeBackground *termz.Background
 
 	// Cleanup holds cleanup functions, except log closing, which
 	// is held by LogCloser.

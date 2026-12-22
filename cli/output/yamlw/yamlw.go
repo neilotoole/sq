@@ -9,7 +9,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/fatih/color"
 	goccy "github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/lexer"
@@ -18,6 +17,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -148,9 +148,27 @@ func quoteScalar(n *ast.StringNode, forceQuote bool) {
 	// goccy can leave controls in plain or block scalars. CR must also
 	// be escaped to keep YAML's line-break normalization from changing it.
 	// A single LF needs quotes because an empty clipped block decodes as empty.
-	if prequoted || forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) {
+	if prequoted || forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) ||
+		isLiteralUnsafe(n.Value) {
 		n.Token.Type = token.DoubleQuoteType
 	}
+}
+
+// isLiteralUnsafe returns true if s is a multiline string that goccy's literal
+// style doesn't preserve.
+func isLiteralUnsafe(s string) bool {
+	if !strings.ContainsRune(s, '\n') {
+		return false
+	}
+	// YAML detects a literal block's indentation from its first non-empty line.
+	// If that line starts with a space, the block needs an explicit indentation
+	// indicator, which goccy doesn't write.
+	if strings.HasPrefix(strings.TrimLeft(s, "\n"), " ") {
+		return true
+	}
+	// goccy can trim the spaces from a final line that has only spaces.
+	s = strings.TrimRight(s, "\n")
+	return strings.HasSuffix(strings.TrimRight(s, " "), "\n")
 }
 
 // explicitKey moves the delimiter that goccy appends onto its own line.
@@ -170,6 +188,17 @@ func needsYAMLEscape(r rune) bool {
 	default:
 		return unicode.IsControl(r)
 	}
+}
+
+// Colorize returns the YAML text b colored with pr's YAML styles, as in
+// sq's YAML output. If pr is monochrome, or b can't be colored without
+// changing its text, b is returned as is.
+func Colorize(pr *output.Printing, b []byte) []byte {
+	p := newPrinter(pr.Scoped(theme.ScopeYAML))
+	if p == nil {
+		return b
+	}
+	return colorizeYAML(p, b)
 }
 
 func colorizeYAML(p *printer.Printer, b []byte) []byte {
@@ -231,64 +260,20 @@ func newPrinter(pr *output.Printing) *printer.Printer {
 	}
 
 	p := &printer.Printer{}
-	p.Bool = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Bool),
-			Suffix: reset,
-		}
-	}
-	p.Number = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Number),
-			Suffix: reset,
-		}
-	}
-	p.MapKey = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Key),
-			Suffix: reset,
-		}
-	}
-	p.Anchor = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Faint),
-			Suffix: reset,
-		}
-	}
-	p.Alias = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.Faint),
-			Suffix: reset,
-		}
-	}
-	p.String = func() *printer.Property {
-		return &printer.Property{
-			Prefix: formatColor(pr.String),
-			Suffix: reset,
-		}
-	}
+	p.Bool = property(pr.Bool)
+	p.Number = property(pr.Number)
+	p.MapKey = property(pr.Key)
+	p.Anchor = property(pr.Anchor)
+	p.Alias = property(pr.Alias)
+	p.String = property(pr.String)
 	return p
 }
 
-const reset = "\x1b[0m"
-
-// formatColor is a hack to extract the escape chars from
-// a color.
-func formatColor(c *color.Color) string {
-	if c == nil {
-		return ""
+// property returns a goccy printer property func for style s. A style with
+// no effect yields empty prefix and suffix, so it writes zero bytes.
+func property(s *colorz.Style) func() *printer.Property {
+	seqs := s.RawSeqs()
+	return func() *printer.Property {
+		return &printer.Property{Prefix: string(seqs.Prefix), Suffix: string(seqs.Suffix)}
 	}
-
-	// Make a copy because the pkg-level color.NoColor could be false.
-	c2 := *c
-	c2.EnableColor()
-
-	b := []byte(c2.Sprint(" "))
-	i := bytes.IndexByte(b, ' ')
-	if i <= 0 {
-		// Shouldn't happen
-		return ""
-	}
-
-	return string(b[:i])
 }

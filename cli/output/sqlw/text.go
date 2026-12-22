@@ -9,9 +9,10 @@ import (
 
 	chroma "github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/fatih/color"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -21,6 +22,7 @@ import (
 // with the rest of sq's output. When pr is monochrome the SQL is
 // written as-is.
 func NewTextWriter(out io.Writer, pr *output.Printing) *TextWriter {
+	pr = pr.Scoped(theme.ScopeSQL)
 	return &TextWriter{out: out, pr: pr}
 }
 
@@ -45,7 +47,7 @@ func (w *TextWriter) Render(p output.SQLPayload) error {
 }
 
 // highlight tokenises sql with chroma's SQL lexer and emits each token
-// through the corresponding *color.Color slot from pr. Returns
+// through the corresponding style in pr. Returns
 // (highlighted, true) on success, or (sql, false) if the lexer is
 // missing, tokenisation fails, or the iterator panics — caller is
 // expected to fall back to plain sql. Chroma's docs note that iterators
@@ -80,27 +82,28 @@ func highlight(sql string, pr *output.Printing) (out string, ok bool) {
 }
 
 // colorFor maps a chroma token type (and its value) to the matching
-// color slot in pr, or nil if the token should be emitted without
+// style in pr (scoped to sql), or nil if the token should be emitted without
 // colorisation. The value is needed because chroma's SQL lexer
-// classifies TRUE/FALSE/NULL as plain Keyword, so we recover the
-// finer-grained semantics from the token text.
-func colorFor(tok chroma.Token, pr *output.Printing) *color.Color {
+// classifies TRUE/FALSE/NULL as plain Keyword, and all punctuation as one
+// token type, so we recover the finer-grained semantics from the token text.
+func colorFor(tok chroma.Token, pr *output.Printing) *colorz.Style {
 	tt := tok.Type
 
 	// Literals via sub-category. chroma's SQL lexer emits the opening
 	// quote, the content, and the closing quote as separate tokens
-	// (all under LiteralStringSingle / LiteralStringDouble). Route
-	// the content to pr.String (green) and the quote characters
-	// themselves to pr.Faint so the user can visually distinguish
-	// a string literal like 'TOM' from a double-quoted identifier
-	// like "actor" by the dimness of the quote, while still
-	// highlighting the content uniformly.
+	// (all under LiteralStringSingle / LiteralStringDouble). The quote
+	// characters take the quote style (sql.punc.quote). The content of a
+	// single-quoted literal is a string; the content of a double-quoted
+	// token is an identifier, such as "actor", so it takes the name style.
 	if tt.SubCategory() == chroma.LiteralString {
 		if len(tok.Value) > 0 {
 			switch tok.Value[0] {
 			case '"', '\'', '`':
-				return pr.Faint
+				return pr.PuncQuote
 			}
+		}
+		if tt == chroma.LiteralStringDouble {
+			return pr.Name
 		}
 		return pr.String
 	}
@@ -121,14 +124,34 @@ func colorFor(tok chroma.Token, pr *output.Printing) *color.Color {
 		case strings.EqualFold(tok.Value, "NULL"):
 			return pr.Null
 		}
-		return pr.Key
+		return pr.Keyword
 	}
 
-	if cat == chroma.Operator || cat == chroma.Punctuation {
-		return pr.Punc
-	}
-	if cat == chroma.Comment {
-		return pr.Faint
+	switch {
+	case tt == chroma.NameBuiltin:
+		// Type names such as INTEGER and VARCHAR.
+		return pr.Type
+	case cat == chroma.Name:
+		return pr.Name
+	case cat == chroma.Operator:
+		return pr.PuncOperator
+	case cat == chroma.Punctuation:
+		switch tok.Value {
+		case "(", ")":
+			return pr.PuncParen
+		case ",":
+			return pr.PuncComma
+		case ";":
+			return pr.PuncSemicolon
+		case ".":
+			return pr.PuncDot
+		case "[", "]":
+			return pr.PuncBracket
+		default:
+			return pr.Punc
+		}
+	case cat == chroma.Comment:
+		return pr.Comment
 	}
 	return nil
 }

@@ -354,6 +354,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,
 		MaxBatchValues: 500,
+		TextKinds:      []kind.Kind{kind.UUID},
 		Ops:            dialect.DefaultOps(),
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
@@ -906,7 +907,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 	}
 
 	// A UUID column is stored as text, so it keeps an empty string.
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, d.Dialect().TextKinds),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }
@@ -954,7 +955,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 	}
 
 	// A UUID column is stored as text, so it keeps an empty string.
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, d.Dialect().TextKinds),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }

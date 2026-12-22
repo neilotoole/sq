@@ -538,7 +538,7 @@ func TestFiles_DoCacheClearAll_WithFiles(t *testing.T) {
 	// Populate the cache dir with a nested file.
 	sub := filepath.Join(fs.CacheDir(), "sources", "h", "abc")
 	require.NoError(t, os.MkdirAll(sub, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(sub, "cache.v2.sqlite.db"), []byte("data"), 0o600))
+	require.NoError(t, os.WriteFile(files.CacheDBPath(sub), []byte("data"), 0o600))
 	require.True(t, ioz.DirExists(fs.CacheDir()))
 
 	require.NoError(t, fs.CacheClearAll(ctx))

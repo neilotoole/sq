@@ -8,6 +8,14 @@ with a keyboard and without relying on color. This page covers the CLI and the
 
 - **Turn off color.** Use `--monochrome` (`-M`) or set the `NO_COLOR` envar to a
   non-empty value. See the [color options](https://sq.io/docs/output/#monochrome).
+- **Use the high-contrast theme.** Run `sq config theme set contrast`, or pass
+  `--theme contrast` for one command. It uses no faint text, bright colors on dark
+  backgrounds, and on light backgrounds only colors that read well on white. If `sq`
+  picks the wrong mode, set the `theme.mode` option to `dark` or `light`.
+  See [Themes](https://sq.io/docs/config/themes).
+- **Change specific colors.** A theme file in your config directory can override any
+  element, for example the red and green of diff lines. See
+  [Customizing a theme](https://sq.io/docs/config/themes/#customizing-a-theme).
 - **Turn off animated progress.** Pass `--no-progress` to suppress progress bars.
   See the [progress setting](https://sq.io/docs/config/#progress).
 - **Choose another output format.** Try `--csv`, `--tsv`, or `--json` if terminal
@@ -38,7 +46,7 @@ if that works better for you.
 ## Contribute
 
 When changing CLI output, check that important information remains clear with
-color and progress bars disabled. For documentation changes, use descriptive
+color and progress bars disabled, and with the `contrast` theme. For documentation changes, use descriptive
 link text and meaningful alternative text for images. When a screenshot shows
 a command or its output, include the important information as selectable text.
 See the [contributing guide](https://github.com/neilotoole/sq/blob/master/CONTRIBUTING.md).
