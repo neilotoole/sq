@@ -16,6 +16,12 @@ For several people, list their linked handles after `🫡:` in the entry's last 
 
 ## Unreleased
 
+Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
+customizable [color themes](https://sq.io/docs/config/themes), a bundled agent skill
+([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
+[UUID detection](https://sq.io/docs/detect#uuid-detection) and primary-key matching in
+[`sq diff --data`](https://sq.io/docs/diff#row-matching).
+
 > [!IMPORTANT]
 > This release includes several breaking changes (☢️). [`sq inspect`](https://sq.io/docs/inspect) reports column metadata differently, [`sq diff`](https://sq.io/docs/diff) can produce different results and exit statuses, and some SLQ queries may return different results or require syntax changes.
 >
