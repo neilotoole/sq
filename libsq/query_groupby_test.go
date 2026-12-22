@@ -248,25 +248,75 @@ func TestRowNumGroupOrder(t *testing.T) {
 	}
 }
 
-// A caller can create the table on the execution connection. The planner
-// can't check for the input column before those statements have run.
-func TestRowNumGroupOrderSessionSetup(t *testing.T) {
-	const setup = "CREATE TEMPORARY TABLE sq_group_key AS SELECT 1 AS rn UNION ALL SELECT 2"
+func TestRowNumGroupOrderReuse(t *testing.T) {
 	for _, handle := range []string{sakila.My, sakila.Maria} {
-		for _, mode := range []string{"connection", "transaction"} {
+		for _, mode := range []string{"plain", "connection", "transaction"} {
 			t.Run(handle+"/"+mode, func(t *testing.T) {
 				th := testh.New(t)
 				qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
-				if mode == "connection" {
-					qc.PreExecStmts = []string{setup}
-				} else {
-					qc.TxStmts = []string{setup}
+				switch mode {
+				case "connection":
+					qc.PreExecStmts = []string{"SELECT 1"}
+				case "transaction":
+					qc.TxStmts = []string{"SELECT 1"}
 				}
-				query := handle + ".sq_group_key | group_by(.rn) | order_by(.rn) | rownum():rn"
-				sink, err := th.QuerySLQWithContext(query, qc)
-				require.NoError(t, err)
-				require.Len(t, sink.Recs, 2)
+				query := handle + ".actor | group_by(.rn) | order_by(.rn) | rownum():rn | .[0:3]"
+				for range 2 {
+					res, err := libsq.SLQ2SQL(th.Context, qc, query)
+					require.NoError(t, err)
+					require.Contains(t, res.SQL, "ORDER BY `rn` LIMIT")
+					sink, err := th.QuerySLQWithContext(query, qc)
+					require.NoError(t, err)
+					require.Len(t, sink.Recs, 3)
+					for i, rec := range sink.Recs {
+						require.Equal(t, int64(i+1), rec[0])
+					}
+				}
 			})
+		}
+	}
+}
+
+// A caller can create the table on the execution connection. Check the
+// columns of that table even when it shadows a table in the database.
+func TestRowNumGroupOrderSessionSetup(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		for _, mode := range []string{"connection", "transaction"} {
+			for _, tc := range []struct {
+				table string
+				col   string
+			}{
+				{"sq_group_key", "rn"},
+				{"sq_group_key", "id"},
+				{"actor", "rn"},
+			} {
+				t.Run(handle+"/"+mode+"/"+tc.table+"/"+tc.col, func(t *testing.T) {
+					th := testh.New(t)
+					qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
+					setup := "CREATE TEMPORARY TABLE " + tc.table + " AS SELECT 1 AS " + tc.col +
+						" UNION ALL SELECT 2 UNION ALL SELECT 2"
+					if mode == "connection" {
+						qc.PreExecStmts = []string{setup}
+					} else {
+						qc.TxStmts = []string{setup}
+					}
+					query := handle + "." + tc.table + " | group_by(.rn) | order_by(.rn-) | rownum():rn"
+					_, err := libsq.SLQ2SQL(th.Context, qc, query)
+					require.NoError(t, err)
+					sink, err := th.QuerySLQWithContext(query, qc)
+					require.NoError(t, err)
+					// A temporary table survives ROLLBACK on both engines.
+					// It must be gone before the next query uses the grip.
+					_, err = th.QuerySLQWithContext(query, qc)
+					require.NoError(t, err)
+					if tc.col == "rn" {
+						require.Len(t, sink.Recs, 2)
+					} else {
+						require.Len(t, sink.Recs, 3)
+						require.Greater(t, sink.Recs[0][0], sink.Recs[1][0])
+					}
+				})
+			}
 		}
 	}
 }

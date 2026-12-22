@@ -3,13 +3,13 @@ package render
 
 import (
 	"context"
-	"database/sql"
 	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
@@ -530,7 +530,7 @@ type Renderer struct {
 	// RowNumGroupKeyIsAlias is set on databases where GROUP BY can name a
 	// rownum() alias. If ORDER BY needs the same key, it reports whether
 	// the name binds to the alias or to a column of the FROM clause.
-	RowNumGroupKeyIsAlias func(ctx context.Context, db *sql.DB, from, name string) (bool, error)
+	RowNumGroupKeyIsAlias func(ctx context.Context, db sqlz.Preparer, from, name string) (bool, error)
 
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.

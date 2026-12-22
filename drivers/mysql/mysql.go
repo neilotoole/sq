@@ -545,8 +545,7 @@ func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifEx
 // Preparing the SELECT lets the server resolve the name without executing
 // the query, including when from is a subquery. Only a missing column lets
 // GROUP BY fall back to the rownum() alias.
-func (d *driveri) rowNumGroupKeyIsAlias(ctx context.Context, db *sql.DB, from, name string) (bool, error) {
-	//nolint:gosec // The driver quotes the column and renders the FROM clause.
+func (d *driveri) rowNumGroupKeyIsAlias(ctx context.Context, db sqlz.Preparer, from, name string) (bool, error) {
 	query := "SELECT " + d.Dialect().Enquote(name) + " " + from
 	stmt, err := db.PrepareContext(ctx, query)
 	if hasErrCode(err, errNumUnknownColumn) {

@@ -533,8 +533,9 @@ FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
   either an input column or a `rownum()` alias. If a sort needs that key and the input
   columns are unknown, the driver prepares a `SELECT` without executing it to check whether
   the input has that column. If the caller supplies session or transaction setup statements,
-  the planner keeps the input binding because those statements can change which columns are
-  visible. [Name resolver](../libsq/query_resolve.go)
+  `ExecSLQ` checks the column after setup on the query's connection, so it sees temporary
+  tables. `SLQ2SQL` skips setup and checks the current schema. If the table doesn't exist yet,
+  it keeps the input binding. [Name resolver](../libsq/query_resolve.go)
 - **Ordering.** An outer query can reuse a subquery's sort keys. Plain projections can carry
   them as hidden columns. If a required sort key is lost, a later row range or `rownum()`
   reports an error. On Databricks, `SELECT DISTINCT` sorts a renamed key by its position in

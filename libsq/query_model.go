@@ -881,7 +881,7 @@ func (qm *queryModel) isCrossSource() bool {
 // buildQueryModel creates a queryModel instance from the AST. If the query
 // needs subqueries, the returned model reads from a chain of one or more
 // inner models: see planQuery.
-func buildQueryModel(ctx context.Context, qc *QueryContext, a *ast.AST) (*queryModel, error) {
+func (p *pipeline) buildQueryModel(ctx context.Context, a *ast.AST) (*queryModel, error) {
 	if len(a.Segments()) == 0 {
 		return nil, errz.Errorf("invalid query: no segments")
 	}
@@ -900,11 +900,11 @@ func buildQueryModel(ctx context.Context, qc *QueryContext, a *ast.AST) (*queryM
 		lostOrder *ast.OrderByNode
 	)
 	for _, chunk := range chunks {
-		outer, err := buildSingleQueryModel(qc, chunk, qm)
+		outer, err := buildSingleQueryModel(p.qc, chunk, qm)
 		if err != nil {
 			return nil, err
 		}
-		if err = outer.resolveRowNumGroupOrder(ctx, qc); err != nil {
+		if err = outer.resolveRowNumGroupOrder(ctx, p); err != nil {
 			return nil, err
 		}
 
@@ -959,17 +959,10 @@ func buildQueryModel(ctx context.Context, qc *QueryContext, a *ast.AST) (*queryM
 // a rownum() alias. MySQL and MariaDB prefer an input column in GROUP BY
 // but a result alias in ORDER BY. Resolve the name before the next SELECT
 // decides which result columns carry the ordering (#1922).
-func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, qc *QueryContext) error {
+func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, p *pipeline) error {
 	if qm.OrderBy == nil || qm.GroupBy == nil || qm.sortsOnInnerCols() || !qm.numbersRows() {
 		return nil
 	}
-	if len(qc.PreExecStmts) > 0 || len(qc.TxStmts) > 0 {
-		// Caller setup can change the columns visible on the execution
-		// connection. Keep the input binding in that case. The driver's
-		// own rownum() setup statements are added later, during rendering.
-		return nil
-	}
-
 	r := qm.resolver()
 	seen := map[string]bool{}
 	for _, term := range qm.OrderBy.Terms() {
@@ -987,7 +980,7 @@ func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, qc *QueryCont
 		if key == nil || !r.groupRef(key, qm.groupBeforeProj, false).rowNumAlias {
 			continue
 		}
-		alias, err := qm.rowNumGroupKeyIsAlias(ctx, qc, name)
+		alias, err := qm.rowNumGroupKeyIsAlias(ctx, p, name)
 		if err != nil {
 			return err
 		}
@@ -1003,12 +996,11 @@ func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, qc *QueryCont
 
 // rowNumGroupKeyIsAlias checks a name only when the input columns are
 // unknown. The input is a table or a SELECT * over a table or join.
-func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, qc *QueryContext, name string) (bool, error) {
+func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, p *pipeline, name string) (bool, error) {
 	tbl := qm.sourceTable()
 	if tbl == nil || qm.isCrossSource() {
 		return false, nil
 	}
-	p := pipeline{qc: qc}
 	from, grip, err := p.prepareFromTable(ctx, tbl)
 	if err != nil {
 		return false, err
@@ -1027,11 +1019,26 @@ func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, qc *QueryContex
 		p.rc.Subquery = "SELECT * " + from
 		from = render.FromSubquery(p.rc, subqueryAlias)
 	}
+	hasSetup := len(p.qc.PreExecStmts) > 0 || len(p.qc.TxStmts) > 0
+	if hasSetup && p.session != nil {
+		// A temporary table can even shadow a permanent table. Check the
+		// columns on the connection that will execute the query.
+		if err = p.session.setup(ctx, grip, p.qc, true); err != nil {
+			return false, err
+		}
+		return isAlias(ctx, p.session.conn, from, name)
+	}
 	db, err := grip.DB(ctx)
 	if err != nil {
 		return false, err
 	}
-	return isAlias(ctx, db, from, name)
+	alias, err := isAlias(ctx, db, from, name)
+	if hasSetup && errz.Has[*driver.NotExistError](err) {
+		// SLQ2SQL never runs setup. If the table doesn't exist yet,
+		// retain the input binding until ExecSLQ can resolve it.
+		return false, nil
+	}
+	return alias, err
 }
 
 // discardUnusedOrderCols removes keys that were carried toward an outer query
