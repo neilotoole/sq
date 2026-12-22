@@ -133,6 +133,18 @@ Actor `201` appears only in staging.
 
 ![sq diff --data compares production with staging and shows a changed last name and an extra row in staging](site/static/images/repo/sq_diff_table_data.png)
 
+## More features
+
+- Query CSV, Excel, and JSON files directly from a URL. `sq` caches the download for reuse.
+  [Remote files](https://sq.io/docs/source#download)
+- Organize saved sources by environment with handles like `@dev/sales` and `@prod/sales`.
+  [Source groups](https://sq.io/docs/source#groups)
+- Manage database tables with [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy),
+  [`sq tbl truncate`](https://sq.io/docs/cmd/tbl-truncate), and
+  [`sq tbl drop`](https://sq.io/docs/cmd/tbl-drop).
+- Tab-complete commands, flags, source handles, and table names.
+  [Shell completion](https://sq.io/docs/cmd/completion)
+
 ## Data sources
 
 Use the same `sq` commands to inspect and query a database table, an Excel worksheet, or a CSV file.
