@@ -6,9 +6,6 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 alpha or beta feature, 🫡 thanks to contributors.
 
-Some versions, such as `v0.18.1`, have no entry here. That usually means there was a problem with
-the release process, not a change to `sq`.
-
 ## Unreleased
 
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),

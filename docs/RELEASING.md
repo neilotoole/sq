@@ -60,6 +60,8 @@ Beyond the Keep a Changelog baseline:
   security features, or for dependency updates that fix a flaw `sq` wasn't exposed to.
 - **The top of the file is for readers.** Its legend explains ☢️, 🔒, 🐥 and 🫡. Keep instructions
   for writing entries on this page.
+- **Some versions have no entry**, such as `v0.18.1`. That usually means there was a problem with the
+  release process, not a change to `sq`.
 - **Reference issues** near the start of an entry, with link definitions at the
   bottom of the file. Use fenced code blocks with language hints (`shell`,
   `sql`, `json`, …), indented two spaces when nested under a list item:
