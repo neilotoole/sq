@@ -54,7 +54,7 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 		sc := scannerz.NewScanner(ctx, r2)
 
 		var validLines int
-		var line []byte
+		var singleObjectArray bool
 
 		for sc.Scan() {
 			select {
@@ -63,22 +63,24 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 			default:
 			}
 
-			if err = sc.Err(); err != nil {
-				return drivertype.None, 0, errz.Wrap(err, "jsona")
-			}
-
-			line = sc.Bytes()
+			line := sc.Bytes()
 			if len(line) == 0 {
-				// Probably want to skip blank lines? Maybe
 				continue
 			}
 
-			if line[0] != '[' || !stdj.Valid(line) {
+			if line[0] != '[' {
+				return drivertype.None, 0, nil
+			}
+			_, objectsOnly, decodeErr := decodeJSONARow(line)
+			if decodeErr != nil {
 				return drivertype.None, 0, nil
 			}
 
 			validLines++
-			if validLines >= sampleSize {
+			// A single array of objects is also a JSON document. Even with
+			// a sample size of one, look for a second row in this case.
+			singleObjectArray = validLines == 1 && objectsOnly
+			if validLines >= sampleSize && !singleObjectArray {
 				break
 			}
 		}
@@ -87,6 +89,9 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 			return drivertype.None, 0, errz.Wrap(err, "jsona")
 		}
 
+		if singleObjectArray {
+			return drivertype.JSONA, 0.9, nil
+		}
 		if validLines > 0 {
 			return drivertype.JSONA, 1.0, nil
 		}
@@ -171,7 +176,7 @@ func execInsertJSONA(ctx context.Context, w libsq.RecordWriter, tbl *schema.Tabl
 				return errz.New("malformed JSONA input")
 			}
 
-			rec, err := decodeJSONARow(line)
+			rec, _, err := decodeJSONARow(line)
 			if err != nil {
 				return err
 			}
@@ -230,7 +235,7 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 			return nil, nil, nil, errz.New("jsona: line does not begin with left bracket '['")
 		}
 
-		vals, err := decodeJSONARow(line)
+		vals, _, err := decodeJSONARow(line)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -278,36 +283,39 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 	return kinds, mungeFns, detectors, nil
 }
 
-// decodeJSONARow returns the same values for sampling and insertion. Compact
-// nested fields directly from the input to preserve number literals and key order.
-func decodeJSONARow(line []byte) (record.Record, error) {
+// decodeJSONARow decodes a row for detection, sampling and insertion. The
+// boolean reports whether the row consists entirely of JSON objects.
+func decodeJSONARow(line []byte) (record.Record, bool, error) {
 	var fields []stdj.RawMessage
 	if err := stdj.Unmarshal(line, &fields); err != nil {
-		return nil, errz.Err(err)
+		return nil, false, errz.Err(err)
 	}
 
 	rec := make(record.Record, len(fields))
+	objectsOnly := len(fields) > 0
 	var buf bytes.Buffer
 	for i, field := range fields {
+		objectsOnly = objectsOnly && field[0] == '{'
 		switch field[0] {
 		case '[', '{':
+			// Compact the raw JSON to preserve number literals and key order.
 			buf.Reset()
 			if err := stdj.Compact(&buf, field); err != nil {
-				return nil, errz.Err(err)
+				return nil, false, errz.Err(err)
 			}
 			rec[i] = buf.String()
 		case '"', 't', 'f', 'n':
 			if err := stdj.Unmarshal(field, &rec[i]); err != nil {
-				return nil, errz.Err(err)
+				return nil, false, errz.Err(err)
 			}
 		default:
 			// Decode scalar numbers without rounding integers through float64.
 			n, err := normalizeNumbers(stdj.Number(field))
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			rec[i] = n
 		}
 	}
-	return rec, nil
+	return rec, objectsOnly, nil
 }

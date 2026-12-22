@@ -139,7 +139,9 @@ func DetectJSON(sampleSize int) files.TypeDetectFunc {
 
 			validObjCount++
 			if validObjCount >= sampleSize {
-				break
+				// The sample may end partway through a JSONA row of objects.
+				// Rank it below complete JSONA rows but above a CSV guess.
+				return drivertype.JSON, 0.95, nil
 			}
 		}
 
