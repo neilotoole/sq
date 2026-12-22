@@ -743,6 +743,9 @@ func TestFiles_Close_sweepTimeout(t *testing.T) {
 				}
 				fs, err := files.New(ctx, nil, slowLock, tmpDir, cacheDir)
 				require.NoError(t, err)
+				// If an assertion fails before the Close below, this releases
+				// fs's temp lock. A second Close is a no-op.
+				t.Cleanup(func() { _ = fs.Close() })
 				require.Less(t, files.SweepTimeout(fs), lockDelay)
 				if tc.budget != 0 {
 					files.SetSweepTimeout(fs, tc.budget)
