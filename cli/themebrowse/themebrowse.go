@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -215,9 +216,18 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case editedMsg:
-		// The editor exited: read the themes again, staying on the theme.
-		if m.reload(msg.name) && msg.err != nil {
-			m.notice = m.cfg.Pr.Error.Sprint("edit theme: " + msg.err.Error())
+		// The editor exited: read the themes again, staying on the theme,
+		// and say which file was read, and if it's broken now.
+		if !m.reload(msg.name) {
+			break
+		}
+		switch {
+		case msg.err != nil:
+			m.notice = m.failed("edit theme: " + msg.err.Error())
+		case m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].Unusable != "":
+			m.notice = m.warned("Reloaded " + msg.file + ": it's broken.")
+		default:
+			m.notice = m.done("Reloaded " + msg.file + ".")
 		}
 	case tea.KeyPressMsg:
 		m.notice = ""
@@ -270,18 +280,21 @@ func (m *model) withPlaceholder(items []Item) []Item {
 }
 
 // editedMsg is sent when the editor started by the e key exits: name is
-// the theme edited, and err is the error running the editor, if any.
+// the theme edited, file the name of the file edited, and err the error
+// running the editor, if any.
 type editedMsg struct {
 	err  error
 	name string
+	file string
 }
 
 // edit returns the command that runs Config.Editor on the highlighted
 // item's file, pausing the browser until the editor exits.
 func (m *model) edit() tea.Cmd {
 	run, name := m.editRun()
+	file := filepath.Base(m.cfg.Items[m.cursor].EditPath)
 	return tea.Exec(run, func(err error) tea.Msg {
-		return editedMsg{name: name, err: err}
+		return editedMsg{name: name, file: file, err: err}
 	})
 }
 
@@ -314,11 +327,11 @@ func (editorRun) SetStderr(io.Writer) {}
 func (m *model) create() {
 	name, notice, err := m.cfg.Create()
 	if err != nil {
-		m.notice = m.cfg.Pr.Error.Sprint("create theme: " + err.Error())
+		m.notice = m.failed("create theme: " + err.Error())
 		return
 	}
 	if m.reload(name) {
-		m.notice = m.cfg.Pr.Hint.Sprint(notice)
+		m.notice = m.done(notice)
 	}
 }
 
@@ -328,7 +341,7 @@ func (m *model) create() {
 func (m *model) reload(name string) bool {
 	items, preview, err := m.cfg.Reload()
 	if err != nil {
-		m.notice = m.cfg.Pr.Error.Sprint("reload: " + err.Error())
+		m.notice = m.failed("reload: " + err.Error())
 		return false
 	}
 	if name == "" && m.cursor < len(m.cfg.Items) {
@@ -344,8 +357,50 @@ func (m *model) reload(name string) bool {
 			break
 		}
 	}
-	m.notice = m.cfg.Pr.Hint.Sprint("reloaded")
+	m.notice = m.done(m.reloadedNotice())
 	return true
+}
+
+// done, warned and failed return a notice, text, for the row above the
+// help line, with a status mark: a check in the success style for what
+// worked, an exclamation mark in the warning style for what worked but
+// left a problem, and a cross in the error style for what failed. The text
+// itself is in the quiet hint style, or for a failure the error style, so
+// that the row is quiet but apart from the help line's descriptions.
+func (m *model) done(text string) string {
+	return m.cfg.Pr.Success.Sprint("✓") + " " + m.cfg.Pr.Hint.Sprint(text)
+}
+
+func (m *model) warned(text string) string {
+	return m.cfg.Pr.Warning.Sprint("!") + " " + m.cfg.Pr.Hint.Sprint(text)
+}
+
+func (m *model) failed(text string) string {
+	return m.cfg.Pr.Error.Sprint("✗ " + text)
+}
+
+// reloadedNotice says what a reload found: how many themes of your own
+// there are, and how many of them are broken. The built-in themes don't
+// change.
+func (m *model) reloadedNotice() string {
+	var user, broken int
+	for _, it := range m.cfg.Items {
+		if !it.User || it.placeholder {
+			continue
+		}
+		user++
+		if it.Unusable != "" {
+			broken++
+		}
+	}
+	switch {
+	case user == 0:
+		return "Reloaded: no themes of your own yet."
+	case broken == 0:
+		return fmt.Sprintf("Reloaded your themes: %d.", user)
+	default:
+		return fmt.Sprintf("Reloaded your themes: %d, %d broken.", user, broken)
+	}
 }
 
 // View implements tea.Model.
@@ -418,8 +473,7 @@ func (m *model) content() string {
 	}
 	// A notice, the result of a reload, create or edit, goes in the padding
 	// row right above the help line, so the help line always shows the keys.
-	// It's in the hint style, or for a failure the error style: quiet, but
-	// apart from the help line's muted descriptions.
+	// It has a status mark; see done, warned and failed.
 	// In a window too short for that row, the help line shows it instead.
 	helpRows := make([]string, helpPad)
 	noticeAbove := helpPad > 0 && m.notice != ""

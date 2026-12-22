@@ -645,11 +645,11 @@ func TestModel_reload(t *testing.T) {
 	require.Equal(t, "nord", m.cfg.Items[m.cursor].Name, "the cursor stays on nord")
 	require.Contains(t, v, "new preview of nord")
 	require.Contains(t, v, "added")
-	require.Contains(t, v, "reloaded")
+	require.Contains(t, v, "Reloaded: no themes of your own yet.")
 	require.Equal(t, before, *calls, "the old previews aren't used")
 
 	send(m, "j")
-	require.NotContains(t, m.content(), "reloaded", "the notice lasts until the next key")
+	require.NotContains(t, m.content(), "Reloaded", "the notice lasts until the next key")
 
 	reloadErr = errors.New("permission denied")
 	send(m, "r")
@@ -763,7 +763,7 @@ func TestModel_reloadErrorShown(t *testing.T) {
 	require.Empty(t, blank, "the row above the help line is blank without a notice")
 
 	send(m, "r")
-	require.Equal(t, " reload: open /home/alice/.config/sq/themes: permission denied", noticeLine(m.content()))
+	require.Equal(t, " ✗ reload: open /home/alice/.config/sq/themes: permission denied", noticeLine(m.content()))
 	help := lastLine(m.content())
 	require.Equal(t, " ↑/↓ up/down   enter use theme   r reload themes   q quit", help, "the keys stay")
 
@@ -1014,13 +1014,18 @@ func TestModel_edit(t *testing.T) {
 		return items, func(i, _ int) string { return "preview of " + items[i].Name }, nil
 	}
 	m.cfg.Reload = cfg.Reload
-	m.Update(editedMsg{name: "mine"})
+	m.Update(editedMsg{name: "mine", file: "mine.yml"})
 	require.Equal(t, 1, reloads)
 	require.Equal(t, "mine", m.cfg.Items[m.cursor].Name)
-	require.Contains(t, noticeLine(m.content()), "reloaded")
+	// mine is still broken.
+	require.Equal(t, "! Reloaded mine.yml: it's broken.", strings.TrimSpace(noticeLine(m.content())))
 
-	m.Update(editedMsg{name: "mine", err: errors.New("exit status 1")})
-	require.Equal(t, 2, reloads)
+	items[4].Unusable, items[4].Problem = "", ""
+	m.Update(editedMsg{name: "mine", file: "mine.yml"})
+	require.Equal(t, "✓ Reloaded mine.yml.", strings.TrimSpace(noticeLine(m.content())))
+
+	m.Update(editedMsg{name: "mine", file: "mine.yml", err: errors.New("exit status 1")})
+	require.Equal(t, 3, reloads)
 	require.Contains(t, noticeLine(m.content()), "edit theme: exit status 1")
 
 	// Without an editor, there's no e key.
@@ -1066,9 +1071,9 @@ func TestModel_helpShort(t *testing.T) {
 	require.Equal(t, " ↑/↓   enter use   e edit   r reload   q quit", lastLine(m.content()))
 }
 
-// TestModel_noticeStyle checks that a notice is in the hint style, apart
-// from the help line's muted descriptions, and a failure in the error
-// style.
+// TestModel_noticeStyle checks a notice's status mark and styles: a check
+// in the success style and the text in the hint style for what worked, and
+// a cross and the text in the error style for what failed.
 func TestModel_noticeStyle(t *testing.T) {
 	cfg, _ := testConfig(t)
 	cfg.Pr.EnableColor(true)
@@ -1082,10 +1087,28 @@ func TestModel_noticeStyle(t *testing.T) {
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	send(m, "r")
-	require.Contains(t, m.content(), cfg.Pr.Hint.Sprint("reloaded"))
-	require.NotEqual(t, cfg.Pr.Hint.Sprint("reloaded"), cfg.Pr.Muted.Sprint("reloaded"),
+	text := "Reloaded your themes: 1, 1 broken."
+	require.Contains(t, m.content(), cfg.Pr.Success.Sprint("✓")+" "+cfg.Pr.Hint.Sprint(text))
+	require.NotEqual(t, cfg.Pr.Hint.Sprint(text), cfg.Pr.Muted.Sprint(text),
 		"the hint style differs from the help line's muted descriptions")
 	fail = true
 	send(m, "r")
-	require.Contains(t, m.content(), cfg.Pr.Error.Sprint("reload: permission denied"))
+	require.Contains(t, m.content(), cfg.Pr.Error.Sprint("✗ reload: permission denied"))
+}
+
+// TestModel_reloadedNotice checks that a reload's notice says what it
+// found: how many themes of your own, and how many are broken.
+func TestModel_reloadedNotice(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Reload = func() ([]Item, func(int, int) string, error) { return cfg.Items, cfg.Preview, nil }
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	send(m, "r")
+	require.Equal(t, " ✓ Reloaded your themes: 1, 1 broken.", noticeLine(m.content()))
+
+	cfg.Items = cfg.Items[:3]
+	m = newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	send(m, "r")
+	require.Equal(t, " ✓ Reloaded: no themes of your own yet.", noticeLine(m.content()))
 }
