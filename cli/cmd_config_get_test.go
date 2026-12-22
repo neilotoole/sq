@@ -21,15 +21,17 @@ import (
 // for both base config and source config. See #2102.
 func TestCmdConfigGetVerboseIsSet(t *testing.T) {
 	type verboseOpt struct {
-		Value        any  `json:"value"         yaml:"value"`
-		DefaultValue any  `json:"default_value" yaml:"default_value"`
-		IsSet        bool `json:"is_set"        yaml:"is_set"`
+		Value        any `json:"value"         yaml:"value"`
+		DefaultValue any `json:"default_value" yaml:"default_value"`
+		// IsSet is a pointer so that a missing is_set field fails the
+		// test, rather than decoding as false.
+		IsSet *bool `json:"is_set" yaml:"is_set"`
 	}
 
 	testCases := []struct {
 		opt     options.Opt
 		name    string
-		srcArgs []string // args selecting the source config, if any
+		srcArgs []string // Args selecting the source config, if any.
 		setVal  string
 	}{
 		{name: "base", opt: driver.OptConnMaxOpen, setVal: "5"},
@@ -64,28 +66,29 @@ func TestCmdConfigGetVerboseIsSet(t *testing.T) {
 					} else {
 						tr.BindYAML(&got)
 					}
+					require.NotNil(t, got.IsSet, "is_set missing from output")
 					require.Equal(t, wantDefault, fmt.Sprint(got.DefaultValue))
 					return got
 				}
 
 				got := exec("get", key)
-				require.False(t, got.IsSet, "unset opt")
+				require.False(t, *got.IsSet, "unset opt")
 				require.Equal(t, wantDefault, fmt.Sprint(got.Value))
 
 				got = exec("set", key, tc.setVal)
-				require.True(t, got.IsSet, "after set")
+				require.True(t, *got.IsSet, "after set")
 				require.Equal(t, tc.setVal, fmt.Sprint(got.Value))
 
 				got = exec("get", key)
-				require.True(t, got.IsSet, "set opt")
+				require.True(t, *got.IsSet, "set opt")
 				require.Equal(t, tc.setVal, fmt.Sprint(got.Value))
 
 				got = exec("set", key, "-D")
-				require.False(t, got.IsSet, "after delete")
+				require.False(t, *got.IsSet, "after delete")
 				require.Equal(t, wantDefault, fmt.Sprint(got.Value))
 
 				got = exec("get", key)
-				require.False(t, got.IsSet, "deleted opt")
+				require.False(t, *got.IsSet, "deleted opt")
 				require.Equal(t, wantDefault, fmt.Sprint(got.Value))
 			})
 		}
