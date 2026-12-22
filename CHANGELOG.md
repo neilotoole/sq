@@ -11,8 +11,7 @@ upgrade.
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
 customizable [color themes](https://sq.io/docs/config/themes), a command that teaches AI agents to
 use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
-[UUID detection](https://sq.io/docs/detect#uuid-detection), primary-key matching in
-[`sq diff --data`](https://sq.io/docs/diff#row-matching) and an early beta of
+[UUID detection](https://sq.io/docs/detect#uuid-detection) and an early beta of
 [`sq explore`](https://sq.io/docs/cmd/explore), an interactive data browser.
 
 > [!IMPORTANT]
