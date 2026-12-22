@@ -110,6 +110,11 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   Use `-v` to see where each value comes from. To find source overrides in verbose JSON or YAML,
   select entries with `is_set: true`. Verbose `config get` and `config set -D` now report
   `is_set: false` for unset options.
+- ☢️ **Driver options on the wrong source** ([#2103]). `sq add` and `sq config set --src` return an
+  error for an option that belongs to another driver, such as `--driver.csv.delim` on an Excel
+  source. `sq add` used to drop it silently, and `sq config set --src` saved it.
+  `sq config set --src @handle KEY -D` still deletes one saved by an earlier version.
+  `sq config set --delete=false` no longer deletes the option.
 - ☢️ **Keyring listing** ([#2120]). Replace `sq config keyring list` with
   [`sq config keyring ls`](https://sq.io/docs/cmd/config-keyring-ls).
 - ☢️ **Document sources and inserts** ([#1788], [#2038], [#2046]). `sq sql` accepts a single read
@@ -2209,6 +2214,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2095]: https://github.com/neilotoole/sq/issues/2095
 [#2100]: https://github.com/neilotoole/sq/issues/2100
 [#2102]: https://github.com/neilotoole/sq/issues/2102
+[#2103]: https://github.com/neilotoole/sq/issues/2103
 [#2112]: https://github.com/neilotoole/sq/issues/2112
 [#2120]: https://github.com/neilotoole/sq/pull/2120
 [#2121]: https://github.com/neilotoole/sq/pull/2121
