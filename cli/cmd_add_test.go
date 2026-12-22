@@ -1608,8 +1608,8 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 
 // TestCmdAdd_DriverOptions verifies which driver option flags sq add saves to
 // the new source, and that querying the source honors them. A TSV source keeps
-// the CSV driver options, which the TSV driver honors; an option of another
-// driver is dropped. See #2100.
+// the CSV driver options, which the TSV driver honors (#2100). An option of
+// another driver is an error, and no source is added (#2103).
 func TestCmdAdd_DriverOptions(t *testing.T) {
 	const pipeData = "a|b\n1|2\n"
 
@@ -1622,6 +1622,9 @@ func TestCmdAdd_DriverOptions(t *testing.T) {
 		// wantRow, when non-nil, is the single row that querying .data on
 		// the new source returns.
 		wantRow map[string]any
+		// wantErr, when non-empty, is a substring of the error that sq add
+		// returns.
+		wantErr string
 	}{
 		{
 			name:     "csv_delim",
@@ -1653,16 +1656,16 @@ func TestCmdAdd_DriverOptions(t *testing.T) {
 			wantRow:  map[string]any{"a": float64(1), "b": ""},
 		},
 		{
-			name:     "tsv_other_driver_opt",
-			driver:   "tsv",
-			args:     []string{"--driver.databricks.ansi-mode=false"},
-			wantOpts: options.Options{},
+			name:    "tsv_other_driver_opt",
+			driver:  "tsv",
+			args:    []string{"--driver.databricks.ansi-mode=false"},
+			wantErr: "option {driver.databricks.ansi-mode} does not apply to tsv source @data",
 		},
 		{
-			name:     "csv_other_driver_opt",
-			driver:   "csv",
-			args:     []string{"--driver.databricks.ansi-mode=false"},
-			wantOpts: options.Options{},
+			name:    "csv_other_driver_opt",
+			driver:  "csv",
+			args:    []string{"--driver.databricks.ansi-mode=false"},
+			wantErr: "option {driver.databricks.ansi-mode} does not apply to csv source @data",
 		},
 	}
 
@@ -1677,7 +1680,15 @@ func TestCmdAdd_DriverOptions(t *testing.T) {
 
 			tr := testrun.New(context.Background(), t, nil)
 			args := append([]string{"add", fp, "--handle=@data", "--driver=" + tc.driver}, tc.args...)
-			require.NoError(t, tr.Exec(args...))
+			err := tr.Exec(args...)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				_, err = tr.Run.Config.Collection.Get("@data")
+				require.Error(t, err, "no source is added")
+				return
+			}
+			require.NoError(t, err)
 
 			gotSrc, err := tr.Run.Config.Collection.Get("@data")
 			require.NoError(t, err)

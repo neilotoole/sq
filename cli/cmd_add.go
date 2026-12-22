@@ -370,7 +370,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		}
 	}
 
-	o, err := getSrcOptionsFromFlags(cmd.Flags(), ru.OptionsRegistry, typ)
+	o, err := getSrcOptionsFromFlags(cmd.Flags(), ru.OptionsRegistry, typ, handle)
 	if err != nil {
 		return err
 	}
