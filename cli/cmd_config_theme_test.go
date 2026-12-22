@@ -579,8 +579,12 @@ func TestThemeName_invalid(t *testing.T) {
 func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
-	// 16 colors, for the fallback checked below, whatever the environment.
+	// 16 colors, for the fallback checked below, whatever the environment:
+	// a TERM such as xterm-256color, as on the Windows CI runners, or
+	// WT_SESSION, would raise it.
 	t.Setenv("COLORTERM", "")
+	t.Setenv("TERM", "xterm")
+	t.Setenv("WT_SESSION", "")
 	t.Setenv("COLORFGBG", "")
 	ctx := context.Background()
 	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
