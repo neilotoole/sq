@@ -51,7 +51,12 @@ func (m *Model) content() string {
 		}
 	} else {
 		f.Header = "TABLES"
-		rows = m.schema.rows(pr, f.NameLimit())
+		limit := f.NameLimit()
+		if m.preview != nil {
+			// While navigating rows, give long table names less space.
+			limit = min(limit, max(8, m.width/5))
+		}
+		rows = m.schema.rows(pr, limit)
 		if m.namesErr != nil {
 			rows = []string{"  " + pr.Hint.Sprint("Unavailable")}
 		}
@@ -62,12 +67,8 @@ func (m *Model) content() string {
 		if n := m.schema.selectedNode(); n != nil && n.kind == nodeColumn && m.preview == nil {
 			f.Title += "." + stringz.Printable(n.label)
 		}
-		if m.preview != nil {
-			label := "rows"
-			if len(m.preview.rows) == 1 {
-				label = "row"
-			}
-			f.Title += fmt.Sprintf("   ·   %d %s", len(m.preview.rows), label)
+		if m.preview != nil && m.preview.err == nil && len(m.preview.rows) > 0 {
+			f.TitleSuffix = m.preview.summary(m.cfg.PreviewRows)
 		}
 		if f.Title == "" {
 			f.Title = m.focusedSrc.Handle
@@ -76,16 +77,19 @@ func (m *Model) content() string {
 			f.Status = fmt.Sprintf("%d tables and views", len(m.schema.root.children))
 		}
 	}
-	if m.filtering {
+	switch {
+	case m.filtering:
 		f.Notice = "/" + pr.Name.Sprint(stringz.Printable(m.filter())) + "▏"
-	} else if m.filter() != "" && f.Notice == "" {
+	case m.preview != nil && f.Notice == "":
+		f.Notice = m.preview.notice()
+	case m.filter() != "" && f.Notice == "":
 		f.Notice = pr.Hint.Sprint("Filter  /"+stringz.Printable(m.filter())) + "   esc" + pr.Muted.Sprint(" clear")
 	}
 	return f.Content(rows, nil, cursor, offset)
 }
 
 var shortHelp = map[string]string{
-	"↑/↓": "", "←/→": "", "/": "filter", "r": "rows", "y": "copy", "R": "reload", "?": "keys",
+	"↑/↓": "", "←/→": "", "r": "rows", "y": "copy", "R": "reload", "?": "keys", "c": "copy",
 }
 
 func (m *Model) helpKeys() []key.Binding {
@@ -112,6 +116,21 @@ func (m *Model) helpKeys() []key.Binding {
 		}
 		keys = append(keys, k.Filter)
 	case paneDetail:
+		if p := m.preview; p != nil && p.err == nil && len(p.rows) > 0 {
+			switch {
+			case p.mode == previewFind:
+				return []key.Binding{h("enter", "keep"), h("esc", "clear")}
+			case p.mode == previewCopy:
+				return []key.Binding{h("esc", "cancel"), k.Quit}
+			case p.inspecting:
+				return []key.Binding{h("↑/↓", "scroll"), k.CopyData, k.Back, k.Help, k.Quit}
+			default:
+				return []key.Binding{
+					h("↑↓←→", "move"), h("enter", "value"), h("/", "find"), k.CopyData,
+					k.Freeze, k.Back, k.Help, k.Quit,
+				}
+			}
+		}
 		keys = []key.Binding{h("↑/↓", "scroll"), h("←/→", "pan"), k.Back}
 	}
 	if m.focusedTbl != "" {
@@ -129,7 +148,7 @@ func (m *Model) helpKeys() []key.Binding {
 func (m *Model) helpView() string {
 	pr := m.cfg.Pr
 	lines := []string{"", "  " + pr.Header.Sprint("KEYS"), ""}
-	for _, line := range [][2]string{
+	bindings := [][2]string{
 		{"↑/↓  k/j", "Move or scroll"},
 		{"g/G  home/end", "First or last"},
 		{"←/→  h/l", "Sources, tables, details"},
@@ -138,13 +157,36 @@ func (m *Model) helpView() string {
 		{"/", "Filter the list, then enter to keep"},
 		{"esc", "Clear filter or go back"},
 		{"r", "Preview rows or run the query again"},
-		{"←/→  h/l", "Pan across a row preview"},
+		{"?", "Show preview keys while viewing rows"},
 		{"pgup/pgdown", "Scroll details by a page"},
 		{"R", "Reload metadata"},
 		{"y", "Copy the selected address"},
 		{"q", "Quit and accept the selection"},
 		{"ctrl+c", "Quit without selecting"},
-	} {
+	}
+	if m.preview != nil {
+		lines[1] = "  " + pr.Header.Sprint("PREVIEW KEYS") + "   " + pr.Muted.Sprint("Fetched rows only")
+		bindings = [][2]string{
+			{"↑↓←→  kjhl", "Move between cells"},
+			{"g/G  home/end", "First or last row"},
+			{"pgup/pgdown", "Scroll by a page"},
+			{"1-9  0", "Freeze first N columns or unfreeze"},
+			{"enter  space", "Inspect the full value or return"},
+			{"t", "Cycle compact, plain and hidden types"},
+			{"/", "Find a value, then enter to keep"},
+			{"n  N", "Next or previous match"},
+			{"a  d", "Sort column ascending or descending"},
+			{"u", "Restore original row order"},
+			{"c", "Copy a cell, row or column"},
+			{"y", "Copy the table address"},
+			{"r", "Fetch rows again"},
+			{"R", "Reload metadata"},
+			{"esc", "Close value, clear search or go back"},
+			{"q", "Quit and accept the selection"},
+			{"ctrl+c", "Quit without selecting"},
+		}
+	}
+	for _, line := range bindings {
 		lines = append(lines, fmt.Sprintf("  %-16s", line[0])+pr.Muted.Sprint(line[1]))
 	}
 	lines = append(lines, "", " ?"+pr.Muted.Sprint(" back    "+betaLabel))

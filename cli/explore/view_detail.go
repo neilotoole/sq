@@ -1,7 +1,6 @@
 package explore
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"strconv"
@@ -13,9 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/libsq/core/colorz"
-	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -217,47 +214,9 @@ func columnType(c *metadata.Column) string {
 	return stringz.Printable(c.BaseType)
 }
 
-// previewLines uses the same header, nulls, value formats and scoped theme
-// as a regular sq query. Keep one terminal row per record.
-func previewLines(pr *output.Printing, p *previewBuffer) []string {
-	if p.err != nil {
-		return []string{pr.Error.Sprint(stringz.Printable(p.err.Error()))}
-	}
-	if len(p.rows) == 0 {
-		if p.done {
-			return []string{pr.Hint.Sprint("No rows.")}
-		}
-		return []string{pr.Hint.Sprint("Loading rows…")}
-	}
-	rows := make([]record.Record, len(p.rows))
-	for i, r := range p.rows {
-		rows[i] = make(record.Record, len(r))
-		for j, v := range r {
-			if s, ok := v.(string); ok {
-				v = ansi.Truncate(stringz.Printable(s), 40, "…")
-			}
-			rows[i][j] = v
-		}
-	}
-	var buf strings.Builder
-	pr = pr.Clone()
-	pr.ShowHeader = true
-	w := tablew.NewRecordWriter(&buf, pr)
-	ctx := context.Background()
-	if err := w.Open(ctx, p.meta); err != nil {
-		return []string{pr.Error.Sprint(err.Error())}
-	}
-	if err := w.WriteRecords(ctx, rows); err != nil {
-		return []string{pr.Error.Sprint(err.Error())}
-	}
-	if err := w.Close(ctx); err != nil {
-		return []string{pr.Error.Sprint(err.Error())}
-	}
-	return strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-}
-
 func (m *Model) scrollDetail(msg tea.KeyPressMsg) tea.Cmd {
 	k := m.keys
+	step := max(1, m.width/4)
 	switch {
 	case key.Matches(msg, k.Up):
 		m.scroll--
@@ -271,9 +230,9 @@ func (m *Model) scrollDetail(msg tea.KeyPressMsg) tea.Cmd {
 		if m.pan == 0 {
 			return m.focus(paneSchema)
 		}
-		m.pan -= max(1, m.width/4)
+		m.pan -= step
 	case key.Matches(msg, k.Right):
-		m.pan += max(1, m.width/4)
+		m.pan += step
 	case key.Matches(msg, k.Enter, k.Space):
 		return m.focus(paneSchema)
 	case msg.Code == tea.KeyPgUp:
@@ -293,10 +252,7 @@ func (m *Model) detailView(width, height int) []string {
 	case m.focused == paneSources:
 		d.source(m)
 	case m.preview != nil:
-		if m.preview.lines == nil {
-			m.preview.lines = previewLines(pr, m.preview)
-		}
-		d.lines = m.preview.lines
+		return m.previewView(width, height)
 	case m.namesErr != nil:
 		d.problem(m.namesErr)
 	case m.tableErr != nil:
@@ -321,8 +277,7 @@ func (m *Model) detailView(width, height int) []string {
 	return m.viewport(d.lines, width, height)
 }
 
-// viewport keeps the column headers in sight while scrolling through
-// records. Rows that would run off the screen end with an ellipsis.
+// viewport scrolls the metadata pane and marks clipped lines.
 func (m *Model) viewport(lines []string, width, height int) []string {
 	pr := m.cfg.Pr
 	widest := 0
@@ -336,11 +291,6 @@ func (m *Model) viewport(lines []string, width, height int) []string {
 			s = ansi.TruncateLeft(s, m.pan, "")
 		}
 		out = append(out, ansi.Truncate(strings.TrimRight(s, " "), width, "…"))
-	}
-	if m.preview != nil && len(lines) > 1 && height >= 3 {
-		write(lines[0])
-		lines = lines[1:]
-		height--
 	}
 	top := 0
 	if m.scroll > 0 && len(lines) > height && height >= 3 {

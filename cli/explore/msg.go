@@ -54,8 +54,8 @@ type previewMetaLoadedMsg struct {
 	recMeta   record.Meta
 }
 
-// previewRowsAppendedMsg carries a batch of preview rows from the
-// custom RecordWriter to the detail pane.
+// previewRowsAppendedMsg carries a batch of preview rows or a final
+// completion message from runPreview.
 type previewRowsAppendedMsg struct {
 	handle    string
 	tableName string
