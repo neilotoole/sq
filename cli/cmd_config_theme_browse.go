@@ -218,7 +218,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 			if err != nil {
 				return "", "", err
 			}
-			return ownThemeName, tildePath(home, path), nil
+			return ownThemeName, path, nil
 		}
 	}
 
@@ -326,12 +326,14 @@ func ownThemeBase(loader *theme.Loader, inUse string) (string, []theme.Backgroun
 // your own most likely changes that one. It changes the header in a section
 // for each of modes: both, so that the theme has separate dark and light
 // colors, or for a theme with one mode only, that mode, so that the new
-// theme keeps it. (A section for one mode only, on a theme with both,
-// would pin the new theme to that mode.) Every built-in theme's header is
-// blue, so the header is a change whichever theme it extends: yellow in
-// dark mode, and in light mode, where yellow reads poorly, the terminal's
-// own text color, underlined. Both are terminal colors, as on the rest of
-// the page.
+// theme keeps it. (A section for one mode only, extending default, would
+// pin the new theme to that mode, since default's styles don't count toward
+// a theme's modes. Extending a theme with both modes, the new theme would
+// keep both, but a section for each is still the clearer example.) Every
+// built-in theme's header is blue, so the header is a change whichever
+// theme it extends: yellow in dark mode, and in light mode, where yellow
+// reads poorly, the terminal's own text color, underlined. Both are
+// terminal colors, as on the rest of the page.
 func ownThemeExample(extends string, modes []theme.Background) string {
 	description := "Yellow headers in dark mode."
 	if len(modes) == 1 && modes[0] == theme.Light {

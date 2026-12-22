@@ -108,7 +108,7 @@ type Config struct {
 
 	// Create, if non-nil, creates a user theme, for the c key while
 	// NoUserThemes is highlighted. It returns the new theme's name, and its
-	// file's path as shown to the user, for the notice. The browser then
+	// file's path, whose base name the notice shows. The browser then
 	// reloads the themes, which needs Reload, and highlights the new theme.
 	Create func() (name, path string, err error)
 
@@ -169,8 +169,9 @@ type model struct {
 	// previews caches Preview's result for each item, for previewWidth.
 	previews map[int]string
 	chosen   string
-	// notice, if set, replaces the status in the help line until the next
-	// key: the result of a reload.
+	// notice, if set, is the result of a reload, create or edit, shown until
+	// the next key: in the row above the help line, or in a window too
+	// short for that row, in the help line instead of the status.
 	notice string
 	keys   keyMap
 	cfg    Config
@@ -216,23 +217,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 	case editedMsg:
-		// The editor exited: read the themes again, staying on the theme,
-		// and say which file was read, and if it's broken now.
-		if !m.reload(msg.name) {
-			break
-		}
-		switch {
-		case msg.err != nil:
-			m.notice = m.failed("edit theme: " + msg.err.Error())
-		case m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].Unusable != "":
-			m.notice = m.warned(m.hint("Reloaded ") + m.file(msg.file) + m.hint(": it's broken."))
-		case !m.cfg.Items[m.cursor].Active:
-			// The theme isn't in use yet: say how to use it.
-			m.notice = m.done(m.hint("Reloaded ") + m.file(msg.file) + m.hint(": press ") + m.key("enter") +
-				m.hint(" to use it."))
-		default:
-			m.notice = m.done(m.hint("Reloaded ") + m.file(msg.file) + m.hint("."))
-		}
+		m.edited(msg)
 	case tea.KeyPressMsg:
 		m.notice = ""
 		n := len(m.cfg.Items)
@@ -281,6 +266,44 @@ func (m *model) withPlaceholder(items []Item) []Item {
 	ph := m.cfg.NoUserThemes
 	ph.User, ph.placeholder, ph.Active = true, true, false
 	return append(slices.Clone(items), ph)
+}
+
+// edited handles the editor's exit: it reads the themes again, staying on
+// the theme edited, and says which file was read, and if the theme is
+// broken now. If the theme is gone, because the file was renamed for
+// example, the notice is the reload's, not one about whichever theme is
+// highlighted now.
+func (m *model) edited(msg editedMsg) {
+	if !m.reload(msg.name) {
+		return
+	}
+	if msg.err != nil {
+		m.notice = m.failed("edit theme: " + msg.err.Error())
+		return
+	}
+	if !m.highlighted(msg.name) {
+		return
+	}
+	reloaded := m.hint("Reloaded ") + m.file(msg.file)
+	switch {
+	case m.cfg.Items[m.cursor].Unusable != "":
+		m.notice = m.warned(reloaded + m.hint(": it's broken."))
+	case m.cfg.Items[m.cursor].Active:
+		m.notice = m.done(reloaded + m.hint("."))
+	case strings.TrimSuffix(msg.file, filepath.Ext(msg.file)) != msg.name:
+		// The file is another theme's, the one this theme extends, so name
+		// the theme that enter uses.
+		m.notice = m.done(reloaded + m.hint(": press ") + m.key("enter") + m.hint(" to use "+
+			stringz.Printable(msg.name)+"."))
+	default:
+		// The theme isn't in use yet: say how to use it.
+		m.notice = m.done(reloaded + m.hint(": press ") + m.key("enter") + m.hint(" to use it."))
+	}
+}
+
+// highlighted returns true if the highlighted item is theme name.
+func (m *model) highlighted(name string) bool {
+	return m.cursor >= 0 && m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].Name == name
 }
 
 // editedMsg is sent when the editor started by the e key exits: name is
@@ -334,7 +357,9 @@ func (m *model) create() {
 		m.notice = m.failed("create theme: " + err.Error())
 		return
 	}
-	if !m.reload(name) {
+	if !m.reload(name) || !m.highlighted(name) {
+		// The notice is the reload's: an error, or if the new theme isn't
+		// there, what is.
 		return
 	}
 	// The new theme can be used as it is, or edited: the notice offers
@@ -396,7 +421,7 @@ func (m *model) hint(s string) string {
 }
 
 func (m *model) file(s string) string {
-	return Quiet(m.cfg.Pr, m.cfg.Pr.Location)(s)
+	return Quiet(m.cfg.Pr, m.cfg.Pr.Location)(stringz.Printable(s))
 }
 
 func (m *model) key(s string) string {
@@ -407,7 +432,9 @@ func (m *model) key(s string) string {
 }
 
 func (m *model) failed(text string) string {
-	return m.cfg.Pr.Error.Sprint("✗ " + text)
+	// An error can have a line break, from a file name for example, which
+	// would push the help line down a row.
+	return m.cfg.Pr.Error.Sprint("✗ " + stringz.Printable(text))
 }
 
 // reloadedNotice says what a reload found: how many themes of your own
@@ -454,14 +481,14 @@ const (
 	rightMargin = 2
 
 	// minNoticeGap is the fewest columns between the help line's keys and a
-	// reload's notice.
+	// notice, when the notice is in the help line.
 	minNoticeGap = 3
 )
 
 // content returns the screen content: a blank row, the headers, a blank
-// row, the list and the preview side by side, two blank rows, and the help
-// line. On a short screen the blank rows go first, and the content is never
-// taller than the screen.
+// row, the list and the preview side by side, two blank rows, the second
+// of them for a notice, and the help line. On a short screen the blank rows
+// go first, and the content is never taller than the screen.
 func (m *model) content() string {
 	if len(m.cfg.Items) == 0 {
 		return "No themes.\n"
@@ -843,8 +870,8 @@ func (m *model) helpLine(noticeAbove bool) string {
 			}
 			h := b.Help()
 			desc := h.Desc
-			if short {
-				desc = shortHelp[h.Key]
+			if s, ok := shortHelp[h.Key]; short && ok {
+				desc = s
 			}
 			kb.WriteString(h.Key)
 			if desc != "" {
@@ -853,8 +880,13 @@ func (m *model) helpLine(noticeAbove bool) string {
 		}
 		return kb.String()
 	}
+	// With a notice here, the short ones also leave it room.
 	line := keys(false)
-	if 1+ansi.StringWidth(line) > m.width-rightMargin {
+	need := 1 + ansi.StringWidth(line)
+	if m.notice != "" && !noticeAbove {
+		need += minNoticeGap + ansi.StringWidth(m.notice)
+	}
+	if need > m.width-rightMargin {
 		line = keys(true)
 	}
 	sb.WriteString(line)

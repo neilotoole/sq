@@ -59,6 +59,12 @@ func main() {
 			// While sq runs the user's editor, the editor has the terminal,
 			// and Ctrl-C is the editor's: it gets the interrupt too, and
 			// decides what to do, as with git. SIGTERM still stops sq.
+			//
+			// There's a narrow window: if Ctrl-C makes the editor quit, as
+			// it does "code --wait", and the editor has exited before this
+			// goroutine reads the signal, Running is false by then, and sq
+			// stops too. Editors that don't quit on Ctrl-C, such as vi and
+			// nano, aren't affected.
 			if sig == os.Interrupt && shelleditor.Running() {
 				continue
 			}

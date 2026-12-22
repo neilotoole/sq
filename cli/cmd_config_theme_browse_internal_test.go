@@ -546,10 +546,17 @@ func TestCreateOwnTheme(t *testing.T) {
 // for a theme with one mode only, that mode, so that the new theme keeps
 // it; and the default for a theme in use that's gone. A theme made from
 // the example has the coverage its base calls for: separate colors for a
-// theme with both modes (including the default), and one mode for nord.
+// theme with both modes (including the default), and one mode for nord,
+// and for sunny, a user theme with light mode only.
 func TestOwnThemeBase(t *testing.T) {
 	t.Parallel()
-	loader := theme.NewLoader(tu.TempDir(t))
+	const sunny = "light:\n  styles:\n    header: { fg: blue }\n"
+	themesDir := func() string {
+		dir := tu.TempDir(t)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "sunny.yml"), []byte(sunny), 0o600))
+		return dir
+	}
+	loader := theme.NewLoader(themesDir())
 	both := []theme.Background{theme.Dark, theme.Light}
 	for _, tc := range []struct {
 		inUse     string
@@ -560,13 +567,14 @@ func TestOwnThemeBase(t *testing.T) {
 		{"default", "default", both, theme.CoverageSeparate},
 		{"gruvbox", "gruvbox", both, theme.CoverageSeparate},
 		{"nord", "nord", []theme.Background{theme.Dark}, theme.CoverageDarkOnly},
+		{"sunny", "sunny", []theme.Background{theme.Light}, theme.CoverageLightOnly},
 		{"gone", "default", both, theme.CoverageSeparate},
 	} {
 		name, modes := ownThemeBase(loader, tc.inUse)
 		require.Equal(t, tc.wantName, name, tc.inUse)
 		require.Equal(t, tc.wantModes, modes, tc.inUse)
 
-		dir := tu.TempDir(t)
+		dir := themesDir()
 		_, err := createOwnTheme(dir, ownThemeExample(name, modes))
 		require.NoError(t, err)
 		th, err := theme.NewLoader(dir).Load("personal")
@@ -575,6 +583,10 @@ func TestOwnThemeBase(t *testing.T) {
 	}
 	require.Contains(t, ownThemeExample("default", both), "dark:\n  styles:\n")
 	require.Contains(t, ownThemeExample("default", both), "light:\n  styles:\n")
+	light := ownThemeExample("sunny", []theme.Background{theme.Light})
+	require.Contains(t, light, "description: Bold underlined headers.\n")
+	require.Contains(t, light, "light:\n  styles:\n")
+	require.NotContains(t, light, "dark:")
 }
 
 // TestNoUserThemes_noCreate checks the pane when there's no themes dir to
