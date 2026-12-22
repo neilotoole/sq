@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/driver/driver-ls.schema.json",
+  "$id": "https://sq.io/jsonschema/rev2/cmd/driver/driver-ls.schema.json",
   "title": "sq driver ls --json",
   "description": "Drivers available to sq.",
   "examples": [
