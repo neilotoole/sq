@@ -1068,14 +1068,20 @@ func (c *cacheClearer) clearDir(ctx context.Context, dir string) error {
 	return errs
 }
 
+// defaultSweepTimeout is the time budget of doCacheSweep, which runs as sq
+// exits: the sweep is best-effort, and mustn't hold up the exit. Taking the
+// config lock counts against the budget; if it runs out first, the sweep is
+// skipped.
+const defaultSweepTimeout = 500 * time.Millisecond
+
 // doCacheSweep sweeps the cache dir, making a best-effort attempt
 // to remove any empty directories. Note that this operation is
-// distinct from Files.CacheClearAll.
+// distinct from Files.CacheClearAll. It runs within fs.sweepTimeout.
 //
 // REVISIT: This doesn't really do as much as desired. It should
 // also be able to detect orphaned src cache dirs and delete those.
 func (fs *Files) doCacheSweep() {
-	ctx, cancelFn := context.WithTimeout(context.Background(), time.Millisecond*500)
+	ctx, cancelFn := context.WithTimeout(context.Background(), fs.sweepTimeout)
 	defer cancelFn()
 
 	log := fs.log.With(lga.Dir, fs.cacheDir)

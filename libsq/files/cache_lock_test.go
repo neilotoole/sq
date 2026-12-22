@@ -98,7 +98,7 @@ func TestFiles_downloadLock_heldUntilDownloadCompletes(t *testing.T) {
 func TestFiles_downloadLock_releasedOnClose(t *testing.T) {
 	srvr, _ := newBlockingCSVServer(t, "a,b,c\n", "1,2,3\n")
 
-	ctx, fs := newTestFiles(t)
+	ctx, fs := newSweepingTestFiles(t)
 	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
 	lockPath := downloadLockPath(t, fs, src)
 
@@ -623,7 +623,7 @@ func TestFiles_CacheLockAcquireIngest(t *testing.T) {
 // private cache dirs that no process holds the lock of, as left by a killed
 // process, and leaves the others alone.
 func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
-	ctx, fs := newTestFiles(t)
+	ctx, fs := newSweepingTestFiles(t)
 	priv := filepath.Join(fs.CacheDir(), "private")
 
 	staleDir := filepath.Join(priv, "stale")
@@ -663,7 +663,7 @@ func TestFiles_Close_sweepsPrivateDirs(t *testing.T) {
 func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 	for _, topFile := range []bool{false, true} {
 		t.Run(tu.Name("top_file", topFile), func(t *testing.T) {
-			_, fs := newTestFiles(t)
+			_, fs := newSweepingTestFiles(t)
 			sources := filepath.Join(fs.CacheDir(), "sources")
 			// The dir of the grp group, as left by "sq cache clear @grp/data".
 			emptyDir := filepath.Join(sources, "grp")
@@ -679,6 +679,60 @@ func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 			require.False(t, ioz.DirExists(emptyDir), "the empty dir is pruned")
 			require.True(t, ioz.FileAccessible(leafDB), "a leaf with a cache DB is left alone")
 			require.Equal(t, topFile, ioz.FileAccessible(topFilePath))
+		})
+	}
+}
+
+// sweepTestTimeout is the cache sweep budget for tests that assert the
+// sweep's effects. On a slow machine, taking the config lock alone can
+// outlast the default budget, which skips the sweep. See #2126.
+const sweepTestTimeout = time.Minute
+
+// newSweepingTestFiles is newTestFiles, with a cache sweep budget long enough
+// that Close always sweeps the cache dir.
+func newSweepingTestFiles(t *testing.T) (context.Context, *files.Files) {
+	t.Helper()
+	ctx, fs := newTestFiles(t)
+	files.SetSweepTimeout(fs, sweepTestTimeout)
+	return ctx, fs
+}
+
+// TestFiles_Close_sweepTimeout verifies that the cache sweep that Close runs
+// is skipped when taking the config lock outlasts the sweep's time budget,
+// and runs when the budget is long enough. Tests that assert the sweep's
+// effects use newSweepingTestFiles, which sets a long budget. See #2126.
+func TestFiles_Close_sweepTimeout(t *testing.T) {
+	const lockDelay = 200 * time.Millisecond
+
+	testCases := []struct {
+		name       string
+		budget     time.Duration
+		wantPruned bool
+	}{
+		{name: "short", budget: lockDelay / 4, wantPruned: false},
+		{name: "long", budget: sweepTestTimeout, wantPruned: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := lg.NewContext(context.Background(), lgt.New(t))
+			slowLock := func(ctx context.Context) (func(), error) {
+				select {
+				case <-time.After(lockDelay):
+					return func() {}, nil
+				case <-ctx.Done():
+					return nil, context.Cause(ctx)
+				}
+			}
+			fs, err := files.New(ctx, nil, slowLock, tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+			require.NoError(t, err)
+			files.SetSweepTimeout(fs, tc.budget)
+
+			emptyDir := filepath.Join(fs.CacheDir(), "sources", "grp")
+			require.NoError(t, os.MkdirAll(emptyDir, 0o700))
+
+			require.NoError(t, fs.Close())
+			require.Equal(t, !tc.wantPruned, ioz.DirExists(emptyDir))
 		})
 	}
 }
