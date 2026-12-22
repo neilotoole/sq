@@ -23,7 +23,8 @@ import (
 )
 
 // DetectJSONA returns a files.TypeDetectFunc for TypeJSONA.
-// Each line of input must be a valid JSON array.
+// Each line of input must be a valid JSON array. A single array of
+// objects is reserved for JSON unless the caller explicitly selects JSONA.
 func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 	return func(ctx context.Context, newRdrFn files.NewReaderFunc) (detected drivertype.Type,
 		score float32, err error,
@@ -89,14 +90,11 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 			return drivertype.None, 0, errz.Wrap(err, "jsona")
 		}
 
-		if singleObjectArray {
-			return drivertype.JSONA, 0.9, nil
-		}
-		if validLines > 0 {
-			return drivertype.JSONA, 1.0, nil
+		if validLines == 0 || singleObjectArray {
+			return drivertype.None, 0, nil
 		}
 
-		return drivertype.None, 0, nil
+		return drivertype.JSONA, 1.0, nil
 	}
 }
 

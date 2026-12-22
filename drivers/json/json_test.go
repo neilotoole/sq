@@ -83,6 +83,24 @@ func TestDetectJSONA_SingleSample(t *testing.T) {
 	}
 }
 
+// A single array of objects belongs to JSON even when its detector rejects
+// a number. Falling back to JSONA would turn rows into columns.
+func TestDetectJSONA_SingleObjectArray(t *testing.T) {
+	t.Parallel()
+
+	for _, input := range []string{`[{"a":1},{"a":2}]`, `[{"a":1},{"a":1e400}]`} {
+		open := func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(input)), nil
+		}
+		for _, size := range []int{1, driver.OptIngestSampleSize.Get(nil)} {
+			typ, score, err := json.DetectJSONA(size)(t.Context(), open)
+			require.NoError(t, err)
+			require.Equal(t, drivertype.None, typ, "input %s, sample size %d", input, size)
+			require.Zero(t, score)
+		}
+	}
+}
+
 func TestDriverDetectorFuncs(t *testing.T) {
 	const sampleSize = 1000
 
