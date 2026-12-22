@@ -18,6 +18,7 @@ import (
 
 // Export for testing.
 var (
+	GetSourceMetadata     = getSourceMetadata
 	GetTableColumnNames   = getTableColumnNames
 	IsErrRelationNotExist = isErrRelationNotExist
 	StableReadSetting     = stableReadSetting

@@ -113,8 +113,38 @@ sq --insert @pg.actor_copy '@sakila.actor'                   # write rows to a t
 To write into a new local database, add an empty SQLite file first:
 `sq add --driver=sqlite3 ./out.db --handle @out`, then `--insert @out.tbl`.
 
-For programmatic use, prefer `-j` and `--error.format json`; errors then go to
-stderr as `{"error": "..."}`.
+## JSON output and schemas
+
+For programmatic use, prefer `-j`, and put `--error.format json` right after `sq`:
+`sq --error.format json inspect @h`. A failing command exits non-zero and writes an object with an
+`error` field to stderr. A flag error before `--error.format json` is still plain text, so check the
+exit status before you parse stderr. If `FORCE_COLOR` is set, add `-M` to keep color codes out of
+the JSON.
+
+Query results with `-j` are an array of row objects keyed by column name. `--insert` and
+statements run with `sq sql` print an object with `target` and `rows_affected` instead.
+
+From v0.57.0 (see `sq version`), the JSON output of these commands has a JSON Schema: `inspect`,
+`ls`, `src`, `add`, `mv`, `rm`, `group`, `driver ls`, `version`, `cache location`, `cache stat`,
+`config location` and `help`. Queries and `sq sql` have none. Put `--jsonschema` after the full
+command, in place of `-j`, to print the schema without running the command. It reads no config and
+makes no connection, and the source doesn't have to exist, so you can learn the shape of the output
+before you write a `jq` filter:
+
+```shell
+sq inspect @sakila.actor --jsonschema | jq '.examples[0]'  # sample output
+sq inspect @sakila.actor --jsonschema | jq '.required'     # ["columns","name","row_count"]
+sq inspect @sakila --overview --jsonschema                 # arguments and flags pick the schema
+sq help inspect --json | jq '.commands.inspect.modes'      # each schema and what selects it
+sq jsonschema error                                        # schema for --error.format json
+```
+
+`required` lists the fields that are always present in the object it describes; other fields can
+be absent. Array items and nested objects are described under `$defs`, each with its own
+`required`. `sq src -j` prints `null` when no source is active. `sq help <command> --json`
+describes a command's arguments, flags and examples; name the command, because `sq help --json`
+alone is about 500 KB. An older `sq` rejects `--jsonschema` and `help --json` as unknown flags;
+use `sq <command> --help` instead. See [JSON Schema](https://sq.io/docs/jsonschema/).
 
 ## Piping data in
 
@@ -122,8 +152,9 @@ stderr as `{"error": "..."}`.
 SQLite or DuckDB file).
 Detection fails on a CSV or TSV with only one or two columns, and can pick CSV for a TSV whose
 values contain commas; name the driver with `--ingest.driver`. `sq` detects a header row only when
-the first row's value types differ from the rows below (UUIDs count as text), so for a CSV or TSV,
-add `--ingest.header` when the file has a header row and every column is text:
+a first-row value is a different type from the values below and doesn't fit them (UUIDs count as
+text), so for a CSV or TSV, add `--ingest.header` when the file has a header row whose values fit
+the columns below, such as when every column is text:
 
 ```shell
 cat people.csv | sq --ingest.driver=csv --ingest.header '.data | .name, .email'

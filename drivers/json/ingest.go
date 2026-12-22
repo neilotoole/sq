@@ -18,7 +18,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -127,26 +126,6 @@ var (
 	_ ingestFunc = ingestJSONL
 )
 
-// getRecMeta returns record.Meta to use with RecordWriter.Open.
-func getRecMeta(ctx context.Context, grip driver.Grip, tblDef *schema.Table) (record.Meta, error) {
-	db, err := grip.DB(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	colTypes, err := grip.SQLDriver().TableColumnTypes(ctx, db, tblDef.Name, tblDef.ColNames())
-	if err != nil {
-		return nil, err
-	}
-
-	destMeta, _, err := grip.SQLDriver().RecordMeta(ctx, colTypes, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return destMeta, nil
-}
-
 const (
 	leftBrace    = stdj.Delim('{')
 	rightBrace   = stdj.Delim('}')
@@ -249,22 +228,10 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 				}
 
 				colName := p.calcColName(e, field)
-				if curCol := p.curSchemaCol(colName); curCol != nil {
-					// The column already holds values, which are not
-					// inserted again: see kind.WidenKind.
-					if wk := kind.WidenKind(curCol.Kind, k); wk != k {
-						k, mungeFn = wk, nil
-					}
-				}
-
-				if k == kind.Null {
-					k = kind.Text
-				}
-
 				colDef := &schema.Column{
 					Name:  colName,
 					Table: tblDef,
-					Kind:  k,
+					Kind:  kind.IngestKind(k),
 				}
 
 				colDefs = append(colDefs, colDef)
@@ -423,7 +390,7 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 }
 
 // fieldValAllowed samples val with detector, and returns true if the column
-// col keeps its kind (see kind.WidenKind). A Text column is sampled too: it may
+// col keeps its kind. A Text column is sampled too, since it may
 // have been created from a sample of only nulls, which decides nothing.
 //
 // When col keeps its kind and matches detector's detected kind, col's entry in
@@ -441,7 +408,7 @@ func (p *processor) fieldValAllowed(detector *kind.Detector, col *schema.Column,
 		return false
 	}
 
-	if kind.WidenKind(col.Kind, k) != col.Kind {
+	if kind.IngestKind(k) != col.Kind {
 		return false
 	}
 
@@ -519,25 +486,6 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	p.unwrittenObjVals = p.unwrittenObjVals[:0]
 
 	return insertions, nil
-}
-
-// curSchemaCol returns the column named colName of the current schema's
-// table, or nil if there is no current schema or no such column.
-func (p *processor) curSchemaCol(colName string) *schema.Column {
-	if p.curSchema == nil {
-		return nil
-	}
-
-	tbl := p.curSchema.getTable(source.MonotableName)
-	if tbl == nil {
-		return nil
-	}
-
-	col, err := tbl.FindCol(colName)
-	if err != nil {
-		return nil
-	}
-	return col
 }
 
 // flushSchemaFlat builds the schema from the objects proc has processed,
@@ -776,24 +724,21 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	tblName := newTbl.Name
 
 	var createCols []*schema.Column
-	var wantAlterColNames []string
-	var fromColKinds, wantAlterColKinds []kind.Kind
+	var changes []driver.IngestColChange
 
 	for _, newCol := range newTbl.Cols {
 		oldCol, err := oldTbl.FindCol(newCol.Name)
 		if err != nil {
 			createCols = append(createCols, newCol)
 		} else if newCol.Kind != oldCol.Kind {
-			wantAlterColNames = append(wantAlterColNames, newCol.Name)
-			fromColKinds = append(fromColKinds, oldCol.Kind)
-			wantAlterColKinds = append(wantAlterColKinds, newCol.Kind)
+			changes = append(changes, driver.IngestColChange{
+				Name: newCol.Name, From: oldCol.Kind, To: newCol.Kind,
+			})
 		}
 	}
 
-	if len(wantAlterColNames) > 0 {
-		err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, wantAlterColNames, fromColKinds,
-			wantAlterColKinds)
-		if err != nil {
+	if len(changes) > 0 {
+		if err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, changes, false); err != nil {
 			return err
 		}
 	}

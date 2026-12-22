@@ -287,7 +287,7 @@ make fmt        # format everything (markdown included) via dprint
 make fmt-check  # verify formatting (read-only)
 ```
 
-This covers all markdown in the repo (root docs, `skills/`, and `site/`) under
+This covers all markdown in the repo (root docs, `plugins/`, and `site/`) under
 the single root [`dprint.json`](./dprint.json). There is no separate markdown
 linter or per-directory config anymore.
 
@@ -357,9 +357,9 @@ driver split.
 **Adding a new driver type:** you must complete the
 [driver ship checklist](./docs/DRIVERS.md#driver-ship-checklist) in the same
 PR, including [`site/content/en/docs/drivers/`](site/content/en/docs/drivers/)
-and [`skills/sq/`](skills/sq/SKILL.md) (`SKILL.md` driver table plus
+and [`plugins/sq/skills/sq/`](plugins/sq/skills/sq/SKILL.md) (`SKILL.md` driver table plus
 `references/{driver}.md`). Do not mark driver work done until those files are
-updated; copy an existing `skills/sq/references/*.md` as a template.
+updated; copy an existing `plugins/sq/skills/sq/references/*.md` as a template.
 
 For a visual map of the driver interfaces (`driver.Driver`,
 `driver.SQLDriver`, `driver.Grip`, `driver.Registry`) and how they relate to
@@ -370,17 +370,23 @@ the rest of the system, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 This repo ships [Agent Skills](https://agentskills.io/specification) for
 **maintainer** workflows. They live under [`.agents/skills/`](.agents/skills/).
 
-| Location                             | Audience                                                          |
-| ------------------------------------ | ----------------------------------------------------------------- |
-| [`.agents/skills/`](.agents/skills/) | Contributors (Dependabot triage, etc.)                            |
-| [`skills/sq/`](skills/sq/SKILL.md)   | End users of the `sq` CLI (distribution; not repo auto-discovery) |
+| Location                                                 | Audience                                                          |
+| -------------------------------------------------------- | ----------------------------------------------------------------- |
+| [`.agents/skills/`](.agents/skills/)                     | Contributors (Dependabot triage, etc.)                            |
+| [`plugins/sq/skills/sq/`](plugins/sq/skills/sq/SKILL.md) | End users of the `sq` CLI (distribution; not repo auto-discovery) |
 
 Adding a new driver type also requires updating
-[`skills/sq/`](skills/sq/SKILL.md); see [Drivers](#drivers) and the
+[`plugins/sq/skills/sq/`](plugins/sq/skills/sq/SKILL.md); see [Drivers](#drivers) and the
 [driver ship checklist](./docs/DRIVERS.md#driver-ship-checklist).
 
-When you change anything under `skills/sq/`, bump `version` in both
-[`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) and
+The skill lives inside the `sq` plugin directory, [`plugins/sq/`](plugins/sq/), which
+the root [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) names as
+the plugin source. Claude Code and Codex copy only that directory when they install
+the plugin. Codex looks for the skill in `skills/<name>/` inside the plugin and doesn't
+follow symlinks, so keep the files there.
+
+When you change anything under `plugins/sq/`, bump `version` in both
+[`plugins/sq/.claude-plugin/plugin.json`](plugins/sq/.claude-plugin/plugin.json) and
 [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json). Claude Code
 updates an installed plugin only when its version changes, so without a bump, users
 keep the old skill.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
@@ -70,6 +71,10 @@ type Dialect struct {
 	// the dialect supports. Not all drivers support each join type. For
 	// example, MySQL doesn't support jointype.FullOuter.
 	Joins []jointype.Type
+
+	// TextKinds lists kinds in addition to kind.Text that store empty
+	// strings as text during inserts and ingest column changes.
+	TextKinds []kind.Kind
 
 	// StableRead describes how to read all of a table's rows in an order that
 	// repeats from one read to the next. The zero value means that the table
