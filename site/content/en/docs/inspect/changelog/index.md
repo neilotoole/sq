@@ -16,13 +16,14 @@ to. Each entry shows how values changed and how to adjust your filters. The
 
 ## v0.58.0 {#v0-58-0}
 
-Upgrading from `v0.57.0` · [Previous schemas (rev1)](https://sq.io/jsonschema/rev1/schemacatalog.json)
-· [Current schemas (rev2)](https://sq.io/jsonschema/rev2/schemacatalog.json)
+Upgrading from `v0.57.0`
+· [Previous JSON Schemas (rev1)](https://sq.io/jsonschema/rev1/schemacatalog.json)
+· [Current JSON Schemas (rev2)](https://sq.io/jsonschema/rev2/schemacatalog.json)
 
 Check filters that match exact type names, index columns by position or read SQL defaults.
 On MySQL and MariaDB, check queries that use `TINYINT(1)` as an integer, too.
-The [schema comparison](#v0-58-0-schemas) lists changes to the JSON structure.
-A string can change even when its schema stays the same.
+The [JSON Schema comparison](#v0-58-0-schemas) lists changes to the JSON structure.
+A string's value can change even when its JSON Schema stays the same.
 
 The examples below show selected fields from the same tables in both versions. For
 [table output](/docs/inspect/table), read `.columns[]`. For [source output](/docs/inspect/source),
@@ -120,7 +121,7 @@ reports the underlying integer separately.
 ```
 
 Use `type_schema` and `base_type` to distinguish types with the same name in different
-schemas. For Postgres domains and SQL Server aliases, use
+database schemas. For Postgres domains and SQL Server aliases, use
 `(.underlying_type // .).base_type` to match the built-in type across both ordinary and
 user-defined columns. Read its parameters from the same object.
 
@@ -268,7 +269,7 @@ name it explicitly, as in `sq inspect @sales.data`. This leaves the pipe unread.
 
 ### JSON Schema comparison {#v0-58-0-schemas}
 
-The **Before** and **After** links open the schema for that output in each revision.
+The **Before** and **After** links open the JSON Schema for that output in each revision.
 
 {{< readfile file="v0.58.0.diff.md" required="true" >}}
 
