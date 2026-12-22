@@ -112,7 +112,7 @@ func verboseOptJSON(vo commonw.VerboseOpt) commonw.VerboseOpt {
 
 // Opt implements output.ConfigWriter.
 func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
-	if o.Values == nil || opt == nil {
+	if opt == nil {
 		return nil
 	}
 
@@ -126,10 +126,6 @@ func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
 
 // Options implements output.ConfigWriter.
 func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) error {
-	if len(o.Values) == 0 && !w.pr.Verbose {
-		return nil
-	}
-
 	if !w.pr.Verbose {
 		return writeJSON(w.out, w.pr, configValueJSON(map[string]any(o.Values)))
 	}

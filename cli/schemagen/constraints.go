@@ -1,4 +1,4 @@
-package outputschema
+package schemagen
 
 import (
 	"encoding"
@@ -17,12 +17,16 @@ import (
 // A Constraint describes a rule the Go type alone cannot express.
 // Keep the rules as data so repeated uses of a model can be compared.
 type Constraint struct {
-	property      string
-	minimum       json.Number
 	minItems      *uint64
 	minProperties *uint64
+	property      string
+	minimum       json.Number
+	pattern       string
 	oneOfRequired []string
 	enum          []any
+	uniqueItems   bool
+	required      bool
+	omitted       bool
 }
 
 // WithConstraints sets the model's explicit validation rules.
@@ -51,13 +55,38 @@ func OneOfRequired(properties ...string) Constraint {
 	return Constraint{oneOfRequired: properties}
 }
 
+// Required makes a property mandatory even when its Go field has omitempty.
+func Required(property string) Constraint {
+	return Constraint{property: property, required: true}
+}
+
+// Omitted removes a string property that this response never emits.
+func Omitted(property string) Constraint {
+	return Constraint{property: property, omitted: true}
+}
+
 // StringEnum restricts a property to the JSON strings emitted by values.
 // This also covers Go values with custom JSON encodings.
+// An empty property name applies the enum to a string model itself.
 func StringEnum[T any](property string, values ...T) Constraint {
 	c := Constraint{property: property, enum: make([]any, len(values))}
 	for i, v := range values {
 		c.enum[i] = v
 	}
+	return c
+}
+
+// StringEnumOrPattern accepts strings from values or matching pattern.
+func StringEnumOrPattern(property, pattern string, values ...string) Constraint {
+	c := StringEnum(property, values...)
+	c.pattern = pattern
+	return c
+}
+
+// UniqueStringItems restricts an array to distinct strings from values.
+func UniqueStringItems(property string, values ...string) Constraint {
+	c := StringEnum(property, values...)
+	c.uniqueItems = true
 	return c
 }
 
@@ -91,36 +120,66 @@ func (m Model) constrain(s *jsonschema.Schema) error {
 			}
 			continue
 		}
-		if s.Properties == nil {
-			return errz.Errorf("expected object for constraints on %s", m.typ)
-		}
-		p, ok := s.Properties.Get(rule.property)
-		if !ok {
-			return errz.Errorf("unknown constraint property %q on %s", rule.property, m.typ)
+		p := s
+		if rule.property != "" {
+			if s.Properties == nil {
+				return errz.Errorf("expected object for constraints on %s", m.typ)
+			}
+			var ok bool
+			if p, ok = s.Properties.Get(rule.property); !ok {
+				return errz.Errorf("unknown constraint property %q on %s", rule.property, m.typ)
+			}
 		}
 		switch {
+		case rule.required && rule.property != "":
+			if !slices.Contains(s.Required, rule.property) {
+				s.Required = append(s.Required, rule.property)
+			}
+		case rule.omitted && rule.property != "" && p.Ref == "" && p.Type == "string":
+			s.Properties.Delete(rule.property)
+			s.Required = slices.DeleteFunc(s.Required, func(key string) bool { return key == rule.property })
 		case rule.minimum != "" && (p.Type == "integer" || p.Type == "number"):
 			p.Minimum = rule.minimum
 		case rule.minItems != nil && p.Type == "array":
 			p.MinItems = rule.minItems
 		case len(rule.enum) > 0:
-			p.Type = "string"
-			p.Enum = make([]any, len(rule.enum))
-			for i, value := range rule.enum {
-				b, err := json.Marshal(value)
-				if err != nil {
-					return errz.Wrapf(err, "encode enum value for %s.%s", m.typ, rule.property)
-				}
-				if len(b) == 0 || b[0] != '"' {
-					return errz.Errorf("expected a JSON string in enum for %s.%s", m.typ, rule.property)
-				}
-				p.Enum[i] = json.RawMessage(b)
+			if err := m.constrainEnum(p, rule); err != nil {
+				return err
 			}
 		default:
 			return errz.Errorf("invalid constraint on %s.%s (%s)", m.typ, rule.property, p.Type)
 		}
 	}
 	constrainOmittedFields(m.typ, s)
+	return nil
+}
+
+func (m Model) constrainEnum(p *jsonschema.Schema, rule Constraint) error {
+	values := make([]any, len(rule.enum))
+	for i, value := range rule.enum {
+		b, err := json.Marshal(value)
+		if err != nil {
+			return errz.Wrapf(err, "encode enum value for %s.%s", m.typ, rule.property)
+		}
+		if len(b) == 0 || b[0] != '"' {
+			return errz.Errorf("expected a JSON string in enum for %s.%s", m.typ, rule.property)
+		}
+		values[i] = json.RawMessage(b)
+	}
+	switch {
+	case rule.uniqueItems:
+		if p.Type != "array" || p.Items == nil || p.Items.Type != "string" {
+			return errz.Errorf("expected a string array for %s.%s", m.typ, rule.property)
+		}
+		p.UniqueItems = true
+		p.Items.Enum = values
+	case rule.pattern != "":
+		p.Type = "string"
+		p.AnyOf = []*jsonschema.Schema{{Type: "string", Enum: values}, {Type: "string", Pattern: rule.pattern}}
+	default:
+		p.Type = "string"
+		p.Enum = values
+	}
 	return nil
 }
 

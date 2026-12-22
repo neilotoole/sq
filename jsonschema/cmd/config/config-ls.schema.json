@@ -1,0 +1,618 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/dev/cmd/config/config-ls.schema.json",
+  "title": "sq config ls --json",
+  "description": "Configured values, or details including defaults and unset options in verbose output.",
+  "examples": [
+    {
+      "conn.max-idle-time": "30s",
+      "conn.max-open": 0,
+      "format": "json"
+    },
+    {},
+    {
+      "conn.max-open": {
+        "key": "conn.max-open",
+        "usage": "Max open connections to DB",
+        "type": "int",
+        "is_set": true,
+        "default_value": 0,
+        "value": 0,
+        "source": "source",
+        "help": "Maximum number of open connections to the database.\n\nA value of zero indicates no limit."
+      }
+    }
+  ],
+  "type": "object",
+  "anyOf": [
+    {
+      "description": "Explicitly configured values, including applicable inherited values for a source.",
+      "type": "object",
+      "properties": {
+        "cache.lock.timeout": {
+          "description": "Wait timeout to acquire cache lock",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "compact": {
+          "description": "Compact instead of pretty-printed output",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "config.lock.timeout": {
+          "description": "Wait timeout to acquire config lock",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conn.max-idle": {
+          "description": "Max connections in idle connection pool",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "conn.max-idle-time": {
+          "description": "Max connection idle time",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conn.max-lifetime": {
+          "description": "Max connection lifetime",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "conn.max-open": {
+          "description": "Max open connections to DB",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "conn.open-timeout": {
+          "description": "Connection open timeout",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "debug.pprof": {
+          "description": "pprof profiling mode",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "debug.progress.force": {
+          "description": "DEBUG: Always render progress bars",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "debug.progress.sleep": {
+          "description": "DEBUG: Sleep during operations to facilitate testing progress bars",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "debug.stats.frequency": {
+          "description": "Memory usage sampling interval.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diff.data.format": {
+          "description": "Output format (json, csv…) when comparing data",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diff.lines": {
+          "description": "Generate diffs with <n> lines of context",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "diff.max-hunk-size": {
+          "description": "Maximum size of individual diff hunks",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "diff.stop": {
+          "description": "Stop after <n> differences",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "download.cache": {
+          "description": "Cache downloads",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "download.refresh.ok-on-err": {
+          "description": "Continue with stale download if refresh fails",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "driver.csv.delim": {
+          "description": "Delimiter for ingest CSV data",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "driver.csv.empty-as-null": {
+          "description": "Treat ingest empty CSV fields as NULL",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "driver.databricks.ansi-mode": {
+          "description": "Set the Databricks ansi_mode session setting",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "driver.mysql.tinyint1-as": {
+          "description": "How a signed TINYINT(1) column is read (bool or int)",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error.format": {
+          "description": "Error output format",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error.format.text.verbose": {
+          "description": "Show full multi-line text error reporting",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "error.stack": {
+          "description": "Print error stack trace to stderr",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "format": {
+          "description": "Specify output format",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.date": {
+          "description": "Date format: constant such as DateOnly or a strftime format",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.date.number": {
+          "description": "Render numeric date value as number instead of string",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "format.datetime": {
+          "description": "Timestamp format: constant such as RFC3339 or a strftime format",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.datetime.number": {
+          "description": "Render numeric datetime value as number instead of string",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "format.decimal": {
+          "description": "Render decimal as string or number (JSON, YAML)",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.excel.date": {
+          "description": "Date format string for Excel date-only values",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.excel.datetime": {
+          "description": "Timestamp format string for Excel datetime values",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.excel.time": {
+          "description": "Time format string for Excel time-only values",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.html.embed-assets": {
+          "description": "Embed assets (Mermaid.js) in HTML output for offline use",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "format.time": {
+          "description": "Time format: constant such as TimeOnly or a strftime format",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.time.number": {
+          "description": "Render numeric time value as number instead of string",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "header": {
+          "description": "Print header row",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "http.request.timeout": {
+          "description": "HTTP/S request initial response timeout duration",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "http.response.timeout": {
+          "description": "HTTP/S request completion timeout duration",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "https.insecure-skip-verify": {
+          "description": "Skip HTTPS TLS verification",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ingest.cache": {
+          "description": "Cache ingest data",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ingest.column.rename": {
+          "description": "Template to rename ingest columns",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ingest.header": {
+          "description": "Ingest data has a header row",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ingest.sample-size": {
+          "description": "Initial sample size for document ingest",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "log": {
+          "description": "Enable logging",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "log.file": {
+          "description": "Log file path",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "log.format": {
+          "description": "Log output format (text or json)",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "log.level": {
+          "description": "Log level, one of: DEBUG, INFO, WARN, ERROR",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "monochrome": {
+          "description": "Don't print color output",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "ping.timeout": {
+          "description": "ping command timeout duration",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "progress": {
+          "description": "Show progress bar",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "progress.delay": {
+          "description": "Progress bar render delay",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "progress.max-bars": {
+          "description": "Max concurrent progress bars shown in terminal",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "result.column.rename": {
+          "description": "Template to rename result columns",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retry.max-interval": {
+          "description": "Max interval between retries",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secrets.reveal": {
+          "description": "Show secret values in output",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "secrets.store": {
+          "description": "Default secret storage for sq add",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "shell-completion.group-filter": {
+          "description": "Shell completion initial source suggestions from active group only",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "shell-completion.log": {
+          "description": "Enable logging of shell completion activity",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "shell-completion.timeout": {
+          "description": "Shell completion timeout",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "theme": {
+          "description": "Color theme",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "theme.mode": {
+          "description": "Theme mode: auto, dark or light",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tuning.buffer-spill-limit": {
+          "description": "Buffer swap file memory limit",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tuning.errgroup-limit": {
+          "description": "Max goroutines in any one errgroup",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tuning.output-flush-threshold": {
+          "description": "Output writer buffer flush threshold.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tuning.record-buffer": {
+          "description": "Size of record buffer",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "tuning.scan-buffer-limit": {
+          "description": "Scan token buffer limit",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "verbose": {
+          "description": "Print verbose output",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    {
+      "description": "Options and their details in verbose output.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/VerboseOption"
+      }
+    }
+  ],
+  "$defs": {
+    "VerboseOption": {
+      "description": "A configuration option with its value, default and help.",
+      "examples": [
+        {
+          "key": "conn.max-open",
+          "usage": "Max open connections to DB",
+          "type": "int",
+          "is_set": true,
+          "default_value": 0,
+          "value": 0,
+          "source": "source",
+          "help": "Maximum number of open connections to the database.\n\nA value of zero indicates no limit."
+        },
+        {
+          "key": "conn.max-open",
+          "usage": "Max open connections to DB",
+          "type": "int",
+          "is_set": false,
+          "default_value": 0,
+          "value": 5,
+          "source": "base",
+          "help": "Maximum number of open connections to the database.\n\nA value of zero indicates no limit."
+        },
+        {
+          "key": "conn.max-open",
+          "usage": "Max open connections to DB",
+          "type": "int",
+          "is_set": false,
+          "default_value": 0,
+          "value": 0,
+          "source": "default",
+          "help": "Maximum number of open connections to the database.\n\nA value of zero indicates no limit."
+        }
+      ],
+      "type": "object",
+      "required": [
+        "default_value",
+        "help",
+        "is_set",
+        "key",
+        "type",
+        "usage",
+        "value"
+      ],
+      "properties": {
+        "default_value": {
+          "description": "The option's built-in default value."
+        },
+        "help": {
+          "description": "Detailed help for the option.",
+          "type": "string"
+        },
+        "is_set": {
+          "description": "Whether the option is explicitly set in the selected configuration.",
+          "type": "boolean"
+        },
+        "key": {
+          "description": "The option's configuration key.",
+          "examples": [
+            "conn.max-open"
+          ],
+          "type": "string"
+        },
+        "source": {
+          "description": "Where the value comes from when inspecting a source's configuration.",
+          "examples": [
+            "source",
+            "base",
+            "default"
+          ],
+          "type": "string",
+          "enum": [
+            "source",
+            "base",
+            "default"
+          ]
+        },
+        "type": {
+          "description": "The Go type of the option's default value.",
+          "type": "string"
+        },
+        "usage": {
+          "description": "A short description of the option.",
+          "type": "string"
+        },
+        "value": {
+          "description": "The current value, using the default when unset."
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

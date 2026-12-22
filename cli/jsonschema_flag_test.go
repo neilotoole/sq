@@ -50,8 +50,13 @@ func TestJSONSchemaFlag(t *testing.T) {
 		{"cache/cache-location", "cache location --jsonschema"},
 		{"cache/cache-stat", "cache stat --jsonschema"},
 		{"config/config-location", "config location --jsonschema"},
+		{"config/config-get", "config get format --jsonschema"},
+		{"config/config-ls", "config ls --src @absent --jsonschema"},
+		{"config/config-theme-ls", "config theme ls --jsonschema"},
+		{"config/config-theme-show", "config theme show --jsonschema missing --mode light"},
 		{"version/version", "version --jsonschema"},
 		{"error", "jsonschema error -M"},
+		{"theme", "jsonschema theme -M"},
 		{"help/help", "help --jsonschema"},
 		{"help/help", "help driver ls --jsonschema"},
 		{"group/group", "group unknown --jsonschema"},
@@ -97,6 +102,9 @@ func TestJSONSchemaFlagCompact(t *testing.T) {
 		color bool
 	}{
 		{"jsonschema error -Mc", "error", "1", false},
+		{"jsonschema theme -Mc", "theme", "1", false},
+		{"config theme ls --jsonschema -Mc", "config/config-theme-ls", "1", false},
+		{"config theme show --jsonschema -Mc", "config/config-theme-show", "1", false},
 		{"driver ls -j --compact --jsonschema", "driver/driver-ls", "", false},
 		{"inspect @missing --jsonschema -c", "inspect/inspect--source", "1", true},
 		{"inspect @missing.actor -Mc --jsonschema", "inspect/inspect--table", "1", false},
@@ -195,7 +203,10 @@ func TestJSONSchemaGlobal(t *testing.T) {
 		require.Contains(t, out.String(), "sq jsonschema error")
 		require.Empty(t, stderr.String())
 	}
-	for _, args := range []string{"jsonschema unknown", "jsonschema error extra", "jsonschema error --jsonschema"} {
+	for _, args := range []string{
+		"jsonschema theme extra", "jsonschema theme --jsonschema", "jsonschema unknown",
+		"jsonschema error extra", "jsonschema error --jsonschema",
+	} {
 		var out, stderr bytes.Buffer
 		require.Error(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)), args)
 		require.Empty(t, out.String())

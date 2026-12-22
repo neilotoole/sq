@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=./theme.schema.json
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
 # GitHub colors, from primer/primitives, Copyright (c) 2018 GitHub Inc. MIT License.
 title: GitHub
 description: "GitHub's code colors. GitHub Dark and GitHub Light."
