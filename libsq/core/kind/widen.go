@@ -81,9 +81,8 @@ func (w *Widener) Munge(fns []MungeFunc, i int, v, sample any) (any, error) {
 	}
 
 	if fns[i] == nil {
-		// Format JSONA floats before SQLite can add digits on insert.
-		if f, ok := v.(float64); ok && w != nil && i < len(w.kinds) && w.kinds[i] == Text {
-			return FormatIngestFloat(f), nil
+		if w != nil && i < len(w.kinds) && w.kinds[i] == Text {
+			return IngestText(v), nil
 		}
 		return v, nil
 	}
@@ -107,6 +106,19 @@ func (w *Widener) Changes() []Change {
 	changes := w.changes
 	w.changes = nil
 	return changes
+}
+
+// IngestText converts JSON numbers to strings for text columns. Some
+// drivers reject numeric arguments for text, and others reformat them.
+func IngestText(v any) any {
+	switch n := v.(type) {
+	case int64:
+		return strconv.FormatInt(n, 10)
+	case float64:
+		return FormatIngestFloat(n)
+	default:
+		return v
+	}
 }
 
 // FormatIngestFloat renders a float in a text column, both on insert

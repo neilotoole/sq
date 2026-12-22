@@ -464,3 +464,50 @@ func TestFiles_NewBuffer(t *testing.T) {
 	buf.Reset()
 	require.NoError(t, buf.Close())
 }
+
+// TestFiles_TwoPassReaderCancel leaves the producer open. Cancellation
+// during detection must interrupt a read even before there is a writer.
+func TestFiles_TwoPassReaderCancel(t *testing.T) {
+	for _, name := range []string{"stdin", "download"} {
+		t.Run(name, func(t *testing.T) {
+			const head = "a,b\n"
+			parent, fs := newTestFiles(t)
+			src := &source.Source{Type: drivertype.CSV}
+			var release func()
+			if name == "stdin" {
+				in, out, err := os.Pipe()
+				require.NoError(t, err)
+				defer out.Close()
+				require.NoError(t, fs.AddStdin(parent, in))
+				_, err = io.WriteString(out, head)
+				require.NoError(t, err)
+				src.Handle, src.Location = source.StdinHandle, source.StdinHandle
+				release = func() { _ = out.Close() }
+			} else {
+				server, unblock := newBlockingCSVServer(t, head, "1,2\n")
+				src.Handle, src.Location = "@remote", server.URL
+				release = unblock
+			}
+			// The download may already be running under a different context.
+			sample, err := fs.NewReader(parent, src, false)
+			require.NoError(t, err)
+			_, err = io.ReadFull(sample, make([]byte, len(head)))
+			require.NoError(t, err)
+			require.NoError(t, sample.Close())
+
+			ctx, cancel := context.WithCancel(parent)
+			defer cancel()
+			open, closeReaders, err := fs.TwoPassReader(ctx, src)
+			require.NoError(t, err)
+			defer closeReaders()
+			r, err := open(ctx)
+			require.NoError(t, err)
+			timer := time.AfterFunc(5*time.Second, release)
+			time.AfterFunc(20*time.Millisecond, cancel)
+			got, err := readAllAndClose(t, r)
+			require.True(t, timer.Stop(), "detection waited for EOF")
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, head, string(got))
+		})
+	}
+}

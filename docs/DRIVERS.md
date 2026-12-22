@@ -682,7 +682,8 @@ Key considerations:
   inserting after `ingest.sample-size` rows. Other scratch databases need the final
   column kinds before the first insert. Scan the remaining rows without retaining them,
   then replay the input. `files.Files.TwoPassReader` rewinds regular files and buffers
-  streams with overflow to disk. Header detection still uses the configured sample.
+  streams with overflow to disk. It interrupts a blocked pipe or download if the context
+  is canceled during detection. Header detection still uses the configured sample.
   Pass the sample's detectors and munge funcs to
   [`libsq.NewIngestWriter`](../libsq/ingest.go) and send the raw rows, including the
   sample, with `libsq.WriteIngestRecords`. If reading can block, pass the interrupt
@@ -702,7 +703,9 @@ Key considerations:
   Fixed-scale databases use the integer and fractional limits of the actual column.
   For Oracle NUMBER, check the magnitude and significant digits independently.
   Bind floats to exact decimal columns as decimal strings to avoid rounding when
-  the database scales a binary float.
+  the database scales a binary float. Drivers such as ClickHouse require native
+  integer and float arguments, and can reject integers in text and decimal columns.
+  Use the detector's munge funcs to bind values to the detected column types.
   JSON keeps numbers that would lose digits as strings during decoding so the
   detector sees the original digits. Header detection still counts them as numbers.
   When a numeric column widens to text, SQLite uses `kind.FormatIngestFloat` for
@@ -712,7 +715,10 @@ Key considerations:
   before and after the change. Drivers pass `Dialect.TextKinds` to
   `driver.DefaultInsertMungeFunc` for kinds stored as text.
   JSON and JSONL handle schema changes in [`json/ingest.go`](../drivers/json/ingest.go)
-  because a row can also add columns.
+  because a row can also add columns. When the full schema is known before insertion
+  and the scratch database lacks real transactions, write a full record per object with
+  `NewIngestWriter`. This lets ClickHouse send the native batch explicitly. Its prepared
+  inserts buffer rows until commit, which a nontransactional writer never calls.
   Do not reread the source to convert earlier rows. In an int column that widens to text,
   `"0001"` inserted before the change becomes `"1"`, while `"0002"` inserted after it keeps
   its leading zeros.

@@ -497,6 +497,39 @@ func TestIngestDecimalRanges(t *testing.T) {
 	}
 }
 
+type fixedSchemaDriver struct{ driver.SQLDriver }
+
+func (d fixedSchemaDriver) Dialect() dialect.Dialect {
+	dl := d.SQLDriver.Dialect()
+	dl.CanWidenIngest = false
+	return dl
+}
+
+// TestIngest_JSONBatch checks that sparse objects fill the right columns
+// and that the last partial batch is sent without a transaction.
+func TestIngest_JSONBatch(t *testing.T) {
+	th := testh.New(t)
+	grip, d, begins := newNoTxGrip(t, 4)
+	grip.sqlDriver = fixedSchemaDriver{d}
+	provider := json.Provider{Files: th.Files(), Ingester: scratchIngester{grip}}
+	doc, err := provider.DriverFor(drivertype.JSON)
+	require.NoError(t, err)
+	path := filepath.Join(tu.TempDir(t), "values.json")
+	data := `[{"a":1},{"b":{"x":2}},{"b":{"x":4},"a":3}]`
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	src := &source.Source{Handle: "@values", Location: path, Type: drivertype.JSON}
+	_, err = doc.Open(th.Context, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	require.Zero(t, begins.Load())
+	require.NotNil(t, d.bi)
+	require.EqualValues(t, 3, d.bi.Written())
+	var got string
+	const q = `SELECT group_concat(coalesce(a,'-') || ':' || coalesce(b_x,'-'))
+        FROM (SELECT a,b_x FROM data ORDER BY rowid)`
+	require.NoError(t, grip.db.QueryRowContext(th.Context, q).Scan(&got))
+	require.Equal(t, "1:-,-:2,3:4", got)
+}
+
 // namedScratchDriver gives the document driver's "data" table a unique
 // name on a shared test server.
 type namedScratchDriver struct {
@@ -534,6 +567,12 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 		{drivertype.CSV, sakila.MS, "1.5", "0.1234567890123456789"},
 		{drivertype.CSV, sakila.Ora, "1.5", "12345678901234567890123"},
 		{drivertype.CSV, sakila.CH, "1.5", "12345678901234.1234"},
+		{drivertype.CSV, sakila.CH, "0.12345", "1.5"},
+		{drivertype.JSONL, sakila.CH, "1", "2"},
+		{drivertype.JSON, sakila.CH, "1", "12345678901234.1234"},
+		{drivertype.JSONA, sakila.CH, "1", "0.1234567890123456789"},
+		{drivertype.JSONA, sakila.CH, "1", "12345678901234.1234"},
+		{drivertype.JSONL, sakila.Pg, "1", "1.234567890123456789e12"},
 	} {
 		t.Run(tc.handle+"/"+tc.typ.String(), func(t *testing.T) {
 			th, _, drvr, grip, db := testh.NewWith(t, tc.handle)
@@ -547,9 +586,17 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 			ingester := scratchIngester{namedScratchGrip{grip, d}}
 			var provider driver.Provider = &csv.Provider{Files: th.Files(), Ingester: ingester}
 			data := "a\n" + tc.first + "\n" + tc.second + "\n"
-			if tc.typ == drivertype.JSONL {
+			if tc.typ != drivertype.CSV {
 				provider = &json.Provider{Files: th.Files(), Ingester: ingester}
-				data = `{"a":` + tc.first + "}\n" + `{"a":` + tc.second + "}\n"
+				switch tc.typ { //nolint:exhaustive
+				case drivertype.JSONL:
+					data = `{"a":` + tc.first + "}\n" + `{"a":` + tc.second + "}\n"
+				case drivertype.JSON:
+					// The second object adds a field, so the two inserts have different shapes.
+					data = `[{"a":` + tc.first + `},{"a":` + tc.second + `,"b":2}]`
+				case drivertype.JSONA:
+					data = "[" + tc.first + "]\n[" + tc.second + "]\n"
+				}
 			}
 			doc, err := provider.DriverFor(tc.typ)
 			require.NoError(t, err)

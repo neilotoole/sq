@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -20,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -48,10 +50,9 @@ func (jb *ingestJob) detectObjects(ctx context.Context, proc *processor, scanner
 		if err != nil || obj == nil {
 			return err
 		}
-		if _, err = proc.processObject(obj, chunk); err != nil {
+		if _, err = proc.sampleObject(obj, chunk); err != nil {
 			return err
 		}
-		proc.unwrittenObjVals = proc.unwrittenObjVals[:0]
 		proc.markSchemaClean()
 	}
 }
@@ -81,6 +82,9 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 	pool, err := job.destGrip.DB(ctx)
 	if err != nil {
 		return err
+	}
+	if !dl.CanWidenIngest && dl.TxSupport != dialect.TxFull {
+		return job.insertObjectsBatch(ctx, proc, pool, scanner(r), format, bar)
 	}
 	conn, err := pool.Conn(ctx)
 	if err != nil {
@@ -145,6 +149,64 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 		return errz.Err(err)
 	}
 	return nil
+}
+
+// insertObjectsBatch writes the fixed schema through the driver's batch
+// inserter. In particular, ClickHouse buffers prepared inserts until a
+// commit, even though its transactions cannot roll back. The native batch
+// inserter sends each batch explicitly and reports partial writes.
+func (jb *ingestJob) insertObjectsBatch(ctx context.Context, proc *processor, db sqlz.DB,
+	next nextObject, format string, bar progress.Bar,
+) error {
+	if len(proc.colNamesOrdered) == 0 {
+		return errz.Errorf("empty %s input", format)
+	}
+	sch, err := proc.buildSchemaFlat()
+	if err != nil {
+		return err
+	}
+	proc.curSchema = sch
+	tbl := sch.tblDefs[0]
+	if err = jb.destGrip.SQLDriver().CreateTable(ctx, db, tbl); err != nil {
+		return err
+	}
+	fns := make([]kind.MungeFunc, len(tbl.Cols))
+	for i, col := range tbl.Cols {
+		fns[i] = sch.colMungeFns[col]
+	}
+	w := libsq.NewIngestWriter(libsq.MsgIngestRecords, jb.destGrip, tbl, libsq.IngestOptions{MungeFuncs: fns})
+	read := func(ctx context.Context, send func(record.Record) error) error {
+		for {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return errz.Err(ctxErr)
+			}
+			obj, chunk, scanErr := next()
+			if scanErr != nil || obj == nil {
+				return scanErr
+			}
+			fields, processErr := proc.sampleObject(obj, chunk)
+			if processErr != nil {
+				return processErr
+			}
+			if len(proc.schemaDirtyEntities) > 0 {
+				return errz.Errorf("%s schema changed between detection and insertion", format)
+			}
+			vals, flatErr := fields.flatten()
+			if flatErr != nil {
+				return flatErr
+			}
+			rec := make(record.Record, len(tbl.Cols))
+			for i, col := range tbl.Cols {
+				rec[i] = vals[col.Name]
+			}
+			if sendErr := send(rec); sendErr != nil {
+				return sendErr
+			}
+			bar.Incr(1)
+		}
+	}
+	_, err = libsq.WriteIngestRecords(ctx, w, tbl, nil, read)
+	return err
 }
 
 // ingestJob describes a single ingest job, where the JSON
@@ -385,24 +447,32 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 	return schma, nil
 }
 
-// processObject processes the parsed JSON object m. If the structure
-// of the ingestSchema changes due to this object, dirtySchema returns true.
+// processObject queues a row for insertion after any schema changes.
 func (p *processor) processObject(m map[string]any, chunk []byte) (dirtySchema bool, err error) {
-	p.curObjVals = make(objectValueSet)
-	err = p.doAddObject(p.root, m)
-	dirtySchema = len(p.schemaDirtyEntities) > 0
-	if err != nil {
-		return dirtySchema, err
+	vals, err := p.sampleObject(m, chunk)
+	if err == nil {
+		p.unwrittenObjVals = append(p.unwrittenObjVals, vals)
 	}
+	return len(p.schemaDirtyEntities) > 0, err
+}
 
-	p.unwrittenObjVals = append(p.unwrittenObjVals, p.curObjVals)
-
+// sampleObject updates the column detectors without queuing the row.
+// Two-pass ingest can discard it during detection and send it directly
+// to the batch writer on replay.
+func (p *processor) sampleObject(m map[string]any, chunk []byte) (objectValueSet, error) {
+	vals := make(objectValueSet)
+	p.curObjVals = vals
+	err := p.doAddObject(p.root, m)
 	p.curObjVals = nil
-	if dirtySchema {
-		err = p.updateColNames(chunk)
+	if err != nil {
+		return nil, err
 	}
-
-	return dirtySchema, err
+	if len(p.schemaDirtyEntities) > 0 {
+		if err = p.updateColNames(chunk); err != nil {
+			return nil, err
+		}
+	}
+	return vals, nil
 }
 
 func (p *processor) updateColNames(chunk []byte) error {
@@ -565,6 +635,20 @@ func (p *processor) getColDef(ent *entity, colName string) *schema.Column {
 	return colDef
 }
 
+// flatten collects the namespaced values of one object into a single row.
+func (v objectValueSet) flatten() (map[string]any, error) {
+	vals := map[string]any{}
+	for ent, fields := range v {
+		for name, val := range fields {
+			if _, ok := vals[name]; ok {
+				return nil, errz.Errorf("column {%s} already exists, but found column with same name in {%s}", name, ent)
+			}
+			vals[name] = val
+		}
+	}
+	return vals, nil
+}
+
 // buildInsertionsFlat builds a set of DB insertions from the
 // processor's unwrittenObjVals. After a non-error return, unwrittenObjVals
 // is empty.
@@ -578,22 +662,14 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 
 	// Each of unwrittenObjVals is effectively an INSERT row
 	for _, objValSet := range p.unwrittenObjVals {
-		var colNames []string
-		colVals := map[string]any{}
-
-		for ent, fieldVals := range objValSet {
-			// For each entity, we get its values and add them to colVals.
-			for colName, val := range fieldVals {
-				if _, ok := colVals[colName]; ok {
-					return nil, errz.Errorf("column {%s} already exists, but found column with same name in {%s}",
-						colName, ent)
-				}
-
-				colVals[colName] = val
-				colNames = append(colNames, colName)
-			}
+		colVals, flatErr := objValSet.flatten()
+		if flatErr != nil {
+			return nil, flatErr
 		}
-
+		colNames := make([]string, 0, len(colVals))
+		for name := range colVals {
+			colNames = append(colNames, name)
+		}
 		sort.Strings(colNames)
 		vals := make([]any, len(colNames))
 		for i, colName := range colNames {
@@ -665,10 +741,8 @@ func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val 
 		return val, nil //nolint:nilerr
 	}
 
-	// As in kind.Widener for JSONA, format floats before SQLite can
-	// add digits when inserting into a text column.
-	if f, ok := val.(float64); ok && colDef.Kind == kind.Text {
-		return kind.FormatIngestFloat(f), nil
+	if colDef.Kind == kind.Text {
+		return kind.IngestText(val), nil
 	}
 
 	mungeFn, ok := schma.colMungeFns[colDef]

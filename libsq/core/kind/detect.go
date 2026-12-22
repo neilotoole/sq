@@ -99,6 +99,8 @@ func NewDetectorWithDecimal(r DecimalRange) *Detector {
 	}
 	if r != (DecimalRange{}) {
 		d.mungeFns[Decimal] = mungeDecimal
+		d.mungeFns[Float] = mungeFloat
+		d.mungeFns[Int] = mungeInt
 	}
 	return d
 }
@@ -121,8 +123,35 @@ func decimalFloatString(v any) string {
 	return stringz.FormatFloat(v.(float64))
 }
 
+// Native batch inserts require a value of the destination type. Keep
+// blank handling in the insert statement, where nullability is known.
+func mungeFloat(v any) (any, error) {
+	switch n := v.(type) {
+	case string:
+		if n != "" {
+			return errz.Return(strconv.ParseFloat(n, 64))
+		}
+	case int64:
+		return float64(n), nil
+	}
+	return v, nil
+}
+
+func mungeInt(v any) (any, error) {
+	if s, ok := v.(string); ok && s != "" {
+		return errz.Return(strconv.ParseInt(s, 10, 64))
+	}
+	if f, ok := v.(float64); ok {
+		// JSON samples whole floats in the int64 range as integers.
+		return int64(f), nil
+	}
+	return v, nil
+}
+
 func mungeDecimal(v any) (any, error) {
-	switch v.(type) {
+	switch n := v.(type) {
+	case int64:
+		return strconv.FormatInt(n, 10), nil
 	case float32, float64:
 		return decimalFloatString(v), nil
 	default:
@@ -407,7 +436,7 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 		if d.has(Decimal, Int) {
 			// If we have to choose between Decimal and Int, we
 			// pick Int, as it's stricter.
-			return Int, nil, nil
+			return Int, d.mungeFns[Int], nil
 		}
 
 		if d.has(Decimal) {
@@ -416,11 +445,11 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 	}
 
 	if d.has(Int) {
-		return Int, nil, nil
+		return Int, d.mungeFns[Int], nil
 	}
 
 	if d.has(Float) {
-		return Float, nil, nil
+		return Float, d.mungeFns[Float], nil
 	}
 
 	if d.has(Bool) {
