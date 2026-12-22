@@ -145,6 +145,10 @@ Formatting flags:
                                       YAML) (default "string")
       --format.html.embed-assets      Embed assets (Mermaid.js) in HTML output
                                       for offline use
+      --format.html.null TEXT         Text to print for a NULL cell in HTML
+                                      output
+      --format.markdown.null TEXT     Text to print for a NULL cell in Markdown
+                                      output
       --format.datetime FORMAT        Timestamp format: constant such as RFC3339
                                       or a strftime format (default "RFC3339")
       --format.datetime.number        Render numeric datetime value as number

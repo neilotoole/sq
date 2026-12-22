@@ -390,6 +390,20 @@ This option applies to [`sq inspect`](/docs/inspect)'s HTML output. As with
 other options, it can be set per invocation via the matching
 `--format.html.embed-assets` flag.
 
+### `format.html.null`
+
+{{< readfile file="../cmd/options/format.html.null.help.txt" code="true" lang="text" >}}
+
+This option applies to record output (`sq --html`). It can be set per invocation via the
+matching `--format.html.null` flag.
+
+### `format.markdown.null`
+
+{{< readfile file="../cmd/options/format.markdown.null.help.txt" code="true" lang="text" >}}
+
+This option applies to record output (`sq --markdown`). It can be set per invocation via the
+matching `--format.markdown.null` flag.
+
 ### `header`
 
 {{< readfile file="../cmd/options/header.help.txt" code="true" lang="text" >}}

@@ -162,7 +162,7 @@ var helpPlaceholders = map[string]string{
 	"insert": "@HANDLE.TABLE", "arg": "NAME VALUE", "config": "PATH", "theme": "NAME",
 	"log.file": "FILE", "log.level": "LEVEL", "log.format": "FORMAT", "error.format": "FORMAT",
 	"debug.pprof": "MODE", "ingest.driver": "DRIVER", "driver.csv.delim": "DELIM", "format.decimal": "TYPE",
-	"driver.csv.text-columns": "COLUMNS",
+	"driver.csv.text-columns": "COLUMNS", "format.markdown.null": "TEXT", "format.html.null": "TEXT",
 }
 
 func helpFlagLabel(f *pflag.Flag) string {
