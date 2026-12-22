@@ -16,6 +16,8 @@ url: /docs/cmd/help
 `sq help inspect` or `sq inspect --help`. For a nested command, include its full path,
 as in `sq help driver ls`.
 
+{{< readfile file="sq-overview.help.txt" code="true" lang="text" >}}
+
 Use `sq help flags` to browse query and global flags by purpose. Use `sq help examples` for
 more examples or `sq help --all` for the [full reference](/docs/cmd/sq#reference).
 
