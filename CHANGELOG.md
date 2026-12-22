@@ -6,7 +6,9 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
-## [v0.58.0] - 2026-12-22
+## [v0.58.1] - 2026-12-22
+
+`v0.58.0` was tagged but not fully released, so these notes cover every change since `v0.57.0`.
 
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
 customizable [color themes](https://sq.io/docs/config/themes), a command that teaches AI agents to
@@ -26,7 +28,7 @@ use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
 > [`sq inspect`](https://sq.io/docs/inspect), [`sq diff`](https://sq.io/docs/diff) or
 > [`sq config`](https://sq.io/docs/config) programmatically, review the changes to column metadata,
 > row matching, exit statuses and configuration output. For `sq inspect`, follow the
-> [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-58-0).
+> [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-58-1).
 
 ### Added
 
@@ -112,7 +114,7 @@ use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
 - ☢️ **`sq inspect` [column metadata](https://sq.io/docs/inspect/table#column)** ([#1884], [#1936]).
   `base_type` gives the bare type, `column_type` the full declaration and `default_value` the SQL
   default. Column `position` starts at 1 across drivers. The
-  [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-58-0) shows how to update scripts.
+  [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-58-1) shows how to update scripts.
   - Read precision, scale and [`time_zone`](https://sq.io/docs/inspect/table#time-zone) (`clause` or
     `name`) from `type_params`. For domains and aliases, check `type_schema` and `underlying_type`.
   - MySQL and MariaDB now return signed `TINYINT(1)` as `bool`. Set
@@ -152,7 +154,7 @@ use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
 - **Cancellation** ([#1830]). On SIGTERM, `sq` now removes temporary files and exits with status 1,
   like Ctrl-C. (🫡: [@jmichelsen](https://github.com/jmichelsen))
 - ☢️ **[Docker images](https://sq.io/docs/install#docker)** ([#1987]). `:latest` and version tags
-  now pull the slim image. Switch to `:full` or `:v0.58.0-full` for Vim and database clients such as
+  now pull the slim image. Switch to `:full` or `:v0.58.1-full` for Vim and database clients such as
   `psql`. Per-architecture tags are gone. The MariaDB client requires TLS and verifies certificates
   by default.
 - ☢️ **SQLite builds** ([#1694]). `make build` and `make install` now omit ICU. `REGEXP` is
@@ -2259,4 +2261,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
-[v0.58.0]: https://github.com/neilotoole/sq/compare/v0.57.0...v0.58.0
+[v0.58.1]: https://github.com/neilotoole/sq/compare/v0.57.0...v0.58.1
