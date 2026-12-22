@@ -56,16 +56,20 @@ comparison, save the report in the directory where you ran the command so the re
 to `jsonschema/` work. Other directories, such as `scratch/candidate`, have no links.
 
 The comparison covers the constraints emitted by `sq`. It follows local references and
-ignores annotations. A new object gets one row. When a field replaces a dictionary's
-default rule, the report also shows changes to the constraints at that key. The same
-applies when a declaration is removed. A driver can change how it spells a
+ignores annotations. The report summarizes a new object in one row. When a dictionary
+key gets or loses a declaration, the report shows the field's own rules, such as an
+enum or a minimum, even if the dictionary allows any value. For a dictionary with a
+value schema, it also compares nested fields. A driver can change how it spells a
 value without changing its type. Review those changes separately. A difference exits
 successfully. A malformed collection or unknown command fails.
 
 The tool combines independent constraints alongside a local `$ref` with the referenced
-definition. Conflicting constraints on the same keyword or separate scopes for
-`properties` and `additionalProperties` stop the comparison. Other unsupported constructs
-include conditionals, `patternProperties` and tuple validation.
+definition. It takes the union of both `required` lists. Other conflicting constraints
+on the same keyword or separate scopes for `properties` and `additionalProperties`
+stop the comparison. So do constraints alongside a reference to a recursive definition
+when merging them would lose track of which levels they apply to. For example, a
+minimum on the root group can differ from a minimum on every subgroup. Other unsupported
+constructs include conditionals, `patternProperties` and tuple validation.
 
 ## Preparing a release
 

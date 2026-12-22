@@ -227,8 +227,10 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   branch. The summary explains when the merge base predates the first collection or
   the PR's version of `jsonschemer` lacks `diff --generated`. In the latter case,
   update the branch to get the comparison. The report also appears in the job log.
-  Invalid inputs fail the advisory job. Differences alone always succeed. The
-  required freshness check in `lint` still catches stale files.
+  Differences alone succeed. Invalid inputs and
+  [unsupported comparisons](../tools/jsonschemer/README.md#comparing-collections) fail this advisory job
+  and block release preparation and verification. Resolve those failures before
+  release. The required freshness check in `lint` still catches stale files.
 - `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that

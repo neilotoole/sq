@@ -22,26 +22,42 @@ func outputShape(data []byte) (shape, error) {
 	if err != nil {
 		return nil, err
 	}
-	w := shapeWalker{active: make(map[*validator.Schema]string)}
+	w := shapeWalker{active: make(map[*validator.Schema]*shapeVisit)}
 	return w.walk(s, "$")
 }
 
 type shapeWalker struct {
-	active map[*validator.Schema]string
+	active map[*validator.Schema]*shapeVisit
 	visits int
+}
+
+type shapeVisit struct {
+	referrer        *shapeVisit // Only direct $ref links, including aliases.
+	path            string
+	recursiveTarget bool
+}
+
+func (w *shapeWalker) walk(s *validator.Schema, path string) (shape, error) {
+	return w.walkRef(s, path, nil)
 }
 
 // Only ancestors are recursive. A shared definition reachable from two sibling
 // fields must be compared at both paths, even if its public name has changed.
-func (w *shapeWalker) walk(s *validator.Schema, path string) (shape, error) {
+func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeVisit) (shape, error) {
 	if target, ok := w.active[s]; ok {
-		return shape{"recursive": target}, nil
+		// The recursion repeats the target's rules, but skips any constraints
+		// on the references that led to it. Don't flatten across that boundary.
+		for v := target.referrer; v != nil; v = v.referrer {
+			v.recursiveTarget = true
+		}
+		return shape{"recursive": target.path}, nil
 	}
 	w.visits++
 	if w.visits > 100000 || len(w.active) > 256 {
 		return nil, errz.Errorf("schema expansion limit exceeded at %s", path)
 	}
-	w.active[s] = path
+	visit := &shapeVisit{path: path, referrer: referrer}
+	w.active[s] = visit
 	defer delete(w.active, s)
 
 	if s.DraftVersion != 2020 || s.DynamicRef != nil || s.Not != nil || s.If != nil ||
@@ -107,10 +123,17 @@ func (w *shapeWalker) walk(s *validator.Schema, path string) (shape, error) {
 	if s.Ref == nil {
 		return node, nil
 	}
-	target, err := w.walk(s.Ref, path)
+	target, err := w.walkRef(s.Ref, path, visit)
 	if err != nil || len(node) == 0 || disallowed(target) {
 		return target, err
 	}
+	if visit.recursiveTarget {
+		return nil, errz.Errorf("unsupported $ref comparison at %s: recursive target with sibling constraints", path)
+	}
+	return mergeReference(path, node, target)
+}
+
+func mergeReference(path string, node, target shape) (shape, error) {
 	// A sibling constraint applies at the same output path as the reference.
 	// Keep additionalProperties scoped to its own set of declared properties.
 	if (node["properties"] != nil && target["additionalProperties"] != nil) ||
@@ -118,7 +141,14 @@ func (w *shapeWalker) walk(s *validator.Schema, path string) (shape, error) {
 		return nil, errz.Errorf("unsupported $ref comparison at %s: separate properties and additionalProperties", path)
 	}
 	for _, key := range slices.Sorted(maps.Keys(target)) {
-		if v, ok := node[key]; ok && !bytes.Equal(canonical(v), canonical(target[key])) {
+		v, ok := node[key]
+		if ok && key == "required" {
+			names := slices.Concat(v.([]string), target[key].([]string))
+			slices.Sort(names)
+			node[key] = slices.Compact(names)
+			continue
+		}
+		if ok && !bytes.Equal(canonical(v), canonical(target[key])) {
 			return nil, errz.Errorf("unsupported $ref comparison at %s: conflicting %s constraints", path, key)
 		}
 		node[key] = target[key]

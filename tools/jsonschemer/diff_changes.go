@@ -91,9 +91,8 @@ func compareFields(path string, a, b shape) []fieldChange {
 			changes = append(changes, fieldChange{
 				p, "Field declared", mapValue(extra, wasRequired), fieldValue(next, isRequired),
 			})
-			if len(extra) > 0 {
-				changes = append(changes, declarationConstraints(p, extra, next)...)
-			}
+			rules := declarationRules(next, extra)
+			changes = append(changes, declarationConstraints(p, extra, rules)...)
 		case was && !now:
 			extra, _ := b["additionalProperties"].(shape)
 			if disallowed(extra) {
@@ -103,9 +102,8 @@ func compareFields(path string, a, b shape) []fieldChange {
 			changes = append(changes, fieldChange{
 				p, "Field declaration removed", fieldValue(old, wasRequired), mapValue(extra, isRequired),
 			})
-			if len(extra) > 0 {
-				changes = append(changes, declarationConstraints(p, old, extra)...)
-			}
+			rules := declarationRules(old, extra)
+			changes = append(changes, declarationConstraints(p, rules, extra)...)
 		default:
 			if wasRequired != isRequired {
 				changes = append(changes, fieldChange{p, "Presence", presence(wasRequired), presence(isRequired)})
@@ -124,6 +122,22 @@ func mapValue(s shape, required bool) string {
 		value += " (dictionary value)"
 	}
 	return value
+}
+
+// With no inherited rules, show bounds and enums on the field itself. Keep
+// new containers on one row and avoid repeating an untyped field's full JSON.
+func declarationRules(field, extra shape) shape {
+	if len(extra) > 0 {
+		return field
+	}
+	if field["type"] == nil {
+		return nil
+	}
+	rules := maps.Clone(field)
+	for _, key := range []string{"properties", "required", "additionalProperties", "items"} {
+		delete(rules, key)
+	}
+	return rules
 }
 
 // The declaration row already describes presence and type. Compare the other

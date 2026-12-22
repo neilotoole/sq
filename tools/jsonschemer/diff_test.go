@@ -88,6 +88,51 @@ func TestDiffReferenceConstraints(t *testing.T) {
 	}
 }
 
+func TestDiffReferenceRequired(t *testing.T) {
+	const doc = `{"$ref":"#/$defs/A","required":["z","a"],
+		"$defs":{"A":{"required":["b","a"]}}}`
+	require.Empty(t, changesFor(t, doc, `{"required":["a","b","z"]}`))
+	require.Equal(t, []fieldChange{{"z", "Presence", "optional", "required"}},
+		changesFor(t, `{"required":["a","b"]}`, doc))
+}
+
+func TestDiffRecursiveReferenceScope(t *testing.T) {
+	// A bound on Group applies at every level. A bound on the outer reference
+	// only applies at the root. Flattening both would hide that difference.
+	const group = `{"$ref":"#/$defs/Group","$defs":{"Group":{"properties":{
+		"groups":{"items":{"$ref":"#/$defs/Group"}}}}}}`
+	every := strings.Replace(group, `"Group":{`, `"Group":{"minProperties":3,`, 1)
+	root := strings.Replace(group, `"$defs":`, `"minProperties":3,"$defs":`, 1)
+	require.Equal(t, []fieldChange{{"$", "minProperties", "unspecified", "3"}}, changesFor(t, group, every))
+	const file = "cmd/group/group.schema.json"
+	a := diffInput{files: collection{file: []byte(every)}, label: "every group"}
+	b := diffInput{files: collection{file: []byte(root)}, label: "root only"}
+	_, err := compareEntry(a, b, file)
+	require.ErrorContains(t, err, "root only: unsupported $ref comparison at $: recursive target")
+	_, err = compareEntry(b, a, file)
+	require.ErrorContains(t, err, "root only: unsupported $ref comparison at $: recursive target")
+
+	for _, input := range []string{
+		`{"minProperties":1,"$ref":"#/$defs/A","$defs":{
+			"A":{"$ref":"#/$defs/B"},"B":{"properties":{"child":{"$ref":"#/$defs/B"}}}}}`,
+		`{"minProperties":1,"$ref":"#/$defs/A","$defs":{
+			"A":{"properties":{"child":{"$ref":"#/$defs/B"}}},"B":{"properties":{"parent":{"$ref":"#/$defs/A"}}}}}`,
+	} {
+		_, err = outputShape([]byte(input))
+		require.ErrorContains(t, err, "recursive target", input)
+	}
+	require.Empty(t, changesFor(t, group, strings.Replace(group, `"$defs":`, `"description":"Root","$defs":`, 1)))
+	child := strings.Replace(group, `"items":{`, `"items":{"minProperties":3,`, 1)
+	require.Equal(t, []fieldChange{{"groups[]", "minProperties", "unspecified", "3"}}, changesFor(t, group, child))
+	const wrapper = `{"minProperties":1,"$ref":"#/$defs/W","$defs":{
+		"W":{"properties":{"child":{"$ref":"#/$defs/G"}}},"G":{"properties":{"next":{"$ref":"#/$defs/G"}}}}}`
+	_, err = outputShape([]byte(wrapper))
+	require.NoError(t, err)
+	// Here the child repeats the entire root, including its bound.
+	const repeatRoot = `{"minProperties":1,"$ref":"#/$defs/A","$defs":{"A":{"properties":{"child":{"$ref":"#"}}}}}`
+	require.Empty(t, changesFor(t, repeatRoot, `{"minProperties":1,"properties":{"child":{"$ref":"#"}}}`))
+}
+
 func TestDiffUnsupported(t *testing.T) {
 	for _, input := range []string{
 		`{"if":{"type":"integer"},"then":{"minimum":1},"else":{"type":"string"}}`,
@@ -134,6 +179,33 @@ func TestDiffDictionaryDeclarations(t *testing.T) {
 		{"x.id", "type", "string", "integer"},
 	}, changesFor(t, `{"additionalProperties":`+object+`}`,
 		`{"additionalProperties":`+object+`,"properties":{"x":`+changed+`}}`))
+}
+
+func TestDiffUnrestrictedDictionary(t *testing.T) {
+	const dict = `{"additionalProperties":true}`
+	const declared = `{"properties":{"driver.x":{"type":"string","enum":["int","bool"],"minLength":3}}}`
+	const key = `$["driver.x"]`
+	require.Equal(t, []fieldChange{
+		{key, "Field declared", "optional, any value", "optional string"},
+		{key, "enum", "unspecified", `["bool","int"]`},
+		{key, "minLength", "unspecified", "3"},
+	}, changesFor(t, dict, declared))
+	require.Equal(t, []fieldChange{
+		{key, "Field declaration removed", "optional string", "optional, any value"},
+		{key, "enum", `["bool","int"]`, "unspecified"},
+		{key, "minLength", "3", "unspecified"},
+	}, changesFor(t, declared, dict))
+
+	// Keep the declaration on one row when it already describes the change.
+	const fields = `{"properties":{
+		"a":{"type":"array","items":{"type":"string"}},
+		"b":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"],"additionalProperties":false},
+		"c":{"enum":["v"]}}}`
+	require.Equal(t, []fieldChange{
+		{"a", "Field declared", "optional, any value", "optional array"},
+		{"b", "Field declared", "optional, any value", "optional object"},
+		{"c", "Field declared", "optional, any value", `optional {"enum":["v"]}`},
+	}, changesFor(t, dict, fields))
 }
 
 func TestDiffAnnotations(t *testing.T) {
