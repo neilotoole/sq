@@ -100,8 +100,8 @@ $ sq add --driver jsonl ./actor.jsonl
 
 ## Nested data
 
-When `sq` encounters nested JSON, it flattens the nested data, using underscores to
-build the flattened field names. For example, given this data:
+When the `json` or `jsonl` driver encounters nested JSON, it flattens the nested data, using
+underscores to build the flattened field names. For example, given this data:
 
 ```json
 [
@@ -132,6 +132,10 @@ actor_id  first_name  last_name  last_update           address_city  address_cou
 1         PENELOPE    GUINESS    2020-06-11T02:50:54Z  Galway        Ireland
 2         NICK        WAHLBERG   2020-06-11T02:50:54Z  NULL          NULL
 ```
+
+The `jsona` driver doesn't flatten. Each value in a line must be a scalar: a string, number,
+boolean or `null`. A `jsona` source with an object or array in a line fails when you query it
+([#2131](https://github.com/neilotoole/sq/issues/2131)).
 
 {{< alert icon="⚠️" >}}
 The JSON driver implementations have not been extensively battle-tested
