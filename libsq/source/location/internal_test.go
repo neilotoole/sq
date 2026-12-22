@@ -812,6 +812,29 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 	// The workspace ID's value isn't known.
 	_, _, err := ClassifyDatabricks("databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?o=%${env:W}", false)
 	require.EqualError(t, err, "databricks: invalid workspace ID")
+
+	// A JDBC URL's host and port are decoded, unlike its properties, so a
+	// partial escape there would take the sentinel's first digit. See #2140.
+	const props = ";httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=p"
+	for _, in := range []string{
+		"jdbc:databricks://h%C${env:X}.cloud.databricks.com:443" + props,
+		"jdbc:databricks://ws%c${env:X}.cloud.databricks.com:443" + props,
+		"JDBC:Databricks://ws%c${env:X}.cloud.databricks.com:443" + props,
+		"jdbc:spark://%${env:H}:443" + props,
+		"jdbc:spark://h%%4${env:X}:443" + props,
+		"jdbc:databricks://h%4${env:X}:443" + props,
+		"jdbc:databricks://" + ws + ":%${env:P}" + props,
+		"jdbc:databricks://" + ws + ":%${env:P}/default" + props,
+	} {
+		_, _, err = ClassifyDatabricks(in, false)
+		require.EqualError(t, err, "databricks: invalid location", in)
+	}
+
+	// A partial escape in the schema is literal.
+	got, ok, err := ClassifyDatabricks("jdbc:spark://"+ws+":443/a%${env:S}"+props, false)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "databricks://token:p@"+ws+":443/sql/1.0/warehouses/abc?schema=a%25${env:S}", got)
 }
 
 // TestSentinelSwap_Restore checks that restoring swaps each sentinel back
