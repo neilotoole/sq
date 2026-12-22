@@ -1086,6 +1086,14 @@ const defaultSweepTimeout = 500 * time.Millisecond
 func (fs *Files) doCacheSweep() {
 	log := fs.log.With(lga.Dir, fs.cacheDir)
 
+	// Until sq first writes to the cache, the cache dir doesn't exist, and
+	// there's nothing to sweep. Any other problem with the dir is left to the
+	// sweep, which logs it. See #2136.
+	if _, err := os.Stat(fs.cacheDir); errors.Is(err, os.ErrNotExist) {
+		log.Debug("Sweep cache dir: skipped, dir doesn't exist")
+		return
+	}
+
 	// The ctx carries fs's logger, so that a lock failure logs its details,
 	// such as the attempts made (see #2126). It's fs.log rather than log, as
 	// the cache dir isn't the dir of the config lock.
