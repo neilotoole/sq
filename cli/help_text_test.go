@@ -116,3 +116,13 @@ func TestCmdHelp_early(t *testing.T) {
 	require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, []string{"help", "inspect", "--format", "text"}))
 	require.Contains(t, out.String(), "\x1b[")
 }
+
+func TestCmdHelp_invalidThemeName(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "1")
+	tr := testrun.New(t.Context(), t, nil).Hush().UseColorEnv()
+	err := tr.Exec("inspect", "--help", "--theme", "bad.yml", "-M", "--error.format=json")
+	require.ErrorContains(t, err, "is a file name")
+	require.Empty(t, tr.Out.String())
+	require.JSONEq(t, `{"error":"\"bad.yml\" is a file name, not a theme name"}`, tr.ErrOut.String())
+}
