@@ -440,6 +440,53 @@ jobs:
           go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
           tparse -all -sort=elapsed -file gotest.out.json
 
+  # A separate, advisory PR report. The lint job still verifies freshness.
+  jsonschema-diff:
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build the proposed types without unrelated changes from the base branch.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
+
+      - name: Compare generated JSON Schemas with the merge base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          collection="$(git ls-tree "$base" -- jsonschema)"
+          if [[ -z "$collection" ]]; then
+            echo "No JSON Schema collection at merge base ${base:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          make jsonschemer
+          # The workflow can be newer than the tool on the PR branch.
+          help="$(dist/jsonschemer help diff 2>&1)"
+          if [[ "$help" != *--generated* ]]; then
+            echo "Update this branch from the base branch to enable JSON Schema comparison." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          dist/jsonschemer diff "git:$base" --generated --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
   lint:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
@@ -756,10 +803,13 @@ jobs:
             tools/jsonschemer/go.sum
 
       - name: Verify schema release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ github.ref_name }}
-        run: bash scripts/release-verify.sh "$VERSION"
+        run: |
+          set -euo pipefail
+          bash scripts/release-verify.sh "$VERSION" --markdown | tee -a "$GITHUB_STEP_SUMMARY"
 
   db-release:
     # Every engine at every supported version, gating publish and

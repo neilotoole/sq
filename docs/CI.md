@@ -70,6 +70,7 @@ required check is Main Pipeline's `ci-ok`; every other workflow is advisory (see
 flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke → ci-ok"]
   PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh (Markdown counts only under testdata/)"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
+  PR -->|code changes| schemas["Main Pipeline<br/>jsonschema-diff (advisory)"]
   PR --> dep[Dependency Review]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
@@ -82,8 +83,8 @@ flowchart TD
 ```
 
 On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
-`site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
-exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
+`site/**`, Main Pipeline's `changes` job skips lint, the Go tests and `jsonschema-diff`. The
+`ci-ok` check still passes. Exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
 published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
 which `lint` checks with ShellCheck. Docs-only PRs still get Format, which runs on every Markdown,
 Go, JSON, YAML, TOML, SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
@@ -219,6 +220,17 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   run the code checks, `test-windows-full` and JSON Schema linting. Markdown, `sq.json` and
   `site/**` usually skip the code checks. Files under `jsonschema/` or `testdata/` and the site's
   shell scripts always count as code.
+- `jsonschema-diff` runs on code PRs independently of `ci-ok`. Open the Main Pipeline
+  run summary to see structural changes by command and output field. It builds
+  `jsonschemer` from the PR head and compares freshly generated schemas with the
+  committed collection at the merge base. This excludes unrelated changes on the base
+  branch. The summary explains when the merge base predates the first collection or
+  the PR's version of `jsonschemer` lacks `diff --generated`. In the latter case,
+  update the branch to get the comparison. The report also appears in the job log.
+  Differences alone succeed. Invalid inputs and
+  [unsupported comparisons](../tools/jsonschemer/README.md#comparing-collections) fail this advisory job
+  and block release preparation and verification. Resolve those failures before
+  release. The required freshness check in `lint` still catches stale files.
 - `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
@@ -501,8 +513,10 @@ CI doesn't run `sq` on older macOS (see [`scripts/compat/`](../scripts/compat/RE
 ### JSON Schema release checks
 
 On a tag, `release-verify` checks the candidate against upstream release history before
-the full database matrix runs. Publication repeats verification and rebuilds
-`dist-jsonschema/sq-jsonschema.tar`. GoReleaser includes it in the release and in
+the full database matrix runs. Local and tag verification both check that the comparison
+can be generated. The job log and summary show changes since the previous published
+collection, skipping unpublished tags. Publication verifies the candidate again and
+rebuilds `dist-jsonschema/sq-jsonschema.tar`. GoReleaser includes it in the release and in
 `checksums.txt`. The separate `verify-schema-asset` job downloads the published archive
 and verifies its size and checksum. Retry that job independently for a transient
 download failure.
