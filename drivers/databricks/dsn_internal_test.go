@@ -210,6 +210,9 @@ func TestValidateSource_Placeholders(t *testing.T) {
 	require.Error(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc?catalog=${env:C}"))
 	require.Error(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc?foo=x"))
 	require.Error(t, validate("databricks://token:${env:PAT@h"))
+	// A placeholder that completes a percent-escape isn't supported (gh2095).
+	require.Error(t, validate("databricks://token:%4${env:PAT}@h:443/sql/1.0/warehouses/abc"))
+	require.Error(t, validate("databricks://token:${env:PAT}@h:443/sql/1.0/warehouses/abc%${env:WH}"))
 	require.NoError(t, validate(base+"?catalog=c"))
 	require.Error(t, validate(base+"?accessToken=SENTINEL"))
 }

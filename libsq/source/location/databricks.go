@@ -96,15 +96,15 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	// every URL position, and swap them back afterwards. If that fails,
 	// which is astronomically unlikely, the placeholders stay as they are,
 	// and an input with one is likely to be invalid.
-	s, sentinels, placeholders := input, []string(nil), []string(nil)
+	sw := sentinelSwap{swapped: input}
 	if refsErr == nil && len(refs) > 0 {
-		if swapped, picked, phs, swapOK := swapSentinels(input, refs); swapOK {
-			s, sentinels, placeholders = swapped, picked, phs
+		if got, swapOK := swapSentinels(input); swapOK {
+			sw = got
 		}
 	}
 
-	c := dbxClassifier{sentinels: sentinels}
-	loc, ok, err = c.classify(s)
+	c := dbxClassifier{sentinels: sw.sentinels}
+	loc, ok, err = c.classify(sw.swapped)
 	switch {
 	case err != nil:
 		return "", false, err
@@ -114,8 +114,8 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 		return "", false, nil
 	}
 
-	for i := range sentinels {
-		loc = strings.Replace(loc, sentinels[i], placeholders[i], 1)
+	if loc, ok = sw.restore(loc); !ok {
+		return "", false, errz.New("databricks: invalid location")
 	}
 	return loc, true, nil
 }
