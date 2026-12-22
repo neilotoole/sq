@@ -96,9 +96,29 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "ratio_to_report":
+		return ast.FuncWindow
+	case "listagg", "xmlagg", "json_arrayagg", "json_objectagg", "median", "stddev",
+		"stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		// go-ora binds float64 as NUMBER, whose exponent can wrap before
+		// Oracle gets a chance to convert the value to BINARY_DOUBLE.
+		// Bind without a decimal point so NLS_NUMERIC_CHARACTERS cannot
+		// change how the session parses either numeric type.
+		IngestDecimal: kind.DecimalRange{
+			IntegerDigits: 126, FractionalDigits: 130, SignificantDigits: 38, BindAsExponent: true,
+		},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.Oracle,
 		Placeholders:   placeholders,
 		Enquote:        enquoteOracle,

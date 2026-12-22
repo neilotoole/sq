@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
+title: High contrast
+description: "Maximum readability: no faint text, and strong colors on both dark and light backgrounds."
+
+styles:
+  header: { fg: bright-blue, attrs: [bold, underline] }
+  key: { fg: bright-blue, attrs: [bold] }
+  string: { fg: bright-green }
+  number: { fg: bright-cyan }
+  bool: { fg: bright-yellow }
+  "null": { attrs: [italic] }
+  datetime: { fg: bright-green, attrs: [italic] }
+  duration: { fg: bright-green, attrs: [italic] }
+  bytes: { attrs: [italic] }
+  punc: {}
+  handle: { fg: bright-blue }
+  active: { fg: bright-green, attrs: [bold] }
+  location: { fg: bright-green }
+  name: { fg: bright-green }
+  tag: { fg: bright-yellow }
+  muted: { attrs: [italic] } # also label, hint, diff.context, stack.frame, ...
+  error: { fg: bright-red, attrs: [bold] }
+  warning: { fg: bright-yellow }
+  success: { fg: bright-green, attrs: [bold] }
+  enabled: { fg: bright-green }
+  disabled: { fg: bright-yellow }
+  syntax.keyword: { fg: bright-blue, attrs: [bold] }
+  syntax.name: {} # else it takes name's bright-green, like strings
+  syntax.comment: { attrs: [italic] }
+  xml.key: { fg: bright-blue, attrs: [bold] }
+  yaml.anchor: { attrs: [italic] }
+  yaml.alias: { attrs: [italic] }
+  stack.error: { fg: bright-yellow }
+  stack.error-type: { fg: bright-green }
+  diff.command: { fg: bright-blue }
+  diff.hunk: { fg: bright-magenta, attrs: [bold] }
+  diff.hunk-comment: { fg: bright-blue }
+  diff.insertion: { fg: bright-green }
+  diff.deletion: { fg: bright-red }
+  progress.bar: { fg: bright-green }
+  progress.percent: { fg: bright-cyan }
+  progress.memory: { fg: bright-green }
+  progress.timer: { fg: bright-yellow }
+  progress.waiting: { fg: bright-yellow }
+
+light:
+  styles:
+    header: { fg: blue, attrs: [bold, underline] }
+    key: { fg: blue, attrs: [bold] }
+    string: {} # green is 2.2:1 to 3.4:1 on white
+    number: { fg: blue }
+    bool: { fg: magenta }
+    datetime: { fg: magenta, attrs: [italic] }
+    duration: { fg: magenta, attrs: [italic] }
+    handle: { fg: blue }
+    active: { fg: blue, attrs: [bold] }
+    location: {}
+    name: {}
+    tag: { fg: magenta }
+    error: { fg: red, attrs: [bold] }
+    warning: { fg: magenta }
+    success: { attrs: [bold] }
+    enabled: {}
+    disabled: { fg: magenta }
+    syntax.keyword: { fg: blue, attrs: [bold] }
+    xml.key: { fg: blue, attrs: [bold] }
+    stack.error: { fg: magenta }
+    stack.error-type: {}
+    diff.command: { fg: blue }
+    diff.hunk: { fg: magenta, attrs: [bold] }
+    diff.hunk-comment: { fg: blue }
+    diff.insertion: { fg: blue } # unconventional, but green is too weak on white
+    diff.deletion: { fg: red }
+    progress.bar: { fg: blue }
+    progress.percent: { fg: blue }
+    progress.memory: {}
+    progress.timer: { fg: magenta }
+    progress.waiting: { fg: magenta }

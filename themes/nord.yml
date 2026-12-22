@@ -1,0 +1,64 @@
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
+# Nord colors, from nordtheme/nord. Apache License 2.0.
+title: Nord
+description: "Cool, muted arctic blues. By Arctic Ice Studio."
+url: https://www.nordtheme.com
+
+dark:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#88c0d0", attrs: [bold] }
+    key: { fg: "#81a1c1" }
+    string: { fg: "#a3be8c" }
+    number: { fg: "#b48ead" }
+    bool: { fg: "#81a1c1" }
+    "null": { fg: "#616e88", attrs: [italic] } # Nord's comment gray, so nulls recede.
+    datetime: { fg: "#8fbcbb" }
+    duration: { fg: "#8fbcbb" }
+    bytes: { fg: "#7b88a1" }
+    punc: { fg: "#616e88" }
+
+    # Sources and objects
+    handle: { fg: "#88c0d0" }
+    active: { fg: "#a3be8c", attrs: [bold] }
+    location: { fg: "#8fbcbb" }
+    name: { fg: "#ebcb8b" }
+    tag: { fg: "#d08770" }
+
+    # Secondary text
+    muted: { fg: "#7b88a1" }
+    hint: { fg: "#7b88a1", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#bf616a", attrs: [bold] }
+    error-hilite: { fg: "#2e3440", bg: "#bf616a", attrs: [bold] }
+    warning: { fg: "#ebcb8b" }
+    success: { fg: "#a3be8c", attrs: [bold] }
+    update-available: { fg: "#2e3440", bg: "#ebcb8b", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#81a1c1", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#7b88a1", attrs: [italic] }
+    syntax.type: { fg: "#8fbcbb" }
+
+    # Format-specific
+    xml.key: { fg: "#81a1c1" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#ebcb8b" }
+    stack.error-type: { fg: "#7b88a1" }
+
+    # Diff
+    diff.command: { fg: "#88c0d0", attrs: [bold] }
+    diff.header: { fg: "#d8dee9", attrs: [bold] }
+    diff.hunk: { fg: "#b48ead" }
+    diff.hunk-comment: { fg: "#7b88a1" }
+    diff.insertion: { fg: "#a3be8c" }
+    diff.deletion: { fg: "#bf616a" }
+
+    # Progress bars
+    progress.bar: { fg: "#a3be8c" }
+    progress.percent: { fg: "#8fbcbb" }
+    progress.timer: { fg: "#7b88a1" }
+    progress.waiting: { fg: "#ebcb8b" }

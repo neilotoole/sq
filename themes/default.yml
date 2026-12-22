@@ -1,0 +1,78 @@
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
+title: Default
+description: "The standard sq colors, inspired by jq."
+styles:
+  # Values: query output in every format; also code, through the scope rule
+  header: { fg: blue, attrs: [bold] } # matches key, and jq's object keys
+  key: { fg: blue, attrs: [bold] } # JSON/YAML/XML field names
+  string: { fg: green }
+  number: { fg: cyan }
+  bool: { fg: yellow }
+  "null": { attrs: [faint] }
+  datetime: { fg: green, attrs: [faint] }
+  duration: { fg: green, attrs: [faint] }
+  bytes: { attrs: [faint] }
+  unknown: {} # values of the unknown kind
+  punc: { attrs: [faint] }
+  # number.int, number.float, number.decimal: fall back to number
+  # string.uuid: falls back to string
+  # datetime.date, datetime.time: fall back to datetime
+  # punc.quote, punc.colon, punc.operator, ...: fall back to punc
+
+  # Sources and objects
+  handle: { fg: blue }
+  active: { fg: green, attrs: [bold] }
+  location: { fg: green }
+  name: { fg: green } # table, column, option names; keyring paths
+  tag: { fg: yellow } # "active", "pk" markers
+
+  # Secondary text
+  muted: { attrs: [faint] }
+  # label: falls back to muted                   # "Version:", "Origin:"
+  hint: { attrs: [faint, italic] } # "[ENTER]", default values, index annotations
+
+  # Messages
+  error: { fg: red, attrs: [bold] }
+  error-hilite: { fg: bright-white, bg: red, attrs: [bold] }
+  warning: { fg: yellow }
+  success: { fg: green, attrs: [bold] }
+  update-available: { fg: black, bg: bright-yellow, attrs: [bold] }
+  enabled: { fg: green, attrs: [faint] } # set: fallback (success) would add bold
+  disabled: { fg: yellow, attrs: [faint] } # set: fallback (warning) lacks faint
+
+  # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+  syntax.keyword: { fg: blue, attrs: [bold] }
+  syntax.name: {} # identifiers unstyled, not name's green
+  syntax.comment: { attrs: [faint] }
+  syntax.type: { fg: cyan } # mermaid column types
+  sql.type: {} # SQL type names (INTEGER) stay unstyled
+  mermaid.name: { fg: blue } # entity names
+  # syntax.string, .number, .bool, .null, .punc, .handle: fall back to the base elements
+
+  # Format-specific
+  xml.key: { fg: blue, attrs: [bold, faint] } # XML element names
+  yaml.anchor: { attrs: [faint] }
+  yaml.alias: { attrs: [faint] }
+
+  # Stack traces (verbose errors)
+  # stack.frame: falls back to muted
+  stack.error: { fg: yellow, attrs: [faint] }
+  stack.error-type: { fg: green, attrs: [faint] }
+
+  # Diff
+  diff.command: { fg: blue }
+  diff.header: { attrs: [bold] }
+  diff.hunk: { fg: bright-magenta, attrs: [bold] }
+  diff.hunk-comment: { fg: blue }
+  diff.insertion: { fg: green } # set: fallback (success) would add bold
+  diff.deletion: { fg: red } # set: fallback (error) would add bold
+  # diff.context: falls back to muted
+
+  # Progress bars
+  progress.bar: { fg: green, attrs: [bold, faint] }
+  progress.percent: { fg: cyan, attrs: [faint] }
+  progress.memory: { fg: green, attrs: [faint] } # set: fallback (muted) lacks green
+  progress.timer: { fg: yellow, attrs: [faint] }
+  progress.waiting: { fg: yellow, attrs: [faint] }
+  # progress.size, progress.message: fall back to muted
+  # progress.error, progress.warning: fall back to error, warning (scope rule)

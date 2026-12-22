@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/options"
 )
 
@@ -22,6 +23,7 @@ type configWriter struct {
 
 // NewConfigWriter returns a new output.ConfigWriter.
 func NewConfigWriter(out io.Writer, pr *output.Printing) output.ConfigWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &configWriter{out: out, pr: pr}
 }
 
@@ -110,7 +112,7 @@ func verboseOptJSON(vo commonw.VerboseOpt) commonw.VerboseOpt {
 
 // Opt implements output.ConfigWriter.
 func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
-	if o.Values == nil || opt == nil {
+	if opt == nil {
 		return nil
 	}
 
@@ -124,10 +126,6 @@ func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
 
 // Options implements output.ConfigWriter.
 func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) error {
-	if len(o.Values) == 0 && !w.pr.Verbose {
-		return nil
-	}
-
 	if !w.pr.Verbose {
 		return writeJSON(w.out, w.pr, configValueJSON(map[string]any(o.Values)))
 	}

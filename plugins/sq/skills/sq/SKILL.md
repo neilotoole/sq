@@ -19,7 +19,8 @@ metadata:
 `sq` queries SQL databases and data files with SLQ, a jq-like language, or with
 native SQL, and writes the results as text, JSON, CSV, Excel and more, or into
 another database. Docs: [sq.io](https://sq.io/). This skill is for using an
-installed `sq`; `sq <command> --help` is authoritative for flags.
+installed `sq`. Use `sq help <command> flags` for the complete flag list. On older
+versions that don't recognize the `flags` topic, use `sq <command> --help`.
 
 ## Sources and handles
 

@@ -18,6 +18,9 @@ func TestPublicDefinitions(t *testing.T) {
 		"Partitioning", "SortKeyPart", "TimeZone", "Trigger", "TypeInfo", "TypeParams", "UniqueConstraint",
 	}
 	for path, want := range map[string][]string{
+		"theme":                         {"color", "elementKey", "section", "style", "styles"},
+		"cmd/config/config-get":         {"VerboseOption"},
+		"cmd/config/config-ls":          {"VerboseOption"},
 		"error":                         {"ErrorStack", "ParseError", "ParseIssue", "StackError"},
 		"cmd/add/add":                   {"SourceOptions"},
 		"cmd/mv/mv--source":             {"SourceOptions"},
@@ -32,6 +35,8 @@ func TestPublicDefinitions(t *testing.T) {
 		"cmd/cache/cache-stat":          nil,
 		"cmd/cache/cache-location":      nil,
 		"cmd/config/config-location":    nil,
+		"cmd/config/config-theme-ls":    {"ThemeInfo", "ThemeTerminal"},
+		"cmd/config/config-theme-show":  {"ElementKey", "ThemeElement", "ThemeElementOrigin", "ThemeTerminal"},
 		"cmd/driver/driver-ls":          {"Driver"},
 		"cmd/inspect/inspect--catalogs": {"Catalog"},
 		"cmd/inspect/inspect--schemata": {"Schema"},

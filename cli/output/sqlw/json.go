@@ -5,6 +5,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/cli/output/theme"
 )
 
 // NewJSONWriter returns an output.SQLWriter that emits an SQLPayload
@@ -14,6 +15,7 @@ import (
 // palette in pr when color is enabled, matching the rest of sq's
 // JSON output.
 func NewJSONWriter(out io.Writer, pr *output.Printing) *JSONWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &JSONWriter{out: out, pr: pr, compact: pr.Compact}
 }
 
@@ -21,6 +23,7 @@ func NewJSONWriter(out io.Writer, pr *output.Printing) *JSONWriter {
 // compact one-line JSON, suitable for jsonl pipelines. Color is honored
 // when pr has color enabled.
 func NewJSONLWriter(out io.Writer, pr *output.Printing) *JSONWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &JSONWriter{out: out, pr: pr, compact: true}
 }
 

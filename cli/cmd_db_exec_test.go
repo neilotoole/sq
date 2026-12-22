@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -100,6 +102,46 @@ func TestCmdDBExec_ToolArgs(t *testing.T) {
 					require.Contains(t, log.String(), `"msg":"`+mode.logMsg+`","cmd":"psql"`)
 				})
 			}
+		})
+	}
+}
+
+func TestCmdDBExec_FailureLog(t *testing.T) {
+	tu.SkipWindows(t, "psql fixture requires a POSIX shell")
+	const diagnostic = "psql: error: db_exec_stderr_canary"
+	binDir := tu.TempDir(t, "bin")
+	t.Setenv("PATH", binDir)
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGCONNECT_TIMEOUT", "")
+	const script = "#!/bin/sh\nprintf '%s\\n' '" + diagnostic + "' >&2\nexit 3\n"
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "psql"), []byte(script), 0o700))
+
+	var log bytes.Buffer
+	ctx := lg.NewContext(t.Context(),
+		slog.New(slog.NewJSONHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	tr := testrun.New(ctx, t, nil).Hush()
+	tr.Add(source.Source{
+		Handle: "@pg", Type: drivertype.Pg, Location: "postgres://alice@db.example.test/sakila",
+	})
+
+	for _, format := range []string{"text", "json"} {
+		t.Run(format, func(t *testing.T) {
+			log.Reset()
+			err := tr.Reset().Exec("db", "exec", "@pg", "--monochrome", "--error.format="+format, "-c", "SELECT 1")
+			require.ErrorContains(t, err, diagnostic)
+			require.Equal(t, 3, errz.ExitCode(err))
+			require.Contains(t, tr.ErrOut.String(), diagnostic)
+			if format == "json" {
+				// The child writes to stderr before sq prints its JSON error.
+				_, payload, ok := strings.Cut(tr.ErrOut.String(), diagnostic+"\n")
+				require.True(t, ok)
+				var detail e2eErrorDetail
+				require.NoError(t, json.Unmarshal([]byte(payload), &detail))
+				require.Contains(t, detail.Error, diagnostic)
+			}
+			require.Contains(t, log.String(), "EXECUTION FAILED")
+			require.Contains(t, log.String(), "psql: exit status 3")
+			require.NotContains(t, log.String(), "db_exec_stderr_canary")
 		})
 	}
 }

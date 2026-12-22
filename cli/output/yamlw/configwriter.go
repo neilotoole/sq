@@ -8,6 +8,7 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/options"
 )
 
@@ -22,6 +23,7 @@ type configWriter struct {
 
 // NewConfigWriter returns a new output.ConfigWriter.
 func NewConfigWriter(out io.Writer, pr *output.Printing) output.ConfigWriter {
+	pr = pr.Scoped(theme.ScopeYAML)
 	return &configWriter{out: out, pr: pr, p: newPrinter(pr)}
 }
 
@@ -64,7 +66,7 @@ func (w *configWriter) CacheStat(loc string, enabled bool, size int64) error {
 
 // Opt implements output.ConfigWriter.
 func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
-	if o.Values == nil || opt == nil {
+	if opt == nil {
 		return nil
 	}
 
@@ -78,11 +80,10 @@ func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
 
 // Options implements output.ConfigWriter.
 func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) error {
-	if len(o.Values) == 0 && !w.pr.Verbose {
-		return nil
-	}
-
 	if !w.pr.Verbose {
+		if o.Values == nil {
+			o.Values = options.Options{}
+		}
 		return writeYAML(w.out, w.p, o.Values)
 	}
 

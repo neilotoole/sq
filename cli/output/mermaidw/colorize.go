@@ -4,13 +4,12 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/fatih/color"
-
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 // colorize applies ANSI color to a rendered Mermaid erDiagram source, wrapping
-// each token with its mapped output.Printing color. It returns src unchanged
+// each token with its mapped output.Printing style. pr is scoped to mermaid. It returns src unchanged
 // when pr is nil or in monochrome mode, so non-TTY sinks (files, pipes,
 // --no-color, NO_COLOR, --monochrome) stay byte-identical to the plain diagram
 // — ANSI escapes would corrupt a redirected .mmd. The per-line grammar mirrors
@@ -65,44 +64,45 @@ func colorizeLine(line string, pr *output.Printing) string {
 	case trimmed == "":
 		return line
 	case strings.HasPrefix(trimmed, "%%"):
-		return assemble(reComment, line, nil, pr.Faint)
+		return assemble(reComment, line, nil, pr.Comment)
 	case trimmed == "erDiagram":
-		return assemble(reKeyword, line, nil, pr.Key, nil)
+		return assemble(reKeyword, line, nil, pr.Keyword, nil)
 	case trimmed == "}":
-		return assemble(reEntityClose, line, nil, pr.Punc, nil)
+		return assemble(reEntityClose, line, nil, pr.PuncBrace, nil)
 	case strings.HasSuffix(trimmed, "{"):
-		// NAME {: name -> Header, brace -> Punc. Checked before the
-		// relationship branch so a quoted name containing a cardinality-like
-		// substring (e.g. "weird o--table") is still colorized as an entity.
-		return assemble(reEntityOpen, line, nil, pr.Header, nil, pr.Punc, nil)
+		// NAME {: name -> Name (mermaid.name), brace -> PuncBrace. Checked
+		// before the relationship branch so a quoted name containing a
+		// cardinality-like substring (e.g. "weird o--table") is still
+		// colorized as an entity.
+		return assemble(reEntityOpen, line, nil, pr.Name, nil, pr.PuncBrace, nil)
 	default:
-		// Relationship: LEFT op RIGHT [: "label"]; entities -> Header,
+		// Relationship: LEFT op RIGHT [: "label"]; entities -> Name,
 		// operator -> Punc, label -> String, the " : " separator stays default.
 		// The strict cardinality operator (see the regex block) keeps an
 		// attribute line ("int id PK") from matching here.
 		if s, ok := assembleOK(reRelLabel, line,
-			nil, pr.Header, nil, pr.Punc, nil, pr.Header, nil, pr.String, nil); ok {
+			nil, pr.Name, nil, pr.Punc, nil, pr.Name, nil, pr.String, nil); ok {
 			return s
 		}
 		if s, ok := assembleOK(reRel, line,
-			nil, pr.Header, nil, pr.Punc, nil, pr.Header, nil); ok {
+			nil, pr.Name, nil, pr.Punc, nil, pr.Name, nil); ok {
 			return s
 		}
-		// Attribute: type -> Number, name -> default, keys -> Key.
-		return assemble(reAttr, line, nil, pr.Number, nil, nil, pr.Key, nil)
+		// Attribute: type -> Type, name -> default, keys (PK, FK, UK) -> Tag.
+		return assemble(reAttr, line, nil, pr.Type, nil, nil, pr.Tag, nil)
 	}
 }
 
 // assemble matches re against line and rebuilds it, wrapping each capture
 // group with the color at the same position in clrs (a nil entry leaves that
 // group uncolored). It returns line unchanged when re doesn't match.
-func assemble(re *regexp.Regexp, line string, clrs ...*color.Color) string {
+func assemble(re *regexp.Regexp, line string, clrs ...*colorz.Style) string {
 	s, _ := assembleOK(re, line, clrs...)
 	return s
 }
 
 // assembleOK is assemble, additionally reporting whether re matched.
-func assembleOK(re *regexp.Regexp, line string, clrs ...*color.Color) (string, bool) {
+func assembleOK(re *regexp.Regexp, line string, clrs ...*colorz.Style) (string, bool) {
 	m := re.FindStringSubmatch(line)
 	if m == nil {
 		return line, false
@@ -122,7 +122,7 @@ func assembleOK(re *regexp.Regexp, line string, clrs ...*color.Color) (string, b
 
 // span wraps s with clr, leaving an empty string untouched so an absent
 // optional capture group contributes no stray escape sequence.
-func span(clr *color.Color, s string) string {
+func span(clr *colorz.Style, s string) string {
 	if s == "" {
 		return s
 	}

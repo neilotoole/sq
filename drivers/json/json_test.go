@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,10 +13,93 @@ import (
 	"github.com/neilotoole/sq/drivers/json"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/tu"
 )
+
+func TestDetectNestedArraysAndObjects(t *testing.T) {
+	t.Parallel()
+
+	// The JSON detector can exhaust its sample before reaching the end
+	// of the first JSONA row.
+	wide := "[" + strings.Repeat(`{"a":1},`, driver.OptIngestSampleSize.Get(nil)) + `{"a":2}]`
+	for _, tc := range []struct {
+		name  string
+		input string
+		want  drivertype.Type
+	}{
+		{"array_field", "[1, [10, 20]]\n[2, [30]]", drivertype.JSONA},
+		{"object_field", `[1, {"city":"Galway"}]`, drivertype.JSONA},
+		{"object_rows", `[{"a":1}]` + "\n" + `[{"a":2}]`, drivertype.JSONA},
+		{"wide_rows", wide + "\n" + wide, drivertype.JSONA},
+		{"nested_number", `[1, [1e400], {"a":1e400}]`, drivertype.JSONA},
+		{"scalar_overflow", `[1,1e400]`, drivertype.None},
+		// A single array of objects still belongs to the JSON driver.
+		{"objects", `[{"a":1},{"a":2}]`, drivertype.JSON},
+		{"wide_objects", wide, drivertype.JSON},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			path := tu.TempFile(t, "input")
+			require.NoError(t, os.WriteFile(path, []byte(tc.input), 0o600))
+			typ, err := th.Files().DetectType(th.Context, "@test", path)
+			if tc.want == drivertype.None {
+				require.ErrorContains(t, err, "unable to determine driver type")
+				require.Equal(t, drivertype.None, typ)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, typ)
+		})
+	}
+}
+
+func TestDetectJSONA_SingleSample(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	fs, err := files.New(th.Context, nil, testh.TempLockFunc(t), tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	fs.AddDriverDetectors(json.DetectJSON(1), json.DetectJSONA(1))
+
+	for _, tc := range []struct {
+		input string
+		want  drivertype.Type
+	}{
+		{`[{"a":1},{"a":2}]`, drivertype.JSON},
+		{`[{"a":1},{"a":2}]` + "\n" + `[{"a":3},{"a":4}]`, drivertype.JSONA},
+		{`[{"a":1},2]`, drivertype.JSONA},
+	} {
+		path := tu.TempFile(t, "input")
+		require.NoError(t, os.WriteFile(path, []byte(tc.input), 0o600))
+		typ, err := fs.DetectType(th.Context, "@test", path)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, typ, tc.input)
+	}
+}
+
+// A single array of objects belongs to JSON even when its detector rejects
+// a number. Falling back to JSONA would turn rows into columns.
+func TestDetectJSONA_SingleObjectArray(t *testing.T) {
+	t.Parallel()
+
+	for _, input := range []string{`[{"a":1},{"a":2}]`, `[{"a":1},{"a":1e400}]`} {
+		open := func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(input)), nil
+		}
+		for _, size := range []int{1, driver.OptIngestSampleSize.Get(nil)} {
+			typ, score, err := json.DetectJSONA(size)(t.Context(), open)
+			require.NoError(t, err)
+			require.Equal(t, drivertype.None, typ, "input %s, sample size %d", input, size)
+			require.Zero(t, score)
+		}
+	}
+}
 
 func TestDriverDetectorFuncs(t *testing.T) {
 	const sampleSize = 1000
@@ -40,8 +124,8 @@ func TestDriverDetectorFuncs(t *testing.T) {
 	}{
 		// JSON detector
 		{fn: drivertype.JSON, fname: "actor.json", want: drivertype.JSON},
-		{fn: drivertype.JSON, fname: "film_actor.json", want: drivertype.JSON},
-		{fn: drivertype.JSON, fname: "payment.json", want: drivertype.JSON},
+		{fn: drivertype.JSON, fname: "film_actor.json", want: drivertype.JSON, wantScore: 0.95},
+		{fn: drivertype.JSON, fname: "payment.json", want: drivertype.JSON, wantScore: 0.95},
 		{fn: drivertype.JSON, fname: "address_1_object.json", want: drivertype.JSON},
 		{fn: drivertype.JSON, fname: "1_record_on_1_line.jsonl", want: drivertype.JSON, wantScore: 0.9},
 		{fn: drivertype.JSON, fname: "1_record_over_n_lines.json", want: drivertype.JSON, wantScore: 1.0},

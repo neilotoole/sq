@@ -281,6 +281,63 @@ func TestQuery_subquery(t *testing.T) {
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1)), assertSinkCellValue(0, 1, int64(32))},
 		},
 		{
+			// The aggregate reads the three selected rows (#1614).
+			name:         "range-proprietary-aggregate",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)`,
+			wantSQL:      `SELECT group_concat("first_name") AS "group_concat(.first_name)" FROM (SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 0) "actor"`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "PENELOPE,NICK,ED")},
+		},
+		{
+			// A scalar wrapper must not hide an aggregate. Check the length
+			// because the aggregate's input order can vary across engines.
+			name:         "range-proprietary-aggregate-nested",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _length(_GROUP_CONCAT(.first_name)):n`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.MySQL, drivertype.DuckDB},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "16")},
+		},
+		{
+			// Without OVER these calls are aggregates on both engines.
+			name:         "range-proprietary-first-last",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:2] | _first_value(.actor_id):a, _last_value(.actor_id):b`,
+			onlyFor:      []drivertype.Type{drivertype.ClickHouse, drivertype.Databricks},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "2")},
+		},
+		{
+			name:         "range-proprietary-aggregate-offset",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:3] | _length(_string_agg(.first_name, ",")):n`,
+			onlyFor:      []drivertype.Type{drivertype.Pg, drivertype.DuckDB},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "7")},
+		},
+		{
+			// A scalar projection after the range can stay in the same SELECT.
+			name:         "range-proprietary-scalars",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:3] | _lower(.first_name):s, _strftime("%Y", .last_update):y`,
+			wantSQL:      `SELECT lower("first_name") AS "s", strftime('%Y', "last_update") AS "y" FROM "actor" ORDER BY "actor_id" LIMIT 2 OFFSET 1`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "nick"), assertSinkCellString(1, 0, "ed")},
+		},
+		{
+			name:         "range-proprietary-max-scalar",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _max(.actor_id, 2):v`,
+			wantSQL:      `SELECT max("actor_id", 2) AS "v" FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 0`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(2, 0, "3")},
+		},
+		{
+			name:         "range-proprietary-max-aggregate",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _max(.actor_id):v`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "3")},
+		},
+		{
 			// A proprietary function is a scalar here: no subquery, and the
 			// ordering applies.
 			name:         "order-by-proprietary-range-no-subquery",

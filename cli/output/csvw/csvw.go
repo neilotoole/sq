@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -43,11 +44,13 @@ var (
 
 // NewCommaRecordWriter returns writer instance that uses csvw.Comma.
 func NewCommaRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeCSV)
 	return newRecordWriter(out, pr, Comma)
 }
 
 // NewTabRecordWriter returns writer instance that uses csvw.Comma.
 func NewTabRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeCSV)
 	return newRecordWriter(out, pr, Tab)
 }
 
@@ -109,6 +112,14 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 		}
 
 		for i, val := range rec {
+			// An actual null is never styled. Otherwise the column's kind
+			// picks the style; for a column of unknown kind, the value's Go
+			// type does.
+			style := w.pr.ForValue(val)
+			if k := w.recMeta[i].Kind(); k != kind.Unknown && k != kind.Null {
+				style = w.pr.ForKind(k)
+			}
+
 			switch val := val.(type) {
 			default:
 				// should never happen
@@ -117,29 +128,29 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 				// nil is rendered as empty string, which this cell already is
 				fields[i] = ""
 			case int64:
-				fields[i] = w.pr.Number.Sprint(strconv.FormatInt(val, 10))
+				fields[i] = style.Sprint(strconv.FormatInt(val, 10))
 			case decimal.Decimal:
-				fields[i] = w.pr.Number.Sprint(stringz.FormatDecimal(val))
+				fields[i] = style.Sprint(stringz.FormatDecimal(val))
 			case string:
-				fields[i] = w.pr.String.Sprint(val)
+				fields[i] = style.Sprint(val)
 			case bool:
-				fields[i] = w.pr.Bool.Sprint(val)
+				fields[i] = style.Sprint(val)
 			case float64:
-				fields[i] = w.pr.Number.Sprintf("%v", val)
+				fields[i] = style.Sprintf("%v", val)
 			case []byte:
 				var size int
 				if val != nil {
 					size = len(val)
 				}
-				fields[i] = w.pr.Bytes.Sprintf("[%d bytes]", size)
+				fields[i] = style.Sprintf("[%d bytes]", size)
 			case time.Time:
 				switch w.recMeta[i].Kind() { //nolint:exhaustive
 				default:
-					fields[i] = w.pr.Datetime.Sprint(w.pr.FormatDatetime(val))
+					fields[i] = style.Sprint(w.pr.FormatDatetime(val))
 				case kind.Time:
-					fields[i] = w.pr.Datetime.Sprint(w.pr.FormatTime(val))
+					fields[i] = style.Sprint(w.pr.FormatTime(val))
 				case kind.Date:
-					fields[i] = w.pr.Datetime.Sprint(w.pr.FormatDate(val))
+					fields[i] = style.Sprint(w.pr.FormatDate(val))
 				}
 			}
 		}

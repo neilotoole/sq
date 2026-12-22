@@ -5,7 +5,7 @@ description: The fields of sq inspect --dbprops output
 lead: ""
 draft: false
 images: []
-weight: 1040
+weight: 1223
 toc: true
 url: /docs/inspect/dbprops
 ---

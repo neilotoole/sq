@@ -17,21 +17,22 @@ url: /docs/cmd/version
 ## JSON Schema revision
 
 Use `sq version -v` to find the **JSON Schema revision** and **JSON Schema catalog**
-for your installation. The revision identifies the whole collection of output schemas.
-The [catalog](/docs/jsonschema#schema-catalog) lists the schemas in that revision and their URLs.
+for your installation. The revision identifies the whole collection of JSON Schemas.
+The [catalog](/docs/jsonschema#schema-catalog) lists the ones in that revision and their URLs.
 
 For example, `sq` v0.57.0 introduced `rev1`. Published revisions are immutable, and
 several releases of `sq` can share a revision. Use the revision reported by your
-installed copy of `sq` when choosing schemas for a script.
+installed copy of `sq` when choosing JSON Schemas for a script.
 
 ```sh
 sq version --json | jq '.jsonschema'
 ```
 
 The `revision` and `catalog` fields identify the collection. The `global` object
-contains URLs for shared schemas, including [JSON errors](/docs/cmd/jsonschema-error).
+contains URLs for [JSON errors](/docs/cmd/jsonschema-error) and
+[YAML theme files](/docs/cmd/jsonschema-theme).
 Use [`sq help --json`](/docs/cmd/help#finding-an-output-schema) to find a particular
-command's schema, or `sq version --jsonschema` to print the
+command's JSON Schema, or `sq version --jsonschema` to print the
 {{< jsonschema "version/version" >}} for `sq version --json` itself.
 
 ## Reference

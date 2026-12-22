@@ -10,13 +10,15 @@ Newline-delimited lines where each line is a **JSON array** (JSON Array / `jsona
 sq add --driver=jsona ./data.jsona
 ```
 
-`sq` can often infer `json` vs `jsona` vs `jsonl` from the file; set **`--driver=jsona`** when you need to force this variant.
+`sq` usually detects the JSON variant. For a single line like `[{"a":1},{"a":2}]`, `sq` selects
+`json` and returns two rows. Set **`--driver=jsona`** to read it as one row with two columns.
 
 ## Monotable
 
-Use **`@handle.data`**. Columns are named `a`, `b`, `c` and so on. Each line must hold scalar
-values only: unlike the `json` and `jsonl` drivers, `jsona` doesn't flatten nested objects, and a
-query against a file containing one fails.
+Use **`@handle.data`**. Each row must have the same number of elements. Columns are named
+`a`, `b`, `c` and so on. The `jsona` driver stores each nested array or object as compact JSON
+text in one column. For example, `[1, [10, 20], {"city": "Galway"}]` gives `1` in `a`, `[10,20]`
+in `b` and `{"city":"Galway"}` in `c`.
 
 ## Also see
 

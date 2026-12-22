@@ -184,7 +184,7 @@ jsonschema-lint: deps ## Lint JSON Schemas with Vacuum and Sourcemeta.
 
 jsonschema-test: deps ## Run uncached schema and CLI tests with both validators.
 	@cd tools/jsonschemer && SQ_TEST_JSONSCHEMA_FULL=1 go test -tags "$(BUILD_TAGS)" -count=1 ./...
-	@go test -count=1 ./internal/fielddoc ./internal/outputschema
+	@go test -count=1 ./internal/fielddoc ./cli/schemagen
 	@SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 -tags "$(BUILD_TAGS)" -run '^TestJSONSchema' ./cli
 
 .PHONY: jsonschema-release jsonschema-release-verify release-verify
@@ -240,6 +240,7 @@ lint: jsonschema-lint lint-shell ## Run linters: golangci-lint, shellcheck, dpri
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh
+	@bash scripts/release-checks_test.sh
 	@bash scripts/docker-publish_test.sh
 	@bash scripts/docker-sbom_test.sh
 	@bash scripts/repology-check_test.sh
@@ -308,6 +309,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 .PHONY: lint-shell-site
 lint-shell-site: ## Check the site's shell scripts with the pinned ShellCheck release.
 	@.devcontainer/shellcheck.sh \
+		site/examples/inspect/capture-changes.sh \
 		site/scripts/check-min-version.sh \
 		site/scripts/stage-jsonschema.sh \
 		site/scripts/screencap/screencap-terminal.sh

@@ -1,0 +1,6 @@
+Usage:
+  sq config set format.html.null ''
+
+Text to print for a NULL cell in HTML output. The text is escaped like any
+other cell text. The default is the empty string, which prints a NULL cell
+the same as an empty-string cell.

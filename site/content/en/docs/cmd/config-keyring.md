@@ -21,11 +21,10 @@ See [Secrets](/docs/secrets) for an overview of how `sq` handles secrets
 and how the keyring scheme fits in.
 
 {{< alert icon="🐥" >}}
-You should rarely, if ever, need this command group directly. `sq config
-keyring` is a thin, platform-independent wrapper over your OS keychain (macOS
-Keychain, Windows Credential Manager, the Secret Service on Linux); `sq` reads
-and writes these entries for you, and the secret handling is meant to stay
-invisible. Reach in here only to inspect, rotate, or clean up entries by hand.
+You should rarely need these commands, because `sq` reads and writes keyring entries for you. Use
+them only to inspect, rotate or clean up entries by hand.
+
+They work with macOS Keychain, Windows Credential Manager, and the Secret Service on Linux.
 
 This keyring support is beta and may change in a future release.
 {{< /alert >}}

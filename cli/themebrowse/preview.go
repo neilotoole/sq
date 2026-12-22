@@ -1,0 +1,158 @@
+package themebrowse
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"strings"
+
+	"github.com/neilotoole/sq/cli/internal/browse"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/cli/output/sqlw"
+	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/libsq/core/diffdoc"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/record"
+)
+
+const (
+	// sectionGap separates the parts of the preview: two blank lines.
+	sectionGap = "\n\n"
+
+	// The examples are what these commands print, for a table "actor" with
+	// the rows of tablew.SampleRecords (the diff: in a copy where NICK's
+	// notes are Drama).
+	cmdText = `$ sq '.actor | .[0:2]'`
+	cmdJSON = `$ sq '.actor | .[0:1] | .id, .name, .notes' --jsonl`
+	cmdSQL  = `$ sq '.actor | where(.rating > 3) | .name' --render-sql`
+	cmdDiff = `$ sq diff @prod.actor @dev.actor --data`
+
+	previewSQL = `SELECT "name" FROM "actor" WHERE "rating" > 3`
+
+	previewDiff = `--- @prod.actor
++++ @dev.actor
+@@ -1,2 +1,2 @@
+ 1  PENELOPE  4.99  true   2026-12-19  NULL
+-2  NICK      2.99  false  2026-12-19  Comedy
++2  NICK      2.99  false  2026-12-19  Drama
+`
+)
+
+// Preview renders example output styled by pr, using sq's own writers: a
+// table, a record as JSON, a SQL statement, and a diff. Each example is
+// labeled with the command that prints it (see commandLine). No line is
+// wider than 56 columns.
+func Preview(pr *output.Printing) (string, error) {
+	ctx := context.Background()
+	meta, recs := tablew.SampleRecords()
+	buf := &bytes.Buffer{}
+	label := func(cmd string) {
+		buf.WriteString(commandLine(pr, cmd) + "\n")
+	}
+
+	pr = pr.Clone()
+	pr.ShowHeader = true
+	label(cmdText)
+	tw := tablew.NewRecordWriter(buf, pr)
+	if err := writeRecords(ctx, tw, meta, recs); err != nil {
+		return "", err
+	}
+
+	buf.WriteString(sectionGap)
+	label(cmdJSON)
+	// The JSON line shows three of the fields, to keep it short: a number, a
+	// string and a null.
+	fields := []int{0, 1, 5}
+	jmeta := make(record.Meta, len(fields))
+	jrec := make(record.Record, len(fields))
+	for i, f := range fields {
+		jmeta[i], jrec[i] = meta[f], recs[0][f]
+	}
+	jw := jsonw.NewObjectRecordWriter(buf, pr)
+	if err := writeRecords(ctx, jw, jmeta, []record.Record{jrec}); err != nil {
+		return "", err
+	}
+
+	buf.WriteString(sectionGap)
+	label(cmdSQL)
+	if err := sqlw.NewTextWriter(buf, pr).Render(output.SQLPayload{SQL: previewSQL}); err != nil {
+		return "", err
+	}
+
+	buf.WriteString(sectionGap)
+	label(cmdDiff)
+	// NewColorizer colors a whole diff, including the --- and +++ lines, as
+	// sq diff does.
+	if _, err := io.Copy(buf, diffdoc.NewColorizer(ctx, pr.Diff, strings.NewReader(previewDiff))); err != nil {
+		return "", errz.Err(err)
+	}
+	return buf.String(), nil
+}
+
+func writeRecords(ctx context.Context, w output.RecordWriter, meta record.Meta, recs []record.Record) error {
+	if err := w.Open(ctx, meta); err != nil {
+		return err
+	}
+	if err := w.WriteRecords(ctx, recs); err != nil {
+		return err
+	}
+	return w.Close(ctx)
+}
+
+// commandLine styles cmd, a shell command such as "$ sq diff @a.t @b.t
+// --data", using pr, the previewed theme, so that it recedes behind the
+// example it labels: the "$" prompt in the tag color (orange in most palette
+// themes), a quoted query in the string color and handles in the handle
+// color, all quieted (see Quiet), and everything else muted.
+func commandLine(pr *output.Printing, cmd string) string {
+	prompt := browse.Quiet(pr, pr.Tag)
+	str := browse.Quiet(pr, pr.String)
+	handle := browse.Quiet(pr, pr.Handle)
+
+	var sb strings.Builder
+	for i, word := range splitCommand(cmd) {
+		if i > 0 {
+			sb.WriteByte(' ')
+		}
+		switch {
+		case word == "$":
+			sb.WriteString(prompt(word))
+		case strings.HasPrefix(word, "'"):
+			sb.WriteString(str(word))
+		case strings.HasPrefix(word, "@"):
+			sb.WriteString(handle(word))
+		default:
+			sb.WriteString(pr.Muted.Sprint(word))
+		}
+	}
+	return sb.String()
+}
+
+// splitCommand splits cmd on spaces, keeping a single-quoted argument, with
+// its quotes, as one word.
+func splitCommand(cmd string) []string {
+	var (
+		words  []string
+		cur    strings.Builder
+		quoted bool
+	)
+	for _, r := range cmd {
+		switch {
+		case r == '\'':
+			quoted = !quoted
+			cur.WriteRune(r)
+		case r == ' ' && !quoted:
+			if cur.Len() > 0 {
+				words = append(words, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteRune(r)
+		}
+	}
+	if cur.Len() > 0 {
+		words = append(words, cur.String())
+	}
+	return words
+}

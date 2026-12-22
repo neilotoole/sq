@@ -212,6 +212,7 @@ func newSrcAddCmd(registry commandRegistry) *cobra.Command {
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Flag().Name, completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
@@ -234,6 +235,9 @@ func validateAddArgs(cmd *cobra.Command, args []string) error {
 	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
 	if loc == "" {
 		return errz.New("empty source location")
+	}
+	if _, err := hasLocationPlaceholder(loc); err != nil {
+		return err
 	}
 	loc, err := classifyDatabricksForAdd(cmd, loc, false)
 	if err != nil {
@@ -295,6 +299,12 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	}()
 
 	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
+	// Check placeholder syntax on the location as typed. The Databricks
+	// classifier treats a location with a malformed placeholder as literal
+	// text and percent-encodes it, which hides the syntax error.
+	if _, err = hasLocationPlaceholder(loc); err != nil {
+		return err
+	}
 	// The Databricks classifier runs before location.Abs, which would
 	// otherwise turn a scheme-less DSN into a file path.
 	if loc, err = classifyDatabricksForAdd(cmd, loc, true); err != nil {
@@ -342,6 +352,14 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
+	// Check the option flags as soon as the driver type is known, so that an
+	// option of another driver fails before any password prompt or keyring
+	// write. See #2103.
+	o, err := getSrcOptionsFromFlags(cmd.Flags(), ru.OptionsRegistry, typ, handle)
+	if err != nil {
+		return err
+	}
+
 	// File-path munging and password application only make sense for
 	// non-placeholder Locations. A placeholder is opaque to sq at this
 	// stage: nothing to munge, no inline password to relocate.
@@ -368,11 +386,6 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		if loc, keyringRollbackID, err = applyPassword(ctx, cmd, ru, typ, loc); err != nil {
 			return err
 		}
-	}
-
-	o, err := getSrcOptionsFromFlags(cmd.Flags(), ru.OptionsRegistry, typ)
-	if err != nil {
-		return err
 	}
 
 	src, err := newSource(
@@ -1068,7 +1081,7 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 		return bytes.TrimSuffix(b, []byte("\n")), nil
 	}
 
-	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Faint.Sprint("[ENTER]"))
+	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Hint.Sprint("[ENTER]"))
 	defer fmt.Fprintln(ru.ErrOut)
 
 	// Allow cancellation while waiting for terminal input. The buffered

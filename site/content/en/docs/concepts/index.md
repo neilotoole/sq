@@ -4,7 +4,7 @@ description: "Concepts & Terminology"
 lead: ""
 draft: false
 images: []
-weight: 1030
+weight: 1040
 toc: true
 url: /docs/concepts
 aliases:
@@ -54,9 +54,10 @@ invoking [`sq add`](/docs/cmd/add).
 
 ### Handle
 
-The _handle_ is how `sq` refers to a data source, such as `@sakila` or `@customer_csv`.
-The handle must begin with `@`. You specify the handle when adding a source with [`sq add`](/docs/cmd/add).
-The handle can also be used to specify a source [group](/docs/source#groups), e.g. `@prod/sales`, `@dev/sales`.
+The _handle_ is how `sq` refers to a data source, such as `@sakila` or `@customer_csv`. It must
+begin with `@`. You can specify it when you add the source with [`sq add`](/docs/cmd/add).
+
+A handle can include a source [group](/docs/source#groups), such as `@prod/sales` or `@dev/sales`.
 Data piped into a query or `sq inspect` gets the reserved handle [`@stdin`](/docs/query#stdin).
 
 ## Active source
@@ -84,12 +85,12 @@ with [document source](#document-source).
 
 ## Document source
 
-A [document source](/docs/source#document-source) is a source backed by a document or file
-such as [CSV](/docs/drivers/csv) or [XLSX](/docs/drivers/xlsx). Some functionality
-is not available for document sources. For example, `sq` doesn't provide a mechanism to insert query
-results into a CSV file. Contrast with [SQL source](#sql-source). A document source's data
-is automatically [ingested](/docs/source#ingest) by `sq`. The document source's location
-can be a local filepath or an [HTTP URL](/docs/source#download).
+A [document source](/docs/source#document-source) is a source backed by a document or file, such as
+[CSV](/docs/drivers/csv) or [XLSX](/docs/drivers/xlsx). Its location can be a local filepath or an
+[HTTP URL](/docs/source#download), and `sq` automatically [ingests](/docs/source#ingest) its data.
+
+Some functionality isn't available for document sources. For example, `sq` can't insert query
+results into a CSV file. Contrast with [SQL source](#sql-source).
 
 ## Group
 
@@ -156,11 +157,9 @@ uses an embedded [SQLite](/docs/drivers/sqlite) instance for the Join DB.
 
 ## Schema & catalog
 
-Database implementations have the concept of a _schema_, which
-you can think of as a namespace for tables. Some databases go further and
-support the concept of a _catalog_, which is a collection of schemas.
-Often the terms _catalog_ and _database_ are used interchangeably, and, in practice,
-the various terms are used inconsistently and confusedly.
+You can think of a _schema_ as a namespace for tables. Some databases also have a _catalog_, which
+is a collection of schemas. In practice, these terms are used inconsistently, and _catalog_ and
+_database_ often mean the same thing.
 
 {{< alert icon="👉" >}}
 Above _catalog_, there's also the concept of a _cluster_,

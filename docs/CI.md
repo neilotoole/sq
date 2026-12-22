@@ -8,8 +8,9 @@ The local development loop is in [`DEVELOPER.md`](./DEVELOPER.md); the release p
 ## The 30-second version
 
 - A pull request gets a fast loop: lint, the Go suite with `-short` on Linux and macOS, a
-  Windows smoke suite, a formatting check, and a dependency review. Four to five minutes. One
-  job, `ci-ok`, sums up lint and the Go test jobs, and it's the only required check.
+  Windows smoke suite, a formatting check, a dependency review and CodeQL for Go and the site's
+  JavaScript. Four to five minutes. One job, `ci-ok`, sums up lint and the Go test jobs, and it's
+  the only required check.
 - Every merge to master also runs the suite under the race detector, which is too slow for the
   PR loop.
 - Touch a database driver and the PR also runs that engine's integration legs, against the
@@ -38,8 +39,8 @@ All workflows live in [`.github/workflows/`](../.github/workflows).
 | Coverage                    | `coverage.yml`              | `workflow_call` from `db-scheduled.yml`                                                | Full suite with coverage, uploaded to Codecov                         | nothing                                            |
 | Fuzz                        | `fuzz.yml`                  | Sun 02:41 UTC, dispatch                                                                | Runs each `libsq` fuzz target; see [Fuzzing](#fuzzing)                | nothing                                            |
 | SLQ parse corpus            | `slq-corpus.yml`            | Mon 07:23 UTC, dispatch                                                                | Refreshes the [parse corpus](#slq-parse-corpus) through a PR          | nothing                                            |
-| CodeQL                      | `codeql.yml`                | tag `v*`, nightly 10:36 UTC, dispatch                                                  | Go security analysis                                                  | nothing                                            |
-| CodeQL site                 | `codeql-site.yml`           | push/PR on `site/**`, Fri 11:00 UTC                                                    | JavaScript security analysis for the site                             | nothing                                            |
+| CodeQL                      | `codeql.yml`                | every PR, tag `v*`, nightly 10:36 UTC, dispatch                                        | Go security analysis                                                  | nothing                                            |
+| CodeQL site                 | `codeql-site.yml`           | every PR, push on `site/**` or its CodeQL files, Fri 11:00 UTC                         | JavaScript security analysis for the site                             | nothing                                            |
 | Test Install                | `test-install.yml`          | `workflow_call`, dispatch                                                              | Installs the published release on each channel                        | nothing (post-publish canary)                      |
 | Docker Smoke                | `docker-smoke.yml`          | PR on `packages/docker/**`, its GoReleaser configs, workflow or scripts; dispatch      | Builds both image variants for both platforms and smoke-tests them    | nothing                                            |
 | Test install.sh             | `test-install-sh.yml`       | push/PR on `install.sh` or its test, Wed 08:41 UTC, dispatch                           | Runs the checked-out `install.sh` in containers, one job per case     | nothing                                            |
@@ -70,28 +71,31 @@ required check is Main Pipeline's `ci-ok`; every other workflow is advisory (see
 flowchart TD
   PR[pull_request] --> main["Main Pipeline<br/>lint · test-nix: Linux, macOS ×2 (-short) · test-windows-smoke → ci-ok"]
   PR -->|"drivers/**, libsq/files/**, libsq/core/ioz/lockfile/**, cli/complete*, main.yml or go-test-shard.sh (Markdown counts only under testdata/)"| twf["Main Pipeline<br/>test-windows-full ×3 (by package)"]
+  PR -->|code changes| schemas["Main Pipeline<br/>jsonschema-diff (advisory)"]
   PR --> dep[Dependency Review]
+  PR --> cq["CodeQL<br/>Go"]
+  PR --> cqs[CodeQL site]
   PR -->|formatted file types| fmt[Format]
   PR -->|"drivers/** or DB machinery"| dbpr["DB integration (PR)<br/>select → db-integration"]
   PR -->|".devcontainer/** or Makefile"| dc[Dev Container]
   PR -->|"site/** or jsonschema/**"| site[Site CI]
-  PR -->|"site/**"| cqs[CodeQL site]
   PR -->|"install.sh or its test"| tis[Test install.sh]
   PR -->|"packages/docker/**, the image's GoReleaser configs, or the workflow and its scripts"| dsm[Docker Smoke]
   PR -->|"Repology check or its config"| rep["Repology check<br/>report only"]
 ```
 
 On a PR that touches only `**.md`, `sq.json` (the Scoop manifest, which the release updates) or
-`site/**`, Main Pipeline's `changes` job skips lint and the Go tests, and `ci-ok` passes. The
-exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
+`site/**`, Main Pipeline's `changes` job skips lint, the Go tests and `jsonschema-diff`. The
+`ci-ok` check still passes. Exceptions are files that tests or lint read: files under `jsonschema/` or a `testdata/` directory, including the
 published fixture copies in `site/static/testdata/`, and the shell scripts under `site/`, some of
-which `lint` checks with ShellCheck. Docs-only PRs still get Format, which runs on every Markdown,
-Go, JSON, YAML, TOML, SCSS, CSS and JS change, and `site/**` changes get Site CI and CodeQL site.
+which `lint` checks with ShellCheck. Docs-only PRs still get both CodeQL workflows, which run on
+every PR, and Format, which runs on every Markdown, Go, JSON, YAML, TOML, SCSS, CSS and JS change.
+`site/**` changes also get Site CI.
 
-Pushing again to a PR cancels its in-flight Main Pipeline and `db-pr.yml` runs. Master merges and
-release tags always run to completion. On master the concurrency group is keyed on the commit, not
-the ref: a group holds one running and one pending run, and a newer run replaces the pending one,
-so with one group for master a burst of merges skipped a commit.
+Pushing again to a PR cancels its in-flight Main Pipeline, CodeQL, CodeQL site and `db-pr.yml`
+runs. Master merges and release tags always run to completion. On master the concurrency group is
+keyed on the commit, not the ref: a group holds one running and one pending run, and a newer run
+replaces the pending one, so with one group for master a burst of merges skipped a commit.
 
 `db-pr.yml` selects engines from the PR's whole diff against its base, using the engine keys of
 [`sakila-db.json`](#sakila-dbjson-is-the-source-of-truth), not a hand-maintained path list. A PR
@@ -182,7 +186,7 @@ in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a re
 against a branch it skips every job.
 
 For the [first development schema deployment](./RELEASING.md#first-publication-and-integration),
-dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.0` before publishing from
+dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.1` before publishing from
 `master`.
 
 ## Main Pipeline
@@ -203,7 +207,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   [DB integration](#db-integration). Output goes through `tparse`. macOS is the slower platform,
   so it runs as two jobs, `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)`, each testing a share
   of the packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks
-  the [minimum macOS version](#minimum-macos-version) pin.
+  the [minimum macOS version](#minimum-macos-version) pin. The Linux job also runs the shell
+  completion and man page scripts that `publish` runs from `.goreleaser.yml`.
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP fixtures are otherwise served from a
     local test server (`testh/fixtsrv`); the one test that uses a real remote host,
     `TestDownloader_liveNetwork`, skips via `tu.SkipNoNetwork` unless it's set. It's narrower
@@ -219,6 +224,17 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   run the code checks, `test-windows-full` and JSON Schema linting. Markdown, `sq.json` and
   `site/**` usually skip the code checks. Files under `jsonschema/` or `testdata/` and the site's
   shell scripts always count as code.
+- `jsonschema-diff` runs on code PRs independently of `ci-ok`. Open the Main Pipeline
+  run summary to see structural changes by command and output field. It builds
+  `jsonschemer` from the PR head and compares freshly generated schemas with the
+  committed collection at the merge base. This excludes unrelated changes on the base
+  branch. The summary explains when the merge base predates the first collection or
+  the PR's version of `jsonschemer` lacks `diff --generated`. In the latter case,
+  update the branch to get the comparison. The report also appears in the job log.
+  Differences alone succeed. Invalid inputs and
+  [unsupported comparisons](../tools/jsonschemer/README.md#comparing-collections) fail this advisory job
+  and block release preparation and verification. Resolve those failures before
+  release. The required freshness check in `lint` still catches stale files.
 - `test-windows-smoke`: PRs and master merges only. Builds everything, which catches CGO/SQLite
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
@@ -501,8 +517,10 @@ CI doesn't run `sq` on older macOS (see [`scripts/compat/`](../scripts/compat/RE
 ### JSON Schema release checks
 
 On a tag, `release-verify` checks the candidate against upstream release history before
-the full database matrix runs. Publication repeats verification and rebuilds
-`dist-jsonschema/sq-jsonschema.tar`. GoReleaser includes it in the release and in
+the full database matrix runs. Local and tag verification both check that the comparison
+can be generated. The job log and summary show changes since the previous published
+collection, skipping unpublished tags. Publication verifies the candidate again and
+rebuilds `dist-jsonschema/sq-jsonschema.tar`. GoReleaser includes it in the release and in
 `checksums.txt`. The separate `verify-schema-asset` job downloads the published archive
 and verifies its size and checksum. Retry that job independently for a transient
 download failure.
@@ -690,6 +708,9 @@ Run it locally with `scripts/repology-check.sh` (needs `curl`, `jq` and `gh`). T
   [release notes](#release-notes), so the PR that finalizes a release catches an undefined
   `[#N]` before the tag.
 - **CodeQL** (`codeql.yml`, `codeql-site.yml`): results land in the repository's Security tab.
+  On a PR, new alerts also show on the PR's changed lines. GitHub finds them by comparing the PR's
+  results with its base branch's, so both workflows run on every PR: with one missing, it can't
+  tell which alerts are new. Both are advisory, so an alert, or a false positive, doesn't block a merge.
 - **Dependency Review** (`dependency-review.yml`): flags vulnerable or license-problematic
   dependency changes on PRs. One advisory is allow-listed (`GHSA-q7pp-wcgr-pffx`).
 - **OSV Scanner ignore files** (`osv-scanner.toml`, `site/osv-scanner.toml`): advisories that
@@ -806,8 +827,8 @@ collection. Production assembles published revisions from the release tags and r
 development schemas from `origin/master`. Site Links (nightly) checks the live
 schemas, aliases and revision inventory with `jsonschemer site verify --nightly`.
 
-The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
-on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the site's shell scripts.
+Site CI runs the Bun script tests, checks internal links and builds the Hugo site.
+It also runs `make lint-shell-site` to check the site's shell scripts. It never deploys.
 Production deploys go through GitHub Actions and the Netlify CLI only. Netlify's own git integration
 is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 [`site/README.md`](../site/README.md) and [`site/AGENTS.md`](../site/AGENTS.md).
