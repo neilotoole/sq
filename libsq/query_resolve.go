@@ -569,7 +569,8 @@ func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) c
 		// MySQL and MariaDB can bind the name to a rownum() alias if the
 		// table has no such column (#1922). They ignore case, so leave
 		// the name unqualified only if it matches a single result column.
-		rowNumAlias := !aggregates(r.qm.Cols[result]) && !r.collides(result)
+		rowNumAlias := ast.HasFunc(r.qm.Cols[result], (*ast.FuncNode).IsRowNum) &&
+			!aggregates(r.qm.Cols[result]) && !r.collides(result)
 		return colRef{kind: refInput, input: in, rowNumAlias: rowNumAlias}
 	}
 
@@ -601,7 +602,7 @@ func aggregates(col ast.ResultColumn) bool {
 
 // aggregateNamedFold returns the index of a result column named name in
 // any case, or -1 if none matches or any match lacks both an aggregate
-// function and rownum(). See groupRef.
+// function and a window function. See groupRef.
 func (r *resolver) aggregateNamedFold(name string) int {
 	result := -1
 	for i, col := range r.qm.Cols {

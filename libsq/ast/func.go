@@ -31,12 +31,22 @@ var (
 	_ ResultColumn = (*FuncNode)(nil)
 )
 
+// FuncClass describes which rows a function reads.
+type FuncClass uint8
+
+const (
+	FuncScalar FuncClass = iota
+	FuncAggregate
+	FuncWindow
+)
+
 // FuncNode models a function. For example, "COUNT()".
 type FuncNode struct {
 	fnName string
 	alias  string
 	baseNode
 	proprietary bool
+	class       FuncClass
 }
 
 // resultColumn implements ast.ResultColumn.
@@ -50,16 +60,34 @@ func (fn *FuncNode) FuncName() string {
 	return fn.fnName
 }
 
-// IsAggregate returns true if fn is an aggregate function, such as count or
-// sum, which computes a single value from a set of rows.
-func (fn *FuncNode) IsAggregate() bool {
-	switch strings.ToLower(fn.fnName) {
+// FuncClassOf returns the class of a lower-case SLQ function name. The
+// planner resolves proprietary calls against the target SQL dialect.
+func FuncClassOf(name string) FuncClass {
+	switch name {
 	case FuncNameAvg, FuncNameCount, FuncNameCountUnique, FuncNameMax, FuncNameMin, FuncNameSum:
-		return true
+		return FuncAggregate
+	case FuncNameRowNum:
+		return FuncWindow
 	default:
-		return false
+		return FuncScalar
 	}
 }
+
+// Class returns the function's class for query planning.
+func (fn *FuncNode) Class() FuncClass { return fn.class }
+
+// Classify applies the target driver's rules to a proprietary call.
+func (fn *FuncNode) Classify(classify func(name string, argc int) FuncClass) {
+	if fn.proprietary && classify != nil {
+		fn.class = classify(strings.ToLower(fn.fnName), len(fn.Children()))
+	}
+}
+
+// IsAggregate reports whether fn computes one value per group.
+func (fn *FuncNode) IsAggregate() bool { return fn.class == FuncAggregate }
+
+// IsRowNum matches the rownum() renderer, including _ROWNUM().
+func (fn *FuncNode) IsRowNum() bool { return strings.EqualFold(fn.fnName, FuncNameRowNum) }
 
 // IsDirectProjection reports whether fn is the whole result expression.
 // Parentheses around the function are transparent.
@@ -188,6 +216,7 @@ func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 		node.fnName = node.fnName[1:]
 		node.proprietary = true
 	}
+	node.class = FuncClassOf(strings.ToLower(node.fnName))
 
 	node.ctx = ctx
 	node.text = ctx.GetText()
@@ -216,7 +245,7 @@ func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 // are visited, so that the '*' of count(*) doesn't become an operator node:
 // count(*) is the same FuncNode as count().
 func (v *parseTreeVisitor) VisitCountFunc(ctx *slq.CountFuncContext) any {
-	node := &FuncNode{fnName: ctx.GetStart().GetText()}
+	node := &FuncNode{fnName: ctx.GetStart().GetText(), class: FuncAggregate}
 	node.ctx = ctx
 	node.text = ctx.GetText()
 

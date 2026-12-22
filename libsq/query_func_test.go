@@ -1,17 +1,142 @@
 package libsq_test
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
 
 const infoSchema = "information_schema"
+
+func TestFuncClassByDriver(t *testing.T) {
+	th := testh.New(t)
+	for _, tc := range []struct {
+		typ       drivertype.Type
+		aggregate string
+	}{
+		{drivertype.SQLite, "group_concat"},
+		{drivertype.Rqlite, "group_concat"},
+		{drivertype.Pg, "string_agg"},
+		{drivertype.DuckDB, "list"},
+		{drivertype.MySQL, "group_concat"},
+		{drivertype.ClickHouse, "uniq"},
+		{drivertype.MSSQL, "count_big"},
+		{drivertype.Oracle, "listagg"},
+		{drivertype.Databricks, "collect_list"},
+	} {
+		t.Run(string(tc.typ), func(t *testing.T) {
+			drvr, err := th.Registry().SQLDriverFor(tc.typ)
+			require.NoError(t, err)
+			classify := drvr.Dialect().ClassifyFunc
+			require.NotNil(t, classify)
+			require.Equal(t, ast.FuncAggregate, classify(tc.aggregate, 1))
+			require.Equal(t, ast.FuncWindow, classify("rank", 0))
+			require.Equal(t, ast.FuncScalar, classify("unlisted_func", 1))
+			want := ast.FuncWindow
+			if tc.typ == drivertype.Databricks || tc.typ == drivertype.ClickHouse {
+				want = ast.FuncAggregate
+			}
+			require.Equal(t, want, classify("first_value", 1))
+			require.Equal(t, want, classify("last_value", 1))
+		})
+	}
+}
+
+func TestQueryFuncClassScratch(t *testing.T) {
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.SL3, sakila.Duck)
+	// The scratch callback supplies the database even when the collection
+	// has no scratch source. DuckDB's max(x, n) is an aggregate.
+	opens := 0
+	scratch := func(context.Context, string) (*source.Source, func() error, error) {
+		opens++
+		return &source.Source{
+			Type:     drivertype.DuckDB,
+			Handle:   source.ScratchHandle,
+			Location: "duckdb://:memory:",
+		}, nil, nil
+	}
+	grips := driver.NewGrips(th.Registry(), th.Files(), nil, scratch)
+	t.Cleanup(func() { require.NoError(t, grips.Close()) })
+	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
+	q := sakila.SL3 + ".actor | join(" + sakila.Duck + ".film_actor, .actor_id) | .[0:3] | _max(.film_id, 2)"
+	res, err := libsq.SLQ2SQL(th.Context, qc, q)
+	require.NoError(t, err)
+	require.Contains(t, res.SQL, "FROM (SELECT")
+	require.Equal(t, 1, opens)
+}
+
+func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
+	th := testh.New(t)
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(&source.Source{Handle: "@missing", Type: "missing", Location: "missing://db"}))
+	_, err := coll.SetActive("@missing", false)
+	require.NoError(t, err)
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+	sink, err := th.QuerySLQWithContext("_abs(-1)", qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.EqualValues(t, 1, sink.Recs[0][0])
+}
+
+func TestQueryFuncClassCachedDocument(t *testing.T) {
+	th := testh.New(t)
+	coll := th.NewCollection(sakila.CSVActor, sakila.Duck)
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+
+	// Ingest into SQLite, then change the configured scratch source.
+	// The cached CSV still runs on SQLite, where total is an aggregate.
+	_, err := th.QuerySLQWithContext(sakila.CSVActor+".data | count", qc)
+	require.NoError(t, err)
+	_, err = coll.SetScratch(sakila.Duck)
+	require.NoError(t, err)
+	q := sakila.CSVActor + ".data | order_by(.actor_id) | .[0:2] | _total(.actor_id)"
+	sink, err := th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.EqualValues(t, 3, sink.Recs[0][0])
+}
+
+// The same spelling can mean different things on different engines.
+// Render only: SLQ passes native calls through without adding an OVER clause.
+func TestQueryFuncClass(t *testing.T) {
+	th := testh.New(t, testh.OptReadOnly())
+	coll := th.NewCollection(sakila.SL3, sakila.Duck)
+	_, err := coll.SetActive(sakila.SL3, false)
+	require.NoError(t, err)
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+
+	for _, tc := range []struct {
+		source   string
+		expr     string
+		subquery bool
+	}{
+		{".actor", "_list(.actor_id)", false},
+		{sakila.Duck + ".actor", "_list(.actor_id)", true},
+		{sakila.Duck + " | .actor", "_list(.actor_id)", true},
+		{".actor", "_unlisted_func(.actor_id)", false},
+		{".actor", "_LAG(.actor_id)", true},
+		{".actor", "rownum()", false},
+		{sakila.Duck + ".actor | join(" + sakila.SL3 + ".film_actor, .actor_id)", "_total(.film_id)", true},
+	} {
+		q := tc.source + " | .[0:3] | " + tc.expr
+		res, err := libsq.SLQ2SQL(th.Context, qc, q)
+		require.NoError(t, err, q)
+		require.Equal(t, tc.subquery, strings.Contains(res.SQL, "FROM (SELECT"), "%s: %s", q, res.SQL)
+	}
+}
 
 // TestQuery_func tests miscellaneous functions that aren't
 // tested elsewhere.

@@ -1331,8 +1331,8 @@ Queries with `unique` or a row range have additional limitations.
 
 - **Aliases.** A later selection can replace the one that defined an alias.
   See [consecutive column selections](#consecutive-column-selections).
-- **Proprietary aggregates.** A function such as SQLite's `_group_concat` can
-  aggregate the whole table even after a range. See [proprietary functions](#proprietary-functions).
+- **Proprietary aggregates.** If the driver doesn't recognize an aggregate,
+  it can read the whole table even after a range. See [proprietary functions](#proprietary-functions).
 - **SQL Server.** For `unique` followed by a range, sort by a selected column
   first, as in `.actor | .first_name | unique | order_by(.first_name) | .[0:3]`.
   Omitting `order_by` can cause [error 145](https://github.com/neilotoole/sq/issues/1605).
@@ -1921,18 +1921,20 @@ index  first_name
 ### Proprietary functions
 
 To call a database-specific function, prefix its name with an underscore.
-`sq` passes the function through to the database and treats it as a scalar
-when planning the query. For example, on SQLite,
-`.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)`
-aggregates all 200 actors. The database applies the limit to the aggregate
-result. To aggregate just three rows, use [`sq sql`](/docs/cmd/sql) with the
-range in a subquery ([#1614](https://github.com/neilotoole/sq/issues/1614)).
+`sq` passes the function through to the database. Each driver tells `sq` which
+functions aggregate rows or read a window. For example, the SQLite driver
+recognizes `_group_concat` as an aggregate. In this query, `sq` selects the
+first three actors in a subquery before concatenating their names.
 
 ```shell
-$ sq sql 'SELECT group_concat(first_name) FROM (SELECT first_name FROM actor ORDER BY actor_id LIMIT 3)'
-group_concat(first_name)
+$ sq '.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name):names'
+names
 PENELOPE,NICK,ED
 ```
+
+`sq` treats unrecognized functions as scalars. If the driver doesn't recognize
+an aggregate, the database can apply the range to the aggregate result. In
+that case, use [`sq sql`](/docs/cmd/sql) with the range in a subquery.
 
 Here are examples of scalar functions on different databases.
 

@@ -122,10 +122,21 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "group_concat", "json_arrayagg", "json_objectagg", "bit_and", "bit_or", "bit_xor",
+		"std", "stddev", "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.Driver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
 		IngestDecimal:  kind.DecimalRange{IntegerDigits: 10},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.MySQL,
 		Placeholders:   placeholders,
 		Enquote:        stringz.BacktickQuote,
