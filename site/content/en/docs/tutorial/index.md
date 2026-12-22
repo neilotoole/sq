@@ -4,7 +4,7 @@ description: sq tutorial
 lead: ""
 draft: false
 images: []
-weight: 1070
+weight: 1030
 toc: true
 url: /docs/tutorial
 ---

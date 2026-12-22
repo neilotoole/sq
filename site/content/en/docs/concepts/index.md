@@ -4,7 +4,7 @@ description: "Concepts & Terminology"
 lead: ""
 draft: false
 images: []
-weight: 1030
+weight: 1040
 toc: true
 url: /docs/concepts
 aliases:

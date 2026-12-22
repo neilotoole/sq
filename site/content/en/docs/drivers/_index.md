@@ -3,9 +3,11 @@ title: "Drivers"
 description: "Drivers"
 draft: false
 images: []
-weight: 4000
+weight: 1120
 url: /docs/drivers
 sidebar_skip: true
+docs_navigation: true
+docs_navigation_own: true
 card_list: false
 toc: true
 ---

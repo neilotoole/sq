@@ -5,7 +5,7 @@ description: The fields of sq inspect output for a source
 lead: ""
 draft: false
 images: []
-weight: 1038
+weight: 1221
 toc: true
 url: /docs/inspect/source
 ---
