@@ -1,38 +1,37 @@
-Inspect data source schema interactively. Opens a terminal UI
-that browses the schema, columns, indexes, foreign keys, and a preview
-of rows for a data source.
+Browse sources, tables and columns with a live preview of their metadata.
+Start on the active source, or give @HANDLE to open its tables directly.
+Use @HANDLE.TABLE or .TABLE to start on a specific table.
 
-If @HANDLE is not provided, the active data source is used. If
-@HANDLE.TABLE is provided, that table is focused on launch.
+Move with the arrow keys or h/j/k/l. Press enter to browse a source or
+expand a table, / to filter, and r to preview rows. Press ? for all keys
+or q to quit. Browsing leaves the active source unchanged.
 
-Quit with q. Use --emit-handle (-q) to write the last-focused handle
-(e.g. "@src.actor") to stdout, for use with shell substitution:
+With --emit-handle (-q), q prints the selected address to stdout. When
+stdout is redirected, the browser uses the terminal on stderr. Use
+ctrl+c to cancel without printing a selection.
 
-  sq $(sq explore -q) --csv > rows.csv
-
-Use --no-tui when stdout is a TTY but you want the source overview
-text output instead of the interactive UI. The TUI also refuses to
-start when stdout is not a TTY (e.g. piped to a file).
+With --no-tui or without a terminal, print the source overview. With
+-q in this case, print only the initial address.
 
 Usage:
   sq explore [@HANDLE|@HANDLE.TABLE|.TABLE]
 
 Examples:
-  # Explore the active data source.
+  # Browse sources.
   $ sq explore
 
-  # Explore @sakila, focused on the actor table.
+  # Open the actor table.
   $ sq explore @sakila.actor
 
-  # Print the source overview instead of opening the UI.
+  # Print the source overview.
   $ sq explore --no-tui @sakila
 
-  # Compose with the shell: query the table you navigated to.
-  $ sq $(sq explore -q @sakila) --csv > rows.csv
+  # Export the table you choose.
+  $ table=$(sq explore -q @sakila) && [ -n "$table" ] && sq "$table" --csv > rows.csv
 
 Flags:
-  -q, --emit-handle[=true|false]   On quit, write the last-focused handle (e.g. @src.table) to stdout
-      --no-tui[=true|false]        Do not start the TUI; print the source overview instead
+  -q, --emit-handle[=true|false]   Print only the selected address (e.g. @src.table) on quit
+      --no-tui[=true|false]        Print the source overview without opening the browser
       --preview-rows int           Max rows fetched for the preview pane (default 100)
       --src.schema string          Override active schema (and/or catalog) for this query
       --help[=true|false]          help for explore
@@ -51,4 +50,5 @@ Global Flags:
       --no-progress[=true|false]   Don't show progress bar
       --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
       --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
   -v, --verbose[=true|false]       Print verbose output

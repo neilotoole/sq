@@ -3,613 +3,468 @@ package explore
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"os"
 	"strings"
+	"sync"
+	"unicode/utf8"
 
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
 	"github.com/atotto/clipboard"
-	"github.com/charmbracelet/bubbles/key"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"golang.org/x/term"
+	"github.com/charmbracelet/colorprofile"
 
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/libsq/core/lg"
-	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-// Config is the input to NewModel: everything the TUI needs that
-// can't be derived after construction.
+// Config specifies the initial selection and output styles. Active marks
+// the configured source independently of the source under the cursor.
 type Config struct {
-	// FocusedSrc is the source the explorer starts on. Required.
-	FocusedSrc *source.Source
-
-	// FocusedTable, if non-empty, opens the named table in the
-	// detail pane on launch.
-	FocusedTable string
-
-	// Sources are all known sources (typically coll.Sources()).
-	Sources []*source.Source
-
-	// PreviewRows is the cap for preview rows. Zero means default (100).
-	PreviewRows int
-
-	// EmitHandle, if true, writes the last-focused handle to stdout
-	// on quit. The wrapping command performs the write; the model
-	// just records the handle in the quitMsg.
-	EmitHandle bool
-
-	// NoColor disables every lipgloss style. NO_COLOR also implies it.
-	NoColor bool
+	FocusedSrc, Active *source.Source
+	Pr                 *output.Printing
+	FocusedTable       string
+	Sources            []*source.Source
+	PreviewRows        int
+	OpenTables         bool
 }
 
-// paneID enumerates the focusable panes. They cycle left-to-right.
 type paneID int
 
 const (
 	paneSources paneID = iota
 	paneSchema
 	paneDetail
-
-	numPanes = 3
 )
 
-// Model is the root tea.Model. It composes the three panes and routes
-// keystrokes to the focused one. Panes are added in later phases; v1
-// keeps fields here so subsequent tasks can extend without re-defining
-// the struct.
+const numPanes = 3
+
+// Model shows one list (sources or tables) and the current item's details.
+// The details can take focus for scrolling, or for a row preview.
 type Model struct {
-	focusedSrc *source.Source
-	lastErr    error
-	// ctx is the program's lifecycle context, set by RunWithIO. Fetch and
-	// preview commands derive from it so they cancel on program exit.
-	ctx context.Context
-	// ru is set by RunWithIO and consumed by Phase 4+ for metadata fetches.
-	ru          *run.Run
-	sources     *sourcesPane
-	schema      *schemaTree
-	detail      *detailPane
-	fetcher     metaFetcher
-	previewFn   previewFunc
-	preview     *previewBuffer
-	sendFn      func(tea.Msg)
-	copyFn      func(string) error
-	focusedTbl  string
-	finalHandle string
-	filterBuf   string
-	keys        keyMap
-	theme       theme
-	cfg         Config
-	width       int
-	height      int
-	focused     paneID
-	quitting    bool
-	filtering   bool
+	sourceCtx                       context.Context
+	stopSource                      context.CancelFunc
+	ctx                             context.Context
+	fetcher                         metaFetcher
+	previewFn                       previewFunc
+	sendFn                          func(tea.Msg)
+	copyFn                          func(string) error
+	stopPreview                     context.CancelFunc
+	sources                         *sourcesPane
+	schema                          *schemaTree
+	overview                        *metadata.Source
+	preview                         *previewBuffer
+	focusedSrc                      *source.Source
+	overviewErr, namesErr, tableErr error
+	focusedTbl                      string
+	finalHandle                     string
+	notice                          string
+	keys                            keyMap
+	cfg                             Config
+	jobs                            sync.RWMutex
+	width, height                   int
+	focused                         paneID
+	scroll, pan                     int
+	filtering, help, reloading      bool
 }
 
-// previewBuffer holds in-memory preview rows for the focused table.
-// Fields are mutated only on the tea event loop goroutine (in Update).
+// The event loop owns the buffer. Replies from an earlier preview, even
+// another query on the same table, carry a different buffer pointer.
 type previewBuffer struct {
-	err       error
-	handle    string
-	tableName string
-	meta      record.Meta
-	rows      []record.Record
-	done      bool
+	err   error
+	lines []string
+	meta  record.Meta
+	rows  []record.Record
+	done  bool
 }
 
-// previewStartedMsg is the completion message for the Cmd that kicks
-// off the preview goroutine. It carries no state; the actual data
-// arrives via subsequent previewMetaLoadedMsg / previewRowsAppendedMsg
-// dispatched by previewWriter through sendFn.
-type previewStartedMsg struct {
-	handle    string
-	tableName string
-	count     int
-}
-
-// NewModel constructs the root model. Returns an error only if the
-// config is invalid (missing FocusedSrc).
+// NewModel constructs the browser. A table argument opens the table list.
 func NewModel(cfg Config) (*Model, error) {
 	if cfg.FocusedSrc == nil {
-		return nil, errors.New("explore: Config.FocusedSrc is required")
+		return nil, errz.New("explore: a source is required")
 	}
-	if cfg.PreviewRows == 0 {
+	if len(cfg.Sources) == 0 {
+		cfg.Sources = []*source.Source{cfg.FocusedSrc}
+	}
+	if cfg.Pr == nil {
+		cfg.Pr = output.NewPrinting()
+		cfg.Pr.EnableColor(false)
+	}
+	if cfg.PreviewRows <= 0 {
 		cfg.PreviewRows = 100
 	}
 	m := &Model{
-		cfg:        cfg,
-		keys:       defaultKeys(),
-		theme:      newTheme(cfg.NoColor),
+		cfg: cfg, keys: defaultKeys(),
+		ctx: context.Background(), sourceCtx: context.Background(),
 		focusedSrc: cfg.FocusedSrc,
-		focusedTbl: cfg.FocusedTable,
+		focusedTbl: cfg.FocusedTable, copyFn: clipboard.WriteAll, width: 80, height: 24,
+		sources: newSourcesPane(cfg.Sources, cfg.FocusedSrc, cfg.Active),
+		schema:  newSchemaTree(cfg.FocusedSrc.Handle),
 	}
-	m.sources = newSourcesPane(cfg.Sources, cfg.FocusedSrc, m.theme)
-	m.schema = newSchemaTree(cfg.FocusedSrc.Handle, m.theme)
-	m.detail = newDetailPane(m.theme)
-	m.copyFn = clipboard.WriteAll
+	if cfg.OpenTables || cfg.FocusedTable != "" {
+		m.focused = paneSchema
+	}
 	return m, nil
 }
 
-// FinalHandle returns the address that was focused at quit time,
-// formatted as "@src" or "@src.table". Empty until Update returns
-// tea.Quit. Callers consult this after tea.Program.Run.
-func (m *Model) FinalHandle() string { return m.finalHandle }
-
-// baseCtx returns the program's lifecycle context, or context.Background
-// when none was set (e.g. in model-only tests that bypass RunWithIO).
-func (m *Model) baseCtx() context.Context {
-	if m.ctx != nil {
-		return m.ctx
-	}
-	return context.Background()
-}
-
-// Init satisfies tea.Model. It dispatches the initial source-overview
-// and table-names fetches for the focused source.
+// Init implements tea.Model.
 func (m *Model) Init() tea.Cmd {
 	if m.fetcher == nil {
 		return nil
 	}
+	if m.stopSource != nil {
+		m.stopSource()
+	}
+	m.sourceCtx, m.stopSource = context.WithCancel(m.ctx)
 	return tea.Batch(
-		fetchSourceOverviewCmd(m.baseCtx(), m.fetcher, m.focusedSrc.Handle),
-		fetchTableNamesCmd(m.baseCtx(), m.fetcher, m.focusedSrc.Handle),
+		m.load(fetchSourceOverviewCmd(m.sourceCtx, m.fetcher, m.focusedSrc.Handle)),
+		m.load(fetchTableNamesCmd(m.sourceCtx, m.fetcher, m.focusedSrc.Handle)),
 	)
 }
 
-// Update routes messages. The v1 model handles only the quit and
-// window-size paths.
+// load ties a result to the tree it was requested for, including across a reload.
+func (m *Model) load(cmd tea.Cmd) tea.Cmd {
+	tree := m.schema
+	return m.job(m.sourceCtx, func() tea.Msg { return sourceReply{tree: tree, msg: cmd()} })
+}
+
+// Bubble Tea may start an already queued command after the program exits.
+// Only touch the database while the program still owns its run resources.
+func (m *Model) job(ctx context.Context, cmd tea.Cmd) tea.Cmd {
+	return func() tea.Msg {
+		m.jobs.RLock()
+		defer m.jobs.RUnlock()
+		if ctx.Err() != nil {
+			return nil
+		}
+		return cmd()
+	}
+}
+
+// Update implements tea.Model.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	switch msg := msg.(type) {
+	switch v := msg.(type) {
+	case sourceReply:
+		if v.tree != m.schema {
+			return m, nil
+		}
+		msg = v.msg
+	case previewReply:
+		if v.buf != m.preview {
+			return m, nil
+		}
+		msg = v.msg
+	}
+	switch v := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
-		return m, nil
+		m.width, m.height = v.Width, v.Height
+	case tea.KeyPressMsg:
+		return m, m.press(v)
 	case sourceOverviewLoadedMsg:
-		if m.acceptFetch(msg.handle, msg.err) {
-			m.detail.setSource(msg.meta)
+		if v.handle == m.focusedSrc.Handle {
+			m.overview, m.overviewErr = v.meta, v.err
 		}
-		return m, nil
 	case tableNamesLoadedMsg:
-		if m.acceptFetch(msg.handle, msg.err) {
-			m.schema.setTableNames(msg.names)
+		if v.handle != m.focusedSrc.Handle {
+			return m, nil
 		}
-		return m, nil
+		m.namesErr = v.err
+		if m.reloading {
+			m.reloading = false
+			m.notice = ""
+			if v.err == nil {
+				m.notice = m.cfg.Pr.Success.Sprint("✓") + m.cfg.Pr.Hint.Sprint(" Reloaded tables for "+v.handle)
+			}
+		}
+		if v.err != nil {
+			return m, nil
+		}
+		m.schema.setTableNames(v.names)
+		if m.focusedTbl != "" {
+			if !m.schema.selectTable(m.focusedTbl) {
+				m.notice = m.cfg.Pr.Warning.Sprint("! Table not found: " + stringz.Printable(m.focusedTbl))
+				m.focusedTbl = ""
+			}
+		}
+		if m.focused != paneSources {
+			return m, m.syncTable()
+		}
 	case tableMetaLoadedMsg:
-		if m.acceptFetch(msg.handle, msg.err) {
-			m.schema.setTableMeta(msg.tableName, msg.meta)
-			if m.focusedTbl == msg.tableName && m.detail.kind != detailColumn {
-				m.detail.setTable(msg.meta)
-			}
+		if v.handle != m.focusedSrc.Handle {
+			return m, nil
 		}
-		return m, nil
+		m.schema.setTableMeta(v.tableName, v.meta)
+		if v.tableName == m.focusedTbl {
+			m.tableErr = v.err
+		}
 	case previewMetaLoadedMsg:
-		if m.preview == nil || m.preview.tableName != msg.tableName || m.preview.handle != msg.handle {
-			m.preview = &previewBuffer{handle: msg.handle, tableName: msg.tableName}
+		if m.preview != nil {
+			m.preview.meta = v.recMeta
 		}
-		m.preview.meta = msg.recMeta
-		m.detail.setPreview(m.preview)
-		return m, nil
 	case previewRowsAppendedMsg:
-		if m.preview == nil || m.preview.tableName != msg.tableName || m.preview.handle != msg.handle {
-			return m, nil
+		if m.preview != nil {
+			m.preview.rows = append(m.preview.rows, v.rows...)
+			m.preview.done = v.done
+			m.preview.lines = nil
 		}
-		m.preview.rows = append(m.preview.rows, msg.rows...)
-		m.preview.done = msg.done
-		m.detail.setPreview(m.preview)
-		return m, nil
 	case previewErrMsg:
-		if m.preview != nil && m.preview.tableName == msg.tableName && m.preview.handle == msg.handle {
-			m.preview.err = msg.err
-			m.detail.setPreview(m.preview)
+		if m.preview != nil {
+			m.preview.err = v.err
+			m.preview.lines = nil
 		}
-		return m, nil
-	case previewStartedMsg:
-		return m, nil
-	case tea.KeyMsg:
-		if m.filtering {
-			switch msg.Type { //nolint:exhaustive // we only care about a handful of key types in filter mode.
-			case tea.KeyEnter:
-				m.filtering = false
-				return m, nil
-			case tea.KeyEsc:
-				m.filtering = false
-				m.filterBuf = ""
-				m.applyFilter("")
-				return m, nil
-			case tea.KeyBackspace:
-				if len(m.filterBuf) > 0 {
-					m.filterBuf = m.filterBuf[:len(m.filterBuf)-1]
-					m.applyFilter(m.filterBuf)
-				}
-				return m, nil
-			case tea.KeyRunes:
-				m.filterBuf += string(msg.Runes)
-				m.applyFilter(m.filterBuf)
-				return m, nil
-			}
-		}
-		if key.Matches(msg, m.keys.Quit) {
-			m.recordFinalHandle()
-			m.quitting = true
-			return m, tea.Quit
-		}
-		if key.Matches(msg, m.keys.Filter) {
-			m.filtering = true
-			m.filterBuf = ""
-			return m, nil
-		}
-		if key.Matches(msg, m.keys.ClearFilt) {
-			m.filterBuf = ""
-			m.applyFilter("")
-			return m, nil
-		}
-		if key.Matches(msg, m.keys.Tab) || key.Matches(msg, m.keys.Right) {
-			m.focused = (m.focused + 1) % numPanes
-			return m, nil
-		}
-		if key.Matches(msg, m.keys.ShiftTab) || key.Matches(msg, m.keys.Left) {
-			m.focused = (m.focused + numPanes - 1) % numPanes
-			return m, nil
-		}
-		if key.Matches(msg, m.keys.Refresh) {
-			if m.fetcher != nil && m.focusedSrc != nil {
-				m.schema = newSchemaTree(m.focusedSrc.Handle, m.theme)
-				return m, refreshSourceCmd(m.baseCtx(), m.fetcher, m.focusedSrc.Handle)
-			}
-			return m, nil
-		}
-		if key.Matches(msg, m.keys.Copy) {
-			m.copyCurrentAddress()
-			return m, nil
-		}
-		return m, m.routeKey(msg)
 	}
 	return m, nil
 }
 
-// Width thresholds for the three-mode View layout.
-const (
-	widthFullThreshold  = 100 // below this, drop sources pane to a header.
-	widthStackThreshold = 70  // below this, stack vertically.
-)
-
-// View satisfies tea.Model. It composes the panes into a single frame,
-// choosing a layout based on terminal width.
-func (m *Model) View() string {
-	if m.quitting || m.width == 0 || m.height == 0 {
-		return ""
-	}
-
-	body := m.height - 2 // 1 for title, 1 for help footer.
-
-	var row string
+func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
+	m.notice = ""
+	k := m.keys
 	switch {
-	case m.width >= widthFullThreshold:
-		row = m.viewWide(body)
-	case m.width >= widthStackThreshold:
-		row = m.viewCompact(body)
-	default:
-		row = m.viewStacked(body)
-	}
-
-	top := m.theme.Help.Render(m.helpLine())
-	if m.filtering {
-		top += "  " + m.theme.Title.Render("/"+m.filterBuf+"▏")
-	}
-	if m.lastErr != nil {
-		top += "  " + m.theme.Error.Render("error: "+m.lastErr.Error())
-	}
-	return top + "\n" + row
-}
-
-// viewWide is the three-pane side-by-side layout used when the terminal
-// is at least widthFullThreshold columns wide. Panes are borderless,
-// separated by full-height divider rules.
-func (m *Model) viewWide(body int) string {
-	col := m.width / numPanes
-	srcCol := m.sources.view(m.focused == paneSources, col, body)
-	schCol := m.schema.view(m.focused == paneSchema, col, body)
-	detCol := m.detail.view(m.width-2*col-2, body)
-	return lipgloss.JoinHorizontal(lipgloss.Top,
-		srcCol, m.divider(body, false), schCol, m.divider(body, m.focused == paneDetail), detCol)
-}
-
-// viewCompact drops the sources pane to a header line and shows the
-// schema + detail panes side by side.
-func (m *Model) viewCompact(body int) string {
-	head := m.theme.Faint.Render("source: " + m.currentAddress())
-	col := m.width / 2
-	schCol := m.schema.view(m.focused == paneSchema, col, body-1)
-	detCol := m.detail.view(m.width-col-1, body-1)
-	return head + "\n" + lipgloss.JoinHorizontal(lipgloss.Top,
-		schCol, m.divider(body-1, m.focused == paneDetail), detCol)
-}
-
-// viewStacked stacks the header, schema, and detail panes vertically
-// for very narrow terminals. The inspector sits below a horizontal
-// rule, the stacked counterpart of the vertical divider.
-func (m *Model) viewStacked(body int) string {
-	schH := (body - 2) / 2
-	detH := body - 2 - schH
-	head := m.theme.Faint.Render("source: " + m.currentAddress())
-	schView := m.schema.view(m.focused == paneSchema, m.width, schH)
-	ruleStyle := m.theme.Divider
-	if m.focused == paneDetail {
-		ruleStyle = m.theme.DividerFocus
-	}
-	rule := ruleStyle.Render(strings.Repeat("─", max(m.width, 1)))
-	detView := m.detail.view(m.width, detH)
-	return head + "\n" + schView + "\n" + rule + "\n" + detView
-}
-
-// divider renders a full-height "│" rule separating two panes. The
-// inspector has no title row to carry a focus signal, so the divider
-// to its left is rendered with DividerFocus when it has focus.
-func (m *Model) divider(height int, focused bool) string {
-	st := m.theme.Divider
-	if focused {
-		st = m.theme.DividerFocus
-	}
-	lines := make([]string, max(height, 1))
-	for i := range lines {
-		lines[i] = "│"
-	}
-	return st.Render(strings.Join(lines, "\n"))
-}
-
-// helpLine returns the always-visible top-line key summary. It is
-// kept concise so it fits on a standard terminal width without wrap.
-func (m *Model) helpLine() string {
-	return strings.Join([]string{
-		"j/k nav",
-		"h/l pane",
-		"tab cycle",
-		"space expand",
-		"/ filter",
-		"r preview",
-		"R refresh",
-		"y copy",
-		"q quit",
-	}, "  ")
-}
-
-// applyFilter pushes the filter string to whichever pane is focused.
-func (m *Model) applyFilter(f string) {
-	switch m.focused {
-	case paneSources:
-		m.sources.setFilter(f)
-	case paneSchema:
-		m.schema.setFilter(f)
-	case paneDetail:
-		// no-op: detail pane doesn't support filtering yet.
-	}
-}
-
-// copyCurrentAddress writes the current address to the system clipboard
-// via m.copyFn. A failure (e.g. no clipboard backend on a headless host)
-// is surfaced via m.lastErr and logged, but never stops the TUI.
-func (m *Model) copyCurrentAddress() {
-	addr := m.currentAddress()
-	if addr == "" || m.copyFn == nil {
-		return
-	}
-	if err := m.copyFn(addr); err != nil {
-		m.lastErr = fmt.Errorf("copy to clipboard failed: %w", err)
-		lg.FromContext(m.baseCtx()).Warn("explore: clipboard copy failed", lga.Err, err)
-	}
-}
-
-// currentAddress returns "@src" or "@src.table" for the current focus.
-func (m *Model) currentAddress() string {
-	if m.focusedSrc == nil {
-		return ""
-	}
-	if m.focusedTbl == "" {
-		return m.focusedSrc.Handle
-	}
-	return m.focusedSrc.Handle + "." + m.focusedTbl
-}
-
-// acceptFetch decides whether a fetch-result message should be applied
-// to model state. It records the error and returns false when the
-// fetch failed, when no source is focused, or when the message is for
-// a source the user has already moved past.
-func (m *Model) acceptFetch(handle string, err error) bool {
-	stale := m.focusedSrc == nil || handle != m.focusedSrc.Handle
-	if err != nil {
-		lg.FromContext(m.baseCtx()).Error("explore: metadata fetch failed",
-			lga.Src, handle, lga.Err, err)
-		// Only surface errors for the source the user is looking at; a
-		// late failure from a source they navigated past is irrelevant.
-		if !stale {
-			m.lastErr = err
-		}
-		return false
-	}
-	if stale {
-		return false
-	}
-	// Successful fetch for the focused source: clear any stale error.
-	m.lastErr = nil
-	return true
-}
-
-// recordFinalHandle stashes the address to emit on quit. It's a no-op
-// when EmitHandle is false.
-func (m *Model) recordFinalHandle() {
-	if m.cfg.EmitHandle {
+	case msg.String() == "ctrl+c":
+		m.finalHandle = ""
+		return tea.Quit
+	case m.filtering:
+		return m.editFilter(msg)
+	case key.Matches(msg, k.Quit):
 		m.finalHandle = m.currentAddress()
-	}
-}
-
-// routeKey dispatches a non-global key message to the focused pane.
-// Later phases extend the switch with the paneDetail case.
-func (m *Model) routeKey(msg tea.KeyMsg) tea.Cmd {
-	switch m.focused {
-	case paneSources:
-		m.sources.update(msg, m.keys)
-		newSrc := m.sources.selectedSource()
-		// newSrc is nil when the pane is filtered down to zero sources;
-		// keep the current focus rather than dereferencing a nil source.
-		if newSrc != nil && newSrc != m.focusedSrc {
-			m.focusedSrc = newSrc
-			m.focusedTbl = ""
-			m.schema = newSchemaTree(newSrc.Handle, m.theme)
-			// Reset the detail pane so the previous source's data
-			// doesn't linger while the new fetch is in flight.
-			m.detail = newDetailPane(m.theme)
-			m.preview = nil
-			if m.fetcher != nil {
-				return tea.Batch(
-					fetchSourceOverviewCmd(m.baseCtx(), m.fetcher, newSrc.Handle),
-					fetchTableNamesCmd(m.baseCtx(), m.fetcher, newSrc.Handle),
-				)
-			}
-		}
+		return tea.Quit
+	case key.Matches(msg, k.Help) || m.help:
+		m.help = !m.help
 		return nil
-	case paneSchema:
-		// The returned fetch request is intentionally dropped:
-		// syncDetailFromSchema fetches the selected table whenever its
-		// metadata is missing, which covers the same table toggleExpand
-		// would have flagged.
-		m.schema.update(msg, m.keys)
-		if key.Matches(msg, m.keys.Preview) {
-			return m.startPreview()
-		}
-		return m.syncDetailFromSchema()
-	case paneDetail:
-		if key.Matches(msg, m.keys.Preview) {
-			return m.startPreview()
-		}
-		return nil
-	}
-	return nil
-}
-
-// syncDetailFromSchema makes the inspector pane reflect the schema
-// tree's cursor: a column node shows column detail, a table node (or
-// any node within a table) shows table detail. When the cursor lands
-// on a table whose metadata hasn't loaded, the inspector shows a
-// loading state and the returned Cmd fetches the metadata; the
-// tableMetaLoadedMsg handler fills the pane in on arrival. On nodes
-// with no table context (e.g. the "tables (N)" header), the inspector
-// keeps its current content.
-func (m *Model) syncDetailFromSchema() tea.Cmd {
-	name := m.schema.selectedTableName()
-	if name != "" {
-		m.focusedTbl = name
-	}
-	tbl, col := m.schema.selectedDetail()
-	switch {
-	case col != nil:
-		m.detail.setColumn(col)
-	case tbl != nil:
-		m.detail.setTable(tbl)
-	case name != "":
-		// A table-scoped node without a direct detail target: either a
-		// leaf (index/fk/unique) whose enclosing table meta is loaded,
-		// or a table whose meta hasn't arrived yet.
-		if md := m.schema.findTableMeta(name); md != nil {
-			m.detail.setTable(md)
+	case key.Matches(msg, k.Copy):
+		m.copyCurrentAddress()
+	case key.Matches(msg, k.Refresh):
+		if m.sources.selectedSource() == nil {
 			return nil
 		}
-		m.detail.setTable(nil) // renders "(loading)" until the fetch lands.
-		if m.fetcher != nil {
-			return fetchTableMetaCmd(m.baseCtx(), m.fetcher, m.focusedSrc.Handle, name)
+		m.notice = m.cfg.Pr.Hint.Sprint("Reloading " + stringz.Printable(m.focusedSrc.Handle) + "…")
+		m.reloading = true
+		return m.resetSource(m.focusedSrc)
+	case key.Matches(msg, k.Preview) && m.focused != paneSources:
+		return m.startPreview()
+	case key.Matches(msg, k.Back):
+		if m.focused == paneDetail {
+			return m.focus(paneSchema)
 		}
+		if m.filter() != "" {
+			return m.applyFilter("")
+		}
+		if m.focused == paneSchema {
+			return m.focus(paneSources)
+		}
+		return tea.Quit
+	case key.Matches(msg, k.Filter) && m.focused != paneDetail:
+		m.filtering = true
+	case key.Matches(msg, k.Tab):
+		return m.focus((m.focused + 1) % numPanes)
+	case key.Matches(msg, k.ShiftTab):
+		return m.focus((m.focused + numPanes - 1) % numPanes)
+	case m.focused == paneDetail:
+		return m.scrollDetail(msg)
+	case key.Matches(msg, k.Right):
+		return m.focus(m.focused + 1)
+	case key.Matches(msg, k.Left):
+		return m.focus(paneSources)
+	case m.focused == paneSources:
+		if key.Matches(msg, k.Enter, k.Space) {
+			return m.focus(paneSchema)
+		}
+		m.sources.update(msg, k)
+		return m.syncSource()
+	case m.focused == paneSchema:
+		if key.Matches(msg, k.Enter) && !m.schema.selectedNode().expandable() {
+			return m.focus(paneDetail)
+		}
+		m.schema.update(msg, k)
+		return m.syncTable()
 	}
 	return nil
 }
 
-// startPreview begins (or restarts) the preview for the currently
-// focused table. The returned tea.Cmd launches the previewFn goroutine;
-// that goroutine delivers previewMetaLoadedMsg / previewRowsAppendedMsg /
-// previewErrMsg back into the tea runtime via m.sendFn (captured from
-// tea.Program at Run time).
+func (m *Model) focus(next paneID) tea.Cmd {
+	if m.sources.selectedSource() == nil || next == m.focused {
+		return nil
+	}
+	if next == paneDetail && m.schema.selectedTableName() == "" {
+		return nil
+	}
+	m.closePreview()
+	m.focused = next
+	if next == paneSources {
+		m.focusedTbl = ""
+		m.tableErr = nil
+		return nil
+	}
+	return m.syncTable()
+}
+
+func (m *Model) filter() string {
+	if m.focused == paneSources {
+		return m.sources.filter
+	}
+	return m.schema.filter
+}
+
+func (m *Model) editFilter(msg tea.KeyPressMsg) tea.Cmd {
+	f := m.filter()
+	switch msg.Code {
+	case tea.KeyEnter:
+		m.filtering = false
+		return nil
+	case tea.KeyEscape:
+		m.filtering = false
+		return m.applyFilter("")
+	case tea.KeyBackspace:
+		_, n := utf8.DecodeLastRuneInString(f)
+		f = f[:len(f)-n]
+	default:
+		if msg.Text == "" {
+			return nil
+		}
+		f += msg.Text
+	}
+	return m.applyFilter(f)
+}
+
+func (m *Model) applyFilter(f string) tea.Cmd {
+	if m.focused == paneSources {
+		m.sources.setFilter(f)
+		return m.syncSource()
+	}
+	m.schema.setFilter(f)
+	return m.syncTable()
+}
+
+func (m *Model) syncSource() tea.Cmd {
+	if src := m.sources.selectedSource(); src != nil && src.Handle != m.focusedSrc.Handle {
+		return m.resetSource(src)
+	}
+	return nil
+}
+
+func (m *Model) resetSource(src *source.Source) tea.Cmd {
+	m.closePreview()
+	if src.Handle != m.focusedSrc.Handle {
+		m.focusedTbl = ""
+		m.reloading = false
+	}
+	m.focusedSrc = src
+	m.overview, m.overviewErr, m.namesErr, m.tableErr = nil, nil, nil, nil
+	m.schema = newSchemaTree(src.Handle)
+	return m.Init()
+}
+
+// syncTable requests metadata once per table, as the cursor moves. A
+// response for a previous row can fill its cache without changing focus.
+func (m *Model) syncTable() tea.Cmd {
+	if !m.schema.loaded {
+		return nil
+	}
+	name := m.schema.selectedTableName()
+	if m.focusedTbl != name {
+		m.tableErr = nil
+	}
+	m.focusedTbl = name
+	n := m.schema.table(name)
+	if n == nil || n.tableMeta != nil || n.loading || m.fetcher == nil {
+		return nil
+	}
+	n.loading = true
+	m.tableErr = nil
+	return m.load(fetchTableMetaCmd(m.sourceCtx, m.fetcher, m.focusedSrc.Handle, name))
+}
+
+// Address returns an SLQ selector, quoting unusual table names.
+func Address(handle, table string) string {
+	if table == "" {
+		return handle
+	}
+	if _, _, err := source.ParseTableHandle("." + table); err != nil || strings.TrimSpace(table) != table {
+		table = stringz.EncodeStringLiteral(table)
+	}
+	return handle + "." + table
+}
+
+func (m *Model) currentAddress() string {
+	if m.sources.selectedSource() == nil || m.focused != paneSources && m.schema.filter != "" && m.focusedTbl == "" {
+		return ""
+	}
+	return Address(m.focusedSrc.Handle, m.focusedTbl)
+}
+
+func (m *Model) copyCurrentAddress() {
+	addr := m.currentAddress()
+	if addr == "" {
+		return
+	}
+	pr := m.cfg.Pr
+	if err := m.copyFn(addr); err != nil {
+		m.notice = pr.Error.Sprint("✗ " + stringz.Printable(errz.Wrap(err, "copy to clipboard failed").Error()))
+		return
+	}
+	m.notice = pr.Success.Sprint("✓") + pr.Hint.Sprint(" Copied ") + pr.Handle.Sprint(stringz.Printable(addr))
+}
+
+func (m *Model) closePreview() {
+	if m.stopPreview != nil {
+		m.stopPreview()
+		m.stopPreview = nil
+	}
+	m.preview = nil
+	m.scroll, m.pan = 0, 0
+}
+
 func (m *Model) startPreview() tea.Cmd {
 	if m.previewFn == nil || m.focusedTbl == "" {
 		return nil
 	}
-	handle, table := m.focusedSrc.Handle, m.focusedTbl
-	n := m.cfg.PreviewRows
-	m.preview = &previewBuffer{handle: handle, tableName: table}
-	m.detail.setPreview(m.preview)
-	send := m.sendFn
-	if send == nil {
-		send = func(_ tea.Msg) {}
-	}
-	previewFn := m.previewFn
-	ctx := m.baseCtx()
-	return func() tea.Msg {
-		go previewFn(ctx, func(msg any) {
-			send(msg.(tea.Msg))
-		}, handle, table, n)
-		return previewStartedMsg{handle: handle, tableName: table, count: n}
-	}
+	m.closePreview()
+	m.focused = paneDetail
+	ctx, stop := context.WithCancel(m.sourceCtx)
+	m.stopPreview = stop
+	buf := &previewBuffer{}
+	m.preview = buf
+	handle, table, n := m.focusedSrc.Handle, m.focusedTbl, m.cfg.PreviewRows
+	send, fetch := m.sendFn, m.previewFn
+	return m.job(ctx, func() tea.Msg {
+		defer stop()
+		fetch(ctx, func(msg any) { send(previewReply{buf: buf, msg: msg}) }, handle, table, n)
+		return nil
+	})
 }
 
-// Run starts the explore TUI and blocks until the user quits or the
-// context is cancelled. It returns the last-focused handle (empty
-// unless Config.EmitHandle was true).
-func Run(ctx context.Context, ru *run.Run, cfg Config) (finalHandle string, err error) {
-	return RunWithIO(ctx, ru, cfg, os.Stdout, os.Stderr)
-}
-
-// RunWithIO is Run with explicit I/O so tests can substitute writers.
-// ru may be nil in tests that exercise only the model.
-func RunWithIO(ctx context.Context, ru *run.Run, cfg Config, out, errOut io.Writer) (string, error) {
-	_ = errOut // reserved for future error/log routing.
+// Run runs the browser until the user quits. A cancellation returns no address.
+func Run(ctx context.Context, ru *run.Run, cfg Config, in io.Reader, out io.Writer) (string, error) {
 	m, err := NewModel(cfg)
 	if err != nil {
 		return "", err
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		// Bubble Tea does not wait for commands in flight.
+		cancel()
+		m.jobs.Lock()
+		m.closePreview()
+		m.jobs.Unlock()
+	}()
 	m.ctx = ctx
-	m.ru = ru
 	if ru != nil {
 		rf := newRunFetcher(ru)
-		m.fetcher = rf
-		m.previewFn = rf.runPreview
+		m.fetcher, m.previewFn = rf, rf.runPreview
 	}
-
-	opts := []tea.ProgramOption{
-		tea.WithContext(ctx),
-		tea.WithOutput(out),
-		tea.WithAltScreen(),
-		tea.WithMouseCellMotion(),
+	p := tea.NewProgram(m, tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out),
+		tea.WithWindowSize(m.width, m.height), tea.WithColorProfile(colorprofile.TrueColor), tea.WithoutSignalHandler())
+	m.sendFn = p.Send
+	_, err = p.Run()
+	if errors.Is(err, tea.ErrProgramKilled) && ctx.Err() != nil {
+		return "", errz.Err(ctx.Err())
 	}
-	// When stdin isn't a TTY (e.g. under `go test`), disable input
-	// rather than letting bubbletea fall through to opening /dev/tty,
-	// which fails in non-interactive environments.
-	if !isTerminal(os.Stdin) {
-		opts = append(opts, tea.WithInput(nil))
+	if err != nil {
+		return "", errz.Wrap(err, "explore")
 	}
-
-	p := tea.NewProgram(m, opts...)
-	// Capture p.Send so async dispatchers (e.g. previewWriter) can
-	// inject messages into the runtime.
-	m.sendFn = func(msg tea.Msg) { p.Send(msg) }
-	finalModel, err := p.Run()
-	if err != nil && !errors.Is(err, context.Canceled) &&
-		!errors.Is(err, tea.ErrProgramKilled) {
-		return "", err
-	}
-	fm, ok := finalModel.(*Model)
-	if !ok {
-		return "", errors.New("explore: final model has unexpected type")
-	}
-	return fm.FinalHandle(), nil
-}
-
-// isTerminal reports whether f is a terminal. It exists so RunWithIO
-// can degrade gracefully under `go test`, where stdin is a pipe or
-// /dev/null.
-func isTerminal(f *os.File) bool {
-	if f == nil {
-		return false
-	}
-	return term.IsTerminal(int(f.Fd()))
+	return m.finalHandle, nil
 }

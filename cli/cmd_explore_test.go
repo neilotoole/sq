@@ -16,7 +16,7 @@ func TestCmdExplore_HelpFlag(t *testing.T) {
 	err := tr.Exec("explore", "--help")
 	require.NoError(t, err)
 	out := tr.Out.String()
-	require.Contains(t, out, "Inspect data source schema interactively")
+	require.Contains(t, out, "Browse sources")
 	require.Contains(t, out, "--emit-handle")
 	require.Contains(t, out, "--no-tui")
 	require.Contains(t, out, "--preview-rows")
@@ -53,6 +53,20 @@ func TestCmdExplore_EmitHandle_WithNoTUI(t *testing.T) {
 	tr := testrun.New(th.Context, t, nil).Add(*src)
 	err := tr.Exec("explore", "--no-tui", "--emit-handle", src.Handle+".actor")
 	require.NoError(t, err)
-	require.Contains(t, tr.Out.String(), src.Handle+".actor",
-		"the emitted handle should appear in stdout under --no-tui")
+	require.Equal(t, src.Handle+".actor\n", tr.Out.String())
+}
+
+func TestCmdExplore_Completion(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	tr := testrun.New(th.Context, t, nil).Add(*src)
+	require.Contains(t, testComplete(t, tr, "explore", "@").values, src.Handle)
+	require.Contains(t, testComplete(t, tr, "explore", src.Handle+".act").values, src.Handle+".actor")
+}
+
+func TestCmdExplore_InvalidRowLimit(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	tr := testrun.New(th.Context, t, nil).Add(*src)
+	require.ErrorContains(t, tr.Exec("explore", "--preview-rows=-1", src.Handle), "--preview-rows")
 }

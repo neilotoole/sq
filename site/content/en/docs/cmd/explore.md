@@ -1,58 +1,74 @@
 ---
 title: "sq explore"
-description: "Inspect data source schema interactively (TUI)"
+description: "Browse sources, tables and rows in the terminal"
+group: query
 draft: false
 images: []
 menu:
   docs:
     parent: "cmd"
-weight: 2065
-toc: false
+toc: true
 url: /docs/cmd/explore
 ---
 
-`sq explore` opens an interactive terminal UI that browses the schema,
-columns, indexes, foreign keys, and a preview of rows for a data source.
-It works against every source type `sq` supports, including SQL databases
-(Postgres, MySQL, SQLite, SQL Server, Oracle, ClickHouse, DuckDB) and
-document sources (CSV/TSV, JSON, Excel).
+`sq explore` lets you browse the metadata from [`sq inspect`](/docs/cmd/inspect) in your terminal.
+Move the cursor to see details on the right. The `*` marks the active source. Browsing leaves that
+setting unchanged.
 
-`sq explore` is a companion to [`sq inspect`](/docs/cmd/inspect): it surfaces
-the same metadata interactively, with lazy-loaded per-table detail and
-keyboard-driven navigation.
+```shell
+$ sq explore
+$ sq explore @sakila
+$ sq explore @sakila.actor
+```
+
+The first command starts on the active source. The second opens the tables and views in
+`@sakila`. The third starts on `actor`. Use `.actor` for the active source's table.
+
+## Browse a table
+
+With `actor` selected, the right pane shows its columns, indexes and foreign keys. Press
+`enter` to expand the table, move down to `columns` and press `enter` again. Move to a column
+to see its type, default value and other details.
+
+Press `r` to query the selected table. The preview uses the same [theme](/docs/config/themes)
+as other `sq` output and fetches up to 100 rows by default. Use `--preview-rows` to change
+the limit. Press `esc` to return to the table list.
 
 ## Keys
 
-| Key                   | Action                                |
-| --------------------- | ------------------------------------- |
-| `j` / `k` / `↓` / `↑` | Move selection                        |
-| `h` / `l` / `←` / `→` | Move pane focus                       |
-| `tab` / `shift+tab`   | Cycle pane focus                      |
-| `enter`               | Open the selection in the detail pane |
-| `space`               | Expand / collapse a tree node         |
-| `/`                   | Filter the focused pane               |
-| `r`                   | (Re)fetch preview rows                |
-| `R`                   | Refetch metadata (bypass cache)       |
-| `y`                   | Copy current handle to clipboard      |
-| `q` / `ctrl+c`        | Quit                                  |
+The bottom line shows the keys for the current selection. Press `?` for help.
 
-The full key reference is always shown across the top of the TUI.
+| Key                         | Action                                                                |
+| --------------------------- | --------------------------------------------------------------------- |
+| `↓` / `↑` or `j` / `k`      | Move down or up                                                       |
+| `g` / `G` or `home` / `end` | Go to the first or last item                                          |
+| `→` / `←` or `l` / `h`      | Move between sources, tables and details, or pan across wide output   |
+| `tab` / `shift+tab`         | Cycle forward or backward                                             |
+| `enter` or `space`          | Open a source or expand or collapse a table or group                  |
+| `/`                         | Filter the list as you type. Press `enter` to keep the filter         |
+| `esc`                       | Clear a filter or go back. At the source list, quit without selecting |
+| `r`                         | Fetch a row preview                                                   |
+| `pgup` / `pgdown`           | Scroll details or preview rows by a page                              |
+| `R`                         | Reload metadata                                                       |
+| `y`                         | Copy the source or table address                                      |
+| `q`                         | Quit and print the selection if `-q` was given                        |
+| `ctrl+c`                    | Quit without printing a selection                                     |
 
-## Shell composition
+## Use the selection in a shell command
 
-`--emit-handle` (or `-q`) writes the last-focused handle to stdout on quit,
-so you can navigate to a table and then run a downstream query in one shot:
+With `--emit-handle` (`-q`), the browser can use the terminal on stderr and leave stdout for
+the selected address. For example, choose a table, then export it to CSV.
 
 ```bash
-sq $(sq explore -q @sakila) --csv > rows.csv
+table=$(sq explore -q @sakila) && [ -n "$table" ] && sq "$table" --csv > rows.csv
 ```
 
-## When the TUI doesn't start
+## Without a terminal
 
-The TUI refuses to start when stdout is not a TTY (for example, piped to a
-file or another command). In that case `sq explore` prints the source
-overview instead, the same output as `sq inspect --overview`. You can
-also force this behavior on a TTY with `--no-tui`.
+`sq explore --no-tui` prints the source overview, like `sq inspect --overview`. This also
+happens when stdin or stdout isn't a terminal. With `-q`, the browser can still open if
+stdin and stderr are terminals. If the browser doesn't open, `-q` prints only the initial
+address.
 
 ## Reference
 

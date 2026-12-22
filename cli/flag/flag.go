@@ -265,10 +265,10 @@ var OutputFormatFlags = []string{
 const (
 	ExploreEmitHandle      = "emit-handle"
 	ExploreEmitHandleShort = "q"
-	ExploreEmitHandleUsage = "On quit, write the last-focused handle (e.g. @src.table) to stdout"
+	ExploreEmitHandleUsage = "Print only the selected address (e.g. @src.table) on quit"
 
 	ExploreNoTUI      = "no-tui"
-	ExploreNoTUIUsage = "Do not start the TUI; print the source overview instead"
+	ExploreNoTUIUsage = "Print the source overview without opening the browser"
 
 	ExplorePreviewRows      = "preview-rows"
 	ExplorePreviewRowsUsage = "Max rows fetched for the preview pane"

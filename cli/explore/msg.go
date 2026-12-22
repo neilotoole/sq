@@ -6,13 +6,16 @@ import (
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-// quitMsg signals that the TUI should exit cleanly. It is dispatched
-// by the quit key binding and may also carry an "emit handle" payload
-// the wrapping command writes to stdout after [tea.Program.Run] returns.
-//
-//nolint:unused // dispatched in later phases.
-type quitMsg struct {
-	emitHandle string // empty if --emit-handle was not set
+// A reply belongs to a particular load of a source or row preview.
+// The user may have moved away and back by the time it arrives.
+type sourceReply struct {
+	tree *schemaTree
+	msg  any
+}
+
+type previewReply struct {
+	buf *previewBuffer
+	msg any
 }
 
 // sourceOverviewLoadedMsg is dispatched when a source's overview
@@ -24,7 +27,7 @@ type sourceOverviewLoadedMsg struct {
 	handle string
 }
 
-// tableNamesLoadedMsg is dispatched when MDCache.TableNames returns
+// tableNamesLoadedMsg is dispatched when ListTableNames returns
 // for handle.
 type tableNamesLoadedMsg struct {
 	err    error
@@ -32,7 +35,7 @@ type tableNamesLoadedMsg struct {
 	names  []string
 }
 
-// tableMetaLoadedMsg is dispatched when MDCache.TableMeta returns
+// tableMetaLoadedMsg is dispatched when TableMetadata returns
 // for handle.tableName.
 type tableMetaLoadedMsg struct {
 	meta      *metadata.Table

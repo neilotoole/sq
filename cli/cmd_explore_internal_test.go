@@ -6,12 +6,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestNoColorFor_FromEnv(t *testing.T) {
-	t.Setenv("NO_COLOR", "1")
-	require.True(t, noColorFor(nil))
-}
-
-func TestNoColorFor_Default(t *testing.T) {
-	t.Setenv("NO_COLOR", "")
-	require.False(t, noColorFor(nil))
+func TestExploreRequest(t *testing.T) {
+	cmd := newExploreCmd()
+	for _, arg := range []string{"@sakila.actor", ".actor"} {
+		req, err := parseInspectRequest(cmd, []string{arg})
+		require.NoError(t, err)
+		require.Equal(t, "actor", req.table)
+	}
 }

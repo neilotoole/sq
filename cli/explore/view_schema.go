@@ -2,11 +2,15 @@ package explore
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/key"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
@@ -15,9 +19,7 @@ import (
 type schemaNodeKind int
 
 const (
-	nodeLoading schemaNodeKind = iota
-	nodeGroupTables
-	nodeTable
+	nodeTable schemaNodeKind = iota
 	nodeGroupColumns
 	nodeColumn
 	nodeGroupIndexes
@@ -46,6 +48,8 @@ type schemaNode struct {
 
 	kind  schemaNodeKind
 	depth int
+	// member identifies a leaf within its group even when labels repeat.
+	member int
 
 	expanded bool
 
@@ -53,20 +57,19 @@ type schemaNode struct {
 	loading bool
 }
 
-// schemaTree is the middle pane's model.
+// schemaTree is the list of tables and their expandable groups.
 type schemaTree struct {
 	// root is the synthetic top-level container; its children are the
 	// visible top-level groups. We render starting at root.children.
 	root *schemaNode
 
 	handle string
-	theme  theme
 
 	// filter is the active case-insensitive substring filter; "" = none.
 	filter string
 
 	// selected is the visible-row index of the cursor.
-	selected int
+	selected, offset int
 
 	// loaded is true once setTableNames has been called.
 	loaded bool
@@ -75,66 +78,40 @@ type schemaTree struct {
 // setFilter narrows visible nodes to those whose label (or any
 // descendant label) contains f (case-insensitive). Empty f clears.
 func (tr *schemaTree) setFilter(f string) {
-	tr.filter = strings.ToLower(f)
-	// Clamp the cursor into the new visible range so the selection
-	// doesn't fall off the end after the filter narrows the tree.
-	if n := tr.visibleCount(); n > 0 {
-		if tr.selected >= n {
-			tr.selected = n - 1
-		}
-	} else {
-		tr.selected = 0
-	}
+	current := tr.selectedNode()
+	tr.filter = f
+	tr.selected = max(0, slices.Index(tr.visibleNodes(), current))
 }
 
-func newSchemaTree(handle string, th theme) *schemaTree {
-	loading := &schemaNode{kind: nodeLoading, label: "loading…"}
-	return &schemaTree{
-		handle: handle,
-		theme:  th,
-		root:   &schemaNode{children: []*schemaNode{loading}},
-	}
+func newSchemaTree(handle string) *schemaTree {
+	return &schemaTree{handle: handle, root: &schemaNode{}}
 }
 
-// setTableNames replaces the tree contents with a single collapsed
-// "tables (N)" group containing one stub per table. Individual
-// table metadata is fetched on expand.
+// setTableNames replaces the list with unexpanded tables.
 func (tr *schemaTree) setTableNames(names []string) {
-	group := &schemaNode{
-		kind:  nodeGroupTables,
-		label: fmt.Sprintf("tables (%d)", len(names)),
-		depth: 0,
+	tr.root = &schemaNode{}
+	for _, name := range names {
+		tr.root.children = append(tr.root.children, &schemaNode{kind: nodeTable, label: name, tableName: name})
 	}
-	for _, n := range names {
-		group.children = append(group.children, &schemaNode{
-			kind:      nodeTable,
-			label:     n,
-			depth:     1,
-			tableName: n,
-		})
-	}
-	tr.root = &schemaNode{children: []*schemaNode{group}}
-	tr.selected = 0
-	tr.loaded = true
+	tr.selected, tr.offset, tr.loaded = 0, 0, true
 }
 
-// setTableMeta attaches the full table metadata to the matching
-// nodeTable. Children for columns / indexes / FK / unique constraints
-// are NOT auto-built until that node is expanded; setTableMeta only
-// caches the meta so the next toggleExpand has data to build from.
+// setTableMeta fills in an expanded table without moving the cursor
+// when new rows appear above the selection.
 func (tr *schemaTree) setTableMeta(tableName string, md *metadata.Table) {
-	tr.walk(func(n *schemaNode) bool {
-		if n.kind == nodeTable && n.tableName == tableName {
-			n.tableMeta = md
-			n.loading = false
-			// If currently expanded, rebuild children with new meta.
-			if n.expanded {
-				n.children = buildTableChildren(md, n.depth+1)
-			}
-			return false
-		}
-		return true
-	})
+	n := tr.table(tableName)
+	if n == nil {
+		return
+	}
+	n.tableMeta, n.loading = md, false
+	if !n.expanded {
+		return
+	}
+	current := tr.selectedNode()
+	n.children = buildTableChildren(md, 1)
+	if i := slices.Index(tr.visibleNodes(), current); i >= 0 {
+		tr.selected = i
+	}
 }
 
 // buildTableChildren builds the per-table child nodes from metadata.
@@ -210,69 +187,61 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 		}
 		out = append(out, g)
 	}
+	for _, group := range out {
+		for i, child := range group.children {
+			child.member = i
+		}
+	}
 	return out
 }
 
-// walk visits every node in tree pre-order. The visit fn returns false
-// to stop traversal.
-func (tr *schemaTree) walk(fn func(*schemaNode) bool) {
-	if tr.root == nil {
-		return
-	}
-	var rec func(n *schemaNode) bool
-	rec = func(n *schemaNode) bool {
-		if !fn(n) {
-			return false
-		}
-		for _, c := range n.children {
-			if !rec(c) {
-				return false
-			}
-		}
-		return true
-	}
-	for _, c := range tr.root.children {
-		if !rec(c) {
-			return
+func (tr *schemaTree) table(name string) *schemaNode {
+	for _, n := range tr.root.children {
+		if n.tableName == name {
+			return n
 		}
 	}
+	return nil
 }
 
-// visibleNodes flattens the tree to the rows the user can see, in
-// rendering order. A child is included iff every ancestor (excluding
-// the synthetic root) is expanded. When a filter is active, nodes
-// (and their ancestors) that don't match are pruned.
+func (tr *schemaTree) selectTable(name string) bool {
+	for i, n := range tr.visibleNodes() {
+		if n.kind == nodeTable && n.tableName == name {
+			tr.selected = i
+			return true
+		}
+	}
+	return false
+}
+
+// visibleNodes keeps a matching subtree intact so opening a filtered
+// table still reveals all its columns. A matching descendant keeps its
+// ancestors visible too.
 func (tr *schemaTree) visibleNodes() []*schemaNode {
 	var out []*schemaNode
-	var rec func(n *schemaNode)
-	rec = func(n *schemaNode) {
-		if tr.filter != "" && !tr.nodeMatches(n) {
+	filter := strings.ToLower(tr.filter)
+	var visit func(*schemaNode, bool)
+	visit = func(n *schemaNode, matched bool) {
+		matched = matched || strings.Contains(strings.ToLower(n.label), filter)
+		if !matched && !matchesDescendant(n, filter) {
 			return
 		}
 		out = append(out, n)
 		if n.expanded {
-			for _, c := range n.children {
-				rec(c)
+			for _, child := range n.children {
+				visit(child, matched)
 			}
 		}
 	}
-	for _, c := range tr.root.children {
-		rec(c)
+	for _, n := range tr.root.children {
+		visit(n, filter == "")
 	}
 	return out
 }
 
-// nodeMatches returns true if n (or any descendant) matches the
-// current filter. Group rows match if they have any matching child.
-func (tr *schemaTree) nodeMatches(n *schemaNode) bool {
-	if tr.filter == "" {
-		return true
-	}
-	if strings.Contains(strings.ToLower(n.label), tr.filter) {
-		return true
-	}
-	for _, c := range n.children {
-		if tr.nodeMatches(c) {
+func matchesDescendant(n *schemaNode, filter string) bool {
+	for _, child := range n.children {
+		if strings.Contains(strings.ToLower(child.label), filter) || matchesDescendant(child, filter) {
 			return true
 		}
 	}
@@ -317,125 +286,67 @@ func (tr *schemaTree) move(delta int) {
 	}
 }
 
-// toggleExpand flips the expanded flag on the node at the given visible
-// index. For nodeTable, it returns true if a fetch should be dispatched
-// (the table's children haven't been built yet because we don't have
-// its metadata). The caller (schemaPane.update) uses this signal to
-// emit a fetchTableMetaCmd.
-func (tr *schemaTree) toggleExpand(idx int) (needsFetch bool, tableName string) {
-	vs := tr.visibleNodes()
-	if idx < 0 || idx >= len(vs) {
-		return false, ""
+func (n *schemaNode) expandable() bool {
+	return n != nil && (n.kind == nodeTable || len(n.children) > 0)
+}
+
+// toggleExpand shows the children once the table metadata is available.
+func (tr *schemaTree) toggleExpand() {
+	n := tr.selectedNode()
+	if !n.expandable() {
+		return
 	}
-	n := vs[idx]
 	n.expanded = !n.expanded
-	if !n.expanded {
-		return false, ""
+	if n.expanded && n.kind == nodeTable && n.tableMeta != nil && len(n.children) == 0 {
+		n.children = buildTableChildren(n.tableMeta, 1)
 	}
-	// Just expanded. Decide if a fetch is needed.
-	if n.kind == nodeTable && n.tableMeta == nil {
-		n.loading = true
-		// Build a single "loading…" child until meta arrives.
-		n.children = []*schemaNode{{kind: nodeLoading, label: "loading…", depth: n.depth + 1}}
-		return true, n.tableName
-	}
-	if n.kind == nodeTable && n.tableMeta != nil && len(n.children) == 0 {
-		n.children = buildTableChildren(n.tableMeta, n.depth+1)
-	}
-	return false, ""
 }
 
-// view renders the tree at given width/height with the cursor styled
-// if focused. Long lists scroll so the selected row stays in view.
-func (tr *schemaTree) view(focused bool, width, height int) string {
-	var b strings.Builder
-	titleStyle := tr.theme.Title
-	if focused {
-		titleStyle = tr.theme.TitleFocus
+func (tr *schemaTree) rows(pr *output.Printing, limit int) []string {
+	if !tr.loaded {
+		return []string{"  " + pr.Hint.Sprint("Loading…")}
 	}
-	b.WriteString(titleStyle.Render("Schema (" + tr.handle + ")"))
-	b.WriteString("\n")
-
-	vs := tr.visibleNodes()
-	avail := height - 1
-	if avail < 1 {
-		avail = 1
+	nodes := tr.visibleNodes()
+	if len(nodes) == 0 {
+		label := "No tables"
+		if tr.filter != "" {
+			label = "No matches"
+		}
+		return []string{"  " + pr.Hint.Sprint(label)}
 	}
-	start, end := scrollWindow(tr.selected, len(vs), avail)
-	for i := start; i < end; i++ {
-		n := vs[i]
-		line := strings.Repeat("  ", n.depth)
-		switch {
-		case n.kind == nodeLoading:
-			line += "⏳ " + n.label
-		case len(n.children) > 0 || n.kind == nodeTable:
-			if n.expanded {
-				line += "▾ " + n.label
-			} else {
-				line += "▸ " + n.label
-			}
-		default:
-			line += "  " + n.label
+	rows := make([]string, len(nodes))
+	for i, n := range nodes {
+		indent := strings.Repeat("  ", n.depth)
+		label := ansi.Truncate(stringz.Printable(n.label), limit-len(indent), "…")
+		text := pr.Name.Sprint(label)
+		if n.depth == 1 {
+			text = pr.Muted.Sprint(label)
 		}
-		if i == tr.selected {
-			if focused {
-				line = tr.theme.ItemSel.Render(line)
-			} else {
-				line = tr.theme.ItemCursor.Render(line)
-			}
+		if n.expanded {
+			text += pr.Muted.Sprint(" ▾")
 		}
-		b.WriteString(line)
-		if i < end-1 {
-			b.WriteString("\n")
-		}
+		rows[i] = marker(i == tr.selected) + indent + text
 	}
-
-	return tr.theme.Pane.Width(width).Height(height).MaxHeight(height).Render(b.String())
+	return rows
 }
 
-// selectedDetail returns the "open this in detail" target (either a
-// *metadata.Table, *metadata.Column, or nil) for the current
-// selection. Useful when the user presses Enter.
-func (tr *schemaTree) selectedDetail() (tbl *metadata.Table, col *metadata.Column) {
+// selectedDetail returns the enclosing table and the selected column, if any.
+func (tr *schemaTree) selectedDetail() (*metadata.Table, *metadata.Column) {
 	n := tr.selectedNode()
 	if n == nil {
 		return nil, nil
 	}
-	switch n.kind { //nolint:exhaustive // other kinds have no detail target.
-	case nodeTable:
-		return n.tableMeta, nil
-	case nodeColumn:
-		tableMeta := tr.findTableMeta(n.tableName)
-		if tableMeta != nil {
-			for _, c := range tableMeta.Columns {
-				if c.Name == n.label {
-					return nil, c
-				}
-			}
-		}
-	case nodeGroupColumns, nodeGroupIndexes, nodeGroupFK, nodeGroupUniques:
-		return tr.findTableMeta(n.tableName), nil
+	table := tr.table(n.tableName)
+	if table == nil || table.tableMeta == nil {
+		return nil, nil
 	}
-	return nil, nil
+	if n.kind == nodeColumn {
+		return table.tableMeta, table.tableMeta.Column(n.label)
+	}
+	return table.tableMeta, nil
 }
 
-// findTableMeta returns the cached metadata for the named table, or nil.
-func (tr *schemaTree) findTableMeta(tableName string) *metadata.Table {
-	var out *metadata.Table
-	tr.walk(func(n *schemaNode) bool {
-		if n.kind == nodeTable && n.tableName == tableName {
-			out = n.tableMeta
-			return false
-		}
-		return true
-	})
-	return out
-}
-
-// update routes a key message scoped to the tree. Returns (needsFetch,
-// tableName) when the action triggers a fetch (e.g. expanding an
-// unloaded table); the caller dispatches the corresponding tea.Cmd.
-func (tr *schemaTree) update(msg tea.KeyMsg, keys keyMap) (needsFetch bool, tableName string) {
+func (tr *schemaTree) update(msg tea.KeyPressMsg, keys keyMap) {
 	switch {
 	case key.Matches(msg, keys.Down):
 		tr.move(1)
@@ -444,14 +355,8 @@ func (tr *schemaTree) update(msg tea.KeyMsg, keys keyMap) (needsFetch bool, tabl
 	case key.Matches(msg, keys.Top):
 		tr.selected = 0
 	case key.Matches(msg, keys.Bottom):
-		tr.selected = tr.visibleCount() - 1
-		if tr.selected < 0 {
-			tr.selected = 0
-		}
-	case key.Matches(msg, keys.Space), key.Matches(msg, keys.Enter):
-		// Both space and enter expand/collapse: the inspector pane
-		// follows the cursor, so there's no separate "open" action.
-		needsFetch, tableName = tr.toggleExpand(tr.selected)
+		tr.selected = max(0, tr.visibleCount()-1)
+	case key.Matches(msg, keys.Space, keys.Enter):
+		tr.toggleExpand()
 	}
-	return needsFetch, tableName
 }

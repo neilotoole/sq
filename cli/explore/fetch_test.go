@@ -23,19 +23,12 @@ func (f *fakeFetcher) FetchTableNames(_ context.Context, handle string) ([]strin
 	return f.tableNames[handle], nil
 }
 
-func (f *fakeFetcher) FetchSourceOverview(_ context.Context, handle string) (*sourceOverview, error) {
-	return &sourceOverview{Handle: handle}, nil
+func (f *fakeFetcher) FetchSourceOverview(_ context.Context, handle string) (*metadata.Source, error) {
+	return &metadata.Source{Handle: handle}, nil
 }
 
 func (f *fakeFetcher) FetchTableMeta(_ context.Context, _, table string) (*metadata.Table, error) {
 	return &metadata.Table{Name: table}, nil
-}
-
-func (f *fakeFetcher) RefreshSource(_ context.Context, handle string) ([]string, error) {
-	if err, ok := f.tableErr[handle]; ok {
-		return nil, err
-	}
-	return f.tableNames[handle], nil
 }
 
 func TestFetchTableNames_Cmd_DispatchesMsg(t *testing.T) {

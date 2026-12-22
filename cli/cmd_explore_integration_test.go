@@ -1,7 +1,9 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"testing"
 	"time"
 
@@ -13,43 +15,57 @@ import (
 	"github.com/neilotoole/sq/testh/sakila"
 )
 
-// TestExplore_SQLite_LoadsAndQuits opens the explorer against the
-// sakila SQLite fixture, runs initial fetches, then cancels the
-// program. The TUI rendering itself is not asserted (model-level
-// tests cover that), but a misconfigured fetcher or msg-routing
-// regression would surface as a hang or error.
-func TestExplore_SQLite_LoadsAndQuits(t *testing.T) {
-	th := testh.New(t)
-	src := th.Source(sakila.SL3)
-	tr := testrun.New(th.Context, t, nil).Add(*src)
-
-	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
-	defer cancel()
-
-	cfg := explore.Config{
-		Sources:    tr.Run.Config.Collection.Sources(),
-		FocusedSrc: src,
-		NoColor:    true,
-	}
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := explore.RunWithIO(ctx, tr.Run, cfg, &nopWriter{}, &nopWriter{})
-		done <- err
-	}()
-	// Let the initial fetch complete, then cancel the program.
-	time.Sleep(500 * time.Millisecond)
-	cancel()
-
-	select {
-	case err := <-done:
-		require.NoError(t, err)
-	case <-time.After(3 * time.Second):
-		t.Fatal("explore.RunWithIO did not return after ctx cancel")
+// Exercise the real event loop and the read-only preview on both embedded
+// drivers. Advance on rendered output so the test also checks message routing.
+func TestExplore_Rows(t *testing.T) {
+	for _, handle := range []string{sakila.SL3, sakila.Duck} {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			ctx, cancel := context.WithTimeout(tr.Context, 15*time.Second)
+			defer cancel()
+			cfg := explore.Config{
+				Sources: tr.Run.Config.Collection.Sources(), FocusedSrc: src,
+				FocusedTable: "actor", PreviewRows: 2,
+			}
+			in, keys := io.Pipe()
+			defer in.Close()
+			defer keys.Close()
+			screen := &exploreScreen{frames: make(chan struct{}, 2)}
+			go func() {
+				defer keys.Close()
+				for _, k := range []string{"r", "q"} {
+					select {
+					case <-ctx.Done():
+						return
+					case <-screen.frames:
+					}
+					if _, err := io.WriteString(keys, k); err != nil {
+						return
+					}
+				}
+			}()
+			got, err := explore.Run(ctx, tr.Run, cfg, in, screen)
+			require.NoErrorf(t, err, "%s", screen.buf.String())
+			require.Equal(t, src.Handle+".actor", got)
+			require.Equal(t, 2, screen.step)
+		})
 	}
 }
 
-// nopWriter discards everything written.
-type nopWriter struct{}
+type exploreScreen struct {
+	frames chan struct{}
+	buf    bytes.Buffer
+	step   int
+}
 
-func (nopWriter) Write(p []byte) (int, error) { return len(p), nil }
+func (s *exploreScreen) Write(p []byte) (int, error) {
+	n, err := s.buf.Write(p)
+	want := []string{"actor_id", "PENELOPE"}
+	if s.step < len(want) && bytes.Contains(s.buf.Bytes(), []byte(want[s.step])) {
+		s.frames <- struct{}{}
+		s.step++
+	}
+	return n, err
+}
