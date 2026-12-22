@@ -171,6 +171,16 @@ func TestClassifyDatabricks(t *testing.T) {
 			want: "databricks://token:a%24%24b@" + dbxHost + ":443" + dbxWH,
 		},
 		{
+			// A raw "@" or ":" in the password isn't escaped.
+			in:   "databricks://token:a@b:c@" + dbxHost + dbxWH,
+			want: "databricks://token:a@b:c@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			// An escaped byte that isn't valid UTF-8 stays escaped.
+			in:   "databricks://token:" + dbxPAT + "@h%C3${env:X}.cloud.databricks.com" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@h%C3${env:X}.cloud.databricks.com" + dbxWH,
+		},
+		{
 			// No port is added, since the placeholder may carry it.
 			in:   "databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]" + dbxWH,
 			want: "databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]" + dbxWH,
@@ -329,8 +339,6 @@ func TestClassifyDatabricks(t *testing.T) {
 	}
 }
 
-// TestClassifyDatabricks_ORouting verifies that the encoded ?o= suffix the
-// classifier writes into the path survives Parse, Short and Redact.
 // TestShort_DatabricksEscapedDollar verifies that the short form of a
 // Databricks location shows a "$" in the host escaped, so that it can't form
 // "$$" with a placeholder after it. See #2163.
@@ -339,6 +347,8 @@ func TestShort_DatabricksEscapedDollar(t *testing.T) {
 	require.Equal(t, "[fe80::1%25%24${env:H}]", got)
 }
 
+// TestClassifyDatabricks_ORouting verifies that the encoded ?o= suffix the
+// classifier writes into the path survives Parse, Short and Redact.
 func TestClassifyDatabricks_ORouting(t *testing.T) {
 	const in = "token:" + dbxPAT + "@" + dbxHost + dbxWH + "?o=7474651956624955&catalog=cat1"
 	const want = dbxCanon + "%3Fo%3D7474651956624955?catalog=cat1"
@@ -433,6 +443,12 @@ func TestMungeForDriver_Databricks(t *testing.T) {
 	got, err = location.MungeForDriver(drivertype.Databricks, dbxCanon)
 	require.NoError(t, err)
 	require.Equal(t, dbxCanon, got)
+
+	// A resolved location keeps its escapes. See #2163.
+	const escaped = "databricks://token:%24" + dbxPAT + "@" + dbxHost + ":443" + dbxWH
+	got, err = location.MungeForDriver(drivertype.Databricks, escaped)
+	require.NoError(t, err)
+	require.Equal(t, escaped, got)
 
 	_, err = location.MungeForDriver(drivertype.Databricks,
 		"jdbc:databricks://"+dbxHost+":443;AuthMech=11;httpPath="+dbxWH+";PWD=SENTINEL")

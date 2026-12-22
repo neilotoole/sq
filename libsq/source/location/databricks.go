@@ -98,8 +98,9 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	// which is astronomically unlikely, the placeholders stay as they are,
 	// and an input with one is likely to be invalid. In a JDBC URL's
 	// properties and schema, a "%" is literal, not the start of an escape,
-	// except in the httpPath workspace ID. Its host and port are decoded,
-	// but classifyJDBC rejects a partial escape before a placeholder there.
+	// except in the httpPath workspace ID. In its host and port, "%" starts
+	// an escape, and classifyJDBC rejects a partial escape before a
+	// placeholder there.
 	sw := sentinelSwap{swapped: input}
 	if refsErr == nil && len(refs) > 0 {
 		jdbc := hasPrefixFold(input, "jdbc:databricks://") || hasPrefixFold(input, "jdbc:spark://")
@@ -307,10 +308,11 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 }
 
 // build returns the canonical location from its parts: userinfo is empty or
-// ends with "@", and host (with any port), path and query are escaped, as
-// typed. Keeping the escapes means that classifying the canonical location
-// yields the same location. If port is empty, port 443 is added, unless host
-// contains a placeholder sentinel, since the placeholder may carry the port.
+// ends with "@", host includes any port, and every part is escaped. The
+// callers pass the host, and in URL forms the userinfo, as typed, so that
+// classifying the canonical location yields the same location. If port is
+// empty, port 443 is added, unless host contains a placeholder sentinel, since
+// the placeholder may carry the port.
 func (c dbxClassifier) build(userinfo, host, port, path, query string) string {
 	host = strings.TrimSuffix(host, ":")
 	if port == "" && !c.hasSentinel(host) {
@@ -347,9 +349,9 @@ func (c dbxClassifier) hasPartialEscape(s string) bool {
 // hasPartialEscapeBefore reports whether s contains a sentinel right after a
 // partial percent-escape, as in "h%C" plus a sentinel. ClassifyDatabricks
 // swaps a JDBC URL's placeholders without their partial escapes, since "%"
-// is literal in its properties. But the host and port are decoded like a
-// URL's, so the escape would take the sentinel's first digits, and the
-// placeholder would be lost.
+// is literal in its properties. In the host and port, though, "%" starts an
+// escape, which the placeholder's value would complete. That value isn't
+// known until the placeholder is resolved, so the host can't be checked.
 func (c dbxClassifier) hasPartialEscapeBefore(s string) bool {
 	for _, sentinel := range c.sentinels {
 		if i := strings.Index(s, sentinel); i >= 0 && partialEscapeStart(s[:i]) < i {
