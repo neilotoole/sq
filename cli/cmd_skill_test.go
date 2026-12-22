@@ -178,6 +178,10 @@ func TestCmdSkillInstall_NoHome(t *testing.T) {
 		stderr.Reset()
 		return cli.Execute(t.Context(), os.Stdin, &out, &stderr, args)
 	}
+	require.NoError(t, exec(cobra.ShellCompRequestCmd, "skill", ""))
+	require.Contains(t, out.String(), "overview")
+	require.NoError(t, exec(cobra.ShellCompNoDescRequestCmd, "skills", "install", "--agent", ""))
+	require.Contains(t, out.String(), "claude-code")
 	require.NoError(t, exec("skill", "install"))
 	require.NoError(t, exec("skills", "status"))
 	require.Equal(t, 2, strings.Count(out.String(), "current (sq "))
@@ -199,6 +203,7 @@ func TestCmdSkillInstall_NoHome(t *testing.T) {
 	require.NoError(t, exec("skill", "status"))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "sq.yml"), []byte("["), 0o644))
 	require.Error(t, exec("skill", "status"))
+	require.Error(t, exec(cobra.ShellCompRequestCmd, "skill", ""))
 }
 
 func TestCmdSkillInstall_GlobalDefaults(t *testing.T) {
@@ -269,6 +274,49 @@ func TestCmdSkillInstall_Conflicts(t *testing.T) {
 	tr = testrun.New(t.Context(), t, nil)
 	require.ErrorContains(t, tr.Exec("skill", "install", "-a", "agents"), "modified")
 	require.Equal(t, "edited", tu.ReadFileToString(t, ref))
+}
+
+func TestCmdSkillInstall_BlockedParent(t *testing.T) {
+	for _, tc := range []struct {
+		name, parent string
+		global, link bool
+	}{
+		{name: "global file", parent: ".claude", global: true},
+		{name: "project file", parent: ".claude/skills"},
+		{name: "dangling agent link", parent: ".claude", link: true},
+		{name: "dangling skills link", parent: ".claude/skills", link: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.link && runtime.GOOS == "windows" {
+				t.Skip("Creating symlinks requires privileges on Windows")
+			}
+			home := skillWorkspace(t)
+			base := "."
+			if tc.global {
+				base = home
+			}
+			parent := filepath.Join(base, tc.parent)
+			require.NoError(t, os.MkdirAll(filepath.Dir(parent), 0o755))
+			if tc.link {
+				require.NoError(t, os.Symlink("missing", parent))
+			} else {
+				require.NoError(t, os.WriteFile(parent, []byte("file"), 0o644))
+			}
+
+			for _, cmd := range []string{"status", "install"} {
+				args := []string{"skill", cmd}
+				if tc.global {
+					args = append(args, "--global")
+				}
+				tr := testrun.New(t.Context(), t, nil)
+				require.ErrorContains(t, tr.Exec(args...), filepath.Join(base, ".claude/skills/sq"))
+				if cmd == "status" {
+					require.Contains(t, tr.Out.String(), filepath.Join(base, ".agents/skills/sq")+": not installed")
+				}
+				require.NoDirExists(t, filepath.Join(base, ".agents"))
+			}
+		})
+	}
 }
 
 func TestCmdSkillInstall_Symlinks(t *testing.T) {

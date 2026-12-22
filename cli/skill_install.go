@@ -82,23 +82,35 @@ func (t skillTarget) path() string {
 	return filepath.Join(t.base, t.dir)
 }
 
+// checkSkillParent checks the nearest existing ancestor before installing
+// either target. Windows can report a missing path below a regular file.
+func checkSkillParent(dir string, lstat, stat func(string) (os.FileInfo, error)) error {
+	for {
+		_, err := lstat(dir)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) || dir == filepath.Dir(dir) {
+			return errz.Err(err)
+		}
+		dir = filepath.Dir(dir)
+	}
+
+	// Follow the link now so a dangling symlink fails the check.
+	info, err := stat(dir)
+	if err != nil {
+		return errz.Err(err)
+	}
+	if !info.IsDir() {
+		return errz.Errorf("%s is not a directory", dir)
+	}
+	return nil
+}
+
 func (t skillTarget) check(want skillStamp) (skillStatus, error) {
 	root, err := os.OpenRoot(t.base)
 	if errors.Is(err, fs.ErrNotExist) {
-		// MkdirAll can create missing directories, but a dangling symlink
-		// in the global path would block installation after preflight.
-		dir := t.base
-		for {
-			_, statErr := os.Lstat(dir)
-			if !errors.Is(statErr, fs.ErrNotExist) || dir == filepath.Dir(dir) {
-				break
-			}
-			dir = filepath.Dir(dir)
-		}
-		if _, err = os.Stat(dir); err != nil {
-			return skillStatus{}, errz.Err(err)
-		}
-		return skillStatus{state: skillMissing}, nil
+		return skillStatus{state: skillMissing}, checkSkillParent(t.base, os.Lstat, os.Stat)
 	}
 	if err != nil {
 		return skillStatus{}, errz.Err(err)
@@ -110,7 +122,7 @@ func (t skillTarget) check(want skillStamp) (skillStatus, error) {
 func checkSkill(root *os.Root, dir string, want skillStamp) (skillStatus, error) {
 	info, err := root.Lstat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return skillStatus{state: skillMissing}, nil
+		return skillStatus{state: skillMissing}, checkSkillParent(filepath.Dir(dir), root.Lstat, root.Stat)
 	}
 	if err != nil {
 		return skillStatus{}, errz.Err(err)
