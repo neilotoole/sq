@@ -1087,33 +1087,46 @@ func (qm *queryModel) keepInnerOrder() {
 
 const msgMultipleWhere = "only one WHERE clause is supported, but found %d"
 
-// checkInitialWhereClauses checks filters that must share a SELECT, either
-// before any narrowing or immediately after a range. A unique can absorb
-// a filter, and a later projection or group can split the query. Leave
-// those decisions to planQuery and check each SELECT in buildSingleQueryModel.
+// checkInitialWhereClauses plans the filters whose placement is known
+// before opening the source. Reuse planQuery here because a unique can
+// absorb one filter and leave the next one in a separate SELECT.
 func checkInitialWhereClauses(a *ast.AST) error {
-	first, checking := true, true
-	count := 0
-	for _, seg := range a.Segments() {
+	segs := a.Segments()
+	narrowed, proprietary, projected := false, false, false
+	filters := 0
+	for i, seg := range segs {
 		kind := classifySegment(seg)
-		if !first && kind == segGroup {
-			// After a unique or range, alignGroupBy can move later
-			// filters into different SELECTs. Grouping alone cannot.
+		if kind == segProject {
+			proprietary = ast.HasFunc(seg, (*ast.FuncNode).IsProprietary)
+			projected = narrowed
+		}
+		// Until a unique or range, all filters share the first SELECT.
+		// After one, a native projection can split the query. Grouping
+		// and ordering can also look ahead to a later aggregate.
+		if (narrowed && kind == segGroup) || (projected && kind == segOrderBy) ||
+			(proprietary && (kind == segUnique || projected)) {
+			segs = segs[:i]
 			break
 		}
-		if checking && kind == segWhere {
-			count++
-			continue
-		}
-		if kind == segRange || kind == segUnique || (!first && kind == segProject) {
-			if count > 1 {
-				return errz.Errorf(msgMultipleWhere, count)
-			}
-			first, checking, count = false, kind == segRange, 0
+		narrowed = narrowed || kind == segRange || kind == segUnique
+		if kind == segWhere {
+			filters++
 		}
 	}
-	if count > 1 {
-		return errz.Errorf(msgMultipleWhere, count)
+	if filters < 2 {
+		return nil
+	}
+	// A later projection can resolve a join in this prefix. If planning
+	// fails, there are no chunks to check. Let the full plan diagnose it.
+	chunks, _ := planQuery(a.WithSegments(segs))
+	for _, chunk := range chunks {
+		clauses, err := ast.NewInspector(chunk).FindWhereClauses()
+		if err != nil {
+			return err
+		}
+		if len(clauses) > 1 {
+			return errz.Errorf(msgMultipleWhere, len(clauses))
+		}
 	}
 	return nil
 }

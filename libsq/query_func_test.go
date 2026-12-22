@@ -107,6 +107,8 @@ func TestQueryFuncClassInvalidFilters(t *testing.T) {
 		"where(.actor_id > 1) | where(.actor_id < 4) | _total(.actor_id)",
 		".[0:3] | where(.actor_id > 1) | where(.actor_id < 4) | _total(.actor_id)",
 		"group_by(.actor_id) | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
+		"unique | where(.actor_id > 1) | where(.actor_id < 5) | where(.actor_id > 2) | _abs(.actor_id)",
+		".[0:3] | order_by(.actor_id) | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
 	} {
 		_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | "+suffix)
 		require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2", suffix)
@@ -118,6 +120,12 @@ func TestQueryFuncClassInvalidFilters(t *testing.T) {
 	qc.Grips = th.Grips()
 	q := sakila.CSVActor + ".data | where(.actor_id > 1) | order_by(.actor_id) | .[0:3] | where(_abs(.actor_id) < 4)"
 	sink, err := th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 2)
+
+	// A bare unique can absorb the first filter.
+	q = sakila.CSVActor + ".data | unique | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)"
+	sink, err = th.QuerySLQWithContext(q, qc)
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 2)
 
