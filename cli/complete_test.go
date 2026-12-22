@@ -1096,6 +1096,24 @@ func TestCompleteOptValue_csvDelim(t *testing.T) {
 	require.Empty(t, none.values)
 	require.Equal(t, full.result, none.result)
 
+	// With --src, a source of another driver gets no values: sq config set
+	// rejects the option for it (#2103).
+	xtr := testrun.New(context.Background(), t, nil).Add(source.Source{
+		Handle:   "@xlsx",
+		Type:     drivertype.XLSX,
+		Location: proj.Abs(sakila.PathXLSX),
+	})
+	got := testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "driver.csv.delim", "")
+	require.Empty(t, got.values)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+
+	// Nor does a base-only option, such as format, which sq config set also
+	// rejects with --src. Without --src, its values are offered.
+	got = testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "format", "")
+	require.Empty(t, got.values)
+	got = testComplete(t, xtr, "config", "set", "format", "")
+	require.NotEmpty(t, got.values)
+
 	// With --src, the values are the same for a CSV or TSV source.
 	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.TSV} {
 		tr := testrun.New(context.Background(), t, nil).Add(source.Source{

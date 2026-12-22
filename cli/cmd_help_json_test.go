@@ -34,9 +34,11 @@ func TestJSONSchemaHelp(t *testing.T) {
 		Conflicts   []string `json:"conflicts_with"`
 		Values      []string `json:"supported_values"`
 	}
+	type form struct{ Syntax string }
 	type argument struct {
 		Name     string
 		Required bool
+		Forms    []form
 	}
 	type command struct {
 		Runnable      bool
@@ -90,6 +92,11 @@ func TestJSONSchemaHelp(t *testing.T) {
 	require.True(t, all["sq"].Arguments[0].Required)
 	require.Equal(t, []argument{{Name: "theme", Required: true}}, all["config theme set"].Arguments)
 	require.Equal(t, []argument{{Name: "theme"}}, all["config theme show"].Arguments)
+	args := read("explore", "--json")["explore"].Arguments
+	require.Len(t, args, 1)
+	require.Equal(t, "target", args[0].Name)
+	require.False(t, args[0].Required)
+	require.Equal(t, []form{{"@HANDLE"}, {"@HANDLE.TABLE"}, {".TABLE"}}, args[0].Forms)
 	require.Equal(t, []string{"driver ls"}, all["driver"].Subcommands)
 	flags := all["inspect"].Flags
 	require.NotContains(t, flags, "input")

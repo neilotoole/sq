@@ -122,12 +122,15 @@ func tryDiscovery(stdout, stderr io.Writer, args []string) (handled bool, err er
 
 	ru := &run.Run{Stdout: stdout, ErrOut: stderr}
 	root, schemas := newCommandTree(ru)
+	help := captureHelp(root, ru)
 	var cmd *cobra.Command
 	defer func() {
 		if !handled {
 			return
 		}
-		// Cobra can return success even when writing text help failed.
+		if err == nil && help.Len() > 0 {
+			err = writeTextHelp(cmd, ru, help.String())
+		}
 		if outErr := outWriteErr(ru, root); outErr != nil && err == nil {
 			err = errz.Wrap(outErr, "write output")
 		}

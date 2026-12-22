@@ -120,6 +120,32 @@ func TestClassifyDatabricks(t *testing.T) {
 			in:   "jdbc:databricks://" + dbxHost + ":443/default;transportMode=http;ssl=1;httpPath=" + dbxWH,
 			want: dbxNoCreds + "?schema=default",
 		},
+
+		// A "%" in the host stays escaped (gh2107).
+		{
+			in:   "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+		},
+		{
+			in:   "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+		},
+		{
+			in:   "jdbc:databricks://ws%2525.cloud.databricks.com;httpPath=" + dbxWH + ";UID=token;PWD=" + dbxPAT,
+			want: "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+		},
+		{
+			in:   "jdbc:databricks://ws%2525.cloud.databricks.com:443;httpPath=" + dbxWH + ";UID=token;PWD=" + dbxPAT,
+			want: "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+		},
+		{
+			in:   "databricks://token:" + dbxPAT + "@ws%25${env:DBX_WS}.cloud.databricks.com" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@ws%25${env:DBX_WS}.cloud.databricks.com" + dbxWH,
+		},
+		{
+			in:   "databricks://token:" + dbxPAT + "@[fe80::1%25en0]" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@[fe80::1%25en0]:443" + dbxWH,
+		},
 	}
 
 	for i, tc := range valid {

@@ -260,3 +260,16 @@ var OutputFormatFlags = []string{
 	XML,
 	YAML,
 }
+
+// Flags for `sq explore`.
+const (
+	ExploreEmitHandle      = "emit-handle"
+	ExploreEmitHandleShort = "q"
+	ExploreEmitHandleUsage = "Print only the selected address (e.g. @src.table) on quit"
+
+	ExploreNoTUI      = "no-tui"
+	ExploreNoTUIUsage = "Print the source overview without opening the browser"
+
+	ExplorePreviewRows      = "preview-rows"
+	ExplorePreviewRowsUsage = "Max rows fetched for the preview pane"
+)

@@ -812,6 +812,51 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 	// The workspace ID's value isn't known.
 	_, _, err := ClassifyDatabricks("databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?o=%${env:W}", false)
 	require.EqualError(t, err, "databricks: invalid workspace ID")
+
+	// A JDBC URL's host and port are decoded, unlike its properties, so a
+	// partial escape there would take the sentinel's first digits. See #2140.
+	// Go's url.Parse accepts each of these hosts, so only the new check
+	// rejects them.
+	const props = ";httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=p"
+	for _, in := range []string{
+		"jdbc:databricks://h%C${env:X}.cloud.databricks.com:443" + props,
+		"jdbc:databricks://ws%c${env:X}.cloud.databricks.com:443" + props,
+		"JDBC:Databricks://ws%c${env:X}.cloud.databricks.com:443" + props,
+		"jdbc:spark://%${env:H}:443" + props,
+		"jdbc:databricks://h%8${env:X}:443" + props,
+		"jdbc:databricks://h%C3%A${env:X}:443" + props,
+		"jdbc:databricks://h%25%C${env:X}:443" + props,
+		"jdbc:databricks://${env:A}%${env:B}:443" + props,
+		"jdbc:databricks://[fe80::1%25en%4${env:X}]:443" + props,
+	} {
+		_, _, err = ClassifyDatabricks(in, false)
+		require.EqualError(t, err, "databricks: invalid location", in)
+	}
+
+	// url.Parse rejects these hosts and ports on its own.
+	for _, in := range []string{
+		"jdbc:spark://h%%4${env:X}:443" + props,
+		"jdbc:databricks://h%4${env:X}:443" + props,
+		"jdbc:databricks://" + ws + ":%${env:P}" + props,
+		"jdbc:databricks://" + ws + ":%${env:P}/default" + props,
+	} {
+		_, _, err = ClassifyDatabricks(in, false)
+		require.EqualError(t, err, "databricks: invalid location", in)
+	}
+
+	// A complete escape before a placeholder in the host leaves the host and
+	// port placeholders intact, and a partial escape in the schema is literal.
+	for in, want := range map[string]string{
+		"jdbc:databricks://h%C3%A9${env:X}:${env:P}" + props: "databricks://token:p@h\u00e9${env:X}:${env:P}" +
+			"/sql/1.0/warehouses/abc",
+		"jdbc:spark://" + ws + ":443/a%${env:S}" + props: "databricks://token:p@" + ws +
+			":443/sql/1.0/warehouses/abc?schema=a%25${env:S}",
+	} {
+		got, ok, err := ClassifyDatabricks(in, false)
+		require.NoError(t, err, in)
+		require.True(t, ok, in)
+		require.Equal(t, want, got, in)
+	}
 }
 
 // TestSentinelSwap_Restore checks that restoring swaps each sentinel back

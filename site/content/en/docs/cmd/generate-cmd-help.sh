@@ -43,6 +43,7 @@ cmds=(
   "config theme show"
   "diff"
   "driver ls"
+  "explore"
   "group"
   "help"
   "inspect"

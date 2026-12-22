@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -421,7 +422,7 @@ func (m *model) hint(s string) string {
 }
 
 func (m *model) file(s string) string {
-	return Quiet(m.cfg.Pr, m.cfg.Pr.Location)(stringz.Printable(s))
+	return browse.Quiet(m.cfg.Pr, m.cfg.Pr.Location)(stringz.Printable(s))
 }
 
 func (m *model) key(s string) string {
@@ -468,124 +469,17 @@ func (m *model) View() tea.View {
 	return v
 }
 
-const (
-	// maxGap and minGap bound the number of columns between the list and the
-	// preview, with the rule in the middle (or a column left of it, for an
-	// even gap). The gap shrinks from maxGap to leave the preview at least
-	// minPreview columns.
-	maxGap, minGap = 8, 3
-	minPreview     = 56
-
-	// rightMargin is the number of columns kept empty at the right edge, so
-	// that wrapped and cut lines don't touch it.
-	rightMargin = 2
-
-	// minNoticeGap is the fewest columns between the help line's keys and a
-	// notice, when the notice is in the help line.
-	minNoticeGap = 3
-)
-
-// content returns the screen content: a blank row, the headers, a blank
-// row, the list and the preview side by side, two blank rows, the second
-// of them for a notice, and the help line. On a short screen the blank rows
-// go first, and the content is never taller than the screen.
 func (m *model) content() string {
 	if len(m.cfg.Items) == 0 {
 		return "No themes.\n"
 	}
-	pr := m.cfg.Pr
-	const listHeader = "THEMES"
-
-	// Padding rows: above the headers, under them, and above the help line.
-	// Drop them, in this order, to leave the list at least three rows.
-	topPad, headPad, helpPad := 1, 1, 2
-	body := func() int { return m.height - 2 - topPad - headPad - helpPad }
-	for _, p := range []*int{&helpPad, &topPad, &headPad, &helpPad} {
-		if body() >= 3 || *p == 0 {
-			continue
-		}
-		*p--
+	frame := browse.Frame{
+		Pr: m.cfg.Pr, Header: "THEMES", Title: m.title(), Width: m.width, Height: m.height,
+		Notice: m.notice, Status: m.cfg.Status, Preview: m.previewView,
+		Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
-	bodyHeight := max(body(), 1)
-
-	// The list gets at most half the screen; longer names are cut.
-	nameLimit := max((m.width-minGap-rightMargin)/2-4, 8)
-	all, isItem, cursorRow := m.listRows(nameLimit)
-	// The width comes from every row, including the widest possible "more"
-	// row, not only the visible ones, so the divider doesn't move as the list
-	// scrolls.
-	listWidth := max(len(listHeader), len(fmt.Sprintf("↑ %d more", len(m.cfg.Items)))) + 2
-	for _, line := range all {
-		listWidth = max(listWidth, ansi.StringWidth(line))
-	}
-	list := m.scroll(all, isItem, cursorRow, bodyHeight)
-
-	gap := maxGap
-	for gap > minGap && m.width-listWidth-gap-rightMargin < minPreview {
-		gap--
-	}
-	avail := m.width - listWidth - gap - rightMargin
-
-	pad := func(s string) string {
-		return s + strings.Repeat(" ", max(listWidth-ansi.StringWidth(s), 0))
-	}
-	// A notice, the result of a reload, create or edit, goes in the padding
-	// row right above the help line, so the help line always shows the keys.
-	// It has a status mark; see done, warned and failed.
-	// In a window too short for that row, the help line shows it instead.
-	helpRows := make([]string, helpPad)
-	noticeAbove := helpPad > 0 && m.notice != ""
-	if noticeAbove {
-		helpRows[helpPad-1] = " " + ansi.Truncate(m.notice, max(m.width-rightMargin-1, 1), "…")
-	}
-	rows := make([]string, 0, m.height)
-	rows = append(rows, make([]string, topPad)...)
-
-	if avail < 10 {
-		// No room for the preview.
-		rows = append(rows, "  "+pr.Header.Sprint(listHeader))
-		rows = append(rows, make([]string, headPad)...)
-		rows = append(rows, list...)
-		rows = append(rows, make([]string, bodyHeight-len(list))...)
-		rows = append(rows, helpRows...)
-	} else {
-		preview := m.previewView(avail, bodyHeight)
-		left := (gap - 1) / 2
-		rule := strings.Repeat(" ", left) + pr.Muted.Sprint("│") + strings.Repeat(" ", gap-1-left)
-		noRule := strings.Repeat(" ", gap)
-		title := pr.Header.Sprint(ansi.Truncate(m.title(), avail, "…"))
-
-		// The rule runs from the header row to the end of the longer pane.
-		rows = append(rows, pad("  "+pr.Header.Sprint(listHeader))+rule+title)
-		if headPad > 0 {
-			rows = append(rows, pad("")+rule)
-		}
-		ruled := max(len(list), len(preview))
-		for i := range bodyHeight {
-			var l, p string
-			if i < len(list) {
-				l = list[i]
-			}
-			if i < len(preview) {
-				p = preview[i]
-			}
-			sep := noRule
-			if i < ruled {
-				sep = rule
-			}
-			rows = append(rows, pad(l)+sep+p)
-		}
-		rows = append(rows, helpRows...)
-	}
-	rows = append(rows, m.helpLine(noticeAbove))
-
-	for i, row := range rows {
-		rows[i] = strings.TrimRight(row, " ")
-	}
-	if m.height > 0 && len(rows) > m.height {
-		rows = rows[:m.height]
-	}
-	return strings.Join(rows, "\n")
+	rows, items, cursor := m.listRows(frame.NameLimit())
+	return frame.Content(rows, items, cursor, &m.offset)
 }
 
 // maxDescHeight returns the most rows any usable built-in theme's
@@ -645,7 +539,7 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 		case it.placeholder:
 			name = pr.Hint.Sprint(names[i])
 		case it.Unusable != "":
-			name = Restyle(pr, pr.Muted, colorz.AttrStrikethrough, 0)(names[i])
+			name = browse.Restyle(pr, pr.Muted, colorz.AttrStrikethrough, 0)(names[i])
 		case it.Active:
 			name, mark = pr.Active.Sprint(names[i]), pr.Muted.Sprint("*")
 		}
@@ -655,71 +549,6 @@ func (m *model) listRows(nameLimit int) (rows []string, isItem []bool, cursorRow
 	}
 
 	return rows, isItem, cursorRow
-}
-
-// scroll returns at most height rows of rows to show, scrolled so that the
-// cursor's row is among them. If the list doesn't fit, a muted row at either
-// end, such as "↓ 6 more", counts the themes out of view that way, room
-// permitting; isItem says which rows are themes.
-func (m *model) scroll(rows []string, isItem []bool, cursorRow, height int) []string {
-	if len(rows) <= height {
-		m.offset = 0
-		return rows
-	}
-
-	// Don't leave empty rows at the end, as after the screen grows: the last
-	// screen of the list shows its final height-1 rows, under "↑ N more".
-	m.offset = min(m.offset, len(rows)-max(height-1, 1))
-
-	// Rows for the list itself: height, less a row for each indicator
-	// shown. The indicators depend on the offset, and the offset on the
-	// rows available, so settle them together. The cursor's row always
-	// fits: an indicator is dropped before it.
-	var top, bottom bool
-	var inner int
-	for range 4 {
-		top = m.offset > 0 && height >= 2
-		inner = height
-		if top {
-			inner--
-		}
-		bottom = m.offset+inner < len(rows) && inner >= 2
-		if bottom {
-			inner--
-		}
-		switch {
-		case cursorRow < m.offset:
-			m.offset = cursorRow
-		case cursorRow >= m.offset+inner:
-			m.offset = cursorRow - inner + 1
-		default:
-			return m.withIndicators(rows, isItem, inner, top, bottom)
-		}
-	}
-	return m.withIndicators(rows, isItem, inner, top, bottom)
-}
-
-// withIndicators returns inner rows of rows from m.offset, with the "↑ N
-// more" row if top, and the "↓ N more" row if bottom.
-func (m *model) withIndicators(rows []string, isItem []bool, inner int, top, bottom bool) []string {
-	count := func(from, to int) (n int) {
-		for _, item := range isItem[from:to] {
-			if item {
-				n++
-			}
-		}
-		return n
-	}
-	end := min(m.offset+inner, len(rows))
-	var out []string
-	if top {
-		out = append(out, "  "+m.cfg.Pr.Muted.Sprint(fmt.Sprintf("↑ %d more", count(0, m.offset))))
-	}
-	out = append(out, rows[m.offset:end]...)
-	if bottom && end < len(rows) {
-		out = append(out, "  "+m.cfg.Pr.Muted.Sprint(fmt.Sprintf("↓ %d more", count(end, len(rows)))))
-	}
-	return out
 }
 
 // previewView returns the rows of the preview of the item at the cursor,
@@ -835,13 +664,7 @@ func (m *model) canChoose() bool {
 	return it.Unusable == "" && !it.placeholder
 }
 
-// helpLine returns the key help: each key in the normal text color, and
-// what it does, muted, and the terminal status if it fits. If noticeAbove
-// is false, it shows the notice, if any, instead of the status.
-func (m *model) helpLine(noticeAbove bool) string {
-	pr := m.cfg.Pr
-	var sb strings.Builder
-	sb.WriteString(" ")
+func (m *model) helpKeys() []key.Binding {
 	// Up and down share one entry; j, k, g and G also work, and are
 	// described in the command's help. Enter, c and e are listed only if
 	// they do something for the highlighted item.
@@ -860,55 +683,5 @@ func (m *model) helpLine(noticeAbove bool) string {
 		bindings = append(bindings, m.keys.Reload)
 	}
 	bindings = append(bindings, m.keys.Quit)
-	// The keys' full descriptions, or if they don't all fit, the short
-	// ones, all together, so the line doesn't look half abbreviated.
-	keys := func(short bool) string {
-		var kb strings.Builder
-		for i, b := range bindings {
-			if i > 0 {
-				kb.WriteString("   ")
-			}
-			h := b.Help()
-			desc := h.Desc
-			if s, ok := shortHelp[h.Key]; short && ok {
-				desc = s
-			}
-			kb.WriteString(h.Key)
-			if desc != "" {
-				kb.WriteString(pr.Muted.Sprint(" " + desc))
-			}
-		}
-		return kb.String()
-	}
-	// With a notice here, the short ones also leave it room.
-	line := keys(false)
-	need := 1 + ansi.StringWidth(line)
-	if m.notice != "" && !noticeAbove {
-		need += minNoticeGap + ansi.StringWidth(m.notice)
-	}
-	if need > m.width-rightMargin {
-		line = keys(true)
-	}
-	sb.WriteString(line)
-	// A notice is normally in the row above. If there's no room for that
-	// row, it's right-aligned here at the margin, cut short if need be, so
-	// that a failed reload doesn't look like nothing happened. Otherwise
-	// the status is, if it fits with a few columns to spare: the keys
-	// matter more.
-	used := ansi.StringWidth(sb.String())
-	if m.notice != "" && !noticeAbove {
-		if avail := m.width - rightMargin - used - minNoticeGap; avail > 0 {
-			notice := ansi.Truncate(m.notice, avail, "…")
-			sb.WriteString(strings.Repeat(" ", m.width-rightMargin-used-ansi.StringWidth(notice)) + notice)
-		}
-		return sb.String()
-	}
-	status := pr.Muted.Sprint(m.cfg.Status)
-	if m.cfg.Status != "" {
-		space := m.width - rightMargin - used - ansi.StringWidth(status)
-		if space >= 4 {
-			sb.WriteString(strings.Repeat(" ", space) + status)
-		}
-	}
-	return sb.String()
+	return bindings
 }

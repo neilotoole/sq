@@ -105,8 +105,8 @@ func themeColorStreams(ru *run.Run, o options.Options) (out, errOut bool) {
 }
 
 // resolveTheme resolves the run's color theme, setting ru.Theme. It's
-// called by preRun before the writers are created, and runs once per
-// command (decision 58 of the theme design).
+// called by preRun before the writers are created, or by resolveHelpTheme
+// for --help, and runs once per command.
 //
 // A theme named by --theme must load: a missing or broken theme fails the
 // command, even with --monochrome or redirected output. A theme named only
@@ -172,7 +172,7 @@ func themeNameError(name string) error {
 	}
 }
 
-// discoveryTheme returns the theme for JSON Schema and JSON help output.
+// discoveryTheme returns the theme for schema and help output in tryDiscovery.
 // That output is written before config is loaded, so only --theme applies;
 // the theme and theme.mode options in config don't. It returns nil,
 // meaning the built-in default, if --theme isn't given or the output isn't

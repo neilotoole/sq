@@ -2,9 +2,7 @@ package cli
 
 import (
 	"fmt"
-	"strings"
 
-	"github.com/samber/lo"
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/flag"
@@ -53,8 +51,6 @@ Use "sq config ls -v" to list available options.`,
 
 	cmd.Flags().BoolP(flag.ConfigDelete, flag.ConfigDeleteShort, false, flag.ConfigDeleteUsage)
 
-	cmd.SetHelpFunc(helpConfigSet)
-
 	return cmd
 }
 
@@ -84,6 +80,12 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
+		// An option of another driver can't be set on the source, but one
+		// already saved there can still be deleted. See #2103.
+		if isOtherDriverOpt(src.Type, opt) && !cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
+			return errOtherDriverOpt(opt, src.Type, src.Handle)
+		}
+
 		if src.Options == nil {
 			src.Options = options.Options{}
 		}
@@ -92,7 +94,7 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 		opt = optForSrcType(src.Type, opt)
 	}
 
-	if cmdFlagChanged(cmd, flag.ConfigDelete) {
+	if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 		if len(args) > 1 {
 			return errz.Errorf("accepts 1 arg when used with --%s flag", flag.ConfigDelete)
 		}
@@ -159,7 +161,7 @@ func completeConfigSet(cmd *cobra.Command, args []string, toComplete string) ([]
 		return completeOptKey(cmd, args, toComplete)
 
 	case 1:
-		if cmdFlagChanged(cmd, flag.ConfigDelete) {
+		if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 			lg.From(cmd).Warn(fmt.Sprintf("No 2nd arg when using --%s flag", flag.ConfigDelete))
 			return nil, cobra.ShellCompDirectiveError
 		}
@@ -171,44 +173,8 @@ func completeConfigSet(cmd *cobra.Command, args []string, toComplete string) ([]
 	}
 }
 
-// helpConfigSet is a custom help function for "sq config set KEY".
-func helpConfigSet(cmd *cobra.Command, arr []string) {
-	hlp := cmd.Parent().HelpFunc()
-	// Cobra's Help method passes no arguments and can run before the target
-	// command has a context. Only option-specific help needs the registry.
-	if len(arr) < 4 {
-		hlp(cmd, arr)
-		return
-	}
-	ru := run.FromContext(cmd.Context())
-	if ru == nil || ru.OptionsRegistry == nil {
-		hlp(cmd, arr)
-		return
-	}
-
-	// Flags are not parsed yet. Do a poor man's parsing to
-	// eliminate noise.
-	a := lo.Reject(arr, func(item string, index int) bool {
-		if strings.HasPrefix(item, "-") {
-			return true
-		}
-
-		if index-1 > 0 {
-			if arr[index-1] == "--src" {
-				return true
-			}
-		}
-
-		return false
-	})
-
-	key := a[len(a)-1]
-	opt := ru.OptionsRegistry.Get(key)
-	if opt == nil {
-		hlp(cmd, arr)
-		return
-	}
-
+// helpConfigSet returns the option-specific help for "sq config set KEY".
+func helpConfigSet(opt options.Opt) string {
 	const tpl = `Set config value.
 
 Usage:
@@ -219,8 +185,6 @@ Usage:
 See docs for more: https://sq.io/docs/config
 `
 
-	w := cmd.OutOrStdout()
-
 	defVal := fmt.Sprintf("%v", opt.DefaultAny())
-	fmt.Fprintf(w, tpl, key, stringz.ShellEscape(defVal), opt.Help())
+	return fmt.Sprintf(tpl, opt.Key(), stringz.ShellEscape(defVal), opt.Help())
 }
