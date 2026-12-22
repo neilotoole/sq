@@ -128,13 +128,15 @@ See more examples in the [cookbook](/docs/cookbook).
 
 ### `markdown`
 
-The `markdown` format (via `--markdown` or `-f markdown`) renders a schema
-document suited for embedding in project docs or a pull request: a source
-overview, per-table
-column / key / constraint / index detail, and a
-[Mermaid](https://mermaid.js.org) entity-relationship diagram. The diagram
-renders inline on GitHub, GitLab, and most Markdown viewers, showing every
-table and its foreign-key relationships.
+The `markdown` format (`--markdown` or `-f markdown`) produces a schema document that you can add to
+project docs or a pull request. It has:
+
+- A source overview
+- The columns, keys, constraints and indexes of each table
+- A [Mermaid](https://mermaid.js.org) entity-relationship diagram, showing every table and its
+  foreign-key relationships
+
+GitHub, GitLab and most Markdown viewers render the diagram inline.
 
 ```shell
 # Redirect output to sakila.md
@@ -153,12 +155,9 @@ $ sq inspect @sakila_pg.actor --markdown -o actor.md
 
 ### `html`
 
-The `html` format (via `--html` or `-f html`) renders the same schema document
-as the `markdown` format — a source overview, per-table column / key /
-constraint / index detail, and a [Mermaid](https://mermaid.js.org)
-entity-relationship diagram —
-but as a standalone HTML page. The diagrams are rendered client-side by
-Mermaid.js, so the page can be opened directly in a browser.
+The `html` format (`--html` or `-f html`) produces the same document as [`markdown`](#markdown), but
+as a standalone HTML page that you can open in a browser. [Mermaid](https://mermaid.js.org) renders
+the diagrams in the page.
 
 ```shell
 $ sq inspect @sakila_pg --html
@@ -181,12 +180,9 @@ Note that you can click on the diagram in your browser to zoom/pan etc.
 
 ![sq_inspect_html](sq_inspect_html.png)
 
-By default, the page loads Mermaid.js from a CDN, producing a small file that
-requires internet access to render the diagram. To produce a fully
-self-contained document that renders offline, inline the Mermaid.js library
-via the `format.html.embed-assets` option. Set it persistently with
-`sq config set`, or per invocation with the matching
-`--format.html.embed-assets` flag:
+By default, the page loads Mermaid.js from a CDN. This keeps the file small, but the diagram needs
+internet access to render. For a self-contained page that works offline, set the
+`format.html.embed-assets` option:
 
 ```shell
 # Persistently, for all HTML output.
@@ -202,13 +198,11 @@ diagram, and inspecting a single table
 
 ### `mermaid-erd`
 
-The `mermaid-erd` format emits just the bare
-[Mermaid](https://mermaid.js.org) entity-relationship diagram source — the
-same diagram embedded in the `markdown` and `html` schema documents, but
-with nothing wrapped around it (no code fence, no HTML page). It's handy for
-pasting into a Markdown file, the [Mermaid live editor](https://mermaid.live),
-or a docs pipeline. There's no dedicated flag for it; select it via the
-generic `--format` (`-f`) flag:
+The `mermaid-erd` format outputs only the source of the [Mermaid](https://mermaid.js.org)
+entity-relationship diagram, with no code fence or HTML page around it. It's the same diagram that's
+in the `markdown` and `html` documents. You can paste it into a Markdown file or the [Mermaid live editor](https://mermaid.live), or use it in a docs pipeline.
+
+There's no dedicated flag for this format, so use `--format` (`-f`):
 
 ```shell
 # Whole-source ERD.
@@ -233,19 +227,19 @@ erDiagram
     actor ||--o{ film_actor : "film_actor_actor_id_fkey"
 ```
 
-The format covers only source and single-table schema inspection. Operations
-with no diagram — such as `--overview` (`-O`), `--catalogs`, or `--dbprops` —
-return an error rather than empty output.
+The format covers only source and single-table schema inspection. Operations with no diagram, such
+as `--overview` (`-O`), `--catalogs` or `--dbprops`, return an error rather than empty output.
 
 ### `svg-erd`
 
-The `svg-erd` format renders the schema entity-relationship diagram directly
-to an **SVG image**, without piping the diagram source through a separate
-rendering toolchain. The diagram is laid out and rendered natively by an
-embedded [Graphviz](https://graphviz.org) engine, so it needs no external
-tools, no browser, and no network access. Each table is drawn as a box of its
-columns (with type and `PK`/`FK` markers) and foreign keys as crow's-foot
-relationship edges. Select it via the generic `--format` (`-f`) flag:
+The `svg-erd` format renders the entity-relationship diagram as an **SVG image**. It uses an
+embedded [Graphviz](https://graphviz.org) engine, so it needs no external tools, browser or network
+access.
+
+Each table is a box that lists its columns, with their types and `PK`/`FK` markers. Crow's-foot
+lines show the foreign keys.
+
+Select the format with `--format` (`-f`):
 
 ```shell
 # Whole-source ERD to a file.
@@ -265,10 +259,9 @@ schema); `png-erd` produces the same image as a PNG:
 
 ### `png-erd`
 
-The `png-erd` format renders the same entity-relationship diagram as
-`svg-erd`, but as a **PNG image** — convenient for dropping a schema picture
-into a README, ticket, or chat message. Like `svg-erd`, it's rendered natively
-by the embedded Graphviz engine.
+The `png-erd` format renders the same diagram as `svg-erd`, but as a **PNG image**. It's handy for
+adding a picture of a schema to a README, ticket or chat message. Like `svg-erd`, it uses the
+embedded Graphviz engine.
 
 PNG is binary, so `png-erd` requires a file target: pass `-o`/`--output` (or
 redirect stdout). Writing it directly to a terminal is refused, to avoid
@@ -286,11 +279,9 @@ single-table schema inspection; operations with no diagram (`--overview`,
 `--catalogs`, `--dbprops`) return an error.
 
 {{< alert icon="👉" >}}
-The `svg-erd` and `png-erd` diagrams are laid out by Graphviz, so they look
-different from the [Mermaid](https://mermaid.js.org) diagrams produced by the
-`markdown`, `html`, and `mermaid-erd` formats. Use `mermaid-erd` when you want
-the Mermaid layout; use `svg-erd` / `png-erd` when you want a self-contained
-image file with no external rendering step.
+The `svg-erd` and `png-erd` diagrams are laid out by Graphviz, so they look different from the
+[Mermaid](https://mermaid.js.org) diagrams in the other formats. For the Mermaid layout, use
+`mermaid-erd`. For a self-contained image file, use `svg-erd` or `png-erd`.
 {{< /alert >}}
 
 ## Source overview
@@ -383,20 +374,13 @@ not tables.
 
 ## Foreign-key relationships
 
-`sq inspect` reports foreign-key constraints for any SQL source that
-supports them (SQLite, Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks).
-The relationships appear under each table's `fk` object — the same FK
-shows up once under its owning table's `fk.outgoing` and once under
-the referenced table's `fk.incoming`:
+`sq inspect` reports foreign-key constraints for any SQL source that supports them (SQLite,
+Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks). They're in each table's `fk` object. The
+same foreign key appears twice, once from each side:
 
-- `tables[].fk.outgoing` — constraints declared on this table (its
-  outgoing edges). Tells you what rows in this table depend on.
-- `tables[].fk.incoming` — constraints declared on other tables whose
-  referenced side is this table (its incoming edges). Tells you what
-  depends on rows in this table. Useful for "blast radius" questions
-  ("if I delete this row, what else breaks?") and for visualization
-  tools that want to render the schema as a directed graph without
-  walking every table to discover incoming edges.
+- `tables[].fk.outgoing`: constraints declared on this table. They tell you what its rows depend on.
+- `tables[].fk.incoming`: constraints on other tables that reference this one. They tell you what
+  depends on its rows, and so what else would break if you deleted one.
 
 Composite foreign keys are supported by every driver. Cross-schema
 and cross-catalog references are reported by Postgres, MySQL, and
@@ -433,12 +417,9 @@ customer.store_id -> store.store_id
 
 ### Filtering composites
 
-Composite constraints (FK, unique, or index) are represented as a
-single entry whose `columns` slice carries every participating column
-in declaration order — single-column constraints are just the
-one-element case. There's no separate `composite` flag because the
-arity is the slice length, so `(.columns | length) > 1` is the
-idiomatic filter:
+A composite constraint (a foreign key, unique constraint or index on more than one column) is a
+single entry. Its `columns` array lists every column, in declaration order. To find the composites,
+filter on the number of columns:
 
 ```shell
 # Composite foreign keys only
@@ -462,19 +443,15 @@ ClickHouse has no foreign-key concept and so reports no FK metadata.
 In addition to foreign keys, each table reports its UNIQUE constraints
 and the physical indexes that back it:
 
-- `tables[].unique_constraints` — UNIQUE declarations (inline or via
-  `ALTER TABLE ADD CONSTRAINT`). Primary keys are reported separately
-  via `columns[].primary_key` and are not repeated here. Composite
-  members appear in declaration order.
-- `tables[].indexes` — physical indexes, including the implicit
-  PK-backing index, unique-constraint-backing indexes, and any
-  user-declared `CREATE INDEX` entries. Each entry carries `unique`,
-  `primary`, and a driver-specific `type` (e.g. `BTREE`, `HASH`,
-  `NONCLUSTERED`). DuckDB is the exception: its `duckdb_indexes()`
-  catalog only lists explicit `CREATE INDEX` definitions, so
-  PK-backing and UNIQUE-backing indexes don't appear there. The PK
-  and UNIQUE information is still available via
-  `columns[].primary_key` and `unique_constraints`.
+- `tables[].unique_constraints`: `UNIQUE` declarations, inline or with `ALTER TABLE ADD CONSTRAINT`.
+  The columns of a composite constraint are in declaration order. Primary keys aren't repeated here:
+  see `columns[].primary_key`.
+- `tables[].indexes`: physical indexes. These include the indexes behind the primary key and unique
+  constraints, and those created with `CREATE INDEX`. Each entry has `unique`, `primary` and a
+  `type` that depends on the driver, such as `BTREE`, `HASH` or `NONCLUSTERED`.
+
+DuckDB lists only the indexes created with `CREATE INDEX`. For its primary keys and unique
+constraints, use `columns[].primary_key` and `unique_constraints`.
 
 For example, list non-unique indexes per table:
 
@@ -493,16 +470,10 @@ The `INDEXES` column of `sq inspect --verbose` text output applies
 two display rules so the column reads cleanly without losing
 information:
 
-- **PK-backing indexes are dropped** entirely. The `PK` column
-  already marks the participating columns; repeating the implicit
-  index name adds nothing.
-- **UNIQUE-constraint-backing indexes are shown muted**, with the
-  index name wrapped in parentheses and rendered in a subdued style
-  (italic + faint, on color terminals). The constraint name also appears
-  under `UNIQUE`, so the parens signal "this is the
-  implicit backing index" while keeping the name visible. The match
-  is by column-set, not name, so SQLite's auto-generated
-  `sqlite_autoindex_*` entries pair up with the right UC.
+- **Indexes behind a primary key are left out.** The `PK` column already marks those columns.
+- **Indexes behind a unique constraint are muted.** The name is in parentheses, and in faint italics
+  on a color terminal. The constraint's own name appears under `UNIQUE`. `sq` matches the two by
+  their columns, not by name, so SQLite's generated `sqlite_autoindex_*` indexes are matched too.
 
 ```text
 NAME     TYPE   ROWS  COLS  NAME        TYPE               PK  AUTO  FK  INDEXES                               UNIQUE

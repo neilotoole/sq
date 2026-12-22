@@ -11,12 +11,12 @@ url: /docs/overview
 
 `sq` is the missing tool for wrangling data. A swiss-army knife for data.
 
-`sq` provides a [jq](https://jqlang.github.io/jq/)-style syntax to query, join,
-migrate, and export data from a variety of data sources, such as Postgres,
-SQLite, SQL Server, MySQL, ClickHouse, Oracle, Databricks, Excel or CSV, with the
-ability to fall back to actual SQL for trickier work. In essence, `sq` treats
-every data source as if it were a SQL database.
-`sq` also provides several handy commands such as `inspect`, `ping`, or `tbl copy`.
+`sq` gives you a [jq](https://jqlang.github.io/jq/)-style syntax to query, join, migrate and export
+data from databases and files. For trickier work, you can fall back to actual SQL. It works with
+Postgres, SQLite, SQL Server, MySQL, ClickHouse, Oracle, Databricks, Excel, CSV and more.
+
+In essence, `sq` treats every data source as if it were a SQL database. It also has handy commands
+such as `inspect`, `ping` and `tbl copy`.
 
 ## Key Concepts
 

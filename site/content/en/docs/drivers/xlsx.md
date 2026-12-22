@@ -95,9 +95,6 @@ The renaming behavior is configurable via [`ingest.column.rename`](/docs/config#
 
 ## Column kind
 
-When ingesting an Excel workbook, `sq` attempts to detect the data ["kind"](/docs/detect/#column-kind)
-of each column (`int`, `float`, `text`, etc.). Thus an Excel date becomes a date in
-the backing DB, an Excel
-number becomes an int or a float, and various date & time values are parsed
-into an appropriate DB type. See the [column kind section](/docs/detect/#column-kind)
-for more on this mechanism.
+`sq` detects the [kind](/docs/detect/#column-kind) of data in each column of an Excel workbook, such
+as `int`, `float` or `text`. For example, an Excel date becomes a date in the backing DB, and an
+Excel number becomes an int or a float.

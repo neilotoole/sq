@@ -133,10 +133,8 @@ HANDLE          ACTIVE  DRIVER  LOCATION                                        
 @prod/sales             csv     /Users/neilotoole/sakila-csv/sales.csv
 ```
 
-`sq ls` operates on the active group. By default, this is the `/` root group.
-So, when the default group is `/`, then `sq ls` is equivalent to `sq ls /`.
-But just like the UNIX `ls` command, you can supply an argument to `sq ls` to
-list the sources in that group.
+`sq ls` lists the sources in the active group. By default, this is the root group, `/`. To list the
+sources in another group, name the group:
 
 ```shell
 # List sources in the "prod" group.

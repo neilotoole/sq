@@ -28,9 +28,10 @@ CI tests 26ai against Oracle AI Database 26ai Free, and 21c against Oracle Datab
 Edition.
 
 19c is not tested. It's the most widely deployed Oracle release, but it has no free edition, so
-there's no public image of it for sq's CI to test against. 21c is the closest version tested in CI.
-Like 19c, it lacks 26ai features such as the `VECTOR` type and SQL `BOOLEAN`. One known difference:
-21c introduced the native `JSON` type, which 19c does not have.
+there's no public image of it for CI to test against.
+
+The closest version tested is 21c. Like 19c, it lacks 26ai features such as the `VECTOR` type and
+SQL `BOOLEAN`. One known difference is that 21c has the native `JSON` type, which 19c doesn't.
 
 ## Add source
 
@@ -78,20 +79,19 @@ In a multitenant Oracle database (optional from 12c, the only kind from 21c), th
 runs a _container database_ (CDB), which holds one or more _pluggable databases_ (PDBs). Each PDB
 has its own users, schemas and tables. In `sq`:
 
-- **Catalog**: the PDB that the source connects to. `catalog()` returns its name,
-  `SYS_CONTEXT('USERENV', 'DB_NAME')`. `sq inspect --catalogs` lists it as the only catalog, and
-  `sq inspect --schemata` reports it as the catalog of each schema. The CDB is part of the database
-  server, which `sq` doesn't concern itself with. In a non-CDB database (supported up to
-  19c), the catalog is the database itself.
-- **Schema**: the objects owned by an Oracle user, named after that user. In `sq`, `schema()`
-  returns the session's current schema, which defaults to the connected user. `sq` can list schemas
-  from `ALL_USERS`, but can't create or drop them: in Oracle, a schema is created with `CREATE USER`
-  and dropped with `DROP USER`.
+- **Catalog**: the PDB that the source connects to. `catalog()` returns its name. `sq inspect
+  --catalogs` lists it as the only catalog, and `sq inspect --schemata` reports it as the catalog of
+  each schema. In a non-CDB database (supported up to 19c), the catalog is the database itself.
+- **Schema**: the objects owned by an Oracle user, named after that user. `schema()` returns the
+  session's current schema, which defaults to the connected user. `sq` can list schemas, but can't
+  create or drop them, because Oracle does that with `CREATE USER` and `DROP USER`.
 
-Oracle SQL can't qualify a table name with a catalog, and an ordinary user can't switch PDB within a
-session. To work with another PDB, add a source whose URL names that PDB's service. The service name
-only tells the listener which PDB to connect to; it isn't itself the catalog. Each PDB has a default
-service with the PDB's name, but a DBA can add services with other names.
+To work with another PDB, add a source whose URL names that PDB's service. Oracle SQL can't qualify
+a table name with a catalog, and an ordinary user can't switch PDB within a session.
+
+The service name only tells the listener which PDB to connect to, so it can differ from the catalog
+name. Each PDB has a default service with the PDB's name, but a DBA can add services with other
+names.
 
 Unquoted Oracle identifiers are stored uppercase. `sq` follows that convention
 when rendering quoted identifiers, so table and column names created through
@@ -192,6 +192,7 @@ default is `CHAR`, the same declaration is reported as `VARCHAR2(45 CHAR)`.
 whitespace and keeps the line ending that terminates a trailing SQL line comment. It includes
 explicit `DEFAULT NULL` when Oracle records it. For `DEFAULT ON NULL`, it reports the expression
 alone. Reconstructing the `ON NULL` clause is tracked in [#745](https://github.com/neilotoole/sq/issues/745).
+
 Identity columns have `identity: true`, and virtual columns report their expression in
 `generated_expr`.
 
@@ -200,20 +201,16 @@ Identity columns have `identity: true`, and virtual columns report their express
 Oracle SQL rendering differs from several other SQL drivers:
 
 - Bind placeholders use Oracle's numbered form: `:1`, `:2`, `:3`, and so on.
-- `rownum()` renders as the portable `row_number() OVER (ORDER BY ...)`
-  window function, threading the query's `ORDER BY` through the window
-  definition. Oracle's `ROWNUM` pseudo-column is intentionally not used
-  because it is assigned at fetch time, _before_ `ORDER BY` is applied,
-  which silently produces wrong row numbers when the query also sorts.
+- `rownum()` renders as `row_number() OVER (ORDER BY ...)`, using the query's own `ORDER BY`. `sq`
+  doesn't use Oracle's `ROWNUM`, because Oracle assigns it _before_ it sorts the rows, which would
+  give the wrong row numbers.
 - `catalog()` renders as `SYS_CONTEXT('USERENV', 'DB_NAME')`, which yields
   the PDB name in multitenant deployments and the database name in non-CDB
   deployments. `schema()` renders as `SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')`.
-- `avg()` and `sum()` are wrapped in `CAST(... AS BINARY_DOUBLE)`. Oracle
-  returns these aggregates as `NUMBER(38, 255)` regardless of operand type,
-  which `sq` would otherwise classify as `int`; the cast pins the result
-  to a float so fractional values scan cleanly. Tradeoff: integer-valued
-  sums lose precision past ~15-17 significant digits — use raw SQL for
-  lossless big-integer aggregation.
+- `avg()` and `sum()` are wrapped in `CAST(... AS BINARY_DOUBLE)`, so that fractional results read
+  correctly. Without the cast, `sq` would treat them as `int`, because Oracle returns `NUMBER(38,
+  255)` whatever the operand type. The cost is that a large integer sum loses precision past about
+  15 to 17 significant digits. For an exact sum, use native SQL.
 - Row ranges render using `OFFSET ... FETCH NEXT ... ROWS ONLY`, syntax that
   Oracle added in 12c. When a row range has no explicit sort, `sq` adds an
   Oracle-compatible `ORDER BY` expression before the row range.

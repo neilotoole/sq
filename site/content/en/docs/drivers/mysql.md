@@ -89,12 +89,17 @@ into a new table, it uses `CHAR(36)`.
 ## Column defaults
 
 `sq inspect` reports a column's `default_value` as SQL that can follow `DEFAULT` in a column
-definition, such as `'café'` or `(concat(_utf8mb4'café',_utf8mb4'日本'))`. MySQL 8 and later can't
-hold some defaults exactly in `information_schema`, so `sq` reads those from `SHOW CREATE TABLE`:
-a `BINARY` or `VARBINARY` default, and a string default with a character outside the Basic
-Multilingual Plane, such as an emoji. An expression default whose string literal isn't UTF-8,
-because it was written over a connection with another character set, is reported with that
-literal in hex, such as `(_latin1 X'636166E9')`.
+definition, such as `'café'` or `(concat(_utf8mb4'café',_utf8mb4'日本'))`.
+
+On MySQL 8 and later, `information_schema` can't hold some defaults exactly, so `sq` reads these
+from `SHOW CREATE TABLE`:
+
+- A `BINARY` or `VARBINARY` default
+- A string default with a character outside the Basic Multilingual Plane, such as an emoji
+
+If a string literal in an expression default isn't UTF-8, `sq` reports that literal in hex, such as
+`(_latin1 X'636166E9')`. This happens when the default was written over a connection with another
+character set.
 
 Some servers keep no exact copy of a default:
 
@@ -105,11 +110,14 @@ Some servers keep no exact copy of a default:
 - On MySQL 8 and later, a view's `BINARY` or `VARBINARY` column reports its default only up to
   the first NUL byte.
 
-`default_value` assumes the default `sql_mode`, as `SHOW CREATE TABLE` does: a backslash in a
-string default is escaped as `\\`, which a server running with `NO_BACKSLASH_ESCAPES` reads as two
-backslashes. `sq` reads `SHOW CREATE TABLE` in `utf8mb4`, whatever `charset` the location sets.
-With a `charset` other than `utf8mb4`, other defaults, like all text `sq` reads, come from
-`information_schema` in that character set.
+Two settings can affect `default_value`:
+
+- **SQL mode.** The value assumes the default `sql_mode`, as `SHOW CREATE TABLE` does. A backslash
+  in a string default is escaped as `\\`, which a server running with `NO_BACKSLASH_ESCAPES` reads
+  as two backslashes.
+- **Character set.** `sq` reads `SHOW CREATE TABLE` in `utf8mb4`, whatever `charset` the location
+  sets. Other defaults come from `information_schema` in the location's character set, like all text
+  that `sq` reads.
 
 ## MariaDB
 

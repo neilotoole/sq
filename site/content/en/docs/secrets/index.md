@@ -156,12 +156,9 @@ pre-upgrade config is [backed up](/docs/config#upgrades) verbatim first.
 
 ### URL encoding
 
-When a placeholder lands inside URL userinfo (the `user:password@host` part),
-`sq` automatically percent-encodes the resolved value so that characters
-URL reserves (`@`, `:`, `/`, `?`, `#`, `&`, `+`, `%`, etc.) round-trip
-correctly. Store the raw, unencoded password in the resolver; do not
-pre-encode it, or you'll end up with a double-encoded value at connect
-time.
+When a placeholder is in the `user:password@host` part of a URL, `sq` percent-encodes the resolved
+value for you, so characters such as `@`, `:` and `/` work. Store the raw password. If you encode it
+yourself, it ends up encoded twice.
 
 Whole-conn-string placement (`location: ${keyring:abc}`) skips userinfo
 splicing entirely: the resolved value is used as the complete location
@@ -300,10 +297,9 @@ $ sq add 'op://Private/sakila/dsn'
 $ sq add '${op://Private/sakila/dsn}'
 ```
 
-If the resolved value is a bare credential rather than a full DSN (1Password's
-default field is named `password`, so people commonly drop a DSN into it
-verbatim), `sq add` fails with an error and adds no source. The error names
-the placeholder and points at the three recovery paths:
+If the resolved value is only a password, not a full DSN, `sq add` fails with an error and adds no
+source. This is easy to mix up in 1Password, because its default field is named `password` whichever
+one you store there. The error names the placeholder and points to three ways to recover:
 
 1. Store a full DSN at that field, e.g. `postgres://alice:hunter2@db/sakila`.
 2. Use composition: `sq add 'postgres://alice:${op://Private/sakila/password}@db/sakila'`.
@@ -321,31 +317,29 @@ $ sq ping @sakila/pg
 @sakila/pg  130ms  pong
 ```
 
-`sq ping` opens a real connection, which forces full resolution of every
-placeholder in the source's location. If a keyring entry is missing, an
-env var is unset, or a file path doesn't exist, `sq ping` returns the
-underlying error with the failing source's handle. There is no separate
-`verify` or `test` subcommand: `sq ping` is the end-to-end check.
+`sq ping` opens a real connection, so it has to resolve every placeholder in the source's location.
+If a keyring entry is missing, an envar is unset or a file doesn't exist, `sq ping` returns the
+underlying error with the source's handle.
 
 <a id="substitution"></a>
 
 ## Expanding placeholders
 
-`--expand` resolves `${scheme:path}` placeholders against the configured
-resolvers (`keyring`, `env`, `file`, or `op` for 1Password), and
-substitutes the resolved value into whatever location string `sq` is about
-to display. It is a persistent root flag: every subcommand accepts it,
-and the commands that print a source location act on it.
+`--expand` replaces `${scheme:path}` placeholders with their resolved values wherever `sq` displays
+a source's location. It works with every kind of placeholder: `keyring`, `env`, `file` and `op`
+(1Password). Every subcommand accepts the flag, but it affects only the commands that print a
+location.
 
 ### On display commands
 
-[`sq src`](/docs/cmd/src), [`sq ls`](/docs/cmd/ls),
-[`sq inspect`](/docs/cmd/inspect), [`sq add`](/docs/cmd/add)'s post-add
-echo, [`sq mv`](/docs/cmd/mv)'s post-mv echo, and
-[`sq ping`](/docs/cmd/ping) in JSON or YAML output each show a source
-location. `--expand` decides whether that location is the verbatim
-placeholder or the resolved value. `--reveal` is the orthogonal axis: it
-flips the redaction filter on whatever string ends up being displayed.
+These commands show a source's location:
+
+- [`sq src`](/docs/cmd/src), [`sq ls`](/docs/cmd/ls) and [`sq inspect`](/docs/cmd/inspect)
+- [`sq add`](/docs/cmd/add) and [`sq mv`](/docs/cmd/mv), which print the source when they finish
+- [`sq ping`](/docs/cmd/ping), in JSON or YAML output
+
+Two flags control what you see, and you can combine them. `--expand` shows the resolved value
+instead of the placeholder. `--reveal` shows passwords instead of redacting them.
 
 {{< alert icon="👉" >}}
 `sq ping`'s text and CSV output do not include a Location column, so
@@ -363,15 +357,12 @@ holds `postgres://alice:hunter2@db.acme.com/sakila`:
 | `--expand`          | `postgres://alice:xxxxx@db.acme.com/sakila`   |
 | `--expand --reveal` | `postgres://alice:hunter2@db.acme.com/sakila` |
 
-The display-expansion step is lenient: a per-source resolver failure
-(missing keyring entry, unset env var, unreadable file) leaves that
-source's placeholder verbatim and the listing continues. This applies to
-the display step only; commands that must resolve to connect (e.g.
-`sq inspect`, `sq ping`) still fail at connect time when a missing secret
-prevents the connection. The lenient display fallback is deliberate:
-`--expand` on a listing command is a diagnostic, and aborting the whole
-listing because one source's resolver is offline would hide every other
-source's state.
+If `sq` can't resolve a source's placeholder, because of a missing keyring entry, an unset envar or
+an unreadable file, it shows the placeholder as is and continues. That way, one broken source
+doesn't hide the rest of the listing.
+
+This applies only to display. Commands that connect, such as `sq inspect` and `sq ping`, still fail
+if a secret they need is missing.
 
 ### On `sq config export`
 
@@ -386,11 +377,9 @@ a self-contained snapshot suitable for moving between machines, at the cost
 of writing every referenced secret in plaintext (which is exactly the point
 of `--expand`).
 
-Because the exported file is itself a config, its locations are templates:
-any `$` in a resolved value is written as
-[`$$`](#literal-dollar-signs), so that the export connects byte-identically
-when used as `sq.yml`. To see resolved values in raw literal form, use the
-display commands, e.g. `sq ls -v --expand --reveal`.
+The exported file is itself a config, so any `$` in a resolved value is written as
+[`$$`](#literal-dollar-signs). The export then connects in exactly the same way when used as
+`sq.yml`. To see the literal values, use a display command, such as `sq ls -v --expand --reveal`.
 
 ```yaml
 # Live config: location uses a keyring placeholder
@@ -467,11 +456,13 @@ is not a sandbox. The threats it does, and does not, address:
 - Memory inspection: while a source is connected, the resolved conn string
   exists in `sq`'s process memory.
 
-For the higher bar (per-application secrets, hardware-backed keys, rotated
-short-lived credentials), an external secret manager is the right answer:
-referenced via the `env` or `file` scheme from a CI / container runtime,
-or via the `op` scheme on a dev laptop with 1Password. The `keyring` scheme
-targets the dev-laptop case when no external manager is in use.
+If you need more than this, such as per-application secrets, hardware-backed keys or short-lived
+credentials, use an external secret manager:
+
+- In CI or a container runtime, use the `env` or `file` scheme.
+- On a laptop with 1Password, use the `op` scheme.
+
+The `keyring` scheme is for a laptop without an external secret manager.
 
 ## Related
 

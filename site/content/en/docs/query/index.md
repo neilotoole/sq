@@ -136,9 +136,13 @@ $ sq --src @sakila_pg --src.schema inventory.public '.products'
 ## Stdin
 
 Data piped into `sq` becomes a source with the handle `@stdin`. You don't need to
-[`sq add`](/docs/cmd/add) it, and it isn't saved to your config. A CSV, TSV, JSON, JSONA or JSONL
-document has a single table, `.data`. An Excel workbook has one table per sheet that has data, and a
-SQLite or DuckDB database file keeps its own tables.
+[`sq add`](/docs/cmd/add) it, and it isn't saved to your config. Its tables depend on the format:
+
+| Format                         | Tables                            |
+| ------------------------------ | --------------------------------- |
+| CSV, TSV, JSON, JSONA or JSONL | One table, `.data`                |
+| Excel workbook                 | One table per sheet that has data |
+| SQLite or DuckDB database file | The database's own tables         |
 
 ```shell
 $ cat actor.csv | sq '@stdin.data | .first_name, .last_name | .[0:3]'
@@ -163,10 +167,11 @@ Like a query without a handle, [`--src.schema`](/docs/source#source-override) ap
 source. So when a SQLite or DuckDB database is piped in, `--src.schema` applies to `@stdin`, unless
 you give `--src`, or the query reads another source instead.
 
-`sq` detects the format of the piped data. If it can't, or it detects the wrong format, specify
-the driver with `--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only
-one or two columns. The driver must be one that reads a file: a document driver, such as `csv` or
-`json`, or `sqlite3` or `duckdb`. A server driver, such as `postgres`, is refused.
+`sq` detects the format of the piped data. If it can't, or it gets the format wrong, specify the
+driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
+`csv` or `json`, or `sqlite3` or `duckdb`.
+
+For example, `sq` doesn't detect a CSV or TSV file with only one or two columns:
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
@@ -1195,10 +1200,13 @@ PENELOPE    19
 ```
 
 In an `order_by`, a `group_by` or a `having`, a name without a table can also be an
-[alias](#column-aliases) of the join's columns. A name that could be more than one column
-is an error. So is a name in a `where` that follows the join's columns, if the rows before
-the join have a column of that name and the join's columns give the name to another
-column. Here, `customer_id` could be the payments' column or the customer's:
+[alias](#column-aliases) of the join's columns.
+
+A name that could be more than one column is an error. In a `where` that follows the join's columns,
+a name is also an error if the rows before the join have a column with that name, and the join's
+columns give the name to a different column.
+
+Here, `customer_id` could be the payments' column or the customer's:
 
 ```shell
 $ sq '.payment | .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.customer_id, max(.amount):m | group_by(.customer_id)'
@@ -1257,10 +1265,11 @@ HOFFMAN
 JOLIE
 ```
 
-Where the row range, or [`rownum`](#rownum), is in a later `SELECT` than the `order_by`,
-the sort columns must reach that `SELECT`. A projection followed by a filter can keep the
-order even when its result omits a sort column. If an intervening segment prevents a sort
-column from reaching the range, the query reports an error:
+Where the row range, or [`rownum`](#rownum), is in a later `SELECT` than the `order_by`, the sort
+columns must reach that `SELECT`. A projection followed by a filter can keep the order even when its
+result omits a sort column.
+
+If a segment in between stops a sort column from reaching the range, the query reports an error:
 
 ```shell
 $ sq '.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]'
@@ -1435,12 +1444,15 @@ avg(.actor_id)
 100.5
 ```
 
-For numeric input, `avg` normally returns a `float`. Postgres, MySQL, and Oracle
-cast the result in SQL. On Databricks, `sq` widens a directly selected `DECIMAL` average
-to `DOUBLE` in SQL so later operations such as `unique` use the converted value.
-This applies to parenthesized averages and to average columns forwarded from
-an earlier stage. Expressions such as `avg(.amount) + 1` keep their Databricks
-result type. Day-time and year-month interval averages return `text`.
+For numeric input, `avg` normally returns a `float`. Postgres, MySQL and Oracle cast the result in
+SQL. Averages of day-time and year-month intervals return `text`.
+
+On Databricks, `sq` converts a `DECIMAL` average to `DOUBLE` in SQL, so that later operations such
+as `unique` use the converted value:
+
+- This applies to an average that you select directly or in parentheses, and to one passed on from
+  an earlier stage.
+- An expression such as `avg(.amount) + 1` keeps its Databricks result type.
 
 Converting a decimal to a float can lose precision beyond roughly 15 to 17
 significant digits. On Databricks, use `_avg(.amount)` to read the native
@@ -1557,12 +1569,12 @@ result on each database, see [Aggregate functions](#aggregate-functions).
 
 ### String functions
 
-These functions test a column against a string and return a boolean, so
-they're typically used inside [`where`](#filter-results-where). Each
-case-sensitive function has a case-insensitive counterpart prefixed with `i`
-(for example [`contains`](#contains) / [`icontains`](#icontains)). The
-[`like`](#like) / [`ilike`](#ilike) pair exposes raw SQL `LIKE` wildcards;
-the other functions treat their argument as a literal substring.
+These functions test a column against a string and return a boolean, so they're typically used
+inside [`where`](#filter-results-where). Most of them look for the exact text you give.
+[`like`](#like) and [`ilike`](#ilike) take a pattern instead, with SQL `LIKE` wildcards.
+
+Each case-sensitive function has a case-insensitive version that starts with `i`, such as
+[`contains`](#contains) and [`icontains`](#icontains).
 
 #### `contains`
 
@@ -1574,12 +1586,12 @@ collation. See also: [`startswith`](#startswith), [`endswith`](#endswith).
 $ sq '.actor | where(contains(.first_name, "AN"))'
 ```
 
-The second argument must be a quoted string literal. Any `%`, `_`, or `|`
-characters in the literal are escaped automatically, so you don't need to
-think about `LIKE` wildcards. On SQL Server, `[` and `]` are also escaped
-because SQL Server's `LIKE` treats `[...]` as a character class (e.g.
-without escaping, `contains(.col, "[A-Z]")` would match any uppercase
-letter instead of the literal `[A-Z]` substring).
+The second argument must be a quoted string literal. `sq` automatically escapes any `%`, `_` or `|`
+in it, so you don't need to think about `LIKE` wildcards.
+
+On SQL Server, `sq` also escapes `[` and `]`, because `LIKE` there treats `[...]` as a character
+class. Without this, `contains(.col, "[A-Z]")` would match any uppercase letter instead of the text
+`[A-Z]`.
 
 Under the hood, `sq` chooses the right primitive per driver to guarantee
 case-sensitive matching:
@@ -1709,13 +1721,10 @@ case-sensitive under its default `NLS_COMP=BINARY` setting; sessions that
 set `NLS_COMP=LINGUISTIC` with a case-insensitive `NLS_SORT` get
 case-insensitive matching — same caveat as [`contains`](#contains).
 
-**SQL Server character classes:** SQL Server's `LIKE` treats `[…]` as
-a character-class wildcard (e.g. `[A-Z]` matches any uppercase
-letter). `like` and `ilike` pass the pattern through verbatim, so on
-SQL Server `like(.col, "[abc]")` matches a single character — `a`,
-`b`, or `c` — whereas on every other driver it matches the literal
-three-character substring `[abc]`. Use [`contains`](#contains) if you
-need portable literal-substring matching.
+**SQL Server character classes:** On SQL Server, `LIKE` treats `[...]` as a character class, and
+`like` and `ilike` pass the pattern through unchanged. So `like(.col, "[abc]")` matches a single
+character: `a`, `b` or `c`. On every other driver, it matches the text `[abc]`. To match literal
+text on any database, use [`contains`](#contains).
 
 **SQLite quirk:** SQLite's default `LIKE` is ASCII case-insensitive,
 so on SQLite `like` behaves the same as [`ilike`](#ilike) for ASCII
@@ -1724,13 +1733,12 @@ overriding them globally via `PRAGMA case_sensitive_like`.
 Non-ASCII characters are not case-folded, the same caveat as
 [`icontains`](#icontains).
 
-No `ESCAPE '|'` clause is emitted on any driver, so `|` is a literal
-character in the pattern. Other engine-default escape semantics remain
-driver-specific — notably MySQL's default backslash escape (`\`) still
-applies in `LIKE` patterns unless the session sets the
-`NO_BACKSLASH_ESCAPES` SQL mode. If you need to match a literal `%` or
-`_` rather than treat them as wildcards, use [`contains`](#contains),
-which auto-escapes wildcards in the pattern.
+**Literal wildcards:** To match a literal `%` or `_`, use [`contains`](#contains), which escapes
+them for you. `like` and `ilike` don't add an `ESCAPE` clause, so `|` is an ordinary character in
+the pattern.
+
+Each database's own escape rules still apply. For example, a backslash (`\`) in a pattern is an
+escape on MySQL, unless the session sets the `NO_BACKSLASH_ESCAPES` SQL mode.
 
 An empty pattern matches only empty strings (`col = ''`) — not every
 non-NULL row, in contrast with [`contains`](#contains) `(.col, "")`.
@@ -1747,13 +1755,11 @@ $ sq '.actor | where(ilike(.first_name, .last_name))'
 $ sq '.events | where(like(.message, .pattern))'
 ```
 
-Useful for matching stored rules against incoming data, correlated
-pattern lookups, and similar data-wrangling workflows. NULL values
-in the RHS column yield NULL from `LIKE`, which `WHERE` treats as
-false (row excluded); this matches standard SQL semantics. Wildcards
-(`%`, `_`) in the RHS column's data behave exactly as in a literal
-pattern — they are not auto-escaped, since the value isn't known
-until execution.
+This is useful for matching stored rules against incoming data, and for similar lookups.
+
+- **Wildcards** (`%` and `_`) in the pattern column work as they do in a literal pattern. `sq` can't
+  escape them, since it doesn't know the values until the query runs.
+- **A NULL** in the pattern column excludes the row, as in standard SQL.
 
 The [`contains`](#contains) family stays literal-only by design. Its
 auto-escape of wildcards in the user pattern is performed at SLQ-render
@@ -1781,10 +1787,8 @@ Per-driver implementation:
 - **SQLite:** plain `LIKE` (already ASCII-CI by default).
 - **ClickHouse:** native `ILIKE`.
 
-No `ESCAPE '|'` clause is emitted on any driver — see [`like`](#like)
-for escape behavior and [Column as pattern](#column-as-pattern) for
-column-RHS semantics. For literal `%` / `_` matching, use
-[`icontains`](#icontains), which auto-escapes wildcards.
+As with [`like`](#like), each database's own escape rules apply. To match a literal `%` or `_`, use
+[`icontains`](#icontains), which escapes them for you. To use a column as the pattern, see [Column as pattern](#column-as-pattern).
 
 ### Other functions
 
@@ -1913,11 +1917,12 @@ index  first_name
 
 ### Proprietary functions
 
-To call a database-specific function, prefix its name with an underscore.
-`sq` passes the function through to the database. Each driver tells `sq` which
-functions aggregate rows or read a window. For example, the SQLite driver
-recognizes `_group_concat` as an aggregate. In this query, `sq` selects the
-first three actors in a subquery before concatenating their names.
+To call a database-specific function, prefix its name with an underscore. `sq` passes the function
+through to the database.
+
+Each driver tells `sq` which functions aggregate rows or read a window. For example, the SQLite
+driver recognizes `_group_concat` as an aggregate. In this query, `sq` selects the first three
+actors in a subquery before concatenating their names:
 
 ```shell
 $ sq '.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name):names'
