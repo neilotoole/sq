@@ -8,7 +8,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -85,23 +84,28 @@ func TestDetails_ForeignKeys(t *testing.T) {
 }
 
 func TestPreviewLines(t *testing.T) {
-	pr := output.NewPrinting()
+	m := newTestModel(t)
+	pr := m.cfg.Pr
 	pr.EnableColor(true)
 	meta, rows := tablew.SampleRecords()
-	lines := previewLines(pr, &previewBuffer{meta: meta, rows: rows})
-	require.Len(t, lines, 3)
+	m.preview = &previewBuffer{meta: meta, rows: rows}
+	lines := m.previewView(100, 12)
+	require.Len(t, lines, 4)
 	require.Contains(t, lines[1], "PENELOPE")
 	require.Contains(t, lines[1], "NULL")
 	require.NotEqual(t, ansi.Strip(lines[1]), lines[1])
 	pr.EnableColor(false)
 	text := "A\n\x1b[31m" + strings.Repeat("表", 60)
-	lines = previewLines(pr, &previewBuffer{
+	m.preview = &previewBuffer{
 		meta: record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: "a\tname"}, "")},
 		rows: []record.Record{{text}},
-	})
-	require.Len(t, lines, 2)
+	}
+	lines = m.previewView(100, 12)
+	require.Len(t, lines, 3)
 	require.NotContains(t, strings.Join(lines, ""), "\x1b")
 	require.True(t, utf8.ValidString(lines[1]))
 	require.Contains(t, lines[1], "…")
-	require.LessOrEqual(t, ansi.StringWidth(lines[1]), 40)
+	require.True(t, strings.HasPrefix(lines[1], "▸"))
+	require.LessOrEqual(t, ansi.StringWidth(strings.TrimPrefix(lines[1], "▸")), 40)
+	require.Equal(t, text, m.preview.rows[0][0])
 }

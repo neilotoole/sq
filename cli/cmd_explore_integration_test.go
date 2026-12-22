@@ -26,9 +26,15 @@ func TestExplore_Rows(t *testing.T) {
 	for _, handle := range []string{sakila.SL3, sakila.Duck} {
 		t.Run(handle, func(t *testing.T) {
 			src := testh.New(t).Source(handle)
-			runExploreSteps(t, src, "actor",
+			out := runExploreSteps(t, src, "actor",
 				exploreStep{want: "actor_id", key: "r"},
-				exploreStep{want: "PENELOPE", key: "q"})
+				exploreStep{want: "PENELOPE", key: "1"},
+				exploreStep{want: "1 frozen", key: "/nick\r"},
+				exploreStep{want: "1/1", key: "\r"},
+				exploreStep{want: "row 2", key: "\ra"},
+				exploreStep{want: "u undo", key: "uc"},
+				exploreStep{want: "v cell", key: "q"})
+			require.Contains(t, out, "limit reached")
 		})
 	}
 }
@@ -50,7 +56,7 @@ type exploreStep struct {
 	want, key string
 }
 
-func runExploreSteps(t *testing.T, src *source.Source, table string, steps ...exploreStep) {
+func runExploreSteps(t *testing.T, src *source.Source, table string, steps ...exploreStep) string {
 	t.Helper()
 	tr := testrun.New(t.Context(), t, nil).Add(*src)
 	ctx, cancel := context.WithTimeout(tr.Context, 15*time.Second)
@@ -91,6 +97,7 @@ func runExploreSteps(t *testing.T, src *source.Source, table string, steps ...ex
 	require.NoErrorf(t, err, "%s", screen.buf.String())
 	require.Equal(t, explore.Address(src.Handle, table), got)
 	require.Equal(t, len(steps), screen.step)
+	return screen.buf.String()
 }
 
 type exploreScreen struct {
