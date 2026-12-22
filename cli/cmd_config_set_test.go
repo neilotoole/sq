@@ -89,6 +89,34 @@ func TestConfigSetSrcOtherDriverOpt(t *testing.T) {
 	require.Equal(t, "pipe", src.Options[csv.OptDelim.Key()])
 }
 
+// TestConfigSet_deleteFalse verifies that sq config set --delete=false sets
+// the option rather than deleting it, and still rejects an option of another
+// driver on a source. See #2103.
+func TestConfigSet_deleteFalse(t *testing.T) {
+	const handle = "@actor"
+	key := csv.OptDelim.Key()
+
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	require.NoError(t, tr.Exec("add", proj.Abs(sakila.PathCSVActor), "--handle="+handle))
+
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("config", "set", "--"+flag.ConfigSrc, handle, key, "pipe", "--delete=false"))
+
+	// Without a value, --delete=false doesn't delete.
+	tr = testrun.New(ctx, t, tr)
+	require.Error(t, tr.Exec("config", "set", "--"+flag.ConfigSrc, handle, key, "--delete=false"))
+
+	src, err := testrun.New(ctx, t, tr).Run.Config.Collection.Get(handle)
+	require.NoError(t, err)
+	require.Equal(t, "pipe", src.Options[key])
+
+	tr = testrun.New(ctx, t, tr)
+	err = tr.Exec("config", "set", "--"+flag.ConfigSrc, handle, mysql.OptTinyint1As.Key(), "--delete=false")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "does not apply to csv source "+handle)
+}
+
 func TestConfigSetBaseOptOnSourceIsError(t *testing.T) {
 	const handle = "@actor"
 

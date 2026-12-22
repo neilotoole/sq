@@ -342,6 +342,14 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return errz.Errorf("unsupported driver type {%s}", typ)
 	}
 
+	// Check the option flags as soon as the driver type is known, so that an
+	// option of another driver fails before any password prompt or keyring
+	// write. See #2103.
+	o, err := getSrcOptionsFromFlags(cmd.Flags(), ru.OptionsRegistry, typ, handle)
+	if err != nil {
+		return err
+	}
+
 	// File-path munging and password application only make sense for
 	// non-placeholder Locations. A placeholder is opaque to sq at this
 	// stage: nothing to munge, no inline password to relocate.
@@ -368,11 +376,6 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		if loc, keyringRollbackID, err = applyPassword(ctx, cmd, ru, typ, loc); err != nil {
 			return err
 		}
-	}
-
-	o, err := getSrcOptionsFromFlags(cmd.Flags(), ru.OptionsRegistry, typ, handle)
-	if err != nil {
-		return err
 	}
 
 	src, err := newSource(

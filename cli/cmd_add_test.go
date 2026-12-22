@@ -951,6 +951,26 @@ func TestPasswordPromptStderr(t *testing.T) {
 	}
 }
 
+// TestCmdAdd_OtherDriverOptBeforePassword verifies that sq add rejects an
+// option of another driver before it handles the password: it doesn't prompt
+// for one, or store one in the keyring, only to fail. See #2103.
+func TestCmdAdd_OtherDriverOptBeforePassword(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	// The null device fails the terminal read without blocking, so a prompt
+	// would end in a different error.
+	in, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, in.Close()) })
+	tr.Run.Stdin = in
+
+	err = tr.Exec("add", "postgres://alice@localhost/db", "--handle", "@pg",
+		"--skip-verify", "--store", "keyring", "-p", "-M", "--driver.csv.delim=pipe")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "option {driver.csv.delim} does not apply to postgres source @pg")
+	require.NotContains(t, tr.ErrOut.String(), "Password:")
+}
+
 // TestCmdAdd_StoreKeyring_PromptsWhenNoPassword verifies that when
 // --store=keyring is set with --password, sq reads the password from
 // stdin and splices it into the URL before storing the full DSN in

@@ -289,7 +289,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 			return item.Key()
 		})
 
-		if cmdFlagChanged(cmd, flag.ConfigDelete) {
+		if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 			if len(src.Options) == 0 {
 				// Nothing to delete
 				return nil, cobra.ShellCompDirectiveError
@@ -300,7 +300,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 		}
 	}
 
-	if cmdFlagChanged(cmd, flag.ConfigDelete) {
+	if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 		// At this stage, we have to offer all opts, because the user
 		// input could become: $ sq config set -D ingest.header --src @csv
 		return ru.OptionsRegistry.Keys(), cobra.ShellCompDirectiveDefault
