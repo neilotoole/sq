@@ -105,7 +105,7 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	// previews: at the start, and again when the user presses r.
 	load := func() ([]themebrowse.Item, func(int, int) string, error) {
 		loader := newThemeLoader(ru)
-		ownExample = ownThemeExample(ownThemeBase(loader, inUse, termBg))
+		ownExample = ownThemeExample(ownThemeBase(loader, inUse))
 		entries, lerr := loader.List()
 		if lerr != nil {
 			return nil, nil, lerr
@@ -306,36 +306,47 @@ func createOwnTheme(dir, example string) (string, error) {
 }
 
 // ownThemeBase returns the theme for the example of a theme of your own to
-// extend, and the mode it changes: the theme in use, inUse, if it loads,
-// else the default; and that theme's mode if it has one only, else the
-// terminal's, termBg.
-func ownThemeBase(loader *theme.Loader, inUse string, termBg theme.Background) (string, theme.Background) {
+// extend, and the modes its example changes: the theme in use, inUse, if
+// it loads, else the default; and that theme's mode if it has one only,
+// else both.
+func ownThemeBase(loader *theme.Loader, inUse string) (string, []theme.Background) {
 	name := inUse
 	th, err := loader.Load(name)
 	if err != nil {
 		name, th = theme.DefaultName, theme.Default()
 	}
 	if pinned, ok := th.Pinned(); ok {
-		return name, pinned
+		return name, []theme.Background{pinned}
 	}
-	return name, termBg
+	return name, []theme.Background{theme.Dark, theme.Light}
 }
 
 // ownThemeExample returns the example theme of your own: sq.io's example,
 // but extending theme extends, the theme in use, since a first theme of
-// your own most likely changes that one. It changes the header in mode's
-// section only, so the theme's other mode is left as it is, and a theme
-// with one mode keeps it. Every built-in theme's header is blue, so the
-// header is a change whichever theme it extends: yellow in dark mode, and
-// in light mode, where yellow reads poorly, the terminal's own text color,
-// underlined. Both are terminal colors, as on the rest of the page.
-func ownThemeExample(extends string, mode theme.Background) string {
-	if mode == theme.Light {
-		return "title: Personal\ndescription: Bold underlined headers.\nextends: " + extends +
-			"\nlight:\n  styles:\n    header: { fg: default, attrs: [bold, underline] }\n"
+// your own most likely changes that one. It changes the header in a section
+// for each of modes: both, so that the theme has separate dark and light
+// colors, or for a theme with one mode only, that mode, so that the new
+// theme keeps it. (A section for one mode only, on a theme with both,
+// would pin the new theme to that mode.) Every built-in theme's header is
+// blue, so the header is a change whichever theme it extends: yellow in
+// dark mode, and in light mode, where yellow reads poorly, the terminal's
+// own text color, underlined. Both are terminal colors, as on the rest of
+// the page.
+func ownThemeExample(extends string, modes []theme.Background) string {
+	description := "Yellow headers in dark mode."
+	if len(modes) == 1 && modes[0] == theme.Light {
+		description = "Bold underlined headers."
 	}
-	return "title: Personal\ndescription: Yellow headers.\nextends: " + extends +
-		"\ndark:\n  styles:\n    header: { fg: yellow, attrs: [bold] }\n"
+	var sb strings.Builder
+	sb.WriteString("title: Personal\ndescription: " + description + "\nextends: " + extends + "\n")
+	for _, mode := range modes {
+		if mode == theme.Light {
+			sb.WriteString("light:\n  styles:\n    header: { fg: default, attrs: [bold, underline] }\n")
+			continue
+		}
+		sb.WriteString("dark:\n  styles:\n    header: { fg: yellow, attrs: [bold] }\n")
+	}
+	return sb.String()
 }
 
 // noUserThemes returns the item listed in the browser when there are no

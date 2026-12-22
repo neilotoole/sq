@@ -416,6 +416,14 @@ func (m *model) content() string {
 	pad := func(s string) string {
 		return s + strings.Repeat(" ", max(listWidth-ansi.StringWidth(s), 0))
 	}
+	// A notice, the result of a reload, create or edit, goes in the padding
+	// row right above the help line, so the help line always shows the keys.
+	// In a window too short for that row, the help line shows it instead.
+	helpRows := make([]string, helpPad)
+	noticeAbove := helpPad > 0 && m.notice != ""
+	if noticeAbove {
+		helpRows[helpPad-1] = " " + ansi.Truncate(m.notice, max(m.width-rightMargin-1, 1), "…")
+	}
 	rows := make([]string, 0, m.height)
 	rows = append(rows, make([]string, topPad)...)
 
@@ -424,7 +432,8 @@ func (m *model) content() string {
 		rows = append(rows, "  "+pr.Header.Sprint(listHeader))
 		rows = append(rows, make([]string, headPad)...)
 		rows = append(rows, list...)
-		rows = append(rows, make([]string, bodyHeight-len(list)+helpPad)...)
+		rows = append(rows, make([]string, bodyHeight-len(list))...)
+		rows = append(rows, helpRows...)
 	} else {
 		preview := m.previewView(avail, bodyHeight)
 		left := (gap - 1) / 2
@@ -452,9 +461,9 @@ func (m *model) content() string {
 			}
 			rows = append(rows, pad(l)+sep+p)
 		}
-		rows = append(rows, make([]string, helpPad)...)
+		rows = append(rows, helpRows...)
 	}
-	rows = append(rows, m.helpLine())
+	rows = append(rows, m.helpLine(noticeAbove))
 
 	for i, row := range rows {
 		rows[i] = strings.TrimRight(row, " ")
@@ -702,8 +711,9 @@ func (m *model) canChoose() bool {
 }
 
 // helpLine returns the key help: each key in the normal text color, and
-// what it does, muted.
-func (m *model) helpLine() string {
+// what it does, muted, and the terminal status if it fits. If noticeAbove
+// is false, it shows the notice, if any, instead of the status.
+func (m *model) helpLine(noticeAbove bool) string {
 	pr := m.cfg.Pr
 	var sb strings.Builder
 	sb.WriteString(" ")
@@ -732,12 +742,13 @@ func (m *model) helpLine() string {
 		h := b.Help()
 		sb.WriteString(h.Key + pr.Muted.Sprint(" "+h.Desc))
 	}
-	// A reload's notice is right-aligned at the margin, cut short if need
-	// be, so that a failed reload doesn't look like nothing happened.
-	// Otherwise the status is, if it fits with a few columns to spare: the
-	// keys matter more.
+	// A notice is normally in the row above. If there's no room for that
+	// row, it's right-aligned here at the margin, cut short if need be, so
+	// that a failed reload doesn't look like nothing happened. Otherwise
+	// the status is, if it fits with a few columns to spare: the keys
+	// matter more.
 	used := ansi.StringWidth(sb.String())
-	if m.notice != "" {
+	if m.notice != "" && !noticeAbove {
 		if avail := m.width - rightMargin - used - minNoticeGap; avail > 0 {
 			notice := ansi.Truncate(m.notice, avail, "…")
 			sb.WriteString(strings.Repeat(" ", m.width-rightMargin-used-ansi.StringWidth(notice)) + notice)

@@ -60,7 +60,7 @@ func TestNoUserThemes(t *testing.T) {
 		pr.EnableColor(color)
 		item := noUserThemes()
 		// The pane is 56 columns wide in an 80-column terminal.
-		example := ownThemeExample("gruvbox", theme.Dark)
+		example := ownThemeExample("gruvbox", []theme.Background{theme.Dark, theme.Light})
 		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56)
 
 		plain := ansi.Strip(body)
@@ -100,7 +100,7 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 	const width = 42 // The pane at 60 columns.
-	example := ownThemeExample("default", theme.Dark)
+	example := ownThemeExample("default", []theme.Background{theme.Dark, theme.Light})
 	body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
 	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
@@ -513,7 +513,7 @@ func TestBrokenThemePane_files(t *testing.T) {
 func TestCreateOwnTheme(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(tu.TempDir(t), "themes")
-	example := ownThemeExample("gruvbox", theme.Dark)
+	example := ownThemeExample("gruvbox", []theme.Background{theme.Dark, theme.Light})
 	path, err := createOwnTheme(dir, example)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
@@ -542,37 +542,39 @@ func TestCreateOwnTheme(t *testing.T) {
 }
 
 // TestOwnThemeBase checks the theme the example of a theme of your own
-// extends, and the mode it changes: the theme in use and the terminal's
-// mode, or for a theme with one mode only, that mode, so that the new
-// theme keeps it; and the default for a theme in use that's gone.
+// extends, and the modes it changes: the theme in use and both modes, or
+// for a theme with one mode only, that mode, so that the new theme keeps
+// it; and the default for a theme in use that's gone. A theme made from
+// the example has the coverage its base calls for: separate colors for a
+// theme with both modes (including the default), and one mode for nord.
 func TestOwnThemeBase(t *testing.T) {
 	t.Parallel()
 	loader := theme.NewLoader(tu.TempDir(t))
+	both := []theme.Background{theme.Dark, theme.Light}
 	for _, tc := range []struct {
-		inUse    string
-		termBg   theme.Background
-		wantName string
-		wantMode theme.Background
+		inUse     string
+		wantName  string
+		wantModes []theme.Background
+		wantCover theme.Coverage
 	}{
-		{"gruvbox", theme.Light, "gruvbox", theme.Light},
-		{"gruvbox", theme.Dark, "gruvbox", theme.Dark},
-		{"nord", theme.Light, "nord", theme.Dark},
-		{"gone", theme.Light, "default", theme.Light},
+		{"default", "default", both, theme.CoverageSeparate},
+		{"gruvbox", "gruvbox", both, theme.CoverageSeparate},
+		{"nord", "nord", []theme.Background{theme.Dark}, theme.CoverageDarkOnly},
+		{"gone", "default", both, theme.CoverageSeparate},
 	} {
-		name, mode := ownThemeBase(loader, tc.inUse, tc.termBg)
+		name, modes := ownThemeBase(loader, tc.inUse)
 		require.Equal(t, tc.wantName, name, tc.inUse)
-		require.Equal(t, tc.wantMode, mode, tc.inUse)
-	}
+		require.Equal(t, tc.wantModes, modes, tc.inUse)
 
-	// A theme of your own extending nord, made on a light terminal, is
-	// still for dark mode only.
-	dir := tu.TempDir(t)
-	_, err := createOwnTheme(dir, ownThemeExample(ownThemeBase(loader, "nord", theme.Light)))
-	require.NoError(t, err)
-	th, err := theme.NewLoader(dir).Load("personal")
-	require.NoError(t, err)
-	require.Equal(t, theme.CoverageDarkOnly, th.Coverage())
-	require.Contains(t, ownThemeExample("gruvbox", theme.Light), "light:\n  styles:\n")
+		dir := tu.TempDir(t)
+		_, err := createOwnTheme(dir, ownThemeExample(name, modes))
+		require.NoError(t, err)
+		th, err := theme.NewLoader(dir).Load("personal")
+		require.NoError(t, err, tc.inUse)
+		require.Equal(t, tc.wantCover, th.Coverage(), tc.inUse)
+	}
+	require.Contains(t, ownThemeExample("default", both), "dark:\n  styles:\n")
+	require.Contains(t, ownThemeExample("default", both), "light:\n  styles:\n")
 }
 
 // TestNoUserThemes_noCreate checks the pane when there's no themes dir to
@@ -581,7 +583,7 @@ func TestNoUserThemes_noCreate(t *testing.T) {
 	t.Parallel()
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
-	body := noUserThemesBody(pr, "", ownThemeExample("default", theme.Dark), false, 56)
+	body := noUserThemesBody(pr, "", ownThemeExample("default", []theme.Background{theme.Dark, theme.Light}), false, 56)
 	require.NotContains(t, body, "Theme dir")
 	require.NotContains(t, body, "Press c")
 	require.Contains(t, body, "For example, personal.yml:")

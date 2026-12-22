@@ -750,7 +750,7 @@ func TestModel_paneFitsAt80(t *testing.T) {
 }
 
 // TestModel_reloadErrorShown checks that a failed reload is reported at 80
-// columns, cut short if need be, though the terminal status doesn't fit.
+// columns, in full, in the row above the help line, which keeps its keys.
 func TestModel_reloadErrorShown(t *testing.T) {
 	cfg, _ := testConfig(t)
 	cfg.Reload = func() ([]Item, func(int, int) string, error) {
@@ -759,13 +759,41 @@ func TestModel_reloadErrorShown(t *testing.T) {
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 14})
 	require.NotContains(t, m.content(), "Terminal:", "the status doesn't fit at 80 columns")
+	blank := noticeLine(m.content())
+	require.Empty(t, blank, "the row above the help line is blank without a notice")
 
+	send(m, "r")
+	require.Equal(t, " reload: open /home/alice/.config/sq/themes: permission denied", noticeLine(m.content()))
+	help := lastLine(m.content())
+	require.Equal(t, " ↑/↓ up/down   enter use theme   r reload themes   q quit", help, "the keys stay")
+
+	send(m, "j")
+	require.Empty(t, noticeLine(m.content()), "the notice lasts until the next key")
+}
+
+// TestModel_noticeShortWindow checks that in a window too short for a row
+// above the help line, the notice is in the help line, cut short to fit
+// beside the keys.
+func TestModel_noticeShortWindow(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+		return nil, nil, errors.New("open /home/alice/.config/sq/themes: permission denied")
+	}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 5})
 	send(m, "r")
 	help := lastLine(m.content())
 	require.Contains(t, help, "r reload themes   q quit")
 	require.Contains(t, help, "reload: open")
 	require.True(t, strings.HasSuffix(help, "…"), "the notice is cut short: %q", help)
 	require.LessOrEqual(t, ansi.StringWidth(help), 80-rightMargin)
+}
+
+// noticeLine returns the row above the help line in s, where a notice
+// goes.
+func noticeLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return ansi.Strip(lines[len(lines)-2])
 }
 
 func lastLine(s string) string {
@@ -925,14 +953,14 @@ func TestModel_create(t *testing.T) {
 	createErr = errors.New("permission denied")
 	send(m, "c")
 	require.Equal(t, 1, calls)
-	require.Contains(t, help(), "create theme: permission denied")
+	require.Contains(t, noticeLine(m.content()), "create theme: permission denied")
 	require.True(t, m.cfg.Items[m.cursor].placeholder, "a failure leaves the cursor where it was")
 
 	createErr = nil
 	send(m, "c")
 	require.Equal(t, 2, calls)
 	require.Equal(t, "personal", m.cfg.Items[m.cursor].Name, "the new theme is highlighted")
-	require.Contains(t, help(), "Created ~/.config/sq/themes/personal.yml")
+	require.Contains(t, noticeLine(m.content()), "Created ~/.config/sq/themes/personal.yml")
 	require.NotContains(t, leftRows(m.content()), "none yet")
 	require.NotContains(t, help(), "create theme")
 }
@@ -989,11 +1017,11 @@ func TestModel_edit(t *testing.T) {
 	m.Update(editedMsg{name: "mine"})
 	require.Equal(t, 1, reloads)
 	require.Equal(t, "mine", m.cfg.Items[m.cursor].Name)
-	require.Contains(t, help(), "reloaded")
+	require.Contains(t, noticeLine(m.content()), "reloaded")
 
 	m.Update(editedMsg{name: "mine", err: errors.New("exit status 1")})
 	require.Equal(t, 2, reloads)
-	require.Contains(t, help(), "edit theme: exit status 1")
+	require.Contains(t, noticeLine(m.content()), "edit theme: exit status 1")
 
 	// Without an editor, there's no e key.
 	cfg.Editor = nil
