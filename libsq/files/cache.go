@@ -441,7 +441,9 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //   - v3 widens columns before inserting the first value that doesn't fit,
 //     preserving numeric-looking text such as "0002" (#1486). Also the
 //     header row detection changes of PRs #1779 and #2081 (issues #1760
-//     and #2078), which merged before v3 was released.
+//     and #2078), and the TSV delimiter fix of PR #2104 (a null
+//     driver.csv.delim reads as tab, not comma), which merged before v3
+//     was released.
 const (
 	cacheDBName        = "cache.v3.sqlite.db"
 	cacheChecksumsName = "checksums.v3.txt"
