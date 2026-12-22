@@ -21,16 +21,18 @@ marked with `*`.
 
 ```shell
 $ sq config theme ls
-NAME        SOURCE    DARK/LIGHT
-default*    built-in  same
-catppuccin  built-in  separate
-contrast    built-in  separate
-darcula     built-in  separate
-github      built-in  separate
-gruvbox     built-in  separate
-nord        built-in  dark only
-solarized   built-in  separate
-tokyonight  built-in  separate
+NAME            SOURCE    DARK/LIGHT
+default*        built-in  same
+catppuccin      built-in  separate
+contrast        built-in  separate
+darcula         built-in  separate
+github          built-in  separate
+gruvbox         built-in  separate
+nord            built-in  dark only
+rose-pine-dark  built-in  dark only
+rose-pine-dawn  built-in  light only
+solarized       built-in  separate
+tokyonight      built-in  separate
 ```
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
@@ -55,17 +57,19 @@ element's style and, when the theme doesn't set the element itself, where the st
 parent theme, another element, or both. In a color terminal it also prints sample output with the
 theme applied.
 
-| Theme                      | What it looks like                                                                           |
-| -------------------------- | -------------------------------------------------------------------------------------------- |
-| `default`                  | `sq`'s standard colors, in your terminal's own palette, on any background                    |
-| `contrast`                 | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
-| [`solarized`][solarized]   | Solarized Dark, and Solarized Light on light backgrounds                                     |
-| [`gruvbox`][gruvbox]       | gruvbox dark and light                                                                       |
-| [`catppuccin`][catppuccin] | Catppuccin Mocha, and Latte on light backgrounds                                             |
-| [`tokyonight`][tokyonight] | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
-| [`github`][github]         | GitHub's dark and light syntax colors                                                        |
-| [`darcula`][darcula]       | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
-| [`nord`][nord]             | Nord. Designed for dark backgrounds only                                                     |
+| Theme                         | What it looks like                                                                           |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `default`                     | `sq`'s standard colors, in your terminal's own palette, on any background                    |
+| `contrast`                    | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
+| [`solarized`][solarized]      | Solarized Dark, and Solarized Light on light backgrounds                                     |
+| [`gruvbox`][gruvbox]          | gruvbox dark and light                                                                       |
+| [`catppuccin`][catppuccin]    | Catppuccin Mocha, and Latte on light backgrounds                                             |
+| [`tokyonight`][tokyonight]    | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
+| [`github`][github]            | GitHub's dark and light syntax colors                                                        |
+| [`darcula`][darcula]          | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
+| [`nord`][nord]                | Nord. Designed for dark backgrounds only                                                     |
+| [`rose-pine-dark`][rose-pine] | Rosé Pine Moon's colors, for dark backgrounds only                                           |
+| [`rose-pine-dawn`][rose-pine] | Rosé Pine Dawn, for light backgrounds only                                                   |
 
 [solarized]: https://ethanschoonover.com/solarized/
 [gruvbox]: https://github.com/morhetz/gruvbox
@@ -74,6 +78,7 @@ theme applied.
 [github]: https://primer.style/foundations/color
 [darcula]: https://www.jetbrains.com/help/idea/user-interface-themes.html
 [nord]: https://www.nordtheme.com
+[rose-pine]: https://rosepinetheme.com/palette/
 
 The same output with `default`, then with `solarized`:
 
