@@ -10,8 +10,8 @@ upgrade.
 
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
 an interactive data browser ([`sq explore`](https://sq.io/docs/cmd/explore), early beta),
-customizable [color themes](https://sq.io/docs/config/themes), a bundled agent skill
-([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
+customizable [color themes](https://sq.io/docs/config/themes), a command that teaches AI agents to
+use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
 [UUID detection](https://sq.io/docs/detect#uuid-detection) and primary-key matching in
 [`sq diff --data`](https://sq.io/docs/diff#row-matching).
 
@@ -57,10 +57,12 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`format.html.null`](https://sq.io/docs/config#formathtmlnull). For a single query, use the
   matching flag, such as `--format.markdown.null=NULL`.
   (🫡: [@JuanMCanchala](https://github.com/JuanMCanchala))
-- **[Bundled agent skill](https://sq.io/docs/agent-skills/)** ([#2120], [#2043]). Use
-  [`sq skill install`](https://sq.io/docs/cmd/skill-install) offline to install the skill matching
-  your binary. [`sq skill status`](https://sq.io/docs/cmd/skill-status) checks installed copies. If
-  you used `gh skill install`, reinstall to pick up the new path.
+- **[`sq skill`](https://sq.io/docs/cmd/skill)** ([#2120], [#2043]). Install the
+  [agent skill](https://sq.io/docs/agent-skills/) that matches your `sq` version with
+  [`sq skill install`](https://sq.io/docs/cmd/skill-install), and check installed copies with
+  [`sq skill status`](https://sq.io/docs/cmd/skill-status). Agents can also read the skill directly:
+  `sq skill` prints it, and `sq skill postgres` prints a single topic. It all works offline. If you
+  used `gh skill install`, reinstall to pick up the new path.
 - **[JSON Schemas](https://sq.io/docs/jsonschema)** ([#2156]). Preview config and theme output with
   `--jsonschema`. Use [`sq jsonschema theme`](https://sq.io/docs/cmd/jsonschema-theme) to validate
   YAML themes in your editor.
