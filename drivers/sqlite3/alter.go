@@ -194,17 +194,15 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	return nil
 }
 
-// alterProjection builds the SELECT list for the table copy. When widening
-// a numeric column to text, SQLite can print more digits than the original
-// decimal had, e.g. 0.1234567890123456 becomes 0.12345678901234559 (gh1517).
-// Use the shorter spelling if it converts back to the same REAL. Leave
-// integers, nulls and the other columns alone.
+// alterProjection formats REAL values with the same shortest decimal
+// representation used during ingest. SQLite's printf can round a 17-digit
+// decimal to its neighbor even when both parse to the same REAL (gh1517).
 func (d *driveri) alterProjection(ctx context.Context, db sqlz.DB, tbl string,
 	cols []*sqlparser.ColDef, kinds []kind.Kind,
 ) (string, error) {
 	toText := make(map[string]bool)
 	for i, col := range cols {
-		if kinds[i] == kind.Text && (col.Type == "REAL" || col.Type == "NUMERIC") {
+		if kinds[i] == kind.Text && (strings.EqualFold(col.Type, "REAL") || strings.EqualFold(col.Type, "NUMERIC")) {
 			toText[col.Name] = true
 		}
 	}
@@ -222,10 +220,7 @@ func (d *driveri) alterProjection(ctx context.Context, db sqlz.DB, tbl string,
 		name := stringz.DoubleQuote(col.Name())
 		exprs[i] = name
 		if toText[col.Name()] {
-			exprs[i] = fmt.Sprintf(`CASE WHEN typeof(%[1]s) != 'real' THEN %[1]s
-				WHEN CAST(printf('%%!.15g', %[1]s) AS REAL) = %[1]s THEN printf('%%!.15g', %[1]s)
-				WHEN CAST(printf('%%!.16g', %[1]s) AS REAL) = %[1]s THEN printf('%%!.16g', %[1]s)
-				ELSE %[1]s END`, name)
+			exprs[i] = fmt.Sprintf(`CASE WHEN typeof(%[1]s) = 'real' THEN sq_format_float(%[1]s) ELSE %[1]s END`, name)
 		}
 	}
 	return strings.Join(exprs, ", "), nil

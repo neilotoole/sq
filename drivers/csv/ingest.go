@@ -144,8 +144,11 @@ func (d *driveri) ingestCSV(ctx context.Context, src *source.Source, destGrip dr
 			kinds[i] = kind.Text
 		}
 		mungers = make([]kind.MungeFunc, len(header))
-	} else if kinds, mungers, detectors, err = detectColKinds(recs); err != nil {
-		return err
+	} else {
+		kinds, mungers, detectors, err = detectColKinds(recs, destGrip.SQLDriver().Dialect().IngestDecimal)
+		if err != nil {
+			return err
+		}
 	}
 
 	// And now we need to create the dest table in scratchDB

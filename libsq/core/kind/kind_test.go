@@ -117,6 +117,33 @@ const (
 	fixtUUIDHex32  = "0123456789abcdef0123456789abcdef"
 )
 
+// TestDetector_DecimalRange checks the boundaries of DECIMAL(38,9).
+func TestDetector_DecimalRange(t *testing.T) {
+	const large = "12345678901234567890123456789"
+	for _, tc := range []struct {
+		values []any
+		want   kind.Kind
+	}{
+		{[]any{"-00" + large + ".12345678900"}, kind.Decimal},
+		{[]any{large + "1"}, kind.Text},
+		{[]any{large + ".1234567891"}, kind.Text},
+		{[]any{large, "1e3"}, kind.Text},
+		{[]any{"1e3", large}, kind.Text},
+		{[]any{large, 0.123456789}, kind.Decimal},
+		{[]any{large, 0.1234567891}, kind.Text},
+		{[]any{0.1234567891, large}, kind.Text},
+		{[]any{"0.1234567891"}, kind.Float},
+	} {
+		d := kind.NewDetectorWithDecimal(kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9})
+		for _, v := range tc.values {
+			d.Sample(v)
+		}
+		got, _, err := d.Detect()
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got, "%v", tc.values)
+	}
+}
+
 func TestDetector(t *testing.T) {
 	testCases := []struct {
 		in        []any

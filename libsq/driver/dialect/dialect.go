@@ -81,6 +81,10 @@ type Dialect struct {
 	// is read as is, with a plain read. See [StableRead].
 	StableRead StableRead
 
+	// IngestDecimal is the exact range of the Decimal type created for
+	// document ingest. Leave it zero to require a float64 round trip.
+	IngestDecimal kind.DecimalRange `json:"-"`
+
 	// MaxBatchValues is the maximum number of values in a batch insert.
 	MaxBatchValues int
 

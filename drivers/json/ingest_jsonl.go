@@ -137,7 +137,7 @@ func ingestJSONL(ctx context.Context, job *ingestJob) error {
 		}
 	}()
 
-	proc := newProcessor(job.flatten)
+	proc := newProcessor(job.flatten, drvr.Dialect().IngestDecimal)
 	scan := newLineScanner(ctx, r, '{')
 
 	var (

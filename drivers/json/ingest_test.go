@@ -436,6 +436,18 @@ func TestIngest_LateValue(t *testing.T) {
 			wantVals: []any{"12345678901234567890123", "0.1234567890123456789", "1.5"},
 		},
 		{
+			name:     "distinct_decimals",
+			vals:     []string{"-2175.9952394839715", "-2175.9952394839716"},
+			wantKind: kind.Text,
+			wantVals: []any{"-2175.9952394839715", "-2175.9952394839716"},
+		},
+		{
+			name:     "mixed_float_text",
+			vals:     []string{"1.5", "2.0", "1e300", `"x"`},
+			wantKind: kind.Text,
+			wantVals: []any{"1.5", "2", "1e+300", "x"},
+		},
+		{
 			name:     "precision_before_and_after_widening",
 			vals:     []string{"0.1234567890123456", "0.1234567890123456789", "0.1234567890123456"},
 			wantKind: kind.Text,

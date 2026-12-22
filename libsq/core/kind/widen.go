@@ -2,6 +2,7 @@ package kind
 
 import (
 	stdj "encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -82,7 +83,7 @@ func (w *Widener) Munge(fns []MungeFunc, i int, v, sample any) (any, error) {
 	if fns[i] == nil {
 		// Format JSONA floats before SQLite can add digits on insert.
 		if f, ok := v.(float64); ok && w != nil && i < len(w.kinds) && w.kinds[i] == Text {
-			return stringz.FormatFloat(f), nil
+			return FormatIngestFloat(f), nil
 		}
 		return v, nil
 	}
@@ -108,6 +109,19 @@ func (w *Widener) Changes() []Change {
 	return changes
 }
 
+// FormatIngestFloat renders a float in a text column, both on insert
+// and when widening a numeric column. Use the shortest decimal that
+// round-trips, with exponent notation for very large or tiny values.
+func FormatIngestFloat(f float64) string {
+	if f == 0 {
+		return "0"
+	}
+	if a := math.Abs(f); a >= 1e21 || a < 1e-6 {
+		return strconv.FormatFloat(f, 'e', -1, 64)
+	}
+	return stringz.FormatFloat(f)
+}
+
 // IngestKind returns the column kind for a detector result. A column with
 // no known kind is created as Text.
 func IngestKind(k Kind) Kind {
@@ -120,6 +134,7 @@ func IngestKind(k Kind) Kind {
 // candidates is a snapshot of a Detector's state: the kinds it still
 // considers, and the flags that affect what it detects.
 type candidates struct {
+	exactDecimal bool
 	valid        bool
 	dirty        bool
 	foundString  bool
@@ -137,6 +152,7 @@ type candidates struct {
 // candidates returns a snapshot of d's candidate kinds.
 func (d *Detector) candidates() candidates {
 	return candidates{
+		exactDecimal: d.decimalRange != (DecimalRange{}),
 		valid:        true,
 		dirty:        d.dirty,
 		foundString:  d.foundString,
@@ -184,6 +200,9 @@ func (c *candidates) keeps(v any) bool {
 	case int, int8, int16, int32, int64:
 		return !c.isBool && !c.isTime && (!c.isFloat || intFitsFloat(v))
 	case float32, float64:
+		if c.isDecimal && c.exactDecimal {
+			return false
+		}
 		return !c.isInt && !c.isBool && !c.isTime
 	case decimal.Decimal:
 		return !c.isInt && !c.isFloat && !c.isBool && !c.isTime
@@ -242,11 +261,13 @@ func (c *candidates) keepsStr(s string) bool {
 	}
 
 	if (c.isDecimal || c.isFloat) && !isInt {
-		if c.isDecimal && strings.ContainsAny(s, "eE") {
+		hasExponent := strings.ContainsAny(s, "eE")
+		if c.isDecimal && (c.exactDecimal || hasExponent) {
+			// Let the detector check the destination's decimal range.
 			return false
 		}
 		f, err := strconv.ParseFloat(s, 64)
-		if err != nil || !FloatPreservesNumber(s, f) {
+		if err != nil || !floatPreservesNumber(s, f, !hasExponent && !c.exactDecimal) {
 			return false
 		}
 	}

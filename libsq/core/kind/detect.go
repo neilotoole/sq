@@ -16,6 +16,22 @@ import (
 	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
 
+// DecimalRange describes the exact base-10 digits available on each side
+// of the point in a scratch Decimal column. The zero value uses the float64
+// round-trip check for databases such as SQLite that may store a REAL.
+type DecimalRange struct {
+	IntegerDigits    int
+	FractionalDigits int
+}
+
+// fits checks a plain number without an exponent. Leading integer zeros
+// and trailing fractional zeros need no storage.
+func (r DecimalRange) fits(s string) bool {
+	whole, fraction, _ := strings.Cut(s, ".")
+	return len(strings.TrimLeft(whole, "+-0")) <= r.IntegerDigits &&
+		len(strings.TrimRight(fraction, "0")) <= r.FractionalDigits
+}
+
 // Detector is used to detect the kind of a stream of values.
 // The caller adds values via Sample and then invokes Detect.
 type Detector struct {
@@ -27,7 +43,8 @@ type Detector struct {
 	// parses with the first of them.
 	layouts map[Kind][]string
 
-	dirty bool
+	decimalRange DecimalRange
+	dirty        bool
 
 	// foundString is set to true if any of the values passed
 	// to Detector.Sample had type string.
@@ -40,7 +57,13 @@ type Detector struct {
 
 // NewDetector returns a new instance.
 func NewDetector() *Detector {
+	return NewDetectorWithDecimal(DecimalRange{})
+}
+
+// NewDetectorWithDecimal accounts for the scratch database's Decimal type.
+func NewDetectorWithDecimal(r DecimalRange) *Detector {
 	return &Detector{
+		decimalRange: r,
 		kinds: map[Kind]struct{}{ //nolint:exhaustive
 			Int:      {},
 			Float:    {},
@@ -76,6 +99,11 @@ func (d *Detector) Sample(v any) {
 		return
 	case float32, float64:
 		d.retain(Float, Decimal)
+		if d.has(Decimal) && d.decimalRange != (DecimalRange{}) {
+			if f, ok := v.(float64); ok && !d.decimalRange.fits(stringz.FormatFloat(f)) {
+				d.delete(Decimal)
+			}
+		}
 		return
 	case decimal.Decimal:
 		d.retain(Decimal)
@@ -165,7 +193,8 @@ func (d *Detector) sampleNumber(s string) {
 	}
 
 	d.delete(Int)
-	if strings.ContainsAny(s, "eE") {
+	hasExponent := strings.ContainsAny(s, "eE")
+	if hasExponent {
 		d.delete(Decimal)
 	}
 
@@ -178,10 +207,18 @@ func (d *Detector) sampleNumber(s string) {
 		return
 	}
 
-	// SQLite can store both Decimal and Float values as REAL.
+	// Keep exact decimal storage independent of Float. A later exponent
+	// can rule out Decimal even if every earlier value fit it.
+	exact := d.decimalRange != (DecimalRange{})
+	if exact && d.has(Decimal) && !d.decimalRange.fits(s) {
+		d.delete(Decimal)
+	}
 	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || (!d.forHeader && !FloatPreservesNumber(s, f)) {
-		d.delete(Decimal, Float)
+	if err != nil || (!d.forHeader && !floatPreservesNumber(s, f, !hasExponent && !exact)) {
+		d.delete(Float)
+		if !exact {
+			d.delete(Decimal)
+		}
 	}
 }
 
@@ -484,10 +521,16 @@ func isDigit(b byte) bool {
 	return b >= '0' && b <= '9'
 }
 
-// FloatPreservesNumber reports whether the finite float64 parsed from s
-// prints as the same decimal value. Compare values so that trailing zeros
-// and exponent notation don't force a column to Text (gh1517).
+// FloatPreservesNumber reports whether the finite float64 parsed from a
+// plain base-10 number s preserves its value, including when a whole float
+// is stored as an integer.
 func FloatPreservesNumber(s string, f float64) bool {
+	return floatPreservesNumber(s, f, true)
+}
+
+// A Float column only needs the shortest decimal to round-trip. A whole
+// float in a NUMERIC column may instead be read back as an exact integer.
+func floatPreservesNumber(s string, f float64, mayStoreInt bool) bool {
 	// Normal floats round-trip at least 15 significant decimal digits.
 	// Skip decimal parsing for short inputs in that range.
 	if len(s) <= 15 && math.Abs(f) >= 0x1p-1022 && math.Abs(f) <= 1<<53 {
@@ -502,7 +545,7 @@ func FloatPreservesNumber(s string, f float64) bool {
 		// A nonzero number may have underflowed.
 		return d.IsZero()
 	}
-	if math.Abs(f) > 1<<53 && math.Abs(f) < 1<<63 {
+	if mayStoreInt && math.Abs(f) > 1<<53 && math.Abs(f) < 1<<63 {
 		// SQLite can store a whole float as an integer. Its exact value
 		// can differ from the shortest decimal that parses to f.
 		if !d.Equal(decimal.NewFromInt(int64(f))) {

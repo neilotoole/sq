@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3" // Import for side effect of loading the driver
+	msqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
@@ -49,9 +49,26 @@ const (
 	// dbDrvr is the backing sqlite3 SQL driver impl name.
 	dbDrvr = "sqlite3"
 
+	// sqDBDrvr registers the float formatter used by alterProjection.
+	sqDBDrvr = "sqlite3-sq"
+
 	// Prefix is the scheme+separator value "sqlite3://".
 	Prefix = "sqlite3://"
 )
+
+func init() { //nolint:gochecknoinits
+	sql.Register(sqDBDrvr, NewDBDriver())
+}
+
+// NewDBDriver returns the database/sql driver with the functions that
+// sq uses when rebuilding tables, including for custom connectors.
+func NewDBDriver() *msqlite3.SQLiteDriver {
+	return &msqlite3.SQLiteDriver{
+		ConnectHook: func(conn *msqlite3.SQLiteConn) error {
+			return errz.Err(conn.RegisterFunc("sq_format_float", kind.FormatIngestFloat, true))
+		},
+	}
+}
 
 var _ driver.Provider = (*Provider)(nil)
 
@@ -178,7 +195,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		}
 	}
 
-	db, err := sql.Open(dbDrvr, dsn)
+	db, err := sql.Open(sqDBDrvr, dsn)
 	if err != nil {
 		// Don't include dsn in the error: it may contain secret
 		// connection params (e.g. _auth_pass).

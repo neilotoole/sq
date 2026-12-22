@@ -258,9 +258,14 @@ that `sq` can parse.
 
 When reading CSV, TSV, JSON, JSONL or JSONA, `sq` keeps integers in the signed 64-bit range
 exact, including `9007199254740993`. For other numbers, `sq` checks whether converting the value
-to a floating-point number and back would change it. If so, `sq` stores the column as `text`.
+to a floating-point number and back would change it. If so, `sq` stores the column as `text`
+with the default SQLite scratch database.
 
-For example, a column containing `0.1234567890123456789` and `1.5` keeps both values as text.
+When the scratch database supports exact decimals, `sq` can keep more values numeric. For
+example, DuckDB's `DECIMAL(38,9)` can store up to 29 digits before the decimal point and nine
+after it. A column of 23-digit integers stays numeric, so you can use `sum` on it.
+
+A column containing `0.1234567890123456789` and `1.5` uses text on both SQLite and DuckDB.
 Sorting and comparisons on that column use text order, so `10` sorts before `2`. If the value
 that requires text appears after the [sample](/docs/config#ingestsample-size), earlier rows
 keep any formatting changes from the initial conversion, such as `1.50` becoming `1.5`.

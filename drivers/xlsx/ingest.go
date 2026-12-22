@@ -102,7 +102,7 @@ func ingestXLSX(ctx context.Context, src *source.Source, destGrip driver.Grip, x
 	}
 
 	srcIngestHeader := getSrcIngestHeader(src.Options)
-	sheetTbls, err := buildSheetTables(ctx, srcIngestHeader, sheets)
+	sheetTbls, err := buildSheetTables(ctx, srcIngestHeader, sheets, destGrip.SQLDriver().Dialect().IngestDecimal)
 	if err != nil {
 		return err
 	}
@@ -239,7 +239,9 @@ func insertSheetRows(ctx context.Context, w libsq.RecordWriter, iter rowIter, sh
 
 // buildSheetTables executes buildSheetTable for each sheet. If sheet is
 // empty (has no data), the sheetTable element for that sheet will be nil.
-func buildSheetTables(ctx context.Context, srcIngestHeader *bool, sheets []*xSheet) ([]*sheetTable, error) {
+func buildSheetTables(ctx context.Context, srcIngestHeader *bool, sheets []*xSheet,
+	decimals kind.DecimalRange,
+) ([]*sheetTable, error) {
 	sheetTbls := make([]*sheetTable, len(sheets))
 
 	g, gCtx := errgroup.WithContext(ctx)
@@ -251,7 +253,7 @@ func buildSheetTables(ctx context.Context, srcIngestHeader *bool, sheets []*xShe
 			default:
 			}
 
-			sheetTbl, err := buildSheetTable(gCtx, srcIngestHeader, sheets[i])
+			sheetTbl, err := buildSheetTable(gCtx, srcIngestHeader, sheets[i], decimals)
 			if err != nil {
 				if errz.Has[driver.EmptyDataError](err) {
 					// If the sheet has no data, we log it and skip it.
@@ -293,7 +295,9 @@ func getSrcIngestHeader(o options.Options) *bool {
 // is returned. If srcIngestHeader is nil, the function attempts
 // to detect if the sheet has a header row.
 // If the sheet has no data, errz.EmptyDataError is returned.
-func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) (*sheetTable, error) {
+func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet,
+	decimals kind.DecimalRange,
+) (*sheetTable, error) {
 	log := lg.FromContext(ctx)
 
 	sampleSize := driver.OptIngestSampleSize.Get(options.FromContext(ctx))
@@ -362,7 +366,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	} else {
 		// we have at least one data row, let's get the column types
 		var err error
-		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(sheet, firstDataRow)
+		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(sheet, firstDataRow, decimals)
 		if err != nil {
 			return nil, err
 		}

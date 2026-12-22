@@ -157,12 +157,14 @@ type processor struct {
 	colNamesOrdered []string
 
 	unwrittenObjVals []objectValueSet
+	decimals         kind.DecimalRange
 	// if flattened is true, the JSON object will be flattened into a single table.
 	flatten bool
 }
 
-func newProcessor(flatten bool) *processor {
+func newProcessor(flatten bool, decimals kind.DecimalRange) *processor {
 	return &processor{
+		decimals:  decimals,
 		flatten:   flatten,
 		curSchema: nil,
 		root: &entity{
@@ -349,7 +351,7 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 
 				ent.fieldNames = append(ent.fieldNames, fieldName)
 
-				detector = kind.NewDetector()
+				detector = kind.NewDetectorWithDecimal(p.decimals)
 				ent.detectors[fieldName] = detector
 			}
 
@@ -545,7 +547,7 @@ func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val 
 	// As in kind.Widener for JSONA, format floats before SQLite can
 	// add digits when inserting into a text column.
 	if f, ok := val.(float64); ok && colDef.Kind == kind.Text {
-		return stringz.FormatFloat(f), nil
+		return kind.FormatIngestFloat(f), nil
 	}
 
 	mungeFn, ok := schma.colMungeFns[colDef]

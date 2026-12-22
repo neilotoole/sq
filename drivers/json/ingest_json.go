@@ -191,7 +191,7 @@ func ingestJSON(ctx context.Context, job *ingestJob) error {
 		}
 	}()
 
-	proc := newProcessor(job.flatten)
+	proc := newProcessor(job.flatten, drvr.Dialect().IngestDecimal)
 	scan := newObjectInArrayScanner(log, r)
 
 	var (

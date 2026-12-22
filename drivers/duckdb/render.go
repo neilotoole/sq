@@ -17,6 +17,7 @@ import (
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9},
 		Type:           drivertype.DuckDB,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,

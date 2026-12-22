@@ -121,7 +121,8 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 
 	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, predictR)
 
-	colKinds, readMungeFns, detectors, err := detectColKindsJSONA(ctx, predictR, job.sampleSize)
+	colKinds, readMungeFns, detectors, err := detectColKindsJSONA(ctx, predictR, job.sampleSize,
+		job.destGrip.SQLDriver().Dialect().IngestDecimal)
 	if err != nil {
 		return err
 	}
@@ -209,9 +210,8 @@ func execInsertJSONA(ctx context.Context, w libsq.RecordWriter, tbl *schema.Tabl
 // func that should be applied to each value (or the element may be nil).
 // It also returns the detectors, which hold the samples, for use with
 // kind.NewWidener.
-func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]kind.Kind, []kind.MungeFunc,
-	[]*kind.Detector, error,
-) {
+func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int, decimals kind.DecimalRange,
+) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
 	var (
 		err            error
 		totalLineCount int
@@ -262,7 +262,7 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 			mungeFns = make([]kind.MungeFunc, len(vals))
 			detectors = make([]*kind.Detector, len(vals))
 			for i := range detectors {
-				detectors[i] = kind.NewDetector()
+				detectors[i] = kind.NewDetectorWithDecimal(decimals)
 			}
 		}
 

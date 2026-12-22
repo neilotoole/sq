@@ -7,7 +7,8 @@ import (
 
 // detectColKinds detects the kinds of recs' columns. It also returns the
 // detectors, which hold the samples, for use with kind.NewWidener.
-func detectColKinds(recs [][]string) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
+func detectColKinds(recs [][]string, decimals kind.DecimalRange,
+) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
 	if len(recs) == 0 || len(recs[0]) == 0 {
 		return nil, nil, nil, errz.New("no records")
 	}
@@ -16,7 +17,7 @@ func detectColKinds(recs [][]string) ([]kind.Kind, []kind.MungeFunc, []*kind.Det
 
 	detectors := make([]*kind.Detector, len(recs[0]))
 	for i := range fieldCount {
-		detectors[i] = kind.NewDetector()
+		detectors[i] = kind.NewDetectorWithDecimal(decimals)
 	}
 
 	for i := range recs {

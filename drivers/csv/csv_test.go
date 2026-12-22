@@ -412,7 +412,7 @@ func TestIngest_NumberPrecision(t *testing.T) {
 				if size == 1 {
 					args = append(args, "--ingest.header")
 					// The first value was stored as REAL before widening.
-					wantC = "1000.0"
+					wantC = "1000"
 				}
 				require.NoError(t, tr.Exec(args...))
 				require.Equal(t, [][]string{
@@ -423,6 +423,34 @@ func TestIngest_NumberPrecision(t *testing.T) {
 				}, tr.BindCSV())
 			})
 		}
+	}
+}
+
+func TestIngest_DistinctDecimals(t *testing.T) {
+	const input = "a\n-2175.9952394839715\n-2175.9952394839716\n"
+	for _, size := range []int{0, 1} {
+		kinds, rows := ingestCSVKindsData(t, input, size)
+		require.Equal(t, []kind.Kind{kind.Text}, kinds)
+		require.Equal(t, [][]string{{"-2175.9952394839715"}, {"-2175.9952394839716"}}, rows)
+	}
+}
+
+func TestIngest_DuckDBDecimal(t *testing.T) {
+	for _, size := range []string{"100", "1"} {
+		t.Run(size, func(t *testing.T) {
+			ctx := t.Context()
+			tr := testrun.New(ctx, t, nil).Hush()
+			db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
+			require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
+			tr = testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, tr.Exec("scratch", "@duck"))
+			run := testrun.New(ctx, t, tr).Hush()
+			require.NoError(t, run.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
+			run = testrun.New(ctx, t, run).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n")
+			require.NoError(t, run.Exec("--ingest.driver", "csv", "--ingest.header", "--csv", "--header=false",
+				".data | sum(.a), min(.b)"))
+			require.Equal(t, [][]string{{"12345678901234567890124", "0.1234567890123456789"}}, run.BindCSV())
+		})
 	}
 }
 
