@@ -766,9 +766,9 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	th.ExecSQL(&srcRight, insertRight)
 
 	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
-	// The tests match lines by prefix, which color codes would break, such as
-	// when FORCE_COLOR is set.
-	tr.Run.Config.Options["monochrome"] = true
+	if _, ok := opts["monochrome"]; ok {
+		tr.UseColorEnv()
+	}
 	for k, v := range opts {
 		tr.Run.Config.Options[k] = v
 	}
