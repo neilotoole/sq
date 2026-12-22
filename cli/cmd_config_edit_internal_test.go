@@ -44,6 +44,13 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 			verbose: true,
 		},
 		{name: "blank", catalog: " ", schema: "  "},
+		{
+			name:        "padded",
+			catalog:     " sales ",
+			schema:      " analytics ",
+			wantCatalog: " sales ",
+			wantSchema:  " analytics ",
+		},
 	}
 
 	reg := &options.Registry{}

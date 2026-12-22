@@ -193,8 +193,8 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg *options.Re
 
 	// Catalog and Schema are tagged omitempty, so they're not rendered
 	// when empty. Catalog, Schema and Options are the last fields of
-	// source.Source, so the commented-out lines for the empty fields go
-	// at the end of the header.
+	// source.Source that are written to YAML, so the commented-out lines
+	// for the empty fields go at the end of the header.
 	header, err := ioz.MarshalYAML(tmpSrc)
 	if err != nil {
 		return nil, err
@@ -238,7 +238,9 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg *options.Re
 // A catalog or schema that is only whitespace is treated as empty. Earlier
 // versions of sq config edit saved an empty catalog and schema as a single
 // space, which breaks SLQ queries on the source, so the next edit of such a
-// source repairs it.
+// source repairs it. The cost is that a catalog or schema whose name really
+// is only whitespace, which DuckDB allows, can't be set this way: an edit
+// clears it. A name with other characters is kept as is, spaces included.
 func parseEditedSource(text []byte) (*source.Source, error) {
 	src := &source.Source{}
 	if err := ioz.UnmarshallYAML(text, src); err != nil {
