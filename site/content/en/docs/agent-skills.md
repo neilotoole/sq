@@ -100,7 +100,7 @@ claude plugin install sq@sq-io
 ```
 
 `--sparse` keeps Claude Code's copy of the repository to about 1 MB instead of over 300 MB, by
-leaving out the directories the plugin doesn't need. The installed plugin is about 80 KB either way.
+leaving out the directories the plugin doesn't need. The installed plugin is about 130 KB either way.
 Inside a session, `/plugin marketplace add neilotoole/sq` and `/plugin install sq@sq-io` do the same
 without `--sparse`, so they copy the whole repository; run `/reload-plugins` if the skill doesn't
 appear. The skill is named `sq:sq`.
