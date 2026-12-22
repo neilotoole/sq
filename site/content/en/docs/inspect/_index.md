@@ -407,8 +407,8 @@ DuckDB's `duckdb_constraints()` view does not expose the referenced
 table's schema, so a DuckDB FK that crosses schemas is reported as
 same-schema.
 
-rqlite is more limited. It reports only the table's own foreign keys, in `fk.outgoing`, and only
-when you inspect that table by name, as in `sq inspect @sakila_rq.film_actor`.
+rqlite is more limited. It reports only a table's own foreign keys, in `fk.outgoing`, and only when
+you inspect that table by name. See [rqlite limitations](/docs/drivers/rqlite#limitations).
 
 The `on_delete` and `on_update` referential actions are surfaced
 where the driver reports them (Oracle exposes `on_delete` only;

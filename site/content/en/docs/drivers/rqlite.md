@@ -259,6 +259,17 @@ you're comparing notes against rqlite's HTTP API:
 
 ### Limitations
 
+- **`sq inspect` leaves out foreign keys and indexes.** When you inspect a source, `sq` doesn't
+  report its foreign keys, so an [entity-relationship diagram](/docs/inspect#mermaid-erd) shows the
+  tables without any relationships. To see the foreign keys a table declares, inspect it by name, as
+  in `sq inspect @rq.film_actor`. `sq` never reports indexes, unique constraints or the foreign keys
+  that point to a table. See [#2181](https://github.com/neilotoole/sq/issues/2181). Meanwhile, you
+  can list a table's indexes with SQL:
+
+  ```shell
+  sq sql --src @rq "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'film_actor'"
+  ```
+
 - **`ALTER TABLE` kind swaps don't carry indexes or triggers.** The
   table DDL itself is preserved via SQL-text rewrite (`UNIQUE`,
   `FOREIGN KEY`, `AUTOINCREMENT`, `CHECK`, composite `PRIMARY KEY`,
