@@ -65,29 +65,27 @@ func (w *configWriter) CacheStat(loc string, enabled bool, size int64) error {
 }
 
 // Opt implements output.ConfigWriter.
-func (w *configWriter) Opt(o options.Options, opt options.Opt) error {
-	if o == nil || opt == nil {
+func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
+	if o.Values == nil || opt == nil {
 		return nil
 	}
 
 	if !w.pr.Verbose {
-		return writeYAML(w.out, w.p, options.Options{opt.Key(): o[opt.Key()]})
+		return writeYAML(w.out, w.p, options.Options{opt.Key(): o.Values[opt.Key()]})
 	}
 
-	// Pass o itself, not a copy holding opt's key: the key's presence
-	// is what marks opt as set.
 	vo := commonw.NewVerboseOpt(opt, o)
 	return writeYAML(w.out, w.p, vo)
 }
 
 // Options implements output.ConfigWriter.
-func (w *configWriter) Options(reg *options.Registry, o options.Options) error {
-	if len(o) == 0 && !w.pr.Verbose {
+func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) error {
+	if len(o.Values) == 0 && !w.pr.Verbose {
 		return nil
 	}
 
 	if !w.pr.Verbose {
-		return writeYAML(w.out, w.p, o)
+		return writeYAML(w.out, w.p, o.Values)
 	}
 
 	opts := reg.Opts()
@@ -105,7 +103,7 @@ func (w *configWriter) SetOption(o options.Options, opt options.Opt) error {
 		return nil
 	}
 
-	vo := commonw.NewVerboseOpt(opt, o)
+	vo := commonw.NewVerboseOpt(opt, output.ConfigOptions{Values: o})
 	return writeYAML(w.out, w.p, vo)
 }
 
@@ -115,6 +113,6 @@ func (w *configWriter) UnsetOption(opt options.Opt) error {
 		return nil
 	}
 
-	vo := commonw.NewVerboseOpt(opt, options.Options{})
+	vo := commonw.NewVerboseOpt(opt, output.ConfigOptions{})
 	return writeYAML(w.out, w.p, vo)
 }

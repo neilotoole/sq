@@ -43,6 +43,9 @@ const (
 
 	Help = "help"
 
+	SkillAgent  = "agent"
+	SkillGlobal = "global"
+
 	Insert      = "insert"
 	InsertUsage = "Insert query results into @HANDLE.TABLE; if not existing, TABLE will be created"
 

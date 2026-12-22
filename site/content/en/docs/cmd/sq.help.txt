@@ -90,6 +90,7 @@ Available Commands:
   config      Manage config
   cache       Manage cache
   jsonschema  Print global JSON Schemas
+  skill       Print or install the embedded sq agent skill
   version     Show version info
   completion  Generate the autocompletion script for the specified shell
   help        Show help or describe commands as JSON

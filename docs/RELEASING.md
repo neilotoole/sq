@@ -131,14 +131,27 @@ Missing history blocks preparation. These commands leave tagging and publication
 
 1. Run `make jsonschema-release VERSION=vX.Y.Z` with the intended release number. Repeat
    after any changes. The CHANGELOG can still be in progress.
-2. Check the generated schemas, catalog and `jsonschema/revisions.json`. Review the archive
+2. Review the comparison printed during preparation. It compares the candidate with
+   the previous published release. The full report is in `dist-jsonschema/comparison.md`.
+   Use `dist-jsonschema/comparison-inspect.md` for the structural changes in the
+   `sq inspect` changelog. Add driver-specific behavior and migration examples separately.
+   Both reports link to permanent revision URLs. Links for a new revision work after
+   publication. Preparation replaces the reports on each run. Leave both files out of
+   Git and the release assets.
+3. Check the generated schemas, catalog and `jsonschema/revisions.json`. Review the archive
    at `dist-jsonschema/sq-jsonschema.tar`. Prepare releases in increasing version order.
    Once a series has shipped schemas, its patches reuse the same revision and archive.
    A new series can introduce a new revision. Each tagged revision stays reserved even
    if publication fails.
-3. Commit the prepared files and run `make release-verify VERSION=vX.Y.Z` on the exact
+4. Commit the prepared files and run `make release-verify VERSION=vX.Y.Z` on the exact
    commit to tag. Check the release notes separately.
    A stale candidate requires another preparation. A tagged release is read-only.
+   Local and tag verification both require a successful comparison. The
+   `release-verify` job shows the full comparison in the Actions run summary.
+
+A report with no structural changes can still accompany a new revision. Preparation
+compares the schema and catalog files byte for byte, including descriptions and examples,
+when deciding whether to reuse the previous revision.
 
 ### First publication and integration
 

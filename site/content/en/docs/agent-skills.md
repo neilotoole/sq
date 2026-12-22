@@ -36,11 +36,47 @@ sq driver ls
 ## Install the skill {#install-the-skill}
 
 Pick one route. Each installs the same skill, but they track different versions of it (see
-[Updating](#updating)). Install it only once per agent: a Claude Code or Codex plugin plus a copy
-from `npx skills` or `gh skill` loads two skills, `sq:sq` and `sq`, which can be at different
-versions.
+[Updating](#updating)). Install it only once per agent. A Claude Code or Codex plugin plus a
+standalone copy loads two skills, `sq:sq` and `sq`, which can be at different versions.
 
-### `npx skills` (recommended)
+### From your `sq` binary (recommended)
+
+[`sq skill install`](/docs/cmd/skill-install) copies the skill built into the `sq` on your
+`PATH`. It works offline and matches the commands and flags your binary supports.
+
+```shell
+# Install for the project in the current directory
+sq skill install
+
+# Or install for all your projects
+sq skill install --global
+```
+
+By default, the command writes both directories below. Use `--agent` to choose just one.
+
+| Agent                          | Destination          | Flag                                                  |
+| ------------------------------ | -------------------- | ----------------------------------------------------- |
+| Codex, Cursor and other agents | `.agents/skills/sq/` | `--agent agents`, `--agent codex` or `--agent cursor` |
+| Claude Code                    | `.claude/skills/sq/` | `--agent claude-code`                                 |
+
+With `--global`, the paths start in your home directory. If you set the `CLAUDE_CONFIG_DIR`
+envar, the global Claude Code copy goes in `$CLAUDE_CONFIG_DIR/skills/sq/`.
+
+To read the skill first, run [`sq skill`](/docs/cmd/skill). Use `sq skill sqlite3` to read the
+SQLite reference or [`sq skill ls`](/docs/cmd/skill-ls) to see the available topics. Add `-v`
+to see file paths.
+
+After upgrading `sq`, run the same install command again. [`sq skill status`](/docs/cmd/skill-status)
+tells you which version wrote each copy and whether the files still match. Keep the
+`.sq-skill.json` file with the skill. It records the version and a checksum so `sq` can detect
+local edits. The command leaves other installers' lock files alone.
+
+If you installed the skill another way, remove that copy with the original tool before switching.
+`sq` warns if it finds the `sq@sq-io` plugin in the agent's cache. It leaves the plugin in place.
+To uninstall a copy installed by `sq`, delete the `sq/` directory shown by `sq skill status` for
+that scope.
+
+### `npx skills`
 
 ```shell
 npx skills add neilotoole/sq --skill sq --global
@@ -129,6 +165,7 @@ For the raw source, see
 
 | Route              | Installs from           | Update with                                                              |
 | ------------------ | ----------------------- | ------------------------------------------------------------------------ |
+| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`       |
 | `npx skills`       | `master`                | `npx skills update sq`                                                   |
 | Claude Code plugin | `master`                | `claude plugin update sq@sq-io`                                          |
 | Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq-io` |
@@ -150,9 +187,8 @@ earlier, `gh skill update` won't find newer versions, and reports the skill as u
 later release is out, run `gh skill install` again with `--force` and the same `--agent` and
 `--scope`.
 
-Upgrade the `sq` binary separately, with your package manager. The skill and the CLI are versioned
-independently, and the skill describes the latest `sq`, so an older `sq` may lack features the
-skill mentions.
+Upgrade the `sq` binary separately with your package manager. A skill installed from GitHub
+may describe features your version of `sq` lacks.
 
 ## Example
 
@@ -170,9 +206,10 @@ No. It is optional context for AI-assisted workflows.
 
 ### Air-gapped or offline?
 
-Copy `skills/sq/` from a release archive, or `plugins/sq/skills/sq/` from a
-clone; you do not need `npx` if you install manually.
+Run `sq skill install` offline. For older versions, copy `skills/sq/` from a release archive
+or `plugins/sq/skills/sq/` from a clone.
 
 ### Can I use a fork?
 
-Yes. Replace `neilotoole/sq` with your fork's `owner/repo` in any of the install commands.
+Yes. Build `sq` from your fork and run `sq skill install`, or replace `neilotoole/sq` with your
+fork's `owner/repo` in the GitHub install commands.
