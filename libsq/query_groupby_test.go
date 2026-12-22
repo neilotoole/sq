@@ -1,10 +1,12 @@
 package libsq_test
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
@@ -245,6 +247,67 @@ func TestRowNumGroupOrder(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestRowNumGroupOrderJoin(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			db := th.OpenDB(th.Source(handle))
+			db.SetMaxOpenConns(1)
+			qc := &libsq.QueryContext{
+				Collection:   th.NewCollection(handle),
+				Grips:        th.Grips(),
+				PreExecStmts: []string{"SELECT 1"},
+			}
+			// Checking actor.actor_id needs the connection already reserved
+			// for the film_id probe. Bound the wait if it requests another.
+			ctx, cancel := context.WithTimeout(th.Context, 5*time.Second)
+			defer cancel()
+			th.Context = ctx
+			query := handle + ".actor | join(.film_text:f, .actor.actor_id == .f.film_id) | .[0:5]" +
+				" | group_by(.film_id, .actor.actor_id) | order_by(.film_id)" +
+				" | rownum():film_id, .actor.actor_id:k, count:n"
+			sink, err := th.QuerySLQWithContext(query, qc)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 5)
+			require.Zero(t, db.Stats().InUse)
+		})
+	}
+}
+
+func TestRowNumGroupOrderRenderMissingTable(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
+			query := handle + ".future_table | group_by(.id) | order_by(.id) | rownum():id, count:n"
+			res, err := libsq.SLQ2SQL(th.Context, qc, query)
+			require.NoError(t, err)
+			require.Contains(t, res.SQL, "ORDER BY `future_table`.`id`")
+			_, err = th.QuerySLQWithContext(query, qc)
+			require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
+		})
+	}
+}
+
+func TestRowNumGroupOrderRange(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		for _, query := range []string{
+			".actor | .[0:5] | group_by(.rn) | order_by(.RN-) | rownum():rn, count:n",
+			".actor | group_by(.rn) | .[0:5] | order_by(.rn-) | rownum():rn, count:n",
+		} {
+			t.Run(handle+"/"+query, func(t *testing.T) {
+				th := testh.New(t)
+				sink, err := th.QuerySLQ(handle+query, nil)
+				require.NoError(t, err)
+				require.Len(t, sink.Recs, 5)
+				for i := 1; i < len(sink.Recs); i++ {
+					require.Greater(t, sink.Recs[i-1][0], sink.Recs[i][0])
+				}
+			})
+		}
 	}
 }
 

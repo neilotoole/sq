@@ -560,7 +560,10 @@ func sameSelector(a, b ast.Node) bool {
 // that names a group key sorts on the result column that selects the key,
 // n, though another result column has the key's name. It's an error if no
 // result column selects the key. Any other name is a result column's.
-func (qm *queryModel) resolveMovedOrder() error {
+func (qm *queryModel) resolveMovedOrder(ctx context.Context, p *pipeline) error {
+	if qm.OrderBy == nil || qm.Inner == nil || qm.orderAfterProj {
+		return nil
+	}
 	proj := qm.Inner.projection()
 	if proj == nil || proj.projSeg == nil {
 		return nil
@@ -577,6 +580,11 @@ func (qm *queryModel) resolveMovedOrder() error {
 		return nil
 	}
 
+	// Resolve the group key against the original input before mapping
+	// the sort to a result column of the subquery.
+	if err := proj.resolveRowNumGroupOrder(ctx, p, qm.OrderBy, true); err != nil {
+		return err
+	}
 	r := proj.resolver()
 	sc := subqueryScope(qm)
 	cols := make([]render.OrderCol, 0, len(qm.OrderBy.Terms()))
@@ -904,8 +912,13 @@ func (p *pipeline) buildQueryModel(ctx context.Context, a *ast.AST) (*queryModel
 		if err != nil {
 			return nil, err
 		}
-		if err = outer.resolveRowNumGroupOrder(ctx, p); err != nil {
+		if err = outer.resolveMovedOrder(ctx, p); err != nil {
 			return nil, err
+		}
+		if !outer.sortsOnInnerCols() {
+			if err = outer.resolveRowNumGroupOrder(ctx, p, outer.OrderBy, outer.orderBeforeProj()); err != nil {
+				return nil, err
+			}
 		}
 
 		if inner := outer.Inner; inner != nil && inner.OrderBy != nil {
@@ -959,24 +972,26 @@ func (p *pipeline) buildQueryModel(ctx context.Context, a *ast.AST) (*queryModel
 // a rownum() alias. MySQL and MariaDB prefer an input column in GROUP BY
 // but a result alias in ORDER BY. Resolve the name before the next SELECT
 // decides which result columns carry the ordering (#1922).
-func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, p *pipeline) error {
-	if qm.OrderBy == nil || qm.GroupBy == nil || qm.sortsOnInnerCols() || !qm.numbersRows() {
+func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, p *pipeline,
+	order *ast.OrderByNode, beforeProj bool,
+) error {
+	if order == nil || qm.GroupBy == nil || !qm.numbersRows() {
 		return nil
 	}
 	r := qm.resolver()
 	seen := map[string]bool{}
-	for _, term := range qm.OrderBy.Terms() {
+	for _, term := range order.Terms() {
 		sel, ok := term.Selector().(*ast.ColSelectorNode)
 		if !ok || seen[sel.ColName()] {
 			continue
 		}
 		name := sel.ColName()
 		seen[name] = true
-		if !qm.orderBeforeProj() && r.resultNamed(name) >= 0 {
+		if !beforeProj && r.resultNamed(name) >= 0 {
 			// The sort names the result column directly.
 			continue
 		}
-		key := r.groupKeySelector(name)
+		key := r.groupKeySelector(name, true)
 		if key == nil || !r.groupRef(key, qm.groupBeforeProj, false).rowNumAlias {
 			continue
 		}
@@ -1033,7 +1048,7 @@ func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, p *pipeline, na
 		return false, err
 	}
 	alias, err := isAlias(ctx, db, from, name)
-	if hasSetup && errz.Has[*driver.NotExistError](err) {
+	if p.session == nil && errz.Has[*driver.NotExistError](err) {
 		// SLQ2SQL never runs setup. If the table doesn't exist yet,
 		// retain the input binding until ExecSLQ can resolve it.
 		return false, nil
@@ -1167,12 +1182,6 @@ func buildSingleQueryModel(qc *QueryContext, a *ast.AST, inner *queryModel) (*qu
 			// The plan moved the order_by after the projection (see
 			// alignGroupBy): in the query as written, it precedes it.
 			qm.orderMoved = qm.orderAfterProj && !after(orig.Segments())
-		}
-	}
-
-	if qm.OrderBy != nil && inner != nil && (seg == nil || !qm.orderAfterProj) {
-		if err = qm.resolveMovedOrder(); err != nil {
-			return nil, err
 		}
 	}
 

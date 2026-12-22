@@ -361,13 +361,15 @@ func (r *resolver) groupKeyNamed(name string) (inputCol, bool) {
 }
 
 // groupKeySelector returns the selector of the query's group_by that names a
-// key as name, without its table, or nil.
-func (r *resolver) groupKeySelector(name string) *ast.ColSelectorNode {
+// key as name, without its table, or nil. A MySQL rownum() alias matches
+// regardless of case when fold is true.
+func (r *resolver) groupKeySelector(name string, fold bool) *ast.ColSelectorNode {
 	if r.qm.GroupBy == nil {
 		return nil
 	}
 	for _, key := range r.qm.GroupBy.Children() {
-		if sel, isBare := key.(*ast.ColSelectorNode); isBare && sel.ColName() == name {
+		sel, isBare := key.(*ast.ColSelectorNode)
+		if isBare && (sel.ColName() == name || fold && strings.EqualFold(sel.ColName(), name)) {
 			return sel
 		}
 	}
@@ -625,7 +627,7 @@ func (r *resolver) aggregateNamedFold(name string) int {
 //
 // though another column that the query reads has that name.
 func (r *resolver) havingKeyRef(name string) (colRef, bool) {
-	if key := r.groupKeySelector(name); key != nil {
+	if key := r.groupKeySelector(name, false); key != nil {
 		return r.groupRef(key, r.qm.groupBeforeProj, false), true
 	}
 	if key, ok := r.groupKey(name); ok {
