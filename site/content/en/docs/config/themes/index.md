@@ -35,7 +35,7 @@ tokyonight  built-in  separate
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
 the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
-diff. Press enter to use the highlighted theme, or `q` to quit without changing anything.
+diff. Press `enter` to use the highlighted theme, or `q` to quit without changing anything.
 
 ![sq config theme browse, with the github theme highlighted: the theme list on the left, and on the right the theme's details and a table, JSON, SQL and diff in its colors](sq_config_theme_browse.png)
 
@@ -146,7 +146,7 @@ The browser includes the first line of the example in new themes. Add that line 
 existing theme to get suggestions for element names, colors and attributes in editors
 that use the YAML language server, including VS Code with the YAML extension. The URL
 tracks the latest release. For offline editing or to match a particular installation,
-[save a local schema](/docs/cmd/jsonschema-theme).
+[save a local copy of the JSON Schema for themes](/docs/cmd/jsonschema-theme).
 
 For the file format, every element, and how `sq` decides which style applies, see
 [Themes](https://github.com/neilotoole/sq/blob/master/docs/THEMES.md) in `sq`'s developer docs.

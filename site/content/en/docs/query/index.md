@@ -175,11 +175,9 @@ alice  90
 bob    85
 ```
 
-For CSV and TSV, `sq` detects a header row when a value in the first row is a different type from
-the values below it and doesn't fit them, such as the text `score` above a column of numbers. If
-the first row fits, as when every value is text (UUIDs count as text) or a number sits above text,
-`sq` reads the first row as data and names the columns `A`, `B`, and so on. Add `--ingest.header`
-to use the first row as the header:
+As with any CSV or TSV data, `sq` can [miss a header row](/docs/detect#header-row), for example when
+every column is text. It then names the columns `A`, `B`, and so on. Add `--ingest.header` to use
+the first row as the header:
 
 ```shell
 $ printf 'name,city\nalice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header '.data'
@@ -1027,6 +1025,12 @@ For example, `count` after `unique` counts the distinct rows, and `where` after 
 range filters just the rows in that range. Other segments can share a SQL `SELECT`
 and follow SQL clause order. See [limitations](#limitations).
 
+{{< alert icon="👉" >}}
+This changed in `v0.58.0`, so an existing query can return a different result. In earlier versions,
+`.actor | .first_name | unique | count` returned 200, the number of actors. It now returns 128,
+the number of distinct first names.
+{{< /alert >}}
+
 ```shell
 # Count the distinct first names.
 $ sq '.actor | .first_name | unique | count'
@@ -1536,32 +1540,20 @@ sum(.amount)
 67416.51
 ```
 
-`sum` over an integer or decimal column returns a decimal value on every SQL
-driver, so its type is consistent regardless of source. Unlike [`avg`](#avg),
-`sum` is not cast to a float: the sum of integers or of exact decimals is itself
-exact, and a float would lose precision. In JSON output a decimal is rendered as
-a quoted string, so `sum(.actor_id)` is `"20100"` rather than a bare number.
+`sum` returns a `decimal` on every database, because a float could lose precision. In JSON output, a
+decimal is a quoted string, so `sum(.actor_id)` is `"20100"` rather than a bare number.
 
-{{< alert icon="👉" >}}
-SQLite (and rqlite) compute a sum over a non-integer column in floating point
-internally, so such a sum can carry a small drift (for example
-`67416.51000000001` instead of `67416.51`). The surfaced type is still a
-decimal, but a value the engine already computed in float cannot be recovered
-after the fact. SQLite sums over integer columns are exact; on rqlite a very
-large integer sum (beyond 2^53) can also drift, because rqlite returns numbers
-over its HTTP API as floating point.
+How exact the sum is depends on the database:
 
-On Oracle, ClickHouse, Databricks and SQL Server the decimal cast uses a fixed
-precision of 38 and scale of 6. So a sum of a column with more than 6 fractional digits is
-rounded to 6 places, and a sum whose integer part needs more than 32 digits
-overflows (a query error). On SQL Server the operand is cast before summing, so
-that rounding is applied per row. Postgres (unconstrained `NUMERIC`) and MySQL
-(its maximum scale of 30) preserve the full scale. DuckDB is not cast (its
-native sum is already a lossless decimal for integer and decimal columns); a sum
-over a `DOUBLE` column is computed in float and surfaced as a decimal, so it can
-carry the same small drift as SQLite. The common integer and currency cases are
-unaffected.
-{{< /alert >}}
+| Database                       | Sum of an integer or decimal column                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Postgres, MySQL, DuckDB        | Exact.                                                                                                   |
+| SQLite, rqlite                 | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`. |
+| Oracle, ClickHouse, Databricks | Rounded to 6 decimal places. Fails if the sum has more than 32 digits before the decimal point.          |
+| SQL Server                     | The same, except that each value is rounded before it's added.                                           |
+
+A sum of a floating-point column can be slightly off on any database. For how `sq` converts the
+result on each database, see [Aggregate functions](#aggregate-functions).
 
 ### String functions
 

@@ -25,6 +25,8 @@ of options:
   If an option is not explicitly set on a source, the source inherits that
   option value from base config.
 
+To change the colors of `sq`'s output, see [Themes](/docs/config/themes).
+
 ## Commands
 
 `sq` provides commands to [locate](#location), [list](#ls), [`get`](#get),

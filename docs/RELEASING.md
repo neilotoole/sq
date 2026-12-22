@@ -52,8 +52,16 @@ notes in progress.
 
 Beyond the Keep a Changelog baseline:
 
-- **Markers** at the start of an entry: ☢️ breaking change, 🐥 alpha/beta
+- **Markers** at the start of an entry: ☢️ breaking change, 🔒 security fix, 🐥 beta
   feature, 👉 important callout within entry text.
+- **Mark security fixes with 🔒. Don't add a "Security" section.** Put the entry in `Fixed` or
+  `Changed` as usual, ahead of the unmarked entries, and say who is affected. Use 🔒 only when a
+  released version of `sq` put someone's data, credentials or system at risk. It isn't for new
+  security features, or for dependency updates that fix a flaw `sq` wasn't exposed to.
+- **The top of the file is for readers.** Its legend explains ☢️, 🔒, 🐥 and 🫡. Keep instructions
+  for writing entries on this page.
+- **Some versions have no entry**, such as `v0.18.1`. That usually means there was a problem with the
+  release process, not a change to `sq`.
 - **Reference issues** near the start of an entry, with link definitions at the
   bottom of the file. Use fenced code blocks with language hints (`shell`,
   `sql`, `json`, …), indented two spaces when nested under a list item:
@@ -433,8 +441,8 @@ A security fix differs in several places, including before step 1 and after step
 2. **Add the CHANGELOG section**: `## [v0.56.1] - YYYY-MM-DD` above the previous release's
    section, with a `### Fixed` entry and the comparison link at the bottom
    (`[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1`). For a security
-   fix, link the advisory instead of an `[#N]` issue, and credit the reporter. Commit it as
-   `CHANGELOG: v0.56.1`.
+   fix, mark the entry 🔒, link the advisory instead of an `[#N]` issue, and credit the
+   reporter. Commit it as `CHANGELOG: v0.56.1`.
 3. **Test and lint locally**: `make test-short` and `make lint`, or whatever the targets are at
    that tag. Confirm that the new test fails with the fix reverted, and that
    `git diff --stat "$PREV"..HEAD` touches only the files you expect.
@@ -519,4 +527,4 @@ already public. Differences from the [procedure](#procedure):
   dictionary, and request any that are missing. See [CPE dictionary entries](./CPE.md).
 
 A low-severity issue that doesn't warrant an advisory can be fixed in the open, in the next
-regular release, with a CHANGELOG `Fixed` entry.
+regular release, with a CHANGELOG `Fixed` entry marked 🔒.

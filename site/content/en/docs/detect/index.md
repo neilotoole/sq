@@ -54,15 +54,13 @@ $ sq add ./sakila.db
 
 `sq` has driver-type detection for [SQLite](/docs/drivers/sqlite), [Excel](/docs/drivers/xlsx),
 the three [JSON](/docs/drivers/json/) variants
-([JSON](/docs/drivers/json/#json), [JSONA](/docs/drivers/json/#jsona), [JSONL](/docs/drivers/json/#jsonl)),
+([JSON](/docs/drivers/json/#json), [JSONA](/docs/drivers/json/#json-array), [JSONL](/docs/drivers/json/#json-lines)),
 and [CSV](/docs/drivers/csv)/[TSV](/docs/drivers/csv).
 
 ## Header row
 
-When adding a [CSV](/docs/drivers/csv) or [Excel](/docs/drivers/xlsx) source,
-the source datafile doesn't explicitly state whether
-the first row of data is a header row. This is important to determine, so that
-the header row isn't treated as a data row. Take two distinct CSV files, `actor_header.csv`:
+A [CSV](/docs/drivers/csv) or [Excel](/docs/drivers/xlsx) file doesn't say whether its first row is
+a header row or data, so `sq` has to work it out. Take two distinct CSV files, `actor_header.csv`:
 
 ```text
 actor_id,first_name,last_name,last_update
@@ -77,25 +75,22 @@ and `actor_no_header.csv`:
 2,NICK,WAHLBERG,2006-02-15T04:34:33Z
 ```
 
-For the latter case, `sq` automatically assigns generated
-column names `A`, `B`, `C`. (Note that the
-generated column names can be [configured](/docs/config/#ingestcolumnrename).)
+`sq` looks at a sample of the data, and compares each value in the first row with the values below
+it. If a value doesn't fit its column, such as the text `actor_id` above a column of numbers, the
+first row is a header. Otherwise, `sq` reads the first row as data.
 
-For the first case, the column names are present in the first row of the file,
-and `sq` is generally able to figure this out.
-It does this by running an algorithm on a sample of the data. If, in some column,
-the value in the first row is a different kind from the values below it and doesn't
-fit them (such as the text `actor_id` above a column of numbers), `sq` marks that
-first row as a header row, and thus can determine the correct column names. A first
-row whose values do fit the columns below (such as the number `42` above a column of
-names) is read as data.
+- For `actor_header.csv`, `sq` takes the column names from the first row.
+- For `actor_no_header.csv`, `sq` generates the column names `A`, `B`, `C` and so on. You can
+  [configure](/docs/config/#ingestcolumnrename) the generated names.
 
-The header-detection algorithm is relatively naive, and can be defeated if the number
-of sample rows is small, or if the header's values fit the columns below: for example,
-when everything is a string, or when a header name that reads as a boolean or number,
-such as `no` or `2024`, sits above a column of text. A column that is empty below the
-first row gives no evidence either way. If that happens, you can explicitly tell
-`sq` that a header row is present (or not):
+`sq` can miss a header row if:
+
+- every column is text, or holds [UUIDs](#uuid-detection),
+- a column name looks like a number or boolean, such as `2024` or `no`, above a column of text,
+- the columns are empty below the first row, or
+- there are only a few rows to sample.
+
+If that happens, tell `sq` whether there's a header row:
 
 ```shell
 # Explicitly specify that a header row exists
@@ -254,6 +249,11 @@ a parsing function fails, that kind is eliminated. For some kinds there are
 multiple parsing functions to try. In particular, there are many date and time formats
 that `sq` can parse.
 
+An identifier such as `001` is detected as `int`, which drops its leading zeros. To keep a CSV
+or TSV column as text, name it in
+[`driver.csv.text-columns`](/docs/config#drivercsvtext-columns). The
+[CSV page](/docs/drivers/csv#column-kind) has an example.
+
 ### Number precision
 
 With the default SQLite scratch database, `sq` keeps signed 64-bit integers such as
@@ -280,25 +280,30 @@ over the input. Large streams can use temporary disk space.
 
 ### UUID detection
 
-A column is detected as `uuid` only when every non-empty sampled value is a UUID in the
-`8-4-4-4-12` hex form, in either case, e.g. `01234567-89AB-cdef-0123-456789abcdef`. Other
-spellings, such as braced (`{01234567-89ab-cdef-0123-456789abcdef}`), `urn:uuid:` prefixed, and
-32 hex digits with no dashes, are not detected, and the column stays `text`. A detected value
-is stored in lowercase. With SQLite, a value after the
-[`ingest.sample-size`](/docs/config#ingestsample-size) sample that isn't a UUID, such as `00123`,
-changes the column to `text`. UUIDs already inserted stay in lowercase. Other scratch databases
-detect the column as `text` before insertion and keep the original case. There is no option to
-turn UUID detection off. When [detecting a header row](#header-row) in CSV, TSV or XLSX data, a
-`uuid` column is treated like a `text` column.
+A column is detected as `uuid` if every non-empty value in the
+[sample](/docs/config#ingestsample-size) is a UUID in the usual form, with dashes:
 
-An empty value in a `uuid` column is ingested as NULL. For CSV and TSV, if
-[`driver.csv.empty-as-null`](/docs/config#drivercsvempty-as-null) is `false`, it is ingested as an
-empty string instead, as in a `text` column. Copied with `--insert` to a database with a native
-UUID type, the empty string becomes NULL.
+| Value                                           | Detected as a UUID           |
+| ----------------------------------------------- | ---------------------------- |
+| `01234567-89ab-cdef-0123-456789abcdef`          | Yes                          |
+| `01234567-89AB-CDEF-0123-456789ABCDEF`          | Yes, and stored in lowercase |
+| `0123456789abcdef0123456789abcdef`              | No                           |
+| `{01234567-89ab-cdef-0123-456789abcdef}`        | No                           |
+| `urn:uuid:01234567-89ab-cdef-0123-456789abcdef` | No                           |
 
-When `sq` creates a table for a `uuid` column, e.g. when ingesting, or on
-`--insert` into a new table, it uses the type below. On MariaDB, which has a native `UUID` type,
-`sq` doesn't use it yet: it uses `CHAR(36)`, as on MySQL.
+To keep a CSV or TSV column as text, name it in
+[`driver.csv.text-columns`](/docs/config#drivercsvtext-columns). Other formats have no option to
+turn UUID detection off.
+
+- **Empty values** are ingested as NULL. For CSV and TSV, you can set
+  [`driver.csv.empty-as-null`](/docs/config#drivercsvempty-as-null) to `false` to keep them as empty
+  strings. They still become NULL if you `--insert` them into a database with a native UUID type.
+- **A value after the sample that isn't a UUID**, such as `00123`, changes the column to `text`.
+  With the default SQLite scratch database, UUIDs that were already ingested stay in lowercase. Other
+  scratch databases check every row first, so they keep the original case.
+
+When `sq` creates a table with a `uuid` column, e.g. when ingesting, or on `--insert` into a new
+table, it uses these types:
 
 | Database       | Type                       |
 | -------------- | -------------------------- |
@@ -309,6 +314,8 @@ When `sq` creates a table for a `uuid` column, e.g. when ingesting, or on
 | SQLite, rqlite | `UUID TEXT COLLATE NOCASE` |
 | MySQL, MariaDB | `CHAR(36)`                 |
 | Oracle         | `VARCHAR2(36)`             |
+
+MariaDB has a native `UUID` type, but `sq` doesn't use it yet.
 
 ### Date/time formats
 

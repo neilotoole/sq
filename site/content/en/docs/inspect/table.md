@@ -220,6 +220,13 @@ jq: `.row_count` · integer
 
 The number of rows in the table or view. Always present.
 
+A count of `-1` means the number of rows is unknown, as for a
+[view on Databricks](/docs/drivers/databricks#row-counts). Leave those out when you add up counts:
+
+```shell
+$ sq inspect @sakila_pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'
+```
+
 ### `size` {#table-size}
 
 jq: `.size` · integer

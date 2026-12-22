@@ -32,10 +32,12 @@ usually a local file.
 | [SQLite](/docs/drivers/sqlite)         | `3.54.1` (embedded)             |
 | [DuckDB](/docs/drivers/duckdb)         | `2.0.1` (embedded)              |
 
+The ClickHouse and Databricks drivers are in beta, and the Oracle driver is experimental.
+
 For a database server, the versions are the ones CI runs the driver's test suite against, using
 the [`sakiladb`](https://github.com/sakiladb) images. Databricks is hosted, so CI runs against a
 serverless SQL warehouse instead. Other versions may work, but aren't tested.
-A version given as a major release only, such as PostgreSQL 18, is tested at the newest release
+A version given as a major release only, such as Postgres 18, is tested at the newest release
 in that series when its test image was built.
 
 For SQLite and DuckDB, the version shown is the engine that ships with the current `sq` release.

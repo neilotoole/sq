@@ -1,18 +1,10 @@
 # CHANGELOG
 
-All notable changes to this project will be documented in this file.
+This file lists the notable changes in each `sq` release. `sq` is a decade+ old and still in no hurry
+to reach `v1.0.0`. Until it does, things can change on a regular basis: look for ☢️ before you
+upgrade.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project
-adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
-
-Thank one contributor or issue reporter inline with `(🫡: [@user](https://github.com/user))`.
-For several people, list their linked handles after `🫡:` in the entry's last nested bullet.
-
-> [!NOTE]
-> Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
-> typically means that there was some CI/tooling mishap. Ignore those gaps.
+**Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
 ## Unreleased
 
@@ -169,15 +161,20 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 
 ### Fixed
 
-- **Credentials** ([#1740], [#1951], [#1889]). Fixed password and token leaks in `sq add`,
+- 🔒 **SQL injection through `--arg`** ([#1912]). On MySQL, MariaDB and ClickHouse, a backslash in
+  an [`--arg`](https://sq.io/docs/query#predefined-variables) value or SLQ string could cause part
+  of it to run as SQL. Upgrade if you pass untrusted input to `--arg`.
+  - Known limitation: [MySQL `JSON_VALUE` paths containing backslashes][#1915] can now fail.
+- 🔒 **Credentials** ([#1740], [#1951], [#1889]). Fixed password and token leaks in `sq add`,
   [`sq ls`](https://sq.io/docs/cmd/ls), `sq diff --overview`, connection errors and
   [logs](https://sq.io/docs/config#logging). `SQ_LOG_LEVEL` now takes effect. (🫡:
   [@iefken](https://github.com/iefken))
-- **SLQ** ([#1647], [#1685], [#1912]). Fixed `null` comparisons, operator precedence and quoting of
-  strings and [`--arg`](https://sq.io/docs/query#predefined-variables) values. Restored
-  `count_unique`. (🫡: [@aloneangel45](https://github.com/aloneangel45))
-  - Known limitations remain for [MySQL `JSON_VALUE` paths containing backslashes][#1915] and
-    [Oracle 21c aliases in `group_by` and `having`][#1913].
+- 🔒 **Markdown output** ([#1700]). [`--markdown`](https://sq.io/docs/output#markdown) now escapes
+  more of the text from your data. Previously, query results could add links and images to the
+  output. In `sq inspect --markdown`, a crafted view definition or table name could add live HTML.
+- **SLQ** ([#1647], [#1685], [#1490]). Fixed `null` comparisons, operator precedence and quoted
+  names. Restored `count_unique`. (🫡: [@aloneangel45](https://github.com/aloneangel45))
+  - A known limitation remains for [Oracle 21c aliases in `group_by` and `having`][#1913].
 - **`sq diff`** ([#1847], [#1940]). Fixed missed changes in UTC offsets, fractional seconds and
   columns following times or decimals. A canceled comparison no longer masks the original error.
   (🫡: [@arturbordignon](https://github.com/arturbordignon))
@@ -188,9 +185,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 - **Database rows** ([#1669], [#1696]). Fixed DuckDB hangs inserting `NULL`, incorrect affected-row
   counts on rqlite and crashes reading ClickHouse arrays. (🫡:
   [@AmmarBasha2011](https://github.com/AmmarBasha2011))
-- **Output** ([#1937], [#2105], [#1700]). JSON, JSONA and JSONL now write floating-point `NaN`,
-  `+Inf` and `-Inf` as `null`. Fixed multiline YAML strings and Markdown escaping. Markdown and HTML
-  no longer repeat the preceding value in a `NULL` cell.
+- **Output** ([#1937], [#2105]). JSON, JSONA and JSONL now write floating-point `NaN`, `+Inf` and
+  `-Inf` as `null`. Fixed multiline YAML strings, and line breaks and heading links in Markdown.
+  Markdown and HTML no longer repeat the preceding value in a `NULL` cell.
   - 🫡: [@pfalor](https://github.com/pfalor), [@iefken](https://github.com/iefken),
     [@dmitriybabichev](https://github.com/dmitriybabichev),
     [@hackandtoss](https://github.com/hackandtoss),
@@ -258,7 +255,7 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 
 ### Fixed
 
-- [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6):
+- 🔒 [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6):
   [`sq --html`](https://sq.io/docs/output#html) and
   [`sq --markdown`](https://sq.io/docs/output#markdown) now escape column names. Previously a column
   name taken from the data, such as a CSV header, could carry markup into the output.
@@ -2105,6 +2102,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
 [#1488]: https://github.com/neilotoole/sq/pull/1488
+[#1490]: https://github.com/neilotoole/sq/pull/1490
 [#1531]: https://github.com/neilotoole/sq/pull/1531
 [#1606]: https://github.com/neilotoole/sq/pull/1606
 [#1584]: https://github.com/neilotoole/sq/pull/1584

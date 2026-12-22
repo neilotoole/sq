@@ -101,7 +101,7 @@ A real run prints the same plan, then prompts before changing anything:
 Proceed with migration? [y/N]
 ```
 
-Answer `y`/`yes` to proceed, or `n`/`no` (or just press Enter, the `[y/N]`
+Answer `y`/`yes` to proceed, or `n`/`no` (or just press `enter`, the `[y/N]`
 default) to cancel. Cancelling touches nothing (no keyring writes, no `sq.yml`
 change) and exits non-zero, so a script can tell a declined migration from a
 completed one. Only `y`/`yes`/`n`/`no` (case-insensitive) are accepted; any
