@@ -234,7 +234,7 @@ $ sq version
 sq v0.32.0    Update available: v0.33.0
 ```
 
-Note that `sq` is still pre-`v1.0.0`. Occasionally a release introduces a breaking change.
+Note that `sq` is still pre-`v1.0.0`, and a new release can introduce breaking changes.
 
 Before upgrading, check the [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md)
 or the notes for the latest [release](https://github.com/neilotoole/sq/releases).

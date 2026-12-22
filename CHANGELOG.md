@@ -1,8 +1,8 @@
 # CHANGELOG
 
-This file lists the notable changes in each `sq` release. Versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until `v1.0.0`, a minor release can
-include breaking changes.
+This file lists the notable changes in each `sq` release. `sq` is a decade+ old and still in no hurry
+to reach `v1.0.0`. Until it does, things can change on a regular basis: look for ☢️ before you
+upgrade.
 
 **Legend**
 
