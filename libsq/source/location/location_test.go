@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/xo/dburl"
 
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -1607,4 +1608,51 @@ func TestScheme(t *testing.T) {
 			require.NotContains(t, got, secret)
 		})
 	}
+}
+
+func TestRedactSignedHTTPQuery(t *testing.T) {
+	const (
+		base = "https://example.test/data.csv?"
+		meta = "sv=2024-01-01&sp=r&X-Amz-Expires=300&part=a%2Fb"
+	)
+	for _, key := range []string{
+		"subscription-key", "security-token", "X-Amz-S3session-Token",
+		"api-key", "X-Api-Key", "X-Oss-Signature", "X-Oss-Credential", "X-Oss-Security-Token",
+		"sig", "s%69G", "key", "Signature", "AWSAccessKeyId", "X-Amz-Signature",
+		"X-Amz-Credential", "X-Amz-Security-Token", "X-Goog-Signature", "X-Goog-Credential",
+	} {
+		t.Run(key, func(t *testing.T) {
+			prefix := base + meta + "&" + key + "="
+			loc := prefix + "SignedCanary%2Bvalue#top"
+			require.Equal(t, prefix+"xxxxx#top", location.Redact(loc))
+			require.Equal(t, prefix+"xxxxx#top", location.RedactLiteral(loc))
+			require.Equal(t, prefix+"#top", location.StripSecrets(loc))
+		})
+	}
+
+	const mixed = "hTtPs://example.test/data.csv?sig=first&sig=second&key=&part=1"
+	require.Equal(t, "hTtPs://example.test/data.csv?sig=xxxxx&sig=xxxxx&key=&part=1", location.Redact(mixed))
+	const ref = base + "sig=${env:SIGNATURE}"
+	require.Equal(t, ref, location.Redact(ref))
+	require.Equal(t, base+"sig=xxxxx", location.RedactLiteral(ref))
+	require.Equal(t, base+"sig=xxxxx", location.Redact(ref+"suffix"))
+	require.Equal(t, "${env:BASE}?sig=xxxxx", location.Redact("${env:BASE}?sig=SignedCanary"))
+	for _, prefix := range []string{"${env:SCHEME}://example.test/data.csv?", "${env:URL}&"} {
+		loc := prefix + "sig=SignedCanary&part=2"
+		require.Equal(t, prefix+"sig=xxxxx&part=2", location.Redact(loc))
+		require.Equal(t, prefix+"sig=&part=2", location.StripSecrets(loc))
+		require.NotContains(t, location.ShortForDriver(loc, drivertype.CSV, false), "SignedCanary")
+		require.NotContains(t, location.Short(loc), "SignedCanary")
+	}
+	const origin = "${env:ORIGIN}/data.csv?sig=SignedCanary"
+	require.Equal(t, "${env:ORIGIN}/data.csv?sig=xxxxx", location.Redact(origin))
+	require.Equal(t, "${env:ORIGIN}/data.csv?sig=", location.StripSecrets(origin))
+	require.NotContains(t, location.Short(origin), "SignedCanary")
+	require.Equal(t, "data.csv?sig=xxxxx", location.ShortForDriver(origin, drivertype.CSV, false))
+	const mysql = "${env:USER}:PasswordCanary?key=tail@tcp(db:3306)/reports"
+	const wantMySQL = "${env:USER}:xxxxx@tcp(db:3306)/reports"
+	require.Equal(t, wantMySQL, location.ShortForDriver(mysql, drivertype.MySQL, false))
+	require.Equal(t, wantMySQL, location.Short(mysql))
+	const db = "postgres://db.example.test/sakila?key=column"
+	require.Equal(t, db, location.Redact(db))
 }

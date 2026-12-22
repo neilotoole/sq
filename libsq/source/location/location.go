@@ -280,6 +280,12 @@ func short(loc string, typ drivertype.Type, sentinels []string) string {
 			}
 		}
 
+		// A placeholder may supply the scheme or origin. Check native
+		// DSNs first because a password can contain a question mark.
+		if hasPlaceholderPrefix(loc, sentinels) {
+			loc = maskSecretQueryParams(loc, sentinels)
+		}
+
 		// It's not an HTTP URL. If it has a scheme separator, it's likely
 		// a URL with an unknown driver scheme (not a filepath); redact
 		// best-effort rather than mangle it via filepath.Base, which would
@@ -789,9 +795,9 @@ func isHTTP(s string) (u *url.URL, ok bool) {
 
 // Redact returns a redacted version of the source location loc, with
 // the password component (if any) masked, and the values of
-// secret-bearing query parameters (see IsSecretQueryParam) masked with
-// the same "xxxxx" convention, e.g.
-// "sqlite3:///data/app.db?_auth_pass=xxxxx". A URL with ambiguous
+// secret-bearing query parameters masked with the same "xxxxx"
+// convention. HTTP URLs also mask signing credentials and API keys
+// beyond the fields recognized by IsSecretQueryParam. A URL with ambiguous
 // userinfo is masked in full. Otherwise non-secret bytes,
 // including query parameter order and escaping, are preserved. Redact
 // does not access the filesystem.
@@ -1179,17 +1185,29 @@ func isDBURLDatabaseScheme(scheme string) bool {
 	return driver != "" && driver != "file"
 }
 
+// splitDisplayQuery preserves the original separator. A placeholder can
+// supply a URL that already includes the first query parameter.
+func splitDisplayQuery(loc string, sentinels []string) (base, sep, query string) {
+	if len(sentinels) > 0 && strings.HasPrefix(loc, sentinels[0]+"&") {
+		return sentinels[0], "&", loc[len(sentinels[0])+1:]
+	}
+	if base, query, ok := strings.Cut(loc, "?"); ok {
+		return base, "?", query
+	}
+	return loc, "", ""
+}
+
 // maskSecretQueryParams masks the value of each secret-bearing query
-// parameter in loc (per IsSecretQueryParam) with "xxxxx", preserving
+// parameter in loc (per isSecretURLParam) with "xxxxx", preserving
 // non-secret bytes verbatim. A URL fragment is preserved: per URL
 // syntax an unencoded '#' always starts the fragment, so it is carved
 // off before query processing lest it be swallowed by a masked value.
 func maskSecretQueryParams(loc string, sentinels []string) string {
 	head, frag, hasFrag := strings.Cut(loc, "#")
-	base, query, hasQuery := strings.Cut(head, "?")
+	base, sep, query := splitDisplayQuery(head, sentinels)
 	masked := base
-	if hasQuery {
-		masked += "?" + replaceSecretQueryValues(query, "xxxxx", sentinels)
+	if sep != "" {
+		masked += sep + replaceSecretQueryValues(query, "xxxxx", sentinels, isHTTPBase(base, sentinels))
 	}
 	if hasFrag {
 		masked += "#" + frag
@@ -1258,7 +1276,7 @@ func redactSchemelessDSN(loc string, sentinels []string) (string, bool) {
 func mysqlDSNSpans(loc string, colon, at, dbStart int, sentinels []string) [][2]int {
 	spans := [][2]int{{colon + 1, at}}
 	if base, query, ok := strings.Cut(loc[dbStart:], "?"); ok {
-		spans = append(spans, urlSecretQueryValueSpans(query, dbStart+len(base)+1, sentinels)...)
+		spans = append(spans, urlSecretQueryValueSpans(query, dbStart+len(base)+1, sentinels, false)...)
 	}
 	return spans
 }
@@ -1420,7 +1438,8 @@ func urlDisplaySpans(loc string, sentinels []string) [][2]int {
 		}
 	}
 	if hasQuery {
-		spans = append(spans, urlSecretQueryValueSpans(query, len(beforeQuery)+1, sentinels)...)
+		httpURL := isHTTPBase(beforeQuery, sentinels)
+		spans = append(spans, urlSecretQueryValueSpans(query, len(beforeQuery)+1, sentinels, httpURL)...)
 	}
 	return spans
 }
@@ -1438,13 +1457,13 @@ func redactKeywordValueSpans(s string, offset int, sentinels []string) [][2]int 
 // its first '=', with surrounding spaces removed from the key before
 // unescaping. Empty values and values made up entirely of sentinels are
 // skipped. The offset is the position of query in the string being masked.
-func urlSecretQueryValueSpans(query string, offset int, sentinels []string) [][2]int {
+func urlSecretQueryValueSpans(query string, offset int, sentinels []string, httpURL bool) [][2]int {
 	var spans [][2]int
 	pairStart := offset
 	for _, pair := range strings.Split(query, "&") {
 		k, v, ok := strings.Cut(pair, "=")
 		if ok && v != "" && !isOnlySentinels(v, sentinels) {
-			if IsSecretQueryParam(unescapeQueryKey(k)) {
+			if isSecretURLParam(unescapeQueryKey(k), httpURL) {
 				valStart := pairStart + len(k) + 1
 				spans = append(spans, [2]int{valStart, valStart + len(v)})
 			}
@@ -1555,6 +1574,31 @@ func maskSpans(s string, spans [][2]int) string {
 	return sb.String()
 }
 
+// A leading placeholder can supply the scheme, origin or entire URL.
+// Apply HTTP query masking before expansion in all three cases.
+func hasPlaceholderPrefix(base string, sentinels []string) bool {
+	return len(sentinels) > 0 && strings.HasPrefix(base, sentinels[0])
+}
+
+func isHTTPBase(base string, sentinels []string) bool {
+	return hasHTTPScheme(base) || hasPlaceholderPrefix(base, sentinels)
+}
+
+// isSecretURLParam also recognizes signed HTTP request credentials. Scope
+// these names to HTTP so a database parameter such as key stays readable.
+func isSecretURLParam(key string, httpURL bool) bool {
+	if httpURL {
+		switch strings.ToLower(key) {
+		case "key", "api-key", "x-api-key", "subscription-key", "sig", "signature", "security-token",
+			"awsaccesskeyid", "x-amz-signature", "x-amz-credential", "x-amz-security-token", "x-amz-s3session-token",
+			"x-goog-signature", "x-goog-credential",
+			"x-oss-signature", "x-oss-credential", "x-oss-security-token":
+			return true
+		}
+	}
+	return IsSecretQueryParam(key)
+}
+
 // IsSecretQueryParam reports whether the URL query parameter key
 // conventionally carries a secret value in driver connection strings,
 // e.g. "password" (sqlserver), "sslpassword" (postgres), "_auth_pass"
@@ -1626,11 +1670,11 @@ func StripSecrets(loc string) string {
 // before query processing lest it be swallowed by a blanked value.
 func stripSecretsRaw(loc string, sentinels []string) string {
 	loc, frag, hasFrag := strings.Cut(loc, "#")
-	base, query, hasQuery := strings.Cut(loc, "?")
+	base, sep, query := splitDisplayQuery(loc, sentinels)
 	base = stripUserinfoPassword(base, sentinels)
 	stripped := base
-	if hasQuery {
-		stripped += "?" + replaceSecretQueryValues(query, "", sentinels)
+	if sep != "" {
+		stripped += sep + replaceSecretQueryValues(query, "", sentinels, isHTTPBase(base, sentinels))
 	}
 	if hasFrag {
 		stripped += "#" + frag
@@ -1667,19 +1711,19 @@ func stripUserinfoPassword(base string, sentinels []string) string {
 }
 
 // replaceSecretQueryValues sets the value of each secret-bearing
-// key=value pair (per IsSecretQueryParam) in the raw query string to
+// key=value pair (per isSecretURLParam) in the raw query string to
 // newValue, preserving pair order and the escaping of untouched pairs.
 // Values composed entirely of sentinels are kept, as are empty values.
 // StripSecrets passes newValue="" (the location stays reusable);
 // Redact passes the "xxxxx" display mask.
-func replaceSecretQueryValues(query, newValue string, sentinels []string) string {
+func replaceSecretQueryValues(query, newValue string, sentinels []string, httpURL bool) string {
 	pairs := strings.Split(query, "&")
 	for i, pair := range pairs {
 		k, v, ok := strings.Cut(pair, "=")
 		if !ok || v == "" {
 			continue
 		}
-		if !IsSecretQueryParam(unescapeQueryKey(k)) {
+		if !isSecretURLParam(unescapeQueryKey(k), httpURL) {
 			continue
 		}
 		if isOnlySentinels(v, sentinels) {
