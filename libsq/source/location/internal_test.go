@@ -671,42 +671,298 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 	}
 }
 
-// TestSwapSentinels checks that swapSentinels moves past a salt whose
-// sentinels' tails occur more than once in the swapped location, or whose
-// whole sentinels occur more than once decoded, and that the sentinels it
-// returns meet both rules.
-func TestSwapSentinels(t *testing.T) {
-	for _, loc := range []string{
-		"postgres://u:${env:P}@h/db",
-		"postgres://u:${env:P}@h/99990000000000${env:DB}",
-		"postgres://u:${env:P}@h/%39%39%39%390000000000${env:DB}",
-		"postgres://u:${env:P}@h/99990000000000${env:DB}?n=99990010000000${env:X}",
-		"postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
-		"postgres://u:${env:P}@h/é9990000000000${env:DB}",
-	} {
-		t.Run(loc, func(t *testing.T) {
-			refs, err := secret.ExtractRefs(loc)
-			require.NoError(t, err)
+// TestPlaceholders_PartialEscape checks that a placeholder after a partial
+// percent-escape, which the placeholder's value completes, keeps its text,
+// and that a secret holding a partial escape is masked or dropped like a
+// mixed literal and placeholder secret (gh2095).
+func TestPlaceholders_PartialEscape(t *testing.T) {
+	const ws = "ws.cloud.databricks.com"
 
-			swapped, sentinels, placeholders, ok := swapSentinels(loc, refs)
+	classify := func(loc string) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			t.Helper()
+			got, ok, err := ClassifyDatabricks(loc, true)
+			require.NoError(t, err)
 			require.True(t, ok)
-			require.Len(t, sentinels, len(refs))
-			require.Len(t, placeholders, len(refs))
-			decoded := decodeEscapes(swapped)
-			for i, sen := range sentinels {
-				require.True(t, occursOnce(swapped, sen[2:]), sen)
-				require.True(t, occursAtMostOnce(decoded, sen), sen)
-				require.Equal(t, "${"+refs[i].Scheme+":"+refs[i].Path+"}", placeholders[i])
-			}
+			return got
+		}
+	}
+	of := func(fn func(string) string, loc string) func(*testing.T) string {
+		return func(*testing.T) string { return fn(loc) }
+	}
+
+	testCases := []struct {
+		name string
+		got  func(t *testing.T) string
+		want string
+	}{
+		{
+			name: "short_path",
+			got:  of(Short, "postgres://u:${env:P}@h/db%2${env:X}"),
+			want: "u@h/db%2${env:X}",
+		},
+		{
+			name: "redact_path",
+			got:  of(Redact, "postgres://u:${env:P}@h/db%2${env:X}"),
+			want: "postgres://u:xxxxx@h/db%2${env:X}",
+		},
+		{
+			name: "strip_path",
+			got:  of(StripSecrets, "postgres://u:${env:P}@h/db%2${env:X}"),
+			want: "postgres://u:${env:P}@h/db%2${env:X}",
+		},
+		{
+			name: "short_query",
+			got:  of(Short, "sqlserver://u:${env:P}@h?database=db%4${env:X}"),
+			want: "u@h/db%4${env:X}",
+		},
+		{
+			name: "redact_query",
+			got:  of(Redact, "postgres://u:${env:P}@h/db?application_name=%${env:X}"),
+			want: "postgres://u:xxxxx@h/db?application_name=%${env:X}",
+		},
+		{
+			name: "redact_secret_query",
+			got:  of(Redact, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
+			want: "postgres://u:xxxxx@h/db?password=xxxxx",
+		},
+		{
+			name: "strip_secret_query",
+			got:  of(StripSecrets, "postgres://u:${env:P}@h/db?password=%4${env:X}"),
+			want: "postgres://u:${env:P}@h/db?password=",
+		},
+		{
+			name: "redact_userinfo",
+			got:  of(Redact, "postgres://u:%4${env:P}@h/db"),
+			want: "postgres://u:xxxxx@h/db",
+		},
+		{
+			name: "strip_userinfo",
+			got:  of(StripSecrets, "postgres://u:%4${env:P}@h/db"),
+			want: "postgres://u@h/db",
+		},
+		{
+			name: "classify_databricks_userinfo",
+			got:  classify("databricks://token:%4${env:X}@" + ws + "/sql/1.0/warehouses/abc"),
+			want: "databricks://token:%4${env:X}@" + ws + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			name: "classify_databricks_userinfo_bare_percent",
+			got:  classify("databricks://token:%${env:X}@" + ws + "/sql/1.0/warehouses/abc"),
+			want: "databricks://token:%${env:X}@" + ws + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			name: "classify_databricks_path",
+			got:  classify("databricks://token:${env:PAT}@" + ws + "/sql/1.0/warehouses/abc%${env:X}"),
+			want: "databricks://token:${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc%${env:X}",
+		},
+		{
+			name: "classify_databricks_query",
+			got:  classify("databricks://token:${env:PAT}@" + ws + "/sql/1.0/warehouses/abc?catalog=c%2${env:X}"),
+			want: "databricks://token:${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?catalog=c%2${env:X}",
+		},
+		{
+			// In a JDBC URL, "%" is literal, so it's escaped.
+			name: "classify_databricks_jdbc_pwd",
+			got: classify("jdbc:databricks://" + ws + ":443/default;httpPath=sql/1.0/warehouses/abc;" +
+				"AuthMech=3;UID=token;PWD=%4${env:PAT}"),
+			want: "databricks://token:%254${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?schema=default",
+		},
+		{
+			name: "classify_databricks_jdbc_pwd_bare_percent",
+			got: classify("jdbc:databricks://" + ws + ":443/default;httpPath=sql/1.0/warehouses/abc;" +
+				"AuthMech=3;UID=token;PWD=50%${env:PAT}"),
+			want: "databricks://token:50%25${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?schema=default",
+		},
+		{
+			// Escaping ")" as "%29" forms a sentinel's tail, but not a whole
+			// sentinel, so restoring succeeds.
+			name: "classify_databricks_escaped_byte_forms_tail",
+			got:  classify("databricks://token:p)900000000009999@" + ws + "/sql/1.0/warehouses/${env:WH}"),
+			want: "databricks://token:p%29900000000009999@" + ws + ":443/sql/1.0/warehouses/${env:WH}",
+		},
+		{
+			name: "redact_escaped_byte_forms_tail",
+			got:  of(Redact, "postgres://u:demo@h/é900000000009999?password=${env:P}"),
+			want: "postgres://u:xxxxx@h/%C3%A9900000000009999?password=${env:P}",
+		},
+		{
+			// Decoding the catalog and escaping "é" again forms a false copy
+			// of the warehouse sentinel, which ends with the start of the
+			// catalog sentinel. Short then falls back to formatting the
+			// location as typed.
+			name: "short_false_sentinel_falls_back",
+			got: of(Short, "databricks://token:demo@h/sql/1.0/warehouses/${env:WH}"+
+				"?catalog=%C3%A9%39%39%390000000000%4${env:CAT}"),
+			want: "h",
+		},
+		{
+			name: "short_databricks_query",
+			got:  of(Short, "databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?catalog=c%2${env:X}"),
+			want: "ws/c%2${env:X}",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, tc.got(t))
 		})
 	}
+
+	// The workspace ID's value isn't known.
+	_, _, err := ClassifyDatabricks("databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?o=%${env:W}", false)
+	require.EqualError(t, err, "databricks: invalid workspace ID")
+}
+
+// TestSentinelSwap_Restore checks that restoring swaps each sentinel back
+// for its text, leaves a dropped sentinel dropped, and fails if a sentinel
+// occurs more than once or two sentinels' matches overlap, in which case
+// withPlaceholdersPreserved formats the location as typed, without
+// placeholder preservation.
+func TestSentinelSwap_Restore(t *testing.T) {
+	const loc = "postgres://u:${env:P}@h/db${env:X}"
+	sw, ok := swapSentinels(loc, true)
+	require.True(t, ok)
+	s0, s1 := sw.sentinels[0], sw.sentinels[1]
+
+	restored, ok := sw.restore(sw.swapped)
+	require.True(t, ok)
+	require.Equal(t, loc, restored)
+
+	restored, ok = sw.restore(strings.Replace(sw.swapped, s0, "", 1))
+	require.True(t, ok, "a dropped sentinel")
+	require.Equal(t, "postgres://u:@h/db${env:X}", restored)
+
+	_, ok = sw.restore(sw.swapped + "/" + s1)
+	require.False(t, ok, "a sentinel twice")
+
+	// A false copy of s0 that ends with the start of s1.
+	_, ok = sw.restore("h/" + s0[:len(s0)-4] + s1)
+	require.False(t, ok, "overlapping matches")
+
+	// On the fallback call, sentinels is nil.
+	got := withPlaceholdersPreserved(loc, func(s string, sentinels []string) string {
+		return s + "/" + strings.Join(sentinels[min(1, len(sentinels)):], "")
+	})
+	require.Equal(t, loc+"/", got, "fallback formats loc as typed")
+}
+
+// TestSwapSentinels checks that swapSentinels moves past a salt whose
+// sentinels' tails occur more than once in the swapped location, or whose
+// whole sentinels don't occur exactly once decoded, that the sentinels it
+// returns meet both rules, and that each sentinel replaces its placeholder
+// along with any partial percent-escape before it.
+func TestSwapSentinels(t *testing.T) {
+	testCases := []struct {
+		loc   string
+		texts []string
+		pure  []bool
+	}{
+		{loc: "postgres://u:${env:P}@h/db", texts: []string{"${env:P}"}, pure: []bool{true}},
+		{
+			loc:   "postgres://u:${env:P}@h/99990000000000${env:DB}",
+			texts: []string{"${env:P}", "${env:DB}"},
+			pure:  []bool{true, true},
+		},
+		{
+			loc:   "postgres://u:${env:P}@h/%39%39%39%390000000000${env:DB}",
+			texts: []string{"${env:P}", "${env:DB}"},
+			pure:  []bool{true, true},
+		},
+		{
+			loc:   "postgres://u:${env:P}@h/99990000000000${env:DB}?n=99990010000000${env:X}",
+			texts: []string{"${env:P}", "${env:DB}", "${env:X}"},
+			pure:  []bool{true, true, true},
+		},
+		{
+			loc:   "postgres://u:${env:P}@h/é9990000000000${env:DB}",
+			texts: []string{"${env:P}", "${env:DB}"},
+			pure:  []bool{true, true},
+		},
+		{
+			loc:   "postgres://u:${env:P}@h/db?application_name=%2${env:HEX}",
+			texts: []string{"${env:P}", "%2${env:HEX}"},
+			pure:  []bool{true, false},
+		},
+		{
+			loc:   "postgres://u:%${env:P}@h/db%41%a${env:X}%%4${env:Y}",
+			texts: []string{"%${env:P}", "%a${env:X}", "%%4${env:Y}"},
+			pure:  []bool{false, false, false},
+		},
+		{
+			// A placeholder after another one, or after a complete escape,
+			// doesn't take a partial escape.
+			loc:   "postgres://u:${env:P}@h/db%${env:A}${env:B}%414${env:C}",
+			texts: []string{"${env:P}", "%${env:A}", "${env:B}", "${env:C}"},
+			pure:  []bool{true, false, true, true},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.loc, func(t *testing.T) {
+			sw, ok := swapSentinels(tc.loc, true)
+			require.True(t, ok)
+			require.Equal(t, tc.texts, sw.texts)
+			require.Len(t, sw.sentinels, len(tc.texts))
+			decoded := decodeEscapes(sw.swapped)
+			var wantPure []string
+			for i, sen := range sw.sentinels {
+				require.True(t, occursOnce(sw.swapped, sen[2:]), sen)
+				require.True(t, occursOnce(decoded, sen), sen)
+				if tc.pure[i] {
+					wantPure = append(wantPure, sen)
+				}
+			}
+			require.Equal(t, wantPure, sw.pure)
+
+			restored, ok := sw.restore(sw.swapped)
+			require.True(t, ok)
+			require.Equal(t, tc.loc, restored)
+		})
+	}
+
+	_, ok := swapSentinels("postgres://u:pw@h/db", true)
+	require.False(t, ok, "no placeholders")
+
+	// With a literal "%", a placeholder doesn't take the "%" before it.
+	sw, ok := swapSentinels("jdbc:databricks://h;PWD=%4${env:X}", false)
+	require.True(t, ok)
+	require.Equal(t, []string{"${env:X}"}, sw.texts)
+	require.Equal(t, sw.sentinels, sw.pure)
+	require.Equal(t, "jdbc:databricks://h;PWD=%4"+sw.sentinels[0], sw.swapped)
 
 	require.True(t, occursOnce("a99b", "99"))
 	require.False(t, occursOnce("999", "99"), "overlapping matches count")
 	require.False(t, occursOnce("ab", "99"))
-	require.True(t, occursAtMostOnce("ab", "99"))
-	require.True(t, occursAtMostOnce("a99b", "99"))
-	require.False(t, occursAtMostOnce("999", "99"))
+}
+
+// TestPartialEscapeStart checks the start of the run of partial
+// percent-escapes that ends a string.
+func TestPartialEscapeStart(t *testing.T) {
+	testCases := []struct {
+		s    string
+		want int
+	}{
+		{s: "", want: 0},
+		{s: "db", want: 2},
+		{s: "db%", want: 2},
+		{s: "db%4", want: 2},
+		{s: "db%a", want: 2},
+		{s: "db%g", want: 4},
+		{s: "db%41", want: 5},
+		{s: "db%414", want: 6},
+		{s: "%%4", want: 0},
+		{s: "%4%", want: 0},
+		{s: "%4%4", want: 0},
+		{s: "a%%%%", want: 1},
+		{s: "%%41", want: 4},
+		{s: "%41%", want: 3},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.s, func(t *testing.T) {
+			require.Equal(t, tc.want, partialEscapeStart(tc.s))
+		})
+	}
 }
 
 // TestRedact_SentinelCollisionDoesNotMangleQueryParam verifies that

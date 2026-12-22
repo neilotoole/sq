@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -18,6 +19,7 @@ type stmtExecWriter struct {
 
 // NewStmtExecWriter returns an output.StmtExecWriter.
 func NewStmtExecWriter(out io.Writer, pr *output.Printing) output.StmtExecWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &stmtExecWriter{
 		out: out,
 		pr:  pr,

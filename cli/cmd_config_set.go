@@ -123,6 +123,12 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if opt.Key() == OptTheme.Key() {
+		if err = validateThemeSetting(ru, OptTheme.Get(o2), ru.ErrOut); err != nil {
+			return err
+		}
+	}
+
 	o[opt.Key()] = o2[opt.Key()]
 	if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
 		return err

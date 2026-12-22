@@ -108,6 +108,8 @@ See docs and more: https://sq.io`,
 	cmd.Flags().Bool(flag.Version, false, flag.VersionUsage)
 
 	addOptionFlag(cmd.PersistentFlags(), OptMonochrome)
+	addOptionFlag(cmd.PersistentFlags(), OptTheme)
+	panicOn(cmd.RegisterFlagCompletionFunc(OptTheme.Flag().Name, completeThemeFlag))
 	addOptionFlag(cmd.PersistentFlags(), OptProgress)
 	// --reveal is the canonical disclosure flag; --no-redact is its
 	// deprecated alias. Neither is bound directly to OptSecretsReveal.

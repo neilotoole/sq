@@ -178,6 +178,9 @@ const (
 	Config      = "config"
 	ConfigUsage = "Load config from here"
 
+	ThemeMode      = "mode"
+	ThemeModeUsage = "Show the theme's dark or light mode colors"
+
 	ConfigDelete      = "delete"
 	ConfigDeleteShort = "D"
 	ConfigDeleteUsage = "Reset this option to default value"
