@@ -159,12 +159,9 @@ The renaming behavior is configurable via [`ingest.column.rename`](/docs/config#
 
 ## Column kind
 
-When ingesting a CSV file, `sq` attempts to detect the data ["kind"](/docs/detect/#column-kind)
-of each column (`int`, `float`, `text`, etc.). Thus a CSV date string such as `1989-11-09`
-becomes a date in the backing DB, a number string becomes an int or float,
-and various date & time values are parsed
-into an appropriate DB type. See the [column kind section](/docs/detect/#column-kind)
-for more on this mechanism.
+`sq` detects the [kind](/docs/detect/#column-kind) of data in each column of a CSV file, such as
+`int`, `float` or `text`. For example, a column of dates such as `1989-11-09` becomes a date column
+in the backing DB, and a column of numbers becomes an int or float column.
 
 If you plan to join on an ID, check whether `sq` preserves leading zeros.
 For example, save these five rows as `inventory.csv`.
@@ -206,7 +203,8 @@ several columns, separate them with commas. To set the option on a source you've
 sq config set --src @inventory driver.csv.text-columns ExternalID
 ```
 
-A name must match a column name exactly, after `ingest.column.rename`, and can't contain a
-comma. Naming a column that isn't in the file is an error. So set the option on the source it
-applies to, as above, rather than in the base config or as a flag on a query that reads other
-CSV sources, which have different columns.
+Each name must exactly match a column name, after any `ingest.column.rename`, and can't contain a
+comma. Naming a column that isn't in the file is an error.
+
+So set the option on the source it applies to, as above. In the base config, or as a flag on a query
+that reads several CSV sources, it would also apply to files that don't have the column.

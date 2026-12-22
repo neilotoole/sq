@@ -23,15 +23,19 @@ Move the cursor to see details on the right. The `*` marks the active source. Br
 setting unchanged.
 
 ```shell
+# Start on the active source
 $ sq explore
+
+# Open the tables and views in @sakila
 $ sq explore @sakila
+
+# Start on the actor table
 $ sq explore @sakila.actor
 ```
 
-The first command starts on the active source. The second opens the tables and views in
-`@sakila`. The third starts on `actor`. Use `.actor` for the active source's table.
-For a name containing spaces or dots, quote the table name and pass the whole address as one
-shell argument, as in `sq explore '@sales."order details"'`.
+For a table in the active source, you can leave off the handle, as in `.actor`. If a name contains
+spaces or dots, quote the table name and pass the whole address as one shell argument, as in `sq
+explore '@sales."order details"'`.
 
 ## Browse a table
 
@@ -45,17 +49,24 @@ Press `r` to query the selected table. The preview uses the same [theme](/docs/c
 as other `sq` output and fetches up to 100 rows by default. Use `--preview-rows` to change
 the limit. If the preview reaches that limit, there may be more rows in the table.
 
-To keep the film ID and title visible, open `sq explore @sakila.film`, press `r`, then press
-`2` to freeze the first two columns. Use `←` and `→` to pan one column at a time. The line below
-the rows shows the visible row range, the range of scrolling columns and how many columns
-are frozen. Press `0` to unfreeze them or `esc` to return to the table list.
+You can freeze columns so that they stay visible while you scroll. For example, to keep the film ID
+and title visible:
+
+1. Open `sq explore @sakila.film` and press `r`.
+2. Press `2` to freeze the first two columns.
+3. Use `←` and `→` to pan one column at a time.
+
+Press `0` to unfreeze the columns, or `esc` to return to the table list. The line below the rows
+shows the visible row range, the range of scrolling columns and how many columns are frozen.
 
 The preview always leaves room for at least one scrolling column. If you narrow the terminal,
 it may shorten long values or temporarily freeze fewer columns.
 
-Move the cursor to a cell and press `enter` to read the full value. Use the arrow keys or
-`pgup` and `pgdown` to scroll. Press `enter` again to return to the same cell. Press `t` to
-cycle through compact type hints (`#` for integers, `s` for text), plain names and no hints.
+To read a full value, move the cursor to its cell and press `enter`. Use the arrow keys or `pgup`
+and `pgdown` to scroll. Press `enter` again to return to the cell.
+
+Press `t` to cycle through compact type hints (`#` for integers, `s` for text), plain names and no
+hints.
 
 If the data changes while you browse, press `R` to reload the source. For a local file such
 as a CSV, this picks up changes to both columns and rows. Press `r` to preview the updated rows.
@@ -64,10 +75,12 @@ as a CSV, this picks up changes to both columns and rows. Press `r` to preview t
 
 Search and sorting apply only to the fetched rows. Neither runs another query.
 
-Press `/` and type or paste part of a value. You can start while rows are still loading.
-The search ignores case and checks both the displayed text and the full value, including
-text beyond the preview's edge. Press `enter` to keep the search, then `n` or `N` to visit
-the next or previous match. Press `esc` to clear the search.
+Press `/` and type or paste part of a value. You can start while rows are still loading. The search
+ignores case, and checks both the displayed text and the full value, including text beyond the
+preview's edge.
+
+- Press `enter` to keep the search, then `n` or `N` to visit the next or previous match.
+- Press `esc` to clear the search.
 
 Once the preview finishes loading, move to a column and press `a` to sort in ascending
 order or `d` for descending order. Press `u` to restore the original row order.
@@ -82,10 +95,14 @@ For example, `c` `r` `t` copies the row as TSV. You can copy a cell or row as so
 appears. To copy a column, wait for the preview to finish loading, then choose CSV or TSV.
 The column includes all fetched rows in the current sort order.
 
-The clipboard gets full values without headers. CSV and TSV use `NULL` for a null, `""` for
-an empty string and `"NULL"` for the text `NULL`. Binary values use base64. If a timestamp's
-UTC offset includes seconds, the inspector and clipboard show the timestamp in UTC to
-preserve the exact instant. To copy the table address, press `y`.
+The clipboard gets full values, without headers:
+
+- In CSV and TSV, a null is `NULL`, an empty string is `""` and the text `NULL` is `"NULL"`.
+- Binary values are in base64.
+- A timestamp whose UTC offset includes seconds is in UTC, to preserve the exact instant. The
+  inspector shows it in UTC too.
+
+To copy the table address, press `y`.
 
 ## Keys
 

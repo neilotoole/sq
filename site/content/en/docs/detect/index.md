@@ -35,12 +35,8 @@ of the Postgres table. `sq` uses various "detectors" to bridge that gap.
 
 ## Driver type
 
-When [adding](/docs/source/#add) a file-based source, you can use
-the `--driver` flag (e.g. `--driver=csv`)
-to explicitly specify the file's driver type. However, you can omit
-that flag, and `sq` will generally figure out the appropriate driver. This
-mechanism works fairly reliably, but you can always fall back to explicitly
-supplying the driver type.
+When you [add](/docs/source/#add) a file-based source, `sq` generally works out the driver type for
+you. If it can't, or you want to be explicit, use the `--driver` flag, such as `--driver=csv`.
 
 ```shell
 # Explicit
@@ -238,11 +234,9 @@ is typically not exposed to them.
 
 ### Kind detection
 
-When `sq` ingests untyped data, it samples multiple values from each column.
-As `sq` iterates over those values, it's able to eliminate various kinds. For
-example, if the sampled value is `1977-11-07`, the kind cannot be `int`, or `float`,
-or `bool`, etc. By a process of elimination, `sq` ends up with a column kind.
-If there's ambiguity in the sample data, the determined kind will be `text`.
+When `sq` ingests untyped data, it samples multiple values from each column, and rules out the kinds
+that don't fit. For example, if a value is `1977-11-07`, the kind can't be `int`, `float` or `bool`.
+If the sample is ambiguous, the kind is `text`.
 
 In practice, `sq` runs the sample data through a series of parsing functions. If
 a parsing function fails, that kind is eliminated. For some kinds there are
@@ -272,11 +266,13 @@ after it. A column of 23-digit integers stays numeric, so you can use `sum` on i
 A column containing `0.1234567890123456789` and `1.5` uses text on both SQLite and DuckDB.
 Sorting and comparisons on that column use text order, so `10` sorts before `2`.
 
-SQLite starts inserting rows after the [sample](/docs/config#ingestsample-size). If a later
-value requires text, earlier rows keep any formatting changes from the initial conversion,
-such as `1.50` becoming `1.5`. With other scratch databases, `sq` checks all rows before the
-first insert to avoid rounding values when changing column types. This takes an extra pass
-over the input. Large streams can use temporary disk space.
+With a SQLite scratch database, `sq` starts inserting rows after the
+[sample](/docs/config#ingestsample-size). If a later value requires text, earlier rows keep any
+formatting changes from the initial conversion, such as `1.50` becoming `1.5`.
+
+With other scratch databases, `sq` checks all rows before the first insert, to avoid rounding values
+when changing column types. This takes an extra pass over the input, and large streams can use
+temporary disk space.
 
 ### UUID detection
 

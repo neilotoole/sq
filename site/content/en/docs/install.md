@@ -19,11 +19,14 @@ Use `install.sh` in most cases other than [Windows](#windows).
 /bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
 ```
 
-`install.sh` determines what OS is in use, and installs `sq` with that system's package manager.
-Where the `sq` project publishes a package repository for it, `install.sh` adds that repository,
-so the package manager keeps `sq` up to date. Otherwise it installs the platform's own `sq`
-package, which can lag behind the latest release. On Alpine, it currently installs the release
-`.apk`. The following have been tested:
+`install.sh` detects your OS and installs `sq` with its package manager:
+
+- If the `sq` project has a package repository for your system, `install.sh` adds it, so that the
+  package manager keeps `sq` up to date.
+- Otherwise, it installs the platform's own `sq` package, which can lag behind the latest release.
+- On Alpine, it currently installs the release `.apk`.
+
+The following have been tested:
 
 | Package Manager | OS / Distribution                    | Architecture    | Installs                                          |
 | --------------- | ------------------------------------ | --------------- | ------------------------------------------------- |
@@ -161,14 +164,22 @@ shows the version each one has.
 
 ## Docker
 
-The [`ghcr.io/neilotoole/sq`](https://github.com/neilotoole/sq/pkgs/container/sq)
-image is preloaded with `sq` and a handful of related tools like `jq`. The same
-image is published to Docker Hub as
-[`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq). Both are cosign-signed
-and carry SLSA build provenance and an SPDX SBOM for each architecture. The
-default image includes `sq`, `jq`, `yq`, and `sqlite3`. Use the `:full` tag
-for the variant with Vim and database clients such as `psql`, which were part of the
-default image before `v0.58.1`. For a pinned release, append `-full` to its version tag.
+The `sq` image is published to
+[`ghcr.io/neilotoole/sq`](https://github.com/neilotoole/sq/pkgs/container/sq), and to Docker Hub as
+[`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq). It comes in two variants:
+
+| Tag                | Includes                                                             |
+| ------------------ | -------------------------------------------------------------------- |
+| `latest` (default) | `sq`, and tools such as `jq`, `yq` and `sqlite3`                     |
+| `full`             | Everything in `latest`, plus Vim and database clients such as `psql` |
+
+Before `v0.58.1`, the default image included the tools that are now only in `full`.
+
+For a particular release, use its version as the tag, such as `v0.58.1`. For the full variant,
+append `-full`, as in `v0.58.1-full`.
+
+Both variants are cosign-signed, and have SLSA build provenance and an SPDX SBOM for each
+architecture.
 
 ### Local
 
@@ -219,11 +230,8 @@ FTS5 and math functions such as `sqrt`. The resulting binary reports version `v0
 
 ## Agent Skills
 
-`sq` ships an optional [Agent Skill](https://agentskills.io/) that teaches AI
-coding assistants (Claude Code, Cursor, and others that support the format)
-how to use an installed `sq` CLI: querying with SLQ or native SQL, `@` handles,
-output formats, and more. Once `sq` is on your `PATH`, see
-[Agent Skills](/docs/agent-skills) to add the skill to your assistant.
+`sq` has an optional [Agent Skill](https://agentskills.io/) that teaches AI coding assistants, such
+as Claude Code and Cursor, how to use `sq`. Once `sq` is on your `PATH`, see [Agent Skills](/docs/agent-skills) to add it to your assistant.
 
 ## Upgrade
 
@@ -242,12 +250,11 @@ Breaking changes are marked with ☢️. If your scripts read the output of `sq 
 [inspect output changelog](/docs/inspect/changelog) too.
 
 {{< alert icon="👉" >}}
-When a new version changes the config schema, `sq` migrates `sq.yml` automatically
-on first run, and first writes a verbatim backup (e.g. `sq.v0.53.0.bak.yml`) to the
-[config dir](/docs/config#location). The backup preserves the old config exactly,
-including any inline credentials: see [config upgrades](/docs/config#upgrades).
-`sq` never removes these backup files; it's up to you to delete them when no
-longer needed.
+When a new version changes the config schema, `sq` migrates `sq.yml` automatically on first run. It
+first saves a backup, such as `sq.v0.53.0.bak.yml`, in the [config dir](/docs/config#location).
+
+The backup is an exact copy of the old config, including any inline credentials. `sq` never removes
+it, so delete it when you no longer need it. See [config upgrades](/docs/config#upgrades).
 {{< /alert >}}
 
 To upgrade, use the mechanism specific to the package manager for

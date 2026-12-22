@@ -66,10 +66,11 @@ jq: `.[].catalog` · string
 The [catalog](/docs/concepts#schema--catalog) the schema is in, which on most databases is the
 database itself. Always present.
 
-Databases differ in what they call a catalog and a schema. On MySQL, a database is a schema, and
-the catalog is always `def`. On ClickHouse, each database is both a schema and a catalog, so the
-two names are the same. On Oracle, the catalog is the database name, such as `SAKILA`, for every
-schema.
+Databases differ in what they call a catalog and a schema:
+
+- **MySQL**: a database is a schema, and the catalog is always `def`.
+- **ClickHouse**: each database is both a schema and a catalog, so the two names are the same.
+- **Oracle**: the catalog is the database name, such as `SAKILA`, for every schema.
 
 ### `owner` {#schema-owner}
 

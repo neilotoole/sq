@@ -34,11 +34,12 @@ usually a local file.
 
 The ClickHouse and Databricks drivers are in beta, and the Oracle driver is experimental.
 
-For a database server, the versions are the ones CI runs the driver's test suite against, using
-the [`sakiladb`](https://github.com/sakiladb) images. Databricks is hosted, so CI runs against a
-serverless SQL warehouse instead. Other versions may work, but aren't tested.
-A version given as a major release only, such as Postgres 18, is tested at the newest release
-in that series when its test image was built.
+For a database server, the versions are the ones that CI tests the driver against, using the
+[`sakiladb`](https://github.com/sakiladb) images. Other versions may work, but aren't tested. For a
+major version, such as Postgres 18, CI tests the newest release in that series when its test image
+was built.
+
+Databricks is hosted, so CI tests against a serverless SQL warehouse instead.
 
 For SQLite and DuckDB, the version shown is the engine that ships with the current `sq` release.
 [`sq inspect --json`](/docs/inspect) reports it as `db_version`.
@@ -60,11 +61,12 @@ Document sources are read-only: you can query them, but you can't
 
 ## Schema and catalog
 
-See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In the table below,
-_Catalog_ is what the database has at the level above schema, and _Switch catalog?_ is whether
-`--src.schema CATALOG.SCHEMA` can select a different catalog from the one the source's
-[location](/docs/concepts#location) names. For example, the location
-`mysql://sakila:p_ssW0rd@localhost/sakila` names the database `sakila`.
+See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In the table below:
+
+- _Catalog_ is what the database has at the level above schema.
+- _Switch catalog?_ is whether `--src.schema CATALOG.SCHEMA` can select a different catalog from the
+  one that the source's [location](/docs/concepts#location) names. For example, the location
+  `mysql://sakila:p_ssW0rd@localhost/sakila` names the database `sakila`.
 
 | Driver                                                                            | Default schema                                                                  | Catalog                                                                                                                       | Switch catalog? |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |
