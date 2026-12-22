@@ -35,7 +35,7 @@ tokyonight  built-in  separate
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
 the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
-diff. Press enter to use the highlighted theme, or `q` to quit without changing anything.
+diff. Press `enter` to use the highlighted theme, or `q` to quit without changing anything.
 
 ![sq config theme browse, with the github theme highlighted: the theme list on the left, and on the right the theme's details and a table, JSON, SQL and diff in its colors](sq_config_theme_browse.png)
 
