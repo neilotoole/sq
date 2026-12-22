@@ -117,6 +117,32 @@ nav.docs-links {
   margin-bottom: 3rem;
 }
 
+// Keep preview commands together. On phones, stack each command, description and link.
+.jsonschema-catalog {
+  margin-top: 1rem;
+
+  @include media-breakpoint-up(md) {
+    td:first-child {
+      white-space: nowrap;
+    }
+  }
+
+  @include media-breakpoint-down(md) {
+    thead {
+      @include visually-hidden();
+    }
+
+    td {
+      display: block;
+    }
+
+    td:not(:last-child) {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+  }
+}
+
 nav.docs-links ul li a.docs-link.changelog {
   font-weight: bold;
   margin-top: 50px;

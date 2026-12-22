@@ -40,15 +40,17 @@ type Collection struct {
 //
 // This seemed like a good idea at the time, but probably wasn't.
 type collData struct {
-	// ActiveSrc is the active source. It may be empty.
+	// ActiveSrc is the active source handle, or an empty string if none is active.
+	// The active source can be outside the selected group.
 	ActiveSrc string `yaml:"active.source" json:"active.source"`
 
-	// ActiveGroup is the active group. It is "" (empty string) or "/" by default.
+	// ActiveGroup is the active group path. Both "/" and an empty string indicate the root.
+	//
 	// The "correct" value is "/", but we also support empty string
 	// so that the zero value is useful.
 	ActiveGroup string `yaml:"active.group" json:"active.group"`
 
-	// ScratchSrc is the handle of the scratchdb source.
+	// ScratchSrc is the scratch database handle or an empty string.
 	ScratchSrc string `yaml:"scratch" json:"scratch"`
 
 	// Sources holds the collection's sources.
@@ -259,7 +261,7 @@ func (c *Collection) RenameSource(oldHandle, newHandle string) (*Source, error) 
 }
 
 func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) {
-	if err := ValidHandle(newHandle); err != nil {
+	if err := ValidNewHandle(newHandle); err != nil {
 		return nil, err
 	}
 
@@ -271,10 +273,6 @@ func (c *Collection) renameSource(oldHandle, newHandle string) (*Source, error) 
 	if newHandle == oldHandle {
 		// no-op
 		return src, nil
-	}
-
-	if IsReservedHandle(newHandle) {
-		return nil, errz.Errorf("handle reserved for system use: %s", newHandle)
 	}
 
 	if c.isExistingHandle(newHandle) {
@@ -963,7 +961,7 @@ func (c *Collection) tree(fromGroup string) (*Group, error) {
 
 // Group models the hierarchical group structure of a set.
 type Group struct { //nolint:govet // field alignment
-	// Name is the group name. For the root group, this is source.RootGroup ("/").
+	// Name is the full group path, such as "prod/eu". The root group is "/".
 	Name string `json:"name" yaml:"name"`
 
 	// Active is true if this is the active group in the set.
@@ -972,7 +970,7 @@ type Group struct { //nolint:govet // field alignment
 	// Sources are the direct members of the group.
 	Sources []*Source `json:"sources,omitempty" yaml:"sources,omitempty"`
 
-	// Groups holds any subgroups.
+	// Groups lists the immediate subgroups, each with its own sources and subgroups.
 	Groups []*Group `json:"groups,omitempty" yaml:"groups,omitempty"`
 }
 

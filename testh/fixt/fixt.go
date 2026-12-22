@@ -104,6 +104,11 @@ const (
 	BlobDBPath = "drivers/sqlite3/testdata/blob.db"
 )
 
+// UndetectablePath is the path to a plain text file that no type detector
+// recognizes, for tests that expect detection to fail. Its contents are
+// chosen to defeat the CSV and TSV detectors; see the file itself.
+const UndetectablePath = "testh/fixt/testdata/undetectable.txt"
+
 var (
 	LosAngeles = mustLoadLocation("America/Los_Angeles")
 	Denver     = mustLoadLocation("America/Denver")

@@ -1,7 +1,21 @@
-Show help for sq or a command, such as sq help config keyring.
+Show help for a command. Use --json to discover all commands or to describe
+one command and its subcommands. JSON help uses the installed command definitions
+without reading configuration or contacting a source.
 
 Usage:
-  sq help [command]
+  sq help [COMMAND...]
+
+Examples:
+  $ sq help --json
+  $ sq help inspect --json
+  $ sq help driver ls --json
+  $ sq help --jsonschema
+
+Flags:
+  -j, --json[=true|false]         Output JSON
+  -f, --format string             Specify output format (default "text")
+  -c, --compact[=true|false]      Compact instead of pretty-printed output
+      --jsonschema[=true|false]   Print the JSON Schema to stdout without running the command
 
 Global Flags:
       --config string              Load config from here
@@ -18,4 +32,5 @@ Global Flags:
       --no-progress[=true|false]   Don't show progress bar
       --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
       --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
   -v, --verbose[=true|false]       Print verbose output

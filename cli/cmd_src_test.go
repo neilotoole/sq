@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -10,6 +11,14 @@ import (
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 )
+
+func TestCmdSrcEmpty(t *testing.T) {
+	for _, tc := range []struct{ format, want string }{{"--text", ""}, {"--json", "null"}, {"--yaml", "null"}} {
+		tr := testrun.New(t.Context(), t, nil).Hush()
+		require.NoError(t, tr.Exec("src", tc.format, "-M"))
+		require.Equal(t, tc.want, strings.TrimSpace(tr.Out.String()))
+	}
+}
 
 func TestCmdSrc(t *testing.T) {
 	ctx := context.Background()

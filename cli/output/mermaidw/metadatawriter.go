@@ -14,6 +14,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/internal/mermaid"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -47,6 +48,7 @@ type metadataWriter struct {
 // is syntax-colored; in monochrome mode (files, pipes, --no-color, NO_COLOR,
 // --monochrome) the output is plain, byte-identical to the bare source.
 func NewMetadataWriter(out io.Writer, pr *output.Printing) output.MetadataWriter {
+	pr = pr.Scoped(theme.ScopeMermaid)
 	return &metadataWriter{out: out, pr: pr}
 }
 

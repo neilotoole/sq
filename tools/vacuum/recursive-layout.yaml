@@ -1,0 +1,4 @@
+# A partition can contain a subpartition of the same type. Only these paths recurse.
+circular-references:
+  - "Layout -> Partitioning -> Partitioning"
+  - "Table -> Layout -> Partitioning -> Partitioning"

@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -20,6 +21,7 @@ type keyringWriter struct {
 
 // NewKeyringWriter returns a text/table output.KeyringWriter.
 func NewKeyringWriter(out io.Writer, pr *output.Printing) output.KeyringWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	tbl := &table{out: out, pr: pr, header: pr.ShowHeader}
 	tbl.reset()
 	return &keyringWriter{tbl: tbl, out: out, pr: pr}
@@ -35,10 +37,10 @@ func (w *keyringWriter) List(refs []output.KeyringRef) error {
 		rows = append(rows, []string{r.Status, r.Path, r.Handle, r.Driver})
 	}
 	w.tbl.tblImpl.SetHeader([]string{"STATUS", "PATH", "HANDLE", "DRIVER"})
-	w.tbl.tblImpl.SetColTrans(0, w.pr.Faint.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(1, w.pr.String.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(0, w.pr.Muted.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, w.pr.Name.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(2, w.pr.Handle.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(3, w.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(3, w.pr.Muted.SprintFunc())
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
 }
 
@@ -76,7 +78,7 @@ func (w *keyringWriter) Rm(_ string) error {
 // short message instead of an empty table.
 func (w *keyringWriter) Prune(rows []output.KeyringPruneRow, _ bool) error {
 	if len(rows) == 0 {
-		_, err := fmt.Fprint(w.out, w.pr.Faint.Sprint("No orphaned entries to prune.\n"))
+		_, err := fmt.Fprint(w.out, w.pr.Muted.Sprint("No orphaned entries to prune.\n"))
 		return errz.Err(err)
 	}
 
@@ -91,7 +93,7 @@ func (w *keyringWriter) Prune(rows []output.KeyringPruneRow, _ bool) error {
 		} else {
 			status = w.pr.Success.Sprint(status)
 		}
-		tblRows = append(tblRows, []string{w.pr.String.Sprint(r.Path), w.pr.Faint.Sprint(r.Kind), status})
+		tblRows = append(tblRows, []string{w.pr.Name.Sprint(r.Path), w.pr.Muted.Sprint(r.Kind), status})
 	}
 	w.tbl.tblImpl.SetHeader([]string{"PATH", "KIND", "STATUS"})
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), tblRows)
@@ -144,7 +146,7 @@ func (w *keyringWriter) Migrate(rows []output.KeyringMigrateRow, _ bool) error {
 		default:
 			msg = "Nothing to migrate.\n"
 		}
-		_, err := fmt.Fprint(w.out, w.pr.Faint.Sprint(msg))
+		_, err := fmt.Fprint(w.out, w.pr.Muted.Sprint(msg))
 		return errz.Err(err)
 	}
 
@@ -168,11 +170,11 @@ func (w *keyringWriter) colorMigrateRow(r output.KeyringMigrateRow) (handle, sta
 	handle, status, detail = r.Handle, migrateStatusLabel(r.Status), migrateDetail(r)
 	switch r.Status {
 	case output.KeyringMigrateStatusSkip:
-		return w.pr.Faint.Sprint(handle), w.pr.Faint.Sprint(status), w.pr.Faint.Sprint(detail)
+		return w.pr.Muted.Sprint(handle), w.pr.Muted.Sprint(status), w.pr.Muted.Sprint(detail)
 	case output.KeyringMigrateStatusFailed:
 		return w.pr.Handle.Sprint(handle), w.pr.Error.Sprint(status), w.pr.Error.Sprint(detail)
 	default: // planned, migrated
-		return w.pr.Handle.Sprint(handle), w.pr.Success.Sprint(status), w.pr.Faint.Sprint(detail)
+		return w.pr.Handle.Sprint(handle), w.pr.Success.Sprint(status), w.pr.Muted.Sprint(detail)
 	}
 }
 

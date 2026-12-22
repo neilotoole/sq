@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -19,6 +20,7 @@ type sourceWriter struct {
 // NewSourceWriter returns a source writer that outputs source
 // details in text table format.
 func NewSourceWriter(out io.Writer, pr *output.Printing) output.SourceWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	tbl := &table{out: out, pr: pr, header: pr.ShowHeader}
 	w := &sourceWriter{tbl: tbl}
 	w.tbl.reset()
@@ -46,7 +48,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 			}
 
 			if coll.Active() != nil && coll.Active().Handle == src.Handle {
-				row[0] = pr.Active.Sprint(row[0]) + pr.Faint.Sprint("*")
+				row[0] = pr.Active.Sprint(row[0]) + pr.Muted.Sprint("*")
 			}
 
 			rows = append(rows, row)
@@ -54,7 +56,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 
 		w.tbl.tblImpl.SetHeaderDisable(true)
 		w.tbl.tblImpl.SetColTrans(0, pr.Handle.SprintFunc())
-		w.tbl.tblImpl.SetColTrans(1, pr.Faint.SprintFunc())
+		w.tbl.tblImpl.SetColTrans(1, pr.Muted.SprintFunc())
 		w.tbl.tblImpl.SetColTrans(2, pr.Location.SprintFunc())
 		return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
 	}
@@ -78,7 +80,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 
 		if coll.Active() != nil && coll.Active().Handle == src.Handle {
 			row[0] = pr.Active.Sprint(row[0])
-			row[1] = pr.Bool.Sprint("active")
+			row[1] = pr.Tag.Sprint("active")
 		}
 
 		rows = append(rows, row)
@@ -86,7 +88,7 @@ func (w *sourceWriter) Collection(coll *source.Collection) error {
 
 	w.tbl.tblImpl.SetHeaderDisable(!pr.ShowHeader)
 	w.tbl.tblImpl.SetColTrans(0, pr.Handle.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(2, pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(2, pr.Muted.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(3, pr.Location.SprintFunc())
 	w.tbl.tblImpl.SetHeader([]string{"HANDLE", "ACTIVE", "DRIVER", "LOCATION", "OPTIONS"})
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
@@ -147,7 +149,7 @@ func (w *sourceWriter) doSource(coll *source.Collection, src *source.Source) err
 			w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.Handle.SprintFunc())
 		}
 
-		w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Faint.SprintFunc())
+		w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Muted.SprintFunc())
 		w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Location.SprintFunc())
 		w.tbl.tblImpl.SetHeaderDisable(true)
 		return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
@@ -172,7 +174,7 @@ func (w *sourceWriter) doSource(coll *source.Collection, src *source.Source) err
 		w.tbl.tblImpl.SetColTrans(0, w.tbl.pr.Handle.SprintFunc())
 	}
 
-	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Faint.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(1, w.tbl.pr.Muted.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(2, w.tbl.pr.Location.SprintFunc())
 	w.tbl.tblImpl.SetHeaderDisable(true)
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
@@ -184,9 +186,9 @@ func (w *sourceWriter) Removed(srcs ...*source.Source) error {
 		return nil
 	}
 
-	w.tbl.pr.Faint.Fprint(w.tbl.out, "Removed ")
+	w.tbl.pr.Muted.Fprint(w.tbl.out, "Removed ")
 	w.tbl.pr.Number.Fprint(w.tbl.out, len(srcs))
-	w.tbl.pr.Faint.Fprintln(w.tbl.out, " sources")
+	w.tbl.pr.Muted.Fprintln(w.tbl.out, " sources")
 
 	for _, src := range srcs {
 		w.tbl.pr.Handle.Fprintln(w.tbl.out, src.Handle)
@@ -206,8 +208,8 @@ func renderSrcOptions(pr *output.Printing, src *source.Source) string {
 			continue
 		}
 		clr := getColorForVal(pr, val)
-		s := pr.Faint.Sprint(pr.Key.Sprintf("%s", key)) +
-			pr.Faint.Sprint("=") + pr.Faint.Sprint(clr.Sprintf("%v", val))
+		s := pr.Muted.Sprint(pr.Key.Sprintf("%s", key)) +
+			pr.Muted.Sprint("=") + pr.Muted.Sprint(clr.Sprintf("%v", val))
 		opts = append(opts, s)
 	}
 	return strings.Join(opts, " ")
@@ -284,7 +286,7 @@ func (w *sourceWriter) renderGroups(groups []*source.Group) error {
 
 		if g.Active {
 			row[0] = pr.Active.Sprint(row[0])
-			row[5] = pr.Bool.Sprint("active")
+			row[5] = pr.Tag.Sprint("active")
 		} else {
 			// Don't render value for active==false. It's just noise.
 			row[5] = ""
@@ -299,7 +301,7 @@ func (w *sourceWriter) renderGroups(groups []*source.Group) error {
 	w.tbl.tblImpl.SetColTrans(2, pr.Number.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(3, pr.Number.SprintFunc())
 	w.tbl.tblImpl.SetColTrans(4, pr.Number.SprintFunc())
-	w.tbl.tblImpl.SetColTrans(5, pr.Bool.SprintFunc())
+	w.tbl.tblImpl.SetColTrans(5, pr.Tag.SprintFunc())
 
 	return w.tbl.appendRowsAndRenderAll(context.TODO(), rows)
 }
@@ -316,16 +318,6 @@ func rowEmptyZeroes(_ *output.Printing, row []string) {
 	for i := range row {
 		if row[i] == "0" {
 			row[i] = ""
-		}
-	}
-}
-
-// rowEmptyZeroes prints "0" via pr.Faint. This seems to
-// help with visual clutter.
-func rowFaintZeroes(pr *output.Printing, row []string) { //nolint:unused
-	for i := range row {
-		if row[i] == "0" {
-			row[i] = pr.Faint.Sprint(row[i])
 		}
 	}
 }
