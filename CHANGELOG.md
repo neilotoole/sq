@@ -6,6 +6,35 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
+## [v0.58.2] - 2026-12-22
+
+This release has security fixes (🔒) and two new color themes.
+
+> [!IMPORTANT]
+> **Upgrading from `v0.57.0` or earlier?** First review the breaking changes (☢️) in
+> [`v0.58.1`](https://github.com/neilotoole/sq/releases/tag/v0.58.1). It came out shortly before
+> this release, so they're easy to miss. They affect SLQ queries, how `sq` reads files, and the
+> output of commands such as [`sq inspect`](https://sq.io/docs/inspect).
+
+### Added
+
+- **[Color themes](https://sq.io/docs/config/themes)** ([#2195]). Two built-in themes from the
+  [Rosé Pine](https://rosepinetheme.com/palette/) palette: `rose-pine-dawn` for light backgrounds,
+  and `rose-pine-dark` for dark ones. (🫡: [@drluckyspin](https://github.com/drluckyspin))
+
+### Fixed
+
+- 🔒 **Security fixes**
+  ([GHSA-96q9-cpv5-6w73](https://github.com/neilotoole/sq/security/advisories/GHSA-96q9-cpv5-6w73)):
+  - On Linux, each user now gets a private folder for temporary files. Previously users shared
+    folders in `/tmp`, so one user could interfere with another, and `sq` crashed for everyone
+    except the first user to run it, including after a `sudo` install.
+  - Output now masks signed URL credentials and API keys in HTTP source locations.
+  - When `sq db exec` fails, the log no longer includes `psql`'s output, which can contain SQL or
+    credentials. It still appears on stderr.
+  - Errors for malformed secret placeholders no longer quote text that could be part of a password.
+  - 🫡: [@iefken](https://github.com/iefken), who reported the last three.
+
 ## [v0.58.1] - 2026-12-22
 
 There's no `v0.58.0` release: its build failed partway through, so we fixed it and moved on to
@@ -2184,6 +2213,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2166]: https://github.com/neilotoole/sq/pull/2166
 [#2169]: https://github.com/neilotoole/sq/pull/2169
 [#2171]: https://github.com/neilotoole/sq/pull/2171
+[#2195]: https://github.com/neilotoole/sq/pull/2195
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
@@ -2262,4 +2292,5 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.58.2]: https://github.com/neilotoole/sq/compare/v0.58.1...v0.58.2
 [v0.58.1]: https://github.com/neilotoole/sq/compare/v0.57.0...v0.58.1
