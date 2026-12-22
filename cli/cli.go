@@ -183,9 +183,13 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 
 	rootCmd.SetArgs(args)
 	rootCmd.SetContext(ctx)
+	help := captureHelp(rootCmd, ru)
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
 	cmd, err := rootCmd.ExecuteContextC(ctx)
+	if err == nil && help.Len() > 0 {
+		err = writeTextHelp(cmd, ru, help.String())
+	}
 	if err != nil && ru.Cmd == nil {
 		// Cobra validates arguments before PreRunE. Keep the parsed flags
 		// for PrintError even when the command never reached that hook.
@@ -243,9 +247,8 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	rootCmd.DisableAutoGenTag = true
 	out := ru.Out
 	if out == nil && ru.Stdout != nil {
-		// ru.Out is set later, by preRun, but cobra writes help and completion
-		// output without running preRun. Record its write errors too, for
-		// outWriteErr.
+		// ru.Out is set later, by preRun, but Cobra writes completion
+		// output without running preRun. Record its write errors too.
 		out = newErrRecorder(ru.Stdout)
 	}
 	rootCmd.SetOut(out)

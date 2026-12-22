@@ -137,6 +137,10 @@ The base elements apply to all output:
 | `error`, `error-hilite`, `warning`, `success`           | Messages                                                      |
 | `update-available`, `enabled`, `disabled`               | Status                                                        |
 
+In `sq help` and `--help` output, `header` styles section headings and `name` styles command
+and flag names. `muted` styles example comments, shell prompts and flag types, including
+`[=true|false]`. `hint` styles flag defaults.
+
 ### Data kinds
 
 Each [data kind](https://sq.io/docs/detect#kinds) can be styled separately, as a variant of a base
