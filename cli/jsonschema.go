@@ -19,7 +19,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/internal/outputschema"
+	"github.com/neilotoole/sq/cli/schemagen"
 	"github.com/neilotoole/sq/jsonschema"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -28,7 +28,7 @@ import (
 )
 
 // Resolve names after Cobra has attached the command to its parents.
-func (s commandRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract, error) {
+func (s commandRegistry) contracts(cmd *cobra.Command) ([]schemagen.Contract, error) {
 	reg, ok := s[cmd]
 	if !ok || reg.contracts == nil {
 		return nil, errz.Errorf("no JSON Schema registered for %s", cmd.CommandPath())
@@ -64,9 +64,9 @@ func (s commandRegistry) contracts(cmd *cobra.Command) ([]outputschema.Contract,
 
 // OutputContracts returns command and global schemas in catalog path order.
 // Discovery builds the command tree without running commands or loading config.
-func OutputContracts() ([]outputschema.Contract, error) {
+func OutputContracts() ([]schemagen.Contract, error) {
 	_, schemas := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
-	var all []outputschema.Contract
+	var all []schemagen.Contract
 	for cmd, meta := range schemas {
 		if meta.contracts == nil {
 			continue
@@ -77,30 +77,30 @@ func OutputContracts() ([]outputschema.Contract, error) {
 		}
 		all = append(all, entries...)
 	}
-	slices.SortFunc(all, func(a, b outputschema.Contract) int {
+	slices.SortFunc(all, func(a, b schemagen.Contract) int {
 		return strings.Compare(a.Path(), b.Path())
 	})
 	return all, nil
 }
 
-func (s commandRegistry) lookup(cmd *cobra.Command, args []string) (outputschema.Contract, error) {
+func (s commandRegistry) lookup(cmd *cobra.Command, args []string) (schemagen.Contract, error) {
 	var mode string
 	if selectMode := s[cmd].selectMode; selectMode != nil {
 		var err error
 		if mode, err = selectMode(cmd, args); err != nil {
-			return outputschema.Contract{}, err
+			return schemagen.Contract{}, err
 		}
 	}
 	entries, err := s.contracts(cmd)
 	if err != nil {
-		return outputschema.Contract{}, err
+		return schemagen.Contract{}, err
 	}
 	for _, entry := range entries {
 		if entry.Mode == mode {
 			return entry, nil
 		}
 	}
-	return outputschema.Contract{}, errz.Errorf("no JSON Schema for %s (mode %q)", cmd.CommandPath(), mode)
+	return schemagen.Contract{}, errz.Errorf("no JSON Schema for %s (mode %q)", cmd.CommandPath(), mode)
 }
 
 const schemaPositionHint = "place --jsonschema after the full command path of a supported command"

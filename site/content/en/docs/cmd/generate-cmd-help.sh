@@ -47,6 +47,7 @@ cmds=(
   "help"
   "inspect"
   "jsonschema error"
+  "jsonschema theme"
   "ls"
   "mv"
   "ping"

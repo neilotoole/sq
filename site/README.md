@@ -283,7 +283,7 @@ checkout's current JSON Schema collection. Pass Hugo options through, for exampl
 future content. `bun run preview` also serves the localhost build.
 
 The staging script copies the inventory to `jsonschema/revisions.json` and the current command
-schemas, error schema, and catalog to `jsonschema/<REVISION>/` without changing their bytes.
+schemas, global schemas and catalog to `jsonschema/<REVISION>/` without changing their bytes.
 `make site-local` stages into the gitignored `.generated/` directory before starting Hugo.
 Restart the server after regenerating schemas. `make run` and `make run-detached` mount the
 checkout's `jsonschema/` read-only at `/jsonschema` and stage it inside the container.

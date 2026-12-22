@@ -4,7 +4,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/flag"
-	"github.com/neilotoole/sq/internal/outputschema"
+	"github.com/neilotoole/sq/cli/schemagen"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
@@ -13,14 +13,14 @@ import (
 type commandRegistry map[*cobra.Command]commandMetadata
 
 type commandMetadata struct {
-	contracts  func() []outputschema.Contract
+	contracts  func() []schemagen.Contract
 	selectMode func(*cobra.Command, []string) (string, error)
 	arguments  []helpArgument
 	modes      []modeMetadata
 	global     bool // The command retrieves a global schema instead of describing its own output.
 }
 
-func (s commandRegistry) add(cmd *cobra.Command, contracts func() []outputschema.Contract,
+func (s commandRegistry) add(cmd *cobra.Command, contracts func() []schemagen.Contract,
 	selectMode func(*cobra.Command, []string) (string, error),
 ) {
 	cmd.Flags().Bool(flag.JSONSchema, false, flag.JSONSchemaUsage)
@@ -87,6 +87,10 @@ func (s commandRegistry) commandArguments(cmd *cobra.Command) []helpArgument {
 		args = []helpArgument{{
 			Name: "target", Description: "Source handle or group.", Required: cmd.Name() == "rm", Repeated: true,
 		}}
+	case "config theme set":
+		args = []helpArgument{arg("theme", "Built-in or user theme name.", true)}
+	case "config theme show":
+		args = []helpArgument{arg("theme", "Built-in or user theme name. Defaults to the active theme.", false)}
 	case "config get", "config set":
 		args = []helpArgument{arg("option", "Configuration key.", true)}
 		if cmd.Name() == "set" {

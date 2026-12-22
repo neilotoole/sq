@@ -117,6 +117,18 @@ The validator exits with status zero if the list matches the schema. You can als
 any [validator](https://json-schema.org/tools) that supports
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 
+## Theme files
+
+When you [write a theme](/docs/config/themes#customizing-a-theme), your editor can suggest
+element names and flag invalid colors. Use [`sq jsonschema theme`](/docs/cmd/jsonschema-theme)
+to save the schema for the YAML file. To inspect the JSON that describes a resolved theme,
+ask [`sq config theme show`](/docs/cmd/config-theme-show#json-output) for its output schema.
+
+```sh
+sq jsonschema theme -M > theme.schema.json
+sq config theme show --jsonschema -M > theme-show.schema.json
+```
+
 ## Structured errors
 
 A command's schema describes a successful result on stdout. To request JSON errors

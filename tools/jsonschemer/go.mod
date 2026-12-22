@@ -3,6 +3,7 @@ module github.com/neilotoole/sq/tools/jsonschemer
 go 1.27.5
 
 require (
+	github.com/goccy/go-yaml v1.19.2
 	github.com/neilotoole/sq v0.0.0
 	github.com/pb33f/jsonschema/v6 v6.1.0
 	github.com/spf13/cobra v1.10.2
@@ -73,7 +74,6 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/goccy/go-graphviz v0.2.10 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
-	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/gohxs/readline v0.0.0-20171011095936-a780388e6e7c // indirect
 	github.com/golang-jwt/jwt/v5 v5.3.1 // indirect

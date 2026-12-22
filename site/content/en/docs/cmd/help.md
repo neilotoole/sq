@@ -45,8 +45,8 @@ sq inspect @sales.orders --jsonschema
 ```
 
 Use `sq help --jsonschema` for the {{< jsonschema "help/help" >}} of the inventory
-itself. The inventory also lists schemas shared by all commands under `jsonschema.global`,
-including the [error schema](/docs/cmd/jsonschema-error).
+itself. The inventory lists the [error schema](/docs/cmd/jsonschema-error) and the
+[theme file schema](/docs/cmd/jsonschema-theme) under `jsonschema.global`.
 
 ## Reference
 

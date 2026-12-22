@@ -62,7 +62,7 @@ func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeV
 
 	if s.DraftVersion != 2020 || s.DynamicRef != nil || s.RecursiveRef != nil ||
 		s.Not != nil || s.If != nil || s.Then != nil || s.Else != nil ||
-		s.PropertyNames != nil || len(s.PatternProperties) != 0 ||
+		len(s.PatternProperties) != 0 ||
 		len(s.Dependencies) != 0 || len(s.DependentRequired) != 0 || len(s.DependentSchemas) != 0 ||
 		s.UnevaluatedProperties != nil || s.UnevaluatedItems != nil ||
 		s.Contains != nil || len(s.PrefixItems) != 0 {
@@ -101,6 +101,15 @@ func (w *shapeWalker) walkRef(s *validator.Schema, path string, referrer *shapeV
 		}
 		if len(value) > 0 {
 			node["additionalProperties"] = value
+		}
+	}
+	if s.PropertyNames != nil {
+		names, err := w.walk(s.PropertyNames, path+propertyNamesPath)
+		if err != nil {
+			return nil, err
+		}
+		if len(names) > 0 {
+			node["propertyNames"] = names
 		}
 	}
 

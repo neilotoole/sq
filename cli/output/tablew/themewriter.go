@@ -205,9 +205,9 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 	w.tbl.reset()
 	rows := make([][]string, 0, len(elements))
 	for _, el := range elements {
-		key := el.Key
+		key := string(el.Key)
 		if el.Style != nil {
-			key = el.Style.Sprint(el.Key)
+			key = el.Style.Sprint(key)
 		}
 		from := originText(el, info)
 		if from != "" {
@@ -249,11 +249,11 @@ func originText(el output.ThemeElement, info output.ThemeInfo) string {
 	case sameKey && sameTheme:
 		return ""
 	case sameTheme:
-		return "via " + o.Key
+		return "via " + string(o.Key)
 	case sameKey:
 		return from
 	default:
-		return o.Key + " in " + from
+		return string(o.Key) + " in " + from
 	}
 }
 

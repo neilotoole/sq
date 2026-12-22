@@ -17,14 +17,15 @@ Examples:
   $ sq config get --src @sakila conn.max-open -v
 
 Flags:
-  -t, --text[=true|false]        Output text
-  -h, --header[=true|false]      Print header row (default true)
-  -H, --no-header[=true|false]   Don't print header row
-  -j, --json[=true|false]        Output JSON
-  -y, --yaml[=true|false]        Output YAML
-  -c, --compact[=true|false]     Compact instead of pretty-printed output
-      --src string               Config for source
-      --help[=true|false]        help for get
+  -t, --text[=true|false]         Output text
+  -h, --header[=true|false]       Print header row (default true)
+  -H, --no-header[=true|false]    Don't print header row
+  -j, --json[=true|false]         Output JSON
+  -y, --yaml[=true|false]         Output YAML
+  -c, --compact[=true|false]      Compact instead of pretty-printed output
+      --src string                Config for source
+      --jsonschema[=true|false]   Print the JSON Schema to stdout without running the command
+      --help[=true|false]         help for get
 
 Global Flags:
       --config string              Load config from here

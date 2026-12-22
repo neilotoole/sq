@@ -28,13 +28,15 @@ Examples:
   $ sq config theme show -v
 
 Flags:
-  -t, --text[=true|false]        Output text
-  -h, --header[=true|false]      Print header row (default true)
-  -H, --no-header[=true|false]   Don't print header row
-  -j, --json[=true|false]        Output JSON
-  -y, --yaml[=true|false]        Output YAML
-      --mode string              Show the theme's dark or light mode colors
-      --help[=true|false]        help for show
+  -t, --text[=true|false]         Output text
+  -h, --header[=true|false]       Print header row (default true)
+  -H, --no-header[=true|false]    Don't print header row
+  -j, --json[=true|false]         Output JSON
+  -y, --yaml[=true|false]         Output YAML
+  -c, --compact[=true|false]      Compact instead of pretty-printed output
+      --mode string               Show the theme's dark or light mode colors
+      --jsonschema[=true|false]   Print the JSON Schema to stdout without running the command
+      --help[=true|false]         help for show
 
 Global Flags:
       --config string              Load config from here

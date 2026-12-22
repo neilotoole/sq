@@ -20,7 +20,7 @@ import (
 
 func newDBExecCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "exec [@src] [--f SCRIPT.sql] [-c 'SQL'] [--print]",
+		Use:   "exec [@src] [-f SCRIPT.sql] [-c 'SQL'] [--print]",
 		Short: "Execute SQL script or command",
 		Long: `Execute SQL script or command using the db-native tool.
 

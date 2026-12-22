@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=./theme.schema.json
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
 # Nord colors, from nordtheme/nord. Apache License 2.0.
 title: Nord
 description: "Cool, muted arctic blues. By Arctic Ice Studio."

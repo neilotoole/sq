@@ -1,4 +1,4 @@
-package outputschema
+package schemagen
 
 import (
 	"bytes"
@@ -20,24 +20,15 @@ func (c Contract) URL(revision string) string {
 	return "https://sq.io/jsonschema/" + revision + "/" + c.Path()
 }
 
-// Schema renders a complete JSON Schema from the compiled output type.
+// Schema renders a complete JSON Schema for the selected contract.
 // The CLI and the release tool differ only in the revision they supply
 // and whether they display maintainer warnings.
 func (c Contract) Schema(revision string, warnings io.Writer) ([]byte, error) {
-	reg, err := c.definitions()
+	s, examples, err := c.generate(warnings)
 	if err != nil {
 		return nil, err
 	}
-	r := &jsonschema.Reflector{
-		Anonymous: true, ExpandedStruct: !c.Root.recursive,
-		LookupComment: fieldDescriptions(c.FieldDocs, warnings),
-	}
-	used := map[string]bool{}
-	s, err := reg.reflectOutput(r, c, used)
-	if err != nil {
-		return nil, err
-	}
-	reg.warnUnused(used, warnings)
+	s.Version = jsonschema.Version
 	s.Title, s.Description, s.ID = c.Title, c.Description, jsonschema.ID(c.URL(revision))
 	data, err := json.Marshal(s)
 	if err != nil {
@@ -55,26 +46,60 @@ func (c Contract) Schema(revision string, warnings io.Writer) ([]byte, error) {
 		}
 		doc["type"] = []string{"object", "null"}
 	}
-	// Add examples after normalization to preserve the writer's field order.
-	rootModel := c.Root
-	if rootModel.recursive {
-		rootModel.propertyExamples = nil
-	}
-	if err = rootModel.applyExamples(doc); err != nil {
+	// Apply examples after normalization so typed examples retain the writer's field order.
+	if err = examples.apply(doc, c.Path()); err != nil {
 		return nil, err
 	}
-	defs, _ := doc["$defs"].(map[string]any)
-	for _, def := range reg {
-		if obj, ok := defs[def.name].(map[string]any); ok {
-			if def.recursive {
-				def.examples = nil
-			}
-			if err = def.applyExamples(obj); err != nil {
-				return nil, err
-			}
-		}
-	}
 	return encode(orderSchema(doc))
+}
+
+func (c Contract) generate(warnings io.Writer) (*jsonschema.Schema, Examples, error) {
+	if c.Generate != nil {
+		if c.Root.typ != nil || len(c.Omit) != 0 {
+			return nil, Examples{}, errz.New("custom schema cannot specify a reflected root or omit fields")
+		}
+		s, err := c.Generate()
+		if err != nil {
+			return nil, Examples{}, errz.Wrap(err, c.Path())
+		}
+		if s == nil {
+			return nil, Examples{}, errz.Errorf("missing generated schema for %s", c.Path())
+		}
+		return s, c.Examples, nil
+	}
+	if c.Root.typ == nil {
+		return nil, Examples{}, errz.Errorf("missing root or generator for %s", c.Path())
+	}
+	reg, err := c.definitions()
+	if err != nil {
+		return nil, Examples{}, err
+	}
+	r := &jsonschema.Reflector{
+		Anonymous: true, ExpandedStruct: !c.Root.recursive,
+		LookupComment: fieldDescriptions(c.FieldDocs, warnings),
+	}
+	used := map[string]bool{}
+	s, err := reg.reflectOutput(r, c, used)
+	if err != nil {
+		return nil, Examples{}, err
+	}
+	reg.warnUnused(used, warnings)
+	examples := c.Root.examples
+	if c.Root.recursive {
+		examples.Properties = nil
+	}
+	examples.Definitions = make(map[string]Examples)
+	for _, def := range reg {
+		if !used[def.name] {
+			continue
+		}
+		e := def.examples
+		if def.recursive {
+			e.Values = nil
+		}
+		examples.Definitions[def.name] = e
+	}
+	return s, examples, nil
 }
 
 func encode(v any) ([]byte, error) {
@@ -128,11 +153,23 @@ func (reg definitionRegistry) reflectOutput(r *jsonschema.Reflector, entry Contr
 		types[name] = t
 		return name
 	}
+	// The reflector inlines named strings by default. Registered strings can
+	// share one local definition, just like registered objects and arrays.
+	stringsByName := jsonschema.Definitions{}
+	r.Mapper = func(t reflect.Type) *jsonschema.Schema {
+		def, ok := reg[t]
+		if !ok || t.Kind() != reflect.String {
+			return nil
+		}
+		stringsByName[def.name] = &jsonschema.Schema{Type: "string"}
+		return &jsonschema.Schema{Ref: "#/$defs/" + def.name}
+	}
 	root, err := entry.rootType(r)
 	if err != nil {
 		return nil, err
 	}
 	s := r.ReflectFromType(root)
+	maps.Copy(s.Definitions, stringsByName)
 	if !entry.Root.recursive {
 		if err := entry.Root.constrain(s); err != nil {
 			return nil, err

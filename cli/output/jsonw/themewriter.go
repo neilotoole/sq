@@ -26,10 +26,7 @@ func (w *themeWriter) List(themes []output.ThemeInfo, term output.ThemeTerminal)
 	if themes == nil {
 		themes = []output.ThemeInfo{}
 	}
-	return writeJSON(w.out, w.pr, struct {
-		Themes   []output.ThemeInfo   `json:"themes"`
-		Terminal output.ThemeTerminal `json:"terminal"`
-	}{Themes: themes, Terminal: term})
+	return writeJSON(w.out, w.pr, output.ThemeList{Themes: themes, Terminal: term})
 }
 
 // Show implements output.ThemeWriter.
@@ -39,9 +36,5 @@ func (w *themeWriter) Show(info output.ThemeInfo, elements []output.ThemeElement
 	if elements == nil {
 		elements = []output.ThemeElement{}
 	}
-	return writeJSON(w.out, w.pr, struct { //nolint:govet // declaration order is the JSON output order
-		output.ThemeInfo
-		Terminal output.ThemeTerminal  `json:"terminal"`
-		Elements []output.ThemeElement `json:"elements"`
-	}{ThemeInfo: info, Terminal: term, Elements: elements})
+	return writeJSON(w.out, w.pr, output.ThemeShow{ThemeInfo: info, Terminal: term, Elements: elements})
 }

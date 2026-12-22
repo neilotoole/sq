@@ -1,14 +1,22 @@
-// Package outputschema describes sq command output and errors. Both the CLI
-// and the release tooling use the same models and JSON Schema renderer.
-package outputschema
+// Package schemagen renders JSON Schemas for sq command output and global documents.
+// The CLI and the release tool use the same contracts.
+package schemagen
 
 import (
 	"reflect"
 	"strings"
+
+	"github.com/invopop/jsonschema"
 )
 
 // Contract describes a command response or a global schema in the catalog.
 type Contract struct {
+	// Generate builds a schema for a document that cannot be described by a
+	// single Go type. Supply either Generate or Root. The renderer supplies
+	// the dialect, ID, title and description for both paths.
+	Generate func() (*jsonschema.Schema, error)
+	// Examples annotates a custom schema. Reflected types carry examples on their models.
+	Examples Examples
 	// FieldDocs looks up Go comments for fields on the declaring type.
 	FieldDocs func(reflect.Type, string) string
 	// Omit lists JSON properties suppressed by the writer on a plain struct root.
