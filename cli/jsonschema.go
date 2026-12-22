@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/jsonw"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/internal/outputschema"
 	"github.com/neilotoole/sq/jsonschema"
@@ -264,7 +265,10 @@ func (s commandRegistry) write(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	out, pr := schemaOutput(cmd, cmd.OutOrStdout())
+	out, pr, err := schemaOutput(cmd, cmd.OutOrStdout())
+	if err != nil {
+		return err
+	}
 	if pr.Compact || !pr.IsMonochrome() {
 		err = writeDiscoveryJSON(out, pr, json.RawMessage(data))
 	} else {
@@ -284,9 +288,11 @@ func writeDiscoveryJSON(out io.Writer, pr *output.Printing, v any) error {
 	return errz.Err(err)
 }
 
-// schemaOutput honors explicit formatting flags without loading configuration
-// or starting the progress display.
-func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printing) {
+// schemaOutput honors explicit formatting flags, and --theme, without
+// loading configuration or starting the progress display. It returns an
+// error if --theme names a theme that can't be loaded; the writer and
+// Printing are usable regardless, with the default theme.
+func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printing, error) {
 	pr := output.NewPrinting()
 	pr.Compact = cmdFlagIsSetTrue(cmd, OptCompact.Flag().Name)
 	// Terminal detection and Windows color support require the original file.
@@ -294,11 +300,16 @@ func schemaOutput(cmd *cobra.Command, out io.Writer) (io.Writer, *output.Printin
 	if rec, ok := out.(*errRecorder); ok {
 		terminal = rec.w
 	}
-	if !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(terminal) {
-		return colorableWriter(terminal), pr
+	color := !cmdFlagIsSetTrue(cmd, OptMonochrome.Flag().Name) && termz.IsColorTerminal(terminal)
+	palette, err := discoveryTheme(cmd, terminal, color)
+	if !color {
+		pr.EnableColor(false)
+		return out, pr.Scoped(theme.ScopeJSON), err
 	}
-	pr.EnableColor(false)
-	return out, pr
+	if palette != nil {
+		pr.SetTheme(palette)
+	}
+	return colorableWriter(terminal), pr.Scoped(theme.ScopeJSON), err
 }
 
 // schemaConflicts enumerates unconditional conflicts for validation and help.
@@ -367,7 +378,9 @@ func printSchemaError(cmd *cobra.Command, out io.Writer, err error) {
 		tablew.NewErrorWriter(out, pr, stack, false).Error(err, humanizeError(err))
 		return
 	}
-	out, pr := schemaOutput(cmd, out)
+	// A --theme that can't be loaded is the error being printed, or will be
+	// reported by the command; print this one with the default theme.
+	out, pr, _ := schemaOutput(cmd, out)
 	pr.Verbose = cmdFlagIsSetTrue(cmd, OptVerbose.Flag().Name)
 	jsonw.NewErrorWriter(lg.Discard(), out, pr).Error(err, humanizeError(err))
 }

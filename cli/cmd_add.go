@@ -1068,7 +1068,7 @@ func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
 		return bytes.TrimSuffix(b, []byte("\n")), nil
 	}
 
-	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Faint.Sprint("[ENTER]"))
+	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Hint.Sprint("[ENTER]"))
 	defer fmt.Fprintln(ru.ErrOut)
 
 	// Allow cancellation while waiting for terminal input. The buffered

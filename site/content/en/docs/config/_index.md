@@ -8,6 +8,9 @@ images:
 weight: 1044
 toc: true
 url: /docs/config
+sidebar_skip: true
+docs_navigation: true
+card_list: false
 ---
 
 `sq` aims to work out of the box with sane defaults, but allows you to configure most
@@ -393,6 +396,18 @@ other options, it can be set per invocation via the matching
 See [Output modifiers: monochrome and environment variables](/docs/output#no_color-and-force_color)
 for how `--monochrome` interacts with `NO_COLOR`, `FORCE_COLOR`, and terminal
 detection.
+
+### `theme`
+
+{{< readfile file="../cmd/options/theme.help.txt" code="true" lang="text" >}}
+
+See [Themes](/docs/config/themes).
+
+### `theme.mode`
+
+{{< readfile file="../cmd/options/theme.mode.help.txt" code="true" lang="text" >}}
+
+See [Themes: dark and light mode](/docs/config/themes#dark-and-light-mode).
 
 ### `verbose`
 
