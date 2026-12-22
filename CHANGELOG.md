@@ -55,6 +55,11 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`--driver.csv.text-columns=ExternalID`](https://sq.io/docs/config#drivercsvtext-columns) to
   keep IDs such as `001` and `1` distinct. Separate column names with commas. `sq` still detects
   types for the other columns. (🫡: [@hackandtoss](https://github.com/hackandtoss))
+- **NULL text in Markdown and HTML** ([#1981]). Set
+  [`format.markdown.null`](https://sq.io/docs/config#formatmarkdownnull) or
+  [`format.html.null`](https://sq.io/docs/config#formathtmlnull) to print a NULL cell as text such
+  as `NULL`, so it differs from an empty string. The default is unchanged.
+  (🫡: [@JuanMCanchala](https://github.com/JuanMCanchala))
 - **[Color themes](https://sq.io/docs/config/themes)** ([#2129]). Preview nine built-in themes with
   [`sq config theme browse`](https://sq.io/docs/cmd/config-theme-browse) or write your own in YAML.
   Themes adapt to light and dark terminals. Use `--theme` for a single command.
@@ -2140,6 +2145,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1951]: https://github.com/neilotoole/sq/pull/1951
 [#1977]: https://github.com/neilotoole/sq/issues/1977
 [#1980]: https://github.com/neilotoole/sq/pull/1980
+[#1981]: https://github.com/neilotoole/sq/pull/1981
 [#1987]: https://github.com/neilotoole/sq/pull/1987
 [#1995]: https://github.com/neilotoole/sq/pull/1995
 [#2031]: https://github.com/neilotoole/sq/pull/2031
