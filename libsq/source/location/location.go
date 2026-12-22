@@ -1161,6 +1161,15 @@ func redactRaw(loc string, sentinels []string) string {
 			break
 		}
 		redacted = u.Redacted()
+		// ParseRequestURI reads a '#' in the path as path text, which
+		// Redacted escapes. Keep it as '#' so that the fragment is scanned
+		// below. A parsed userinfo can't contain '#', so the part before it
+		// holds any password.
+		if head, frag, ok := strings.Cut(loc, "#"); ok {
+			if u, err = url.ParseRequestURI(head); err == nil {
+				redacted = u.Redacted() + "#" + frag
+			}
+		}
 	case IsSQL(loc), strings.HasPrefix(rest, "//") && isDBURLDatabaseScheme(scheme):
 		// Redaction only needs the URL text. dburl.Parse can inspect a
 		// filesystem path while resolving the scheme or building a DSN.
@@ -1509,54 +1518,54 @@ func urlSecretQueryValueSpans(query string, offset int, sentinels []string, http
 }
 
 // secretFragmentSpans returns the value spans of secret-bearing
-// key=value pairs in a URL fragment (the text after '#'). Pairs are
-// split on '&', ';' and '?', and any '#' before '=' acts as a delimiter
-// so a later secret pair such as "#x#password=s3cret" is still found,
-// while a '#' inside a secret value ("#password=ab#cd") stays part of
-// the masked value.
+// key=value pairs in a URL fragment (the text after '#'). A key can
+// follow '&', ';', '?' or another '#', so a pair such as
+// "#x#password=s3cret" is still found. As in a query, only '&' ends a
+// secret value, so "#password=ab#cd;ef" is masked in full.
 func secretFragmentSpans(frag string, offset int, sentinels []string, httpURL bool) [][2]int {
 	var spans [][2]int
 	pos := 0
 	for pos < len(frag) {
-		end := strings.IndexAny(frag[pos:], "&;?")
-		if end < 0 {
-			end = len(frag)
-		} else {
-			end += pos
+		end := len(frag)
+		if i := strings.IndexAny(frag[pos:], "&;?"); i >= 0 {
+			end = pos + i
 		}
-		spans = append(spans, secretFragmentTokenSpans(frag[pos:end], offset+pos, sentinels, httpURL)...)
+		if i := secretFragmentValueStart(frag[pos:end], httpURL); i >= 0 {
+			valStart := pos + i
+			end = len(frag)
+			if i = strings.IndexByte(frag[valStart:], '&'); i >= 0 {
+				end = valStart + i
+			}
+			if v := frag[valStart:end]; v != "" && !isOnlySentinels(v, sentinels) {
+				spans = append(spans, [2]int{offset + valStart, offset + end})
+			}
+		}
 		pos = end + 1
 	}
 	return spans
 }
 
-// secretFragmentTokenSpans scans a single '&'/';'/'?'-delimited
-// fragment token for a secret key=value pair, advancing past any '#'
-// (or "%23" produced by url.URL.Redacted) that precedes or sits outside
-// a secret value.
-func secretFragmentTokenSpans(tok string, offset int, sentinels []string, httpURL bool) [][2]int {
-	var spans [][2]int
-	for tok != "" {
-		k, v, ok := strings.Cut(tok, "=")
-		if ok {
-			if idx, _ := nextFragmentHash(k); idx < 0 {
-				if isSecretURLParam(unescapeQueryKey(k), httpURL) {
-					if v != "" && !isOnlySentinels(v, sentinels) {
-						valStart := offset + len(k) + 1
-						spans = append(spans, [2]int{valStart, valStart + len(v)})
-					}
-					return spans
-				}
+// secretFragmentValueStart returns the index in tok at which the value
+// of a secret key=value pair starts, or -1. The key starts at the
+// beginning of tok, or after a '#' (or "%23", see nextFragmentHash).
+func secretFragmentValueStart(tok string, httpURL bool) int {
+	start := 0
+	for {
+		k, _, ok := strings.Cut(tok[start:], "=")
+		if !ok {
+			return -1
+		}
+		idx, width := nextFragmentHash(k)
+		if idx < 0 {
+			if isSecretURLParam(unescapeQueryKey(k), httpURL) {
+				return start + len(k) + 1
+			}
+			if idx, width = nextFragmentHash(tok[start:]); idx < 0 {
+				return -1
 			}
 		}
-		idx, width := nextFragmentHash(tok)
-		if idx < 0 {
-			return spans
-		}
-		offset += idx + width
-		tok = tok[idx+width:]
+		start += idx + width
 	}
-	return spans
 }
 
 // nextFragmentHash returns the byte index and width of the first '#' or

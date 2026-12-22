@@ -1743,6 +1743,12 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#x&foo=bar;token=",
 		},
 		{
+			name:       "credential value after hash containing semicolon and question mark",
+			loc:        "postgres://alice@db.example.com/sales?sslmode=require#password=ab;cd?ef#gh&foo=bar",
+			wantRedact: "postgres://alice@db.example.com/sales?sslmode=require#password=xxxxx&foo=bar",
+			wantStrip:  "postgres://alice@db.example.com/sales?sslmode=require#password=&foo=bar",
+		},
+		{
 			name:       "credential param after hash without query",
 			loc:        "postgres://alice@db.example.com/sales#x?password=s3cret",
 			wantRedact: "postgres://alice@db.example.com/sales#x?password=xxxxx",
@@ -1843,4 +1849,58 @@ func TestRedactAndStrip_FragmentSecrets(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRedactAndStrip_FragmentWithoutQuery covers the schemes parsed with
+// url.ParseRequestURI, which reads a '#' in the path as path text.
+func TestRedactAndStrip_FragmentWithoutQuery(t *testing.T) {
+	testCases := []struct {
+		loc        string
+		wantRedact string
+		wantStrip  string
+	}{
+		{
+			loc:        "https://alice:pw@example.com/data.csv#password=ab#cd",
+			wantRedact: "https://alice:xxxxx@example.com/data.csv#password=xxxxx",
+			wantStrip:  "https://alice@example.com/data.csv#password=",
+		},
+		{
+			loc:        "https://example.com/data.csv#x&sig=s3cret",
+			wantRedact: "https://example.com/data.csv#x&sig=xxxxx",
+			wantStrip:  "https://example.com/data.csv#x&sig=",
+		},
+		{
+			loc:        "rqlite://localhost:4001/mydb#auth_token=s3cret",
+			wantRedact: "rqlite://localhost:4001/mydb#auth_token=xxxxx",
+			wantStrip:  "rqlite://localhost:4001/mydb#auth_token=",
+		},
+		{
+			loc:        "databricks://example.com/path#token=s3cret",
+			wantRedact: "databricks://example.com/path#token=xxxxx",
+			wantStrip:  "databricks://example.com/path#token=",
+		},
+		{
+			loc:        "https://example.com/data.csv#top",
+			wantRedact: "https://example.com/data.csv#top",
+			wantStrip:  "https://example.com/data.csv#top",
+		},
+		{
+			loc:        "https://example.com/a%23b.csv",
+			wantRedact: "https://example.com/a%23b.csv",
+			wantStrip:  "https://example.com/a%23b.csv",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tu.Name(tc.loc), func(t *testing.T) {
+			require.Equal(t, tc.wantRedact, location.Redact(tc.loc))
+			require.Equal(t, tc.wantRedact, location.RedactLiteral(tc.loc))
+			require.Equal(t, tc.wantStrip, location.StripSecrets(tc.loc))
+		})
+	}
+
+	t.Run("hash in username", func(t *testing.T) {
+		const loc = "https://al#ice:s3cret@example.com/data.csv"
+		require.Equal(t, "https://al#ice:xxxxx@example.com/data.csv", location.Redact(loc))
+	})
 }
