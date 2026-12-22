@@ -1,0 +1,215 @@
+package cli_test
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli/buildinfo"
+	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/testh/tu"
+)
+
+func TestCmdSkill(t *testing.T) {
+	const src = "../plugins/sq/skills/sq"
+	overview := tu.ReadFileToString(t, src+"/SKILL.md")
+	for _, args := range [][]string{{"skill"}, {"skill", "overview"}, {"skill", "SKILL.md"}} {
+		tr := testrun.New(t.Context(), t, nil)
+		require.NoError(t, tr.Exec(args...))
+		require.Equal(t, overview, tr.Out.String())
+	}
+
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skills", "references/postgres.md"))
+	require.Equal(t, tu.ReadFileToString(t, src+"/references/postgres.md"), tr.Out.String())
+
+	for _, args := range [][]string{
+		{"skill", "--list"},
+		{"skills", "--list"},
+		{"skill", "ls", "SKILL.md"},
+		{"skill", "list"},
+		{"skills", "list"},
+		{"skill", "unknown"},
+		{"skill", "references/clickhouse"},
+		{"skill", "../README.md"},
+		{"skill", "SKILL.md", "SKILL.md"},
+		{"skill", "references"},
+	} {
+		tr = testrun.New(t.Context(), t, nil)
+		require.Error(t, tr.Exec(args...))
+		require.Empty(t, tr.Out.String())
+	}
+}
+
+func TestCmdSkillLs(t *testing.T) {
+	const src = "../plugins/sq/skills/sq"
+	refs, err := fs.Glob(os.DirFS(src), "references/*.md")
+	require.NoError(t, err)
+	require.NotEmpty(t, refs)
+
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "ls"))
+	topics := strings.Split(strings.TrimSuffix(tr.Out.String(), "\n"), "\n")
+	require.Len(t, topics, len(refs)+1)
+	require.Equal(t, "overview", topics[0])
+
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "ls", "-v"))
+	rows := strings.Split(strings.TrimSuffix(tr.Out.String(), "\n"), "\n")
+	require.Len(t, rows, len(refs)+2)
+	require.Equal(t, []string{"TOPIC", "FILE"}, strings.Fields(rows[0]))
+	column := strings.Index(rows[0], "FILE")
+	require.Equal(t, []string{"overview", "SKILL.md"}, strings.Fields(rows[1]))
+	require.Equal(t, column, strings.Index(rows[1], "SKILL.md"))
+
+	for i, ref := range refs {
+		topic := strings.TrimSuffix(strings.TrimPrefix(ref, "references/"), ".md")
+		require.Equal(t, topic, topics[i+1])
+		require.Equal(t, []string{topic, ref}, strings.Fields(rows[i+2]))
+		require.Equal(t, column, strings.Index(rows[i+2], ref))
+
+		tr = testrun.New(t.Context(), t, nil)
+		require.NoError(t, tr.Exec("skill", topic))
+		require.Equal(t, tu.ReadFileToString(t, src+"/"+ref), tr.Out.String(), topic)
+	}
+}
+
+func TestCmdSkill_Completion(t *testing.T) {
+	c := testComplete(t, nil, "skill", "")
+	require.Regexp(t, `(?m)^ls(\t|$)`, c.stdout)
+	require.Contains(t, c.values, "SKILL.md")
+	require.Contains(t, c.values, "overview")
+	require.Contains(t, c.values, "clickhouse")
+	require.Contains(t, c.values, "sqlite3")
+	require.Contains(t, c.values, "references/sqlite3.md")
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp, c.result)
+	require.Empty(t, testComplete(t, nil, "skill", "SKILL.md", "").values)
+	require.Empty(t, testComplete(t, nil, "skill", "clickhouse", "").values)
+	for _, cmd := range []string{"install", "status"} {
+		c = testComplete(t, nil, "skill", cmd, "--agent", "")
+		require.ElementsMatch(t, []string{"all", "agents", "codex", "cursor", "claude-code"}, c.values)
+	}
+}
+
+func skillWorkspace(t *testing.T) string {
+	t.Helper()
+	home := tu.TempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Chdir(tu.TempDir(t))
+	return home
+}
+
+func TestCmdSkillInstall(t *testing.T) {
+	src := tu.MustAbsFilepath("../plugins/sq/skills/sq")
+	home := skillWorkspace(t)
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "status"))
+	require.Equal(t, 2, strings.Count(tr.Out.String(), "not installed"))
+	require.NoDirExists(t, ".agents")
+	require.NoDirExists(t, ".claude")
+
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install"))
+	for _, dir := range []string{".agents/skills/sq", ".claude/skills/sq"} {
+		require.NoDirExists(t, filepath.Join(home, dir))
+		require.Contains(t, tu.ReadFileToString(t, dir+"/.sq-skill.json"), buildinfo.Version)
+		require.NoError(t, fs.WalkDir(os.DirFS(src), ".", func(name string, d fs.DirEntry, err error) error {
+			require.NoError(t, err)
+			if !d.IsDir() {
+				require.Equal(t, tu.ReadFileToString(t, filepath.Join(src, name)),
+					tu.ReadFileToString(t, filepath.Join(dir, name)))
+			}
+			return nil
+		}))
+	}
+	require.NoFileExists(t, "skills-lock.json")
+	marker := ".agents/skills/sq/.sq-skill.json"
+	initial := tu.MustStat(t, marker)
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install"))
+	require.True(t, os.SameFile(initial, tu.MustStat(t, marker)))
+
+	// A previous sq release may have shipped the same files.
+	data := strings.Replace(tu.ReadFileToString(t, marker), buildinfo.Version, "v0.1.0", 1)
+	require.NoError(t, os.WriteFile(marker, []byte(data), 0o644))
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "status"))
+	require.Contains(t, tr.Out.String(), "different build (sq v0.1.0)")
+	require.Contains(t, tr.Out.String(), "current (sq "+buildinfo.Version+")")
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install", "-a", "codex"))
+	require.Contains(t, tu.ReadFileToString(t, marker), buildinfo.Version)
+}
+
+func TestCmdSkillInstall_Global(t *testing.T) {
+	home := skillWorkspace(t)
+	for _, envar := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+		dir := filepath.Join(home, envar)
+		t.Setenv(envar, dir)
+		cache := filepath.Join(dir, "plugins/cache/sq-io/sq/1.2.8/skills/sq")
+		require.NoError(t, os.MkdirAll(cache, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(cache, "SKILL.md"), nil, 0o644))
+	}
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install", "--global", "--agent", "claude-code"))
+	require.Contains(t, tr.ErrOut.String(), "sq@sq-io")
+	require.FileExists(t, filepath.Join(home, "CLAUDE_CONFIG_DIR/skills/sq/SKILL.md"))
+	require.NoDirExists(t, filepath.Join(home, ".agents"))
+
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install", "-g", "-a", "codex"))
+	require.Contains(t, tr.ErrOut.String(), "sq@sq-io")
+	require.FileExists(t, filepath.Join(home, ".agents/skills/sq/SKILL.md"))
+	require.NoFileExists(t, filepath.Join(home, ".agents/.skill-lock.json"))
+	require.NoDirExists(t, ".agents")
+	require.NoDirExists(t, ".claude")
+}
+
+func TestCmdSkillInstall_Conflicts(t *testing.T) {
+	skillWorkspace(t)
+	tr := testrun.New(t.Context(), t, nil)
+	require.ErrorContains(t, tr.Exec("skill", "install", "--agent", "unknown"), "unknown agent")
+	require.NoDirExists(t, ".agents")
+
+	const dir = ".claude/skills/sq"
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(dir+"/SKILL.md", []byte("mine"), 0o644))
+	tr = testrun.New(t.Context(), t, nil)
+	require.ErrorContains(t, tr.Exec("skill", "install"), "not managed")
+	require.Equal(t, "mine", tu.ReadFileToString(t, dir+"/SKILL.md"))
+	require.NoDirExists(t, ".agents")
+
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install", "--agent", "cursor"))
+	const ref = ".agents/skills/sq/references/csv.md"
+	require.NoError(t, os.WriteFile(ref, []byte("edited"), 0o644))
+	tr = testrun.New(t.Context(), t, nil)
+	require.ErrorContains(t, tr.Exec("skill", "install", "-a", "agents"), "modified")
+	require.Equal(t, "edited", tu.ReadFileToString(t, ref))
+}
+
+func TestCmdSkillInstall_Symlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Creating symlinks requires privileges on Windows")
+	}
+	home := skillWorkspace(t)
+	require.NoError(t, os.Symlink(home, ".agents"))
+	tr := testrun.New(t.Context(), t, nil)
+	require.Error(t, tr.Exec("skill", "install", "--agent", "codex"))
+	require.NoDirExists(t, filepath.Join(home, "skills"))
+
+	require.NoError(t, os.MkdirAll(".claude/skills", 0o755))
+	require.NoError(t, os.Symlink(home, ".claude/skills/sq"))
+	tr = testrun.New(t.Context(), t, nil)
+	require.ErrorContains(t, tr.Exec("skill", "install", "--agent", "claude-code"), "not managed")
+	require.NoFileExists(t, filepath.Join(home, "SKILL.md"))
+}

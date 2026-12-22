@@ -330,6 +330,11 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	schemaCmd := addCmd(ru, rootCmd, newJSONSchemaCmd())
 	addCmd(ru, schemaCmd, newJSONSchemaErrorCmd(registry))
 
+	skillCmd := addCmd(ru, rootCmd, newSkillCmd())
+	addCmd(ru, skillCmd, newSkillLsCmd())
+	addCmd(ru, skillCmd, newSkillInstallCmd())
+	addCmd(ru, skillCmd, newSkillStatusCmd())
+
 	// addCmd(ru, rootCmd, newCompletionCmd())
 	addCmd(ru, rootCmd, newVersionCmd(registry))
 	addCmd(ru, rootCmd, newManCmd())

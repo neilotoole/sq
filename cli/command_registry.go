@@ -70,6 +70,8 @@ func (s commandRegistry) commandArguments(cmd *cobra.Command) []helpArgument {
 		}}
 	case "sql":
 		args = []helpArgument{arg("query", "SQL query or statement.", true)}
+	case "skill":
+		args = []helpArgument{arg("file", "Topic or file path from 'sq skill ls -v' (default overview).", false)}
 	case "add":
 		args = []helpArgument{arg("location", "Source location.", true)}
 	case "src", "cache clear", "cache enable", "cache disable", "config edit",

@@ -21,9 +21,6 @@ external and not listed.
 Usage:
   sq config keyring ls
 
-Aliases:
-  ls, list
-
 Flags:
   -t, --text[=true|false]        Output text
   -j, --json[=true|false]        Output JSON
