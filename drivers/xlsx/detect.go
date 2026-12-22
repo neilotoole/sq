@@ -148,7 +148,9 @@ func detectHeaderRow(sheet *xSheet) (hasHeader bool, err error) {
 // for the columns of sheet. It also returns munge funcs for ingesting
 // each column's data (the munge func may be nil for any column), and the
 // detectors, which hold the samples, for use with kind.NewWidener.
-func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
+func detectSheetColumnKinds(ctx context.Context, sheet *xSheet, rangeStart int, rest rowIter,
+	decimals kind.DecimalRange,
+) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
 	rows := sheet.sampleRows
 
 	if rangeStart > len(rows) {
@@ -164,7 +166,7 @@ func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.
 		}
 
 		for j := len(detectors); j < len(rows[i]); j++ {
-			detectors = append(detectors, kind.NewDetector())
+			detectors = append(detectors, kind.NewDetectorWithDecimal(decimals))
 		}
 
 		for j := range rows[i] {
@@ -173,6 +175,26 @@ func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.
 		}
 	}
 
+	// Keep the sample's width, just as rowToRecord does on insertion.
+	if rest != nil {
+		for rest.Next() {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, nil, errz.Err(err)
+			}
+			cells, err := rest.Columns()
+			if err != nil {
+				return nil, nil, nil, errw(err)
+			}
+			for j, cell := range cells[:min(len(cells), len(detectors))] {
+				if cell != "" {
+					detectors[j].Sample(cell)
+				}
+			}
+		}
+		if err := rest.Error(); err != nil {
+			return nil, nil, nil, errw(err)
+		}
+	}
 	kinds := make([]kind.Kind, len(detectors))
 	mungeFns := make([]kind.MungeFunc, len(detectors))
 	var err error

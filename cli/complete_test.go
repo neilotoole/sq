@@ -1076,7 +1076,9 @@ func TestCompletionCmd_leadingFlags(t *testing.T) {
 	}
 }
 
-// TestCompleteOptValue_csvDelim checks delimiter aliases and prefix matching.
+// TestCompleteOptValue_csvDelim checks that "sq config set" completes the
+// delimiter aliases of driver.csv.delim, in order, with prefix matching, globally
+// and with --src for a CSV or TSV source.
 func TestCompleteOptValue_csvDelim(t *testing.T) {
 	t.Parallel()
 
@@ -1088,6 +1090,41 @@ func TestCompleteOptValue_csvDelim(t *testing.T) {
 	prefix := testComplete(t, tr, "config", "set", "driver.csv.delim", "pe")
 	require.Equal(t, []string{"period"}, prefix.values)
 	require.Equal(t, full.result, prefix.result)
+
+	// An unmatched prefix completes nothing.
+	none := testComplete(t, tr, "config", "set", "driver.csv.delim", "zz")
+	require.Empty(t, none.values)
+	require.Equal(t, full.result, none.result)
+
+	// With --src, a source of another driver gets no values: sq config set
+	// rejects the option for it (#2103).
+	xtr := testrun.New(context.Background(), t, nil).Add(source.Source{
+		Handle:   "@xlsx",
+		Type:     drivertype.XLSX,
+		Location: proj.Abs(sakila.PathXLSX),
+	})
+	got := testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "driver.csv.delim", "")
+	require.Empty(t, got.values)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+
+	// Nor does a base-only option, such as format, which sq config set also
+	// rejects with --src. Without --src, its values are offered.
+	got = testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "format", "")
+	require.Empty(t, got.values)
+	got = testComplete(t, xtr, "config", "set", "format", "")
+	require.NotEmpty(t, got.values)
+
+	// With --src, the values are the same for a CSV or TSV source.
+	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.TSV} {
+		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
+			Handle:   "@data",
+			Type:     typ,
+			Location: proj.Abs(sakila.PathCSVActor),
+		})
+		got := testComplete(t, tr, "config", "set", "--"+flag.ConfigSrc, "@data", "driver.csv.delim", "")
+		require.Equal(t, full.values, got.values, typ)
+		require.Equal(t, full.result, got.result, typ)
+	}
 }
 
 // TestCompleteOptValue_tinyint1As checks that "sq config set" completes the

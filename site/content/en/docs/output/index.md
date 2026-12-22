@@ -40,7 +40,7 @@ Available formats:
 
 Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
 (e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
-Use `sq help COMMAND` to see which formats it supports.
+Use `sq help COMMAND flags` to see all supported formats, for example `sq help sql flags`.
 
 ## Modifiers
 
@@ -192,6 +192,11 @@ validate a result or browse the [schema catalog](/docs/jsonschema#schema-catalog
 `jsonl` (`-J`) outputs JSON Lines. This is LF-delimited JSON objects.
 
 ![sq query --jsonl](sq_query_jsonl.png)
+
+JSON has no literal for `NaN` or infinity, so `json`, `jsona` and `jsonl` write a
+floating-point `NaN`, `+Inf` or `-Inf` value as `null`, as JavaScript's `JSON.stringify`
+does. The output always parses as strict JSON. A text value such as `"NaN"` is written
+unchanged.
 
 <a id="tsv" />
 

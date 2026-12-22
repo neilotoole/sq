@@ -145,10 +145,12 @@ installers can write lock files under your home even with an explicit destinatio
 After `make build`, run `dist/sq help inspect -jM` to see the available modes, then
 `dist/sq inspect .actor --jsonschema` to preview the table schema. The preview uses the
 types and comments compiled into the binary. Run `dist/sq jsonschema error` to see the
-schema for structured errors. Both work offline.
+schema for structured errors or `dist/sq jsonschema theme` for the theme file schema.
+All three work offline.
 
 Run `make jsonschemer` to build the standalone tool at `dist/jsonschemer`.
-Run `make jsonschema` after changes to command output, structured errors or their Go comments.
+Run `make jsonschema` after changes to command output, structured errors, their Go comments or
+the theme element registry.
 This also runs as part of `make gen`. Check the result with `make jsonschema-check`.
 Use `make jsonschema-lint` for schema lint and `make jsonschema-test` for both validators.
 Use `make jsonschemer-test` and `make jsonschemer-lint` for the separate tool module.

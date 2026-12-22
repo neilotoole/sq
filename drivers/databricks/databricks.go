@@ -110,6 +110,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9},
 		Type:           Type,
 		Placeholders:   placeholders,
 		Enquote:        stringz.BacktickQuote,

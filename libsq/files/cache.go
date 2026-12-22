@@ -444,9 +444,10 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     and #2078), and the TSV delimiter fix of PR #2104 (a null
 //     driver.csv.delim reads as tab, not comma), which merged before v3
 //     was released.
+//   - v4 stores numbers that would lose digits as text (#1517).
 const (
-	cacheDBName        = "cache.v3.sqlite.db"
-	cacheChecksumsName = "checksums.v3.txt"
+	cacheDBName        = "cache.v4.sqlite.db"
+	cacheChecksumsName = "checksums.v4.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned
@@ -1085,6 +1086,14 @@ const defaultSweepTimeout = 500 * time.Millisecond
 // also be able to detect orphaned src cache dirs and delete those.
 func (fs *Files) doCacheSweep() {
 	log := fs.log.With(lga.Dir, fs.cacheDir)
+
+	// Until sq first writes to the cache, the cache dir doesn't exist, and
+	// there's nothing to sweep. Any other problem with the dir is left to the
+	// sweep, which logs it. See #2136.
+	if _, err := os.Stat(fs.cacheDir); errors.Is(err, os.ErrNotExist) {
+		log.Debug("Sweep cache dir: skipped, dir doesn't exist")
+		return
+	}
 
 	// The ctx carries fs's logger, so that a lock failure logs its details,
 	// such as the attempts made (see #2126). It's fs.log rather than log, as

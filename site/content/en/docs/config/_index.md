@@ -172,6 +172,11 @@ additional help for the options.
 
 ![sq config edit v](sq_config_edit_v.png)
 
+When you edit a source, `sq` rejects an option that doesn't apply to it, such as a
+base-only option or another driver's, and leaves the config unchanged. An option already
+saved on the source that doesn't apply to it, for example by an earlier `sq` version, is
+shown under a comment, and is kept unless you delete its line.
+
 ## Upgrades
 
 When a new `sq` version changes the config schema, `sq` migrates `sq.yml`

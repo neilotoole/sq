@@ -148,9 +148,27 @@ func quoteScalar(n *ast.StringNode, forceQuote bool) {
 	// goccy can leave controls in plain or block scalars. CR must also
 	// be escaped to keep YAML's line-break normalization from changing it.
 	// A single LF needs quotes because an empty clipped block decodes as empty.
-	if prequoted || forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) {
+	if prequoted || forceQuote || n.Value == "\n" || strings.ContainsFunc(n.Value, needsYAMLEscape) ||
+		isLiteralUnsafe(n.Value) {
 		n.Token.Type = token.DoubleQuoteType
 	}
+}
+
+// isLiteralUnsafe returns true if s is a multiline string that goccy's literal
+// style doesn't preserve.
+func isLiteralUnsafe(s string) bool {
+	if !strings.ContainsRune(s, '\n') {
+		return false
+	}
+	// YAML detects a literal block's indentation from its first non-empty line.
+	// If that line starts with a space, the block needs an explicit indentation
+	// indicator, which goccy doesn't write.
+	if strings.HasPrefix(strings.TrimLeft(s, "\n"), " ") {
+		return true
+	}
+	// goccy can trim the spaces from a final line that has only spaces.
+	s = strings.TrimRight(s, "\n")
+	return strings.HasSuffix(strings.TrimRight(s, " "), "\n")
 }
 
 // explicitKey moves the delimiter that goccy appends onto its own line.

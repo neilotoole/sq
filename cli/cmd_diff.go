@@ -176,7 +176,7 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
   $ sq diff @prod/sakila @staging/sakila --schema
 
   # Compare schema table structure, and row counts.
-  $ sq diff @prod/sakila @staging/sakila --SN
+  $ sq diff @prod/sakila @staging/sakila -SN
 
   # Compare everything, including table data. Caution: can be slow.
   $ sq diff @prod/sakila @staging/sakila --all
@@ -214,10 +214,7 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 		cmd.MarkFlagsMutuallyExclusive(flag.DiffAll, nonAllFlags[i])
 	}
 
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptDiffDataFormat.Flag().Name,
-		completeStrings(stringz.Strings(diffFormats)...),
-	))
+	setFlagSupportedValues(cmd, OptDiffDataFormat.Flag().Name, stringz.Strings(diffFormats)...)
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	return cmd

@@ -1,4 +1,4 @@
-package outputschema
+package schemagen
 
 import (
 	"bytes"
@@ -49,7 +49,7 @@ func TestFieldDescriptions(t *testing.T) {
 	require.Equal(t, "row_count is the number of rows.", lookup(typ, "RowCount"))
 	require.Empty(t, warnings.String())
 	require.Empty(t, lookup(typ, "Comment"))
-	require.Contains(t, warnings.String(), "outputschema.sample.Comment")
+	require.Contains(t, warnings.String(), "schemagen.sample.Comment")
 }
 
 // Removing a root property keeps shared and nested definitions alive.
@@ -113,4 +113,42 @@ func TestProjection(t *testing.T) {
 	c.Root = RootOf[embedded]()
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "embedded field")
+}
+
+func TestGeneratedContract(t *testing.T) {
+	c := Contract{
+		Global: "custom", Title: "Custom", Description: "Example schema.",
+		Generate: func() (*jsonschema.Schema, error) {
+			p := jsonschema.NewProperties()
+			p.Set("label", &jsonschema.Schema{Ref: "#/$defs/Label"})
+			return &jsonschema.Schema{
+				Type: "object", Properties: p,
+				Definitions: jsonschema.Definitions{"Label": {Type: "string"}},
+			}, nil
+		},
+		Examples: Examples{
+			Values:      []any{map[string]any{"label": "One"}},
+			Properties:  PropertyExamples{"label": {"Two"}},
+			Definitions: map[string]Examples{"Label": {Values: []any{"Three"}}},
+		},
+	}
+	data, err := c.Schema("dev", io.Discard)
+	require.NoError(t, err)
+	var got jsonschema.Schema
+	require.NoError(t, json.Unmarshal(data, &got))
+	require.Equal(t, "https://sq.io/jsonschema/dev/custom.schema.json", string(got.ID))
+	require.Equal(t, jsonschema.Version, got.Version)
+	require.Equal(t, c.Title, got.Title)
+	require.Equal(t, c.Examples.Values, got.Examples)
+	prop, ok := got.Properties.Get("label")
+	require.True(t, ok)
+	require.Equal(t, []any{"Two"}, prop.Examples)
+	require.Equal(t, []any{"Three"}, got.Definitions["Label"].Examples)
+
+	c.Examples.Definitions["typo"] = Examples{}
+	_, err = c.Schema("dev", io.Discard)
+	require.ErrorContains(t, err, "unknown example definition")
+	c.Root = RootOf[string]()
+	_, err = c.Schema("dev", io.Discard)
+	require.ErrorContains(t, err, "reflected root")
 }

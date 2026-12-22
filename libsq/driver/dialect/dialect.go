@@ -81,8 +81,17 @@ type Dialect struct {
 	// is read as is, with a plain read. See [StableRead].
 	StableRead StableRead
 
+	// IngestDecimal is the exact range of the Decimal type created for
+	// document ingest. Leave it zero to require a float64 round trip.
+	IngestDecimal kind.DecimalRange `json:"-"`
+
 	// MaxBatchValues is the maximum number of values in a batch insert.
 	MaxBatchValues int
+
+	// CanWidenIngest is true when the driver can change column kinds
+	// without rounding or reformatting earlier values. Other drivers
+	// need the final kinds before creating the scratch table.
+	CanWidenIngest bool `json:"-"`
 
 	// SingleWriter indicates that a database of this dialect permits only one
 	// write transaction at a time, so writers must be serialized. It governs

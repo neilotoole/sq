@@ -43,7 +43,7 @@ Read more in [Concepts](/docs/concepts).
 
 1. [Install](/docs/install) `sq`.
 1. (Optional) If you use an AI coding assistant, add the [Agent skill](/docs/agent-skills)
-   so it can steer queries and flags toward sq.io and `--help`.
+   so it can look up query syntax on sq.io and flags with `sq help COMMAND flags`.
 1. [Add](/docs/cmd/add/) a data source. We'll download and use a sample SQLite database file.
 
    ```shell
@@ -92,85 +92,10 @@ Next, read the [tutorial](/docs/tutorial).
 
 ## Commands
 
-Use `sq help` to list the available commands, or consult the [reference](/docs/cmd/)
-for each command.
+Use [`sq help`](/docs/cmd/help) to find a command or see a few examples.
+The [command reference](/docs/cmd/) covers each command in detail.
 
-```text
-Available Commands:
-  add         Add data source
-  src         Get or set active data source
-  group       Get or set active group
-  ls          List sources and groups
-  mv          Move/rename sources and groups
-  rm          Remove data source or group
-  inspect     Inspect data source schema and stats
-  ping        Ping data sources
-  sql         Execute DB-native SQL query or statement
-  tbl         Useful table actions (copy, truncate, drop)
-  db          Useful database actions
-  diff        BETA: Compare sources, or tables
-  driver      Manage drivers
-  config      Manage config
-  cache       Manage cache
-  version     Show version info
-  completion  Generate the autocompletion script for the specified shell
-  help        Show help
-
-Flags:
-  -f, --format string                  Specify output format (default "text")
-      --format.decimal string          Render decimal as string or number (JSON, YAML) (default "string")
-  -t, --text                           Output text
-  -h, --header                         Print header row (default true)
-  -H, --no-header                      Don't print header row
-      --help                           Show help
-  -j, --json                           Output JSON
-  -A, --jsona                          Output LF-delimited JSON arrays
-  -J, --jsonl                          Output LF-delimited JSON objects
-  -C, --csv                            Output CSV
-      --tsv                            Output TSV
-      --html                           Output HTML table
-      --markdown                       Output Markdown
-  -r, --raw                            Output each record field in raw format without any encoding or delimiter
-  -x, --xlsx                           Output Excel XLSX
-      --xml                            Output XML
-  -y, --yaml                           Output YAML
-  -c, --compact                        Compact instead of pretty-printed output
-      --format.html.embed-assets       Embed assets (Mermaid.js) in HTML output for offline use
-      --format.datetime string         Timestamp format: constant such as RFC3339 or a strftime format (default "RFC3339")
-      --format.datetime.number         Render numeric datetime value as number instead of string (default true)
-      --format.date string             Date format: constant such as DateOnly or a strftime format (default "DateOnly")
-      --format.date.number             Render numeric date value as number instead of string (default true)
-      --format.time string             Time format: constant such as TimeOnly or a strftime format (default "TimeOnly")
-      --format.time.number             Render numeric time value as number instead of string (default true)
-      --format.excel.datetime string   Timestamp format string for Excel datetime values (default "yyyy-mm-dd hh:mm")
-      --format.excel.date string       Date format string for Excel date-only values (default "yyyy-mm-dd")
-      --format.excel.time string       Time format string for Excel time-only values (default "hh:mm:ss")
-  -o, --output string                  Write output to <file> instead of stdout
-      --insert string                  Insert query results into @HANDLE.TABLE; if not existing, TABLE will be created
-      --src string                     Override active source for this query
-      --src.schema string              Override active schema (and/or catalog) for this query
-      --ingest.driver string           Explicitly specify driver to use for ingesting data
-      --ingest.header                  Ingest data has a header row
-      --no-cache                       Don't cache ingest data
-      --driver.csv.delim string        Delimiter for ingest CSV data (default "comma")
-      --driver.csv.empty-as-null       Treat ingest empty CSV fields as NULL (default true)
-      --render-sql                     Render the SLQ to SQL without executing it
-      --version                        Print version info
-  -M, --monochrome                     Don't print color output
-      --no-progress                    Don't show progress bar
-      --reveal                         Show secret values in output (don't redact passwords; print keyring values)
-      --no-redact                      Don't redact passwords in output (deprecated, use --reveal)
-      --expand                         Resolve ${scheme:path} placeholders to their underlying values
-  -v, --verbose                        Print verbose output
-      --debug.pprof string             pprof profiling mode (default "off")
-      --config string                  Load config from here
-      --log                            Enable logging
-      --log.file string                Log file path (default "$HOME/Library/Logs/sq/sq.log")
-      --log.level string               Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
-      --log.format string              Log output format (text or json) (default "text")
-      --error.format string            Error output format (default "text")
-  -E, --error.stack                    Print error stack trace to stderr
-```
+{{< readfile file="cmd/sq-overview.help.txt" code="true" lang="text" >}}
 
 ## Issues
 
