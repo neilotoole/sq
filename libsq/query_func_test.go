@@ -93,11 +93,11 @@ func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 	require.EqualValues(t, 1, sink.Recs[0][0])
 }
 
-func TestQueryFuncClassInvalidFilters(t *testing.T) {
+func TestQueryFuncClassValidation(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.CSVActor)
 	// Register SQL dialects but leave out the CSV driver. Any attempt to
-	// read the input before reporting the repeated filter will fail.
+	// read the input before reporting a planning error will fail.
 	reg := driver.NewRegistry(th.Log())
 	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
 		reg.AddProvider(typ, th.Registry().ProviderFor(typ))
@@ -122,6 +122,10 @@ func TestQueryFuncClassInvalidFilters(t *testing.T) {
 	}
 	_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | _abs(.actor_id) | having(.actor_id > 1)")
 	require.ErrorContains(t, err, "expected preceding segment to have child of type {*ast.GroupByNode}")
+
+	_, err = libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+
+		".data | .[0:3] | join(.data:other, .actor_id) | _abs(.actor_id)")
+	require.ErrorContains(t, err, "column {.actor_id} doesn't name its table")
 
 	// A range puts the filters in separate SELECTs.
 	qc.Grips = th.Grips()

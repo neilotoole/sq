@@ -132,9 +132,9 @@ func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
 		return nil
 	}
 	// Opening a document source can consume the entire input. Reject
-	// repeated filters that must share a SELECT before doing so.
+	// invalid plans before doing so.
 	fns := ast.FindNodes[*ast.FuncNode](a)
-	if err := p.checkInitialWhereClauses(a, fns); err != nil {
+	if err := p.checkInitialPlan(a, fns); err != nil {
 		return err
 	}
 	drvr, err := p.queryDriver(ctx, a)
@@ -148,16 +148,12 @@ func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
 	return nil
 }
 
-// checkInitialWhereClauses rejects repeated filters only if no registered
-// dialect can place them in separate SELECTs. A proprietary aggregate can
-// put a filter in an outer query where a scalar would leave it in the same
-// SELECT. Only try other classifications if the initial plan would fail.
-func (p *pipeline) checkInitialWhereClauses(a *ast.AST, fns []*ast.FuncNode) error {
-	clauses, err := ast.NewInspector(a).FindWhereClauses()
-	if err != nil || len(clauses) < 2 {
-		return err
-	}
-	initial := checkPlannedFilters(a)
+// checkInitialPlan rejects a plan before opening a source only if no
+// registered dialect can make it valid. For example, a native aggregate
+// can put two filters in separate SELECTs where a scalar would leave
+// them in the same SELECT. Try other classifications only on failure.
+func (p *pipeline) checkInitialPlan(a *ast.AST, fns []*ast.FuncNode) error {
+	initial := checkQueryPlan(a)
 	if initial == nil || p.qc.Grips == nil {
 		return initial
 	}
@@ -174,7 +170,7 @@ func (p *pipeline) checkInitialWhereClauses(a *ast.AST, fns []*ast.FuncNode) err
 			fn.Classify(classify)
 			changed = changed || fn.Class() != before
 		}
-		if changed && checkPlannedFilters(a) == nil {
+		if changed && checkQueryPlan(a) == nil {
 			// classifyFunctions will bind the actual connection's dialect.
 			return nil
 		}

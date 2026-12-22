@@ -1087,10 +1087,13 @@ func (qm *queryModel) keepInnerOrder() {
 
 const msgMultipleWhere = "only one WHERE clause is supported, but found %d"
 
-// checkPlannedFilters checks the WHERE clauses of each SELECT without
-// opening a source. Leave other planning errors to the final plan.
-func checkPlannedFilters(a *ast.AST) error {
-	chunks, _ := planQuery(a)
+// checkQueryPlan validates the plan and each SELECT's filters without
+// opening a source or resolving column names against a database.
+func checkQueryPlan(a *ast.AST) error {
+	chunks, err := planQuery(a)
+	if err != nil {
+		return err
+	}
 	for _, chunk := range chunks {
 		clauses, err := ast.NewInspector(chunk).FindWhereClauses()
 		if err != nil {
