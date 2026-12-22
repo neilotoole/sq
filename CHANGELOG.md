@@ -6,7 +6,7 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
-## Unreleased
+## [v0.58.0] - 2026-12-22
 
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
 an interactive data browser ([`sq explore`](https://sq.io/docs/cmd/explore), early beta),
@@ -2258,3 +2258,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.58.0]: https://github.com/neilotoole/sq/compare/v0.57.0...v0.58.0
