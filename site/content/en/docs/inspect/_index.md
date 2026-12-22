@@ -26,7 +26,7 @@ Let's start off with a single source, a Postgres [Sakila](https://github.com/nei
 
 ```shell
 # Start the Postgres container
-$ docker run -d -p 5432:5432 sakiladb/postgres:12
+$ docker run -d -p 5432:5432 sakiladb/postgres:18
 
 # Add the source
 $ sq add postgres://sakila:p_ssW0rd@localhost/sakila --handle @sakila_pg
@@ -348,13 +348,13 @@ To list the schemas in a specific catalog, supply `CATALOG.` to the
 [`--src.schema`](/docs/source#source-override) flag:
 
 ```shell
-# List the schemas in the "inventory" catalog.
-$ sq inspect @sakila/pg12 --schemata --src.schema inventory.
+# List the schemas in the "sakila" catalog.
+$ sq inspect @sakila_pg --schemata --src.schema sakila.
 ```
 
 ## Inspect table
 
-In additional to inspecting a source, you can drill down on a specific table.
+In addition to inspecting a source, you can drill down on a specific table.
 
 ```shell
 $ sq inspect @sakila_pg.actor
@@ -409,7 +409,7 @@ where the driver reports them (Oracle exposes `on_delete` only;
 DuckDB's `duckdb_constraints()` view doesn't expose either action, so
 both fields are left empty for DuckDB sources).
 
-For example, to list every parent → child relationship in the
+For example, to list the foreign keys from child tables to parent tables in the
 [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) schema:
 
 ```shell
@@ -418,10 +418,10 @@ $ sq inspect -j @sakila_pg | jq -r '
   | .name as $child
   | .fk.outgoing[]?
   | "\($child).\(.columns | join(",")) -> \(.ref_table).\(.ref_columns | join(","))"'
-film.original_language_id -> language.language_id
-film.language_id -> language.language_id
-film_actor.actor_id -> actor.actor_id
-film_actor.film_id -> film.film_id
+address.city_id -> city.city_id
+city.country_id -> country.country_id
+customer.address_id -> address.address_id
+customer.store_id -> store.store_id
 ...
 ```
 
@@ -478,7 +478,7 @@ $ sq inspect -j @sakila_pg | jq -r '
   | .name as $t
   | .indexes[]?
   | select(.unique == false)
-  | "\($t).\(.name) (\(.columns | join(\",\"))) [\(.type)]"'
+  | "\($t).\(.name) (\(.columns | join(","))) [\(.type)]"'
 ```
 
 ### How verbose text marks redundant index entries
@@ -611,17 +611,14 @@ but here's a quick example of
 inspecting Postgres's `information_schema` schema:
 
 ```shell
-$ sq inspect @sakila/pg12 --src.schema sakila.information_schema
-SOURCE        DRIVER    NAME    FQ NAME                    SIZE    TABLES  VIEWS  LOCATION
-@sakila/pg12  postgres  sakila  sakila.information_schema  16.6MB  7       61     postgres://sakila:xxxxx@192.168.50.132/sakila
+$ sq inspect @sakila_pg --src.schema sakila.information_schema
+SOURCE      DRIVER    NAME    FQ NAME                    SIZE    TABLES  VIEWS  LOCATION
+@sakila_pg  postgres  sakila  sakila.information_schema  15.8MB  4       65     postgres://sakila:xxxxx@localhost/sakila
 
 NAME                                   TYPE   ROWS   COLS
-sql_features                           table  716    feature_id, feature_name, sub_feature_id, sub_feature_name, is_supported, is_verified_by, comments
+sql_features                           table  755    feature_id, feature_name, sub_feature_id, sub_feature_name, is_supported, is_verified_by, comments
 sql_implementation_info                table  12     implementation_info_id, implementation_info_name, integer_value, character_value, comments
-sql_languages                          table  4      sql_language_source, sql_language_year, sql_language_conformance, sql_language_integrity, sql_language_implementation, sql_language_binding_style, sql_language_programming_language
-sql_packages                           table  10     feature_id, feature_name, is_supported, is_verified_by, comments
-sql_parts                              table  9      feature_id, feature_name, is_supported, is_verified_by, comments
+sql_parts                              table  11     feature_id, feature_name, is_supported, is_verified_by, comments
 sql_sizing                             table  23     sizing_id, sizing_name, supported_value, comments
-sql_sizing_profiles                    table  0      sizing_id, sizing_name, profile_id, required_value, comments
-_pg_foreign_data_wrappers              view   0      oid, fdwowner, fdwoptions, foreign_data_wrapper_catalog, foreign_da
+...
 ```
