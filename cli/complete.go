@@ -332,6 +332,17 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		return nil, cobra.ShellCompDirectiveError
 	}
 
+	// With --src, offer no values for an option that sq config set rejects
+	// for the source: a base-only option, or another driver's (see #2103).
+	if cmdFlagChanged(cmd, flag.ConfigSrc) {
+		if handle, err := cmd.Flags().GetString(flag.ConfigSrc); err == nil {
+			if src, err := ru.Config.Collection.Get(handle); err == nil &&
+				(!opt.HasTag(options.TagSource) || isOtherDriverOpt(src.Type, opt)) {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+		}
+	}
+
 	var a []string
 	directive := cobra.ShellCompDirectiveNoFileComp
 	switch opt.(type) {
