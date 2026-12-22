@@ -289,7 +289,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 			return item.Key()
 		})
 
-		if cmdFlagChanged(cmd, flag.ConfigDelete) {
+		if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 			if len(src.Options) == 0 {
 				// Nothing to delete
 				return nil, cobra.ShellCompDirectiveError
@@ -300,7 +300,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 		}
 	}
 
-	if cmdFlagChanged(cmd, flag.ConfigDelete) {
+	if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 		// At this stage, we have to offer all opts, because the user
 		// input could become: $ sq config set -D ingest.header --src @csv
 		return ru.OptionsRegistry.Keys(), cobra.ShellCompDirectiveDefault
@@ -330,6 +330,17 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 	if opt == nil {
 		lg.From(cmd).Warn("Invalid option key", lga.Key, args[0])
 		return nil, cobra.ShellCompDirectiveError
+	}
+
+	// With --src, offer no values for an option that sq config set rejects
+	// for the source: a base-only option, or another driver's (see #2103).
+	if cmdFlagChanged(cmd, flag.ConfigSrc) {
+		if handle, err := cmd.Flags().GetString(flag.ConfigSrc); err == nil {
+			if src, err := ru.Config.Collection.Get(handle); err == nil &&
+				(!opt.HasTag(options.TagSource) || isOtherDriverOpt(src.Type, opt)) {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+		}
 	}
 
 	var a []string
