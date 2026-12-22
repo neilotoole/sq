@@ -34,7 +34,8 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 > If you query files, check inferred column types and converted values. If you use
 > [`sq inspect`](https://sq.io/docs/inspect), [`sq diff`](https://sq.io/docs/diff) or
 > [`sq config`](https://sq.io/docs/config) programmatically, review the changes to column metadata,
-> row matching, exit statuses and configuration output.
+> row matching, exit statuses and configuration output. For `sq inspect`, follow the
+> [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-58-0).
 
 ### Added
 
@@ -43,9 +44,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`sq sql`](https://sq.io/docs/cmd/sql).
   - 🫡: [@arturbordignon](https://github.com/arturbordignon),
     [@zerafachris](https://github.com/zerafachris), [@dodoshell](https://github.com/dodoshell)
-- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626]). Browse sources,
-  filter tables, inspect columns and preview rows in the terminal without changing the active
-  source.
+- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626], [#2169]). Browse
+  sources, filter tables and inspect columns in the terminal without changing the active source.
+  Preview rows, then freeze columns, search and sort the fetched rows, or copy values as CSV or TSV.
 - ☢️ **[UUID detection](https://sq.io/docs/detect#uuid-detection)** ([#1488]). `sq` recognizes
   UUIDs in CSV, TSV, JSON and Excel, stores them in lowercase and creates native UUID columns on
   Postgres, SQL Server, DuckDB and ClickHouse.
@@ -83,6 +84,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   distinct names instead of 200 actors.
   - Before a range or `unique`, join any other sources and select the columns you'll need later.
     Qualify columns in joins after a subquery. Subqueries can [slow down large queries][#1977].
+  - Ranges also apply before native aggregates ([#1620]). On SQLite,
+    `.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)` now returns three names
+    instead of all 200.
   - As [work on SLQ translation][#1622] continues, the SQL that `sq` generates for the same query
     may change again in future releases.
 - ☢️ **[Joins](https://sq.io/docs/query#cross-source-joins) and schemas** ([#1707], [#1946]).
@@ -114,7 +118,8 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
     [@SMAbbasHussain](https://github.com/SMAbbasHussain)
 - ☢️ **`sq inspect` [column metadata](https://sq.io/docs/inspect/table#column)** ([#1884], [#1936]).
   `base_type` gives the bare type, `column_type` the full declaration and `default_value` the SQL
-  default. Column `position` starts at 1 across drivers.
+  default. Column `position` starts at 1 across drivers. The
+  [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-58-0) shows how to update scripts.
   - Read precision, scale and [`time_zone`](https://sq.io/docs/inspect/table#time-zone) (`clause` or
     `name`) from `type_params`. For domains and aliases, check `type_schema` and `underlying_type`.
   - MySQL and MariaDB now return signed `TINYINT(1)` as `bool`. Set
@@ -2104,6 +2109,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1606]: https://github.com/neilotoole/sq/pull/1606
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1609]: https://github.com/neilotoole/sq/pull/1609
+[#1620]: https://github.com/neilotoole/sq/issues/1620
 [#1622]: https://github.com/neilotoole/sq/issues/1622
 [#1645]: https://github.com/neilotoole/sq/pull/1645
 [#1647]: https://github.com/neilotoole/sq/pull/1647
@@ -2169,6 +2175,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2160]: https://github.com/neilotoole/sq/pull/2160
 [#2164]: https://github.com/neilotoole/sq/pull/2164
 [#2166]: https://github.com/neilotoole/sq/pull/2166
+[#2169]: https://github.com/neilotoole/sq/pull/2169
 [#2171]: https://github.com/neilotoole/sq/pull/2171
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
