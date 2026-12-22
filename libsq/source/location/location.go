@@ -845,11 +845,12 @@ func RedactForDiagnostics(loc string, literal bool) string {
 // not restored, so its placeholder text is dropped too. fn receives the
 // sentinels, or nil when loc has no placeholders.
 //
-// If loc has no parseable placeholders, no non-colliding sentinels can be
-// found, or a placeholder after a partial percent escape can't be restored
-// (see restoreSentinels), fn runs on loc unchanged with nil sentinels. For
-// the callers here that is safe: placeholders are then treated like any
-// literal text, and no credential leaks.
+// If loc has no parseable placeholders, fn runs on loc unchanged with nil
+// sentinels, and any "${" text is treated like other literal text. If no
+// non-colliding sentinels can be found, or a placeholder after a partial
+// percent escape can't be restored (see restoreSentinels), fn runs on loc
+// with the placeholders swapped for letter tokens instead (see
+// withPlaceholderTokens).
 func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string) string) string {
 	if !strings.Contains(loc, "${") {
 		return fn(loc, nil)
@@ -863,14 +864,79 @@ func withPlaceholdersPreserved(loc string, fn func(s string, sentinels []string)
 	if !ok {
 		// Couldn't find non-colliding sentinels in the salt-search
 		// budget. Astronomically unlikely path.
-		return fn(loc, nil)
+		return withPlaceholderTokens(loc, refs, fn)
 	}
 	prefixes := partialEscapePrefixes(sentinelled, sentinels)
 	out, ok := restoreSentinels(fn(sentinelled, sentinels), sentinels, placeholders, prefixes)
 	if !ok {
-		return fn(loc, nil)
+		return withPlaceholderTokens(loc, refs, fn)
 	}
 	return out
+}
+
+// withPlaceholderTokens is the fallback for withPlaceholdersPreserved. It
+// applies fn to loc with each placeholder swapped for a token of lowercase
+// letters, then swaps the tokens that survive fn back to their placeholders.
+// fn receives nil sentinels, so it treats the tokens as literal text.
+//
+// fn mustn't see the raw placeholder text: a "#", ":", "/" or "@" in a
+// placeholder would move where fn splits the location, and leave a literal
+// secret elsewhere in it unmasked. A token has no URL delimiters, and no hex
+// digits, so a partial escape before it stays a partial escape and isn't
+// decoded with it. If no tokens are free of loc's text, each placeholder is
+// shown as "xxxxx".
+func withPlaceholderTokens(loc string, refs []secret.Ref, fn func(s string, sentinels []string) string) string {
+	// fn may decode escapes or fold case, so check both forms of loc.
+	lower := strings.ToLower(loc)
+	lowerDecoded := strings.ToLower(decodeEscapes(loc))
+	tokens := make([]string, len(refs))
+	for salt := 0; salt < maxSaltAttempts; salt++ {
+		collides := false
+		for i := range refs {
+			tokens[i] = placeholderToken(salt, i)
+			if strings.Contains(lower, tokens[i]) || strings.Contains(lowerDecoded, tokens[i]) {
+				collides = true
+				break
+			}
+		}
+		if collides {
+			continue
+		}
+		swapped, err := secret.ReplaceRefs(loc, func(i int, _ secret.Ref) string { return tokens[i] })
+		if err != nil {
+			break
+		}
+		out := fn(swapped, nil)
+		for i, ref := range refs {
+			out = strings.Replace(out, tokens[i], "${"+ref.Scheme+":"+ref.Path+"}", 1)
+		}
+		return out
+	}
+
+	masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "xxxxx" })
+	if err != nil {
+		return "xxxxx"
+	}
+	return fn(masked, nil)
+}
+
+// placeholderToken returns the token for the i-th placeholder: "zq", salt
+// and i spelled in letters, separated by "y", and "qz". The letters used for
+// salt and i exclude "q", "y" and "z", so "zq" occurs only at the start of a
+// token, and no token occurs inside another.
+func placeholderToken(salt, i int) string {
+	return "zq" + spellInLetters(salt) + "y" + spellInLetters(i) + "qz"
+}
+
+// spellInLetters spells n in base 15 using letters that are neither hex
+// digits nor "q", "y" or "z".
+func spellInLetters(n int) string {
+	const alphabet = "ghijklmnoprstuv"
+	b := []byte{alphabet[n%len(alphabet)]}
+	for n /= len(alphabet); n > 0; n /= len(alphabet) {
+		b = append(b, alphabet[n%len(alphabet)])
+	}
+	return string(b)
 }
 
 // partialEscapePrefixes returns, for each sentinel in swapped, the partial

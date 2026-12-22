@@ -692,9 +692,12 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		{Short, "postgres://u:${env:P}@h/db%2${env:X}", "postgres://u:xxxxx@h/db%2${env:X}"},
 		{Short, "postgres://u:${env:P}@h/db%4${env:X}", "postgres://u:xxxxx@h/db%4${env:X}"},
 		{Short, "postgres://u:${env:P}@h/db%${env:X}", "postgres://u:xxxxx@h/db%${env:X}"},
-		{Short, "sqlserver://u:${env:P}@h?database=%4${env:X}", "sqlserver://u:xxxxx@h?database=%4${env:X}"},
 		{Short, "postgres://u:${env:P}@h/db%3${env:X}", "postgres://u:xxxxx@h/db%3${env:X}"},
-		{Short, "sqlserver://u:${env:P}@h?database=%3${env:X}", "sqlserver://u:xxxxx@h?database=%3${env:X}"},
+		// The database name with a partial escape doesn't decode, so it's
+		// left out.
+		{Short, "sqlserver://u:${env:P}@h?database=%4${env:X}", "u@h"},
+		{Short, "sqlserver://u:${env:P}@h?database=%3${env:X}", "u@h"},
+		{Short, "postgres://${env:U}:pw@h/db%2${env:X}", "postgres://${env:U}:xxxxx@h/db%2${env:X}"},
 		{Short, "postgres://u:%2${env:P}@h/db", "u@h/db"},
 		{
 			// Decoding "%25" puts a literal "%2" before a copy of the
@@ -728,6 +731,25 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 			"postgres://u:${env:P}@h/00000000019999?password=",
 		},
 
+		// When a sentinel can't be restored, the fallback doesn't read the
+		// placeholders' text, so a "#" or ":" in it doesn't hide a literal
+		// secret from masking.
+		{
+			Short, "postgres://u@h/db%2${env:X}?sslrootcert=${file:/certs/#1.pem}&password=s3cret",
+			"postgres://u@h/db%2${env:X}?sslrootcert=${file:/certs/#1.pem}&password=xxxxx",
+		},
+		{
+			Redact, "postgres://%4${env:U}@h/db?sslrootcert=${file:/certs/#1.pem}&password=s3cret",
+			"postgres://%4${env:U}@h/db?sslrootcert=${file:/certs/#1.pem}&password=xxxxx",
+		},
+		{
+			Short, "https://h/a%2${env:X}.csv?x=${file:/a#b}&token=s3cret",
+			"https://h/a%2${env:X}.csv?x=${file:/a#b}&token=xxxxx",
+		},
+		// The path's digits are the remnant of the password's sentinel, so
+		// the fallback runs.
+		{Redact, "u:s3cret%${env:P}@h/00000000009999", "u:xxxxx@h/00000000009999"},
+
 		// The "%" makes "%99", which decoding consumes along with the
 		// dropped password's sentinel. "%39" decodes to the digits that,
 		// with the start of the ${env:DB} sentinel, spell a copy of it.
@@ -741,6 +763,7 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
 			got := tc.fn(tc.loc)
 			require.Equal(t, tc.want, got)
+			require.NotContains(t, got, "s3cret")
 			// Digits like a sentinel's remnant can only come from a
 			// sentinel, unless the location has them itself.
 			sentinelDigits := regexp.MustCompile(`\d{10}9999`)
@@ -807,7 +830,19 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 			loc:     "jdbc:databricks://h%C${env:X}.cloud.databricks.com:443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=p",
 			wantErr: true,
 		},
+		{
+			loc:     "jdbc:databricks://ws%c${env:X}.cloud.databricks.com:443;httpPath=/sql/1.0/warehouses/abc",
+			wantErr: true,
+		},
 		{loc: "jdbc:spark://%${env:H}:443;httpPath=/sql/1.0/warehouses/abc", wantErr: true},
+		{
+			loc:  "jdbc:spark://" + dbxHost + ":443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=%4${env:X}",
+			want: "databricks://token:%254${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
+		},
+		{
+			loc:  "JDBC:Databricks://" + dbxHost + ":443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=%4${env:X}",
+			want: "databricks://token:%254${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
+		},
 		{
 			// The dropped property's placeholder follows "%2", and
 			// escaping "Ù" as "%C3%99" puts "99" before digits like its
@@ -1161,4 +1196,25 @@ func distinctiveSecrets(loc string) []string {
 		secrets = append(secrets, c)
 	}
 	return secrets
+}
+
+// TestPlaceholderToken verifies that placeholder tokens are distinct, have
+// no hex digits or URL delimiters, and don't occur inside one another.
+func TestPlaceholderToken(t *testing.T) {
+	var tokens []string
+	for salt := range 3 {
+		for i := range 200 {
+			tokens = append(tokens, placeholderToken(salt, i))
+		}
+	}
+	for _, tok := range tokens {
+		require.Regexp(t, `^[g-z]+$`, tok)
+	}
+	for i, a := range tokens {
+		for j, b := range tokens {
+			if i != j {
+				require.NotContains(t, a, b)
+			}
+		}
+	}
 }
