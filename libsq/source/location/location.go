@@ -1560,12 +1560,14 @@ func StripSecrets(loc string) string {
 		// nothing.
 		return stripSecretsRaw(loc, nil)
 	}
+	stripped := stripSecretsRaw(sentinelled, sentinels)
 	// Restore surviving sentinels. Sentinels dropped by stripping
-	// (mixed literal/placeholder secrets) are simply absent.
-	stripped, ok := restoreSentinels(stripSecretsRaw(sentinelled, sentinels), sentinels, placeholders,
-		partialEscapePrefixes(sentinelled, sentinels))
-	if !ok {
-		return stripSecretsRaw(loc, nil)
+	// (mixed literal/placeholder secrets) are simply absent. Stripping
+	// removes whole values as text and never changes a sentinel, so a
+	// partial escape before one doesn't matter here (see
+	// restoreSentinels).
+	for i := range refs {
+		stripped = strings.Replace(stripped, sentinels[i], placeholders[i], 1)
 	}
 	return stripped
 }

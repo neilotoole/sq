@@ -100,10 +100,11 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	if refsErr == nil && len(refs) > 0 {
 		if swapped, picked, phs, swapOK := swapSentinels(input, refs); swapOK {
 			s, sentinels, placeholders = swapped, picked, phs
-			if hasPrefixFold(input, "jdbc:") {
-				// A JDBC value isn't URL-escaped, so it has no
-				// partial escapes.
-				prefixes = make([]string, len(picked))
+			if hostPort, isJDBC := jdbcHostPort(swapped); isJDBC {
+				// A JDBC property value or /<schema> segment isn't
+				// URL-escaped, so it has no partial escapes, but the
+				// host and port are decoded like a URL's.
+				prefixes = partialEscapePrefixes(hostPort, picked)
 			} else {
 				prefixes = partialEscapePrefixes(swapped, picked)
 			}
@@ -128,6 +129,20 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 		return "", false, errz.New("databricks: invalid location")
 	}
 	return loc, true, nil
+}
+
+// jdbcHostPort returns the host and port of s, if s is a JDBC location as
+// classify dispatches it: the text after "jdbc:databricks://" or
+// "jdbc:spark://", up to the first ";" or "/".
+func jdbcHostPort(s string) (hostPort string, ok bool) {
+	for _, prefix := range []string{"jdbc:databricks://", "jdbc:spark://"} {
+		if hasPrefixFold(s, prefix) {
+			hostPort, _, _ = strings.Cut(s[len(prefix):], ";")
+			hostPort, _, _ = strings.Cut(hostPort, "/")
+			return hostPort, true
+		}
+	}
+	return "", false
 }
 
 // DatabricksWithTokenUser returns the canonical Databricks location loc with

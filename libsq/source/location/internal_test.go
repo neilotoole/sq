@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -673,11 +674,12 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 
 // TestPlaceholders_PartialEscape verifies that a placeholder right after a
 // partial percent escape, a "%" with zero or one hex digit, is never shown
-// or stored as sentinel digits, or without its escape (gh2095). Where
-// formatting decodes the escape together with the sentinel's first digits,
-// display falls back to formatting without preserving placeholders, and
-// ClassifyDatabricks returns an error. Where it doesn't decode, the
-// placeholder survives as before.
+// or stored as sentinel digits, and that ClassifyDatabricks never stores it
+// without its escape (gh2095). Where formatting decodes the escape together
+// with the sentinel's first digits, display falls back to formatting
+// without preserving placeholders, and ClassifyDatabricks returns an error.
+// Where it doesn't decode, the placeholder survives as before. Display can
+// still lose an escape in the known limit described at restoreSentinels.
 func TestPlaceholders_PartialEscape(t *testing.T) {
 	const dbxHost = "ws.cloud.databricks.com"
 
@@ -705,8 +707,9 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		{Redact, "postgres://%a${env:A}:secret@h/db", "postgres://%A${env:A}:xxxxx@h/db"},
 		{Short, "databricks://token:${env:P}@" + dbxHost + "/sql/1.0/warehouses/abc?catalog=%2${env:X}", "ws/%2${env:X}"},
 
-		// Redact and StripSecrets don't decode the path, password or
-		// query, so the placeholders there survive. A secret value that
+		// Redact keeps the path and query escapes as typed in its output,
+		// and masks the password, so the placeholders there survive.
+		// StripSecrets removes whole values as text. A secret value that
 		// mixes literal text and a placeholder is masked or dropped like a
 		// literal secret.
 		{Redact, "postgres://u:${env:P}@h/db%2${env:X}", "postgres://u:xxxxx@h/db%2${env:X}"},
@@ -718,6 +721,12 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 			"postgres://u:${env:P}@h/db?application_name=%${env:X}",
 		},
 		{StripSecrets, "postgres://u:${env:P}@h/db?password=%2${env:X}", "postgres://u:${env:P}@h/db?password="},
+		{
+			// The path's digits are the remnant of the dropped query
+			// value's sentinel, which doesn't matter to StripSecrets.
+			StripSecrets, "postgres://u:${env:P}@h/00000000019999?password=%2${env:X}",
+			"postgres://u:${env:P}@h/00000000019999?password=",
+		},
 
 		// The "%" makes "%99", which decoding consumes along with the
 		// dropped password's sentinel. "%39" decodes to the digits that,
@@ -732,7 +741,12 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 		t.Run(tu.Name(tc.loc), func(t *testing.T) {
 			got := tc.fn(tc.loc)
 			require.Equal(t, tc.want, got)
-			require.NotRegexp(t, `\d{10}9999`, strings.ReplaceAll(got, "999%39", ""), "no sentinel digits")
+			// Digits like a sentinel's remnant can only come from a
+			// sentinel, unless the location has them itself.
+			sentinelDigits := regexp.MustCompile(`\d{10}9999`)
+			if !sentinelDigits.MatchString(tc.loc) {
+				require.NotRegexp(t, sentinelDigits, strings.ReplaceAll(got, "999%39", ""), "no sentinel digits")
+			}
 		})
 	}
 
@@ -782,6 +796,18 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 			loc:  "jdbc:databricks://" + dbxHost + ":443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=%3${env:X}",
 			want: "databricks://token:%253${env:X}@" + dbxHost + ":443/sql/1.0/warehouses/abc",
 		},
+		{
+			// The /<schema> segment isn't URL-escaped either.
+			loc:  "jdbc:databricks://" + dbxHost + ":443/%4${env:S};httpPath=/sql/1.0/warehouses/abc",
+			want: "databricks://" + dbxHost + ":443/sql/1.0/warehouses/abc?schema=%254${env:S}",
+		},
+		{
+			// A JDBC host is decoded like a URL's, so "%C" and the
+			// sentinel's first digit would become a byte in the host.
+			loc:     "jdbc:databricks://h%C${env:X}.cloud.databricks.com:443;httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=p",
+			wantErr: true,
+		},
+		{loc: "jdbc:spark://%${env:H}:443;httpPath=/sql/1.0/warehouses/abc", wantErr: true},
 		{
 			// The dropped property's placeholder follows "%2", and
 			// escaping "Ù" as "%C3%99" puts "99" before digits like its
