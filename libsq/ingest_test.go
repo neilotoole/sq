@@ -568,6 +568,8 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 		{drivertype.CSV, sakila.Ora, "1.5", "12345678901234567890123"},
 		{drivertype.CSV, sakila.Ora, "1e+200", "1e-200"},
 		{drivertype.JSONL, sakila.Ora, "1e+200", "1e-200"},
+		{drivertype.JSONL, sakila.Ora, "1.5", "-2.5"},
+		{drivertype.CSV, sakila.Ora, "1.25e+200", "-1.25e-200"},
 		{drivertype.JSONL, sakila.CH, "1", "0.1234567890123456789"},
 		{drivertype.CSV, sakila.CH, "1.5", "12345678901234.1234"},
 		{drivertype.CSV, sakila.CH, "0.12345", "1.5"},
@@ -580,6 +582,12 @@ func TestIngest_ScratchDecimal(t *testing.T) {
 		t.Run(tc.handle+"/"+tc.typ.String(), func(t *testing.T) {
 			th, _, drvr, grip, db := testh.NewWith(t, tc.handle)
 			ctx := th.Context
+			if tc.handle == sakila.Ora {
+				// Keep the ALTER SESSION and the ingest on the same connection.
+				db.SetMaxOpenConns(1)
+				_, err := db.ExecContext(ctx, "ALTER SESSION SET NLS_NUMERIC_CHARACTERS = ',.'")
+				require.NoError(t, err)
+			}
 			d := &namedScratchDriver{SQLDriver: drvr, name: "ingest_" + stringz.Uniq8()}
 			defer func() {
 				if d.created {

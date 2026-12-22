@@ -146,6 +146,36 @@ func TestDetector_DecimalRange(t *testing.T) {
 	}
 }
 
+func TestDetector_BindAsExponent(t *testing.T) {
+	r := kind.DecimalRange{IntegerDigits: 126, FractionalDigits: 130, SignificantDigits: 38, BindAsExponent: true}
+	for _, tc := range []struct {
+		input any
+		kind  kind.Kind
+		want  string
+	}{
+		{1.5, kind.Float, "15E-1"},
+		{float32(0.1), kind.Float, "1E-1"},
+		{"-1.25e-200", kind.Float, "-125E-202"},
+		{1.25e200, kind.Float, "125E198"},
+		{"12345678901234567890.123456789012345678", kind.Decimal, "12345678901234567890123456789012345678E-18"},
+	} {
+		d := kind.NewDetectorWithDecimal(r)
+		d.Sample(tc.input)
+		k, fn, err := d.Detect()
+		require.NoError(t, err)
+		require.Equal(t, tc.kind, k)
+		require.NotNil(t, fn)
+		got, err := fn(tc.input)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got)
+		for _, blank := range []any{nil, ""} {
+			got, err = fn(blank)
+			require.NoError(t, err)
+			require.Equal(t, blank, got)
+		}
+	}
+}
+
 func TestDetector(t *testing.T) {
 	testCases := []struct {
 		in        []any

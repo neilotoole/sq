@@ -29,9 +29,9 @@ type DecimalRange struct {
 	// first nonzero digit after the point for values smaller than one.
 	SignificantDigits int
 
-	// BindFloatAsText avoids sending floats through a driver's narrower
-	// decimal encoding before the database converts them to Float.
-	BindFloatAsText bool
+	// BindAsExponent binds Decimal and Float as an integer coefficient
+	// and a base-10 exponent, independent of the session's decimal separator.
+	BindAsExponent bool
 }
 
 // fits checks a plain number without an exponent. Leading integer zeros
@@ -102,10 +102,11 @@ func NewDetectorWithDecimal(r DecimalRange) *Detector {
 		layouts:  make(map[Kind][]string),
 	}
 	if r != (DecimalRange{}) {
-		d.mungeFns[Decimal] = mungeDecimal
-		if r.BindFloatAsText {
-			d.mungeFns[Float] = mungeDecimal
+		if r.BindAsExponent {
+			d.mungeFns[Decimal] = mungeExponent
+			d.mungeFns[Float] = mungeExponent
 		} else {
+			d.mungeFns[Decimal] = mungeDecimal
 			d.mungeFns[Float] = mungeFloat
 		}
 		d.mungeFns[Int] = mungeInt
@@ -154,6 +155,35 @@ func mungeInt(v any) (any, error) {
 		return int64(f), nil
 	}
 	return v, nil
+}
+
+// mungeExponent expresses 1.5 as 15E-1. Parse decimal strings directly
+// so that coefficients longer than a float64 can hold stay exact.
+func mungeExponent(v any) (any, error) {
+	var s string
+	switch n := v.(type) {
+	case string:
+		s = n
+	case float64:
+		s = strconv.FormatFloat(n, 'g', -1, 64)
+	case float32:
+		s = strconv.FormatFloat(float64(n), 'g', -1, 32)
+	case decimal.Decimal:
+		s = n.String()
+	case stdj.Number:
+		s = n.String()
+	default:
+		return mungeDecimal(v)
+	}
+	if !strings.Contains(s, ".") {
+		return s, nil
+	}
+
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+	return d.Coefficient().String() + "E" + strconv.Itoa(int(d.Exponent())), nil
 }
 
 func mungeDecimal(v any) (any, error) {
