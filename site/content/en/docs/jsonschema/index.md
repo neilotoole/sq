@@ -35,9 +35,11 @@ Browse the [schema catalog](#schema-catalog) or get a schema directly from `sq`.
 
 ## Preview a command
 
-On supported commands, replace `--json` with `--jsonschema` to print the schema
-without running the command. For example, here's how to save the schema for the JSON
-you'd get by inspecting the `actor` table from the [tutorial](/docs/tutorial#basics).
+On supported commands, replace `--json` with `--jsonschema` to print the schema instead
+of the output. **The command itself doesn't run.**
+
+For example, here's how to save the schema for the JSON you'd get by inspecting the
+`actor` table from the [tutorial](/docs/tutorial#basics).
 
 ```sh
 sq inspect @tutorial_db.actor --jsonschema -M > table.schema.json
