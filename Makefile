@@ -309,6 +309,7 @@ lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck re
 .PHONY: lint-shell-site
 lint-shell-site: ## Check the site's shell scripts with the pinned ShellCheck release.
 	@.devcontainer/shellcheck.sh \
+		site/examples/inspect/capture-changes.sh \
 		site/scripts/check-min-version.sh \
 		site/scripts/stage-jsonschema.sh \
 		site/scripts/screencap/screencap-terminal.sh

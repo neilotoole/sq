@@ -197,6 +197,32 @@ much smaller file that requires internet access to render the diagram.`,
 		options.TagOutput,
 	)
 
+	// OptMarkdownNull is the text that --markdown prints for a NULL cell.
+	OptMarkdownNull = options.NewString(
+		"format.markdown.null",
+		nil,
+		"",
+		nil,
+		"Text to print for a NULL cell in Markdown output",
+		`Text to print for a NULL cell in Markdown output. The text is escaped like any
+other cell text. The default is the empty string, which prints a NULL cell
+the same as an empty-string cell.`,
+		options.TagOutput,
+	)
+
+	// OptHTMLNull is the text that --html prints for a NULL cell.
+	OptHTMLNull = options.NewString(
+		"format.html.null",
+		nil,
+		"",
+		nil,
+		"Text to print for a NULL cell in HTML output",
+		`Text to print for a NULL cell in HTML output. The text is escaped like any
+other cell text. The default is the empty string, which prints a NULL cell
+the same as an empty-string cell.`,
+		options.TagOutput,
+	)
+
 	timeLayoutsList = "Predefined values:\n" + scannerz.IndentLines(
 		context.Background(),
 		wordwrap.WrapString(strings.Join(timez.NamedLayouts(), ", "), 64),
@@ -432,7 +458,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	default:
 	}
 
-	recwFn := getRecordWriterFunc(fm)
+	recwFn := getRecordWriterFunc(fm, o)
 	if recwFn == nil {
 		// We can still continue, because w.Record was already set above.
 		log.Warn("No record writer impl for format", "format", fm)
@@ -459,8 +485,8 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 }
 
 // getRecordWriterFunc returns a func that creates a new output.RecordWriter
-// for format f. If no matching format, nil is returned.
-func getRecordWriterFunc(f format.Format) output.NewRecordWriterFunc {
+// for format f, configured from o. If no matching format, nil is returned.
+func getRecordWriterFunc(f format.Format, o options.Options) output.NewRecordWriterFunc {
 	switch f {
 	case format.Text:
 		return tablew.NewRecordWriter
@@ -475,9 +501,9 @@ func getRecordWriterFunc(f format.Format) output.NewRecordWriterFunc {
 	case format.JSONL:
 		return jsonw.NewObjectRecordWriter
 	case format.HTML:
-		return htmlw.NewRecordWriter
+		return htmlw.NewRecordWriterFunc(OptHTMLNull.Get(o))
 	case format.Markdown:
-		return markdownw.NewRecordWriter
+		return markdownw.NewRecordWriterFunc(OptMarkdownNull.Get(o))
 	case format.XML:
 		return xmlw.NewRecordWriter
 	case format.XLSX:

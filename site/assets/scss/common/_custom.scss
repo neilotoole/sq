@@ -117,6 +117,16 @@ nav.docs-links {
   margin-bottom: 3rem;
 }
 
+// Long field paths should scroll inside the comparison table on a phone.
+.inspect-changelog table {
+  margin-top: 1rem;
+
+  @include media-breakpoint-down(md) {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
 // Keep preview commands together. On phones, stack each command, description and link.
 .jsonschema-catalog {
   margin-top: 1rem;

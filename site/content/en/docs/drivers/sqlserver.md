@@ -66,16 +66,12 @@ SELECT * FROM "dbo"."actor"
 
 #### `schema()` builtin caveat
 
-For other database implementations, such as [Postgres](/docs/drivers/postgres),
-`sq` implements `--src.schema` by setting the default schema
-when opening the DB connection, in addition to explicitly
-rendering the schema name in the SQL query.
-However, SQL Server
-[does not](https://stackoverflow.com/questions/48506918/is-it-possible-to-change-the-default-schema)
-support setting a default schema on a per-connection basis; the default schema is a property of
-the DB user. Most of the time this different behavior is moot. However, one consequence is that
-the [SLQ](/docs/concepts#slq) builtin `schema()` function always returns the user's default
-schema, regardless of the value of `--src.schema`.
+For databases such as [Postgres](/docs/drivers/postgres), `sq` implements `--src.schema` by setting
+the connection's default schema, as well as adding the schema name to the SQL. On SQL Server, the
+default schema is a property of the DB user, and [can't be set per connection](https://stackoverflow.com/questions/48506918/is-it-possible-to-change-the-default-schema).
+
+Most of the time, this makes no difference. The exception is the [SLQ](/docs/concepts#slq) builtin
+`schema()`, which always returns the user's default schema, regardless of `--src.schema`:
 
 ```shell
 $ sq -H 'schema()'

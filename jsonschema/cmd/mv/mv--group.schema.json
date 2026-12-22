@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/mv/mv--group.schema.json",
+  "$id": "https://sq.io/jsonschema/rev3/cmd/mv/mv--group.schema.json",
   "title": "sq mv staging sakila --json",
   "description": "The renamed group with its sources and subgroups.",
   "examples": [
@@ -135,6 +135,10 @@
         "driver.csv.empty-as-null": {
           "description": "Treat ingest empty CSV fields as NULL",
           "type": "boolean"
+        },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
         },
         "driver.databricks.ansi-mode": {
           "description": "Set the Databricks ansi_mode session setting",

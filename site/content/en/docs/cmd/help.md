@@ -48,12 +48,12 @@ sq help --json | jq -r '.commands | keys[]'
 sq help driver ls --json | jq '.commands["driver ls"].flags | keys'
 ```
 
-## Finding an output schema
+## Finding a command's JSON Schema {#finding-an-output-schema}
 
 If a command supports [`--jsonschema`](/docs/jsonschema#preview-a-command), its `modes` entry
-lists the possible outputs and their schema URLs. For example, the first command below
+lists the possible outputs and their JSON Schema URLs. For example, the first command below
 shows which arguments and flags select each [`sq inspect`](/docs/cmd/inspect) output.
-The second prints the schema for a table.
+The second prints the JSON Schema for a table's metadata.
 
 ```sh
 sq help inspect --json | jq '.commands.inspect.modes'
@@ -61,8 +61,8 @@ sq inspect @sales.orders --jsonschema
 ```
 
 Use `sq help --jsonschema` for the {{< jsonschema "help/help" >}} of the inventory
-itself. The inventory lists the [error schema](/docs/cmd/jsonschema-error) and the
-[theme file schema](/docs/cmd/jsonschema-theme) under `jsonschema.global`.
+itself. The inventory lists the JSON Schemas for [errors](/docs/cmd/jsonschema-error) and
+[theme files](/docs/cmd/jsonschema-theme) under `jsonschema.global`.
 
 ## Reference
 

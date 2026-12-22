@@ -350,6 +350,7 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 // dialect mirrors the sqlite3 driver's.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		ClassifyFunc:   dialect.SQLiteFuncClass,
 		Type:           drivertype.Rqlite,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,

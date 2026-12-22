@@ -97,15 +97,10 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 }
 
 // aliasTokens returns the last token of what the alias ctx names, such as
-// the selector of `.a:b`, and the alias's colon and name tokens. For an
-// ALIAS_RESERVED alias, such as `:count`, the colon and the name are one
-// token, which is returned as both. A token is nil if it can't be found.
+// the selector of `.a:b`, and the alias's colon and name tokens. A token is
+// nil if it can't be found.
 func aliasTokens(ctx *slq.AliasContext) (subject, colon, name antlr.Token) {
-	if t := ctx.ALIAS_RESERVED(); t != nil {
-		colon, name = t.GetSymbol(), t.GetSymbol()
-	} else {
-		colon, name = ctx.GetStart(), ctx.GetStop()
-	}
+	colon, name = ctx.GetStart(), ctx.GetStop()
 
 	parent, ok := ctx.GetParent().(antlr.ParserRuleContext)
 	if !ok {

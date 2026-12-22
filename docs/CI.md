@@ -186,7 +186,7 @@ in `test-install.yml` requires a `refs/tags/v*` ref, so dispatch it against a re
 against a branch it skips every job.
 
 For the [first development schema deployment](./RELEASING.md#first-publication-and-integration),
-dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.0` before publishing from
+dispatch Site Publish once from the `v0.57.0` tag. Wait for `v0.58.1` before publishing from
 `master`.
 
 ## Main Pipeline
@@ -207,7 +207,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   [DB integration](#db-integration). Output goes through `tparse`. macOS is the slower platform,
   so it runs as two jobs, `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)`, each testing a share
   of the packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks
-  the [minimum macOS version](#minimum-macos-version) pin.
+  the [minimum macOS version](#minimum-macos-version) pin. The Linux job also runs the shell
+  completion and man page scripts that `publish` runs from `.goreleaser.yml`.
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP fixtures are otherwise served from a
     local test server (`testh/fixtsrv`); the one test that uses a real remote host,
     `TestDownloader_liveNetwork`, skips via `tu.SkipNoNetwork` unless it's set. It's narrower
@@ -826,8 +827,8 @@ collection. Production assembles published revisions from the release tags and r
 development schemas from `origin/master`. Site Links (nightly) checks the live
 schemas, aliases and revision inventory with `jsonschemer site verify --nightly`.
 
-The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
-on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the site's shell scripts.
+Site CI runs the Bun script tests, checks internal links and builds the Hugo site.
+It also runs `make lint-shell-site` to check the site's shell scripts. It never deploys.
 Production deploys go through GitHub Actions and the Netlify CLI only. Netlify's own git integration
 is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 [`site/README.md`](../site/README.md) and [`site/AGENTS.md`](../site/AGENTS.md).

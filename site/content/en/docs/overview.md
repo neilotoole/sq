@@ -11,12 +11,12 @@ url: /docs/overview
 
 `sq` is the missing tool for wrangling data. A swiss-army knife for data.
 
-`sq` provides a [jq](https://jqlang.github.io/jq/)-style syntax to query, join,
-migrate, and export data from a variety of data sources, such as Postgres,
-SQLite, SQL Server, MySQL, ClickHouse, Oracle, Databricks, Excel or CSV, with the
-ability to fall back to actual SQL for trickier work. In essence, `sq` treats
-every data source as if it were a SQL database.
-`sq` also provides several handy commands such as `inspect`, `ping`, or `tbl copy`.
+`sq` gives you a [jq](https://jqlang.github.io/jq/)-style syntax to query, join, migrate and export
+data from databases and files. For trickier work, you can fall back to actual SQL. It works with
+Postgres, SQLite, SQL Server, MySQL, ClickHouse, Oracle, Databricks, Excel, CSV and more.
+
+In essence, `sq` treats every data source as if it were a SQL database. It also has handy commands
+such as `inspect`, `ping` and `tbl copy`.
 
 ## Key Concepts
 
@@ -83,9 +83,9 @@ Read more in [Concepts](/docs/concepts).
 
    ```shell
    $ sq '@demo.actor | .[0:3]' --jsonl
-   {"actor_id": "1", "first_name": "PENELOPE", "last_name": "GUINESS", "last_update": "2006-02-15T04:34:33Z"}
-   {"actor_id": "2", "first_name": "NICK", "last_name": "WAHLBERG", "last_update": "2006-02-15T04:34:33Z"}
-   {"actor_id": "3", "first_name": "ED", "last_name": "CHASE", "last_update": "2006-02-15T04:34:33Z"}
+   {"actor_id": 1, "first_name": "PENELOPE", "last_name": "GUINESS", "last_update": "2006-02-15T04:34:33Z"}
+   {"actor_id": 2, "first_name": "NICK", "last_name": "WAHLBERG", "last_update": "2006-02-15T04:34:33Z"}
+   {"actor_id": 3, "first_name": "ED", "last_name": "CHASE", "last_update": "2006-02-15T04:34:33Z"}
    ```
 
 Next, read the [tutorial](/docs/tutorial).

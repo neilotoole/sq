@@ -23,15 +23,19 @@ Move the cursor to see details on the right. The `*` marks the active source. Br
 setting unchanged.
 
 ```shell
+# Start on the active source
 $ sq explore
+
+# Open the tables and views in @sakila
 $ sq explore @sakila
+
+# Start on the actor table
 $ sq explore @sakila.actor
 ```
 
-The first command starts on the active source. The second opens the tables and views in
-`@sakila`. The third starts on `actor`. Use `.actor` for the active source's table.
-For a name containing spaces or dots, quote the table name and pass the whole address as one
-shell argument, as in `sq explore '@sales."order details"'`.
+For a table in the active source, you can leave off the handle, as in `.actor`. If a name contains
+spaces or dots, quote the table name and pass the whole address as one shell argument, as in `sq
+explore '@sales."order details"'`.
 
 ## Browse a table
 
@@ -39,32 +43,92 @@ With `actor` selected, the right pane shows its columns, indexes and foreign key
 `enter` to expand the table, move down to `columns` and press `enter` again. Move to a column
 to see its type, default value and other details.
 
+## Preview rows
+
 Press `r` to query the selected table. The preview uses the same [theme](/docs/config/themes)
 as other `sq` output and fetches up to 100 rows by default. Use `--preview-rows` to change
-the limit. Press `esc` to return to the table list.
+the limit. If the preview reaches that limit, there may be more rows in the table.
+
+You can freeze columns so that they stay visible while you scroll. For example, to keep the film ID
+and title visible:
+
+1. Open `sq explore @sakila.film` and press `r`.
+2. Press `2` to freeze the first two columns.
+3. Use `←` and `→` to pan one column at a time.
+
+Press `0` to unfreeze the columns, or `esc` to return to the table list. The line below the rows
+shows the visible row range, the range of scrolling columns and how many columns are frozen.
+
+The preview always leaves room for at least one scrolling column. If you narrow the terminal,
+it may shorten long values or temporarily freeze fewer columns.
+
+To read a full value, move the cursor to its cell and press `enter`. Use the arrow keys or `pgup`
+and `pgdown` to scroll. Press `enter` again to return to the cell.
+
+Press `t` to cycle through compact type hints (`#` for integers, `s` for text), plain names and no
+hints.
 
 If the data changes while you browse, press `R` to reload the source. For a local file such
 as a CSV, this picks up changes to both columns and rows. Press `r` to preview the updated rows.
+
+### Find and sort
+
+Search and sorting apply only to the fetched rows. Neither runs another query.
+
+Press `/` and type or paste part of a value. You can start while rows are still loading. The search
+ignores case, and checks both the displayed text and the full value, including text beyond the
+preview's edge.
+
+- Press `enter` to keep the search, then `n` or `N` to visit the next or previous match.
+- Press `esc` to clear the search.
+
+Once the preview finishes loading, move to a column and press `a` to sort in ascending
+order or `d` for descending order. Press `u` to restore the original row order.
+
+### Copy data
+
+Press `c`, then choose `v` for the selected value, `r` for its row or `c` for the column.
+Press `c` for CSV or `t` for TSV. For a single value you can also press `enter` to copy
+plain text. Press `esc` to cancel.
+
+For example, `c` `r` `t` copies the row as TSV. You can copy a cell or row as soon as it
+appears. To copy a column, wait for the preview to finish loading, then choose CSV or TSV.
+The column includes all fetched rows in the current sort order.
+
+The clipboard gets full values, without headers:
+
+- In CSV and TSV, a null is `NULL`, an empty string is `""` and the text `NULL` is `"NULL"`.
+- Binary values are in base64.
+- A timestamp whose UTC offset includes seconds is in UTC, to preserve the exact instant. The
+  inspector shows it in UTC too.
+
+To copy the table address, press `y`.
 
 ## Keys
 
 The bottom line shows the keys for the current selection. Press `?` for help.
 
-| Key                         | Action                                                                |
-| --------------------------- | --------------------------------------------------------------------- |
-| `↓` / `↑` or `j` / `k`      | Move down or up                                                       |
-| `g` / `G` or `home` / `end` | Go to the first or last item                                          |
-| `→` / `←` or `l` / `h`      | Move between sources, tables and details, or pan across wide output   |
-| `tab` / `shift+tab`         | Cycle forward or backward                                             |
-| `enter` or `space`          | Open a source or expand or collapse a table or group                  |
-| `/`                         | Filter the list as you type. Press `enter` to keep the filter         |
-| `esc`                       | Clear a filter or go back. At the source list, quit without selecting |
-| `r`                         | Fetch a row preview                                                   |
-| `pgup` / `pgdown`           | Scroll details or preview rows by a page                              |
-| `R`                         | Reload metadata                                                       |
-| `y`                         | Copy the source or table address                                      |
-| `q`                         | Quit and print the selection if `-q` was given                        |
-| `ctrl+c`                    | Quit without printing a selection                                     |
+| Key                             | Action                                                                |
+| ------------------------------- | --------------------------------------------------------------------- |
+| `↓` / `↑` or `j` / `k`          | Move down or up                                                       |
+| `g` / `G` or `home` / `end`     | Go to the first or last item                                          |
+| `→` / `←` or `l` / `h`          | Move between sources, tables and details, or pan across wide output   |
+| `tab` / `shift+tab`             | Cycle forward or backward                                             |
+| `enter` or `space`              | Open a source or expand or collapse a table or group                  |
+| `/`                             | Filter the list as you type. Press `enter` to keep the filter         |
+| `esc`                           | Clear a filter or go back. At the source list, quit without selecting |
+| `r`                             | Fetch a row preview                                                   |
+| `1` to `9`, `0`                 | Freeze the first N preview columns, or unfreeze them with `0`         |
+| `enter` or `space` in a preview | Inspect the selected cell or return to the rows                       |
+| `t`                             | Cycle through column type hints                                       |
+| `/` in a preview, `n` / `N`     | Find a value, then move to the next or previous match                 |
+| `a` / `d`, `u`                  | Sort preview rows ascending or descending, or restore fetch order     |
+| `c`                             | Copy a cell, row or column                                            |
+| `pgup` / `pgdown`               | Scroll details or preview rows by a page                              |
+| `R`                             | Reload metadata                                                       |
+| `y`                             | Copy the source or table address                                      |
+| `q`                             | Quit and print the selection if `-q` was given                        |
+| `ctrl+c`                        | Quit without printing a selection                                     |
 
 ## Use the selection in a shell command
 

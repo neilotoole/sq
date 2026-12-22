@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/rm/rm.schema.json",
+  "$id": "https://sq.io/jsonschema/rev3/cmd/rm/rm.schema.json",
   "title": "sq rm @sakila/pg --json",
   "description": "The removed sources, including sources in removed groups. An empty result is an empty array.",
   "examples": [
@@ -100,6 +100,10 @@
         "driver.csv.empty-as-null": {
           "description": "Treat ingest empty CSV fields as NULL",
           "type": "boolean"
+        },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
         },
         "driver.databricks.ansi-mode": {
           "description": "Set the Databricks ansi_mode session setting",

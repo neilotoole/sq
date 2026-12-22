@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -151,6 +152,7 @@ Use --html with --output to save a standalone page.`,
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 
 	cmd.Flags().StringP(flag.FileOutput, flag.FileOutputShort, "", flag.FileOutputUsage)
 
@@ -389,21 +391,33 @@ func errBinaryFormatToTerminal(fm format.Format, fileOutputSet, stdoutIsTerminal
 // resolveSource looks up the handle, active source or piped input for execution.
 func (req inspectRequest) resolveSource(ctx context.Context, ru *run.Run) (*source.Source, error) {
 	coll := ru.Config.Collection
-	if req.handle != "" {
-		return coll.Get(req.handle)
-	}
-	if req.table == "" {
-		// With no arguments, piped input takes precedence over the active source.
-		src, err := checkStdinSource(ctx, ru)
+
+	// Piped data is the @stdin source, and the active source, as for the
+	// query command, when the target can refer to it: no argument, a table in
+	// the active source (.TABLE), @stdin or @active. A target that names
+	// another source, such as @sakila or @sakila.actor, doesn't read stdin, so
+	// sq inspect works in a shell loop that pipes in its own input. See #1709.
+	if req.handle == "" || req.handle == source.StdinHandle || req.handle == source.ActiveHandle {
+		stdinSrc, err := checkStdinSource(ctx, ru)
 		if err != nil {
 			return nil, err
 		}
-		if src != nil {
-			if err = coll.Add(src); err != nil {
+		if stdinSrc != nil {
+			if err = coll.Add(stdinSrc); err != nil {
 				return nil, err
 			}
-			return coll.SetActive(src.Handle, false)
+			// Set the stdin pipe data source as the active source,
+			// as it's commonly the only data source the user is acting upon.
+			if _, err = coll.SetActive(stdinSrc.Handle, false); err != nil {
+				return nil, err
+			}
 		}
+	}
+
+	// An argument such as @sakila or @sakila.actor names the source; one such
+	// as .actor uses the active source, which is @stdin when data is piped in.
+	if req.handle != "" {
+		return coll.Get(req.handle)
 	}
 
 	src := coll.Active()

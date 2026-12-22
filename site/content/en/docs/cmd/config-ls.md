@@ -24,7 +24,7 @@ Run `sq config ls --jsonschema` to preview the {{< jsonschema "config/config-ls"
 both forms.
 
 If you edit `sq.yml` by hand and enter a value of the wrong type, ordinary output
-shows the value as written and may fail schema validation.
+shows the value as written and may fail JSON Schema validation.
 
 ## Reference
 

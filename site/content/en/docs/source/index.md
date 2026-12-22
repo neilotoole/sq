@@ -133,10 +133,8 @@ HANDLE          ACTIVE  DRIVER  LOCATION                                        
 @prod/sales             csv     /Users/neilotoole/sakila-csv/sales.csv
 ```
 
-`sq ls` operates on the active group. By default, this is the `/` root group.
-So, when the default group is `/`, then `sq ls` is equivalent to `sq ls /`.
-But just like the UNIX `ls` command, you can supply an argument to `sq ls` to
-list the sources in that group.
+`sq ls` lists the sources in the active group. By default, this is the root group, `/`. To list the
+sources in another group, name the group:
 
 ```shell
 # List sources in the "prod" group.
@@ -214,96 +212,66 @@ the equivalent [`sq group`](/docs/cmd/group) command to get or set the active gr
 
 ### Source override
 
-Many commands accept a specific source handle as an argument. For example:
+Many commands accept a source handle as an argument. If you omit it, `sq` uses the active source.
 
 ```shell
 # Inspect the @sakila_pg source
 $ sq inspect @sakila_pg
-```
 
-When that source handle is omitted, `sq` uses the active source.
-
-```shell
 # Inspect the active source
 $ sq inspect
 ```
 
-However, some commands (for ergonomic reasons) don't accept a source handle as an argument.
+Other commands, such as `sq sql`, don't take a handle. Use `--src` to override the active source for
+a single command.
 
 ```shell
-# Execute SQL query against the active source
+# Execute a SQL query against the active source
 $ sq sql 'SELECT * FROM actor'
-```
 
-For these commands, you can generally use the `--src` flag to override the active source
-for just that single command invocation.
-
-```shell
-# Execute SQL query against the @sakila_pg source
+# Execute a SQL query against the @sakila_pg source
 $ sq sql 'SELECT * FROM actor' --src @sakila_pg
 ```
 
-When `sq` acts on a source, it uses the [catalog and schema](/docs/concepts#schema--catalog)
-specified in the source's location, or the default catalog and schema if not explicitly specified
-in the location. For example, a [Postgres](/docs/drivers/postgres) source defaults to the `public` schema.
+#### Catalog and schema
 
-For some commands, you can override the catalog and/or schema for just that single command invocation.
-
-```shell
-# Execute SQL query against the active, using the "public" schema in
-# the "inventory" catalog.
-$ sq sql 'SELECT * FROM products' --src.schema inventory.public
-```
-
-`--src.schema` accepts a schema, or catalog, or both (delimited by a period).
+By default, `sq` uses the [catalog and schema](/docs/concepts#schema--catalog) in the source's
+location, or else the database's own defaults. For example, a [Postgres](/docs/drivers/postgres)
+source defaults to the `public` schema. Use `--src.schema` to override them for a single command.
 
 ```shell
-# Target the "public" schema in the source's default catalog.
+# Use the "public" schema in the source's default catalog.
 $ sq sql 'SELECT * FROM products' --src.schema public
 
-# Target the "public" schema in the "inventory" catalog.
+# Use the "public" schema in the "inventory" catalog.
 $ sq sql 'SELECT * FROM products' --src.schema inventory.public
 
-# Target the default schema in the source's "inventory" catalog.
+# Use the default schema in the "inventory" catalog. Note the trailing period.
 $ sq sql 'SELECT * FROM products' --src.schema inventory.
-```
 
-For commands that accept both `--src` and `--src.schema` flags, you can combine them:
-
-```shell
-# Execute SQL query against the @sakila_pg source, using
-# the "public" schema in the "inventory" catalog.
+# Combine --src and --src.schema.
 $ sq sql 'SELECT * FROM products' --src @sakila_pg --src.schema inventory.public
 ```
 
-`--src.schema` applies to one source. If you name a source with `--src`, or as an argument, as in
-`sq inspect @sakila_pg`, the flag applies to that source. Otherwise it applies to the
-[active source](#active-source), which is [`@stdin`](/docs/query#stdin) while data is piped into a
-query or `sq inspect`. The exception is a query that doesn't read the active source: the flag then
-applies to the source the query reads, such as `@other` in `@other.actor`. If that query reads more
-than one source, as in a join, `sq` rejects `--src.schema` as ambiguous. A document source, such as
-CSV, JSON or Excel, has no schemas of its own, so `sq` rejects `--src.schema` for it.
-
-{{< alert icon="👉" >}}
-The `CATALOG.` form of `--src.schema` is useful when you don't
-care about specifying the schema (or are just happy to use the default schema),
-but you do want to specify the catalog.
-
-For example, this lists the schemas present in `@sakila_pg`'s default catalog:
-
-```shell
-$ sq inspect @sakila_pg --schemata
-```
-
-But if we're instead interested in the schemas of a non-default catalog,
-e.g. the `inventory` catalog, specify `CATALOG.`:
+The trailing period also lets you list the schemas in a catalog other than the default:
 
 ```shell
 # List the schemas in the "inventory" catalog of @sakila_pg.
 $ sq inspect @sakila_pg --schemata --src.schema=inventory.
 ```
 
-{{< /alert >}}
+`--src.schema` applies to only one source:
+
+| Command                                                       | Applies to                                                 |
+| ------------------------------------------------------------- | ---------------------------------------------------------- |
+| Names a source, with `--src` or as in `sq inspect @sakila_pg` | That source                                                |
+| A query that reads one source, such as `@other.actor`         | That source                                                |
+| A query that joins sources, including the active source       | The [active source](#active-source)                        |
+| A query that joins sources, but not the active source         | None: `sq` returns an error, because the flag is ambiguous |
+| Any other command                                             | The active source                                          |
+
+A document source, such as CSV, JSON or Excel, has no schemas, so `sq` rejects `--src.schema`
+for it. That includes data piped into `sq`, which becomes the [`@stdin`](/docs/query#stdin) source.
 
 ## Remove
 
@@ -352,7 +320,7 @@ dev/europa
 ## Ping
 
 Use [`sq ping`](/docs/cmd/ping) to check the connection health of your sources.
-If invoked without argumetns, `sq ping` pings the active source. Otherwise, supply
+If invoked without arguments, `sq ping` pings the active source. Otherwise, supply
 a list of sources or groups to ping.
 
 ```shell
@@ -514,77 +482,74 @@ $ sq add https://sq.io/testdata/actor.csv
 
 ### Ingest
 
-For any document source, `sq` must first _ingest_ the document data into
-a local, hidden "ingest DB" that functions as a cache. This is all managed automatically by `sq`:
-the user doesn't need to know anything about the ingest DB. Ingest is a generally a one-time operation:
-the data is ingested, stored in the ingest DB, and this DB is [cached](#cache) and re-used
-the next time `sq` is invoked. However, if the original source document is modified
-on disk, `sq` detects this, and kicks off a fresh ingest.
+Before `sq` can query a document source, it _ingests_ the data into a local database, the "ingest
+DB". You don't need to manage this database. `sq` creates it, [caches](#cache) it, and uses it again
+the next time. If the document changes on disk, `sq` notices, and ingests it again.
 
-{{< alert icon="👉" >}}
-Several `sq` commands can work with `stdin` input:
+You can also pipe data into `sq`:
 
 ```shell
 $ cat actor.csv | sq '.data | .first_name, .last_name'
 $ cat actor.csv | sq inspect
 ```
 
-The piped data becomes a source with the handle [`@stdin`](/docs/query#stdin). If `sq` can't
-detect the data's format, or detects the wrong format, specify the driver with `--ingest.driver`,
-e.g. `--ingest.driver csv`.
+The piped data becomes a source with the handle [`@stdin`](/docs/query#stdin). If `sq` can't detect
+the data's format, or detects the wrong format, specify the driver, e.g. `--ingest.driver csv`.
 
-Note that `stdin` sources can't take advantage of the ingest cache, because
-the `stdin` pipe is "anonymous", and `sq` can't do a cache lookup for it. If you're going to
-repeatedly use the same `stdin` data, you should probably just [`sq add`](/docs/source#add) it.
+{{< alert icon="👉" >}}
+`sq` can't cache piped data, so it ingests the data every time. If you're going to use the same data
+repeatedly, [`sq add`](#add) it instead.
 {{< /alert >}}
 
 ### Download
 
-For remote document sources, `sq` downloads the source document to a local
-file, which is cached and re-used. On subsequent invocations, `sq` checks
-whether the cached file is fresh or stale (possibly making an HTTP request to do so),
-and downloads a fresh copy if necessary. The exception is while another `sq` process
-is reading the same source: `sq` then uses the source's ingest cache, if it's valid,
-without checking the remote server for a newer version.
+For a remote document source, `sq` downloads the document and caches it. What happens the next time
+you use the source depends on the cached copy:
 
-`sq`'s cache implementation is (mostly) compliant with the HTTP spec regarding caching
-([RFC 7234](https://datatracker.ietf.org/doc/html/rfc7234)) and
-is intelligent enough to detect when the remote document has changed, assuming
-the remote server follows the HTTP spec. However, if you want to force a
-cache invalidation and re-download, you can use [`sq cache clear @remote_src`](/docs/cmd/cache-clear).
-To turn off download caching, set the [`download.cache`](/docs/config#downloadcache) option to
-`false`: `sq` then downloads and ingests the document again each time it's used. The same
-happens if the server forbids storing the document, with `Cache-Control: no-store`.
+| Cached copy                          | Result                                                                          |
+| ------------------------------------ | ------------------------------------------------------------------------------- |
+| Fresh                                | Uses the cached copy.                                                           |
+| Stale                                | Asks the server whether the document has changed, and downloads it again if so. |
+| Stale, but the server is unavailable | Uses the cached copy, and logs a warning. This is a sort of "airplane mode".    |
+| In use by another `sq` process       | Uses the [ingest DB](#ingest), if it's valid, without checking the server.      |
 
-If a remote document is already cached but stale, `sq` makes an HTTP request
-to the server to check whether the document has changed. If the server
-is unavailable for some reason, `sq` emits a warning in the logs,
-but continues with the stale cached document.
-This is a sort of "Airplane Mode" for remote document sources. You can configure
-`sq` to instead return an error on failed refresh via the
-[`download.refresh.ok-on-err`](/docs/config#downloadrefreshok-on-err) config option.
+`sq` mostly follows the HTTP caching rules
+([RFC 7234](https://datatracker.ietf.org/doc/html/rfc7234)) to decide whether a copy is fresh, so it
+depends on the server following them too.
+
+You can change this behavior:
+
+- To download a fresh copy now, use [`sq cache clear @remote_src`](/docs/cmd/cache-clear).
+- To get an error when the server is unavailable, set
+  [`download.refresh.ok-on-err`](/docs/config#downloadrefreshok-on-err) to `false`.
+- To turn off download caching, set [`download.cache`](/docs/config#downloadcache) to `false`. `sq`
+  then downloads and ingests the document each time you use it. It also does that if the server
+  forbids storing the document, with `Cache-Control: no-store`.
 
 ### Cache
 
-`sq` makes use of an on-disk cache for document sources. Each source has its own cache
-in a subdirectory of the main `sq` [cache dir](/docs/cmd/cache-location). The cache is used to store
-the [ingest DB](#ingest) and any [downloaded](#download) files for remote document sources.
+Each document source has its own on-disk cache, in a subdirectory of the main `sq`
+[cache dir](/docs/cmd/cache-location). It holds the [ingest DB](#ingest) and, for a remote source,
+the [downloaded](#download) document.
 
-Generally speaking, the user doesn't need to be concerned with caching
-mechanics. However, a number of [options](/docs/config#ingestcache) and commands are available to interact
-with the cache.
-
-The most relevant of these are [`sq cache enable`](/docs/cmd/cache-enable),
-[`sq cache disable`](/docs/cmd/cache-disable), and
-[`sq cache clear`](/docs/cmd/cache-clear). Note that the ingest cache can be enabled or
-disabled, and the cache cleared, on a default or per-source basis. Enabling or disabling the
-ingest cache doesn't affect download caching, which the
-[`download.cache`](/docs/config#downloadcache) option controls.
+You don't usually need to think about the cache, but you can control it, for one source or for all
+of them:
 
 ```shell
 # Clear the cache for the active source
 $ sq cache clear @active
 
+# Clear the entire cache
+$ sq cache clear
+
 # Disable the ingest cache for @sakila_csv
 $ sq cache disable @sakila_csv
+
+# Disable the ingest cache by default
+$ sq cache disable
 ```
+
+See [`sq cache clear`](/docs/cmd/cache-clear), [`sq cache enable`](/docs/cmd/cache-enable),
+[`sq cache disable`](/docs/cmd/cache-disable), and the
+[`ingest.cache`](/docs/config#ingestcache) option. Disabling the ingest cache doesn't turn off
+[download caching](#download).

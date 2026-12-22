@@ -10,12 +10,6 @@ toc: true
 url: /docs/inspect/source
 ---
 
-<!--
-TODO(#1575): DRAFT. The sample output comes from master before the #1491 phase A release. The
-source-level fields don't change in phase A, but the table entries under `tables` do. Rerun every
-sample against the phase A release before this merges.
--->
-
 [`sq inspect @source`](/docs/cmd/inspect) reports a source's metadata: what database it is, where
 it is, and its tables and views. This page describes each field of that output. The fields of each
 table are described in [Inspect table output](/docs/inspect/table).
@@ -63,7 +57,7 @@ db_semver: v18.7.0
 # The database user sq connects as.
 user: sakila
 # Size on disk, in bytes.
-size: 17725119
+size: 17127103
 # Number of tables, not counting views.
 table_count: 16
 # Number of views.
@@ -202,9 +196,9 @@ schema: main
 catalog: default
 driver: csv
 db_driver: sqlite3
-db_product: SQLite3 v3.54.1
-db_version: 3.54.1
-db_semver: v3.54.1
+db_product: SQLite3 v3.55.0
+db_version: 3.55.0
+db_semver: v3.55.0
 size: 7641
 table_count: 1
 view_count: 0
@@ -296,7 +290,7 @@ $ sq inspect @sakila_pg --yaml --overview --verbose
 <!-- dprint-ignore -->
 ```yaml
 # ...
-size: 17725119
+size: 17127103
 db_properties:
   DateStyle: ISO, MDY
   IntervalStyle: postgres
@@ -334,7 +328,7 @@ db_product: PostgreSQL 18.7 on aarch64-unknown-linux-musl, compiled by gcc (Alpi
 db_version: "18.7"
 db_semver: v18.7.0
 user: sakila
-size: 17725119
+size: 17127103
 ```
 
 Full output: [`source-sakila_pg-overview.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/source-sakila_pg-overview.yaml)

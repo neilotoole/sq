@@ -12,7 +12,7 @@ url: /docs/cmd/jsonschema-error
 ---
 
 `sq jsonschema error` prints the [JSON Schema](/docs/jsonschema#structured-errors) for
-structured errors on stderr. The same schema applies across commands. You can read
+structured errors on stderr. Every command uses the same one. You can read
 it offline, even when you have no sources configured.
 
 ## Handling errors in a script
@@ -36,7 +36,7 @@ built-in example without running a query.
 sq jsonschema error -M | jq '.examples[] | select(.parse_error)'
 ```
 
-For the schema of a successful result, add `--jsonschema` to the command itself.
+For the JSON Schema of a successful result, add `--jsonschema` to the command itself.
 See [`sq help`](/docs/cmd/help#finding-an-output-schema) to find supported commands.
 
 ## Reference
