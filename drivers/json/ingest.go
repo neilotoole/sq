@@ -542,6 +542,12 @@ func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val 
 		return val, nil //nolint:nilerr
 	}
 
+	// As in kind.Widener for JSONA, format floats before SQLite can
+	// add digits when inserting into a text column.
+	if f, ok := val.(float64); ok && colDef.Kind == kind.Text {
+		return stringz.FormatFloat(f), nil
+	}
+
 	mungeFn, ok := schma.colMungeFns[colDef]
 	if !ok || mungeFn == nil {
 		return val, nil
@@ -947,12 +953,11 @@ func normalizeObject(m map[string]any) error {
 }
 
 // normalizeNumbers walks val, which was decoded by a json.Decoder that has
-// UseNumber set, and replaces each json.Number with an int64 if the number is
-// an integer that fits in an int64, or else with a float64. Integers beyond
-// 2^53 are thus preserved exactly, instead of being rounded by a float64
-// decode. A number that is out of range for a float64, such as 1e400, is an
-// error, as it was when decoding directly into a float64. Objects and arrays
-// are modified in place. Other values are returned unchanged.
+// UseNumber set. Prefer int64 so that integers beyond 2^53 stay exact.
+// Keep the original spelling when a float64 would lose digits. The column
+// detector then chooses Text, as it does for the same string in CSV.
+// Numbers outside float64 range such as 1e400 still return an error.
+// Objects and arrays are modified in place.
 func normalizeNumbers(val any) (any, error) {
 	switch val := val.(type) {
 	case stdj.Number:
@@ -962,6 +967,9 @@ func normalizeNumbers(val any) (any, error) {
 		f64, err := val.Float64()
 		if err != nil {
 			return nil, errz.Wrapf(err, "json: invalid number %s", val)
+		}
+		if !kind.FloatPreservesNumber(val.String(), f64) {
+			return val.String(), nil
 		}
 		return f64, nil
 	case map[string]any:

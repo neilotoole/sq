@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -135,9 +136,13 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 		return errz.Wrapf(err, "sqlite3: alter table: failed to create temporary table")
 	}
 
+	projection, err := d.alterProjection(ctx, db, tblName, colDefs, kinds)
+	if err != nil {
+		return err
+	}
 	copyStmt := fmt.Sprintf(
-		"INSERT INTO %s SELECT * FROM %s",
-		stringz.DoubleQuote(nuTblName),
+		"INSERT INTO %s SELECT %s FROM %s",
+		stringz.DoubleQuote(nuTblName), projection,
 		stringz.DoubleQuote(tblName),
 	)
 	if _, err = db.ExecContext(ctx, copyStmt); err != nil {
@@ -187,6 +192,43 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 	}
 
 	return nil
+}
+
+// alterProjection builds the SELECT list for the table copy. When widening
+// a numeric column to text, SQLite can print more digits than the original
+// decimal had, e.g. 0.1234567890123456 becomes 0.12345678901234559 (gh1517).
+// Use the shorter spelling if it converts back to the same REAL. Leave
+// integers, nulls and the other columns alone.
+func (d *driveri) alterProjection(ctx context.Context, db sqlz.DB, tbl string,
+	cols []*sqlparser.ColDef, kinds []kind.Kind,
+) (string, error) {
+	toText := make(map[string]bool)
+	for i, col := range cols {
+		if kinds[i] == kind.Text && (col.Type == "REAL" || col.Type == "NUMERIC") {
+			toText[col.Name] = true
+		}
+	}
+	if len(toText) == 0 {
+		return "*", nil
+	}
+
+	// The DDL parser omits columns without a declared type.
+	all, err := d.TableColumnTypes(ctx, db, tbl, nil)
+	if err != nil {
+		return "", err
+	}
+	exprs := make([]string, len(all))
+	for i, col := range all {
+		name := stringz.DoubleQuote(col.Name())
+		exprs[i] = name
+		if toText[col.Name()] {
+			exprs[i] = fmt.Sprintf(`CASE WHEN typeof(%[1]s) != 'real' THEN %[1]s
+				WHEN CAST(printf('%%!.15g', %[1]s) AS REAL) = %[1]s THEN printf('%%!.15g', %[1]s)
+				WHEN CAST(printf('%%!.16g', %[1]s) AS REAL) = %[1]s THEN printf('%%!.16g', %[1]s)
+				ELSE %[1]s END`, name)
+		}
+	}
+	return strings.Join(exprs, ", "), nil
 }
 
 // alterColTypeEdits returns the edits that change the type of colDef to

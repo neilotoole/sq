@@ -391,6 +391,41 @@ func TestIngest_SampleSizeOne(t *testing.T) {
 	}
 }
 
+// TestIngest_NumberPrecision checks both header detection and storage of
+// numbers that would round in a numeric column (gh1517).
+func TestIngest_NumberPrecision(t *testing.T) {
+	for _, format := range []string{"csv", "tsv"} {
+		for _, size := range []int{1, 100} {
+			t.Run(format+"/"+strconv.Itoa(size), func(t *testing.T) {
+				input := "a,b,c\n" +
+					"12345678901234567890123,0.1234567890123456,1e3\n" +
+					"0.1234567890123456789,0.1234567890123456789,-1.234567890123456789e+12\n" +
+					"1.5,2,3\n"
+				if format == "tsv" {
+					input = strings.ReplaceAll(input, ",", "\t")
+				}
+				tr := testrun.New(t.Context(), t, nil).Hush()
+				require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), strconv.Itoa(size)))
+				tr = testrun.New(t.Context(), t, tr).Hush().PipeStdin(input)
+				args := []string{"--ingest.driver", format, "--csv", ".data"}
+				wantC := "1e3"
+				if size == 1 {
+					args = append(args, "--ingest.header")
+					// The first value was stored as REAL before widening.
+					wantC = "1000.0"
+				}
+				require.NoError(t, tr.Exec(args...))
+				require.Equal(t, [][]string{
+					{"a", "b", "c"},
+					{"12345678901234567890123", "0.1234567890123456", wantC},
+					{"0.1234567890123456789", "0.1234567890123456789", "-1.234567890123456789e+12"},
+					{"1.5", "2", "3"},
+				}, tr.BindCSV())
+			})
+		}
+	}
+}
+
 // TestIngest_NumericHeader checks automatic header detection when a column
 // of numbers needs text storage to preserve a large integer (gh1486).
 func TestIngest_NumericHeader(t *testing.T) {

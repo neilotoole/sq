@@ -254,6 +254,17 @@ a parsing function fails, that kind is eliminated. For some kinds there are
 multiple parsing functions to try. In particular, there are many date and time formats
 that `sq` can parse.
 
+### Number precision
+
+When reading CSV, TSV, JSON, JSONL or JSONA, `sq` keeps integers in the signed 64-bit range
+exact, including `9007199254740993`. For other numbers, `sq` checks whether converting the value
+to a floating-point number and back would change it. If so, `sq` stores the column as `text`.
+
+For example, a column containing `0.1234567890123456789` and `1.5` keeps both values as text.
+Sorting and comparisons on that column use text order, so `10` sorts before `2`. If the value
+that requires text appears after the [sample](/docs/config#ingestsample-size), earlier rows
+keep any formatting changes from the initial conversion, such as `1.50` becoming `1.5`.
+
 ### UUID detection
 
 A column is detected as `uuid` only when every non-empty sampled value is a UUID in the

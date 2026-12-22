@@ -33,7 +33,7 @@ type Detector struct {
 	// to Detector.Sample had type string.
 	foundString bool
 
-	// forHeader lets integers that would lose precision as floats
+	// forHeader lets numbers that would lose precision as floats
 	// count as numbers when comparing columns for a header.
 	forHeader bool
 }
@@ -56,7 +56,7 @@ func NewDetector() *Detector {
 	}
 }
 
-// NewHeaderDetector returns a detector for header comparisons. Integers
+// NewHeaderDetector returns a detector for header comparisons. Numbers
 // count as numbers even when storing them as floats would lose precision.
 func NewHeaderDetector() *Detector {
 	d := NewDetector()
@@ -131,48 +131,8 @@ func (d *Detector) doSampleString(s string) {
 		}
 	}
 
-	if d.has(Int) || d.has(Decimal) {
-		if strings.ContainsRune(s, '.') {
-			// Int cannot contain '.', e.g. "1.0".
-			d.delete(Int)
-		}
-
-		if strings.ContainsAny(s, "eE") {
-			// Int and Decimal cannot contain E or e.
-			// Most likely a float, e.g. "6.67428e-11"
-			d.delete(Int, Decimal)
-		}
-	}
-
-	if d.has(Decimal) {
-		// If Decimal is still a candidate, check that we can parse it
-		if !isDecimal(s) {
-			// If s cannot be parsed as a decimal, it also can't
-			// be int or float
-			d.delete(Decimal, Int, Float)
-		} else {
-			// s can be parsed as decimal, can't be time
-			d.delete(Time, Date, Datetime)
-		}
-	}
-
-	if d.has(Int) || d.has(Float) {
-		if n, intErr := strconv.ParseInt(s, 10, 64); intErr != nil {
-			d.delete(Int)
-		} else {
-			d.checkIntPrecision(n)
-			// s can be parsed as int, can't be time
-			d.delete(Time, Date, Datetime)
-		}
-	}
-
-	if d.has(Float) {
-		if _, err = strconv.ParseFloat(s, 64); err != nil {
-			d.delete(Float)
-		} else {
-			// s can be parsed as float, can't be time
-			d.delete(Time, Date, Datetime)
-		}
+	if d.has(Int) || d.has(Decimal) || d.has(Float) {
+		d.sampleNumber(s)
 	}
 
 	if d.has(Bool) {
@@ -192,6 +152,36 @@ func (d *Detector) doSampleString(s string) {
 		if d.has(k) && d.sampleTimeString(k, s) {
 			d.retain(k)
 		}
+	}
+}
+
+// sampleNumber checks a plain number against the remaining numeric kinds.
+func (d *Detector) sampleNumber(s string) {
+	d.delete(Time, Date, Datetime)
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		// SQLite can store an int64 exactly in a Decimal column.
+		d.checkIntPrecision(n)
+		return
+	}
+
+	d.delete(Int)
+	if strings.ContainsAny(s, "eE") {
+		d.delete(Decimal)
+	}
+
+	// Keep the existing range check for header comparisons. Storage
+	// precision shouldn't decide whether the first row is data.
+	if d.forHeader && d.has(Decimal) {
+		if !isDecimal(s) {
+			d.delete(Decimal, Float)
+		}
+		return
+	}
+
+	// SQLite can store both Decimal and Float values as REAL.
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || (!d.forHeader && !FloatPreservesNumber(s, f)) {
+		d.delete(Decimal, Float)
 	}
 }
 
@@ -492,6 +482,34 @@ func isPlainNumber(s string) bool {
 
 func isDigit(b byte) bool {
 	return b >= '0' && b <= '9'
+}
+
+// FloatPreservesNumber reports whether the finite float64 parsed from s
+// prints as the same decimal value. Compare values so that trailing zeros
+// and exponent notation don't force a column to Text (gh1517).
+func FloatPreservesNumber(s string, f float64) bool {
+	// Normal floats round-trip at least 15 significant decimal digits.
+	// Skip decimal parsing for short inputs in that range.
+	if len(s) <= 15 && math.Abs(f) >= 0x1p-1022 && math.Abs(f) <= 1<<53 {
+		return true
+	}
+
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return false
+	}
+	if f == 0 {
+		// A nonzero number may have underflowed.
+		return d.IsZero()
+	}
+	if math.Abs(f) > 1<<53 && math.Abs(f) < 1<<63 {
+		// SQLite can store a whole float as an integer. Its exact value
+		// can differ from the shortest decimal that parses to f.
+		if !d.Equal(decimal.NewFromInt(int64(f))) {
+			return false
+		}
+	}
+	return d.Equal(decimal.NewFromFloat(f))
 }
 
 // isDecimal returns true if s parses as a decimal within the range of a

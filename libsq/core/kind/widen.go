@@ -80,6 +80,10 @@ func (w *Widener) Munge(fns []MungeFunc, i int, v, sample any) (any, error) {
 	}
 
 	if fns[i] == nil {
+		// Format JSONA floats before SQLite can add digits on insert.
+		if f, ok := v.(float64); ok && w != nil && i < len(w.kinds) && w.kinds[i] == Text {
+			return stringz.FormatFloat(f), nil
+		}
 		return v, nil
 	}
 	return fns[i](v)
@@ -237,17 +241,12 @@ func (c *candidates) keepsStr(s string) bool {
 		return false
 	}
 
-	if c.isDecimal && !isInt {
-		if strings.ContainsAny(s, "eE") {
+	if (c.isDecimal || c.isFloat) && !isInt {
+		if c.isDecimal && strings.ContainsAny(s, "eE") {
 			return false
 		}
-		if !isDecimal(s) {
-			return false
-		}
-	}
-
-	if c.isFloat && !isInt {
-		if _, err := strconv.ParseFloat(s, 64); err != nil {
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || !FloatPreservesNumber(s, f) {
 			return false
 		}
 	}

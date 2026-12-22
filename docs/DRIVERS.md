@@ -689,6 +689,11 @@ Key considerations:
   and subsequent rows use the new kinds and munge funcs. Integers outside the range
   from -2^53 to 2^53 rule out `Float`, since even a float that represents the integer
   exactly can lose digits when SQLite converts it to text.
+  For other numbers, `kind.FloatPreservesNumber` checks whether a float64 would
+  round the decimal value. If so, both `Decimal` and `Float` are ruled out because
+  SQLite can store either as REAL. JSON keeps such numbers as strings during
+  decoding so the detector sees the original digits. Header detection still
+  counts them as numbers.
   For CSV with `driver.csv.empty-as-null=false`, a UUID column stored as text keeps
   blanks as empty strings. A native UUID column in DuckDB uses NULL for blanks
   before and after the change. Drivers pass `Dialect.TextKinds` to

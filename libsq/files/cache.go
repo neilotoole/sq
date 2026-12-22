@@ -442,9 +442,10 @@ func (fs *Files) cachedBackingSourceForRemoteFile(ctx context.Context, src *sour
 //     preserving numeric-looking text such as "0002" (#1486). Also the
 //     header row detection changes of PRs #1779 and #2081 (issues #1760
 //     and #2078), which merged before v3 was released.
+//   - v4 stores numbers that would lose digits as text (#1517).
 const (
-	cacheDBName        = "cache.v3.sqlite.db"
-	cacheChecksumsName = "checksums.v3.txt"
+	cacheDBName        = "cache.v4.sqlite.db"
+	cacheChecksumsName = "checksums.v4.txt"
 )
 
 // CacheDBPath returns the path of the cache DB in cacheDir, a dir returned
