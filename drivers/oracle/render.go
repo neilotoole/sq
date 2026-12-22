@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -33,15 +32,17 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 		return kindFromOracleNumber(dbTypeName)
 	}
 
-	// Strip parameter parens so e.g. "VARCHAR2(91)" or
-	// "TIMESTAMP(6) WITH TIME ZONE" match their bare form below.
-	dbTypeName = stripTypeParams(dbTypeName)
+	return kindFromBaseType(log, colName, stripTypeParams(dbTypeName), nil)
+}
 
-	switch dbTypeName {
+// kindFromBaseType classifies an Oracle type. Only NUMBER needs parameters to
+// determine its kind. Query results may use the go-ora names for the same type.
+func kindFromBaseType(log *slog.Logger, colName, baseType string, p *sqlz.TypeParams) kind.Kind {
+	switch baseType {
 	case "NUMBER":
-		// No precision/scale info available in the type name alone.
-		// Callers with access to precision/scale (e.g. via ColumnType.DecimalSize()
-		// or data dictionary columns) should refine this to kind.Int when appropriate.
+		if p != nil && p.Precision != nil && p.Scale != nil {
+			return refineBareNumberKind(*p.Precision, *p.Scale, true)
+		}
 		return kind.Decimal
 	case "VARCHAR2", "NVARCHAR2", "CHAR", "NCHAR", "VARCHAR", "LONG", "LONGVARCHAR":
 		return kind.Text
@@ -73,7 +74,7 @@ func kindFromDBTypeName(log *slog.Logger, colName, dbTypeName string) kind.Kind 
 	default:
 		if log != nil {
 			log.Warn("Unknown Oracle column type",
-				"db_type", dbTypeName,
+				"db_type", baseType,
 				"column", colName,
 				"defaulting_to", kind.Unknown)
 		}
@@ -114,18 +115,19 @@ func kindFromOracleNumber(typeName string) kind.Kind {
 	parts := strings.SplitN(inner, ",", 2)
 
 	precision, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
-	if err != nil || precision <= 0 || precision > 19 {
+	if err != nil {
 		return kind.Decimal
 	}
 
+	var scale int64
 	if len(parts) == 2 {
-		scale, err := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
-		if err != nil || scale != 0 {
+		scale, err = strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+		if err != nil {
 			return kind.Decimal
 		}
 	}
 
-	return kind.Int
+	return refineBareNumberKind(precision, scale, true)
 }
 
 // oracleScaleFloating is the Oracle wire-protocol sentinel for "no scale
@@ -184,6 +186,8 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Bytes:
 		return "BLOB"
+	case kind.UUID:
+		return "VARCHAR2(36)"
 	case kind.Unknown:
 		return "VARCHAR2(4000)"
 	}
@@ -204,7 +208,8 @@ var createTblKindDefaults = map[kind.Kind]string{
 	kind.Datetime: "DEFAULT TIMESTAMP '1970-01-01 00:00:00'",
 	kind.Date:     "DEFAULT DATE '1970-01-01'",
 	kind.Time:     "DEFAULT TIMESTAMP '1970-01-01 00:00:00'",
-	kind.Bytes:    "",            // Oracle doesn't support EMPTY_BLOB() as DEFAULT; omit default
+	kind.Bytes:    "", // Oracle doesn't support EMPTY_BLOB() as DEFAULT; omit default
+	kind.UUID:     "DEFAULT '00000000-0000-0000-0000-000000000000'",
 	kind.Unknown:  "DEFAULT ' '", // Oracle treats '' as NULL, use space instead
 }
 
@@ -230,35 +235,16 @@ func renderRowRange(_ *render.Context, rr *ast.RowRangeNode) (string, error) {
 	return buf.String(), nil
 }
 
-// oracleTableAliasASRE matches `FROM|JOIN <tbl> AS <alias>` where both the
-// table reference (optionally schema-qualified) and alias are double-quoted
-// identifiers. Oracle rejects the AS keyword between a table reference and
-// its alias; column aliases (e.g. `SELECT col AS alias`) are unaffected.
-var oracleTableAliasASRE = regexp.MustCompile(
-	`((?:FROM|JOIN)\s+(?:"[^"]+"\.)?"[^"]+")\s+AS(\s+"[^"]+")`,
-)
-
-// stripOracleTableAliasAS removes the AS keyword from table-alias positions
-// in a rendered FROM/JOIN fragment. See oracleTableAliasASRE for matching
-// rules.
-func stripOracleTableAliasAS(s string) string {
-	return oracleTableAliasASRE.ReplaceAllString(s, "$1$2")
-}
-
 // preRenderOracle adapts the rendered fragments for Oracle's dialect:
 //   - Injects `FROM DUAL` when the query has no FROM clause; Oracle's
 //     classic SQL grammar requires a row source for SELECT, and even on
 //     Oracle 23ai a literal-only projection like `SELECT NULL` returns
 //     zero rows via go-ora.
-//   - Strips the AS keyword from table-alias positions in the FROM clause;
-//     Oracle accepts `FROM tbl alias` but not `FROM tbl AS alias`.
 //   - Ensures ORDER BY exists when a row range is used; Oracle requires
 //     ORDER BY before OFFSET/FETCH (same pattern as SQL Server).
 func preRenderOracle(_ *render.Context, f *render.Fragments) error {
 	if f.From == "" {
 		f.From = "FROM DUAL"
-	} else {
-		f.From = stripOracleTableAliasAS(f.From)
 	}
 	if f.Range != "" && f.OrderBy == "" {
 		f.OrderBy = "ORDER BY (SELECT 0 FROM DUAL)"

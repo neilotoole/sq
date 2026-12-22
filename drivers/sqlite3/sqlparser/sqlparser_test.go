@@ -318,6 +318,144 @@ func TestExtractCreateTableStmtColDefs_Offsets_NameVsType(t *testing.T) {
 	}
 }
 
+// TestExtractCreateTableStmtColDefs_Collates verifies that ColDef.Collates
+// holds each COLLATE constraint of a column, in order, with offsets that
+// round-trip and the collation name. A collation name inside another
+// constraint, such as a DEFAULT literal, isn't taken as a COLLATE constraint.
+func TestExtractCreateTableStmtColDefs_Collates(t *testing.T) {
+	const stmt = `CREATE TABLE t (
+  a TEXT,
+  b UUID TEXT COLLATE NOCASE NOT NULL,
+  c TEXT NOT NULL COLLATE RTRIM CONSTRAINT c_coll collate binary,
+  d TEXT DEFAULT 'COLLATE NOCASE'
+)`
+
+	colDefs, err := sqlparser.ExtractCreateTableStmtColDefs(stmt)
+	require.NoError(t, err)
+	require.Len(t, colDefs, 4)
+
+	wantCollates := [][]string{
+		nil,
+		{"COLLATE NOCASE"},
+		{"COLLATE RTRIM", "CONSTRAINT c_coll collate binary"},
+		nil,
+	}
+
+	wantNames := [][]string{
+		nil,
+		{"NOCASE"},
+		{"RTRIM", "binary"},
+		nil,
+	}
+
+	for i, cd := range colDefs {
+		var got, gotNames []string
+		for _, coll := range cd.Collates {
+			require.Equal(t, coll.Raw, stmt[coll.Offset:coll.Offset+len(coll.Raw)])
+			got = append(got, coll.Raw)
+			gotNames = append(gotNames, coll.Name)
+		}
+		require.Equal(t, wantCollates[i], got, cd.Name)
+		require.Equal(t, wantNames[i], gotNames, cd.Name)
+	}
+
+	require.Equal(t, "UUID TEXT", colDefs[1].RawType)
+}
+
+// TestColTypeEdits verifies the type rewrite, with and without a new
+// collation. A removed COLLATE constraint takes the spaces and tabs before
+// it, but not a newline, which may end a line comment.
+func TestColTypeEdits(t *testing.T) {
+	testCases := []struct {
+		name      string
+		col       string
+		typ       string
+		collation string
+		want      string
+	}{
+		{
+			name: "type_only_keeps_collate",
+			col:  "u UUID TEXT COLLATE NOCASE NOT NULL",
+			typ:  "TEXT",
+			want: "u TEXT COLLATE NOCASE NOT NULL",
+		},
+		{
+			name:      "no_collate",
+			col:       "u TEXT NOT NULL",
+			typ:       "UUID TEXT",
+			collation: "NOCASE",
+			want:      "u UUID TEXT COLLATE NOCASE NOT NULL",
+		},
+		{
+			name:      "replace_collates",
+			col:       "u TEXT NOT NULL COLLATE RTRIM \t COLLATE BINARY",
+			typ:       "UUID TEXT",
+			collation: "NOCASE",
+			want:      "u UUID TEXT COLLATE NOCASE NOT NULL",
+		},
+		{
+			name:      "collate_after_line_comment",
+			col:       "u TEXT -- note\n COLLATE BINARY NOT NULL",
+			typ:       "UUID TEXT",
+			collation: "NOCASE",
+			want:      "u UUID TEXT COLLATE NOCASE -- note\n NOT NULL",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stmt := "CREATE TABLE t (" + tc.col + ")"
+			colDefs, err := sqlparser.ExtractCreateTableStmtColDefs(stmt)
+			require.NoError(t, err)
+			require.Len(t, colDefs, 1)
+
+			got, err := sqlparser.ApplyEdits(stmt, sqlparser.ColTypeEdits(stmt, colDefs[0], tc.typ, tc.collation))
+			require.NoError(t, err)
+			require.Equal(t, "CREATE TABLE t ("+tc.want+")", got)
+		})
+	}
+}
+
+// TestCollateRemovalEdits verifies that only the COLLATE constraints with
+// the given collation name are removed, compared case-insensitively, and
+// that the removal combines with the type edit of ColTypeEdits.
+func TestCollateRemovalEdits(t *testing.T) {
+	testCases := []struct {
+		name string
+		col  string
+		want string
+	}{
+		{name: "none", col: "u UUID TEXT NOT NULL", want: "u TEXT NOT NULL"},
+		{name: "nocase", col: "u UUID TEXT COLLATE NOCASE NOT NULL", want: "u TEXT NOT NULL"},
+		{name: "lowercase_quoted", col: `u UUID TEXT collate "nocase"`, want: "u TEXT"},
+		{
+			name: "keeps_other",
+			col:  "u UUID TEXT COLLATE RTRIM CONSTRAINT c COLLATE NOCASE NOT NULL",
+			want: "u TEXT COLLATE RTRIM NOT NULL",
+		},
+		{
+			name: "after_line_comment",
+			col:  "u UUID TEXT -- note\n COLLATE NOCASE NOT NULL",
+			want: "u TEXT -- note\n NOT NULL",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stmt := "CREATE TABLE t (" + tc.col + ")"
+			colDefs, err := sqlparser.ExtractCreateTableStmtColDefs(stmt)
+			require.NoError(t, err)
+			require.Len(t, colDefs, 1)
+
+			edits := sqlparser.ColTypeEdits(stmt, colDefs[0], "TEXT", "")
+			edits = append(edits, sqlparser.CollateRemovalEdits(stmt, colDefs[0], "NOCASE")...)
+			got, err := sqlparser.ApplyEdits(stmt, edits)
+			require.NoError(t, err)
+			require.Equal(t, "CREATE TABLE t ("+tc.want+")", got)
+		})
+	}
+}
+
 func TestApplyEdits(t *testing.T) {
 	testCases := []struct {
 		name    string

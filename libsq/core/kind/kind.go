@@ -42,7 +42,22 @@ const (
 
 	// Time indicates a time-only kind.
 	Time
+
+	// UUID indicates a UUID kind. The canonical text form is lowercase
+	// 8-4-4-4-12 hex, for example "01234567-89ab-cdef-0123-456789abcdef".
+	UUID
+
+	kindCount = iota
 )
+
+// All returns every kind in declaration order, including Unknown and Null.
+func All() []Kind {
+	kinds := make([]Kind, kindCount)
+	for i := range kinds {
+		kinds[i] = Kind(i)
+	}
+	return kinds
+}
 
 // Kind models a generic data kind, which ultimately maps
 // to some more specific implementation data type,
@@ -95,6 +110,8 @@ func (k Kind) MarshalText() ([]byte, error) {
 		name = "time"
 	case Bytes:
 		name = "bytes"
+	case UUID:
+		name = "uuid"
 	default:
 		return nil, errz.Errorf("invalid data kind '%d'", k)
 	}
@@ -141,6 +158,8 @@ func parse(text string) (Kind, error) {
 		return Bytes, nil
 	case "null":
 		return Null, nil
+	case "uuid":
+		return UUID, nil
 	}
 }
 

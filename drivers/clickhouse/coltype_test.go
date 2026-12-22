@@ -2,6 +2,7 @@ package clickhouse_test
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -54,13 +55,15 @@ func TestColumnTypesDDL(t *testing.T) {
 
 // chConfig is the typetest configuration for ClickHouse.
 var chConfig = typetest.Config{
-	Handle:        sakila.CH,
-	RowIDDecl:     "Int32",
-	ColumnDecl:    chColumnDecl,
-	TableSuffix:   "ENGINE = MergeTree() ORDER BY row_id",
-	Cases:         withNullableColumnTypes(chTypeCases),
-	CheckSettings: checkCHSettings,
-	Literal:       chLiteral,
+	Handle:           sakila.CH,
+	RowIDDecl:        "Int32",
+	ColumnDecl:       chColumnDecl,
+	TableSuffix:      "ENGINE = MergeTree() ORDER BY row_id",
+	Cases:            withNullableColumnTypes(chTypeCases),
+	CheckSettings:    checkCHSettings,
+	Literal:          chLiteral,
+	Rebuild:          chRebuild,
+	DefaultRoundTrip: true,
 	// ClickHouse reads a DateTime literal in the session's time zone, and
 	// the literals are UTC.
 	DDLPrelude: []string{"SET session_timezone = 'UTC'"},
@@ -116,8 +119,9 @@ var chTypeCases = []typetest.Case{
 	// candidate issue (#1388): the NOT NULL Decimal columns' values (the NotNull and
 	// Defaulted variants) come back as strings, while the nullable column's
 	// come back as decimals.
-	typetest.NewCase("decimal_9_2", "Decimal(9, 2)", fixt.DecimalZ, chDecimal9_2Max, "Decimal(9, 2)",
+	typetest.NewCase("decimal_9_2", "Decimal(9, 2)", fixt.DecimalZ, chDecimal9_2Max, "Decimal",
 		"Decimal(9, 2)", kind.Decimal).
+		WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(9)), Scale: new(int64(2))}).
 		WithPerVariant(typetest.PerVariant{
 			NotNull: typetest.Want{
 				Zero: typetest.Is[any]("0"),
@@ -127,42 +131,44 @@ var chTypeCases = []typetest.Case{
 		}).
 		WithWantVal(decimal.New(999999999, -2)).
 		WithWantDefault("'9999999.99'"),
+	chDecimalAliasCase("decimal32", "Decimal32(0)", "Decimal(9, 0)", 9, 0),
+	chDecimalAliasCase("decimal64", "Decimal64(4)", "Decimal(18, 4)", 18, 4),
+	chDecimalAliasCase("decimal128", "Decimal128(0)", "Decimal(38, 0)", 38, 0),
+	chDecimalAliasCase("decimal256", "Decimal256(10)", "Decimal(76, 10)", 76, 10),
 	typetest.NewCase("bool", "Bool", fixt.BoolZ, fixt.Bool, "Bool", "Bool", kind.Bool).
 		WithWantDefault("true"),
 
 	typetest.NewCase("string", "String", fixt.TextZ, fixt.Text, "String", "String", kind.Text).
 		WithWantDefault("'seven'"),
+	typetest.NewExprCase("default_escaped", "String", `'a\'b\\c'`, `a'b\c`, "String", "String", kind.Text).
+		WithWantDefault(`'a\'b\\c'`),
+	typetest.NewExprCase("default_empty", "String", "''", "", "String", "String", kind.Text).
+		WithWantDefault("''"),
+	typetest.NewExprCase("default_null", "Nullable(String)", "NULL", nil, "String", "Nullable(String)", kind.Text).
+		WithWant(typetest.Want{Nullable: typetest.Is(true)}).
+		WithWantDefault("NULL"),
 
 	// FixedString pads values to its length with zero bytes.
-	typetest.NewCase("fixed_string_16", "FixedString(16)", fixt.TextZ, "0123456789abcdef", "FixedString(16)",
+	typetest.NewCase("fixed_string_16", "FixedString(16)", fixt.TextZ, "0123456789abcdef", "FixedString",
 		"FixedString(16)", kind.Text).
+		WithWantTypeParams(sqlz.TypeParams{Length: new(int64(16))}).
 		WithWantZero(strings.Repeat("\x00", 16)).
 		WithWantDefault("'0123456789abcdef'"),
 	typetest.NewCase("uuid", "UUID", "00000000-0000-0000-0000-000000000000", "77777777-7777-7777-7777-777777777777",
-		"UUID", "UUID", kind.Text).
+		"UUID", "UUID", kind.UUID).
 		WithWantDefault("'77777777-7777-7777-7777-777777777777'"),
 	typetest.NewCase("enum8", "Enum8('alfa' = 1, 'bravo' = 2, 'charlie' = 3)", fixt.EnumAlfa, fixt.EnumBravo,
-		"Enum8('alfa' = 1, 'bravo' = 2, 'charlie' = 3)", "Enum8('alfa' = 1, 'bravo' = 2, 'charlie' = 3)",
+		"Enum8", "Enum8('alfa' = 1, 'bravo' = 2, 'charlie' = 3)",
 		kind.Text).
+		WithRebuildExempt("enum labels have no type_params field (#1833)").
 		WithWantDefault("'bravo'"),
 
-	// LowCardinality(T) can't be wrapped in Nullable, so its nullable column
-	// is LowCardinality(Nullable(T)); see chColumnDecl.
-	//
-	// candidate issue (#1388): base_type is the wrapped type (String), while for
-	// other parameterized types it keeps the parameters (Decimal(9, 2),
-	// FixedString(16)).
-	//
-	// candidate issue (#1388): the nullable LowCardinality(Nullable(String)) column
-	// is reported as not nullable, since the driver only recognizes a
-	// leading Nullable(, and querying it fails: the driver returns a *string,
-	// which sq can't scan.
+	// LowCardinality wraps Nullable for the nullable variant. See chColumnDecl.
 	typetest.NewCase("low_cardinality_string", "LowCardinality(String)", fixt.TextZ, fixt.Text, "String",
 		"LowCardinality(String)", kind.Text).
+		WithWantTypeParams(sqlz.TypeParams{LowCardinality: true}).
 		WithPerVariant(typetest.PerVariant{Nullable: typetest.Want{
 			ColumnType: typetest.Is("LowCardinality(Nullable(String))"),
-			Nullable:   typetest.Is(false),
-			QueryErr:   typetest.Is("unsupported Scan, storing driver.Value type *string into type *string"),
 		}}).
 		WithWantDefault("'seven'"),
 
@@ -172,19 +178,25 @@ var chTypeCases = []typetest.Case{
 		WithWantDefault("'2017-07-07'"),
 	typetest.NewCase("datetime", "DateTime", fixt.DatetimeZ, fixt.Datetime, "DateTime", "DateTime", kind.Datetime).
 		WithWantDefault("'2017-07-07 07:07:07'"),
-	typetest.NewCase("datetime_utc", "DateTime('UTC')", fixt.DatetimeZ, fixt.Datetime, "DateTime('UTC')",
+	typetest.NewCase("datetime_utc", "DateTime('UTC')", fixt.DatetimeZ, fixt.Datetime, "DateTime",
 		"DateTime('UTC')", kind.Datetime).
+		WithWantTypeParams(sqlz.TypeParams{TimeZone: sqlz.TimeZone{Name: "UTC"}}).
 		WithWantDefault("'2017-07-07 07:07:07'"),
 
 	// candidate issue (#1388): the milliseconds of a bound DateTime64(3) value are
 	// lost on insert: 07:07:07.123 reads back as 07:07:07. Loaded from the
 	// DDL file's literal, the value reads back intact, so the loss is in the
 	// write, not the read.
-	typetest.NewCase("datetime64_3", "DateTime64(3)", fixt.DatetimeZ, chDatetimeMillis, "DateTime64(3)",
+	typetest.NewCase("datetime64_3", "DateTime64(3)", fixt.DatetimeZ, chDatetimeMillis, "DateTime64",
 		"DateTime64(3)", kind.Datetime).
+		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(3))}).
 		WithWantVal(chDatetimeMillis.Truncate(time.Second)).
 		WithWantLiteralVal(chDatetimeMillis).
 		WithWantDefault("'2017-07-07 07:07:07.123'"),
+	typetest.NewCase("datetime64_utc_0", "DateTime64(0, 'UTC')", fixt.DatetimeZ, fixt.Datetime,
+		"DateTime64", "DateTime64(0, 'UTC')", kind.Datetime).
+		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(0)), TimeZone: sqlz.TimeZone{Name: "UTC"}}).
+		WithWantDefault("'2017-07-07 07:07:07'"),
 
 	// candidate issue (#1388): IPv4 and IPv6 are kind text in inspect, but querying
 	// them fails: the driver returns a net.IP, which sq can't scan.
@@ -201,6 +213,7 @@ var chTypeCases = []typetest.Case{
 	// driver returns a Go map or slice, which sq can't scan.
 	typetest.NewCase("array_int32", "Array(Int32)", typetest.SQL("[]"), typetest.SQL("[1, 7]"), "Array(Int32)",
 		"Array(Int32)", kind.Text).
+		WithRebuildExempt("collection shape has no type_params fields (#1836)").
 		WithVariants(typetest.NotNull, typetest.Defaulted).
 		WithWantZero("").
 		WithWantVal("1,7").
@@ -208,6 +221,7 @@ var chTypeCases = []typetest.Case{
 		WithWantDefault("[1, 7]"),
 	typetest.NewCase("map_string_int32", "Map(String, Int32)", typetest.SQL("map()"), typetest.SQL("map('k', 7)"),
 		"Map(String, Int32)", "Map(String, Int32)", kind.Text).
+		WithRebuildExempt("collection shape has no type_params fields (#1836)").
 		WithVariants(typetest.NotNull, typetest.Defaulted).
 		WithWant(typetest.Want{
 			QueryErr: typetest.Is("unsupported Scan, storing driver.Value type map[string]int32 into type *string"),
@@ -217,6 +231,7 @@ var chTypeCases = []typetest.Case{
 		WithWantDefault("map('k', 7)"),
 	typetest.NewCase("tuple", "Tuple(Int32, String)", typetest.SQL("tuple(0, '')"), typetest.SQL("tuple(7, 'seven')"),
 		"Tuple(Int32, String)", "Tuple(Int32, String)", kind.Text).
+		WithRebuildExempt("collection shape has no type_params fields (#1836)").
 		WithVariants(typetest.NotNull, typetest.Defaulted).
 		WithWant(typetest.Want{
 			QueryErr: typetest.Is("unsupported Scan, storing driver.Value type []interface {} into type *string"),
@@ -238,13 +253,18 @@ var chTypeCases = []typetest.Case{
 		kind.Datetime).
 		WithWantDefault("now()"),
 	typetest.NewExprCase("expr_now64_3", "DateTime64(3)", "now64(3)", typetest.NotNullOf[time.Time](),
-		"DateTime64(3)", "DateTime64(3)", kind.Datetime).
+		"DateTime64", "DateTime64(3)", kind.Datetime).
+		WithWantTypeParams(sqlz.TypeParams{DatetimePrecision: new(int64(3))}).
 		WithWantDefault("now64(3)"),
 	typetest.NewExprCase("expr_today", "Date", "today()", typetest.NotNullOf[time.Time](), "Date", "Date", kind.Date).
 		WithWantDefault("today()"),
 	typetest.NewExprCase("expr_generate_uuid_v4", "UUID", "generateUUIDv4()", typetest.NotNullOf[string](), "UUID",
-		"UUID", kind.Text).
+		"UUID", kind.UUID).
 		WithWantDefault("generateUUIDv4()"),
+	typetest.NewExprCase("expr_generate_uuid_v7", "UUID", "generateUUIDv7()", typetest.NotNullOf[string](), "UUID",
+		"UUID", kind.UUID).
+		WithMinVer("v24.5.0").
+		WithWantDefault("generateUUIDv7()"),
 	typetest.NewExprCase("expr_rand", "UInt32", "rand()", typetest.NotNullOf[int64](), "UInt32", "UInt32", kind.Int).
 		WithWantDefault("rand()"),
 	// currentUser() is the connecting user.
@@ -259,10 +279,6 @@ var chTypeCases = []typetest.Case{
 	// ClickHouse has no identity or auto-increment columns. Its generated
 	// columns are MATERIALIZED (computed on insert and stored) and ALIAS
 	// (computed on read).
-	//
-	// candidate issue (#1388): MATERIALIZED and ALIAS columns aren't flagged
-	// Generated: their expression is reported as default_value, and
-	// generated_expr is empty.
 	typetest.NewGeneratedCase("gen_mat", "Int64", "MATERIALIZED row_id * 2", [3]any{int64(2), int64(4), int64(6)},
 		"Int64", "Int64", kind.Int).
 		WithWant(chGenerated("row_id * 2")),
@@ -285,16 +301,54 @@ var (
 // chNetIPScanErr is the error from querying an IPv4 or IPv6 column.
 const chNetIPScanErr = "unsupported Scan, storing driver.Value type net.IP into type *string"
 
-// chGenerated returns what a MATERIALIZED or ALIAS column of expression expr
-// expects today: not flagged Generated, expr as its default_value, and NOT
-// NULL, as ClickHouse columns are unless declared Nullable(T).
+// chGenerated describes the catalog fields of a MATERIALIZED or ALIAS column.
 func chGenerated(expr string) typetest.Want {
 	return typetest.Want{
-		Generated:     typetest.Is(false),
-		GeneratedExpr: typetest.Is(""),
-		Default:       typetest.Is(expr),
 		Nullable:      typetest.Is(false),
+		GeneratedExpr: typetest.Is(expr),
 	}
+}
+
+// chDecimalAliasCase checks the canonical Decimal(P, S) form of a storage
+// alias. Like the existing Decimal case, the NOT NULL values scan as strings.
+func chDecimalAliasCase(name, decl, columnType string, precision, scale int64) typetest.Case {
+	return typetest.NewCase(name, decl, fixt.DecimalZ, decimal.NewFromInt(7), "Decimal", columnType, kind.Decimal).
+		WithWantTypeParams(sqlz.TypeParams{Precision: &precision, Scale: &scale}).
+		WithPerVariant(typetest.PerVariant{
+			NotNull:   typetest.Want{Zero: typetest.Is[any]("0"), Val: typetest.Is[any]("7")},
+			Defaulted: typetest.Want{Val: typetest.Is[any]("7")},
+		}).
+		WithWantDefault("'7'")
+}
+
+// chRebuild reconstructs the native declaration from the serialized fields.
+func chRebuild(f typetest.TypeFields) string {
+	native := f.BaseType
+	if p := f.TypeParams; p != nil {
+		switch f.BaseType {
+		case "FixedString":
+			native = fmt.Sprintf("FixedString(%d)", *p.Length)
+		case "Decimal":
+			native = fmt.Sprintf("Decimal(%d, %d)", *p.Precision, *p.Scale)
+		case "DateTime":
+			if p.TimeZone.Name != "" {
+				native = fmt.Sprintf("DateTime('%s')", p.TimeZone.Name)
+			}
+		case "DateTime64", "Time64":
+			args := strconv.FormatInt(*p.DatetimePrecision, 10)
+			if p.TimeZone.Name != "" {
+				args += ", '" + p.TimeZone.Name + "'"
+			}
+			native += "(" + args + ")"
+		}
+	}
+	if f.Nullable {
+		native = "Nullable(" + native + ")"
+	}
+	if f.TypeParams != nil && f.TypeParams.LowCardinality {
+		native = "LowCardinality(" + native + ")"
+	}
+	return native
 }
 
 // withNullableColumnTypes returns cases with the expected column_type of each

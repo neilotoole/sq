@@ -2,6 +2,7 @@ package timez_test
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -89,23 +90,24 @@ func TestTimestampToDate(t *testing.T) {
 	}
 }
 
-func TestParseTimestampUTC(t *testing.T) {
-	testCases := []struct {
-		in      string
-		want    int64
-		wantErr bool
-	}{
-		{in: "", wantErr: true},
-		{in: "not_a_time", wantErr: true},
-		{in: "2021-01-16", wantErr: true},                       // date only, not a timestamp
-		{in: "2021-01-16T18:18:49.348-0700", want: 1610846329},  // RFC3339Variant
-		{in: "2021-01-16T18:26:39.216-07:00", want: 1610846799}, // RFC3339 w/ fractional
-		{in: "2021-01-16T18:26:39-07:00", want: 1610846799},     // RFC3339
-		{in: "2021-01-17T01:26:39.216Z", want: 1610846799},      // ISO8601
-		{in: "2021-01-17T01:26:39Z", want: 1610846799},          // RFC3339 zulu
-	}
+// parseTimestampUTCTests seeds both TestParseTimestampUTC and FuzzParseTime.
+var parseTimestampUTCTests = []struct {
+	in      string
+	want    int64
+	wantErr bool
+}{
+	{in: "", wantErr: true},
+	{in: "not_a_time", wantErr: true},
+	{in: "2021-01-16", wantErr: true},                       // date only, not a timestamp
+	{in: "2021-01-16T18:18:49.348-0700", want: 1610846329},  // RFC3339Variant
+	{in: "2021-01-16T18:26:39.216-07:00", want: 1610846799}, // RFC3339 w/ fractional
+	{in: "2021-01-16T18:26:39-07:00", want: 1610846799},     // RFC3339
+	{in: "2021-01-17T01:26:39.216Z", want: 1610846799},      // ISO8601
+	{in: "2021-01-17T01:26:39Z", want: 1610846799},          // RFC3339 zulu
+}
 
-	for i, tc := range testCases {
+func TestParseTimestampUTC(t *testing.T) {
+	for i, tc := range parseTimestampUTCTests {
 		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
 			tm, err := timez.ParseTimestampUTC(tc.in)
 			if tc.wantErr {
@@ -157,22 +159,24 @@ func TestParseDateUTC(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestParseDateOrTimestampUTC(t *testing.T) {
-	testCases := []struct {
-		in      string
-		want    int64
-		wantErr bool
-	}{
-		{in: "", wantErr: true},
-		{in: "not_a_time", wantErr: true},
-		{in: "2021-01-16T18:18:49.348-0700", want: 1610846329},
-		{in: "2021-01-16T18:26:39.216-07:00", want: 1610846799},
-		{in: "2021-01-16T18:26:39-07:00", want: 1610846799},
-		{in: "2021-01-17T01:26:39.216Z", want: 1610846799},
-		{in: "2021-01-17", want: 1610841600},
-	}
+// parseDateOrTimestampUTCTests seeds both TestParseDateOrTimestampUTC
+// and FuzzParseTime.
+var parseDateOrTimestampUTCTests = []struct {
+	in      string
+	want    int64
+	wantErr bool
+}{
+	{in: "", wantErr: true},
+	{in: "not_a_time", wantErr: true},
+	{in: "2021-01-16T18:18:49.348-0700", want: 1610846329},
+	{in: "2021-01-16T18:26:39.216-07:00", want: 1610846799},
+	{in: "2021-01-16T18:26:39-07:00", want: 1610846799},
+	{in: "2021-01-17T01:26:39.216Z", want: 1610846799},
+	{in: "2021-01-17", want: 1610841600},
+}
 
-	for i, tc := range testCases {
+func TestParseDateOrTimestampUTC(t *testing.T) {
+	for i, tc := range parseDateOrTimestampUTCTests {
 		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
 			tm, err := timez.ParseDateOrTimestampUTC(tc.in)
 			if tc.wantErr {
@@ -292,4 +296,76 @@ func TestFormatFunc(t *testing.T) {
 func TestExcelLongDate(t *testing.T) {
 	s := mar1UTC.Format(timez.ExcelLongDate)
 	require.Equal(t, "Wednesday, March 1, 2023", s)
+}
+
+// FuzzParseTime checks the timez parse functions on arbitrary input:
+// none panics, each returns a time in its documented location, a parsed
+// value formats back to a string that parses to the same instant, and
+// ParseDateOrTimestampUTC agrees with the function it delegates to.
+func FuzzParseTime(f *testing.F) {
+	for _, tc := range parseTimestampUTCTests {
+		f.Add(tc.in)
+	}
+	for _, tc := range parseDateOrTimestampUTCTests {
+		f.Add(tc.in)
+	}
+	f.Add("2023-03-01")
+	f.Add("2018-11-04") // Midnight skipped by DST in America/Sao_Paulo.
+	f.Add("0000-01-01T00:00:00Z")
+	f.Add("9999-12-31T23:59:59.999+14:00")
+
+	// The layouts accept four-digit years only, so a time whose UTC
+	// year falls outside 0 to 9999 (from a zone offset at the edge of
+	// the range) has no string form that parses back.
+	inRange := func(tm time.Time) bool {
+		y := tm.UTC().Year()
+		return y >= 0 && y <= 9999
+	}
+
+	f.Fuzz(func(t *testing.T, s string) {
+		ts, tsErr := timez.ParseTimestampUTC(s)
+		if tsErr == nil {
+			require.Equal(t, time.UTC, ts.Location())
+			if inRange(ts) {
+				// TimestampUTC has millisecond precision.
+				ts2, err := timez.ParseTimestampUTC(timez.TimestampUTC(ts))
+				require.NoError(t, err)
+				require.True(t, ts.Truncate(time.Millisecond).Equal(ts2),
+					"want %s, got %s", ts, ts2)
+			}
+		}
+
+		d, dErr := timez.ParseDateUTC(s)
+		if dErr == nil {
+			require.Equal(t, time.UTC, d.Location())
+			d2, err := timez.ParseDateUTC(timez.DateUTC(d))
+			require.NoError(t, err)
+			require.True(t, d.Equal(d2), "want %s, got %s", d, d2)
+		}
+
+		ld, ldErr := timez.ParseLocalDate(s)
+		if ldErr == nil {
+			require.Equal(t, time.Local, ld.Location())
+			// Compare dates, not instants. In a zone where a DST change
+			// skips midnight, such as America/Sao_Paulo on 2018-11-04,
+			// the "midnight" Go returns is 23:00 the day before, and
+			// that date then parses to 00:00 on that day.
+			ld2, err := timez.ParseLocalDate(ld.Format(time.DateOnly))
+			require.NoError(t, err)
+			require.Equal(t, ld.Format(time.DateOnly), ld2.Format(time.DateOnly))
+		}
+
+		got, err := timez.ParseDateOrTimestampUTC(s)
+		want, wantErr := d, dErr
+		if strings.ContainsRune(s, 'T') {
+			want, wantErr = ts, tsErr
+		}
+		if wantErr != nil {
+			require.Error(t, err)
+			return
+		}
+		require.NoError(t, err)
+		require.Equal(t, time.UTC, got.Location())
+		require.True(t, want.Equal(got), "want %s, got %s", want, got)
+	})
 }

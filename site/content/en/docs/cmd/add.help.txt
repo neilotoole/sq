@@ -38,8 +38,11 @@ note the "\?" in the unquoted location below.
 A significant advantage of not quoting LOCATION is that sq provides extensive
 shell completion when inputting the location value.
 
-If flag --handle is omitted, sq will generate a handle based
-on LOCATION and the source driver type.
+If you omit --handle, sq normally generates a handle from LOCATION
+and the source driver type. If the handle could include part of a
+URL password, sq uses a generic handle such as @source or @source2.
+If logging is enabled, sq also logs a warning. Logging is off by
+default. Use --handle to choose your own handle.
 
 It's a security hazard to expose the data source password via
 the LOCATION string. If flag --password (-p) is set, sq prompt the
@@ -73,11 +76,14 @@ Available source driver types can be listed via "sq driver ls". At a
 minimum, the following drivers are bundled:
 
   sqlite3    SQLite
+  rqlite     rqlite
+  duckdb     DuckDB
   postgres   PostgreSQL
   sqlserver  Microsoft SQL Server
   mysql      MySQL
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
+  databricks Databricks (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -91,6 +97,11 @@ The clickhouse driver will automatically apply a default port if not
 specified: 9000 for non-secure, or 9440 for secure (when "secure=true"
 is in the connection string). This differs from the underlying clickhouse-go
 library, which does not apply a default port.
+
+The databricks driver also accepts a Databricks Go driver DSN, with or
+without "https://", and a JDBC URL ("jdbc:databricks://" or "jdbc:spark://")
+with AuthMech=3 or no AuthMech. sq add stores each in "databricks://" form.
+With flag -p, sq prompts for the personal access token.
 
 If there isn't already an active source, the newly added source becomes the
 active source (but the active group does not change). Otherwise you can
@@ -120,6 +131,9 @@ More examples:
   # Add an Oracle source (experimental)
   $ sq add 'oracle://user:pass@localhost:1521/ORCLPDB1'
 
+  # Add a SQL warehouse on Databricks (beta), prompting for the token
+  $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
+
   # Add a SQLite DB, and immediately make it the active source
   $ sq add ./testdata/sqlite1.db --active
 
@@ -139,22 +153,24 @@ More examples:
   $ sq add postgres://user:pass@db.offline.com/sakila --skip-verify
 
 Flags:
-  -t, --text[=true|false]                       Output text
-  -h, --header[=true|false]                     Print header row (default true)
-  -H, --no-header[=true|false]                  Don't print header row
-  -j, --json[=true|false]                       Output JSON
-  -c, --compact[=true|false]                    Compact instead of pretty-printed output
-  -y, --yaml[=true|false]                       Output YAML
-  -d, --driver string                           Explicitly specify driver to use
-  -n, --handle string                           Handle for the source
-  -p, --password[=true|false]                   Read password from stdin or prompt
-      --store string                            Where to store the source's secret: inline | keyring (overrides secrets.store)
-      --skip-verify[=true|false]                Don't ping source before adding it
-  -a, --active[=true|false]                     Make this the active source
-      --ingest.header[=true|false]              Ingest data has a header row
-      --driver.csv.empty-as-null[=true|false]   Treat ingest empty CSV fields as NULL (default true)
-      --driver.csv.delim string                 Delimiter for ingest CSV data (default "comma")
-      --help[=true|false]                       help for add
+  -t, --text[=true|false]                          Output text
+  -h, --header[=true|false]                        Print header row (default true)
+  -H, --no-header[=true|false]                     Don't print header row
+  -j, --json[=true|false]                          Output JSON
+  -c, --compact[=true|false]                       Compact instead of pretty-printed output
+  -y, --yaml[=true|false]                          Output YAML
+  -d, --driver string                              Explicitly specify driver to use
+  -n, --handle string                              Handle for the source
+  -p, --password[=true|false]                      Read password from stdin or prompt
+      --store string                               Where to store the source's secret: inline | keyring (overrides secrets.store)
+      --skip-verify[=true|false]                   Don't ping source before adding it
+  -a, --active[=true|false]                        Make this the active source
+      --ingest.header[=true|false]                 Ingest data has a header row
+      --driver.csv.empty-as-null[=true|false]      Treat ingest empty CSV fields as NULL (default true)
+      --driver.csv.delim string                    Delimiter for ingest CSV data (default "comma")
+      --driver.databricks.ansi-mode[=true|false]   Set the Databricks ansi_mode session setting (default true)
+      --jsonschema[=true|false]                    Print the JSON Schema to stdout without running the command
+      --help[=true|false]                          help for add
 
 Global Flags:
       --config string              Load config from here
@@ -170,4 +186,5 @@ Global Flags:
       --no-progress[=true|false]   Don't show progress bar
       --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
       --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
   -v, --verbose[=true|false]       Print verbose output

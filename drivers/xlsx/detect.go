@@ -6,13 +6,13 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -137,47 +137,23 @@ func hasXLSXEntry(buf []byte) bool {
 	return false
 }
 
-func detectHeaderRow(ctx context.Context, sheet *xSheet) (hasHeader bool, err error) {
-	if len(sheet.sampleRows) < 2 {
-		// If zero records, obviously no header row.
-		// If one record... well, is there any way of determining if
-		// it's a header row or not? Probably best to treat it as a data row.
-		return false, nil
-	}
-
-	kinds1, _, err := detectSheetColumnKinds(sheet, 0)
-	if err != nil {
-		return false, err
-	}
-	kinds2, _, err := detectSheetColumnKinds(sheet, 1)
-	if err != nil {
-		return false, err
-	}
-
-	if len(kinds1) == len(kinds2) {
-		return !slices.Equal(kinds1, kinds2), nil
-	}
-
-	// The rows differ in length (ragged edges). Unfortunately this does
-	// happen in the real world, so we must deal with it.
-	lg.FromContext(ctx).Warn("Excel sheet has ragged edges", laSheet, sheet.name)
-
-	length := min(len(kinds1), len(kinds2))
-	kinds1 = kinds1[:length]
-	kinds2 = kinds2[:length]
-
-	return !slices.Equal(kinds1, kinds2), nil
+// detectHeaderRow reports whether the first sample row of sheet is a
+// header row, by the rule of driver.DetectHeaderRow, which the CSV driver
+// also uses.
+func detectHeaderRow(sheet *xSheet) (hasHeader bool, err error) {
+	return driver.DetectHeaderRow(sheet.sampleRows)
 }
 
 // detectSheetColumnKinds calculates the lowest-common-denominator kind
 // for the columns of sheet. It also returns munge funcs for ingesting
-// each column's data (the munge func may be nil for any column).
-func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.MungeFunc, error) {
+// each column's data (the munge func may be nil for any column), and the
+// detectors, which hold the samples, for use with kind.NewWidener.
+func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
 	rows := sheet.sampleRows
 
 	if rangeStart > len(rows) {
 		// Shouldn't happen
-		return nil, nil, errz.Errorf("excel: sheet {%s} is empty", sheet.name)
+		return nil, nil, nil, errz.Errorf("excel: sheet {%s} is empty", sheet.name)
 	}
 
 	var detectors []*kind.Detector
@@ -203,9 +179,9 @@ func detectSheetColumnKinds(sheet *xSheet, rangeStart int) ([]kind.Kind, []kind.
 
 	for j := range detectors {
 		if kinds[j], mungeFns[j], err = detectors[j].Detect(); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 
-	return kinds, mungeFns, nil
+	return kinds, mungeFns, detectors, nil
 }

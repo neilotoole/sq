@@ -29,6 +29,7 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive
 	kind.Date:     "DEFAULT '1970-01-01'",
 	kind.Time:     "DEFAULT '00:00'",
 	kind.Bytes:    "DEFAULT ''",
+	kind.UUID:     "DEFAULT '00000000-0000-0000-0000-000000000000'",
 	kind.Unknown:  `DEFAULT ''`,
 }
 
@@ -43,6 +44,9 @@ func buildCreateTableStmt(tblDef *schema.Table) string {
 		buf.WriteString(stringz.DoubleQuote(col.Name))
 		buf.WriteRune(' ')
 		buf.WriteString(DBTypeForKind(col.Kind))
+		if col.Kind == kind.UUID {
+			buf.WriteString(" COLLATE NOCASE")
+		}
 
 		if col.Name == tblDef.PKColName {
 			buf.WriteString(" PRIMARY KEY")

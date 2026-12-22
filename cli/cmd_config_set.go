@@ -89,6 +89,7 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 		}
 
 		o = src.Options
+		opt = optForSrcType(src.Type, opt)
 	}
 
 	if cmdFlagChanged(cmd, flag.ConfigDelete) {
@@ -120,6 +121,12 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 
 	if o2, err = opt.Process(o2); err != nil {
 		return err
+	}
+
+	if opt.Key() == OptTheme.Key() {
+		if err = validateThemeSetting(ru, OptTheme.Get(o2), ru.ErrOut); err != nil {
+			return err
+		}
 	}
 
 	o[opt.Key()] = o2[opt.Key()]
@@ -167,8 +174,14 @@ func completeConfigSet(cmd *cobra.Command, args []string, toComplete string) ([]
 // helpConfigSet is a custom help function for "sq config set KEY".
 func helpConfigSet(cmd *cobra.Command, arr []string) {
 	hlp := cmd.Parent().HelpFunc()
+	// Cobra's Help method passes no arguments and can run before the target
+	// command has a context. Only option-specific help needs the registry.
+	if len(arr) < 4 {
+		hlp(cmd, arr)
+		return
+	}
 	ru := run.FromContext(cmd.Context())
-	if ru == nil || ru.OptionsRegistry == nil || len(arr) < 4 {
+	if ru == nil || ru.OptionsRegistry == nil {
 		hlp(cmd, arr)
 		return
 	}

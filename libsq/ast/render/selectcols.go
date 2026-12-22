@@ -16,22 +16,24 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 
 	vals := make([]string, len(cols))
 	for i, col := range cols {
-		// aliasFrag holds the "AS alias" fragment (if applicable).
-		// For example: "@sakila | .actor | .first_name:given_name" becomes
-		// "SELECT first_name AS given_name FROM actor".
-		var aliasFrag string
-		if col.Alias() != "" {
-			aliasFrag = " AS " + rc.Dialect.Enquote(col.Alias())
-		}
+		alias := col.Alias()
 
 		switch col := col.(type) {
-		case *ast.ColSelectorNode:
-			if vals[i], err = renderSelectorNode(rc.Dialect, col); err != nil {
+		case *ast.ColSelectorNode, *ast.TblColSelectorNode:
+			if vals[i], err = renderSelectorNode(rc, col); err != nil {
 				return "", err
 			}
-		case *ast.TblColSelectorNode:
-			if vals[i], err = renderSelectorNode(rc.Dialect, col); err != nil {
-				return "", err
+
+			// A selector of a subquery column whose name differs, because
+			// the subquery aliased it, keeps the selector's name.
+			if alias == "" {
+				name, ok, rerr := subqueryColName(rc, col)
+				if rerr != nil {
+					return "", rerr
+				}
+				if colName := selectorColName(col); ok && name != colName {
+					alias = colName
+				}
 			}
 		case *ast.FuncNode:
 			if vals[i], err = rc.Renderer.Function(rc, col); err != nil {
@@ -68,9 +70,69 @@ func doSelectCols(rc *Context, cols []ast.ResultColumn) (string, error) {
 			vals[i] = col.Text() // for now, we just return the raw text
 		}
 
-		vals[i] += aliasFrag
+		if renamed, ok := rc.ColAliases[i]; ok {
+			alias = renamed
+		}
+		var id string
+		if alias != "" {
+			id = rc.Dialect.Enquote(alias)
+			vals[i] += " AS " + id
+		}
+		if rc.Renderer.QueryError != nil && rc.Fragments != nil {
+			recordSelectAlias(rc, col, id)
+		}
 	}
 
 	text := strings.Join(vals, ", ")
 	return text, nil
+}
+
+// recordSelectAlias counts names after subquery renaming and dialect case
+// folding. Even a selector retaining its input name can make an alias ambiguous.
+func recordSelectAlias(rc *Context, col ast.ResultColumn, id string) {
+	var input string
+	if name := selectorColName(col); name != "" {
+		input = rc.Dialect.Enquote(name)
+	}
+	if id == "" {
+		id = input
+		if id == "" {
+			return
+		}
+	}
+	f := rc.Fragments
+	if f.selectAliases == nil {
+		f.selectAliases = make(map[string]ast.ResultColumn)
+	}
+	if _, seen := f.selectAliases[id]; seen || col.Alias() == "" || id == input {
+		col = nil
+	}
+	f.selectAliases[id] = col
+}
+
+// selectorColName returns the column name of a column selector.
+func selectorColName(node ast.Node) string {
+	switch node := node.(type) {
+	case *ast.ColSelectorNode:
+		return node.ColName()
+	case *ast.TblColSelectorNode:
+		return node.ColName()
+	default:
+		return ""
+	}
+}
+
+// ColExpr renders the expression of the result column col, without its
+// alias.
+func ColExpr(rc *Context, col ast.ResultColumn) (string, error) {
+	switch col := col.(type) {
+	case *ast.ColSelectorNode, *ast.TblColSelectorNode:
+		return renderSelectorNode(rc, col)
+	case *ast.FuncNode:
+		return rc.Renderer.Function(rc, col)
+	case *ast.ExprElementNode:
+		return rc.Renderer.Expr(rc, col.ExprNode())
+	default:
+		return col.Text(), nil
+	}
 }

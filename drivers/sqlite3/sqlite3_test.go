@@ -1,6 +1,7 @@
 package sqlite3_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"os"
@@ -350,7 +351,7 @@ func TestMungeLocation(t *testing.T) {
 // the secret value without munging, and the driver rejected the bare
 // path with: invalid sqlite3 location: missing "sqlite3://" prefix.
 func TestPlaceholderLocation_Connect(t *testing.T) {
-	dbPath := filepath.Join(t.TempDir(), "gh798.db")
+	dbPath := filepath.Join(tu.TempDir(t), "gh798.db")
 	t.Setenv("SQ_TEST_GH798_DB_PATH", dbPath)
 
 	reg := secret.NewRegistry()
@@ -373,6 +374,61 @@ func TestPlaceholderLocation_Connect(t *testing.T) {
 	// resolved location is in canonical driver form.
 	drvr := th.DriverFor(resolved)
 	require.NoError(t, drvr.Ping(ctx, resolved, driver.ModeReadWrite))
+}
+
+// TestReadOnlyOpen_MissingFile verifies that opening or pinging a SQLite
+// source whose file doesn't exist returns an error for a read-only mode,
+// and doesn't create the file. A read-write open or ping creates the file,
+// which is how "sq add" of a new file works (gh1599).
+func TestReadOnlyOpen_MissingFile(t *testing.T) {
+	// Each of Open and Ping is tested on its own file, so that one creating
+	// the file can't hide whether the other does.
+	ops := map[string]func(ctx context.Context, drvr driver.Driver, src *source.Source,
+		mode driver.AccessMode) error{
+		"open": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+			grip, err := drvr.Open(ctx, src, mode)
+			if err != nil {
+				return err
+			}
+			return grip.Close()
+		},
+		"ping": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+			return drvr.Ping(ctx, src, mode)
+		},
+	}
+
+	modes := []driver.AccessMode{driver.ModeReadOnly, driver.ModeReadOnlyExplicit, driver.ModeReadWrite}
+	for opName, op := range ops {
+		for _, mode := range modes {
+			t.Run(opName+"/"+mode.String(), func(t *testing.T) {
+				th := testh.New(t)
+				ctx := th.Context
+				path := filepath.Join(tu.TempDir(t), "missing.db")
+				src := &source.Source{
+					Handle:   "@missing_" + stringz.Uniq8(),
+					Type:     drivertype.SQLite,
+					Location: "sqlite3://" + filepath.ToSlash(path),
+				}
+				drvr := th.DriverFor(src)
+
+				err := op(ctx, drvr, src, mode)
+				if mode.IsReadOnly() {
+					require.Error(t, err)
+					require.Contains(t, err.Error(), src.Handle+": database file does not exist")
+					require.NoFileExists(t, path)
+					return
+				}
+
+				require.NoError(t, err)
+				require.FileExists(t, path)
+
+				// Now that the file exists, a read-only open succeeds.
+				grip, err := drvr.Open(ctx, src, driver.ModeReadOnly)
+				require.NoError(t, err)
+				require.NoError(t, grip.Close())
+			})
+		}
+	}
 }
 
 func TestSQLQuery_Whitespace(t *testing.T) {
@@ -1320,7 +1376,7 @@ func TestSourceMetadata_LocationWithConnParams(t *testing.T) {
 // under a directory named with '$$') would be silently rewritten.
 func TestNewScratchSource_SecretsResolved(t *testing.T) {
 	ctx := testh.New(t).Context
-	fpath := filepath.Join(t.TempDir(), "scratch$$db.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch$$db.sqlite")
 
 	src, clnup, err := sqlite3.NewScratchSource(ctx, fpath)
 	require.NoError(t, err)
@@ -1344,11 +1400,14 @@ func TestNewScratchSource_SecretsResolved(t *testing.T) {
 // by the underlying driver.
 func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 	th := testh.New(t)
-	fpath := filepath.Join(t.TempDir(), "scratch.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
-	src, clnup, err := sqlite3.NewScratchSource(th.Context, fpath)
+	// The scratch cleanup func isn't called: it would run before the helper
+	// closes the grip, and on Windows can't remove the open file. tu.TempDir
+	// removes the file. TestNewScratchSource_CleanupRemovesJournal covers the
+	// cleanup func.
+	src, _, err := sqlite3.NewScratchSource(th.Context, fpath)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = clnup() })
 
 	require.True(t, strings.HasSuffix(src.Location, "?_synchronous=OFF&_journal_mode=MEMORY"),
 		"scratch location must carry the relaxed-durability params")
@@ -1365,13 +1424,6 @@ func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 	var journalMode string
 	require.NoError(t, db.QueryRowContext(th.Context, `PRAGMA journal_mode`).Scan(&journalMode))
 	require.Equal(t, "memory", strings.ToLower(journalMode), "journal_mode must be MEMORY")
-
-	// Close the grip before the test returns so t.TempDir()'s cleanup can
-	// delete the DB file: Windows cannot remove a file that still has an open
-	// handle, and the testh Helper otherwise closes the grip only after
-	// t.TempDir()'s RemoveAll runs. grip.Close is idempotent (closeOnce), so
-	// the Helper's later close is a harmless no-op.
-	require.NoError(t, grip.Close())
 }
 
 // TestNewScratchSource_CleanupRemovesJournal verifies that the scratch
@@ -1381,7 +1433,7 @@ func TestNewScratchSource_RelaxedDurability(t *testing.T) {
 // created, so this guards the corrected path against regression (gh868).
 func TestNewScratchSource_CleanupRemovesJournal(t *testing.T) {
 	th := testh.New(t)
-	fpath := filepath.Join(t.TempDir(), "scratch.sqlite")
+	fpath := filepath.Join(tu.TempDir(t), "scratch.sqlite")
 
 	// Simulate an on-disk scratch DB plus a stale rollback journal.
 	require.NoError(t, os.WriteFile(fpath, []byte("db"), 0o600))
@@ -1590,4 +1642,310 @@ func TestDBSemver(t *testing.T) {
 	md, err := th.SourceMetadata(src)
 	require.NoError(t, err)
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
+}
+
+// TestUUIDColumn checks how a UUID column reads back, for a column declared
+// plain UUID (as in a user database) and for one declared UUID TEXT (as sq
+// creates it). Text passes through unchanged, including a 16-character
+// string; only an actual 16-byte BLOB is converted to canonical text. Other
+// blobs and integers pass through. The UUID TEXT column has TEXT affinity,
+// so the integer 123 is stored, and read back, as the text "123".
+func TestUUIDColumn(t *testing.T) {
+	testCases := []struct {
+		decl  string
+		want5 any
+	}{
+		{decl: "UUID", want5: int64(123)},
+		{decl: "UUID TEXT COLLATE NOCASE", want5: "123"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.decl, func(t *testing.T) {
+			th := testh.New(t)
+			src := &source.Source{
+				Handle:   "@test_uuid",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+			}
+
+			grip := th.Open(src)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+
+			_, err = db.ExecContext(th.Context, `CREATE TABLE t (id INTEGER, u `+tc.decl+`)`)
+			require.NoError(t, err)
+			_, err = db.ExecContext(th.Context, `INSERT INTO t VALUES
+(1, '01234567-89AB-CDEF-0123-456789ABCDEF'),
+(2, X'0123456789abcdef0123456789abcdef'),
+(3, 'abcdefghijklmnop'),
+(4, X'0123456789abcdef0123456789abcd'),
+(5, 123),
+(6, NULL)`)
+			require.NoError(t, err)
+
+			sink, err := th.QuerySQL(src, nil, "SELECT u FROM t ORDER BY id")
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 6)
+			require.Equal(t, kind.UUID, sink.RecMeta[0].Kind())
+
+			got := make([]any, len(sink.Recs))
+			for i, rec := range sink.Recs {
+				got[i] = rec[0]
+			}
+
+			require.Equal(t, []any{
+				"01234567-89AB-CDEF-0123-456789ABCDEF",
+				"01234567-89ab-cdef-0123-456789abcdef",
+				"abcdefghijklmnop",
+				[]byte{0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd},
+				tc.want5,
+				nil,
+			}, got)
+		})
+	}
+}
+
+// TestDriveri_AlterTableColumnKinds_UUID verifies the UUID cases of the
+// table rebuild: an untouched UUID column keeps "UUID TEXT COLLATE NOCASE", a
+// UUID column changed to TEXT loses its COLLATE NOCASE and compares
+// case-sensitively, and a column changed to UUID is declared
+// "UUID TEXT COLLATE NOCASE".
+func TestDriveri_AlterTableColumnKinds_UUID(t *testing.T) {
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@test",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+	}
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	const tblName = "uuid_alter"
+	tblDef := schema.NewTable(tblName, []string{"n", "u", "v", "t"},
+		[]kind.Kind{kind.Int, kind.UUID, kind.UUID, kind.Text})
+	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+	_, err = db.ExecContext(th.Context,
+		`INSERT INTO uuid_alter (n, u, v, t) VALUES (1, ?, ?, ?)`, lower, lower, lower)
+	require.NoError(t, err)
+
+	readDDL := func() string {
+		var ddl string
+		require.NoError(t, db.QueryRowContext(th.Context,
+			"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+		return ddl
+	}
+	countWhere := func(col string) int {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT COUNT(*) FROM uuid_alter WHERE %s = ?", col), upper).Scan(&n))
+		return n
+	}
+
+	// Rebuild by changing n: the untouched UUID columns keep their collation.
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"n"}, []kind.Kind{kind.Text}))
+	ddl := readDDL()
+	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
+	require.Contains(t, ddl, `"v" UUID TEXT COLLATE NOCASE`)
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, 1, countWhere("u"))
+
+	// Change v from UUID to TEXT, and t from TEXT to UUID.
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"v", "t"}, []kind.Kind{kind.Text, kind.UUID}))
+	ddl = readDDL()
+	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
+	require.Contains(t, ddl, `"t" UUID TEXT COLLATE NOCASE`)
+	// The type is replaced whole, so v isn't left as "TEXT TEXT". And v
+	// loses the COLLATE NOCASE that it had as a UUID column, so it is
+	// declared, and compares, like any other text column.
+	require.Contains(t, ddl, `"v" TEXT`)
+	require.NotContains(t, ddl, `"v" TEXT COLLATE`)
+	require.Equal(t, 0, countWhere("v"))
+	md, err = grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, kind.Text, md.Column("v").Kind)
+	require.Equal(t, kind.UUID, md.Column("t").Kind)
+	require.Equal(t, 1, countWhere("t"))
+
+	var gotV string
+	require.NoError(t, db.QueryRowContext(th.Context, "SELECT v FROM uuid_alter").Scan(&gotV))
+	require.Equal(t, lower, gotV)
+}
+
+// TestKindUUID_TextAffinity verifies that a kind.UUID column that sq
+// creates has TEXT affinity, whether by CREATE TABLE, by
+// AlterTableAddColumn, or by AlterTableColumnKinds. A non-UUID value that
+// looks like a number, such as 00123, must be stored unchanged as text.
+// A column declared plain UUID would have NUMERIC affinity, and would store
+// 00123 as the integer 123.
+func TestKindUUID_TextAffinity(t *testing.T) {
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@test",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+	}
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	const tblName = "uuid_affinity"
+	tblDef := schema.NewTable(tblName, []string{"created", "altered"},
+		[]kind.Kind{kind.UUID, kind.Text})
+	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tblName, "added", kind.UUID))
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"altered"}, []kind.Kind{kind.UUID}))
+
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	for _, col := range []string{"created", "altered", "added"} {
+		require.Equal(t, kind.UUID, md.Column(col).Kind, col)
+	}
+
+	_, err = db.ExecContext(th.Context,
+		`INSERT INTO uuid_affinity (created, altered, added) VALUES (?, ?, ?)`,
+		"00123", "00123", "00123")
+	require.NoError(t, err)
+
+	for _, col := range []string{"created", "altered", "added"} {
+		var gotType, gotVal string
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT typeof(%s), %s FROM uuid_affinity", col, col)).Scan(&gotType, &gotVal))
+		require.Equal(t, "text", gotType, col)
+		require.Equal(t, "00123", gotVal, col)
+	}
+}
+
+// TestDriveri_AlterTableColumnKinds_UUIDReplacesCollate verifies that a
+// column with its own COLLATE clause, changed to UUID, is declared with the
+// single clause COLLATE NOCASE. If the old clause were kept after the new
+// one, it would win, and the column would compare case-sensitively.
+func TestDriveri_AlterTableColumnKinds_UUIDReplacesCollate(t *testing.T) {
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@test",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+	}
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	drvr := grip.SQLDriver()
+
+	const tblName = "uuid_collate"
+	_, err = db.ExecContext(th.Context, `CREATE TABLE uuid_collate (
+  n INTEGER,
+  u TEXT COLLATE BINARY NOT NULL,
+  w TEXT NOT NULL COLLATE RTRIM COLLATE BINARY
+)`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context, `INSERT INTO uuid_collate (n, u, w) VALUES (1, ?, ?)`, lower, lower)
+	require.NoError(t, err)
+
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"u", "w"}, []kind.Kind{kind.UUID, kind.UUID}))
+
+	var ddl string
+	require.NoError(t, db.QueryRowContext(th.Context,
+		"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+	require.Equal(t, 2, strings.Count(strings.ToUpper(ddl), " COLLATE "), ddl)
+	require.Contains(t, ddl, "u UUID TEXT COLLATE NOCASE NOT NULL")
+	require.Contains(t, ddl, "w UUID TEXT COLLATE NOCASE NOT NULL")
+
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, kind.UUID, md.Column("w").Kind)
+
+	for _, col := range []string{"u", "w"} {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT COUNT(*) FROM uuid_collate WHERE %s = ?", col), upper).Scan(&n))
+		require.Equal(t, 1, n, col)
+	}
+}
+
+// TestDriveri_AlterTableColumnKinds_UUIDCollateAfterComment verifies that
+// removing a COLLATE constraint that follows a line comment keeps the
+// newline that ends the comment. Otherwise the rest of the column
+// definition would become part of the comment: the NOT NULL constraint
+// would be silently lost, or, with the closing paren on the same line, the
+// rebuilt DDL would be incomplete.
+func TestDriveri_AlterTableColumnKinds_UUIDCollateAfterComment(t *testing.T) {
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	testCases := []struct {
+		name string
+		ddl  string
+	}{
+		{
+			name: "paren_own_line",
+			ddl:  "CREATE TABLE uuid_comment (\n  n INTEGER,\n  u TEXT -- note\n COLLATE BINARY NOT NULL\n)",
+		},
+		{
+			name: "paren_same_line",
+			ddl:  "CREATE TABLE uuid_comment (\n  n INTEGER,\n  u TEXT -- note\n COLLATE BINARY NOT NULL)",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := &source.Source{
+				Handle:   "@test",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + tu.TempFile(t, "test.db"),
+			}
+			grip := th.Open(src)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			drvr := grip.SQLDriver()
+
+			const tblName = "uuid_comment"
+			_, err = db.ExecContext(th.Context, tc.ddl)
+			require.NoError(t, err)
+			_, err = db.ExecContext(th.Context, `INSERT INTO uuid_comment (n, u) VALUES (1, ?)`, lower)
+			require.NoError(t, err)
+
+			require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+				[]string{"u"}, []kind.Kind{kind.UUID}))
+
+			var ddl string
+			require.NoError(t, db.QueryRowContext(th.Context,
+				"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+			require.Equal(t, 1, strings.Count(strings.ToUpper(ddl), " COLLATE "), ddl)
+			require.Contains(t, ddl, "u UUID TEXT COLLATE NOCASE -- note\n NOT NULL", ddl)
+
+			var notNull int
+			require.NoError(t, db.QueryRowContext(th.Context,
+				`SELECT "notnull" FROM pragma_table_info('uuid_comment') WHERE name = 'u'`).Scan(&notNull))
+			require.Equal(t, 1, notNull)
+
+			var n int
+			require.NoError(t, db.QueryRowContext(th.Context,
+				"SELECT COUNT(*) FROM uuid_comment WHERE u = ?", upper).Scan(&n))
+			require.Equal(t, 1, n)
+		})
+	}
 }

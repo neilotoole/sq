@@ -339,34 +339,6 @@ func nodesWithType(nodes []Node, typ reflect.Type) []Node {
 	return s
 }
 
-// NodeUnwrap "unwraps" node returning the lowest single contained node.
-// False is returned if node (or any of its descendants), has more than one
-// child. If node has no children, it is returned directly. This function
-// is useful for "unwrapping" a node that is contained in an outer node. For
-// example, an ExprNode may often contain just a single LiteralNode.
-func NodeUnwrap[T Node](node Node) (T, bool) {
-	var result T
-	var ok bool
-	if node == nil {
-		return result, false
-	}
-
-	var children []Node
-	for {
-		children = node.Children()
-		switch len(children) {
-		case 0:
-			result, ok = node.(T)
-			return result, ok
-		case 1:
-			node = children[0]
-			continue
-		default:
-			return result, false
-		}
-	}
-}
-
 // FindNodes returns the nodes of type T in ast.
 func FindNodes[T Node](ast *AST) []T {
 	var nodes []T

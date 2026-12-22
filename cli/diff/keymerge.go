@@ -59,15 +59,13 @@ func pkMergeKey(md1, md2 *metadata.Table) (pkColNames []string, ok bool) {
 // it must be integer-kind and not nullable (see pkMergeKey), and its name must
 // be non-empty and not contain `"` or `\`.
 //
-// The name restriction exists because the merge orders rows with an SLQ
-// order_by, and the SLQ parser doesn't unescape a quoted selector: `."a\"b"`
-// reaches the SQL renderer as the column name `a\"b`, not `a"b`. The rendered
-// ORDER BY then names a column that doesn't exist, and SQLite treats an
-// unknown double-quoted identifier as a string literal, so the rows silently
-// arrive unsorted and the merge reports wrong rows. Such a table falls back to
-// positional alignment instead, until the parser is fixed (#1487). SQLite also
-// permits an empty column name, but the SLQ parser rejects the empty selector
-// `.""`, which would abort the diff.
+// The `"` and `\` restriction dates from before #1487, when the SLQ parser
+// didn't unescape a quoted selector, so the merge's order_by named a column
+// that doesn't exist and the rows arrived unsorted. The parser now decodes
+// quoted selectors and slqQuotedSelector escapes the name, so the restriction
+// can be dropped; that, with a test, is tracked in #1390. SQLite also permits
+// an empty column name, but the SLQ parser rejects the empty selector `.""`,
+// which would abort the diff.
 func keyColEligible(c *metadata.Column) bool {
 	return c != nil && c.Kind == kind.Int && !c.Nullable &&
 		c.Name != "" && !strings.ContainsAny(c.Name, `"\`)
@@ -96,9 +94,12 @@ func pkColIndexes(recMeta record.Meta, pkColNames []string) (idxs []int, ok bool
 }
 
 // mergeRecordsByKey reads PK-ordered records from left and right and emits
-// record.Pair values in key order. Both channels must deliver records sorted
-// ascending by the PK columns (the caller guarantees this via an ORDER BY
-// query). A receive of nil from a channel signals that side is exhausted.
+// record.Pair values in key order. Each of left and right returns the next
+// record of its side, which must be sorted ascending by the PK columns (the
+// caller guarantees this via an ORDER BY query). A nil record signals that
+// side is exhausted, and an error stops the merge and is returned. Each is
+// passed whether the merge reads the other side too before it pairs another
+// record.
 //
 // keyIdxs1 and keyIdxs2 are the PK column positions within a left and right
 // record, respectively. They must have the same length (one entry per PK
@@ -111,7 +112,7 @@ func pkColIndexes(recMeta record.Meta, pkColNames []string) (idxs []int, ok bool
 // (nil, rec) (added). emit is called once per pair; if it returns false the
 // merge stops and returns nil. row is a monotonic counter used as the pair's
 // nominal row index, matching the positional path's semantics.
-func mergeRecordsByKey(ctx context.Context, left, right <-chan record.Record,
+func mergeRecordsByKey(ctx context.Context, left, right func(context.Context, bool) (record.Record, error),
 	keyIdxs1, keyIdxs2 []int, emit func(rp record.Pair) bool,
 ) error {
 	var (
@@ -122,13 +123,10 @@ func mergeRecordsByKey(ctx context.Context, left, right <-chan record.Record,
 		row          int
 	)
 
-	recv := func(ch <-chan record.Record) (record.Record, bool, error) {
-		select {
-		case <-ctx.Done():
-			return nil, false, errz.Err(context.Cause(ctx))
-		case r := <-ch:
-			return r, r != nil, nil
-		}
+	recv := func(next func(context.Context, bool) (record.Record, error), otherPending bool,
+	) (record.Record, bool, error) {
+		r, err := next(ctx, otherPending)
+		return r, r != nil, err
 	}
 
 	for {
@@ -138,13 +136,14 @@ func mergeRecordsByKey(ctx context.Context, left, right <-chan record.Record,
 
 		var err error
 		if advance1 {
-			if rec1, have1, err = recv(left); err != nil {
+			if rec1, have1, err = recv(left, advance2); err != nil {
 				return err
 			}
 			advance1 = false
 		}
 		if advance2 {
-			if rec2, have2, err = recv(right); err != nil {
+			// The left side was read, if it needed to be, before this.
+			if rec2, have2, err = recv(right, false); err != nil {
 				return err
 			}
 			advance2 = false
@@ -231,18 +230,29 @@ func compareIntKey(rec1, rec2 record.Record, idxs1, idxs2 []int) (int, error) {
 }
 
 // dataQuery returns the SLQ query that the diff engine executes for one side of
-// a table-data diff. With no pkColNames it returns the bare table query,
-// identical to the legacy positional path. With pkColNames it appends an
-// order_by so the rows arrive PK-sorted, which the key-merge collation requires.
-func dataQuery(td source.Table, pkColNames []string) string {
-	q := td.Handle + "." + stringz.DoubleQuote(td.Name)
-	if len(pkColNames) == 0 {
+// a table-data diff. With no orderCols it returns the bare table query. With
+// orderCols it appends an ascending order_by on those columns, the key columns,
+// so that the rows arrive sorted by key as the key-merge collation requires.
+// See also orderedDataQuery.
+func dataQuery(td source.Table, orderCols []string) string {
+	return orderedDataQuery(td, ascTerms(orderCols))
+}
+
+// orderedDataQuery is like dataQuery, but each term of the order_by has its
+// own direction. The positional path uses it with the terms from
+// stableOrders, so that the rows arrive in a stable order.
+func orderedDataQuery(td source.Table, terms []orderTerm) string {
+	q := td.Handle + "." + stringz.EncodeStringLiteral(td.Name)
+	if len(terms) == 0 {
 		return q
 	}
 
-	sel := make([]string, len(pkColNames))
-	for i, name := range pkColNames {
-		sel[i] = slqQuotedSelector(name)
+	sel := make([]string, len(terms))
+	for i, term := range terms {
+		sel[i] = slqQuotedSelector(term.col)
+		if term.desc {
+			sel[i] += "-"
+		}
 	}
 	return q + " | order_by(" + strings.Join(sel, ", ") + ")"
 }
@@ -253,12 +263,12 @@ func dataQuery(td source.Table, pkColNames []string) string {
 //	actor_id  ->  ."actor_id"
 //	my id     ->  ."my id"
 //	a.b       ->  ."a.b"
-//	a+b       ->  ."a+b"
+//	a"b       ->  ."a\"b"
+//	a\b       ->  ."a\\b"
 //
-// The SLQ STRING token admits any character except `"` and `\` literally, so
-// space, `.`, `+`, `-`, `|`, `(` and `)` are safe inside the quotes. A name
-// containing `"` or `\` can't be expressed (see keyColEligible), and
-// pkMergeKey never passes one here.
+// The name is quoted with stringz.EncodeStringLiteral, so `"`, `\` and control
+// characters are backslash-escaped, and the SLQ parser decodes them back to the
+// original name.
 func slqQuotedSelector(name string) string {
-	return `."` + name + `"`
+	return "." + stringz.EncodeStringLiteral(name)
 }

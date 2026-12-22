@@ -12,6 +12,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -125,7 +126,7 @@ func (rf *runFetcher) FetchSourceOverview(ctx context.Context, handle string) (*
 		Driver:    string(md.Driver),
 		DBProduct: md.DBProduct,
 		DBVersion: md.DBVersion,
-		Location:  md.Location,
+		Location:  src.RedactedLocation(),
 		Size:      md.Size,
 		Tables:    md.TableCount,
 		Views:     md.ViewCount,
@@ -137,7 +138,11 @@ func (rf *runFetcher) FetchTableNames(ctx context.Context, handle string) ([]str
 }
 
 func (rf *runFetcher) FetchTableMeta(ctx context.Context, handle, tableName string) (*metadata.Table, error) {
-	return rf.ru.MDCache.TableMeta(ctx, source.Table{Handle: handle, Name: tableName})
+	result, err := rf.ru.MDCache.TableMeta(ctx, source.Table{Handle: handle, Name: tableName})
+	if result.NotExist != nil {
+		return nil, errz.Err(result.NotExist)
+	}
+	return result.Meta, err
 }
 
 // RefreshSource forces a fresh fetch of source metadata, bypassing the
@@ -183,9 +188,10 @@ func (rf *runFetcher) runPreview(ctx context.Context, send func(any), handle, ta
 	qc := &libsq.QueryContext{
 		Collection: rf.ru.Config.Collection,
 		Grips:      rf.ru.Grips,
+		AccessMode: driver.ModeReadOnly,
 	}
 	// SLQ row-limit: `@handle.table | .[0:N]`.
-	query := fmt.Sprintf("%s.%s | .[0:%d]", handle, table, n)
+	query := fmt.Sprintf("%s.%s | .[0:%d]", handle, stringz.EncodeStringLiteral(table), n)
 	go func() {
 		err := libsq.ExecSLQ(ctx, qc, query, pw)
 		// A capped preview stops the pipeline (cause errz.ErrStop), and

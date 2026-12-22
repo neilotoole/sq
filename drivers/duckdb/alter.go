@@ -93,6 +93,8 @@ func dbTypeNameFromKind(k kind.Kind) string {
 		return "TIME"
 	case kind.Datetime:
 		return "TIMESTAMP"
+	case kind.UUID:
+		return "UUID"
 	case kind.Unknown, kind.Null:
 		fallthrough
 	default:

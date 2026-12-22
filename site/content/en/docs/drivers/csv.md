@@ -74,13 +74,13 @@ actor_id  first_name   last_name     last_update
 It's common to encounter delimiters other than comma. TSV (tab) is the most common, but other
 variants exist, e.g. pipe (`a|b|c`). Use the `--driver.csv.delim` flag to specify
 the delimiter. Because the delimiter is often a shell token (e.g. `|`), the `delim` option
-requires text aliases. For example:
+accepts text aliases. For example:
 
 ```shell
 sq add ./actor.csv --driver.csv.delim=pipe
 ```
 
-The accepted values are:
+The aliases are:
 
 | Delim    | Value                     |
 | -------- | ------------------------- |
@@ -92,19 +92,33 @@ The accepted values are:
 | `semi`   | `;`                       |
 | `period` | `.`                       |
 
+The option also accepts a single ASCII character, other than a double quote, CR or LF. Quote it
+if it's a shell token:
+
+```shell
+sq add ./actor.csv '--driver.csv.delim=|'
+```
+
 Note:
 
 - `comma` is the default. You generally never need to specify this.
 - `tab` is the delimiter for TSV files. Because this is such a common variant, `sq` allows
   you to specify `--driver=tsv` instead. But usually `sq` will
   [detect](/docs/detect/#driver-type) that it's a TSV file.
-  The following are equivalent:
+  If no `driver.csv.delim` is set in the base config, the following are equivalent:
 
   ```shell
   $ sq add --driver=tsv ./actor.tsv
   $ sq add --driver=csv --driver.csv.delim=tab ./actor.tsv
   $ sq add ./actor.tsv
   ```
+
+- The `tsv` driver honors `--driver.csv.delim` and
+  [`--driver.csv.empty-as-null`](/docs/config/#drivercsvempty-as-null), and `sq add` saves them
+  with a TSV source. For a TSV source, the delimiter defaults to `tab`, not `comma`.
+- A `driver.csv.delim` value set in the base config, with `sq config set driver.csv.delim`,
+  applies to TSV sources as well as CSV sources. To change the delimiter for CSV files only,
+  set it on each source with `sq config set --src`.
 
 ## Header row
 
@@ -150,3 +164,30 @@ becomes a date in the backing DB, a number string becomes an int or float,
 and various date & time values are parsed
 into an appropriate DB type. See the [column kind section](/docs/detect/#column-kind)
 for more on this mechanism.
+
+If you plan to join on an ID, check whether `sq` preserves leading zeros.
+For example, save these five rows as `inventory.csv`.
+
+```csv
+ExternalID,Quantity,Item
+001,6,Bolt
+1,14,Nut
+010,6,Washer
+10,14,Screw
+9876543210987654,8,Pin
+```
+
+Inspect the column kinds, then query the rows to see the values after ingest.
+
+```shell
+sq inspect --json < inventory.csv
+sq --json '.data' < inventory.csv
+```
+
+`sq inspect` reports `int` for both `ExternalID` and `Quantity`. The quantities
+are unchanged, but `001` and `1` both become `1`, and `010` and `10` both become
+`10`. That leaves only three distinct IDs across five rows. A join on `ExternalID`
+would match both the bolt and the nut for ID `1`.
+
+Preserving ID columns as text during CSV ingest is tracked in
+[issue #1886](https://github.com/neilotoole/sq/issues/1886).

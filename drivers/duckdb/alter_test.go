@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // newAlterTestDB opens a fresh DuckDB file, creates a test table with three
@@ -23,7 +24,7 @@ import (
 func newAlterTestDB(t *testing.T) (*sql.DB, *testh.Helper, *source.Source) {
 	t.Helper()
 
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	dbPath := filepath.Join(dir, "alter_test.duckdb")
 
 	db, err := sql.Open("duckdb", dbPath)
@@ -146,7 +147,7 @@ func TestAlterTableColumnKinds_MismatchedLengths(t *testing.T) {
 // via stringz.DoubleQuote, matching how the driver already quotes identifiers in
 // CopyTable and DropTable, and matching the SQLite and rqlite fix in #821.
 func TestAlterTruncate_EmbeddedQuoteIdentifier(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	dbPath := filepath.Join(dir, "embed_quote_test.duckdb")
 
 	db, err := sql.Open("duckdb", dbPath)

@@ -21,6 +21,8 @@ const (
 	// path. It is advisory: a driver that cannot honor it (anything but
 	// DuckDB today) must still return a working connection, and it never
 	// overrides an access mode the user pinned on the source location.
+	// SQLite's connection stays read-write, but it won't create a missing
+	// database file for a read-only mode.
 	ModeReadOnly
 
 	// ModeReadOnlyExplicit is explicit user intent (sq sql --readonly).

@@ -4,7 +4,7 @@ description: "Postgres driver"
 draft: false
 images: []
 weight: 4020
-toc: false
+toc: true
 url: /docs/drivers/postgres
 ---
 
@@ -34,6 +34,15 @@ sq add 'postgres://sakila:p_ssW0rd@localhost/sakila?search_path=customer'
 ```
 
 Note that the location string should be quoted due to the `?` character.
+
+With `--src.schema CATALOG.`, `sq` ignores the location's `search_path` (even in `options`) and
+uses the target database's default search path unless `PGOPTIONS` overrides it.
+With `--src.schema CATALOG.SCHEMA`, `sq` puts `SCHEMA` first in the existing search path.
+
+## UUID
+
+A `UUID` column is reported as kind `uuid`, and its values are read as lowercase text. When `sq`
+creates a table with a `uuid` column, e.g. on `--insert` into a new table, it uses `UUID`.
 
 ## Inspect field provenance
 

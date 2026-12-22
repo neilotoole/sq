@@ -4,12 +4,14 @@ import (
 	"context"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -24,17 +26,77 @@ import (
 )
 
 // peekActiveSrc returns the source that determineSources will resolve as
-// active, without opening any connection or mutating the collection.
-// Returns nil if neither --src nor the collection's active source yields
-// a known handle, or if the flag-named handle doesn't exist. Intended
+// active, without opening any connection, reading stdin or mutating the
+// collection. Returns nil if neither --src nor the collection's active source
+// yields a known handle, or if the flag-named handle doesn't exist. Also
+// returns nil if --src isn't given and stdin has input: determineSources then
+// makes @stdin the active source, which isn't in the collection yet. Intended
 // for preflight checks (e.g. --readonly + URL access_mode conflict
 // detection) that must run before any pre-open inside determineSources.
-func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
-	if h, _ := cmd.Flags().GetString(flag.ActiveSrc); h != "" {
+// Stdin is checked again when determineSources reads it, so a caller that
+// needs to know the active source for sure checks it again after that.
+func peekActiveSrc(ru *run.Run) *source.Source {
+	coll := ru.Config.Collection
+	if cmdFlagChanged(ru.Cmd, flag.ActiveSrc) {
+		h, _ := ru.Cmd.Flags().GetString(flag.ActiveSrc)
 		s, _ := coll.Get(h)
 		return s
 	}
+	if ru.Stdin != nil {
+		// On a stat error, peek at the configured source, as before.
+		// checkStdinSource reports the error, if nothing fails first.
+		if fi, err := ru.Stdin.Stat(); err == nil && stdinHasInput(fi) {
+			return nil
+		}
+	}
 	return coll.Active()
+}
+
+// stdinHasInput reports whether fi, the stat of stdin, shows piped or
+// redirected input. checkStdinSource reads stdin as a source only if so.
+func stdinHasInput(fi os.FileInfo) bool {
+	return os.ModeNamedPipe&fi.Mode() > 0 || fi.Size() > 0
+}
+
+// checkWritable returns a driver.FeatureUnavailableError if the
+// driver for src is read-only (driver.Metadata.ReadOnly). It consults only
+// the driver metadata from dp, so it opens no grip and makes no network
+// call. sq's write commands (--insert, "tbl copy", "tbl drop" and
+// "tbl truncate") call it before they open the destination, so that a
+// read-only destination is refused without connecting to it.
+// libsq.DBWriter.Open has the same check, for library callers.
+func checkWritable(dp driver.Provider, src *source.Source) error {
+	drvr, err := dp.DriverFor(src.Type)
+	if err != nil {
+		return err
+	}
+
+	return drvr.DriverMetadata().CheckWritable(src.Handle)
+}
+
+// checkInsertDestWritable invokes checkWritable for the destination source
+// named by the --insert flag of ru.Cmd, if the flag is set. The query
+// commands call it before determineSources, which with --src.schema opens
+// the source the flag applies to, so that a read-only destination is
+// refused before any source is opened. The document drivers (CSV, JSON,
+// XLSX, etc.) are read-only: inserting into a document source would change
+// only its ingest cache, not the document. If the flag's value doesn't
+// parse, or names an unknown source, it returns nil: the caller reports that
+// error when it handles the flag.
+func checkInsertDestWritable(ru *run.Run) error {
+	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
+		return nil
+	}
+	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
+	destHandle, _, err := source.ParseTableHandle(insertTo)
+	if err != nil {
+		return nil //nolint:nilerr // The caller reports the parse error.
+	}
+	destSrc, err := ru.Config.Collection.Get(destHandle)
+	if err != nil {
+		return nil //nolint:nilerr // The caller reports the unknown handle.
+	}
+	return checkWritable(ru.DriverRegistry, destSrc)
 }
 
 // determineSources figures out what the active source is
@@ -47,13 +109,28 @@ func peekActiveSrc(cmd *cobra.Command, coll *source.Collection) *source.Source {
 // read); pass ModeReadOnlyExplicit when the user explicitly requested
 // read-only (sql --readonly) so the driver may override an AUTOMATIC
 // access_mode.
-func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode driver.AccessMode) error {
+//
+// slqArgs are the args of an SLQ query, and are nil for a SQL query. Without
+// --src, they decide which source --src.schema applies to: see
+// slqSchemaTarget.
+func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode driver.AccessMode,
+	slqArgs []string,
+) error {
 	cmd, coll := ru.Cmd, ru.Config.Collection
-	activeSrc, err := activeSrcAndSchemaFromFlagsOrConfig(ru, mode)
+	activeSrc, err := activeSrcFromFlagsOrConfig(ru)
 	if err != nil {
 		return err
 	}
 	// Note: ^ activeSrc could still be nil
+
+	// When --src names the source, @stdin can't become the active source, so
+	// apply --src.schema now, before reading stdin: a bad schema fails fast.
+	srcFlagSet := cmdFlagChanged(cmd, flag.ActiveSrc)
+	if srcFlagSet {
+		if err = applyFlagActiveSchema(ctx, ru, activeSrc, mode); err != nil {
+			return err
+		}
+	}
 
 	// check if there's input on stdin
 	stdinSrc, err := checkStdinSource(ctx, ru)
@@ -70,7 +147,7 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 			return err
 		}
 
-		if !cmdFlagChanged(cmd, flag.ActiveSrc) {
+		if !srcFlagSet {
 			// If the user has not explicitly set an active
 			// source via flag, then we set the stdin pipe data
 			// source as the active source.
@@ -89,21 +166,198 @@ func determineSources(ctx context.Context, ru *run.Run, requireActive bool, mode
 		return errz.New(msgNoActiveSrc)
 	}
 
+	if !srcFlagSet && cmdFlagChanged(cmd, flag.ActiveSchema) {
+		// Without --src, apply --src.schema only after stdin detection, so
+		// that it applies to the source the query reads: the active source,
+		// which may just have become @stdin, or the source the query names.
+		target := activeSrc
+		if slqArgs != nil {
+			var ok bool
+			if target, ok, err = slqSchemaTarget(ctx, ru, slqArgs, activeSrc); err != nil {
+				return err
+			}
+			if !ok {
+				return nil
+			}
+		}
+
+		if err = applyFlagActiveSchema(ctx, ru, target, mode); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 
-// activeSrcAndSchemaFromFlagsOrConfig gets the active source, either
+// slqSchemaTarget returns the source that --src.schema applies to for the SLQ
+// query in args, given the active source, which may be nil. See
+// querySources.schemaTarget.
+//
+// If the query is certain to fail for a reason other than the flag, such as a
+// syntax error, an unknown source, or no source to read a table from, ok is
+// false and the flag isn't applied. The command's own checks then report the
+// failure, in the same order as without the flag. It's called after stdin
+// detection, so @stdin is in the collection.
+func slqSchemaTarget(ctx context.Context, ru *run.Run, args []string, active *source.Source,
+) (target *source.Source, ok bool, err error) {
+	slq, err := buildSLQ(args)
+	if err != nil {
+		return nil, false, nil //nolint:nilerr // The command reports it.
+	}
+	qs, err := newQuerySources(slq)
+	if err != nil || qs.joinWithoutTable {
+		return nil, false, nil //nolint:nilerr // The command reports it.
+	}
+	if err = libsq.CheckSLQ(ctx, run.NewQueryContext(ru, nil), slq); err != nil {
+		return nil, false, nil //nolint:nilerr // The command reports it.
+	}
+	if active == nil && qs.activeTable {
+		// The query reads a table from the active source, and there is none.
+		return nil, false, nil
+	}
+
+	if target, err = qs.schemaTarget(ru.Config.Collection, active); err != nil {
+		return nil, false, err
+	}
+	return target, true, nil
+}
+
+// querySources describes the sources that an SLQ query reads. It decides
+// which source --src.schema applies to when --src isn't given.
+type querySources struct {
+	// reads are the handles of the sources the query reads, sorted and
+	// deduplicated. An empty handle denotes the active source.
+	reads []string
+
+	// joinWithoutTable is true if the query has a join but no table selector
+	// before it. The pipeline rejects such a query.
+	joinWithoutTable bool
+
+	// activeTable is true if the query's leftmost table has no handle, or
+	// the @active handle, and so needs an active source. It's false if the
+	// table names the active source by its own handle.
+	activeTable bool
+}
+
+// newQuerySources parses the SLQ query slq, and returns its querySources. It
+// resolves sources as the query pipeline does: the query's base source is its
+// leftmost table's source, or, for a query without a table, its first handle;
+// either may be the active source. A join table without a handle belongs to
+// the base source.
+func newQuerySources(slq string) (*querySources, error) {
+	a, err := ast.Parse(nil, slq)
+	if err != nil {
+		return nil, err
+	}
+
+	insp := ast.NewInspector(a)
+	joins, err := insp.FindJoins()
+	if err != nil {
+		return nil, err
+	}
+
+	qs := &querySources{}
+	left := insp.FindFirstTableSelector()
+	if left == nil {
+		qs.reads = []string{normalizeActiveHandle(insp.FindFirstHandle())}
+		qs.joinWithoutTable = len(joins) > 0
+		return qs, nil
+	}
+
+	qs.activeTable = normalizeActiveHandle(left.Handle()) == ""
+	reads := []string{left.Handle()}
+	for _, join := range joins {
+		if h := join.Table().Handle(); h != "" {
+			reads = append(reads, h)
+		}
+	}
+
+	for i := range reads {
+		reads[i] = normalizeActiveHandle(reads[i])
+	}
+	slices.Sort(reads)
+	qs.reads = slices.Compact(reads)
+	return qs, nil
+}
+
+// normalizeActiveHandle returns "", which denotes the active source, if handle
+// is the reserved [source.ActiveHandle], and otherwise returns handle.
+func normalizeActiveHandle(handle string) string {
+	if handle == source.ActiveHandle {
+		return ""
+	}
+	return handle
+}
+
+// schemaTarget returns the source that --src.schema applies to, given the
+// active source, which may be nil. That's the active source if the query
+// reads it, and otherwise the one source that the query reads. If the query
+// reads more than one source, and not the active source, the flag is
+// ambiguous, and an error is returned.
+func (qs *querySources) schemaTarget(coll *source.Collection, active *source.Source) (*source.Source, error) {
+	others := make([]*source.Source, 0, len(qs.reads))
+	for _, h := range qs.reads {
+		if h == "" || (active != nil && h == active.Handle) {
+			return active, nil
+		}
+
+		src, err := coll.Get(h)
+		if err != nil {
+			return nil, err
+		}
+		others = append(others, src)
+	}
+
+	if len(others) == 1 {
+		return others[0], nil
+	}
+
+	return nil, errz.Errorf("--%s is ambiguous: the query reads %s",
+		flag.ActiveSchema, joinAnd(qs.reads))
+}
+
+// joinAnd joins items as a list in prose: "a and b", or "a, b, and c".
+func joinAnd(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " and " + items[1]
+	default:
+		return strings.Join(items[:len(items)-1], ", ") + ", and " + items[len(items)-1]
+	}
+}
+
+// applyFlagActiveSchema applies [flag.ActiveSchema], if set, to src, and
+// verifies that the resulting catalog and schema exist. It is a no-op if the
+// flag isn't set.
+//
+// See also: processFlagActiveSchema, verifySourceCatalogSchema.
+func applyFlagActiveSchema(ctx context.Context, ru *run.Run, src *source.Source, mode driver.AccessMode) error {
+	srcModified, err := processFlagActiveSchema(ru.Cmd, src)
+	if err != nil {
+		return err
+	}
+
+	if srcModified {
+		return verifySourceCatalogSchema(ctx, ru, src, mode)
+	}
+
+	return nil
+}
+
+// activeSrcFromFlagsOrConfig gets the active source, either
 // from [flag.ActiveSrc] or from srcs.Active. An error is returned
 // if the flag src is not found: if the flag src is found,
 // it is set as the active src on coll. If the flag was not
 // set and there is no active src in coll, (nil, nil) is
 // returned.
 //
-// This source also checks [flag.ActiveSchema], and changes the catalog/schema
-// of the source if the flag is set.
-//
-// See also: processFlagActiveSchema, verifySourceCatalogSchema.
-func activeSrcAndSchemaFromFlagsOrConfig(ru *run.Run, mode driver.AccessMode) (*source.Source, error) {
+// It doesn't apply [flag.ActiveSchema]: determineSources does that once it
+// knows whether @stdin is the active source.
+func activeSrcFromFlagsOrConfig(ru *run.Run) (*source.Source, error) {
 	cmd, coll := ru.Cmd, ru.Config.Collection
 	var activeSrc *source.Source
 
@@ -125,17 +379,6 @@ func activeSrcAndSchemaFromFlagsOrConfig(ru *run.Run, mode driver.AccessMode) (*
 		activeSrc = coll.Active()
 	}
 
-	srcModified, err := processFlagActiveSchema(cmd, activeSrc)
-	if err != nil {
-		return nil, err
-	}
-
-	if srcModified {
-		if err = verifySourceCatalogSchema(ru.Cmd.Context(), ru, activeSrc, mode); err != nil {
-			return nil, err
-		}
-	}
-
 	return activeSrc, nil
 }
 
@@ -143,6 +386,13 @@ func activeSrcAndSchemaFromFlagsOrConfig(ru *run.Run, mode driver.AccessMode) (*
 // and [source.Source.Schema] are valid, in that they are referenceable in src's
 // DB. If both fields are empty, this is a no-op. This function is typically
 // used when the source's catalog or schema are modified, e.g. via [flag.ActiveSchema].
+//
+// The catalog is checked only if src's driver has Dialect().Catalog. On any
+// other driver (SQLite, rqlite, MySQL, Oracle, etc.) SLQ ignores the catalog
+// (see specifyTableFully in libsq), so a catalog from the source's config
+// has no effect, and must not make a valid --src.schema fail. The check is
+// skipped there, not rejected: if only the catalog is set, there is nothing
+// to verify, and the source isn't opened.
 //
 // The validation grip is opened read-only (via the mode argument, which
 // every caller passes as a read-only mode) and is NOT cached in
@@ -168,6 +418,11 @@ func verifySourceCatalogSchema(ctx context.Context, ru *run.Run, src *source.Sou
 	if !ok {
 		return errz.Errorf("%s: driver %s does not support catalog/schema validation",
 			src.Handle, src.Type)
+	}
+
+	checkCatalog := src.Catalog != "" && sqlDrvr.Dialect().Catalog
+	if !checkCatalog && src.Schema == "" {
+		return nil
 	}
 
 	// This validation open is always read-only (a pure catalog/schema
@@ -197,7 +452,7 @@ func verifySourceCatalogSchema(ctx context.Context, ru *run.Run, src *source.Sou
 	}
 
 	var exists bool
-	if src.Catalog != "" {
+	if checkCatalog {
 		if exists, err = sqlDrvr.CatalogExists(ctx, db, src.Catalog); err != nil {
 			return err
 		}
@@ -264,55 +519,72 @@ func getCmdSource(cmd *cobra.Command, args []string, mode driver.AccessMode) (*s
 	return src, nil
 }
 
+func parseActiveSchemaFlag(cmd *cobra.Command) (catalog, schema string, err error) {
+	val, _ := cmd.Flags().GetString(flag.ActiveSchema)
+	if val = strings.TrimSpace(val); val == "" {
+		return "", "", errz.Errorf("active catalog/schema specified via --%s, but schema is empty",
+			flag.ActiveSchema)
+	}
+
+	catalog, schema, err = ast.ParseCatalogSchema(val)
+	if err != nil {
+		return "", "", errz.Wrapf(err, "invalid active schema specified via --%s",
+			flag.ActiveSchema)
+	}
+
+	return catalog, schema, nil
+}
+
 // processFlagActiveSchema processes the --src.schema flag, setting appropriate
-// [source.Source.Catalog] and [source.Source.Schema] values on activeSrc. If
-// the src is modified by this function, modified returns true. If
-// [flag.ActiveSchema] is not set, this is no-op. If activeSrc is nil, an error
-// is returned.
+// [source.Source.Catalog] and [source.Source.Schema] values on src, the source
+// the flag applies to. If src is modified by this function, modified returns
+// true. If [flag.ActiveSchema] is not set, this is no-op. If src is nil, an
+// error is returned.
 //
 // See also: verifySourceCatalogSchema.
-func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modified bool, err error) {
+func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified bool, err error) {
 	ru := run.FromContext(cmd.Context())
 	if !cmdFlagChanged(cmd, flag.ActiveSchema) {
 		// Nothing to do here
 		return false, nil
 	}
-	if activeSrc == nil {
+	if src == nil {
 		return false, errz.Errorf("active catalog/schema specified via --%s, but active source is nil",
 			flag.ActiveSchema)
 	}
 
-	val, _ := cmd.Flags().GetString(flag.ActiveSchema)
-	if val = strings.TrimSpace(val); val == "" {
-		return false, errz.Errorf("active catalog/schema specified via --%s, but schema is empty",
-			flag.ActiveSchema)
-	}
-
-	catalog, schema, err := ast.ParseCatalogSchema(val)
+	// A document source (CSV, JSON, Excel, etc.) has no schemas of its own.
+	// The internal database it is ingested into is an implementation detail,
+	// so --src.schema doesn't apply to it, whatever its value.
+	d, err := ru.DriverRegistry.DriverFor(src.Type)
 	if err != nil {
-		return false, errz.Wrapf(err, "invalid active schema specified via --%s",
-			flag.ActiveSchema)
+		return false, err
+	}
+	drvr, ok := d.(driver.SQLDriver)
+	if !ok {
+		return false, errz.Errorf("%s: driver {%s} does not support --%s",
+			src.Handle, src.Type, flag.ActiveSchema)
 	}
 
-	if catalog != activeSrc.Catalog || schema != activeSrc.Schema {
-		modified = true
-	}
-
-	drvr, err := ru.DriverRegistry.SQLDriverFor(activeSrc.Type)
+	catalog, schema, err := parseActiveSchemaFlag(cmd)
 	if err != nil {
 		return false, err
 	}
 
+	if catalog != src.Catalog || schema != src.Schema {
+		modified = true
+	}
+
 	if catalog != "" {
 		if !drvr.Dialect().Catalog {
-			return false, errz.Errorf("driver {%s} does not support catalog", activeSrc.Type)
+			return false, errz.Errorf("driver {%s} does not support catalog", src.Type)
 		}
 
-		activeSrc.Catalog = catalog
+		src.Catalog = catalog
 	}
 
 	if schema != "" {
-		activeSrc.Schema = schema
+		src.Schema = schema
 	}
 
 	return modified, nil
@@ -320,8 +592,9 @@ func processFlagActiveSchema(cmd *cobra.Command, activeSrc *source.Source) (modi
 
 // checkStdinSource checks if there's stdin data (on pipe/redirect). If there
 // is, that pipe is inspected, and if it has recognizable input, a new source
-// instance with handle @stdin is constructed and returned. If the pipe has no
-// data (size is zero), then (nil,nil) is returned.
+// instance with handle @stdin is constructed and returned. If stdin is neither
+// a pipe nor a redirect of a non-empty file (see stdinHasInput), then
+// (nil,nil) is returned. An empty pipe is read, and fails type detection.
 //
 // There's special handling for a SQLite db on stdin: the input is copied to
 // a temp file, and a Source returned with handle @stdin, but with the location
@@ -336,13 +609,13 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 	mode := fi.Mode()
 	log := lg.FromContext(ctx).With(lga.File, fi.Name(), lga.Size, fi.Size(), "mode", mode.String())
 	switch {
-	case os.ModeNamedPipe&mode > 0:
-		log.Info("Detected stdin pipe via os.ModeNamedPipe")
-	case fi.Size() > 0:
-		log.Info("Detected stdin redirect via size > 0")
-	default:
+	case !stdinHasInput(fi):
 		log.Info("No stdin data detected")
 		return nil, nil //nolint:nilnil
+	case os.ModeNamedPipe&mode > 0:
+		log.Info("Detected stdin pipe via os.ModeNamedPipe")
+	default:
+		log.Info("Detected stdin redirect via size > 0")
 	}
 
 	// If we got this far, we have input from pipe or redirect.
@@ -365,7 +638,7 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 			return nil, err
 		}
 		if typ == drivertype.None {
-			return nil, errz.New("unable to detect type of stdin: use flag --driver")
+			return nil, errz.New("unable to detect type of stdin")
 		}
 	}
 
@@ -437,19 +710,21 @@ func newSource(ctx context.Context, dp driver.Provider, typ drivertype.Type, han
 ) (*source.Source, error) {
 	log := lg.FromContext(ctx)
 
+	// loc isn't validated yet, and may carry credentials under a key that
+	// location.Redact doesn't recognize: log only its scheme (gh1561).
 	if opts == nil {
 		log.Debug(
 			"Create new data source",
 			lga.Handle, handle,
 			lga.Driver, typ,
-			lga.Loc, location.Redact(loc),
+			lga.Scheme, location.Scheme(loc),
 		)
 	} else {
 		log.Debug(
 			"Create new data source with opts",
 			lga.Handle, handle,
 			lga.Driver, typ,
-			lga.Loc, location.Redact(loc),
+			lga.Scheme, location.Scheme(loc),
 		)
 	}
 

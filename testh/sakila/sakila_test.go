@@ -51,12 +51,12 @@ func TestCrossSourceDests(t *testing.T) {
 
 	// Embedded origins pair with every engine.
 	for _, origin := range sakila.SQLEmbedded() {
-		assert.Equal(t, sakila.SQLLatest(), sakila.CrossSourceDests(origin),
-			"embedded origin %s should pair with all of SQLLatest", origin)
+		assert.Equal(t, sakila.SQLAll(), sakila.CrossSourceDests(origin),
+			"embedded origin %s should pair with all of SQLAll", origin)
 	}
 
 	// External origins pair with exactly the embedded sources plus themselves.
-	for _, origin := range sakila.SQLLatest() {
+	for _, origin := range sakila.SQLAll() {
 		if sakila.IsSQLEmbedded(origin) {
 			continue
 		}
@@ -65,9 +65,9 @@ func TestCrossSourceDests(t *testing.T) {
 			"external origin %s should pair with embedded sources + itself", origin)
 	}
 
-	// Whole-matrix invariants over SQLLatest x CrossSourceDests.
+	// Whole-matrix invariants over SQLAll x CrossSourceDests.
 	var sawExternalAsOrigin, sawExternalAsDest bool
-	for _, origin := range sakila.SQLLatest() {
+	for _, origin := range sakila.SQLAll() {
 		for _, dest := range sakila.CrossSourceDests(origin) {
 			// No external x external CROSS pair (the O(N^2) cells #964 drops).
 			if !sakila.IsSQLEmbedded(origin) && !sakila.IsSQLEmbedded(dest) {
@@ -88,7 +88,7 @@ func TestCrossSourceDests(t *testing.T) {
 	assert.True(t, sawExternalAsDest, "external engines should appear as dest paired with embedded")
 
 	// The external self-insert diagonal is retained for every external engine.
-	for _, h := range sakila.SQLLatest() {
+	for _, h := range sakila.SQLAll() {
 		if sakila.IsSQLEmbedded(h) {
 			continue
 		}

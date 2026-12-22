@@ -67,16 +67,27 @@ func execExplore(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
 
-	src, table, err := determineInspectTarget(ctx, ru, args)
+	req, err := parseInspectRequest(cmd, args)
+	if err != nil {
+		return err
+	}
+	src, err := req.resolveSource(ctx, ru)
 	if err != nil {
 		return err
 	}
 
-	if _, err = processFlagActiveSchema(cmd, src); err != nil {
+	modified, err := processFlagActiveSchema(cmd, src)
+	if err != nil {
 		return err
 	}
 	if err = applySourceOptions(cmd, src); err != nil {
 		return err
+	}
+
+	if modified {
+		if err = verifySourceCatalogSchema(ctx, ru, src, driver.ModeReadOnly); err != nil {
+			return err
+		}
 	}
 
 	emit, _ := cmd.Flags().GetBool(flag.ExploreEmitHandle)
@@ -84,7 +95,7 @@ func execExplore(cmd *cobra.Command, args []string) error {
 	previewRows, _ := cmd.Flags().GetInt(flag.ExplorePreviewRows)
 
 	if noTUI || !isStdoutTTY(ru) {
-		return runExploreNoTUI(ctx, ru, src, emit, table)
+		return runExploreNoTUI(ctx, ru, src, emit, req.table)
 	}
 
 	o, err := getOptionsFromCmd(cmd)
@@ -100,7 +111,7 @@ func execExplore(cmd *cobra.Command, args []string) error {
 	cfg := explore.Config{
 		Sources:      sources,
 		FocusedSrc:   src,
-		FocusedTable: table,
+		FocusedTable: req.table,
 		EmitHandle:   emit,
 		NoColor:      noColorFor(ru) || OptMonochrome.Get(o),
 		PreviewRows:  previewRows,
@@ -137,6 +148,8 @@ func runExploreNoTUI(ctx context.Context, ru *run.Run, src *source.Source, emit 
 	if err != nil {
 		return errz.Wrapf(err, "failed to read %s source metadata", src.Handle)
 	}
+	// Display the stored location, as in sq inspect.
+	srcMeta.Location, srcMeta.SecretsResolved = src.Location, src.SecretsResolved
 	if err = ru.Writers.Metadata.SourceMetadata(srcMeta, false); err != nil {
 		return err
 	}

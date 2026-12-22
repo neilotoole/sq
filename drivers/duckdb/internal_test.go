@@ -364,3 +364,27 @@ func TestParseSemver(t *testing.T) {
 		})
 	}
 }
+
+// TestIdentEqualFold verifies that identEqualFold ignores case in ASCII
+// letters only, as DuckDB does: "ä" and "Ä" name different schemas.
+func TestIdentEqualFold(t *testing.T) {
+	testCases := []struct {
+		a, b string
+		want bool
+	}{
+		{"main", "main", true},
+		{"main", "MAIN", true},
+		{"Main", "mAIN", true},
+		{"main", "mains", false},
+		{"main", "other", false},
+		{"ä", "Ä", false},
+		{"ä", "ä", true},
+		{"k", "K", false}, // Kelvin sign, which Unicode folds to k.
+		{"", "", true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.a+"_"+tc.b, func(t *testing.T) {
+			require.Equal(t, tc.want, identEqualFold(tc.a, tc.b))
+		})
+	}
+}

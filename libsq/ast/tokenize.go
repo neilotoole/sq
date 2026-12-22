@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
@@ -101,20 +102,21 @@ type Token struct {
 }
 
 // Tokenize runs the SLQ lexer over input and returns visible (non-skipped)
-// tokens. Whitespace and line comments are not returned; the lexer discards
-// them before this function sees the token stream. Error reporting is
-// suppressed by removing the lexer's error listeners: on a lex error (e.g.,
-// an unrecognized character) the lexer still performs its default recovery
-// (skipping the offending input) and Tokenize returns whatever tokens it
-// produced, with no error indication. Tokenize is for presentation only
-// (syntax-aware colorization); authoritative error reporting is done by
-// parseSLQ.
+// tokens. Whitespace and line comments are not returned: the lexer skips
+// whitespace, and sends comments to the hidden channel, which Tokenize
+// filters out. Lex errors aren't reported: on one (e.g., an unrecognized
+// character), the lexer skips the offending input, recovering as parseSLQ's
+// lexer does, so the tokens match what the parser saw, and Tokenize returns
+// whatever tokens it produced, with no error indication. Tokenize is for
+// presentation only (syntax-aware colorization); authoritative error
+// reporting is done by parseSLQ.
 func Tokenize(input string) []Token {
 	if input == "" {
 		return nil
 	}
 	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
 	lex.RemoveErrorListeners() // we don't surface lex errors here
+	lex.AddErrorListener(&resumingListener{DefaultErrorListener: antlr.NewDefaultErrorListener()})
 	literals := lex.LiteralNames
 
 	var out []Token
@@ -126,6 +128,10 @@ func Tokenize(input string) []Token {
 		ttype := t.GetTokenType()
 		if ttype == antlr.TokenEOF {
 			break
+		}
+		if t.GetChannel() != antlr.TokenDefaultChannel {
+			// A comment, which the lexer sends to the hidden channel.
+			continue
 		}
 		var lit string
 		if ttype >= 0 && ttype < len(literals) {
@@ -206,4 +212,118 @@ func isAlphaWord(s string) bool {
 		}
 	}
 	return true
+}
+
+// JoinQueryArgs joins the query args, as in sq '@src.actor' '| .first_name',
+// into one query. It separates them with a space, unless the query so far
+// ends inside a `#` comment: then it uses a newline, so that the comment
+// ends at the end of its arg, rather than hiding the args after it. A space
+// is kept elsewhere, such as inside a string literal that spans args, as in
+// sq '"a' 'b"'.
+func JoinQueryArgs(args []string) string {
+	var sb strings.Builder
+	// Lexing the whole query so far for every arg would take time quadratic
+	// in the number of args. Instead, lex only from start, a point where the
+	// lexer is in its initial state: after the newline that ends a comment,
+	// or after an arg that lexed cleanly. And lex only after an arg with a
+	// '#': only such an arg can leave a comment open. This is linear while
+	// the query so far lexes cleanly. After a lex error, such as a string
+	// literal still open across args, start can't advance, so each later
+	// arg with a '#' lexes the query again from there: the cost grows with
+	// the length of that part of the query and the number of such args.
+	var start int
+	var openComment, resync bool
+	for i, arg := range args {
+		if i > 0 {
+			if openComment {
+				sb.WriteByte('\n')
+			} else {
+				sb.WriteByte(' ')
+			}
+			if openComment || resync {
+				start = sb.Len()
+			}
+		}
+		sb.WriteString(arg)
+
+		openComment, resync = false, false
+		if strings.ContainsRune(arg, '#') {
+			var clean bool
+			openComment, clean = endsInComment(sb.String()[start:])
+			resync = clean && !openComment
+		}
+	}
+	return sb.String()
+}
+
+// endsInComment reports whether input, the start of an SLQ query, ends
+// inside a `#` comment, so that text appended to it on the same line would
+// be part of the comment. It also reports whether input lexed without
+// error: if so, and input doesn't end in a comment, the lexer is in its
+// initial state at the end of input. If input doesn't lex cleanly, as when
+// it ends inside an unclosed string literal, comment is false: after a lex
+// error, the lexer's recovery can make a `#` that isn't one look like a
+// comment.
+func endsInComment(input string) (comment, clean bool) {
+	if input == "" {
+		return false, true
+	}
+
+	lex := slq.NewSLQLexer(antlr.NewInputStream(input))
+	lex.RemoveErrorListeners()
+	errs := &lexErrorCounter{}
+	lex.AddErrorListener(errs)
+
+	var last antlr.Token
+	for {
+		t := lex.NextToken()
+		if t == nil || t.GetTokenType() == antlr.TokenEOF {
+			break
+		}
+		last = t
+	}
+
+	if errs.count > 0 {
+		return false, false
+	}
+
+	// The lexer skips whitespace, so last can be a comment that a line
+	// break follows: then the comment has ended.
+	comment = last != nil && last.GetTokenType() == slq.SLQLexerLINECOMMENT &&
+		last.GetStop() == utf8.RuneCountInString(input)-1
+	return comment, true
+}
+
+// resumingListener is an antlr.ErrorListener for Tokenize's lexer. Like
+// parseSLQ's lexer, it resumes at a failed-on character that can begin a
+// token, rather than dropping it: see resumeAtFailedOnChar.
+type resumingListener struct {
+	*antlr.DefaultErrorListener
+}
+
+// SyntaxError implements antlr.ErrorListener.
+func (l *resumingListener) SyntaxError(recognizer antlr.Recognizer, _ any, _, _ int, _ string,
+	_ antlr.RecognitionException,
+) {
+	lex, ok := recognizer.(*antlr.BaseLexer)
+	if !ok {
+		return
+	}
+	in := lex.GetInputStream()
+	// LA returns the failed-on character as an int, or TokenEOF.
+	c := in.LA(1)
+	if in.Index() > lex.TokenStartCharIndex && c >= 0 && c <= unicode.MaxRune && canBeginToken(rune(c)) {
+		resumeAtFailedOnChar(lex)
+	}
+}
+
+// lexErrorCounter is an antlr.ErrorListener that counts lexer errors.
+type lexErrorCounter struct {
+	*antlr.DefaultErrorListener
+	count int
+}
+
+// SyntaxError implements antlr.ErrorListener.
+func (c *lexErrorCounter) SyntaxError(antlr.Recognizer, any, int, int, string, antlr.RecognitionException) {
+	c.count++
 }

@@ -129,11 +129,17 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	price INTEGER NOT NULL CHECK (price > 0),
 	discount INTEGER NOT NULL DEFAULT 0,
+	dash_type "weird--type",
+	block_type "foo/*bar*/baz",
+	unt,
+	"" INTEGER DEFAULT (1 + 6),
+	nil_default TEXT DEFAULT null,
 	net INTEGER GENERATED ALWAYS AS (price - discount) STORED,
 	CONSTRAINT chk_discount CHECK (discount < price)
 )`, tblName),
 		fmt.Sprintf(`CREATE TRIGGER %q AFTER INSERT ON %q BEGIN SELECT 1; END`, trgName, tblName),
-		fmt.Sprintf(`CREATE VIEW %q AS SELECT id, price FROM %q WHERE price > 10`, viewName, tblName),
+		fmt.Sprintf(`CREATE VIEW %q AS SELECT id, price, unt, price + 1 AS expr FROM %q WHERE price > 10`, viewName, tblName),
+		fmt.Sprintf(`INSERT INTO %q (price, unt) VALUES (11, 'seven')`, tblName),
 	}
 	for _, stmt := range stmts {
 		_, err = db.ExecContext(ctx, stmt)
@@ -155,6 +161,15 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	require.True(t, colByName["id"].AutoIncrement, "id should be AUTOINCREMENT")
 	require.True(t, colByName["net"].Generated, "net should be a generated column")
 	require.Equal(t, "price - discount", colByName["net"].GeneratedExpr)
+	require.Empty(t, colByName["net"].DefaultValue)
+	require.Empty(t, colByName["unt"].DefaultValue)
+	require.Equal(t, "(1 + 6)", colByName[""].DefaultValue)
+	require.Equal(t, "null", colByName["nil_default"].DefaultValue)
+	require.Empty(t, colByName["unt"].BaseType)
+	require.Empty(t, colByName["unt"].ColumnType)
+	require.Equal(t, kind.Bytes, colByName["unt"].Kind)
+	require.Equal(t, "weird--type", colByName["dash_type"].BaseType)
+	require.Equal(t, "foo/*bar*/baz", colByName["block_type"].BaseType)
 
 	require.Len(t, md.CheckConstraints, 2)
 	var foundNamed bool
@@ -178,8 +193,63 @@ func TestInspect_DDLMetadata(t *testing.T) {
 	viewMd, err := grip.TableMetadata(ctx, viewName)
 	require.NoError(t, err)
 	require.Equal(t, sqlz.TableTypeView, viewMd.TableType)
+	require.Len(t, viewMd.Columns, 4)
+	require.Equal(t, "unt", viewMd.Columns[2].Name)
+	require.Equal(t, int64(3), viewMd.Columns[2].Position)
+	require.Equal(t, "BLOB", viewMd.Columns[2].BaseType)
+	require.Equal(t, "BLOB", viewMd.Columns[2].ColumnType)
+	require.Equal(t, "expr", viewMd.Columns[3].Name)
+	require.Equal(t, int64(4), viewMd.Columns[3].Position)
+	require.Empty(t, viewMd.Columns[3].BaseType)
+	require.Empty(t, viewMd.Columns[3].ColumnType)
 	require.NotEmpty(t, viewMd.ViewDefinition)
 	require.Contains(t, viewMd.ViewDefinition, "SELECT")
+
+	srcMd, err := grip.SourceMetadata(ctx, false)
+	require.NoError(t, err)
+	require.Equal(t, md.Columns, srcMd.Table(tblName).Columns)
+	require.Equal(t, viewMd.Columns, srcMd.Table(viewName).Columns)
+}
+
+func TestInspect_DefaultReplay(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	grip := th.Open(th.Source(sakila.RQ))
+	ctx := th.Context
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+	suffix := stringz.Uniq8()
+	tblName, replayName := "default_src_"+suffix, "default_replay_"+suffix
+	t.Cleanup(func() {
+		for _, name := range []string{tblName, replayName} {
+			_, err := db.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %q", name))
+			require.NoError(t, err)
+		}
+	})
+
+	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (a DEFAULT (7 -- comment\n))", tblName))
+	require.NoError(t, err)
+	md, err := grip.TableMetadata(ctx, tblName)
+	require.NoError(t, err)
+	got := md.Columns[0].DefaultValue
+	require.Equal(t, "(7 -- comment\n)", got)
+
+	_, err = db.ExecContext(ctx, fmt.Sprintf("CREATE TABLE %q (a DEFAULT %s)", replayName, got))
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf("INSERT INTO %q DEFAULT VALUES", replayName))
+	require.NoError(t, err)
+	var value int
+	require.NoError(t, db.QueryRowContext(ctx, fmt.Sprintf("SELECT a FROM %q", replayName)).Scan(&value))
+	require.Equal(t, 7, value)
+	md, err = grip.TableMetadata(ctx, replayName)
+	require.NoError(t, err)
+	require.Equal(t, got, md.Columns[0].DefaultValue)
+
+	srcMD, err := grip.SourceMetadata(ctx, false)
+	require.NoError(t, err)
+	require.Equal(t, got, srcMD.Table(tblName).Columns[0].DefaultValue)
+	require.Equal(t, got, srcMD.Table(replayName).Columns[0].DefaultValue)
 }
 
 // TestTableMetadata_Actor verifies the per-table metadata path:
@@ -2342,6 +2412,233 @@ func TestDBSemver(t *testing.T) {
 	md, err := th.SourceMetadata(src)
 	require.NoError(t, err)
 	require.Equal(t, v, md.DBSemver, "metadata.Source.DBSemver must match Grip.DBSemver")
+}
+
+// TestAlterTableColumnKinds_UUID verifies the UUID cases of the table
+// rebuild: an untouched UUID column keeps "UUID TEXT COLLATE NOCASE", a UUID
+// column changed to TEXT loses its COLLATE NOCASE and compares
+// case-sensitively, and a column changed to UUID is declared
+// "UUID TEXT COLLATE NOCASE". Mirrors the sqlite3 driver test.
+func TestAlterTableColumnKinds_UUID(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	tblName := "uuid_alter_" + stringz.Uniq8()
+	t.Cleanup(func() {
+		_ = drvr.DropTable(th.Context, db, tablefq.T{Table: tblName}, true)
+	})
+
+	tblDef := schema.NewTable(tblName, []string{"n", "u", "v", "t"},
+		[]kind.Kind{kind.Int, kind.UUID, kind.UUID, kind.Text})
+	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+	_, err = db.ExecContext(th.Context,
+		fmt.Sprintf(`INSERT INTO %q (n, u, v, t) VALUES (1, ?, ?, ?)`, tblName), lower, lower, lower)
+	require.NoError(t, err)
+
+	readDDL := func() string {
+		var ddl string
+		require.NoError(t, db.QueryRowContext(th.Context,
+			"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+		return ddl
+	}
+	countWhere := func(col string) int {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT COUNT(*) FROM %q WHERE %s = ?", tblName, col), upper).Scan(&n))
+		return n
+	}
+
+	// Rebuild by changing n: the untouched UUID columns keep their collation.
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"n"}, []kind.Kind{kind.Text}))
+	ddl := readDDL()
+	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
+	require.Contains(t, ddl, `"v" UUID TEXT COLLATE NOCASE`)
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, 1, countWhere("u"))
+
+	// Change v from UUID to TEXT, and t from TEXT to UUID.
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"v", "t"}, []kind.Kind{kind.Text, kind.UUID}))
+	ddl = readDDL()
+	require.Contains(t, ddl, `"u" UUID TEXT COLLATE NOCASE`)
+	require.Contains(t, ddl, `"t" UUID TEXT COLLATE NOCASE`)
+	// The type is replaced whole, so v isn't left as "TEXT TEXT". And v
+	// loses the COLLATE NOCASE that it had as a UUID column, so it is
+	// declared, and compares, like any other text column.
+	require.Contains(t, ddl, `"v" TEXT`)
+	require.NotContains(t, ddl, `"v" TEXT COLLATE`)
+	require.Equal(t, 0, countWhere("v"))
+	md, err = grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, kind.Text, md.Column("v").Kind)
+	require.Equal(t, kind.UUID, md.Column("t").Kind)
+	require.Equal(t, 1, countWhere("t"))
+
+	var gotV string
+	require.NoError(t, db.QueryRowContext(th.Context,
+		fmt.Sprintf("SELECT v FROM %q", tblName)).Scan(&gotV))
+	require.Equal(t, lower, gotV)
+}
+
+// TestKindUUID_ReadKeepsStorageType verifies that reading a column declared
+// UUID returns each value with the type it is stored as. SQLite doesn't
+// enforce the declared type, so the column can hold an integer, and that must
+// read back as a number, not as text. Mirrors the sqlite3 driver, which scans
+// kind.UUID untyped.
+func TestKindUUID_ReadKeepsStorageType(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	const val = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	tblName := "uuid_storage_" + stringz.Uniq8()
+	t.Cleanup(func() {
+		_ = drvr.DropTable(th.Context, db, tablefq.T{Table: tblName}, true)
+	})
+
+	_, err = db.ExecContext(th.Context, fmt.Sprintf(`CREATE TABLE %q (id INTEGER, u UUID)`, tblName))
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context,
+		fmt.Sprintf(`INSERT INTO %q (id, u) VALUES (1, 123), (2, NULL), (3, '%s')`, tblName, val))
+	require.NoError(t, err)
+
+	sink, err := th.QuerySQL(src, nil, fmt.Sprintf(`SELECT u FROM %q ORDER BY id`, tblName))
+	require.NoError(t, err)
+	require.Equal(t, []kind.Kind{kind.UUID}, sink.RecMeta.Kinds())
+	require.Len(t, sink.Recs, 3)
+	// rqlite's JSON API returns a number as float64, as it does for a
+	// column of unknown kind.
+	require.Equal(t, float64(123), sink.Recs[0][0])
+	require.Nil(t, sink.Recs[1][0])
+	require.Equal(t, val, sink.Recs[2][0])
+}
+
+// TestKindUUID_TextAffinity verifies that a kind.UUID column that sq
+// creates has TEXT affinity, whether by CREATE TABLE, by
+// AlterTableAddColumn, or by AlterTableColumnKinds. A non-UUID value that
+// looks like a number, such as 00123, must be stored unchanged as text.
+// Mirrors the sqlite3 driver test.
+func TestKindUUID_TextAffinity(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	tblName := "uuid_affinity_" + stringz.Uniq8()
+	t.Cleanup(func() {
+		_ = drvr.DropTable(th.Context, db, tablefq.T{Table: tblName}, true)
+	})
+
+	tblDef := schema.NewTable(tblName, []string{"created", "altered"},
+		[]kind.Kind{kind.UUID, kind.Text})
+	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+	require.NoError(t, drvr.AlterTableAddColumn(th.Context, db, tblName, "added", kind.UUID))
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"altered"}, []kind.Kind{kind.UUID}))
+
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	for _, col := range []string{"created", "altered", "added"} {
+		require.Equal(t, kind.UUID, md.Column(col).Kind, col)
+	}
+
+	_, err = db.ExecContext(th.Context,
+		fmt.Sprintf(`INSERT INTO %q (created, altered, added) VALUES (?, ?, ?)`, tblName),
+		"00123", "00123", "00123")
+	require.NoError(t, err)
+
+	for _, col := range []string{"created", "altered", "added"} {
+		var gotType, gotVal string
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT typeof(%s), %s FROM %q", col, col, tblName)).Scan(&gotType, &gotVal))
+		require.Equal(t, "text", gotType, col)
+		require.Equal(t, "00123", gotVal, col)
+	}
+}
+
+// TestAlterTableColumnKinds_UUIDReplacesCollate verifies that a column with
+// its own COLLATE clause, changed to UUID, is declared with the single
+// clause COLLATE NOCASE. Mirrors the sqlite3 driver test.
+func TestAlterTableColumnKinds_UUIDReplacesCollate(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	const (
+		lower = "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+		upper = "F47AC10B-58CC-4372-A567-0E02B2C3D479"
+	)
+
+	th := testh.New(t)
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	tblName := "uuid_collate_" + stringz.Uniq8()
+	t.Cleanup(func() {
+		_ = drvr.DropTable(th.Context, db, tablefq.T{Table: tblName}, true)
+	})
+
+	_, err = db.ExecContext(th.Context, fmt.Sprintf(`CREATE TABLE %q (
+  n INTEGER,
+  u TEXT COLLATE BINARY NOT NULL,
+  w TEXT NOT NULL COLLATE RTRIM COLLATE BINARY
+)`, tblName))
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context,
+		fmt.Sprintf(`INSERT INTO %q (n, u, w) VALUES (1, ?, ?)`, tblName), lower, lower)
+	require.NoError(t, err)
+
+	require.NoError(t, drvr.AlterTableColumnKinds(th.Context, db, tblName,
+		[]string{"u", "w"}, []kind.Kind{kind.UUID, kind.UUID}))
+
+	var ddl string
+	require.NoError(t, db.QueryRowContext(th.Context,
+		"SELECT sql FROM sqlite_master WHERE type='table' AND name=?", tblName).Scan(&ddl))
+	require.Equal(t, 2, strings.Count(strings.ToUpper(ddl), " COLLATE "), ddl)
+	require.Contains(t, ddl, "u UUID TEXT COLLATE NOCASE NOT NULL")
+	require.Contains(t, ddl, "w UUID TEXT COLLATE NOCASE NOT NULL")
+
+	md, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	require.Equal(t, kind.UUID, md.Column("u").Kind)
+	require.Equal(t, kind.UUID, md.Column("w").Kind)
+
+	for _, col := range []string{"u", "w"} {
+		var n int
+		require.NoError(t, db.QueryRowContext(th.Context,
+			fmt.Sprintf("SELECT COUNT(*) FROM %q WHERE %s = ?", tblName, col), upper).Scan(&n))
+		require.Equal(t, 1, n, col)
+	}
 }
 
 // TestColumnNullable_RowidAlias verifies that a primary key column that is

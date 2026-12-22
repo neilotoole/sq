@@ -179,7 +179,7 @@ func TestKindFromDBTypeName(t *testing.T) {
 		"INTERVAL":                    kind.Text,
 		"FLOAT8":                      kind.Float,
 		"DOUBLE PRECISION":            kind.Float,
-		"UUID":                        kind.Text,
+		"UUID":                        kind.UUID,
 		"NUMERIC":                     kind.Decimal,
 		"MONEY":                       kind.Decimal,
 		"JSONB":                       kind.Text,
@@ -215,7 +215,7 @@ func TestToNullableScanType(t *testing.T) {
 		// Unrecognized scan type (reflect type of `any`) falls through to
 		// the db-type-name switch.
 		{reflect.TypeFor[any](), "NUMERIC", kind.Decimal, sqlz.RTypeNullDecimal},
-		{reflect.TypeFor[any](), "UUID", kind.Text, sqlz.RTypeNullString},
+		{reflect.TypeFor[any](), "UUID", kind.UUID, sqlz.RTypeNullString},
 		{reflect.TypeFor[any](), "", kind.Unknown, sqlz.RTypeNullString},
 		{reflect.TypeFor[any](), "WIDGET", kind.Unknown, sqlz.RTypeNullString},
 	}
@@ -252,4 +252,112 @@ func TestGetPoolConfig(t *testing.T) {
 	// A malformed location is an error.
 	_, err = getPoolConfig(&source.Source{Handle: "@h", Type: drivertype.Pg, Location: "://bad"}, false)
 	require.Error(t, err)
+}
+
+func TestGetPoolConfig_CatalogOverrideURL(t *testing.T) {
+	for _, tc := range []struct {
+		name, location, wantAppName string
+	}{
+		{
+			name:        "query_aliases",
+			location:    pgLoc + "?%64bname=original&database=original&application_name=sq+catalog%20override",
+			wantAppName: "sq+catalog override",
+		},
+		{
+			name:        "hostless",
+			location:    "postgres://alice@/sakila?host=localhost&dbname=sakila&application_name=hostless",
+			wantAppName: "hostless",
+		},
+		{
+			name:        "literal_hash",
+			location:    pgLoc + "?sslmode=disable&dbname=original#archive&application_name=sq#catalog",
+			wantAppName: "sq#catalog",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &source.Source{Location: tc.location, Catalog: "other_db"}
+			for _, includeConnTimeout := range []bool{false, true} {
+				cfg, err := getPoolConfig(src, includeConnTimeout)
+				require.NoError(t, err)
+				require.Equal(t, "other_db", cfg.ConnConfig.Database)
+				require.Equal(t, "localhost", cfg.ConnConfig.Host)
+				require.Equal(t, tc.wantAppName, cfg.ConnConfig.RuntimeParams["application_name"])
+			}
+		})
+	}
+}
+
+func TestGetPoolConfig_CatalogSearchPath(t *testing.T) {
+	t.Setenv("PGOPTIONS", "")
+	for _, tc := range []struct {
+		name, query, catalog, schema, wantPath, wantOptions string
+	}{
+		{"direct", "search_path=reports", "other", "", "", ""},
+		{"same_database", "search_path=reports", "sakila", "", "", ""},
+		{"options", "options=-c%20search_path%3Dreports", "other", "", "", ""},
+		{"escaped_equals", "options=-c%20search_path%5C%3Dreports", "other", "", "", ""},
+		{
+			"escaped_name", "options=-%5Cc%20search%5C_path%3Dreports%20-c%20work_mem%5C%3D4MB",
+			"other", "", "", "-c work_mem\\=4MB",
+		},
+		{
+			"mixed", "search_path=reports&options=-c%20work_mem%3D4MB%20-c%20search_path%3Dreports" +
+				"%20-c%20statement_timeout%3D5000",
+			"sakila", "", "", "-c work_mem=4MB -c statement_timeout=5000",
+		},
+		{
+			"escaped", "options=-capplication_name%3Dmy%5C%20app%2B%26%20-csearch_path%3Dreports%20--search-path%3Dother",
+			"other", "", "", "-capplication_name=my\\ app+&",
+		},
+		{"repeated", "options=-csearch_path%3Done&options=-c%20SEARCH_PATH%3Dtwo", "other", "", "", ""},
+		{"no_override", "search_path=reports&options=-c%20search_path%3Dextra", "", "", "reports", "-c search_path=extra"},
+		{
+			"explicit_schema", "search_path=reports&options=-c%20search_path%3Dextra",
+			"other", "public", "reports", "-c search_path=extra",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &source.Source{Location: pgLoc + "?" + tc.query, Catalog: tc.catalog, Schema: tc.schema}
+			for _, includeConnTimeout := range []bool{false, true} {
+				cfg, err := getPoolConfig(src, includeConnTimeout)
+				require.NoError(t, err)
+				params := cfg.ConnConfig.RuntimeParams
+				if tc.wantPath == "" {
+					require.NotContains(t, params, "search_path")
+				} else {
+					require.Equal(t, tc.wantPath, params["search_path"])
+				}
+				require.Equal(t, tc.wantOptions, params["options"])
+			}
+		})
+	}
+}
+
+func TestGetPoolConfig_SameCatalogUserinfo(t *testing.T) {
+	src := &source.Source{Location: "postgres://alice:p?ss@localhost/sakila?search_path=reports", Catalog: "sakila"}
+	cfg, err := getPoolConfig(src, false)
+	require.NoError(t, err)
+	require.Equal(t, "p?ss", cfg.ConnConfig.Password)
+	require.NotContains(t, cfg.ConnConfig.RuntimeParams, "search_path")
+}
+
+func TestGetPoolConfig_CatalogKeepsPGOptions(t *testing.T) {
+	const opts = "-c search_path=reports"
+	t.Setenv("PGOPTIONS", opts)
+	cfg, err := getPoolConfig(&source.Source{Location: pgLoc, Catalog: "other"}, false)
+	require.NoError(t, err)
+	require.Equal(t, opts, cfg.ConnConfig.RuntimeParams["options"])
+}
+
+func TestGetPoolConfig_PathlessURLTimeout(t *testing.T) {
+	src := &source.Source{
+		Location: "postgres://localhost?dbname=sakila&application_name=sq@cli",
+		Options:  options.Options{driver.OptConnOpenTimeout.Key(): 7 * time.Second},
+	}
+	cfg, err := getPoolConfig(src, true)
+	require.NoError(t, err)
+	require.Equal(t, "localhost", cfg.ConnConfig.Host)
+	require.Equal(t, "sakila", cfg.ConnConfig.Database)
+	require.Equal(t, "sq@cli", cfg.ConnConfig.RuntimeParams["application_name"])
+	require.Equal(t, 7*time.Second, cfg.ConnConfig.ConnectTimeout)
 }

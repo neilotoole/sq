@@ -65,7 +65,7 @@ type driveri struct {
 
 // DriverMetadata implements driver.Driver.
 func (d *driveri) DriverMetadata() driver.Metadata {
-	md := driver.Metadata{Type: d.typ, Monotable: true}
+	md := driver.Metadata{Type: d.typ, Monotable: true, ReadOnly: true}
 
 	switch d.typ { //nolint:exhaustive
 	case drivertype.JSON:
@@ -106,7 +106,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 			destGrip:   destGrip,
 			sampleSize: driver.OptIngestSampleSize.Get(src.Options),
 			flatten:    true,
-			stmtCache:  map[string]*driver.StmtExecer{},
+			stmtCache:  map[string]map[string]*driver.StmtExecer{},
 		}
 
 		return d.ingestFn(ctx, job)

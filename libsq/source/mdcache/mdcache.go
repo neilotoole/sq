@@ -4,6 +4,7 @@ package mdcache
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
 
@@ -22,7 +23,7 @@ import (
 type Cache struct {
 	coll     *source.Collection
 	grips    *driver.Grips
-	tblMeta  *oncecache.Cache[source.Table, *metadata.Table]
+	tblMeta  *oncecache.Cache[source.Table, TableMetaResult]
 	srcMeta  *oncecache.Cache[string, *metadata.Source]
 	tblNames *oncecache.Cache[string, []string]
 	dbProps  *oncecache.Cache[string, map[string]any]
@@ -33,7 +34,7 @@ type Cache struct {
 func New(_ *slog.Logger, coll *source.Collection, grips *driver.Grips) *Cache {
 	c := &Cache{coll: coll, grips: grips}
 
-	c.tblMeta = oncecache.New[source.Table, *metadata.Table](
+	c.tblMeta = oncecache.New[source.Table, TableMetaResult](
 		c.fetchTableMeta,
 		oncecache.Name("mdcache.tblMeta"),
 		// oncecache.Log(log, slog.LevelDebug),
@@ -73,10 +74,26 @@ func (c *Cache) Close() error {
 	)
 }
 
-// TableMeta returns the metadata for tbl. The returned value is the internal
-// cache entry, so the caller MUST NOT modify it. Use [metadata.Table.Clone]
-// if necessary.
-func (c *Cache) TableMeta(ctx context.Context, tbl source.Table) (*metadata.Table, error) {
+// TableMetaResult is the result of fetching a table's metadata. If the table
+// isn't found, Meta is nil and NotExist is the driver's not-found error, which
+// isn't returned as an error: a missing table is a normal case for a caller
+// such as sq diff, and a pair fetch fails on its first error (see
+// [Cache.TableMetaPair]).
+type TableMetaResult struct {
+	// Meta is the table's metadata, or nil if the table isn't found.
+	Meta *metadata.Table
+
+	// NotExist is the driver's error if the table isn't found, else nil.
+	// Its Name field may say which table or view wasn't found, which isn't
+	// necessarily the table itself: see [driver.NotExistError].
+	NotExist *driver.NotExistError
+}
+
+// TableMeta returns the metadata for tbl. The returned value's Meta is the
+// internal cache entry, so the caller MUST NOT modify it. Use
+// [metadata.Table.Clone] if necessary. If tbl isn't found, no error is
+// returned: see [TableMetaResult].
+func (c *Cache) TableMeta(ctx context.Context, tbl source.Table) (TableMetaResult, error) {
 	return c.tblMeta.Get(ctx, tbl)
 }
 
@@ -99,10 +116,11 @@ func (c *Cache) DBProperties(ctx context.Context, handle string) (map[string]any
 	return c.dbProps.Get(ctx, handle)
 }
 
-// TableMetaPair returns the [metadata.Table] pair for tbl1 and tbl2. The
-// returned values are the internal cache entries, so the caller MUST NOT modify
-// them. Use [metadata.Table.Clone] if necessary.
-func (c *Cache) TableMetaPair(ctx context.Context, tbl1, tbl2 source.Table) (md1, md2 *metadata.Table, err error) {
+// TableMetaPair returns the metadata of tbl1 and tbl2. The returned values'
+// Meta fields are the internal cache entries, so the caller MUST NOT modify
+// them. Use [metadata.Table.Clone] if necessary. A table that isn't found isn't
+// an error: see [TableMetaResult].
+func (c *Cache) TableMetaPair(ctx context.Context, tbl1, tbl2 source.Table) (r1, r2 TableMetaResult, err error) {
 	return getPair(ctx, c.tblMeta, tbl1, tbl2)
 }
 
@@ -183,30 +201,30 @@ func (c *Cache) fetchTableNames(ctx context.Context, handle string) ([]string, e
 		return nil, err
 	}
 
+	// A not-found error isn't reported as an empty list: the source exists, so
+	// the error is for the catalog query, and an empty list would present every
+	// table as absent.
 	tbls, err := drvr.ListTableNames(ctx, db, "", true, true)
 	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil
-		}
 		return nil, err
 	}
 	return tbls, nil
 }
 
-func (c *Cache) fetchTableMeta(ctx context.Context, tbl source.Table) (*metadata.Table, error) {
+func (c *Cache) fetchTableMeta(ctx context.Context, tbl source.Table) (TableMetaResult, error) {
 	grip, err := c.gripForTable(ctx, tbl)
 	if err != nil {
-		return nil, err
+		return TableMetaResult{}, err
 	}
 
 	md, err := grip.TableMetadata(ctx, tbl.Name)
 	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil //nolint:nilnil
+		if nfe, ok := errz.As[*driver.NotExistError](err); ok {
+			return TableMetaResult{NotExist: nfe}, nil
 		}
-		return nil, err
+		return TableMetaResult{}, err
 	}
-	return md, nil
+	return TableMetaResult{Meta: md}, nil
 }
 
 func (c *Cache) fetchSourceMeta(ctx context.Context, handle string) (*metadata.Source, error) {
@@ -215,12 +233,16 @@ func (c *Cache) fetchSourceMeta(ctx context.Context, handle string) (*metadata.S
 		return nil, err
 	}
 
+	// Unlike the table fetches, a not-found error isn't reported as nil
+	// metadata: the source exists, so the error is for something in it, such
+	// as a SQLite view whose underlying table was dropped. Nil metadata would
+	// present the source as empty.
 	md, err := grip.SourceMetadata(ctx, false)
 	if err != nil {
-		if errz.Has[*driver.NotExistError](err) {
-			return nil, nil //nolint:nilnil
-		}
 		return nil, err
+	}
+	if src := grip.Source(); md != nil && src != nil && src.SecretsResolved && md.Location == src.Location {
+		md.SecretsResolved = true
 	}
 	return md, nil
 }
@@ -260,18 +282,61 @@ func getPair[K comparable, V any](ctx context.Context, c *oncecache.Cache[K, V],
 		return val1, val2, errz.Combine(err1, err2)
 	}
 
-	// We've got neither. Fetch both in parallel.
+	// We've got neither. Fetch both in parallel. The first failure cancels the
+	// other fetch, so that the error isn't held up by it. But the cache keeps
+	// each fetch's result, errors included, and a fetch that ended because of
+	// that cancellation would stay cached as failed. Its error can't be told
+	// apart from a real one: the context's cause is the first fetch's error,
+	// and a canceled fetch can return that cause, wrapped or as is. So each
+	// fetch that fails claims to be first, and the first to claim it failed
+	// before any cancellation. Its error is returned, and the other fetch's
+	// entry, if that fetch failed too, is removed from the cache, so that a
+	// later fetch of that key retries it.
+	const (
+		noneFailed = iota
+		key1Failed
+		key2Failed
+	)
+	var (
+		firstFailed atomic.Int32
+		err1, err2  error
+	)
 	g, gCtx := errgroup.WithContext(ctx)
+	ch1 := make(chan V, 1)
 	g.Go(func() error {
-		var gErr error
-		val1, gErr = c.Get(gCtx, key1)
+		v, gErr := c.Get(gCtx, key1)
+		if gErr != nil {
+			firstFailed.CompareAndSwap(noneFailed, key1Failed)
+		}
+		ch1 <- v
+		err1 = gErr
 		return gErr
 	})
+	ch2 := make(chan V, 1)
 	g.Go(func() error {
-		var mdErr error
-		val2, mdErr = c.Get(gCtx, key2)
-		return mdErr
+		v, gErr := c.Get(gCtx, key2)
+		if gErr != nil {
+			firstFailed.CompareAndSwap(noneFailed, key2Failed)
+		}
+		ch2 <- v
+		err2 = gErr
+		return gErr
 	})
-	err = g.Wait()
-	return val1, val2, err
+	_ = g.Wait()
+	val1, val2 = <-ch1, <-ch2
+
+	switch firstFailed.Load() {
+	case key1Failed:
+		if err2 != nil && ctx.Err() == nil {
+			c.Delete(ctx, key2)
+		}
+		return val1, val2, err1
+	case key2Failed:
+		if err1 != nil && ctx.Err() == nil {
+			c.Delete(ctx, key1)
+		}
+		return val1, val2, err2
+	default:
+		return val1, val2, nil
+	}
 }

@@ -12,6 +12,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
+// quoteString doubles backslashes and single quotes in a ClickHouse string literal.
+func quoteString(s string) string {
+	return stringz.SingleQuote(strings.ReplaceAll(s, `\`, `\\`))
+}
+
 // tblfmt renders a table reference as a backtick-quoted identifier
 // suitable for use in ClickHouse SQL statements. It accepts either
 // a plain string table name or a [tablefq.T] fully-qualified table
@@ -19,8 +24,9 @@ import (
 // they are preserved in the output (e.g. "`mydb`.`mytable`").
 //
 // ClickHouse uses backtick quoting for identifiers, the same
-// convention as MySQL. The [stringz.BacktickQuote] function escapes
-// any embedded backticks by doubling them.
+// convention as MySQL. Unlike MySQL, ClickHouse also reads backslash
+// escapes inside a quoted identifier, so [enquoteClickHouse] escapes
+// backslashes as well as backticks.
 //
 // This helper mirrors the tblfmt functions in the postgres, mysql,
 // and sqlserver drivers, ensuring that DDL/DML operations such as
@@ -34,7 +40,32 @@ import (
 //	tblfmt(tablefq.T{Table: "actors"})            -> "`actors`"
 //	tblfmt(tablefq.T{Schema: "db", Table: "t"})   -> "`db`.`t`"
 func tblfmt[T string | tablefq.T](tbl T) string {
-	return tablefq.Format(tbl, stringz.BacktickQuote)
+	return tablefq.Format(tbl, enquoteClickHouse)
+}
+
+// enquoteClickHouse backtick-quotes the identifier s for ClickHouse,
+// doubling any backtick and backslash in s.
+//
+// ClickHouse reads backslash escapes inside a quoted identifier, as it does
+// in a string literal: `a\nb` names a column containing a newline, not a
+// backslash followed by "n". So, unlike [stringz.BacktickQuote], which is
+// correct for MySQL, a backslash is doubled to keep it literal.
+//
+//	path\name  -->  `path\\name`
+//	a`b        -->  `a``b`
+func enquoteClickHouse(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s) + 2)
+	_ = sb.WriteByte('`')
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '`' || c == '\\' {
+			_ = sb.WriteByte(c)
+		}
+		_ = sb.WriteByte(c)
+	}
+	_ = sb.WriteByte('`')
+	return sb.String()
 }
 
 // dbTypeNameFromKind maps sq kind.Kind values to ClickHouse type names for use
@@ -55,8 +86,9 @@ func tblfmt[T string | tablefq.T](tbl T) string {
 //	kind.Date    -> Date
 //	kind.Time    -> DateTime (ClickHouse has no separate time-only type)
 //	kind.Bytes   -> String (binary data stored as String)
+//	kind.UUID    -> UUID
 //
-// This is the inverse of kindFromClickHouseType in metadata.go, though not
+// This is the inverse of clickHouseType.kind in typefields.go, though not
 // a perfect round-trip since multiple ClickHouse types map to single sq kinds.
 func dbTypeNameFromKind(knd kind.Kind) string {
 	switch knd {
@@ -78,6 +110,8 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 		return "DateTime"
 	case kind.Bytes:
 		return "String" // Binary data as String
+	case kind.UUID:
+		return "UUID"
 	}
 	return "String"
 }
@@ -114,7 +148,7 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 //	) ENGINE = MergeTree()
 //	ORDER BY `col1`  -- or ORDER BY tuple() if all columns are nullable
 func buildCreateTableStmt(tblDef *schema.Table) string {
-	return buildCreateTableStmtName(stringz.BacktickQuote(tblDef.Name), tblDef)
+	return buildCreateTableStmtName(enquoteClickHouse(tblDef.Name), tblDef)
 }
 
 // buildCreateTableStmtName builds a CREATE TABLE statement using qtblName as the
@@ -142,7 +176,7 @@ func buildCreateTableStmtName(qtblName string, tblDef *schema.Table) string {
 
 	for i, colDef := range tblDef.Cols {
 		sb.WriteString("  ")
-		sb.WriteString(stringz.BacktickQuote(colDef.Name))
+		sb.WriteString(enquoteClickHouse(colDef.Name))
 		sb.WriteString(" ")
 
 		typeName := dbTypeNameFromKind(colDef.Kind)
@@ -177,7 +211,7 @@ func buildCreateTableStmtName(qtblName string, tblDef *schema.Table) string {
 		}
 	}
 	if orderByCol != "" {
-		sb.WriteString(stringz.BacktickQuote(orderByCol))
+		sb.WriteString(enquoteClickHouse(orderByCol))
 	} else {
 		sb.WriteString("tuple()")
 	}
@@ -232,11 +266,11 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 
 	sb := strings.Builder{}
 	sb.WriteString("ALTER TABLE ")
-	sb.WriteString(stringz.BacktickQuote(tbl))
+	sb.WriteString(enquoteClickHouse(tbl))
 	sb.WriteString(" UPDATE ")
 
 	for i, col := range cols {
-		sb.WriteString(stringz.BacktickQuote(col))
+		sb.WriteString(enquoteClickHouse(col))
 		sb.WriteString(" = ?")
 		if i < len(cols)-1 {
 			sb.WriteString(", ")
@@ -266,7 +300,7 @@ func renderFuncContains(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "position(" + colSQL + ", " + stringz.SingleQuote(lit) + ") > 0", nil
+	return "position(" + colSQL + ", " + quoteString(lit) + ") > 0", nil
 }
 
 // renderFuncStartsWith renders SLQ's startswith(col, "lit") using
@@ -277,7 +311,7 @@ func renderFuncStartsWith(rc *render.Context, fn *ast.FuncNode) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	return "startsWith(" + colSQL + ", " + stringz.SingleQuote(lit) + ")", nil
+	return "startsWith(" + colSQL + ", " + quoteString(lit) + ")", nil
 }
 
 // renderFuncEndsWith renders SLQ's endswith(col, "lit") using ClickHouse's
@@ -288,7 +322,7 @@ func renderFuncEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "endsWith(" + colSQL + ", " + stringz.SingleQuote(lit) + ")", nil
+	return "endsWith(" + colSQL + ", " + quoteString(lit) + ")", nil
 }
 
 // renderFuncIContains renders SLQ's icontains(col, "lit") using
@@ -299,7 +333,7 @@ func renderFuncIContains(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return "positionCaseInsensitive(" + colSQL + ", " + stringz.SingleQuote(lit) + ") > 0", nil
+	return "positionCaseInsensitive(" + colSQL + ", " + quoteString(lit) + ") > 0", nil
 }
 
 // renderFuncIStartsWith uses startsWith over lower() of both arguments,
@@ -317,7 +351,7 @@ func renderFuncIStartsWith(rc *render.Context, fn *ast.FuncNode) (string, error)
 	if lit == "" {
 		return "length(" + colSQL + ") >= 0", nil
 	}
-	return "startsWith(lower(" + colSQL + "), lower(" + stringz.SingleQuote(lit) + "))", nil
+	return "startsWith(lower(" + colSQL + "), lower(" + quoteString(lit) + "))", nil
 }
 
 // renderFuncIEndsWith uses endsWith over lower() of both arguments, with
@@ -330,7 +364,7 @@ func renderFuncIEndsWith(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	if lit == "" {
 		return "length(" + colSQL + ") >= 0", nil
 	}
-	return "endsWith(lower(" + colSQL + "), lower(" + stringz.SingleQuote(lit) + "))", nil
+	return "endsWith(lower(" + colSQL + "), lower(" + quoteString(lit) + "))", nil
 }
 
 // renderFuncILike uses ClickHouse's native ILIKE rather than the

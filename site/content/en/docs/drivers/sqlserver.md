@@ -4,7 +4,7 @@ description: "SQL Server"
 draft: false
 images: []
 weight: 4030
-toc: false
+toc: true
 url: /docs/drivers/sqlserver
 aliases:
   - /docs/driver/sql-server
@@ -84,6 +84,15 @@ dbo
 $ sq -H --src.schema=INFORMATION_SCHEMA 'schema()'
 dbo
 ```
+
+### UUID
+
+A `UNIQUEIDENTIFIER` column is reported as kind `uuid`, and its values are read as canonical
+lowercase text. When `sq` creates a table with a `uuid` column, it uses `UNIQUEIDENTIFIER`.
+
+SQL Server orders `UNIQUEIDENTIFIER` values by their trailing bytes first, not by their text. So
+sorting by a `UNIQUEIDENTIFIER` column does not give creation order for time-ordered UUIDs such as
+v7, even though the text of those UUIDs sorts in creation order.
 
 ### Inspect field provenance
 

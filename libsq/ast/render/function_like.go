@@ -5,7 +5,6 @@ import (
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
 // LikeMode identifies which substring-matching shape is being rendered.
@@ -73,16 +72,15 @@ func buildLikePattern(s string, mode LikeMode, extraMeta string) string {
 // at the first non-ExprNode, or at any ExprNode without exactly one
 // child.
 //
-// Unlike [ast.NodeUnwrap], which walks through any single-child chain
-// regardless of node kind, this stops at user-meaningful nodes like
-// [*ast.FuncNode] so the caller can reject them with a clear error
-// rather than silently stripping the wrapper and matching against the
-// inner leaf (see #640).
+// It doesn't walk into other single-child nodes, such as a one-argument
+// [*ast.FuncNode]. A function is an operand in its own right: the LIKE
+// family rejects one with a clear error rather than matching against
+// the inner leaf (see #640), and [isNullLiteral] doesn't treat _abs(null)
+// as null.
 //
-// Precondition: node is non-nil. Callers in this package get this
-// invariant for free — the SLQ AST visitor never inserts nil children,
-// and the arg-count guard in [parseLikeColArg] rejects under-arity
-// before any child is accessed.
+// Precondition: node is non-nil. The SLQ AST visitor never inserts nil
+// children, the arg-count guard in [parseLikeColArg] rejects under-arity
+// before any child is accessed, and [isNullLiteral] checks for nil.
 func unwrapExpr(node ast.Node) ast.Node {
 	for {
 		expr, ok := node.(*ast.ExprNode)
@@ -119,7 +117,7 @@ func parseLikeColArg(rc *Context, fn *ast.FuncNode) (colSQL string, rhsChild ast
 		)
 	}
 	colNode := unwrapExpr(children[0])
-	colSQL, err = renderSelectorNode(rc.Dialect, colNode)
+	colSQL, err = renderSelectorNode(rc, colNode)
 	if err != nil {
 		return "", nil, errz.Wrapf(err,
 			"%s() first argument must be a column selector", fn.FuncName())
@@ -166,8 +164,8 @@ func ParseLikeArgs(rc *Context, fn *ast.FuncNode) (colSQL, literal string, err e
 // It validates the shape of a user-controlled-wildcard function call and
 // returns the rendered column SQL for the first argument plus the
 // rendered SQL for the second argument, which may be either a quoted
-// string literal (returned single-quoted, ready to splice into the
-// emitted LIKE clause) or a column selector (rendered via the dialect's
+// string literal (returned quoted by Renderer.QuoteString, ready to splice
+// into the emitted LIKE clause) or a column selector (rendered via the dialect's
 // selector renderer). Mixed-form calls — like(.col, "lit") and
 // like(.col, .other_col) — are both accepted and dispatch on the
 // second-argument node type at parse time. Exported for use by
@@ -190,10 +188,10 @@ func ParseLikePatternArgs(rc *Context, fn *ast.FuncNode) (colSQL, rhsSQL string,
 				fn.FuncName(),
 			)
 		}
-		return colSQL, stringz.SingleQuote(val), nil
+		return colSQL, quoteString(rc, val), nil
 	}
 
-	rhsSQL, err = renderSelectorNode(rc.Dialect, rhsNode)
+	rhsSQL, err = renderSelectorNode(rc, rhsNode)
 	if err != nil {
 		return "", "", errz.Wrapf(err,
 			"%s() second argument must be a string literal or column selector",
@@ -257,7 +255,7 @@ func RenderLikeOp(rc *Context, fn *ast.FuncNode, opts LikeOpts) (string, error) 
 		op = "LIKE"
 	}
 	pattern := buildLikePattern(lit, opts.Mode, opts.ExtraMeta)
-	litSQL := stringz.SingleQuote(pattern)
+	litSQL := quoteString(rc, pattern)
 	if opts.IgnoreCase {
 		colSQL = "LOWER(" + colSQL + ")"
 		litSQL = "LOWER(" + litSQL + ")"
@@ -351,9 +349,9 @@ type LikeRawOpts struct {
 // RenderLikeRaw renders the user-controlled LIKE shape used by SLQ's
 // like / ilike functions. Unlike [RenderLikeOp], the pattern is bound
 // verbatim: % and _ are wildcards, not auto-escaped. The pattern may
-// be either a quoted string literal (single quotes inside are escaped
-// by SingleQuote) or a column selector (resolved per-row at execution
-// time). See [ParseLikePatternArgs] for the dispatch.
+// be either a quoted string literal (quoted by Renderer.QuoteString) or a
+// column selector (resolved per-row at execution time). See
+// [ParseLikePatternArgs] for the dispatch.
 //
 // No `ESCAPE '|'` clause is emitted, so `|` is a literal character on
 // every driver. Other engine-default escape semantics remain

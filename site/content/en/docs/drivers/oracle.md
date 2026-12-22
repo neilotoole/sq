@@ -23,19 +23,14 @@ and does not require
 
 ## Supported versions
 
-| Version                     | Status                                                    |
-| --------------------------- | --------------------------------------------------------- |
-| 26ai (formerly 23ai), 23.26 | Tested in CI, against Oracle AI Database 26ai Free        |
-| 21c                         | Tested in CI, against Oracle Database 21c Express Edition |
-| 19c                         | Not tested. 21c is the closest tested version.            |
+See the [driver comparison](/docs/drivers#supported-versions) for the Oracle versions tested in CI.
+CI tests 26ai against Oracle AI Database 26ai Free, and 21c against Oracle Database 21c Express
+Edition.
 
-CI runs the Oracle test suite against both tested versions using the
-[`sakiladb/oracle`](https://github.com/sakiladb/oracle) images, tagged `23` and `21`.
-
-19c is the most widely deployed Oracle release, but it has no free edition, so there's no public
-image of it for sq's CI to test against. 21c is the closest version that has one. Like 19c, it
-lacks 26ai features such as the `VECTOR` type and SQL `BOOLEAN`. One known difference: 21c
-introduced the native `JSON` type, which 19c does not have.
+19c is not tested. It's the most widely deployed Oracle release, but it has no free edition, so
+there's no public image of it for sq's CI to test against. 21c is the closest version tested in CI.
+Like 19c, it lacks 26ai features such as the `VECTOR` type and SQL `BOOLEAN`. One known difference:
+21c introduced the native `JSON` type, which 19c does not have.
 
 ## Add source
 
@@ -78,25 +73,25 @@ Oracle URL location for `sq add`.
 
 ### Schema and catalog
 
-Oracle's catalog and schema concepts differ from other databases:
+Oracle doesn't map cleanly onto the [catalog and schema](/docs/concepts#schema--catalog) hierarchy.
+In a multitenant Oracle database (optional from 12c, the only kind from 21c), the database server
+runs a _container database_ (CDB), which holds one or more _pluggable databases_ (PDBs). Each PDB
+has its own users, schemas and tables. In `sq`:
 
-- **Catalog**: in 12c and later, Oracle is multitenant — a Container
-  Database (CDB) hosts one or more Pluggable Databases (PDBs), and each
-  PDB is functionally an independent database with its own schemas, users,
-  and tables. The PDB is the catalog-equivalent. In a non-CDB or pre-12c
-  deployment there is just one database, which serves the same role.
-  In `sq`, `catalog()` returns `SYS_CONTEXT('USERENV', 'DB_NAME')`, which
-  yields the PDB name in multitenant deployments and the database name
-  otherwise.
-- **Schema**: Oracle schemas are users. In `sq`, `schema()` returns the
-  current Oracle schema (the connected user). `sq` can list schemas from
-  `ALL_USERS`, but `CREATE SCHEMA` and `DROP SCHEMA` are not Oracle
-  operations; create or drop Oracle users instead.
+- **Catalog**: the PDB that the source connects to. `catalog()` returns its name,
+  `SYS_CONTEXT('USERENV', 'DB_NAME')`. `sq inspect --catalogs` lists it as the only catalog, and
+  `sq inspect --schemata` reports it as the catalog of each schema. The CDB is part of the database
+  server, which `sq` doesn't concern itself with. In a non-CDB database (supported up to
+  19c), the catalog is the database itself.
+- **Schema**: the objects owned by an Oracle user, named after that user. In `sq`, `schema()`
+  returns the session's current schema, which defaults to the connected user. `sq` can list schemas
+  from `ALL_USERS`, but can't create or drop them: in Oracle, a schema is created with `CREATE USER`
+  and dropped with `DROP USER`.
 
-The connection URL's _service name_ is a connection-time routing identifier
-the listener uses to pick which database/PDB to attach you to. It is not
-itself the catalog — once the session is established, `catalog()` reflects
-the database/PDB the service routed you into.
+Oracle SQL can't qualify a table name with a catalog, and an ordinary user can't switch PDB within a
+session. To work with another PDB, add a source whose URL names that PDB's service. The service name
+only tells the listener which PDB to connect to; it isn't itself the catalog. Each PDB has a default
+service with the PDB's name, but a DBA can add services with other names.
 
 Unquoted Oracle identifiers are stored uppercase. `sq` follows that convention
 when rendering quoted identifiers, so table and column names created through
@@ -154,43 +149,51 @@ required.
 
 #### Per-column fields
 
-A column's `base_type` is its type name without length, precision or scale, taken from `DATA_TYPE`
-in `USER_TAB_COLS`: `VARCHAR2`, `NUMBER`, `TIMESTAMP WITH TIME ZONE`. Its `column_type` is the
-declared type, rebuilt from `DATA_TYPE`, `DATA_PRECISION`, `DATA_SCALE`, `CHAR_LENGTH`, `CHAR_USED`
-and `DATA_LENGTH`.
+A column's `base_type` is its bare type name, such as `VARCHAR2`, `NUMBER` or `TIMESTAMP`.
+`column_type` includes the parameters and modifiers Oracle stores. The supported parameters
+also appear as fields in `type_params`.
 
-- `CHAR` and `VARCHAR2` lengths are reported bare for byte semantics, and with a `CHAR` qualifier
-  for character semantics: `VARCHAR2(45)` and `VARCHAR2(45 CHAR)`. A bare length always means
-  bytes, whatever the database's `NLS_LENGTH_SEMANTICS`. This matches the DDL that Oracle's
-  `DBMS_METADATA.GET_DDL` generates on a database with the default byte semantics. `NCHAR` and
-  `NVARCHAR2` always use character semantics and take no qualifier.
-- `INTEGER` is stored as `NUMBER` with scale 0 and no precision, and is reported as
-  `NUMBER(*,0)`. An unconstrained `NUMBER` is reported as bare `NUMBER`.
+- `CHAR` and `VARCHAR2` report `length`. For character semantics, `column_type` includes
+  `CHAR` and `length_unit` is `char`. For byte semantics, Oracle's DDL export uses a bare length
+  such as `VARCHAR2(45)`. Replaying a bare length uses the new session's `NLS_LENGTH_SEMANTICS`.
+  `NCHAR` and `NVARCHAR2` always count characters and take no qualifier.
+- `NUMBER(5)` reports `NUMBER(5,0)` with `precision: 5` and `scale: 0`. `INTEGER` is stored as
+  `NUMBER(*,0)` and reports `precision_max: true` and `scale: 0`. An unconstrained `NUMBER` has
+  no parameters. `FLOAT` reports its precision in bits as `binary_precision`.
+- `TIMESTAMP` reports `datetime_precision`. For `WITH TIME ZONE`, `time_zone.clause` is
+  `with_time_zone`. For `WITH LOCAL TIME ZONE`, it is `with_local_time_zone`.
 - Types whose `DATA_LENGTH` is only a storage size, such as `DATE` and the LOB types, are
   reported without a length.
 - `VECTOR` columns use the form in `USER_TAB_COLS.VECTOR_INFO`, which includes the storage
   format.
 
-| Declared type                  | `base_type`                | `column_type`                  | `sq` kind  |
-| ------------------------------ | -------------------------- | ------------------------------ | ---------- |
-| `VARCHAR2(45)`                 | `VARCHAR2`                 | `VARCHAR2(45)`                 | `text`     |
-| `VARCHAR2(45 BYTE)`            | `VARCHAR2`                 | `VARCHAR2(45)`                 | `text`     |
-| `VARCHAR2(10 CHAR)`            | `VARCHAR2`                 | `VARCHAR2(10 CHAR)`            | `text`     |
-| `NVARCHAR2(20)`                | `NVARCHAR2`                | `NVARCHAR2(20)`                | `text`     |
-| `NUMBER`                       | `NUMBER`                   | `NUMBER`                       | `decimal`  |
-| `NUMBER(5)`                    | `NUMBER`                   | `NUMBER(5)`                    | `int`      |
-| `NUMBER(10,2)`                 | `NUMBER`                   | `NUMBER(10,2)`                 | `decimal`  |
-| `INTEGER`                      | `NUMBER`                   | `NUMBER(*,0)`                  | `decimal`  |
-| `FLOAT`                        | `FLOAT`                    | `FLOAT(126)`                   | `float`    |
-| `DATE`                         | `DATE`                     | `DATE`                         | `datetime` |
-| `TIMESTAMP(6) WITH TIME ZONE`  | `TIMESTAMP WITH TIME ZONE` | `TIMESTAMP(6) WITH TIME ZONE`  | `datetime` |
-| `INTERVAL DAY(2) TO SECOND(6)` | `INTERVAL DAY TO SECOND`   | `INTERVAL DAY(2) TO SECOND(6)` | `text`     |
-| `BLOB`                         | `BLOB`                     | `BLOB`                         | `bytes`    |
-| `RAW(16)`                      | `RAW`                      | `RAW(16)`                      | `bytes`    |
-| `VECTOR(3, FLOAT32)`           | `VECTOR`                   | `VECTOR(3,FLOAT32,DENSE)`      | `unknown`  |
+| Declared type                  | `base_type`              | `column_type`                  | `sq` kind  |
+| ------------------------------ | ------------------------ | ------------------------------ | ---------- |
+| `VARCHAR2(45)`                 | `VARCHAR2`               | `VARCHAR2(45)`                 | `text`     |
+| `VARCHAR2(45 BYTE)`            | `VARCHAR2`               | `VARCHAR2(45)`                 | `text`     |
+| `VARCHAR2(10 CHAR)`            | `VARCHAR2`               | `VARCHAR2(10 CHAR)`            | `text`     |
+| `NVARCHAR2(20)`                | `NVARCHAR2`              | `NVARCHAR2(20)`                | `text`     |
+| `NUMBER`                       | `NUMBER`                 | `NUMBER`                       | `decimal`  |
+| `NUMBER(5)`                    | `NUMBER`                 | `NUMBER(5,0)`                  | `int`      |
+| `NUMBER(10,2)`                 | `NUMBER`                 | `NUMBER(10,2)`                 | `decimal`  |
+| `INTEGER`                      | `NUMBER`                 | `NUMBER(*,0)`                  | `decimal`  |
+| `FLOAT`                        | `FLOAT`                  | `FLOAT(126)`                   | `float`    |
+| `DATE`                         | `DATE`                   | `DATE`                         | `datetime` |
+| `TIMESTAMP(6) WITH TIME ZONE`  | `TIMESTAMP`              | `TIMESTAMP(6) WITH TIME ZONE`  | `datetime` |
+| `INTERVAL DAY(2) TO SECOND(6)` | `INTERVAL DAY TO SECOND` | `INTERVAL DAY(2) TO SECOND(6)` | `text`     |
+| `BLOB`                         | `BLOB`                   | `BLOB`                         | `bytes`    |
+| `RAW(16)`                      | `RAW`                    | `RAW(16)`                      | `bytes`    |
+| `VECTOR(3, FLOAT32)`           | `VECTOR`                 | `VECTOR(3,FLOAT32,DENSE)`      | `unknown`  |
 
 The `VARCHAR2(45)` row assumes the default `NLS_LENGTH_SEMANTICS` of `BYTE`. On a database whose
 default is `CHAR`, the same declaration is reported as `VARCHAR2(45 CHAR)`.
+
+`default_value` is the SQL expression from `USER_TAB_COLS.DATA_DEFAULT`. sq trims trailing
+whitespace and keeps the line ending that terminates a trailing SQL line comment. It includes
+explicit `DEFAULT NULL` when Oracle records it. For `DEFAULT ON NULL`, it reports the expression
+alone. Reconstructing the `ON NULL` clause is tracked in [#745](https://github.com/neilotoole/sq/issues/745).
+Identity columns have `identity: true`, and virtual columns report their expression in
+`generated_expr`.
 
 ### SQL rendering
 
@@ -236,7 +239,7 @@ Common Oracle types map to `sq` kinds as follows:
 
 When `sq` creates Oracle tables, it uses Oracle-native equivalents such as
 `NUMBER(19,0)` for `int`, `NUMBER(1,0)` for `bool`, `TIMESTAMP` for
-`datetime`, and `BLOB` for `bytes`.
+`datetime`, `BLOB` for `bytes`, and `VARCHAR2(36)` for `uuid`.
 
 ### Database-specific quirks
 

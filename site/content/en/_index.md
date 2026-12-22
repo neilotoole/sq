@@ -23,8 +23,7 @@ sq '@postgres_db | .actor | .first_name, .last_name | .[0:5]'
 {{{< tab name="mac" codelang="shell" >}}brew install sq{{< /tab >}}
 
 {{< tab name="linux" codelang="shell" >}}/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"{{< /tab >}}}
-{{< tab name="win" codelang="shell">}}scoop bucket add sq https://github.com/neilotoole/sq
-scoop install sq{{< /tab >}}}
+{{< tab name="win" codelang="shell">}}scoop install sq{{< /tab >}}}
 
 {{% tab name="more" %}}Install options for `apt`, `yum`, `apk`, `pacman`, `yay` on the [install page](/docs/install).{{% /tab %}}}
 {{< /tabs >}}

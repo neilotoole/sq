@@ -11,6 +11,8 @@
 package clickhouse_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,6 +77,14 @@ func TestDialectEnquote(t *testing.T) {
 		{"column", "`column`"},
 		{"CamelCase", "`CamelCase`"},
 		{"with space", "`with space`"},
+		{"a`b", "`a``b`"},
+		// ClickHouse reads backslash escapes inside a quoted identifier, so a
+		// literal backslash must be doubled. See issue #1487.
+		{`path\name`, "`path\\\\name`"},
+		{`c\\d`, "`c\\\\\\\\d`"},
+		// A trailing backslash must not escape the closing backtick.
+		{`a\`, "`a\\\\`"},
+		{"a\\`b", "`a\\\\``b`"},
 	}
 
 	for _, tc := range testCases {
@@ -83,6 +93,35 @@ func TestDialectEnquote(t *testing.T) {
 			require.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// TestQuotedIdentifierBackslash verifies that a table and column whose names
+// contain a backslash round-trip through SLQ. The SLQ quoted selector decodes
+// `\\` to one backslash, and the ClickHouse dialect must then double it again,
+// because ClickHouse reads backslash escapes inside a backtick-quoted
+// identifier: unescaped, `path\name` would name "path<newline>ame". See issue
+// #1487.
+func TestQuotedIdentifierBackslash(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.CH)
+	enquote := drvr.Dialect().Enquote
+
+	tblName := stringz.UniqTableName(t.Name()) + `_path\name`
+	colName := `col\name`
+	tblDef := schema.NewTable(tblName, []string{colName}, []kind.Kind{kind.Int})
+	require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+	t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
+
+	_ = th.ExecSQL(src, "INSERT INTO "+enquote(tblName)+" VALUES (7)")
+
+	query := src.Handle + "." + stringz.EncodeStringLiteral(tblName) +
+		" | ." + stringz.EncodeStringLiteral(colName)
+	sink, err := th.QuerySLQ(query, nil)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.Equal(t, colName, sink.RecMeta[0].Name())
+	require.EqualValues(t, 7, stringz.Val(sink.Recs[0][0]))
 }
 
 // TestSmoke is a basic smoke test for ClickHouse connectivity. It verifies
@@ -102,6 +141,59 @@ func TestSmoke(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, len(sink.Recs))
 	t.Logf("ClickHouse version: %v", sink.Recs[0][0])
+}
+
+// TestStableRead_StoredOrder verifies, against ClickHouse, the columns that the
+// dialect's StableRead.StoredOrder returns for a table's engine: a table of each
+// engine has them, and ordered by them, its rows come back in the order the
+// table stores them, part by part (sq#1598).
+//
+// Each table gets twelve rows, each in its own part, in order of id. The name
+// of the tenth part sorts as text before that of the second, so the rows
+// wouldn't come back in this order if ordered by part name. If ClickHouse
+// merges parts during the test, a merged part holds its rows in the same
+// order.
+func TestStableRead_StoredOrder(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	engines := map[string]string{
+		"MergeTree":                    "MergeTree ORDER BY tuple()",
+		"ReplacingMergeTree":           "ReplacingMergeTree ORDER BY id",
+		"SummingMergeTree":             "SummingMergeTree ORDER BY id",
+		"AggregatingMergeTree":         "AggregatingMergeTree ORDER BY id",
+		"CollapsingMergeTree":          "CollapsingMergeTree(sign) ORDER BY id",
+		"VersionedCollapsingMergeTree": "VersionedCollapsingMergeTree(sign, ver) ORDER BY id",
+	}
+
+	th, src, drvr, _, _ := testh.NewWith(t, sakila.CH)
+	storedOrder := drvr.Dialect().StableRead.StoredOrder
+	require.NotNil(t, storedOrder)
+
+	for engine, engineClause := range engines {
+		t.Run(engine, func(t *testing.T) {
+			cols := storedOrder(engine)
+			require.NotEmpty(t, cols)
+
+			tbl := stringz.UniqTableName("sq1598_stored")
+			th.ExecSQL(src, "CREATE TABLE `"+tbl+"` (id UInt32, sign Int8, ver UInt8) ENGINE = "+engineClause)
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+			const rows = 12
+			want := make([]int64, rows)
+			for i := range rows {
+				want[i] = int64(i + 1)
+				th.ExecSQL(src, fmt.Sprintf("INSERT INTO `%s` VALUES (%d, 1, 1)", tbl, i+1))
+			}
+
+			sink, err := th.QuerySQL(src, nil, "SELECT id FROM `"+tbl+"` ORDER BY "+strings.Join(cols, ", "))
+			require.NoError(t, err)
+			got := make([]int64, len(sink.Recs))
+			for i, rec := range sink.Recs {
+				got[i] = rec[0].(int64)
+			}
+			require.Equal(t, want, got)
+		})
+	}
 }
 
 // TestDriver_CreateTable tests the CreateTable DDL operation. It verifies that:

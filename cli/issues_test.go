@@ -15,6 +15,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // See: https://github.com/neilotoole/sq/issues/446.
@@ -25,7 +26,7 @@ func TestGitHubIssue446_ScannerErrTooLong(t *testing.T) {
 	// 4. Set the config for scanner buffer size to a larger value.
 	// 5. Attempt to ingest the JSONL file, which should succeed.
 
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	f, err := os.Create(filepath.Join(dir, "test.jsonl"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })

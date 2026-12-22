@@ -153,7 +153,7 @@ func TestReadCache_emptyDir(t *testing.T) {
 func TestReadFreshCache_stale(t *testing.T) {
 	t.Parallel()
 
-	cacheDir := t.TempDir()
+	cacheDir := tu.TempDir(t)
 	require.NoError(t, writeCache(cacheDir, cacheEntry{
 		LatestVersion: "v9.9.9",
 		CheckedAt:     time.Now().UTC().Add(-defaultCacheTTL - time.Minute),
@@ -167,7 +167,7 @@ func TestReadFreshCache_stale(t *testing.T) {
 func TestReadFreshCache_futureCheckedAt(t *testing.T) {
 	t.Parallel()
 
-	cacheDir := t.TempDir()
+	cacheDir := tu.TempDir(t)
 	require.NoError(t, writeCache(cacheDir, cacheEntry{
 		LatestVersion: "v9.9.9",
 		CheckedAt:     time.Now().UTC().Add(time.Hour),
@@ -181,7 +181,7 @@ func TestReadFreshCache_futureCheckedAt(t *testing.T) {
 func TestWriteCache_roundTrip(t *testing.T) {
 	t.Parallel()
 
-	cacheDir := t.TempDir()
+	cacheDir := tu.TempDir(t)
 	require.NoError(t, writeCache(cacheDir, cacheEntry{
 		LatestVersion: "v0.54.0",
 		CheckedAt:     time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC),
@@ -285,7 +285,7 @@ func TestFetchLatestWithWait(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			cacheDir := t.TempDir()
+			cacheDir := tu.TempDir(t)
 			if tc.cache != nil {
 				require.NoError(t, writeCache(cacheDir, *tc.cache))
 			}
@@ -304,7 +304,7 @@ func TestFetchLatestWithWait(t *testing.T) {
 func TestFetchLatestWithWait_writesCacheOnSuccess(t *testing.T) {
 	t.Parallel()
 
-	cacheDir := t.TempDir()
+	cacheDir := tu.TempDir(t)
 	before := time.Now().UTC()
 
 	got := fetchLatestWithWait(context.Background(), cacheDir, time.Second,

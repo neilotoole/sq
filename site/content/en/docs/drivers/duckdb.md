@@ -62,7 +62,9 @@ extension into DuckDB's extension directory (`~/.duckdb` by default), so it
 needs network access once per DuckDB version; after that it is cached.
 Extensions outside that list (for example `spatial`, and community
 extensions) need an explicit `INSTALL` and `LOAD`, which is not supported
-through `sq sql` (it is designed for a single statement).
+through `sq sql` (it is designed for a single statement). A `LOAD` followed
+by another statement in the same call can run. The rows of a query after the
+`LOAD` aren't printed, though `--insert` does write them.
 
 ```sql
 -- Query a Parquet file directly (statically linked)
@@ -156,7 +158,7 @@ writes", and the user has to resolve the ambiguity before any open happens.
 | `TIME`, `TIME WITH TIME ZONE`                             | `time`     |                                                                                                          |
 | `TIMESTAMP`, `TIMESTAMP_S/MS/NS`, `TIMESTAMPTZ`           | `datetime` |                                                                                                          |
 | `INTERVAL`                                                | `text`     | DuckDB's native text form; typed kinds tracked in [#681](https://github.com/neilotoole/sq/issues/681).   |
-| `UUID`                                                    | `text`     | Hex-dash form.                                                                                           |
+| `UUID`                                                    | `uuid`     | Lowercase hex-dash form.                                                                                 |
 | `JSON`                                                    | `text`     | Already JSON.                                                                                            |
 | `LIST` / `ARRAY`                                          | `text`     | Go-style stringification; JSON projection planned ([#609](https://github.com/neilotoole/sq/issues/609)). |
 | `STRUCT`                                                  | `text`     | Go-style stringification; JSON projection planned ([#609](https://github.com/neilotoole/sq/issues/609)). |

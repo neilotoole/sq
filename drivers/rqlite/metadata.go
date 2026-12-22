@@ -98,6 +98,12 @@ func setScanType(ctx context.Context, colType *record.ColumnTypeData) {
 		scanType = sqlz.RTypeAny
 	case kind.Text:
 		scanType = sqlz.RTypeNullString
+	case kind.UUID:
+		// SQLite doesn't enforce the declared type, so a column declared
+		// UUID can hold a value of any storage class. Leave the scan type
+		// open, as the sqlite3 driver does, so that an integer value isn't
+		// turned into text.
+		scanType = sqlz.RTypeAny
 	case kind.Decimal:
 		scanType = sqlz.RTypeNullDecimal
 	case kind.Int:
@@ -158,6 +164,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		dbTypeName = dbTypeName[0:i]
 	}
 
+	// SQLite reports a multi-word declared type as written, so collapse
+	// its whitespace. Thus "UUID  TEXT " becomes "UUID TEXT".
+	dbTypeName = strings.Join(strings.Fields(dbTypeName), " ")
+
 	switch dbTypeName {
 	case "INT", "INTEGER", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "UNSIGNED BIG INT", "INT2", "INT8":
 		knd = kind.Int
@@ -169,6 +179,10 @@ func kindFromDBTypeName(ctx context.Context, colName, dbTypeName string, scanTyp
 		knd = kind.Text
 	case "BLOB":
 		knd = kind.Bytes
+	case "UUID", "UUID TEXT":
+		// sq creates a kind.UUID column as UUID TEXT, which has TEXT
+		// affinity. A column declared plain UUID has NUMERIC affinity.
+		knd = kind.UUID
 	case "DATETIME", "TIMESTAMP":
 		knd = kind.Datetime
 	case "DATE":
@@ -238,6 +252,12 @@ func DBTypeForKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Time:
 		return "TIME"
+	case kind.UUID:
+		// The declared type contains TEXT, so that the column has TEXT
+		// affinity, and SQLite stores a non-UUID value such as 00123
+		// unchanged, rather than as the integer 123. A declared type of
+		// plain UUID would have NUMERIC affinity.
+		return "UUID TEXT"
 	}
 }
 
@@ -532,10 +552,13 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		defaultValue := &sql.NullString{}
 		pkValue := &sql.NullInt64{}
 		if err = rows.Scan(
-			&col.Position, &col.Name, &col.BaseType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex,
+			&col.Position, &col.Name, &col.ColumnType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex,
 		); err != nil {
 			return nil, errw(err)
 		}
+		// cid counts from 0, but Position counts from 1, as on the other
+		// drivers (gh1570).
+		col.Position++
 		if hidden == 1 {
 			// Virtual-table hidden column: excluded to match the
 			// user-visible column set pragma_table_info reports.
@@ -543,11 +566,11 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		}
 		col.Generated = hidden == 2 || hidden == 3
 		col.PrimaryKey = pkValue.Int64 > 0
-		col.ColumnType = col.BaseType
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = defaultValue.String
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		tblMeta.Columns = append(tblMeta.Columns, col)
 	}
 
@@ -697,11 +720,12 @@ ORDER BY m.name, p.cid
 		pkValue := &sql.NullInt64{}
 
 		if err = rows.Scan(
-			&curTblName, &curTblType, &col.Position, &col.Name, &col.BaseType,
+			&curTblName, &curTblType, &col.Position, &col.Name, &col.ColumnType,
 			&notnull, colDefault, pkValue, &hidden, &curTblIsVirtual, &curTblDDL, &noPKIndex,
 		); err != nil {
 			return nil, errw(err)
 		}
+		col.Position++ // cid counts from 0; see getTableMetadata.
 
 		if strings.HasPrefix(curTblName, "sqlite_") {
 			// Skip system tables such as sqlite_sequence.
@@ -737,11 +761,11 @@ ORDER BY m.name, p.cid
 		}
 		col.Generated = hidden == 2 || hidden == 3
 		col.PrimaryKey = pkValue.Int64 > 0
-		col.ColumnType = col.BaseType
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = colDefault.String
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		curTblMeta.Columns = append(curTblMeta.Columns, col)
 	}
 
@@ -961,45 +985,14 @@ WHERE name = ? AND type IN ('table','view') LIMIT 1`
 	return ddl, nil
 }
 
-// applyTableDDLMetadata parses a table's CREATE DDL to populate the
-// metadata SQLite exposes nowhere else: CHECK constraints, the
-// AUTOINCREMENT column flag, and generated-column expressions. Parse
-// failures are logged at debug level and swallowed so inspect never
-// fails on un-parseable DDL.
+// applyTableDDLMetadata supplements the pragma results with the table's DDL.
 func applyTableDDLMetadata(ctx context.Context, ddl string, tblMeta *metadata.Table) {
 	if ddl == "" {
 		return
 	}
-	log := lg.FromContext(ctx)
-
-	if checks, err := sqlparser.ExtractCheckConstraints(ddl); err != nil {
-		log.Debug("rqlite: failed to parse CHECK constraints from DDL; skipping",
+	if err := sqlparser.ApplyTableDDLInfo(ddl, tblMeta); err != nil {
+		lg.FromContext(ctx).Debug("rqlite: failed to parse table DDL; skipping CHECK constraints and column DDL info",
 			lga.Table, tblMeta.Name, lga.Err, err)
-	} else {
-		for _, c := range checks {
-			tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
-				Name:   c.Name,
-				Table:  tblMeta.Name,
-				Clause: c.Clause,
-			})
-		}
-	}
-
-	colInfo, err := sqlparser.ExtractColumnDDLInfo(ddl)
-	if err != nil {
-		log.Debug("rqlite: failed to parse column DDL info; skipping",
-			lga.Table, tblMeta.Name, lga.Err, err)
-		return
-	}
-	for _, col := range tblMeta.Columns {
-		info, ok := colInfo[col.Name]
-		if !ok {
-			continue
-		}
-		col.AutoIncrement = info.AutoIncrement
-		if col.Generated && info.GeneratedExpr != "" {
-			col.GeneratedExpr = info.GeneratedExpr
-		}
 	}
 }
 

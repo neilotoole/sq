@@ -50,6 +50,48 @@ func (fn *FuncNode) FuncName() string {
 	return fn.fnName
 }
 
+// IsAggregate returns true if fn is an aggregate function, such as count or
+// sum, which computes a single value from a set of rows.
+func (fn *FuncNode) IsAggregate() bool {
+	switch strings.ToLower(fn.fnName) {
+	case FuncNameAvg, FuncNameCount, FuncNameCountUnique, FuncNameMax, FuncNameMin, FuncNameSum:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsDirectProjection reports whether fn is the whole result expression.
+// Parentheses around the function are transparent.
+func (fn *FuncNode) IsDirectProjection() bool {
+	for parent := fn.Parent(); parent != nil; parent = parent.Parent() {
+		switch parent := parent.(type) {
+		case *SegmentNode, *ExprElementNode:
+			return true
+		case *ExprNode:
+			if len(parent.Children()) != 1 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// HasFunc returns true if node, or any of its descendants, is a function
+// for which match returns true.
+func HasFunc(node Node, match func(fn *FuncNode) bool) bool {
+	var found bool
+	_ = NewWalker(node).AddVisitor(typeFuncNode, func(_ *Walker, n Node) error {
+		if fn, ok := n.(*FuncNode); ok && match(fn) {
+			found = true
+		}
+		return nil
+	}).Walk()
+	return found
+}
+
 // IsProprietary returns true if this is a DB-proprietary function, as
 // opposed to a portable function. For example, SQLite has
 // a "strftime" function. In the SLQ, this is referenced
@@ -144,6 +186,7 @@ func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 	node := &FuncNode{fnName: ctx.FuncName().GetText()}
 	if node.fnName[0] == '_' {
 		node.fnName = node.fnName[1:]
+		node.proprietary = true
 	}
 
 	node.ctx = ctx
@@ -167,11 +210,13 @@ func (v *parseTreeVisitor) VisitFunc(ctx *slq.FuncContext) any {
 }
 
 // VisitCountFunc implements antlr.ParseTreeVisitor.
-// Although the "count" func has special handling in the grammar (because
-// it has a no-arg form, e.g. ".actor | count"), a regular FuncNode is
-// inserted into the AST.
+// Although the "count" and "count_unique" funcs have special handling in the
+// grammar (because count has a no-arg form, e.g. ".actor | count"), a
+// regular FuncNode is inserted into the AST. Only the selector and the alias
+// are visited, so that the '*' of count(*) doesn't become an operator node:
+// count(*) is the same FuncNode as count().
 func (v *parseTreeVisitor) VisitCountFunc(ctx *slq.CountFuncContext) any {
-	node := &FuncNode{fnName: "count"}
+	node := &FuncNode{fnName: ctx.GetStart().GetText()}
 	node.ctx = ctx
 	node.text = ctx.GetText()
 
@@ -180,15 +225,30 @@ func (v *parseTreeVisitor) VisitCountFunc(ctx *slq.CountFuncContext) any {
 	}
 
 	if err := v.using(node, func() any {
-		return v.VisitChildren(ctx)
+		if sel := ctx.Selector(); sel != nil {
+			if err := v.Visit(sel); err != nil {
+				return err
+			}
+		}
+		if alias := ctx.Alias(); alias != nil {
+			return v.Visit(alias)
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
 
-	if len(node.Children()) == 0 && ctx.Alias() == nil {
-		// If there's no children, and no alias, we explicitly set the
-		// alias to "count".
-		node.alias = "count"
+	if ctx.Alias() == nil {
+		switch {
+		case node.fnName == FuncNameCountUnique:
+			// Name the column after the SLQ, as for other funcs, e.g.
+			// "count_unique(.first_name)".
+			node.alias = ctx.GetText()
+		case len(node.Children()) == 0:
+			// If there's no children, and no alias, we explicitly set the
+			// alias to "count".
+			node.alias = "count"
+		}
 	}
 
 	return nil

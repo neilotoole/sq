@@ -193,7 +193,8 @@ func drainMerge(t *testing.T, keyIdxs1, keyIdxs2 []int, leftRows, rightRows []re
 	close(right)
 
 	var got []string
-	err := mergeRecordsByKey(context.Background(), left, right, keyIdxs1, keyIdxs2, func(rp record.Pair) bool {
+	next1, next2 := chanNext(left), chanNext(right)
+	err := mergeRecordsByKey(context.Background(), next1, next2, keyIdxs1, keyIdxs2, func(rp record.Pair) bool {
 		var k int64
 		switch {
 		case rp.Rec1() != nil:
@@ -215,6 +216,14 @@ func drainMerge(t *testing.T, keyIdxs1, keyIdxs2 []int, leftRows, rightRows []re
 	})
 	require.NoError(t, err)
 	return got
+}
+
+// chanNext returns a function, for mergeRecordsByKey, that returns the next
+// record from ch, or nil once ch is closed.
+func chanNext(ch <-chan record.Record) func(context.Context, bool) (record.Record, error) {
+	return func(context.Context, bool) (record.Record, error) {
+		return <-ch, nil
+	}
 }
 
 func rowID(id int64, rest ...any) record.Record {
@@ -304,7 +313,8 @@ func TestMergeRecordsByKey_EmitStop(t *testing.T) {
 	close(right2)
 
 	var n int
-	err := mergeRecordsByKey(context.Background(), left2, right2, []int{0}, []int{0}, func(record.Pair) bool {
+	next1, next2 := chanNext(left2), chanNext(right2)
+	err := mergeRecordsByKey(context.Background(), next1, next2, []int{0}, []int{0}, func(record.Pair) bool {
 		n++
 		return n < 2 // stop after emitting 2 pairs
 	})
@@ -347,10 +357,18 @@ func TestDataQueryQuoting(t *testing.T) {
 		{"a|b", `@a."t" | order_by(."a|b")`},
 		// `.` in a name is misread as table.column in unquoted form (D-2C).
 		{"a.b", `@a."t" | order_by(."a.b")`},
+		// `"` and `\` are backslash-escaped, as the SLQ parser decodes them
+		// (#1487).
+		{`a"b`, `@a."t" | order_by(."a\"b")`},
+		{`a\b`, `@a."t" | order_by(."a\\b")`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.colName, func(t *testing.T) {
 			require.Equal(t, tc.want, dataQuery(td, []string{tc.colName}))
 		})
 	}
+
+	// The table name is escaped the same way.
+	require.Equal(t, `@a."path\\name"`, dataQuery(source.Table{Handle: "@a", Name: `path\name`}, nil))
+	require.Equal(t, `@a."a\"b"`, dataQuery(source.Table{Handle: "@a", Name: `a"b`}, nil))
 }

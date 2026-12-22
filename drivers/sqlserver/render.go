@@ -84,6 +84,8 @@ func dbTypeNameFromKind(knd kind.Kind) string {
 		return "DATE"
 	case kind.Bytes:
 		return "VARBINARY(MAX)"
+	case kind.UUID:
+		return "UNIQUEIDENTIFIER"
 	}
 }
 
@@ -99,6 +101,7 @@ var createTblKindDefaults = map[kind.Kind]string{ //nolint:exhaustive
 	kind.Date:     `DEFAULT '1970-01-01'`,
 	kind.Time:     `DEFAULT '00:00:00'`,
 	kind.Bytes:    `DEFAULT 0x`,
+	kind.UUID:     `DEFAULT '00000000-0000-0000-0000-000000000000'`,
 	kind.Unknown:  `DEFAULT ''`,
 }
 
@@ -196,23 +199,16 @@ func replacePlaceholders(input string) string {
 }
 
 // renderFuncRowNum renders the rownum() function.
-func renderFuncRowNum(rc *render.Context, fn *ast.FuncNode) (string, error) {
-	a, _ := ast.NodeRoot(fn).(*ast.AST)
-	obNode := ast.FindFirstNode[*ast.OrderByNode](a)
-	if obNode != nil {
-		obClause, err := rc.Renderer.OrderBy(rc, obNode)
-		if err != nil {
-			return "", err
-		}
-		return "(row_number() OVER (" + obClause + "))", nil
-	}
-
-	// The following is a hack to get around the fact that SQL Server
-	// requires an ORDER BY clause window functions.
-	// See:
+func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
+	// SQL Server requires an ORDER BY clause in window functions. Without
+	// an order_by, "ORDER BY (SELECT NULL)" satisfies it. See:
 	// - https://stackoverflow.com/a/33013690/6004734
 	// - https://stackoverflow.com/a/50645278/6004734
-	return "(row_number() OVER (ORDER BY (SELECT NULL)))", nil
+	over, err := render.RowNumOver(rc, "ORDER BY (SELECT NULL)")
+	if err != nil {
+		return "", err
+	}
+	return "(row_number() OVER (" + over + "))", nil
 }
 
 // mssqlBinaryCollate is appended to the column reference to force

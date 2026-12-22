@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -19,6 +20,7 @@ type recordInsertWriter struct {
 
 // NewRecordInsertWriter returns an output.RecordInsertWriter.
 func NewRecordInsertWriter(out io.Writer, pr *output.Printing) output.RecordInsertWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	return &recordInsertWriter{
 		out: out,
 		pr:  pr,
@@ -40,7 +42,7 @@ func (w *recordInsertWriter) RecordsInserted(_ context.Context, target *source.S
 	s += w.pr.Handle.Sprint(source.Target(target, tbl))
 
 	if w.pr.Verbose {
-		s += w.pr.Faint.Sprintf(" in %v", elapsed.Round(time.Millisecond))
+		s += w.pr.Muted.Sprintf(" in %v", elapsed.Round(time.Millisecond))
 	}
 
 	_, err := fmt.Fprintln(w.out, s)

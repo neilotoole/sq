@@ -4,7 +4,7 @@ description: Detect driver type, headers, and column kinds
 lead: ""
 draft: false
 images: []
-weight: 1039
+weight: 1045
 toc: true
 url: /docs/detect
 ---
@@ -83,13 +83,18 @@ generated column names can be [configured](/docs/config/#ingestcolumnrename).)
 
 For the first case, the column names are present in the first row of the file,
 and `sq` is generally able to figure this out.
-It does this by running an algorithm on a sample of the data, and if
-the first row of data appears to be different from the other rows, `sq` marks
-that first row as a header row, and thus can determine the correct column names.
+It does this by running an algorithm on a sample of the data. If, in some column,
+the value in the first row is a different kind from the values below it and doesn't
+fit them (such as the text `actor_id` above a column of numbers), `sq` marks that
+first row as a header row, and thus can determine the correct column names. A first
+row whose values do fit the columns below (such as the number `42` above a column of
+names) is read as data.
 
 The header-detection algorithm is relatively naive, and can be defeated if the number
-of sample rows is small, or if the header row and data rows are all the same data kind
-(e.g. everything is a string). If that happens, you can explicitly tell
+of sample rows is small, or if the header's values fit the columns below: for example,
+when everything is a string, or when a header name that reads as a boolean or number,
+such as `no` or `2024`, sits above a column of text. A column that is empty below the
+first row gives no evidence either way. If that happens, you can explicitly tell
 `sq` that a header row is present (or not):
 
 ```shell
@@ -126,8 +131,8 @@ actor_id,first_name,last_name,last_update
 And [inspect](/docs/inspect) that source:
 
 ```shell
-$ sq inspect -v  @actor.data
-NAME  TYPE   ROWS  COLS  NAME         TYPE      PK
+$ sq inspect -v @actor.data
+NAME  TYPE   ROWS  COLS  NAME         TYPE      PK  AUTO  FK  INDEXES  UNIQUE
 data  table  200   4     actor_id     INTEGER
                          first_name   TEXT
                          last_name    TEXT
@@ -142,16 +147,16 @@ SQLite data type `INTEGER`.
 For the equivalent Postgres source, note the different `TYPE` value:
 
 ```shell
-$ sq inspect @sakila/pg12.actor -v
-NAME   TYPE   ROWS  COLS  NAME         TYPE       PK
-actor  table  200   4     actor_id     int4       pk
-                          first_name   varchar
-                          last_name    varchar
-                          last_update  timestamp
+$ sq inspect @sakila_pg.actor -v
+NAME   TYPE   ROWS  COLS  NAME         TYPE                         PK  AUTO  FK  INDEXES              UNIQUE
+actor  table  200   4     actor_id     integer                      pk
+                          first_name   character varying(45)
+                          last_name    character varying(45)                      idx_actor_last_name
+                          last_update  timestamp without time zone
 ```
 
 In the CSV case, the `actor_id` column ultimately maps to SQLite `INTEGER`,
-while in Postgres, the type is `int4`. Because `sq` supports multiple backend
+while in Postgres, the type is `integer`. Because `sq` supports multiple backend
 DB implementations, there is an internal `sq` representation of data types: _**kind**_.
 
 If we run `inspect` again on the sources, but this time output in YAML, we can see
@@ -165,14 +170,14 @@ table_type_db: table
 row_count: 200
 columns:
   - name: actor_id
-    position: 0
+    position: 1
     primary_key: false
     base_type: INTEGER
     column_type: INTEGER
     kind: int
     nullable: true
   - name: first_name
-    position: 1
+    position: 2
     primary_key: false
     base_type: TEXT
     column_type: TEXT
@@ -182,7 +187,7 @@ columns:
 ```
 
 ```yaml
-# sq inspect --yaml @sakila/pg12.actor
+# sq inspect --yaml @sakila_pg.actor
 name: actor
 name_fq: sakila.public.actor
 table_type: table
@@ -193,16 +198,18 @@ columns:
   - name: actor_id
     position: 1
     primary_key: true
-    base_type: int4
+    base_type: integer
     column_type: integer
     kind: int
     nullable: false
-    default_value: nextval('actor_actor_id_seq'::regclass)
+    default_value: nextval('public.actor_actor_id_seq'::regclass)
   - name: first_name
     position: 2
     primary_key: false
-    base_type: varchar
-    column_type: character varying
+    base_type: character varying
+    column_type: character varying(45)
+    type_params:
+      length: 45
     kind: text
     nullable: false
   # [Truncated for brevity]
@@ -215,17 +222,18 @@ for each column.
 
 `sq` defines a kind for the most common data types.
 
-| Kind       | Example                |
-| ---------- | ---------------------- |
-| `text`     | `seven`                |
-| `int`      | `7`                    |
-| `float`    | `7.12344556`           |
-| `decimal`  | `7.12`                 |
-| `bool`     | `true`                 |
-| `datetime` | `1977-11-07T17:59:28Z` |
-| `date`     | `1977-11-07`           |
-| `time`     | `17:59:28`             |
-| `bytes`    | `aHV6emFoCg==`         |
+| Kind       | Example                                |
+| ---------- | -------------------------------------- |
+| `text`     | `seven`                                |
+| `int`      | `7`                                    |
+| `float`    | `7.12344556`                           |
+| `decimal`  | `7.12`                                 |
+| `bool`     | `true`                                 |
+| `datetime` | `1977-11-07T17:59:28Z`                 |
+| `date`     | `1977-11-07`                           |
+| `time`     | `17:59:28`                             |
+| `bytes`    | `aHV6emFoCg==`                         |
+| `uuid`     | `01234567-89ab-cdef-0123-456789abcdef` |
 
 {{< alert icon="👉" >}}
 In addition to the kinds in the table above, there are a handful of other internal
@@ -245,6 +253,37 @@ In practice, `sq` runs the sample data through a series of parsing functions. If
 a parsing function fails, that kind is eliminated. For some kinds there are
 multiple parsing functions to try. In particular, there are many date and time formats
 that `sq` can parse.
+
+### UUID detection
+
+A column is detected as `uuid` only when every non-empty sampled value is a UUID in the
+`8-4-4-4-12` hex form, in either case, e.g. `01234567-89AB-cdef-0123-456789abcdef`. Other
+spellings, such as braced (`{01234567-89ab-cdef-0123-456789abcdef}`), `urn:uuid:` prefixed, and
+32 hex digits with no dashes, are not detected, and the column stays `text`. A detected value
+is stored in lowercase. A value after the
+[`ingest.sample-size`](/docs/config#ingestsample-size) sample that isn't a UUID, such as `00123`,
+changes the column to `text`; the UUIDs ingested before it stay in lowercase. There is no option to
+turn UUID detection off. When [detecting a header row](#header-row) in CSV, TSV or XLSX data, a
+`uuid` column is treated like a `text` column.
+
+An empty value in a `uuid` column is ingested as NULL. For CSV and TSV, if
+[`driver.csv.empty-as-null`](/docs/config#drivercsvempty-as-null) is `false`, it is ingested as an
+empty string instead, as in a `text` column. Copied with `--insert` to a database with a native
+UUID type, the empty string becomes NULL.
+
+When `sq` creates a table for a `uuid` column, e.g. when ingesting, or on
+`--insert` into a new table, it uses the type below. On MariaDB, which has a native `UUID` type,
+`sq` doesn't use it yet: it uses `CHAR(36)`, as on MySQL.
+
+| Database       | Type                       |
+| -------------- | -------------------------- |
+| Postgres       | `UUID`                     |
+| SQL Server     | `UNIQUEIDENTIFIER`         |
+| DuckDB         | `UUID`                     |
+| ClickHouse     | `UUID`                     |
+| SQLite, rqlite | `UUID TEXT COLLATE NOCASE` |
+| MySQL, MariaDB | `CHAR(36)`                 |
+| Oracle         | `VARCHAR2(36)`             |
 
 ### Date/time formats
 

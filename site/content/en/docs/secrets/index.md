@@ -4,7 +4,7 @@ description: How sq handles passwords, the OS keyring, and ${scheme:path} placeh
 lead: ""
 draft: false
 images: []
-weight: 1037
+weight: 1043
 toc: true
 url: /docs/secrets
 ---
@@ -390,7 +390,7 @@ Because the exported file is itself a config, its locations are templates:
 any `$` in a resolved value is written as
 [`$$`](#literal-dollar-signs), so that the export connects byte-identically
 when used as `sq.yml`. To see resolved values in raw literal form, use the
-display commands, e.g. `sq ls -v --expand`.
+display commands, e.g. `sq ls -v --expand --reveal`.
 
 ```yaml
 # Live config: location uses a keyring placeholder
@@ -427,7 +427,7 @@ Both flags can produce plaintext secrets, but they're not interchangeable.
 | Purpose                        | Show secret data already loaded                      | Fetch placeholder values and splice them in                                                   |
 | Source of the printed value    | The current in-memory config                         | External resolvers: OS keyring, env, file                                                     |
 | Applies to                     | Any command that prints a location or keyring value  | Any command that prints a source location; also [`sq config export`](/docs/cmd/config-export) |
-| What you see for a placeholder | The placeholder text (e.g. `${keyring:abc}`)         | The resolved value (e.g. `hunter2`)                                                           |
+| What you see for a placeholder | The placeholder text (e.g. `${keyring:abc}`)         | The resolved value; display commands show a password as `xxxxx` unless you add `--reveal`     |
 | Failure mode                   | Cannot fail; it is just a display flip               | Lenient per source on display commands; strict-abort on `sq config export`                    |
 | Risk                           | Reveals plaintext already in `sq.yml` or the keyring | Pulls plaintext **out** of resolvers into terminal, log, or exported-file output              |
 

@@ -2,9 +2,14 @@ package driver
 
 import (
 	"context"
+	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/templatez"
 )
 
@@ -23,6 +28,115 @@ to detect the header.`,
 	options.TagIngestMutate,
 )
 
+// DetectHeaderKinds detects column kinds for header comparison only.
+// Sample each column in order, since earlier values can rule out Decimal
+// and change how later numbers are parsed. UUIDs count as text and all
+// numeric kinds compare alike, even when storage requires Text (gh1486).
+// The result has one kind per column of the widest row; rows may be ragged
+// or empty. It is an error for rows itself to be empty.
+func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
+	if len(rows) == 0 {
+		return nil, errz.New("no records")
+	}
+
+	var detectors []*kind.Detector
+	for _, row := range rows {
+		for len(detectors) < len(row) {
+			detectors = append(detectors, kind.NewHeaderDetector())
+		}
+		for i, v := range row {
+			detectors[i].Sample(v)
+		}
+	}
+
+	kinds := make([]kind.Kind, len(detectors))
+	for i, d := range detectors {
+		k, _, err := d.Detect()
+		if err != nil {
+			return nil, err
+		}
+		kinds[i] = HeaderDetectKind(k)
+	}
+	return kinds, nil
+}
+
+// DetectHeaderRow reports whether the first of the sample rows is a header
+// row. It is, if in some column the first row's value is a different kind
+// from the values below it, and doesn't fit them: including it changes the
+// kind of the column. These columns give no evidence either way: one whose
+// first cell is blank, one that is blank below the first row, and one that
+// is text (or UUID) below the first row, as any value fits text. A missing
+// cell in a ragged row counts as blank. The CSV and XLSX drivers use this
+// rule.
+//
+// So a text value over numbers marks a header, while a number over text
+// doesn't, as the number fits a text column. Nor does a date in a layout
+// that differs from the dates below it, as it is still a date. A real header
+// whose values fit the columns below, such as the name "no" (a bool) over
+// text, isn't detected; the user can set OptIngestHeader.
+func DetectHeaderRow(rows [][]string) (bool, error) {
+	if len(rows) < 2 || len(rows[0]) == 0 {
+		return false, nil
+	}
+
+	first, err := DetectHeaderKinds(rows[:1])
+	if err != nil {
+		return false, err
+	}
+	all, err := DetectHeaderKinds(rows)
+	if err != nil {
+		return false, err
+	}
+	below, err := DetectHeaderKinds(rows[1:])
+	if err != nil {
+		return false, err
+	}
+
+	for c := range all {
+		if c >= len(first) || c >= len(below) || below[c] == kind.Text ||
+			rows[0][c] == "" || !hasValueBelow(rows, c) {
+			// A text column below fits any first value, and a blank column
+			// gives no evidence.
+			continue
+		}
+		if first[c] != below[c] && all[c] != below[c] {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// hasValueBelow reports whether any row after the first has a non-blank
+// value in column c.
+func hasValueBelow(rows [][]string, c int) bool {
+	for _, row := range rows[1:] {
+		if c < len(row) && row[c] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// HeaderDetectKind returns the kind that header row detection compares in
+// place of k. Some kinds differ without the first row being a header:
+// kind.UUID counts as kind.Text, and kind.Int and kind.Decimal count as
+// kind.Float. Otherwise a headerless first row with free text where the
+// rows below have UUIDs, or a decimal where the rows below have whole
+// numbers, would look like a header and be lost. Every other kind is
+// returned as is. The result is for comparison only; it is not a column's
+// ingest kind.
+func HeaderDetectKind(k kind.Kind) kind.Kind {
+	switch k { //nolint:exhaustive
+	case kind.UUID:
+		return kind.Text
+	case kind.Int, kind.Decimal:
+		return kind.Float
+	default:
+		return k
+	}
+}
+
 // OptIngestCache specifies whether ingested data is cached or not.
 var OptIngestCache = options.NewBool(
 	"ingest.cache",
@@ -37,7 +151,8 @@ var OptIngestCache = options.NewBool(
 basis. When data is ingested from a document source, it is stored in a cache DB.
 Subsequent uses of that same source will use that cached DB instead of ingesting
 the data again, unless this option is set to false, in which case, the data is
-ingested each time.
+ingested each time. The data of a remote source is also ingested each time if
+download.cache is false.
 
   # Set default ingest caching behavior
   $ sq config set ingest.cache false
@@ -61,7 +176,8 @@ var OptIngestSampleSize = options.NewInt(
 	},
 	"Ingest data sample size for type detection",
 	`Specify the number of samples that a detector should take to determine type.
-Must be at least 1.`,
+Must be at least 1. A value after the sample that doesn't fit its column's
+type changes the column to a type that fits, for example from int to decimal.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )
@@ -125,4 +241,43 @@ func MungeIngestColNames(ctx context.Context, ogColNames []string) (colNames []s
 	}
 
 	return doMungeColNames(tpl, ogColNames)
+}
+
+// IngestColChange describes a column whose kind changes during ingest.
+type IngestColChange struct {
+	Name string
+	From kind.Kind
+	To   kind.Kind
+}
+
+// AlterIngestColKinds applies all changes for a row before inserting it.
+// When a sample contained only blanks, the column was created as Text.
+// Apply the same blank handling as DefaultInsertMungeFunc. A native UUID
+// column needs NULL, while a UUID stored as text can keep an empty string.
+func AlterIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string,
+	changes []IngestColChange, keepEmpty bool,
+) error {
+	dialect := drvr.Dialect()
+	enquote := dialect.Enquote
+	names := make([]string, len(changes))
+	kinds := make([]kind.Kind, len(changes))
+	for i, c := range changes {
+		names[i], kinds[i] = c.Name, c.To
+		if c.From != kind.Text || c.To == kind.Text || (keepEmpty && slices.Contains(dialect.TextKinds, c.To)) {
+			continue
+		}
+
+		col := enquote(c.Name)
+		q := "UPDATE " + enquote(tbl) + " SET " + col + " = NULL WHERE " + col + " = ''"
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			return errz.Wrapf(err, "ingest: set blank values of column {%s.%s} to null", tbl, c.Name)
+		}
+	}
+
+	if err := drvr.AlterTableColumnKinds(ctx, db, tbl, names, kinds); err != nil {
+		return err
+	}
+	lg.FromContext(ctx).Debug("Widened column kinds to fit values after the ingest sample",
+		lga.Table, tbl, lga.Col, names, lga.Kind, kinds)
+	return nil
 }

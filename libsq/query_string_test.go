@@ -8,8 +8,76 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
+func TestQuery_string_backslashes(t *testing.T) { //nolint:tparallel // execQueryTestCase calls t.Parallel.
+	t.Parallel()
+	const join = "CONCAT_WS(SUBSTRING(QUOTE(''''), 2, 1), "
+	const mysqlFrom = "SELECT * FROM (SELECT " + join + "'C:', 'Books', SPACE(0))" +
+		" AS `path` FROM `actor` LIMIT 1 OFFSET 0) `actor` WHERE "
+	const clickHouseFrom = "SELECT * FROM (SELECT 'C:\\\\Books\\\\'" +
+		" AS `path` FROM `actor` LIMIT 1 OFFSET 0) `actor` WHERE "
+	const fixture = `@sakila.actor | .[0] | "C:\\Books\\":path | where(`
+	const col = "`actor`.`path`"
+
+	testCases := []struct {
+		fn, pattern, mysql, clickhouse string
+	}{
+		{
+			"contains", `"\\Books"`, col + " LIKE BINARY " + join + "'%', 'Books%') ESCAPE '|'",
+			"position(" + col + ", '\\\\Books') > 0",
+		},
+		{
+			"startswith", `"C:\\"`, col + " LIKE BINARY " + join + "'C:', '%') ESCAPE '|'",
+			"startsWith(" + col + ", 'C:\\\\')",
+		},
+		{
+			"endswith", `"Books\\"`, col + " LIKE BINARY " + join + "'%Books', SPACE(0)) ESCAPE '|'",
+			"endsWith(" + col + ", 'Books\\\\')",
+		},
+		{
+			"icontains", `"\\books"`, "LOWER(" + col + ") LIKE LOWER(" + join + "'%', 'books%')) ESCAPE '|'",
+			"positionCaseInsensitive(" + col + ", '\\\\books') > 0",
+		},
+		{
+			"istartswith", `"c:\\"`, "LOWER(" + col + ") LIKE LOWER(" + join + "'c:', '%')) ESCAPE '|'",
+			"startsWith(lower(" + col + "), lower('c:\\\\'))",
+		},
+		{
+			"iendswith", `"books\\"`, "LOWER(" + col + ") LIKE LOWER(" + join + "'%books', SPACE(0))) ESCAPE '|'",
+			"endsWith(lower(" + col + "), lower('books\\\\'))",
+		},
+		// MySQL and MariaDB accept a trailing backslash in a LIKE pattern in both modes.
+		{"like", `"C:%\\"`, col + " LIKE BINARY " + join + "'C:%', SPACE(0))", ""},
+		{"ilike", `"c:%\\"`, "LOWER(" + col + ") LIKE LOWER(" + join + "'c:%', SPACE(0)))", ""},
+		// ClickHouse requires two backslashes in the pattern to match a single backslash.
+		{"like", `"C:%\\\\"`, "", col + " LIKE 'C:%\\\\\\\\'"},
+		{"ilike", `"c:%\\\\"`, "", col + " ILIKE 'c:%\\\\\\\\'"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.fn, func(t *testing.T) {
+			overrides := make(driverMap)
+			var drivers []drivertype.Type
+			if tc.mysql != "" {
+				overrides[drivertype.MySQL] = mysqlFrom + tc.mysql
+				drivers = append(drivers, drivertype.MySQL)
+			}
+			if tc.clickhouse != "" {
+				overrides[drivertype.ClickHouse] = clickHouseFrom + tc.clickhouse
+				drivers = append(drivers, drivertype.ClickHouse)
+			}
+			execQueryTestCase(t, queryTestCase{
+				in:           fixture + tc.fn + `(.path, ` + tc.pattern + `))`,
+				onlyFor:      drivers,
+				override:     overrides,
+				wantRecCount: 1,
+				sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, `C:\Books\`)},
+			})
+		})
+	}
+}
+
 //nolint:exhaustive,lll
 func TestQuery_string_contains(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Case-sensitive: uppercase 'AN' matches several sakila first_names
@@ -100,6 +168,7 @@ func TestQuery_string_contains(t *testing.T) {
 				drivertype.MySQL:      "SELECT * FROM `actor` WHERE `last_name` LIKE BINARY '%O''B%' ESCAPE '|'",
 				drivertype.MSSQL:      `SELECT * FROM "actor" WHERE "last_name" COLLATE Latin1_General_BIN2 LIKE '%O''B%' ESCAPE '|'`,
 				drivertype.ClickHouse: "SELECT * FROM `actor` WHERE position(`last_name`, 'O''B') > 0",
+				drivertype.Databricks: "SELECT * FROM `actor` WHERE `last_name` LIKE '%O\\'B%' ESCAPE '|'",
 			},
 			wantRecCount: 0,
 		},
@@ -234,6 +303,7 @@ func TestQuery_string_contains(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_startswith(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: uppercase prefix "GU" matches 3 sakila last_names
@@ -313,6 +383,7 @@ func TestQuery_string_startswith(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_endswith(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: uppercase suffix "SON" matches 9 sakila last_names
@@ -397,6 +468,7 @@ func TestQuery_string_endswith(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_icontains(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: lowercase pattern matches 2 ANGELA rows in
@@ -503,6 +575,7 @@ func TestQuery_string_icontains(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_istartswith(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: lowercase prefix matches 3 sakila last_names
@@ -591,6 +664,7 @@ func TestQuery_string_istartswith(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_iendswith(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: lowercase suffix matches 9 sakila last_names
@@ -673,7 +747,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 			// case is separately pinned by iendswith/empty-pattern-matches-all.
 			name:         "iendswith/null-column-empty-pattern-propagates-null",
 			in:           `@sakila | .address | where(iendswith(.address2, ""))`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: 0,
 		},
 		{
@@ -710,6 +784,7 @@ func TestQuery_string_iendswith(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_like(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Basic wildcard prefix matches 4 PENELOPE rows on all CS
@@ -731,7 +806,7 @@ func TestQuery_string_like(t *testing.T) {
 			name:         "like/sqlite-ascii-ci-quirk",
 			in:           `@sakila | .actor | where(like(.first_name, "pen%"))`,
 			wantSQL:      `SELECT * FROM "actor" WHERE "first_name" LIKE 'pen%'`,
-			onlyFor:      []drivertype.Type{drivertype.SQLite},
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
 			wantRecCount: 4,
 		},
 		{
@@ -975,6 +1050,7 @@ func TestQuery_string_like(t *testing.T) {
 
 //nolint:exhaustive,lll
 func TestQuery_string_ilike(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			// Pair test: lowercase wildcard pattern matches 4 PENELOPEs

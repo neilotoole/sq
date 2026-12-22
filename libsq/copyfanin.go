@@ -147,12 +147,12 @@ func runCopyFanIn(ctx context.Context, readers []func(context.Context) error,
 // shared by the fan-in writer and execCopyTable so the two copy paths create
 // join dest tables identically.
 func newJoinDestTableHook(destTbl tablefq.T) DBWriterPreWriteHook {
-	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) error {
+	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
 		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), recMeta.Kinds())
 		if err := destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef); err != nil {
-			return errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
+			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
 		}
-		return nil
+		return true, nil
 	}
 }
 
@@ -276,8 +276,9 @@ func readCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) err
 // copy.
 func writeCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) error {
 	// Wait until the source read publishes its record metadata (needed to
-	// create the destination table). A read that fails before producing any
-	// metadata never closes metaReady, so also watch doneCh (and ctx) to avoid
+	// create the destination table). QuerySQL calls Open, which closes
+	// metaReady, only once it has scanned the first row, so a read that fails
+	// before then never closes metaReady. Also watch doneCh (and ctx) to avoid
 	// blocking forever in that case.
 	select {
 	case <-ctx.Done():
@@ -289,8 +290,8 @@ func writeCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) er
 	// metaReady closing is the authoritative "metadata available" signal: it
 	// always closes (in Open) before doneCh (in finish) on a successful read,
 	// so a fast read whose doneCh won the race above is still handled here.
-	// Only if metaReady is not closed did the read finish without producing
-	// metadata, i.e. it failed before the first column-type fetch.
+	// Only if metaReady is not closed did the read finish without calling
+	// Open, i.e. it failed before QuerySQL scanned the first row.
 	select {
 	case <-buf.metaReady:
 	default:
@@ -323,8 +324,9 @@ func writeCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) er
 	// closes) or something fails.
 	if err = forwardRecords(wCtx, buf.recCh, destCh, dbErrCh); err != nil {
 		wCancel()
-		_, _ = inserter.Wait()
-		return errz.Wrapf(err, "insert %s.%s failed", task.toGrip.Source().Handle, task.toTbl)
+		_, waitErr := inserter.Wait()
+		return errz.Wrapf(PreferWriterErr(err, waitErr), "insert %s.%s failed",
+			task.toGrip.Source().Handle, task.toTbl)
 	}
 
 	// recCh drained. Confirm the source read actually succeeded before

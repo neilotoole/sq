@@ -1,0 +1,369 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/dev/cmd/help/help.schema.json",
+  "title": "sq help --json",
+  "description": "The public command inventory or the selected command and its descendants.",
+  "examples": [
+    {
+      "jsonschema": {
+        "revision": "rev1",
+        "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json",
+        "global": {
+          "error": "https://sq.io/jsonschema/rev1/error.schema.json"
+        }
+      },
+      "commands": {
+        "driver ls": {
+          "name": "ls",
+          "path": [
+            "driver",
+            "ls"
+          ],
+          "summary": "List installed drivers",
+          "usage": "sq driver ls",
+          "runnable": true,
+          "parent": "driver",
+          "subcommands": [],
+          "flags": {
+            "json": {
+              "short": "j",
+              "type": "boolean",
+              "summary": "Output JSON",
+              "default": false,
+              "no_value_default": "true",
+              "required": false,
+              "inherited": false
+            },
+            "jsonschema": {
+              "type": "boolean",
+              "summary": "Print the JSON Schema to stdout without running the command",
+              "default": false,
+              "no_value_default": "true",
+              "required": false,
+              "inherited": false
+            }
+          },
+          "modes": {
+            "default": {
+              "jsonschema": "https://sq.io/jsonschema/rev1/cmd/driver/driver-ls.schema.json"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "type": "object",
+  "required": [
+    "commands",
+    "jsonschema"
+  ],
+  "properties": {
+    "commands": {
+      "description": "commands maps command paths to command details. Keys omit the leading \"sq\", as in \"driver ls\". The key \"sq\" describes implicit SLQ queries.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Command"
+      }
+    },
+    "jsonschema": {
+      "description": "jsonschema identifies the full collection. Retrieve a global schema with sq jsonschema NAME.",
+      "$ref": "#/$defs/JSONSchema"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "Argument": {
+      "description": "A positional argument.",
+      "type": "object",
+      "required": [
+        "description",
+        "name",
+        "required"
+      ],
+      "properties": {
+        "description": {
+          "description": "description explains the argument and any conditional requirements.",
+          "type": "string"
+        },
+        "forms": {
+          "description": "forms lists alternative ways to supply this argument.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ArgumentForm"
+          }
+        },
+        "name": {
+          "description": "name identifies the argument in this command.",
+          "type": "string"
+        },
+        "repeated": {
+          "description": "repeated indicates that multiple arguments are allowed.",
+          "type": "boolean",
+          "const": true
+        },
+        "required": {
+          "description": "required indicates whether the argument is always required.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ArgumentForm": {
+      "description": "One way to specify an argument.",
+      "type": "object",
+      "required": [
+        "description",
+        "name",
+        "syntax"
+      ],
+      "properties": {
+        "description": {
+          "description": "description explains the effect of this form.",
+          "type": "string"
+        },
+        "name": {
+          "description": "name identifies the form used for mode selection.",
+          "type": "string"
+        },
+        "syntax": {
+          "description": "syntax shows how to write the argument.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Command": {
+      "description": "One command and its immediate relationships.",
+      "type": "object",
+      "required": [
+        "flags",
+        "name",
+        "path",
+        "runnable",
+        "subcommands",
+        "summary",
+        "usage"
+      ],
+      "properties": {
+        "aliases": {
+          "description": "aliases are alternative spellings for the last path component.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "arguments": {
+          "description": "arguments describes positional arguments in order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Argument"
+          }
+        },
+        "deprecated": {
+          "description": "deprecated gives migration advice for a deprecated command.",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "description": "description provides additional usage details.",
+          "type": "string",
+          "minLength": 1
+        },
+        "documentation": {
+          "description": "documentation links to the command reference on sq.io.",
+          "type": "string",
+          "minLength": 1
+        },
+        "examples": {
+          "description": "examples contains the command's example invocations and explanatory text.",
+          "type": "string",
+          "minLength": 1
+        },
+        "flags": {
+          "description": "flags maps long flag names without leading hyphens to flag details.",
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Flag"
+          }
+        },
+        "modes": {
+          "description": "modes maps output modes to their selectors and JSON Schemas. The key \"default\" denotes the unnamed mode and can appear alongside named modes.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/Mode"
+          }
+        },
+        "name": {
+          "description": "name is the last component of the command path.",
+          "type": "string"
+        },
+        "parent": {
+          "description": "parent is the path of the enclosing command. Only subcommands have a parent.",
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "description": "path lists the command and subcommand names after sq. The root path is an empty array.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runnable": {
+          "description": "runnable indicates that this command can perform an operation without selecting a subcommand.",
+          "type": "boolean"
+        },
+        "subcommands": {
+          "description": "subcommands lists the canonical paths of direct children.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "description": "summary is a one-line description.",
+          "type": "string"
+        },
+        "usage": {
+          "description": "usage shows the command syntax.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Flag": {
+      "description": "A local or inherited flag.",
+      "type": "object",
+      "required": [
+        "default",
+        "inherited",
+        "required",
+        "summary",
+        "type"
+      ],
+      "properties": {
+        "config_key": {
+          "description": "config_key is the corresponding configuration option.",
+          "type": "string",
+          "minLength": 1
+        },
+        "conflicts_with": {
+          "description": "conflicts_with lists flags that cannot be supplied alongside this one.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "default": {
+          "description": "default is the declared default before applying user configuration."
+        },
+        "deprecated": {
+          "description": "deprecated gives migration advice.",
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "description": "description gives additional details about using this flag.",
+          "type": "string",
+          "minLength": 1
+        },
+        "inherited": {
+          "description": "inherited indicates whether the flag was declared by an ancestor.",
+          "type": "boolean"
+        },
+        "no_value_default": {
+          "description": "no_value_default is the value used when the flag appears without an argument.",
+          "type": "string",
+          "minLength": 1
+        },
+        "repeated": {
+          "description": "repeated indicates that the flag can collect multiple values.",
+          "type": "boolean",
+          "const": true
+        },
+        "required": {
+          "description": "required indicates whether this flag must be supplied.",
+          "type": "boolean"
+        },
+        "short": {
+          "description": "short is the one-letter alias without a leading hyphen.",
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "description": "summary is the flag's usage text.",
+          "type": "string"
+        },
+        "supported_values": {
+          "description": "supported_values lists documented choices for flags with a fixed selection.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "type": {
+          "description": "type identifies the parsed flag value type.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "JSONSchema": {
+      "description": "The schema revision, catalog and global schema URLs.",
+      "type": "object",
+      "required": [
+        "catalog",
+        "global",
+        "revision"
+      ],
+      "properties": {
+        "catalog": {
+          "description": "catalog is the URL of the schema catalog for this revision.",
+          "type": "string"
+        },
+        "global": {
+          "description": "global maps each global schema name to its URL. Run sq jsonschema NAME to retrieve it offline.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "revision": {
+          "description": "revision identifies the collection. Several releases can share a revision.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Mode": {
+      "description": "A command output mode and its JSON Schema.",
+      "type": "object",
+      "required": [
+        "jsonschema"
+      ],
+      "properties": {
+        "argument": {
+          "description": "argument identifies the compatible positional argument form.",
+          "type": "string",
+          "minLength": 1
+        },
+        "flag": {
+          "description": "flag selects the mode when enabled. Omitted for a positional or default mode.",
+          "type": "string",
+          "minLength": 1
+        },
+        "jsonschema": {
+          "description": "jsonschema is the canonical identifier of the schema returned by --jsonschema.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

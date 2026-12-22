@@ -113,7 +113,7 @@ func TestFileStore_Load(t *testing.T) {
 		t.Run(tu.Name(match), func(t *testing.T) {
 			data, err := os.ReadFile(match)
 			require.NoError(t, err)
-			cfgPath := filepath.Join(t.TempDir(), "sq.yml")
+			cfgPath := filepath.Join(tu.TempDir(t), "sq.yml")
 			require.NoError(t, os.WriteFile(cfgPath, data, 0o600))
 
 			store := &yamlstore.Store{

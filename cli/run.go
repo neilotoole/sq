@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/json"
 	"github.com/neilotoole/sq/drivers/mysql"
@@ -64,28 +64,14 @@ func getRun(cmd *cobra.Command) *run.Run {
 	return ru
 }
 
-// newRun returns a run.Run configured with standard values for logging,
-// config, etc. This effectively is the bootstrap mechanism for sq.
-// Note that the run.Run is not fully configured for use by a command
-// until preRun and FinishRunInit are executed on it.
-//
-// Note: This func always returns a Run, even if an error occurs during
-// bootstrap of the Run (for example if there's a config error). We do this
-// to provide enough framework so that such an error can be logged or
-// printed per the normal mechanisms, if at all possible.
-func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args []string,
-) (*run.Run, *slog.Logger, error) {
+// initRun loads config and sets up logging. preRun and FinishRunInit
+// complete the initialization once cobra has parsed the command.
+func initRun(ctx context.Context, ru *run.Run, args []string, cmd *cobra.Command) (*slog.Logger, error) {
 	// logbuf holds log records until defaultLogging is completed.
 	log, logbuf := slogbuf.New()
 	log = log.With(lga.Pid, os.Getpid())
 
-	ru := &run.Run{
-		Stdin:           stdin,
-		Stdout:          stdout,
-		Stderr:          stderr,
-		OptionsRegistry: &options.Registry{},
-	}
-
+	ru.OptionsRegistry = &options.Registry{}
 	RegisterDefaultOpts(ru.OptionsRegistry)
 
 	upgrades := yamlstore.UpgradeRegistry{
@@ -98,6 +84,13 @@ func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args 
 	var configErr error
 	ru.Config, ru.ConfigStore, configErr = yamlstore.Load(ctx,
 		args, ru.OptionsRegistry, upgrades)
+	// Skills can run without a default config directory. Keep errors from
+	// loading an existing config or an explicit --config or SQ_CONFIG path.
+	if configErr != nil && isSkillCmd(cmd) {
+		if _, _, dirErr := yamlstore.ConfigDir(args); dirErr != nil {
+			ru.Config, ru.ConfigStore, configErr = config.New(), config.DiscardStore{}, nil
+		}
+	}
 
 	log, logHandler, logCloser, logErr := defaultLogging(ctx, args, ru.Config)
 	ru.Cleanup = cleanup.New()
@@ -105,12 +98,12 @@ func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args 
 	if logErr != nil {
 		stderrLog, h := stderrLogger()
 		_ = logbuf.Flush(ctx, h)
-		return ru, stderrLog, logErr
+		return stderrLog, logErr
 	}
 
 	if logHandler != nil {
 		if err := logbuf.Flush(ctx, logHandler); err != nil {
-			return ru, log, err
+			return log, err
 		}
 	}
 
@@ -122,6 +115,8 @@ func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args 
 	// Set default log, which also sets the stdlib pkg "log" default, just
 	// in case any poorly-behaved libs try to use those default loggers.
 	slog.SetDefault(log)
+	// Forward databricks-sql-go's warn-and-above log lines to the log.
+	databricks.SetLogger(log)
 
 	if ru.Config == nil {
 		ru.Config = config.New()
@@ -129,17 +124,17 @@ func newRun(ctx context.Context, stdin *os.File, stdout, stderr io.Writer, args 
 
 	if configErr != nil {
 		// configErr is more important, return that first
-		return ru, log, configErr
+		return log, configErr
 	}
 
-	return ru, log, nil
+	return log, nil
 }
 
 // preRun is invoked by cobra prior to the command's RunE being
 // invoked. It sets up the driver registry, databases, writers and related
 // fundamental components. Subsequent invocations of this method
 // are no-op.
-func preRun(cmd *cobra.Command, ru *run.Run) error {
+func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 	if ru == nil {
 		return errz.New("Run is nil")
 	}
@@ -172,12 +167,9 @@ func preRun(cmd *cobra.Command, ru *run.Run) error {
 		ru.Stdin = f
 	}
 
-	// If the --output=/some/file flag is set, then we need to
-	// override ru.Stdout (which is typically stdout) to point it at
-	// the output destination file.
-	//
-
-	if cmdFlagChanged(ru.Cmd, flag.FileOutput) && !cmdRequiresPlainStdout(ru.Cmd) {
+	// During execution, --output redirects stdout to the destination file.
+	// Completion must leave that file alone.
+	if !completing && cmdFlagChanged(ru.Cmd, flag.FileOutput) && !cmdRequiresPlainStdout(ru.Cmd) {
 		fpath, _ := ru.Cmd.Flags().GetString(flag.FileOutput)
 		fpath, err := filepath.Abs(fpath)
 		if err != nil {
@@ -216,25 +208,36 @@ func preRun(cmd *cobra.Command, ru *run.Run) error {
 		)
 	}
 
-	// Build the secret registry before FinishRunInit, which constructs
-	// ru.Grips: Grips captures the registry at construction time to
-	// resolve ${scheme:path} placeholders in source Locations.
-	ru.SecretRegistry = secret.NewRegistry()
-	ru.SecretRegistry.Register("keyring", keyring.NewStore())
-	ru.SecretRegistry.Register("env", env.NewResolver())
-	ru.SecretRegistry.Register("file", file.NewResolver())
-	ru.SecretRegistry.Register("op", op.NewResolver())
+	// Help and embedded skills need writers but no drivers or cache.
+	// --version runs execVersion instead and needs the cache.
+	if cmd.Name() != "help" && (!isSkillCmd(cmd) || cmd.Flags().Changed(flag.Version)) {
+		// Build the secret registry before FinishRunInit constructs ru.Grips,
+		// which captures the registry to resolve placeholders in source Locations.
+		ru.SecretRegistry = secret.NewRegistry()
+		ru.SecretRegistry.Register("keyring", keyring.NewStore())
+		ru.SecretRegistry.Register("env", env.NewResolver())
+		ru.SecretRegistry.Register("file", file.NewResolver())
+		ru.SecretRegistry.Register("op", op.NewResolver())
 
-	if err = FinishRunInit(ctx, ru); err != nil {
-		return err
+		if err = FinishRunInit(ctx, ru); err != nil {
+			return err
+		}
 	}
 
 	cmd.SetContext(ctx)
+
+	// A --theme error is returned only after the writers exist, so that the
+	// error is printed with the command's flags (--monochrome, the error
+	// format) and the default theme.
+	themeErr := resolveTheme(ctx, ru, cmdOpts, completing)
 
 	var outCfg *outputConfig
 	ru.Writers, outCfg = newWriters(ru, cmdOpts)
 	ru.Out = outCfg.out
 	ru.ErrOut = outCfg.errOut
+	if themeErr != nil {
+		return themeErr
+	}
 
 	// Stamp the output's Printing with a generation timestamp, so inspect's
 	// Markdown/HTML schema documents can render a "generated by sq" line.
@@ -255,7 +258,7 @@ func preRun(cmd *cobra.Command, ru *run.Run) error {
 // FinishRunInit finishes setting up ru.
 //
 // TODO: This run.Run initialization mechanism is a bit of a mess.
-// There's logic in newRun, preRun, FinishRunInit, as well as testh.Helper.init.
+// There's logic in initRun, preRun, FinishRunInit, as well as testh.Helper.init.
 // Surely the init logic can be consolidated.
 func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	if ru.Cleanup == nil {
@@ -329,10 +332,11 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.MySQL, &mysql.Provider{Log: log})
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
+	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)
-	ru.Files.AddDriverDetectors(csv.DetectCSV, csv.DetectTSV)
+	ru.Files.AddDriverDetectors(csv.DetectCSVOrTSV)
 
 	jsonp := &json.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.JSON, jsonp)
@@ -379,6 +383,10 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 
 		ru.DriverRegistry.AddProvider(drivertype.Type(udd.Name), udp)
 		ru.Files.AddDriverDetectors(udp.Detectors()...)
+	}
+
+	for typ, p := range ru.ExtraDriverProviders {
+		dr.AddProvider(typ, p)
 	}
 
 	return nil

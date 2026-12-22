@@ -2,12 +2,15 @@ package ast
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	antlr "github.com/antlr4-go/antlr/v4"
 
 	"github.com/neilotoole/sq/libsq/ast/internal/slq"
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // VisitSegment implements slq.SLQVisitor.
@@ -117,13 +120,9 @@ func (s *SegmentNode) uniformChildren() (bool, error) {
 	}
 
 	if len(typs) > 1 {
-		var str []string
-		for typ := range typs {
-			str = append(str, typ)
-		}
-
-		return false, fmt.Errorf("segment [%d] has more than one element node type: [%s]", s.SegIndex(),
-			strings.Join(str, ", "))
+		// Sorted, so that the message is the same each time.
+		return false, errz.Errorf("segment [%d] has more than one element node type: [%s]", s.SegIndex(),
+			strings.Join(slices.Sorted(maps.Keys(typs)), ", "))
 	}
 
 	return true, nil

@@ -20,11 +20,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fatih/color"
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew/internal"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
@@ -41,49 +41,42 @@ type table struct {
 // renderResultCell renders a record value to a string.
 // Arg val is guaranteed to be one of the types
 // constrained by record.Valid.
+//
+// An actual null is always styled as null. Otherwise the column's kind picks
+// the style; for a column of unknown kind, the value's Go type does.
 func (t *table) renderResultCell(knd kind.Kind, val any) string {
-	switch val := val.(type) {
-	case nil:
+	if val == nil {
 		return t.sprintNull()
-	case string:
+	}
 
+	style := t.pr.ForValue(val)
+	if knd != kind.Unknown && knd != kind.Null {
+		style = t.pr.ForKind(knd)
+	}
+
+	switch val := val.(type) {
+	case string:
 		// Although val is string, we allow for the case where
 		// the kind is not kind.Text: for example, sqlite returns
 		// values of kind.Time as a string.
-
-		switch knd { //nolint:exhaustive // ignore kind.Unknown and kind.Null
-		case kind.Datetime, kind.Date, kind.Time:
-			return t.pr.Datetime.Sprint(val)
-		case kind.Float, kind.Int:
-			return t.pr.Number.Sprint(val)
+		switch knd { //nolint:exhaustive
 		case kind.Decimal:
-			d, err := decimal.NewFromString(val)
-			if err != nil {
-				// Shouldn't happen
-				return t.pr.Number.Sprint(val)
+			if d, err := decimal.NewFromString(val); err == nil {
+				return style.Sprint(stringz.FormatDecimal(d))
 			}
-			return t.pr.Number.Sprint(stringz.FormatDecimal(d))
-		case kind.Bool:
-			return t.pr.Bool.Sprint(val)
+			return style.Sprint(val)
 		case kind.Bytes:
 			return t.sprintBytes([]byte(val))
-		case kind.Text:
-			return t.pr.String.Sprint(val)
 		default:
-			// Shouldn't happen
-			return val
+			return style.Sprint(val)
 		}
 	case float64:
-		return t.sprintFloat64(val)
+		return style.Sprint(stringz.FormatFloat(val))
 	case int64:
-		return t.sprintInt64(val)
+		return style.Sprint(strconv.FormatInt(val, 10))
 	case bool:
-		return t.sprintBool(val)
+		return style.Sprint(strconv.FormatBool(val))
 	case time.Time:
-		if val.IsZero() {
-			return t.sprintNull()
-		}
-
 		var s string
 		switch knd { //nolint:exhaustive
 		default:
@@ -93,12 +86,11 @@ func (t *table) renderResultCell(knd kind.Kind, val any) string {
 		case kind.Date:
 			s = t.pr.FormatDate(val)
 		}
-
-		return t.pr.Datetime.Sprint(s)
+		return style.Sprint(s)
 	case []byte:
 		return t.sprintBytes(val)
 	case decimal.Decimal:
-		return t.pr.Number.Sprint(stringz.FormatDecimal(val))
+		return style.Sprint(stringz.FormatDecimal(val))
 	}
 
 	// TODO: this should really return an error, or at least log it?
@@ -114,18 +106,6 @@ func (t *table) sprintNull() string {
 	return t.pr.Null.Sprint("NULL")
 }
 
-func (t *table) sprintInt64(num int64) string {
-	return t.pr.Number.Sprint(strconv.FormatInt(num, 10))
-}
-
-func (t *table) sprintBool(b bool) string {
-	return t.pr.Bool.Sprint(strconv.FormatBool(b))
-}
-
-func (t *table) sprintFloat64(num float64) string {
-	return t.pr.Number.Sprint(stringz.FormatFloat(num))
-}
-
 // reset resets the table internals.
 func (t *table) reset() {
 	t.tblImpl = internal.NewTable(t.out)
@@ -135,6 +115,7 @@ func (t *table) reset() {
 }
 
 func (t *table) setTableWriterOptions() {
+	t.tblImpl.StripANSI = t.pr.StripANSI
 	t.tblImpl.SetAlignment(internal.AlignLeft)
 	t.tblImpl.SetAutoWrapText(false)
 	t.tblImpl.SetBorder(false)
@@ -181,21 +162,6 @@ func (t *table) writeRow(ctx context.Context, row []string) error {
 	return t.tblImpl.RenderAll(ctx) // Send output
 }
 
-func getColorForVal(pr *output.Printing, v any) *color.Color {
-	switch v.(type) {
-	case nil:
-		return pr.Null
-	case int, int64, float32, float64, uint, uint64, decimal.Decimal:
-		return pr.Number
-	case bool:
-		return pr.Bool
-	case string:
-		return pr.String
-	case time.Time:
-		return pr.Datetime
-	case time.Duration:
-		return pr.Duration
-	default:
-		return pr.Normal
-	}
+func getColorForVal(pr *output.Printing, v any) *colorz.Style {
+	return pr.ForValue(v)
 }

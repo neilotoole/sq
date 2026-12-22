@@ -5,7 +5,9 @@ package testh
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +29,8 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/databricks"
+	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
 	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/json"
 	"github.com/neilotoole/sq/drivers/mysql"
@@ -41,6 +45,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -124,6 +129,10 @@ type Helper struct {
 
 	Cleanup *cleanup.Cleanup
 
+	// dbxCatalog is the catalog that dbxfixture.Ensure returned for
+	// sakila.DBX. loadSource sets it. Guarded by mu.
+	dbxCatalog string
+
 	initOnce sync.Once
 
 	closeOnce sync.Once
@@ -132,6 +141,9 @@ type Helper struct {
 
 	// createdTblsMu guards createdTbls.
 	createdTblsMu sync.Mutex
+
+	// readOnly is set by OptReadOnly.
+	readOnly bool
 }
 
 // New returns a new Helper. The helper's Close func will be
@@ -222,11 +234,12 @@ func (h *Helper) init() {
 		h.registry.AddProvider(drivertype.MySQL, &mysql.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log()})
+		h.registry.AddProvider(drivertype.Databricks, &databricks.Provider{Log: h.Log()})
 
 		csvp := &csv.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.CSV, csvp)
 		h.registry.AddProvider(drivertype.TSV, csvp)
-		h.files.AddDriverDetectors(csv.DetectCSV, csv.DetectTSV)
+		h.files.AddDriverDetectors(csv.DetectCSVOrTSV)
 
 		jsonp := &json.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.JSON, jsonp)
@@ -332,7 +345,8 @@ func (h *Helper) Add(src *source.Source) *source.Source {
 // which should be set to a value like postgres://sakila:p_ssW0rd@localhost:5432/sakila.
 // Similarly, @sakila_or reads from SQ_TEST_SRC__SAKILA_OR, set to a value
 // like oracle://sakila:p_ssW0rd@localhost:1521/SAKILA.
-// If the envar is not set, the test calling this method will be skipped.
+// If the envar is not set, or under go test -short, the test calling this
+// method will be skipped.
 //
 // If envar SQ_TEST_DIFFDB is true, DiffDB is run on each shared
 // container-backed source returned by Source (see externalHandles).
@@ -379,16 +393,10 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	// databases, etc.).
 	h.init()
 
-	// If the handle refers to an external database, we will skip
-	// the test if the envar for the handle is not set.
-	// This includes sakila external sources and other external test sources like ClickHouse.
-	if stringz.InSlice(externalHandles(), handle) {
-		// Skip the test if the envar for the handle is not set
-		handleEnvar := "SQ_TEST_SRC__" + strings.ToUpper(strings.TrimPrefix(handle, "@"))
-		if envar, ok := os.LookupEnv(handleEnvar); !ok || strings.TrimSpace(envar) == "" {
-			h.T.Skipf("Skip test %s because envar {%s} for {%s} is not set",
-				h.T.Name(), handleEnvar, handle)
-		}
+	// Skip the test if handle refers to an external database that isn't
+	// available to this run: under -short, or when its envar is unset.
+	if reason := externalSkipReason(handle, testing.Short()); reason != "" {
+		h.T.Skipf("Skip test %s because %s", h.T.Name(), reason)
 	}
 
 	if h.coll == nil {
@@ -423,14 +431,23 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	src, err = driver.ResolveSourceSecrets(h.Context, h.secretReg, src)
 	require.NoError(t, err, "resolve placeholders for %s", handle)
 
+	if handle == sakila.DBX {
+		h.loadDBXFixture(src, collSrc)
+	}
+
 	if src.Type == drivertype.SQLite {
 		// This could be easily generalized for CSV/XLSX etc.
 		srcPath, err := sqlite3.PathFromLocation(src)
 		require.NoError(t, err)
 
-		dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-		require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-		src.Location = sqlite3.Prefix + dstPath
+		if h.readOnly {
+			// One read-only copy per process; see OptReadOnly.
+			src.Location = sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true"
+		} else {
+			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+			src.Location = sqlite3.Prefix + dstPath
+		}
 
 		// Write the copy's location back to the Helper's own collection
 		// entry. The collection is loaded per Helper, so this stays
@@ -450,19 +467,25 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	}
 
 	if src.Type == drivertype.DuckDB {
-		// DuckDB takes a process-exclusive lock on the file. Multiple parallel
-		// tests opening the same fixture cause "file in use" errors on Windows
-		// (POSIX is more forgiving). Copy the fixture per test, mirroring the
-		// SQLite pattern above.
+		// DuckDB takes a process-exclusive lock on a file opened read-write.
+		// Multiple parallel tests opening the same fixture cause "file in use"
+		// errors on Windows (POSIX is more forgiving). Copy the fixture per
+		// test, mirroring the SQLite pattern above, or, under OptReadOnly,
+		// share one copy per process, opened read-only.
 		//
 		// Skip when there is no on-disk file (e.g. duckdb://:memory: sources
 		// registered in test.sq.yml): in-memory DBs are inherently per-
 		// connection so each test already gets its own.
 		srcPath, err := duckdb.PathFromLocation(src)
 		if err == nil {
-			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-			src.Location = duckdb.Prefix + dstPath
+			if h.readOnly {
+				// One read-only copy per process; see OptReadOnly.
+				src.Location = duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY"
+			} else {
+				dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+				require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+				src.Location = duckdb.Prefix + dstPath
+			}
 
 			// Write back to the collection entry, as in the SQLite branch
 			// above.
@@ -475,10 +498,108 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	return src, false
 }
 
-// externalHandles returns the handles of the external (container-backed)
-// test sources: the sakila SQL sources plus ClickHouse.
+// loadDBXFixture points src, the source sakila.DBX, at the Sakila catalog
+// and schema returned by dbxfixture.Ensure, which builds the catalog if
+// needed, and records the catalog for DBXCatalog. As for the fixture copies
+// in loadSource, it writes the location back to collSrc, the collection's
+// own entry. The caller holds h.mu.
+func (h *Helper) loadDBXFixture(src, collSrc *source.Source) {
+	cfg, skip, err := dbxfixture.LoadConfig()
+	require.NoError(h.T, dbxfixture.Redact(err))
+	if skip != "" {
+		h.T.Skip(skip)
+	}
+
+	catalog, schma, err := dbxfixture.Ensure(h.Context)
+	require.NoError(h.T, dbxfixture.Redact(err))
+
+	src.Location = "databricks://" + cfg.DriverDSN(catalog, schma)
+	collSrc.Location = src.Location
+	collSrc.SecretsResolved = src.SecretsResolved
+	h.dbxCatalog = catalog
+}
+
+// DBXCatalog returns the catalog that sakila.DBX points at: the catalog
+// that dbxfixture.Ensure returned. It loads sakila.DBX if needed, so, like
+// Helper.Source, it skips the test if the source isn't available.
+func (h *Helper) DBXCatalog() string {
+	_ = h.Source(sakila.DBX)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.dbxCatalog
+}
+
+// DBXWritable skips the test unless sakila.DBX connects to a catalog that
+// this test run owns (see dbxfixture.IsRunCatalog): the catalog that
+// dbxfixture.Ensure returned, which the source's own catalog, if set,
+// mustn't override. A test that writes to sakila.DBX calls it first, so that
+// it never writes to a pinned catalog. The harness's write helpers, and
+// ExecSQL, call it themselves.
+func (h *Helper) DBXWritable() {
+	h.T.Helper()
+	ensured := h.DBXCatalog()
+	src := h.Source(sakila.DBX)
+	if reason := dbxNotWritable(src, ensured); reason != "" {
+		h.T.Skipf("%s", reason)
+	}
+}
+
+// dbxNotWritable returns why a test mustn't write to src, the loaded
+// sakila.DBX source, or empty if it may. The catalog that src connects to is
+// its own Catalog if set, as that overrides the location's at connect, or
+// else the location's catalog parameter. It must be ensured, the catalog
+// that dbxfixture.Ensure returned, and a run catalog.
+func dbxNotWritable(src *source.Source, ensured string) string {
+	catalog := src.Catalog
+	if catalog == "" {
+		// Not dbxfixture.ParseLocation, which refuses a run catalog in the
+		// location. The url.Parse error isn't shown: it holds the location.
+		u, err := url.Parse(src.Location)
+		if err != nil {
+			return fmt.Sprintf("source %s: invalid location", sakila.DBX)
+		}
+		catalog = u.Query().Get("catalog")
+	}
+
+	switch {
+	case !dbxfixture.IsRunCatalog(catalog):
+		return fmt.Sprintf("source %s connects to catalog {%s}, which isn't a run catalog",
+			sakila.DBX, catalog)
+	case catalog != ensured:
+		return fmt.Sprintf("source %s connects to catalog {%s}, not the run catalog {%s}",
+			sakila.DBX, catalog, ensured)
+	default:
+		return ""
+	}
+}
+
+// externalHandles returns the handles of the external test sources: the
+// sakila SQL sources plus ClickHouse. All are container-backed except
+// sakila.DBX, whose catalog dbxfixture builds in a Databricks workspace.
 func externalHandles() []string {
 	return append(sakila.SQLAllExternal(), "@clickhouse_test")
+}
+
+// externalSkipReason returns why the external test source handle is
+// unavailable to the test run, or empty if it is available. A handle that
+// isn't one of externalHandles is always available. An external handle is
+// unavailable if short is true (that is, under go test -short), or if the
+// handle's SQ_TEST_SRC__* envar is unset or blank.
+func externalSkipReason(handle string, short bool) string {
+	if !stringz.InSlice(externalHandles(), handle) {
+		return ""
+	}
+
+	if short {
+		return fmt.Sprintf("{%s} is an external database and -short is true", handle)
+	}
+
+	handleEnvar := "SQ_TEST_SRC__" + strings.ToUpper(strings.TrimPrefix(handle, "@"))
+	if envar, ok := os.LookupEnv(handleEnvar); !ok || strings.TrimSpace(envar) == "" {
+		return fmt.Sprintf("envar {%s} for {%s} is not set", handleEnvar, handle)
+	}
+
+	return ""
 }
 
 // envDiffDB is the envar that, if true, makes Helper.Source run DiffDB on
@@ -489,7 +610,7 @@ const envDiffDB = "SQ_TEST_DIFFDB"
 // shared container-backed test sources. Other sources, such as the per-test
 // copies of SQLite and DuckDB fixtures, are discarded after the test, so
 // tables a test leaves in them don't outlive it. Call Helper.DiffDB directly
-// to check one of those.
+// to check one of those. The copies that OptReadOnly shares are read-only.
 func (h *Helper) maybeDiffDB(src *source.Source) {
 	if !proj.BoolEnvar(envDiffDB) || !stringz.InSlice(externalHandles(), src.Handle) {
 		return
@@ -497,27 +618,21 @@ func (h *Helper) maybeDiffDB(src *source.Source) {
 	h.DiffDB(src)
 }
 
-// SourceConfigured returns true if the source is configured. Note
-// that Helper.Source skips the test if the source is not configured: that
-// is to say, if the source location requires population via an envar, and
-// the envar is not set. For example, for the PostgreSQL source @sakila_pg,
-// the envar SQ_TEST_SRC__SAKILA_PG is required. SourceConfigured tests
-// if that envar is set.
+// SourceConfigured returns true if the source is available to the test
+// run. Helper.Source skips the test if it is not. Embedded and file-based
+// sources are always available. An external database source is not
+// available under go test -short, or if its location envar is not set. For
+// example, the PostgreSQL source @sakila_pg requires the envar
+// SQ_TEST_SRC__SAKILA_PG. See also Helper.SourceSkipReason.
 func (h *Helper) SourceConfigured(handle string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	return h.SourceSkipReason(handle) == ""
+}
 
-	if !stringz.InSlice(externalHandles(), handle) {
-		// Non-SQL and SQLite sources are always available.
-		return true
-	}
-
-	handleEnvar := "SQ_TEST_SRC__" + strings.ToUpper(strings.TrimPrefix(handle, "@"))
-	if envar, ok := os.LookupEnv(handleEnvar); !ok || strings.TrimSpace(envar) == "" {
-		return false
-	}
-
-	return true
+// SourceSkipReason returns why the source is not available to the test run,
+// for use in a skip or log message, or empty if it is available. See
+// Helper.SourceConfigured.
+func (h *Helper) SourceSkipReason(handle string) string {
+	return externalSkipReason(handle, testing.Short())
 }
 
 // NewCollection is a convenience function for building a
@@ -667,6 +782,7 @@ func (h *Helper) RowCount(src *source.Source, tbl string) int64 {
 func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.Table,
 	data ...[]any,
 ) (affected int64) {
+	h.skipUnlessWritable(src)
 	grip := h.openNew(src)
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
@@ -695,6 +811,7 @@ func (h *Helper) CreateTable(dropAfter bool, src *source.Source, tblDef *schema.
 // records inserted. Note that the records arg may be mutated by src's
 // driver InsertMungeFunc.
 func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records ...[]any) (affected int64) {
+	h.skipUnlessWritable(src)
 	if len(records) == 0 {
 		return 0
 	}
@@ -773,6 +890,7 @@ func (h *Helper) CopyTable(
 	fromTable, toTable tablefq.T,
 	copyData bool,
 ) string {
+	h.skipUnlessWritable(src)
 	generated := lo.IsEmpty(toTable)
 	if generated {
 		toTable = fromTable
@@ -840,6 +958,7 @@ func (h *Helper) CopyTable(
 
 // DropTable drops tbl from src, if it exists.
 func (h *Helper) DropTable(src *source.Source, tbl tablefq.T) {
+	h.skipUnlessWritable(src)
 	require.NoError(h.T, h.dropTableE(src, tbl))
 }
 
@@ -907,16 +1026,19 @@ func (h *Helper) QuerySLQ(query string, args map[string]string) (*RecordSink, er
 		Grips:      h.grips,
 		Args:       args,
 	}
+	return h.QuerySLQWithContext(query, qc)
+}
 
+// QuerySLQWithContext executes the query using the caller's sources and options.
+func (h *Helper) QuerySLQWithContext(query string, qc *libsq.QueryContext) (*RecordSink, error) {
 	sink := &RecordSink{}
 	recw := output.NewRecordWriterAdapter(h.Context, sink)
 
-	err = libsq.ExecSLQ(h.Context, qc, query, recw)
-	if err != nil {
+	if err := libsq.ExecSLQ(h.Context, qc, query, recw); err != nil {
 		return nil, err
 	}
 
-	if _, err = recw.Wait(); err != nil {
+	if _, err := recw.Wait(); err != nil {
 		return nil, err
 	}
 
@@ -925,8 +1047,12 @@ func (h *Helper) QuerySLQ(query string, args map[string]string) (*RecordSink, er
 
 // ExecSQL is a convenience wrapper for sql.DB.Exec that returns the
 // rows affected, failing on any error. Note that ExecSQL uses the
-// same Grip instance as returned by h.Open.
+// same Grip instance as returned by h.Open. For sakila.DBX, it first calls
+// h.DBXWritable, so the statement never runs on a pinned catalog.
 func (h *Helper) ExecSQL(src *source.Source, query string, args ...any) (affected int64) {
+	if src.Handle == sakila.DBX {
+		h.DBXWritable()
+	}
 	db := h.OpenDB(src)
 
 	res, err := db.ExecContext(h.Context, query, args...)
@@ -948,6 +1074,7 @@ func (h *Helper) ExecSQL(src *source.Source, query string, args ...any) (affecte
 // this method may fail for a MySQL column "col_text TEXT NOT NULL",
 // as TEXT and BLOB cannot have a DEFAULT value.
 func (h *Helper) InsertDefaultRow(src *source.Source, tbl string) {
+	h.skipUnlessWritable(src)
 	drvr := h.SQLDriverFor(src)
 	var query string
 
@@ -966,6 +1093,7 @@ func (h *Helper) InsertDefaultRow(src *source.Source, tbl string) {
 
 // TruncateTable truncates tbl in src.
 func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) {
+	h.skipUnlessWritable(src)
 	grip := h.openNew(src)
 	defer lg.WarnIfCloseError(h.Log(), lgm.CloseDB, grip)
 
@@ -975,6 +1103,84 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 	affected, err := drvr.Truncate(h.Context, src, tbl, true)
 	require.NoError(h.T, err)
 	return affected
+}
+
+// skipUnlessWritable skips the test unless the harness may write to src. A
+// write helper calls it before it writes. For sakila.DBX, it calls
+// h.DBXWritable, so that no helper writes to a pinned catalog. For any
+// source, it calls skipIfReadOnly.
+//
+// The Databricks gate keys on the handle, sakila.DBX, not on the driver
+// type: a source under another handle that points at a pinned catalog
+// isn't gated.
+func (h *Helper) skipUnlessWritable(src *source.Source) {
+	h.T.Helper()
+	if src.Handle == sakila.DBX {
+		h.DBXWritable()
+	}
+	h.skipIfReadOnly(src)
+}
+
+// skipIfReadOnly skips the test if src's driver is read-only, because sq's
+// writes to such a source return an unsupported error. The built-in
+// read-only drivers are the document drivers (CSV, JSON, XLSX and the
+// like); there's also the test driver of ReadOnlyProvider.
+func (h *Helper) skipIfReadOnly(src *source.Source) {
+	h.T.Helper()
+	drvr, err := h.Registry().DriverFor(src.Type)
+	require.NoError(h.T, err)
+	if drvr.DriverMetadata().ReadOnly {
+		h.T.Skipf("source %s is read-only: sq doesn't write to it", src.Handle)
+	}
+}
+
+// ReadOnlyType is the driver type of the test-only read-only driver that
+// ReadOnlyProvider provides. The built-in read-only drivers are document
+// drivers, which have no SQL driver of their own, so tests of sq's
+// read-only handling of a SQL source (driver.Metadata.ReadOnly) use this
+// one.
+const ReadOnlyType drivertype.Type = "readonly_test"
+
+// ReadOnlyProvider is a driver.Provider for ReadOnlyType, for tests. Its
+// driver is the SQL driver that Inner provides for InnerType, except that
+// the driver's metadata has type ReadOnlyType and ReadOnly set. A test
+// registers it with a driver.Registry, and adds a source of type
+// ReadOnlyType whose location suits InnerType.
+type ReadOnlyProvider struct {
+	Inner     driver.Provider
+	InnerType drivertype.Type
+}
+
+// DriverFor implements driver.Provider.
+func (p *ReadOnlyProvider) DriverFor(typ drivertype.Type) (driver.Driver, error) {
+	if typ != ReadOnlyType {
+		return nil, errz.Errorf("unsupported driver type {%s}", typ)
+	}
+
+	drvr, err := p.Inner.DriverFor(p.InnerType)
+	if err != nil {
+		return nil, err
+	}
+
+	sqlDrvr, ok := drvr.(driver.SQLDriver)
+	if !ok {
+		return nil, errz.Errorf("driver {%s} is not a SQL driver", p.InnerType)
+	}
+	return readOnlyDriver{SQLDriver: sqlDrvr}, nil
+}
+
+// readOnlyDriver is the driver that ReadOnlyProvider provides.
+type readOnlyDriver struct {
+	driver.SQLDriver
+}
+
+// DriverMetadata implements driver.Driver.
+func (d readOnlyDriver) DriverMetadata() driver.Metadata {
+	md := d.SQLDriver.DriverMetadata()
+	md.Type = ReadOnlyType
+	md.Description = "Read-only test driver"
+	md.ReadOnly = true
+	return md
 }
 
 // Registry returns the helper's registry instance,
@@ -1235,12 +1441,14 @@ type sweepState struct {
 // created more than an hour ago in the current schema, or empty string if
 // typ isn't swept. "Current schema" is each backend's analogue of where
 // unqualified table names resolve: MySQL and ClickHouse scope to the current
-// database, and MSSQL to the caller's default schema.
+// database, MSSQL to the caller's default schema, and Databricks to the
+// current catalog and schema.
 //
 // Each query must select exactly the tables that the driver's DropTable
 // drops when given the returned name, unqualified. In particular, only base
 // tables: ClickHouse lists views, materialized views and dictionaries in
-// system.tables, and DROP TABLE doesn't drop a view.
+// system.tables, Databricks lists views, materialized views and others in
+// information_schema.tables, and DROP TABLE doesn't drop a view.
 //
 // Not swept:
 //
@@ -1263,6 +1471,11 @@ WHERE schema_id = SCHEMA_ID() AND create_date < DATEADD(HOUR, -1, SYSDATETIME())
 		return `SELECT name FROM system.tables WHERE database = currentDatabase()
 AND NOT is_temporary AND engine NOT IN ('View', 'MaterializedView', 'Dictionary')
 AND metadata_modification_time < now() - INTERVAL 1 HOUR`
+	case drivertype.Databricks:
+		return `SELECT table_name FROM information_schema.tables
+WHERE table_catalog = current_catalog() AND table_schema = current_schema()
+AND table_type IN ('MANAGED', 'EXTERNAL')
+AND created < current_timestamp() - INTERVAL 1 HOUR`
 	default:
 		return ""
 	}
@@ -1281,8 +1494,9 @@ AND metadata_modification_time < now() - INTERVAL 1 HOUR`
 // generated-name pattern and whose creation time (per backend metadata) is
 // more than an hour old. The age threshold ensures the sweep never races a
 // concurrently running test process: no test keeps a scratch table alive
-// for anywhere near that long. Only MySQL, SQL Server and ClickHouse are
-// swept (see staleScratchTableQuery).
+// for anywhere near that long. Only MySQL, SQL Server, ClickHouse and
+// Databricks are swept (see staleScratchTableQuery), and Databricks only on
+// a run catalog (see Helper.DBXWritable).
 //
 // The sweep drops tables, and the name pattern and age show only that a
 // table looks harness-generated, not that the harness created it. A
@@ -1310,6 +1524,17 @@ func (h *Helper) sweepStaleScratchTables(src *source.Source) {
 	query := staleScratchTableQuery(src.Type)
 	if query == "" {
 		return
+	}
+
+	if src.Type == drivertype.Databricks {
+		// As for the tests, only a run catalog is the harness's to write
+		// to. loadSource has already set h.dbxCatalog.
+		h.mu.Lock()
+		catalog := h.dbxCatalog
+		h.mu.Unlock()
+		if !dbxfixture.IsRunCatalog(catalog) {
+			return
+		}
 	}
 
 	v, _ := scratchSweeps.LoadOrStore(src.Handle, &sweepState{})
@@ -1441,8 +1666,7 @@ func DriverDetectors() []files.TypeDetectFunc {
 	return []files.TypeDetectFunc{
 		files.DetectMagicNumber,
 		xlsx.DetectXLSX,
-		csv.DetectCSV,
-		csv.DetectTSV,
+		csv.DetectCSVOrTSV,
 		json.DetectJSON(1000),
 		json.DetectJSONA(1000),
 		json.DetectJSONL(1000),

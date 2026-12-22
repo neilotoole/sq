@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	stdj "encoding/json"
-	"errors"
 	"io"
-	"math"
 	"time"
 
 	"github.com/neilotoole/sq/libsq"
@@ -19,14 +17,14 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
-	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 // DetectJSONA returns a files.TypeDetectFunc for TypeJSONA.
-// Each line of input must be a valid JSON array.
+// Each line of input must be a valid JSON array. A single array of
+// objects is reserved for JSON unless the caller explicitly selects JSONA.
 func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 	return func(ctx context.Context, newRdrFn files.NewReaderFunc) (detected drivertype.Type,
 		score float32, err error,
@@ -57,7 +55,7 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 		sc := scannerz.NewScanner(ctx, r2)
 
 		var validLines int
-		var line []byte
+		var singleObjectArray bool
 
 		for sc.Scan() {
 			select {
@@ -66,39 +64,24 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 			default:
 			}
 
-			if err = sc.Err(); err != nil {
-				return drivertype.None, 0, errz.Wrap(err, "jsona")
-			}
-
-			line = sc.Bytes()
+			line := sc.Bytes()
 			if len(line) == 0 {
-				// Probably want to skip blank lines? Maybe
 				continue
 			}
 
-			// Each line of JSONA must open with left bracket
 			if line[0] != '[' {
 				return drivertype.None, 0, nil
 			}
-
-			// If the line is JSONA, it should marshall into []any
-			var fields []any
-			err = stdj.Unmarshal(line, &fields)
-			if err != nil {
+			_, objectsOnly, decodeErr := decodeJSONARow(line)
+			if decodeErr != nil {
 				return drivertype.None, 0, nil
 			}
 
-			// JSONA must consist only of values, not objects. Any object
-			// would get marshalled into a map[string]any, so
-			// we check for that.
-			for _, field := range fields {
-				if _, ok := field.(map[string]any); ok {
-					return drivertype.None, 0, nil
-				}
-			}
-
 			validLines++
-			if validLines >= sampleSize {
+			// A single array of objects is also a JSON document. Even with
+			// a sample size of one, look for a second row in this case.
+			singleObjectArray = validLines == 1 && objectsOnly
+			if validLines >= sampleSize && !singleObjectArray {
 				break
 			}
 		}
@@ -107,11 +90,11 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 			return drivertype.None, 0, errz.Wrap(err, "jsona")
 		}
 
-		if validLines > 0 {
-			return drivertype.JSONA, 1.0, nil
+		if validLines == 0 || singleObjectArray {
+			return drivertype.None, 0, nil
 		}
 
-		return drivertype.None, 0, nil
+		return drivertype.JSONA, 1.0, nil
 	}
 }
 
@@ -125,7 +108,7 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 
 	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, predictR)
 
-	colKinds, readMungeFns, err := detectColKindsJSONA(ctx, predictR, job.sampleSize)
+	colKinds, readMungeFns, detectors, err := detectColKindsJSONA(ctx, predictR, job.sampleSize)
 	if err != nil {
 		return err
 	}
@@ -151,41 +134,16 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 		return errz.Wrapf(err, "import %s: failed to create dest scratch table", drivertype.JSONA)
 	}
 
-	recMeta, err := getRecMeta(ctx, job.destGrip, tblDef)
-	if err != nil {
-		return err
-	}
-
 	r, err := job.newRdrFn(ctx)
 	if err != nil {
 		return errz.Err(err)
 	}
-	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
-
-	insertWriter := libsq.NewDBWriter(
-		libsq.MsgIngestRecords,
-		job.destGrip,
-		tblDef.Name,
-		tuning.OptRecBufSize.Get(job.destGrip.Source().Options),
-	)
-
-	var cancelFn context.CancelFunc
-	ctx, cancelFn = context.WithCancel(ctx)
-	defer cancelFn()
-
-	recordCh, errCh, err := insertWriter.Open(ctx, cancelFn, recMeta)
-	if err != nil {
-		return err
-	}
-
-	// After startInsertJSONA returns, we still need to wait
-	// for the insertWriter to finish.
-	err = startInsertJSONA(ctx, recordCh, errCh, r, readMungeFns)
-	if err != nil {
-		return err
-	}
-
-	inserted, err := insertWriter.Wait()
+	w := libsq.NewIngestWriter(libsq.MsgIngestRecords, job.destGrip, tblDef, libsq.IngestOptions{
+		Detectors:   detectors,
+		MungeFuncs:  readMungeFns,
+		SampleValue: maybeFloatToInt,
+	})
+	inserted, err := execInsertJSONA(ctx, w, tblDef, r)
 	if err != nil {
 		return err
 	}
@@ -198,74 +156,50 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 	return nil
 }
 
-// startInsertJSONA reads JSON records from r and sends
-// them on recordCh.
-func startInsertJSONA(ctx context.Context, recordCh chan<- record.Record, errCh <-chan error, r io.Reader,
-	mungeFns []kind.MungeFunc,
-) error {
-	defer close(recordCh)
+// execInsertJSONA sends each non-empty JSONA line to w and closes r. The writer
+// samples whole floats as integers, as detectColKindsJSONA does.
+func execInsertJSONA(ctx context.Context, w libsq.RecordWriter, tbl *schema.Table, r io.ReadCloser) (int64, error) {
+	interrupt, closeReader := files.IngestReaderCleanup(ctx, r)
+	defer closeReader()
+	read := func(ctx context.Context, send func(record.Record) error) error {
+		sc := scannerz.NewScanner(ctx, r)
+		var lineNum int
+		for sc.Scan() {
+			lineNum++
+			line := sc.Bytes()
+			if len(line) == 0 {
+				continue
+			}
+			if line[0] != '[' {
+				return errz.New("malformed JSONA input")
+			}
 
-	sc := scannerz.NewScanner(ctx, r)
-	var line []byte
-	var err error
-
-	for sc.Scan() {
-		if err = sc.Err(); err != nil {
-			return errz.Err(err)
-		}
-
-		line = sc.Bytes()
-		if len(line) == 0 {
-			// Probably want to skip blank lines? Maybe
-			continue
-		}
-
-		// Each line of JSONA must open with left bracket
-		if line[0] != '[' {
-			return errz.New("malformed JSONA input")
-		}
-
-		// If the line is JSONA, it should marshal into []any
-		var rec []any
-		err = unmarshalNumbers(line, &rec)
-		if err != nil {
-			return errz.Err(err)
-		}
-
-		for i := 0; i < len(rec); i++ {
-			fn := mungeFns[i]
-			if fn != nil {
-				var v any
-				v, err = fn(rec[i])
-				if err != nil {
-					return errz.Err(err)
-				}
-				rec[i] = v
+			rec, _, err := decodeJSONARow(line)
+			if err != nil {
+				return err
+			}
+			if len(rec) != len(tbl.Cols) {
+				return errz.Errorf("jsona: inconsistent field count: expected %d but got %d at line %d",
+					len(tbl.Cols), len(rec), lineNum)
+			}
+			if err := send(rec); err != nil {
+				return err
 			}
 		}
-
-		select {
-		case err = <-errCh:
-			return err
-		case <-ctx.Done():
-			return ctx.Err()
-		case recordCh <- rec:
-		}
+		return errz.Err(sc.Err())
 	}
-
-	if err = sc.Err(); err != nil {
-		return errz.Err(err)
-	}
-
-	return nil
+	return libsq.WriteIngestRecords(ctx, w, tbl, interrupt, read)
 }
 
 // detectColKindsJSONA reads JSONA lines from r, and returns
 // the kind of each field. The []readMungeFunc may contain a munge
 // func that should be applied to each value (or the element may be nil).
-func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]kind.Kind, []kind.MungeFunc, error) {
+// It also returns the detectors, which hold the samples, for use with
+// kind.NewWidener.
+func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]kind.Kind, []kind.MungeFunc,
+	[]*kind.Detector, error,
+) {
 	var (
-		err            error
 		totalLineCount int
 		// jLineCount is the number of JSONA lines (totalLineCount minus empty lines)
 		jLineCount int
@@ -276,19 +210,13 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 	)
 
 	sc := scannerz.NewScanner(ctx, r)
-	for sc.Scan() {
+	// Once the sample is complete, another Scan could block on an open pipe
+	// before the writer has even seen the first row.
+	for jLineCount < sampleSize && sc.Scan() {
 		select {
 		case <-ctx.Done():
-			return nil, nil, ctx.Err()
+			return nil, nil, nil, errz.Err(ctx.Err())
 		default:
-		}
-
-		if jLineCount > sampleSize {
-			break
-		}
-
-		if err = sc.Err(); err != nil {
-			return nil, nil, errz.Wrap(err, "jsona")
 		}
 
 		line = sc.Bytes()
@@ -302,18 +230,16 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 
 		// Each line of JSONA must open with left bracket
 		if line[0] != '[' {
-			return nil, nil, errz.New("jsona: line does not begin with left bracket '['")
+			return nil, nil, nil, errz.New("jsona: line does not begin with left bracket '['")
 		}
 
-		// If the line is JSONA, it should marshall into []any
-		var vals []any
-		err = unmarshalNumbers(line, &vals)
+		vals, _, err := decodeJSONARow(line)
 		if err != nil {
-			return nil, nil, errz.Err(err)
+			return nil, nil, nil, err
 		}
 
 		if len(vals) == 0 {
-			return nil, nil, errz.Errorf("jsona: zero field count at line %d", totalLineCount)
+			return nil, nil, nil, errz.Errorf("jsona: zero field count at line %d", totalLineCount)
 		}
 
 		if kinds == nil {
@@ -326,7 +252,7 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 		}
 
 		if len(vals) != len(kinds) {
-			return nil, nil, errz.Errorf("jsona: inconsistent field count: expected %d but got %d at line %d",
+			return nil, nil, nil, errz.Errorf("jsona: inconsistent field count: expected %d but got %d at line %d",
 				len(kinds), len(vals), totalLineCount)
 		}
 
@@ -336,107 +262,58 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 		}
 	}
 
+	if err := sc.Err(); err != nil {
+		return nil, nil, nil, errz.Wrap(err, "jsona")
+	}
 	if jLineCount == 0 {
-		return nil, nil, errz.New("jsona: empty JSONA input")
+		return nil, nil, nil, errz.New("jsona: empty JSONA input")
 	}
 
 	for i := range kinds {
+		var err error
 		kinds[i], mungeFns[i], err = detectors[i].Detect()
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
-		if kinds[i] == kind.Null {
-			kinds[i] = kind.Text
-		}
+		kinds[i] = kind.IngestKind(kinds[i])
 	}
 
-	return kinds, mungeFns, nil
+	return kinds, mungeFns, detectors, nil
 }
 
-// maybeFloatToInt returns an int64 if val is a float64 with a
-// round integer value. If val is not a float64, it is returned
-// unchanged.
-//
-// The JSON decoder decodes numbers into float64.
-// We don't want that if the number is really an integer
-// (especially important for id columns).
-// So, if the float64 has zero after the decimal point '.' (that
-// is to say, it's a round float like 1.0), we return the int64 value.
-// A round float that doesn't fit in an int64 (for example 1e19) is
-// returned as a float64: converting it would overflow.
-func maybeFloatToInt(val any) any {
-	if f64, ok := val.(float64); ok {
-		floor := math.Floor(f64)
-		if f64-floor == 0 && f64 > -(1<<63) && f64 < 1<<63 {
-			return int64(floor)
-		}
+// decodeJSONARow decodes a row for detection, sampling and insertion. The
+// boolean reports whether the row consists entirely of JSON objects.
+func decodeJSONARow(line []byte) (record.Record, bool, error) {
+	var fields []stdj.RawMessage
+	if err := stdj.Unmarshal(line, &fields); err != nil {
+		return nil, false, errz.Err(err)
 	}
 
-	return val
-}
-
-// unmarshalNumbers is like json.Unmarshal, but numbers are decoded without
-// first being rounded to a float64. See normalizeNumbers.
-func unmarshalNumbers(data []byte, v *[]any) error {
-	dec := stdj.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-
-	// Like json.Unmarshal, reject anything after the first JSON value.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errz.New("invalid character after top-level value")
-	}
-
-	for i, val := range *v {
-		normalized, err := normalizeNumbers(val)
-		if err != nil {
-			return err
-		}
-		(*v)[i] = normalized
-	}
-
-	return nil
-}
-
-// normalizeNumbers walks val, which was decoded by a json.Decoder that has
-// UseNumber set, and replaces each json.Number with an int64 if the number is
-// an integer that fits in an int64, or else with a float64. Integers beyond
-// 2^53 are thus preserved exactly, instead of being rounded by a float64
-// decode. A number that is out of range for a float64, such as 1e400, is an
-// error, as it was when decoding directly into a float64. Other values are
-// returned unchanged.
-func normalizeNumbers(val any) (any, error) {
-	switch val := val.(type) {
-	case stdj.Number:
-		if i64, err := val.Int64(); err == nil {
-			return i64, nil
-		}
-		f64, err := val.Float64()
-		if err != nil {
-			return nil, errz.Err(err)
-		}
-		return f64, nil
-	case map[string]any:
-		for k, v := range val {
-			normalized, err := normalizeNumbers(v)
-			if err != nil {
-				return nil, err
+	rec := make(record.Record, len(fields))
+	objectsOnly := len(fields) > 0
+	var buf bytes.Buffer
+	for i, field := range fields {
+		objectsOnly = objectsOnly && field[0] == '{'
+		switch field[0] {
+		case '[', '{':
+			// Compact the raw JSON to preserve number literals and key order.
+			buf.Reset()
+			if err := stdj.Compact(&buf, field); err != nil {
+				return nil, false, errz.Err(err)
 			}
-			val[k] = normalized
-		}
-		return val, nil
-	case []any:
-		for i, v := range val {
-			normalized, err := normalizeNumbers(v)
-			if err != nil {
-				return nil, err
+			rec[i] = buf.String()
+		case '"', 't', 'f', 'n':
+			if err := stdj.Unmarshal(field, &rec[i]); err != nil {
+				return nil, false, errz.Err(err)
 			}
-			val[i] = normalized
+		default:
+			// Decode scalar numbers without rounding integers through float64.
+			n, err := normalizeNumbers(stdj.Number(field))
+			if err != nil {
+				return nil, false, err
+			}
+			rec[i] = n
 		}
-		return val, nil
-	default:
-		return val, nil
 	}
+	return rec, objectsOnly, nil
 }

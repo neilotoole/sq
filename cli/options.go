@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
@@ -14,6 +15,8 @@ import (
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/databricks"
+	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
@@ -97,6 +100,14 @@ func getOptionsFromFlags(flags *pflag.FlagSet, reg *options.Registry) (options.O
 		o[secret.OptSecretsReveal.Key()] = reveal
 	}
 
+	// --theme names a theme, so a bad name is reported as the theme
+	// commands report it, rather than as an error in the theme option.
+	if fl := flags.Lookup(OptTheme.Flag().Name); fl != nil && fl.Changed {
+		if err = themeNameError(fl.Value.String()); err != nil {
+			return nil, err
+		}
+	}
+
 	o, err = reg.Process(o)
 	if err != nil {
 		return nil, errz.Wrap(err, "options from flags")
@@ -168,6 +179,24 @@ func applySourceOptions(cmd *cobra.Command, src *source.Source) error {
 	return nil
 }
 
+// applySourceConfigOptions merges options from config and src, as
+// applySourceOptions does, but not options from flags. It's for the
+// destination of --insert: option flags apply only to the sources that a
+// query reads (gh1811).
+func applySourceConfigOptions(ru *run.Run, src *source.Source) {
+	defaultOpts := ru.Config.Options
+	if defaultOpts == nil {
+		defaultOpts = options.Options{}
+	}
+
+	srcOpts := src.Options
+	if srcOpts == nil {
+		srcOpts = options.Options{}
+	}
+
+	src.Options = options.Merge(defaultOpts, srcOpts)
+}
+
 // applyCollectionOptions invokes applySourceOptions for
 // each source in coll. The sources may have their Source.Options field
 // mutated.
@@ -175,6 +204,25 @@ func applySourceOptions(cmd *cobra.Command, src *source.Source) error {
 // See also: getOptionsFromCmd, getOptionsFromFlags, applySourceOptions.
 func applyCollectionOptions(cmd *cobra.Command, coll *source.Collection) error {
 	return coll.Visit(func(src *source.Source) error {
+		return applySourceOptions(cmd, src)
+	})
+}
+
+// applyQueryCollectionOptions is applyCollectionOptions for a query with an
+// --insert destination named destHandle. Option flags apply only to the
+// sources that the query reads, inputHandles, so if the query doesn't read
+// the destination, the destination gets only its config options (see
+// applySourceConfigOptions). An empty destHandle means there's no
+// destination, and then this is the same as applyCollectionOptions.
+func applyQueryCollectionOptions(cmd *cobra.Command, coll *source.Collection, destHandle string,
+	inputHandles []string,
+) error {
+	ru := run.FromContext(cmd.Context())
+	return coll.Visit(func(src *source.Source) error {
+		if src.Handle == destHandle && !slices.Contains(inputHandles, destHandle) {
+			applySourceConfigOptions(ru, src)
+			return nil
+		}
 		return applySourceOptions(cmd, src)
 	})
 }
@@ -201,6 +249,8 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		OptVerbose,
 		OptPrintHeader,
 		OptMonochrome,
+		OptTheme,
+		OptThemeMode,
 		secret.OptSecretsReveal,
 		OptProgress,
 		OptProgressDelay,
@@ -244,6 +294,8 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		driver.OptIngestSampleSize,
 		csv.OptDelim,
 		csv.OptEmptyAsNull,
+		databricks.OptAnsiMode,
+		mysql.OptTinyint1As,
 		OptDebugTrackMemory,
 		pprofile.OptMode,
 		debugz.OptProgressDebugSleep,
@@ -252,7 +304,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 }
 
 // filterOptionsForSrc returns a new slice containing only those
-// opts that are applicable to src.
+// opts that are applicable to a source of driver type typ.
 func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt {
 	if len(opts) == 0 {
 		return opts
@@ -267,19 +319,25 @@ func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt
 			return true
 		}
 
-		key := opt.Key()
-		// Let's say the src has driver type "xlsx".
-		// If the opt has key "driver.csv.delim", we want to reject it.
-		// Thus, if the key has contains "driver", then it must also contain
-		// the src driver type.
-		if strings.Contains(key, "driver") && !strings.Contains(key, string(typ)) {
-			return true
-		}
-
-		return false
+		// A driver option, such as "driver.csv.delim", applies only to the
+		// driver types it's tagged with. The CSV options are tagged with
+		// both "csv" and "tsv", because the TSV driver honors them too.
+		return strings.HasPrefix(opt.Key(), "driver.") && !opt.HasTag(string(typ))
 	})
 
-	return opts
+	return lo.Map(opts, func(opt options.Opt, _ int) options.Opt {
+		return optForSrcType(typ, opt)
+	})
+}
+
+// optForSrcType returns the variant of opt that applies to a source of driver
+// type typ. That is opt itself, except for csv.OptDelim on a TSV source, which
+// is csv.OptDelimTSV: a TSV source's delimiter defaults to tab, not comma.
+func optForSrcType(typ drivertype.Type, opt options.Opt) options.Opt {
+	if typ == drivertype.TSV && opt != nil && opt.Key() == csv.OptDelim.Key() {
+		return csv.OptDelimTSV
+	}
+	return opt
 }
 
 // addOptionFlag adds a flag derived from opt to flags, returning the
@@ -287,6 +345,7 @@ func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt
 func addOptionFlag(flags *pflag.FlagSet, opt options.Opt) (key string) {
 	flg := opt.Flag()
 	key = flg.Name
+	defer func() { panicOn(flags.SetAnnotation(key, annotationConfigKey, []string{opt.Key()})) }()
 
 	switch opt := opt.(type) {
 	case options.Int:

@@ -10,6 +10,8 @@ dist: dist-windows
 builds:
   - main: .
     binary: sq
+    flags:
+      - -trimpath
     env:
       - CGO_ENABLED=1
     goos:
@@ -25,8 +27,6 @@ builds:
       - sqlite_vtable
       - sqlite_stat4
       - sqlite_fts5
-      - sqlite_introspect
-      - sqlite_json
       - sqlite_math_functions
 archives:
   - formats: [binary]

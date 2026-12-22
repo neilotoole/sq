@@ -1,11 +1,15 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,12 +19,19 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/databricks"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -53,6 +64,93 @@ func TestCmdSLQ_Insert_Create(t *testing.T) {
 	sink, err := th.QuerySQL(destSrc, nil, "select * from "+destTbl)
 	require.NoError(t, err)
 	require.Equal(t, sakila.TblActorCount, len(sink.Recs))
+}
+
+// TestCmdSLQ_Insert_FlagsNotAppliedToDest verifies that the query command
+// applies option flags to the sources that the query reads, but not to the
+// --insert destination, unless the query reads it too: the self-insert, and
+// a query with no handle when the destination is the active source
+// (gh1811). sq sql likewise applies flags only to the source it queries.
+func TestCmdSLQ_Insert_FlagsNotAppliedToDest(t *testing.T) {
+	ansiMode := databricks.OptAnsiMode
+	flagArg := "--" + ansiMode.Flag().Name + "=false"
+	active := source.ActiveHandle
+
+	testCases := []struct {
+		name string
+		// query returns the query, and insertHandle the handle given to
+		// --insert, given the origin and dest handles.
+		query        func(origin, dest string) string
+		insertHandle func(dest string) string
+		activeDest   bool
+		wantDest     bool
+	}{
+		{
+			name:  "other_dest",
+			query: func(origin, _ string) string { return origin + ".actor | .[0:1]" },
+		},
+		{
+			name:         "other_dest_insert_active_alias",
+			query:        func(origin, _ string) string { return origin + ".actor | .[0:1]" },
+			insertHandle: func(string) string { return active },
+			activeDest:   true,
+		},
+		{
+			name:     "self_insert",
+			query:    func(_, dest string) string { return dest + ".actor | .[0:1]" },
+			wantDest: true,
+		},
+		{
+			name:       "self_insert_query_active_alias",
+			query:      func(_, _ string) string { return active + ".actor | .[0:1]" },
+			activeDest: true,
+			wantDest:   true,
+		},
+		{
+			name:       "active_dest",
+			query:      func(_, _ string) string { return ".actor | .[0:1]" },
+			activeDest: true,
+			wantDest:   true,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			origin, dest := th.Source(sakila.SL3), th.Source(sakila.Duck)
+			destTbl := stringz.UniqSuffix("copy")
+			insertHandle := dest.Handle
+			if tc.insertHandle != nil {
+				insertHandle = tc.insertHandle(dest.Handle)
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(*origin, *dest).Hush()
+			activeHandle := origin.Handle
+			if tc.activeDest {
+				activeHandle = dest.Handle
+			}
+			_, err := tr.Run.Config.Collection.SetActive(activeHandle, false)
+			require.NoError(t, err)
+
+			require.NoError(t, tr.Exec("slq", flagArg, "--insert="+insertHandle+"."+destTbl,
+				tc.query(origin.Handle, dest.Handle)))
+
+			sink, err := th.QuerySQL(dest, nil, "select * from "+destTbl)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+
+			gotDest, err := tr.Run.Config.Collection.Get(dest.Handle)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDest, ansiMode.IsSet(gotDest.Options), "dest has the flag")
+
+			if !tc.wantDest {
+				// The query reads the origin.
+				gotOrigin, err := tr.Run.Config.Collection.Get(origin.Handle)
+				require.NoError(t, err)
+				require.True(t, ansiMode.IsSet(gotOrigin.Options), "origin has the flag")
+			}
+		})
+	}
 }
 
 // TestCmdSLQ_Insert_MultipleSchemas is an end-to-end regression test for
@@ -139,7 +237,7 @@ func TestCmdSLQ_Insert_MultipleSchemas(t *testing.T) {
 // read-only while the destination holds the file read-write, which DuckDB
 // rejects.
 func TestCmdSLQ_Insert(t *testing.T) {
-	for _, origin := range sakila.SQLLatest() {
+	for _, origin := range sakila.SQLAll() {
 		t.Run("origin_"+origin, func(t *testing.T) {
 			for _, dest := range sakila.CrossSourceDests(origin) {
 				t.Run("dest_"+dest, func(t *testing.T) {
@@ -223,7 +321,7 @@ func TestCmdSLQ_OutputFlag(t *testing.T) {
 
 func TestCmdSLQ_Join_cross_source(t *testing.T) {
 	const queryTpl = `%s.customer | join(%s.address, .address_id) | where(.customer_id == %d) | .[0] | .customer_id, .email, .city_id` //nolint:lll
-	handles := sakila.SQLLatest()
+	handles := sakila.SQLAll()
 
 	// Attempt to join every SQL test source against every SQL test source.
 	for _, h1 := range handles {
@@ -281,6 +379,384 @@ func TestCmdSLQ_ActiveSrcHandle(t *testing.T) {
 	require.Equal(t, sakila.TblActorCount, len(recs))
 }
 
+// TestCmdSLQ_EmptyQueryArgs verifies that empty or whitespace-only query
+// args return an error instead of panicking, and that an empty arg ahead
+// of a real query is ignored. See:
+// https://github.com/neilotoole/sq/issues/1544
+func TestCmdSLQ_EmptyQueryArgs(t *testing.T) {
+	t.Parallel()
+
+	emptyArgs := map[string][]string{
+		"empty":            {""},
+		"whitespace":       {"   "},
+		"tab_newline":      {"\t\n"},
+		"two_empty":        {"", ""},
+		"empty_whitespace": {"", "  "},
+		"comment":          {"# a note"},
+		"comments":         {"# a note\n  # another\r\n"},
+		"empty_comment":    {"", "#"},
+	}
+
+	for name, args := range emptyArgs {
+		for _, renderSQL := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/render-sql=%v", name, renderSQL), func(t *testing.T) {
+				t.Parallel()
+
+				cmdArgs := []string{"slq"}
+				if renderSQL {
+					cmdArgs = append(cmdArgs, "--render-sql")
+				}
+				cmdArgs = append(cmdArgs, args...)
+
+				tr := testrun.New(context.Background(), t, nil).Hush()
+				err := tr.Exec(cmdArgs...)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "query string is empty")
+			})
+		}
+	}
+
+	t.Run("leading_empty_arg_bad_handle", func(t *testing.T) {
+		t.Parallel()
+
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		err := tr.Exec("slq", "", "@not_a_handle.actor")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "@not_a_handle")
+	})
+
+	// An empty or whitespace-only arg between the pieces of a quoted
+	// literal still contributes its separating space to the query.
+	for name, mid := range map[string]string{"empty": "", "whitespace": "   "} {
+		t.Run("literal_spans_"+name+"_arg", func(t *testing.T) {
+			t.Parallel()
+
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			require.NoError(t, tr.Exec("slq", "--json", `"a`, mid, `b"`))
+			require.Contains(t, tr.OutString(), `"a  b"`)
+		})
+	}
+
+	t.Run("leading_empty_arg", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		err := tr.Exec("slq", "--header=false", "--csv", "", "  ", src.Handle+".actor")
+		require.NoError(t, err)
+		require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+	})
+}
+
+// TestCmdSLQ_HandleThenWhitespace verifies that a query starting with a
+// bare handle followed by a newline or tab, rather than a space, passes
+// the handle check. Previously the check split on spaces only, so it
+// looked up a handle such as "@src\n|" and failed with "unknown source".
+func TestCmdSLQ_HandleThenWhitespace(t *testing.T) {
+	t.Parallel()
+
+	for name, sep := range map[string]string{"newline": "\n", "tab": "\t", "crlf": "\r\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.Duck)
+
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			err := tr.Exec("slq", "--header=false", "--csv", src.Handle+sep+"| .actor")
+			require.NoError(t, err)
+			require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+		})
+	}
+}
+
+// TestCmdSLQ_CommentEndsAtArg verifies that a `#` comment ends at the end
+// of its query arg. sq joins the args into one line, and a comment runs to
+// the end of the line, so the comment would otherwise hide the args after
+// it, such as a where clause. See:
+// https://github.com/neilotoole/sq/issues/1565
+func TestCmdSLQ_CommentEndsAtArg(t *testing.T) {
+	t.Parallel()
+
+	testCases := map[string]struct {
+		args     []string
+		wantRows int
+	}{
+		"filter_after_comment":         {args: []string{".actor # note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"filter_after_second_line":     {args: []string{".actor\n# note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"filter_after_comment_empty":   {args: []string{".actor # note", "", "| where(.actor_id < 0)"}, wantRows: 0},
+		"comment_then_filter_then_end": {args: []string{".actor", "# note", "| where(.actor_id < 0)"}, wantRows: 0},
+		"trailing_comment_arg":         {args: []string{".actor", "# note"}, wantRows: sakila.TblActorCount},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.Duck)
+
+			args := append([]string{"slq", "--header=false", "--csv"}, tc.args...)
+			args[3] = src.Handle + args[3]
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, tc.wantRows, len(tr.BindCSV()))
+		})
+	}
+
+	t.Run("comment_arg_then_query", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.Duck)
+
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		require.NoError(t, tr.Exec("slq", "--header=false", "--csv", "# note", src.Handle+".actor"))
+		require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+	})
+
+	t.Run("hash_in_literal_spanning_args", func(t *testing.T) {
+		t.Parallel()
+
+		// The '#' is inside a string literal, not a comment, so the args
+		// are still joined with a space.
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		require.NoError(t, tr.Exec("slq", "--json", `"a #`, `b"`))
+		require.Contains(t, tr.OutString(), `"a # b"`)
+	})
+}
+
+// TestCmdSLQ_FlagArgValueIsCommandName verifies that a query runs when the
+// value of "--arg NAME VALUE", which comes before the query, is the name of a
+// command, such as "ls". See https://github.com/neilotoole/sq/issues/1834.
+func TestCmdSLQ_FlagArgValueIsCommandName(t *testing.T) {
+	t.Parallel()
+
+	for _, val := range []string{"ls", "completion"} {
+		t.Run(val, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec("--"+flag.Arg, "name", val, "--json",
+				src.Handle+".actor | where(.first_name == $name) | .first_name"))
+			require.Equal(t, "[]", strings.TrimSpace(tr.OutString()))
+		})
+	}
+
+	// Only the query command accepts --arg, so --arg before inspect
+	// makes the args a query, which here fails to parse. The error must not
+	// report the --arg value as an unknown command.
+	t.Run("before_cmd", func(t *testing.T) {
+		t.Parallel()
+
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+		tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+		err := tr.Exec("--"+flag.Arg, "name", "PENELOPE", "inspect", src.Handle)
+		require.Error(t, err)
+		require.NotContains(t, err.Error(), "unknown command")
+		require.Contains(t, err.Error(), "unexpected 'inspect'")
+	})
+}
+
+func TestCmdSLQ_FlagArgForms(t *testing.T) {
+	t.Parallel()
+
+	const query = ".actor | where(.first_name == $first && .last_name == $last) | .actor_id"
+	for cmd, prefix := range map[string][]string{"sq": nil, "sq_slq": {"slq"}} {
+		for name, args := range map[string][]string{
+			"space_before":  {"--arg", "first", "PENELOPE", "--arg", "last", "GUINESS", query},
+			"space_after":   {query, "--arg", "first", "PENELOPE", "--arg", "last", "GUINESS"},
+			"colon_before":  {"--arg", "first:PENELOPE", "--arg", "last:GUINESS", query},
+			"colon_after":   {query, "--arg", "first:PENELOPE", "--arg", "last:GUINESS"},
+			"equals_before": {"--arg=first:PENELOPE", "--arg=last:GUINESS", query},
+			"equals_after":  {query, "--arg=first:PENELOPE", "--arg=last:GUINESS"},
+			"mixed":         {"--arg", "first:PENELOPE", query, "--arg", "last", "GUINESS"},
+		} {
+			t.Run(cmd+"/"+name, func(t *testing.T) {
+				t.Parallel()
+
+				th := testh.New(t)
+				tr := testrun.New(th.Context, t, nil).Add(*th.Source(sakila.SL3)).Hush()
+				argv := slices.Concat(prefix, []string{"--csv", "--no-header"}, args)
+				require.NoError(t, tr.Exec(argv...))
+				require.Equal(t, [][]string{{"1"}}, tr.BindCSV())
+			})
+		}
+
+		t.Run(cmd+"/missing_value", func(t *testing.T) {
+			t.Parallel()
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			argv := slices.Concat(prefix, []string{query, "--arg", "first"})
+			require.ErrorContains(t, tr.Exec(argv...), "--arg key value")
+		})
+	}
+
+	for name, binding := range map[string][]string{
+		"space_before_slq":  {"--arg", "name", "T:OM"},
+		"colon_before_slq":  {"--arg", "name:T:OM"},
+		"equals_before_slq": {"--arg=name:T:OM"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			args := slices.Concat(binding, []string{"slq", "--csv", "--no-header", "$name"})
+			require.NoError(t, tr.Exec(args...))
+			require.Equal(t, [][]string{{"T:OM"}}, tr.BindCSV())
+		})
+	}
+}
+
+func TestCmdSLQ_StringLiteralAndArg(t *testing.T) {
+	t.Parallel()
+
+	for _, handle := range sakila.SQLAll() {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle)
+			const name = `O'Neil's "notes"`
+			const path = `\\server\books\café\`
+			const mixed = `C:\books\'Summer Notes'`
+			query := src.Handle + `.actor | .[0] | ` +
+				stringz.EncodeStringLiteral(name) + `:literal_name, ` +
+				stringz.EncodeStringLiteral(path) + `:literal_path, ` +
+				stringz.EncodeStringLiteral(mixed) + `:literal_mixed, ` +
+				`$name:arg_name, $path:arg_path, $mixed:arg_mixed`
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec("--csv", "--no-header", "--arg", "name", name,
+				"--arg", "path", path, "--arg", "mixed", mixed, query))
+			require.Equal(t, [][]string{{name, path, mixed, name, path, mixed}}, tr.BindCSV())
+		})
+	}
+}
+
+func TestCmdSLQ_StringComparison(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria, sakila.CH} {
+		t.Run(handle, func(t *testing.T) {
+			th, src, drvr, _, db := testh.NewWith(t, handle)
+			ctx := th.Context
+			// Keep the temporary fixture and all comparisons on the same session.
+			conn, err := db.Conn(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+
+			tbl := stringz.UniqSuffix("test_slq_string")
+			const path = `C:\Books\'Café Notes'`
+			const other = `C:\Books\Other`
+			value := path
+			ddl := "CREATE TEMPORARY TABLE " + tbl + " (path String) ENGINE = Memory"
+			args := []any{path, other}
+			filter := ""
+			if src.Type == drivertype.MySQL {
+				ddl = "CREATE TEMPORARY TABLE " + tbl + " (" +
+					"path VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci, " +
+					"path_bin VARCHAR(100) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin) ENGINE = MEMORY"
+				value = strings.ToLower(path)
+				args = []any{path, path, other, other}
+				// The differently cased value must obey each column's collation.
+				filter = ` && .path_bin != $path`
+			}
+			_, err = conn.ExecContext(ctx, ddl)
+			require.NoError(t, err)
+			placeholders := drvr.Dialect().Placeholders(len(args)/2, 2)
+			_, err = conn.ExecContext(ctx, "INSERT INTO "+tbl+" VALUES "+placeholders, args...)
+			require.NoError(t, err)
+
+			query := src.Handle + "." + tbl + ` | where(.path == ` +
+				stringz.EncodeStringLiteral(value) + ` && .path == $path` + filter + `) | .path`
+			tr := testrun.New(ctx, t, nil).Add(*src).Hush()
+			require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "path", value, query))
+			var rendered output.SQLPayload
+			tr.Bind(&rendered)
+
+			check := func(t *testing.T) {
+				t.Helper()
+				rows, err := conn.QueryContext(ctx, rendered.SQL)
+				require.NoError(t, err)
+				paths, err := sqlz.RowsScanColumn[string](ctx, rows)
+				require.NoError(t, err)
+				require.Equal(t, []string{path}, paths)
+			}
+			if src.Type != drivertype.MySQL {
+				check(t)
+				return
+			}
+
+			literalQuery := src.Handle + "." + tbl + ` | .[0] | ("C:\\Books" == $path):same`
+			require.NoError(t, tr.Reset().Exec("--render-sql", "--json", "--arg", "path", `c:\books`, literalQuery))
+			var literalComparison output.SQLPayload
+			tr.Bind(&literalComparison)
+
+			for _, mode := range []struct{ name, value string }{
+				{"backslash_escapes", ""},
+				{"no_backslash_escapes", "NO_BACKSLASH_ESCAPES"},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					_, err := conn.ExecContext(ctx, "SET SESSION sql_mode = ?", mode.value)
+					require.NoError(t, err)
+					for _, collation := range []string{"utf8mb4_bin", "utf8mb4_unicode_ci"} {
+						t.Run(collation, func(t *testing.T) {
+							_, err := conn.ExecContext(ctx, "SET SESSION collation_connection = ?", collation)
+							require.NoError(t, err)
+							var sqlMode, connCollation string
+							require.NoError(t, conn.QueryRowContext(ctx,
+								"SELECT @@SESSION.sql_mode, @@SESSION.collation_connection").Scan(&sqlMode, &connCollation))
+							require.Equal(t, mode.value, sqlMode)
+							require.Equal(t, collation, connCollation)
+
+							var same bool
+							require.NoError(t, conn.QueryRowContext(ctx, literalComparison.SQL).Scan(&same))
+							require.Equal(t, collation == "utf8mb4_unicode_ci", same)
+							check(t)
+						})
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestCmdSLQ_StringLiteralAndArg_MariaDBEmptyStringIsNull(t *testing.T) {
+	th, src, _, _, db := testh.NewWith(t, sakila.Maria)
+	if !th.DBSemverAtLeast(sakila.Maria, "v10.3.3") {
+		t.Skip("EMPTY_STRING_IS_NULL requires MariaDB 10.3.3 or later")
+	}
+	ctx := th.Context
+	conn, err := db.Conn(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+	_, err = conn.ExecContext(ctx, "SET SESSION sql_mode = 'EMPTY_STRING_IS_NULL,NO_BACKSLASH_ESCAPES'")
+	require.NoError(t, err)
+	var emptyIsNull bool
+	require.NoError(t, conn.QueryRowContext(ctx, "SELECT '' IS NULL").Scan(&emptyIsNull))
+	require.True(t, emptyIsNull)
+
+	const path = `\\server\books\\`
+	query := src.Handle + `.actor | .[0] | ` + stringz.EncodeStringLiteral(path) + `:literal_path, $path:arg_path`
+	tr := testrun.New(ctx, t, nil).Add(*src).Hush()
+	require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "path", path, query))
+	var rendered output.SQLPayload
+	tr.Bind(&rendered)
+	var got [2]string
+	require.NoError(t, conn.QueryRowContext(ctx, rendered.SQL).Scan(&got[0], &got[1]))
+	require.Equal(t, [2]string{path, path}, got)
+}
+
+func TestCmdSLQ_FlagArgAfterDoubleDash(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"--json"}, {"slq", "--json"}} {
+		tr := testrun.New(context.Background(), t, nil).Hush()
+		require.NoError(t, tr.Exec(append(args, "--", `"a`, "--arg", `b"`)...))
+		require.Contains(t, tr.OutString(), `"a --arg b"`)
+	}
+}
+
 func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 	testCases := []struct {
 		name    string
@@ -309,6 +785,16 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 			want: []string{"--json", "true", ".actor"},
 		},
 		{
+			name: "arg as output file",
+			in:   []string{"-o", "--arg", "--arg", "name", "TOM", ".actor"},
+			want: []string{"-o", "--arg", "--arg", "name:TOM", ".actor"},
+		},
+		{
+			name: "double dash as flag value",
+			in:   []string{"--output", "--", "--arg", "name", "TOM", ".actor"},
+			want: []string{"--output", "--", "--arg", "name:TOM", ".actor"},
+		},
+		{
 			name: "single arg flag",
 			in:   []string{"--arg", "name", "TOM", ".actor"},
 			want: []string{"--arg", "name:TOM", ".actor"},
@@ -319,9 +805,9 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "invalid arg name (with colon)",
-			in:      []string{"--arg", "na:me", "TOM", ".actor"},
-			wantErr: true,
+			name: "joined name and value",
+			in:   []string{"--arg", "name:T:OM", ".actor"},
+			want: []string{"--arg", "name:T:OM", ".actor"},
 		},
 		{
 			name: "colon in value",
@@ -349,7 +835,6 @@ func TestCmdSLQ_PreprocessFlagArgVars(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			got, gotErr := cli.PreprocessFlagArgVars(tc.in)
 			if tc.wantErr {
-				t.Log(gotErr.Error())
 				require.Error(t, gotErr)
 				return
 			}
@@ -481,8 +966,17 @@ See: https://github.com/neilotoole/sq/issues/437`,
 			require.NoError(t, tr.Exec("src"))
 			require.Equal(t, sakila.CSVActor, tr.OutString())
 
-			// Test combination of --src and --src.schema
-			const qInfoSchemaActor = `.tables | .table_catalog, .table_schema, .table_name, .table_type | where(.table_name == "actor")` //nolint:lll
+			// Test combination of --src and --src.schema.
+			//
+			// The query filters on the default schema as well as the table
+			// name. Tests in other packages run concurrently against the same
+			// database, and some of them briefly create a table named "actor"
+			// in another schema, which an unscoped query would also return.
+			// See: https://github.com/neilotoole/sq/issues/1504
+			qInfoSchemaActor := fmt.Sprintf(
+				`.tables | .table_catalog, .table_schema, .table_name, .table_type | where(.table_name == "actor" && .table_schema == %q)`, //nolint:lll
+				tc.defaultSchema,
+			)
 			require.NoError(t, tr.Reset().Exec(
 				"--csv", "-H",
 				"--src", tc.handle,
@@ -518,6 +1012,27 @@ See: https://github.com/neilotoole/sq/issues/437`,
 
 				got = tr.BindCSV()
 				require.Equal(t, tc.altCatalog, got[0][0])
+
+				// With a catalog-only override, the connection's default
+				// schema lookup finds actor. See:
+				// https://github.com/neilotoole/sq/issues/1840
+				require.NoError(t, tr.Reset().Exec(
+					"--csv", "-H",
+					"--src.schema", tc.defaultCatalog+".",
+					`.actor | count`,
+				))
+				require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+
+				// The alternate catalog has no actor table, so the same
+				// query fails there rather than reading the source's own
+				// catalog.
+				err := tr.Reset().Exec(
+					"--csv", "-H",
+					"--src.schema", tc.altCatalog+".",
+					`.actor | count`,
+				)
+				require.Error(t, err)
+				require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
 			}
 
 			// Note that for SQL Server, the SLQ "schema()"
@@ -528,6 +1043,68 @@ See: https://github.com/neilotoole/sq/issues/437`,
 				"--src.schema", "information_schema",
 				"schema()"))
 			require.Equal(t, tc.expectSchemaFuncValue, tr.OutString())
+		})
+	}
+}
+
+// TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase checks that a catalog-only
+// override switches databases even when the source URL names one in its query.
+func TestCmdSLQ_FlagActiveSchema_PostgresQueryDatabase(t *testing.T) {
+	const fixtureEnv = "SQ_TEST_POSTGRES_CATALOG_OVERRIDE_LOCATION"
+	for _, param := range []string{"dbname", "database"} {
+		t.Run(param, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.Pg).Clone()
+			_, uri, ok := strings.Cut(src.Location, "://")
+			require.True(t, ok, "PostgreSQL Sakila fixture requires a connection URL")
+			// Skip userinfo before looking for a query delimiter. pgx
+			// accepts a literal ? in userinfo before the first @.
+			if i := strings.IndexAny(uri, "@/"); i >= 0 && uri[i] == '@' {
+				uri = uri[i+1:]
+			}
+			sep := "?"
+			if _, rawQuery, found := strings.Cut(uri, "?"); found {
+				sep = ""
+				if rawQuery != "" && !strings.HasSuffix(rawQuery, "&") {
+					sep = "&"
+				}
+			}
+			// pgx uses the last database setting. Escape literal hashes
+			// so the location redactor sees them as part of the value.
+			loc := strings.ReplaceAll(src.Location, "#", "%23") + sep + param + "=sakila"
+			t.Setenv(fixtureEnv, loc)
+			src.Location = "${env:" + fixtureEnv + "}"
+			src.SecretsResolved = false
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+
+			require.NoError(t, tr.Exec("--csv", "-H", ".actor | count"))
+			require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+			require.NoError(t, tr.Reset().Exec("--csv", "-H", "--src.schema", "postgres.", "catalog()"))
+			require.Equal(t, "postgres", tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "postgres.", "schema()"))
+			defaultSchema := tr.OutString()
+			err := tr.Reset().Exec("--src.schema", "postgres.", ".actor | count")
+			require.Error(t, err)
+			require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+			// A location can select a different schema directly or via
+			// startup options. A catalog-only override clears either one,
+			// even when the database stays the same.
+			path := "search_path=information_schema"
+			if param == "database" {
+				// Postgres unescapes the backslash before the equals sign.
+				path = "options=-c%20search_path%5C%3Dinformation_schema"
+			}
+			t.Setenv(fixtureEnv, loc+"&"+path)
+			require.NoError(t, tr.Reset().Exec("-H", "schema()"))
+			require.Equal(t, "information_schema", tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "sakila.", ".actor | count"))
+			require.Equal(t, strconv.Itoa(sakila.TblActorCount), tr.OutString())
+			require.NoError(t, tr.Reset().Exec("-H", "--src.schema", "postgres.", "schema()"))
+			require.Equal(t, defaultSchema, tr.OutString())
+			require.NoError(t, tr.Reset().Exec("sql", "--csv", "-H", "--src.schema", "sakila.public",
+				"SELECT current_schema(), (current_schemas(false))[2]"))
+			require.Equal(t, "public,information_schema", tr.OutString())
 		})
 	}
 }
@@ -647,6 +1224,70 @@ func TestCmdSLQ_RenderSQL_ArgSubstitution(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
 	require.Equal(t, "TOM", got.Args["name"])
 	require.Contains(t, got.SQL, "TOM")
+}
+
+func TestCmdSLQ_ArgLogging(t *testing.T) {
+	const (
+		canary = "slq_arg_log_canary"
+		value  = canary + " O'Brien"
+	)
+	for _, handle := range sakila.SQLEmbedded() {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			query := src.Handle + ".actor | .[0] | "
+			newRun := func(t *testing.T) (*testrun.TestRun, *bytes.Buffer) {
+				t.Helper()
+				var logs bytes.Buffer
+				ctx := lg.NewContext(t.Context(),
+					slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				return testrun.New(ctx, t, nil).Add(*src).Hush(), &logs
+			}
+
+			t.Run("execute", func(t *testing.T) {
+				tr, logs := newRun(t)
+				require.NoError(t, tr.Exec("--csv", "--no-header", "--arg", "label", value, query+"$label:label"))
+				require.Equal(t, [][]string{{value}}, tr.BindCSV())
+				require.Contains(t, logs.String(), `"msg":"Execute SQL query","src":{"handle":"`+src.Handle+`"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+
+			t.Run("failed_execution", func(t *testing.T) {
+				tr, logs := newRun(t)
+				err := tr.Exec("slq", "--arg", "label", value, query+"_sq_missing_function($label):label")
+				failure := "SQL query against " + src.Handle + " failed"
+				require.ErrorContains(t, err, failure)
+				require.NotContains(t, err.Error(), failure+": SELECT")
+				require.Contains(t, tr.ErrOut.String(), failure)
+				require.Contains(t, tr.ErrOut.String(), "sq_missing_function")
+				var found bool
+				for line := range bytes.Lines(logs.Bytes()) {
+					var record map[string]any
+					require.NoError(t, json.Unmarshal(line, &record))
+					if record["msg"] != "EXECUTION FAILED" {
+						continue
+					}
+					found = true
+					require.Equal(t, "slq", record["cmd"])
+					require.NotContains(t, record, "error")
+					require.NotContains(t, record, "stack")
+				}
+				require.True(t, found, "missing EXECUTION FAILED log record")
+				require.NotContains(t, logs.String(), canary)
+			})
+
+			t.Run("render_sql", func(t *testing.T) {
+				tr, logs := newRun(t)
+				require.NoError(t, tr.Exec("--render-sql", "--json", "--arg", "label", value, query+"$label:label"))
+				var got output.SQLPayload
+				require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &got))
+				require.Equal(t, value, got.Args["label"])
+				require.Contains(t, got.SQL, "'"+canary+" O''Brien'")
+				require.Contains(t, logs.String(), `"msg":"EXECUTE"`)
+				require.NotContains(t, logs.String(), canary)
+			})
+		})
+	}
 }
 
 // TestCmdSLQ_RenderSQL_CrossSource verifies that a cross-source SLQ
@@ -867,6 +1508,40 @@ func TestSLQ_DuckDB_DoesNotModifyMtime(t *testing.T) {
 		"DuckDB file mtime must not change after sq slq")
 }
 
+// TestCmdSLQ_FlagActiveSchema_ConfigCatalogIgnored verifies that a catalog in
+// the source's config doesn't make --src.schema fail on a driver without
+// catalogs (SQLite): SLQ ignores the catalog there, so the validation skips it.
+//
+// See: https://github.com/neilotoole/sq/issues/1777.
+func TestCmdSLQ_FlagActiveSchema_ConfigCatalogIgnored(t *testing.T) {
+	for _, catalog := range []string{"other", "default"} {
+		t.Run(catalog, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+			src.Handle = "@sl3_cat"
+			src.Catalog = catalog
+
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			err := tr.Exec("slq", "@sl3_cat.actor | .[0:2]", "--src.schema", "main", "--json")
+			require.NoError(t, err)
+			require.Contains(t, tr.Out.String(), "actor_id")
+		})
+	}
+
+	// The schema is still validated when the catalog check is skipped.
+	t.Run("missing_schema", func(t *testing.T) {
+		th := testh.New(t)
+		src := th.Source(sakila.SL3)
+		src.Handle = "@sl3_cat"
+		src.Catalog = "other"
+
+		tr := testrun.New(th.Context, t, nil).Add(*src)
+		err := tr.Exec("slq", "@sl3_cat.actor | .[0:2]", "--src.schema", "does_not_exist", "--json")
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "schema {does_not_exist} doesn't exist or not referenceable")
+	})
+}
+
 // TestSLQ_DuckDB_SrcSchema_DoesNotModifyMtime verifies that --src.schema's
 // catalog/schema validation (which pre-opens the source via Grips.Open)
 // happens under the read-only context, not the implicit RW. Without the
@@ -976,4 +1651,425 @@ func TestCmdSLQ_FormatDecimal(t *testing.T) {
 		require.Contains(t, out, ":20100}")
 		require.NotContains(t, out, `"20100"`)
 	})
+}
+
+// TestCmdSLQ_Insert_ClickHouseEscapedColumnNames verifies --insert into
+// ClickHouse columns whose names contain a backslash, backtick or parenthesis.
+// clickhouse-go reads the column names back out of the batch INSERT statement
+// without decoding escapes. A name like col\q, whose backslash ClickHouse
+// doesn't decode, can still be listed, so partial and reordered inserts work.
+// A name like col\name or a`b can't be listed: the driver omits the column
+// list when all of the table's columns are inserted in table order, and
+// otherwise returns an error. See #1487. The same goes for a name whose
+// parentheses clickhouse-go can't parse, such as col)q, while a name such as
+// count(x) can be listed. See #1501.
+func TestCmdSLQ_Insert_ClickHouseEscapedColumnNames(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	const actor1 = ".actor | where(.actor_id == 1) | "
+
+	testCases := []struct {
+		name string
+		// destCols are the destination table's column names, in order.
+		destCols []string
+		// extraDDL is appended to the destination table's column definitions.
+		extraDDL string
+		// query selects the columns to insert from the origin source.
+		query   string
+		wantErr string
+		// want is the destination's only row after the insert, in destCols
+		// order.
+		want []int64
+	}{
+		{
+			name:     "unknown_escape_full",
+			destCols: []string{`col\q`},
+			query:    actor1 + `.actor_id:"col\\q"`,
+			want:     []int64{1},
+		},
+		{
+			name:     "unknown_escape_partial",
+			destCols: []string{`col\q`, "plain"},
+			query:    actor1 + `.actor_id:"col\\q"`,
+			want:     []int64{1, 0},
+		},
+		{
+			name:     "unknown_escape_reordered",
+			destCols: []string{`col\q`, "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"col\\q"`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "known_escape_and_backtick_full",
+			destCols: []string{`col\name`, "a`b"},
+			query:    actor1 + ".actor_id:\"col\\\\name\", (.actor_id + 100):\"a`b\"",
+			want:     []int64{1, 101},
+		},
+		{
+			// EPHEMERAL and MATERIALIZED columns aren't part of an INSERT
+			// without a column list, so they don't count against "all of the
+			// table's columns".
+			name:     "known_escape_full_computed_cols",
+			destCols: []string{`col\name`, "plain"},
+			extraDDL: ", e Int64 EPHEMERAL, m Int64 MATERIALIZED plain * 2",
+			query:    actor1 + `.actor_id:"col\\name", (.actor_id + 100):plain`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "known_escape_partial",
+			destCols: []string{`col\name`, "plain"},
+			query:    actor1 + `.actor_id:"col\\name"`,
+			wantErr:  "can't be used in a partial or reordered column list",
+		},
+		{
+			name:     "parens_full",
+			destCols: []string{"col)q", "f((x))", "f (x)", "plain"},
+			query: actor1 + `.actor_id:"col)q", (.actor_id + 1):"f((x))", ` +
+				`(.actor_id + 2):"f (x)", (.actor_id + 100):plain`,
+			want: []int64{1, 2, 3, 101},
+		},
+		{
+			name:     "paren_partial",
+			destCols: []string{"col)q", "plain"},
+			query:    actor1 + `.actor_id:"col)q"`,
+			wantErr:  `column name "col)q" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "open_paren_partial",
+			destCols: []string{"col(q", "plain"},
+			query:    actor1 + `.actor_id:"col(q"`,
+			wantErr:  `column name "col(q" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "nested_parens_partial",
+			destCols: []string{"f((x))", "plain"},
+			query:    actor1 + `.actor_id:"f((x))"`,
+			wantErr:  `column name "f((x))" can't be used in a partial or reordered column list`,
+		},
+		{
+			name:     "space_paren_partial",
+			destCols: []string{"f (x)", "plain"},
+			query:    actor1 + `.actor_id:"f (x)"`,
+			wantErr:  `column name "f (x)" can't be used in a partial or reordered column list`,
+		},
+		{
+			// A "(" in one name can pair with a ")" in the next, so the two
+			// names can be listed, and plain gets its default.
+			name:     "parens_paired_across_names_partial",
+			destCols: []string{"open(", "close)", "plain"},
+			extraDDL: " DEFAULT 99",
+			query:    actor1 + `.actor_id:"open(", (.actor_id + 1):"close)"`,
+			want:     []int64{1, 2, 99},
+		},
+		{
+			// A name on the backslash path (see unknown_escape_full) has its
+			// parentheses counted like any other name's.
+			name:     "unknown_escape_balanced_parens_reordered",
+			destCols: []string{`f\q(x)`, "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"f\\q(x)"`,
+			want:     []int64{1, 101},
+		},
+		{
+			name:     "unknown_escape_paren_partial",
+			destCols: []string{`col\q)`, "plain"},
+			query:    actor1 + `.actor_id:"col\\q)"`,
+			wantErr:  `column name "col\\q)" can't be used in a partial or reordered column list`,
+		},
+		{
+			// clickhouse-go parses a name whose parentheses balance and nest
+			// at most one level, so it can still be listed.
+			name:     "balanced_parens_reordered",
+			destCols: []string{"count(x)", "plain"},
+			query:    actor1 + `(.actor_id + 100):plain, .actor_id:"count(x)"`,
+			want:     []int64{1, 101},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th, dest, drvr, _, _ := testh.NewWith(t, sakila.CH)
+			origin := th.Source(sakila.Duck)
+			enquote := drvr.Dialect().Enquote
+
+			tbl := stringz.UniqTableName(t.Name())
+			colDefs := make([]string, len(tc.destCols))
+			for i, col := range tc.destCols {
+				colDefs[i] = enquote(col) + " Int64"
+			}
+			_ = th.ExecSQL(dest, "CREATE TABLE "+enquote(tbl)+" ("+strings.Join(colDefs, ", ")+
+				tc.extraDDL+") ENGINE = MergeTree ORDER BY tuple()")
+			t.Cleanup(func() { th.DropTable(dest, tablefq.From(tbl)) })
+
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin, *dest)
+			err := tr.Exec("slq", "--insert="+dest.Handle+"."+tbl, origin.Handle+tc.query)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			sink, err := th.QuerySQL(dest, nil, "SELECT * FROM "+enquote(tbl))
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+			require.Len(t, sink.RecMeta, len(tc.destCols))
+			for i, want := range tc.want {
+				require.Equal(t, tc.destCols[i], sink.RecMeta[i].Name())
+				require.EqualValues(t, want, stringz.Val(sink.Recs[0][i]), tc.destCols[i])
+			}
+		})
+	}
+}
+
+// TestCmdSLQ_HandleThenPipe verifies that a bare handle followed directly
+// by '|', with no space, is read as a handle. See:
+// https://github.com/neilotoole/sq/issues/1560
+func TestCmdSLQ_HandleThenPipe(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	err := tr.Exec("slq", "--header=false", "--csv", src.Handle+"|.actor")
+	require.NoError(t, err)
+	require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+
+	tr = testrun.New(th.Context, t, nil).Add(*src).Hush()
+	err = tr.Exec("slq", "--render-sql", src.Handle+"|.actor")
+	require.NoError(t, err)
+	require.Contains(t, tr.OutString(), `FROM "actor"`)
+}
+
+// slqHandleTestModes are the query modes of the handle tests below: each
+// returns the args that precede the query, for src.
+var slqHandleTestModes = map[string]func(src *source.Source) []string{
+	"print":  func(*source.Source) []string { return []string{"slq"} },
+	"render": func(*source.Source) []string { return []string{"slq", "--render-sql"} },
+	"insert": func(src *source.Source) []string {
+		return []string{"slq", "--insert=" + src.Handle + "." + stringz.UniqSuffix("copy")}
+	},
+}
+
+// TestCmdSLQ_UnknownHandle verifies that an unknown handle is an error
+// wherever it appears in the query, in every query mode.
+func TestCmdSLQ_UnknownHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	queries := []string{
+		"@nope.actor",
+		"@nope | " + src.Handle + ".actor",
+		src.Handle + ".actor | @nope",
+		src.Handle + ".actor | join(@nope.film, .actor_id)",
+	}
+
+	for mode, argsFn := range slqHandleTestModes {
+		for _, q := range queries {
+			t.Run(mode+"/"+q, func(t *testing.T) {
+				tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+				err := tr.Exec(append(argsFn(src), q)...)
+				require.Error(t, err)
+				msg := err.Error()
+				require.Contains(t, msg, "unknown source @nope")
+				if mode == "render" {
+					require.Contains(t, msg, "render SQL: unknown source @nope")
+					return
+				}
+				require.NotContains(t, msg, "render SQL")
+				require.NotContains(t, msg, "failed:")
+			})
+		}
+	}
+}
+
+// TestCmdSLQ_UnknownHandle_ReportsFirst verifies that, of several unknown
+// handles, the first in the query is reported.
+func TestCmdSLQ_UnknownHandle_ReportsFirst(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	for mode, argsFn := range slqHandleTestModes {
+		t.Run(mode, func(t *testing.T) {
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			err := tr.Exec(append(argsFn(src), "@missing_first.actor | @missing_later")...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "@missing_first")
+			require.NotContains(t, err.Error(), "@missing_later")
+		})
+	}
+}
+
+// TestCmdSLQ_MalformedHandle verifies that a malformed handle at the start
+// of a query is a syntax error, not an unknown source.
+func TestCmdSLQ_MalformedHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	queries := []string{"@1abc.actor", "@@x.actor", "@ | .actor", "@my-db.actor"}
+	for _, mode := range []string{"print", "insert"} {
+		for _, q := range queries {
+			t.Run(mode+"/"+q, func(t *testing.T) {
+				tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+				err := tr.Exec(append(slqHandleTestModes[mode](src), q)...)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "syntax error")
+			})
+		}
+	}
+}
+
+// TestCmdSLQ_ActiveHandle verifies that @active in a query resolves to the
+// active source, and is an error when there is none.
+func TestCmdSLQ_ActiveHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	require.NoError(t, tr.Exec("slq", "--header=false", "--csv", "@active.actor"))
+	require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+
+	tr = testrun.New(th.Context, t, nil).Hush()
+	err := tr.Exec("slq", "@active.actor")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no active source")
+}
+
+// TestCmdSLQ_RepeatedHandle verifies that a handle mentioned more than once
+// in a query is fine.
+func TestCmdSLQ_RepeatedHandle(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	err := tr.Exec("slq", "--header=false", "--csv", src.Handle+" | "+src.Handle+".actor")
+	require.NoError(t, err)
+	require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+}
+
+// TestCmdSLQ_Stdin verifies that a query can name the @stdin source
+// explicitly, and that input with no query args is an error.
+func TestCmdSLQ_Stdin(t *testing.T) {
+	input := proj.Abs("drivers/sqlite3/testdata/sakila.db")
+
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	err := tr.Exec("--input", input, "--csv", "--header=false", "@stdin.actor")
+	require.NoError(t, err)
+	require.Equal(t, sakila.TblActorCount, len(tr.BindCSV()))
+
+	tr = testrun.New(context.Background(), t, nil).Hush()
+	err = tr.Exec("--input", input)
+	require.Error(t, err)
+	require.Equal(t, "no query", err.Error())
+}
+
+// TestCmdSLQ_Insert_BadQueryLeavesDestUntouched verifies that a failed
+// --insert doesn't create a missing SQLite destination file. A syntax error
+// or an unknown handle is caught by the query check before the query runs
+// (#1560). A query that fails when it runs fails before the destination is
+// opened, and --src.schema with the destination as the active source opens
+// it read-only, which doesn't create the file (#1599).
+func TestCmdSLQ_Insert_BadQueryLeavesDestUntouched(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+
+	testCases := []struct {
+		name string
+		// args returns the args that follow "slq --insert=@dest.out".
+		args    func(destHandle string) []string
+		wantErr string
+	}{
+		{
+			name:    "unknown_handle_first",
+			args:    func(string) []string { return []string{"@nope | " + src.Handle + ".actor"} },
+			wantErr: "unknown source @nope",
+		},
+		{
+			name: "unknown_handle_in_join",
+			args: func(string) []string {
+				return []string{src.Handle + ".actor | join(@nope.film, .actor_id)"}
+			},
+			wantErr: "unknown source @nope",
+		},
+		{
+			name:    "syntax_error",
+			args:    func(string) []string { return []string{"@1abc.actor"} },
+			wantErr: "syntax error",
+		},
+		{
+			name:    "runtime_error",
+			args:    func(string) []string { return []string{src.Handle + ".no_such_table"} },
+			wantErr: "no such table",
+		},
+		{
+			name: "src_schema_dest_active",
+			args: func(destHandle string) []string {
+				return []string{"--src", destHandle, "--src.schema", "main", "@nope.actor"}
+			},
+			wantErr: "database file does not exist",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(tu.TempDir(t), "dest.db")
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(path),
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
+			args := append([]string{"slq", "--insert=" + dest.Handle + ".out"}, tc.args(dest.Handle)...)
+			err := tr.Exec(args...)
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantErr)
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+// TestCmdSLQ_Insert_SelfMissingFile pins the behavior of a self-insert from
+// a SQLite source whose file doesn't exist. The source is the destination,
+// so it's opened read-write before the query runs, and that creates the
+// file. This is deliberate (#1599): a query that names no table can seed a
+// new database this way.
+func TestCmdSLQ_Insert_SelfMissingFile(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "new.db")
+	src := source.Source{
+		Handle:   "@new_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(path),
+	}
+
+	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
+	err := tr.Exec("slq", "--insert="+src.Handle+".out", src.Handle+" | 1+2")
+	require.NoError(t, err)
+	require.FileExists(t, path)
+
+	sink, err := th.QuerySQL(&src, nil, "SELECT * FROM out")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+}
+
+// TestCmdSLQ_Insert_Self verifies that inserting from a source into a table
+// of the same source still works with the pre-insert query check. DuckDB
+// rejects a read-only and a read-write connection to the same file, so the
+// DuckDB case also fails if the check opens the source read-only and leaves
+// that connection cached when the insert opens it read-write (#779).
+func TestCmdSLQ_Insert_Self(t *testing.T) {
+	for _, handle := range []string{sakila.SL3, sakila.Duck} {
+		t.Run(handle, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(handle)
+			destTbl := stringz.UniqSuffix("copy")
+
+			tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+			err := tr.Exec("slq", "--insert="+src.Handle+"."+destTbl, src.Handle+".actor | .[0:1]")
+			require.NoError(t, err)
+
+			sink, err := th.QuerySQL(src, nil, "select * from "+destTbl)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1)
+		})
+	}
 }

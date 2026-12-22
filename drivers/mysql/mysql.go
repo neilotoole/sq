@@ -148,6 +148,7 @@ func placeholders(numCols, numRows int) string {
 // Renderer implements driver.SQLDriver.
 func (d *driveri) Renderer() *render.Renderer {
 	r := render.NewDefaultRenderer()
+	r.QuoteString = quoteString
 	r.FunctionNames[ast.FuncNameSchema] = "DATABASE"
 	// avg() returns a portable float64 instead of MySQL's native DECIMAL
 	// (which sq surfaces as a decimal.Decimal). See issue #594. The cast is
@@ -174,6 +175,8 @@ func (d *driveri) Renderer() *render.Renderer {
 	// LIKE BINARY pattern below for the i* family or ilike, or
 	// case-insensitivity will break on case-sensitive collations.
 	r.FunctionOverrides[ast.FuncNameLike] = renderFuncLikeBinary
+	r.NoMergeHint = renderNoMergeHint
+	r.HavingAlias = true
 	return r
 }
 
@@ -598,7 +601,7 @@ func (d *driveri) getTableRecordMeta(ctx context.Context, db sqlz.DB, tblName st
 func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
 	lg.FromContext(ctx).Debug(lgm.OpenSrc, lga.Src, src)
 
-	db, err := d.doOpen(ctx, src)
+	db, tinyInt1Bool, err := d.doOpen(ctx, src)
 	if err != nil {
 		return nil, err
 	}
@@ -616,20 +619,33 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, err
 	}
 
-	g := &grip{log: d.log, db: db, src: src, drvr: d}
+	g := &grip{log: d.log, db: db, src: src, drvr: d, tinyInt1Bool: tinyInt1Bool}
 	g.primeServerVersion(srv)
 	return g, nil
 }
 
-func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
+// doOpen returns a sql.DB for src. It also reports whether the DB reads a
+// signed TINYINT(1) column as bool, as OptTinyint1As, set in the options in
+// ctx (the global config) or in src.Options (the source config and command
+// flags), or the location's tinyInt1IsBool parameter decides. See
+// tinyInt1Bool.
+func (d *driveri) doOpen(ctx context.Context, src *source.Source) (db *sql.DB, tinyInt1IsBool bool, err error) {
 	dsn, err := dsnFromLocation(src, true)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	cfg, err := mysql.ParseDSN(dsn)
 	if err != nil {
-		return nil, errw(err)
+		return nil, false, errw(err)
+	}
+
+	tinyInt1IsBool, err = tinyInt1Bool(src.Location, options.Merge(options.FromContext(ctx), src.Options))
+	if err != nil {
+		return nil, false, err
+	}
+	if err = cfg.Apply(mysql.TinyInt1IsBool(tinyInt1IsBool)); err != nil {
+		return nil, false, errw(err)
 	}
 
 	cfg.Timeout = driver.OptConnOpenTimeout.Get(src.Options)
@@ -648,12 +664,12 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 
 	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
-		return nil, errw(err)
+		return nil, false, errw(err)
 	}
 
-	db := sql.OpenDB(connector)
+	db = sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
-	return db, nil
+	return db, tinyInt1IsBool, nil
 }
 
 // ValidateSource implements driver.Driver.
@@ -666,7 +682,7 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 
 // Ping implements driver.Driver.
 func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessMode) error {
-	db, err := d.doOpen(ctx, src)
+	db, _, err := d.doOpen(ctx, src)
 	if err != nil {
 		return err
 	}
@@ -682,7 +698,7 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 	err error,
 ) {
 	// https://dev.mysql.com/doc/refman/8.0/en/truncate-table.html
-	db, err := d.doOpen(ctx, src)
+	db, _, err := d.doOpen(ctx, src)
 	if err != nil {
 		return 0, errw(err)
 	}
@@ -740,7 +756,8 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 
 	myCfg, err := mysql.ParseDSN(driverDSN) // verify
 	if err != nil {
-		return "", errz.Wrapf(errw(err), "invalid source location: %s", driverDSN)
+		// The driver DSN, like the location, holds the password.
+		return "", errz.Wrapf(errw(err), "invalid source location %s", src.RedactedLocation())
 	}
 
 	myCfg.ParseTime = parseTime
@@ -749,10 +766,29 @@ func dsnFromLocation(src *source.Source, parseTime bool) (string, error) {
 	return driverDSN, nil
 }
 
-// doRetry executes fn with retry on isErrTooManyConnections.
+// doRetry executes fn, and retries it while it returns a retryable error
+// (see isRetryable), for up to tuning.OptMaxRetryInterval from ctx's
+// options. If fn still returns a retryable error when the budget runs out,
+// doRetry returns it as a *retriedError, which a doRetry around this one
+// doesn't retry, so that nested retries don't compound. If fn fails and ctx
+// is done, fn's error is returned if it wraps ctx's cause, and otherwise the
+// cause (see causeErr).
 func doRetry(ctx context.Context, fn func() error) error {
 	maxRetryInterval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
-	return retry.Do(ctx, maxRetryInterval, fn, isErrTooManyConnections)
+	err := retry.Do(ctx, maxRetryInterval, fn, isRetryable)
+	if err == nil {
+		return nil
+	}
+	// ctx may be done during an attempt, whose error, such as a generic
+	// context.Canceled, or a retryable error once the budget is spent,
+	// retry.Do returns.
+	if cause := context.Cause(ctx); cause != nil {
+		return causeErr(err, cause)
+	}
+	if isRetryable(err) {
+		return &retriedError{error: err}
+	}
+	return err
 }
 
 // tblfmt formats a table name for use in a query. The arg can be a string,

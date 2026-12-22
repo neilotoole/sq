@@ -48,12 +48,27 @@ CREATE TABLE coltypes (
   col_decimal_9_2 Decimal(9, 2),
   col_decimal_9_2_n Nullable(Decimal(9, 2)),
   col_decimal_9_2_d Decimal(9, 2) DEFAULT '9999999.99',
+  col_decimal32 Decimal32(0),
+  col_decimal32_n Nullable(Decimal32(0)),
+  col_decimal32_d Decimal32(0) DEFAULT '7',
+  col_decimal64 Decimal64(4),
+  col_decimal64_n Nullable(Decimal64(4)),
+  col_decimal64_d Decimal64(4) DEFAULT '7',
+  col_decimal128 Decimal128(0),
+  col_decimal128_n Nullable(Decimal128(0)),
+  col_decimal128_d Decimal128(0) DEFAULT '7',
+  col_decimal256 Decimal256(10),
+  col_decimal256_n Nullable(Decimal256(10)),
+  col_decimal256_d Decimal256(10) DEFAULT '7',
   col_bool Bool,
   col_bool_n Nullable(Bool),
   col_bool_d Bool DEFAULT TRUE,
   col_string String,
   col_string_n Nullable(String),
   col_string_d String DEFAULT 'seven',
+  col_default_escaped_d String DEFAULT 'a\'b\\c',
+  col_default_empty_d String DEFAULT '',
+  col_default_null_d Nullable(String) DEFAULT NULL,
   col_fixed_string_16 FixedString(16),
   col_fixed_string_16_n Nullable(FixedString(16)),
   col_fixed_string_16_d FixedString(16) DEFAULT '0123456789abcdef',
@@ -81,6 +96,9 @@ CREATE TABLE coltypes (
   col_datetime64_3 DateTime64(3),
   col_datetime64_3_n Nullable(DateTime64(3)),
   col_datetime64_3_d DateTime64(3) DEFAULT '2017-07-07 07:07:07.123',
+  col_datetime64_utc_0 DateTime64(0, 'UTC'),
+  col_datetime64_utc_0_n Nullable(DateTime64(0, 'UTC')),
+  col_datetime64_utc_0_d DateTime64(0, 'UTC') DEFAULT '2017-07-07 07:07:07',
   col_ipv4 IPv4,
   col_ipv4_n Nullable(IPv4),
   col_ipv4_d IPv4 DEFAULT '192.168.0.1',
@@ -97,6 +115,7 @@ CREATE TABLE coltypes (
   col_expr_now64_3_d DateTime64(3) DEFAULT now64(3),
   col_expr_today_d Date DEFAULT today(),
   col_expr_generate_uuid_v4_d UUID DEFAULT generateUUIDv4(),
+  col_expr_generate_uuid_v7_d UUID DEFAULT generateUUIDv7(),
   col_expr_rand_d UInt32 DEFAULT rand(),
   col_expr_current_user_d String DEFAULT currentUser(),
   col_expr_seven_d Int32 DEFAULT 1 + 6,
@@ -132,6 +151,14 @@ INSERT INTO coltypes (
   col_float64_n,
   col_decimal_9_2,
   col_decimal_9_2_n,
+  col_decimal32,
+  col_decimal32_n,
+  col_decimal64,
+  col_decimal64_n,
+  col_decimal128,
+  col_decimal128_n,
+  col_decimal256,
+  col_decimal256_n,
   col_bool,
   col_bool_n,
   col_string,
@@ -154,6 +181,8 @@ INSERT INTO coltypes (
   col_datetime_utc_n,
   col_datetime64_3,
   col_datetime64_3_n,
+  col_datetime64_utc_0,
+  col_datetime64_utc_0_n,
   col_ipv4,
   col_ipv4_n,
   col_ipv6,
@@ -212,6 +241,22 @@ INSERT INTO coltypes (
   '0',
   -- col_decimal_9_2_n
   '0',
+  -- col_decimal32
+  '0',
+  -- col_decimal32_n
+  '0',
+  -- col_decimal64
+  '0',
+  -- col_decimal64_n
+  '0',
+  -- col_decimal128
+  '0',
+  -- col_decimal128_n
+  '0',
+  -- col_decimal256
+  '0',
+  -- col_decimal256_n
+  '0',
   -- col_bool
   FALSE,
   -- col_bool_n
@@ -256,6 +301,10 @@ INSERT INTO coltypes (
   '1989-11-09 00:00:00',
   -- col_datetime64_3_n
   '1989-11-09 00:00:00',
+  -- col_datetime64_utc_0
+  '1989-11-09 00:00:00',
+  -- col_datetime64_utc_0_n
+  '1989-11-09 00:00:00',
   -- col_ipv4
   '0.0.0.0',
   -- col_ipv4_n
@@ -298,6 +347,14 @@ INSERT INTO coltypes (
   col_float64_n,
   col_decimal_9_2,
   col_decimal_9_2_n,
+  col_decimal32,
+  col_decimal32_n,
+  col_decimal64,
+  col_decimal64_n,
+  col_decimal128,
+  col_decimal128_n,
+  col_decimal256,
+  col_decimal256_n,
   col_bool,
   col_bool_n,
   col_string,
@@ -320,6 +377,8 @@ INSERT INTO coltypes (
   col_datetime_utc_n,
   col_datetime64_3,
   col_datetime64_3_n,
+  col_datetime64_utc_0,
+  col_datetime64_utc_0_n,
   col_ipv4,
   col_ipv4_n,
   col_ipv6,
@@ -378,6 +437,22 @@ INSERT INTO coltypes (
   '9999999.99',
   -- col_decimal_9_2_n
   '9999999.99',
+  -- col_decimal32
+  '7',
+  -- col_decimal32_n
+  '7',
+  -- col_decimal64
+  '7',
+  -- col_decimal64_n
+  '7',
+  -- col_decimal128
+  '7',
+  -- col_decimal128_n
+  '7',
+  -- col_decimal256
+  '7',
+  -- col_decimal256_n
+  '7',
   -- col_bool
   TRUE,
   -- col_bool_n
@@ -422,6 +497,10 @@ INSERT INTO coltypes (
   '2017-07-07 07:07:07.123',
   -- col_datetime64_3_n
   '2017-07-07 07:07:07.123',
+  -- col_datetime64_utc_0
+  '2017-07-07 07:07:07',
+  -- col_datetime64_utc_0_n
+  '2017-07-07 07:07:07',
   -- col_ipv4
   '192.168.0.1',
   -- col_ipv4_n
@@ -464,6 +543,14 @@ INSERT INTO coltypes (
   col_float64_n,
   col_decimal_9_2,
   col_decimal_9_2_n,
+  col_decimal32,
+  col_decimal32_n,
+  col_decimal64,
+  col_decimal64_n,
+  col_decimal128,
+  col_decimal128_n,
+  col_decimal256,
+  col_decimal256_n,
   col_bool,
   col_bool_n,
   col_string,
@@ -486,6 +573,8 @@ INSERT INTO coltypes (
   col_datetime_utc_n,
   col_datetime64_3,
   col_datetime64_3_n,
+  col_datetime64_utc_0,
+  col_datetime64_utc_0_n,
   col_ipv4,
   col_ipv4_n,
   col_ipv6,
@@ -544,6 +633,22 @@ INSERT INTO coltypes (
   '9999999.99',
   -- col_decimal_9_2_n
   NULL,
+  -- col_decimal32
+  '7',
+  -- col_decimal32_n
+  NULL,
+  -- col_decimal64
+  '7',
+  -- col_decimal64_n
+  NULL,
+  -- col_decimal128
+  '7',
+  -- col_decimal128_n
+  NULL,
+  -- col_decimal256
+  '7',
+  -- col_decimal256_n
+  NULL,
   -- col_bool
   TRUE,
   -- col_bool_n
@@ -587,6 +692,10 @@ INSERT INTO coltypes (
   -- col_datetime64_3
   '2017-07-07 07:07:07.123',
   -- col_datetime64_3_n
+  NULL,
+  -- col_datetime64_utc_0
+  '2017-07-07 07:07:07',
+  -- col_datetime64_utc_0_n
   NULL,
   -- col_ipv4
   '192.168.0.1',

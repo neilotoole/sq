@@ -72,7 +72,7 @@ func errw(err error) error {
 	case err == nil:
 		return nil
 	case hasErrCode(err, errCodeBadObject):
-		return driver.NewNotExistError(err)
+		return driver.NewNotExistError(err, "")
 	default:
 		if mssqlErr, ok := errors.AsType[mssql.Error](err); ok {
 			return errz.Wrapf(err, "ERROR %d", mssqlErr.Number)

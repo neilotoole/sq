@@ -1,0 +1,371 @@
+#!/usr/bin/env bash
+# Runs a local install.sh in a container, for one test case, and checks the
+# result. The test-install-sh workflow runs every case on PRs that change
+# install.sh; see docs/CI.md.
+#
+# Usage:
+#   scripts/test-install-sh.sh --list            # print the case names
+#   scripts/test-install-sh.sh CASE [INSTALL_SH] # run one case
+#
+# INSTALL_SH defaults to the install.sh in the repo root. Docker is required.
+# install.sh runs as it does for users, with /bin/sh -c "$(...)".
+#
+# The cases install from the real package repos (fury.io, the AUR, the
+# distros), so they test install.sh against the current state of those repos.
+# Where we publish the repo (apt, yum, the AUR) or the package (apk), sq must
+# report the latest release's version. Right after a release, until the repos
+# have it, those cases fail. The Void, Nix and Homebrew cases only check that
+# sq runs: those packages are updated by others, some time after a release.
+#
+# The Arch images are amd64 only. On an arm64 machine, Docker runs them under
+# emulation, which sq doesn't support, so run those cases on amd64.
+#
+# Docker uses a cached image if there is one, so a local run can test an old
+# ":latest". CI always pulls. Run "docker pull IMAGE" first for a current run.
+
+# The scenarios are single-quoted: they expand in the container, not here.
+# shellcheck disable=SC2016
+
+set -euo pipefail
+
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+
+cases=(
+  apt-ubuntu
+  apt-ubuntu-22.04
+  apt-debian
+  apt-older-sq
+  apt-newer-sq
+  apt-other-sq
+  apt-other-sq-unpacked
+  apt-repo-down
+  yum-fedora
+  yum-rocky-9
+  yum-rocky-8
+  yum-amazonlinux
+  yum-other-sq
+  yum-repo-down
+  yum-wrong-key
+  apk-alpine
+  pacman-arch
+  yay-arch
+  xbps-void
+  nix
+  brew-linux
+)
+
+if [ "${1:-}" = "--list" ]; then
+  printf '%s\n' "${cases[@]}"
+  exit 0
+fi
+
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  echo "usage: $0 --list | CASE [INSTALL_SH]" >&2
+  exit 2
+fi
+
+test_case=$1
+install_sh=${2:-$repo_root/install.sh}
+install_sh=$(cd "$(dirname "$install_sh")" && pwd)/$(basename "$install_sh")
+[ -r "$install_sh" ] || {
+  echo "not readable: $install_sh" >&2
+  exit 2
+}
+
+# Shell functions for the scenarios, which run in the container's /bin/sh
+# (busybox on Alpine). SQ_WANT is the version sq must report: a tag such as
+# v0.56.0, or "any".
+helpers='
+set -eu
+fail() { echo "FAIL: $*" >&2; exit 1; }
+ok() { echo "OK: $*"; }
+
+# Run install.sh as a user would, with /bin/sh -c "$(curl ...)".
+run_install() { /bin/sh -c "$(cat /install.sh)" < /dev/null; }
+
+check_sq() {
+  out=$(sq version) || fail "sq version: exit $?"
+  case "$SQ_WANT:$out" in
+    "any:sq v"*) ;;
+    "$SQ_WANT:sq $SQ_WANT" | "$SQ_WANT:sq $SQ_WANT "*) ;;
+    *) fail "want sq $SQ_WANT, got: $out" ;;
+  esac
+  ok "$out"
+}
+
+# Install, check, then run install.sh again: a rerun must succeed and leave
+# the same sq. The first run'"'"'s output is kept in /tmp/install.log.
+install_twice() {
+  echo "--- install"
+  run_install > /tmp/install.log 2>&1 && st=0 || st=$?
+  cat /tmp/install.log
+  [ "$st" -eq 0 ] || fail "install.sh: exit $st"
+  check_sq
+  echo "--- rerun"
+  run_install || fail "install.sh rerun: exit $?"
+  check_sq
+}
+
+# install_must_fail PATTERN: install.sh must fail, with output matching the
+# extended regex PATTERN, so that it fails for the reason the case is about.
+install_must_fail() {
+  echo "--- install (must fail)"
+  run_install > /tmp/install.log 2>&1 && st=0 || st=$?
+  cat /tmp/install.log
+  [ "$st" -ne 0 ] || fail "install.sh succeeded"
+  grep -Eq "$1" /tmp/install.log || fail "install.sh failed, but its output doesn'"'"'t match: $1"
+  ok "install.sh failed: $(grep -Eo "$1" /tmp/install.log | head -n 1)"
+}
+'
+
+# The Arch cases: install.sh refuses to run as root, and makepkg needs sudo.
+arch_user='
+pacman -Syu --noconfirm --needed sudo base-devel > /dev/null
+useradd -m moi
+echo "moi ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/moi
+run_install() { sudo -u moi /bin/sh -c "$(cat /install.sh)" < /dev/null; }
+'
+
+# The apt cases that install a release .deb first.
+deb_helpers='
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq && apt-get install -y -qq curl > /dev/null
+# get_deb TAG FILE: download the release .deb for TAG.
+get_deb() {
+  curl -fsSL -o "$2" "https://github.com/neilotoole/sq/releases/download/$1/sq_${1#v}_linux_$(dpkg --print-architecture).deb"
+}
+'
+
+docker_args=()
+sq_want=any
+
+# A different "sq" is a Sequoia package (an OpenPGP tool): Debian and Ubuntu
+# call it sq, Fedora sequoia-sq. Each scenario sets image and script.
+case "$test_case" in
+  apt-ubuntu | apt-ubuntu-22.04 | apt-debian)
+    case "$test_case" in
+      apt-ubuntu) image=ubuntu:latest ;;
+      apt-ubuntu-22.04) image=ubuntu:22.04 ;;
+      apt-debian) image=debian:stable ;;
+    esac
+    sq_want=latest
+    script='
+install_twice
+[ "$(dpkg-query -W -f="\${Homepage}" sq)" = "https://sq.io" ] || fail "sq package is not ours"
+ok "installed from apt.fury.io"
+'
+    ;;
+  apt-older-sq)
+    # An older release's .deb, installed by hand: install.sh must upgrade it.
+    image=debian:stable
+    sq_want=latest
+    script="$deb_helpers"'
+get_deb v0.55.0 /tmp/sq.deb
+apt-get install -y -qq /tmp/sq.deb > /dev/null
+ok "installed sq $(dpkg-query -W -f="\${Version}" sq)"
+install_twice
+apt-get upgrade -y -qq > /dev/null
+check_sq
+ok "apt-get upgrade kept sq"
+'
+    ;;
+  apt-newer-sq)
+    # Our .deb with a version newer than our repo's, as when a release .deb is
+    # installed before the repo has it. install.sh must keep it, and a later
+    # apt-get upgrade must not replace it with Sequoia. That needs Sequoia's
+    # version to be higher than ours too (1.3.1 on Debian 13), else apt has
+    # nothing to upgrade to and the case tests nothing, so check that first.
+    # The relabeled version, e.g. 0.56.0+test1, is just above the release.
+    image=debian:stable
+    sq_want=latest
+    script="$deb_helpers"'
+ver="${SQ_WANT#v}+test1"
+seq_ver=$(apt-cache policy sq | awk "/Candidate:/ { print \$2 }")
+dpkg --compare-versions "$seq_ver" gt "$ver" || fail "Sequoia ($seq_ver) is not newer than $ver"
+get_deb "$SQ_WANT" /tmp/sq.deb
+dpkg-deb -R /tmp/sq.deb /tmp/deb
+sed -i "s/^Version: .*/Version: $ver/" /tmp/deb/DEBIAN/control
+dpkg-deb -b /tmp/deb /tmp/sq-relabeled.deb > /dev/null
+apt-get install -y -qq /tmp/sq-relabeled.deb > /dev/null
+ok "installed sq $ver; Sequoia is $seq_ver"
+install_twice
+apt-get upgrade -y -qq > /dev/null
+got=$(dpkg-query -W -f="\${Version} \${Homepage}" sq)
+[ "$got" = "$ver https://sq.io" ] || fail "after apt-get upgrade, sq is: $got"
+ok "apt-get upgrade kept sq $got"
+'
+    ;;
+  apt-other-sq | apt-other-sq-unpacked)
+    # Sequoia installed, or only unpacked (as after an interrupted install):
+    # install.sh must stop before it changes any apt config.
+    image=debian:stable
+    if [ "$test_case" = apt-other-sq ]; then
+      setup='apt-get install -y -qq sq > /dev/null'
+    else
+      setup='(cd /tmp && apt-get download -qq sq && dpkg --unpack sq_*.deb > /dev/null)'
+    fi
+    script='
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+'"$setup"'
+before=$(dpkg-query -W -f="\${db:Status-Status} \${Version} \${Homepage}" sq)
+ok "Sequoia: $before"
+install_must_fail "A different sq package is installed"
+[ "$(dpkg-query -W -f="\${db:Status-Status} \${Version} \${Homepage}" sq)" = "$before" ] || fail "Sequoia changed"
+for f in /etc/apt/sources.list.d/sq.list /etc/apt/preferences.d/sq /usr/share/keyrings/sq.gpg; do
+  [ ! -e "$f" ] || fail "$f was written"
+done
+ok "Sequoia kept, apt config unchanged"
+'
+    ;;
+  apt-repo-down)
+    # The key download works, but apt can'"'"'t reach our repo: apt update then
+    # only warns, and Debian'"'"'s own sq (Sequoia) is still installable. An apt
+    # proxy on a closed port blocks apt.fury.io for apt alone; curl ignores it.
+    image=debian:stable
+    script='
+echo "Acquire::https::Proxy::apt.fury.io \"http://127.0.0.1:9\";" > /etc/apt/apt.conf.d/99-block-fury
+install_must_fail "The sq package isn.t available from https://apt.fury.io/neilotoole"
+[ -s /usr/share/keyrings/sq.gpg ] || fail "the key download didn'"'"'t work, so the case tests nothing"
+if [ "$(dpkg-query -W -f="\${db:Status-Status}" sq 2> /dev/null || true)" = installed ]; then
+  fail "an sq package was installed: $(dpkg-query -W -f="\${Version} \${Homepage}" sq)"
+fi
+ok "no sq package installed"
+'
+    ;;
+  yum-fedora | yum-rocky-9 | yum-rocky-8 | yum-amazonlinux)
+    case "$test_case" in
+      yum-fedora) image=fedora:latest ;;
+      yum-rocky-9) image=rockylinux/rockylinux:9 ;;
+      yum-rocky-8) image=rockylinux/rockylinux:8 ;;
+      yum-amazonlinux) image=amazonlinux:2023 ;;
+    esac
+    sq_want=latest
+    # The packages aren't signed (gpgcheck=0), so yum imports our key only to
+    # check the repo metadata's signature (repo_gpgcheck=1). The import shows
+    # that check ran. Match the key's URL, not its ID, which can change.
+    script='
+install_twice
+grep -Eq "From +: https://yum\.fury\.io/neilotoole/gpg\.key" /tmp/install.log || fail "yum didn'"'"'t import our key: repo metadata not verified"
+ok "repo metadata verified with the key from yum.fury.io"
+if rpm -q sequoia-sq > /dev/null; then fail "sequoia-sq was installed"; fi
+ok "$(rpm -q sq) installed"
+'
+    ;;
+  yum-other-sq)
+    image=fedora:latest
+    script='
+dnf install -y -q sequoia-sq > /dev/null
+before=$(rpm -q sequoia-sq)
+install_must_fail "conflicts with file from package sequoia-sq"
+[ "$(rpm -q sequoia-sq)" = "$before" ] || fail "sequoia-sq changed"
+ok "$before kept"
+'
+    ;;
+  yum-repo-down)
+    image=fedora:latest
+    docker_args=(--add-host yum.fury.io:127.0.0.1)
+    script='
+install_must_fail "No match for argument: sq"
+for p in sq sequoia-sq; do
+  if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
+done
+ok "no sq package installed"
+'
+    ;;
+  yum-wrong-key)
+    # Our repo's metadata, checked against the wrong key: yum must reject it,
+    # and not fall back to Fedora's sequoia-sq. install.sh is run with its
+    # gpgkey changed to a throwaway key; nothing else changes.
+    image=fedora:latest
+    script='
+export GNUPGHOME=/tmp/gnupg
+mkdir -m 700 "$GNUPGHOME"
+gpg -q --batch --pinentry-mode loopback --passphrase "" --quick-gen-key "wrong key <wrong@example.com>" default default never
+gpg -q --armor --export > /tmp/wrong.key
+sed "s|^gpgkey=https://yum.fury.io/neilotoole/gpg.key\$|gpgkey=file:///tmp/wrong.key|" /install.sh > /tmp/install-wrong-key.sh
+grep -q "^gpgkey=file:///tmp/wrong.key\$" /tmp/install-wrong-key.sh || fail "can'"'"'t find the gpgkey line in install.sh"
+run_install() { /bin/sh -c "$(cat /tmp/install-wrong-key.sh)" < /dev/null; }
+install_must_fail "repomd.xml GPG signature verification error"
+for p in sq sequoia-sq; do
+  if rpm -q "$p" > /dev/null; then fail "$p was installed"; fi
+done
+ok "no sq package installed"
+'
+    ;;
+  apk-alpine)
+    image=alpine:latest
+    sq_want=latest
+    script='install_twice'
+    ;;
+  pacman-arch)
+    image=archlinux:latest
+    sq_want=latest
+    script="$arch_user"'
+install_twice
+'
+    ;;
+  yay-arch)
+    image=archlinux:latest
+    sq_want=latest
+    script="$arch_user"'
+cd /tmp
+curl -fsSLO https://aur.archlinux.org/cgit/aur.git/snapshot/yay-bin.tar.gz
+tar -xf yay-bin.tar.gz
+chown -R moi yay-bin
+(cd yay-bin && sudo -u moi makepkg -si --noconfirm > /dev/null)
+install_twice
+'
+    ;;
+  xbps-void)
+    image=ghcr.io/void-linux/void-glibc:latest
+    script='install_twice'
+    ;;
+  nix)
+    # A classic Nix install, with a nixpkgs channel and a nix-env profile, so
+    # install.sh takes the nix-env path.
+    image=nixos/nix:latest
+    script='install_twice'
+    ;;
+  brew-linux)
+    # Homebrew on Linux, the path for a distro install.sh has no package
+    # manager for (openSUSE's zypper, for one). The image is Ubuntu, so hide
+    # /etc/debian_version, or install.sh takes the apt path. Brew refuses to
+    # run as root, so install.sh runs as the image's linuxbrew user. The
+    # formula is bumped by Homebrew's maintainers, so any version.
+    image=homebrew/brew:latest
+    docker_args=(--user root)
+    script='
+mv /etc/debian_version /etc/debian_version.hidden
+run_install() { sudo -u linuxbrew env PATH="$PATH" HOME=/home/linuxbrew /bin/sh -c "$(cat /install.sh)" < /dev/null; }
+install_twice
+grep -q "Using brew to install sq" /tmp/install.log || fail "install.sh didn'"'"'t take the brew path"
+ok "installed with brew"
+'
+    ;;
+  *)
+    echo "unknown case: $test_case (see --list)" >&2
+    exit 2
+    ;;
+esac
+
+if [ "$sq_want" = latest ]; then
+  # The tag that releases/latest redirects to. This needs no API token, so it
+  # isn't rate limited.
+  url=$(curl -fsSI -o /dev/null -w '%{redirect_url}' https://github.com/neilotoole/sq/releases/latest)
+  sq_want=${url##*/}
+  case "$sq_want" in
+    v[0-9]*) ;;
+    *)
+      echo "can't find the latest release: $url" >&2
+      exit 1
+      ;;
+  esac
+fi
+
+echo "=== $test_case: $image, want sq $sq_want"
+docker run --rm ${docker_args[@]+"${docker_args[@]}"} \
+  -v "$install_sh:/install.sh:ro" \
+  -e SQ_WANT="$sq_want" \
+  "$image" /bin/sh -c "$helpers$script"
+echo "=== $test_case: PASS"

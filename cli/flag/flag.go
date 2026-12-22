@@ -43,6 +43,9 @@ const (
 
 	Help = "help"
 
+	SkillAgent  = "agent"
+	SkillGlobal = "global"
+
 	Insert      = "insert"
 	InsertUsage = "Insert query results into @HANDLE.TABLE; if not existing, TABLE will be created"
 
@@ -58,9 +61,13 @@ const (
 	NoRedact      = "no-redact"
 	NoRedactUsage = "Don't redact passwords in output (deprecated, use --reveal)"
 
-	JSON       = "json"
-	JSONShort  = "j"
-	JSONUsage  = "Output JSON"
+	JSON      = "json"
+	JSONShort = "j"
+	JSONUsage = "Output JSON"
+
+	JSONSchema      = "jsonschema"
+	JSONSchemaUsage = "Print the JSON Schema to stdout without running the command"
+
 	JSONA      = "jsona"
 	JSONAShort = "A"
 	JSONAUsage = "Output LF-delimited JSON arrays"
@@ -170,6 +177,9 @@ const (
 
 	Config      = "config"
 	ConfigUsage = "Load config from here"
+
+	ThemeMode      = "mode"
+	ThemeModeUsage = "Show the theme's dark or light mode colors"
 
 	ConfigDelete      = "delete"
 	ConfigDeleteShort = "D"

@@ -8,6 +8,7 @@ import (
 	"context"
 	stdj "encoding/json"
 	"io"
+	"math"
 	"sort"
 	"strings"
 
@@ -16,7 +17,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -34,7 +34,11 @@ type ingestJob struct {
 	fromSrc  *source.Source
 	newRdrFn files.NewReaderFunc
 
-	stmtCache map[string]*driver.StmtExecer
+	// stmtCache holds the prepared insert statements, keyed by table name
+	// and then by insertion.stmtHash. A statement carries the column kinds
+	// of its table at the time it was prepared, so the statements for a
+	// table are dropped when the table's schema changes.
+	stmtCache map[string]map[string]*driver.StmtExecer
 
 	// sampleSize is the maximum number of values to
 	// sample to determine the kind of an element.
@@ -51,9 +55,21 @@ type ingestJob struct {
 // Close closes the ingestJob. In particular, it closes any cached statements.
 func (jb *ingestJob) Close() error {
 	var err error
-	for _, stmt := range jb.stmtCache {
+	for tbl := range jb.stmtCache {
+		err = errz.Append(err, jb.dropCachedStmts(tbl))
+	}
+	return err
+}
+
+// dropCachedStmts closes and removes the cached insert statements for tbl.
+// It must be called before the schema of tbl changes, because a cached
+// statement munges values for the column kinds it was prepared with.
+func (jb *ingestJob) dropCachedStmts(tbl string) error {
+	var err error
+	for _, stmt := range jb.stmtCache[tbl] {
 		err = errz.Append(err, stmt.Close())
 	}
+	delete(jb.stmtCache, tbl)
 	return err
 }
 
@@ -75,14 +91,18 @@ func (jb *ingestJob) execInsertions(ctx context.Context, drvr driver.SQLDriver,
 	)
 
 	for _, insert := range insertions {
-		if execer, ok = jb.stmtCache[insert.stmtHash]; !ok {
+		if execer, ok = jb.stmtCache[insert.tbl][insert.stmtHash]; !ok {
 			if execer, err = drvr.PrepareInsertStmt(ctx, db, insert.tbl, insert.cols, 1); err != nil {
 				return err
 			}
 
 			// Note that we don't close the execer here, because we cache it.
-			// It will be closed via ingestJob.Close.
-			jb.stmtCache[insert.stmtHash] = execer
+			// It will be closed via ingestJob.Close, or via
+			// ingestJob.dropCachedStmts if the table's schema changes.
+			if jb.stmtCache[insert.tbl] == nil {
+				jb.stmtCache[insert.tbl] = map[string]*driver.StmtExecer{}
+			}
+			jb.stmtCache[insert.tbl][insert.stmtHash] = execer
 		}
 
 		if err = execer.Munge(insert.vals); err != nil {
@@ -104,26 +124,6 @@ var (
 	_ ingestFunc = ingestJSONA
 	_ ingestFunc = ingestJSONL
 )
-
-// getRecMeta returns record.Meta to use with RecordWriter.Open.
-func getRecMeta(ctx context.Context, grip driver.Grip, tblDef *schema.Table) (record.Meta, error) {
-	db, err := grip.DB(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	colTypes, err := grip.SQLDriver().TableColumnTypes(ctx, db, tblDef.Name, tblDef.ColNames())
-	if err != nil {
-		return nil, err
-	}
-
-	destMeta, _, err := grip.SQLDriver().RecordMeta(ctx, colTypes, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return destMeta, nil
-}
 
 const (
 	leftBrace    = stdj.Delim('{')
@@ -226,14 +226,11 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 					return errz.Err(err)
 				}
 
-				if k == kind.Null {
-					k = kind.Text
-				}
-
+				colName := p.calcColName(e, field)
 				colDef := &schema.Column{
-					Name:  p.calcColName(e, field),
+					Name:  colName,
 					Table: tblDef,
-					Kind:  k,
+					Kind:  kind.IngestKind(k),
 				}
 
 				colDefs = append(colDefs, colDef)
@@ -364,19 +361,25 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 			colName := p.calcColName(ent, fieldName)
 			entVals[colName] = val
 
-			colDef := p.getColDef(ent, colName)
+			// A round float such as 1.0 is sampled as an int, both before and
+			// after the column is defined, so that a column doesn't change
+			// kind depending on where in the input such a value appears.
+			sampleVal := maybeFloatToInt(val)
 
-			if colDef == nil && val != nil {
-				val = maybeFloatToInt(val)
-				// We don't need to keep sampling after we've detected the kind.
-				detector.Sample(val)
-			} else
+			colDef := p.getColDef(ent, colName)
+			if colDef == nil {
+				if sampleVal != nil {
+					detector.Sample(sampleVal)
+				}
+				continue
+			}
+
 			// REVISIT: We don't need to hold onto the samples after we've detected
 			// the kind, it's just holding onto memory. We should probably nil out
 			// the detector.
 
 			// The column is already defined. Check if the value is allowed.
-			if !p.fieldValAllowed(detector, colDef, val) {
+			if !p.fieldValAllowed(detector, colDef, sampleVal) {
 				p.markSchemaDirty(ent)
 			}
 		}
@@ -385,19 +388,35 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 	return nil
 }
 
+// fieldValAllowed samples val with detector, and returns true if the column
+// col keeps its kind. A Text column is sampled too, since it may
+// have been created from a sample of only nulls, which decides nothing.
+//
+// When col keeps its kind and matches detector's detected kind, col's entry in
+// p.curSchema.colMungeFns is updated from detector, so that a narrowed time
+// layout or newly acquired munge func (such as a bool column seeing its first
+// string value) is applied to val and subsequent rows.
 func (p *processor) fieldValAllowed(detector *kind.Detector, col *schema.Column, val any) bool {
 	if val == nil || col == nil {
 		return true
 	}
 
-	if col.Kind == kind.Null || col.Kind == kind.Unknown || col.Kind == kind.Text {
-		return true
+	detector.Sample(val)
+	k, mungeFn, err := detector.Detect()
+	if err != nil {
+		return false
 	}
 
-	detector.Sample(val)
-	k, _, err := detector.Detect()
-	if err != nil || k != col.Kind {
+	if kind.IngestKind(k) != col.Kind {
 		return false
+	}
+
+	if k == col.Kind && p.curSchema != nil {
+		if mungeFn != nil {
+			p.curSchema.colMungeFns[col] = mungeFn
+		} else {
+			delete(p.curSchema.colMungeFns, col)
+		}
 	}
 
 	return true
@@ -454,7 +473,11 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 		sort.Strings(colNames)
 		vals := make([]any, len(colNames))
 		for i, colName := range colNames {
-			vals[i] = colVals[colName]
+			val, err := mungeColVal(schma, tblDef, colName, colVals[colName])
+			if err != nil {
+				return nil, err
+			}
+			vals[i] = val
 		}
 		insertions = append(insertions, newInsertion(tblDef.Name, colNames, vals))
 	}
@@ -462,6 +485,72 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	p.unwrittenObjVals = p.unwrittenObjVals[:0]
 
 	return insertions, nil
+}
+
+// flushSchemaFlat builds the schema from the objects proc has processed,
+// applies any change to the DB, and inserts the objects not yet written.
+func (jb *ingestJob) flushSchemaFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
+	proc *processor,
+) error {
+	newSchema, err := proc.buildSchemaFlat()
+	if err != nil {
+		return err
+	}
+
+	// execSchemaDelta drops the cached insert statements of each altered
+	// table: they don't know that a column's kind changed.
+	if err = jb.execSchemaDelta(ctx, drvr, db, proc.curSchema, newSchema); err != nil {
+		return err
+	}
+
+	// The DB has been updated with the current schema, so we mark it as
+	// clean.
+	proc.markSchemaClean()
+
+	// The processor needs the schema too: it checks each later value against
+	// its column's kind, and dirties the schema if it doesn't fit.
+	proc.curSchema = newSchema
+
+	return jb.insertPendingFlat(ctx, drvr, db, proc)
+}
+
+// insertPendingFlat inserts the objects proc has processed but not yet
+// written.
+func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
+	proc *processor,
+) error {
+	insertions, err := proc.buildInsertionsFlat(proc.curSchema)
+	if err != nil {
+		return err
+	}
+
+	return jb.execInsertions(ctx, drvr, db, insertions)
+}
+
+// mungeColVal applies the munge func (if any) that schma holds for column
+// colName of tblDef to val. A JSON null (nil val) is returned as nil.
+func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val any) (any, error) {
+	if val == nil {
+		return nil, nil //nolint:nilnil
+	}
+
+	colDef, err := tblDef.FindCol(colName)
+	if err != nil {
+		// No column definition: leave the value alone, and let the insert
+		// report the missing column.
+		return val, nil //nolint:nilerr
+	}
+
+	mungeFn, ok := schma.colMungeFns[colDef]
+	if !ok || mungeFn == nil {
+		return val, nil
+	}
+
+	val, err = mungeFn(val)
+	if err != nil {
+		return nil, errz.Wrapf(err, "JSON field {%s}", colName)
+	}
+	return val, nil
 }
 
 // entity models the structure of a JSON entity, either an object or an array.
@@ -563,7 +652,8 @@ func (s *ingestSchema) getTable(name string) *schema.Table {
 // execSchemaDelta executes the schema delta between curSchema and newSchema.
 // That is, if curSchema is nil, then newSchema is created in the DB; if
 // newSchema has additional tables or columns, then those are created in the DB.
-func execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
+// The cached insert statements of each altered table are dropped.
+func (jb *ingestJob) execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	curSchema, newSchema *ingestSchema,
 ) error {
 	log := lg.FromContext(ctx)
@@ -594,6 +684,9 @@ func execSchemaDelta(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	}
 
 	for _, wantTbl := range alterTbls {
+		if err = jb.dropCachedStmts(wantTbl.Name); err != nil {
+			return err
+		}
 		oldTbl := curSchema.getTable(wantTbl.Name)
 		if err = execMaybeAlterTable(ctx, drvr, db, oldTbl, wantTbl); err != nil {
 			return err
@@ -630,22 +723,21 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	tblName := newTbl.Name
 
 	var createCols []*schema.Column
-	var wantAlterColNames []string
-	var wantAlterColKinds []kind.Kind
+	var changes []driver.IngestColChange
 
 	for _, newCol := range newTbl.Cols {
 		oldCol, err := oldTbl.FindCol(newCol.Name)
 		if err != nil {
 			createCols = append(createCols, newCol)
 		} else if newCol.Kind != oldCol.Kind {
-			wantAlterColNames = append(wantAlterColNames, newCol.Name)
-			wantAlterColKinds = append(wantAlterColKinds, newCol.Kind)
+			changes = append(changes, driver.IngestColChange{
+				Name: newCol.Name, From: oldCol.Kind, To: newCol.Kind,
+			})
 		}
 	}
 
-	if len(wantAlterColNames) > 0 {
-		err := drvr.AlterTableColumnKinds(ctx, db, tblName, wantAlterColNames, wantAlterColKinds)
-		if err != nil {
+	if len(changes) > 0 {
+		if err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, changes, false); err != nil {
 			return err
 		}
 	}
@@ -826,4 +918,75 @@ func cannotBeJSON(r io.Reader) bool {
 	}
 
 	return false
+}
+
+// normalizeObject is normalizeNumbers for a JSON object. It modifies m in
+// place.
+func normalizeObject(m map[string]any) error {
+	_, err := normalizeNumbers(m)
+	return err
+}
+
+// normalizeNumbers walks val, which was decoded by a json.Decoder that has
+// UseNumber set, and replaces each json.Number with an int64 if the number is
+// an integer that fits in an int64, or else with a float64. Integers beyond
+// 2^53 are thus preserved exactly, instead of being rounded by a float64
+// decode. A number that is out of range for a float64, such as 1e400, is an
+// error, as it was when decoding directly into a float64. Objects and arrays
+// are modified in place. Other values are returned unchanged.
+func normalizeNumbers(val any) (any, error) {
+	switch val := val.(type) {
+	case stdj.Number:
+		if i64, err := val.Int64(); err == nil {
+			return i64, nil
+		}
+		f64, err := val.Float64()
+		if err != nil {
+			return nil, errz.Wrapf(err, "json: invalid number %s", val)
+		}
+		return f64, nil
+	case map[string]any:
+		for k, v := range val {
+			normalized, err := normalizeNumbers(v)
+			if err != nil {
+				return nil, err
+			}
+			val[k] = normalized
+		}
+		return val, nil
+	case []any:
+		for i, v := range val {
+			normalized, err := normalizeNumbers(v)
+			if err != nil {
+				return nil, err
+			}
+			val[i] = normalized
+		}
+		return val, nil
+	default:
+		return val, nil
+	}
+}
+
+// maybeFloatToInt returns an int64 if val is a float64 with a
+// round integer value. If val is not a float64, it is returned
+// unchanged.
+//
+// An integer literal that fits in an int64 is already decoded as an int64
+// (see normalizeNumbers). A number written with a fraction or an exponent,
+// such as 1.0 or 1e18, is decoded as a float64. We don't want that if the
+// number is really an integer (especially important for id columns).
+// So, if the float64 has zero after the decimal point '.' (that
+// is to say, it's a round float like 1.0), we return the int64 value.
+// A round float that doesn't fit in an int64 (for example 1e19) is
+// returned as a float64: converting it would overflow.
+func maybeFloatToInt(val any) any {
+	if f64, ok := val.(float64); ok {
+		floor := math.Floor(f64)
+		if f64-floor == 0 && f64 > -(1<<63) && f64 < 1<<63 {
+			return int64(floor)
+		}
+	}
+
+	return val
 }

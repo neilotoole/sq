@@ -11,10 +11,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/fatih/color"
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -29,7 +30,11 @@ type recordWriter struct {
 	// outBuf holds output prior to flushing.
 	outBuf *bytes.Buffer
 
-	elemColor *color.Color
+	elemColor *colorz.Style
+
+	// byValue is true for columns whose style is picked per value, by the
+	// value's Go type, because the column's kind is unknown.
+	byValue []bool
 
 	tplRecStart string
 	tplRecEnd   string
@@ -56,7 +61,10 @@ var _ output.NewRecordWriterFunc = NewRecordWriter
 
 // NewRecordWriter returns an output.RecordWriter instance for XML.
 func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
-	return &recordWriter{out: out, pr: pr, elemColor: pr.Key.Add(color.Faint)}
+	pr = pr.Scoped(theme.ScopeXML)
+	// Element names take the key style (xml.key). The writer used to add
+	// faint itself; the default theme's xml.key now includes it.
+	return &recordWriter{out: out, pr: pr, elemColor: pr.Key}
 }
 
 // Open implements output.RecordWriter.
@@ -70,6 +78,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	}
 
 	w.fieldPrintFns = make([]func(w io.Writer, a ...any), len(recMeta))
+	w.byValue = make([]bool, len(recMeta))
 
 	w.tplFieldStart = make([]string, len(recMeta))
 	w.tplFieldEnd = make([]string, len(recMeta))
@@ -87,24 +96,19 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 			continue
 		}
 
-		switch w.recMeta[i].Kind() { //nolint:exhaustive // ignore kind.Unknown and kind.Null
-		default:
+		if w.recMeta[i].Kind() == kind.Null {
+			// Null elements are omitted.
 			w.fieldPrintFns[i] = monoPrint
-		case kind.Datetime, kind.Date, kind.Time:
-			w.fieldPrintFns[i] = w.pr.Datetime.FprintFunc()
-		case kind.Int, kind.Decimal, kind.Float:
-			w.fieldPrintFns[i] = w.pr.Number.FprintFunc()
-		case kind.Bool:
-			w.fieldPrintFns[i] = w.pr.Bool.FprintFunc()
-		case kind.Bytes:
-			w.fieldPrintFns[i] = w.pr.Bytes.FprintFunc()
-		case kind.Text:
-			w.fieldPrintFns[i] = w.pr.String.FprintFunc()
+			continue
 		}
+		w.fieldPrintFns[i] = w.pr.ForKind(w.recMeta[i].Kind()).FprintFunc()
+		// For a column of unknown kind, the value's Go type picks the
+		// style, as in the other writers. See writeRecord.
+		w.byValue[i] = w.recMeta[i].Kind() == kind.Unknown
 	}
 
 	w.outBuf = &bytes.Buffer{}
-	w.outBuf.WriteString(w.pr.Faint.Sprint(decl))
+	w.outBuf.WriteString(w.pr.PuncDeclaration.Sprint(decl))
 	return nil
 }
 
@@ -174,6 +178,11 @@ func (w *recordWriter) writeRecord(ctx context.Context, rec record.Record) error
 
 		w.outBuf.WriteString(w.tplFieldStart[i])
 
+		printFn := w.fieldPrintFns[i]
+		if w.byValue[i] {
+			printFn = w.pr.ForValue(val).FprintFunc()
+		}
+
 		switch val := val.(type) {
 		default:
 			// should never happen
@@ -181,33 +190,33 @@ func (w *recordWriter) writeRecord(ctx context.Context, rec record.Record) error
 			if err != nil {
 				return errz.Err(err)
 			}
-			w.fieldPrintFns[i](w.outBuf, tmpBuf.String())
+			printFn(w.outBuf, tmpBuf.String())
 			tmpBuf.Reset()
 		case string:
 			err = xml.EscapeText(tmpBuf, []byte(val))
 			if err != nil {
 				return errz.Err(err)
 			}
-			w.fieldPrintFns[i](w.outBuf, tmpBuf.String())
+			printFn(w.outBuf, tmpBuf.String())
 			tmpBuf.Reset()
 		case []byte:
-			w.fieldPrintFns[i](w.outBuf, base64.StdEncoding.EncodeToString(val))
+			printFn(w.outBuf, base64.StdEncoding.EncodeToString(val))
 		case bool:
-			w.fieldPrintFns[i](w.outBuf, strconv.FormatBool(val))
+			printFn(w.outBuf, strconv.FormatBool(val))
 		case int64:
-			w.fieldPrintFns[i](w.outBuf, strconv.FormatInt(val, 10))
+			printFn(w.outBuf, strconv.FormatInt(val, 10))
 		case float64:
-			w.fieldPrintFns[i](w.outBuf, stringz.FormatFloat(val))
+			printFn(w.outBuf, stringz.FormatFloat(val))
 		case decimal.Decimal:
-			w.fieldPrintFns[i](w.outBuf, stringz.FormatDecimal(val))
+			printFn(w.outBuf, stringz.FormatDecimal(val))
 		case time.Time:
 			switch w.recMeta[i].Kind() { //nolint:exhaustive
 			default:
-				w.fieldPrintFns[i](w.outBuf, w.pr.FormatDatetime(val))
+				printFn(w.outBuf, w.pr.FormatDatetime(val))
 			case kind.Time:
-				w.fieldPrintFns[i](w.outBuf, w.pr.FormatTime(val))
+				printFn(w.outBuf, w.pr.FormatTime(val))
 			case kind.Date:
-				w.fieldPrintFns[i](w.outBuf, w.pr.FormatDate(val))
+				printFn(w.outBuf, w.pr.FormatDate(val))
 			}
 		}
 

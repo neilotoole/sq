@@ -38,29 +38,31 @@ func TestMustParseString(t *testing.T) {
 	require.Panics(t, func() { datasize.MustParseString("not_a_size") })
 }
 
-func TestOpt(t *testing.T) {
-	testCases := []struct {
-		key        string
-		defaultVal int
-		input      any
-		want       datasize.ByteSize
-		wantErr    bool
-	}{
-		{"int", 8, int(7), 7, false},
-		{"uint", 8, uint(7), 7, false},
-		{"int64", 8, int64(7), 7, false},
-		{"uint64", 8, uint64(7), 7, false},
-		{"bytesize", 8, datasize.ByteSize(7), 7, false},
-		{"string", 8, "7", 7, false},
-		{"string_mb", 8, "7MB", datasize.MustParseString("7MB"), false},
-		{"string_mb_bad", 8, "7M B ", 0, true},
-		{"string_gb", 8, "7GB", datasize.MustParseString("7GB"), false},
-		{"string_bad", 8, "not_int", 0, true},
-		{"wrong_type", 8, true, 0, true},
-		{"nil", 8, nil, 8, false},
-	}
+// optTests seeds both TestOpt and, via its string inputs,
+// FuzzParseString.
+var optTests = []struct {
+	key        string
+	defaultVal int
+	input      any
+	want       datasize.ByteSize
+	wantErr    bool
+}{
+	{"int", 8, int(7), 7, false},
+	{"uint", 8, uint(7), 7, false},
+	{"int64", 8, int64(7), 7, false},
+	{"uint64", 8, uint64(7), 7, false},
+	{"bytesize", 8, datasize.ByteSize(7), 7, false},
+	{"string", 8, "7", 7, false},
+	{"string_mb", 8, "7MB", datasize.MustParseString("7MB"), false},
+	{"string_mb_bad", 8, "7M B ", 0, true},
+	{"string_gb", 8, "7GB", datasize.MustParseString("7GB"), false},
+	{"string_bad", 8, "not_int", 0, true},
+	{"wrong_type", 8, true, 0, true},
+	{"nil", 8, nil, 8, false},
+}
 
-	for i, tc := range testCases {
+func TestOpt(t *testing.T) {
+	for i, tc := range optTests {
 		t.Run(tu.Name(i, tc.key), func(t *testing.T) {
 			reg := &options.Registry{}
 
@@ -153,4 +155,35 @@ func TestOptGetRawValue(t *testing.T) {
 
 	require.Equal(t, datasize.ByteSize(8), opt.Get(options.Options{"sz": "not-a-size"}),
 		"an unconvertible value still yields the default")
+}
+
+// FuzzParseString checks that ParseString never panics, that Opt.Process
+// accepts exactly what ParseString accepts and yields the same size, and
+// that a parsed size round-trips through ByteSize.String.
+func FuzzParseString(f *testing.F) {
+	for _, s := range []string{"10MB", "7KB", "1MB", "7", "1.5GB", "10KiB", "not_a_size", "bad input"} {
+		f.Add(s)
+	}
+	for _, tc := range optTests {
+		if s, ok := tc.input.(string); ok {
+			f.Add(s)
+		}
+	}
+
+	opt := datasize.NewOpt("size", nil, datasize.ByteSize(8), "Use me", "Help me")
+
+	f.Fuzz(func(t *testing.T, s string) {
+		b, err := datasize.ParseString(s)
+		o, optErr := opt.Process(options.Options{"size": s})
+		if err != nil {
+			require.Error(t, optErr)
+			return
+		}
+		require.NoError(t, optErr)
+		require.Equal(t, b, opt.Get(o))
+
+		b2, err := datasize.ParseString(b.String())
+		require.NoError(t, err)
+		require.Equal(t, b, b2)
+	})
 }

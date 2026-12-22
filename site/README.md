@@ -1,7 +1,5 @@
 # sq.io website
 
-[![Netlify Status](https://api.netlify.com/api/v1/badges/7caea069-2a8d-4f0b-bafe-b053bbc5eb08/deploy-status)](https://app.netlify.com/)
-
 This directory is the source for the [sq.io](https://sq.io) website inside the
 [sq](https://github.com/neilotoole/sq) monorepo (`site/`). It hosts documentation for the
 [`sq`](https://github.com/neilotoole/sq) CLI.
@@ -30,12 +28,19 @@ git clone https://github.com/neilotoole/sq.git && cd sq/site
 
 ### 2. Install dependencies
 
-From this directory (`site/`), use the **Makefile** (recommended) or Bun directly:
+On Windows, use Windows Subsystem for Linux (WSL) or the
+[dev container](../docs/DEVELOPER.md#dev-container). The lychee installer supports
+Linux and macOS only.
+
+From this directory (`site/`), use the **Makefile**:
 
 ```bash
 make deps
-# same as: bun install
 ```
+
+`make deps` checks for Bun 1.4 or later, then runs `bun install`. An older Bun can't read
+`bun.lock` and drops the `overrides` in `package.json`, so check your version before running
+`bun install` directly.
 
 ### 3. Make changes and test locally
 
@@ -58,6 +63,9 @@ make site-test-full
 # Production build to public/
 make site-build
 # same as: bun run build
+
+# Build a local preview with the checkout's current JSON Schemas
+bun run build:local
 ```
 
 Verify local tooling (Bun, Hugo, Netlify CLI, jq, curl): `make check`.
@@ -99,7 +107,7 @@ Netlify API until `state=ready`. See
 
 Think of site testing as two layers:
 
-1. **Stable checks (merge-blocking on PRs)**
+1. **Stable checks (must pass on PRs)**
    `make ci` runs `make site-test`, which runs `bun run test:ci`. That includes
    offline link checking against a **temporary local build**, but
    it does **not** crawl arbitrary third-party websites. This is what you want
@@ -124,6 +132,8 @@ Create a PR in [`neilotoole/sq`](https://github.com/neilotoole/sq/pulls) with yo
 
 ## Content Style Guide
 
+Follow the [repository terminology](../AGENTS.md#terminology) when writing for sq.io.
+
 ### Alerts
 
 Use Hugo alert shortcodes to highlight important information:
@@ -140,25 +150,29 @@ This is an important note for the reader.
 
 The project uses GitHub Actions and Netlify for continuous integration:
 
-| Trigger                                 | Action                                                                                                                    |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Push to `master` or `develop` (and PRs) | `.github/workflows/site-ci.yml` runs `make ci` when `site/**` changes, plus an informational full link crawl              |
-| Pull request                            | Netlify deploy preview (when configured)                                                                                  |
-| Stable GitHub release (`vX.Y.Z`)        | `.github/workflows/site-publish-release.yml` builds, deploys to [sq.io](https://sq.io), and runs post-deploy smoke checks |
-| Manual `workflow_dispatch`              | `.github/workflows/site-publish-dispatch.yml` — publish doc or dependency changes before the next release                 |
-| Daily schedule / manual                 | `.github/workflows/site-links-nightly.yml` runs a full external link crawl                                                |
-| Daily schedule / manual                 | `.github/workflows/site-data-nightly.yml` refreshes `data/github.toml`; push triggers Site CI only (no production deploy) |
+| Trigger                             | Action                                                                                                                        |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Push or PR to `master` or `develop` | `.github/workflows/site-ci.yml` runs `make ci` on `site/**` or `jsonschema/**` changes, plus an informational full link crawl |
+| Pull request                        | Netlify deploy preview (when configured)                                                                                      |
+| Stable GitHub release (`vX.Y.Z`)    | `.github/workflows/site-publish-release.yml` builds, deploys to [sq.io](https://sq.io), and runs post-deploy smoke checks     |
+| Manual `workflow_dispatch`          | `.github/workflows/site-publish-dispatch.yml` publishes docs or dependency changes before the next release                    |
+| Daily schedule / manual             | `.github/workflows/site-links-nightly.yml` runs an external link crawl and verifies published schemas                         |
+| Daily schedule / manual             | `.github/workflows/site-data-nightly.yml` refreshes `data/github.toml`; push triggers Site CI only (no production deploy)     |
 
-Merging to `master` with changes under `site/**` runs Site CI (lint, build, artifact
+Merging to `master` with changes under `site/**` or `jsonschema/**` runs Site CI (lint, build, artifact
 validation) but does **not** update production. Netlify's git integration remains
 suppressed via `[context.production] ignore = "exit 0"` in `netlify.toml` — production
 deploys go through GitHub Actions + the Netlify CLI
 ([`site-publish-netlify.yml`](../.github/workflows/site-publish-netlify.yml)).
 
-To publish before the next sq release, use **Site Publish (dispatch)**: Actions tab →
-**Site Publish (dispatch)** → Run workflow → select ref → type `DEPLOY`. Stable sq
-releases trigger **Site Publish (release)** automatically when GoReleaser publishes
-the GitHub release. Requires `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` repo secrets.
+For a manual publication, run **Site Publish (dispatch)** on `master` and enter
+`DEPLOY`. The one bootstrap exception is the `v0.57.0` tag, to refresh the development
+schemas after integration while keeping the released documentation. Follow the
+[first publication procedure](../docs/RELEASING.md#first-publication-and-integration)
+before deploying from `master` for the first time after v0.57.0. Never run a production
+workflow from a ref predating JSON Schema support. Use deploy previews for branches.
+A stable GitHub release triggers **Site Publish (release)** automatically. Both workflows
+require the `NETLIFY_AUTH_TOKEN` and `NETLIFY_SITE_ID` repo secrets.
 The GitHub `production` environment must not require manual approval or publish stalls.
 
 Netlify still provides deploy previews for every PR with Lighthouse audits for
@@ -179,12 +193,10 @@ repo in Netlify if needed, and confirm deploy previews and the
 [`/version`](https://sq.io/version) endpoint (redirect to `version.json`) still
 resolve.
 
-**Branch protection:** configure [repository rulesets][rulesets] so that PRs
-touching **`site/**`** require the **Site CI** check (`site-ci.yml`) without
-requiring it on Go-only PRs (path-scoped rules). Plain "required status" lists
-interact badly with workflows that use `paths` filters and do not run on every PR.
-
-[rulesets]: https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets
+**Branch protection:** Site CI is advisory: don't merge a `site/` PR with it red, but
+don't make it a required check. It runs only on PRs that touch `site/**` or the site
+workflows, so as a required check it would block every other PR. The only required check
+is Main Pipeline's `ci-ok`; see [What gates what](../docs/CI.md#what-gates-what).
 
 ### Build-time data & nightly refresh
 
@@ -212,33 +224,96 @@ Prefer **`make`** from this directory for install, test, and production build (s
 In **Common.make**, `make build` builds the **Docker** image, not the Hugo site;
 use **`make site-build`** for a normal production build to `public/`.
 
-| Make target                  | Bun equivalent              | Description                                           |
-| ---------------------------- | --------------------------- | ----------------------------------------------------- |
-| `make check`                 | —                           | Verify Bun, Hugo, Netlify CLI, jq, curl               |
-| `make check-netlify`         | —                           | `make check` + `checkenv` on `.env`                   |
-| `make deps`                  | `bun install`               | Install dependencies and pinned Hugo/lychee binaries  |
-| `make deps-links`            | (sequence)                  | Install only dependencies needed by link checks       |
-| `make site-local`            | `bun scripts/dev-server.js` | Hugo dev server                                       |
-| `make smoke-test`            | (script)                    | Docker smoke checks (`validate-build.sh --start`)     |
-| `make site-test`             | `bun run test:ci`           | Stable linters + internal link check                  |
-| `make site-test-full`        | `bun run test:full`         | Full linters + external link crawl                    |
-| `make site-build`            | `bun run build`             | Production site → `public/`                           |
-| `make ci`                    | (sequence below)            | `deps`, then `site-test`, then `site-build` (CI)      |
-| `make site-netlify-validate` | —                           | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
+| Make target                  | Bun equivalent                       | Description                                           |
+| ---------------------------- | ------------------------------------ | ----------------------------------------------------- |
+| `make check`                 | —                                    | Verify Bun, Hugo, Netlify CLI, jq, curl               |
+| `make check-netlify`         | —                                    | `make check` + `checkenv` on `.env`                   |
+| `make deps`                  | (Bun 1.4+ check, then `bun install`) | Install dependencies and pinned Hugo/lychee binaries  |
+| `make deps-links`            | (sequence)                           | Install only dependencies needed by link checks       |
+| `make site-local`            | `bun scripts/dev-server.js`          | Hugo dev server                                       |
+| `make screencap-terminal`    | (script)                             | Open Ghostty for screenshots and recordings on macOS  |
+| `make smoke-test`            | (script)                             | Docker smoke checks (`validate-build.sh --start`)     |
+| `make site-test`             | `bun run test:ci`                    | Stable linters + internal link check                  |
+| `make site-test-full`        | `bun run test:full`                  | Full linters + external link crawl                    |
+| `make site-build`            | `bun run build`                      | Production site → `public/`                           |
+| `make ci`                    | (sequence below)                     | `deps`, then `site-test`, then `site-build` (CI)      |
+| `make site-netlify-validate` | —                                    | Netlify deploy-preview build + API poll (`NETLIFY_*`) |
+
+See [Terminal screenshots and recordings](./scripts/screencap/README.md) for the Ghostty setup,
+window sizes, and capture instructions.
 
 Other **package.json** scripts (call with `bun run …`):
 
-| Command                  | Description                                             |
-| ------------------------ | ------------------------------------------------------- |
-| `bun run preview`        | Build and serve locally at http://localhost:1313        |
-| `bun run gen:cmd-help`   | Regenerate command help files in `content/en/docs/cmd/` |
-| `bun run gen:syntax-css` | Regenerate syntax highlighting CSS                      |
+| Command                        | Description                                                    |
+| ------------------------------ | -------------------------------------------------------------- |
+| `bun run preview`              | Build and serve locally at http://localhost:1313               |
+| `bun run gen:cmd-help`         | Regenerate command help files in `content/en/docs/cmd/`        |
+| `bun run gen:inspect-examples` | Regenerate the full `sq inspect` output in `examples/inspect/` |
+| `bun run gen:syntax-css`       | Regenerate syntax highlighting CSS                             |
 
 ### Regenerating Command Documentation
 
 The `gen:cmd-help` script (`./content/en/docs/cmd/generate-cmd-help.sh`) regenerates the `.help.txt`
 files in `content/en/docs/cmd/`. These files contain the help text for each `sq` command and are
-included in the documentation pages.
+included in the documentation pages. It runs the `sq` on `PATH`.
+
+Regenerate them in the same PR as any change to a command's flags, usage or help text.
+
+### Regenerating inspect output examples
+
+The `gen:inspect-examples` script (`./examples/inspect/generate.sh`) regenerates the full
+`sq inspect` output files in `examples/inspect/`, which the `/docs/inspect/*` reference pages link
+to from each YAML example. It runs `sq` from `PATH` or the binary named by `SQ`. Start the
+sakiladb Postgres, MySQL and SQL Server containers first. The script uses Docker and `jq` to
+start its own ClickHouse container. It creates the time zone examples in that container and a
+temporary DuckDB file, then removes both.
+
+Regenerate them in the same PR as any change to what `sq inspect` outputs, then update any page
+snippet that no longer matches its file.
+
+Both are also regenerated at each release: see
+[`docs/RELEASING.md`](../docs/RELEASING.md#release-procedure).
+
+### Previewing JSON Schemas
+
+From `site/`, run `bun run build:current` to build into `public/` and then copy the
+checkout's current JSON Schema collection. Pass Hugo options through, for example
+`bun run build:current -- -b "$DEPLOY_PRIME_URL"` for a preview with its own base URL.
+`bun run build:local` uses localhost, and `bun run build:preview` includes drafts and
+future content. `bun run preview` also serves the localhost build.
+
+The staging script copies the inventory to `jsonschema/revisions.json` and the current command
+schemas, error schema, and catalog to `jsonschema/<REVISION>/` without changing their bytes.
+`make site-local` stages into the gitignored `.generated/` directory before starting Hugo.
+Restart the server after regenerating schemas. `make run` and `make run-detached` mount the
+checkout's `jsonschema/` read-only at `/jsonschema` and stage it inside the container.
+
+The shared `bun run build` and the build step in `make ci` leave `public/jsonschema/` for
+production assembly. See the [JSON Schema contributor docs](../docs/JSONSCHEMA.md) for the
+collection's source files and generation commands.
+
+Use `{{< jsonschema "driver/driver-ls" >}}` in Markdown to render a site-relative link to
+the schema's canonical path. Give the shortcode a path under `jsonschema/cmd/` and omit the
+`.schema.json` suffix. A missing schema or invalid canonical `$id` fails the Hugo build.
+
+The [JSON Schema guide](content/en/docs/jsonschema/index.md) uses
+`{{< jsonschema-catalog >}}` to build its table from `jsonschema/schemacatalog.json`.
+For command outputs the shortcode replaces the trailing `--json` in the catalog name
+with `--jsonschema` so readers can try the preview without running the command.
+Shared schemas such as `sq jsonschema error` already have a command that prints the schema.
+
+### Publishing JSON Schemas
+
+After Hugo finishes, the production workflow builds `jsonschemer` and runs
+`site build` with the pinned development commit. It reconstructs each published collection
+from its original release tag and checks links, release history and the live inventory.
+Netlify receives that verified tree without rebuilding. Application versions and `latest`
+use HTTP 200 rewrites. The development snapshot uses the matching revision when possible.
+
+The workflow rejects a stale release event or an unpublished numbered development revision.
+After a failure, leave the published release and tags intact. Resolve the discrepancy or wait
+for the pending revision to be published or withdrawn, then retry an eligible deployment.
+The [tool guide](../tools/jsonschemer/README.md) covers verification and recovery.
 
 ### Link Checking
 
@@ -256,10 +331,11 @@ in CI. Host exclusions and the external status policy live in `lychee.toml`.
 External 403, 429, and 5xx responses are tolerated; dead links such as 404 and
 410 remain fatal.
 
-`check-links.sh` builds into `.serve-lint`, maps generated `https://sq.io` URLs
-back to that directory, and invokes lychee with either `internal` or `full`
-scope. The nightly workflow uses `make deps-links` so unrelated package
-lifecycle scripts cannot prevent the link crawl from starting.
+`check-links.sh` builds into `.serve-lint`, stages the current JSON Schema collection,
+maps generated `https://sq.io` URLs back to that directory, and invokes lychee with either
+`internal` or `full` scope. Both scopes check current schema links and exempt remapped
+links to historical revisions and production aliases. The nightly workflow uses
+`make deps-links` so unrelated package lifecycle scripts cannot prevent the crawl from starting.
 
 ## Redirects
 
@@ -267,7 +343,8 @@ lifecycle scripts cannot prevent the link crawl from starting.
   maintain an old path that will redirect to the new path.
 - If you need a redirect that's not associated with Hugo content, add an entry to
   the [`static/_redirects`](./static/_redirects) file. This is what the site uses to
-  serve the [sq.io/install.sh](https://sq.io/install.sh) script.
+  redirect [sq.io/install.sh](https://sq.io/install.sh) to the `install.sh` attached to the latest
+  GitHub release.
 
 ## Misc
 
@@ -296,7 +373,7 @@ If you see this problem:
 Error: Error building site: "content/en/_index.md:9:1": failed to extract shortcode: template for shortcode "asciicast" not found
 ```
 
-It probably means that the hugo module cache is out of whack. Run `bun install` and try again.
+It probably means that the hugo module cache is out of whack. Run `make deps` and try again.
 
 ## Documentation
 

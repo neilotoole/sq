@@ -14,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -35,7 +37,7 @@ var oracleTableAliasASRE = regexp.MustCompile(
 
 // oracleSQL returns s with every double-quoted identifier uppercased inside the
 // quotes (matching drivers/oracle.enquoteOracle) and the AS keyword removed
-// from table-alias positions (matching drivers/oracle.preRenderOracle).
+// from table-alias positions (matching render.Renderer.OmitTableAliasAS).
 func oracleSQL(s string) string {
 	s = oracleDoubleQuotedRE.ReplaceAllStringFunc(s, func(m string) string {
 		inner := m[1 : len(m)-1]
@@ -53,9 +55,144 @@ func TestOracleSQL(t *testing.T) {
 	)
 }
 
+// databricksSQL returns s, an expected SQL string in the default dialect,
+// with each double-quoted identifier requoted in backticks, as
+// drivers/databricks enquotes identifiers. A doubled double quote inside an
+// identifier is unescaped, and a backtick doubled (see
+// stringz.BacktickQuote). Single-quoted string literals are copied as they
+// are. The result is Databricks' expectation derived from the default
+// wantSQL, not from MySQL's: where Databricks renders more than the quote
+// character differently, a test case has its own Databricks override.
+func databricksSQL(s string) string {
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\'':
+			// Copy the literal through its closing quote. A doubled quote
+			// is an escaped quote, so the scan simply continues past it.
+			j := i + 1
+			for j < len(s) && s[j] != '\'' {
+				j++
+			}
+			sb.WriteString(s[i:min(j+1, len(s))])
+			i = j
+		case '"':
+			var ident strings.Builder
+			j := i + 1
+			for ; j < len(s); j++ {
+				if s[j] == '"' {
+					if j+1 < len(s) && s[j+1] == '"' {
+						ident.WriteByte('"')
+						j++
+						continue
+					}
+					break
+				}
+				ident.WriteByte(s[j])
+			}
+			sb.WriteString(stringz.BacktickQuote(ident.String()))
+			i = j
+		default:
+			sb.WriteByte(c)
+		}
+	}
+	return sb.String()
+}
+
+func TestDatabricksSQL(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		in, want string
+	}{
+		{in: ``, want: ``},
+		{
+			in:   `SELECT "actor_id" FROM "actor" WHERE "first_name" = 'x'`,
+			want: "SELECT `actor_id` FROM `actor` WHERE `first_name` = 'x'",
+		},
+		{in: `SELECT "a""b", "c` + "`" + `d"`, want: "SELECT `a\"b`, `c``d`"},
+		{in: `SELECT 'say "hi"' AS "x"`, want: "SELECT 'say \"hi\"' AS `x`"},
+		{in: `SELECT 'it''s "x"' AS "y"`, want: "SELECT 'it''s \"x\"' AS `y`"},
+		{in: `SELECT * FROM "s"."t"`, want: "SELECT * FROM `s`.`t`"},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, databricksSQL(tc.in))
+		})
+	}
+}
+
 // driverMap is a map of drivertype.Type to a string.
 // It is used to specify a string for a specific driver.
 type driverMap map[drivertype.Type]string
+
+// get returns m's string for driver type typ. If m has none for typ, but typ
+// inherits another type's test expectations (see inheritedDriverType), it
+// returns m's string for that type, if any.
+func (m driverMap) get(typ drivertype.Type) (string, bool) {
+	if v, ok := m[typ]; ok {
+		return v, true
+	}
+	if parent, ok := inheritedDriverType[typ]; ok {
+		v, ok := m[parent]
+		return v, ok
+	}
+	return "", false
+}
+
+// TestDriverMapGet verifies that rqlite inherits a driverMap's SQLite entry,
+// unless the map has an rqlite entry, and that no other type inherits it.
+//
+//nolint:exhaustive
+func TestDriverMapGet(t *testing.T) {
+	m := driverMap{drivertype.SQLite: "sl3", drivertype.Pg: "pg"}
+	got, ok := m.get(drivertype.Rqlite)
+	require.True(t, ok)
+	require.Equal(t, "sl3", got)
+
+	_, ok = m.get(drivertype.DuckDB)
+	require.False(t, ok)
+
+	m[drivertype.Rqlite] = "rq"
+	got, ok = m.get(drivertype.Rqlite)
+	require.True(t, ok)
+	require.Equal(t, "rq", got)
+
+	_, ok = driverMap{drivertype.Pg: "pg"}.get(drivertype.Rqlite)
+	require.False(t, ok)
+}
+
+// TestRunsFor verifies that a test case with no onlyFor runs on every type,
+// and that one with onlyFor runs only on the types it lists: rqlite doesn't
+// inherit SQLite's entry.
+func TestRunsFor(t *testing.T) {
+	require.True(t, runsFor(nil, drivertype.Rqlite))
+	require.True(t, runsFor([]drivertype.Type{drivertype.Rqlite}, drivertype.Rqlite))
+	require.True(t, runsFor([]drivertype.Type{drivertype.SQLite, drivertype.Rqlite}, drivertype.SQLite))
+	require.False(t, runsFor([]drivertype.Type{drivertype.SQLite}, drivertype.Rqlite))
+	require.False(t, runsFor([]drivertype.Type{drivertype.Rqlite}, drivertype.SQLite))
+	require.False(t, runsFor([]drivertype.Type{drivertype.Pg}, drivertype.Rqlite))
+}
+
+// inheritedDriverType maps a driver type to the type whose test expectations
+// it inherits: a test case's override or per-driver sink value for the parent
+// type also applies to the child, unless the case has an entry for the child
+// itself. rqlite runs SQLite, and renders SLQ as the sqlite3 driver does (see
+// drivers/rqlite/render.go), so it inherits SQLite's. A test case's onlyFor
+// isn't inherited: see runsFor.
+var inheritedDriverType = map[drivertype.Type]drivertype.Type{ //nolint:exhaustive // only types that inherit
+	drivertype.Rqlite: drivertype.SQLite,
+}
+
+// runsFor reports whether a test case whose onlyFor field is onlyFor runs on
+// driver type typ: onlyFor is empty, or lists typ. Unlike expected values,
+// onlyFor isn't inherited (see inheritedDriverType): rqlite's SQLite build
+// differs from sq's, lacking the math functions, for example, so a
+// SQLite-only test case doesn't necessarily hold on rqlite. A case that does
+// lists both.
+func runsFor(onlyFor []drivertype.Type, typ drivertype.Type) bool {
+	return len(onlyFor) == 0 || slices.Contains(onlyFor, typ)
+}
 
 // queryTestCase is used to test libsq's rendering of SLQ into SQL.
 // It is probably the most important test struct in the codebase.
@@ -92,7 +229,8 @@ type queryTestCase struct {
 
 	// override allows an alternative "wantSQL" for a specific driver type.
 	// For example, MySQL uses backtick as the quote char, so it needs
-	// a separate wantSQL string.
+	// a separate wantSQL string. rqlite uses the SQLite entry, unless it
+	// has its own: see inheritedDriverType.
 	override driverMap
 
 	// mysqlAvgVersionSQL indicates that the mysql entry in wantSQL/override
@@ -105,7 +243,18 @@ type queryTestCase struct {
 
 	// onlyFor indicates that this test should only run on sources of
 	// the specified types. When empty, the test is executed on all types.
+	// Unlike override, a SQLite entry doesn't apply to rqlite: see runsFor.
 	onlyFor []drivertype.Type
+
+	// minDBVersion maps a driver type to the oldest server version, as a
+	// canonical semver such as "v16.0.0", that can execute the query. On an
+	// older server the rendered SQL is still checked. Execution is skipped
+	// unless wantErrBelowMinVersion is set. MariaDB reports its own version.
+	minDBVersion map[drivertype.Type]string
+
+	// wantErrBelowMinVersion checks a version-specific feature error
+	// on servers older than minDBVersion.
+	wantErrBelowMinVersion func(*testing.T, *driver.FeatureUnavailableError)
 
 	// skipExec indicates that the resulting query should not be executed.
 	// Some SLQ inputs we wantSQL to test don't actually have corresponding
@@ -134,16 +283,53 @@ type queryTestCase struct {
 	repeatReplace []string
 }
 
+// checkQueryResult checks the rows or the expected error on an older server.
+func checkQueryResult(t *testing.T, th *testh.Helper, qc *libsq.QueryContext, tc queryTestCase,
+	src *source.Source, in string,
+) {
+	t.Helper()
+	minVer, ok := tc.minDBVersion[src.Type]
+	older := ok && !th.DBSemverAtLeast(src.Handle, minVer)
+	if older && tc.wantErrBelowMinVersion == nil {
+		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type, minVer)
+	}
+
+	sink, err := th.QuerySLQWithContext(in, qc)
+	if older {
+		var fe *driver.FeatureUnavailableError
+		require.ErrorAs(t, err, &fe)
+		require.Equal(t, driver.ReasonVersion, fe.Reason)
+		require.Equal(t, src.Handle, fe.Handle)
+		require.Equal(t, src.Type, fe.Driver)
+		require.Equal(t, minVer, fe.MinDBSemver)
+		tc.wantErrBelowMinVersion(t, fe)
+		return
+	}
+	require.NoError(t, err)
+	sink.SrcType = src.Type
+	require.Equal(t, tc.wantRecCount, len(sink.Recs))
+
+	for _, fn := range tc.sinkFns {
+		fn(t, sink)
+	}
+}
+
 // SinkTestFunc is a function that tests a sink.
 type SinkTestFunc func(t testing.TB, sink *testh.RecordSink)
 
 // execQueryTestCase is called by test functions to execute
 // a queryTestCase.
+//
+// It runs the test case in parallel with others, because a test case against a
+// hosted engine such as Databricks spends most of its time on network round
+// trips. Call it at most once per t, from a subtest of a parallel test. A test
+// case must not write to its source, or to state that other test cases use.
 func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 	if tc.skip {
 		t.Skip()
 	}
 	t.Helper()
+	t.Parallel()
 
 	switch len(tc.repeatReplace) {
 	case 0:
@@ -181,7 +367,7 @@ func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 // doExecQueryTestCase is called by execQueryTestCase to
 // execute a queryTestCase. This function should not be called
 // directly by test functions. The query is executed for each
-// of the sources in sakila.SQLLatest. To do so, the first
+// of the sources in sakila.SQLAll, rqlite included. To do so, the first
 // occurrence of the string "@sakila." is replaced with the
 // actual handle of each source. E.g:
 //
@@ -189,19 +375,20 @@ func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 	t.Helper()
 
-	th := testh.New(t)
+	// Query test cases don't write to their sources (see execQueryTestCase).
+	th := testh.New(t, testh.OptReadOnly())
 	var handles []string
-	for _, handle := range sakila.SQLLatest() {
-		if th.SourceConfigured(handle) {
-			handles = append(handles, handle)
+	for _, handle := range sakila.SQLAll() {
+		if reason := th.SourceSkipReason(handle); reason != "" {
+			t.Logf("Skipping source %s because %s", handle, reason)
 		} else {
-			t.Logf("Skipping because source %s is not configured", handle)
+			handles = append(handles, handle)
 		}
 	}
 
 	coll := th.NewCollection(handles...)
 	for _, src := range coll.Sources() {
-		if len(tc.onlyFor) > 0 && !slices.Contains(tc.onlyFor, src.Type) {
+		if !runsFor(tc.onlyFor, src.Type) {
 			continue
 		}
 
@@ -210,22 +397,25 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 			in := strings.Replace(tc.in, "@sakila", src.Handle, 1)
 			for _, handle := range testh.ExtractHandlesFromQuery(t, tc.in, false) {
-				if !testh.New(t).SourceConfigured(handle) {
-					t.Skipf("Skipping because source %s is not configured", handle)
+				if reason := testh.New(t).SourceSkipReason(handle); reason != "" {
+					t.Skipf("Skipping because %s", reason)
 					return
 				}
 			}
 
 			t.Logf("QUERY:\n\n%s\n\n", in)
 			want := tc.wantSQL
-			if overrideWant, ok := tc.override[src.Type]; ok {
+			if overrideWant, ok := tc.override.get(src.Type); ok {
 				want = overrideWant
-			} else if want != "" && src.Type == drivertype.Oracle {
+			} else if want != "" && len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
 				// Multi-source queries execute on the scratch database
 				// (SQLite by default), not the source's dialect, so the
-				// Oracle uppercase transform doesn't apply.
-				if len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
+				// Oracle and Databricks transforms don't apply.
+				switch src.Type { //nolint:exhaustive // only types with a transform
+				case drivertype.Oracle:
 					want = oracleSQL(want)
+				case drivertype.Databricks:
+					want = databricksSQL(want)
 				}
 			}
 
@@ -249,7 +439,9 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				tc.beforeRun(tc, th, qc)
 			}
 
-			gotRes, gotErr := libsq.SLQ2SQL(th.Context, qc, in)
+			// Rendering may add setup and cleanup statements to its context.
+			renderQC := *qc
+			gotRes, gotErr := libsq.SLQ2SQL(th.Context, &renderQC, in)
 			if tc.wantErr || tc.wantErrContains != "" {
 				require.Error(t, gotErr)
 				if tc.wantErrContains != "" {
@@ -270,14 +462,7 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				return
 			}
 
-			sink, err := th.QuerySLQ(in, tc.args)
-			require.NoError(t, err)
-			sink.SrcType = src.Type
-			require.Equal(t, tc.wantRecCount, len(sink.Recs))
-
-			for i := range tc.sinkFns {
-				tc.sinkFns[i](t, sink)
-			}
+			checkQueryResult(t, th, qc, tc, src, in)
 		})
 	}
 }
@@ -332,8 +517,6 @@ func assertSinkCellInt(rowi, coli int, n int64) SinkTestFunc {
 
 // assertSinkColValue returns a SinkTestFunc that asserts that
 // the column with index coli of each record matches val.
-//
-//nolint:unparam // coli is kept for parity with the assertSinkCol family.
 func assertSinkColValue(coli int, val any) SinkTestFunc {
 	return func(tb testing.TB, sink *testh.RecordSink) {
 		tb.Helper()
@@ -350,14 +533,15 @@ func assertSinkColValue(coli int, val any) SinkTestFunc {
 // record value as a decimal.Decimal, and a pre-formatted string is also accepted
 // defensively. A driver listed in perDriver uses its override value instead of
 // want, covering backends like SQLite/rqlite that compute decimal sums in
-// floating point and so surface a drifted value. See issue #839.
+// floating point and so surface a drifted value. rqlite uses the SQLite entry,
+// unless it has its own: see inheritedDriverType. See issue #839.
 //
 //nolint:unparam // coli is kept for parity with the assertSinkCol family.
 func assertSinkColDecimal(coli int, want string, perDriver driverMap) SinkTestFunc {
 	return func(tb testing.TB, sink *testh.RecordSink) {
 		tb.Helper()
 		w := want
-		if override, ok := perDriver[sink.SrcType]; ok {
+		if override, ok := perDriver.get(sink.SrcType); ok {
 			w = override
 		}
 		require.Equal(tb, kind.Decimal, sink.RecMeta[coli].Kind(),

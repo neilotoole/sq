@@ -45,6 +45,18 @@ func ValidHandle(handle string) error {
 	return diagnoseInvalidRef(handle, true /* wantAt */)
 }
 
+// ValidNewHandle checks whether a user can assign handle to a source.
+// Reserved handles are valid references, but cannot be assigned by users.
+func ValidNewHandle(handle string) error {
+	if err := ValidHandle(handle); err != nil {
+		return err
+	}
+	if IsReservedHandle(handle) {
+		return errz.Errorf("handle reserved for system use: %s", handle)
+	}
+	return nil
+}
+
 // IsValidHandle returns false if handle is not a valid handle.
 //
 // See also: ValidHandle.
@@ -170,8 +182,8 @@ var handleTypeAliases = map[string]string{
 
 // SuggestHandle suggests a handle based on location and type.
 // If typ is TypeNone, the type will be inferred from loc.
-// The takenFn is used to determine if a suggested handle
-// is free to be used (e.g. "@csv/sakila" -> "@csv/sakila1", etc).
+// If the name could include part of a URL password, use "source".
+// The active group and uniqueness suffix apply in either case.
 //
 // If the base name (derived from loc) contains illegal handle runes,
 // those are replaced with underscore. If the handle starts with
@@ -187,7 +199,34 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 		return finalizeSuggestedHandle(coll, name), nil
 	}
 
+	if location.HasAmbiguousUserinfo(loc) {
+		// An explicit driver can skip detection, so validate the URL even
+		// when we won't use its name. A digit also fits a port placeholder.
+		masked, err := secret.ReplaceRefs(loc, func(int, secret.Ref) string { return "1" })
+		if err != nil {
+			return "", errz.New("parse location: invalid placeholder")
+		}
+		if _, err = location.Parse(masked); err != nil {
+			if location.TypeOf(loc) == location.TypeHTTP {
+				return "", err
+			}
+			// A driver parse error can include the ambiguous location.
+			return "", errz.New("parse location: invalid URL")
+		}
+		return finalizeSuggestedHandle(coll, "source"), nil
+	}
+
 	locFields, err := location.Parse(loc)
+	if err != nil && strings.Contains(loc, "${") {
+		// net/url rejects the braces of a ${scheme:path} placeholder in
+		// the userinfo, for example a token placeholder in a Databricks
+		// location. The password never contributes to the handle, so
+		// parse the location with its password masked, which drops such
+		// a placeholder.
+		if redactedFields, redactedErr := location.Parse(location.Redact(loc)); redactedErr == nil {
+			locFields, err = redactedFields, nil
+		}
+	}
 	if err != nil {
 		return "", err
 	}
@@ -217,7 +256,15 @@ func SuggestHandle(coll *Collection, typ drivertype.Type, loc string) (string, e
 	// and thus we would still need ext.
 	_ = ext
 
-	return finalizeSuggestedHandle(coll, locFields.Name), nil
+	name := locFields.Name
+	if typ == drivertype.Databricks && name == "" {
+		// A Databricks location's name is its catalog param. Without one,
+		// use the first label of the workspace host, for example "dbc-1a2b"
+		// for "dbc-1a2b.cloud.databricks.com".
+		name, _, _ = strings.Cut(locFields.Hostname, ".")
+	}
+
+	return finalizeSuggestedHandle(coll, name), nil
 }
 
 // finalizeSuggestedHandle takes a raw name and produces the final

@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestDDLHeader(t *testing.T) {
@@ -28,7 +29,7 @@ func TestDDLHeader(t *testing.T) {
 }
 
 func TestModuleRelDir(t *testing.T) {
-	root := t.TempDir()
+	root := tu.TempDir(t)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module x\n"), 0o600))
 	dir := filepath.Join(root, "a", "b")
 	require.NoError(t, os.MkdirAll(dir, 0o750))
@@ -41,7 +42,7 @@ func TestModuleRelDir(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ".", got)
 
-	_, err = moduleRelDir(t.TempDir())
+	_, err = moduleRelDir(tu.TempDir(t))
 	require.Error(t, err, "no go.mod above the directory")
 }
 

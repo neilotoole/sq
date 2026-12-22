@@ -217,7 +217,7 @@ func (in *ingester) convertVal(tbl string, col *userdriver.ColMapping, data any)
 	switch col.Kind { //nolint:exhaustive
 	default:
 		return nil, errz.Errorf("unknown data kind {%s} for col %s", col.Kind, col.Name)
-	case kind.Text, kind.Time:
+	case kind.Text, kind.Time, kind.UUID:
 		return data, nil
 	case kind.Int:
 		switch data := data.(type) {

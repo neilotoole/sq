@@ -7,15 +7,40 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/inspect
 ---
 
-`sq inspect` inspects metadata (schema/structure, tables, columns) for a source,
-or for an individual table. When used with `--json`, the output of `sq inspect` can
-be fed into other tools such as [jq](https://jqlang.github.io/jq/) to enable complex data pipelines.
+`sq inspect` shows metadata for a data source, table or view. With no argument, it
+inspects piped input if present, otherwise the active source. See the
+[inspect guide](/docs/inspect) for examples and details about each field.
 
-See the [inspect guide](/docs/inspect) for an overview of `sq inspect`.
+## JSON output
+
+Add `--json` to a command below to get the data, or `--jsonschema` to get its
+[JSON Schema](/docs/jsonschema). The target and flags select one of six
+output structures.
+
+| Command                        | JSON result                                            | JSON Schema                                    |
+| ------------------------------ | ------------------------------------------------------ | ---------------------------------------------- |
+| `sq inspect @sales`            | [Source](/docs/inspect/source) with tables and views   | {{< jsonschema "inspect/inspect--source" >}}   |
+| `sq inspect @sales.orders`     | [Table or view](/docs/inspect/table) with columns      | {{< jsonschema "inspect/inspect--table" >}}    |
+| `sq inspect @sales --overview` | Source details without the table list                  | {{< jsonschema "inspect/inspect--overview" >}} |
+| `sq inspect @sales --dbprops`  | Object of [database properties](/docs/inspect/dbprops) | {{< jsonschema "inspect/inspect--dbprops" >}}  |
+| `sq inspect @sales --catalogs` | Array of [catalogs](/docs/inspect/catalogs)            | {{< jsonschema "inspect/inspect--catalogs" >}} |
+| `sq inspect @sales --schemata` | Array of [database schemas](/docs/inspect/schemata)    | {{< jsonschema "inspect/inspect--schemata" >}} |
+
+The preview works offline, even if `@sales` doesn't exist. It skips reading stdin,
+resolving credentials and connecting to the source. For example, save the table
+schema without color and use [jq](https://jqlang.github.io/jq/) to list the required fields.
+
+```sh
+sq inspect @sales.orders --jsonschema -M > table.schema.json
+jq '.required' table.schema.json
+```
+
+The source and overview schemas both mark `db_properties` as optional. Use
+`--verbose` to include database properties when the driver provides them.
 
 ![sq_inspect_source_text_verbose.png](/images/sq_inspect_source_text_verbose.png)
 

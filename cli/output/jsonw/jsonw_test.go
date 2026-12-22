@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // reANSI matches any ANSI color/reset escape sequence.
@@ -345,7 +346,7 @@ func TestConfigWriter_DurationOpt(t *testing.T) {
 		pr.EnableColor(false)
 
 		cw := jsonw.NewConfigWriter(&buf, pr)
-		require.NoError(t, cw.Opt(o, opt))
+		require.NoError(t, cw.Opt(output.ConfigOptions{Values: o}, opt))
 
 		var got map[string]any
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
@@ -360,7 +361,7 @@ func TestConfigWriter_DurationOpt(t *testing.T) {
 		pr.Verbose = true
 
 		cw := jsonw.NewConfigWriter(&buf, pr)
-		require.NoError(t, cw.Opt(o, opt))
+		require.NoError(t, cw.Opt(output.ConfigOptions{Values: o}, opt))
 
 		var got map[string]any
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
@@ -380,7 +381,7 @@ func TestConfigWriter_DurationOpt(t *testing.T) {
 		pr.Verbose = true
 
 		cw := jsonw.NewConfigWriter(&buf, pr)
-		require.NoError(t, cw.Options(reg, o))
+		require.NoError(t, cw.Options(reg, output.ConfigOptions{Values: o}))
 
 		var got map[string]map[string]any
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
@@ -530,7 +531,7 @@ func TestJSONRoundtrip(t *testing.T) {
 			src := th.Source(sakila.SL3)
 
 			// Create a temp file path for the JSON output
-			jsonPath := filepath.Join(t.TempDir(), "actor_roundtrip"+tc.ext)
+			jsonPath := filepath.Join(tu.TempDir(t), "actor_roundtrip"+tc.ext)
 
 			// Step 1: Query .actor table and write to JSON file
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)

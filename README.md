@@ -1,441 +1,318 @@
-# sq data wrangler
+# `sq` data wrangler
 
-[![Go Reference](https://pkg.go.dev/badge/github.com/neilotoole/sq.svg)](https://pkg.go.dev/github.com/neilotoole/sq)
-[![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/neilotoole/sq/blob/master/LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/neilotoole/sq?label=release)](https://github.com/neilotoole/sq/releases/latest)
 ![Main pipeline](https://github.com/neilotoole/sq/actions/workflows/main.yml/badge.svg)
 [![codecov](https://codecov.io/gh/neilotoole/sq/graph/badge.svg)](https://codecov.io/gh/neilotoole/sq)
+[![OpenSSF Best Practices](https://img.shields.io/cii/percentage/6857?label=OpenSSF)](https://www.bestpractices.dev/projects/6857)\
+[![Go Reference](https://pkg.go.dev/badge/github.com/neilotoole/sq.svg)](https://pkg.go.dev/github.com/neilotoole/sq)
+[![License](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/neilotoole/sq/blob/master/LICENSE)
+[![Packaging status](https://repology.org/badge/tiny-repos/sq.svg)](https://repology.org/project/sq/versions)
+[![Discussions](https://img.shields.io/badge/Discussions-181717?logo=github&logoColor=white)](https://github.com/neilotoole/sq/discussions)
 
-`sq` is a command line tool that provides [jq](https://jqlang.org)-style access to
-structured data sources: SQL databases, or document formats like CSV or Excel.
-It is the lovechild of SQL+jq.
+_`sq` is the ergonomic lovechild of SQL+jq_
 
-![sq](site/static/images/repo/splash.png)
+`sq` is a command-line data wrangler for SQL databases and file formats like
+CSV, Excel, and JSON. It plays (and pipes) nicely with [jq](https://jqlang.org/) and other
+command-line tools.
 
-`sq` executes jq-like [queries](https://sq.io/docs/query), or database-native
-[SQL](https://sq.io/docs/cmd/sql/). It can [join](https://sq.io/docs/query#cross-source-joins)
-across sources: join a CSV file to a Postgres table, or MySQL with Excel.
+Explore an unfamiliar schema, join a CSV file to a Postgres table, or load an Excel worksheet
+into SQLite.
 
-`sq` outputs to a multitude of [formats](https://sq.io/docs/output#formats)
-including [JSON](https://sq.io/docs/output#json),
-[Excel](https://sq.io/docs/output#xlsx), [CSV](https://sq.io/docs/output#csv),
-[HTML](https://sq.io/docs/output#html), [Markdown](https://sq.io/docs/output#markdown)
-and [XML](https://sq.io/docs/output#xml), and can [insert](https://sq.io/docs/output#insert) query
-results directly to a SQL database.
+**[CHANGELOG](./CHANGELOG.md) · [Install](#install) · [Try it](#try-it) ·
+[Data sources](#data-sources) · [Output options](#output-options) ·
+[Docs](https://sq.io/docs/overview) ·
+[Tutorial](https://sq.io/docs/tutorial) · [Contributing](./CONTRIBUTING.md)**
 
-`sq` can also [inspect](https://sq.io/docs/inspect) sources to view metadata about the
-source structure (tables, columns, size). You can use [`sq diff`](https://sq.io/docs/diff)
-to compare tables, or entire databases. `sq` has commands for common database operations to
-[copy](https://sq.io/docs/cmd/tbl-copy), [truncate](https://sq.io/docs/cmd/tbl-truncate),
-and [drop](https://sq.io/docs/cmd/tbl-drop) tables.
+## Query data
 
-Find out more at [sq.io](https://sq.io).
+_SLQ_, the [query language](https://sq.io/docs/query) of `sq`, combines SQL with jq-style pipelines.
+This query starts with the `actor` table in Postgres, selects the `first_name` and `last_name`
+columns, then takes two rows. Add [`--jsonl`](https://sq.io/docs/output#jsonl) to get one JSON
+object per line.
 
-> [!TIP]
-> The rest of this doc is mainly for `sq` end users and first-timers. Contributors
-> (bug reports, feature requests, pull requests), see [CONTRIBUTING.md](./CONTRIBUTING.md).
+In the examples below, `@sakila/pg` is the [handle](https://sq.io/docs/source) for a Postgres
+instance of [Sakila](https://github.com/sakiladb), a sample database.
 
-## Drivers
+![An SLQ query selects two actors' names from Postgres and displays them as a table and as JSON Lines](site/static/images/repo/splash.png)
 
-`sq` knows how to deal with a data source type via a [driver](https://sq.io/docs/drivers)
-implementation. To view the installed/supported drivers:
+Prefer regular old SQL over this new-fangled `sq` syntax?
+[`sq sql`](https://sq.io/docs/cmd/sql) runs your database's native SQL.
+
+## Inspect data sources
+
+How did we know there was an `actor` table, or which columns to select?
+
+[`sq inspect`](https://sq.io/docs/inspect) reveals the structure of a data source, whether it's
+a Postgres database, an Excel workbook, or a CSV file. Use `sq inspect @sakila/pg` to inspect the
+entire data source, or `sq inspect @sakila/pg.actor` to focus on the `actor` table.
+Add `-v` ([`--verbose`](https://sq.io/docs/inspect#--verbose)) to see more detail, such as data
+types, keys, and indexes.
+
+![sq inspect shows 200 rows and four columns in actor. Adding -v reveals types, the actor_id primary key, and the last_name index.](site/static/images/repo/sq_inspect_actor.png)
+
+Use [`--json`](https://sq.io/docs/inspect#json) or [`--yaml`](https://sq.io/docs/inspect#yaml)
+to get machine-readable metadata. For example, pipe the JSON to [jq](https://jqlang.org/)
+to see the metadata for the first column of the `actor` table.
 
 ```shell
-$ sq driver ls
-DRIVER      DESCRIPTION
-sqlite3     SQLite
-rqlite      rqlite
-duckdb      DuckDB
-postgres    PostgreSQL
-sqlserver   Microsoft SQL Server
-mysql       MySQL
-clickhouse  ClickHouse
-oracle      Oracle
-csv         Comma-Separated Values
-tsv         Tab-Separated Values
-json        JSON
-jsona       JSON Array: LF-delimited JSON arrays
-jsonl       JSON Lines: LF-delimited JSON objects
-xlsx        Microsoft Excel XLSX
+sq inspect @sakila/pg.actor --json | jq '.columns[0]'
 ```
+
+```json
+{
+  "name": "actor_id",
+  "position": 1,
+  "primary_key": true,
+  "base_type": "integer",
+  "column_type": "integer",
+  "kind": "int",
+  "nullable": false,
+  "default_value": "nextval('public.actor_actor_id_seq'::regclass)"
+}
+```
+
+## Visualize schemas
+
+Use [`sq inspect`](https://sq.io/docs/inspect#mermaid-erd) to generate an entity-relationship
+diagram (ERD) for an entire database or a single table. Here, the `film_actor` table links
+actors to films.
+
+```shell
+sq inspect @sakila/pg.film_actor --format mermaid-erd > film_actor.mmd
+```
+
+```mermaid
+erDiagram
+    film_actor {
+        int actor_id PK,FK
+        int film_id PK,FK
+        datetime last_update
+    }
+    actor ||--o{ film_actor : "film_actor_actor_id_fkey"
+    film ||--o{ film_actor : "film_actor_film_id_fkey"
+```
+
+Paste the contents of `film_actor.mmd` into a `mermaid` code block in a README, issue, or pull
+request. Conveniently, GitHub
+[renders the diagram](https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/creating-diagrams)
+automatically, as you can see above.
+
+You can also export the diagram as a standalone [SVG](https://sq.io/docs/inspect#svg-erd) or
+[PNG](https://sq.io/docs/inspect#png-erd) image.
+
+Generate complete schema documentation in [Markdown](https://sq.io/docs/inspect#markdown)
+or [HTML](https://sq.io/docs/inspect#html), including ERDs, table and column definitions,
+keys, indexes, and constraints. See [example HTML output](https://sq.io/examples/sakila.html) for the
+`@sakila/pg` Postgres data source.
+
+```shell
+sq inspect @sakila/pg --markdown -o schema.md
+sq inspect @sakila/pg --html -o schema.html
+```
+
+## Join data across sources
+
+Which films did each actor appear in? The actors are in Postgres, the cast lists are in an
+Excel workbook, and the film titles are in a CSV file.
+
+One [cross-source query](https://sq.io/docs/query#cross-source-joins) joins all three
+on `actor_id` and `film_id`.
+
+![A single sq query joins Postgres, Excel, and CSV to list actors alongside their film titles](site/static/images/repo/sq_join_multi_source.png)
+
+Add `--xlsx` to [export the results](https://sq.io/docs/output#xlsx) to a spreadsheet, or
+[`--insert`](https://sq.io/docs/output#insert) to write them directly to a database table.
+
+## Compare data sources
+
+[`sq diff`](https://sq.io/docs/diff) compares entire data sources or individual tables.
+By default, it compares schemas and row counts. Add the `--data` flag to see which rows differ.
+
+The `actor` table's `last_name` value for actor `200` is `TEMPLE` in production and `KELLY` in staging.
+Actor `201` appears only in staging.
+
+![sq diff --data compares production with staging and shows a changed last name and an extra row in staging](site/static/images/repo/sq_diff_table_data.png)
+
+## Data sources
+
+Use the same `sq` commands to inspect and query a database table, an Excel worksheet, or a CSV file.
+
+<table>
+  <tr>
+    <th scope="row" align="left">Databases</th>
+    <td>
+      <a href="https://sq.io/docs/drivers/postgres">Postgres</a>,
+      <a href="https://sq.io/docs/drivers/mysql">MySQL</a>,
+      <a href="https://sq.io/docs/drivers/mysql#mariadb">MariaDB</a>,
+      <a href="https://sq.io/docs/drivers/sqlite">SQLite</a>,
+      <a href="https://sq.io/docs/drivers/duckdb">DuckDB</a>,
+      <a href="https://sq.io/docs/drivers/sqlserver">SQL Server</a>,
+      <a href="https://sq.io/docs/drivers/oracle">Oracle</a>,
+      <a href="https://sq.io/docs/drivers/clickhouse">ClickHouse</a>,
+      <a href="https://sq.io/docs/drivers/databricks">Databricks</a>,
+      <a href="https://sq.io/docs/drivers/rqlite">rqlite</a>
+    </td>
+  </tr>
+  <tr>
+    <th scope="row" align="left">File&nbsp;types</th>
+    <td>
+      <a href="https://sq.io/docs/drivers/csv">CSV</a>,
+      <a href="https://sq.io/docs/drivers/csv#delimiters">TSV</a>,
+      <a href="https://sq.io/docs/drivers/xlsx">Excel (XLSX)</a>,
+      <a href="https://sq.io/docs/drivers/json#json">JSON</a>,
+      <a href="https://sq.io/docs/drivers/json#json-lines">JSON Lines</a>,
+      <a href="https://sq.io/docs/drivers/json#json-array">JSON Array</a>
+    </td>
+  </tr>
+</table>
+
+Learn how to [add and manage data sources](https://sq.io/docs/source), or see the
+[driver guide](https://sq.io/docs/drivers) for connection details and driver-specific options.
+
+## Output options
+
+By default, `sq` prints a [text table](https://sq.io/docs/output#text) in your terminal.
+Use `--format` to change the [output format](https://sq.io/docs/output) without changing the query.
+For example, `--format json`, `--json`, and `-j` all produce JSON.
+
+<table>
+  <tr>
+    <th scope="row" align="left">Spreadsheets</th>
+    <td>
+      <a href="https://sq.io/docs/output#xlsx">Excel (XLSX)</a>,
+      <a href="https://sq.io/docs/output#csv">CSV</a>,
+      <a href="https://sq.io/docs/output#tsv">TSV</a>
+    </td>
+  </tr>
+  <tr>
+    <th scope="row" align="left">Scripts and pipelines</th>
+    <td>
+      <a href="https://sq.io/docs/output#json">JSON</a>,
+      <a href="https://sq.io/docs/output#jsonl">JSON Lines</a>,
+      <a href="https://sq.io/docs/output#jsona">JSON Array</a>,
+      <a href="https://sq.io/docs/output#yaml">YAML</a>,
+      <a href="https://sq.io/docs/output#xml">XML</a>,
+      <a href="https://sq.io/docs/output#raw">raw bytes</a>
+    </td>
+  </tr>
+  <tr>
+    <th scope="row" align="left">Formatted tables</th>
+    <td>
+      <a href="https://sq.io/docs/output#markdown">Markdown</a>,
+      <a href="https://sq.io/docs/output#html">HTML</a>
+    </td>
+  </tr>
+</table>
+
+Use [`--insert`](https://sq.io/docs/output#insert) to write query results directly to a database table.
 
 ## Install
 
-### macOS
+| Environment      | Command                                                      |
+| ---------------- | ------------------------------------------------------------ |
+| macOS (Homebrew) | `brew install sq`                                            |
+| Linux            | `/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"`        |
+| Windows (Scoop)  | `scoop install sq`                                           |
+| Docker           | `docker run -it --rm neilotoole/sq zsh`                      |
+| Kubernetes       | `kubectl run sq-shell -it --rm --image=neilotoole/sq -- zsh` |
+
+The Docker and Kubernetes commands start an interactive shell with `sq`, `jq`, `yq`, `sqlite3`,
+and [other tools](./packages/docker/README.md#included-tools). Use `neilotoole/sq:full` for Vim
+and the additional standalone database clients.
+
+<a name="source"></a>
+<a name="build-from-source"></a>
+
+See the [installation guide](https://sq.io/docs/install) for other package managers,
+release binaries, and [building from source](https://sq.io/docs/install#source).
+
+## Try it
+
+Assuming you've [installed `sq`](#install) (`brew install sq` on macOS), pipe a sample CSV file
+into it to see its columns and row count.
 
 ```shell
-brew install sq
+curl -fsSL https://sq.io/testdata/actor.csv | sq inspect
 ```
 
-> [!NOTE]
-> `sq` is a [core brew formula](https://formulae.brew.sh/formula/sq#default). The old
-> `neilotoole/sq` tap is retired. If you installed `sq` from it (`brew install neilotoole/sq/sq`),
-> the next `brew update` switches that install to the core formula.
->
-> Homebrew no longer builds bottles for Intel Macs, so on an Intel Mac, `brew install sq` builds
-> from source. To skip the build, download the `macos-amd64` binary from
-> [GitHub releases](https://github.com/neilotoole/sq/releases).
-
-### Linux
+Now select the first three rows from `actor.csv`. Note that `sq` treats the file as a table
+named `data`.
 
 ```shell
-/bin/sh -c "$(curl -fsSL https://sq.io/install.sh)"
+curl -fsSL https://sq.io/testdata/actor.csv | sq '.data | .first_name, .last_name | .[0:3]'
 ```
 
-### Windows
-
-```shell
-scoop bucket add sq https://github.com/neilotoole/sq
-scoop install sq
+```text
+first_name  last_name
+PENELOPE    GUINESS
+NICK        WAHLBERG
+ED          CHASE
 ```
 
-### Source
-
-Prefer a package manager above, or a [release binary](https://github.com/neilotoole/sq/releases).
-`go install` needs the SQLite build tags, and its binary reports version `v0.0.0-dev`; use
-`make install` from a clone for a version-stamped build.
-
-```shell
-go install -tags "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions" \
-  github.com/neilotoole/sq@latest
-```
-
-### Docker
-
-The [`ghcr.io/neilotoole/sq`](https://github.com/neilotoole/sq/pkgs/container/sq)
-image is preloaded with `sq` and a handful of related tools like `jq`. The same
-image is published to Docker Hub as
-[`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq). Both are cosign-signed
-and carry SLSA build provenance and an SPDX SBOM.
-
-#### Local
-
-```shell
-# Shell into a one-time container.
-$ docker run -it ghcr.io/neilotoole/sq zsh
-
-# Start detached (background) container named "sq-shell".
-$ docker run -d --name sq-shell ghcr.io/neilotoole/sq
-# Shell into that container.
-$ docker exec -it sq-shell zsh
-```
-
-#### Kubernetes
-
-Running `sq` in a Kubernetes environment is useful for DB migrations,
-as well as general data wrangling.
-
-```shell
-# Start pod named "sq-shell".
-$ kubectl run sq-shell --image ghcr.io/neilotoole/sq
-# Shell into the pod.
-$ kubectl exec -it sq-shell -- zsh
-```
-
-See other [install options](https://sq.io/docs/install/).
-
-## Agent skills
-
-An [Agent Skills](https://agentskills.io/) skill for this repo lives under
-[`skills/sq/`](./skills/sq/) and helps coding assistants use an installed `sq`
-(CLI patterns, `references/` for drivers). **User-facing install and usage** are
-documented at **[sq.io/docs/agent-skills](https://sq.io/docs/agent-skills)**.
-
-Quick install from GitHub:
-
-```shell
-npx skills add neilotoole/sq
-```
-
-## Documentation site ([sq.io](https://sq.io))
-
-User-facing docs at [sq.io](https://sq.io) are built from the [`site/`](./site/) directory
-in this repository (Hugo + Bun + Netlify). To work on the website locally, see
-[`site/README.md`](./site/README.md). The standalone **`sq-web`** repository is **archived**;
-open issues and pull requests here against **`neilotoole/sq`** for doc and site changes.
-
-## Overview
-
-Use `sq help` to see command help. Docs are over at [sq.io](https://sq.io).
-Read the [overview](https://sq.io/docs/overview/), and
-[tutorial](https://sq.io/docs/tutorial/). The [cookbook](https://sq.io/docs/cookbook/) has
-recipes for common tasks, and the [query guide](https://sq.io/docs/query) covers `sq`'s query language.
-
-The major concept is: `sq` operates on data sources, which are treated as SQL databases (even if the
-source is really a CSV or XLSX file etc.).
-
-In a nutshell, you [`sq add`](https://sq.io/docs/cmd/add) a source (giving it a
-[`handle`](https://sq.io/docs/concepts#handle)), and then execute commands against the source.
-
-### Sources
-
-Initially there are no [sources](https://sq.io/docs/source).
-
-```shell
-$ sq ls
-```
-
-Let's [add](https://sq.io/docs/cmd/add) a source. First we'll add a
-[SQLite](https://sq.io/docs/drivers/sqlite) database, but this could also be
-[Postgres](https://sq.io/docs/drivers/postgres),
-[SQL Server](https://sq.io/docs/drivers/sqlserver),
-[MySQL](https://sq.io/docs/drivers/mysql), [Oracle](https://sq.io/docs/drivers/oracle) etc.,
-or a document source such as [Excel](https://sq.io/docs/drivers/xlsx) or
-[CSV](https://sq.io/docs/drivers/csv).
-
-Download the sample DB, and `sq add` the source.
-
-```shell
-$ wget https://sq.io/testdata/sakila.db
-
-$ sq add ./sakila.db
-@sakila  sqlite3  sakila.db
-
-$ sq ls -v
-HANDLE   ACTIVE  DRIVER   LOCATION                         OPTIONS
-@sakila  active  sqlite3  sqlite3:///Users/demo/sakila.db
-
-$ sq ping @sakila
-@sakila       1ms  pong
-
-$ sq src
-@sakila  sqlite3  sakila.db
-```
-
-The [`sq ping`](https://sq.io/docs/cmd/ping) command simply pings the source
-to verify that it's available.
-
-[`sq src`](https://sq.io/docs/cmd/src) lists the
-[_active source_](https://sq.io/docs/source#active-source), which in our case is `@sakila`.
-You can change the active source using `sq src @other_src`.
-When there's an active source specified, you can usually omit the handle from `sq` commands.
-Thus you could instead do:
-
-```shell
-$ sq ping
-@sakila  1ms  pong
-```
-
-> [!TIP]
-> Document sources such as CSV or Excel can be added from the local filesystem, or
-> from an HTTP URL.
->
-> ```shell
-> $ sq add https://acme.s3.amazonaws.com/sales.csv
-> ```
->
-> ![sq inspect remote](site/static/images/repo/sq_inspect_remote_s3.png)
-> See the [sources](https://sq.io/docs/source#download) docs for more.
-
-### Query
-
-Fundamentally, `sq` is for querying data. The jq-style syntax is covered in
-detail in the [query guide](https://sq.io/docs/query).
-
-![sq query where slq](site/static/images/repo/sq_query_where_slq.png)
-
-The above query selected some rows from the `actor` table. You could also
-use [native SQL](https://sq.io/docs/cmd/sql), e.g.:
-
-![sq query where sql](site/static/images/repo/sq_query_where_sql.png)
-
-But we're flying a bit blind here: how did we know about the `actor` table?
-
-### Inspect
-
-[`sq inspect`](https://sq.io/docs/inspect) is your friend.
-
-![sq inspect](site/static/images/repo/sq_inspect_source_text.png)
-
-Use [`sq inspect -v`](https://sq.io/docs/cmd/inspect) to see more detail.
-Or use [`-j`](https://sq.io/docs/output#json) to get JSON output:
-
-![sq inspect -j](site/static/images/repo/sq_inspect_sakila_sqlite_json.png)
-
-Combine `sq inspect` with [jq](https://jqlang.github.io/jq/) for some useful capabilities.
-Here's how to [list](https://sq.io/docs/cookbook#list-table-names)
-all the table names in the active source:
-
-```shell
-$ sq inspect -j | jq -r '.tables[] | .name'
-actor
-address
-category
-city
-country
-customer
-[...]
-```
-
-And here's how you
-could [export](https://sq.io/docs/cookbook#export-all-table-data-to-csv) each table
-to a CSV file:
-
-```shell
-$ sq inspect -j | jq -r '.tables[] | .name' | xargs -I % sq .% --csv --output %.csv
-$ ls
-actor.csv     city.csv      customer_list.csv  film_category.csv  inventory.csv  rental.csv                  staff.csv
-address.csv   country.csv   film.csv           film_list.csv      language.csv   sales_by_film_category.csv  staff_list.csv
-category.csv  customer.csv  film_actor.csv     film_text.csv      payment.csv    sales_by_store.csv          store.csv
-```
-
-Note that you can also inspect an individual table:
-
-![sq inspect actor verbose](site/static/images/repo/sq_inspect_actor_verbose.png)
-
-Read more about [`sq inspect`](https://sq.io/docs/inspect).
-
-### Diff
-
-Use [`sq diff`](https://sq.io/docs/diff) to compare metadata, or row data, for sources,
-or individual tables.
-
-The default behavior is to diff table schema and row counts. Table row data is not compared
-in this mode.
-
-![sq diff](site/static/images/repo/sq_diff_src_default.png)
-
-Use [`--data`](https://sq.io/docs/diff#--data) to compare row data.
-
-![sq diff data](site/static/images/repo/sq_diff_table_data.png)
-
-There are many more options available. See the [diff docs](https://sq.io/docs/diff).
-
-### Insert query results
-
-`sq` query results can be [output](https://sq.io/docs/output) in various formats
-([`text`](https://sq.io/docs/output#text),
-[`json`](https://sq.io/docs/output#json),
-[`csv`](https://sq.io/docs/output#csv), etc.). Those results can also be "outputted"
-as an [_insert_](https://sq.io/docs/output#insert) into a database table.
-
-That is, you can use `sq` to insert results from a Postgres query into a MySQL table,
-or copy an Excel worksheet into a SQLite table, or a push a CSV file into
-a SQL Server table etc.
-
-> [!TIP]
-> If you want to copy a table inside the same (database) source,
-> use [`sq tbl copy`](https://sq.io/docs/cmd/tbl-copy) instead, which uses the database's
-> native table copy functionality.
-
-Here we query a CSV file, and insert the results into a Postgres table.
-
-![sq query insert inspect](site/static/images/repo/sq_query_insert_inspect.png)
-
-### Cross-source joins
-
-`sq` can perform the usual [joins](https://sq.io/docs/query#joins). Here's how you would
-join tables `actor`, `film_actor`, and `film`:
-
-```shell
-$ sq '.actor | join(.film_actor, .actor_id) | join(.film, .film_id) | .first_name, .last_name, .title'
-```
-
-But `sq` can also join across data sources. That is, you can join an Excel worksheet with a
-Postgres table, or join a CSV file with MySQL, and so on.
-
-This example joins a Postgres database, an Excel worksheet, and a CSV file.
-
-![sq join multi source](site/static/images/repo/sq_join_multi_source.png)
-
-Read more about cross-source joins in the [query guide](https://sq.io/docs/query#joins).
-
-### Table commands
-
-`sq` provides several handy commands for working with tables:
-[`tbl copy`](https://sq.io/docs/cmd/tbl-copy), [`tbl truncate`](https://sq.io/docs/cmd/tbl-truncate)
-and [`tbl drop`](https://sq.io/docs/cmd/tbl-drop).
-Note that these commands work directly
-against SQL database sources, using their native SQL commands.
-
-```shell
-$ sq tbl copy .actor .actor_copy
-Copied table: @sakila.actor --> @sakila.actor_copy (200 rows copied)
-
-$ sq tbl truncate .actor_copy
-Truncated 200 rows from @sakila.actor_copy
-
-$ sq tbl drop .actor_copy
-Dropped table @sakila.actor_copy
-```
-
-### UNIX pipes
-
-For file-based sources (such as CSV or XLSX), you can `sq add` the source file,
-but you can also pipe it:
-
-```shell
-$ cat ./example.xlsx | sq .Sheet1
-```
-
-Similarly, you can inspect:
-
-```shell
-$ cat ./example.xlsx | sq inspect
-```
-
-## Output formats
-
-`sq` has many [output formats](https://sq.io/docs/output):
-
-- `--text`: [Text](https://sq.io/docs/output#text)
-- `--json`: [JSON](https://sq.io/docs/output#json)
-- `--jsona`: [JSON Array](https://sq.io/docs/output#jsona)
-- `--jsonl`: [JSON Lines](https://sq.io/docs/output#jsonl)
-- `--csv` / `--tsv` : [CSV](https://sq.io/docs/output#csv) / [TSV](https://sq.io/docs/output#tsv)
-- `--xlsx`: [XLSX](https://sq.io/docs/output#xlsx) (Microsoft Excel)
-- `--html`: [HTML](https://sq.io/docs/output#html)
-- `--xml`: [XML](https://sq.io/docs/output#xml)
-- `--yaml`: [YAML](https://sq.io/docs/output#yaml)
-- `--markdown`: [Markdown](https://sq.io/docs/output#markdown)
-- `--raw`: [Raw](https://sq.io/docs/output#raw) (bytes)
-
-## Contributing
-
-Bug reports, feature requests, and pull requests are welcome. Start with
-[CONTRIBUTING.md](./CONTRIBUTING.md). Contributor and maintainer docs
-(architecture, drivers, grammar, workflows) are indexed in
-[`docs/README.md`](./docs/README.md), and [AGENTS.md](./AGENTS.md) covers
-AI-agent conventions.
-
-## CHANGELOG
-
-See [CHANGELOG.md](./CHANGELOG.md).
+Follow the [tutorial](https://sq.io/docs/tutorial) to connect to a database and join it
+with a CSV file.
+
+## Documentation and community
+
+- [sq.io](https://sq.io) has a lot more, including a [cookbook](https://sq.io/docs/cookbook),
+  a [query guide](https://sq.io/docs/query), and the [command reference](https://sq.io/docs/cmd).
+- [Agent skills](https://sq.io/docs/agent-skills) help coding assistants use `sq`.
+- Ask a question in [Discussions](https://github.com/neilotoole/sq/discussions) or
+  see [`CHANGELOG.md`](./CHANGELOG.md) for what's new.
+- To report a bug, suggest a feature, or submit a PR, start with
+  [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+  The full ensemble of [contributor docs](./docs/README.md)
+  covers development, testing, and releases.
 
 ## Acknowledgements
 
-- Thanks to [Diego Souza](https://github.com/diegosouza) for creating
-  the [Arch Linux package](https://aur.archlinux.org/packages/sq-bin), and [`@icp`](https://github.com/icp1994)
-  for creating the [Void Linux package](https://github.com/void-linux/void-packages/blob/master/srcpkgs/sq/template).
-- Much inspiration is owed to [jq](https://jqlang.github.io/jq/).
-- See [`go.mod`](https://github.com/neilotoole/sq/blob/master/go.mod) for a list of third-party
-  packages.
-- `sq` imports a bunch of [`usql`](https://github.com/xo/usql) functionality.
-- Additionally, `sq` incorporates a modified version of
-  [`olekukonko/tablewriter`](https://github.com/olekukonko/tablewriter).
-- The [_Sakila_](https://dev.mysql.com/doc/sakila/en/) example databases were lifted
-  from [jOOQ](https://github.com/jooq/jooq), which in turn owe their heritage to earlier work on
-  Sakila.
-- Date rendering via [`ncruces/go-strftime`](https://github.com/ncruces/go-strftime).
-- A modified version [`dolmen-go/contextio`](https://github.com/dolmen-go/contextio) is
-  incorporated into the codebase.
-- [`djherbis/buffer`](https://github.com/djherbis/buffer) is used for caching.
-- A forked version of [`nightlyone/lockfile`](https://github.com/nightlyone/lockfile) is incorporated.
-- The human-friendly `text` log format handler is a fork of [`lmittmann/tint`](https://github.com/lmittmann/tint).
+Much gratitude to:
 
-## Similar, related, or noteworthy projects
+- [@stedolan](https://github.com/stedolan): for [jq](https://jqlang.org/), the _sine qua non_ of `sq`.
+- [@drluckyspin](https://github.com/drluckyspin): indispensable co-maintainer, for all the help
+  and guidance over the years.
+- [@jamesainslie](https://github.com/jamesainslie): for keeping `sq` oriented towards the
+  stately pleasure dome.
+- [@otoolep](https://github.com/otoolep): for [rqlite](https://rqlite.io/) and general
+  [Gaillimh](https://en.wikipedia.org/wiki/County_Galway)-ness.
 
-- [`usql`](https://github.com/xo/usql)
-- [`textql`](https://github.com/dinedal/textql)
-- [`golang-migrate`](https://github.com/golang-migrate/migrate)
-- [`octosql`](https://github.com/cube2222/octosql)
-- [`rq`](https://github.com/dflemstr/rq)
-- [`miller`](https://github.com/johnkerl/miller)
-- [`jsoncolor`](https://github.com/neilotoole/jsoncolor) is a JSON colorizer created for `sq`.
-- [`streamcache`](https://github.com/neilotoole/streamcache) is a Go in-memory byte cache
-  mechanism created for `sq`.
-- [`fifomu`](https://github.com/neilotoole/fifomu) is a FIFO mutex, used by `streamcache`,
-  and thus upstream in `sq`.
-- [`tailbuf`](https://github.com/neilotoole/tailbuf) is a fixed-size object tail buffer
-  created for `sq`.
-- [`oncecache`](https://github.com/neilotoole/oncecache) is an in-memory object cache
-  created for `sq`.
+Special thanks to the folks who made `sq` available through various package managers.
+
+- [@gromgit](https://github.com/gromgit) ([Homebrew](https://formulae.brew.sh/formula/sq)),
+  [@herbygillot](https://github.com/herbygillot)
+  ([MacPorts](https://ports.macports.org/port/sq/)), and
+  [@scillidan](https://github.com/scillidan)
+  ([Scoop](https://github.com/ScoopInstaller/Main/blob/master/bucket/sq.json)).
+- [@diegosouza](https://github.com/diegosouza)
+  ([Arch Linux](https://aur.archlinux.org/packages/sq-bin)),
+  [@icp1994](https://github.com/icp1994)
+  ([Void Linux](https://github.com/void-linux/void-packages/blob/master/srcpkgs/sq/template)),
+  [Celeste](https://github.com/alpinelinux/aports/commit/1b440741b474ac897f26f2588f0665425220a167)
+  ([Alpine Linux](https://pkgs.alpinelinux.org/package/edge/community/x86_64/sq)), and
+  [@ttyyls](https://github.com/ttyyls)
+  ([Chimera Linux](https://github.com/chimera-linux/cports/blob/master/user/sq/template.py)).
+- [@RaitoBezarius](https://github.com/RaitoBezarius)
+  ([Nixpkgs](https://github.com/NixOS/nixpkgs/blob/master/pkgs/by-name/sq/sq/package.nix)) and
+  [@olgeni](https://github.com/olgeni) ([FreeBSD](https://www.freshports.org/databases/sq/)).
+
+And thanks to [everyone who has contributed](https://github.com/neilotoole/sq/graphs/contributors),
+reported a bug, asked a question, or suggested an improvement.
+
+`sq` is much obliged to the historical MySQL team for the
+[Sakila sample database](https://dev.mysql.com/doc/sakila/en/) and to
+[jOOQ](https://github.com/jOOQ/sakila) for porting it to other database engines.
+Those ports form the basis of the [`sakiladb`](https://github.com/sakiladb) Docker images
+we use to test `sq`.
+
+See [`go.mod`](https://github.com/neilotoole/sq/blob/master/go.mod) for the Go libraries
+that `sq` uses. Thanks also to the authors of
+[tablewriter](https://github.com/olekukonko/tablewriter),
+[contextio](https://github.com/dolmen-go/contextio), and [tint](https://github.com/lmittmann/tint),
+whose code we've adapted for `sq`.
+
+If you like `sq`, check out [csvkit](https://github.com/wireservice/csvkit),
+[DuckDB](https://github.com/duckdb/duckdb), [Miller](https://github.com/johnkerl/miller),
+[Nushell](https://github.com/nushell/nushell), [OctoSQL](https://github.com/cube2222/octosql),
+[q](https://github.com/harelba/q), [tbls](https://github.com/k1LoW/tbls),
+[TextQL](https://github.com/dinedal/textql), [usql](https://github.com/xo/usql),
+and [VisiData](https://github.com/saulpw/visidata).

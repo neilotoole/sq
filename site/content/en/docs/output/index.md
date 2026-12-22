@@ -4,7 +4,7 @@ description: Output
 lead: ""
 draft: false
 images: []
-weight: 1039
+weight: 1046
 toc: true
 url: /docs/output
 ---
@@ -38,11 +38,9 @@ Available formats:
   markdown, html, xlsx, xml, yaml, raw
 ```
 
-The output format applies to queries (e.g. `sq .actor --json`), and also to
-other `sq` commands, e.g. `sq inspect @sakila --yaml`. Not every
-command implements each format. For example, there's no `markdown` output format
-for `sq version`. But every command (except for `help`) supports at least `text`
-and `json` output.
+Output formats apply to queries (e.g. `sq .actor --json`) and to other commands
+(e.g. `sq inspect @sakila --yaml`). The available formats depend on the command.
+Use `sq help COMMAND` to see which formats it supports.
 
 ## Modifiers
 
@@ -79,6 +77,8 @@ followed by the same query in pretty JSON.
 Use `--monochrome` (`-M`) flag to output without color. Or set via [config](/docs/config#monochrome).
 
 ![sq query -M](sq_query_monochrome.png)
+
+To change the colors themselves, choose a [theme](/docs/config/themes).
 
 ### NO_COLOR and FORCE_COLOR
 
@@ -156,10 +156,30 @@ carry no number-vs-string distinction. See the full list of output options in th
 
 ### json
 
-`json` (`-j`) outputs an array of JSON objects. Use `-c` (`--compact`) to output
-compact instead of pretty-printed JSON.
+Use `--json` (`-j`) for machine-readable [JSON](https://www.json.org/) output.
+Use [`--compact`](#compact) (`-c`) to omit indentation and extra whitespace.
+
+For query results, `sq` prints an array of JSON objects, one per row.
 
 ![sq query --json](sq_query_json.png)
+
+Other commands can return different structures depending on their arguments and flags.
+For example, [`sq inspect`](/docs/cmd/inspect#json-output) returns an object for a
+table and an array for a list of catalogs.
+
+#### JSON Schema
+
+On supported commands, replace `--json` with `--jsonschema` to see which fields
+the result contains and which are required. This works offline without running
+the command.
+
+```sh
+sq inspect @sales.orders --jsonschema
+sq inspect @sales --catalogs --jsonschema
+```
+
+See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,
+validate a result or browse the [schema catalog](/docs/jsonschema#schema-catalog).
 
 ### jsona
 
@@ -260,7 +280,34 @@ If the named table does not exist, it is created.
 
 ```shell
 $ sq '.actor | .[0:2]' --insert @sakila/pg12.actor_import
-Inserted 2 rows into @sakila/pg12.actor_import
+2 rows inserted into @sakila/pg12.actor_import
 ```
 
-![sq query --insert](sq_query_insert.png)
+Option flags, such as `--ingest.header` or `--driver.databricks.ansi-mode`, apply only to the
+sources that the query reads, not to the destination, unless the query reads the destination too.
+To set an option for the destination, use [`sq config set --src`](/docs/config#set).
+
+### Insert from stdin
+
+You can pipe a CSV or JSON file into `sq` and insert it straight into a database table.
+The piped data is the [`@stdin`](/docs/query#stdin) source, and its single table is `.data`.
+In these examples, `@sakila_sl3` is a SQLite database.
+
+```shell
+# Insert a CSV file
+$ cat actor.csv | sq '.data' --insert @sakila_sl3.actor_import
+200 rows inserted into @sakila_sl3.actor_import
+
+# Insert a JSON array of objects
+$ echo '[{"first_name":"ALICE","last_name":"SMITH"},{"first_name":"BOB","last_name":"JONES"}]' | sq '.data' --insert @sakila_sl3.person
+2 rows inserted into @sakila_sl3.person
+```
+
+If `sq` can't detect the format of the piped data, or detects the wrong format, specify the driver
+with `--ingest.driver`.
+For example, `sq` doesn't detect a CSV or TSV file with only one or two columns.
+
+```shell
+$ printf 'name,score\nalice,90\nbob,85\n' | sq '.data' --ingest.driver csv --insert @sakila_sl3.score
+2 rows inserted into @sakila_sl3.score
+```

@@ -7,8 +7,8 @@ import "github.com/antlr4-go/antlr/v4"
 type SLQListener interface {
 	antlr.ParseTreeListener
 
-	// EnterStmtList is called when entering the stmtList production.
-	EnterStmtList(c *StmtListContext)
+	// EnterStatement is called when entering the statement production.
+	EnterStatement(c *StatementContext)
 
 	// EnterQuery is called when entering the query production.
 	EnterQuery(c *QueryContext)
@@ -91,8 +91,8 @@ type SLQListener interface {
 	// EnterUnaryOperator is called when entering the unaryOperator production.
 	EnterUnaryOperator(c *UnaryOperatorContext)
 
-	// ExitStmtList is called when exiting the stmtList production.
-	ExitStmtList(c *StmtListContext)
+	// ExitStatement is called when exiting the statement production.
+	ExitStatement(c *StatementContext)
 
 	// ExitQuery is called when exiting the query production.
 	ExitQuery(c *QueryContext)

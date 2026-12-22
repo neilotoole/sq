@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestCmdPing(t *testing.T) {
@@ -120,7 +121,7 @@ func TestCmdPing_KeyringPlaceholder_NoLeakInJSON(t *testing.T) {
 // inspect --expand regression tests.
 func newEscapedDollarCSVRun(t *testing.T, handle string) (tr *testrun.TestRun, fpath string) {
 	t.Helper()
-	fpath = filepath.Join(t.TempDir(), "data$$file.csv")
+	fpath = filepath.Join(tu.TempDir(t), "data$$file.csv")
 	require.NoError(t, os.WriteFile(fpath, []byte("a,b\n1,2\n"), 0o600))
 
 	tr = testrun.New(t.Context(), t, nil)

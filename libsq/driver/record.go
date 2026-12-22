@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"text/template"
 	"time"
 
@@ -20,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/templatez"
+	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
 
 // NewRecordFunc is invoked on a query result row (scanRow) to
@@ -70,6 +73,12 @@ type StmtExecer struct {
 	mungeFn  InsertMungeFunc
 	execFn   StmtExecFunc
 	destMeta record.Meta
+
+	// closed is set by Close. Exec checks it rather than relying on
+	// stmt.Close, because execFn need not use stmt: the Oracle execFn runs
+	// some batches as one-off statements on the connection, and ClickHouse
+	// passes a nil stmt.
+	closed atomic.Bool
 }
 
 // DestMeta returns the record.Meta for the destination table columns.
@@ -95,18 +104,24 @@ func (x *StmtExecer) Munge(rec []any) error {
 // each row of values prior to passing those values to Exec.
 // The returned affected count may be [dialect.RowsAffectedUnsupported]
 // (-1) if the driver does not report affected row counts.
+// Exec returns an error, and executes nothing, after Close.
 func (x *StmtExecer) Exec(ctx context.Context, args ...any) (affected int64, err error) {
+	if x.closed.Load() {
+		return 0, errz.New("statement is closed")
+	}
 	return x.execFn(ctx, args...)
 }
 
-// Close closes x's statement. It is nil-safe: if stmt is nil, Close
-// is a no-op. This supports drivers (e.g. ClickHouse) that bypass
-// PrepareContext() and pass nil for stmt to NewStmtExecer. ClickHouse
-// mutations (ALTER TABLE UPDATE) are asynchronous and RowsAffected()
-// returns 0; the driver uses ExecContext() directly instead of a
-// prepared statement, so stmt is nil.
+// Close closes x's statement. After Close, Exec returns an error. Close
+// is idempotent: calling it again is a no-op that returns nil.
+//
+// Close is nil-safe: if stmt is nil, Close closes only x. This supports
+// drivers that execute directly rather than via a prepared statement,
+// and so pass nil for stmt to NewStmtExecer. For example, the ClickHouse
+// driver executes ALTER TABLE UPDATE with ExecContext(), because
+// clickhouse-go's PrepareContext() rejects it.
 func (x *StmtExecer) Close() error {
-	if x.stmt == nil {
+	if x.closed.Swap(true) || x.stmt == nil {
 		return nil
 	}
 	return errz.Err(x.stmt.Close())
@@ -367,10 +382,16 @@ func InsertSQL(drvr SQLDriver, destTbl string, destCols []string, numRows int) (
 // source doesn't handle nil, e.g. with CSV, where nil is
 // effectively represented by "".
 //
+// Arg textKinds holds kinds, in addition to kind.Text, that the destination
+// stores as text. It may be nil. An empty string for a column of one of those kinds is
+// kept, as for kind.Text, rather than munged to nil. For example, SQLite
+// stores kind.UUID as text, so it can hold an empty string, while a native
+// UUID column, as in Postgres, can't.
+//
 // The returned InsertMungeFunc accounts for common cases, but it's
 // possible that certain databases will require a custom
 // InsertMungeFunc.
-func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta) InsertMungeFunc {
+func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta, textKinds []kind.Kind) InsertMungeFunc {
 	return func(rec record.Record) error {
 		if len(rec) != len(destMeta) {
 			return errz.Errorf("insert record has %d vals but dest table %s has %d cols (%s)",
@@ -384,7 +405,7 @@ func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta) InsertMungeFun
 				continue
 			}
 
-			if destMeta[i].Kind() == kind.Text {
+			if k := destMeta[i].Kind(); k == kind.Text || slices.Contains(textKinds, k) {
 				// text doesn't need our help
 				continue
 			}
@@ -424,8 +445,25 @@ func DefaultInsertMungeFunc(destTbl string, destMeta record.Meta) InsertMungeFun
 func mungeSetZeroValue(i int, rec []any, destMeta record.Meta) {
 	// REVISIT: do we need to do special handling for kind.Datetime
 	//  and kind.Time (e.g. "00:00" for time)?
-	z := reflect.Zero(destMeta[i].ScanType()).Interface()
-	rec[i] = z
+	if destMeta[i].Kind() == kind.UUID {
+		// A UUID column known to be NOT NULL gets the nil UUID, because
+		// an empty string is not a valid value for a native UUID type.
+		if nullable, ok := destMeta[i].Nullable(); ok && !nullable {
+			rec[i] = uuidz.Nil
+			return
+		}
+	}
+
+	scanType := destMeta[i].ScanType()
+	if scanType == nil {
+		// The driver scans into any (e.g. DuckDB, whose scan type is
+		// sqlz.RTypeAny, a nil reflect.Type), so there's no zero value to
+		// use. Leave the value as NULL and let the database decide.
+		rec[i] = nil
+		return
+	}
+
+	rec[i] = reflect.Zero(scanType).Interface()
 }
 
 // OptResultColRename transforms a column name returned from the DB.

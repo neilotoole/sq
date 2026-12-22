@@ -14,9 +14,9 @@ import (
 	"golang.org/x/term"
 
 	"github.com/neilotoole/sq/cli/flag"
-	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/duckdb"
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -26,20 +26,15 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/keyring"
-	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 )
 
-func newSrcAddCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:               "add [--handle @HANDLE] LOCATION",
-		RunE:              execSrcAdd,
-		Args:              cobra.ExactArgs(1),
-		ValidArgsFunction: completeAddLocation,
-		Example: `
+// srcAddExample is the Example text for "sq add". It lives outside
+// newSrcAddCmd to keep that function within the funlen limit.
+const srcAddExample = `
 When adding a data source, LOCATION is the only required arg.
 
   $ sq add ./actor.csv
@@ -73,8 +68,11 @@ note the "\?" in the unquoted location below.
 A significant advantage of not quoting LOCATION is that sq provides extensive
 shell completion when inputting the location value.
 
-If flag --handle is omitted, sq will generate a handle based
-on LOCATION and the source driver type.
+If you omit --handle, sq normally generates a handle from LOCATION
+and the source driver type. If the handle could include part of a
+URL password, sq uses a generic handle such as @source or @source2.
+If logging is enabled, sq also logs a warning. Logging is off by
+default. Use --handle to choose your own handle.
 
 It's a security hazard to expose the data source password via
 the LOCATION string. If flag --password (-p) is set, sq prompt the
@@ -108,11 +106,14 @@ Available source driver types can be listed via "sq driver ls". At a
 minimum, the following drivers are bundled:
 
   sqlite3    SQLite
+  rqlite     rqlite
+  duckdb     DuckDB
   postgres   PostgreSQL
   sqlserver  Microsoft SQL Server
   mysql      MySQL
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
+  databricks Databricks (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -126,6 +127,11 @@ The clickhouse driver will automatically apply a default port if not
 specified: 9000 for non-secure, or 9440 for secure (when "secure=true"
 is in the connection string). This differs from the underlying clickhouse-go
 library, which does not apply a default port.
+
+The databricks driver also accepts a Databricks Go driver DSN, with or
+without "https://", and a JDBC URL ("jdbc:databricks://" or "jdbc:spark://")
+with AuthMech=3 or no AuthMech. sq add stores each in "databricks://" form.
+With flag -p, sq prompts for the personal access token.
 
 If there isn't already an active source, the newly added source becomes the
 active source (but the active group does not change). Otherwise you can
@@ -155,6 +161,9 @@ More examples:
   # Add an Oracle source (experimental)
   $ sq add 'oracle://user:pass@localhost:1521/ORCLPDB1'
 
+  # Add a SQL warehouse on Databricks (beta), prompting for the token
+  $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
+
   # Add a SQLite DB, and immediately make it the active source
   $ sq add ./testdata/sqlite1.db --active
 
@@ -171,9 +180,17 @@ More examples:
   $ sq add ./actor.csv --handle @csv/actor
 
   # Add a currently unreachable source
-  $ sq add postgres://user:pass@db.offline.com/sakila --skip-verify`,
-		Short: "Add data source",
-		Long:  `Add data source specified by LOCATION, optionally identified by @HANDLE.`,
+  $ sq add postgres://user:pass@db.offline.com/sakila --skip-verify`
+
+func newSrcAddCmd(registry commandRegistry) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:               "add [--handle @HANDLE] LOCATION",
+		RunE:              execSrcAdd,
+		Args:              cobra.ExactArgs(1),
+		ValidArgsFunction: completeAddLocation,
+		Example:           srcAddExample,
+		Short:             "Add data source",
+		Long:              `Add data source specified by LOCATION, optionally identified by @HANDLE.`,
 	}
 
 	cmdMarkRequiresConfigLock(cmd)
@@ -188,8 +205,8 @@ More examples:
 	cmd.Flags().StringP(flag.Handle, flag.HandleShort, "", flag.HandleUsage)
 	cmd.Flags().BoolP(flag.PasswordPrompt, flag.PasswordPromptShort, false, flag.PasswordPromptUsage)
 	cmd.Flags().String(flag.AddStore, "", flag.AddStoreUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.AddStore,
-		completeStrings(flag.AddStoreInline, flag.AddStoreKeyring)))
+	panicOn(cmd.Flags().SetAnnotation(flag.AddStore, annotationConfigKey, []string{secret.OptSecretsStore.Key()}))
+	setFlagSupportedValues(cmd, flag.AddStore, flag.AddStoreInline, flag.AddStoreKeyring)
 	cmd.Flags().Bool(flag.SkipVerify, false, flag.SkipVerifyUsage)
 	cmd.Flags().BoolP(flag.AddActive, flag.AddActiveShort, false, flag.AddActiveUsage)
 
@@ -197,8 +214,58 @@ More examples:
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Flag().Name, completeStrings(csv.NamedDelims()...)))
+	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
 
+	registry.add(cmd, addContracts, func(cmd *cobra.Command, args []string) (string, error) {
+		return "", validateAddArgs(cmd, args)
+	})
 	return cmd
+}
+
+// validateAddArgs checks --jsonschema requests. Inspect only the supplied
+// arguments here, before probing files, inferring drivers or reading secrets.
+func validateAddArgs(cmd *cobra.Command, args []string) error {
+	if cmdFlagChanged(cmd, flag.Handle) {
+		handle, _ := cmd.Flags().GetString(flag.Handle)
+		if err := source.ValidNewHandle(handle); err != nil {
+			return err
+		}
+	}
+	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
+	if loc == "" {
+		return errz.New("empty source location")
+	}
+	loc, err := classifyDatabricksForAdd(cmd, loc, false)
+	if err != nil {
+		return err
+	}
+	if _, err = checkAddPlaceholder(cmd, loc); err != nil {
+		return err
+	}
+	if !cmdFlagChanged(cmd, flag.AddStore) {
+		return nil
+	}
+	store, err := resolveSecretStore(cmd, nil)
+	if err != nil {
+		return err
+	}
+	if store == flag.AddStoreKeyring {
+		return validateKeyringLocation(loc, cmdFlagIsSetTrue(cmd, flag.PasswordPrompt))
+	}
+	return nil
+}
+
+// A placeholder points at an external store. The --store flag only applies
+// when sq owns the secret.
+func checkAddPlaceholder(cmd *cobra.Command, loc string) (bool, error) {
+	hasPlaceholder, err := hasLocationPlaceholder(loc)
+	if err != nil {
+		return false, err
+	}
+	if hasPlaceholder && cmdFlagChanged(cmd, flag.AddStore) {
+		return false, errz.Errorf("--%s is not supported when the location is a ${...} placeholder", flag.AddStore)
+	}
+	return hasPlaceholder, nil
 }
 
 func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
@@ -227,52 +294,31 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		}
 	}()
 
-	loc := location.Abs(strings.TrimSpace(args[0]))
-	loc = wrapBareSecretURI(loc)
-	var typ drivertype.Type
-
-	var handle string
-	if cmdFlagChanged(cmd, flag.Handle) {
-		handle, _ = cmd.Flags().GetString(flag.Handle)
-	} else {
-		handle, err = source.SuggestHandle(ru.Config.Collection, typ, loc)
-		if err != nil {
-			return errz.Wrap(err, "unable to suggest a handle: use --handle flag")
-		}
+	loc := wrapBareSecretURI(strings.TrimSpace(args[0]))
+	// The Databricks classifier runs before location.Abs, which would
+	// otherwise turn a scheme-less DSN into a file path.
+	if loc, err = classifyDatabricksForAdd(cmd, loc, true); err != nil {
+		return err
 	}
-
-	if err = source.ValidHandle(handle); err != nil {
+	loc = location.Abs(loc)
+	handle, err := handleForAdd(cmd, cfg.Collection, loc)
+	if err != nil {
 		return err
 	}
 
-	if stringz.InSlice(source.ReservedHandles(), handle) {
-		return errz.Errorf("handle reserved for system use: %s", handle)
+	if err = source.ValidNewHandle(handle); err != nil {
+		return err
 	}
 
 	if cfg.Collection.IsExistingSource(handle) {
 		return errz.Errorf("source handle already exists: %s", handle)
 	}
 
-	// A placeholder Location (e.g. "${env:DSN}" or "${op://...}") points
-	// at an external store. sq does not own the value: --store (which
-	// selects where sq writes the secret) is meaningless here. Reject
-	// early with a clear message.
-	//
-	// Detect placeholders via ExtractRefs rather than a "${"-substring
-	// scan so that a literal "${" in the URL (e.g. an escaped
-	// "$${env:X}" or a password containing "${") does not flip the
-	// branch. ExtractRefs returns an error for malformed placeholders;
-	// surface that immediately rather than letting downstream resolve
-	// produce a less-clear parse error.
-	refs, err := secret.ExtractRefs(loc)
+	hasPlaceholder, err := checkAddPlaceholder(cmd, loc)
 	if err != nil {
-		return errz.Wrapf(err, "parse placeholders in location")
+		return err
 	}
-	hasPlaceholder := len(refs) > 0
 	if hasPlaceholder {
-		if cmdFlagChanged(cmd, flag.AddStore) {
-			return errz.Errorf("--%s is not supported when the location is a ${...} placeholder", flag.AddStore)
-		}
 		// Resolve relative ${file:...} paths against the current working
 		// directory. The file resolver itself only accepts absolute paths
 		// (or ~/...) — but at add time we know where the user is and can
@@ -287,7 +333,8 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if typ, err = resolveDriverType(ctx, ru, cmd, handle, loc, hasPlaceholder); err != nil {
+	typ, err := resolveDriverType(ctx, ru, cmd, handle, loc, hasPlaceholder)
+	if err != nil {
 		return err
 	}
 
@@ -318,7 +365,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		// Apply password: store in keyring or inline, per flags and config.
 		// keyringRollbackID is set when --store keyring mints a new entry;
 		// the deferred cleanup at the top of execSrcAdd undoes it on err.
-		if loc, keyringRollbackID, err = applyPassword(ctx, cmd, ru, loc); err != nil {
+		if loc, keyringRollbackID, err = applyPassword(ctx, cmd, ru, typ, loc); err != nil {
 			return err
 		}
 	}
@@ -405,6 +452,37 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	return ru.Writers.Source.Added(ru.Config.Collection, src)
 }
 
+// handleForAdd honors --handle and warns when the URL needs a generic handle.
+func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (string, error) {
+	if cmdFlagChanged(cmd, flag.Handle) {
+		handle, _ := cmd.Flags().GetString(flag.Handle)
+		return handle, nil
+	}
+	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+	if err != nil {
+		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
+	}
+	if location.HasAmbiguousUserinfo(loc) {
+		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
+			lga.Handle, handle)
+	}
+	return handle, nil
+}
+
+// hasLocationPlaceholder distinguishes a placeholder from an escaped
+// literal such as "$${env:X}". A syntax error can quote part of a remote
+// URL, including a token in its path or query.
+func hasLocationPlaceholder(loc string) (bool, error) {
+	refs, err := secret.ExtractRefs(loc)
+	if err != nil {
+		if location.TypeOf(loc) == location.TypeHTTP {
+			return false, errz.New("parse placeholders in remote location: invalid syntax")
+		}
+		return false, errz.Wrap(err, "parse placeholders in location")
+	}
+	return len(refs) > 0, nil
+}
+
 // resolveSecretStore returns the secret-storage mode to use for the
 // current sq add invocation: either flag.AddStoreInline or
 // flag.AddStoreKeyring. The --store flag wins; if absent, the
@@ -436,7 +514,7 @@ func resolveSecretStore(cmd *cobra.Command, opts options.Options) (string, error
 // minted; callers must roll it back via keyring.Delete if subsequent
 // steps before the config is persisted fail. For the inline path,
 // keyringID is "" and there is nothing to clean up.
-func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc string) (
+func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, typ drivertype.Type, loc string) (
 	newLoc, keyringID string, err error,
 ) {
 	var store string
@@ -450,8 +528,15 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc str
 	// Read password from stdin/prompt if -p was passed.
 	var passwd []byte
 	if cmdFlagIsSetTrue(cmd, flag.PasswordPrompt) {
-		if passwd, err = readPassword(ctx, ru.Stdin, ru.Out, ru.Writers.PrOut); err != nil {
+		if passwd, err = readPassword(ctx, ru); err != nil {
 			return loc, "", err
+		}
+		if typ == drivertype.Databricks {
+			// A Databricks location without credentials gets user "token",
+			// the user of a personal access token: the password is the
+			// token. The completed location is validated afterwards, by
+			// ValidateSource, or before storage, by applyKeyring.
+			loc = location.DatabricksWithTokenUser(loc)
 		}
 	}
 
@@ -463,7 +548,7 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc str
 	// fall through to inline. The user's intent is "add this source";
 	// the keyring default shouldn't reject passwordless adds.
 	if useKeyring && (storeExplicit || len(passwd) > 0 || urlHasPassword(loc)) {
-		return applyKeyring(ctx, ru, loc, passwd)
+		return applyKeyring(ctx, ru, typ, loc, passwd)
 	}
 
 	if len(passwd) > 0 {
@@ -483,8 +568,10 @@ func applyPassword(ctx context.Context, cmd *cobra.Command, ru *run.Run, loc str
 }
 
 // mungeLocationForType applies driver-specific location munging for
-// the file-based DB types (SQLite, DuckDB); other types pass through
-// unchanged. Only meaningful for non-placeholder locations: a
+// the file-based DB types (SQLite, DuckDB) and Databricks; other types
+// pass through unchanged. A Databricks location is already canonical
+// here (classifyDatabricksForAdd ran first), so it passes through too.
+// Only meaningful for non-placeholder locations: a
 // placeholder location is opaque at add time, and gets the
 // literal-mode munging at connect time via
 // driver.ResolveSourceSecrets. The template variant is used here
@@ -497,8 +584,9 @@ func mungeLocationForType(ctx context.Context, typ drivertype.Type, loc string) 
 		return "", err
 	}
 	if munged != loc {
+		// loc is unvalidated user input: log only the scheme (gh1561).
 		lg.FromContext(ctx).Debug("Munged location",
-			lga.Before, location.Redact(loc), lga.After, location.Redact(munged))
+			lga.Driver, typ, lga.Scheme, location.Scheme(munged))
 	}
 	return munged, nil
 }
@@ -573,6 +661,44 @@ func wrapBareSecretURI(loc string) string {
 	return loc
 }
 
+// classifyDatabricksForAdd returns loc in canonical Databricks form if it is
+// a Databricks location in a form that location.ClassifyDatabricks
+// recognizes, such as a raw DSN or a JDBC URL. Otherwise it returns loc
+// unchanged. The precedence is:
+//
+//   - an explicit --driver naming another type wins: the classifier
+//     doesn't run;
+//   - when probeFiles is true, an existing local file takes precedence;
+//   - otherwise the classifier runs.
+//
+// With --driver databricks, the classifier runs strictly, even over an
+// existing file of the same name: an input that isn't a valid Databricks
+// location is an error. A whole-location placeholder is never classified
+// here; its resolved value is canonicalized at connect time.
+func classifyDatabricksForAdd(cmd *cobra.Command, loc string, probeFiles bool) (string, error) {
+	var strict bool
+	if cmdFlagChanged(cmd, flag.AddDriver) {
+		val, _ := cmd.Flags().GetString(flag.AddDriver)
+		if drivertype.Type(strings.TrimSpace(val)) != drivertype.Databricks {
+			return loc, nil
+		}
+		strict = true
+	}
+
+	if probeFiles && !strict && (ioz.IsPathToRegularFile(loc) || ioz.IsPathToRegularFile(secret.Unescape(loc))) {
+		return loc, nil
+	}
+
+	canonical, ok, err := location.ClassifyDatabricks(loc, strict)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return loc, nil
+	}
+	return canonical, nil
+}
+
 // resolveDriverType determines the driver type for a `sq add` invocation.
 // Three branches, in priority order:
 //
@@ -602,25 +728,19 @@ func resolveDriverType(
 		if err != nil {
 			return "", errz.Wrapf(err,
 				"resolve %s (pass --%s to skip resolution; --%s alone only skips the post-add ping)",
-				location.Redact(loc), flag.AddDriver, flag.SkipVerify)
+				location.RedactForDiagnostics(loc, false), flag.AddDriver, flag.SkipVerify)
 		}
-		// Driver inference from a resolved URL is scheme-based —
-		// location.Parse handles every URL-shaped DSN sq supports. We
-		// deliberately do NOT route through ru.Files.DetectType for
-		// URL DSNs: DetectType binds its `loc` argument to a logger
-		// attribute and embeds it in fallback error messages, both
-		// of which would leak the plaintext resolved DSN (including
-		// password) into debug logs and stderr.
+		// Infer the driver directly from the scheme of a resolved DSN.
 		typ, err := driverTypeFromResolved(ctx, ru, handle, resolved)
 		if err != nil || typ == drivertype.None {
-			// Error and placeholder path are safe to echo (caller typed
-			// them); the resolved value is not, so it is never included.
+			// Show a generic error with the redacted template.
+			shown := location.RedactForDiagnostics(loc, false)
 			return "", errz.Errorf(
 				"could not infer driver from %s: resolved value is not a DSN. "+
 					"Either store a full DSN in the secret (e.g. postgres://alice:pw@db/sakila), "+
 					"compose the placeholder into a DSN (e.g. postgres://alice:%s@db/sakila), "+
 					"or pass --%s",
-				location.Redact(loc), location.Redact(loc), flag.AddDriver,
+				shown, shown, flag.AddDriver,
 			)
 		}
 		return typ, nil
@@ -634,12 +754,10 @@ func resolveDriverType(
 	typ, err := ru.Files.DetectType(ctx, handle, interpreted)
 	if err != nil {
 		if interpreted != loc {
-			// Detection ran on the interpreted bytes; surface the typed
-			// form too, or the error cites a path the user never typed.
-			// Redact: loc may be a DSN with inline credentials.
+			// Explain the interpretation without quoting the location,
+			// which may be a DSN with inline credentials.
 			return "", errz.Wrapf(err,
-				"location %s contains %q, which sq interpreted as an escaped literal '$'",
-				location.Redact(loc), "$$")
+				"location contains %q, which sq interpreted as an escaped literal '$'", "$$")
 		}
 		return "", err
 	}
@@ -652,10 +770,9 @@ func resolveDriverType(
 // driverTypeFromResolved infers a driver type from a placeholder's
 // resolved value WITHOUT leaking the value into logs or error
 // messages. URL-shaped DSNs (postgres://..., mysql://..., etc.)
-// are classified via location.Parse alone — DriverType is set by
-// scheme without any logging-side-effect path. Non-URL resolved
-// values (file paths) fall through to Files.DetectType, which is
-// safe because file paths don't carry credentials.
+// are classified via location.Parse alone: DriverType is set by
+// scheme without any logging-side-effect path. Other resolved values
+// fall through to Files.DetectType.
 //
 // Errors returned to callers must be generic; in particular,
 // callers must NOT wrap them with the resolved string. location.Parse's
@@ -663,18 +780,44 @@ func resolveDriverType(
 func driverTypeFromResolved(
 	ctx context.Context, ru *run.Run, handle, resolved string,
 ) (drivertype.Type, error) {
+	// A Databricks location in a non-canonical form, such as a JDBC URL,
+	// is recognized before Parse and DetectType, which don't know those
+	// forms. The classifier's errors never include the location.
+	if !ioz.IsPathToRegularFile(resolved) {
+		_, ok, err := location.ClassifyDatabricks(resolved, false)
+		if err != nil {
+			return drivertype.None, err
+		}
+		if ok {
+			return drivertype.Databricks, nil
+		}
+	}
+
 	fields, err := location.Parse(resolved)
 	if err != nil {
-		// Don't propagate err — it may contain the resolved DSN.
+		// Don't propagate err: it may contain the resolved DSN.
 		return drivertype.None, errz.New("could not parse resolved location")
 	}
 	if fields.DriverType != drivertype.None {
 		return fields.DriverType, nil
 	}
-	// Non-URL: file path or similar. DetectType binds loc to its
-	// logger, but for file paths (the only resolved values reaching
-	// this branch) loc is a filesystem path, not a credential.
+	// Fall back to file detection for locations without a driver scheme.
 	return ru.Files.DetectType(ctx, handle, resolved)
+}
+
+// A preview can check for a password flag without reading the password.
+func validateKeyringLocation(loc string, hasPassword bool) error {
+	if !isURLLocation(loc) {
+		return errz.Errorf("--%s %s requires a URL location (got %q)",
+			flag.AddStore, flag.AddStoreKeyring, location.RedactForDiagnostics(loc, false))
+	}
+	if !hasPassword && !urlHasPassword(loc) {
+		return errz.Errorf(
+			"--%s %s requires a password: embed it in the URL or pass --%s",
+			flag.AddStore, flag.AddStoreKeyring, flag.PasswordPrompt,
+		)
+	}
+	return nil
 }
 
 // applyKeyring writes the resolved DSN to the OS keyring at a fresh
@@ -700,10 +843,12 @@ func driverTypeFromResolved(
 // any downstream step before the config is persisted fails — leaving
 // the entry behind would orphan it. On error, mintedID is "" and the
 // caller has nothing to clean up.
-func applyKeyring(ctx context.Context, _ *run.Run, loc string, passwd []byte) (newLoc, mintedID string, err error) {
+func applyKeyring(ctx context.Context, ru *run.Run, typ drivertype.Type, loc string, passwd []byte) (
+	newLoc, mintedID string, err error,
+) {
 	if !isURLLocation(loc) {
 		return loc, "", errz.Errorf("--%s %s requires a URL location (got %q)",
-			flag.AddStore, flag.AddStoreKeyring, location.Redact(loc))
+			flag.AddStore, flag.AddStoreKeyring, location.RedactForDiagnostics(loc, false))
 	}
 	if len(passwd) == 0 && !urlHasPassword(loc) {
 		return loc, "", errz.Errorf(
@@ -726,6 +871,19 @@ func applyKeyring(ctx context.Context, _ *run.Run, loc string, passwd []byte) (n
 			return loc, "", err
 		}
 		loc = spliced
+	}
+
+	// The stored location is the bare keyring placeholder, which
+	// ValidateSource can't see into, so validate a Databricks location
+	// here, before it is stored.
+	if typ == drivertype.Databricks {
+		var drvr driver.Driver
+		if drvr, err = ru.DriverRegistry.DriverFor(typ); err != nil {
+			return loc, "", err
+		}
+		if _, err = drvr.ValidateSource(&source.Source{Type: typ, Location: loc}); err != nil {
+			return loc, "", err
+		}
 	}
 
 	kr := keyring.NewStore()
@@ -894,57 +1052,40 @@ func filterToAdvertisedParams(ctx context.Context, drvr driver.Driver,
 	return out
 }
 
-// readPassword reads a password from stdin pipe, or if nothing on stdin,
-// it prints a prompt to stdout, and then accepts input (which must be
-// followed by a return).
-func readPassword(ctx context.Context, stdin *os.File, stdout io.Writer, pr *output.Printing) ([]byte, error) {
-	resultCh := make(chan []byte)
-	errCh := make(chan error)
-
-	// Check if there is something to read on STDIN.
+// readPassword reads piped input silently. Interactive prompts go to stderr
+// so stdout contains only the command result.
+func readPassword(ctx context.Context, ru *run.Run) ([]byte, error) {
+	stdin := ru.Stdin
 	stat, err := stdin.Stat()
 	if err != nil {
-		// Shouldn't happen
 		return nil, errz.Err(err)
 	}
-	if (stat.Mode() & os.ModeCharDevice) == 0 {
+	if stat.Mode()&os.ModeCharDevice == 0 {
 		b, err := io.ReadAll(stdin)
 		if err != nil {
-			return nil, err
+			return nil, errz.Err(err)
 		}
-
-		b = bytes.TrimSuffix(b, []byte("\n"))
-		return b, nil
+		return bytes.TrimSuffix(b, []byte("\n")), nil
 	}
 
-	// Input is read in a goroutine so that we can handle ctrl-c.
+	fmt.Fprintf(ru.ErrOut, "Password: %s ", ru.Writers.PrErr.Hint.Sprint("[ENTER]"))
+	defer fmt.Fprintln(ru.ErrOut)
+
+	// Allow cancellation while waiting for terminal input. The buffered
+	// channel lets the reader exit even if the caller has already returned.
+	type result struct {
+		err      error
+		password []byte
+	}
+	done := make(chan result, 1)
 	go func() {
-		buf := &bytes.Buffer{}
-		fmt.Fprint(buf, "Password: ")
-		pr.Faint.Fprint(buf, "[ENTER]")
-		fmt.Fprint(buf, " ")
-		_, _ = stdout.Write(buf.Bytes())
-
-		b, err := term.ReadPassword(int(stdin.Fd()))
-		// Regardless of whether there's an error, we print
-		// newline for presentation.
-		fmt.Fprintln(stdout)
-		if err != nil {
-			errCh <- errz.Err(err)
-			return
-		}
-
-		resultCh <- b
+		b, readErr := term.ReadPassword(int(stdin.Fd()))
+		done <- result{err: readErr, password: b}
 	}()
-
 	select {
 	case <-ctx.Done():
-		// Print newline so that cancel msg is printed on its own line.
-		fmt.Fprintln(stdout)
 		return nil, errz.Err(ctx.Err())
-	case err := <-errCh:
-		return nil, err
-	case b := <-resultCh:
-		return b, nil
+	case r := <-done:
+		return r.password, errz.Err(r.err)
 	}
 }

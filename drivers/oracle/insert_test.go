@@ -444,3 +444,67 @@ func TestNewBatchInsert_MultiBatch(t *testing.T) {
 
 	requireInsertTestRows(t, th, s, tbl, want)
 }
+
+// TestPrepareInsertStmt_ExecAfterClose executes a prepared insert after
+// closing it, with a batch for each of the array binder's paths. Two of those
+// paths run one-off statements on the connection rather than the prepared
+// statement, so closing the statement alone doesn't stop them. Exec must fail
+// on every path, and insert nothing.
+func TestPrepareInsertStmt_ExecAfterClose(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+	th, s := requireOracle(t)
+
+	huge := bytes.Repeat([]byte{0xCD}, 40000)
+
+	testCases := []struct {
+		name string
+		// before is executed before Close. It may be empty.
+		before []insertRow
+		// after is executed after Close.
+		after []insertRow
+	}{
+		{
+			name:  "prepared",
+			after: []insertRow{{1, "a", nil, nil, nil, nil}, {2, "b", nil, nil, nil, nil}},
+		},
+		{
+			name:  "mixed_types",
+			after: []insertRow{{1, "a", nil, nil, nil, nil}, {2, int64(7), nil, nil, nil, nil}},
+		},
+		{
+			name:  "long_bytes",
+			after: []insertRow{{1, nil, nil, nil, huge, nil}, {2, nil, nil, nil, []byte{2}, nil}},
+		},
+		{
+			name:   "changed_types",
+			before: []insertRow{{1, "a", nil, nil, nil, nil}, {2, "b", nil, nil, nil, nil}},
+			after:  []insertRow{{3, int64(7), nil, nil, nil, nil}, {4, int64(8), nil, nil, nil, nil}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			tbl := createInsertTestTable(t, th, s)
+			execer := prepareInsertTestStmt(t, th, s, tbl, 2)
+
+			if len(tc.before) > 0 {
+				execInsertTestRows(t, th, execer, tc.before)
+			}
+			require.NoError(t, execer.Close())
+
+			var args []any
+			for _, row := range tc.after {
+				vals := row.vals()
+				require.NoError(t, execer.Munge(vals))
+				args = append(args, vals...)
+			}
+			affected, err := execer.Exec(th.Context, args...)
+			require.Error(t, err)
+			require.Zero(t, affected)
+
+			requireInsertTestRows(t, th, s, tbl, tc.before)
+		})
+	}
+}

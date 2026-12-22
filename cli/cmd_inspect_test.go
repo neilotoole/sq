@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image/png"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -446,7 +447,7 @@ func TestCmdInspect_markdown(t *testing.T) { //nolint:tparallel
 	require.NoError(t, tr.Exec("inspect", "--"+format.Markdown.String()))
 
 	out := tr.Out.String()
-	require.Contains(t, out, "# "+src.Handle)
+	require.Contains(t, out, "# `"+src.Handle+"`\n")
 	// A "`sq inspect` @ `<timestamp>`" provenance line is rendered under the
 	// title (the CLI stamps Printing with a timestamp; see run.go).
 	require.Contains(t, out, "[`sq inspect`](https://sq.io/docs/inspect) @ `")
@@ -485,7 +486,7 @@ func TestCmdInspect_markdown(t *testing.T) { //nolint:tparallel
 			"inspect", sakila.SL3, "--"+flag.InspectOverview, "--"+format.Markdown.String(),
 		))
 		out := tr2.Out.String()
-		require.Contains(t, out, "# "+src.Handle)
+		require.Contains(t, out, "# `"+src.Handle+"`\n")
 		require.NotContains(t, out, "```mermaid")
 		require.NotContains(t, out, "## Tables")
 	})
@@ -684,7 +685,7 @@ func TestCmdInspect_formatFlag(t *testing.T) { //nolint:tparallel
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
 			require.NoError(t, tr.Exec(args...))
 			out := tr.Out.String()
-			require.Contains(t, out, "# "+src.Handle)
+			require.Contains(t, out, "# `"+src.Handle+"`\n")
 			require.Contains(t, out, "```mermaid")
 			require.Contains(t, out, "## Tables")
 		})
@@ -735,7 +736,7 @@ func TestCmdInspect_OutputFlag(t *testing.T) {
 	got, err := os.ReadFile(outputFile.Name())
 	require.NoError(t, err)
 	out := string(got)
-	require.Contains(t, out, "# "+src.Handle)
+	require.Contains(t, out, "# `"+src.Handle+"`\n")
 	require.Contains(t, out, "```mermaid")
 	require.Contains(t, out, "## Tables")
 }
@@ -846,6 +847,105 @@ func TestCmdInspect_stdin(t *testing.T) {
 	}
 }
 
+// TestCmdInspect_stdin_ingestDriver verifies that --ingest.driver sets the
+// driver inspect uses for piped data. A CSV with only two columns isn't
+// detected, and the flag makes it readable. Comma-separated values in a
+// single TSV column are detected as CSV, and the flag overrides that.
+// Automatic detection samples more rows when CSV and TSV tie.
+func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
+	t.Parallel()
+
+	const (
+		twoColCSV = "name,score\nalice,90\nbob,85\n"
+		commaTSV  = "street,city,state\n1 Main St,Springfield,IL\n2 Oak Ave,Portland,OR\n"
+	)
+
+	testCases := []struct {
+		name     string
+		data     string
+		args     []string
+		wantErr  string
+		wantType drivertype.Type
+		wantCols int
+	}{
+		{
+			name:    "undetected",
+			data:    twoColCSV,
+			args:    []string{"inspect", "--json"},
+			wantErr: "unable to detect type of stdin",
+		},
+		{
+			name:     "undetected-flag",
+			data:     twoColCSV,
+			args:     []string{"inspect", "--json", "--ingest.driver", "csv"},
+			wantType: drivertype.CSV,
+			wantCols: 2,
+		},
+		{
+			name:     "misdetected",
+			data:     commaTSV,
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.CSV,
+			wantCols: 3,
+		},
+		{
+			name:     "misdetected-flag",
+			data:     commaTSV,
+			args:     []string{"inspect", "--json", "--ingest.driver", "tsv"},
+			wantType: drivertype.TSV,
+			wantCols: 1,
+		},
+		{
+			name: "delimiters-tie-in-initial-sample",
+			data: strings.Repeat("1\tPerson 1\tMain St, Apt 2, Springfield\n", 100) +
+				"2\tPerson 2\tOak Ave, Portland\n",
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.TSV,
+			wantCols: 3,
+		},
+		{
+			name: "delimiters-still-tie",
+			data: "1\tPerson 1\tMain St, Apt 2, Springfield\n" +
+				"2\tPerson 2\tOak Ave, Unit 3, Portland\n",
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.CSV,
+			wantCols: 3,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
+			require.NoError(t, os.WriteFile(fpath, []byte(tc.data), 0o600))
+
+			ctx := context.Background()
+			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
+			require.NoError(t, err)
+
+			tr := testrun.New(ctx, t, nil)
+			tr.Run.Stdin = f
+
+			err = tr.Exec(tc.args...)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.ErrorContains(t, err, tc.wantErr)
+				require.NotContains(t, err.Error(), "--driver")
+				return
+			}
+
+			require.NoError(t, err)
+			md := &metadata.Source{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+			require.Equal(t, tc.wantType, md.Driver)
+			require.Equal(t, source.StdinHandle, md.Handle)
+			require.Equal(t, []string{source.MonotableName}, md.TableNames())
+			require.Len(t, md.Tables[0].Columns, tc.wantCols)
+		})
+	}
+}
+
 func TestCmdInspect_mode_schemata(t *testing.T) {
 	active := new(true)
 
@@ -917,6 +1017,12 @@ func TestCmdInspect_mode_schemata(t *testing.T) {
 				{Name: "mysql", Catalog: "def", Owner: ""},
 				{Name: "sakila", Catalog: "def", Owner: "", Active: active},
 				{Name: "sys", Catalog: "def", Owner: ""},
+			},
+		},
+		{
+			handle: sakila.Ora,
+			wantSchemata: []schema{
+				{Name: "SAKILA", Catalog: "SAKILA", Active: active},
 			},
 		},
 	}
@@ -997,6 +1103,12 @@ func TestCmdInspect_mode_catalogs(t *testing.T) {
 			handle: sakila.Maria,
 			wantCatalogs: []catalog{
 				{Catalog: "def", Active: active},
+			},
+		},
+		{
+			handle: sakila.Ora,
+			wantCatalogs: []catalog{
+				{Catalog: "SAKILA", Active: active},
 			},
 		},
 	}
@@ -1264,9 +1376,10 @@ func TestCmdInspect_NumericCatalogSchema(t *testing.T) {
 // resolved value only with --expand.
 //
 // A SQLite source is used so the test does not require a network database.
-// The keyring value is a sqlite3 URL pointing to a temp file; SQLite
-// creates the file on first open, so no fixture setup is required beyond
-// creating the path. The distinct path string "/sq_inspect_leak_" in the
+// The keyring value is a sqlite3 URL pointing to a temp file. The test
+// creates that file empty, which SQLite opens as an empty database:
+// "sq inspect" opens the source read-only, which doesn't create a missing
+// file. The distinct path string "/sq_inspect_leak_" in the
 // resolved URL is deliberately chosen to be unlikely to appear in any
 // other output, making the NotContains assertion reliable.
 func TestInspect_LocationOverride_NoLeak(t *testing.T) {
@@ -1274,9 +1387,10 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	// keyring backend, and parallelizing this with another
 	// MockInit-using test in the future would race.
 
-	// Build a unique temp path for the SQLite file. tu.TempFile does
-	// not create the file itself; SQLite will create it on first open.
+	// Build a unique temp path for the SQLite file, and create it empty.
+	// tu.TempFile does not create the file itself.
 	dbPath := tu.TempFile(t, "sq_inspect_leak.db")
+	require.NoError(t, os.WriteFile(dbPath, nil, 0o600))
 	resolvedLoc := "sqlite3://" + dbPath
 
 	const keyringID = "inspect_leak_id"
@@ -1321,6 +1435,35 @@ func TestInspect_LocationOverride_NoLeak(t *testing.T) {
 	out = tr.OutString()
 	require.Contains(t, out, yamlScalarPath(dbPath),
 		"--expand must cause the resolved path to appear in inspect output")
+}
+
+// TestInspect_LocationOverride_NoLeak_MissingFile is the failure-path
+// counterpart of TestInspect_LocationOverride_NoLeak: when the placeholder
+// resolves to a SQLite file that doesn't exist, the error from the
+// read-only open must not show the resolved path (#1599).
+func TestInspect_LocationOverride_NoLeak_MissingFile(t *testing.T) {
+	// Not parallel: gokeyring.MockInit() mutates a process-global keyring
+	// backend. See TestInspect_LocationOverride_NoLeak.
+
+	// tu.TempFile does not create the file, so the path doesn't exist.
+	dbPath := tu.TempFile(t, "sq_inspect_leak_missing.db")
+	const keyringID = "inspect_leak_missing_id"
+
+	gokeyring.MockInit()
+	require.NoError(t, gokeyring.Set("sq", keyringID, "sqlite3://"+dbPath))
+
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.NoError(t, tr.Run.Config.Collection.Add(&source.Source{
+		Handle:   "@leak",
+		Type:     drivertype.SQLite,
+		Location: "${keyring:" + keyringID + "}",
+	}))
+	err := tr.Exec("inspect", "@leak", "--overview", "--yaml")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "@leak: database file does not exist")
+	require.NotContains(t, err.Error(), dbPath)
+	require.NotContains(t, err.Error(), filepath.Base(dbPath))
+	require.NoFileExists(t, dbPath)
 }
 
 // TestInspect_Expand_EscapedLocation verifies that `sq inspect --expand`

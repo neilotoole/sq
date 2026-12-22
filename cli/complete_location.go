@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source/location"
 )
 
 // locCompStdDirective is the standard cobra shell completion directive
@@ -43,6 +44,13 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 
 	if isDefiniteFilePath(toComplete) {
 		return nil, cobra.ShellCompDirectiveDefault
+	}
+
+	if isRawDatabricksLoc(toComplete) {
+		// sq add rewrites a raw Databricks form (a JDBC URL, or a DSN
+		// without the databricks:// prefix) into the canonical form. There
+		// is nothing to offer while typing one, and it isn't a file.
+		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
 	shapes := collectShapes(ru.DriverRegistry)
@@ -86,6 +94,19 @@ func completeAddLocation(cmd *cobra.Command, args []string, toComplete string) (
 	cs.add(partial...)
 	cs.add(locCompListFiles(ctx, toComplete)...)
 	return cs.build(), locCompStdDirective
+}
+
+// isRawDatabricksLoc reports whether s, which may be partial input, is a
+// Databricks location in a form other than the canonical databricks://
+// form: location.ClassifyDatabricks recognizes it, as valid or invalid. The
+// classifier only inspects the text: it makes no network call, and doesn't
+// touch the filesystem.
+func isRawDatabricksLoc(s string) bool {
+	if strings.HasPrefix(s, "databricks://") {
+		return false
+	}
+	_, ok, err := location.ClassifyDatabricks(s, false)
+	return ok || err != nil
 }
 
 // isDefiniteFilePath reports whether the input could only be a file
@@ -166,44 +187,60 @@ func matchShape(toComplete string, shapes []driver.LocationShape) (
 }
 
 // locCompListFiles completes filenames, mimicking what a shell would
-// do. Errors are logged and swallowed.
+// do. Each candidate starts with toComplete's directory portion
+// exactly as typed, so the candidates keep the word's prefix whichever
+// separator the user typed. The shell discards candidates that don't
+// share that prefix: building them with filepath.Join would rewrite
+// "my/" as "my\" on Windows, and every candidate would be dropped.
+// Directories are marked with a trailing separator: the last one in
+// toComplete, or "/" if it has none. Errors are logged and swallowed.
 func locCompListFiles(ctx context.Context, toComplete string) []string {
-	var (
-		start = toComplete
-		files []string
-		err   error
-	)
+	dirPrefix, partial, sep := splitDirPrefix(toComplete)
+	dir := dirPrefix
+	if dir == "" {
+		dir = "."
+	}
 
-	if start == "" {
-		start, err = os.Getwd()
-		if err != nil {
+	fi, err := os.Stat(dir)
+	if err != nil || !fi.IsDir() {
+		if partial == "" {
+			// toComplete names a directory that doesn't exist.
 			return nil
 		}
-		files, err = ioz.ReadDir(start, false, true, false)
-		if err != nil {
-			lg.FromContext(ctx).Warn("Read dir", lga.Path, start, lga.Err, err)
-		}
-		return files
+		return []string{toComplete}
 	}
 
-	if strings.HasSuffix(start, "/") {
-		files, err = ioz.ReadDir(start, true, true, false)
-		if err != nil {
-			lg.FromContext(ctx).Warn("Read dir", lga.Path, start, lga.Err, err)
-		}
-		return files
+	names, err := ioz.ReadDir(dir, false, true, false)
+	if err != nil {
+		lg.FromContext(ctx).Warn("Read dir", lga.Path, dir, lga.Err, err)
 	}
 
-	dir := filepath.Dir(start)
-	fi, err := os.Stat(dir)
-	if err == nil && fi.IsDir() {
-		files, err = ioz.ReadDir(dir, true, true, false)
-		if err != nil {
-			lg.FromContext(ctx).Warn("Read dir", lga.Path, start, lga.Err, err)
+	files := make([]string, 0, len(names))
+	for _, name := range names {
+		if !strings.HasPrefix(name, partial) {
+			continue
 		}
-	} else {
-		files = []string{start}
+		if sep != "/" {
+			// ioz.ReadDir marks dirs with "/".
+			if trimmed, ok := strings.CutSuffix(name, "/"); ok {
+				name = trimmed + sep
+			}
+		}
+		files = append(files, dirPrefix+name)
 	}
+	return files
+}
 
-	return stringz.FilterPrefix(toComplete, files...)
+// splitDirPrefix splits p after its last path separator. It returns
+// the directory portion (including that separator), the remainder,
+// and the separator. If p has no separator, dirPrefix is empty and sep
+// is "/". Both '/' and '\' are separators on Windows; only '/' is
+// elsewhere, as '\' is a legal filename character.
+func splitDirPrefix(p string) (dirPrefix, partial, sep string) {
+	for i := len(p) - 1; i >= 0; i-- {
+		if os.IsPathSeparator(p[i]) {
+			return p[:i+1], p[i+1:], p[i : i+1]
+		}
+	}
+	return "", p, "/"
 }

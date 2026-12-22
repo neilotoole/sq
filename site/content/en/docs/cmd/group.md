@@ -7,8 +7,17 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/group
 ---
+
+`sq group` gets or sets the active group. See [groups](/docs/source#groups) for how groups
+organize sources.
+
+Use `sq group --json` to see the active group with its sources and subgroups.
+Supplying a group name changes the active group. To preview the JSON structure
+without switching groups, run `sq group prod --jsonschema`.
+
+## Reference
 
 {{< readfile file="group.help.txt" code="true" lang="text" >}}

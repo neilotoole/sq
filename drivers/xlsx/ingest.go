@@ -12,15 +12,16 @@ import (
 	excelize "github.com/xuri/excelize/v2"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/progress"
+	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -34,7 +35,11 @@ type sheetTable struct {
 	sheet             *xSheet
 	def               *schema.Table
 	colIngestMungeFns []kind.MungeFunc
-	hasHeaderRow      bool
+	// colDetectors holds the kind detector for each column, which holds the
+	// sample that the column's kind was detected from. It is nil if the sheet
+	// has no data rows.
+	colDetectors []*kind.Detector
+	hasHeaderRow bool
 }
 
 // xSheet encapsulates access to a worksheet.
@@ -164,113 +169,72 @@ func ingestXLSX(ctx context.Context, src *source.Source, destGrip driver.Grip, x
 // in destGrip. The scratch table must already exist.
 func ingestSheetToTable(ctx context.Context, destGrip driver.Grip, sheetTbl *sheetTable) error {
 	var (
-		log          = lg.FromContext(ctx)
-		startTime    = time.Now()
-		sheet        = sheetTbl.sheet
-		hasHeader    = sheetTbl.hasHeaderRow
-		tblDef       = sheetTbl.def
-		destColKinds = tblDef.ColKinds()
+		log       = lg.FromContext(ctx)
+		startTime = time.Now()
+		sheet     = sheetTbl.sheet
+		tblDef    = sheetTbl.def
 	)
 
-	db, err := destGrip.DB(ctx)
-	if err != nil {
-		return err
-	}
-
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return errz.Err(err)
-	}
-	defer lg.WarnIfCloseError(log, lgm.CloseDB, conn)
-
-	drvr := destGrip.SQLDriver()
-
-	bi, err := drvr.NewBatchInsert(
-		ctx,
-		fmt.Sprintf("Ingest {%s}", sheet.name),
-		conn,
-		destGrip.Source(),
-		tblDef.Name,
-		tblDef.ColNames(),
-	)
-	if err != nil {
-		return err
-	}
-
-	iter, err := sheetTbl.sheet.file.Rows(sheetTbl.sheet.name)
+	iter, err := sheet.file.Rows(sheet.name)
 	if err != nil {
 		return errw(err)
 	}
-
 	defer lg.WarnIfCloseError(log, msgCloseRowIter, iter)
 
-	var cells []string
-
-	// headerSkipped is set once the header row has been skipped. The header
-	// is the first non-empty row, as in loadSampleRows, not the first
-	// physical row: the sheet may have blank rows above it. See #1420.
-	headerSkipped := !hasHeader
-
-	i := -1
-LOOP:
-	for iter.Next() {
-		i++
-
-		if cells, err = iter.Columns(); err != nil {
-			close(bi.RecordCh)
-			return err
-		}
-
-		if langz.IsSliceZeroed(cells) {
-			// Skip empty row
-			continue
-		}
-
-		if !headerSkipped {
-			headerSkipped = true
-			continue
-		}
-
-		rec := rowToRecord(ctx, destColKinds, sheetTbl.colIngestMungeFns, sheet.name, i, cells)
-		if err = bi.Munge(rec); err != nil {
-			close(bi.RecordCh)
-			return err
-		}
-
-		select {
-		case <-ctx.Done():
-			close(bi.RecordCh)
-			return ctx.Err()
-		case err = <-bi.ErrCh:
-			if err != nil {
-				close(bi.RecordCh)
-				return err
-			}
-
-			// The batch inserter successfully completed
-			break LOOP
-		case bi.RecordCh <- rec:
-		}
-	}
-
-	close(bi.RecordCh) // Indicate that we're finished writing records
-
-	err = <-bi.ErrCh // Stop for bi to complete
+	w := libsq.NewIngestWriter(fmt.Sprintf("Ingest {%s}", sheet.name), destGrip, tblDef, libsq.IngestOptions{
+		Detectors:  sheetTbl.colDetectors,
+		MungeFuncs: sheetTbl.colIngestMungeFns,
+	})
+	inserted, err := insertSheetRows(ctx, w, iter, sheetTbl)
 	if err != nil {
 		return err
 	}
 
-	if err = iter.Error(); err != nil {
-		return errz.Wrap(err, "excel: sheet iterator")
-	}
-
 	log.Debug("Inserted rows from sheet into table",
-		lga.Count, bi.Written(),
+		lga.Count, inserted,
 		laSheet, sheet.name,
 		lga.Target, source.Target(destGrip.Source(), tblDef.Name),
 		lga.Elapsed, time.Since(startTime))
 
 	return nil
+}
+
+// rowIter iterates over the rows of a sheet. It is implemented by
+// *excelize.Rows, and exists so that tests can supply a fake.
+type rowIter interface {
+	Next() bool
+	Columns(opts ...excelize.Options) ([]string, error)
+	Error() error
+}
+
+// insertSheetRows sends the data rows of sheetTbl to w, skipping empty rows
+// and the header. An iterator error must cancel the write before it commits.
+func insertSheetRows(ctx context.Context, w libsq.RecordWriter, iter rowIter, sheetTbl *sheetTable) (int64, error) {
+	read := func(ctx context.Context, send func(record.Record) error) error {
+		// The header is the first non-empty row, as in loadSampleRows.
+		// There may be blank rows above it (gh1420).
+		headerSkipped := !sheetTbl.hasHeaderRow
+		for i := 0; iter.Next(); i++ {
+			cells, err := iter.Columns()
+			if err != nil {
+				return errw(err)
+			}
+			if langz.IsSliceZeroed(cells) {
+				continue
+			}
+			if !headerSkipped {
+				headerSkipped = true
+				continue
+			}
+
+			rec := rowToRecord(ctx, len(sheetTbl.def.Cols), sheetTbl.sheet.name, i, cells)
+			if err = send(rec); err != nil {
+				return err
+			}
+		}
+		return errz.Wrap(iter.Error(), "excel: sheet iterator")
+	}
+	return libsq.WriteIngestRecords(ctx, w, sheetTbl.def, nil, read)
 }
 
 // buildSheetTables executes buildSheetTable for each sheet. If sheet is
@@ -356,7 +320,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 		hasHeader = *srcIngestHeader
 	} else {
 		var err error
-		if hasHeader, err = detectHeaderRow(ctx, sheet); err != nil {
+		if hasHeader, err = detectHeaderRow(sheet); err != nil {
 			return nil, err
 		}
 
@@ -372,6 +336,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	colNames := make([]string, maxCols)
 	colKinds := make([]kind.Kind, maxCols)
 	colIngestMungeFns := make([]kind.MungeFunc, maxCols)
+	var colDetectors []*kind.Detector
 
 	firstDataRow := 0
 
@@ -397,7 +362,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	} else {
 		// we have at least one data row, let's get the column types
 		var err error
-		colKinds, colIngestMungeFns, err = detectSheetColumnKinds(sheet, firstDataRow)
+		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(sheet, firstDataRow)
 		if err != nil {
 			return nil, err
 		}
@@ -425,6 +390,7 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 		def:               tblDef,
 		hasHeaderRow:      hasHeader,
 		colIngestMungeFns: colIngestMungeFns,
+		colDetectors:      colDetectors,
 	}, nil
 }
 
@@ -478,51 +444,23 @@ func syncColNamesKinds(colNames []string, colKinds []kind.Kind) (names []string,
 	return colNames, colKinds
 }
 
-// rowToRecord accepts a row (in arg cells), and converts it into an appropriate
-// format for insertion to the DB.
-func rowToRecord(ctx context.Context, destColKinds []kind.Kind, ingestMungeFns []kind.MungeFunc,
-	sheetName string, rowi int, cells []string,
-) []any {
-	log := lg.FromContext(ctx)
-
-	vals := make([]any, len(destColKinds))
-	for coli, str := range cells {
-		if coli >= len(vals) {
-			log.Warn(
+// rowToRecord returns a row of the sampled width, with nil for empty cells.
+func rowToRecord(ctx context.Context, width int, sheetName string, rowi int, cells []string) record.Record {
+	rec := make(record.Record, width)
+	for i, str := range cells {
+		if i >= width {
+			lg.FromContext(ctx).Warn(
 				"Skipping additional cells because there's more cells than expected",
 				laSheet, sheetName,
-				lga.Col, fmt.Sprintf("%d:%d", rowi, coli),
-				lga.Count, len(vals),
-				lga.Expected, len(destColKinds),
+				lga.Col, fmt.Sprintf("%d:%d", rowi, i),
+				lga.Count, len(cells),
+				lga.Expected, width,
 			)
-			continue
+			break
 		}
-
-		if str == "" {
-			vals[coli] = nil
-			continue
+		if str != "" {
+			rec[i] = str
 		}
-
-		if fn := ingestMungeFns[coli]; fn != nil {
-			v, err := fn(str)
-			if err != nil {
-				// This shouldn't happen, but if it does, fall back
-				// to the string value.
-				vals[coli] = str
-				log.Warn(
-					"Cell munge func failed",
-					laSheet, sheetName,
-					"cell", fmt.Sprintf("%d:%d", rowi, coli),
-					lga.Val, vals[coli],
-				)
-			} else {
-				vals[coli] = v
-			}
-			continue
-		}
-
-		// No munge func, just set the string.
-		vals[coli] = str
 	}
-	return vals
+	return rec
 }

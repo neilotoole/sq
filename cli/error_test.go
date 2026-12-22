@@ -1,17 +1,26 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
+	"net"
+	"os"
+	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
 )
 
 // e2eErrorDetail and friends mirror the relevant subset of sq's JSON error
@@ -64,6 +73,36 @@ func TestPrintError_ParseError_EndToEnd(t *testing.T) {
 			"JSON col is 1-based, matching the text output's 'col 10'")
 		require.Contains(t, got.ParseError.Issues[0].Msg, "unexpected 'this_is_invalid'")
 	})
+}
+
+func TestPrintError_ArgumentValidation(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
+	for _, tc := range []struct {
+		name   string
+		config string
+		args   []string
+		json   bool
+	}{
+		{"flag", "text", []string{"src", "bad", "--error.format", "json"}, true},
+		{"config", "json", []string{"src", "bad"}, true},
+		{"override", "json", []string{"--error.format=text", "src", "bad"}, false},
+		{"stdout only", "text", []string{"src", "bad", "--json"}, false},
+		{"positional", "text", []string{"src", "--", "--error.format=json"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			tr.Run.Config.Options[cli.OptErrorFormat.Key()] = tc.config
+			require.ErrorContains(t, tr.Exec(tc.args...), "invalid handle")
+			require.Empty(t, tr.Out.String())
+			if tc.json {
+				var detail e2eErrorDetail
+				require.NoError(t, json.Unmarshal(tr.ErrOut.Bytes(), &detail))
+				require.Contains(t, detail.Error, "invalid handle")
+			} else {
+				require.Contains(t, tr.ErrOut.String(), "sq: invalid handle")
+			}
+		})
+	}
 }
 
 // TestPrintError_ParseError_Bootstrap covers PrintError's bootstrap fallback
@@ -161,4 +200,202 @@ func TestPrintError_HumanReadable_EndToEnd(t *testing.T) {
 func TestHumanizeError_ContextPrecedence(t *testing.T) {
 	err := errz.WithHuman(errz.Err(context.Canceled), "@x: confident domain diagnosis")
 	require.Equal(t, "canceled", cli.HumanizeError(err).Error())
+}
+
+func TestIsStdoutBrokenPipe(t *testing.T) {
+	stdoutEPIPE := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
+
+	testCases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "stdout_epipe", err: stdoutEPIPE, want: true},
+		{name: "stdout_epipe_wrapped", err: errz.Wrap(stdoutEPIPE, "write output"), want: true},
+		{
+			name: "stdout_other_errno",
+			err:  &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.ENOSPC},
+			want: false,
+		},
+		{
+			name: "stdout_read",
+			err:  &fs.PathError{Op: "read", Path: os.Stdout.Name(), Err: syscall.EPIPE},
+			want: false,
+		},
+		{
+			name: "other_file_epipe",
+			err:  &fs.PathError{Op: "write", Path: "/tmp/fifo", Err: syscall.EPIPE},
+			want: false,
+		},
+		{
+			name: "socket_epipe",
+			err:  &net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)},
+			want: false,
+		},
+		{name: "plain_epipe", err: syscall.EPIPE, want: false},
+		{
+			// The EPIPE must be the stdout write's own error.
+			name: "joined_stdout_enospc_socket_epipe",
+			err: errors.Join(
+				&fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.ENOSPC},
+				&net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)},
+			),
+			want: false,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, cli.IsStdoutBrokenPipe(tc.err))
+		})
+	}
+}
+
+// failWriter fails every write with err.
+type failWriter struct {
+	err error
+}
+
+func (w failWriter) Write([]byte) (int, error) {
+	return 0, w.err
+}
+
+func TestDiscoveryErrors(t *testing.T) {
+	t.Run("diff", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, &stdout, &stderr, []string{"diff", "@a", "@b", "--jsonschema"})
+		require.ErrorContains(t, err, "unknown flag")
+		require.Equal(t, 2, errz.ExitCode(err))
+		require.Empty(t, stdout.String())
+	})
+
+	t.Run("invalid_error_format", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, &stdout, &stderr, []string{"help", "--json", "--error.format=invalid"})
+		require.Error(t, err)
+		require.Empty(t, stdout.String())
+		require.NotEmpty(t, stderr.String())
+	})
+
+	for _, args := range [][]string{
+		{"help", "--format", "text"},
+		{"inspect", "--jsonschema", "--help"},
+		{"jsonschema"},
+		{"help", "--json"},
+		{"inspect", "--jsonschema"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			var stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, failWriter{err: syscall.ENOSPC}, &stderr, args)
+			require.ErrorIs(t, err, syscall.ENOSPC)
+			require.NotEmpty(t, stderr.String())
+
+			stderr.Reset()
+			pipe := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
+			err = cli.Execute(t.Context(), nil, failWriter{err: pipe}, &stderr, args)
+			require.True(t, cli.IsStdoutBrokenPipe(err))
+			require.Empty(t, stderr.String())
+		})
+	}
+}
+
+func TestArgumentErrorStack(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.Error(t, tr.Exec("src", "bad", "-EM"))
+	require.Contains(t, tr.ErrOut.String(), ".go:")
+}
+
+// TestExecute_droppedOutputWriteError verifies that a failed write to stdout
+// fails the command, even when the output writer ignores the error, as the
+// text writer does.
+func TestExecute_droppedOutputWriteError(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Duck)
+
+	wantErr := errors.New("write failed")
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	tr.Run.Stdout = failWriter{err: wantErr}
+	err := tr.Exec("--text", ".actor")
+	require.ErrorIs(t, err, wantErr)
+}
+
+// TestExecute_completionErrorPrintedOnce verifies that an error from cobra's
+// built-in completion command is printed once, by sq, and not also by cobra
+// with its "Error:" prefix.
+func TestExecute_completionErrorPrintedOnce(t *testing.T) {
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	err := tr.Exec("completion", "bash", "extra")
+	require.Error(t, err)
+	require.NotContains(t, tr.ErrOut.String(), "Error:")
+	require.Equal(t, 1, strings.Count(tr.ErrOut.String(), `unknown command "extra"`), tr.ErrOut.String())
+}
+
+// TestHumanizeError_CanceledPartialWrite verifies that a canceled --insert
+// that wrote rows, or may have, keeps the partial-write message, and any
+// source error alongside it, while a cancel that wrote nothing still prints
+// as "canceled".
+func TestHumanizeError_CanceledPartialWrite(t *testing.T) {
+	partial := func(written, unconfirmed int64, created bool) error {
+		return errz.Err(&libsq.PartialWriteError{
+			Cause:          errz.Err(context.Canceled),
+			Table:          "actor",
+			Written:        written,
+			Unconfirmed:    unconfirmed,
+			MayHaveCreated: created,
+		})
+	}
+	wrap := func(err error) error { return errz.Wrap(err, "insert @dbx.actor failed") }
+	srcErr := errz.New("query failed: division by zero")
+
+	testCases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "rows_written",
+			err:  wrap(partial(3, 0, false)),
+			want: "insert @dbx.actor failed: insert into actor: 3 rows written: context canceled",
+		},
+		{
+			name: "unconfirmed_batch",
+			err:  wrap(partial(0, 2, false)),
+			want: "insert @dbx.actor failed: insert into actor: 0 rows written; " +
+				"2 rows in an unconfirmed batch: context canceled",
+		},
+		{
+			name: "may_have_created",
+			err:  wrap(partial(0, 0, true)),
+			want: "insert @dbx.actor failed: insert into actor: 0 rows written; " +
+				"the table may have been created by this command: context canceled",
+		},
+		{
+			name: "source_error_kept",
+			err:  wrap(errz.Combine(srcErr, partial(0, 0, false))),
+			want: "insert @dbx.actor failed: query failed: division by zero; " +
+				"insert into actor: 0 rows written: context canceled",
+		},
+		{
+			name: "nothing_written",
+			err:  wrap(partial(0, 0, false)),
+			want: "canceled",
+		},
+		{
+			name: "plain_cancel",
+			err:  wrap(errz.Err(context.Canceled)),
+			want: "canceled",
+		},
+		{
+			name: "source_error_plain_cancel",
+			err:  wrap(errz.Combine(srcErr, errz.Err(context.Canceled))),
+			want: "canceled",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, cli.HumanizeError(tc.err).Error())
+		})
+	}
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestDateTimeHandling(t *testing.T) {
@@ -75,7 +76,7 @@ func TestCSVRoundtrip(t *testing.T) {
 			src := th.Source(sakila.SL3)
 
 			// Create a temp file path for the CSV/TSV output
-			csvPath := filepath.Join(t.TempDir(), "actor_roundtrip"+tc.ext)
+			csvPath := filepath.Join(tu.TempDir(t), "actor_roundtrip"+tc.ext)
 
 			// Step 1: Query .actor table and write to CSV/TSV file
 			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)

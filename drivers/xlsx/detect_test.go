@@ -64,6 +64,36 @@ func TestDetectXLSX(t *testing.T) {
 			wantScore: 1.0,
 		},
 		{
+			name:      "file_formats_xlsx",
+			file:      "testdata/file_formats/sakila.xlsx",
+			wantType:  drivertype.XLSX,
+			wantScore: 1.0,
+		},
+		{
+			name:      "xlam",
+			file:      "testdata/file_formats/sakila.xlam",
+			wantType:  drivertype.XLSX,
+			wantScore: 1.0,
+		},
+		{
+			name:      "xlsm",
+			file:      "testdata/file_formats/sakila.xlsm",
+			wantType:  drivertype.XLSX,
+			wantScore: 1.0,
+		},
+		{
+			name:      "xltm",
+			file:      "testdata/file_formats/sakila.xltm",
+			wantType:  drivertype.XLSX,
+			wantScore: 1.0,
+		},
+		{
+			name:      "xltx",
+			file:      "testdata/file_formats/sakila.xltx",
+			wantType:  drivertype.XLSX,
+			wantScore: 1.0,
+		},
+		{
 			name:      "invalid_xlsx",
 			file:      "testdata/test_invalid.xlsx",
 			wantType:  drivertype.None,
