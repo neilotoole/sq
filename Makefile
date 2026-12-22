@@ -240,6 +240,7 @@ lint: jsonschema-lint lint-shell ## Run linters: golangci-lint, shellcheck, dpri
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh
+	@bash scripts/release-checks_test.sh
 	@bash scripts/docker-publish_test.sh
 	@bash scripts/docker-sbom_test.sh
 	@bash scripts/repology-check_test.sh

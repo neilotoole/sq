@@ -181,6 +181,11 @@ corresponding Go field comments. When adding declarations in a new file, include
 the appropriate `go:embed` directive. Regeneration overwrites manual edits to the
 schema files.
 
+To preview structural changes before regenerating files, run `make jsonschemer` and
+`dist/jsonschemer diff HEAD --generated`. The [comparison tool](../tools/jsonschemer/README.md#comparing-collections)
+shows the fields a script reads. It ignores edits to descriptions and examples. On a PR,
+the `jsonschema-diff` job uses the merge base as its baseline.
+
 Declare contracts, their nested types and any extra constraints beside the command in
 `cli/cmd_*_schema.go`. See [driver ls](../cli/cmd_driver_schema.go) for a single output
 and [inspect](../cli/cmd_inspect_schema.go) for multiple modes. Reflect the types the
