@@ -1,6 +1,8 @@
 package cli_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,4 +93,50 @@ func TestConfigSourceOptions(t *testing.T) {
 	require.NotContains(t, base, "source")
 	require.Equal(t, true, base["is_set"])
 	require.EqualValues(t, 5, base["value"])
+}
+
+// TestConfigSourceInvalidOptions checks that users can see and repair
+// invalid settings, including ones inherited from the base config.
+func TestConfigSourceInvalidOptions(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	tr.Run.Config.Options["conn.max-open"] = 5
+	tr.Add(source.Source{
+		Handle: "@c", Type: drivertype.CSV, Location: "data.csv",
+		Options: options.Options{"conn.max-open": 7},
+	}, source.Source{Handle: "@t", Type: drivertype.TSV, Location: "data.tsv"})
+
+	// Edit the file directly because config set rejects invalid values.
+	path := filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	edited := strings.Replace(string(data), "conn.max-open: 5", "conn.max-open: bad-base", 1)
+	edited = strings.Replace(edited, "conn.max-open: 7", "conn.max-open: nonsense", 1)
+	require.NoError(t, os.WriteFile(path, []byte(edited), 0o600))
+
+	for _, tc := range []struct{ handle, value, origin string }{
+		{"@c", "nonsense", "source"},
+		{"@t", "bad-base", "base"},
+	} {
+		run := func(args ...string) *testrun.TestRun {
+			t.Helper()
+			require.NoError(t, tr.Reset().Exec(append(args, "--src", tc.handle)...))
+			return tr
+		}
+		require.Equal(t, tc.value+"\n", run("config", "get", "conn.max-open").Out.String())
+		require.Equal(t, []string{"KEY", "VALUE", "DEFAULT", "SOURCE", "conn.max-open", tc.value, "0", tc.origin},
+			strings.Fields(run("config", "get", "conn.max-open", "-v").Out.String()))
+		require.Regexp(t, `(?m)^conn\.max-open\s+`+tc.value+`\s+0\s+`+tc.origin+`$`,
+			run("config", "ls", "-v").Out.String())
+
+		got := run("config", "get", "conn.max-open", "-jv").BindMap()
+		require.Equal(t, tc.value, got["value"])
+		require.Equal(t, tc.origin, got["source"])
+		require.Equal(t, tc.origin == "source", got["is_set"])
+		require.EqualValues(t, 0, got["default_value"])
+
+		var all map[string]map[string]any
+		run("config", "ls", "-yv").BindYAML(&all)
+		require.Equal(t, tc.value, all["conn.max-open"]["value"])
+		require.Equal(t, tc.origin, all["conn.max-open"]["source"])
+	}
 }

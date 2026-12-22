@@ -97,6 +97,10 @@ setting and `default` when neither sets the option. Verbose JSON and YAML use th
 `source` field. With `--src`, `is_set` is true only if the source itself sets the option.
 An inherited value has `source: base` and `is_set: false`.
 
+If you enter `conn.max-open: nonsense` in `sq.yml`, queries use the default of `0`.
+Both `sq config ls --src` and `sq config get --src` show `nonsense` so you can find
+and correct the invalid setting.
+
 ### `get`
 
 `sq config get` shows a single option. It follows the same precedence as `sq config ls`.

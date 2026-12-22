@@ -167,6 +167,16 @@ type ConfigOptions struct {
 	Source options.Options
 }
 
+// Value returns the value to display for opt. Source listings preserve
+// invalid settings for repair. GetAny would silently replace them with
+// the default and attribute that default to the source or base config.
+func (o ConfigOptions) Value(opt options.Opt) any {
+	if v := o.Values[opt.Key()]; o.Source != nil && v != nil {
+		return v
+	}
+	return opt.GetAny(o.Values)
+}
+
 // Origin reports where a source option gets its value.
 // Base config listings omit the origin.
 func (o ConfigOptions) Origin(key string) string {

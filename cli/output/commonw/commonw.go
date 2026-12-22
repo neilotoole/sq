@@ -41,7 +41,7 @@ func NewVerboseOpt(opt options.Opt, o output.ConfigOptions) VerboseOpt {
 		IsSet:        scope.IsSet(opt),
 		Source:       o.Origin(opt.Key()),
 		Help:         opt.Help(),
-		Value:        opt.GetAny(o.Values),
+		Value:        o.Value(opt),
 		Type:         reflect.TypeOf(opt.GetAny(nil)).String(),
 	}
 
