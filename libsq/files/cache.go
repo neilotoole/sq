@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
+	"github.com/neilotoole/sq/libsq/core/ioz/usertemp"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/options"
@@ -1184,8 +1185,17 @@ func DefaultCacheDir() (dir string) {
 	return dir
 }
 
-// DefaultTempDir returns the default sq temp dir. It is not
-// guaranteed that the returned dir exists or is accessible.
+// DefaultTempDir returns the default sq temp dir, which is the current
+// user's own: see [usertemp.Dir]. It is not guaranteed that the returned
+// dir exists or is accessible: see MakeDefaultTempDir.
 func DefaultTempDir() (dir string) {
-	return filepath.Join(os.TempDir(), "sq")
+	return usertemp.Dir()
+}
+
+// MakeDefaultTempDir creates the dir that DefaultTempDir returns, if it
+// doesn't exist, and returns its path. It returns an error if the dir
+// belongs to another user.
+func MakeDefaultTempDir() (dir string, err error) {
+	dir, err = usertemp.Make()
+	return dir, errz.Err(err)
 }
