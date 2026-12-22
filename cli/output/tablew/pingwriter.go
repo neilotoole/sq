@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source"
 )
@@ -16,6 +17,7 @@ import (
 // NewPingWriter returns a new instance. It is not safe for
 // concurrent use.
 func NewPingWriter(out io.Writer, pr *output.Printing) *PingWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	return &PingWriter{out: out, pr: pr}
 }
 

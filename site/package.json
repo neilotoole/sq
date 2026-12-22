@@ -2,7 +2,7 @@
   "name": "sq.io",
   "description": "Website for sq",
   "engines": {
-    "bun": ">=1.2"
+    "bun": ">=1.4"
   },
   "browserslist": [
     "defaults"
@@ -19,8 +19,10 @@
     "prebuild": "bun run clean && bun run gen:site-data",
     "build": "exec-bin node_modules/.bin/hugo/hugo --gc --minify",
     "postbuild": "shx cp static/_redirects public/_redirects.tmp && (test -f public/_redirects && shx cat public/_redirects >> public/_redirects.tmp) || true && shx mv public/_redirects.tmp public/_redirects",
-    "build:preview": "bun run build -D -F",
-    "build:local": "bun run gen:site-data && exec-bin node_modules/.bin/hugo/hugo --gc --minify -b 'http://localhost:1313'",
+    "build:current": "bun run build",
+    "postbuild:current": "./scripts/stage-jsonschema.sh public",
+    "build:preview": "bun run build:current -D -F",
+    "build:local": "bun run build:current -b http://localhost:1313",
     "prepreview": "bun run clean",
     "preview": "bun run build:local && bunx serve -l 1313 public",
     "clean": "shx rm -rf public resources",
@@ -30,6 +32,7 @@
     "lint:links:internal": "./check-links.sh internal",
     "lint:ci": "bun run --silent lint:links:internal",
     "lint:full": "bun run --silent lint:links",
+    "preserver": "./scripts/stage-jsonschema.sh .generated",
     "server": "exec-bin node_modules/.bin/hugo/hugo server --disableFastRender",
     "hugo:mod-get": "exec-bin node_modules/.bin/hugo/hugo mod get -u --logLevel info cj.rs/gohugo-asciinema",
     "hugo:mod-init": "exec-bin node_modules/.bin/hugo/hugo mod init github.com/neilotoole/sq/site",
@@ -68,17 +71,22 @@
     "lazysizes": "^5.3",
     "netlify-cli": "^27.29.0",
     "netlify-plugin-submit-sitemap": "^0.4.0",
-    "node-fetch": "^3.3.1",
     "nord": "^0.2.1",
     "postcss": "^8.5",
     "postcss-cli": "^12",
     "purgecss-whitelister": "^2.4",
     "serve": "^14.2.8",
-    "shx": "^0.4.0",
-    "watch": "^1.0.2"
+    "shx": "^0.4.0"
   },
   "overrides": {
-    "lighthouse": "9.6.8"
+    "lighthouse": "9.6.8",
+    "hugo-installer": {
+      "semver": "^7.8.6"
+    },
+    "puppeteer-core@13.7.0": {
+      "tar-fs": "^2.1.4",
+      "ws": "^8.23.0"
+    }
   },
   "otherDependencies": {
     "hugo": "0.139.2",

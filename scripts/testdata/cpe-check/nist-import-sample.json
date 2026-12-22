@@ -1,0 +1,63 @@
+{
+	"products": [
+	{
+		"cpe": {
+			"deprecated": false,
+			"cpeName": "cpe:2.3:a:python:python:3.6.6:*:*:*:*:*:*:*",
+			"titles": [
+				{
+				"title": "Python 3.6.6",
+				"lang": "en-US"
+				}
+			],
+			"refs": [
+				{
+				"ref": "https://www.python.org/",
+				"type": "Vendor"
+				},
+				{
+				"ref": "https://www.python.org/downloads/",
+				"type": "Version"
+				}
+			]
+		}
+	},
+	{
+		"cpe": {
+			"deprecated": false,
+			"cpeName": "cpe:2.3:a:f5:nginx_plus:r29:p1:*:*:*:*:*:*",
+			"titles": [
+				{
+				"title": "F5 NGINX Plus R29 Patch 1",
+				"lang": "en-US"
+				}
+			],
+			"refs": [
+				{
+				"ref": "https://docs.nginx.com/nginx/releases/#support-for-current-and-previous-releases",
+				"type": "Change Log"
+				}
+			]
+		}
+},
+{
+		"cpe": {
+			"deprecated": false,
+			"cpeName": "cpe:2.3:o:linux:linux_kernel:4.9:rc4:*:*:*:*:*:*",
+			"titles": [
+				{
+				"title": "Linux Kernel 4.9 Release Candidate 4",
+				"lang": "en-US"
+				}
+			],
+			"refs": [
+				{
+				"ref": "https://github.com/torvalds/linux/tree/v4.9-rc4",
+				"type": "Version"
+				}
+
+				]
+			}
+		}
+	]
+}

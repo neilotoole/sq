@@ -62,6 +62,28 @@ To see the SQL that `sq` generates for a query, without executing it, add the
 [`--render-sql`](/docs/cmd/sq#render-sql) flag.
 {{< /alert >}}
 
+### Multiline queries and comments
+
+SLQ supports comments in both single-line and multiline queries. Use `#` to add a comment
+at the end of a line or on a line of its own.
+
+```shell
+sq '@sakila_pg.actor | .[0:2]  # First two actors'
+```
+
+For longer queries, you can split the query across multiple lines and annotate individual segments.
+
+```shell
+sq '@sakila_pg                  # Select the data source
+    | .actor                    # Select the table
+    | where(.actor_id < 10)     # Keep actors with IDs below 10
+    | .first_name, .last_name   # Select the columns to display
+    | .[0:3]                    # Return the first three rows'
+```
+
+Leave a space or tab before an inline comment. A `#` inside a string literal or quoted identifier
+is treated as ordinary text.
+
 ## Shorthand
 
 For a single-table query, you can concatenate the handle and table name.
@@ -152,10 +174,11 @@ alice  90
 bob    85
 ```
 
-For CSV and TSV, `sq` detects a header row when the types of the first row's values differ from the
-rows below it, such as the text `score` above a column of numbers. If the types match, as when every
-value is text (UUIDs count as text), `sq` reads the first row as data and names the columns `A`,
-`B`, and so on. Add `--ingest.header` to use the first row as the header:
+For CSV and TSV, `sq` detects a header row when a value in the first row is a different type from
+the values below it and doesn't fit them, such as the text `score` above a column of numbers. If
+the first row fits, as when every value is text (UUIDs count as text) or a number sits above text,
+`sq` reads the first row as data and names the columns `A`, `B`, and so on. Add `--ingest.header`
+to use the first row as the header:
 
 ```shell
 $ printf 'name,city\nalice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header '.data'
@@ -330,8 +353,11 @@ Use `having` to filter results after grouping. It must always be preceded
 by [`group_by`](#group_by).
 
 ```shell
-$ sq '.payment | .customer_id, sum(.amount) |
-group_by(.customer_id) | having(sum(.amount) > 180 && sum(.amount) < 195) | order_by(.customer_id)'
+$ sq '.payment
+    | .customer_id, sum(.amount)
+    | group_by(.customer_id)                            # Total by customer
+    | having(sum(.amount) > 180 && sum(.amount) < 195)  # Filter the totals
+    | order_by(.customer_id)'
 customer_id  sum(.amount)
 137          194.61
 178          194.61
@@ -344,6 +370,23 @@ That renders to something like:
 SELECT "customer_id", sum("amount") AS "sum(.amount)" FROM "payment"
 GROUP BY "customer_id" HAVING sum("amount") > 180 AND sum("amount") < 195
 ORDER BY "customer_id"
+```
+
+#### Oracle before 23ai
+
+On older Oracle versions, `group_by` and `having` can't refer to an alias defined in the
+same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
+```
+
+For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
+subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
+outer query. This uses the query's one allowed row range.
+
+```shell
+$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
 ```
 
 ### `order_by`
@@ -828,7 +871,11 @@ $ sq '.actor
 joined with a table in `@sakila/pg12`:
 
 ```shell
-$ cat actor.csv | sq '@stdin.data | join(@sakila/pg12.film_actor, .actor_id) | order_by(.data.actor_id, .film_id) | .first_name, .last_name, .film_id | .[0:3]'
+$ cat actor.csv | sq '@stdin.data
+    | join(@sakila/pg12.film_actor, .actor_id)  # Match CSV actors to films
+    | order_by(.data.actor_id, .film_id)        # Sort by the CSV actor ID
+    | .first_name, .last_name, .film_id
+    | .[0:3]'
 first_name  last_name  film_id
 PENELOPE    GUINESS    1
 PENELOPE    GUINESS    23
@@ -1329,12 +1376,12 @@ The tables below show the result kinds and where drivers differ.
 
 Result kind by function:
 
-| Function                                           | Result kind          | Notes                                                                                  |
-| -------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------- |
-| [`avg`](#avg)                                      | `float` or `decimal` | Databricks returns `decimal` for a `DECIMAL` input. Other averages use floating point. |
-| [`sum`](#sum)                                      | `decimal`            | Precision depends on the input type and driver. See the table below.                   |
-| [`count`](#count), [`count_unique`](#count_unique) | `int`                | Row and value counts are always integers.                                              |
-| [`max`](#max), [`min`](#min)                       | same as the column   | No cast; the result kind is inherited from the operand column.                         |
+| Function                                           | Result kind        | Notes                                                                                                                                               |
+| -------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`avg`](#avg)                                      | `float`            | On Databricks, directly selected decimal averages return `float`, interval averages return `text`, and expressions around `avg()` use native types. |
+| [`sum`](#sum)                                      | `decimal`          | Precision depends on the input type and driver. See the table below.                                                                                |
+| [`count`](#count), [`count_unique`](#count_unique) | `int`              | Row and value counts are always integers.                                                                                                           |
+| [`max`](#max), [`min`](#min)                       | same as the column | No cast; the result kind is inherited from the operand column.                                                                                      |
 
 {{< alert icon="👉" >}}
 `avg` generally returns a `float` to preserve fractional results for integer
@@ -1352,17 +1399,17 @@ bare number), which is precision-safe. Use
 uniform, `sq` injects a SQL cast, or, where a cast can't help, pins the kind.
 The mechanism and any fidelity caveat vary by driver:
 
-| Driver                                   | `avg`                                               | `sum`                                     | Fidelity notes                                                                                                                               |
-| ---------------------------------------- | --------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`postgres`](/docs/drivers/postgres)     | cast result to `DOUBLE PRECISION`                   | cast result to unconstrained `NUMERIC`    | Sum is exact; full scale preserved.                                                                                                          |
-| [`mysql`](/docs/drivers/mysql)           | cast result to `DOUBLE`                             | cast result to `DECIMAL(65, 30)`          | Full scale preserved (MySQL maxima).                                                                                                         |
-| [`sqlite3`](/docs/drivers/sqlite)        | native (float)                                      | kind pinned, no SQL cast                  | A sum over a non-integer column is computed in float, so small drift is possible.                                                            |
-| [`rqlite`](/docs/drivers/rqlite)         | native (float)                                      | kind pinned, no SQL cast                  | As `sqlite3`, plus a very large integer sum (beyond 2^53) can drift over the HTTP API.                                                       |
-| [`sqlserver`](/docs/drivers/sqlserver)   | cast operand to `FLOAT`                             | cast operand to `DECIMAL(38, 6)`          | Operand cast avoids integer-division truncation and overflow; the sum rounds per row at 6 places.                                            |
-| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                                      | cast result to `Nullable(Decimal(38, 6))` | Rounds to 6 fractional places; overflows beyond 32 integer digits.                                                                           |
-| [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                      | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
-| [`duckdb`](/docs/drivers/duckdb)         | native (float)                                      | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
-| [`databricks`](/docs/drivers/databricks) | native (float, but decimal over a `DECIMAL` column) | cast result to `DECIMAL(38, 6)`           | Rounds to 6 fractional places; overflows beyond 32 integer digits. `avg` over a `DECIMAL` column returns `decimal`, not `float`.             |
+| Driver                                   | `avg`                                         | `sum`                                     | Fidelity notes                                                                                                                               |
+| ---------------------------------------- | --------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`postgres`](/docs/drivers/postgres)     | cast result to `DOUBLE PRECISION`             | cast result to unconstrained `NUMERIC`    | Sum is exact; full scale preserved.                                                                                                          |
+| [`mysql`](/docs/drivers/mysql)           | cast result to `DOUBLE`                       | cast result to `DECIMAL(65, 30)`          | Full scale preserved (MySQL maxima).                                                                                                         |
+| [`sqlite3`](/docs/drivers/sqlite)        | native (float)                                | kind pinned, no SQL cast                  | A sum over a non-integer column is computed in float, so small drift is possible.                                                            |
+| [`rqlite`](/docs/drivers/rqlite)         | native (float)                                | kind pinned, no SQL cast                  | As `sqlite3`, plus a very large integer sum (beyond 2^53) can drift over the HTTP API.                                                       |
+| [`sqlserver`](/docs/drivers/sqlserver)   | cast operand to `FLOAT`                       | cast operand to `DECIMAL(38, 6)`          | Operand cast avoids integer-division truncation and overflow; the sum rounds per row at 6 places.                                            |
+| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                                | cast result to `Nullable(Decimal(38, 6))` | Rounds to 6 fractional places; overflows beyond 32 integer digits.                                                                           |
+| [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
+| [`duckdb`](/docs/drivers/duckdb)         | native (float)                                | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
+| [`databricks`](/docs/drivers/databricks) | widen projected `DECIMAL` results to `DOUBLE` | cast result to `DECIMAL(38, 6)`           | The sum rounds to 6 fractional places and overflows beyond 32 integer digits.                                                                |
 
 {{< alert icon="⚠️" >}}
 How `sq` harmonizes numeric types is still evolving. Proposed changes, including
@@ -1383,12 +1430,17 @@ avg(.actor_id)
 100.5
 ```
 
-`avg` returns a floating-point value except on Databricks, where the average
-of a `DECIMAL` column is a decimal. On Postgres and MySQL, whose native `AVG`
-returns an exact decimal, `sq` casts the result to a float for portability,
-which can lose precision for averages beyond roughly 15 to 17 significant
-digits. If you need the exact decimal, query with native SQL via the
-[`sq sql`](/docs/cmd/sql) command.
+For numeric input, `avg` normally returns a `float`. Postgres, MySQL, and Oracle
+cast the result in SQL. On Databricks, `sq` widens a directly selected `DECIMAL` average
+to `DOUBLE` in SQL so later operations such as `unique` use the converted value.
+This applies to parenthesized averages and to average columns forwarded from
+an earlier stage. Expressions such as `avg(.amount) + 1` keep their Databricks
+result type. Day-time and year-month interval averages return `text`.
+
+Converting a decimal to a float can lose precision beyond roughly 15 to 17
+significant digits. On Databricks, use `_avg(.amount)` to read the native
+decimal result in SLQ, or run native SQL with [`sq sql`](/docs/cmd/sql). The
+database may round the average before returning it.
 
 {{< alert icon="👉" >}}
 On SQL Server, `AVG` over an integer column natively performs integer division

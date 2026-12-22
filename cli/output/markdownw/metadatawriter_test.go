@@ -784,6 +784,98 @@ func TestMetadataWriter_tocAnchorTrimmedName(t *testing.T) {
 	}
 }
 
+// TestMetadataWriter_tocAnchorGitHubRules verifies that each TOC link goes to
+// its table's heading under GitHub's anchor rules (github-slugger): letters
+// and digits in any script are kept, and a heading whose anchor an earlier
+// heading already took, including the headings sq writes itself, gets "-1",
+// "-2" and so on, in document order.
+func TestMetadataWriter_tocAnchorGitHubRules(t *testing.T) {
+	names := []string{"Café", "Users", "users", "tables", "日本", "users-1"}
+	tables := make([]*metadata.Table, len(names))
+	for i, name := range names {
+		tables[i] = &metadata.Table{
+			Name: name, TableType: "table",
+			Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+		}
+	}
+	src := &metadata.Source{
+		Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+		Schema: "main", TableCount: int64(len(tables)), Tables: tables,
+	}
+	buf := &bytes.Buffer{}
+	w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+	require.NoError(t, w.SourceMetadata(src, true))
+
+	// Headings in document order, with the anchors GitHub gives them:
+	//   # `@test`                        test
+	//   ## Entity Relationship Diagram   entity-relationship-diagram
+	//   ## Tables                        tables
+	//   ### `Café`                       café
+	//   #### Entity Relationship Diagram entity-relationship-diagram-1
+	//   ### `Users`                      users
+	//   ...
+	//   ### `tables`                     tables-1 (after "## Tables")
+	//   ### `users`                      users-1 (differs from "Users" only in case)
+	//   ### `users-1`                    users-1-1 (its own anchor is taken)
+	//   ### `日本`                       日本
+	wantTOC := "[`Café`](#café) · [`Users`](#users) · [`tables`](#tables-1) · " +
+		"[`users`](#users-1) · [`users-1`](#users-1-1) · [`日本`](#日本)"
+	require.Contains(t, buf.String(), "\n"+wantTOC+"\n")
+}
+
+func TestMetadataWriter_tocAnchorUnicode(t *testing.T) {
+	tests := []struct {
+		name    string
+		tables  []string
+		wantTOC string
+	}{
+		{
+			name:    "superscript collision",
+			tables:  []string{"Orders²", "Orders"},
+			wantTOC: "[`Orders`](#orders) · [`Orders²`](#orders-1)",
+		},
+		{
+			name:    "dotted capital I",
+			tables:  []string{"İzmir", "izmir"},
+			wantTOC: "[`izmir`](#izmir) · [`İzmir`](#i\u0307zmir)",
+		},
+		{
+			name:    "Greek capital sigma at end of word",
+			tables:  []string{"ΗΣ", "ησ"},
+			wantTOC: "[`ΗΣ`](#ησ) · [`ησ`](#ησ-1)",
+		},
+		{
+			name:    "alphabetic symbol and digits",
+			tables:  []string{"Ⓔ٢Ⅳ"},
+			wantTOC: "[`Ⓔ٢Ⅳ`](#ⓔ٢ⅳ)",
+		},
+		{
+			name:   "join controls keep anchors distinct",
+			tables: []string{"orders", "Order\u200Cs", "Order\u200Ds"},
+			wantTOC: "[`Order\u200Cs`](#order\u200Cs) · [`Order\u200Ds`](#order\u200Ds) · " +
+				"[`orders`](#orders)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			src := &metadata.Source{
+				Handle: "@test", Name: "db", Driver: drivertype.Type("sqlite3"),
+				Schema: "main", TableCount: int64(len(tt.tables)),
+			}
+			for _, name := range tt.tables {
+				src.Tables = append(src.Tables, &metadata.Table{
+					Name: name, TableType: "table",
+					Columns: []*metadata.Column{{Name: "a", ColumnType: "INTEGER"}},
+				})
+			}
+			buf := &bytes.Buffer{}
+			w := markdownw.NewMetadataWriter(buf, output.NewPrinting())
+			require.NoError(t, w.SourceMetadata(src, true))
+			require.Contains(t, buf.String(), "\n"+tt.wantTOC+"\n", "TOC links")
+		})
+	}
+}
+
 // TestMetadataWriter_inlineSyntaxEscaped verifies that link, image and code
 // span syntax is escaped in sq inspect text that goes through escapeMarkdown,
 // such as the table comment and a check constraint clause.

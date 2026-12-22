@@ -1,6 +1,7 @@
-Show config option. By default, only explicitly set options are shown.
-Use the -v flag to see all options. When flag --src is provided, show config
-just for that source.
+Show the value of a config option. Use -v to see its default.
+
+With --src, the source inherits the base value unless it sets its own.
+Use -v to see where the value comes from (source, base or default).
 
 Usage:
   sq config get OPTION
@@ -12,8 +13,8 @@ Examples:
   # Show more detail, in YAML
   $ sq config get conn.max-open -yv
 
-  # Show option for src
-  $ sq config get --src @sakila conn.max-open
+  # Show the value for a source and where it comes from
+  $ sq config get --src @sakila conn.max-open -v
 
 Flags:
   -t, --text[=true|false]        Output text
@@ -39,4 +40,5 @@ Global Flags:
       --no-progress[=true|false]   Don't show progress bar
       --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
       --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
   -v, --verbose[=true|false]       Print verbose output

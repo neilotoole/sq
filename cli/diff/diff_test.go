@@ -2,6 +2,7 @@ package diff_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -130,6 +131,52 @@ func TestDiff_unsupportedFormat(t *testing.T) {
 			require.Contains(t, err.Error(), "diff does not support output format")
 		})
 	}
+}
+
+// TestDiff_usageErrorExitCode verifies that sq diff exits 2 on usage errors.
+func TestDiff_usageErrorExitCode(t *testing.T) {
+	th := testh.New(t)
+	tr := testrun.New(th.Context, t, nil).Add(
+		source.Source{
+			Handle:   "@test_a",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_a.db"),
+		},
+		source.Source{
+			Handle:   "@test_b",
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + proj.Abs("cli/diff/testdata/sakila_b.db"),
+		},
+	)
+
+	testCases := map[string][]string{
+		"unknown_flag":        {"diff", "--bogus", "@test_a", "@test_b"},
+		"one_arg":             {"diff", "@test_a"},
+		"three_args":          {"diff", "@test_a", "@test_b", "@test_a"},
+		"all_and_data":        {"diff", "--all", "--data", "@test_a", "@test_b"},
+		"invalid_format":      {"diff", "--format=bogus", "@test_a", "@test_b"},
+		"missing_pprof_value": {"diff", "@test_a", "@test_b", "--debug.pprof"},
+	}
+	for name, args := range testCases {
+		t.Run(name, func(t *testing.T) {
+			err := tr.Reset().Exec(args...)
+			require.Error(t, err)
+			require.Equal(t, 2, errz.ExitCode(err))
+		})
+	}
+
+	t.Run("all_and_data_json", func(t *testing.T) {
+		tr.Reset()
+		err := tr.Exec("--error.format=json", "diff", "--all", "--data", "@test_a", "@test_b")
+		require.Error(t, err)
+		require.Equal(t, 2, errz.ExitCode(err))
+
+		var diagnostic struct {
+			Error string `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal(tr.ErrOut.Bytes(), &diagnostic))
+		require.Contains(t, diagnostic.Error, "[all data]")
+	})
 }
 
 // TestDiff_Data_PKAlignScatteredInserts is the end-to-end gate for issue #947.
@@ -719,9 +766,9 @@ func runSQLiteDiffOpts(t *testing.T, opts map[string]any,
 	th.ExecSQL(&srcRight, insertRight)
 
 	tr := testrun.New(th.Context, t, nil).Hush().Add(srcLeft, srcRight)
-	// The tests match lines by prefix, which color codes would break, such as
-	// when FORCE_COLOR is set.
-	tr.Run.Config.Options["monochrome"] = true
+	if _, ok := opts["monochrome"]; ok {
+		tr.UseColorEnv()
+	}
 	for k, v := range opts {
 		tr.Run.Config.Options[k] = v
 	}

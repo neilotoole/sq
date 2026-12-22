@@ -29,9 +29,10 @@ Before making non-trivial changes, read the document most relevant to your
 task:
 
 - [`README.md`](./README.md): project overview and user-facing intro.
-- [`CONTRIBUTING.md`](./CONTRIBUTING.md): full contributor guide (tooling,
-  `Makefile` usage, driver implementation patterns, test handles,
-  `CHANGELOG.md` format).
+- [`CONTRIBUTING.md`](./CONTRIBUTING.md) explains how to open an issue or get started on a PR.
+- [`docs/PULL_REQUESTS.md`](./docs/PULL_REQUESTS.md) covers preparing, testing and submitting a PR.
+- [`docs/EXAMPLE_PR.md`](./docs/EXAMPLE_PR.md) shows a completed PR with before-and-after
+  output, test results and a suggested CHANGELOG entry.
 - [`docs/README.md`](./docs/README.md): index of the contributor docs under
   [`docs/`](./docs).
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md): Mermaid ERD of core types
@@ -40,8 +41,10 @@ task:
   structure, type mapping, the driver ship checklist).
 - [`docs/GRAMMAR.md`](./docs/GRAMMAR.md): SLQ query language grammar guide
   (companion to [`grammar/SLQ.g4`](./grammar/SLQ.g4)).
-- [`docs/DEVELOPER.md`](./docs/DEVELOPER.md): the local development loop
-  (`Makefile` targets, inner loop, git hooks).
+- [`docs/THEMES.md`](./docs/THEMES.md): color themes (the element reference, and adding a
+  built-in theme or a themeable element).
+- [`docs/DEVELOPER.md`](./docs/DEVELOPER.md) covers prerequisites, development tools,
+  Makefile targets, Git hooks and the dev container.
 - [`docs/CI.md`](./docs/CI.md): how CI works (what runs on a PR, nightly, and
   on a release tag; the DB integration matrix; the release path).
 - [`docs/SAKILA.md`](./docs/SAKILA.md): the Sakila test dataset (`sakiladb`
@@ -49,10 +52,17 @@ task:
 - [sq.io](https://sq.io): end-user documentation for commands and query
   syntax.
 
+## JSON output changes
+
+When changing JSON output covered by a schema in `jsonschema/`, follow
+[JSON Schemas](docs/JSONSCHEMA.md).
+Update the source types, comments and generator as needed. Regenerate with `make jsonschema`
+and run `make jsonschema-check`. Include the resulting schema and catalog changes. Run
+`make jsonschemer-test` and `make jsonschemer-lint` for the separate tool module.
+
 ## Common commands
 
-This project uses a `Makefile` as its canonical developer entry point (see
-[`CONTRIBUTING.md`](./CONTRIBUTING.md#general-advice) for why).
+Use the [`Makefile`](./Makefile) for [local development](./docs/DEVELOPER.md#local-development).
 
 `make help` (the default target) lists every target with a one-line
 description; each target is documented inline in the `Makefile`.
@@ -175,7 +185,7 @@ proof that a fix works, and where a fix belongs.
 ### Error handling
 
 Use [`libsq/core/errz`](./libsq/core/errz) for every error produced inside
-sq. `errz` wrappers attach a stack trace at the call site, which the CLI's
+`sq`. `errz` wrappers attach a stack trace at the call site, which the CLI's
 debug output and `%+v` formatting rely on (errz errors implement
 `fmt.Formatter`). `errors.Is` / `errors.As` continue to work because `errz`
 exposes `Unwrap`.
@@ -194,7 +204,7 @@ Sentinels (e.g. `secret.ErrNotFound`, `errz.ErrStop`) intentionally stay on
 program startup, which is meaningless. Wrap them with `errz` at the point
 they're returned.
 
-Errors crossing into sq from external libraries (stdlib, third-party
+Errors crossing into `sq` from external libraries (stdlib, third-party
 packages) MUST be wrapped at the boundary so the stack trace anchors at the
 sq-side caller, not deep inside the external code.
 
@@ -212,7 +222,7 @@ interface change. `context.Value` is for request-scoped metadata
 (cancellation, deadlines, trace/logging IDs), not for data a function needs
 to compute its result. If a value materially affects what a function returns
 or does, thread it as an explicit parameter (or field), even when that means
-changing an exported signature or a driver-interface method. sq is pre-v1.0.0,
+changing an exported signature or a driver-interface method. `sq` is pre-v1.0.0,
 so such changes are acceptable and expected; reach for the cleaner API rather
 than working around the old one.
 
@@ -233,9 +243,16 @@ example, "honors" not "honours", "color" not "colour", "behavior" not
 
 ### Terminology
 
+- **`sq`**. Always lowercase. In repository documentation and on sq.io, format the project
+  name and CLI executable as inline code, including in headings.
+- **Postgres**. Prefer "Postgres" to "PostgreSQL" in prose and headings. Preserve "PostgreSQL"
+  in official names, quotations, and literal output.
 - **Envar** (one word) for an environment variable, not "env var", "env-var",
   or "environment variable". Capitalize as "Envar" in headings and table
   headers, "envar" in running prose.
+- **CHANGELOG** for `sq`'s release history, as in "Suggested CHANGELOG entry".
+  Use `CHANGELOG.md` for the file and lowercase "changelog" for the general concept.
+  Preserve the capitalization of names such as Keep a Changelog.
 
 ### Prose style (no AI-isms)
 
@@ -258,7 +275,9 @@ beat adjectives.
 
 ### Markdown
 
-- Wrap lines at 100 characters where feasible.
+- Wrap lines at 100 characters in Markdown files in the repo, where feasible. This doesn't
+  apply to GitHub PR, issue and comment bodies; see
+  [PR, issue and comment bodies](#pr-issue-and-comment-bodies).
 - Markdown is formatted by `dprint` (the `dprint-plugin-markdown` plugin), the
   same tool that formats the rest of the repo. Format any file you touch and
   verify before committing.
@@ -268,7 +287,7 @@ make fmt        # format everything (markdown included) via dprint
 make fmt-check  # verify formatting (read-only)
 ```
 
-This covers all markdown in the repo (root docs, `skills/`, and `site/`) under
+This covers all markdown in the repo (root docs, `plugins/`, and `site/`) under
 the single root [`dprint.json`](./dprint.json). There is no separate markdown
 linter or per-directory config anymore.
 
@@ -283,16 +302,14 @@ JSON) file you touch before committing.
 
 ### `CHANGELOG.md`
 
-See [`docs/RELEASING.md`](./docs/RELEASING.md) for the full format.
-In short: work-in-progress goes under an `## Unreleased` section at the top
-with `Added` / `Changed` / `Fixed` subsections, and the first reference to
-an `sq` command in a release section links to its `sq.io` documentation.
-**Site-only** changes under `site/` do not require CHANGELOG entries.
+Leave `CHANGELOG.md` unchanged in contributor PRs. Put the
+[suggested entry](./docs/PULL_REQUESTS.md#pr-description) in the PR description.
+Maintainers write the entries when [preparing a release](./docs/RELEASING.md#release-procedure).
 
 ### Generated site docs
 
 Some sq.io content is generated from `sq` itself. Regenerate it in the same PR as the change
-that affects it, the same way a user-visible change gets its `CHANGELOG.md` entry:
+that affects it.
 
 | Change                                                                                                                                                                               | Regenerate                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
@@ -301,39 +318,31 @@ that affects it, the same way a user-visible change gets its `CHANGELOG.md` entr
 
 Both are run again before each release; see [`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).
 
-### Git branch naming
-
-Choose a prefix by change type:
-
-- `feature/`: new capability or enhancement
-- `fix/`: bug fix
-- `chore/`: maintenance, deps, CI, tooling, docs-only housekeeping
-
-No linked GitHub issue:
-
-```text
-{prefix}{short-kebab-description}
-```
-
-Linked GitHub issue:
-
-```text
-{prefix}gh{ISSUE_NUMBER}-{short-kebab-description}
-```
-
-Examples: `feature/upgrade-gofumpt`, `fix/gh914-nightly-link-check`,
-`chore/gh928-update-gofumpt`.
-
 ### Commits and pull requests
 
-See [`CONTRIBUTING.md`](./CONTRIBUTING.md#opening-a-pr) for the PR pre-flight
-checklist (merge `master`, run `make all`).
+Follow the [branch naming conventions](./docs/PULL_REQUESTS.md#git-branch-naming)
+and [commit message guidelines](./docs/PULL_REQUESTS.md#commit-messages).
 
-Write commit messages in the imperative mood, focused on _what_ changed and
-_why_. Keep the subject line under ~70 characters; use the body for detail.
-Follow the [contributor guide on AI attribution](./CONTRIBUTING.md#ai-attribution).
+Before submitting a PR, read the [PR guidelines](./docs/PULL_REQUESTS.md#submitting-a-pr)
+and the [example PR](./docs/EXAMPLE_PR.md).
+Follow the [PR template](./.github/pull_request_template.md) even when supplying the body
+directly with `gh pr create` or another tool.
+
+Follow the [AI attribution guidelines](./docs/PULL_REQUESTS.md#ai-attribution).
 Preserve contributor-supplied credit when editing PR descriptions or preparing
 squash commit messages.
+
+#### PR, issue and comment bodies
+
+GitHub renders every newline in a PR, issue or comment body as a line break. Write each paragraph
+and list item on one line, without wrapping at 72, 80 or 100 columns. Break lines only between
+paragraphs, list items and table rows, and inside code blocks.
+
+Write the body to a file and pass it with `--body-file`. Don't reuse a wrapped commit message as
+the body (no `gh pr create --fill`). Before you post or edit a body, check that no paragraph is
+split across lines.
+
+Line-length rules apply to files in the repo and to commit messages, not to these bodies.
 
 ## Drivers
 
@@ -348,9 +357,9 @@ driver split.
 **Adding a new driver type:** you must complete the
 [driver ship checklist](./docs/DRIVERS.md#driver-ship-checklist) in the same
 PR, including [`site/content/en/docs/drivers/`](site/content/en/docs/drivers/)
-and [`skills/sq/`](skills/sq/SKILL.md) (`SKILL.md` driver table plus
+and [`plugins/sq/skills/sq/`](plugins/sq/skills/sq/SKILL.md) (`SKILL.md` driver table plus
 `references/{driver}.md`). Do not mark driver work done until those files are
-updated; copy an existing `skills/sq/references/*.md` as a template.
+updated; copy an existing `plugins/sq/skills/sq/references/*.md` as a template.
 
 For a visual map of the driver interfaces (`driver.Driver`,
 `driver.SQLDriver`, `driver.Grip`, `driver.Registry`) and how they relate to
@@ -361,25 +370,38 @@ the rest of the system, see [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).
 This repo ships [Agent Skills](https://agentskills.io/specification) for
 **maintainer** workflows. They live under [`.agents/skills/`](.agents/skills/).
 
-| Location                             | Audience                                                          |
-| ------------------------------------ | ----------------------------------------------------------------- |
-| [`.agents/skills/`](.agents/skills/) | Contributors (Dependabot triage, etc.)                            |
-| [`skills/sq/`](skills/sq/SKILL.md)   | End users of the `sq` CLI (distribution; not repo auto-discovery) |
+| Location                                                 | Audience                                                          |
+| -------------------------------------------------------- | ----------------------------------------------------------------- |
+| [`.agents/skills/`](.agents/skills/)                     | Contributors (Dependabot triage, etc.)                            |
+| [`plugins/sq/skills/sq/`](plugins/sq/skills/sq/SKILL.md) | End users of the `sq` CLI (distribution; not repo auto-discovery) |
 
 Adding a new driver type also requires updating
-[`skills/sq/`](skills/sq/SKILL.md); see [Drivers](#drivers) and the
+[`plugins/sq/skills/sq/`](plugins/sq/skills/sq/SKILL.md); see [Drivers](#drivers) and the
 [driver ship checklist](./docs/DRIVERS.md#driver-ship-checklist).
 
-When you change anything under `skills/sq/`, bump `version` in both
-[`.claude-plugin/plugin.json`](.claude-plugin/plugin.json) and
+The skill lives inside the `sq` plugin directory, [`plugins/sq/`](plugins/sq/), which
+the root [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json) names as
+the plugin source. Claude Code and Codex copy only that directory when they install
+the plugin. Codex looks for the skill in `skills/<name>/` inside the plugin and doesn't
+follow symlinks, so keep the files there.
+
+When you change anything under `plugins/sq/`, bump `version` in both
+[`plugins/sq/.claude-plugin/plugin.json`](plugins/sq/.claude-plugin/plugin.json) and
 [`.claude-plugin/marketplace.json`](.claude-plugin/marketplace.json). Claude Code
 updates an installed plugin only when its version changes, so without a bump, users
 keep the old skill.
 
-Claude Code discovers the same tree via [`.claude/skills`](.claude/skills)
-(symlink to `.agents/skills`). Cursor and Codex load `.agents/skills/`
-directly. On Windows, if symlinks are unavailable, use WSL or duplicate the
-tree as documented in [`CONTRIBUTING.md`](./CONTRIBUTING.md).
+### Agent setup
+
+Claude Code reads `AGENTS.md` directly from version 2.1.277 onward. If you keep a
+gitignored `CLAUDE.local.md`, set **Project instructions** to `claude-md-and-agents-md`
+in `/config` so Claude Code also reads `AGENTS.md`.
+
+Cursor and Codex load [`.agents/skills/`](.agents/skills/) directly. Claude Code uses
+[`.claude/skills`](.claude/skills), a symlink to the same directory. On Windows, if
+symlinks are unavailable, use WSL,
+[install the skills with `npx skills`](#installing-and-verifying-skills-npx-skills) or copy
+`.agents/skills` to `.claude/skills`.
 
 ### Skills in this repo
 
@@ -390,7 +412,7 @@ tree as documented in [`CONTRIBUTING.md`](./CONTRIBUTING.md).
 | [`sq-ci-triage`](.agents/skills/sq-ci-triage/)     | CI is red and you intend to act on it: triage order, proof, and where a fix belongs.    |
 
 `sq-dependabot` covers every entry in [`.github/dependabot.yml`](.github/dependabot.yml):
-`gomod` (the sq module and the `tools/*` modules), both `bun` manifests (`/` dev tooling and
+`gomod` (the `sq` module and the `tools/*` modules), both `bun` manifests (`/` dev tooling and
 `/site`), `docker` and `github-actions`.
 
 Invoke explicitly when your agent supports it (e.g. `/sq-dependabot` in Cursor or
@@ -422,10 +444,10 @@ npx skills add . --skill sq-dependabot -y
 The `-l` / `--list` flag prints discoverable skills and descriptions without
 installing. Use `-y` to skip prompts in CI or scripts.
 
-**In-repo discovery (no install):** Cursor and Codex load
-[`.agents/skills/`](.agents/skills/) from the working tree. Claude Code also
-reads [`.claude/skills`](.claude/skills) when the symlink to `.agents/skills`
-is present.
+The maintainer skills set `internal: "true"` in their `metadata`, so `npx skills` leaves them
+out of its listings, its install picker and its "new skills available" tip. Users who install
+the `sq` skill aren't prompted to add them. Naming a skill with `--skill` still installs it. Add
+`--include-internal` to `-l` to list them. Set the same field on any new maintainer skill.
 
 Optional: set `DISABLE_TELEMETRY=1` to opt out of anonymous Skills CLI
 telemetry ([docs](https://skills.sh/docs/cli)).

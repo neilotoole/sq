@@ -419,17 +419,20 @@ parentheses around `null`, swapping `null == .a` to `"a" IS NULL`) is in
 
 ### Regenerating the parser
 
-`make gen` runs `go generate ./...`, which runs the bundled `antlr4` JAR (under `tools/`) and
-writes Go sources to `libsq/ast/internal/slq/`, and then reorders the generated structs' fields
-with betteralign. Use `make gen` rather than `go generate` or `grammar/generate.sh` alone: the
-committed structs are betteraligned, so skipping that step leaves a spurious diff.
+`make gen` runs `go generate ./...`, which runs ANTLR through
+[`tools/antlr4.sh`](../tools/antlr4.sh) and writes Go sources to `libsq/ast/internal/slq/`, and
+then reorders the generated structs' fields with betteralign. Use `make gen` rather than
+`go generate` or `grammar/generate.sh` alone: the committed structs are betteraligned, so skipping
+that step leaves a spurious diff.
 
 ```shell
 make gen
 ```
 
-You need Java, because `antlr4` is Java-based. The exact JAR is committed in
-`tools/antlr-4.13.0-complete.jar`, so no separate ANTLR install is required.
+You need Java, because ANTLR is Java-based, but no separate ANTLR install. On the first run,
+`tools/antlr4.sh` downloads the pinned ANTLR 4.13.0 JAR from Maven Central with `curl` and caches
+it under `cache/antlr/`. Every run verifies the cached JAR's SHA-256 with `sha256sum` or `shasum`
+and downloads it again if it doesn't match.
 
 The generated files **must not be hand-edited**: they are wholly derived from `SLQ.g4` and are
 overwritten on the next regeneration.
@@ -474,7 +477,7 @@ Before sending a grammar change:
    `go test ./libsq/ast/ -run TestParse_Corpus -update`.
    [`libsq/ast/testdata/slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json)
    records whether each SLQ query found in the repo's Go tests, the markdown under
-   `site/content` and `skills`, `README.md` and `grammar/testdata` parses, and if
+   `site/content` and `plugins`, `README.md` and `grammar/testdata` parses, and if
    not, the error, so the diff shows the queries whose result the change alters.
    The search is heuristic and misses some queries, such as those built at
    runtime: see `extractCorpus`. `TestParse_Corpus` fails when a result differs

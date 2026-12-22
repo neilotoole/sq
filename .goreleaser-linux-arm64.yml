@@ -12,6 +12,7 @@ builds:
     binary: sq
     flags:
       - -a
+      - -trimpath
     env:
       - CGO_ENABLED=1
       - CGO_LDFLAGS=-static

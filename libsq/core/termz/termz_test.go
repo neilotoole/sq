@@ -92,6 +92,7 @@ func TestIsColorTerminal_EnvOverrides(t *testing.T) {
 
 			buf := &bytes.Buffer{}
 			require.Equal(t, tc.want, IsColorTerminal(buf))
+			require.False(t, IsColorTerminal(WithoutColor(buf)))
 		})
 	}
 }

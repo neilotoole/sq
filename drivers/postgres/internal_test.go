@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"testing"
 
@@ -17,6 +18,7 @@ import (
 
 // Export for testing.
 var (
+	GetSourceMetadata     = getSourceMetadata
 	GetTableColumnNames   = getTableColumnNames
 	IsErrRelationNotExist = isErrRelationNotExist
 	StableReadSetting     = stableReadSetting
@@ -40,6 +42,46 @@ func TestLogSearchPathChange_RedactsLiteralPassword(t *testing.T) {
 
 	require.NotContains(t, logs.String(), "SYNTHETIC_PG_PASSWORD")
 	require.Contains(t, logs.String(), `conn="postgres://alice@localhost/db?password=xxxxx"`)
+}
+
+// TestGetPoolConfig_ParseError checks that even debug output cannot print
+// the password suffix after an unescaped @ in an invalid location (#1561).
+func TestGetPoolConfig_ParseError(t *testing.T) {
+	const base = "postgres://alice:synthetic@SYNTHETIC_SUFFIX@localhost"
+	for _, tc := range []struct {
+		name string
+		loc  string
+		want string
+	}{
+		{"invalid port", base + ":bad/db", "invalid port"},
+		{"invalid pool size", base + "/db?pool_max_conns=bad", "pool_max_conns"},
+		{"invalid timeout", base + "/db?connect_timeout=bad", "connect_timeout"},
+		{"invalid URL", base + "/db%xx", "invalid PostgreSQL connection string"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &source.Source{Handle: "@test", Location: tc.loc, SecretsResolved: true}
+			_, err := getPoolConfig(src, false)
+			require.Error(t, err)
+			require.NotContains(t, err.Error(), "SYNTHETIC_SUFFIX")
+			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, fmt.Sprintf("%+v", err), "SYNTHETIC_SUFFIX")
+			require.Nil(t, errors.Unwrap(err))
+
+			var logs bytes.Buffer
+			log := slog.New(slog.NewJSONHandler(&logs, nil))
+			log.Error("open", "err", err)
+			require.Contains(t, logs.String(), tc.want)
+			require.NotContains(t, logs.String(), "SYNTHETIC_SUFFIX")
+		})
+	}
+}
+
+func TestGetPoolConfig_InvalidSSLModeEnvar(t *testing.T) {
+	t.Setenv("PGSSLMODE", "SYNTHETIC_SSL_MODE")
+	_, err := getPoolConfig(&source.Source{Location: "postgres://alice@localhost/db"}, false)
+	require.ErrorContains(t, err, "sslmode")
+	require.NotContains(t, fmt.Sprintf("%+v", err), "SYNTHETIC_SSL_MODE")
+	require.Nil(t, errors.Unwrap(err))
 }
 
 func TestPlaceholders(t *testing.T) {

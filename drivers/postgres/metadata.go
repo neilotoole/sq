@@ -185,7 +185,7 @@ func toNullableScanType(log *slog.Logger, colName, dbTypeName string, knd kind.K
 	return nullableScanType
 }
 
-// loadWithRetry runs a bulk metadata loader with vanished-relation retry, so a
+// loadWithRetry runs a metadata loader with vanished-relation retry, so a
 // table dropped mid-scan by concurrent DDL doesn't fail the whole source scan.
 func loadWithRetry[T any](ctx context.Context, load func() (T, error)) (T, error) {
 	var result T
@@ -264,12 +264,8 @@ current_setting('server_version'), version(), "current_user"()`
 			default:
 			}
 
-			var tblMeta *metadata.Table
-			var mdErr error
-
-			mdErr = doRetry(gCtx, func() error {
-				tblMeta, mdErr = getTableMetadata(gCtx, db, tblNames[i])
-				return mdErr
+			tblMeta, mdErr := loadWithRetry(gCtx, func() (*metadata.Table, error) {
+				return getTableMetadata(gCtx, db, tblNames[i])
 			})
 
 			if mdErr != nil {
@@ -1133,9 +1129,15 @@ WHERE con.contype = 'c' AND n.nspname = current_schema()`
 		debugz.DebugSleep(ctx)
 
 		cc := &metadata.CheckConstraint{}
-		if err = rows.Scan(&cc.Table, &cc.Name, &cc.Clause); err != nil {
+		var clause sql.NullString
+		if err = rows.Scan(&cc.Table, &cc.Name, &clause); err != nil {
 			return nil, errw(err)
 		}
+		// The constraint may have been dropped before its definition was read.
+		if !clause.Valid {
+			continue
+		}
+		cc.Clause = clause.String
 		checks = append(checks, cc)
 	}
 	return checks, errw(rows.Err())
@@ -1195,11 +1197,15 @@ WHERE NOT t.tgisinternal AND n.nspname = current_schema()`
 			onDelete   bool
 			onUpdate   bool
 			enabled    bool
-			definition string
+			definition sql.NullString
 		)
 		if err = rows.Scan(&tblNameVal, &trigName, &timing,
 			&onInsert, &onDelete, &onUpdate, &enabled, &definition); err != nil {
 			return nil, errw(err)
+		}
+		// The trigger may have been dropped before its definition was read.
+		if !definition.Valid {
+			continue
 		}
 
 		var events []string
@@ -1222,7 +1228,7 @@ WHERE NOT t.tgisinternal AND n.nspname = current_schema()`
 			Timing:     timing,
 			Events:     events,
 			Enabled:    &enabledVal,
-			Definition: definition,
+			Definition: definition.String,
 		})
 	}
 	return triggers, errw(rows.Err())

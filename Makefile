@@ -1,10 +1,10 @@
 # Makefile for sq: a local developer convenience entry point.
 #
 # CI mostly does not use this Makefile: the GitHub workflows under
-# .github/workflows/ invoke go / bun / goreleaser directly. The exception is
-# devcontainer.yml, which runs make gen, make lint and make test-short inside
-# the dev container. This file is for local development and is primarily
-# maintained for macOS, but should work on Linux.
+# .github/workflows/ invoke go / bun / goreleaser directly. CI uses the
+# ShellCheck targets below, and devcontainer.yml runs make gen, make lint and
+# make test-short inside the dev container. This file is primarily maintained
+# for macOS, but should work on Linux.
 #
 # Self-documenting: every target carries a "## help text" comment, and
 # `make help` (the default target) prints them. When adding a target, append
@@ -50,7 +50,7 @@ endif
 # SQLite build tags in the per-platform GoReleaser configs. `git grep sqlite_fts5`
 # finds the lists. sqlite_icu is left out because it adds a runtime dependency
 # on ICU. See #1518.
-BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions
+export BUILD_TAGS := sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions
 
 # On macOS (Xcode 15+), CGO/SQLite pass -lm to the linker more than once, which
 # prints a harmless but noisy "ld: warning: ignoring duplicate libraries: '-lm'".
@@ -135,13 +135,15 @@ install: ## Build and install sq into the Go bin dir (GOBIN/GOPATH/bin).
 # ---- Dependencies & clone setup -------------------------------------------
 
 .PHONY: deps
-deps: ## Install dev dependencies: bun packages (dprint, biome) + Go modules.
+deps: ## Install dev dependencies: bun packages (dprint, biome, JSON Schema) + Go modules.
 	@# bun provides the formatting/lint tooling used by fmt, lint, and the site.
 	@bun install --frozen-lockfile
 	@# Pre-fetch Go module deps (including test-only ones); go build/test would
 	@# fetch them lazily otherwise. Unlike go mod download, this pulls only
 	@# what the build graph needs, not every module in go.sum.
 	@go list -deps -test ./... > /dev/null
+	@cd tools/jsonschemer && go list -deps -test ./... > /dev/null
+	@cd tools/vacuum && go mod download
 
 .PHONY: init
 init: deps ## One-time clone setup: install deps and activate the git hooks.
@@ -158,6 +160,43 @@ init: deps ## One-time clone setup: install deps and activate the git hooks.
 
 # ---- Code generation, format & lint ---------------------------------------
 
+.PHONY: jsonschemer
+jsonschemer: ## Build the schema tool to dist/jsonschemer.
+	@mkdir -p dist
+	@cd tools/jsonschemer && go build -tags "$(BUILD_TAGS)" -o ../../dist/jsonschemer .
+
+.PHONY: jsonschema jsonschema-check jsonschemer-test jsonschemer-lint
+jsonschema: ## Regenerate JSON Schemas and catalog.
+	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . generate
+
+jsonschema-check: ## Check schema freshness without writing.
+	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . check
+
+jsonschemer-test: ## Test the schema tool in its own module.
+	@cd tools/jsonschemer && go test -tags "$(BUILD_TAGS)" ./...
+
+jsonschemer-lint: ## Check the schema tool and its module.
+	@bash scripts/lint-jsonschemer.sh
+
+.PHONY: jsonschema-lint jsonschema-test
+jsonschema-lint: deps ## Lint JSON Schemas with Vacuum and Sourcemeta.
+	@bash scripts/lint-jsonschema.sh
+
+jsonschema-test: deps ## Run uncached schema and CLI tests with both validators.
+	@cd tools/jsonschemer && SQ_TEST_JSONSCHEMA_FULL=1 go test -tags "$(BUILD_TAGS)" -count=1 ./...
+	@go test -count=1 ./internal/fielddoc ./internal/outputschema
+	@SQ_TEST_JSONSCHEMA_FULL=1 go test -count=1 -tags "$(BUILD_TAGS)" -run '^TestJSONSchema' ./cli
+
+.PHONY: jsonschema-release jsonschema-release-verify release-verify
+jsonschema-release: ## Prepare a candidate with VERSION=vX.Y.Z and optional SUPERSEDE.
+	@bash scripts/jsonschema-release.sh "$(VERSION)" "$(SUPERSEDE)"
+
+jsonschema-release-verify: ## Verify a schema release with VERSION=vX.Y.Z.
+	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . release verify "$(VERSION)"
+
+release-verify: ## Verify VERSION=vX.Y.Z before tagging.
+	@bash scripts/release-verify.sh "$(VERSION)"
+
 .PHONY: gen
 gen: ## Run code generation (go generate + betteralign on generated code).
 	@go generate ./...
@@ -172,6 +211,7 @@ gen: ## Run code generation (go generate + betteralign on generated code).
 			printf '%s\n' "$$out" >&2; \
 			exit $$rc; \
 		fi
+	@cd tools/jsonschemer && go run -tags "$(BUILD_TAGS)" . generate
 
 .PHONY: fmt
 fmt: ## Format the whole repo (Go imports + dprint for everything else).
@@ -191,23 +231,87 @@ fmt-check: ## Check dprint formatting repo-wide (read-only; does not modify file
 	@bunx dprint check --list-different
 
 .PHONY: lint
-lint: deps ## Run linters: golangci-lint, shellcheck, dprint check, biome.
+lint: jsonschema-lint lint-shell ## Run linters: golangci-lint, shellcheck, dprint check, biome.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint version
 	@# Validate .golangci.yml against the schema, as golangci-lint-action does in
 	@# CI. `run` accepts some values that `config verify` rejects.
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint config verify
 	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run --output.tab.path stdout
-	@shellcheck ./install.sh .githooks/pre-commit sakila-start-local.sh sakila-stop-local.sh scripts/check-darwin-minos.sh scripts/test-install-sh.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/fuzz.sh scripts/repology-check.sh scripts/repology-check_test.sh scripts/assert-go-test-leaves.sh scripts/assert-go-test-leaves_test.sh
 	@bash scripts/build-db-matrix_test.sh
 	@bash scripts/dedup-db-matrix_test.sh
 	@bash scripts/release-notes_test.sh
+	@bash scripts/release-checks_test.sh
 	@bash scripts/docker-publish_test.sh
+	@bash scripts/docker-sbom_test.sh
 	@bash scripts/repology-check_test.sh
+	@bash scripts/cpe-check_test.sh
 	@bash scripts/assert-go-test-leaves_test.sh
+	@bash scripts/go-test-shard_test.sh
+	@bash scripts/check-duckdb-pin.sh
 	@# Repo-wide formatting gate (markdown, JSON, YAML, TOML, SCSS, Go, JS).
 	@bunx dprint check
 	@# Static analysis for site JS (replaces eslint).
 	@bunx biome lint
+
+.PHONY: lint-shell
+lint-shell: lint-shell-site ## Check shell scripts with the pinned ShellCheck release.
+	@.devcontainer/shellcheck.sh \
+		.devcontainer/shellcheck.sh \
+		.githooks/pre-commit \
+		drivers/sqlite3/sqlparser/generate.sh \
+		grammar/generate.sh \
+		install.sh \
+		packages/docker/alpine-cli-tools-install.sh \
+		packages/docker/alpine-yq-install.sh \
+		packages/docker/build-clickhouse-from-source.sh \
+		packages/docker/check-duckdb.sh \
+		packages/docker/configure-oh-my-zsh.sh \
+		sakila-start-local.sh \
+		sakila-stop-local.sh \
+		scripts/assert-go-test-leaves.sh \
+		scripts/assert-go-test-leaves_test.sh \
+		scripts/build-db-matrix.sh \
+		scripts/build-db-matrix_test.sh \
+		scripts/check-darwin-minos.sh \
+		scripts/check-duckdb-pin.sh \
+		scripts/check-release-tag.sh \
+		scripts/compat/build-bundle.sh \
+		scripts/compat/features.sh \
+		scripts/compat/run-gotests.sh \
+		scripts/cpe-check.sh \
+		scripts/cpe-check_test.sh \
+		scripts/dedup-db-matrix.sh \
+		scripts/dedup-db-matrix_test.sh \
+		scripts/docker-publish.sh \
+		scripts/docker-publish_test.sh \
+		scripts/docker-sbom_test.sh \
+		scripts/docker-smoke-build.sh \
+		scripts/docker-smoke-test.sh \
+		scripts/fmt-go-imports.sh \
+		scripts/fuzz.sh \
+		scripts/go-test-shard.sh \
+		scripts/go-test-shard_test.sh \
+		scripts/jsonschema-release.sh \
+		scripts/lint-jsonschema.sh \
+		scripts/lint-jsonschemer.sh \
+		scripts/publish-clickhouse-source.sh \
+		scripts/release-checks_test.sh \
+		scripts/release-notes.sh \
+		scripts/release-notes_test.sh \
+		scripts/release-verify.sh \
+		scripts/repology-check.sh \
+		scripts/repology-check_test.sh \
+		scripts/test-install-sh.sh \
+		scripts/verify-docker-release.sh \
+		scripts/verify-schema-asset.sh \
+		tools/antlr4.sh
+
+.PHONY: lint-shell-site
+lint-shell-site: ## Check the site's shell scripts with the pinned ShellCheck release.
+	@.devcontainer/shellcheck.sh \
+		site/scripts/check-min-version.sh \
+		site/scripts/stage-jsonschema.sh \
+		site/scripts/screencap/screencap-terminal.sh
 
 # ---- Release tooling (local checks; CI runs the real release) -------------
 

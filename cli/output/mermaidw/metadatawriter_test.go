@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/mermaidw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -145,9 +146,8 @@ func TestMetadataWriter_TableMetadata(t *testing.T) {
 // ANSI escapes reproduces the plain diagram byte-for-byte.
 func TestMetadataWriter_SourceMetadata_colorized(t *testing.T) {
 	// NewPrinting calls EnableColor(true), which sets each color's per-instance
-	// flag (fatih/color Color.EnableColor); that flag overrides the package
-	// global color.NoColor, so these assertions emit ANSI regardless of
-	// NO_COLOR, TERM=dumb, or a non-TTY test sink.
+	// flag, so these assertions emit ANSI regardless of NO_COLOR, TERM=dumb,
+	// or a non-TTY test sink.
 	pr := output.NewPrinting()
 	require.False(t, pr.IsMonochrome(), "NewPrinting should be color-enabled")
 
@@ -155,16 +155,17 @@ func TestMetadataWriter_SourceMetadata_colorized(t *testing.T) {
 	w := mermaidw.NewMetadataWriter(buf, pr)
 	require.NoError(t, w.SourceMetadata(newTestSource(), true))
 	got := buf.String()
+	pr = pr.Scoped(theme.ScopeMermaid) // The styles the writer uses.
 
 	// Output must actually contain color (otherwise the assertions below would
 	// pass trivially against plain text).
 	require.NotEqual(t, plainSourceERD, got, "expected colorized output")
 
 	// Each token category is wrapped in its mapped color.
-	require.Contains(t, got, pr.Key.Sprint("erDiagram"), "diagram keyword")
-	require.Contains(t, got, pr.Header.Sprint("actor"), "entity name")
-	require.Contains(t, got, pr.Number.Sprint("int"), "column type")
-	require.Contains(t, got, pr.Key.Sprint(" PK,FK"), "key markers")
+	require.Contains(t, got, pr.Keyword.Sprint("erDiagram"), "diagram keyword")
+	require.Contains(t, got, pr.Name.Sprint("actor"), "entity name")
+	require.Contains(t, got, pr.Type.Sprint("int"), "column type")
+	require.Contains(t, got, pr.Tag.Sprint(" PK,FK"), "key markers")
 	require.Contains(t, got, pr.Punc.Sprint("||--o{"), "cardinality operator")
 	require.Contains(t, got, pr.String.Sprint(`"fk_film_actor_actor"`), "relationship label")
 
@@ -205,8 +206,9 @@ func TestMetadataWriter_colorized_quotedEntity(t *testing.T) {
 	w := mermaidw.NewMetadataWriter(buf, pr)
 	require.NoError(t, w.SourceMetadata(src, true))
 	got := buf.String()
+	pr = pr.Scoped(theme.ScopeMermaid) // The styles the writer uses.
 
-	require.Contains(t, got, pr.Header.Sprint(`"weird table"`),
+	require.Contains(t, got, pr.Name.Sprint(`"weird table"`),
 		"quoted entity name colorized as a single Header token")
 	require.Contains(t, stripANSI(got), `"weird table" ||--o{ child`,
 		"round-trip preserves the quoted relationship line")
@@ -233,10 +235,11 @@ func TestMetadataWriter_TableMetadata_colorized(t *testing.T) {
 	w := mermaidw.NewMetadataWriter(buf, pr)
 	require.NoError(t, w.TableMetadata(filmActor))
 	got := buf.String()
+	pr = pr.Scoped(theme.ScopeMermaid) // The styles the writer uses.
 
 	require.NotEqual(t, plainTableERD, got, "expected colorized output")
-	require.Contains(t, got, pr.Key.Sprint("erDiagram"))
-	require.Contains(t, got, pr.Header.Sprint("film_actor"))
+	require.Contains(t, got, pr.Keyword.Sprint("erDiagram"))
+	require.Contains(t, got, pr.Name.Sprint("film_actor"))
 	require.Equal(t, plainTableERD, stripANSI(got))
 }
 

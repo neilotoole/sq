@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -56,7 +58,7 @@ func Test_isCSV(t *testing.T) {
 			cr := csv.NewReader(&crFilterReader{r: strings.NewReader(tc.input)})
 			cr.Comma = tc.delim
 
-			got := isCSV(context.Background(), cr)
+			got := isCSV(context.Background(), cr, initialSampleRows)
 			require.Equal(t, tc.want, got)
 		})
 	}
@@ -185,10 +187,77 @@ func TestDetectType_BOM(t *testing.T) {
 				return io.NopCloser(strings.NewReader(tc.input)), nil
 			}
 
-			gotType, gotScore, err := detectType(context.Background(), tc.typ, newRdrFn)
+			gotType, gotScore, err := detectType(context.Background(), tc.typ, newRdrFn, initialSampleRows)
 			require.NoError(t, err)
 			require.Equal(t, tc.typ, gotType)
 			require.Equal(t, scoreYes, gotScore)
+		})
+	}
+}
+
+// TestDetectType_TSVWithCommas verifies that a TSV whose values contain
+// commas is detected as TSV, not CSV (#1764). Comma splits the header into
+// one field and the data rows into three, which must score below the
+// consistent three fields per row that tab gives.
+func TestDetectType_TSVWithCommas(t *testing.T) {
+	t.Parallel()
+
+	const input = "street\tcity\tzip\n" +
+		"1 Main St, Apt 2\tSpringfield, IL\t62701\n" +
+		"5 Oak Ave, Unit 3\tPortland, OR\t97201\n" +
+		"9 Elm Rd, Suite 4\tAustin, TX\t73301\n"
+
+	newRdrFn := func(context.Context) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(input)), nil
+	}
+
+	ctx := context.Background()
+	_, csvScore, err := DetectCSV(ctx, newRdrFn)
+	require.NoError(t, err)
+	gotType, tsvScore, err := DetectTSV(ctx, newRdrFn)
+	require.NoError(t, err)
+
+	require.Equal(t, drivertype.TSV, gotType)
+	require.Equal(t, scoreYes, tsvScore)
+	require.Less(t, csvScore, tsvScore, "CSV must score below TSV")
+}
+
+// TestGetDelimiter verifies the delimiter used to read a source. A TSV source
+// defaults to tab, including when driver.csv.delim is present in the source's
+// options with a null value, as config ls --src reports it. See #2104.
+func TestGetDelimiter(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		typ     drivertype.Type
+		opts    options.Options
+		want    rune
+		wantErr bool
+	}{
+		{name: "csv_unset", typ: drivertype.CSV, want: ','},
+		{name: "tsv_unset", typ: drivertype.TSV, want: '\t'},
+		{name: "csv_null", typ: drivertype.CSV, opts: options.Options{OptDelim.Key(): nil}, want: ','},
+		{name: "tsv_null", typ: drivertype.TSV, opts: options.Options{OptDelim.Key(): nil}, want: '\t'},
+		{name: "csv_alias", typ: drivertype.CSV, opts: options.Options{OptDelim.Key(): "pipe"}, want: '|'},
+		{name: "tsv_alias", typ: drivertype.TSV, opts: options.Options{OptDelim.Key(): "pipe"}, want: '|'},
+		{name: "tsv_comma", typ: drivertype.TSV, opts: options.Options{OptDelim.Key(): "comma"}, want: ','},
+		{name: "tsv_char", typ: drivertype.TSV, opts: options.Options{OptDelim.Key(): ";"}, want: ';'},
+		{name: "csv_unknown", typ: drivertype.CSV, opts: options.Options{OptDelim.Key(): "nope"}, wantErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			src := &source.Source{Handle: "@data", Type: tc.typ, Options: tc.opts}
+			got, err := getDelimiter(src)
+			if tc.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, string(tc.want), string(got))
 		})
 	}
 }
