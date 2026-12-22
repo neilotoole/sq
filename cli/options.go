@@ -294,7 +294,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 }
 
 // filterOptionsForSrc returns a new slice containing only those
-// opts that are applicable to src.
+// opts that are applicable to a source of driver type typ.
 func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt {
 	if len(opts) == 0 {
 		return opts
@@ -309,19 +309,25 @@ func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt
 			return true
 		}
 
-		key := opt.Key()
-		// Let's say the src has driver type "xlsx".
-		// If the opt has key "driver.csv.delim", we want to reject it.
-		// Thus, if the key has contains "driver", then it must also contain
-		// the src driver type.
-		if strings.Contains(key, "driver") && !strings.Contains(key, string(typ)) {
-			return true
-		}
-
-		return false
+		// A driver option, such as "driver.csv.delim", applies only to the
+		// driver types it's tagged with. The CSV options are tagged with
+		// both "csv" and "tsv", because the TSV driver honors them too.
+		return strings.HasPrefix(opt.Key(), "driver.") && !opt.HasTag(string(typ))
 	})
 
-	return opts
+	return lo.Map(opts, func(opt options.Opt, _ int) options.Opt {
+		return optForSrcType(typ, opt)
+	})
+}
+
+// optForSrcType returns the variant of opt that applies to a source of driver
+// type typ. That is opt itself, except for csv.OptDelim on a TSV source, which
+// is csv.OptDelimTSV: a TSV source's delimiter defaults to tab, not comma.
+func optForSrcType(typ drivertype.Type, opt options.Opt) options.Opt {
+	if typ == drivertype.TSV && opt != nil && opt.Key() == csv.OptDelim.Key() {
+		return csv.OptDelimTSV
+	}
+	return opt
 }
 
 // addOptionFlag adds a flag derived from opt to flags, returning the
