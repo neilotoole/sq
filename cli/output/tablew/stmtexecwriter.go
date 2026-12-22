@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 )
@@ -20,6 +21,7 @@ type stmtExecWriter struct {
 
 // NewStmtExecWriter returns an output.StmtExecWriter.
 func NewStmtExecWriter(out io.Writer, pr *output.Printing) output.StmtExecWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	return &stmtExecWriter{
 		out: out,
 		pr:  pr,
@@ -33,7 +35,7 @@ func (w *stmtExecWriter) StmtExecuted(_ context.Context, _ *source.Source,
 	var s string
 	switch affected {
 	case dialect.RowsAffectedUnsupported:
-		s = w.pr.Faint.Sprint("rows affected: unsupported")
+		s = w.pr.Muted.Sprint("rows affected: unsupported")
 	case 1:
 		s = w.pr.Number.Sprintf("%d", affected)
 		s += w.pr.Normal.Sprint(" row affected")
@@ -43,7 +45,7 @@ func (w *stmtExecWriter) StmtExecuted(_ context.Context, _ *source.Source,
 	}
 
 	if w.pr.Verbose {
-		s += w.pr.Faint.Sprintf(" in %v", elapsed.Round(time.Millisecond))
+		s += w.pr.Muted.Sprintf(" in %v", elapsed.Round(time.Millisecond))
 	}
 
 	_, err := fmt.Fprintln(w.out, s)

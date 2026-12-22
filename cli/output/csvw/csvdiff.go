@@ -7,6 +7,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/diff"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -16,11 +17,13 @@ import (
 
 // NewCommaDiffWriter returns a diff.RecordHunkWriter for CSV.
 func NewCommaDiffWriter(pr *output.Printing) diff.RecordHunkWriter {
+	pr = pr.Scoped(theme.ScopeCSV)
 	return newDiffWriter(pr, NewCommaRecordWriter)
 }
 
 // NewTabDiffWriter returns a diff.RecordHunkWriter for TSV.
 func NewTabDiffWriter(pr *output.Printing) diff.RecordHunkWriter {
+	pr = pr.Scoped(theme.ScopeCSV)
 	return newDiffWriter(pr, NewTabRecordWriter)
 }
 

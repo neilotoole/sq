@@ -35,23 +35,26 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	progress.Incr(ctx, 1)
 
 	md := &metadata.Source{
-		Handle:    src.Handle,
-		Location:  src.RedactedLocation(),
-		Driver:    src.Type,
-		DBDriver:  Type,
-		DBProduct: productName + " " + sess.version,
-		DBVersion: sess.version,
-		Catalog:   sess.catalog,
-		Schema:    sess.schema,
-		Name:      sess.catalog,
-		FQName:    sess.catalog + "." + sess.schema,
-		User:      sess.user,
+		Handle:   src.Handle,
+		Location: src.RedactedLocation(),
+		Driver:   src.Type,
+		DBDriver: Type,
+		Catalog:  sess.catalog,
+		Schema:   sess.schema,
+		Name:     sess.catalog,
+		FQName:   sess.catalog + "." + sess.schema,
+		User:     sess.user,
 	}
-	if md.DBSemver, err = semverFromVersion(sess.version); err != nil {
-		return nil, err
-	}
+	md.DBProduct, md.DBVersion, md.DBSemver = versionFields(sess.version)
 
-	if md.DBProperties, err = getDBProperties(ctx, db); err != nil {
+	// Check the schema while loading the properties, to save a round trip.
+	g, gCtx := errgroup.WithContext(ctx)
+	g.Go(func() error { return checkSchemaExists(gCtx, db, sess.catalog, sess.schema) })
+	g.Go(func() (err error) {
+		md.DBProperties, err = getDBProperties(gCtx, db)
+		return err
+	})
+	if err = g.Wait(); err != nil {
 		return nil, err
 	}
 
@@ -92,6 +95,25 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		return nil, driver.NewNotExistError(errz.Errorf("table {%s} doesn't exist", tblName), "")
 	}
 	return tbls[0], nil
+}
+
+// checkSchemaExists returns a driver.NotExistError if schema schma doesn't
+// exist in catalog. A session opens even if its location's schema doesn't
+// exist, and information_schema then reports the schema as empty, so source
+// inspect checks it.
+func checkSchemaExists(ctx context.Context, db sqlz.DB, catalog, schma string) error {
+	if schma == "" {
+		return nil
+	}
+	name := stringz.BacktickQuote(schma)
+	if catalog != "" {
+		name = stringz.BacktickQuote(catalog) + "." + name
+	}
+	_, err := queryPairs(ctx, db, "DESCRIBE SCHEMA "+name)
+	if hasSQLState(err, sqlStateSchemaNotFound) {
+		return driver.NewNotExistError(errz.Errorf("schema {%s} doesn't exist or not referenceable", schma), "")
+	}
+	return err
 }
 
 // session holds facts about the current session.
@@ -715,6 +737,18 @@ func getDBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 		return "", err
 	}
 	return semverFromVersion(ver)
+}
+
+// versionFields returns the DBProduct, DBVersion and DBSemver fields of source
+// metadata for the dbsql_version ver. An all-purpose cluster has no
+// dbsql_version, so ver is empty there: the product is then "Databricks", and
+// the version and semver are left empty, as unknown.
+func versionFields(ver string) (product, dbVersion, semver string) {
+	if ver == "" {
+		return productName, "", ""
+	}
+	semver, _ = semverFromVersion(ver)
+	return productName + " " + ver, ver, semver
 }
 
 // semverFromVersion returns the semver for the dbsql_version ver, such as

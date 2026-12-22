@@ -72,7 +72,8 @@ sq add ~/customers.csv
 In the Postgres example above, the _location_ string includes the database password. This is a
 security hazard, as the password value is visible on the command line, and in
 shell history etc. You can use the `--password` / `-p` flag to be prompted
-for the password.
+for the password. The prompt goes to stderr so you can pipe the JSON output to another
+command. When you supply the password through stdin, `sq` reads it without prompting.
 
 ```shell
 $ sq add 'postgres://user@localhost/sakila' -p
@@ -151,6 +152,9 @@ it may be necessary to explicitly tell `sq` to use a header row (or not).
 ```shell
 $ sq add ./actor.csv --ingest.header
 ```
+
+Use `sq add ./actor.csv --jsonschema` to see the JSON Schema for a newly added
+source. This works without opening the file or changing your configuration.
 
 ## Reference
 

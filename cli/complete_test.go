@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/cli/cobraz"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -27,6 +28,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -890,8 +892,10 @@ func TestComplete_help(t *testing.T) {
 		{args: []string{"he"}, want: "help"},
 		{args: []string{"slq"}},
 		{args: []string{"config", "keyr"}, want: "keyring"},
-		{args: []string{"config", "keyring", "li"}, want: "list"},
+		{args: []string{"config", "keyring", "li"}},
 		{args: []string{"config", "keyring", "ls"}, want: "ls"},
+		{args: []string{"skill", "li"}},
+		{args: []string{"skill", "ls"}, want: "ls"},
 		{args: []string{"completion", "za"}},
 		{args: []string{"unknown", ""}},
 	} {
@@ -1072,6 +1076,39 @@ func TestCompletionCmd_leadingFlags(t *testing.T) {
 	}
 }
 
+// TestCompleteOptValue_csvDelim checks that "sq config set" completes the
+// delimiter aliases of driver.csv.delim, in order, with prefix matching, globally
+// and with --src for a CSV or TSV source.
+func TestCompleteOptValue_csvDelim(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(context.Background(), t, nil)
+	full := testComplete(t, tr, "config", "set", "driver.csv.delim", "")
+	require.Equal(t, []string{"comma", "tab", "semi", "colon", "space", "pipe", "period"}, full.values)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder, full.result)
+
+	prefix := testComplete(t, tr, "config", "set", "driver.csv.delim", "pe")
+	require.Equal(t, []string{"period"}, prefix.values)
+	require.Equal(t, full.result, prefix.result)
+
+	// An unmatched prefix completes nothing.
+	none := testComplete(t, tr, "config", "set", "driver.csv.delim", "zz")
+	require.Empty(t, none.values)
+	require.Equal(t, full.result, none.result)
+
+	// With --src, the values are the same for a CSV or TSV source.
+	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.TSV} {
+		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
+			Handle:   "@data",
+			Type:     typ,
+			Location: proj.Abs(sakila.PathCSVActor),
+		})
+		got := testComplete(t, tr, "config", "set", "--"+flag.ConfigSrc, "@data", "driver.csv.delim", "")
+		require.Equal(t, full.values, got.values, typ)
+		require.Equal(t, full.result, got.result, typ)
+	}
+}
+
 // TestCompleteOptValue_tinyint1As checks that "sq config set" completes the
 // values of driver.mysql.tinyint1-as, globally and for a source.
 func TestCompleteOptValue_tinyint1As(t *testing.T) {
@@ -1091,5 +1128,35 @@ func TestCompleteOptValue_tinyint1As(t *testing.T) {
 		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result,
 			cobraz.MarshalDirective(got.result))
 		require.Equal(t, mysql.Tinyint1AsValues(), got.values, args)
+	}
+}
+
+// TestComplete_configSetSrcDriverOptKeys verifies that sq config set --src
+// completes the CSV driver options for a CSV or TSV source, but not for a
+// source of another driver. See #2100.
+func TestComplete_configSetSrcDriverOptKeys(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want bool
+	}{
+		{loc: sakila.PathCSVActor, want: true},
+		{loc: sakila.PathTSVActor, want: true},
+		{loc: sakila.PathXLSX, want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(filepath.Ext(tc.loc), func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			require.NoError(t, tr.Exec("add", proj.Abs(tc.loc), "--handle=@src"))
+
+			got := testComplete(t, tr, "config", "set", "--src", "@src", "driver.")
+			for _, key := range []string{csv.OptDelim.Key(), csv.OptEmptyAsNull.Key()} {
+				if tc.want {
+					require.Contains(t, got.values, key)
+				} else {
+					require.NotContains(t, got.values, key)
+				}
+			}
+		})
 	}
 }
