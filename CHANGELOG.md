@@ -6,7 +6,7 @@ upgrade.
 
 **Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
-## Unreleased
+## [v0.58.0] - 2026-12-22
 
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
 an interactive data browser ([`sq explore`](https://sq.io/docs/cmd/explore), early beta),
@@ -158,6 +158,10 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   unavailable and `upper()`, `lower()` and `LIKE` handle ASCII case only.
 - **[Scoop](https://sq.io/docs/install#windows)** ([#1933]). To migrate from the deprecated
   `neilotoole/sq` bucket, run `scoop uninstall sq`, `scoop bucket rm sq`, then `scoop install sq`.
+- ☢️ **Claude Code and Codex plugin** ([#2141]). The plugin now installs as `sq@sq` instead of
+  `sq@sq-io`. If you use it in Codex,
+  [remove the old plugin and marketplace, then add them again](https://sq.io/docs/agent-skills/#sq-io)
+  to keep getting updates. In Claude Code, keep using your existing `sq@sq-io` installation.
 
 ### Fixed
 
@@ -2167,6 +2171,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2121]: https://github.com/neilotoole/sq/pull/2121
 [#2129]: https://github.com/neilotoole/sq/pull/2129
 [#2137]: https://github.com/neilotoole/sq/pull/2137
+[#2141]: https://github.com/neilotoole/sq/pull/2141
 [#2146]: https://github.com/neilotoole/sq/pull/2146
 [#2155]: https://github.com/neilotoole/sq/pull/2155
 [#2156]: https://github.com/neilotoole/sq/pull/2156
@@ -2253,3 +2258,4 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [v0.56.0]: https://github.com/neilotoole/sq/compare/v0.55.0...v0.56.0
 [v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1
 [v0.57.0]: https://github.com/neilotoole/sq/compare/v0.56.1...v0.57.0
+[v0.58.0]: https://github.com/neilotoole/sq/compare/v0.57.0...v0.58.0

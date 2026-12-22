@@ -93,27 +93,31 @@ maintainers; `--skill sq` installs only the one for using `sq`.
 ### Claude Code plugin
 
 [Claude Code](https://code.claude.com/docs/en/plugins) installs the skill as the plugin `sq` from
-the marketplace `sq-io`, which the repository defines in
+the marketplace `sq`, which the repository defines in
 [`.claude-plugin/marketplace.json`](https://github.com/neilotoole/sq/blob/master/.claude-plugin/marketplace.json).
+
+If you [already installed `sq@sq-io`](#sq-io), keep using that name. Running these commands
+would install a second copy.
 
 ```shell
 claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
-claude plugin install sq@sq-io
+claude plugin install sq@sq
 ```
 
 `--sparse` keeps Claude Code's copy of the repository to about 1 MB instead of over 300 MB, by
-leaving out the directories the plugin doesn't need. The installed plugin is about 130 KB either way.
-Inside a session, `/plugin marketplace add neilotoole/sq` and `/plugin install sq@sq-io` do the same
-without `--sparse`, so they copy the whole repository; run `/reload-plugins` if the skill doesn't
-appear. The skill is named `sq:sq`.
+leaving out the directories the plugin doesn't need. The installed plugin is about 130 KB either
+way. Inside a session, `/plugin marketplace add neilotoole/sq` and `/plugin install sq@sq` do the
+same without `--sparse`, so they copy the whole repository; run `/reload-plugins` if the skill
+doesn't appear. The skill is named `sq:sq`.
 
 ### Codex plugin
 
-[Codex](https://developers.openai.com/codex/plugins) reads the same marketplace:
+[Codex](https://developers.openai.com/codex/plugins) reads the same marketplace. If you already
+installed `sq@sq-io`, [switch marketplaces](#sq-io) to keep getting updates.
 
 ```shell
 codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
-codex plugin add sq@sq-io
+codex plugin add sq@sq
 ```
 
 As with Claude Code, the `--sparse` flags are optional and keep the copy of the repository small.
@@ -165,23 +169,23 @@ For the raw source, see
 
 ## Updating {#updating}
 
-| Route              | Installs from           | Update with                                                                    |
-| ------------------ | ----------------------- | ------------------------------------------------------------------------------ |
-| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`             |
-| `npx skills`       | `master`                | `npx skills update sq`                                                         |
-| Claude Code plugin | `master`                | `claude plugin marketplace update sq-io`, then `claude plugin update sq@sq-io` |
-| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq-io`       |
-| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                           |
-| Manual copy        | Whatever you copied     | Copy it again                                                                  |
+| Route              | Installs from           | Update with                                                              |
+| ------------------ | ----------------------- | ------------------------------------------------------------------------ |
+| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`       |
+| `npx skills`       | `master`                | `npx skills update sq`                                                   |
+| Claude Code plugin | `master`                | `claude plugin marketplace update sq`, then `claude plugin update sq@sq` |
+| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq`    |
+| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                     |
+| Manual copy        | Whatever you copied     | Copy it again                                                            |
 
-Codex refreshes the `sq-io` marketplace and its plugins in the background each time it starts. The
+Codex refreshes the `sq` marketplace and its plugins in the background each time it starts. The
 other routes keep the version you installed until you update. Claude Code updates the plugin only
 when its version changes, and `claude plugin update` reports the plugin as up to date until
 `claude plugin marketplace update` has fetched the new version.
 
 Claude Code doesn't update plugins from third-party marketplaces, such as this one, on its own. To
 have it update the skill automatically, run `/plugin`, open the **Marketplaces** tab, select
-`sq-io` and turn on auto-update. After an update from the shell, run `/reload-plugins` or start a
+`sq` and turn on auto-update. After an update from the shell, run `/reload-plugins` or start a
 new session to load the new version.
 
 `gh skill update` finds the skill by its path in the repository, and the skill moved from
@@ -192,6 +196,24 @@ later release is out, run `gh skill install` again with `--force` and the same `
 
 Upgrade the `sq` binary separately with your package manager. A skill installed from GitHub
 may describe features your version of `sq` lacks.
+
+### If you installed the plugin as `sq@sq-io` {#sq-io}
+
+The marketplace name changed from `sq-io` to `sq` in plugin version 1.2.14.
+
+- **Claude Code** keeps the name the marketplace had when you added it. You don't need to
+  reinstall. Update with `claude plugin marketplace update sq-io` followed by
+  `claude plugin update sq@sq-io`.
+- **Codex** stops updating the plugin. `codex plugin marketplace upgrade` reports that the new
+  name `sq` doesn't match the configured name `sq-io`. Remove the old plugin and marketplace,
+  then add them again.
+
+  ```shell
+  codex plugin remove sq@sq-io
+  codex plugin marketplace remove sq-io
+  codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
+  codex plugin add sq@sq
+  ```
 
 ## Example
 
