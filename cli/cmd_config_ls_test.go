@@ -89,25 +89,21 @@ func TestCmdConfig_SrcDriverOptions(t *testing.T) {
 			require.NoError(t, tr.Exec("config", "get", "--src=@src", csv.OptDelim.Key(), "-v", "--json"))
 			var gotOne optJSON
 			tr.Bind(&gotOne)
-			// Don't compare IsSet: sq config get --json reports is_set as true
-			// for an unset option. See #2102.
-			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.DefaultValue)
-			require.Equal(t, tc.wantDelim.Value, gotOne.Value)
+			require.Equal(t, tc.wantDelim, gotOne)
 
 			tr = testrun.New(ctx, t, tr)
 			require.NoError(t, tr.Exec("config", "set", "--src=@src", csv.OptDelim.Key(), "semi", "-v", "--json"))
 			gotOne = optJSON{}
 			tr.Bind(&gotOne)
-			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.DefaultValue)
-			require.Equal(t, "semi", gotOne.Value)
+			want := optJSON{DefaultValue: tc.wantDelim.DefaultValue, Value: "semi", IsSet: true}
+			require.Equal(t, want, gotOne)
 
 			tr = testrun.New(ctx, t, tr)
 			require.NoError(t, tr.Exec("config", "set", "--src=@src", csv.OptDelim.Key(), "-D", "-v", "--json"))
 			gotOne = optJSON{}
 			tr.Bind(&gotOne)
-			// As with config get, don't compare IsSet. See #2102.
-			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.DefaultValue)
-			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.Value)
+			want = optJSON{DefaultValue: tc.wantDelim.DefaultValue, Value: tc.wantDelim.DefaultValue}
+			require.Equal(t, want, gotOne)
 
 			// Verify that the option was removed from the saved source.
 			tr = testrun.New(ctx, t, tr)
