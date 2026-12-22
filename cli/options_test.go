@@ -25,7 +25,7 @@ func TestRegisterDefaultOpts(t *testing.T) {
 	lgt.New(t).Debug("options.Registry (after)", "reg", reg)
 
 	keys := reg.Keys()
-	require.Len(t, keys, 69)
+	require.Len(t, keys, 71)
 
 	for _, opt := range reg.Opts() {
 		t.Run(opt.Key(), func(t *testing.T) {
