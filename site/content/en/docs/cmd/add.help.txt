@@ -173,12 +173,13 @@ Input flags:
       --ingest.header  Ingest data has a header row
 
 Driver flags:
-      --driver.csv.empty-as-null     Treat ingest empty CSV fields as NULL
-                                     (default true)
-      --driver.csv.delim DELIM       Delimiter for ingest CSV data
-                                     (default "comma")
-      --driver.databricks.ansi-mode  Set the Databricks ansi_mode session
-                                     setting (default true)
+      --driver.csv.empty-as-null        Treat ingest empty CSV fields as NULL
+                                        (default true)
+      --driver.csv.text-columns STRING  Ingest these CSV columns as text
+      --driver.csv.delim DELIM          Delimiter for ingest CSV data
+                                        (default "comma")
+      --driver.databricks.ansi-mode     Set the Databricks ansi_mode session
+                                        setting (default true)
 
 Global flags:
       --help                 Show help
