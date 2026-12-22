@@ -174,6 +174,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   that doesn't apply to it, such as another driver's or a base-only one, with the same error as
   `sq config set --src`. An option an earlier version saved on the source is shown in the editor
   and kept unless you delete its line; an unrelated edit used to drop it.
+- **Integer options** ([#2158]). An integer option set in `sq.yml` to a value too large for an
+  integer, or with a fraction, no longer silently becomes a different number: it's reported as
+  invalid, as a non-numeric value already was.
 - **Arguments and shell completion** ([#372], [#1834], [#1846], [#1893]). [`sq` and `sq slq`](https://sq.io/docs/cmd/sq) accept the same `--arg` forms before or after a query. Values that look like flags or commands stay literal. Fixed completion after global flags and `--arg`, and file path completion on Windows.
   - Fixed parsing of empty queries and source handles. Syntax errors now pinpoint invalid characters, align with tabs and wide text, and display control characters as symbols ([#1542], [#1544], [#1560], [#1601], [#1648]).
 - **Output** ([#1699], [#1702], [#1703], [#1785]). [Markdown](https://sq.io/docs/output#markdown) and HTML now show `NULL` as an empty cell. Markdown escapes backslashes, brackets and backticks. Fixed broken tables, code blocks, links and unintended GitHub mentions in `sq inspect --markdown`. (🫡: [@pfalor](https://github.com/pfalor))
@@ -2223,6 +2226,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2121]: https://github.com/neilotoole/sq/pull/2121
 [#2129]: https://github.com/neilotoole/sq/pull/2129
 [#2150]: https://github.com/neilotoole/sq/issues/2150
+[#2158]: https://github.com/neilotoole/sq/issues/2158
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
