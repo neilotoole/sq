@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -152,6 +153,48 @@ func TestModel_InspectorFollowsCursor(t *testing.T) {
 	require.Equal(t, "@test.actor", m.currentAddress())
 }
 
+type slowFetcher struct {
+	fakeFetcher
+	started chan context.Context
+	release chan struct{}
+}
+
+func (f *slowFetcher) FetchTableMeta(ctx context.Context, _, name string) (*metadata.Table, error) {
+	f.started <- ctx
+	<-f.release // Simulate a driver still working after cancellation.
+	return &metadata.Table{Name: name}, nil
+}
+
+func TestModel_CancelTableLoads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := newTestModel(t)
+		f := &slowFetcher{started: make(chan context.Context, 3), release: make(chan struct{})}
+		m.fetcher = f
+		m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"actor", "film"}})
+		run := func(key string) <-chan tea.Msg {
+			cmd := press(m, key)
+			require.NotNil(t, cmd)
+			reply := make(chan tea.Msg, 1)
+			go func() { reply <- cmd() }()
+			return reply
+		}
+		first := run("enter")
+		ctx := <-f.started
+		skipped := run("j")
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		synctest.Wait()
+		require.Empty(t, f.started, "only one table query may run at a time")
+		latest := run("k")
+		require.Nil(t, <-skipped, "skip canceled requests in the queue")
+		close(f.release)
+		m.Update(<-first)
+		require.Nil(t, m.schema.table("actor").tableMeta, "ignore a stale reply for the same table")
+		m.Update(<-latest)
+		require.NotNil(t, m.schema.table("actor").tableMeta)
+		require.Len(t, f.started, 1)
+	})
+}
+
 func TestModel_Filter(t *testing.T) {
 	m := newTestModel(t)
 	press(m, "/", "o")
@@ -192,6 +235,8 @@ func TestModel_ReloadAndErrors(t *testing.T) {
 	f.tableNames["@test"] = []string{"b", "c"}
 	cmd := press(m, "R")
 	require.NotNil(t, cmd)
+	m.previewFn = func(context.Context, func(any), string, string, int) {}
+	require.Nil(t, press(m, "r"), "wait for the new schema before previewing")
 	for _, sub := range cmd().(tea.BatchMsg) {
 		m.Update(sub())
 	}

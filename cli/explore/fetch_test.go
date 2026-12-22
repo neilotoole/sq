@@ -16,6 +16,8 @@ type fakeFetcher struct {
 	tableErr   map[string]error
 }
 
+func (f *fakeFetcher) Reset() error { return nil }
+
 func (f *fakeFetcher) FetchTableNames(_ context.Context, handle string) ([]string, error) {
 	if err, ok := f.tableErr[handle]; ok {
 		return nil, err

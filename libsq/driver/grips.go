@@ -737,6 +737,15 @@ func (gs *Grips) OpenJoin(ctx context.Context, srcs ...*source.Source) (Grip, er
 	return g, nil
 }
 
+// Reset closes all open grips and clears the cache. Subsequent calls to
+// Open acquire fresh grips. Callers must first stop all users of the grips.
+func (gs *Grips) Reset() error {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	clear(gs.grips)
+	return gs.clnup.Run()
+}
+
 // Close closes gs, invoking any cleanup funcs.
 func (gs *Grips) Close() error {
 	gs.closeOnce.Do(func() {

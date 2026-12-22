@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -48,6 +47,8 @@ const numPanes = 3
 type Model struct {
 	sourceCtx                       context.Context
 	stopSource                      context.CancelFunc
+	stopTable                       context.CancelFunc
+	tableSlot                       chan struct{}
 	ctx                             context.Context
 	fetcher                         metaFetcher
 	previewFn                       previewFunc
@@ -100,6 +101,7 @@ func NewModel(cfg Config) (*Model, error) {
 	m := &Model{
 		cfg: cfg, keys: defaultKeys(),
 		ctx: context.Background(), sourceCtx: context.Background(),
+		tableSlot:  make(chan struct{}, 1),
 		focusedSrc: cfg.FocusedSrc,
 		focusedTbl: cfg.FocusedTable, copyFn: clipboard.WriteAll, width: 80, height: 24,
 		sources: newSourcesPane(cfg.Sources, cfg.FocusedSrc, cfg.Active),
@@ -116,20 +118,39 @@ func (m *Model) Init() tea.Cmd {
 	if m.fetcher == nil {
 		return nil
 	}
+	m.cancelTable()
 	if m.stopSource != nil {
 		m.stopSource()
 	}
 	m.sourceCtx, m.stopSource = context.WithCancel(m.ctx)
-	return tea.Batch(
-		m.load(fetchSourceOverviewCmd(m.sourceCtx, m.fetcher, m.focusedSrc.Handle)),
-		m.load(fetchTableNamesCmd(m.sourceCtx, m.fetcher, m.focusedSrc.Handle)),
+	ctx, f, handle := m.sourceCtx, m.fetcher, m.focusedSrc.Handle
+	load := tea.Batch(
+		m.load(ctx, fetchSourceOverviewCmd(ctx, f, handle)),
+		m.load(ctx, fetchTableNamesCmd(ctx, f, handle)),
 	)
+	if !m.reloading {
+		return load
+	}
+
+	// Wait off the event loop for canceled queries to release their grips.
+	// A preview may still be sending its final message to the event loop.
+	return func() tea.Msg {
+		m.jobs.Lock()
+		defer m.jobs.Unlock()
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err := f.Reset(); err != nil {
+			return sourceReply{ctx: ctx, msg: tableNamesLoadedMsg{handle: handle, err: err}}
+		}
+		return load()
+	}
 }
 
-// load ties a result to the tree it was requested for, including across a reload.
-func (m *Model) load(cmd tea.Cmd) tea.Cmd {
-	tree := m.schema
-	return m.job(m.sourceCtx, func() tea.Msg { return sourceReply{tree: tree, msg: cmd()} })
+// load ties a result to the request that started it, even on a return
+// visit to the same table.
+func (m *Model) load(ctx context.Context, cmd tea.Cmd) tea.Cmd {
+	return m.job(ctx, func() tea.Msg { return sourceReply{ctx: ctx, msg: cmd()} })
 }
 
 // Bubble Tea may start an already queued command after the program exits.
@@ -149,7 +170,7 @@ func (m *Model) job(ctx context.Context, cmd tea.Cmd) tea.Cmd {
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch v := msg.(type) {
 	case sourceReply:
-		if v.tree != m.schema {
+		if v.ctx.Err() != nil {
 			return m, nil
 		}
 		msg = v.msg
@@ -199,6 +220,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.schema.setTableMeta(v.tableName, v.meta)
 		if v.tableName == m.focusedTbl {
+			m.cancelTable()
 			m.tableErr = v.err
 		}
 	case previewMetaLoadedMsg:
@@ -295,6 +317,7 @@ func (m *Model) focus(next paneID) tea.Cmd {
 	m.closePreview()
 	m.focused = next
 	if next == paneSources {
+		m.cancelTable()
 		m.focusedTbl = ""
 		m.tableErr = nil
 		return nil
@@ -358,35 +381,43 @@ func (m *Model) resetSource(src *source.Source) tea.Cmd {
 	return m.Init()
 }
 
-// syncTable requests metadata once per table, as the cursor moves. A
-// response for a previous row can fill its cache without changing focus.
+func (m *Model) cancelTable() {
+	if m.stopTable != nil {
+		m.stopTable()
+		m.stopTable = nil
+	}
+}
+
+// syncTable fetches uncached metadata only for the current selection.
 func (m *Model) syncTable() tea.Cmd {
 	if !m.schema.loaded {
 		return nil
 	}
 	name := m.schema.selectedTableName()
 	if m.focusedTbl != name {
+		m.cancelTable()
 		m.tableErr = nil
 	}
 	m.focusedTbl = name
 	n := m.schema.table(name)
-	if n == nil || n.tableMeta != nil || n.loading || m.fetcher == nil {
+	if n == nil || n.tableMeta != nil || m.stopTable != nil || m.fetcher == nil {
 		return nil
 	}
-	n.loading = true
 	m.tableErr = nil
-	return m.load(fetchTableMetaCmd(m.sourceCtx, m.fetcher, m.focusedSrc.Handle, name))
-}
-
-// Address returns an SLQ selector, quoting unusual table names.
-func Address(handle, table string) string {
-	if table == "" {
-		return handle
+	ctx, stop := context.WithCancel(m.sourceCtx)
+	m.stopTable = stop
+	load := m.load(ctx, fetchTableMetaCmd(ctx, m.fetcher, m.focusedSrc.Handle, name))
+	// Some drivers finish a count even after cancellation. Bound active
+	// queries and let superseded requests leave the queue immediately.
+	return func() tea.Msg {
+		select {
+		case <-ctx.Done():
+			return nil
+		case m.tableSlot <- struct{}{}:
+			defer func() { <-m.tableSlot }()
+			return load()
+		}
 	}
-	if _, _, err := source.ParseTableHandle("." + table); err != nil || strings.TrimSpace(table) != table {
-		table = stringz.EncodeStringLiteral(table)
-	}
-	return handle + "." + table
 }
 
 func (m *Model) currentAddress() string {
@@ -419,7 +450,7 @@ func (m *Model) closePreview() {
 }
 
 func (m *Model) startPreview() tea.Cmd {
-	if m.previewFn == nil || m.focusedTbl == "" {
+	if m.previewFn == nil || !m.schema.loaded || m.focusedTbl == "" {
 		return nil
 	}
 	m.closePreview()

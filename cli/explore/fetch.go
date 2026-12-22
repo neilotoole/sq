@@ -20,6 +20,7 @@ import (
 // metaFetcher is the minimum metadata surface the explore TUI needs.
 // Implemented by a real adapter over *run.Run and by test fakes.
 type metaFetcher interface {
+	Reset() error
 	FetchSourceOverview(ctx context.Context, handle string) (*metadata.Source, error)
 	FetchTableNames(ctx context.Context, handle string) ([]string, error)
 	FetchTableMeta(ctx context.Context, handle, tableName string) (*metadata.Table, error)
@@ -56,6 +57,10 @@ type runFetcher struct {
 }
 
 func newRunFetcher(ru *run.Run) *runFetcher { return &runFetcher{ru: ru} }
+
+// Reset releases open databases so document drivers recheck the file
+// when the new metadata requests open the source.
+func (rf *runFetcher) Reset() error { return rf.ru.Grips.Reset() }
 
 // Keep metadata in the current schema tree only. Reloading replaces the
 // tree and reads fresh names without scanning every table in the source.

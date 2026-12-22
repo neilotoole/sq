@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 )
 
@@ -62,6 +63,21 @@ func TestPreviewWriter_EmitsMetaThenRows(t *testing.T) {
 	require.True(t, cancelled, "Wait must invoke the Open cancelFn per the RecordWriter contract")
 }
 
+func TestPreviewWriter_SnapshotsMetadata(t *testing.T) {
+	msgs := make(chan any, 2)
+	pw := newPreviewWriter("@x", "actor", 2, func(msg any) { msgs <- msg }, nil)
+	meta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: "a\tname", Kind: kind.Unknown}, "")}
+	ch, _, err := pw.Open(t.Context(), nil, meta)
+	require.NoError(t, err)
+	close(ch)
+	record.SetKindIfUnknown(meta, 0, kind.Int)
+	got := (<-msgs).(previewMetaLoadedMsg).recMeta
+	require.Equal(t, kind.Unknown, got[0].Kind())
+	require.NotContains(t, got[0].MungedName(), "\t")
+	_, err = pw.Wait()
+	require.NoError(t, err)
+}
+
 func TestPreviewWriter_CancelsAtCap(t *testing.T) {
 	stopped := false
 	pw := newPreviewWriter("@x", "actor", 2, func(_ any) {}, func() { stopped = true })
@@ -71,19 +87,17 @@ func TestPreviewWriter_CancelsAtCap(t *testing.T) {
 	recCh, _, err := pw.Open(context.Background(), cancel, record.Meta{})
 	require.NoError(t, err)
 
-	go func() {
-		recCh <- record.Record{nil}
-		recCh <- record.Record{nil}
-		// Writer should stop and drain after the 2nd record.
-		// A 3rd send simulates the upstream producer not yet noticing
-		// the stop; the writer's drain goroutine should absorb it
-		// without blocking. We send with a goroutine + select so the
-		// test isn't itself blocking forever.
+	// Simulate a producer that hasn't seen the stop yet. Send enough
+	// records to fill the channel and require the drain to make progress.
+	defer close(recCh)
+	timeout := time.After(2 * time.Second)
+	for range 2 + cap(recCh) + 1 {
 		select {
 		case recCh <- record.Record{nil}:
-		case <-time.After(200 * time.Millisecond):
+		case <-timeout:
+			t.Fatal("writer did not drain records after reaching the cap")
 		}
-	}()
+	}
 
 	written, err := pw.Wait()
 	require.NoError(t, err)

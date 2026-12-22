@@ -229,10 +229,6 @@ func previewLines(pr *output.Printing, p *previewBuffer) []string {
 		}
 		return []string{pr.Hint.Sprint("Loading rows…")}
 	}
-	meta := make(record.Meta, len(p.meta))
-	for i, f := range p.meta {
-		meta[i] = record.NewFieldMeta(&record.ColumnTypeData{Name: stringz.Printable(f.MungedName()), Kind: f.Kind()}, "")
-	}
 	rows := make([]record.Record, len(p.rows))
 	for i, r := range p.rows {
 		rows[i] = make(record.Record, len(r))
@@ -248,7 +244,7 @@ func previewLines(pr *output.Printing, p *previewBuffer) []string {
 	pr.ShowHeader = true
 	w := tablew.NewRecordWriter(&buf, pr)
 	ctx := context.Background()
-	if err := w.Open(ctx, meta); err != nil {
+	if err := w.Open(ctx, p.meta); err != nil {
 		return []string{pr.Error.Sprint(err.Error())}
 	}
 	if err := w.WriteRecords(ctx, rows); err != nil {

@@ -6,6 +6,7 @@ https://github.com/neilotoole/sq/issues/new/choose
 
 Start on the active source, or give @HANDLE to open its tables directly.
 Use @HANDLE.TABLE or .TABLE to start on a specific table.
+Double-quote unusual table names, as in '@sakila."odd name"'.
 
 Move with the arrow keys or h/j/k/l. Press enter to browse a source or
 expand a table, / to filter, and r to preview rows. Press ? for all keys

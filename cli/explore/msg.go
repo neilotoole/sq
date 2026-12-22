@@ -2,15 +2,17 @@
 package explore
 
 import (
+	"context"
+
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
 
-// A reply belongs to a particular load of a source or row preview.
+// A reply belongs to a particular load of a source, table or row preview.
 // The user may have moved away and back by the time it arrives.
 type sourceReply struct {
-	tree *schemaTree
-	msg  any
+	ctx context.Context
+	msg any
 }
 
 type previewReply struct {

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
 // previewWriter is a libsq.RecordWriter that streams up to capRows
@@ -14,11 +15,10 @@ import (
 // Contract:
 //   - Open returns the inbound channel the pipeline writes into.
 //   - The writer's goroutine reads up to capRows records, dispatching
-//     batches via previewRowsAppendedMsg, then calls cancelFn to abort
+//     batches via previewRowsAppendedMsg, then calls stopFn to abort
 //     the upstream pipeline cleanly.
 //   - The first message dispatched is always previewMetaLoadedMsg
-//     (carrying the record.Meta).
-//   - On error, previewErrMsg is dispatched and the writer terminates.
+//     (carrying a snapshot of the record.Meta).
 type previewWriter struct {
 	dispatch func(any) // typically tea.Program.Send.
 	cancelFn context.CancelFunc
@@ -63,10 +63,18 @@ func (pw *previewWriter) Open(
 	pw.started = true
 	pw.mu.Unlock()
 
+	// Drivers can refine unknown column kinds as more rows arrive.
+	// Take a snapshot before the producer starts sending records.
+	meta := make(record.Meta, len(recMeta))
+	for i, f := range recMeta {
+		meta[i] = record.NewFieldMeta(&record.ColumnTypeData{
+			Name: stringz.Printable(f.MungedName()), Kind: f.Kind(),
+		}, "")
+	}
 	pw.dispatch(previewMetaLoadedMsg{
 		handle:    pw.handle,
 		tableName: pw.table,
-		recMeta:   recMeta,
+		recMeta:   meta,
 	})
 
 	go pw.run(ctx)

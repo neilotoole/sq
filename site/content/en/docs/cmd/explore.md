@@ -30,6 +30,8 @@ $ sq explore @sakila.actor
 
 The first command starts on the active source. The second opens the tables and views in
 `@sakila`. The third starts on `actor`. Use `.actor` for the active source's table.
+For a name containing spaces or dots, quote the table name and pass the whole address as one
+shell argument, as in `sq explore '@sales."order details"'`.
 
 ## Browse a table
 
@@ -40,6 +42,9 @@ to see its type, default value and other details.
 Press `r` to query the selected table. The preview uses the same [theme](/docs/config/themes)
 as other `sq` output and fetches up to 100 rows by default. Use `--preview-rows` to change
 the limit. Press `esc` to return to the table list.
+
+If the data changes while you browse, press `R` to reload the source. For a local file such
+as a CSV, this picks up changes to both columns and rows. Press `r` to preview the updated rows.
 
 ## Keys
 

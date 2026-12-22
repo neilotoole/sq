@@ -1,13 +1,18 @@
 package cli_test
 
 import (
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestCmdExplore_HelpFlag(t *testing.T) {
@@ -64,6 +69,45 @@ func TestCmdExplore_Completion(t *testing.T) {
 	require.Contains(t, testComplete(t, tr, "exp").stdout, "explore\tEARLY BETA")
 	require.Contains(t, testComplete(t, tr, "explore", "@").values, src.Handle)
 	require.Contains(t, testComplete(t, tr, "explore", src.Handle+".act").values, src.Handle+".actor")
+}
+
+func TestCmdExplore_TableSelectors(t *testing.T) {
+	th := testh.New(t)
+	src := source.Source{
+		Handle: "@mixed", Type: drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "mixed.db")),
+	}
+	for _, name := range []string{"odd name", "a.b", "007bond"} {
+		th.ExecSQL(&src, `CREATE TABLE "`+name+`" (id INTEGER)`)
+	}
+	tr := testrun.New(th.Context, t, nil).Add(src)
+	for prefix, addr := range map[string]string{
+		"": `."odd name"`, ".o": `."odd name"`, "@mix": `@mixed."a.b"`,
+		`@mixed."a.`: `@mixed."a.b"`, "@mixed.0": "@mixed.007bond",
+	} {
+		require.Contains(t, testComplete(t, tr, "explore", prefix).values, addr, prefix)
+	}
+	for _, arg := range []string{`."odd name"`, `@mixed."a.b"`, ".007bond"} {
+		tr := testrun.New(th.Context, t, nil).Add(src)
+		require.NoError(t, tr.Exec("explore", "--no-tui", "-q", arg))
+		require.Equal(t, "@mixed"+strings.TrimPrefix(arg, "@mixed")+"\n", tr.Out.String())
+	}
+}
+
+func TestCmdExplore_SchemaCompletion(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	tr := testrun.New(th.Context, t, nil).Add(*src)
+	require.Contains(t, testComplete(t, tr, "explore", ".actor", "--src.schema", "").values, "main")
+	// An explicit handle must work even when the active source is offline.
+	offline := source.Source{
+		Handle: "@offline", Type: drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "missing.db")),
+	}
+	tr = testrun.New(th.Context, t, nil).Add(offline, *src)
+	for _, target := range []string{src.Handle, src.Handle + ".actor", src.Handle + `."odd name"`} {
+		require.Contains(t, testComplete(t, tr, "explore", target, "--src.schema", "").values, "main", target)
+	}
 }
 
 func TestCmdExplore_InvalidRowLimit(t *testing.T) {

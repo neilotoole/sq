@@ -52,9 +52,6 @@ type schemaNode struct {
 	member int
 
 	expanded bool
-
-	// loading is true between an expand-triggered fetch and its msg.
-	loading bool
 }
 
 // schemaTree is the list of tables and their expandable groups.
@@ -103,7 +100,7 @@ func (tr *schemaTree) setTableMeta(tableName string, md *metadata.Table) {
 	if n == nil {
 		return
 	}
-	n.tableMeta, n.loading = md, false
+	n.tableMeta = md
 	if !n.expanded {
 		return
 	}

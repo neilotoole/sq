@@ -633,6 +633,9 @@ func getActiveSourceViaArgs(cmd *cobra.Command, args []string) (*source.Source, 
 // ("@sakila_sl3"), table (".actor"), or @HANDLE.TABLE
 // ("@sakila_sl3.actor"). Its complete method is a completionFunc.
 type handleTableCompleter struct {
+	// address formats selectors for commands that accept quoted table names.
+	address func(handle, table string) string
+
 	// onlySQL, when true, filters out non-SQL sources.
 	onlySQL bool
 
@@ -691,6 +694,21 @@ func (c *handleTableCompleter) complete(cmd *cobra.Command, args []string,
 	}
 }
 
+func (c *handleTableCompleter) tableSuggestions(handle string, tables []string, prefix string) []string {
+	var suggestions []string
+	for _, table := range tables {
+		raw := handle + "." + table
+		addr := raw
+		if c.address != nil {
+			addr = c.address(handle, table)
+		}
+		if strings.HasPrefix(addr, prefix) || strings.HasPrefix(raw, prefix) {
+			suggestions = append(suggestions, addr)
+		}
+	}
+	return suggestions
+}
+
 // completeTableOnly returns suggestions given input beginning with
 // a period. Effectively this is completion for tables in the
 // active src.
@@ -720,14 +738,7 @@ func (c *handleTableCompleter) completeTableOnly(ctx context.Context, ru *run.Ru
 		return nil, cobra.ShellCompDirectiveError
 	}
 
-	var suggestions []string
-	for _, table := range tables {
-		if strings.HasPrefix(table, toComplete[1:]) {
-			suggestions = append(suggestions, "."+table)
-		}
-	}
-
-	return suggestions, cobra.ShellCompDirectiveNoFileComp
+	return c.tableSuggestions("", tables, toComplete), cobra.ShellCompDirectiveNoFileComp
 }
 
 // completeHandle returns suggestions given input beginning with
@@ -739,15 +750,17 @@ func (c *handleTableCompleter) completeHandle(ctx context.Context, ru *run.Run, 
 
 	// But we could be dealing with just the handle ("@sakila_sl3")
 	// or a @HANDLE.TABLE ("@sakila_sl3.actor").
-	if strings.ContainsRune(toComplete, '.') {
-		if strings.Count(toComplete, ".") > 1 {
-			// Can only have one period
-			return nil, cobra.ShellCompDirectiveError
+	if handle, _, ok := strings.Cut(toComplete, "."); ok {
+		// A partial quoted selector can itself contain dots.
+		var err error
+		if c.address != nil {
+			err = source.ValidHandle(handle)
+		} else {
+			_, _, err = source.ParseTableHandle(strings.TrimSuffix(toComplete, "."))
+			if strings.Count(toComplete, ".") > 1 {
+				return nil, cobra.ShellCompDirectiveError
+			}
 		}
-
-		// It's a handle with a full handle and at least a
-		// partial table name, such as "@sakila_sl3.fil"
-		handle, partialTbl, err := source.ParseTableHandle(strings.TrimSuffix(toComplete, "."))
 		if err != nil {
 			lg.Unexpected(lg.FromContext(ctx), err)
 			return nil, cobra.ShellCompDirectiveError
@@ -772,14 +785,7 @@ func (c *handleTableCompleter) completeHandle(ctx context.Context, ru *run.Run, 
 			return nil, cobra.ShellCompDirectiveError
 		}
 
-		var suggestions []string
-		for _, table := range tables {
-			if strings.HasPrefix(table, partialTbl) {
-				suggestions = append(suggestions, handle+"."+table)
-			}
-		}
-
-		return suggestions, cobra.ShellCompDirectiveNoFileComp
+		return c.tableSuggestions(handle, tables, toComplete), cobra.ShellCompDirectiveNoFileComp
 	}
 
 	handles := ru.Config.Collection.Handles()
@@ -825,12 +831,8 @@ func (c *handleTableCompleter) completeHandle(ctx context.Context, ru *run.Run, 
 		return matchingHandles, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
 	}
 
-	suggestions := []string{matchingHandles[0]}
-	for _, table := range tables {
-		suggestions = append(suggestions, matchingHandles[0]+"."+table)
-	}
-
-	return suggestions, cobra.ShellCompDirectiveNoFileComp
+	matchingHandles = append(matchingHandles, c.tableSuggestions(matchingHandles[0], tables, "")...)
+	return matchingHandles, cobra.ShellCompDirectiveNoFileComp
 }
 
 // completeEither returns a union of all handles plus the tables from the active source.
@@ -862,9 +864,7 @@ func (c *handleTableCompleter) completeEither(ctx context.Context, ru *run.Run,
 			}
 		}
 
-		for _, table := range activeSrcTables {
-			suggestions = append(suggestions, "."+table)
-		}
+		suggestions = append(suggestions, c.tableSuggestions("", activeSrcTables, "")...)
 	}
 
 	handleFilter := getActiveGroupHandleFilterPrefix(ru)

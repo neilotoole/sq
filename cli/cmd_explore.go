@@ -16,12 +16,12 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
-func newExploreCmd() *cobra.Command {
+func newExploreCmd(reg commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:  "explore [@HANDLE|@HANDLE.TABLE|.TABLE]",
 		Args: cobra.MaximumNArgs(1),
 		ValidArgsFunction: (&handleTableCompleter{
-			max: 1,
+			max: 1, address: explore.Address,
 		}).complete,
 		RunE:  execExplore,
 		Short: "EARLY BETA: Interactively explore data sources",
@@ -33,6 +33,7 @@ https://github.com/neilotoole/sq/issues/new/choose
 
 Start on the active source, or give @HANDLE to open its tables directly.
 Use @HANDLE.TABLE or .TABLE to start on a specific table.
+Double-quote unusual table names, as in '@sakila."odd name"'.
 
 Move with the arrow keys or h/j/k/l. Press enter to browse a source or
 expand a table, / to filter, and r to preview rows. Press ? for all keys
@@ -62,7 +63,15 @@ With --no-tui or without a terminal, print the source overview. With
 	cmd.Flags().Int(flag.ExplorePreviewRows, 100, flag.ExplorePreviewRowsUsage)
 	cmd.Flags().String(flag.ActiveSchema, "", flag.ActiveSchemaUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.ActiveSchema,
-		activeSchemaCompleter{getActiveSourceViaArgs}.complete))
+		activeSchemaCompleter{getSchemaTargetViaQuery}.complete))
+	reg.describe(cmd, []helpArgument{{
+		Name: "target", Description: "Source or table to explore. Omit for piped input or the active source.",
+		Forms: []argumentForm{
+			{Name: "source", Syntax: "@HANDLE", Description: "Browse a source."},
+			{Name: "table", Syntax: "@HANDLE.TABLE", Description: "Select a table in the named source."},
+			{Name: "table", Syntax: ".TABLE", Description: "Select a table in the active source."},
+		},
+	}})
 	return cmd
 }
 
@@ -70,9 +79,13 @@ func execExplore(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
 
-	req, err := parseInspectRequest(cmd, args)
-	if err != nil {
-		return err
+	var req inspectRequest
+	if len(args) != 0 {
+		var err error
+		req.handle, req.table, err = explore.ParseAddress(args[0])
+		if err != nil {
+			return errz.Wrap(err, "invalid input")
+		}
 	}
 	src, err := req.resolveSource(ctx, ru)
 	if err != nil {
