@@ -382,3 +382,23 @@ func TestHelperProcess(_ *testing.T) {
 	code, _ := strconv.Atoi(os.Getenv("HELPER_EXIT"))
 	os.Exit(code) //nolint:revive // subprocess helper must exit directly
 }
+
+type diagnosticWriter struct{}
+
+func (diagnosticWriter) Write(p []byte) (int, error) {
+	return 0, errz.Errorf("write failed for %q", p)
+}
+
+func TestErrorForLog_SensitiveStderr(t *testing.T) {
+	cmd := helperCmd(t, helperControl{stderr: "WriterCanary"})
+	cmd.Stdout = &bytes.Buffer{}
+	cmd.Stderr = diagnosticWriter{}
+	cmd.SensitiveStderr = true
+	cmd.NoProgress = true
+	err := execz.Exec(t.Context(), cmd)
+	require.ErrorContains(t, err, "write failed")
+	require.ErrorContains(t, err, "WriterCanary")
+	logErr := execz.ErrorForLog(errz.Wrap(err, "command failed"))
+	require.EqualError(t, logErr, cmd.Name+": execution failed")
+	require.NotContains(t, fmt.Sprintf("%+v", logErr), "WriterCanary")
+}
