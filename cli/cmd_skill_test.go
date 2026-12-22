@@ -107,6 +107,7 @@ func skillWorkspace(t *testing.T) string {
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CODEX_HOME", "")
+	t.Setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", "")
 	t.Chdir(tu.TempDir(t))
 	return home
 }
@@ -223,41 +224,92 @@ func TestCmdSkillInstall_GlobalDefaults(t *testing.T) {
 	require.ErrorContains(t, tr.Exec("skill", "install", "--global"), agents)
 }
 
+// writePluginCache creates a cached copy of the sq plugin's skill in an
+// agent's plugins directory, as Claude Code and Codex lay it out. If orphaned
+// is true, it marks the version as Claude Code does after an update or
+// uninstall.
+func writePluginCache(t *testing.T, pluginsDir, mkt, version string, orphaned bool) {
+	t.Helper()
+	verDir := filepath.Join(pluginsDir, "cache", mkt, "sq", version)
+	skillDir := filepath.Join(verDir, "skills", "sq")
+	require.NoError(t, os.MkdirAll(skillDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"), nil, 0o644))
+	if orphaned {
+		require.NoError(t, os.WriteFile(filepath.Join(verDir, ".orphaned_at"), nil, 0o644))
+	}
+}
+
 func TestCmdSkillInstall_Global(t *testing.T) {
-	// The plugin's marketplace was renamed from sq-io to sq; an older Claude
-	// Code install keeps the old name, so both must be detected.
-	for _, mkt := range []string{"sq", "sq-io"} {
+	// The plugin's marketplace was renamed from sq-io to sq, an older Claude
+	// Code install keeps the old name, and Anthropic's directory uses its own.
+	for _, mkt := range []string{"sq", "sq-io", "anthropic-plugin-directory"} {
 		t.Run(mkt, func(t *testing.T) {
-			id := "sq@" + mkt
+			want := "found sq@" + mkt + " in "
 			home := skillWorkspace(t)
 			for _, envar := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
 				dir := filepath.Join(home, envar)
 				t.Setenv(envar, dir)
-				cache := filepath.Join(dir, "plugins/cache", mkt, "sq/1.2.8/skills/sq")
-				require.NoError(t, os.MkdirAll(cache, 0o755))
-				require.NoError(t, os.WriteFile(filepath.Join(cache, "SKILL.md"), nil, 0o644))
+				writePluginCache(t, filepath.Join(dir, "plugins"), mkt, "1.2.8", false)
 			}
 			tr := testrun.New(t.Context(), t, nil)
 			require.NoError(t, tr.Exec("skill", "status", "--global"))
-			require.NotContains(t, tr.ErrOut.String(), id)
+			require.NotContains(t, tr.ErrOut.String(), want)
 			tr = testrun.New(t.Context(), t, nil)
 			require.NoError(t, tr.Exec("skill", "install", "--global", "--agent", "claude-code"))
-			require.Contains(t, tr.ErrOut.String(), id)
+			require.Contains(t, tr.ErrOut.String(), want)
 			require.FileExists(t, filepath.Join(home, "CLAUDE_CONFIG_DIR/skills/sq/SKILL.md"))
 			require.NoDirExists(t, filepath.Join(home, ".agents"))
 
 			tr = testrun.New(t.Context(), t, nil)
 			require.NoError(t, tr.Exec("skill", "install", "-g", "-a", "codex"))
-			require.Contains(t, tr.ErrOut.String(), id)
+			require.Contains(t, tr.ErrOut.String(), want)
 			require.FileExists(t, filepath.Join(home, ".agents/skills/sq/SKILL.md"))
 			require.NoFileExists(t, filepath.Join(home, ".agents/.skill-lock.json"))
 			require.NoDirExists(t, ".agents")
 			require.NoDirExists(t, ".claude")
 			tr = testrun.New(t.Context(), t, nil)
 			require.NoError(t, tr.Exec("skill", "status", "--global"))
-			require.Equal(t, 2, strings.Count(tr.ErrOut.String(), id))
+			require.Equal(t, 2, strings.Count(tr.ErrOut.String(), want))
 		})
 	}
+}
+
+func TestCmdSkillInstall_PluginWarning(t *testing.T) {
+	install := func(t *testing.T, agent string) string {
+		t.Helper()
+		tr := testrun.New(t.Context(), t, nil)
+		require.NoError(t, tr.Exec("skill", "install", "--agent", agent))
+		return tr.ErrOut.String()
+	}
+
+	t.Run("orphaned", func(t *testing.T) {
+		home := skillWorkspace(t)
+		plugins := filepath.Join(home, ".claude", "plugins")
+		writePluginCache(t, plugins, "sq-io", "1.2.10", true)
+		require.NotContains(t, install(t, "claude-code"), "Warning: ")
+
+		// A current version in another marketplace still warns, once.
+		writePluginCache(t, plugins, "sq", "1.2.11", false)
+		writePluginCache(t, plugins, "sq", "1.2.10", true)
+		got := install(t, "claude-code")
+		require.Equal(t, 1, strings.Count(got, "Warning: "))
+		require.Contains(t, got, "found sq@sq in "+plugins+".")
+	})
+
+	t.Run("claude_plugin_cache_dir", func(t *testing.T) {
+		home := skillWorkspace(t)
+		plugins := filepath.Join(home, "elsewhere")
+		t.Setenv("CLAUDE_CODE_PLUGIN_CACHE_DIR", plugins)
+		writePluginCache(t, plugins, "sq", "1.2.11", false)
+		require.Contains(t, install(t, "claude-code"), "found sq@sq in "+plugins+".")
+	})
+
+	t.Run("cursor", func(t *testing.T) {
+		home := skillWorkspace(t)
+		writePluginCache(t, filepath.Join(home, ".codex", "plugins"), "sq", "1.2.11", false)
+		require.NotContains(t, install(t, "cursor"), "Warning: ")
+		require.Contains(t, install(t, "codex"), "found sq@sq in ")
+	})
 }
 
 func TestCmdSkillInstall_Conflicts(t *testing.T) {

@@ -72,8 +72,8 @@ tells you which version wrote each copy and whether the files still match. Keep 
 local edits. The command leaves other installers' lock files alone.
 
 If you installed the skill another way, remove that copy with the original tool before switching.
-`sq` warns if it finds the `sq@sq` plugin, or `sq@sq-io` from an older install, in the agent's
-cache. It leaves the plugin in place.
+`sq` warns if it finds the plugin in the agent's plugin cache, under any marketplace name. It
+leaves the plugin in place.
 To uninstall a copy installed by `sq`, delete the `sq/` directory shown by `sq skill status` for
 that scope.
 
@@ -94,6 +94,8 @@ maintainers; `--skill sq` installs only the one for using `sq`.
 [Claude Code](https://code.claude.com/docs/en/plugins) installs the skill as the plugin `sq` from
 the marketplace `sq`, which the repository defines in
 [`.claude-plugin/marketplace.json`](https://github.com/neilotoole/sq/blob/master/.claude-plugin/marketplace.json).
+If you already have the plugin as `sq@sq-io`, skip these commands, or you'll have two copies; see
+[If you installed the plugin as `sq@sq-io`](#sq-io).
 
 ```shell
 claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
@@ -108,7 +110,8 @@ doesn't appear. The skill is named `sq:sq`.
 
 ### Codex plugin
 
-[Codex](https://developers.openai.com/codex/plugins) reads the same marketplace:
+[Codex](https://developers.openai.com/codex/plugins) reads the same marketplace. If you already
+have the plugin as `sq@sq-io`, see [If you installed the plugin as `sq@sq-io`](#sq-io) instead.
 
 ```shell
 codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
@@ -164,20 +167,21 @@ For the raw source, see
 
 ## Updating {#updating}
 
-| Route              | Installs from           | Update with                                                           |
-| ------------------ | ----------------------- | --------------------------------------------------------------------- |
-| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`    |
-| `npx skills`       | `master`                | `npx skills update sq`                                                |
-| Claude Code plugin | `master`                | `claude plugin update sq@sq`                                          |
-| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq` |
-| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                  |
-| Manual copy        | Whatever you copied     | Copy it again                                                         |
+| Route              | Installs from           | Update with                                                              |
+| ------------------ | ----------------------- | ------------------------------------------------------------------------ |
+| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`       |
+| `npx skills`       | `master`                | `npx skills update sq`                                                   |
+| Claude Code plugin | `master`                | `claude plugin marketplace update sq`, then `claude plugin update sq@sq` |
+| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq`    |
+| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                     |
+| Manual copy        | Whatever you copied     | Copy it again                                                            |
 
 Codex refreshes the `sq` marketplace and its plugins in the background each time it starts. The
 other routes keep the version you installed until you update. Claude Code updates the plugin only
-when its version changes.
+when its version changes, and `claude plugin update` reports the plugin as up to date until
+`claude plugin marketplace update` has fetched the new version.
 
-Claude Code doesn't update plugins from third-party marketplaces such as `sq` on its own. To
+Claude Code doesn't update plugins from third-party marketplaces, such as this one, on its own. To
 have it update the skill automatically, run `/plugin`, open the **Marketplaces** tab, select
 `sq` and turn on auto-update. After an update from the shell, run `/reload-plugins` or start a
 new session to load the new version.
@@ -191,7 +195,7 @@ later release is out, run `gh skill install` again with `--force` and the same `
 Upgrade the `sq` binary separately with your package manager. A skill installed from GitHub
 may describe features your version of `sq` lacks.
 
-### If you installed the plugin as `sq@sq-io`
+### If you installed the plugin as `sq@sq-io` {#sq-io}
 
 Before plugin version 1.2.11, the marketplace was named `sq-io`.
 
@@ -202,12 +206,12 @@ Before plugin version 1.2.11, the marketplace was named `sq-io`.
   marketplace name `sq` doesn't match the configured `sq-io`. Remove the old plugin and
   marketplace, then add them again:
 
-```shell
-codex plugin remove sq@sq-io
-codex plugin marketplace remove sq-io
-codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
-codex plugin add sq@sq
-```
+  ```shell
+  codex plugin remove sq@sq-io
+  codex plugin marketplace remove sq-io
+  codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
+  codex plugin add sq@sq
+  ```
 
 ## Example
 
