@@ -164,6 +164,10 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if err = checkEditedSourceOptions(ru.OptionsRegistry, src, src2); err != nil {
+		return err
+	}
+
 	if src2.Handle != src.Handle {
 		log.Debug("Edit source config: attempting source rename",
 			lga.From, src.Handle, lga.To, src2.Handle)
@@ -222,6 +226,13 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg *options.Re
 		return nil, err
 	}
 
+	// Options saved on the source that aren't in reg don't apply to it, such
+	// as another driver's. They're shown, so that saving an unrelated edit
+	// keeps them; deleting a line removes the option. See #2150.
+	if misplaced := misplacedOptionsText(reg, src.Options); misplaced != "" {
+		optionsText = misplaced + "\n" + optionsText
+	}
+
 	// Add indentation
 	sc := scannerz.NewScanner(ctx, strings.NewReader(optionsText))
 	var line string
@@ -261,6 +272,56 @@ func parseEditedSource(text []byte) (*source.Source, error) {
 		src.Schema = ""
 	}
 	return src, nil
+}
+
+// misplacedOptionsText returns the YAML lines for the options in o that
+// aren't in reg, preceded by a comment, or empty if there are none. For a
+// source, reg holds the options that apply to it (see filterOptionsForSrc),
+// so these are options saved on the source that don't apply to it.
+func misplacedOptionsText(reg *options.Registry, o options.Options) string {
+	var keys []string
+	for _, k := range o.Keys() {
+		if reg.Get(k) == nil {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+
+	sb := strings.Builder{}
+	sb.WriteString("# These options don't apply to this source. Delete a line to remove the option.\n")
+	for _, k := range keys {
+		b, err := ioz.MarshalYAML(map[string]any{k: o[k]})
+		if err != nil {
+			// The value was unmarshalled from the config, so this shouldn't
+			// happen. Fall back to Go's formatting.
+			b = fmt.Appendf(nil, "%s: %v\n", k, o[k])
+		}
+		sb.Write(b)
+	}
+	return sb.String()
+}
+
+// checkEditedSourceOptions returns an error if after, a source edited with
+// sq config edit, has an option that doesn't apply to it (a base-only option,
+// or another driver's) that the edit added, or whose value it changed. An
+// option that before already had, with the same value, is allowed, so that an
+// unrelated edit can be saved. Keys not in reg aren't checked. See #2150.
+func checkEditedSourceOptions(reg *options.Registry, before, after *source.Source) error {
+	for _, k := range after.Options.Keys() {
+		opt := reg.Get(k)
+		if opt == nil || (opt.HasTag(options.TagSource) && !isOtherDriverOpt(after.Type, opt)) {
+			continue
+		}
+
+		if old, ok := before.Options[k]; ok && fmt.Sprint(old) == fmt.Sprint(after.Options[k]) {
+			continue
+		}
+
+		return errOtherDriverOpt(opt, after.Type, after.Handle)
+	}
+	return nil
 }
 
 func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bool) (string, error) {
