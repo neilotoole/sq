@@ -72,7 +72,8 @@ tells you which version wrote each copy and whether the files still match. Keep 
 local edits. The command leaves other installers' lock files alone.
 
 If you installed the skill another way, remove that copy with the original tool before switching.
-`sq` warns if it finds the `sq@sq-io` plugin in the agent's cache. It leaves the plugin in place.
+`sq` warns if it finds the plugin in the agent's plugin cache, under any marketplace name. It
+leaves the plugin in place.
 To uninstall a copy installed by `sq`, delete the `sq/` directory shown by `sq skill status` for
 that scope.
 
@@ -100,7 +101,7 @@ claude plugin install sq@sq-io
 ```
 
 `--sparse` keeps Claude Code's copy of the repository to about 1 MB instead of over 300 MB, by
-leaving out the directories the plugin doesn't need. The installed plugin is about 80 KB either way.
+leaving out the directories the plugin doesn't need. The installed plugin is about 130 KB either way.
 Inside a session, `/plugin marketplace add neilotoole/sq` and `/plugin install sq@sq-io` do the same
 without `--sparse`, so they copy the whole repository; run `/reload-plugins` if the skill doesn't
 appear. The skill is named `sq:sq`.
@@ -163,20 +164,21 @@ For the raw source, see
 
 ## Updating {#updating}
 
-| Route              | Installs from           | Update with                                                              |
-| ------------------ | ----------------------- | ------------------------------------------------------------------------ |
-| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`       |
-| `npx skills`       | `master`                | `npx skills update sq`                                                   |
-| Claude Code plugin | `master`                | `claude plugin update sq@sq-io`                                          |
-| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq-io` |
-| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                     |
-| Manual copy        | Whatever you copied     | Copy it again                                                            |
+| Route              | Installs from           | Update with                                                                    |
+| ------------------ | ----------------------- | ------------------------------------------------------------------------------ |
+| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`             |
+| `npx skills`       | `master`                | `npx skills update sq`                                                         |
+| Claude Code plugin | `master`                | `claude plugin marketplace update sq-io`, then `claude plugin update sq@sq-io` |
+| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq-io`       |
+| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                           |
+| Manual copy        | Whatever you copied     | Copy it again                                                                  |
 
 Codex refreshes the `sq-io` marketplace and its plugins in the background each time it starts. The
 other routes keep the version you installed until you update. Claude Code updates the plugin only
-when its version changes.
+when its version changes, and `claude plugin update` reports the plugin as up to date until
+`claude plugin marketplace update` has fetched the new version.
 
-Claude Code doesn't update plugins from third-party marketplaces such as `sq-io` on its own. To
+Claude Code doesn't update plugins from third-party marketplaces, such as this one, on its own. To
 have it update the skill automatically, run `/plugin`, open the **Marketplaces** tab, select
 `sq-io` and turn on auto-update. After an update from the shell, run `/reload-plugins` or start a
 new session to load the new version.

@@ -1,6 +1,7 @@
 package json
 
 import (
+	"bytes"
 	"context"
 	stdj "encoding/json"
 	"io"
@@ -22,7 +23,8 @@ import (
 )
 
 // DetectJSONA returns a files.TypeDetectFunc for TypeJSONA.
-// Each line of input must be a valid JSON array.
+// Each line of input must be a valid JSON array. A single array of
+// objects is reserved for JSON unless the caller explicitly selects JSONA.
 func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 	return func(ctx context.Context, newRdrFn files.NewReaderFunc) (detected drivertype.Type,
 		score float32, err error,
@@ -53,7 +55,7 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 		sc := scannerz.NewScanner(ctx, r2)
 
 		var validLines int
-		var line []byte
+		var singleObjectArray bool
 
 		for sc.Scan() {
 			select {
@@ -62,39 +64,24 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 			default:
 			}
 
-			if err = sc.Err(); err != nil {
-				return drivertype.None, 0, errz.Wrap(err, "jsona")
-			}
-
-			line = sc.Bytes()
+			line := sc.Bytes()
 			if len(line) == 0 {
-				// Probably want to skip blank lines? Maybe
 				continue
 			}
 
-			// Each line of JSONA must open with left bracket
 			if line[0] != '[' {
 				return drivertype.None, 0, nil
 			}
-
-			// If the line is JSONA, it should marshall into []any
-			var fields []any
-			err = stdj.Unmarshal(line, &fields)
-			if err != nil {
+			_, objectsOnly, decodeErr := decodeJSONARow(line)
+			if decodeErr != nil {
 				return drivertype.None, 0, nil
 			}
 
-			// JSONA must consist only of values, not objects. Any object
-			// would get marshalled into a map[string]any, so
-			// we check for that.
-			for _, field := range fields {
-				if _, ok := field.(map[string]any); ok {
-					return drivertype.None, 0, nil
-				}
-			}
-
 			validLines++
-			if validLines >= sampleSize {
+			// A single array of objects is also a JSON document. Even with
+			// a sample size of one, look for a second row in this case.
+			singleObjectArray = validLines == 1 && objectsOnly
+			if validLines >= sampleSize && !singleObjectArray {
 				break
 			}
 		}
@@ -103,11 +90,11 @@ func DetectJSONA(sampleSize int) files.TypeDetectFunc {
 			return drivertype.None, 0, errz.Wrap(err, "jsona")
 		}
 
-		if validLines > 0 {
-			return drivertype.JSONA, 1.0, nil
+		if validLines == 0 || singleObjectArray {
+			return drivertype.None, 0, nil
 		}
 
-		return drivertype.None, 0, nil
+		return drivertype.JSONA, 1.0, nil
 	}
 }
 
@@ -188,8 +175,8 @@ func execInsertJSONA(ctx context.Context, w libsq.RecordWriter, tbl *schema.Tabl
 				return errz.New("malformed JSONA input")
 			}
 
-			var rec []any
-			if err := unmarshalNumbers(line, &rec); err != nil {
+			rec, _, err := decodeJSONARow(line)
+			if err != nil {
 				return err
 			}
 			if len(rec) != len(tbl.Cols) {
@@ -213,7 +200,6 @@ func execInsertJSONA(ctx context.Context, w libsq.RecordWriter, tbl *schema.Tabl
 func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int, decimals kind.DecimalRange,
 ) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
 	var (
-		err            error
 		totalLineCount int
 		// jLineCount is the number of JSONA lines (totalLineCount minus empty lines)
 		jLineCount int
@@ -247,9 +233,8 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int, decim
 			return nil, nil, nil, errz.New("jsona: line does not begin with left bracket '['")
 		}
 
-		// If the line is JSONA, it should marshall into []any
-		var vals []any
-		if err = unmarshalNumbers(line, &vals); err != nil {
+		vals, _, err := decodeJSONARow(line)
+		if err != nil {
 			return nil, nil, nil, err
 		}
 
@@ -277,7 +262,7 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int, decim
 		}
 	}
 
-	if err = sc.Err(); err != nil {
+	if err := sc.Err(); err != nil {
 		return nil, nil, nil, errz.Wrap(err, "jsona")
 	}
 	if jLineCount == 0 {
@@ -285,6 +270,7 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int, decim
 	}
 
 	for i := range kinds {
+		var err error
 		kinds[i], mungeFns[i], err = detectors[i].Detect()
 		if err != nil {
 			return nil, nil, nil, err
@@ -293,4 +279,41 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int, decim
 	}
 
 	return kinds, mungeFns, detectors, nil
+}
+
+// decodeJSONARow decodes a row for detection, sampling and insertion. The
+// boolean reports whether the row consists entirely of JSON objects.
+func decodeJSONARow(line []byte) (record.Record, bool, error) {
+	var fields []stdj.RawMessage
+	if err := stdj.Unmarshal(line, &fields); err != nil {
+		return nil, false, errz.Err(err)
+	}
+
+	rec := make(record.Record, len(fields))
+	objectsOnly := len(fields) > 0
+	var buf bytes.Buffer
+	for i, field := range fields {
+		objectsOnly = objectsOnly && field[0] == '{'
+		switch field[0] {
+		case '[', '{':
+			// Compact the raw JSON to preserve number literals and key order.
+			buf.Reset()
+			if err := stdj.Compact(&buf, field); err != nil {
+				return nil, false, errz.Err(err)
+			}
+			rec[i] = buf.String()
+		case '"', 't', 'f', 'n':
+			if err := stdj.Unmarshal(field, &rec[i]); err != nil {
+				return nil, false, errz.Err(err)
+			}
+		default:
+			// Decode scalar numbers without rounding integers through float64.
+			n, err := normalizeNumbers(stdj.Number(field))
+			if err != nil {
+				return nil, false, err
+			}
+			rec[i] = n
+		}
+	}
+	return rec, objectsOnly, nil
 }

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/neilotoole/streamcache"
 
@@ -123,6 +124,10 @@ type Files struct {
 	// the type of a file.
 	detectFns []TypeDetectFunc
 
+	// sweepTimeout is the time budget of the cache sweep that Close runs
+	// (see doCacheSweep), defaultSweepTimeout unless a test sets it.
+	sweepTimeout time.Duration
+
 	// mu guards access to Files' internals.
 	mu sync.Mutex
 }
@@ -187,6 +192,7 @@ func New(ctx context.Context, optReg *options.Registry, cfgLock lockfile.LockFun
 		tempDir:         tmpDir,
 		tempLock:        tmpLock,
 		cfgLockFn:       cfgLock,
+		sweepTimeout:    defaultSweepTimeout,
 		clnup:           cleanup.New(),
 		downloaders:     map[string]*downloader.Downloader{},
 		downloadedFiles: map[string]string{},

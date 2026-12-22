@@ -1076,6 +1076,39 @@ func TestCompletionCmd_leadingFlags(t *testing.T) {
 	}
 }
 
+// TestCompleteOptValue_csvDelim checks that "sq config set" completes the
+// delimiter aliases of driver.csv.delim, in order, with prefix matching, globally
+// and with --src for a CSV or TSV source.
+func TestCompleteOptValue_csvDelim(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(context.Background(), t, nil)
+	full := testComplete(t, tr, "config", "set", "driver.csv.delim", "")
+	require.Equal(t, []string{"comma", "tab", "semi", "colon", "space", "pipe", "period"}, full.values)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder, full.result)
+
+	prefix := testComplete(t, tr, "config", "set", "driver.csv.delim", "pe")
+	require.Equal(t, []string{"period"}, prefix.values)
+	require.Equal(t, full.result, prefix.result)
+
+	// An unmatched prefix completes nothing.
+	none := testComplete(t, tr, "config", "set", "driver.csv.delim", "zz")
+	require.Empty(t, none.values)
+	require.Equal(t, full.result, none.result)
+
+	// With --src, the values are the same for a CSV or TSV source.
+	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.TSV} {
+		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
+			Handle:   "@data",
+			Type:     typ,
+			Location: proj.Abs(sakila.PathCSVActor),
+		})
+		got := testComplete(t, tr, "config", "set", "--"+flag.ConfigSrc, "@data", "driver.csv.delim", "")
+		require.Equal(t, full.values, got.values, typ)
+		require.Equal(t, full.result, got.result, typ)
+	}
+}
+
 // TestCompleteOptValue_tinyint1As checks that "sq config set" completes the
 // values of driver.mysql.tinyint1-as, globally and for a source.
 func TestCompleteOptValue_tinyint1As(t *testing.T) {

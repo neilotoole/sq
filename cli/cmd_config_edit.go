@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -136,58 +137,11 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 	srcReg := &options.Registry{}
 	srcReg.Add(opts...)
 
-	tmpSrc := src.Clone()
-	tmpSrc.Options = nil
-
-	// The Catalog and Schema fields have yaml tag 'omitempty',
-	// so they wouldn't be rendered in the editor yaml if empty.
-	// However, we want to render the fields commented-out if empty.
-	// Hence this little hack.
-	if tmpSrc.Catalog == "" {
-		// Forces yaml rendering
-		tmpSrc.Catalog = " "
-	}
-
-	if tmpSrc.Schema == "" {
-		// Forces yaml rendering
-		tmpSrc.Schema = " "
-	}
-
-	header, err := ioz.MarshalYAML(tmpSrc)
+	before, err := sourceEditableText(ctx, src, srcReg, verbose)
 	if err != nil {
 		return err
 	}
 
-	// And now we replace the rendered values with commented-out values.
-	header = bytes.Replace(header, []byte("catalog:  \n"), []byte("#catalog: \n"), 1)
-	header = bytes.Replace(header, []byte("schema:  \n"), []byte("#schema: \n"), 1)
-
-	sb := strings.Builder{}
-	sb.Write(header)
-	sb.WriteString("options:\n")
-
-	optionsText, err := getOptionsEditableText(srcReg, src.Options, verbose)
-	if err != nil {
-		return err
-	}
-
-	// Add indentation
-	sc := scannerz.NewScanner(ctx, strings.NewReader(optionsText))
-	var line string
-	for sc.Scan() {
-		line = sc.Text()
-		if line != "" {
-			sb.WriteString("  ") // indent
-		}
-		sb.WriteString(line)
-		sb.WriteRune('\n')
-	}
-
-	if err = sc.Err(); err != nil {
-		return errz.Err(err)
-	}
-
-	before := []byte(sb.String())
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
 	fname := strings.ReplaceAll(src.Handle[1:], "/", "__")
 	after, tmpFile, err := ed.LaunchTempFile(fname, ".yml", bytes.NewReader(before))
@@ -205,8 +159,8 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	src2 := &source.Source{}
-	if err = ioz.UnmarshallYAML(after, src2); err != nil {
+	src2, err := parseEditedSource(after)
+	if err != nil {
 		return err
 	}
 
@@ -232,6 +186,81 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 	log.Debug("Edit source config: changes saved",
 		lga.Src, src2.Handle, lga.Path, ru.ConfigStore.Location())
 	return nil
+}
+
+// sourceEditableText returns the YAML text that sq config edit presents for
+// src: the source's fields, followed by its options as rendered by
+// getOptionsEditableText. An empty catalog or schema is rendered as a
+// commented-out line, so that the user can see and set the field.
+func sourceEditableText(ctx context.Context, src *source.Source, reg *options.Registry,
+	verbose bool,
+) ([]byte, error) {
+	tmpSrc := src.Clone()
+	tmpSrc.Options = nil
+
+	// Catalog and Schema are tagged omitempty, so they're not rendered
+	// when empty. Catalog, Schema and Options are the last fields of
+	// source.Source that are written to YAML, so the commented-out lines
+	// for the empty fields go at the end of the header.
+	header, err := ioz.MarshalYAML(tmpSrc)
+	if err != nil {
+		return nil, err
+	}
+
+	sb := strings.Builder{}
+	sb.Write(header)
+	if tmpSrc.Catalog == "" {
+		sb.WriteString("#catalog: \n")
+	}
+	if tmpSrc.Schema == "" {
+		sb.WriteString("#schema: \n")
+	}
+	sb.WriteString("options:\n")
+
+	optionsText, err := getOptionsEditableText(reg, src.Options, verbose)
+	if err != nil {
+		return nil, err
+	}
+
+	// Add indentation
+	sc := scannerz.NewScanner(ctx, strings.NewReader(optionsText))
+	var line string
+	for sc.Scan() {
+		line = sc.Text()
+		if line != "" {
+			sb.WriteString("  ") // indent
+		}
+		sb.WriteString(line)
+		sb.WriteRune('\n')
+	}
+
+	if err = sc.Err(); err != nil {
+		return nil, errz.Err(err)
+	}
+
+	return []byte(sb.String()), nil
+}
+
+// parseEditedSource parses the text of a source edited with sq config edit.
+// A catalog or schema that is only whitespace is treated as empty. Earlier
+// versions of sq config edit saved an empty catalog and schema as a single
+// space, which breaks SLQ queries on the source, so the next edit of such a
+// source repairs it. The cost is that a catalog or schema whose name really
+// is only whitespace, which DuckDB allows, can't be set this way: an edit
+// clears it. A name with other characters is kept as is, spaces included.
+func parseEditedSource(text []byte) (*source.Source, error) {
+	src := &source.Source{}
+	if err := ioz.UnmarshallYAML(text, src); err != nil {
+		return nil, err
+	}
+
+	if strings.TrimSpace(src.Catalog) == "" {
+		src.Catalog = ""
+	}
+	if strings.TrimSpace(src.Schema) == "" {
+		src.Schema = ""
+	}
+	return src, nil
 }
 
 func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bool) (string, error) {
