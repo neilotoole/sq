@@ -51,6 +51,10 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   Postgres, SQL Server, DuckDB and ClickHouse.
   - Check scripts for `kind: uuid` where they expected `text` or `unknown`. Copying invalid UUIDs
     from SQLite or rqlite to a native UUID column can fail.
+- **CSV and TSV text columns** ([#1916]). Use
+  [`--driver.csv.text-columns=ExternalID`](https://sq.io/docs/config#drivercsvtext-columns) to
+  keep IDs such as `001` and `1` distinct. Separate column names with commas. `sq` still detects
+  types for the other columns. (🫡: [@hackandtoss](https://github.com/hackandtoss))
 - **[Color themes](https://sq.io/docs/config/themes)** ([#2129]). Preview nine built-in themes with
   [`sq config theme browse`](https://sq.io/docs/cmd/config-theme-browse) or write your own in YAML.
   Themes adapt to light and dark terminals. Use `--theme` for a single command.
@@ -2121,6 +2125,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1912]: https://github.com/neilotoole/sq/pull/1912
 [#1913]: https://github.com/neilotoole/sq/issues/1913
 [#1915]: https://github.com/neilotoole/sq/issues/1915
+[#1916]: https://github.com/neilotoole/sq/pull/1916
 [#1927]: https://github.com/neilotoole/sq/pull/1927
 [#1933]: https://github.com/neilotoole/sq/pull/1933
 [#1936]: https://github.com/neilotoole/sq/pull/1936
