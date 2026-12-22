@@ -9,11 +9,10 @@ upgrade.
 ## [v0.58.0] - 2026-12-22
 
 Highlights include a new [Databricks driver](https://sq.io/docs/drivers/databricks) (beta),
-an interactive data browser ([`sq explore`](https://sq.io/docs/cmd/explore), early beta),
-customizable [color themes](https://sq.io/docs/config/themes), a bundled agent skill
-([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
-[UUID detection](https://sq.io/docs/detect#uuid-detection) and primary-key matching in
-[`sq diff --data`](https://sq.io/docs/diff#row-matching).
+customizable [color themes](https://sq.io/docs/config/themes), a command that teaches AI agents to
+use `sq` ([`sq skill`](https://sq.io/docs/cmd/skill)), automatic
+[UUID detection](https://sq.io/docs/detect#uuid-detection), and an early beta of
+[`sq explore`](https://sq.io/docs/cmd/explore), an interactive data browser.
 
 > [!IMPORTANT]
 > **Before upgrading**, review the breaking changes (☢️), particularly if you use `sq` in scripts or
@@ -36,9 +35,6 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`sq sql`](https://sq.io/docs/cmd/sql).
   - 🫡: [@arturbordignon](https://github.com/arturbordignon),
     [@zerafachris](https://github.com/zerafachris), [@dodoshell](https://github.com/dodoshell)
-- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626], [#2169]). Browse
-  sources, filter tables and inspect columns in the terminal without changing the active source.
-  Preview rows, then freeze columns, search and sort the fetched rows, or copy values as CSV or TSV.
 - ☢️ **[UUID detection](https://sq.io/docs/detect#uuid-detection)** ([#1488]). `sq` recognizes
   UUIDs in CSV, TSV, JSON and Excel, stores them in lowercase and creates native UUID columns on
   Postgres, SQL Server, DuckDB and ClickHouse.
@@ -57,10 +53,12 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`format.html.null`](https://sq.io/docs/config#formathtmlnull). For a single query, use the
   matching flag, such as `--format.markdown.null=NULL`.
   (🫡: [@JuanMCanchala](https://github.com/JuanMCanchala))
-- **[Bundled agent skill](https://sq.io/docs/agent-skills/)** ([#2120], [#2043]). Use
-  [`sq skill install`](https://sq.io/docs/cmd/skill-install) offline to install the skill matching
-  your binary. [`sq skill status`](https://sq.io/docs/cmd/skill-status) checks installed copies. If
-  you used `gh skill install`, reinstall to pick up the new path.
+- **[`sq skill`](https://sq.io/docs/cmd/skill)** ([#2120], [#2043]). Install the
+  [agent skill](https://sq.io/docs/agent-skills/) that matches your `sq` version with
+  [`sq skill install`](https://sq.io/docs/cmd/skill-install), and check installed copies with
+  [`sq skill status`](https://sq.io/docs/cmd/skill-status). Agents can also read the skill directly:
+  `sq skill` prints it, and `sq skill postgres` prints a single topic. It all works offline. If you
+  used `gh skill install`, reinstall to pick up the new path.
 - **[JSON Schemas](https://sq.io/docs/jsonschema)** ([#2156]). Preview config and theme output with
   `--jsonschema`. Use [`sq jsonschema theme`](https://sq.io/docs/cmd/jsonschema-theme) to validate
   YAML themes in your editor.
@@ -68,6 +66,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`layout`](https://sq.io/docs/inspect#layout) in JSON and YAML.
 - **Release verification** ([#2031]). GitHub releases include a Sigstore signature for
   `checksums.txt` and build provenance attestations for the listed archives and packages.
+- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626], [#2169]). Browse
+  sources, filter tables and inspect columns in the terminal without changing the active source.
+  Preview rows, then freeze columns, search and sort the fetched rows, or copy values as CSV or TSV.
 
 ### Changed
 
