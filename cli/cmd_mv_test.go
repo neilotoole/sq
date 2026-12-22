@@ -54,6 +54,11 @@ func TestCmdMv_InvalidArgDiagnostics(t *testing.T) {
 			wants: []string{"second arg", `illegal character "-"`},
 		},
 		{
+			name:   "reserved destination group",
+			oldArg: "@sakila", newArg: "active",
+			wants: []string{"handle reserved for system use: @active/sakila"},
+		},
+		{
 			name:   "leading digit in OLD handle",
 			oldArg: "@1bad", newArg: "@sakila",
 			wants: []string{"first arg", "must start with a letter"},

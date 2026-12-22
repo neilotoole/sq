@@ -22,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -676,7 +677,7 @@ func TestCmdSQL_StdinQuery(t *testing.T) {
 		tbl       string
 		flags     map[string]string
 		wantCount int
-		wantErr   bool
+		wantErr   string // If non-empty, the error must contain it.
 	}{
 		{
 			fpath:     proj.Abs(sakila.PathCSVActorNoHeader),
@@ -703,8 +704,10 @@ func TestCmdSQL_StdinQuery(t *testing.T) {
 			wantCount: sakila.TblActorCount,
 		},
 		{
-			fpath:   proj.Abs("README.md"),
-			wantErr: true,
+			// The query is valid, so the error can only come from detection.
+			fpath:   proj.Abs(fixt.UndetectablePath),
+			tbl:     source.MonotableName,
+			wantErr: "unable to detect type of stdin",
 		},
 	}
 
@@ -726,8 +729,8 @@ func TestCmdSQL_StdinQuery(t *testing.T) {
 			args = append(args, "SELECT * FROM "+tc.tbl)
 
 			err = tr.Exec(args...)
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
 

@@ -22,11 +22,9 @@ func newDBDumpCmd() *cobra.Command {
 		Use:   "dump",
 		Short: "Dump db catalog or cluster",
 		Long:  `Execute or print db-native dump command for db catalog or cluster.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 

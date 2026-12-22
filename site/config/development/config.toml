@@ -1,0 +1,2 @@
+# The dev server stages the current collection before starting Hugo.
+staticDir = ["static", ".generated"]

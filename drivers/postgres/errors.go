@@ -104,7 +104,7 @@ func isErrTableNotFound(err error) bool {
 	return errz.Has[*driver.NotExistError](err)
 }
 
-// isErrScanRetryable reports whether a bulk metadata-loader error is worth
+// isErrScanRetryable reports whether a metadata-loader error is worth
 // retrying during a source-wide scan of a live database: too-many-connections,
 // or a relation that vanished mid-query. The latter surfaces either as 42P01,
 // or as an XX000 internal error (e.g. "could not open relation with OID") when a

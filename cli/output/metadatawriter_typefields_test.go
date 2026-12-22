@@ -167,7 +167,7 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 				"type_params", "type_schema", "underlying_type", "time_zone", "clause",
 				"with_time_zone", "with_local_time_zone", "UTC", "public",
 			} {
-				re := regexp.MustCompile(`\x1b\[[0-9;]*m *"?` + regexp.QuoteMeta(s) + `"?\x1b\[0m`)
+				re := regexp.MustCompile(`\x1b\[[0-9;]*m *"?` + regexp.QuoteMeta(s) + `"?\x1b\[[0-9;]*m`)
 				require.Equal(t, tc.color, re.Match(buf.Bytes()), "%s colored", s)
 			}
 			out := reANSI.ReplaceAll(buf.Bytes(), nil)

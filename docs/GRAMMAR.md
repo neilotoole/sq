@@ -479,7 +479,7 @@ Before sending a grammar change:
    `go test ./libsq/ast/ -run TestParse_Corpus -update`.
    [`libsq/ast/testdata/slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json)
    records whether each SLQ query found in the repo's Go tests, the markdown under
-   `site/content` and `skills`, `README.md` and `grammar/testdata` parses, and if
+   `site/content` and `plugins`, `README.md` and `grammar/testdata` parses, and if
    not, the error, so the diff shows the queries whose result the change alters.
    The search is heuristic and misses some queries, such as those built at
    runtime: see `extractCorpus`. `TestParse_Corpus` fails when a result differs

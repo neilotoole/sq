@@ -59,7 +59,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-reviser=(go tool -modfile=tools/goimports-reviser/go.mod goimports-reviser
+reviser=(go tool -modfile="$PWD"/tools/goimports-reviser/go.mod goimports-reviser
   -company-prefixes github.com/neilotoole
   -project-name github.com/neilotoole/sq
   -excludes 'libsq/core/termz/termz_windows.go'
@@ -67,11 +67,16 @@ reviser=(go tool -modfile=tools/goimports-reviser/go.mod goimports-reviser
 
 # 1. Fast grouping/ordering across the whole module (no -set-alias, so no
 #    whole-graph type-load).
-"${reviser[@]}" ./...
+modules=(. tools/jsonschemer)
+for module in "${modules[@]}"; do
+  (cd "$module" && "${reviser[@]}" ./...)
+done
 
 # 2. Alias pass.
 if [ "$mode" = "all" ]; then
-  "${reviser[@]}" -set-alias ./...
+  for module in "${modules[@]}"; do
+    (cd "$module" && "${reviser[@]}" -set-alias ./...)
+  done
   exit 0
 fi
 
@@ -96,6 +101,7 @@ trap 'rm -f "$tmp"' EXIT
 } 2>/dev/null | sort -u >"$tmp"
 
 files=()
+tool_files=()
 while IFS= read -r f; do
   [ -n "$f" ] || continue
   case "$f" in
@@ -106,11 +112,15 @@ while IFS= read -r f; do
   if [ "$f" = "libsq/core/termz/termz_windows.go" ]; then
     continue
   fi
-  files+=("$f")
+  case "$f" in
+    tools/jsonschemer/*) tool_files+=("${f#tools/jsonschemer/}") ;;
+    *) files+=("$f") ;;
+  esac
 done <"$tmp"
 
-if [ "${#files[@]}" -eq 0 ]; then
-  exit 0
+if [ "${#files[@]}" -gt 0 ]; then
+  "${reviser[@]}" -set-alias "${files[@]}"
 fi
-
-"${reviser[@]}" -set-alias "${files[@]}"
+if [ "${#tool_files[@]}" -gt 0 ]; then
+  (cd tools/jsonschemer && "${reviser[@]}" -set-alias "${tool_files[@]}")
+fi

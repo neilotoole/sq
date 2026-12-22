@@ -375,7 +375,8 @@ func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 	t.Helper()
 
-	th := testh.New(t)
+	// Query test cases don't write to their sources (see execQueryTestCase).
+	th := testh.New(t, testh.OptReadOnly())
 	var handles []string
 	for _, handle := range sakila.SQLAll() {
 		if reason := th.SourceSkipReason(handle); reason != "" {

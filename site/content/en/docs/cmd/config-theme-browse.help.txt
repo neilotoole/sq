@@ -1,0 +1,43 @@
+Browse the color themes, with a preview of sq's output in each one. Move
+with the arrow keys (or j and k; g and G for the first and last theme).
+Press enter to use the highlighted theme, the same as "sq config theme set",
+or q to quit without changing anything. Press r to read the themes again,
+for example after editing a theme file. If you have no themes of your own,
+press c on "none yet" to create one, personal.yml, from the example shown.
+
+On a theme of your own, press e to open its file in your editor, from
+$SQ_EDITOR or $EDITOR; the themes are read again when the editor exits.
+Without either envar set, there's no e key.
+
+The preview uses the terminal's mode (dark or light) and color depth. To
+see a theme's colors for the other mode, use "sq config theme show THEME
+--mode light" (or dark); a theme with one mode only always shows that one.
+
+The command needs a terminal, and color output.
+
+Usage:
+  sq config theme browse
+
+Examples:
+  # Browse the themes
+  $ sq config theme browse
+
+Flags:
+      --help[=true|false]   help for browse
+
+Global Flags:
+      --config string              Load config from here
+      --debug.pprof string         pprof profiling mode (default "off")
+      --error.format string        Error output format (default "text")
+  -E, --error.stack[=true|false]   Print error stack trace to stderr
+      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
+      --log[=true|false]           Enable logging
+      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format string          Log output format (text or json) (default "text")
+      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
+  -M, --monochrome[=true|false]    Don't print color output
+      --no-progress[=true|false]   Don't show progress bar
+      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
+      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
+  -v, --verbose[=true|false]       Print verbose output
