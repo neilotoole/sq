@@ -101,6 +101,12 @@ If you enter `conn.max-open: nonsense` in `sq.yml`, queries use the default of `
 Both `sq config ls --src` and `sq config get --src` show `nonsense` so you can find
 and correct the invalid setting.
 
+A `null` on the source masks the base setting. For example, if the base sets
+`conn.max-open` to `5` and the source sets it to `null`, queries use the default of `0`.
+Verbose output shows `NULL` in the `VALUE` column and `source` in the `SOURCE` column.
+JSON and YAML preserve the `null` value. JSON represents non-finite YAML numbers
+as the strings `"+Inf"`, `"-Inf"` and `"NaN"`.
+
 ### `get`
 
 `sq config get` shows a single option. It follows the same precedence as `sq config ls`.

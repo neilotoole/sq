@@ -2,6 +2,8 @@ package jsonw
 
 import (
 	"io"
+	"math"
+	"strconv"
 	"time"
 
 	"github.com/neilotoole/sq/cli/config"
@@ -73,20 +75,36 @@ func (w *configWriter) Location(loc string, origin config.Origin) error {
 	return writeJSON(w.out, w.pr, c)
 }
 
-// verboseOptJSON returns vo with any time.Duration values in its Value and
-// DefaultValue fields replaced by their human-readable string form
-// (time.Duration.String, e.g. "1m30s"). Durations inside options.Options maps
-// are handled by options.Options.MarshalJSON, but VerboseOpt holds the values
-// in plain `any` fields, so they must be converted here. The conversion lives
-// in this package (not in commonw.NewVerboseOpt) because it applies only to
-// JSON output. See https://github.com/neilotoole/sq/issues/791.
+// configValueJSON formats durations as strings (#791) and preserves
+// non-finite YAML numbers as strings because JSON can't encode them.
+// Hand-edited config can also contain invalid lists and maps.
+func configValueJSON(v any) any {
+	switch v := v.(type) {
+	case time.Duration:
+		return v.String()
+	case float64:
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return strconv.FormatFloat(v, 'g', -1, 64)
+		}
+	case []any:
+		items := make([]any, len(v))
+		for i, item := range v {
+			items[i] = configValueJSON(item)
+		}
+		return items
+	case map[string]any:
+		m := make(map[string]any, len(v))
+		for k, item := range v {
+			m[k] = configValueJSON(item)
+		}
+		return m
+	}
+	return v
+}
+
 func verboseOptJSON(vo commonw.VerboseOpt) commonw.VerboseOpt {
-	if d, ok := vo.Value.(time.Duration); ok {
-		vo.Value = d.String()
-	}
-	if d, ok := vo.DefaultValue.(time.Duration); ok {
-		vo.DefaultValue = d.String()
-	}
+	vo.Value = configValueJSON(vo.Value)
+	vo.DefaultValue = configValueJSON(vo.DefaultValue)
 	return vo
 }
 
@@ -97,7 +115,7 @@ func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
 	}
 
 	if !w.pr.Verbose {
-		return writeJSON(w.out, w.pr, options.Options{opt.Key(): o.Values[opt.Key()]})
+		return writeJSON(w.out, w.pr, map[string]any{opt.Key(): configValueJSON(o.Values[opt.Key()])})
 	}
 
 	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, o))
@@ -111,7 +129,7 @@ func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) er
 	}
 
 	if !w.pr.Verbose {
-		return writeJSON(w.out, w.pr, o.Values)
+		return writeJSON(w.out, w.pr, configValueJSON(map[string]any(o.Values)))
 	}
 
 	opts := reg.Opts()

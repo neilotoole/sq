@@ -171,7 +171,7 @@ type ConfigOptions struct {
 // invalid settings for repair. GetAny would silently replace them with
 // the default and attribute that default to the source or base config.
 func (o ConfigOptions) Value(opt options.Opt) any {
-	if v := o.Values[opt.Key()]; o.Source != nil && v != nil {
+	if v, ok := o.Values[opt.Key()]; o.Source != nil && ok {
 		return v
 	}
 	return opt.GetAny(o.Values)
@@ -183,13 +183,14 @@ func (o ConfigOptions) Origin(key string) string {
 	if o.Source == nil {
 		return ""
 	}
-	if o.Values[key] == nil {
-		return "default"
-	}
+	// Even a null setting on the source masks the base value.
 	if _, ok := o.Source[key]; ok {
 		return "source"
 	}
-	return "base"
+	if _, ok := o.Values[key]; ok {
+		return "base"
+	}
+	return "default"
 }
 
 // ConfigWriter prints config.

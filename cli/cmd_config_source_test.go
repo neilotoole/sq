@@ -140,3 +140,91 @@ func TestConfigSourceInvalidOptions(t *testing.T) {
 		require.Equal(t, tc.origin, all["conn.max-open"]["source"])
 	}
 }
+
+// TestConfigSourceNull distinguishes a saved null from an absent option.
+// The source's null masks the base value of 5.
+func TestConfigSourceNull(t *testing.T) {
+	const cfg = `options:
+  conn.max-open: 5
+  conn.max-idle: null
+collection:
+  active.source: '@src'
+  sources:
+    - handle: '@src'
+      driver: sqlite3
+      location: sqlite3://test.db
+      options:
+        conn.max-open: null
+`
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	path := filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml")
+	require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+
+	run := func(args ...string) *testrun.TestRun {
+		t.Helper()
+		require.NoError(t, tr.Reset().Exec(append(args, "--src", "@src")...))
+		return tr
+	}
+	require.Equal(t, "NULL\n", run("config", "get", "conn.max-open").Out.String())
+	list := run("config", "ls", "-v").Out.String()
+	require.Regexp(t, `(?m)^conn\.max-open\s+NULL\s+0\s+source$`, list)
+	require.Regexp(t, `(?m)^conn\.max-idle\s+NULL\s+2\s+base$`, list)
+
+	var all map[string]map[string]any
+	run("config", "ls", "-yv").BindYAML(&all)
+	for _, tc := range []struct{ key, origin string }{
+		{"conn.max-open", "source"},
+		{"conn.max-idle", "base"},
+	} {
+		one := run("config", "get", tc.key, "-jv").BindMap()
+		for _, opt := range []map[string]any{one, all[tc.key]} {
+			require.Contains(t, opt, "value")
+			require.Nil(t, opt["value"])
+			require.Equal(t, tc.origin, opt["source"])
+			require.Equal(t, tc.origin == "source", opt["is_set"])
+		}
+	}
+}
+
+// TestConfigSourceNonFiniteJSON verifies that a non-finite YAML number
+// doesn't prevent inspection of the rest of the config.
+func TestConfigSourceNonFiniteJSON(t *testing.T) {
+	const cfg = `options:
+  conn.max-idle-time: -.inf
+collection:
+  active.source: '@src'
+  sources:
+    - handle: '@src'
+      driver: sqlite3
+      location: sqlite3://test.db
+      options:
+        conn.open-timeout: .inf
+        conn.max-lifetime: .nan
+        conn.max-open: 5
+        http.request.timeout: {invalid: [.inf, 1.5]}
+`
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	path := filepath.Join(tr.Run.ConfigStore.Location(), "sq.yml")
+	require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+	require.NoError(t, tr.Reset().Exec("config", "get", "--src", "@src", "conn.open-timeout", "-j"))
+	require.JSONEq(t, `{"conn.open-timeout":"+Inf"}`, tr.Out.String())
+	require.NoError(t, tr.Reset().Exec("config", "ls", "--src", "@src", "-j"))
+	values := tr.BindMap()
+	require.Equal(t, "+Inf", values["conn.open-timeout"])
+	require.Equal(t, "-Inf", values["conn.max-idle-time"])
+	require.Equal(t, "NaN", values["conn.max-lifetime"])
+	require.EqualValues(t, 5, values["conn.max-open"])
+	require.Equal(t, map[string]any{"invalid": []any{"+Inf", 1.5}}, values["http.request.timeout"])
+
+	require.NoError(t, tr.Reset().Exec("config", "get", "--src", "@src", "conn.open-timeout", "-jv"))
+	one := tr.BindMap()
+	require.Equal(t, "source", one["source"])
+	require.Equal(t, "10s", one["default_value"])
+	require.NoError(t, tr.Reset().Exec("config", "ls", "--src", "@src", "-jv"))
+	var all map[string]map[string]any
+	tr.Bind(&all)
+	require.Equal(t, one, all["conn.open-timeout"])
+	for key, value := range values {
+		require.Equal(t, value, all[key]["value"], key)
+	}
+}

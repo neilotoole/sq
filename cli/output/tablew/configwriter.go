@@ -75,8 +75,11 @@ func (w *configWriter) Opt(cfg output.ConfigOptions, opt options.Opt) error {
 		if !o.IsSet(opt) {
 			return nil
 		}
-		clr := getOptColor(w.tbl.pr, opt)
-		clr.Fprintln(w.tbl.out, cfg.Value(opt))
+		if val := cfg.Value(opt); val == nil {
+			fmt.Fprintln(w.tbl.out, w.tbl.sprintNull())
+		} else {
+			getOptColor(w.tbl.pr, opt).Fprintln(w.tbl.out, val)
+		}
 		return nil
 	}
 
@@ -134,9 +137,9 @@ func (w *configWriter) doPrintOptions(reg *options.Registry, cfg output.ConfigOp
 		case opt == nil:
 			// Keep unrecognized settings visible for repair.
 			clr = pr.Error
-		case showSource:
-			val = cfg.Value(opt)
-		case val == nil && pr.Verbose:
+		case showSource && !set:
+			val = opt.GetAny(nil)
+		case val == nil && pr.Verbose && !showSource:
 			val = ""
 		case val == nil:
 			val = "NULL"
