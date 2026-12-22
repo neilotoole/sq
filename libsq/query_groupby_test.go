@@ -248,6 +248,29 @@ func TestRowNumGroupOrder(t *testing.T) {
 	}
 }
 
+// A caller can create the table on the execution connection. The planner
+// can't check for the input column before those statements have run.
+func TestRowNumGroupOrderSessionSetup(t *testing.T) {
+	const setup = "CREATE TEMPORARY TABLE sq_group_key AS SELECT 1 AS rn UNION ALL SELECT 2"
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		for _, mode := range []string{"connection", "transaction"} {
+			t.Run(handle+"/"+mode, func(t *testing.T) {
+				th := testh.New(t)
+				qc := &libsq.QueryContext{Collection: th.NewCollection(handle), Grips: th.Grips()}
+				if mode == "connection" {
+					qc.PreExecStmts = []string{setup}
+				} else {
+					qc.TxStmts = []string{setup}
+				}
+				query := handle + ".sq_group_key | group_by(.rn) | order_by(.rn) | rownum():rn"
+				sink, err := th.QuerySLQWithContext(query, qc)
+				require.NoError(t, err)
+				require.Len(t, sink.Recs, 2)
+			})
+		}
+	}
+}
+
 //nolint:exhaustive,lll
 func TestQuery_groupby(t *testing.T) {
 	t.Parallel()

@@ -963,6 +963,12 @@ func (qm *queryModel) resolveRowNumGroupOrder(ctx context.Context, qc *QueryCont
 	if qm.OrderBy == nil || qm.GroupBy == nil || qm.sortsOnInnerCols() || !qm.numbersRows() {
 		return nil
 	}
+	if len(qc.PreExecStmts) > 0 || len(qc.TxStmts) > 0 {
+		// Caller setup can change the columns visible on the execution
+		// connection. Keep the input binding in that case. The driver's
+		// own rownum() setup statements are added later, during rendering.
+		return nil
+	}
 
 	r := qm.resolver()
 	seen := map[string]bool{}
