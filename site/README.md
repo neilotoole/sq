@@ -271,7 +271,11 @@ temporary DuckDB file, then removes both.
 Regenerate them in the same PR as any change to what `sq inspect` outputs, then update any page
 snippet that no longer matches its file.
 
-Both are also regenerated at each release: see
+The [inspect output changelog](content/en/docs/inspect/changelog/index.md) has its own
+[paired captures](../docs/RELEASING.md#updating-the-inspect-output-changelog). Its historical
+excerpts and comparison tables stay unchanged when you regenerate current examples.
+
+For the pre-release checks, see
 [`docs/RELEASING.md`](../docs/RELEASING.md#release-procedure).
 
 ### Previewing JSON Schemas
@@ -334,7 +338,9 @@ External 403, 429, and 5xx responses are tolerated; dead links such as 404 and
 `check-links.sh` builds into `.serve-lint`, stages the current JSON Schema collection,
 maps generated `https://sq.io` URLs back to that directory, and invokes lychee with either
 `internal` or `full` scope. Both scopes check current schema links and exempt remapped
-links to historical revisions and production aliases. The nightly workflow uses
+links to historical revisions and production aliases. In a development build, the inspect
+changelog's `preview_revision` setting tells Hugo to link that revision to `dev` until the
+revision appears in `revisions.json`. Published links remain permanent. The nightly workflow uses
 `make deps-links` so unrelated package lifecycle scripts cannot prevent the crawl from starting.
 
 ## Redirects

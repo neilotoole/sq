@@ -316,7 +316,14 @@ that affects it.
 | A command's flags, usage or help text (`cli/cmd_*.go`, `cli/flag/`)                                                                                                                  | `bun run gen:cmd-help` in `site/`                                                                           |
 | What `sq inspect` outputs (`libsq/source/metadata/`, `libsq/core/sqlz/typeparams.go`, a driver's metadata code such as `drivers/*/metadata.go`, or `cli/output/*/metadatawriter.go`) | `bun run gen:inspect-examples` in `site/`, then update any `/docs/inspect/*` snippet that no longer matches |
 
-Both are run again before each release; see [`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).
+For changes to `sq inspect`, also update the
+[output changelog](site/content/en/docs/inspect/changelog/index.md) with migration advice
+and examples, including changes to values that leave the schema unchanged. Follow the
+[release guide](docs/RELEASING.md#updating-the-inspect-output-changelog) to capture both
+versions and update the new release's comparison. Preserve published entries.
+
+Both generators run again before each release. See
+[`docs/RELEASING.md`](./docs/RELEASING.md#release-procedure).
 
 ### Commits and pull requests
 

@@ -19,7 +19,8 @@ inspects piped input if present, otherwise the active source. See the
 
 Add `--json` to a command below to get the data, or `--jsonschema` to get its
 [JSON Schema](/docs/jsonschema). The target and flags select one of six
-output structures.
+output structures. If you parse the results in a script, check the
+[inspect output changelog](/docs/inspect/changelog) before upgrading.
 
 | Command                        | JSON result                                            | JSON Schema                                    |
 | ------------------------------ | ------------------------------------------------------ | ---------------------------------------------- |

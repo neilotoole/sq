@@ -1,0 +1,233 @@
+---
+title: Inspect output changelog
+linkTitle: Output changelog
+description: Changes to sq inspect output by release, with examples and migration advice for scripts.
+weight: 1043
+preview_revision: rev2
+toc: true
+url: /docs/inspect/changelog
+---
+
+If you use [`sq inspect`](/docs/cmd/inspect) in a script, start with the version you're upgrading
+to. Each entry shows how values changed and how to adjust your filters. The
+[Inspect Guide](/docs/inspect) describes the current output.
+
+<div class="inspect-changelog">
+
+## v0.58.0 {#v0-58-0}
+
+Upgrading from `v0.57.0` · [Previous schemas (rev1)](https://sq.io/jsonschema/rev1/schemacatalog.json)
+· [Current schemas (rev2)](https://sq.io/jsonschema/rev2/schemacatalog.json)
+
+Check filters that match exact type names, index columns by position or read SQL defaults.
+On MySQL and MariaDB, check queries that use `TINYINT(1)` as an integer, too.
+The [schema comparison](#v0-58-0-schemas) lists changes to the JSON structure.
+A string can change even when its schema stays the same.
+
+The examples below show selected fields from the same tables in both versions. For
+[table output](/docs/inspect/table), read `.columns[]`. For [source output](/docs/inspect/source),
+read `.tables[].columns[]`. The same field changes apply to YAML.
+
+### Column types and positions
+
+Suppose the first column in a SQLite table is `amount DECIMAL(10,2) DEFAULT (1 + 6)`.
+A script that looks for `DECIMAL(10,2)` in `base_type` now misses that column.
+
+**Before** (`v0.57.0`)
+
+```json
+{
+  "position": 0,
+  "base_type": "DECIMAL(10,2)",
+  "column_type": "DECIMAL(10,2)",
+  "default_value": "1 + 6"
+}
+```
+
+**After** (`v0.58.0`)
+
+```json
+{
+  "position": 1,
+  "base_type": "DECIMAL",
+  "column_type": "DECIMAL(10,2)",
+  "type_params": { "precision": 10, "scale": 2 },
+  "default_value": "(1 + 6)"
+}
+```
+
+Column `position` now starts at **1** on SQLite, rqlite and document sources, matching the
+other drivers. JSON arrays still start at 0. To get the first column, use `.columns[0]`.
+To find a column by its reported position, use `.columns[] | select(.position == 1)`.
+
+Choose the field that answers your question.
+
+- Match the native type name with [`base_type`](/docs/inspect/table#column-base_type).
+- Display the full type, including modifiers, with [`column_type`](/docs/inspect/table#column-column_type).
+- Read length, precision, scale and other parameters from
+  [`type_params`](/docs/inspect/table#column-type_params). Only applicable fields appear.
+  A scale of `0` is different from an omitted scale.
+
+These values come from Sakila's `film` table and from an `amount DECIMAL(10,2)` column on
+SQLite and DuckDB.
+
+| Driver and field                      | Before              | After                    |
+| ------------------------------------- | ------------------- | ------------------------ |
+| Postgres `title.column_type`          | `character varying` | `character varying(255)` |
+| Postgres `film_id.base_type`          | `int4`              | `integer`                |
+| SQLite and DuckDB `amount.base_type`  | `DECIMAL(10,2)`     | `DECIMAL`                |
+| rqlite `title.base_type`              | `VARCHAR(255)`      | `VARCHAR`                |
+| SQL Server `rental_rate.column_type`  | `decimal(4)`        | `decimal(4,2)`           |
+| SQL Server `film_id.column_type`      | `int(10)`           | `int`                    |
+| Oracle `FILM_ID.column_type`          | `NUMBER(5)`         | `NUMBER(5,0)`            |
+| MySQL and MariaDB `title.type_params` | Omitted             | `{"length":128}`         |
+
+For example, this [jq](https://jqlang.github.io/jq/) filter used to find the Postgres
+`title` column. Now it only matches `character varying` without a length.
+
+```sh
+sq inspect @postgres.film --json |
+  jq '.columns[] | select(.column_type == "character varying") | .name'
+```
+
+Match `base_type` to include all lengths. This prints `{"name":"title","length":255}`
+for `title`.
+
+```sh
+sq inspect @postgres.film --json |
+  jq -c '.columns[] | select(.base_type == "character varying") |
+         {name, length: .type_params.length}'
+```
+
+### Domains and user-defined types
+
+Postgres used to report `film.release_year` as `integer`. It now reports the domain
+itself and describes the underlying integer separately.
+
+```json
+{
+  "base_type": "year",
+  "type_schema": "public",
+  "column_type": "public.year",
+  "underlying_type": { "base_type": "integer", "column_type": "integer" }
+}
+```
+
+Use `type_schema` and `base_type` to distinguish types with the same name in different
+schemas. For Postgres domains and SQL Server aliases, use
+`(.underlying_type // .).base_type` to match the built-in type across both ordinary and
+user-defined columns. Read its parameters from the same object.
+
+A Postgres enum like `film.rating` now has `column_type` of `public.mpaa_rating` in
+place of `USER-DEFINED`. The array `film.special_features` changed from `ARRAY` to `text[]`.
+
+### Time zones
+
+`v0.57.0` had no `type_params`. For example, Postgres reported `timestamp with time zone`
+for a `timestamp(0) with time zone` column. Now the precision is visible in `column_type`
+and beside `time_zone`, even when it's zero.
+
+```json
+{
+  "column_type": "timestamp(0) with time zone",
+  "type_params": {
+    "datetime_precision": 0,
+    "time_zone": { "clause": "with_time_zone" }
+  }
+}
+```
+
+The optional [`time_zone`](/docs/inspect/table#time-zone) object describes the native
+declaration. When present, it has exactly one key.
+
+| Declaration                                  | `type_params.time_zone` in `v0.58.0` |
+| -------------------------------------------- | ------------------------------------ |
+| Postgres, DuckDB or Oracle `WITH TIME ZONE`  | `{"clause":"with_time_zone"}`        |
+| Oracle `WITH LOCAL TIME ZONE`                | `{"clause":"with_local_time_zone"}`  |
+| ClickHouse `DateTime64(0, 'America/Denver')` | `{"name":"America/Denver"}`          |
+
+On DuckDB, `TIMESTAMP WITH TIME ZONE` now has `base_type` of `TIMESTAMP`. ClickHouse
+previously put the full `DateTime64(0, 'America/Denver')` in `base_type`. It now reports
+`DateTime64`, `datetime_precision` of `0` and the zone name with its case preserved and
+SQL quotes removed. `DateTime` also reports an explicit zone name.
+
+Postgres keeps `without time zone` in `column_type` and omits `time_zone`. SQL Server
+`datetimeoffset`, MySQL `timestamp` and ClickHouse `DateTime` or `DateTime64` without a
+zone argument also omit it. A missing `time_zone` tells you nothing about the session's zone.
+
+To include Postgres domains, look for the declaration on the underlying type first.
+
+```sh
+sq inspect @postgres.events --json |
+  jq '.columns[] | (.underlying_type // .).type_params.time_zone as $zone |
+      select($zone) | {name, zone: $zone}'
+```
+
+### SQL defaults and generated columns
+
+Treat [`default_value`](/docs/inspect/table#column-default_value) as SQL text.
+For example, the quotes around `'G'` are part of the string. Comparing the field directly
+with the stored value `G` will miss that default.
+
+| Driver and example           | Before             | After                     |
+| ---------------------------- | ------------------ | ------------------------- |
+| MySQL `film.rating`          | `G`                | `'G'`                     |
+| MariaDB 12 `film.rating`     | `'G'`              | `'G'`                     |
+| Postgres `film.rating`       | `'G'::mpaa_rating` | `'G'::public.mpaa_rating` |
+| Oracle `FILM.RATING`         | Omitted            | `'G'`                     |
+| Oracle `FILM.RELEASE_YEAR`   | Omitted            | `NULL`                    |
+| SQLite and rqlite expression | `1 + 6`            | `(1 + 6)`                 |
+
+An explicit SQL `NULL` can appear as the string `"NULL"`. Use `has("default_value")`
+in jq to check whether the field is present.
+
+On ClickHouse, read `generated_expr` for `MATERIALIZED` and `ALIAS` columns. For example,
+`day Date MATERIALIZED toDate(raw)` used to have `"default_value":"toDate(raw)"`. Now
+`generated` is `true`, `generated_expr` is `"toDate(raw)"` and `default_value` is absent.
+
+### Booleans and UUIDs
+
+MySQL and MariaDB now report signed `TINYINT(1)`, including `BOOLEAN`, as `kind: bool`
+instead of `kind: int`. This affects both `sq inspect` and **query results**. For example,
+`staff.active` in Sakila now reads as a boolean. Zero becomes `false`, every other non-null
+integer becomes `true` and `NULL` stays `NULL`. Unsigned and `ZEROFILL` columns stay integers.
+
+If the difference between `1` and `2` matters, keep integers for that source with
+[`driver.mysql.tinyint1-as`](/docs/drivers/mysql#boolean-and-tinyint1).
+
+```sh
+sq config set --src @mysql driver.mysql.tinyint1-as int
+```
+
+Allow `uuid` in any list of recognized `kind` values. A `UUID` column that used to report
+`unknown` on SQLite or `text` on DuckDB now reports `uuid`. [UUID detection](/docs/detect#uuid-detection)
+also applies to document sources.
+
+### Tables, catalogs and text output
+
+- Treat `row_count: -1` as **unknown**. A new Databricks source can report this for a view.
+  Exclude unknown counts before summing rows. An empty table has a count of `0`.
+- ClickHouse tables can now include [`layout`](/docs/inspect/table#table-layout). For
+  `PARTITION BY day ORDER BY raw`, read `day` at `.layout.partitioning.keys[0].column`
+  and `raw` at `.layout.sort_order[0].column`. Check for `layout` before reading it.
+- ClickHouse now recognizes a nullable type inside `LowCardinality`. For
+  `LowCardinality(Nullable(String))`, `nullable` changed from `false` to `true`.
+- SQLite and rqlite now report rowid aliases such as `id INTEGER PRIMARY KEY` as
+  `nullable: false`. User tables with names like `SQLiteInfo` now appear in source output.
+- DuckDB and ClickHouse now honor schema overrides when inspecting a table even if the
+  default schema contains a table of the same name. For piped data, `--ingest.driver` can
+  override format detection.
+- Oracle `--catalogs` previously returned an error. It now returns the database name.
+  On Sakila, `--schemata` now reports `"catalog": "SAKILA"` in place of `"catalog": ""`.
+- In verbose text output for sources and tables, `sq inspect -v` now shows full column types.
+  Postgres `film.rental_rate` changed from `numeric` to `numeric(4,2)`. The heading
+  `UNIQUE CONSTRAINTS` became `UNIQUE`. If your script splits text columns, switch to
+  [JSON output](/docs/cmd/inspect#json-output) so spacing and headings don't affect it.
+
+### JSON Schema comparison {#v0-58-0-schemas}
+
+The **Before** and **After** links open the schema for that output in each revision.
+
+{{< readfile file="v0.58.0.diff.md" required="true" >}}
+
+</div>
