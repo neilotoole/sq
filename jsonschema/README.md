@@ -1,7 +1,7 @@
-# JSON Schemas for `sq` output
+# JSON Schemas for `sq`
 
 This directory contains [JSON Schemas](https://json-schema.org/overview/what-is-jsonschema)
-for [`sq`](https://sq.io/) command output and structured errors. Use them to see which fields a
+for [`sq`](https://sq.io/) command output, structured errors and color theme files. Use them to see which fields a
 command returns, write a script that reads those fields, or check the output your script
 receives after an upgrade.
 
@@ -58,7 +58,11 @@ and `orders` is a table or view.
 | `sq add ./sakila.db --json`           | [`cmd/add/add.schema.json`](cmd/add/add.schema.json)                                     |
 | `sq cache location --json`            | [`cmd/cache/cache-location.schema.json`](cmd/cache/cache-location.schema.json)           |
 | `sq cache stat --json`                | [`cmd/cache/cache-stat.schema.json`](cmd/cache/cache-stat.schema.json)                   |
+| `sq config get conn.max-open --json`  | [`cmd/config/config-get.schema.json`](cmd/config/config-get.schema.json)                 |
 | `sq config location --json`           | [`cmd/config/config-location.schema.json`](cmd/config/config-location.schema.json)       |
+| `sq config ls --json`                 | [`cmd/config/config-ls.schema.json`](cmd/config/config-ls.schema.json)                   |
+| `sq config theme ls --json`           | [`cmd/config/config-theme-ls.schema.json`](cmd/config/config-theme-ls.schema.json)       |
+| `sq config theme show --json`         | [`cmd/config/config-theme-show.schema.json`](cmd/config/config-theme-show.schema.json)   |
 | `sq driver ls --json`                 | [`cmd/driver/driver-ls.schema.json`](cmd/driver/driver-ls.schema.json)                   |
 | `sq group --json`                     | [`cmd/group/group.schema.json`](cmd/group/group.schema.json)                             |
 | `sq help --json`                      | [`cmd/help/help.schema.json`](cmd/help/help.schema.json)                                 |
@@ -79,6 +83,21 @@ and `orders` is a table or view.
 With no active source, `sq src --json` returns `null`. Scripts can check for an active
 source with `jq -e '. != null'`. A successful `sq rm --json` returns an array even for
 a single source.
+
+The schemas for `sq config ls` and `sq config get` cover ordinary and verbose output.
+Use `--verbose=false` or `--verbose` in scripts to override the saved verbosity setting.
+An empty ordinary list is `{}`. An unset option retains its key with a null value.
+Both schemas allow new option names. Use `sq config get OPTION --jsonschema` to check
+whether your installed version recognizes a particular option.
+If you edit `sq.yml` by hand and enter a value of the wrong type, ordinary output
+shows the value as written and may fail schema validation.
+
+## Edit a theme
+
+Use `sq jsonschema theme -M` to print [`theme.schema.json`](theme.schema.json) for a YAML
+theme file. Its URL is available as `jsonschema.global.theme` in `sq help --json` and
+`sq version --json`. See the [theme guide](../docs/THEMES.md#writing-a-theme) for editor
+setup and a sample theme.
 
 ## Handle JSON errors
 

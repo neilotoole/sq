@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -11,10 +12,10 @@ import (
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
-	"github.com/neilotoole/sq/internal/outputschema"
+	"github.com/neilotoole/sq/cli/schemagen"
 )
 
-func inspectContract(t *testing.T, mode string) outputschema.Contract {
+func inspectContract(t *testing.T, mode string) schemagen.Contract {
 	t.Helper()
 	contracts, err := OutputContracts()
 	require.NoError(t, err)
@@ -24,7 +25,7 @@ func inspectContract(t *testing.T, mode string) outputschema.Contract {
 		}
 	}
 	t.Fatalf("missing inspect contract for %s", mode)
-	return outputschema.Contract{}
+	return schemagen.Contract{}
 }
 
 func TestJSONSchemaDiscovery(t *testing.T) {
@@ -42,7 +43,11 @@ func TestJSONSchemaDiscovery(t *testing.T) {
 		"cmd/add/add.schema.json",
 		"cmd/cache/cache-location.schema.json",
 		"cmd/cache/cache-stat.schema.json",
+		"cmd/config/config-get.schema.json",
 		"cmd/config/config-location.schema.json",
+		"cmd/config/config-ls.schema.json",
+		"cmd/config/config-theme-ls.schema.json",
+		"cmd/config/config-theme-show.schema.json",
 		"cmd/driver/driver-ls.schema.json",
 		"cmd/group/group.schema.json",
 		"cmd/help/help.schema.json",
@@ -60,7 +65,45 @@ func TestJSONSchemaDiscovery(t *testing.T) {
 		"cmd/src/src.schema.json",
 		"cmd/version/version.schema.json",
 		"error.schema.json",
+		"theme.schema.json",
 	}, paths)
+}
+
+func TestConfigOptionSchemaProperties(t *testing.T) {
+	contract := srcContracts()[0]
+	data, err := contract.Schema("dev", io.Discard)
+	require.NoError(t, err)
+	var src struct {
+		Defs map[string]struct {
+			Properties map[string]schemagen.Property
+		} `json:"$defs"`
+	}
+	require.NoError(t, json.Unmarshal(data, &src))
+	sourceProps := src.Defs["SourceOptions"].Properties
+	configProps := configValuesSchema("").Properties
+	for _, tc := range []struct {
+		key, typ string
+		source   bool
+	}{
+		{"conn.max-open", "integer", true},
+		{"conn.max-idle-time", "string", true},
+		{"driver.csv.empty-as-null", "boolean", true},
+		{"driver.csv.delim", "string", true},
+		{"format", "string", false},
+		{"tuning.scan-buffer-limit", "string", false},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			p, ok := configProps.Get(tc.key)
+			require.True(t, ok)
+			require.NotEmpty(t, p.Description)
+			require.Equal(t, []string{tc.typ, "null"}, p.Extras["type"])
+			if tc.source {
+				require.Equal(t, schemagen.Property{Type: tc.typ, Description: p.Description}, sourceProps[tc.key])
+			} else {
+				require.NotContains(t, sourceProps, tc.key)
+			}
+		})
+	}
 }
 
 func TestJSONSchemaRegistration(t *testing.T) {
@@ -69,8 +112,8 @@ func TestJSONSchemaRegistration(t *testing.T) {
 	parent := &cobra.Command{Use: "parent"}
 	cmd := &cobra.Command{Use: "child", Aliases: []string{"alias"}}
 	calls := 0
-	declarations := []outputschema.Contract{{Root: outputschema.RootOf[string]()}}
-	schemas.add(cmd, func() []outputschema.Contract {
+	declarations := []schemagen.Contract{{Root: schemagen.RootOf[string]()}}
+	schemas.add(cmd, func() []schemagen.Contract {
 		calls++
 		return declarations
 	}, nil)
@@ -98,21 +141,21 @@ func TestJSONSchemaRegistration(t *testing.T) {
 }
 
 func TestJSONSchemaInvalidRegistration(t *testing.T) {
-	named := outputschema.Contract{Mode: "first"}
+	named := schemagen.Contract{Mode: "first"}
 	selectMode := func(*cobra.Command, []string) (string, error) { return "missing", nil }
 	for _, tc := range []struct {
 		msg      string
-		entries  []outputschema.Contract
+		entries  []schemagen.Contract
 		selector func(*cobra.Command, []string) (string, error)
 	}{
 		{"no output contracts", nil, nil},
-		{"needs a schema mode selector", []outputschema.Contract{named}, nil},
-		{"duplicate JSON Schema mode", []outputschema.Contract{named, named}, selectMode},
-		{"no JSON Schema for", []outputschema.Contract{named}, selectMode},
+		{"needs a schema mode selector", []schemagen.Contract{named}, nil},
+		{"duplicate JSON Schema mode", []schemagen.Contract{named, named}, selectMode},
+		{"no JSON Schema for", []schemagen.Contract{named}, selectMode},
 	} {
 		schemas := make(commandRegistry)
 		cmd := &cobra.Command{Use: "test"}
-		schemas.add(cmd, func() []outputschema.Contract { return tc.entries }, tc.selector)
+		schemas.add(cmd, func() []schemagen.Contract { return tc.entries }, tc.selector)
 		_, err := schemas.lookup(cmd, nil)
 		require.ErrorContains(t, err, tc.msg)
 	}

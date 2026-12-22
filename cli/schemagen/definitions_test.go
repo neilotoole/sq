@@ -1,4 +1,4 @@
-package outputschema
+package schemagen
 
 import (
 	"bytes"
@@ -56,7 +56,7 @@ func TestDefinitionUsage(t *testing.T) {
 	// An expanded root needs no registration until it appears as a nested type.
 	c.Root = RootOf[source]()
 	_, err = c.Schema("dev", io.Discard)
-	require.ErrorContains(t, err, "unregistered JSON Schema definition for outputschema.table")
+	require.ErrorContains(t, err, "unregistered JSON Schema definition for schemagen.table")
 	require.ErrorContains(t, err, "cli/cmd_*_schema.go")
 }
 
@@ -69,5 +69,5 @@ func TestDefinitionNameCollision(t *testing.T) {
 	}
 	c := Contract{Root: RootOf[root](ModelOf[catalogListing]("Catalog", "A catalog."))}
 	_, err := c.Schema("dev", io.Discard)
-	require.ErrorContains(t, err, "unregistered JSON Schema definition for outputschema.Catalog")
+	require.ErrorContains(t, err, "unregistered JSON Schema definition for schemagen.Catalog")
 }

@@ -1,7 +1,7 @@
 # Maintaining JSON Schemas
 
 Run `go run . generate` or `go run . check` here. The tool imports the
-[command contracts](../../cli/jsonschema.go) and [renderer](../../internal/outputschema)
+[command contracts](../../cli/jsonschema.go) and [renderer](../../cli/schemagen)
 from this checkout via a local module replacement. Building it requires the same CGO
 toolchain as `sq`. Run `make jsonschemer` at the repository root to reuse the SQLite
 build tags from `make build`. Rebuild after editing contracts, examples or field comments.
@@ -46,7 +46,9 @@ the committed files byte for byte.
 The report groups changes by command and mode. By default it prints aligned text columns.
 Use `--markdown` for Markdown tables and `--command "jsonschema error"` for the shared
 error document. Paths use `[]` for array items and `[*]` for dictionary
-values. A key such as `options["driver.mysql.tinyint1-as"]` contains literal dots.
+values. `[propertyNames]` marks a rule for the keys themselves. For example, adding a
+theme element changes `styles[propertyNames]` and the corresponding rules under
+`dark.styles` and `light.styles`. A key such as `options["driver.mysql.tinyint1-as"]` contains literal dots.
 
 In Markdown, the report header links to each catalog. The **Before** and **After** headings
 link to the schema on each side of the comparison. Offline comparisons link all Git inputs

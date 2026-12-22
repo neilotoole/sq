@@ -2,20 +2,20 @@ package cli
 
 import (
 	"github.com/neilotoole/sq/cli/output/jsonw"
-	"github.com/neilotoole/sq/internal/outputschema"
+	"github.com/neilotoole/sq/cli/schemagen"
 )
 
-func cacheLocationContracts() []outputschema.Contract {
-	return []outputschema.Contract{{
+func cacheLocationContracts() []schemagen.Contract {
+	return []schemagen.Contract{{
 		Title: "sq cache location --json", Description: "Location of the cache directory.",
-		Root: outputschema.RootOf[jsonw.CacheLocationInfo]().WithExamples(exampleCacheLocation()),
+		Root: schemagen.RootOf[jsonw.CacheLocationInfo]().WithExamples(exampleCacheLocation()),
 	}}
 }
 
-func cacheStatContracts() []outputschema.Contract {
-	return []outputschema.Contract{{
+func cacheStatContracts() []schemagen.Contract {
+	return []schemagen.Contract{{
 		Title: "sq cache stat --json", Description: "Cache location, status and size.",
-		Root: outputschema.RootOf[jsonw.CacheInfo]().
-			WithConstraints(outputschema.Minimum("size", 0)).WithExamples(exampleCacheStat()),
+		Root: schemagen.RootOf[jsonw.CacheInfo]().
+			WithConstraints(schemagen.Minimum("size", 0)).WithExamples(exampleCacheStat()),
 	}}
 }

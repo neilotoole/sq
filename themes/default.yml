@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=./theme.schema.json
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
 title: Default
 description: "The standard sq colors, inspired by jq."
 styles:

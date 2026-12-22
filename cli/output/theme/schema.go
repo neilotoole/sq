@@ -1,89 +1,84 @@
 package theme
 
 import (
-	"encoding/json"
+	"github.com/invopop/jsonschema"
 
 	"github.com/neilotoole/sq/libsq/core/colorz"
-	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
-// SchemaFile is the name of the theme JSON Schema file in the repo's
-// themes dir.
-const SchemaFile = "theme.schema.json"
-
-// Schema returns the JSON Schema for theme files, generated from the
-// element registry. It's strict: it describes a valid theme for this
-// version of sq. The runtime loader accepts more (see the validation rules
-// in ParseFile), so a theme written for a newer sq still loads.
-func Schema() ([]byte, error) {
-	keys := make([]string, 0, len(allKeys()))
+// Schema describes a valid theme for this version of sq. The loader also accepts
+// partially valid themes, so a theme written for a newer sq can still load.
+func Schema() (*jsonschema.Schema, error) {
+	keys := make([]any, 0, len(allKeys()))
 	for _, k := range allKeys() {
 		keys = append(keys, k.String())
 	}
+	enum := func(names []string) *jsonschema.Schema {
+		values := make([]any, len(names))
+		for i, name := range names {
+			values[i] = name
+		}
+		return &jsonschema.Schema{Type: "string", Enum: values}
+	}
+	object := func() *jsonschema.Schema {
+		return &jsonschema.Schema{
+			Type: "object", Properties: jsonschema.NewProperties(),
+			AdditionalProperties: jsonschema.FalseSchema,
+		}
+	}
+	ref := func(name string) *jsonschema.Schema {
+		return &jsonschema.Schema{Ref: "#/$defs/" + name}
+	}
 
-	ref := func(def string) map[string]any { return map[string]any{"$ref": "#/$defs/" + def} }
+	root := object()
+	root.Properties.Set("title", &jsonschema.Schema{
+		Type:        "string",
+		Description: "Display name. Defaults to the file name.",
+	})
+	root.Properties.Set("description", &jsonschema.Schema{
+		Type:        "string",
+		Description: "What the theme looks like.",
+	})
+	root.Properties.Set("url", &jsonschema.Schema{
+		Type: "string", Format: "uri",
+		Description: "Where the theme or its palette comes from.",
+	})
+	root.Properties.Set("extends", &jsonschema.Schema{
+		Type: "string", Pattern: nameRegex.String(),
+		Description: "Parent theme. Defaults to the built-in default theme.",
+	})
+	root.Properties.Set("styles", ref("styles"))
+	root.Properties.Set("dark", ref("section"))
+	root.Properties.Set("light", ref("section"))
 
-	schema := map[string]any{
-		"$schema":              "https://json-schema.org/draft/2020-12/schema",
-		"title":                "sq color theme",
-		"description":          "A color theme for sq (https://sq.io). Generated from sq's element registry; don't edit.",
-		"type":                 "object",
-		"additionalProperties": false,
-		"properties": map[string]any{
-			"title": map[string]any{
-				"type":        "string",
-				"description": "The theme's display name, such as \"Tokyo Night\". Omitted means the file name.",
-			},
-			"description": map[string]any{"type": "string", "description": "What the theme looks like."},
-			"url": map[string]any{
-				"type": "string", "format": "uri",
-				"description": "Where the theme or its palette comes from.",
-			},
-			"extends": map[string]any{
-				"type": "string", "pattern": nameRegex.String(),
-				"description": "The parent theme. Omitted means default.",
-			},
-			"styles": ref("styles"),
-			"dark":   ref("section"),
-			"light":  ref("section"),
+	section := object()
+	section.Description = "Style overrides for one terminal background."
+	section.Properties.Set("styles", ref("styles"))
+	style := object()
+	style.Description = "Foreground color, background color and text attributes for one element."
+	style.Properties.Set("fg", ref("color"))
+	style.Properties.Set("bg", ref("color"))
+	style.Properties.Set("attrs", &jsonschema.Schema{
+		Type: "array", UniqueItems: true,
+		Items: enum(colorz.AttrNames()),
+	})
+
+	root.Definitions = jsonschema.Definitions{
+		"section":    section,
+		"elementKey": {Type: "string", Enum: keys, Description: "An element name from the theme registry."},
+		"styles": {
+			Type: "object", Description: "Styles by element name.",
+			PropertyNames: ref("elementKey"), AdditionalProperties: ref("style"),
 		},
-		"$defs": map[string]any{
-			"section": map[string]any{
-				"type":                 "object",
-				"additionalProperties": false,
-				"properties":           map[string]any{"styles": ref("styles")},
-			},
-			"styles": map[string]any{
-				"type":                 "object",
-				"propertyNames":        map[string]any{"enum": keys},
-				"additionalProperties": ref("style"),
-			},
-			"style": map[string]any{
-				"type":                 "object",
-				"additionalProperties": false,
-				"properties": map[string]any{
-					"fg": ref("color"),
-					"bg": ref("color"),
-					"attrs": map[string]any{
-						"type":        "array",
-						"uniqueItems": true,
-						"items":       map[string]any{"enum": colorz.AttrNames()},
-					},
-				},
-			},
-			"color": map[string]any{
-				"oneOf": []any{
-					map[string]any{"enum": colorz.ColorNames()},
-					map[string]any{"type": "integer", "minimum": 16, "maximum": 255},
-					map[string]any{"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
-				},
+		"style": style,
+		"color": {
+			Description: "A terminal color name, palette index from 16 to 255, or quoted RGB hex color.",
+			OneOf: []*jsonschema.Schema{
+				enum(colorz.ColorNames()),
+				{Type: "integer", Minimum: "16", Maximum: "255"},
+				{Type: "string", Pattern: "^#[0-9a-fA-F]{6}$"},
 			},
 		},
 	}
-
-	b, err := json.MarshalIndent(schema, "", "  ")
-	if err != nil {
-		return nil, errz.Err(err)
-	}
-	return append(b, '\n'), nil
+	return root, nil
 }

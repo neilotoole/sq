@@ -150,7 +150,7 @@ Use --html with --output to save a standalone page.`,
 
 	// The driver flag can be used if data is piped to sq over stdin.
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeDriverType))
+	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 

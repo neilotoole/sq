@@ -179,7 +179,8 @@ func (reg commandRegistry) commandHelp(cmd *cobra.Command, opts *options.Registr
 		flagsFrom = queryCommand(cmd)
 	}
 	info.Flags = commandFlags(flagsFrom, opts)
-	if (info.Runnable || key == "config keyring" || key == "completion") && !strings.HasPrefix(key, "db ") {
+	hasDocs := info.Runnable || key == "config keyring" || key == "config theme" || key == "completion"
+	if hasDocs && !strings.HasPrefix(key, "db ") {
 		info.Documentation = "https://sq.io/docs/cmd/" + strings.ReplaceAll(key, " ", "-")
 	}
 	if reg[cmd].contracts == nil || reg[cmd].global {

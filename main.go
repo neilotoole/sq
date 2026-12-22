@@ -50,26 +50,16 @@ func main() {
 	// Listen for interrupt (Ctrl-C) or SIGTERM (kill, timeout, docker stop)
 	// and call cancelFn. Notify is called here, not in the goroutine, so that
 	// the handler is in place before sq does anything that needs cleanup.
+	//
+	// shelleditor.Notify is signal.Notify, except that a Ctrl-C while sq
+	// runs the user's editor is the editor's, as with git: the editor gets
+	// it too, and decides what to do. That holds even when the Ctrl-C quits
+	// the editor, as it does "code --wait". SIGTERM always stops sq.
 	stopCh := make(chan os.Signal, 1)
-	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
+	shelleditor.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
-		for {
-			sig := <-stopCh
-			// While sq runs the user's editor, the editor has the terminal,
-			// and Ctrl-C is the editor's: it gets the interrupt too, and
-			// decides what to do, as with git. SIGTERM still stops sq.
-			//
-			// There's a narrow window: if Ctrl-C makes the editor quit, as
-			// it does "code --wait", and the editor has exited before this
-			// goroutine reads the signal, Running is false by then, and sq
-			// stops too. Editors that don't quit on Ctrl-C, such as vi and
-			// nano, aren't affected.
-			if sig == os.Interrupt && shelleditor.Running() {
-				continue
-			}
-			break
-		}
+		<-stopCh
 
 		// The context cancellation should propagate down the stack,
 		// and cli.Execute should return, with the context.Canceled error.

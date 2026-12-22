@@ -1,4 +1,4 @@
-package outputschema
+package schemagen
 
 import (
 	"fmt"
@@ -14,12 +14,11 @@ import (
 // Model describes an output type and the definitions it references.
 type Model struct {
 	typ               reflect.Type
-	propertyExamples  PropertyExamples
 	properties        map[string]Property
 	name, description string
 	children          []Model
 	constraints       []Constraint
-	examples          []any
+	examples          Examples
 	recursive         bool
 }
 

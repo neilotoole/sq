@@ -1,4 +1,4 @@
-# JSON Schemas for `sq` output
+# JSON Schemas for `sq`
 
 For a list of supported commands and an offline validation example, see the
 [consumer guide](../jsonschema/README.md). This guide explains how `sq` discovers,
@@ -51,7 +51,8 @@ supported values when provided. Omitted choices do not imply that all values are
 conflicts with `--yaml`. A value-dependent rule such as `--format` accepting only
 `json` with `--jsonschema` is checked when parsing the command.
 If `modes` is absent, the command has no `--jsonschema` preview. The global error
-schema has its own command, `sq jsonschema error`.
+schema has its own command, `sq jsonschema error`. The input schema for YAML color themes
+is available through `sq jsonschema theme`. Both have URLs under `jsonschema.global`.
 
 Use `modes.default.jsonschema` for an unnamed output. A command can have both
 a default and named modes. For example, `sq ls` lists sources in the active group and
@@ -167,8 +168,9 @@ Building `jsonschemer` requires the same CGO toolchain as `sq` because it import
 and its drivers. The Makefile passes the same SQLite build tags to both programs so Go
 can reuse the compiled drivers.
 
-The [shared renderer](../internal/outputschema/render.go) reflects the selected Go type,
-applies the contract's constraints and orders the result. Go reflection omits comments.
+The [shared renderer](../cli/schemagen/render.go) reflects a Go type and applies the
+contract's constraints, or calls `Contract.Generate` for a custom schema. Both paths share
+the dialect, canonical ID, descriptions, examples and keyword ordering. Go reflection omits comments.
 The compiler embeds selected source files from [libsq](../libsq/metadata_docs.go) and
 [the CLI](../cli/jsonschema_docs.go). The first schema request parses those declarations
 in memory. Later requests in that process reuse the field comments.
@@ -204,7 +206,7 @@ in the source contract. An expanded root needs no definition name of its own.
 Generation rejects missing or conflicting definitions and warns about unused ones.
 
 Use `WithConstraints` for rules that Go types and struct tags leave implicit.
-For example, `outputschema.MinItems("columns", 1)` applies to the columns of an index.
+For example, `schemagen.MinItems("columns", 1)` applies to the columns of an index.
 A table can have zero columns. Use `Contract.Omit` for fields that a writer suppresses
 on a plain struct root, such as `tables` in the overview. The renderer excludes those
 fields before collecting definitions.
@@ -220,6 +222,21 @@ For a global schema, register a subcommand of `sq jsonschema` with `global: true
 and a single contract. The command name becomes the schema filename stem. Add its
 URL to `buildinfo.JSONSchemaFor` and its writer source to `cli/jsonschema_docs.go`
 if needed. The help test compares the advertised names and URLs with the registrations.
+
+Use `Contract.Generate` when a single Go type cannot describe the document. For example,
+the [theme file schema](../cli/output/theme/schema.go) constrains style names with
+`propertyNames`. It has YAML examples in [the CLI](../cli/cmd_jsonschema_examples.go).
+`make jsonschema-test` validates the built-in YAML files and invalid fixtures with both
+validators. The loader can still warn about an unknown key and use the rest of a file.
+
+The schemas for `config get` and `config ls` each use `anyOf` for ordinary and verbose
+output. A preview does not read the saved verbosity setting. A preview with `--src`
+can check the syntax and source scope of an option, but only execution knows the
+source driver. Ordinary output allows additional keys so readers can accept options
+from newer builds. A schema alone cannot tell you whether an option is registered in
+your installed version. Use `sq config get OPTION --jsonschema` to check that.
+Known option types describe valid configuration. In particular, a
+hand-edited value shown for repair can fall outside its declared type.
 
 For an object that can be absent, `Contract.Nullable` permits a top-level JSON null.
 With no active source, `sq src --json` and `sq src --yaml` print `null`. Plain text

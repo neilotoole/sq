@@ -2,7 +2,7 @@ package cli
 
 import (
 	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/internal/outputschema"
+	"github.com/neilotoole/sq/cli/schemagen"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -68,8 +68,8 @@ func exampleOverview(w output.MetadataWriter) error {
 	return w.SourceMetadata(sakilaSource(), false)
 }
 
-func exampleSourceProperties() outputschema.PropertyExamples {
-	return outputschema.PropertyExamples{
+func exampleSourceProperties() schemagen.PropertyExamples {
+	return schemagen.PropertyExamples{
 		"driver":        {"postgres", "csv"},
 		"db_driver":     {"postgres", "sqlite3"},
 		"handle":        {"@sakila/pg"},
@@ -82,8 +82,8 @@ func exampleTable(w output.MetadataWriter) error {
 	return w.TableMetadata(sakilaActor())
 }
 
-func exampleTableProperties() outputschema.PropertyExamples {
-	return outputschema.PropertyExamples{
+func exampleTableProperties() schemagen.PropertyExamples {
+	return schemagen.PropertyExamples{
 		"name_fq":       {"sakila.public.actor"},
 		"table_type_db": {"BASE TABLE", "VIEW"},
 	}
@@ -134,8 +134,8 @@ func exampleCompositeIndex() metadata.Index {
 	}
 }
 
-func exampleColumnProperties() outputschema.PropertyExamples {
-	return outputschema.PropertyExamples{
+func exampleColumnProperties() schemagen.PropertyExamples {
+	return schemagen.PropertyExamples{
 		"position":      {1, 2},
 		"base_type":     {"integer", "character varying", "numeric"},
 		"column_type":   {"integer", "character varying(45)", "numeric(4,2)"},

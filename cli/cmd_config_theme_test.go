@@ -18,6 +18,7 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/cli/themebrowse"
@@ -90,12 +91,12 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
 	els := map[string]output.ThemeElement{}
 	for _, el := range shown.Elements {
-		els[el.Key] = el
+		els[string(el.Key)] = el
 	}
 	require.Equal(t, "#88c0d0", els["header"].Fg)
 	require.Equal(t, []string{"bold"}, els["header"].Attrs)
 	require.Equal(t, "mine", els["header"].Origin.Theme)
-	require.Equal(t, "header", els["header"].Origin.Key)
+	require.Equal(t, output.ThemeElementKey("header"), els["header"].Origin.Key)
 	require.NotEmpty(t, els["header"].Origin.Path, "a user theme file")
 	require.Equal(t, "contrast", els["key"].Origin.Theme)
 	require.Empty(t, els["key"].Origin.Path, "a built-in theme")
@@ -108,14 +109,14 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
 	els = map[string]output.ThemeElement{}
 	for _, el := range shown.Elements {
-		els[el.Key] = el
+		els[string(el.Key)] = el
 	}
 	// A scoped key resolved from the theme's own base element.
 	require.Equal(t, "mine", els["table.header"].Origin.Theme)
-	require.Equal(t, "header", els["table.header"].Origin.Key)
+	require.Equal(t, output.ThemeElementKey("header"), els["table.header"].Origin.Key)
 	// A variant resolved from the parent's base element.
 	require.Equal(t, "contrast", els["string.uuid"].Origin.Theme)
-	require.Equal(t, "string", els["string.uuid"].Origin.Key)
+	require.Equal(t, output.ThemeElementKey("string"), els["string.uuid"].Origin.Key)
 	require.Empty(t, els["string.uuid"].Origin.Path, "a built-in theme")
 
 	// show --mode light picks the light section.
@@ -154,9 +155,31 @@ func TestCmdConfigTheme(t *testing.T) {
 	writeUserTheme(t, tr, "broken", "styles: [\n")
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.Error(t, tr.Exec("config", "theme", "show", "broken"))
+	require.Contains(t, tr.Out.String(), "Broken:")
+	require.Contains(t, tr.ErrOut.String(), "invalid YAML")
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
 	require.Contains(t, tr.Out.String(), `"broken": "theme broken: line 1, column 9: invalid YAML`)
+}
+
+func TestCmdConfigThemeShowBrokenStructured(t *testing.T) {
+	base := testrun.New(t.Context(), t, nil).Hush()
+	writeUserTheme(t, base, "broken", "styles: [\n")
+	for _, fm := range []format.Format{format.JSON, format.YAML} {
+		t.Run(fm.String(), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, base).Hush()
+			args := []string{"config", "theme", "show", "broken"}
+			require.ErrorContains(t, tr.Exec(append(args, "--"+fm.String())...), "invalid YAML")
+			require.Empty(t, tr.Out.String())
+			require.Contains(t, tr.ErrOut.String(), "invalid YAML")
+
+			tr.Reset()
+			tr.Run.Config.Options[cli.OptFormat.Key()] = fm
+			require.ErrorContains(t, tr.Exec(args...), "invalid YAML")
+			require.Empty(t, tr.Out.String())
+			require.Contains(t, tr.ErrOut.String(), "invalid YAML")
+		})
+	}
 }
 
 func TestThemeFlag(t *testing.T) {
@@ -237,7 +260,7 @@ func TestCmdConfigTheme_showDefaultKeys(t *testing.T) {
 		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
 		keys := make([]string, 0, len(shown.Elements))
 		for _, el := range shown.Elements {
-			keys = append(keys, el.Key)
+			keys = append(keys, string(el.Key))
 		}
 		return keys
 	}
@@ -266,7 +289,7 @@ func TestCmdConfigTheme_shadowedBuiltin(t *testing.T) {
 	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
 	els := map[string]output.ThemeElement{}
 	for _, el := range shown.Elements {
-		els[el.Key] = el
+		els[string(el.Key)] = el
 	}
 	require.Equal(t, "nord", els["header"].Origin.Theme)
 	require.NotEmpty(t, els["header"].Origin.Path, "a user theme file")
@@ -694,6 +717,8 @@ func TestCmdConfigThemeBrowse_create(t *testing.T) {
 	require.True(t, ok)
 	data, err := os.ReadFile(filepath.Join(filepath.Dir(store.Path), "themes", "personal.yml"))
 	require.NoError(t, err)
+	first, _, _ := strings.Cut(string(data), "\n")
+	require.Equal(t, "# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json", first)
 	require.Contains(t, string(data), "extends: default\n")
 }
 
