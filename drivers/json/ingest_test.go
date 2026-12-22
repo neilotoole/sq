@@ -213,7 +213,7 @@ func TestIngestJSONL_Flat(t *testing.T) {
 			input:     `{"a": 12345678901234567890}`,
 			wantRows:  1,
 			wantCols:  []string{"a"},
-			wantKinds: []kind.Kind{kind.Float},
+			wantKinds: []kind.Kind{kind.Text},
 		},
 		{
 			name: "int_overflow_later_row",
@@ -221,7 +221,7 @@ func TestIngestJSONL_Flat(t *testing.T) {
 {"a": 12345678901234567890}`,
 			wantRows:  2,
 			wantCols:  []string{"a"},
-			wantKinds: []kind.Kind{kind.Float},
+			wantKinds: []kind.Kind{kind.Text},
 		},
 		{
 			name: "int_max",
@@ -285,10 +285,8 @@ func TestIngestJSON_Flat(t *testing.T) {
 	require.Equal(t, sakila.TblActorCount, len(sink.Recs))
 }
 
-// TestIngest_IntOverflow verifies that, for each of JSON, JSONL and JSONA,
-// a round number outside the int64 range is ingested as a float (instead of
-// overflowing an int64 column), and that numbers inside the range still
-// ingest as int.
+// TestIngest_IntOverflow checks that integer literals within the int64
+// range stay exact and numbers that would round use text storage.
 //
 // Each case also runs with a sample size of 1, so that every row after the
 // first arrives after the column kinds have been detected. A value that
@@ -324,26 +322,26 @@ func TestIngest_IntOverflow(t *testing.T) {
 		{
 			name:     "overflow",
 			nums:     []string{"12345678901234567890"},
-			wantKind: kind.Float,
-			wantVals: []any{12345678901234567890.0},
+			wantKind: kind.Text,
+			wantVals: []any{"12345678901234567890"},
 		},
 		{
 			name:     "overflow_negative",
 			nums:     []string{"-12345678901234567890"},
-			wantKind: kind.Float,
-			wantVals: []any{-12345678901234567890.0},
+			wantKind: kind.Text,
+			wantVals: []any{"-12345678901234567890"},
 		},
 		{
 			name:     "overflow_first_row",
 			nums:     []string{"12345678901234567890", "1"},
-			wantKind: kind.Float,
-			wantVals: []any{12345678901234567890.0, 1.0},
+			wantKind: kind.Text,
+			wantVals: []any{"12345678901234567890", "1"},
 		},
 		{
 			name:     "overflow_later_row",
 			nums:     []string{"1", "12345678901234567890"},
-			wantKind: kind.Float,
-			wantVals: []any{1.0, 12345678901234567890.0},
+			wantKind: kind.Text,
+			wantVals: []any{"1", "12345678901234567890"},
 		},
 		{
 			// Integers beyond 2^53 are not rounded by a float64 decode.
@@ -430,6 +428,42 @@ func TestIngest_LateValue(t *testing.T) {
 			vals:     []string{`"0001"`, `"foo"`},
 			wantKind: kind.Text,
 			lossy:    map[int][]any{1: {"1", "foo"}},
+		},
+		{
+			name:     "precision",
+			vals:     []string{"12345678901234567890123", "0.1234567890123456789", "1.5"},
+			wantKind: kind.Text,
+			wantVals: []any{"12345678901234567890123", "0.1234567890123456789", "1.5"},
+		},
+		{
+			name:     "distinct_decimals",
+			vals:     []string{"-2175.9952394839715", "-2175.9952394839716"},
+			wantKind: kind.Text,
+			wantVals: []any{"-2175.9952394839715", "-2175.9952394839716"},
+		},
+		{
+			name:     "mixed_float_text",
+			vals:     []string{"1.5", "2.0", "1e300", `"x"`},
+			wantKind: kind.Text,
+			wantVals: []any{"1.5", "2", "1e+300", "x"},
+		},
+		{
+			name:     "precision_before_and_after_widening",
+			vals:     []string{"0.1234567890123456", "0.1234567890123456789", "0.1234567890123456"},
+			wantKind: kind.Text,
+			wantVals: []any{"0.1234567890123456", "0.1234567890123456789", "0.1234567890123456"},
+		},
+		{
+			name:     "late_precision",
+			vals:     []string{"1.5", "0.25", "0.1234567890123456789"},
+			wantKind: kind.Text,
+			wantVals: []any{"1.5", "0.25", "0.1234567890123456789"},
+		},
+		{
+			name:     "exponent_precision",
+			vals:     []string{"9007199254740993", "-1.234567890123456789e+12"},
+			wantKind: kind.Text,
+			wantVals: []any{"9007199254740993", "-1.234567890123456789e+12"},
 		},
 		{
 			// Widening through float on the way to decimal must not
@@ -1682,4 +1716,36 @@ func TestIngest_MungeFuncs(t *testing.T) {
 			})
 		}
 	})
+}
+
+// TestIngest_DuckDBDecimal checks floats both before and after the value
+// that requires an exact decimal column.
+func TestIngest_DuckDBDecimal(t *testing.T) {
+	const (
+		f      = "123456789012345.5"
+		n      = "12345678901234567890123"
+		first  = `{"a":` + f + `}`
+		second = `{"a":` + n + `}`
+	)
+	for format, data := range map[string]string{
+		"json":  "[" + first + "," + second + "," + first + "]",
+		"jsonl": first + "\n" + second + "\n" + first + "\n",
+		"jsona": "[" + f + "]\n[" + n + "]\n[" + f + "]\n",
+	} {
+		for _, size := range []string{"1", "100"} {
+			t.Run(format+"/"+size, func(t *testing.T) {
+				ctx := t.Context()
+				tr := testrun.New(ctx, t, nil).Hush()
+				db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
+				require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("scratch", "@duck"))
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
+				tr = testrun.New(ctx, t, tr).Hush().PipeStdin(data)
+				require.NoError(t, tr.Exec("--ingest.driver", format, "--csv", "--header=false", ".data"))
+				require.Equal(t, [][]string{{f}, {n}, {f}}, tr.BindCSV())
+			})
+		}
+	}
 }

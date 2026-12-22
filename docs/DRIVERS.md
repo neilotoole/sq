@@ -677,7 +677,13 @@ Key considerations:
   at high confidence.
 - **Column kind detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
-  CSV, TSV, JSONA and XLSX detect column kinds from a sample (`ingest.sample-size` rows).
+  A driver sets `Dialect.CanWidenIngest` only if it can change column kinds without
+  rounding or reformatting earlier numbers. SQLite supports this, so it can start
+  inserting after `ingest.sample-size` rows. Other scratch databases need the final
+  column kinds before the first insert. Scan the remaining rows without retaining them,
+  then replay the input. `files.Files.TwoPassReader` rewinds regular files and buffers
+  streams with overflow to disk. It interrupts a blocked pipe or download if the context
+  is canceled during detection. Header detection still uses the configured sample.
   Pass the sample's detectors and munge funcs to
   [`libsq.NewIngestWriter`](../libsq/ingest.go) and send the raw rows, including the
   sample, with `libsq.WriteIngestRecords`. If reading can block, pass the interrupt
@@ -689,12 +695,33 @@ Key considerations:
   and subsequent rows use the new kinds and munge funcs. Integers outside the range
   from -2^53 to 2^53 rule out `Float`, since even a float that represents the integer
   exactly can lose digits when SQLite converts it to text.
+  Pass `Dialect.IngestDecimal` to `kind.NewDetectorWithDecimal` so the detector can
+  check the scratch database's decimal range separately from the float64 round-trip
+  check. With the default SQLite scratch database, both `Decimal` and `Float` can
+  store a REAL, so a value that loses digits rules out both. A number in exponent
+  notation can only be a `Float` and avoids the integer conversion of a NUMERIC column.
+  Fixed-scale databases use the integer and fractional limits of the actual column.
+  For Oracle NUMBER, check the magnitude and significant digits independently.
+  Bind Oracle NUMBER and BINARY_DOUBLE values as strings with an integer coefficient
+  and exponent, such as `15E-1` for `1.5`. This avoids the session's decimal separator
+  and keeps go-ora from encoding native floats as NUMBER, which has a smaller exponent range.
+  Bind floats to exact decimal columns as decimal strings to avoid rounding when
+  the database scales a binary float. Drivers such as ClickHouse require native
+  integer and float arguments, and can reject integers in text and decimal columns.
+  Use the detector's munge funcs to bind values to the detected column types.
+  JSON keeps numbers that would lose digits as strings during decoding so the
+  detector sees the original digits. Header detection still counts them as numbers.
+  When a numeric column widens to text, SQLite uses `kind.FormatIngestFloat` for
+  existing REAL values, just as JSON does for floats inserted directly as text.
   For CSV with `driver.csv.empty-as-null=false`, a UUID column stored as text keeps
   blanks as empty strings. A native UUID column in DuckDB uses NULL for blanks
   before and after the change. Drivers pass `Dialect.TextKinds` to
   `driver.DefaultInsertMungeFunc` for kinds stored as text.
   JSON and JSONL handle schema changes in [`json/ingest.go`](../drivers/json/ingest.go)
-  because a row can also add columns.
+  because a row can also add columns. When the full schema is known before insertion
+  and the scratch database lacks real transactions, write a full record per object with
+  `NewIngestWriter`. This lets ClickHouse send the native batch explicitly. Its prepared
+  inserts buffer rows until commit, which a nontransactional writer never calls.
   Do not reread the source to convert earlier rows. In an int column that widens to text,
   `"0001"` inserted before the change becomes `"1"`, while `"0002"` inserted after it keeps
   its leading zeros.

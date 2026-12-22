@@ -162,8 +162,7 @@ download.cache is false.
 	options.TagSource,
 )
 
-// OptIngestSampleSize specifies the number of samples that a detector
-// should take to determine ingest data type. It must be at least 1.
+// OptIngestSampleSize sets the initial sample size for document ingest.
 var OptIngestSampleSize = options.NewInt(
 	"ingest.sample-size",
 	nil,
@@ -174,10 +173,14 @@ var OptIngestSampleSize = options.NewInt(
 		}
 		return nil
 	},
-	"Ingest data sample size for type detection",
-	`Specify the number of samples that a detector should take to determine type.
-Must be at least 1. A value after the sample that doesn't fit its column's
-type changes the column to a type that fits, for example from int to decimal.`,
+	"Initial sample size for document ingest",
+	`Set the initial number of rows to sample. Must be at least 1.
+CSV, TSV and Excel use this sample to detect a header row.
+
+With the default SQLite scratch database, sq infers column types from
+the sample and widens columns as needed when inserting later rows.
+With other scratch databases, sq scans all rows to determine column
+types before the first insert, then reads the data again to insert it.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )

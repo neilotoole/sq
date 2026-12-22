@@ -818,3 +818,62 @@ func (fs *Files) CreateTemp(pattern string, clean bool) (*os.File, error) {
 // NewReaderFunc returns a func that returns an io.ReadCloser. The caller
 // is responsible for closing the returned io.ReadCloser.
 type NewReaderFunc func(ctx context.Context) (io.ReadCloser, error)
+
+// detectionReader reports the cancellation that interrupted the read
+// instead of the error from closing the underlying pipe or download.
+type detectionReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r *detectionReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && r.ctx.Err() != nil {
+		return n, errz.Err(context.Cause(r.ctx))
+	}
+	return n, err
+}
+
+// TwoPassReader returns a reader factory for scratch databases that need
+// all column kinds before the first insert. Read the first reader to EOF
+// before opening the second. The caller must defer the cleanup function.
+// Rewind regular files and let streamed input spill to disk.
+func (fs *Files) TwoPassReader(ctx context.Context, src *source.Source) (NewReaderFunc, func(), error) {
+	r, err := fs.NewReader(ctx, src, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	interrupt, closeReader := IngestReaderCleanup(ctx, r)
+	if f, ok := r.(*os.File); ok {
+		if info, statErr := f.Stat(); statErr == nil && info.Mode().IsRegular() {
+			return func(context.Context) (io.ReadCloser, error) {
+				if _, err := f.Seek(0, io.SeekStart); err != nil {
+					return nil, errz.Err(err)
+				}
+				return io.NopCloser(f), nil
+			}, closeReader, nil
+		}
+	}
+	// The first pass runs before the writer can interrupt a blocked
+	// read. Stop the underlying pipe or download and wait for the
+	// interrupt to finish before releasing the stream reader.
+	done := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(done)
+		interrupt()
+	})
+	buf := fs.NewBuffer()
+	closeReaders := sync.OnceFunc(func() {
+		if !stop() {
+			<-done
+		}
+		closeReader()
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseFileReader, buf)
+	})
+	next := io.TeeReader(&detectionReader{ctx: ctx, Reader: r}, buf)
+	return func(context.Context) (io.ReadCloser, error) {
+		cur := next
+		next = buf
+		return io.NopCloser(cur), nil
+	}, closeReaders, nil
+}

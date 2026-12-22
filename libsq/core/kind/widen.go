@@ -2,6 +2,7 @@ package kind
 
 import (
 	stdj "encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -80,6 +81,9 @@ func (w *Widener) Munge(fns []MungeFunc, i int, v, sample any) (any, error) {
 	}
 
 	if fns[i] == nil {
+		if w != nil && i < len(w.kinds) && w.kinds[i] == Text {
+			return IngestText(v), nil
+		}
 		return v, nil
 	}
 	return fns[i](v)
@@ -104,6 +108,32 @@ func (w *Widener) Changes() []Change {
 	return changes
 }
 
+// IngestText converts JSON numbers to strings for text columns. Some
+// drivers reject numeric arguments for text, and others reformat them.
+func IngestText(v any) any {
+	switch n := v.(type) {
+	case int64:
+		return strconv.FormatInt(n, 10)
+	case float64:
+		return FormatIngestFloat(n)
+	default:
+		return v
+	}
+}
+
+// FormatIngestFloat renders a float in a text column, both on insert
+// and when widening a numeric column. Use the shortest decimal that
+// round-trips, with exponent notation for very large or tiny values.
+func FormatIngestFloat(f float64) string {
+	if f == 0 {
+		return "0"
+	}
+	if a := math.Abs(f); a >= 1e21 || a < 1e-6 {
+		return strconv.FormatFloat(f, 'e', -1, 64)
+	}
+	return stringz.FormatFloat(f)
+}
+
 // IngestKind returns the column kind for a detector result. A column with
 // no known kind is created as Text.
 func IngestKind(k Kind) Kind {
@@ -116,6 +146,7 @@ func IngestKind(k Kind) Kind {
 // candidates is a snapshot of a Detector's state: the kinds it still
 // considers, and the flags that affect what it detects.
 type candidates struct {
+	exactDecimal bool
 	valid        bool
 	dirty        bool
 	foundString  bool
@@ -133,6 +164,7 @@ type candidates struct {
 // candidates returns a snapshot of d's candidate kinds.
 func (d *Detector) candidates() candidates {
 	return candidates{
+		exactDecimal: d.decimalRange != (DecimalRange{}),
 		valid:        true,
 		dirty:        d.dirty,
 		foundString:  d.foundString,
@@ -178,8 +210,14 @@ func (c *candidates) keeps(v any) bool {
 	case string:
 		return c.keepsStr(v)
 	case int, int8, int16, int32, int64:
+		if c.isDecimal && c.exactDecimal {
+			return false
+		}
 		return !c.isBool && !c.isTime && (!c.isFloat || intFitsFloat(v))
 	case float32, float64:
+		if c.isDecimal && c.exactDecimal {
+			return false
+		}
 		return !c.isInt && !c.isBool && !c.isTime
 	case decimal.Decimal:
 		return !c.isInt && !c.isFloat && !c.isBool && !c.isTime
@@ -237,17 +275,16 @@ func (c *candidates) keepsStr(s string) bool {
 		return false
 	}
 
-	if c.isDecimal && !isInt {
-		if strings.ContainsAny(s, "eE") {
-			return false
-		}
-		if !isDecimal(s) {
-			return false
-		}
+	if c.isDecimal && c.exactDecimal {
+		return false
 	}
-
-	if c.isFloat && !isInt {
-		if _, err := strconv.ParseFloat(s, 64); err != nil {
+	if (c.isDecimal || c.isFloat) && !isInt {
+		hasExponent := strings.ContainsAny(s, "eE")
+		if c.isDecimal && hasExponent {
+			return false
+		}
+		f, err := strconv.ParseFloat(s, 64)
+		if err != nil || !floatPreservesNumber(s, f, !hasExponent && !c.exactDecimal) {
 			return false
 		}
 	}

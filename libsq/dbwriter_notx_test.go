@@ -50,14 +50,14 @@ type noTxConnector struct {
 }
 
 func (c *noTxConnector) Connect(context.Context) (sqldriver.Conn, error) {
-	conn, err := (&msqlite3.SQLiteDriver{}).Open(c.dsn)
+	conn, err := c.Driver().Open(c.dsn)
 	if err != nil {
 		return nil, err
 	}
 	return &noTxConn{SQLiteConn: conn.(*msqlite3.SQLiteConn), c: c}, nil
 }
 
-func (c *noTxConnector) Driver() sqldriver.Driver { return &msqlite3.SQLiteDriver{} }
+func (c *noTxConnector) Driver() sqldriver.Driver { return sqlite3.NewDBDriver() }
 
 // noTxConn is a SQLite connection whose Begin and BeginTx fail.
 type noTxConn struct {

@@ -121,6 +121,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 18},
 		Type:           drivertype.MSSQL,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,

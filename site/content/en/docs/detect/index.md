@@ -254,15 +254,40 @@ a parsing function fails, that kind is eliminated. For some kinds there are
 multiple parsing functions to try. In particular, there are many date and time formats
 that `sq` can parse.
 
+### Number precision
+
+With the default SQLite scratch database, `sq` keeps signed 64-bit integers such as
+`9007199254740993` exact when reading CSV, TSV, JSON, JSONL or JSONA. For other numbers,
+`sq` checks whether converting the value to a floating-point number and back would change it.
+If so, `sq` stores the column as `text`.
+
+Integer limits depend on the scratch database. For example, `sq` creates 32-bit `INT` columns
+on MySQL. In strict mode, MySQL rejects integers outside that range, including
+`9007199254740993`.
+
+When the scratch database supports exact decimals, `sq` can keep more values numeric. For
+example, DuckDB's `DECIMAL(38,9)` can store up to 29 digits before the decimal point and nine
+after it. A column of 23-digit integers stays numeric, so you can use `sum` on it.
+
+A column containing `0.1234567890123456789` and `1.5` uses text on both SQLite and DuckDB.
+Sorting and comparisons on that column use text order, so `10` sorts before `2`.
+
+SQLite starts inserting rows after the [sample](/docs/config#ingestsample-size). If a later
+value requires text, earlier rows keep any formatting changes from the initial conversion,
+such as `1.50` becoming `1.5`. With other scratch databases, `sq` checks all rows before the
+first insert to avoid rounding values when changing column types. This takes an extra pass
+over the input. Large streams can use temporary disk space.
+
 ### UUID detection
 
 A column is detected as `uuid` only when every non-empty sampled value is a UUID in the
 `8-4-4-4-12` hex form, in either case, e.g. `01234567-89AB-cdef-0123-456789abcdef`. Other
 spellings, such as braced (`{01234567-89ab-cdef-0123-456789abcdef}`), `urn:uuid:` prefixed, and
 32 hex digits with no dashes, are not detected, and the column stays `text`. A detected value
-is stored in lowercase. A value after the
+is stored in lowercase. With SQLite, a value after the
 [`ingest.sample-size`](/docs/config#ingestsample-size) sample that isn't a UUID, such as `00123`,
-changes the column to `text`; the UUIDs ingested before it stay in lowercase. There is no option to
+changes the column to `text`. UUIDs already inserted stay in lowercase. Other scratch databases
+detect the column as `text` before insertion and keep the original case. There is no option to
 turn UUID detection off. When [detecting a header row](#header-row) in CSV, TSV or XLSX data, a
 `uuid` column is treated like a `text` column.
 

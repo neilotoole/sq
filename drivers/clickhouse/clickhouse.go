@@ -229,6 +229,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 //   - Joins: Supports all standard join types
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:             kind.DecimalRange{IntegerDigits: 14, FractionalDigits: 4},
 		Type:                      Type,
 		Placeholders:              placeholders,
 		Enquote:                   enquoteClickHouse,
