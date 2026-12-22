@@ -934,7 +934,7 @@ func TestModel_create(t *testing.T) {
 			return "", "", createErr
 		}
 		created = true
-		return "personal", "Created ~/.config/sq/themes/personal.yml", nil
+		return "personal", "~/.config/sq/themes/personal.yml", nil
 	}
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
@@ -960,7 +960,9 @@ func TestModel_create(t *testing.T) {
 	send(m, "c")
 	require.Equal(t, 2, calls)
 	require.Equal(t, "personal", m.cfg.Items[m.cursor].Name, "the new theme is highlighted")
-	require.Contains(t, noticeLine(m.content()), "Created ~/.config/sq/themes/personal.yml")
+	// Without an editor, there's no e key: edit the file, then press r.
+	require.Equal(t, " ✓ Created personal.yml: press enter to use it, or edit the file and press r.",
+		noticeLine(m.content()))
 	require.NotContains(t, leftRows(m.content()), "none yet")
 	require.NotContains(t, help(), "create theme")
 }
@@ -1020,12 +1022,18 @@ func TestModel_edit(t *testing.T) {
 	// mine is still broken.
 	require.Equal(t, "! Reloaded mine.yml: it's broken.", strings.TrimSpace(noticeLine(m.content())))
 
+	// mine works now, but isn't in use: the notice says how to use it.
 	items[4].Unusable, items[4].Problem = "", ""
+	m.Update(editedMsg{name: "mine", file: "mine.yml"})
+	require.Equal(t, "✓ Reloaded mine.yml: press enter to use it.", strings.TrimSpace(noticeLine(m.content())))
+
+	// mine is in use: the notice needn't say more.
+	items[4].Active = true
 	m.Update(editedMsg{name: "mine", file: "mine.yml"})
 	require.Equal(t, "✓ Reloaded mine.yml.", strings.TrimSpace(noticeLine(m.content())))
 
 	m.Update(editedMsg{name: "mine", file: "mine.yml", err: errors.New("exit status 1")})
-	require.Equal(t, 3, reloads)
+	require.Equal(t, 4, reloads)
 	require.Contains(t, noticeLine(m.content()), "edit theme: exit status 1")
 
 	// Without an editor, there's no e key.
@@ -1111,4 +1119,34 @@ func TestModel_reloadedNotice(t *testing.T) {
 	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
 	send(m, "r")
 	require.Equal(t, " ✓ Reloaded: no themes of your own yet.", noticeLine(m.content()))
+}
+
+// TestModel_noticeParts checks the "Created" notice's wording and styles:
+// it offers enter to use the new theme, or e to edit it if there's an
+// editor; its text is in the hint style, the file like the details'
+// Source line, and the keys in bold, as elsewhere in the browser's text.
+func TestModel_noticeParts(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Pr.EnableColor(true)
+	builtins := cfg.Items[:3]
+	cfg.Items = builtins
+	cfg.NoUserThemes = Item{Name: "none yet"}
+	cfg.NoUserThemesBody = func(int) string { return "" }
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+		mine := Item{Name: "personal", User: true, EditPath: "/home/alice/.config/sq/themes/personal.yml"}
+		return append(slices.Clone(builtins), mine), cfg.Preview, nil
+	}
+	cfg.Create = func() (string, string, error) { return "personal", "~/.config/sq/themes/personal.yml", nil }
+	cfg.Editor = func(string) error { return nil }
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 20})
+	send(m, "G", "c")
+
+	pr := cfg.Pr
+	bold := colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint
+	want := pr.Success.Sprint("✓") + " " + pr.Hint.Sprint("Created ") + Quiet(pr, pr.Location)("personal.yml") +
+		pr.Hint.Sprint(": press ") + bold("enter") + pr.Hint.Sprint(" to use it, or ") + bold("e") +
+		pr.Hint.Sprint(" to edit it.")
+	require.Contains(t, m.content(), want)
+	require.Equal(t, " ✓ Created personal.yml: press enter to use it, or e to edit it.", noticeLine(m.content()))
 }

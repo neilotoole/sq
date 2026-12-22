@@ -213,12 +213,12 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 		},
 	}
 	if dir != "" {
-		cfg.Create = func() (name, notice string, err error) {
-			path, err := createOwnTheme(dir, ownExample)
+		cfg.Create = func() (name, path string, err error) {
+			path, err = createOwnTheme(dir, ownExample)
 			if err != nil {
 				return "", "", err
 			}
-			return ownThemeName, "Created " + tildePath(home, path) + ": edit it, then press r", nil
+			return ownThemeName, tildePath(home, path), nil
 		}
 	}
 

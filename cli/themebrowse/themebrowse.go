@@ -107,10 +107,10 @@ type Config struct {
 	Editor func(path string) error
 
 	// Create, if non-nil, creates a user theme, for the c key while
-	// NoUserThemes is highlighted. It returns the new theme's name and a
-	// notice saying what it did. The browser then reloads the themes, which
-	// needs Reload, and highlights the new theme.
-	Create func() (name, notice string, err error)
+	// NoUserThemes is highlighted. It returns the new theme's name, and its
+	// file's path as shown to the user, for the notice. The browser then
+	// reloads the themes, which needs Reload, and highlights the new theme.
+	Create func() (name, path string, err error)
 
 	// Items are the themes to list.
 	Items []Item
@@ -225,9 +225,13 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case msg.err != nil:
 			m.notice = m.failed("edit theme: " + msg.err.Error())
 		case m.cursor < len(m.cfg.Items) && m.cfg.Items[m.cursor].Unusable != "":
-			m.notice = m.warned("Reloaded " + msg.file + ": it's broken.")
+			m.notice = m.warned(m.hint("Reloaded ") + m.file(msg.file) + m.hint(": it's broken."))
+		case !m.cfg.Items[m.cursor].Active:
+			// The theme isn't in use yet: say how to use it.
+			m.notice = m.done(m.hint("Reloaded ") + m.file(msg.file) + m.hint(": press ") + m.key("enter") +
+				m.hint(" to use it."))
 		default:
-			m.notice = m.done("Reloaded " + msg.file + ".")
+			m.notice = m.done(m.hint("Reloaded ") + m.file(msg.file) + m.hint("."))
 		}
 	case tea.KeyPressMsg:
 		m.notice = ""
@@ -325,14 +329,22 @@ func (editorRun) SetStderr(io.Writer) {}
 // highlights the new theme. The notice says what was created, or what went
 // wrong.
 func (m *model) create() {
-	name, notice, err := m.cfg.Create()
+	name, path, err := m.cfg.Create()
 	if err != nil {
 		m.notice = m.failed("create theme: " + err.Error())
 		return
 	}
-	if m.reload(name) {
-		m.notice = m.done(notice)
+	if !m.reload(name) {
+		return
 	}
+	// The new theme can be used as it is, or edited: the notice offers
+	// both, with the keys for them. The details' Source line shows the
+	// full path, so the file name is enough here.
+	how := m.hint(" to use it, or edit the file and press ") + m.key("r") + m.hint(".")
+	if m.canEdit() {
+		how = m.hint(" to use it, or ") + m.key("e") + m.hint(" to edit it.")
+	}
+	m.notice = m.done(m.hint("Created ") + m.file(filepath.Base(path)) + m.hint(": press ") + m.key("enter") + how)
 }
 
 // reload reads the themes again, putting the cursor on theme name, or if
@@ -357,22 +369,41 @@ func (m *model) reload(name string) bool {
 			break
 		}
 	}
-	m.notice = m.done(m.reloadedNotice())
+	m.notice = m.done(m.hint(m.reloadedNotice()))
 	return true
 }
 
-// done, warned and failed return a notice, text, for the row above the
-// help line, with a status mark: a check in the success style for what
-// worked, an exclamation mark in the warning style for what worked but
-// left a problem, and a cross in the error style for what failed. The text
-// itself is in the quiet hint style, or for a failure the error style, so
-// that the row is quiet but apart from the help line's descriptions.
-func (m *model) done(text string) string {
-	return m.cfg.Pr.Success.Sprint("✓") + " " + m.cfg.Pr.Hint.Sprint(text)
+// done, warned and failed return a notice for the row above the help line,
+// with a status mark: a check in the success style for what worked, an
+// exclamation mark in the warning style for what worked but left a
+// problem, and a cross in the error style for what failed. For done and
+// warned, styled is the notice's text, styled with hint, file and key;
+// for failed, text is styled as a whole in the error style. The row is
+// quiet, but apart from the help line's descriptions.
+func (m *model) done(styled string) string {
+	return m.cfg.Pr.Success.Sprint("✓") + " " + styled
 }
 
-func (m *model) warned(text string) string {
-	return m.cfg.Pr.Warning.Sprint("!") + " " + m.cfg.Pr.Hint.Sprint(text)
+func (m *model) warned(styled string) string {
+	return m.cfg.Pr.Warning.Sprint("!") + " " + styled
+}
+
+// hint, file and key style the parts of a notice: its text in the quiet
+// hint style; a file name or path like the details' Source line; and a
+// key, such as "r", in bold, as the browser shows keys in its text.
+func (m *model) hint(s string) string {
+	return m.cfg.Pr.Hint.Sprint(s)
+}
+
+func (m *model) file(s string) string {
+	return Quiet(m.cfg.Pr, m.cfg.Pr.Location)(s)
+}
+
+func (m *model) key(s string) string {
+	if m.cfg.Pr.IsMonochrome() {
+		return s
+	}
+	return colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint(s)
 }
 
 func (m *model) failed(text string) string {

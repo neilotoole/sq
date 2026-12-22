@@ -669,10 +669,10 @@ func TestCmdConfigThemeBrowse_create(t *testing.T) {
 	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
 		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
 			require.NotNil(t, cfg.Create)
-			name, notice, err := cfg.Create()
+			name, path, err := cfg.Create()
 			require.NoError(t, err)
 			require.Equal(t, "personal", name)
-			require.Contains(t, notice, "personal.yml: edit it, then press r")
+			require.True(t, strings.HasSuffix(path, string(filepath.Separator)+"personal.yml"), path)
 			items, _, err := cfg.Reload()
 			require.NoError(t, err)
 			var found bool
