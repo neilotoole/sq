@@ -115,13 +115,14 @@ func TestPreview_Sort(t *testing.T) {
 	require.Equal(t, int64(10), p.rows[0][1])
 	require.NotContains(t, m.content(), "undo")
 	p.done = false
-	for _, k := range []string{"a", "/", "c"} {
+	for _, k := range []string{"a", "c"} {
 		press(m, k)
 		require.Contains(t, m.content(), "finish loading")
 		require.Equal(t, previewTable, p.mode)
 	}
 	require.Nil(t, p.order)
 	m.Update(previewRowsAppendedMsg{rows: []record.Record{p.rows[0]}, done: true})
+	require.NotContains(t, m.content(), "finish loading")
 	press(m, "a")
 	require.Len(t, p.order, 8)
 }
@@ -138,6 +139,14 @@ func TestPreview_SortValues(t *testing.T) {
 		{math.Inf(-1), int64(1), kind.Float},
 		{int64(1), math.Inf(1), kind.Float},
 		{int64(1 << 53), int64(1<<53 + 1), kind.Int},
+		{int64(1000000000000000101), float64(1000000000000000128), kind.Unknown},
+		{decimal.RequireFromString("0.1"), float64(0.1), kind.Unknown},
+		{"-12:00:00", "-01:00:00", kind.Time},
+		{"-00:00:00.000001", "00:00:00", kind.Time},
+		{"99:59:59.999999", "100:00:00", kind.Time},
+		{"12:30", "13:00:00", kind.Time},
+		{"12:30:23", "12:31", kind.Time},
+		{"100:00:00", "99:59:59", kind.Text},
 		{"2", "10", kind.Decimal},
 		{"10", "2", kind.Text},
 		{now, now.Add(time.Second), kind.Datetime},
@@ -149,6 +158,23 @@ func TestPreview_SortValues(t *testing.T) {
 		require.Positive(t, b.compare(a))
 		require.Zero(t, a.compare(a))
 	}
+}
+
+func TestPreview_MixedNumbers(t *testing.T) {
+	m := widePreview(t)
+	p := m.preview
+	p.meta = p.meta[:1]
+	p.rows = []record.Record{{float64(1000000000000000128)}, {int64(1000000000000000101)}}
+	press(m, "a")
+	lines := m.previewView(40, 5)
+	require.Contains(t, lines[1], "1000000000000000101")
+	require.Contains(t, lines[2], "1000000000000000128")
+	press(m, "/", "0128", "enter", "enter")
+	require.Contains(t, m.content(), "1000000000000000128")
+	var copied string
+	m.copyFn = func(s string) error { copied = s; return nil }
+	press(m, "c", "c", "c")
+	require.Equal(t, "1000000000000000101\n1000000000000000128", copied)
 }
 
 func TestPreview_Copy(t *testing.T) {
@@ -208,4 +234,132 @@ func TestPreview_FreezeLongTitle(t *testing.T) {
 	require.Contains(t, m.previewView(80, 5)[1], strings.Repeat("界", 18))
 	require.NotContains(t, m.previewView(10, 5)[0], "│")
 	require.Contains(t, m.previewView(36, 5)[4], "2 frozen")
+}
+
+func TestPreview_FindWhileLoading(t *testing.T) {
+	m := widePreview(t)
+	p := m.preview
+	meta := p.meta
+	p.meta, p.rows, p.done = nil, nil, false
+	require.Nil(t, press(m, "/", "q"))
+	require.Equal(t, previewFind, p.mode)
+	require.Empty(t, m.finalHandle)
+	require.Contains(t, m.content(), "/q")
+	m.Update(previewMetaLoadedMsg{recMeta: meta})
+	row := record.Record{int64(1), "Tokyo", nil, nil, nil, nil, nil}
+	m.Update(previewRowsAppendedMsg{rows: []record.Record{row}})
+	press(m, "u", "enter")
+	require.Empty(t, p.matches)
+	next := record.Record{int64(2), "Québec", nil, nil, nil, nil, nil}
+	m.Update(previewRowsAppendedMsg{rows: []record.Record{next}})
+	require.Equal(t, 1, p.row)
+	require.Equal(t, 1, p.col)
+	press(m, "/", "q", "enter", "left")
+	m.Update(previewRowsAppendedMsg{rows: []record.Record{next}, done: true})
+	require.Len(t, p.matches, 2)
+	require.Zero(t, p.col, "a new batch shouldn't move a user's selection")
+	press(m, "n")
+	require.Equal(t, 1, p.col)
+	require.Equal(t, 1, p.row)
+	require.Contains(t, m.content(), "1/2")
+}
+
+func TestPreview_PasteFind(t *testing.T) {
+	m := widePreview(t)
+	m.preview.rows[2][2] = "東京q?R\ncity"
+	press(m, "/", "東")
+	_, cmd := m.Update(tea.PasteMsg{Content: "京q?R\ncity"})
+	require.Nil(t, cmd)
+	require.Equal(t, "東京q?R\ncity", m.preview.query)
+	require.Equal(t, 2, m.preview.row)
+	require.Equal(t, 2, m.preview.col)
+	require.Len(t, m.preview.matches, 1)
+	require.False(t, m.help)
+	press(m, "enter")
+	m.Update(tea.PasteMsg{Content: "q"})
+	require.Equal(t, "東京q?R\ncity", m.preview.query)
+}
+
+func TestPreview_InspectWhileLoading(t *testing.T) {
+	m := widePreview(t)
+	p := m.preview
+	p.done = false
+	press(m, "/", "q", "enter", "enter")
+	require.True(t, p.inspecting)
+	before := m.previewView(60, 8)
+	row := record.Record{int64(25), "Québec", nil, nil, nil, nil, nil}
+	m.Update(previewRowsAppendedMsg{rows: []record.Record{row}, done: true})
+	require.Equal(t, before, m.previewView(60, 8))
+	press(m, "esc")
+	require.Zero(t, p.row)
+	press(m, "n")
+	require.Equal(t, 24, p.row)
+	require.Equal(t, 1, p.col)
+}
+
+func TestPreview_ErrorCancelsCopy(t *testing.T) {
+	m := widePreview(t)
+	p := m.preview
+	m.cfg.PreviewRows = len(p.rows)
+	p.done = false
+	press(m, "c", "r")
+	require.Equal(t, previewCopy, p.mode)
+	m.Update(previewErrMsg{err: errors.New("query failed")})
+	require.Equal(t, previewTable, p.mode)
+	require.Contains(t, m.content(), "query failed")
+}
+
+func TestPreview_FindDisplayedDate(t *testing.T) {
+	m := widePreview(t)
+	p := m.preview
+	m.cfg.Pr.EnableColor(true)
+	m.cfg.Pr.FormatDate = func(v time.Time) string { return v.Format("02/01/2006") }
+	p.meta[1] = record.NewFieldMeta(&record.ColumnTypeData{Name: "day", Kind: kind.Date}, "")
+	p.rows[3][1] = time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	require.Contains(t, m.content(), "31/12/2026")
+	for _, s := range []string{"31/12/2026", "2026-12-31", "2026"} {
+		press(m, "/", s, "enter")
+		require.Len(t, p.matches, 1, s)
+		require.Equal(t, 3, p.row)
+		require.Equal(t, 1, p.col)
+		press(m, "0", "d", "n")
+		require.Equal(t, len(p.rows)-1-3, p.row)
+		press(m, "u")
+	}
+}
+
+func TestPreview_TimeValues(t *testing.T) {
+	for _, tc := range []struct {
+		dbType       string
+		hour, offset int
+		want         string
+	}{
+		{"TIME", 0, 0, "00:30:00.123"},
+		{"TIMETZ", 11, 6 * 3600, "11:30:00.123+06:00"},
+		{"TIME WITH TIME ZONE", 11, -4 * 3600, "11:30:00.123-04:00"},
+		{"TIMETZ", 11, 0, "11:30:00.123+00:00"},
+		{"TIMETZ", 11, -30, "11:30:00.123-00:00:30"},
+		{"TIME", 24, 0, "24:00:00"},
+		{"TIMETZ", 24, 19800, "24:00:00+05:30"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			m := widePreview(t)
+			p := m.preview
+			p.meta[0] = record.NewFieldMeta(&record.ColumnTypeData{Name: "t", Kind: kind.Time, DatabaseTypeName: tc.dbType}, "")
+			minute, ns := 30, 123000000
+			if tc.hour == 24 {
+				minute, ns = 0, 0
+			}
+			p.rows[0][0] = time.Date(1, 1, 1, tc.hour, minute, 0, ns, time.FixedZone("", tc.offset))
+			press(m, "enter")
+			require.Contains(t, m.content(), tc.want)
+			var got string
+			m.copyFn = func(s string) error { got = s; return nil }
+			for _, k := range []string{"enter", "c", "t"} {
+				got = ""
+				press(m, "c", "v", k)
+				require.Equal(t, tc.want, got)
+			}
+		})
+	}
 }

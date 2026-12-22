@@ -174,6 +174,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = v.Width, v.Height
 	case tea.KeyPressMsg:
 		return m, m.press(v)
+	case tea.PasteMsg:
+		if p := m.preview; p != nil && p.mode == previewFind {
+			p.setQuery(m.cfg.Pr, p.query+v.Content)
+		}
 	case sourceOverviewLoadedMsg:
 		if v.handle == m.focusedSrc.Handle {
 			m.overview, m.overviewErr = v.meta, v.err
@@ -218,13 +222,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case previewRowsAppendedMsg:
 		if m.preview != nil {
-			m.preview.rows = append(m.preview.rows, v.rows...)
-			m.preview.done = v.done
+			m.preview.appendRows(m.cfg.Pr, v, m.cfg.PreviewRows)
 		}
 	case previewErrMsg:
-		if m.preview != nil {
-			m.preview.err = v.err
-			m.preview.mode = previewTable
+		if p := m.preview; p != nil {
+			p.err = v.err
+			p.inspecting = false
+			// Keep capturing search text, but never copy from a failed query.
+			if p.mode == previewCopy {
+				p.mode = previewTable
+			}
 		}
 	}
 	return m, nil
@@ -232,6 +239,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 	m.notice = ""
+	if m.preview != nil {
+		m.preview.waiting = false
+	}
 	k := m.keys
 	switch {
 	case msg.String() == "ctrl+c":
@@ -240,7 +250,7 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 	case m.filtering:
 		return m.editFilter(msg)
 	case m.preview != nil && m.preview.mode == previewFind:
-		m.preview.editFind(msg)
+		m.preview.editFind(m.cfg.Pr, msg)
 		return nil
 	case key.Matches(msg, k.Quit):
 		m.finalHandle = m.currentAddress()

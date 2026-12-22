@@ -3,6 +3,8 @@ package explore
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +17,15 @@ import (
 func isNull(v any) bool {
 	b, ok := v.([]byte)
 	return v == nil || ok && b == nil
+}
+
+// Above 2^53, the shortest round-trip spelling can look smaller than
+// an adjacent integer even though the stored number is larger.
+func previewFloat(v float64) string {
+	if math.Abs(v) >= 1<<53 {
+		return strconv.FormatFloat(v, 'f', 0, 64)
+	}
+	return stringz.FormatFloat(v)
 }
 
 // value returns the full, unstyled value in display order. Only the terminal
@@ -33,19 +44,41 @@ func (p *previewBuffer) value(row, col int) string {
 	case []byte:
 		return base64.StdEncoding.EncodeToString(v)
 	case float64:
-		return stringz.FormatFloat(v)
+		return previewFloat(v)
 	case time.Time:
 		switch p.meta[col].Kind() { //nolint:exhaustive
 		case kind.Date:
 			return v.Format(time.DateOnly)
 		case kind.Time:
-			return v.Format("15:04:05.999999999")
+			return previewTime(v, p.meta[col].DatabaseTypeName())
 		default:
 			return v.Format(time.RFC3339Nano)
 		}
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+func previewTime(v time.Time, dbType string) string {
+	value := v.Format("15:04:05.999999999")
+	// DuckDB represents 24:00:00 as midnight on the following day.
+	if v.Year() == 1 && v.YearDay() == 2 && value == "00:00:00" {
+		value = "24:00:00"
+	}
+	if !strings.EqualFold(dbType, "TIMETZ") && !strings.EqualFold(dbType, "TIME WITH TIME ZONE") {
+		return value
+	}
+	// The zone can include seconds, even for offsets under a minute.
+	_, offset := v.Zone()
+	sign := "+"
+	if offset < 0 {
+		sign, offset = "-", -offset
+	}
+	value += fmt.Sprintf("%s%02d:%02d", sign, offset/3600, offset/60%60)
+	if offset%60 != 0 {
+		value += fmt.Sprintf(":%02d", offset%60)
+	}
+	return value
 }
 
 // copyPreview collects a target and format before touching the clipboard.

@@ -8,7 +8,9 @@ import (
 
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/record"
 )
 
@@ -39,6 +41,26 @@ type previewBuffer struct {
 	mode                         previewMode
 	valueOffset                  int
 	done, descending, inspecting bool
+	waiting                      bool
+}
+
+func (p *previewBuffer) appendRows(pr *output.Printing, batch previewRowsAppendedMsg, limit int) {
+	start := len(p.rows)
+	p.rows = append(p.rows, batch.rows...)
+	p.done = batch.done
+	if p.done || len(p.rows) >= limit {
+		p.waiting = false
+	}
+	if p.query == "" || len(batch.rows) == 0 {
+		return
+	}
+	// Jump only on the first match. Later batches must leave the cursor
+	// alone, especially while the user is inspecting a cell.
+	hadMatches := len(p.matches) > 0
+	p.find(pr, start)
+	if !hadMatches && len(p.matches) > 0 && !p.inspecting {
+		p.selectMatch(p.matches[0])
+	}
 }
 
 func (p *previewBuffer) sourceRow(row int) int {
@@ -62,6 +84,12 @@ func (p *previewBuffer) back() bool {
 
 func (m *Model) pressPreview(msg tea.KeyPressMsg) {
 	p, k := m.preview, m.keys
+	// Capture search text even before the first batch arrives. Otherwise
+	// typing a query such as "quiet" would quit the browser.
+	if key.Matches(msg, k.Filter) && !p.inspecting && p.err == nil {
+		p.mode, p.query, p.matches = previewFind, "", nil
+		return
+	}
 	if len(p.rows) == 0 || len(p.meta) == 0 || p.err != nil {
 		return
 	}
@@ -86,20 +114,17 @@ func (m *Model) pressPreview(msg tea.KeyPressMsg) {
 	case key.Matches(msg, k.Types):
 		p.hints = (p.hints + 1) % 3
 		p.grid = previewGrid{}
-	case key.Matches(msg, k.Filter, k.Asc, k.Desc, k.Unsort):
+	case key.Matches(msg, k.Asc, k.Desc, k.Unsort):
 		if !m.previewReady() {
 			return
 		}
-		switch {
-		case key.Matches(msg, k.Filter):
-			p.mode, p.query, p.matches = previewFind, "", nil
-		case key.Matches(msg, k.Unsort):
+		if key.Matches(msg, k.Unsort) {
 			p.order = nil
 			p.row, p.top = 0, 0
-			p.find()
-		default:
+		} else {
 			p.sort(key.Matches(msg, k.Desc))
 		}
+		p.find(m.cfg.Pr, 0)
 	case key.Matches(msg, k.Next, k.Previous):
 		p.nextMatch(key.Matches(msg, k.Previous))
 	default:
@@ -107,13 +132,13 @@ func (m *Model) pressPreview(msg tea.KeyPressMsg) {
 	}
 }
 
-// Column copies, search hits and sorted row indices need the whole preview.
+// Column copies and sorted row indices need the whole preview.
 // At the cap the writer can't send any more rows, even while it shuts down.
 func (m *Model) previewReady() bool {
 	if m.preview.done || len(m.preview.rows) >= m.cfg.PreviewRows {
 		return true
 	}
-	m.notice = m.cfg.Pr.Hint.Sprint("Wait for the preview to finish loading")
+	m.preview.waiting = true
 	return false
 }
 
@@ -135,7 +160,7 @@ func moveRow(msg tea.KeyPressMsg, k keyMap, row, page, last int) int {
 	return row
 }
 
-func (p *previewBuffer) editFind(msg tea.KeyPressMsg) {
+func (p *previewBuffer) editFind(pr *output.Printing, msg tea.KeyPressMsg) {
 	switch msg.Code {
 	case tea.KeyEnter:
 		p.mode = previewTable
@@ -145,28 +170,39 @@ func (p *previewBuffer) editFind(msg tea.KeyPressMsg) {
 		return
 	case tea.KeyBackspace:
 		_, n := utf8.DecodeLastRuneInString(p.query)
-		p.query = p.query[:len(p.query)-n]
+		p.setQuery(pr, p.query[:len(p.query)-n])
 	default:
-		if msg.Text == "" {
-			return
+		if msg.Text != "" {
+			p.setQuery(pr, p.query+msg.Text)
 		}
-		p.query += msg.Text
 	}
-	p.find()
+}
+
+func (p *previewBuffer) setQuery(pr *output.Printing, query string) {
+	p.query = query
+	p.find(pr, 0)
 	if len(p.matches) > 0 {
 		p.selectMatch(p.matches[0])
 	}
 }
 
-func (p *previewBuffer) find() {
-	p.matches = p.matches[:0]
+// Search only newly appended rows unless the query or display order changed.
+func (p *previewBuffer) find(pr *output.Printing, start int) {
+	if start == 0 {
+		p.matches = p.matches[:0]
+	}
 	if p.query == "" {
 		return
 	}
+	p.format(pr)
 	needle := strings.ToLower(p.query)
-	for i := range p.rows {
+	for i := start; i < len(p.rows); i++ {
+		displayed := p.grid.rows[p.sourceRow(i)]
 		for j := range p.meta {
-			if strings.Contains(strings.ToLower(p.value(i, j)), needle) {
+			// The grid can show a configured date format or a clipped value.
+			// Match both representations, counting a cell at most once.
+			if strings.Contains(strings.ToLower(p.value(i, j)), needle) ||
+				strings.Contains(strings.ToLower(ansi.Strip(displayed[j])), needle) {
 				p.matches = append(p.matches, i*len(p.meta)+j)
 			}
 		}

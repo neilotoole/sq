@@ -105,3 +105,26 @@ func TestPreview_Limit(t *testing.T) {
 	require.Contains(t, m.content(), "scan failed")
 	require.NotContains(t, m.content(), "limit reached")
 }
+
+func TestPreview_NarrowStatusAndCopy(t *testing.T) {
+	m := widePreview(t)
+	m.cfg.PreviewRows = 24
+	m.height = 18
+	press(m, "2", "right")
+	for _, width := range []int{26, 40, 80} {
+		m.width = width
+		screen := m.content()
+		require.Contains(t, screen, "limit reached")
+		require.Regexp(t, "R(ows )?1-10/24", screen)
+		require.Regexp(t, "C(ols )?4(-[5-7])?/7", screen)
+		press(m, "c")
+		for _, key := range []string{"v cell", "r row", "c col"} {
+			require.Contains(t, m.content(), key)
+		}
+		press(m, "v")
+		for _, key := range []string{"enter", "c CSV", "t TSV"} {
+			require.Contains(t, m.content(), key)
+		}
+		press(m, "esc")
+	}
+}

@@ -55,6 +55,7 @@ func (m *Model) content() string {
 		if m.preview != nil {
 			// While navigating rows, give long table names less space.
 			limit = min(limit, max(8, m.width/5))
+			f.MinPreviewWidth = 32
 		}
 		rows = m.schema.rows(pr, limit)
 		if m.namesErr != nil {
@@ -68,7 +69,7 @@ func (m *Model) content() string {
 			f.Title += "." + stringz.Printable(n.label)
 		}
 		if m.preview != nil && m.preview.err == nil && len(m.preview.rows) > 0 {
-			f.TitleSuffix = m.preview.summary(m.cfg.PreviewRows)
+			f.TitleSuffix = m.preview.summary(m.cfg.PreviewRows, m.width-2)
 		}
 		if f.Title == "" {
 			f.Title = m.focusedSrc.Handle
@@ -81,7 +82,7 @@ func (m *Model) content() string {
 	case m.filtering:
 		f.Notice = "/" + pr.Name.Sprint(stringz.Printable(m.filter())) + "▏"
 	case m.preview != nil && f.Notice == "":
-		f.Notice = m.preview.notice()
+		f.Notice = m.preview.notice(m.width - 3)
 	case m.filter() != "" && f.Notice == "":
 		f.Notice = pr.Hint.Sprint("Filter  /"+stringz.Printable(m.filter())) + "   esc" + pr.Muted.Sprint(" clear")
 	}
@@ -116,7 +117,7 @@ func (m *Model) helpKeys() []key.Binding {
 		}
 		keys = append(keys, k.Filter)
 	case paneDetail:
-		if p := m.preview; p != nil && p.err == nil && len(p.rows) > 0 {
+		if p := m.preview; p != nil && (p.mode == previewFind || p.err == nil && len(p.rows) > 0) {
 			switch {
 			case p.mode == previewFind:
 				return []key.Binding{h("enter", "keep"), h("esc", "clear")}

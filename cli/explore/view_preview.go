@@ -18,7 +18,7 @@ import (
 
 // A query that returns exactly the limit tells us nothing about the
 // existence of another row. Report the limit without guessing a total.
-func (p *previewBuffer) summary(limit int) string {
+func (p *previewBuffer) summary(limit, width int) string {
 	n := len(p.rows)
 	unit := "rows"
 	if n == 1 {
@@ -27,7 +27,11 @@ func (p *previewBuffer) summary(limit int) string {
 	count := fmt.Sprintf("%d %s", n, unit)
 	switch {
 	case n >= limit:
-		return count + " (limit reached)"
+		full := count + " (limit reached)"
+		if len(full) > width {
+			return fmt.Sprintf("limit reached · %d", n)
+		}
+		return full
 	case !p.done:
 		return count + " loaded"
 	case n == 1:
@@ -75,12 +79,16 @@ func (p *previewBuffer) format(pr *output.Printing) {
 	for _, rec := range p.rows[len(g.rows):] {
 		row := make([]string, len(p.meta))
 		for j, v := range rec {
+			k := p.meta[j].Kind()
 			if isNull(v) {
 				v = nil
-			} else if s, ok := v.(string); ok && p.meta[j].Kind() != kind.Bytes {
+			} else if f, ok := v.(float64); ok {
+				v, k = previewFloat(f), kind.Float
+			}
+			if s, ok := v.(string); ok && k != kind.Bytes {
 				v = ansi.Truncate(stringz.Printable(s), 40, "…")
 			}
-			row[j] = tablew.RenderCell(pr, p.meta[j].Kind(), v)
+			row[j] = tablew.RenderCell(pr, k, v)
 			g.widths[j] = max(g.widths[j], ansi.StringWidth(row[j]))
 		}
 		g.rows = append(g.rows, row)
@@ -194,6 +202,12 @@ func (w previewWindow) status(start, end, rows, cols, width int) string {
 	if len(s) > width {
 		s = "R" + rowRange + "  C" + colRange + frozen
 	}
+	if len(s) > width {
+		s = "R" + rowRange + " C" + colRange
+		if w.frozen > 0 {
+			s += fmt.Sprintf(" F%d", w.frozen)
+		}
+	}
 	return ansi.Truncate(s, width, "…")
 }
 
@@ -276,18 +290,27 @@ func (m *Model) valueView(width, height int) []string {
 	return out
 }
 
-func (p *previewBuffer) notice() string {
+func (p *previewBuffer) notice(width int) string {
 	if p.err != nil {
 		return ""
 	}
+	if p.waiting {
+		return "Wait for the preview to finish loading"
+	}
 	if p.mode == previewCopy {
+		choice := func(full, compact string) string {
+			if len(full) <= width {
+				return full
+			}
+			return compact
+		}
 		switch p.copyTarget {
 		case "":
-			return "Copy   v cell   r row   c column"
+			return choice("Copy   v cell   r row   c column", "v cell  r row  c col")
 		case "cell":
-			return "Copy cell   enter plain text   c CSV   t TSV"
+			return choice("Copy cell   enter plain text   c CSV   t TSV", "enter text c CSV t TSV")
 		default:
-			return "Copy " + p.copyTarget + "   c CSV   t TSV"
+			return choice("Copy "+p.copyTarget+"   c CSV   t TSV", "c CSV  t TSV")
 		}
 	}
 	var parts []string

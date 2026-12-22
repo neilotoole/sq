@@ -64,12 +64,13 @@ as a CSV, this picks up changes to both columns and rows. Press `r` to preview t
 
 Search and sorting apply only to the fetched rows. Neither runs another query.
 
-Press `/` and type part of a value. The search ignores case and checks the entire cell,
-including text beyond the preview's edge. Press `enter` to keep the search, then `n` or `N`
-to visit the next or previous match. Press `esc` to clear the search.
+Press `/` and type or paste part of a value. You can start while rows are still loading.
+The search ignores case and checks both the displayed text and the full value, including
+text beyond the preview's edge. Press `enter` to keep the search, then `n` or `N` to visit
+the next or previous match. Press `esc` to clear the search.
 
-Move to a column and press `a` to sort in ascending order or `d` for descending order.
-Press `u` to restore the original row order.
+Once the preview finishes loading, move to a column and press `a` to sort in ascending
+order or `d` for descending order. Press `u` to restore the original row order.
 
 ### Copy data
 

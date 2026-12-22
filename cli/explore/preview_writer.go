@@ -68,7 +68,7 @@ func (pw *previewWriter) Open(
 	meta := make(record.Meta, len(recMeta))
 	for i, f := range recMeta {
 		meta[i] = record.NewFieldMeta(&record.ColumnTypeData{
-			Name: stringz.Printable(f.MungedName()), Kind: f.Kind(),
+			Name: stringz.Printable(f.MungedName()), Kind: f.Kind(), DatabaseTypeName: f.DatabaseTypeName(),
 		}, "")
 	}
 	pw.dispatch(previewMetaLoadedMsg{
