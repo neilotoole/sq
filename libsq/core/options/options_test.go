@@ -3,6 +3,7 @@ package options_test
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -63,6 +64,17 @@ func TestInt(t *testing.T) {
 		{"string", 8, "7", 7, false},
 		{"string_bad", 8, "not_int", 0, true},
 		{"nil", 8, nil, 8, false},
+		{"float32", 8, float32(7), 7, false},
+		{"float64", 8, float64(7), 7, false},
+		{"float32_fraction", 8, float32(1.5), 0, true},
+		{"float64_fraction", 8, 1.5, 0, true},
+		{"float64_nan", 8, math.NaN(), 0, true},
+		{"float64_inf", 8, math.Inf(1), 0, true},
+		{"float64_out_of_range", 8, float64(math.MaxInt) + 1, 0, true},
+		{"uint64_max_int", 8, uint64(math.MaxInt), math.MaxInt, false},
+		{"uint64_over_max_int", 8, uint64(math.MaxInt) + 1, 0, true},
+		{"uint64_max", 8, uint64(math.MaxUint64), 0, true},
+		{"int64_min_int", 8, int64(math.MinInt), math.MinInt, false},
 	}
 
 	for i, tc := range testCases {

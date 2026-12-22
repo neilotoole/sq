@@ -2,6 +2,7 @@ package options
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -390,19 +391,19 @@ func (op Int) convert(v any) (int, error) {
 	case int:
 		return v, nil
 	case float32:
-		return int(v), nil
+		return op.floatToInt(float64(v), v)
 	case float64:
-		return int(v), nil
+		return op.floatToInt(v, v)
 	case uint:
-		return int(v), nil
+		return op.uint64ToInt(uint64(v), v)
 	case uint8:
 		return int(v), nil
 	case uint16:
 		return int(v), nil
 	case uint32:
-		return int(v), nil
+		return op.uint64ToInt(uint64(v), v)
 	case uint64:
-		return int(v), nil //nolint:gosec
+		return op.uint64ToInt(v, v)
 	case int8:
 		return int(v), nil
 	case int16:
@@ -410,7 +411,7 @@ func (op Int) convert(v any) (int, error) {
 	case int32:
 		return int(v), nil
 	case int64:
-		return int(v), nil
+		return op.int64ToInt(v, v)
 	case string:
 		i, err := strconv.Atoi(v)
 		if err != nil {
@@ -426,6 +427,34 @@ func (op Int) convert(v any) (int, error) {
 		}
 		return i, nil
 	}
+}
+
+func (op Int) floatToInt(v float64, orig any) (int, error) {
+	// The upper bound is exclusive: for 64-bit int, float64(math.MaxInt) rounds
+	// up to 2^63, which is itself out of range.
+	if math.IsNaN(v) || math.IsInf(v, 0) || v != math.Trunc(v) ||
+		v < float64(math.MinInt) || v >= float64(math.MaxInt)+1 {
+		return 0, op.errInvalidInt(orig)
+	}
+	return int(v), nil
+}
+
+func (op Int) uint64ToInt(v uint64, orig any) (int, error) {
+	if v > uint64(math.MaxInt) {
+		return 0, op.errInvalidInt(orig)
+	}
+	return int(v), nil
+}
+
+func (op Int) int64ToInt(v int64, orig any) (int, error) {
+	if v < int64(math.MinInt) || v > int64(math.MaxInt) {
+		return 0, op.errInvalidInt(orig)
+	}
+	return int(v), nil
+}
+
+func (op Int) errInvalidInt(v any) error {
+	return errz.Wrapf(strconv.ErrRange, "invalid int value for {%s}: %v", op.key, v)
 }
 
 // Process implements options.Opt. It converts matching
