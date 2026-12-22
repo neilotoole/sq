@@ -127,6 +127,19 @@ which IDEs set by absolute path, to a `-trimpath` binary, so turn it off for deb
 - **GoLand:** add `-trimpath=false` to **Go tool arguments** in the run configuration, or in the Go
   Build and Go Test configuration templates so that new configurations get it.
 
+### Agent skill
+
+Edit the end-user skill in [`plugins/sq/skills/sq/`](../plugins/sq/skills/sq/).
+[`plugins/embed.go`](../plugins/embed.go) embeds that directory directly, keeping the Go source
+outside the plugin that Claude Code and Codex install. The release archives and Linux packages
+also ship the files for manual installation.
+
+Run `make build` and `dist/sq skill ls -v` to check the topics and embedded files. Run
+`go test -short ./cli -run '^TestCmdSkill'` to exercise installation in temporary directories.
+For manual installer tests, use a scratch working directory and home. Set `HOME`,
+`CLAUDE_CONFIG_DIR` and `CODEX_HOME` to paths there, plus `USERPROFILE` on Windows. Other
+installers can write lock files under your home even with an explicit destination.
+
 ### JSON Schemas
 
 After `make build`, run `dist/sq help inspect -jM` to see the available modes, then

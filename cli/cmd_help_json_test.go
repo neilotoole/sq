@@ -74,9 +74,9 @@ func TestJSONSchemaHelp(t *testing.T) {
 	driver := read("driver", "-jMc")
 	require.Len(t, driver, 2)
 	require.Equal(t, all["driver ls"], driver["driver ls"])
-	alias := read("config", "keyring", "list", "-f", "json")
+	alias := read("skills", "ls", "-f", "json")
 	require.Len(t, alias, 1)
-	require.Equal(t, all["config keyring ls"], alias["config keyring ls"])
+	require.Equal(t, all["skill ls"], alias["skill ls"])
 	require.False(t, all["driver"].Runnable)
 	require.True(t, all["driver ls"].Runnable)
 	require.True(t, all["sq"].Runnable)
@@ -134,6 +134,8 @@ func TestJSONSchemaHelp(t *testing.T) {
 	for _, args := range [][]string{
 		{"help", "driver", "missing", "--json"},
 		{"help", "driver", "ls", "extra", "-j"},
+		{"help", "config", "keyring", "list", "-j"},
+		{"help", "skill", "list", "-j"},
 		{"help", "-f", "csv"},
 		{"help", "-j", "-f", "text"},
 	} {
