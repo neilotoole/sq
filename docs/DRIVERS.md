@@ -702,6 +702,8 @@ Key considerations:
   notation can only be a `Float` and avoids the integer conversion of a NUMERIC column.
   Fixed-scale databases use the integer and fractional limits of the actual column.
   For Oracle NUMBER, check the magnitude and significant digits independently.
+  Oracle also needs strings for BINARY_DOUBLE because go-ora encodes native floats
+  as NUMBER, which has a smaller exponent range.
   Bind floats to exact decimal columns as decimal strings to avoid rounding when
   the database scales a binary float. Drivers such as ClickHouse require native
   integer and float arguments, and can reject integers in text and decimal columns.

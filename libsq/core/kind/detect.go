@@ -28,6 +28,10 @@ type DecimalRange struct {
 	// Oracle NUMBER. FractionalDigits then bounds the position of the
 	// first nonzero digit after the point for values smaller than one.
 	SignificantDigits int
+
+	// BindFloatAsText avoids sending floats through a driver's narrower
+	// decimal encoding before the database converts them to Float.
+	BindFloatAsText bool
 }
 
 // fits checks a plain number without an exponent. Leading integer zeros
@@ -99,7 +103,11 @@ func NewDetectorWithDecimal(r DecimalRange) *Detector {
 	}
 	if r != (DecimalRange{}) {
 		d.mungeFns[Decimal] = mungeDecimal
-		d.mungeFns[Float] = mungeFloat
+		if r.BindFloatAsText {
+			d.mungeFns[Float] = mungeDecimal
+		} else {
+			d.mungeFns[Float] = mungeFloat
+		}
 		d.mungeFns[Int] = mungeInt
 	}
 	return d
