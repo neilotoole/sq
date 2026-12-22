@@ -23,7 +23,7 @@ and does not require
 
 ## Supported versions
 
-See the [driver comparison](/docs/drivers#supported-versions) for the Oracle versions tested in CI.
+See the [driver comparison](/docs/drivers#databases) for the Oracle versions tested in CI.
 CI tests 26ai against Oracle AI Database 26ai Free, and 21c against Oracle Database 21c Express
 Edition.
 
