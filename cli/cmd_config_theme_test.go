@@ -96,9 +96,9 @@ func TestCmdConfigTheme(t *testing.T) {
 	require.Equal(t, []string{"bold"}, els["header"].Attrs)
 	require.Equal(t, "mine", els["header"].Origin.Theme)
 	require.Equal(t, "header", els["header"].Origin.Key)
-	require.False(t, els["header"].Origin.Builtin)
+	require.NotEmpty(t, els["header"].Origin.Path, "a user theme file")
 	require.Equal(t, "contrast", els["key"].Origin.Theme)
-	require.True(t, els["key"].Origin.Builtin)
+	require.Empty(t, els["key"].Origin.Path, "a built-in theme")
 	require.Equal(t, "default", els["update-available"].Origin.Theme)
 	require.NotContains(t, els, "unknown", "unknown is listed only with -v")
 
@@ -116,7 +116,7 @@ func TestCmdConfigTheme(t *testing.T) {
 	// A variant resolved from the parent's base element.
 	require.Equal(t, "contrast", els["string.uuid"].Origin.Theme)
 	require.Equal(t, "string", els["string.uuid"].Origin.Key)
-	require.True(t, els["string.uuid"].Origin.Builtin)
+	require.Empty(t, els["string.uuid"].Origin.Path, "a built-in theme")
 
 	// show --mode light picks the light section.
 	tr = testrun.New(ctx, t, tr).Hush()
@@ -269,9 +269,9 @@ func TestCmdConfigTheme_shadowedBuiltin(t *testing.T) {
 		els[el.Key] = el
 	}
 	require.Equal(t, "nord", els["header"].Origin.Theme)
-	require.False(t, els["header"].Origin.Builtin)
+	require.NotEmpty(t, els["header"].Origin.Path, "a user theme file")
 	require.Equal(t, "nord", els["key"].Origin.Theme)
-	require.True(t, els["key"].Origin.Builtin)
+	require.Empty(t, els["key"].Origin.Path, "a built-in theme")
 
 	tr = testrun.New(ctx, t, tr).Hush()
 	require.NoError(t, tr.Exec("config", "theme", "show", "nord", "-M"))

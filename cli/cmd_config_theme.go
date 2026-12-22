@@ -392,7 +392,7 @@ func execConfigThemeShow(cmd *cobra.Command, args []string) error {
 		}
 		if origin.Found {
 			el.Origin = &output.ThemeElementOrigin{
-				Theme: origin.Theme, Key: origin.Key.String(), Builtin: origin.Builtin,
+				Theme: origin.Theme, Key: origin.Key.String(), Path: origin.Path,
 			}
 		}
 		if colored {

@@ -166,17 +166,19 @@ type ThemeElement struct { //nolint:govet // Keep origin after the style in JSON
 }
 
 // ThemeElementOrigin is where a theme element's style came from: the
-// theme in the extends chain that sets it, and the key it's set under,
-// which is another key if the element falls back to it.
+// theme in the extends chain that sets it, the key it's set under, which is
+// another key if the element falls back to it, and for a user theme, its
+// file.
 type ThemeElementOrigin struct {
-	// Theme is the theme that sets the style.
+	// Theme is the name of the theme that sets the style.
 	Theme string `json:"theme"`
 
 	// Key is the key the style is set under, such as "number" for the
 	// element "number.int".
 	Key string `json:"key"`
 
-	// Builtin is true if Theme is a built-in theme. It tells a built-in
-	// apart from a user theme of the same name that shadows it.
-	Builtin bool `json:"builtin"`
+	// Path is the user theme file that sets the style, or empty for a
+	// built-in theme. It tells a built-in theme apart from a user theme of
+	// the same name that shadows it.
+	Path string `json:"path,omitempty"`
 }

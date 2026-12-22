@@ -237,11 +237,12 @@ func originText(el output.ThemeElement, info output.ThemeInfo) string {
 	if o == nil || o.Theme == "" {
 		return ""
 	}
+	builtin := o.Path == ""
 	sameKey := o.Key == "" || o.Key == el.Key
 	sameName := o.Theme == info.Name
-	sameTheme := sameName && o.Builtin == info.Builtin
+	sameTheme := sameName && builtin == info.Builtin
 	from := o.Theme
-	if sameName && !sameTheme && o.Builtin {
+	if sameName && !sameTheme && builtin {
 		from += " (built-in)"
 	}
 	switch {

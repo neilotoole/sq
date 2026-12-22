@@ -170,6 +170,9 @@ type Origin struct {
 	// Section is the section the key was found in.
 	Section Section
 
+	// Path is the user theme file's path, or empty for a built-in theme.
+	Path string
+
 	// Builtin is true if the theme is built in.
 	Builtin bool
 
@@ -201,6 +204,7 @@ func resolveInFile(f *File, k ElementKey, bg Background, depth int) (colorz.Spec
 			if d, ok := f.lookup(sect, cand); ok {
 				return d.spec, Origin{
 					Theme:   f.Name,
+					Path:    f.Path,
 					Builtin: f.Builtin,
 					Key:     cand,
 					Section: sect,
