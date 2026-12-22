@@ -1,9 +1,11 @@
 package files_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -705,6 +707,25 @@ func newSweepingTestFiles(t *testing.T) (context.Context, *files.Files) {
 func TestFiles_New_sweepTimeout(t *testing.T) {
 	_, fs := newTestFiles(t)
 	require.Equal(t, 500*time.Millisecond, files.SweepTimeout(fs))
+}
+
+// TestFiles_Close_missingCacheDir verifies that closing Files whose cache dir
+// doesn't exist, as before sq first writes to the cache, logs no warning: there's
+// nothing to sweep. See #2136.
+func TestFiles_Close_missingCacheDir(t *testing.T) {
+	buf := &bytes.Buffer{}
+	log := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	ctx := lg.NewContext(context.Background(), log)
+	cacheDir := filepath.Join(tu.TempDir(t), "cache")
+
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), tu.TempDir(t, "temp"), cacheDir)
+	require.NoError(t, err)
+	files.SetSweepTimeout(fs, sweepTestTimeout)
+	require.NoDirExists(t, cacheDir)
+
+	require.NoError(t, fs.Close())
+	require.Empty(t, buf.String())
+	require.NoDirExists(t, cacheDir)
 }
 
 // TestFiles_Close_sweepTimeout verifies that the cache sweep that Close runs

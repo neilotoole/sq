@@ -714,7 +714,7 @@ func TestMetadataWriter_rawCellsEscaped(t *testing.T) {
 	const want = "a&vert;&lt;b&gt;<br/>c"
 	// The foreign-key actions differ, so the test fails if the cells swap.
 	const badDel = "d|<i>\re"
-	const wantDel = "d&vert;&lt;i&gt;<br/>e"
+	const wantDel = "d&vert;&lt;i&gt;&#13;e"
 
 	fk := &metadata.ForeignKey{
 		Name: "fk_t", Table: "t", Columns: []string{"a"},

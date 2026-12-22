@@ -162,8 +162,10 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 - **TSV options** ([#2100]). `sq add --driver=tsv` saves `driver.csv.delim` and
   `driver.csv.empty-as-null` with the source. Source config shows both options and reports `tab`
   as the default delimiter for TSV.
-- **Config editor** ([#2129]). `sq config edit` waits for the editor to exit if Ctrl-C interrupts
-  the editor.
+- **Config editor** ([#2121], [#2129]). `sq config edit` waits for the editor to exit if Ctrl-C
+  interrupts the editor. It no longer saves a blank catalog or schema for a source that doesn't
+  have one, which could break queries on the source. A source already saved that way is repaired
+  the next time `sq config edit` saves a change to it.
 - **Arguments and shell completion** ([#372], [#1834], [#1846], [#1893]). [`sq` and `sq slq`](https://sq.io/docs/cmd/sq) accept the same `--arg` forms before or after a query. Values that look like flags or commands stay literal. Fixed completion after global flags and `--arg`, and file path completion on Windows.
   - Fixed parsing of empty queries and source handles. Syntax errors now pinpoint invalid characters, align with tabs and wide text, and display control characters as symbols ([#1542], [#1544], [#1560], [#1601], [#1648]).
 - **Output** ([#1699], [#1702], [#1703], [#1785]). [Markdown](https://sq.io/docs/output#markdown) and HTML now show `NULL` as an empty cell. Markdown escapes backslashes, brackets and backticks. Fixed broken tables, code blocks, links and unintended GitHub mentions in `sq inspect --markdown`. (🫡: [@pfalor](https://github.com/pfalor))
@@ -2209,6 +2211,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2102]: https://github.com/neilotoole/sq/issues/2102
 [#2112]: https://github.com/neilotoole/sq/issues/2112
 [#2120]: https://github.com/neilotoole/sq/pull/2120
+[#2121]: https://github.com/neilotoole/sq/pull/2121
 [#2129]: https://github.com/neilotoole/sq/pull/2129
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
