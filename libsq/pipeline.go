@@ -3,6 +3,7 @@ package libsq
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -38,13 +39,15 @@ type pipeline struct {
 	qc *QueryContext
 
 	// rc is the Context for rendering SQL.
-	// This field is set during pipeline.prepare. It can't be set before
-	// then because the target DB to use is calculated during pipeline.prepare,
-	// based on the input query and other context.
+	// Preparing a table sets it for a column check or for rendering
+	// the final query.
 	rc *render.Context
 
-	// query is the SLQ query
-	query string
+	// session is nil when rendering without executing (SLQ2SQL).
+	session *querySession
+
+	// tableSemver caches the version of the single-source query's database.
+	tableSemver *string
 
 	// targetSQL is the ultimate SQL query to be executed against targetGrip.
 	targetSQL string
@@ -80,7 +83,7 @@ func checkHandles(qc *QueryContext, a *ast.AST) error {
 
 // newPipeline parses query, returning a pipeline prepared for
 // execution via pipeline.execute.
-func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline, error) {
+func newPipeline(ctx context.Context, qc *QueryContext, query string, session *querySession) (*pipeline, error) {
 	log := lg.FromContext(ctx)
 
 	a, err := ast.Parse(log, query)
@@ -92,14 +95,15 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 		return nil, err
 	}
 
-	qModel, err := buildQueryModel(qc, a)
+	// Rendering appends driver statements. Keep them local to this pipeline
+	// so a later query using the same context doesn't inherit them.
+	local := *qc
+	local.PreExecStmts = slices.Clip(qc.PreExecStmts)
+	local.PostExecStmts = slices.Clip(qc.PostExecStmts)
+	p := &pipeline{qc: &local, session: session}
+	qModel, err := p.buildQueryModel(ctx, a)
 	if err != nil {
 		return nil, err
-	}
-
-	p := &pipeline{
-		qc:    qc,
-		query: query,
 	}
 
 	if err = p.prepare(ctx, qModel); err != nil {
@@ -110,7 +114,7 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 }
 
 // execute executes the pipeline, writing results to recw.
-func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error) {
+func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 	log := lg.FromContext(ctx)
 	hideSQL := len(p.qc.Args) > 0
 	if hideSQL {
@@ -130,67 +134,10 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 		return errw(err)
 	}
 
-	var conn sqlz.DB
-	switch {
-	case len(p.qc.TxStmts) > 0:
-		// The TxStmts, any PreExecStmts and PostExecStmts, and the query all
-		// run in one transaction, which is rolled back when execute returns
-		// (see rollbackQueryTx). If ctx is canceled, such as when sq diff
-		// stops early, database/sql rolls the transaction back itself.
-		db, err := p.targetGrip.DB(ctx)
-		if err != nil {
-			return errw(err)
-		}
-
-		// sq doesn't make the transaction read-only, even for a read-only
-		// command such as sq diff: a query that runs outside a transaction
-		// can lock rows, as a view defined with SELECT ... FOR SHARE does,
-		// or call a function that writes, such as nextval, and a read-only
-		// transaction would reject that. The rollback undoes what a
-		// transaction can undo, including a write that the query makes, such
-		// as an audit row inserted by a function that a view calls, which
-		// outside a transaction would be kept. It doesn't undo everything: a
-		// sequence that nextval advanced stays advanced, as it would outside
-		// a transaction. A server default, such as Postgres's
-		// default_transaction_read_only, can still make the transaction
-		// read-only.
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return errw(err)
-		}
-		defer func() { rollbackQueryTx(log, tx, retErr) }()
-
-		// The caller chose the TxStmts, not the user, so an error says which
-		// statement failed, as the error of ExecSQL does.
-		for _, stmt := range slices.Concat(p.qc.TxStmts, p.qc.PreExecStmts) {
-			if _, err = tx.ExecContext(ctx, stmt); err != nil {
-				return errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", p.targetGrip.Source().Handle, stmt)
-			}
-		}
-		conn = tx
-	case len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0:
-		// If there's pre/post exec work to do, we need to
-		// obtain a connection from the pool. We are responsible
-		// for closing these resources.
-		db, err := p.targetGrip.DB(ctx)
-		if err != nil {
-			return errw(err)
-		}
-		defer lg.WarnIfCloseError(log, lgm.CloseDB, db)
-
-		var sqlConn *sql.Conn
-		if sqlConn, err = db.Conn(ctx); err != nil {
-			return errw(err)
-		}
-		conn = sqlConn
-		defer func() { closeQueryConn(log, sqlConn, retErr) }()
-
-		for _, stmt := range p.qc.PreExecStmts {
-			if _, err = conn.ExecContext(ctx, stmt); err != nil {
-				return errw(err)
-			}
-		}
+	if err := p.session.setup(ctx, p.targetGrip, p.qc, false); err != nil {
+		return err
 	}
+	conn := p.session.conn
 
 	// Pass any result-column kind hints recorded during rendering (e.g.
 	// SQLite/rqlite pinning sum() to kind.Decimal) so the driver can apply them
@@ -216,6 +163,81 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 	return nil
 }
 
+// querySession keeps setup, any column checks that depend on it and the
+// query on one connection. ExecSLQ closes it even if planning fails.
+type querySession struct {
+	conn      sqlz.DB
+	dedicated *sql.Conn
+	prepared  int
+}
+
+// setup runs the caller's statements once. If planning already needed the
+// session, execution runs only the statements added by the renderer.
+func (s *querySession) setup(ctx context.Context, grip driver.Grip, qc *QueryContext, forProbe bool) error {
+	errw := grip.SQLDriver().ErrWrapFunc()
+	stmts := qc.PreExecStmts[s.prepared:]
+	if s.conn == nil {
+		if len(qc.TxStmts) == 0 && len(stmts) == 0 && len(qc.PostExecStmts) == 0 {
+			return nil
+		}
+		if err := s.open(ctx, grip, len(qc.TxStmts) > 0, forProbe); err != nil {
+			return errw(err)
+		}
+		stmts = slices.Concat(qc.TxStmts, stmts)
+	}
+
+	for _, stmt := range stmts {
+		if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+			if len(qc.TxStmts) > 0 {
+				return errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", grip.Source().Handle, stmt)
+			}
+			return errw(err)
+		}
+	}
+	s.prepared = len(qc.PreExecStmts)
+	return nil
+}
+
+// open reserves a connection for session statements. A transaction normally
+// pins its own connection, but a MySQL temporary table survives rollback, so
+// a transaction that supplies the input for a column check needs one too.
+func (s *querySession) open(ctx context.Context, grip driver.Grip, inTx, forProbe bool) error {
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return err
+	}
+	begin := db.BeginTx
+	if !inTx || forProbe {
+		if s.dedicated, err = db.Conn(ctx); err != nil {
+			return errz.Err(err)
+		}
+		if !inTx {
+			s.conn = s.dedicated
+			return nil
+		}
+		begin = s.dedicated.BeginTx
+	}
+
+	// Use the server's default access mode. A read-only transaction could
+	// reject a view that locks rows or calls a function such as nextval.
+	// Rollback undoes transactional writes, but can't undo a sequence advance.
+	tx, err := begin(ctx, nil)
+	if err != nil {
+		return errz.Err(err)
+	}
+	s.conn = tx
+	return nil
+}
+
+func (s *querySession) close(log *slog.Logger, queryErr error) {
+	if tx, ok := s.conn.(*sql.Tx); ok {
+		rollbackQueryTx(log, tx, queryErr)
+	}
+	if s.dedicated != nil {
+		closeQueryConn(log, s.dedicated, queryErr)
+	}
+}
+
 // closeQueryConn closes conn, the connection that QuerySQL ran on, unless
 // queryErr contains a *RowsLeakedError. Then the query's rows were left open
 // on conn, and conn.Close would block forever, so conn isn't closed.
@@ -224,7 +246,11 @@ func closeQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
 		log.Warn("Not closing connection: query left rows open")
 		return
 	}
-	lg.WarnIfCloseError(log, lgm.CloseConn, conn)
+	// Setup can leave session state such as temporary tables behind.
+	// Discard just this connection. The grip owns the pool and may reuse it.
+	if err := conn.Raw(func(any) error { return sqldriver.ErrBadConn }); !errors.Is(err, sqldriver.ErrBadConn) {
+		lg.WarnIfCloseError(log, lgm.CloseConn, conn)
+	}
 }
 
 // rollbackQueryTx rolls back tx, the transaction that QuerySQL ran in, unless
@@ -403,7 +429,7 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 		Renderer: rndr,
 		Args:     p.qc.Args,
 		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: dbSemverOf(ctx, fromGrip),
+		DBSemver: p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.FromTable(p.rc, tblSel)
@@ -412,6 +438,17 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	}
 
 	return fromClause, fromGrip, nil
+}
+
+// tableDBSemver keeps the version used when checking a group key, even
+// when the lookup failed. Retrying through the pool while rendering the
+// same table or join could wait on the query's own connection.
+func (p *pipeline) tableDBSemver(ctx context.Context, grip driver.Grip) string {
+	if p.tableSemver == nil {
+		version := dbSemverOf(ctx, grip)
+		p.tableSemver = &version
+	}
+	return *p.tableSemver
 }
 
 // dbSemverOf returns grip's canonical semver, or "" if it can't be determined.
@@ -508,7 +545,7 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 		Renderer: rndr,
 		Args:     p.qc.Args,
 		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: dbSemverOf(ctx, fromGrip),
+		DBSemver: p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.Join(p.rc, jc.leftTbl, jc.joins)
