@@ -198,7 +198,7 @@ may describe features your version of `sq` lacks.
 
 ### If you installed the plugin as `sq@sq-io` {#sq-io}
 
-The marketplace name changed from `sq-io` to `sq` in plugin version 1.2.13.
+The marketplace name changed from `sq-io` to `sq` in plugin version 1.2.14.
 
 - **Claude Code** keeps the name the marketplace had when you added it. You don't need to
   reinstall. Update with `claude plugin marketplace update sq-io` followed by
