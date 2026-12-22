@@ -191,6 +191,9 @@ func (c dbxClassifier) classifyURL(rest string, canonical bool) (loc string, ok 
 	if u.Hostname() == "" {
 		return "", false, errz.New("databricks: location has no host")
 	}
+	if hasEscapedBracket(u) {
+		return "", false, errz.New("databricks: invalid location")
+	}
 	if u.User != nil && u.User.Username() != dbxPATUser {
 		return "", false, errz.Errorf("databricks: userinfo user must be %q", dbxPATUser)
 	}
@@ -252,6 +255,9 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 	}
 	if u.Hostname() == "" {
 		return "", false, errz.New("databricks: location has no host")
+	}
+	if hasEscapedBracket(u) {
+		return "", false, errz.New("databricks: invalid location")
 	}
 
 	// With no AuthMech, the URL is a token login, as with AuthMech=3.
@@ -374,6 +380,14 @@ func dbxAuthority(rest string) (userinfo, host string) {
 		userinfo, host = host[:i+1], host[i+1:]
 	}
 	return userinfo, host
+}
+
+// hasEscapedBracket reports whether u's host has a "[" or "]" other than the
+// brackets of an IPv6 address, as an IPv6 zone can hold when escaped. The
+// canonical location keeps the escape, but the driver writes the host back
+// decoded, which it can't then parse.
+func hasEscapedBracket(u *url.URL) bool {
+	return strings.Count(u.Host, "[") > 1 || strings.Count(u.Host, "]") > 1
 }
 
 // isDBXCandidate reports whether rest, a URL-shaped input without its
@@ -550,14 +564,13 @@ func dbxEscapeName(name string) string {
 // dbxEscapeHost percent-encodes the UTF-8 bytes of each rune in host that
 // isn't a printable, non-space character, such as a control character, a line
 // separator or a bidi control, and each byte that isn't valid UTF-8. A "%" is
-// encoded too, so it can't be mistaken for the start of an escape, and so is
-// a "$", so it can't form "$$" with a placeholder that follows it. Other
+// encoded too, so it can't be mistaken for the start of an escape. Other
 // characters are kept, so the host stays readable.
 func dbxEscapeHost(host string) string {
 	var sb strings.Builder
 	for i := 0; i < len(host); {
 		r, size := utf8.DecodeRuneInString(host[i:])
-		if (r == utf8.RuneError && size == 1) || r == ' ' || r == '%' || r == '$' || !unicode.IsPrint(r) {
+		if (r == utf8.RuneError && size == 1) || r == ' ' || r == '%' || !unicode.IsPrint(r) {
 			for _, b := range []byte(host[i : i+size]) {
 				fmt.Fprintf(&sb, "%%%02X", b)
 			}

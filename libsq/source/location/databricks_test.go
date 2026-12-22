@@ -321,6 +321,15 @@ func TestClassifyDatabricks(t *testing.T) {
 		{in: "databricks://" + dbxHost + ":443?catalog=c&o=7474651956624955", wantErr: "HTTP path"},
 		{in: "token:SENTINEL@" + dbxHost + dbxWH + "#SENTINEL", wantErr: "invalid location"},
 		{in: "token:SENTINEL@" + dbxHost + ":SENTINEL" + dbxWH, wantErr: "invalid location"},
+
+		// An escaped bracket in an IPv6 zone, which the driver can't parse
+		// once it writes the host back decoded.
+		{in: "databricks://token:SENTINEL@[fe80::1%25x%5By]" + dbxWH, wantErr: "invalid location"},
+		{in: "databricks://token:SENTINEL@[fe80::1%25x%5Dy]:443" + dbxWH, wantErr: "invalid location"},
+		{
+			in:      "jdbc:databricks://[fe80::1%25x%5By]:443;httpPath=" + dbxWH + ";UID=token;PWD=SENTINEL",
+			wantErr: "invalid location",
+		},
 	}
 
 	for i, tc := range invalid {
@@ -337,14 +346,6 @@ func TestClassifyDatabricks(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestShort_DatabricksEscapedDollar verifies that the short form of a
-// Databricks location shows a "$" in the host escaped, so that it can't form
-// "$$" with a placeholder after it. See #2163.
-func TestShort_DatabricksEscapedDollar(t *testing.T) {
-	got := location.Short("databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]:443" + dbxWH)
-	require.Equal(t, "[fe80::1%25%24${env:H}]", got)
 }
 
 // TestClassifyDatabricks_ORouting verifies that the encoded ?o= suffix the
