@@ -100,6 +100,15 @@ func getOptionsFromFlags(flags *pflag.FlagSet, reg *options.Registry) (options.O
 		o[secret.OptSecretsReveal.Key()] = reveal
 	}
 
+	// Report bad names as the theme commands do. Only validate --theme
+	// when the registry includes it. PrintError reads a subset of flags
+	// and must still honor -M and --error.format for a bad theme name.
+	if name, ok := o[OptTheme.Key()].(string); ok {
+		if err = themeNameError(name); err != nil {
+			return nil, err
+		}
+	}
+
 	o, err = reg.Process(o)
 	if err != nil {
 		return nil, errz.Wrap(err, "options from flags")
@@ -241,6 +250,8 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		OptVerbose,
 		OptPrintHeader,
 		OptMonochrome,
+		OptTheme,
+		OptThemeMode,
 		secret.OptSecretsReveal,
 		OptProgress,
 		OptProgressDelay,
@@ -294,7 +305,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 }
 
 // filterOptionsForSrc returns a new slice containing only those
-// opts that are applicable to src.
+// opts that are applicable to a source of driver type typ.
 func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt {
 	if len(opts) == 0 {
 		return opts
@@ -309,19 +320,25 @@ func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt
 			return true
 		}
 
-		key := opt.Key()
-		// Let's say the src has driver type "xlsx".
-		// If the opt has key "driver.csv.delim", we want to reject it.
-		// Thus, if the key has contains "driver", then it must also contain
-		// the src driver type.
-		if strings.Contains(key, "driver") && !strings.Contains(key, string(typ)) {
-			return true
-		}
-
-		return false
+		// A driver option, such as "driver.csv.delim", applies only to the
+		// driver types it's tagged with. The CSV options are tagged with
+		// both "csv" and "tsv", because the TSV driver honors them too.
+		return strings.HasPrefix(opt.Key(), "driver.") && !opt.HasTag(string(typ))
 	})
 
-	return opts
+	return lo.Map(opts, func(opt options.Opt, _ int) options.Opt {
+		return optForSrcType(typ, opt)
+	})
+}
+
+// optForSrcType returns the variant of opt that applies to a source of driver
+// type typ. That is opt itself, except for csv.OptDelim on a TSV source, which
+// is csv.OptDelimTSV: a TSV source's delimiter defaults to tab, not comma.
+func optForSrcType(typ drivertype.Type, opt options.Opt) options.Opt {
+	if typ == drivertype.TSV && opt != nil && opt.Key() == csv.OptDelim.Key() {
+		return csv.OptDelimTSV
+	}
+	return opt
 }
 
 // addOptionFlag adds a flag derived from opt to flags, returning the
@@ -329,6 +346,7 @@ func filterOptionsForSrc(typ drivertype.Type, opts ...options.Opt) []options.Opt
 func addOptionFlag(flags *pflag.FlagSet, opt options.Opt) (key string) {
 	flg := opt.Flag()
 	key = flg.Name
+	defer func() { panicOn(flags.SetAnnotation(key, annotationConfigKey, []string{opt.Key()})) }()
 
 	switch opt := opt.(type) {
 	case options.Int:

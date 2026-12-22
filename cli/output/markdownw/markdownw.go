@@ -148,18 +148,20 @@ func (w *RecordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 
 // escapeMarkdown escapes text for Markdown output, such as a table cell, the
 // table summary line, or the table comment. It HTML-escapes s, escapes the
-// pipe character, and replaces each line ending ("\r\n", "\n", or a lone
-// "\r", all of which CommonMark treats as line endings) with "<br/>" so the
-// text can't split a table row or a paragraph. It also backslash-escapes
-// the characters that start a link, an image, or a code span (see
-// mdInlineEscaper).
+// pipe character, and replaces each line ending, all of which CommonMark
+// treats as ending a line, so the text can't split a table row or a
+// paragraph: "\r\n" and "\n" become "<br/>", and a lone "\r" becomes the
+// character reference "&#13;". A lone "\r" isn't written as "<br/>", so that
+// a value with one differs from the same value with "\n" instead, as in a
+// diff of the output. It also backslash-escapes the characters that start a
+// link, an image, or a code span (see mdInlineEscaper).
 func escapeMarkdown(s string) string {
 	s = html.EscapeString(s)
 	s = mdInlineEscaper.Replace(s)
 	s = strings.ReplaceAll(s, "|", "&vert;")
 	s = strings.ReplaceAll(s, "\r\n", "<br/>")
 	s = strings.ReplaceAll(s, "\n", "<br/>")
-	s = strings.ReplaceAll(s, "\r", "<br/>")
+	s = strings.ReplaceAll(s, "\r", "&#13;")
 	return s
 }
 

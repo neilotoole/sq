@@ -226,7 +226,7 @@ func TestExpand_PortPlaceholder_DoesNotBreakUserinfoEncoding(t *testing.T) {
 // A collision would mis-classify an unrelated placeholder as residing
 // in userinfo and apply URL encoding spuriously.
 //
-// Unlike libsq/source/location/pickSentinels, userinfoPlaceholders
+// Unlike libsq/source/location/pickSentinelsFrom, userinfoPlaceholders
 // uses a fixed prefix (no salt bumping) on the principle that an 18-
 // digit fixed-position run is unlikely enough to dispense with the
 // salt machinery. This test pins that decision: a literal sentinel

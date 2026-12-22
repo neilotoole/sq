@@ -33,7 +33,8 @@ func TestCompletionFlagSet(t *testing.T) {
 			check(child)
 		}
 	}
-	check(newCommandTree(&run.Run{}))
+	root, _ := newCommandTree(&run.Run{})
+	check(root)
 }
 
 func TestCheckCompletionFlags(t *testing.T) {

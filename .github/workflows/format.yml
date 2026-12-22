@@ -1,9 +1,10 @@
-# Repo-wide formatting + JS lint gate.
+# Repo-wide formatting + JS lint check.
 #
 # dprint owns formatting for markdown, JSON, YAML, TOML, SCSS/CSS, Go (gofumpt
 # plugin), and site JS; Biome lints site JS (replacing eslint). This single
-# workflow gates all of it, including docs-only and site-only PRs that main.yml
-# skips (it ignores **.md and site/**).
+# workflow checks all of it, including on docs-only PRs, for which main.yml's
+# changes job usually skips lint and the Go tests. It isn't a required check;
+# ci-ok in main.yml is.
 name: Format
 
 on:
@@ -87,9 +88,8 @@ jobs:
 
       # Checks that release notes can be generated from the newest CHANGELOG.md
       # section (Unreleased, or the version being released): a missing [#N]
-      # link definition fails here instead of on the release tag. This
-      # workflow is the one that runs on a CHANGELOG-only PR, which main.yml
-      # skips.
+      # link definition fails here instead of on the release tag. No other
+      # PR check does this: lint checks the release notes only on a tag.
       - name: Check CHANGELOG release notes
         shell: bash
         run: |

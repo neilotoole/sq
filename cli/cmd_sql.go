@@ -315,8 +315,9 @@ func openDocumentCacheReadOnly(ctx context.Context, grip driver.Grip) (*sql.DB, 
 }
 
 // readOnlyFileURI returns a SQLite "file:" URI that opens the database file
-// at path read-only. A Windows path such as C:\sq\cache.db gets a leading
-// slash, as in file:///C:/sq/cache.db?mode=ro. Without it, the URI is
+// at path read-only. The path must be absolute, as pragma_database_list
+// reports it. A Windows path such as C:\sq\cache.db gets a leading slash, as
+// in file:///C:/sq/cache.db?mode=ro. Without it, the URI is
 // file://C:/sq/cache.db, and SQLite rejects "C:" as the URI authority.
 func readOnlyFileURI(path string) string {
 	p := filepath.ToSlash(path)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/diff"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
@@ -17,6 +18,7 @@ import (
 
 // NewDiffWriter returns a diff.RecordHunkWriter for format "text".
 func NewDiffWriter(pr *output.Printing) diff.RecordHunkWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	pr = pr.Clone()
 	pr.EnableColor(false)
 	pr.ShowHeader = false

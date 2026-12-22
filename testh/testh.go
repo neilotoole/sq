@@ -141,6 +141,9 @@ type Helper struct {
 
 	// createdTblsMu guards createdTbls.
 	createdTblsMu sync.Mutex
+
+	// readOnly is set by OptReadOnly.
+	readOnly bool
 }
 
 // New returns a new Helper. The helper's Close func will be
@@ -437,9 +440,14 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		srcPath, err := sqlite3.PathFromLocation(src)
 		require.NoError(t, err)
 
-		dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-		require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-		src.Location = sqlite3.Prefix + dstPath
+		if h.readOnly {
+			// One read-only copy per process; see OptReadOnly.
+			src.Location = sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true"
+		} else {
+			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+			src.Location = sqlite3.Prefix + dstPath
+		}
 
 		// Write the copy's location back to the Helper's own collection
 		// entry. The collection is loaded per Helper, so this stays
@@ -459,19 +467,25 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	}
 
 	if src.Type == drivertype.DuckDB {
-		// DuckDB takes a process-exclusive lock on the file. Multiple parallel
-		// tests opening the same fixture cause "file in use" errors on Windows
-		// (POSIX is more forgiving). Copy the fixture per test, mirroring the
-		// SQLite pattern above.
+		// DuckDB takes a process-exclusive lock on a file opened read-write.
+		// Multiple parallel tests opening the same fixture cause "file in use"
+		// errors on Windows (POSIX is more forgiving). Copy the fixture per
+		// test, mirroring the SQLite pattern above, or, under OptReadOnly,
+		// share one copy per process, opened read-only.
 		//
 		// Skip when there is no on-disk file (e.g. duckdb://:memory: sources
 		// registered in test.sq.yml): in-memory DBs are inherently per-
 		// connection so each test already gets its own.
 		srcPath, err := duckdb.PathFromLocation(src)
 		if err == nil {
-			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-			src.Location = duckdb.Prefix + dstPath
+			if h.readOnly {
+				// One read-only copy per process; see OptReadOnly.
+				src.Location = duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY"
+			} else {
+				dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+				require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+				src.Location = duckdb.Prefix + dstPath
+			}
 
 			// Write back to the collection entry, as in the SQLite branch
 			// above.
@@ -596,7 +610,7 @@ const envDiffDB = "SQ_TEST_DIFFDB"
 // shared container-backed test sources. Other sources, such as the per-test
 // copies of SQLite and DuckDB fixtures, are discarded after the test, so
 // tables a test leaves in them don't outlive it. Call Helper.DiffDB directly
-// to check one of those.
+// to check one of those. The copies that OptReadOnly shares are read-only.
 func (h *Helper) maybeDiffDB(src *source.Source) {
 	if !proj.BoolEnvar(envDiffDB) || !stringz.InSlice(externalHandles(), src.Handle) {
 		return

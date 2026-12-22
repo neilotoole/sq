@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"slices"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -26,6 +27,115 @@ to detect the header.`,
 	options.TagSource,
 	options.TagIngestMutate,
 )
+
+// DetectHeaderKinds detects column kinds for header comparison only.
+// Sample each column in order, since earlier values can rule out Decimal
+// and change how later numbers are parsed. UUIDs count as text and all
+// numeric kinds compare alike, even when storage requires Text (gh1486).
+// The result has one kind per column of the widest row; rows may be ragged
+// or empty. It is an error for rows itself to be empty.
+func DetectHeaderKinds(rows [][]string) ([]kind.Kind, error) {
+	if len(rows) == 0 {
+		return nil, errz.New("no records")
+	}
+
+	var detectors []*kind.Detector
+	for _, row := range rows {
+		for len(detectors) < len(row) {
+			detectors = append(detectors, kind.NewHeaderDetector())
+		}
+		for i, v := range row {
+			detectors[i].Sample(v)
+		}
+	}
+
+	kinds := make([]kind.Kind, len(detectors))
+	for i, d := range detectors {
+		k, _, err := d.Detect()
+		if err != nil {
+			return nil, err
+		}
+		kinds[i] = HeaderDetectKind(k)
+	}
+	return kinds, nil
+}
+
+// DetectHeaderRow reports whether the first of the sample rows is a header
+// row. It is, if in some column the first row's value is a different kind
+// from the values below it, and doesn't fit them: including it changes the
+// kind of the column. These columns give no evidence either way: one whose
+// first cell is blank, one that is blank below the first row, and one that
+// is text (or UUID) below the first row, as any value fits text. A missing
+// cell in a ragged row counts as blank. The CSV and XLSX drivers use this
+// rule.
+//
+// So a text value over numbers marks a header, while a number over text
+// doesn't, as the number fits a text column. Nor does a date in a layout
+// that differs from the dates below it, as it is still a date. A real header
+// whose values fit the columns below, such as the name "no" (a bool) over
+// text, isn't detected; the user can set OptIngestHeader.
+func DetectHeaderRow(rows [][]string) (bool, error) {
+	if len(rows) < 2 || len(rows[0]) == 0 {
+		return false, nil
+	}
+
+	first, err := DetectHeaderKinds(rows[:1])
+	if err != nil {
+		return false, err
+	}
+	all, err := DetectHeaderKinds(rows)
+	if err != nil {
+		return false, err
+	}
+	below, err := DetectHeaderKinds(rows[1:])
+	if err != nil {
+		return false, err
+	}
+
+	for c := range all {
+		if c >= len(first) || c >= len(below) || below[c] == kind.Text ||
+			rows[0][c] == "" || !hasValueBelow(rows, c) {
+			// A text column below fits any first value, and a blank column
+			// gives no evidence.
+			continue
+		}
+		if first[c] != below[c] && all[c] != below[c] {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
+
+// hasValueBelow reports whether any row after the first has a non-blank
+// value in column c.
+func hasValueBelow(rows [][]string, c int) bool {
+	for _, row := range rows[1:] {
+		if c < len(row) && row[c] != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// HeaderDetectKind returns the kind that header row detection compares in
+// place of k. Some kinds differ without the first row being a header:
+// kind.UUID counts as kind.Text, and kind.Int and kind.Decimal count as
+// kind.Float. Otherwise a headerless first row with free text where the
+// rows below have UUIDs, or a decimal where the rows below have whole
+// numbers, would look like a header and be lost. Every other kind is
+// returned as is. The result is for comparison only; it is not a column's
+// ingest kind.
+func HeaderDetectKind(k kind.Kind) kind.Kind {
+	switch k { //nolint:exhaustive
+	case kind.UUID:
+		return kind.Text
+	case kind.Int, kind.Decimal:
+		return kind.Float
+	default:
+		return k
+	}
+}
 
 // OptIngestCache specifies whether ingested data is cached or not.
 var OptIngestCache = options.NewBool(
@@ -133,82 +243,41 @@ func MungeIngestColNames(ctx context.Context, ogColNames []string) (colNames []s
 	return doMungeColNames(tpl, ogColNames)
 }
 
-// WidenIngestColKinds alters the kind of each column of table tbl in db that
-// w reports as widened, after the ingest into tbl has finished. The elements
-// of colNames are tbl's column names, in the order of the values that were
-// passed to w.
-//
-// An ingester detects column kinds from a sample of the data, creates the
-// table, and then inserts every row. A value after the sample can then be
-// inserted into a column that it doesn't fit, such as 1.5 into an int column.
-// The ingest cache DB (SQLite) stores such a value, as it accepts any value in
-// any column, but reading it back as the column's kind fails. Altering the
-// column to the kind that fits every value fixes that.
-//
-// The input is read once, as a stream, so the values inserted before the
-// column widened keep any conversion to the sampled kind: "0001" inserted
-// into an int column is stored as 1, and becomes "1" in a text column.
-func WidenIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string, colNames []string,
-	w *kind.Widener,
+// IngestColChange describes a column whose kind changes during ingest.
+type IngestColChange struct {
+	Name string
+	From kind.Kind
+	To   kind.Kind
+}
+
+// AlterIngestColKinds applies all changes for a row before inserting it.
+// When a sample contained only blanks, the column was created as Text.
+// Apply the same blank handling as DefaultInsertMungeFunc. A native UUID
+// column needs NULL, while a UUID stored as text can keep an empty string.
+func AlterIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string,
+	changes []IngestColChange, keepEmpty bool,
 ) error {
-	cols, kinds, err := w.Widened()
-	if err != nil || len(cols) == 0 {
-		return err
-	}
-
-	names := make([]string, len(cols))
-	from := make([]kind.Kind, len(cols))
-	for i, col := range cols {
-		if col >= len(colNames) {
-			return errz.Errorf("ingest: widen column kinds: no name for column %d of table {%s}", col, tbl)
+	dialect := drvr.Dialect()
+	enquote := dialect.Enquote
+	names := make([]string, len(changes))
+	kinds := make([]kind.Kind, len(changes))
+	for i, c := range changes {
+		names[i], kinds[i] = c.Name, c.To
+		if c.From != kind.Text || c.To == kind.Text || (keepEmpty && slices.Contains(dialect.TextKinds, c.To)) {
+			continue
 		}
-		names[i] = colNames[col]
-		from[i] = w.Kind(col)
+
+		col := enquote(c.Name)
+		q := "UPDATE " + enquote(tbl) + " SET " + col + " = NULL WHERE " + col + " = ''"
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			return errz.Wrapf(err, "ingest: set blank values of column {%s.%s} to null", tbl, c.Name)
+		}
 	}
 
-	if err = AlterIngestColKinds(ctx, drvr, db, tbl, names, from, kinds); err != nil {
+	if err := drvr.AlterTableColumnKinds(ctx, db, tbl, names, kinds); err != nil {
 		return err
 	}
-
 	lg.FromContext(ctx).Debug("Widened column kinds to fit values after the ingest sample",
 		lga.Table, tbl, lga.Col, names, lga.Kind, kinds)
 	return nil
-}
-
-// AlterIngestColKinds alters the kind of each column of table tbl in db named
-// in colNames, from the kind at the same index of from, to the kind at the
-// same index of to, after values have been ingested into tbl.
-//
-// A blank string in a column that changes from Text to Int, Float or Decimal
-// is first set to NULL. An ingester inserts a blank value into a column of
-// such a kind as NULL, so the column holds what it would have held had it been
-// of that kind from the start. Otherwise, reading the blank back as a number
-// would fail.
-func AlterIngestColKinds(ctx context.Context, drvr SQLDriver, db sqlz.DB, tbl string,
-	colNames []string, from, to []kind.Kind,
-) error {
-	if len(from) != len(colNames) || len(to) != len(colNames) {
-		return errz.Errorf("ingest: alter column kinds of table {%s}: mismatched count of columns and kinds", tbl)
-	}
-
-	enquote := drvr.Dialect().Enquote
-	for i, colName := range colNames {
-		if from[i] != kind.Text {
-			continue
-		}
-
-		switch to[i] { //nolint:exhaustive
-		case kind.Int, kind.Float, kind.Decimal:
-		default:
-			continue
-		}
-
-		col := enquote(colName)
-		q := "UPDATE " + enquote(tbl) + " SET " + col + " = NULL WHERE " + col + " = ''"
-		if _, err := db.ExecContext(ctx, q); err != nil {
-			return errz.Wrapf(err, "ingest: set blank values of column {%s.%s} to null", tbl, colName)
-		}
-	}
-
-	return drvr.AlterTableColumnKinds(ctx, db, tbl, colNames, to)
 }

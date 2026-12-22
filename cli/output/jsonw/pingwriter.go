@@ -7,6 +7,7 @@ import (
 	"github.com/neilotoole/jsoncolor"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source"
 )
@@ -15,6 +16,7 @@ var _ output.PingWriter = (*pingWriter)(nil)
 
 // NewPingWriter returns JSON impl of output.PingWriter.
 func NewPingWriter(out io.Writer, pr *output.Printing) output.PingWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &pingWriter{out: out, pr: pr, pal: newJSONColorPalette(pr)}
 }
 

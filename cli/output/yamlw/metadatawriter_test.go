@@ -111,7 +111,7 @@ func TestMetadataWriter_DBProperties_MalformedUTF8(t *testing.T) {
 			require.Equal(t, want, got, "YAML: %q", data)
 		}
 	}
-	require.Regexp(t, `\x1b\[[0-9;]+mordinary\x1b\[0m:`, colored.String())
+	require.Regexp(t, `\x1b\[[0-9;]+mordinary\x1b\[[0-9;]*m:`, colored.String())
 }
 
 func TestMetadataWriter_DBProperties_NormalizedKeyCollision(t *testing.T) {
@@ -162,7 +162,7 @@ func TestMetadataWriter_DBProperties_Decimal(t *testing.T) {
 			require.NoError(t, ioz.UnmarshallYAML(plain, &got))
 			require.Equal(t, want, got["amount"])
 			if mode.color {
-				require.Regexp(t, `\x1b\[[0-9;]+mamount\x1b\[0m:`, buf.String())
+				require.Regexp(t, `\x1b\[[0-9;]+mamount\x1b\[[0-9;]*m:`, buf.String())
 				require.Contains(t, buf.String(), pr.String.Sprint(` "`+want+`"`))
 			} else {
 				require.Equal(t, plain, buf.Bytes())
@@ -180,7 +180,7 @@ func TestMetadataWriter_DBProperties_BlockScalar(t *testing.T) {
 	require.NoError(t, w.DBProperties(map[string]any{"details": details}))
 	plain := colorz.Strip(buf.Bytes())
 	require.Equal(t, "details: |\n  first line\n  second line\n", string(plain))
-	require.Regexp(t, `\x1b\[[0-9;]+mdetails\x1b\[0m:`, buf.String())
+	require.Regexp(t, `\x1b\[[0-9;]+mdetails\x1b\[[0-9;]*m:`, buf.String())
 	var got map[string]string
 	require.NoError(t, ioz.UnmarshallYAML(plain, &got))
 	require.Equal(t, details, got["details"])
@@ -229,7 +229,7 @@ func TestMetadataWriter_DBProperties_ScalarFidelity(t *testing.T) {
 							require.Equal(t, props, got, "YAML: %q", plain)
 						}
 						if mode.color {
-							require.Regexp(t, `\x1b\[[0-9;]+mordinary\x1b\[0m:`, buf.String())
+							require.Regexp(t, `\x1b\[[0-9;]+mordinary\x1b\[[0-9;]*m:`, buf.String())
 						}
 					})
 				}

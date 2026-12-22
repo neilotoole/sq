@@ -1,5 +1,7 @@
 Usage:
   sq config set driver.csv.delim comma
 
-Delimiter to use for CSV files. Default is "comma".
-Possible values are: comma, space, pipe, tab, colon, semi, period.
+Delimiter to use for CSV and TSV files. Default is "comma" for CSV and
+"tab" for TSV. The value is one of comma, space, pipe, tab, colon, semi or
+period, or a single ASCII character such as "|", other than a double quote,
+CR or LF.

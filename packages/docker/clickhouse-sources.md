@@ -11,12 +11,12 @@ under the GNU Lesser General Public License:
 | MariaDB Connector/C | `mariadb-connector-c/COPYING.LIB`                    |
 
 The corresponding source and build instructions for the amd64 and arm64 binaries
-are published alongside each full image. For example, for image tag `v0.57.0-full`,
+are published alongside each full image. For example, for image tag `v0.58.0-full`,
 download the companion artifact from the same registry as the image:
 
 ```shell
-regctl artifact get ghcr.io/neilotoole/sq:v0.57.0-full-source > clickhouse-source.tar.gz
-# Or use docker.io/neilotoole/sq:v0.57.0-full-source
+regctl artifact get ghcr.io/neilotoole/sq:v0.58.0-full-source > clickhouse-source.tar.gz
+# Or use docker.io/neilotoole/sq:v0.58.0-full-source
 ```
 
 The archive includes ClickHouse, its pinned submodules, the library license

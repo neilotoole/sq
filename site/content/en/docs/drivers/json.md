@@ -45,11 +45,22 @@ The JSON (`json`) driver expects an array of JSON objects. For example:
 
 ### JSON Array
 
-The JSON Array (`jsona`) driver expects newline-delimited lines of JSON array data. For example:
+The JSON Array (`jsona`) driver expects one JSON array per line. Each array must have the same
+number of elements.
 
 ```json lines
 [1, "PENELOPE", "GUINESS", "2020-06-11T02:50:54Z"]
 [2, "NICK", "WAHLBERG", "2020-06-11T02:50:54Z"]
+```
+
+Each position maps to a column named `a`, `b`, `c` and so on. A nested array or object stays in
+one column as compact JSON text.
+
+```shell
+$ printf '%s\n' '[1, [10, 20], {"city": "Galway"}]' '[2, [30], {"city": "Cork"}]' | sq .data
+a  b        c
+1  [10,20]  {"city":"Galway"}
+2  [30]     {"city":"Cork"}
 ```
 
 ### JSON Lines
@@ -89,8 +100,9 @@ You can also pass an absolute filepath (and, in fact, any relative path is expan
 an absolute path when saved to `sq`'s config).
 
 When adding a JSON source, `sq` will usually figure out if a file is `json`, `jsona`, or `jsonl`.
-However, if necessary, you can explicitly specify the JSON variant when adding the source.
-For example:
+If the file contains a single array of objects, `sq` selects `json` and treats each object as a
+row. Use `--driver jsona` to read a single line of objects as one row with an object in each
+column. You can specify any of the three variants explicitly.
 
 ```shell
 $ sq add --driver json ./actor.json
@@ -100,8 +112,8 @@ $ sq add --driver jsonl ./actor.jsonl
 
 ## Nested data
 
-When `sq` encounters nested JSON, it flattens the nested data, using underscores to
-build the flattened field names. For example, given this data:
+When the `json` or `jsonl` driver encounters nested JSON, it flattens the nested data, using
+underscores to build the flattened field names. For example, given this data:
 
 ```json
 [
@@ -132,6 +144,9 @@ actor_id  first_name  last_name  last_update           address_city  address_cou
 1         PENELOPE    GUINESS    2020-06-11T02:50:54Z  Galway        Ireland
 2         NICK        WAHLBERG   2020-06-11T02:50:54Z  NULL          NULL
 ```
+
+The [JSON Array](#json-array) driver keeps each nested object or array in one column as compact
+JSON text.
 
 {{< alert icon="⚠️" >}}
 The JSON driver implementations have not been extensively battle-tested
