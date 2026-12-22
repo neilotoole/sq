@@ -232,7 +232,7 @@ Preserve that tag and its ancestry. Before the next release, integrate the branc
 After integration, run [Site Publish (dispatch)](../site/README.md#publishing-json-schemas)
 from the `v0.57.0` tag once to populate `dev/` from `origin/master`. This keeps the
 published documentation at `v0.57.0`. Check the catalog and schemas under `rev1/`,
-`v0.57.0/`, `latest/` and `dev/`. Wait for `v0.58.0` before deploying from `master`.
+`v0.57.0/`, `latest/` and `dev/`. Wait for `v0.58.1` before deploying from `master`.
 Its installer redirect requires an `install.sh` release asset that `v0.57.0` lacks.
 
 ### Recovering from a failed schema release

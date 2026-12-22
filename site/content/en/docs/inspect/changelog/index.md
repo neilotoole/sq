@@ -3,7 +3,7 @@ title: Inspect output changelog
 linkTitle: Output changelog
 description: Changes to sq inspect output by release, with examples and migration advice for scripts.
 weight: 1043
-preview_revision: rev2
+preview_revision: rev3
 toc: true
 url: /docs/inspect/changelog
 ---
@@ -14,11 +14,11 @@ to. Each entry shows how values changed and how to adjust your filters. The
 
 <div class="inspect-changelog">
 
-## v0.58.0 {#v0-58-0}
+## v0.58.1 {#v0-58-1}
 
 Upgrading from `v0.57.0`
 · [Previous JSON Schemas (rev1)](https://sq.io/jsonschema/rev1/schemacatalog.json)
-· [Current JSON Schemas (rev2)](https://sq.io/jsonschema/rev2/schemacatalog.json)
+· [Current JSON Schemas (rev3)](https://sq.io/jsonschema/rev3/schemacatalog.json)
 
 ### Check these first
 
@@ -37,7 +37,7 @@ These changes are the most likely to affect your scripts.
 - **SQL defaults.** `default_value` is SQL text, so on MySQL `G` becomes `'G'`. See
   [SQL defaults and generated columns](#sql-defaults-and-generated-columns).
 
-The [JSON Schema comparison](#v0-58-0-schemas) lists changes to the JSON structure.
+The [JSON Schema comparison](#v0-58-1-schemas) lists changes to the JSON structure.
 A string's value can change even when its JSON Schema stays the same.
 
 The examples below show selected fields from the same tables in both versions. For
@@ -60,7 +60,7 @@ A script that looks for `DECIMAL(10,2)` in `base_type` now misses that column.
 }
 ```
 
-**After** (`v0.58.0`)
+**After** (`v0.58.1`)
 
 ```json
 {
@@ -167,7 +167,7 @@ and beside `time_zone`, even when it's zero.
 The optional [`time_zone`](/docs/inspect/table#time-zone) object describes the native
 declaration. When present, it has exactly one key.
 
-| Declaration                                  | `type_params.time_zone` in `v0.58.0` |
+| Declaration                                  | `type_params.time_zone` in `v0.58.1` |
 | -------------------------------------------- | ------------------------------------ |
 | Postgres, DuckDB or Oracle `WITH TIME ZONE`  | `{"clause":"with_time_zone"}`        |
 | Oracle `WITH LOCAL TIME ZONE`                | `{"clause":"with_local_time_zone"}`  |
@@ -254,7 +254,7 @@ used to inspect `@sales.data`. It now inspects the columns in `actor.csv`.
 cat actor.csv | sq inspect .data --json
 ```
 
-Starting in `v0.58.0`, use `@stdin.data` to name the piped table explicitly and
+Starting in `v0.58.1`, use `@stdin.data` to name the piped table explicitly and
 `--ingest.driver` to override format detection. To keep inspecting the configured source,
 name it explicitly, as in `sq inspect @sales.data`. This leaves the pipe unread.
 
@@ -282,10 +282,10 @@ name it explicitly, as in `sq inspect @sales.data`. This leaves the pipe unread.
   `UNIQUE CONSTRAINTS` became `UNIQUE`. If your script splits text columns, switch to
   [JSON output](/docs/cmd/inspect#json-output) so spacing and headings don't affect it.
 
-### JSON Schema comparison {#v0-58-0-schemas}
+### JSON Schema comparison {#v0-58-1-schemas}
 
 The **Before** and **After** links open the JSON Schema for that output in each revision.
 
-{{< readfile file="v0.58.0.diff.md" required="true" >}}
+{{< readfile file="v0.58.1.diff.md" required="true" >}}
 
 </div>

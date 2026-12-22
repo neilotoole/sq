@@ -1026,7 +1026,7 @@ range filters just the rows in that range. Other segments can share a SQL `SELEC
 and follow SQL clause order. See [limitations](#limitations).
 
 {{< alert icon="👉" >}}
-This changed in `v0.58.0`, so an existing query can return a different result. In earlier versions,
+This changed in `v0.58.1`, so an existing query can return a different result. In earlier versions,
 `.actor | .first_name | unique | count` returned 200, the number of actors. It now returns 128,
 the number of distinct first names.
 {{< /alert >}}

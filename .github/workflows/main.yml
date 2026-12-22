@@ -161,6 +161,19 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' && matrix.shard == 1 }}
         run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
 
+      # The publish job runs these scripts from .goreleaser.yml, after every
+      # test has passed. Run them here too, so that a broken script fails a PR
+      # and not a release: v0.58.0 failed to publish this way.
+      - name: Check release hook scripts
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.shard == 1 }}
+        shell: bash
+        run: |
+          ./.generate-completions.sh
+          ./.manpages.sh
+          for f in completions/sq.{bash,zsh,fish,powershell} manpages/sq.1.gz; do
+            [ -s "$f" ] || { echo "::error::$f is missing or empty"; exit 1; }
+          done
+
   test-race:
     # The Go suite under the race detector (#1512). Data races (#1510, #1514)
     # otherwise go unreported: a racy test usually passes. Linux only, as a

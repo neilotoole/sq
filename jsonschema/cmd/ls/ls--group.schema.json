@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev2/cmd/ls/ls--group.schema.json",
+  "$id": "https://sq.io/jsonschema/rev3/cmd/ls/ls--group.schema.json",
   "title": "sq ls --group --json",
   "description": "The selected group, its sources and its subgroups. With no group argument, sq starts at the root.",
   "examples": [

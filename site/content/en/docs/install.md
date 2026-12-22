@@ -168,7 +168,7 @@ image is published to Docker Hub as
 and carry SLSA build provenance and an SPDX SBOM for each architecture. The
 default image includes `sq`, `jq`, `yq`, and `sqlite3`. Use the `:full` tag
 for the variant with Vim and database clients such as `psql`, which were part of the
-default image before `v0.58.0`. For a pinned release, append `-full` to its version tag.
+default image before `v0.58.1`. For a pinned release, append `-full` to its version tag.
 
 ### Local
 
