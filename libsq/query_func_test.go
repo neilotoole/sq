@@ -8,6 +8,8 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -91,17 +93,53 @@ func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 	require.EqualValues(t, 1, sink.Recs[0][0])
 }
 
+func TestQueryFuncClassCachedSQL(t *testing.T) {
+	th := testh.New(t, testh.OptReadOnly())
+	coll := th.NewCollection(sakila.Duck)
+	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+	_, err := libsq.SLQ2SQL(th.Context, qc, sakila.Duck+".actor | count")
+	require.NoError(t, err)
+
+	// Replacing the source leaves the DuckDB grip cached under its handle.
+	// DuckDB aggregates max(x, n), while SQLite compares two scalars.
+	replacement := th.Source(sakila.SL3).Clone()
+	replacement.Handle = sakila.Duck
+	require.NoError(t, coll.Remove(sakila.Duck))
+	require.NoError(t, coll.Add(replacement))
+	q := sakila.Duck + `.actor | order_by(.actor_id) | .[0:3] | _array_to_string(_max(.actor_id, 2), ","):ids`
+	sink, err := th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.Equal(t, "3,2", sink.Recs[0][0])
+}
+
 func TestQueryFuncClassCachedDocument(t *testing.T) {
 	th := testh.New(t)
-	coll := th.NewCollection(sakila.CSVActor, sakila.Duck)
-	qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+	coll := th.NewCollection(sakila.CSVActor)
+	require.NoError(t, coll.Add(&source.Source{Handle: "@work", Type: drivertype.DuckDB, Location: "duckdb://:memory:"}))
+	scratch := func(ctx context.Context, name string) (*source.Source, func() error, error) {
+		if src := coll.Scratch(); src != nil {
+			return src.Clone(), nil, nil
+		}
+		return sqlite3.NewScratchSource(ctx, name)
+	}
+	reg := driver.NewRegistry(th.Log())
+	reg.AddProvider(drivertype.SQLite, th.Registry().ProviderFor(drivertype.SQLite))
+	reg.AddProvider(drivertype.DuckDB, th.Registry().ProviderFor(drivertype.DuckDB))
+	grips := driver.NewGrips(reg, th.Files(), nil, scratch)
+	t.Cleanup(func() { require.NoError(t, grips.Close()) })
+	reg.AddProvider(drivertype.CSV, &csv.Provider{Log: th.Log(), Ingester: grips, Files: th.Files()})
+	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 
 	// Ingest into SQLite, then change the configured scratch source.
 	// The cached CSV still runs on SQLite, where total is an aggregate.
 	_, err := th.QuerySLQWithContext(sakila.CSVActor+".data | count", qc)
 	require.NoError(t, err)
-	_, err = coll.SetScratch(sakila.Duck)
+	_, err = coll.SetScratch("@work")
 	require.NoError(t, err)
+	fresh, err := grips.OpenEphemeral(th.Context)
+	require.NoError(t, err)
+	require.Equal(t, drivertype.DuckDB, fresh.SQLDriver().Dialect().Type)
 	q := sakila.CSVActor + ".data | order_by(.actor_id) | .[0:2] | _total(.actor_id)"
 	sink, err := th.QuerySLQWithContext(q, qc)
 	require.NoError(t, err)

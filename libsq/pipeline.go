@@ -173,16 +173,8 @@ func (p *pipeline) queryDriver(ctx context.Context, a *ast.AST) (driver.SQLDrive
 	if err != nil {
 		return nil, err
 	}
-	drvr, err := p.qc.Grips.DriverFor(src.Type)
-	if err != nil {
-		return nil, err
-	}
-	if sqlDriver, ok := drvr.(driver.SQLDriver); ok {
-		return sqlDriver, nil
-	}
-
-	// A cached document can still use a previous scratch database.
-	// Preparation reuses this grip, including its backing driver.
+	// Preparation uses the same cached grip. Its driver can outlive a
+	// change to the source behind a handle or to a document's scratch DB.
 	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
 	if err != nil {
 		return nil, err
