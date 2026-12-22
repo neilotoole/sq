@@ -112,8 +112,8 @@ $ sq add --driver jsonl ./actor.jsonl
 
 ## Nested data
 
-The `json` and `jsonl` drivers flatten nested objects, using underscores to build the flattened
-field names. For example, given this data:
+When the `json` or `jsonl` driver encounters nested JSON, it flattens the nested data, using
+underscores to build the flattened field names. For example, given this data:
 
 ```json
 [
@@ -144,6 +144,9 @@ actor_id  first_name  last_name  last_update           address_city  address_cou
 1         PENELOPE    GUINESS    2020-06-11T02:50:54Z  Galway        Ireland
 2         NICK        WAHLBERG   2020-06-11T02:50:54Z  NULL          NULL
 ```
+
+The [JSON Array](#json-array) driver keeps each nested object or array in one column as compact
+JSON text.
 
 {{< alert icon="⚠️" >}}
 The JSON driver implementations have not been extensively battle-tested

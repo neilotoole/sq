@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -95,16 +96,18 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 	// Swap each placeholder for a digit-only sentinel, which is valid in
 	// every URL position, and swap them back afterwards. If that fails,
 	// which is astronomically unlikely, the placeholders stay as they are,
-	// and an input with one is likely to be invalid.
-	s, sentinels, placeholders := input, []string(nil), []string(nil)
+	// and an input with one is likely to be invalid. In a JDBC URL, a "%"
+	// is literal, not the start of an escape.
+	sw := sentinelSwap{swapped: input}
 	if refsErr == nil && len(refs) > 0 {
-		if swapped, picked, phs, swapOK := swapSentinels(input, refs); swapOK {
-			s, sentinels, placeholders = swapped, picked, phs
+		jdbc := hasPrefixFold(input, "jdbc:databricks://") || hasPrefixFold(input, "jdbc:spark://")
+		if got, swapOK := swapSentinels(input, !jdbc); swapOK {
+			sw = got
 		}
 	}
 
-	c := dbxClassifier{sentinels: sentinels}
-	loc, ok, err = c.classify(s)
+	c := dbxClassifier{sentinels: sw.sentinels, pure: sw.pure}
+	loc, ok, err = c.classify(sw.swapped)
 	switch {
 	case err != nil:
 		return "", false, err
@@ -114,8 +117,8 @@ func ClassifyDatabricks(input string, strict bool) (loc string, ok bool, err err
 		return "", false, nil
 	}
 
-	for i := range sentinels {
-		loc = strings.Replace(loc, sentinels[i], placeholders[i], 1)
+	if loc, ok = sw.restore(loc); !ok {
+		return "", false, errz.New("databricks: invalid location")
 	}
 	return loc, true, nil
 }
@@ -143,6 +146,10 @@ func DatabricksWithTokenUser(loc string) string {
 type dbxClassifier struct {
 	// sentinels are the placeholder sentinels in the input, or nil.
 	sentinels []string
+
+	// pure are the sentinels that stand for a placeholder alone, and not
+	// also a partial percent-escape before it. See sentinelSwap.
+	pure []string
 }
 
 // classify implements ClassifyDatabricks, without the placeholder handling.
@@ -190,7 +197,7 @@ func (c dbxClassifier) classifyURL(rest string, canonical bool) (loc string, ok 
 		return "", false, errz.New("databricks: location path isn't a Databricks HTTP path")
 	}
 
-	query, wsid, err := extractDBXWorkspaceID(u.RawQuery)
+	query, wsid, err := c.extractDBXWorkspaceID(u.RawQuery)
 	if err != nil {
 		return "", false, err
 	}
@@ -266,7 +273,7 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 	if !dbxHTTPPathRe.MatchString(path) {
 		return "", false, errz.New("databricks: location path isn't a Databricks HTTP path")
 	}
-	pathQuery, wsid, err := extractDBXWorkspaceID(pathQuery)
+	pathQuery, wsid, err := c.extractDBXWorkspaceID(pathQuery)
 	if err != nil {
 		return "", false, err
 	}
@@ -321,6 +328,17 @@ func (c dbxClassifier) hasSentinel(s string) bool {
 	return false
 }
 
+// hasPartialEscape reports whether s contains a sentinel that stands for a
+// partial percent-escape as well as a placeholder.
+func (c dbxClassifier) hasPartialEscape(s string) bool {
+	for _, sentinel := range c.sentinels {
+		if !slices.Contains(c.pure, sentinel) && strings.Contains(s, sentinel) {
+			return true
+		}
+	}
+	return false
+}
+
 // isDBXCandidate reports whether rest, a URL-shaped input without its
 // scheme, is shaped like a Databricks location: it has "token" userinfo, or
 // a host-like authority plus a Databricks HTTP path. It only inspects the
@@ -355,8 +373,9 @@ func isDBXCandidate(rest string) bool {
 // extractDBXWorkspaceID removes the "o" routing key from rawQuery, and
 // returns the remaining query and the key's value, the workspace ID, which
 // is empty if there is no "o" key. The other parameters are kept as they
-// are, in order.
-func extractDBXWorkspaceID(rawQuery string) (query, wsid string, err error) {
+// are, in order. A workspace ID holding a sentinel that stands for a partial
+// percent-escape is invalid, since the escape's value isn't known.
+func (c dbxClassifier) extractDBXWorkspaceID(rawQuery string) (query, wsid string, err error) {
 	if rawQuery == "" {
 		return "", "", nil
 	}
@@ -373,7 +392,8 @@ func extractDBXWorkspaceID(rawQuery string) (query, wsid string, err error) {
 			return "", "", errz.New("databricks: workspace ID is duplicated")
 		}
 		found = true
-		if wsid, err = url.QueryUnescape(v); err != nil || !dbxWorkspaceIDRe.MatchString(wsid) {
+		if wsid, err = url.QueryUnescape(v); err != nil || !dbxWorkspaceIDRe.MatchString(wsid) ||
+			c.hasPartialEscape(wsid) {
 			return "", "", errz.New("databricks: invalid workspace ID")
 		}
 	}
