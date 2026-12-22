@@ -625,8 +625,8 @@ github.com/neilotoole/jsoncolor v0.11.0 h1:6qmO4IeERHgxDD/1pqgIA5OAgWiun8unjmG8j
 github.com/neilotoole/jsoncolor v0.11.0/go.mod h1:peRqxskM/UU2bVd4foTg5GwB1n1QwaSFtO0iiSoGGhM=
 github.com/neilotoole/oncecache v0.1.0 h1:EHCNw1yg08rV1QBj9+E1B6fsVRU/ON7KTcjJ6ZX11nQ=
 github.com/neilotoole/oncecache v0.1.0/go.mod h1:59Vy10UFEIp/Zsd395DIJm4dIZrOb1zGAufZoF8oY8M=
-github.com/neilotoole/shelleditor v0.5.0 h1:WTkEOzncZyDLuTSW156dzQ32dRn/p+mLFSjk8tbivgo=
-github.com/neilotoole/shelleditor v0.5.0/go.mod h1:9SwvEMNhjC/pvugHafLepZKutxFdjOtLwwCUdUoMO5Q=
+github.com/neilotoole/shelleditor v0.6.0 h1:twBeBgy8iaFvhacRie/GN21ip9cbEA3kWowXJGL3VZU=
+github.com/neilotoole/shelleditor v0.6.0/go.mod h1:9SwvEMNhjC/pvugHafLepZKutxFdjOtLwwCUdUoMO5Q=
 github.com/neilotoole/slogt v1.1.0 h1:c7qE92sq+V0yvCuaxph+RQ2jOKL61c4hqS1Bv9W7FZE=
 github.com/neilotoole/slogt v1.1.0/go.mod h1:RCrGXkPc/hYybNulqQrMHRtvlQ7F6NktNVLuLwk6V+w=
 github.com/neilotoole/slogt/v2 v2.0.0 h1:Kz8VWdkjXZnkVvN1hsGYI1ervWhlcDcIcVizUJbLbH8=

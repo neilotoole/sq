@@ -9,6 +9,8 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"github.com/neilotoole/shelleditor"
+
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -57,7 +59,7 @@ func main() {
 			// While sq runs the user's editor, the editor has the terminal,
 			// and Ctrl-C is the editor's: it gets the interrupt too, and
 			// decides what to do, as with git. SIGTERM still stops sq.
-			if sig == os.Interrupt && cli.EditorRunning() {
+			if sig == os.Interrupt && shelleditor.Running() {
 				continue
 			}
 			break

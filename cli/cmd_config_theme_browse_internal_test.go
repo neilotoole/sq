@@ -587,19 +587,6 @@ func TestNoUserThemes_noCreate(t *testing.T) {
 	require.Contains(t, body, "For example, personal.yml:")
 }
 
-// TestEditorRunning checks that EditorRunning is true only while an
-// editor runs, for main's interrupt handler.
-func TestEditorRunning(t *testing.T) {
-	require.False(t, EditorRunning())
-	var during bool
-	require.NoError(t, runEditor(func() error {
-		during = EditorRunning()
-		return nil
-	}))
-	require.True(t, during)
-	require.False(t, EditorRunning())
-}
-
 // TestThemeEditor checks the editor for the browser's e key: none if
 // neither $SQ_EDITOR nor $EDITOR is set, $SQ_EDITOR before $EDITOR, and the
 // editor's failure reported. An editor given as a shell command gets the

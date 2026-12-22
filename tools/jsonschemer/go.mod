@@ -117,7 +117,7 @@ require (
 	github.com/neilotoole/fifomu v0.2.0 // indirect
 	github.com/neilotoole/jsoncolor v0.11.0 // indirect
 	github.com/neilotoole/oncecache v0.1.0 // indirect
-	github.com/neilotoole/shelleditor v0.5.0 // indirect
+	github.com/neilotoole/shelleditor v0.6.0 // indirect
 	github.com/neilotoole/streamcache v0.4.0 // indirect
 	github.com/neilotoole/tailbuf v0.1.1 // indirect
 	github.com/otiai10/copy v1.14.1 // indirect

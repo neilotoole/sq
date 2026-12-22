@@ -265,7 +265,7 @@ func themeEditor() func(path string) error {
 	}
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
 	return func(path string) error {
-		return errz.Err(runEditor(func() error { return ed.Launch(path) }))
+		return errz.Err(ed.Launch(path))
 	}
 }
 
