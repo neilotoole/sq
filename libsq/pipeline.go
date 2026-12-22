@@ -28,6 +28,13 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
+var errNeedsMetadata = errors.New("query model requires database metadata")
+
+const (
+	msgNoQuerySource    = "query does not specify source, and no active source"
+	msgJoinWithoutTable = "invalid query: join doesn't have a preceding table selector"
+)
+
 // pipeline is used to execute a SLQ query,
 // and write the resulting records to a RecordWriter.
 type pipeline struct {
@@ -65,6 +72,9 @@ type pipeline struct {
 	// with "database is locked" (gh975), while its source reads still overlap
 	// (#995).
 	tasksSingleWriter bool
+
+	// checkOnly stops model validation at the first live metadata lookup.
+	checkOnly bool
 }
 
 // checkHandles returns an error if a source handle in a isn't in
@@ -101,6 +111,10 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string, session *q
 	local.PreExecStmts = slices.Clip(qc.PreExecStmts)
 	local.PostExecStmts = slices.Clip(qc.PostExecStmts)
 	p := &pipeline{qc: &local, session: session}
+	if err = p.classifyFunctions(ctx, a); err != nil {
+		return nil, err
+	}
+
 	qModel, err := p.buildQueryModel(ctx, a)
 	if err != nil {
 		return nil, err
@@ -111,6 +125,113 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string, session *q
 	}
 
 	return p, nil
+}
+
+// classifyFunctions binds proprietary calls before planQuery decides which
+// segments can share a SELECT. Only functions in projections affect that
+// decision. A call in a filter alone should never cause an early ingest.
+func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
+	if !slices.ContainsFunc(a.Segments(), func(seg *ast.SegmentNode) bool {
+		return classifySegment(seg) == segProject && ast.HasFunc(seg, (*ast.FuncNode).IsProprietary)
+	}) {
+		return nil
+	}
+	// Opening a document source can consume the entire input. Reject
+	// invalid plans before doing so.
+	fns := ast.FindNodes[*ast.FuncNode](a)
+	if err := p.checkInitialPlan(ctx, a, fns); err != nil {
+		return err
+	}
+	drvr, err := p.queryDriver(ctx, a)
+	if err != nil {
+		return err
+	}
+	classify := drvr.Dialect().ClassifyFunc
+	for _, fn := range fns {
+		fn.Classify(classify)
+	}
+	return nil
+}
+
+// checkInitialPlan rejects a plan before opening a source only if no
+// registered dialect can make it valid. For example, a native aggregate
+// can put two filters in separate SELECTs where a scalar would leave
+// them in the same SELECT. Try other classifications only on failure.
+func (p *pipeline) checkInitialPlan(ctx context.Context, a *ast.AST, fns []*ast.FuncNode) error {
+	probe := &pipeline{qc: p.qc, checkOnly: true}
+	check := func() error {
+		_, err := probe.buildQueryModel(ctx, a)
+		if errors.Is(err, errNeedsMetadata) {
+			// Only the final plan can check the database's column names.
+			return nil
+		}
+		return err
+	}
+	initial := check()
+	if initial == nil || p.qc.Grips == nil {
+		return initial
+	}
+	drivers, ok := p.qc.Grips.RegisteredSQLDrivers()
+	if !ok {
+		// A custom provider may only know the actual driver at open time.
+		return nil
+	}
+	for _, drvr := range drivers {
+		classify := drvr.Dialect().ClassifyFunc
+		changed := false
+		for _, fn := range fns {
+			before := fn.Class()
+			fn.Classify(classify)
+			changed = changed || fn.Class() != before
+		}
+		if changed && check() == nil {
+			// classifyFunctions will bind the actual connection's dialect.
+			return nil
+		}
+	}
+	return initial
+}
+
+// queryDriver returns the driver that will execute the query. When the
+// target is a scratch database, open it once for planning and rendering.
+func (p *pipeline) queryDriver(ctx context.Context, a *ast.AST) (driver.SQLDriver, error) {
+	in := ast.NewInspector(a)
+	tbl := in.FindFirstTableSelector()
+	joins := ast.FindNodes[*ast.JoinNode](a)
+	if tbl == nil {
+		if len(joins) != 0 {
+			return nil, errz.New(msgJoinWithoutTable)
+		}
+		if err := p.openNoTable(ctx, a); err != nil {
+			return nil, err
+		}
+		return p.targetGrip.SQLDriver(), nil
+	}
+	if tbl.Handle() == "" {
+		tbl.SetHandle(p.qc.Collection.ActiveHandle())
+		if tbl.Handle() == "" {
+			return nil, errz.New(msgNoQuerySource)
+		}
+	}
+	jc := &joinClause{leftTbl: tbl, joins: joins}
+	if !jc.isSingleSource() {
+		if err := p.openJoin(ctx, jc); err != nil {
+			return nil, err
+		}
+		return p.targetGrip.SQLDriver(), nil
+	}
+
+	src, err := p.qc.Collection.Get(tbl.Handle())
+	if err != nil {
+		return nil, err
+	}
+	// Preparation uses the same cached grip. Its driver can outlive a
+	// change to the source behind a handle or to a document's scratch DB.
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	if err != nil {
+		return nil, err
+	}
+	return grip.SQLDriver(), nil
 }
 
 // execute executes the pipeline, writing results to recw.
@@ -348,48 +469,37 @@ func (p *pipeline) executeTasksConcurrent(ctx context.Context) error {
 	return g.Wait()
 }
 
-// prepareNoTable is invoked when the queryModel doesn't have a table.
-// That is to say, the query doesn't have a "FROM table" clause. It is
-// this function's responsibility to figure out what source to use, and
-// to set the relevant pipeline fields.
-func (p *pipeline) prepareNoTable(ctx context.Context, qm *queryModel) error {
-	log := lg.FromContext(ctx)
-	log.Debug("No table in query; will look for source to use...")
+// openNoTable selects the target for a query without a FROM clause.
+func (p *pipeline) openNoTable(ctx context.Context, a *ast.AST) error {
+	if p.targetGrip != nil {
+		return nil
+	}
 
 	var (
 		src    *source.Source
 		err    error
-		handle = ast.NewInspector(qm.AST).FindFirstHandle()
+		handle = ast.NewInspector(a).FindFirstHandle()
 	)
-
 	if handle == "" {
 		src = p.qc.Collection.Active()
-		if src == nil || !p.qc.Grips.IsSQLSource(src) {
-			log.Debug("No active SQL source, will use an ephemeral db.")
+		if !p.qc.Grips.IsSQLSource(src) {
+			lg.FromContext(ctx).Debug("No active SQL source, will use an ephemeral db.")
 			p.targetGrip, err = p.qc.Grips.OpenEphemeral(ctx)
-			if err != nil {
-				return err
-			}
-
-			p.rc = &render.Context{
-				Renderer: p.targetGrip.SQLDriver().Renderer(),
-				Args:     p.qc.Args,
-				Dialect:  p.targetGrip.SQLDriver().Dialect(),
-				DBSemver: dbSemverOf(ctx, p.targetGrip),
-			}
-			return nil
+			return err
 		}
-
-		log.Debug("Using active source.", lga.Src, src)
 	} else if src, err = p.qc.Collection.Get(handle); err != nil {
 		return err
 	}
 
-	// At this point, src is non-nil.
-	if p.targetGrip, err = p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle)); err != nil {
+	p.targetGrip, err = p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	return err
+}
+
+// prepareNoTable sets the rendering context for a query without a FROM clause.
+func (p *pipeline) prepareNoTable(ctx context.Context, qm *queryModel) error {
+	if err := p.openNoTable(ctx, qm.AST); err != nil {
 		return err
 	}
-
 	p.rc = &render.Context{
 		Renderer: p.targetGrip.SQLDriver().Renderer(),
 		Args:     p.qc.Args,
@@ -410,7 +520,7 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	if handle == "" {
 		handle = p.qc.Collection.ActiveHandle()
 		if handle == "" {
-			return "", nil, errz.New("query does not specify source, and no active source")
+			return "", nil, errz.New(msgNoQuerySource)
 		}
 	}
 
@@ -556,6 +666,27 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 	return fromClause, fromGrip, nil
 }
 
+// openJoin selects the scratch database for a cross-source join.
+func (p *pipeline) openJoin(ctx context.Context, jc *joinClause) error {
+	if p.targetGrip != nil {
+		return nil
+	}
+
+	handles := jc.handles()
+	srcs := make([]*source.Source, 0, len(handles))
+	for _, handle := range handles {
+		src, err := p.qc.Collection.Get(handle)
+		if err != nil {
+			return err
+		}
+		srcs = append(srcs, src)
+	}
+
+	var err error
+	p.targetGrip, err = p.qc.Grips.OpenJoin(ctx, srcs...)
+	return err
+}
+
 // joinCrossSource returns a FROM clause that forms part of
 // the SQL SELECT statement against fromDB.
 //
@@ -563,22 +694,10 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 func (p *pipeline) joinCrossSource(ctx context.Context, jc *joinClause) (fromClause string,
 	fromDB driver.Grip, err error,
 ) {
-	handles := jc.handles()
-	srcs := make([]*source.Source, 0, len(handles))
-	for _, handle := range handles {
-		var src *source.Source
-		if src, err = p.qc.Collection.Get(handle); err != nil {
-			return "", nil, err
-		}
-		srcs = append(srcs, src)
-	}
-
-	// Open the join db
-	joinGrip, err := p.qc.Grips.OpenJoin(ctx, srcs...)
-	if err != nil {
+	if err = p.openJoin(ctx, jc); err != nil {
 		return "", nil, err
 	}
-
+	joinGrip := p.targetGrip
 	rndr := joinGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
 		Renderer: rndr,
@@ -609,9 +728,8 @@ func (p *pipeline) joinCrossSource(ctx context.Context, jc *joinClause) (fromCla
 	//     unique against every other destination in use, including any
 	//     pre-existing name that happens to match a generated suffix.
 	//
-	// Collision checks are case-insensitive: the join scratch DB is
-	// always SQLite (see Grips.OpenJoin), and SQLite compares identifier
-	// names case-insensitively even when double-quoted, so "Actor" and
+	// SQLite, the default scratch DB, compares identifier names
+	// case-insensitively even when double-quoted, so "Actor" and
 	// "actor" would still collide at CREATE TABLE time. Original casing
 	// is preserved in the assigned alias and copied destination name —
 	// only the membership-test key is folded.

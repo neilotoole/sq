@@ -282,6 +282,7 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.Acce
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
 		CanWidenIngest: true,
+		ClassifyFunc:   dialect.SQLiteFuncClass,
 		Type:           drivertype.SQLite,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,

@@ -118,10 +118,21 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "count_big", "string_agg", "checksum_agg", "stdev", "stdevp", "var", "varp",
+		"grouping", "grouping_id":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
 		IngestDecimal:  kind.DecimalRange{IntegerDigits: 18},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.MSSQL,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,

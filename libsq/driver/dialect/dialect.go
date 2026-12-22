@@ -10,6 +10,7 @@ import (
 	udrivers "github.com/xo/usql/drivers"
 	ustmt "github.com/xo/usql/stmt"
 
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
@@ -57,6 +58,11 @@ type Dialect struct {
 	// detection if a dialect has non-standard rules (e.g., vendor-specific
 	// keywords that return rows).
 	ExecModeFor func(sql string) (ExecMode, error)
+
+	// ClassifyFunc identifies proprietary calls before query planning.
+	// The name is lower-case without the leading underscore. The argument
+	// count distinguishes overloads such as SQLite's max(x) and max(x,y).
+	ClassifyFunc func(name string, argc int) ast.FuncClass
 
 	// Ops is a map of SLQ operator (e.g. "==" or "!=") to its SQL rendering.
 	// The default implementation is DefaultOps, which handles standard SQL
