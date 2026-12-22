@@ -1,0 +1,15 @@
+Usage:
+  sq config set driver.csv.text-columns ''
+
+Comma-separated names of CSV columns whose values are ingested as text,
+instead of detecting each column's kind. Use it for identifiers such as 001 or
+9876543210987654, which look like numbers but whose leading zeros or digits
+matter. The kinds of the other columns are still detected. An empty field in
+a named column is ingested per driver.csv.empty-as-null.
+
+A name is matched against the column names after ingest.column.rename is
+applied: the columns of data without a header row are named A, B, C, etc.
+Spaces around a name are ignored. A name that isn't a column is an error.
+
+  $ sq --driver.csv.text-columns=ExternalID '.data' < inventory.csv
+  $ sq config set --src @inventory driver.csv.text-columns ExternalID,Zip
