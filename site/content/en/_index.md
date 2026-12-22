@@ -108,7 +108,7 @@ $ sq ls -v                    # list sources (verbose)
 $ sq group                    # get active group
 $ sq group prod               # set active group
 $ sq mv @sales @prod/sales    # rename a source
-$ sq ping --all               # ping all sources
+$ sq ping /                   # ping all sources
 $ sq rm @actor_tsv            # remove a source
 ```
 

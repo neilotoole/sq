@@ -254,6 +254,11 @@ a parsing function fails, that kind is eliminated. For some kinds there are
 multiple parsing functions to try. In particular, there are many date and time formats
 that `sq` can parse.
 
+An identifier such as `001` is detected as `int`, which drops its leading zeros. To keep a CSV
+or TSV column as text, name it in
+[`driver.csv.text-columns`](/docs/config#drivercsvtext-columns). The
+[CSV page](/docs/drivers/csv#column-kind) has an example.
+
 ### Number precision
 
 With the default SQLite scratch database, `sq` keeps signed 64-bit integers such as
@@ -287,9 +292,13 @@ spellings, such as braced (`{01234567-89ab-cdef-0123-456789abcdef}`), `urn:uuid:
 is stored in lowercase. With SQLite, a value after the
 [`ingest.sample-size`](/docs/config#ingestsample-size) sample that isn't a UUID, such as `00123`,
 changes the column to `text`. UUIDs already inserted stay in lowercase. Other scratch databases
-detect the column as `text` before insertion and keep the original case. There is no option to
-turn UUID detection off. When [detecting a header row](#header-row) in CSV, TSV or XLSX data, a
-`uuid` column is treated like a `text` column.
+detect the column as `text` before insertion and keep the original case. When
+[detecting a header row](#header-row) in CSV, TSV or XLSX data, a `uuid` column is treated like a
+`text` column.
+
+To keep a CSV or TSV column as text, name it in
+[`driver.csv.text-columns`](/docs/config#drivercsvtext-columns). Other formats have no option to
+turn UUID detection off.
 
 An empty value in a `uuid` column is ingested as NULL. For CSV and TSV, if
 [`driver.csv.empty-as-null`](/docs/config#drivercsvempty-as-null) is `false`, it is ingested as an

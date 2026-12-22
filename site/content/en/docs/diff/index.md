@@ -72,6 +72,20 @@ $ sq diff @sakila/staging @sakila/prod
 
 ![sq diff source default](sq_diff_src_default.png)
 
+## Exit status
+
+In a script, use the exit status to tell a difference from a failure. It's `0` if there's no
+difference, `1` if there is one, and `2` if `sq diff` reports an error.
+
+```shell
+sq diff @sakila/prod.actor @sakila/staging.actor --data > actor.diff
+case $? in
+  0) echo "No differences" ;;
+  1) echo "Rows differ: see actor.diff" ;;
+  *) echo "The comparison failed" ;;
+esac
+```
+
 ## `--data`
 
 To compare row data, use the `--data` (`-d`) flag.
@@ -107,26 +121,35 @@ Otherwise, rows are compared by position: the first row of each table, then the 
 on. That works when the tables differ only in place, but a single inserted or deleted row puts
 every following row out of step, and they are all reported as different. Likewise, two tables
 that hold the same rows in a different order, such as a copy of a table that was loaded in a
-different order, are reported as different. The exception is two ClickHouse tables with the same
-columns in the same order: `sq` sorts each one by its columns before comparing, so the same rows
-line up whatever order they're stored in. A column of a type ClickHouse can't sort by is left out
-of the sort. So is a column whose type differs between the two tables, such as `Enum8` in one and
-`String` in the other, because the two types can sort the same values in a different order. A
-column whose types differ only by `Nullable` or `LowCardinality` is still sorted, and so is one that
-holds integers in both tables, or floating-point numbers, decimals, dates, or dates with times in
-both. Rows that differ only in a column left out of the sort stay in the order a MergeTree table
-stores them, so they line up only if both tables store them in the same order. Rows that differ
-only in values that ClickHouse sorts as equal, such as `[-0]` and `[0]` in an `Array(Float64)`
-column, can come out in any order. When tables compared by position differ, and both have rows, the
-output ends with a note:
+different order, are reported as different. (`sq` sorts two [ClickHouse tables](#clickhouse-tables)
+first to avoid this.) When tables compared by position differ, and both have rows, the output ends
+with a note:
 
 ```text
 … (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-Between two ClickHouse tables that were sorted alike by every column, the note leaves out the same
-rows in a different order. It adds a changed value that moves a row, because the changed row sorts
-to a new place, which puts the rows between its old and new places out of step:
+#### ClickHouse tables
+
+When both tables are in ClickHouse and have the same columns in the same order, `sq` sorts each one
+by its columns before comparing. The same rows then line up, whatever order they're stored in.
+
+`sq` leaves a column out of the sort in two cases:
+
+- ClickHouse can't sort by the column's type.
+- The column's type differs between the two tables, such as `Enum8` in one and `String` in the
+  other, because the two types can sort the same values in a different order. A column whose types
+  differ only by `Nullable` or `LowCardinality` is still sorted. So is one that holds integers in
+  both tables, or floating-point numbers, decimals, dates, or dates with times in both.
+
+Rows that differ only in a column left out of the sort stay in the order a MergeTree table stores
+them, so they line up only if both tables store them in the same order. Rows that differ only in
+values that ClickHouse sorts as equal, such as `[-0]` and `[0]` in an `Array(Float64)` column, can
+come out in any order.
+
+If both tables were sorted alike by every column, the note no longer mentions rows in a different
+order. It mentions a changed value that moves a row instead, because the changed row sorts to a new
+place, which puts the rows between its old and new places out of step:
 
 ```text
 … (no usable primary key; rows sorted, then aligned by position, so an insert, a delete, or a changed value that moves a row shows as changes)
@@ -135,6 +158,8 @@ to a new place, which puts the rows between its old and new places out of step:
 If the sort of a ClickHouse table that has rows fails, such as when it exceeds a server limit, or
 `sq` can't fetch the table's metadata, which gives the order, `sq diff` reports an error and exits
 2, rather than compare unsorted rows.
+
+#### Missing or unreadable tables
 
 A table that exists in only one of the sources is treated as empty. When one of the tables has no
 rows, the other's rows are shown as removed or added, with no note. If the table exists in neither
@@ -229,7 +254,7 @@ Use `--counts` (`-N`) in conjunction with `--schema` to also see row counts.
 $ sq diff @sakila/staging @sakila/prod --schema --counts
 
 # Shorthand
-$ sq diff @sakila/staging @sakila/prod -SC
+$ sq diff @sakila/staging @sakila/prod -SN
 ```
 
 ## `--overview`
