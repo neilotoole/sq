@@ -266,9 +266,13 @@ example, DuckDB's `DECIMAL(38,9)` can store up to 29 digits before the decimal p
 after it. A column of 23-digit integers stays numeric, so you can use `sum` on it.
 
 A column containing `0.1234567890123456789` and `1.5` uses text on both SQLite and DuckDB.
-Sorting and comparisons on that column use text order, so `10` sorts before `2`. If the value
-that requires text appears after the [sample](/docs/config#ingestsample-size), earlier rows
-keep any formatting changes from the initial conversion, such as `1.50` becoming `1.5`.
+Sorting and comparisons on that column use text order, so `10` sorts before `2`.
+
+SQLite starts inserting rows after the [sample](/docs/config#ingestsample-size). If a later
+value requires text, earlier rows keep any formatting changes from the initial conversion,
+such as `1.50` becoming `1.5`. With other scratch databases, `sq` checks all rows before the
+first insert to avoid rounding values when changing column types. This takes an extra pass
+over the input. Large streams can use temporary disk space.
 
 ### UUID detection
 

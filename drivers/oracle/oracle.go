@@ -99,6 +99,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 126, FractionalDigits: 130, SignificantDigits: 38},
 		Type:           drivertype.Oracle,
 		Placeholders:   placeholders,
 		Enquote:        enquoteOracle,

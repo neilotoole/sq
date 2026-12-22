@@ -446,10 +446,10 @@ func TestIngest_DuckDBDecimal(t *testing.T) {
 			require.NoError(t, tr.Exec("scratch", "@duck"))
 			run := testrun.New(ctx, t, tr).Hush()
 			require.NoError(t, run.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
-			run = testrun.New(ctx, t, run).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n")
+			run = testrun.New(ctx, t, run).Hush().PipeStdin("a,b\n1,1.5\n12345678901234567890123,0.1234567890123456789\n0,1.5\n")
 			require.NoError(t, run.Exec("--ingest.driver", "csv", "--ingest.header", "--csv", "--header=false",
-				".data | sum(.a), min(.b)"))
-			require.Equal(t, [][]string{{"12345678901234567890124", "0.1234567890123456789"}}, run.BindCSV())
+				".data | sum(.a), min(.b), max(.b)"))
+			require.Equal(t, [][]string{{"12345678901234567890124", "0.1234567890123456789", "1.5"}}, run.BindCSV())
 		})
 	}
 }

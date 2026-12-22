@@ -818,3 +818,36 @@ func (fs *Files) CreateTemp(pattern string, clean bool) (*os.File, error) {
 // NewReaderFunc returns a func that returns an io.ReadCloser. The caller
 // is responsible for closing the returned io.ReadCloser.
 type NewReaderFunc func(ctx context.Context) (io.ReadCloser, error)
+
+// TwoPassReader returns a reader factory for scratch databases that need
+// all column kinds before the first insert. Read the first reader to EOF
+// before opening the second. The caller must defer the cleanup function.
+// Rewind regular files and let streamed input spill to disk.
+func (fs *Files) TwoPassReader(ctx context.Context, src *source.Source) (NewReaderFunc, func(), error) {
+	r, err := fs.NewReader(ctx, src, true)
+	if err != nil {
+		return nil, nil, err
+	}
+	_, closeReader := IngestReaderCleanup(ctx, r)
+	if f, ok := r.(*os.File); ok {
+		if info, statErr := f.Stat(); statErr == nil && info.Mode().IsRegular() {
+			return func(context.Context) (io.ReadCloser, error) {
+				if _, err := f.Seek(0, io.SeekStart); err != nil {
+					return nil, errz.Err(err)
+				}
+				return io.NopCloser(f), nil
+			}, closeReader, nil
+		}
+	}
+	buf := fs.NewBuffer()
+	closeReaders := func() {
+		closeReader()
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseFileReader, buf)
+	}
+	next := io.TeeReader(r, buf)
+	return func(context.Context) (io.ReadCloser, error) {
+		cur := next
+		next = buf
+		return io.NopCloser(cur), nil
+	}, closeReaders, nil
+}

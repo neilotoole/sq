@@ -5,6 +5,7 @@ import (
 	"context"
 	stdj "encoding/json"
 	"io"
+	"math"
 	"time"
 
 	"github.com/neilotoole/sq/libsq"
@@ -108,8 +109,12 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 
 	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, predictR)
 
-	colKinds, readMungeFns, detectors, err := detectColKindsJSONA(ctx, predictR, job.sampleSize,
-		job.destGrip.SQLDriver().Dialect().IngestDecimal)
+	dl := job.destGrip.SQLDriver().Dialect()
+	sampleSize := job.sampleSize
+	if !dl.CanWidenIngest {
+		sampleSize = math.MaxInt
+	}
+	colKinds, readMungeFns, detectors, err := detectColKindsJSONA(ctx, predictR, sampleSize, dl.IngestDecimal)
 	if err != nil {
 		return err
 	}

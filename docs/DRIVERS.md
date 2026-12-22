@@ -677,7 +677,12 @@ Key considerations:
   at high confidence.
 - **Column kind detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
-  CSV, TSV, JSONA and XLSX detect column kinds from a sample (`ingest.sample-size` rows).
+  A driver sets `Dialect.CanWidenIngest` only if it can change column kinds without
+  rounding or reformatting earlier numbers. SQLite supports this, so it can start
+  inserting after `ingest.sample-size` rows. Other scratch databases need the final
+  column kinds before the first insert. Scan the remaining rows without retaining them,
+  then replay the input. `files.Files.TwoPassReader` rewinds regular files and buffers
+  streams with overflow to disk. Header detection still uses the configured sample.
   Pass the sample's detectors and munge funcs to
   [`libsq.NewIngestWriter`](../libsq/ingest.go) and send the raw rows, including the
   sample, with `libsq.WriteIngestRecords`. If reading can block, pass the interrupt
@@ -694,6 +699,10 @@ Key considerations:
   check. With the default SQLite scratch database, both `Decimal` and `Float` can
   store a REAL, so a value that loses digits rules out both. A number in exponent
   notation can only be a `Float` and avoids the integer conversion of a NUMERIC column.
+  Fixed-scale databases use the integer and fractional limits of the actual column.
+  For Oracle NUMBER, check the magnitude and significant digits independently.
+  Bind floats to exact decimal columns as decimal strings to avoid rounding when
+  the database scales a binary float.
   JSON keeps numbers that would lose digits as strings during decoding so the
   detector sees the original digits. Header detection still counts them as numbers.
   When a numeric column widens to text, SQLite uses `kind.FormatIngestFloat` for

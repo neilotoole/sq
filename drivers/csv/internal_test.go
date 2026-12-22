@@ -90,7 +90,7 @@ func Test_detectColKinds(t *testing.T) {
 
 	for i, tc := range testCases {
 		t.Run(tu.Name(i, tc.name), func(t *testing.T) {
-			gotKinds, _, _, gotErr := detectColKinds(tc.recs, kind.DecimalRange{})
+			gotKinds, _, _, gotErr := detectColKinds(t.Context(), tc.recs, nil, kind.DecimalRange{})
 			if tc.wantErr {
 				require.Error(t, gotErr)
 				return

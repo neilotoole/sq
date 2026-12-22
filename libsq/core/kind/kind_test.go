@@ -130,6 +130,8 @@ func TestDetector_DecimalRange(t *testing.T) {
 		{[]any{large, "1e3"}, kind.Text},
 		{[]any{"1e3", large}, kind.Text},
 		{[]any{large, 0.123456789}, kind.Decimal},
+		{[]any{large, float32(0.1)}, kind.Decimal},
+		{[]any{float32(1e30), large}, kind.Text},
 		{[]any{large, 0.1234567891}, kind.Text},
 		{[]any{0.1234567891, large}, kind.Text},
 		{[]any{"0.1234567891"}, kind.Float},

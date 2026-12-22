@@ -13,7 +13,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
-	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -100,120 +99,17 @@ func DetectJSONL(sampleSize int) files.TypeDetectFunc {
 }
 
 func ingestJSONL(ctx context.Context, job *ingestJob) error {
-	log := lg.FromContext(ctx)
-	defer lg.WarnIfCloseError(log, "Close JSONL ingest job", job)
-	bar := progress.FromContext(ctx).NewUnitCounter("Ingest JSONL", "object")
-	defer bar.Stop()
-
-	r, err := job.newRdrFn(ctx)
-	if err != nil {
-		return err
-	}
-	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
-
-	drvr := job.destGrip.SQLDriver()
-	db, err := job.destGrip.DB(ctx)
-	if err != nil {
-		return err
-	}
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return errz.Err(err)
-	}
-	defer lg.WarnIfCloseError(log, lgm.CloseDB, conn)
-
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return errz.Err(err)
-	}
-	// Roll back unless we reach the explicit Commit below. Wrapping the whole
-	// ingest in one transaction collapses the per-row autocommit fsyncs that
-	// make this catastrophically slow on Windows (gh866; cache DB durability
-	// pragmas tracked in gh868).
-	committed := false
-	defer func() {
-		if !committed {
-			lg.WarnIfError(log, "Rollback JSONL ingest tx", errz.Err(tx.Rollback()))
-		}
-	}()
-
-	proc := newProcessor(job.flatten, drvr.Dialect().IngestDecimal)
-	scan := newLineScanner(ctx, r, '{')
-
-	var (
-		hasMore        bool
-		schemaModified bool
-		line           []byte
-	)
-
-	for {
-		hasMore, line, err = scan.next()
-		if err != nil {
-			return err
-		}
-
-		if hasMore {
-			bar.Incr(1)
-		}
-
-		// scan.validLineCount includes line, which hasn't been processed yet.
-		if schemaModified && (!hasMore || scan.validLineCount > job.sampleSize) {
-			log.Debug("Time to (re)build the schema", lga.Line, scan.totalLineCount)
-			if proc.curSchema == nil {
-				log.Debug("First time building the schema")
+	return ingestObjects(ctx, job, "JSONL", func(r io.Reader) nextObject {
+		scan := newLineScanner(ctx, r, '{')
+		return func() (map[string]any, []byte, error) {
+			more, line, err := scan.next()
+			if err != nil || !more {
+				return nil, nil, err
 			}
-
-			if err = job.flushSchemaFlat(ctx, drvr, tx, proc); err != nil {
-				return err
-			}
+			obj, err := decodeJSONLLine(line)
+			return obj, line, err
 		}
-
-		if !hasMore {
-			// We're done
-			break
-		}
-
-		var m map[string]any
-		if m, err = decodeJSONLLine(line); err != nil {
-			return err
-		}
-
-		schemaModified, err = proc.processObject(m, line)
-		if err != nil {
-			return err
-		}
-
-		// Initial schema has not been created: we're still in
-		// the sampling phase. So we loop.
-		if proc.curSchema == nil {
-			continue
-		}
-
-		// If we got this far, the initial schema has already been created.
-		if schemaModified {
-			// But... the schema has been modified. We could still be in
-			// the sampling phase, so we loop.
-			continue
-		}
-
-		// The schema exists in the DB, and the current JSON chunk hasn't
-		// dirtied the schema, so it's safe to insert the recent rows.
-		if err = job.insertPendingFlat(ctx, drvr, tx, proc); err != nil {
-			return err
-		}
-	}
-
-	if scan.validLineCount == 0 {
-		return errz.New("empty JSONL input")
-	}
-
-	// tx.Commit marks the tx as done whether or not it succeeds, so the
-	// deferred rollback could only ever return ErrTxDone. Skip it either way.
-	committed = true
-	if err = tx.Commit(); err != nil {
-		return errz.Err(err)
-	}
-	return nil
+	})
 }
 
 // decodeJSONLLine decodes a line of JSONL, which holds one JSON object.

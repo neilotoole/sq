@@ -2,6 +2,7 @@ package kind
 
 import (
 	stdj "encoding/json"
+	"fmt"
 	"math"
 	"math/big"
 	"strconv"
@@ -22,14 +23,33 @@ import (
 type DecimalRange struct {
 	IntegerDigits    int
 	FractionalDigits int
+
+	// SignificantDigits is nonzero for a variable-scale type such as
+	// Oracle NUMBER. FractionalDigits then bounds the position of the
+	// first nonzero digit after the point for values smaller than one.
+	SignificantDigits int
 }
 
 // fits checks a plain number without an exponent. Leading integer zeros
 // and trailing fractional zeros need no storage.
 func (r DecimalRange) fits(s string) bool {
 	whole, fraction, _ := strings.Cut(s, ".")
-	return len(strings.TrimLeft(whole, "+-0")) <= r.IntegerDigits &&
-		len(strings.TrimRight(fraction, "0")) <= r.FractionalDigits
+	whole = strings.TrimLeft(whole, "+-0")
+	fraction = strings.TrimRight(fraction, "0")
+	if len(whole) > r.IntegerDigits {
+		return false
+	}
+	if r.SignificantDigits == 0 {
+		return len(fraction) <= r.FractionalDigits
+	}
+	if whole == "" {
+		significant := strings.TrimLeft(fraction, "0")
+		return len(significant) <= r.SignificantDigits && len(fraction)-len(significant) < r.FractionalDigits
+	}
+	if fraction == "" {
+		whole = strings.TrimRight(whole, "0")
+	}
+	return len(whole)+len(fraction) <= r.SignificantDigits
 }
 
 // Detector is used to detect the kind of a stream of values.
@@ -62,7 +82,7 @@ func NewDetector() *Detector {
 
 // NewDetectorWithDecimal accounts for the scratch database's Decimal type.
 func NewDetectorWithDecimal(r DecimalRange) *Detector {
-	return &Detector{
+	d := &Detector{
 		decimalRange: r,
 		kinds: map[Kind]struct{}{ //nolint:exhaustive
 			Int:      {},
@@ -77,6 +97,10 @@ func NewDetectorWithDecimal(r DecimalRange) *Detector {
 		mungeFns: make(map[Kind]MungeFunc),
 		layouts:  make(map[Kind][]string),
 	}
+	if r != (DecimalRange{}) {
+		d.mungeFns[Decimal] = mungeDecimal
+	}
+	return d
 }
 
 // NewHeaderDetector returns a detector for header comparisons. Numbers
@@ -85,6 +109,25 @@ func NewHeaderDetector() *Detector {
 	d := NewDetector()
 	d.forHeader = true
 	return d
+}
+
+// decimalFloatString uses the input's original precision. Binding a float
+// directly to a fixed-scale column can introduce rounding when the database
+// multiplies it by a power of ten.
+func decimalFloatString(v any) string {
+	if f, ok := v.(float32); ok {
+		return strconv.FormatFloat(float64(f), 'f', -1, 32)
+	}
+	return stringz.FormatFloat(v.(float64))
+}
+
+func mungeDecimal(v any) (any, error) {
+	switch v.(type) {
+	case float32, float64:
+		return decimalFloatString(v), nil
+	default:
+		return v, nil
+	}
 }
 
 // Sample adds a sample to the detector.
@@ -100,7 +143,7 @@ func (d *Detector) Sample(v any) {
 	case float32, float64:
 		d.retain(Float, Decimal)
 		if d.has(Decimal) && d.decimalRange != (DecimalRange{}) {
-			if f, ok := v.(float64); ok && !d.decimalRange.fits(stringz.FormatFloat(f)) {
+			if !d.decimalRange.fits(decimalFloatString(v)) {
 				d.delete(Decimal)
 			}
 		}
@@ -368,7 +411,7 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 		}
 
 		if d.has(Decimal) {
-			return Decimal, nil, nil
+			return Decimal, d.mungeFns[Decimal], nil
 		}
 	}
 
@@ -389,6 +432,11 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 
 // checkIntPrecision rules out Float when widening could round v.
 func (d *Detector) checkIntPrecision(v any) {
+	// A narrow fixed-scale decimal can hold fewer whole digits than
+	// an int64. Keep Int available until a fraction rules it out.
+	if r := d.decimalRange; r != (DecimalRange{}) && r.IntegerDigits < 19 && !r.fits(fmt.Sprint(v)) {
+		d.delete(Decimal)
+	}
 	if !d.forHeader && !intFitsFloat(v) {
 		d.delete(Float)
 	}

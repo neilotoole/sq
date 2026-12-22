@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -20,11 +21,15 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/sakila"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // newIngestDB opens a scratch database with the same settings as the ingest cache.
@@ -466,4 +471,108 @@ func writeIngestRows(t *testing.T, ctx context.Context, grip driver.Grip, tbl *s
 		}
 		return nil
 	})
+}
+
+func TestIngestDecimalRanges(t *testing.T) {
+	th := testh.New(t)
+	for _, tc := range []struct {
+		typ    drivertype.Type
+		values []string
+		want   kind.Kind
+	}{
+		{drivertype.Oracle, []string{"12345678901234567890123"}, kind.Decimal},
+		{drivertype.Oracle, []string{"12345678901234567890123456789012345678.9"}, kind.Text},
+		{drivertype.ClickHouse, []string{"12345678901234.1234"}, kind.Decimal},
+		{drivertype.ClickHouse, []string{"12345678901234.12345"}, kind.Text},
+		{drivertype.ClickHouse, []string{"123456789012345", "12345678901234.1234"}, kind.Text},
+	} {
+		d := th.SQLDriverFor(&source.Source{Type: tc.typ}).Dialect()
+		det := kind.NewDetectorWithDecimal(d.IngestDecimal)
+		for _, v := range tc.values {
+			det.Sample(v)
+		}
+		got, _, err := det.Detect()
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got, "%s %v", tc.typ, tc.values)
+	}
+}
+
+// namedScratchDriver gives the document driver's "data" table a unique
+// name on a shared test server.
+type namedScratchDriver struct {
+	driver.SQLDriver
+	name    string
+	created bool
+}
+
+func (d *namedScratchDriver) CreateTable(ctx context.Context, db sqlz.DB, tbl *schema.Table) error {
+	tbl.Name = d.name
+	if err := d.SQLDriver.CreateTable(ctx, db, tbl); err != nil {
+		return err
+	}
+	d.created = true
+	return nil
+}
+
+type namedScratchGrip struct {
+	driver.Grip
+	drvr *namedScratchDriver
+}
+
+func (g namedScratchGrip) SQLDriver() driver.SQLDriver { return g.drvr }
+
+func TestIngest_ScratchDecimal(t *testing.T) {
+	for _, tc := range []struct {
+		typ                   drivertype.Type
+		handle, first, second string
+	}{
+		{drivertype.CSV, sakila.RQ, "-2175.9952394839715", "-2175.9952394839716"},
+		{drivertype.JSONL, sakila.RQ, "-2175.9952394839715", "-2175.9952394839716"},
+		{drivertype.CSV, sakila.Maria, "1.5", "0.1234567890123456789"},
+		{drivertype.JSONL, sakila.Pg, "1.5", "12345678901234567890123"},
+		{drivertype.CSV, sakila.My, "1.5", "0.1234567890123456789"},
+		{drivertype.CSV, sakila.MS, "1.5", "0.1234567890123456789"},
+		{drivertype.CSV, sakila.Ora, "1.5", "12345678901234567890123"},
+		{drivertype.CSV, sakila.CH, "1.5", "12345678901234.1234"},
+	} {
+		t.Run(tc.handle+"/"+tc.typ.String(), func(t *testing.T) {
+			th, _, drvr, grip, db := testh.NewWith(t, tc.handle)
+			ctx := th.Context
+			d := &namedScratchDriver{SQLDriver: drvr, name: "ingest_" + stringz.Uniq8()}
+			defer func() {
+				if d.created {
+					require.NoError(t, drvr.DropTable(ctx, db, tablefq.T{Table: d.name}, true))
+				}
+			}()
+			ingester := scratchIngester{namedScratchGrip{grip, d}}
+			var provider driver.Provider = &csv.Provider{Files: th.Files(), Ingester: ingester}
+			data := "a\n" + tc.first + "\n" + tc.second + "\n"
+			if tc.typ == drivertype.JSONL {
+				provider = &json.Provider{Files: th.Files(), Ingester: ingester}
+				data = `{"a":` + tc.first + "}\n" + `{"a":` + tc.second + "}\n"
+			}
+			doc, err := provider.DriverFor(tc.typ)
+			require.NoError(t, err)
+			path := filepath.Join(tu.TempDir(t), "values."+tc.typ.String())
+			require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+			src := &source.Source{
+				Handle: "@values", Location: path, Type: tc.typ,
+				Options: options.Options{driver.OptIngestSampleSize.Key(): 1, driver.OptIngestHeader.Key(): true},
+			}
+			_, err = doc.Open(ctx, src, driver.ModeReadOnly)
+			require.NoError(t, err)
+			q := drvr.Dialect().Enquote
+			rows, err := db.QueryContext(ctx, "SELECT "+q("a")+" FROM "+q(d.name))
+			require.NoError(t, err)
+			defer rows.Close()
+			var got []string
+			for rows.Next() {
+				var s string
+				require.NoError(t, rows.Scan(&s))
+				got = append(got, s)
+			}
+			require.NoError(t, rows.Err())
+			require.ElementsMatch(t, []string{tc.first, tc.second}, got)
+		})
+	}
 }

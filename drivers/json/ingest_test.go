@@ -1717,3 +1717,35 @@ func TestIngest_MungeFuncs(t *testing.T) {
 		}
 	})
 }
+
+// TestIngest_DuckDBDecimal checks floats both before and after the value
+// that requires an exact decimal column.
+func TestIngest_DuckDBDecimal(t *testing.T) {
+	const (
+		f      = "123456789012345.5"
+		n      = "12345678901234567890123"
+		first  = `{"a":` + f + `}`
+		second = `{"a":` + n + `}`
+	)
+	for format, data := range map[string]string{
+		"json":  "[" + first + "," + second + "," + first + "]",
+		"jsonl": first + "\n" + second + "\n" + first + "\n",
+		"jsona": "[" + f + "]\n[" + n + "]\n[" + f + "]\n",
+	} {
+		for _, size := range []string{"1", "100"} {
+			t.Run(format+"/"+size, func(t *testing.T) {
+				ctx := t.Context()
+				tr := testrun.New(ctx, t, nil).Hush()
+				db := "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb"))
+				require.NoError(t, tr.Exec("add", db, "--handle", "@duck"))
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("scratch", "@duck"))
+				tr = testrun.New(ctx, t, tr).Hush()
+				require.NoError(t, tr.Exec("config", "set", driver.OptIngestSampleSize.Key(), size))
+				tr = testrun.New(ctx, t, tr).Hush().PipeStdin(data)
+				require.NoError(t, tr.Exec("--ingest.driver", format, "--csv", "--header=false", ".data"))
+				require.Equal(t, [][]string{{f}, {n}, {f}}, tr.BindCSV())
+			})
+		}
+	}
+}

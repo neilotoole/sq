@@ -125,6 +125,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 // Dialect implements driver.Driver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 10},
 		Type:           drivertype.MySQL,
 		Placeholders:   placeholders,
 		Enquote:        stringz.BacktickQuote,

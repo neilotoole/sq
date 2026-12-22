@@ -198,6 +198,9 @@ func (c *candidates) keeps(v any) bool {
 	case string:
 		return c.keepsStr(v)
 	case int, int8, int16, int32, int64:
+		if c.isDecimal && c.exactDecimal {
+			return false
+		}
 		return !c.isBool && !c.isTime && (!c.isFloat || intFitsFloat(v))
 	case float32, float64:
 		if c.isDecimal && c.exactDecimal {
@@ -260,10 +263,12 @@ func (c *candidates) keepsStr(s string) bool {
 		return false
 	}
 
+	if c.isDecimal && c.exactDecimal {
+		return false
+	}
 	if (c.isDecimal || c.isFloat) && !isInt {
 		hasExponent := strings.ContainsAny(s, "eE")
-		if c.isDecimal && (c.exactDecimal || hasExponent) {
-			// Let the detector check the destination's decimal range.
+		if c.isDecimal && hasExponent {
 			return false
 		}
 		f, err := strconv.ParseFloat(s, 64)

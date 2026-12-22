@@ -14,7 +14,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
-	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
@@ -154,119 +153,9 @@ func DetectJSON(sampleSize int) files.TypeDetectFunc {
 }
 
 func ingestJSON(ctx context.Context, job *ingestJob) error {
-	bar := progress.FromContext(ctx).NewUnitCounter("Ingest JSON", "object")
-	defer bar.Stop()
-
-	log := lg.FromContext(ctx)
-	defer lg.WarnIfCloseError(log, "Close JSON ingest job", job)
-
-	r, err := job.newRdrFn(ctx)
-	if err != nil {
-		return err
-	}
-	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
-
-	drvr := job.destGrip.SQLDriver()
-
-	db, err := job.destGrip.DB(ctx)
-	if err != nil {
-		return err
-	}
-
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return errz.Err(err)
-	}
-	defer lg.WarnIfCloseError(log, lgm.CloseDB, conn)
-
-	tx, err := conn.BeginTx(ctx, nil)
-	if err != nil {
-		return errz.Err(err)
-	}
-	// Roll back unless we reach the explicit Commit below. One transaction per
-	// ingest collapses the per-row autocommit fsyncs (gh866; cache DB
-	// durability pragmas tracked in gh868).
-	committed := false
-	defer func() {
-		if !committed {
-			lg.WarnIfError(log, "Rollback JSON ingest tx", errz.Err(tx.Rollback()))
-		}
-	}()
-
-	proc := newProcessor(job.flatten, drvr.Dialect().IngestDecimal)
-	scan := newObjectInArrayScanner(log, r)
-
-	var (
-		obj            map[string]any
-		chunk          []byte
-		schemaModified bool
-		hasMore        bool
-	)
-
-	for {
-		obj, chunk, err = scan.next()
-		if err != nil {
-			return err
-		}
-
-		// obj is returned nil by scan.next when end of input.
-		hasMore = obj != nil
-		if hasMore {
-			bar.Incr(1)
-		}
-
-		// scan.objCount includes obj, which hasn't been processed yet.
-		if schemaModified && (!hasMore || scan.objCount > job.sampleSize) {
-			log.Debug("Time to (re)build the schema", lga.Line, scan.objCount)
-			if proc.curSchema == nil {
-				log.Debug("First time building the schema")
-			}
-
-			if err = job.flushSchemaFlat(ctx, drvr, tx, proc); err != nil {
-				return err
-			}
-		}
-
-		if !hasMore {
-			// end of input
-			break
-		}
-
-		if schemaModified, err = proc.processObject(obj, chunk); err != nil {
-			return err
-		}
-
-		// Initial schema has not been created: we're still in
-		// the sampling phase. So we loop.
-		if proc.curSchema == nil {
-			continue
-		}
-
-		// If we got this far, the initial schema has already been created.
-		if schemaModified {
-			// But... the schema has been modified. We could still be in
-			// the sampling phase, so we loop.
-			continue
-		}
-
-		// The schema exists in the DB, and the current JSON chunk hasn't
-		// dirtied the schema, so it's safe to insert the recent rows.
-		if err = job.insertPendingFlat(ctx, drvr, tx, proc); err != nil {
-			return err
-		}
-	}
-
-	if scan.objCount == 0 {
-		return errz.New("empty JSON input")
-	}
-
-	// tx.Commit marks the tx as done whether or not it succeeds, so the
-	// deferred rollback could only ever return ErrTxDone. Skip it either way.
-	committed = true
-	if err = tx.Commit(); err != nil {
-		return errz.Err(err)
-	}
-	return nil
+	return ingestObjects(ctx, job, "JSON", func(r io.Reader) nextObject {
+		return newObjectInArrayScanner(lg.FromContext(ctx), r).next
+	})
 }
 
 // objectsInArrayScanner scans JSON text that consists of an array of

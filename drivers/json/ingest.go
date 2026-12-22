@@ -6,6 +6,7 @@ package json
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	stdj "encoding/json"
 	"io"
 	"math"
@@ -17,13 +18,134 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 )
+
+type nextObject func() (map[string]any, []byte, error)
+
+// detectObjects determines the final column kinds without retaining the
+// objects. The insertion pass replays them against the complete schema.
+func (jb *ingestJob) detectObjects(ctx context.Context, proc *processor, scanner func(io.Reader) nextObject) error {
+	r, err := jb.newRdrFn(ctx)
+	if err != nil {
+		return err
+	}
+	defer lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseFileReader, r)
+	next := scanner(r)
+	for {
+		if err := ctx.Err(); err != nil {
+			return errz.Err(err)
+		}
+		obj, chunk, err := next()
+		if err != nil || obj == nil {
+			return err
+		}
+		if _, err = proc.processObject(obj, chunk); err != nil {
+			return err
+		}
+		proc.unwrittenObjVals = proc.unwrittenObjVals[:0]
+		proc.markSchemaClean()
+	}
+}
+
+// ingestObjects handles JSON arrays of objects and JSON Lines. Only the
+// scanner differs between the two formats.
+func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner func(io.Reader) nextObject) error {
+	log := lg.FromContext(ctx)
+	defer lg.WarnIfCloseError(log, "Close JSON ingest job", job)
+	bar := progress.FromContext(ctx).NewUnitCounter("Ingest "+format, "object")
+	defer bar.Stop()
+
+	drvr := job.destGrip.SQLDriver()
+	dl := drvr.Dialect()
+	proc := newProcessor(job.flatten, dl.IngestDecimal)
+	if !dl.CanWidenIngest {
+		if err := job.detectObjects(ctx, proc, scanner); err != nil {
+			return err
+		}
+	}
+
+	r, err := job.newRdrFn(ctx)
+	if err != nil {
+		return err
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
+	pool, err := job.destGrip.DB(ctx)
+	if err != nil {
+		return err
+	}
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return errz.Err(err)
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseDB, conn)
+
+	// One transaction per ingest avoids a per-row fsync (gh866).
+	var db sqlz.DB = conn
+	var tx *sql.Tx
+	if dl.TxSupport == dialect.TxFull {
+		tx, err = conn.BeginTx(ctx, nil)
+		if err != nil {
+			return errz.Err(err)
+		}
+		defer func() {
+			if tx != nil {
+				lg.WarnIfError(log, "Rollback JSON ingest tx", errz.Err(tx.Rollback()))
+			}
+		}()
+		db = tx
+	}
+
+	next := scanner(r)
+	modified := !dl.CanWidenIngest && len(proc.colNamesOrdered) > 0
+	for count := 0; ; count++ {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errz.Err(ctxErr)
+		}
+		obj, chunk, scanErr := next()
+		if scanErr != nil {
+			return scanErr
+		}
+		if obj == nil && count == 0 {
+			return errz.Errorf("empty %s input", format)
+		}
+
+		// Flush a complete sample before processing the next object.
+		// With a full detection pass the schema is ready before row one.
+		if modified && (!dl.CanWidenIngest || obj == nil || count >= job.sampleSize) {
+			if err = job.flushSchemaFlat(ctx, drvr, db, proc); err != nil {
+				return err
+			}
+		}
+		if obj == nil {
+			break
+		}
+		bar.Incr(1)
+		modified, err = proc.processObject(obj, chunk)
+		if err != nil {
+			return err
+		}
+		if proc.curSchema != nil && !modified {
+			if err = job.insertPendingFlat(ctx, drvr, db, proc); err != nil {
+				return err
+			}
+		}
+	}
+	if tx != nil {
+		err = tx.Commit()
+		tx = nil
+		return errz.Err(err)
+	}
+	return nil
+}
 
 // ingestJob describes a single ingest job, where the JSON
 // at fromSrc is read via newRdrFn and the resulting records
@@ -938,7 +1060,7 @@ func normalizeObject(m map[string]any) error {
 // normalizeNumbers walks val, which was decoded by a json.Decoder that has
 // UseNumber set. Prefer int64 so that integers beyond 2^53 stay exact.
 // Keep the original spelling when a float64 would lose digits. The column
-// detector then chooses Text, as it does for the same string in CSV.
+// detector can then choose an exact decimal or text, as it does for CSV.
 // Numbers outside float64 range such as 1e400 still return an error.
 // Objects and arrays are modified in place.
 func normalizeNumbers(val any) (any, error) {
