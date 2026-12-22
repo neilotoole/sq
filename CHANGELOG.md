@@ -58,6 +58,12 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 - **[Color themes](https://sq.io/docs/config/themes)** ([#2129]). Preview nine built-in themes with
   [`sq config theme browse`](https://sq.io/docs/cmd/config-theme-browse) or write your own in YAML.
   Themes adapt to light and dark terminals. Use `--theme` for a single command.
+- **Markdown and HTML output** ([#1981]). Query results show `NULL` as an empty cell by default.
+  To distinguish it from an empty string, set
+  [`format.markdown.null`](https://sq.io/docs/config#formatmarkdownnull) or
+  [`format.html.null`](https://sq.io/docs/config#formathtmlnull). For a single query, use the
+  matching flag, such as `--format.markdown.null=NULL`.
+  (🫡: [@JuanMCanchala](https://github.com/JuanMCanchala))
 - **[Bundled agent skill](https://sq.io/docs/agent-skills/)** ([#2120], [#2043]). Use
   [`sq skill install`](https://sq.io/docs/cmd/skill-install) offline to install the skill matching
   your binary. [`sq skill status`](https://sq.io/docs/cmd/skill-status) checks installed copies. If
@@ -179,7 +185,7 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [@AmmarBasha2011](https://github.com/AmmarBasha2011))
 - **Output** ([#1937], [#2105], [#1700]). JSON, JSONA and JSONL now write floating-point `NaN`,
   `+Inf` and `-Inf` as `null`. Fixed multiline YAML strings and Markdown escaping. Markdown and HTML
-  show `NULL` as an empty cell.
+  no longer repeat the preceding value in a `NULL` cell.
   - 🫡: [@pfalor](https://github.com/pfalor), [@iefken](https://github.com/iefken),
     [@dmitriybabichev](https://github.com/dmitriybabichev),
     [@hackandtoss](https://github.com/hackandtoss),
@@ -2140,6 +2146,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1951]: https://github.com/neilotoole/sq/pull/1951
 [#1977]: https://github.com/neilotoole/sq/issues/1977
 [#1980]: https://github.com/neilotoole/sq/pull/1980
+[#1981]: https://github.com/neilotoole/sq/pull/1981
 [#1987]: https://github.com/neilotoole/sq/pull/1987
 [#1995]: https://github.com/neilotoole/sq/pull/1995
 [#2031]: https://github.com/neilotoole/sq/pull/2031
