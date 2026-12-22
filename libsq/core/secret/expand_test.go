@@ -250,6 +250,7 @@ func TestExpand_UserinfoDetectedByPosition(t *testing.T) {
 	reg := newReg(t, map[string]string{
 		"user": "al@ice",
 		"pw":   "p@ss",
+		"pct":  "0@z",
 		"host": "[::1]",
 		"db":   "sakila?sslmode=disable",
 	})
@@ -288,6 +289,11 @@ func TestExpand_UserinfoDetectedByPosition(t *testing.T) {
 			name:     "at sign and slashes in query",
 			template: "postgres://alice:${keyring:pw}@host?opts=//x@${keyring:host}",
 			want:     "postgres://alice:p%40ss@host?opts=//x@[::1]",
+		},
+		{
+			name:     "partial percent escape before password placeholder",
+			template: "postgres://alice:%4${keyring:pct}@host/sakila",
+			want:     "postgres://alice:%40%40z@host/sakila",
 		},
 	}
 
