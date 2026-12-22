@@ -96,9 +96,13 @@ func TestQueryFuncClassUnavailableActiveDriver(t *testing.T) {
 func TestQueryFuncClassInvalidFilters(t *testing.T) {
 	th := testh.New(t)
 	coll := th.NewCollection(sakila.CSVActor)
-	// An empty registry makes any attempt to open the CSV fail. Report
-	// the repeated filter before sq starts reading the input.
-	grips := driver.NewGrips(driver.NewRegistry(th.Log()), th.Files(), nil, nil)
+	// Register SQL dialects but leave out the CSV driver. Any attempt to
+	// read the input before reporting the repeated filter will fail.
+	reg := driver.NewRegistry(th.Log())
+	for _, typ := range []drivertype.Type{drivertype.SQLite, drivertype.DuckDB} {
+		reg.AddProvider(typ, th.Registry().ProviderFor(typ))
+	}
+	grips := driver.NewGrips(reg, th.Files(), nil, nil)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
 	for _, suffix := range []string{
@@ -109,6 +113,9 @@ func TestQueryFuncClassInvalidFilters(t *testing.T) {
 		"group_by(.actor_id) | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
 		"unique | where(.actor_id > 1) | where(.actor_id < 5) | where(.actor_id > 2) | _abs(.actor_id)",
 		".[0:3] | order_by(.actor_id) | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
+		".[0:3] | _abs(.actor_id):n | where(.n > 1) | where(.n < 4)",
+		".[0:3] | _total(.actor_id):n | where(.n > 1) | where(.n < 4)",
+		".[0:3] | where(.actor_id > 1) | _abs(.actor_id):n | where(1 == 1)",
 	} {
 		_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | "+suffix)
 		require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2", suffix)
@@ -122,6 +129,15 @@ func TestQueryFuncClassInvalidFilters(t *testing.T) {
 	sink, err := th.QuerySLQWithContext(q, qc)
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 2)
+
+	// As a scalar, _total would leave both filters in the same SELECT.
+	// SQLite's aggregate puts the second filter in an outer SELECT.
+	q = sakila.CSVActor + ".data | order_by(.actor_id) | .[0:3] | where(.actor_id > 1) | " +
+		"_total(.actor_id):n | where(1 == 1)"
+	sink, err = th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.EqualValues(t, 5, sink.Recs[0][0])
 
 	// A bare unique can absorb the first filter.
 	q = sakila.CSVActor + ".data | unique | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)"

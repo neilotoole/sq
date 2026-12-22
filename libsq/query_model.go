@@ -1087,38 +1087,10 @@ func (qm *queryModel) keepInnerOrder() {
 
 const msgMultipleWhere = "only one WHERE clause is supported, but found %d"
 
-// checkInitialWhereClauses plans the filters whose placement is known
-// before opening the source. Reuse planQuery here because a unique can
-// absorb one filter and leave the next one in a separate SELECT.
-func checkInitialWhereClauses(a *ast.AST) error {
-	segs := a.Segments()
-	narrowed, proprietary, projected := false, false, false
-	filters := 0
-	for i, seg := range segs {
-		kind := classifySegment(seg)
-		if kind == segProject {
-			proprietary = ast.HasFunc(seg, (*ast.FuncNode).IsProprietary)
-			projected = narrowed
-		}
-		// Until a unique or range, all filters share the first SELECT.
-		// After one, a native projection can split the query. Grouping
-		// and ordering can also look ahead to a later aggregate.
-		if (narrowed && kind == segGroup) || (projected && kind == segOrderBy) ||
-			(proprietary && (kind == segUnique || projected)) {
-			segs = segs[:i]
-			break
-		}
-		narrowed = narrowed || kind == segRange || kind == segUnique
-		if kind == segWhere {
-			filters++
-		}
-	}
-	if filters < 2 {
-		return nil
-	}
-	// A later projection can resolve a join in this prefix. If planning
-	// fails, there are no chunks to check. Let the full plan diagnose it.
-	chunks, _ := planQuery(a.WithSegments(segs))
+// checkPlannedFilters checks the WHERE clauses of each SELECT without
+// opening a source. Leave other planning errors to the final plan.
+func checkPlannedFilters(a *ast.AST) error {
+	chunks, _ := planQuery(a)
 	for _, chunk := range chunks {
 		clauses, err := ast.NewInspector(chunk).FindWhereClauses()
 		if err != nil {

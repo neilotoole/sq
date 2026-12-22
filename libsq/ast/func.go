@@ -77,10 +77,17 @@ func FuncClassOf(name string) FuncClass {
 func (fn *FuncNode) Class() FuncClass { return fn.class }
 
 // Classify applies the target driver's rules to a proprietary call.
+// A nil classifier restores the class assigned by the parser.
 func (fn *FuncNode) Classify(classify func(name string, argc int) FuncClass) {
-	if fn.proprietary && classify != nil {
-		fn.class = classify(strings.ToLower(fn.fnName), len(fn.Children()))
+	if !fn.proprietary {
+		return
 	}
+	name := strings.ToLower(fn.fnName)
+	if classify == nil {
+		fn.class = FuncClassOf(name)
+		return
+	}
+	fn.class = classify(name, len(fn.Children()))
 }
 
 // IsAggregate reports whether fn computes one value per group.
