@@ -59,7 +59,8 @@ func newOptDelim(defaultDelim string) options.String {
 		"Delimiter for ingest CSV data",
 		`Delimiter to use for CSV and TSV files. Default is "comma" for CSV and
 "tab" for TSV. The value is one of comma, space, pipe, tab, colon, semi or
-period, or a single ASCII character such as "|".`,
+period, or a single ASCII character such as "|", other than a double quote,
+CR or LF.`,
 		options.TagSource,
 		options.TagIngestMutate,
 		string(drivertype.CSV),
@@ -222,53 +223,27 @@ var namedDelimiters = map[string]rune{
 	delimPeriodKey: delimPeriod,
 }
 
-// getDelimiter returns the delimiter for src. An explicit
-// delimiter value may be set in src.Options; otherwise
-// the default for the source is returned.
+// getDelimiter returns the delimiter for src: the value of driver.csv.delim in
+// src.Options, or the default for the source's driver type ("tab" for TSV,
+// "comma" otherwise) if the option is absent or null.
 func getDelimiter(src *source.Source) (rune, error) {
-	delim, ok, err := getDelimFromOptions(src.Options)
-	if err != nil {
-		return 0, err
-	}
-
-	if ok {
-		return delim, nil
-	}
-
+	opt := OptDelim
 	if src.Type == drivertype.TSV {
-		return '\t', nil
+		opt = OptDelimTSV
 	}
 
-	// default is comma
-	return ',', nil
-}
-
-// getDelimFromOptions returns ok as true and the delimiter rune if a
-// valid value is provided in src.Options, returns ok as false if
-// no valid value provided, and an error if the provided value is invalid.
-func getDelimFromOptions(opts options.Options) (r rune, ok bool, err error) {
-	if len(opts) == 0 {
-		return 0, false, nil
-	}
-
-	if !OptDelim.IsSet(opts) {
-		return 0, false, nil
-	}
-
-	val := OptDelim.Get(opts)
+	val := opt.Get(src.Options)
 	if len(val) == 1 {
-		r, _ = utf8.DecodeRuneInString(val)
-		return r, true, nil
+		r, _ := utf8.DecodeRuneInString(val)
+		return r, nil
 	}
 
-	r, ok = namedDelimiters[val]
-
+	r, ok := namedDelimiters[val]
 	if !ok {
-		err = errz.Errorf("unknown delimiter constant {%s}", val)
-		return 0, false, err
+		return 0, errz.Errorf("unknown delimiter constant {%s}", val)
 	}
 
-	return r, true, nil
+	return r, nil
 }
 
 func newCSVReader(r io.Reader, delim rune) *csv.Reader {

@@ -3,4 +3,5 @@ Usage:
 
 Delimiter to use for CSV and TSV files. Default is "comma" for CSV and
 "tab" for TSV. The value is one of comma, space, pipe, tab, colon, semi or
-period, or a single ASCII character such as "|".
+period, or a single ASCII character such as "|", other than a double quote,
+CR or LF.

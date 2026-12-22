@@ -92,7 +92,8 @@ The aliases are:
 | `semi`   | `;`                       |
 | `period` | `.`                       |
 
-The option also accepts a single ASCII character. Quote it if it's a shell token:
+The option also accepts a single ASCII character, other than a double quote, CR or LF. Quote it
+if it's a shell token:
 
 ```shell
 sq add ./actor.csv '--driver.csv.delim=|'
@@ -104,7 +105,7 @@ Note:
 - `tab` is the delimiter for TSV files. Because this is such a common variant, `sq` allows
   you to specify `--driver=tsv` instead. But usually `sq` will
   [detect](/docs/detect/#driver-type) that it's a TSV file.
-  The following are equivalent:
+  If no `driver.csv.delim` is set in the base config, the following are equivalent:
 
   ```shell
   $ sq add --driver=tsv ./actor.tsv

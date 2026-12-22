@@ -100,6 +100,21 @@ func TestCmdConfig_SrcDriverOptions(t *testing.T) {
 			tr.Bind(&gotOne)
 			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.DefaultValue)
 			require.Equal(t, "semi", gotOne.Value)
+
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("config", "set", "--src=@src", csv.OptDelim.Key(), "-D", "-v", "--json"))
+			gotOne = optJSON{}
+			tr.Bind(&gotOne)
+			// As with config get, don't compare IsSet. See #2102.
+			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.DefaultValue)
+			require.Equal(t, tc.wantDelim.DefaultValue, gotOne.Value)
+
+			// Verify that the option was removed from the saved source.
+			tr = testrun.New(ctx, t, tr)
+			require.NoError(t, tr.Exec("src", "-j"))
+			src, err := tr.Run.Config.Collection.Get("@src")
+			require.NoError(t, err)
+			require.NotContains(t, src.Options, csv.OptDelim.Key())
 		})
 	}
 }
