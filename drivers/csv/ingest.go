@@ -93,6 +93,7 @@ Spaces around a name are ignored. A name that isn't a column is an error.
 	options.TagSource,
 	options.TagIngestMutate,
 	string(drivertype.CSV),
+	string(drivertype.TSV),
 )
 
 // ingestCSV loads the src CSV data into destGrip.
