@@ -1,18 +1,17 @@
 # CHANGELOG
 
-All notable changes to this project will be documented in this file.
+This file lists the notable changes in each `sq` release. Versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until `v1.0.0`, a minor release can
+include breaking changes.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project
-adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+**Legend**
 
-Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
+- ☢️ Breaking change
+- 🐥 Alpha or beta feature
+- 🫡 Thanks to a contributor or issue reporter
 
-Thank one contributor or issue reporter inline with `(🫡: [@user](https://github.com/user))`.
-For several people, list their linked handles after `🫡:` in the entry's last nested bullet.
-
-> [!NOTE]
-> Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
-> typically means that there was some CI/tooling mishap. Ignore those gaps.
+Some versions, such as `v0.18.1`, have no entry here. That usually means there was a problem with
+the release process, not a change to `sq`.
 
 ## Unreleased
 
