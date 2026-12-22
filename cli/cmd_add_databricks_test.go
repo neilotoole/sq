@@ -158,6 +158,20 @@ func TestCmdAdd_DatabricksPlaceholderHandle(t *testing.T) {
 			wantLoc:    "databricks://token:${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + ":443" + dbxTestWH,
 			wantHandle: dbxTestHandle,
 		},
+		{
+			// An escaped "$" before the placeholder stays escaped, so it can't
+			// form "$$" with the placeholder's "$". See #2163.
+			name:       "escaped_dollar",
+			in:         "databricks://token:%24${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + dbxTestWH,
+			wantLoc:    "databricks://token:%24${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + ":443" + dbxTestWH,
+			wantHandle: dbxTestHandle,
+		},
+		{
+			name:       "escaped_dollar_raw",
+			in:         "token:%24${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + dbxTestWH,
+			wantLoc:    "databricks://token:%24${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + ":443" + dbxTestWH,
+			wantHandle: dbxTestHandle,
+		},
 	}
 
 	for _, tc := range testCases {

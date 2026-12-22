@@ -146,6 +146,39 @@ func TestClassifyDatabricks(t *testing.T) {
 			in:   "databricks://token:" + dbxPAT + "@[fe80::1%25en0]" + dbxWH,
 			want: "databricks://token:" + dbxPAT + "@[fe80::1%25en0]:443" + dbxWH,
 		},
+
+		// The userinfo and host are kept as typed, so a "$" escaped as "%24"
+		// stays escaped, and can't form "$$", the escape for a literal "$",
+		// with a placeholder or another "$" (gh2163).
+		{
+			in:   "databricks://token:%24${env:P}@" + dbxHost + dbxWH,
+			want: "databricks://token:%24${env:P}@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			in:   "token:%24${env:P}@" + dbxHost + dbxWH,
+			want: "databricks://token:%24${env:P}@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			in:   "https://token:%24${env:P}@" + dbxHost + dbxWH,
+			want: "databricks://token:%24${env:P}@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			in:   "databricks://token:$$${env:P}@" + dbxHost + dbxWH,
+			want: "databricks://token:$$${env:P}@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			in:   "databricks://token:a%24%24b@" + dbxHost + dbxWH,
+			want: "databricks://token:a%24%24b@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			// No port is added, since the placeholder may carry it.
+			in:   "databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]" + dbxWH,
+		},
+		{
+			in:   "jdbc:databricks://[fe80::1%25%24${env:H}]:443;httpPath=" + dbxWH + ";UID=token;PWD=" + dbxPAT,
+			want: "databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]:443" + dbxWH,
+		},
 	}
 
 	for i, tc := range valid {
@@ -298,6 +331,14 @@ func TestClassifyDatabricks(t *testing.T) {
 
 // TestClassifyDatabricks_ORouting verifies that the encoded ?o= suffix the
 // classifier writes into the path survives Parse, Short and Redact.
+// TestShort_DatabricksEscapedDollar verifies that the short form of a
+// Databricks location shows a "$" in the host escaped, so that it can't form
+// "$$" with a placeholder after it. See #2163.
+func TestShort_DatabricksEscapedDollar(t *testing.T) {
+	got := location.Short("databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]:443" + dbxWH)
+	require.Equal(t, "[fe80::1%25%24${env:H}]", got)
+}
+
 func TestClassifyDatabricks_ORouting(t *testing.T) {
 	const in = "token:" + dbxPAT + "@" + dbxHost + dbxWH + "?o=7474651956624955&catalog=cat1"
 	const want = dbxCanon + "%3Fo%3D7474651956624955?catalog=cat1"

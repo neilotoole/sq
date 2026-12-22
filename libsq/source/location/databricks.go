@@ -207,11 +207,12 @@ func (c dbxClassifier) classifyURL(rest string, canonical bool) (loc string, ok 
 		return "", false, err
 	}
 
-	var userinfo string
-	if u.User != nil {
-		userinfo = u.User.String() + "@"
-	}
-	return c.build(userinfo, u.Host, u.Port(), path, query), true, nil
+	// The userinfo and host are kept as typed. url.Parse decodes them, and
+	// writing them back from u wouldn't escape every decoded character: a
+	// "$" decoded from "%24" would join a placeholder's "$" to form "$$",
+	// the escape for a literal "$".
+	userinfo, host := dbxAuthority(rest)
+	return c.build(userinfo, host, u.Port(), path, query), true, nil
 }
 
 // classifyJDBC classifies rest, the part of a Databricks JDBC URL after
@@ -301,17 +302,17 @@ func (c dbxClassifier) classifyJDBC(rest string) (loc string, ok bool, err error
 	if pwd != "" {
 		userinfo = url.UserPassword(dbxPATUser, pwd).String() + "@"
 	}
-	return c.build(userinfo, u.Host, u.Port(), path, q.Encode()), true, nil
+	// The host is kept as typed, as in classifyURL.
+	return c.build(userinfo, hostPort, u.Port(), path, q.Encode()), true, nil
 }
 
 // build returns the canonical location from its parts: userinfo is empty or
-// ends with "@", host is as in url.URL.Host, with "%25" decoded, and path
-// and query are escaped. A "%" in host is escaped again, so that classifying
-// the canonical location yields the same host. If port is empty, port 443 is
-// added, unless host contains a placeholder sentinel, since the placeholder
-// may carry the port.
+// ends with "@", and host (with any port), path and query are escaped, as
+// typed. Keeping the escapes means that classifying the canonical location
+// yields the same location. If port is empty, port 443 is added, unless host
+// contains a placeholder sentinel, since the placeholder may carry the port.
 func (c dbxClassifier) build(userinfo, host, port, path, query string) string {
-	host = strings.ReplaceAll(strings.TrimSuffix(host, ":"), "%", "%25")
+	host = strings.TrimSuffix(host, ":")
 	if port == "" && !c.hasSentinel(host) {
 		host += ":" + dbxDefaultPort
 	}
@@ -356,6 +357,21 @@ func (c dbxClassifier) hasPartialEscapeBefore(s string) bool {
 		}
 	}
 	return false
+}
+
+// dbxAuthority returns the userinfo and host (with any port) of rest, a
+// URL-shaped input without its scheme, as typed: userinfo is empty, or ends
+// with "@". It splits rest as url.Parse does, so it must only be called on
+// input that url.Parse accepts, and that has no fragment.
+func dbxAuthority(rest string) (userinfo, host string) {
+	host = rest
+	if i := strings.IndexAny(rest, "/?"); i >= 0 {
+		host = rest[:i]
+	}
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		userinfo, host = host[:i+1], host[i+1:]
+	}
+	return userinfo, host
 }
 
 // isDBXCandidate reports whether rest, a URL-shaped input without its
@@ -532,13 +548,14 @@ func dbxEscapeName(name string) string {
 // dbxEscapeHost percent-encodes the UTF-8 bytes of each rune in host that
 // isn't a printable, non-space character, such as a control character, a line
 // separator or a bidi control, and each byte that isn't valid UTF-8. A "%" is
-// encoded too, so it can't be mistaken for the start of an escape. Other
+// encoded too, so it can't be mistaken for the start of an escape, and so is
+// a "$", so it can't form "$$" with a placeholder that follows it. Other
 // characters are kept, so the host stays readable.
 func dbxEscapeHost(host string) string {
 	var sb strings.Builder
 	for i := 0; i < len(host); {
 		r, size := utf8.DecodeRuneInString(host[i:])
-		if (r == utf8.RuneError && size == 1) || r == ' ' || r == '%' || !unicode.IsPrint(r) {
+		if (r == utf8.RuneError && size == 1) || r == ' ' || r == '%' || r == '$' || !unicode.IsPrint(r) {
 			for _, b := range []byte(host[i : i+size]) {
 				fmt.Fprintf(&sb, "%%%02X", b)
 			}
