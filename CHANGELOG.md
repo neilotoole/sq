@@ -89,6 +89,8 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   `order_by(.actor_id-)`.
   - SLQ accepts `-sum(.amount)`, `3e4` and trailing `#` comments after whitespace.
     [`count(*)`](https://sq.io/docs/query#count) is the only built-in that accepts `*`.
+  - You can now use any SLQ keyword as an unquoted alias, as in `sum(.amount):sum` or
+    `.first_name:where` ([#1945]). (🫡: [@arturbordignon](https://github.com/arturbordignon))
 - ☢️ **File ingestion** ([#2137], [#2059]). After upgrading, `sq` re-ingests cached files on first
   use, reusing cached downloads. CSV, TSV, JSON, JSONL and JSONA imports can store numeric columns
   as text to [preserve precision](https://sq.io/docs/detect#number-precision). In a text column,
@@ -2123,6 +2125,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1937]: https://github.com/neilotoole/sq/pull/1937
 [#1940]: https://github.com/neilotoole/sq/pull/1940
 [#1944]: https://github.com/neilotoole/sq/pull/1944
+[#1945]: https://github.com/neilotoole/sq/pull/1945
 [#1946]: https://github.com/neilotoole/sq/pull/1946
 [#1947]: https://github.com/neilotoole/sq/pull/1947
 [#1948]: https://github.com/neilotoole/sq/pull/1948
