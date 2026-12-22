@@ -20,8 +20,23 @@ Upgrading from `v0.57.0`
 · [Previous JSON Schemas (rev1)](https://sq.io/jsonschema/rev1/schemacatalog.json)
 · [Current JSON Schemas (rev2)](https://sq.io/jsonschema/rev2/schemacatalog.json)
 
-Check filters that match exact type names, index columns by position or read SQL defaults.
-On MySQL and MariaDB, check queries that use `TINYINT(1)` as an integer, too.
+### Check these first
+
+These changes are the most likely to affect your scripts.
+
+- **MySQL and MariaDB booleans.** Signed `TINYINT(1)` columns, including `BOOLEAN`, now read as
+  `true` or `false` instead of a number. This changes your **query results** too, even if you
+  never use `sq inspect`. See [Booleans and UUIDs](#booleans-and-uuids).
+- **Piped data.** If you pipe data into `sq inspect .data`, it now reads the pipe, not the active
+  source. See [Files and piped input](#files-and-piped-input).
+- **Type names.** `base_type` no longer includes a length or precision, so `DECIMAL(10,2)` becomes
+  `DECIMAL`. Postgres types use their SQL names, such as `integer` for `int4`. See
+  [Column types and positions](#column-types-and-positions).
+- **Column positions.** `position` now starts at 1 on SQLite, rqlite and document sources too. See
+  [Column types and positions](#column-types-and-positions).
+- **SQL defaults.** `default_value` is SQL text, so on MySQL `G` becomes `'G'`. See
+  [SQL defaults and generated columns](#sql-defaults-and-generated-columns).
+
 The [JSON Schema comparison](#v0-58-0-schemas) lists changes to the JSON structure.
 A string's value can change even when its JSON Schema stays the same.
 

@@ -1027,6 +1027,12 @@ For example, `count` after `unique` counts the distinct rows, and `where` after 
 range filters just the rows in that range. Other segments can share a SQL `SELECT`
 and follow SQL clause order. See [limitations](#limitations).
 
+{{< alert icon="👉" >}}
+This changed in `v0.58.0`, so an existing query can return a different result. In earlier versions,
+`.actor | .first_name | unique | count` returned 200, the number of actors. It now returns 128,
+the number of distinct first names.
+{{< /alert >}}
+
 ```shell
 # Count the distinct first names.
 $ sq '.actor | .first_name | unique | count'

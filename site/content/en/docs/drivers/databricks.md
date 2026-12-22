@@ -19,6 +19,12 @@ fails part-way isn't rolled back: see [Writes](#writes). If you find a bug, plea
 [issue](https://github.com/neilotoole/sq/issues/new/choose).
 {{< /alert >}}
 
+{{< alert icon="👉" >}}
+A SQL warehouse bills while it runs. Any `sq` command that connects to a stopped warehouse starts
+it, and so does shell completion of table names. See
+[Warehouse cost and cold starts](#warehouse-cost-and-cold-starts).
+{{< /alert >}}
+
 ## Add source
 
 Use [`sq add`](/docs/cmd/add) to add a source. You need three things from the Databricks
