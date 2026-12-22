@@ -1315,6 +1315,41 @@ func TestCmdSLQ_RenderSQL_CrossSource(t *testing.T) {
 		"join DB dialect should be the scratch sqlite3")
 }
 
+// TestCmdSLQ_Join_UntypedColumnKeepsValues verifies that a cross-source join
+// keeps the values of a column whose type the source doesn't declare (#1629).
+// The join copies each table into the join DB, and the reader converts rows
+// on a different goroutine from the writer that creates the copy table. The
+// table must be created from the column kinds as they were before any row was
+// converted: converting a row can set the kind of such a column from its
+// value, which here would make the column INTEGER and store '001' as 1.
+func TestCmdSLQ_Join_UntypedColumnKeepsValues(t *testing.T) {
+	th := testh.New(t)
+	dir := tu.TempDir(t)
+	newSrc := func(name string, stmts ...string) source.Source {
+		src := source.Source{
+			Handle:   "@" + name + "_" + stringz.Uniq8(),
+			Type:     drivertype.SQLite,
+			Location: "sqlite3://" + filepath.ToSlash(filepath.Join(dir, name+".db")),
+		}
+		db := th.OpenDB(&src)
+		for _, stmt := range stmts {
+			_, err := db.ExecContext(th.Context, stmt)
+			require.NoError(t, err)
+		}
+		return src
+	}
+
+	lhs := newSrc("lhs", "CREATE TABLE lhs (id INTEGER, x)",
+		"INSERT INTO lhs VALUES (1, 1), (2, '001')")
+	rhs := newSrc("rhs", "CREATE TABLE rhs (id INTEGER)",
+		"INSERT INTO rhs VALUES (1), (2)")
+
+	tr := testrun.New(th.Context, t, nil).Add(lhs, rhs).Hush()
+	require.NoError(t, tr.Exec("slq", "--csv", "--no-header",
+		lhs.Handle+".lhs | join("+rhs.Handle+".rhs, .id) | .x"))
+	require.Equal(t, []string{"1", "001"}, strings.Fields(tr.OutString()))
+}
+
 // TestCmdSLQ_RenderSQL_InvalidSLQ verifies that an unparseable SLQ
 // surfaces an error and does not print partial SQL to stdout.
 func TestCmdSLQ_RenderSQL_InvalidSLQ(t *testing.T) {
