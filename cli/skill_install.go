@@ -85,6 +85,19 @@ func (t skillTarget) path() string {
 func (t skillTarget) check(want skillStamp) (skillStatus, error) {
 	root, err := os.OpenRoot(t.base)
 	if errors.Is(err, fs.ErrNotExist) {
+		// MkdirAll can create missing directories, but a dangling symlink
+		// in the global path would block installation after preflight.
+		dir := t.base
+		for {
+			_, statErr := os.Lstat(dir)
+			if !errors.Is(statErr, fs.ErrNotExist) || dir == filepath.Dir(dir) {
+				break
+			}
+			dir = filepath.Dir(dir)
+		}
+		if _, err = os.Stat(dir); err != nil {
+			return skillStatus{}, errz.Err(err)
+		}
 		return skillStatus{state: skillMissing}, nil
 	}
 	if err != nil {

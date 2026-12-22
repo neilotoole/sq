@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,7 +12,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/buildinfo"
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -140,7 +143,8 @@ func TestCmdSkillInstall(t *testing.T) {
 
 	// Git can convert Markdown to CRLF when checking out a project.
 	for _, name := range []string{".agents/skills/sq/SKILL.md", ".agents/skills/sq/references/csv.md"} {
-		data := strings.ReplaceAll(tu.ReadFileToString(t, name), "\n", "\r\n")
+		lf := strings.ReplaceAll(tu.ReadFileToString(t, name), "\r\n", "\n")
+		data := strings.ReplaceAll(lf, "\n", "\r\n")
 		require.NoError(t, os.WriteFile(name, []byte(data), 0o644))
 	}
 	tr = testrun.New(t.Context(), t, nil)
@@ -163,29 +167,38 @@ func TestCmdSkillInstall_NoHome(t *testing.T) {
 	home := skillWorkspace(t)
 	t.Setenv("HOME", "")
 	t.Setenv("USERPROFILE", "")
-	tr := testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("skill", "install"))
-	tr = testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("skill", "status"))
-	require.Equal(t, 2, strings.Count(tr.Out.String(), "current (sq "))
+	t.Setenv(config.EnvarConfig, "")
+	t.Setenv(config.EnvarConfigDir, "")
+	t.Setenv(config.EnvarLogEnabled, "false")
 
-	tr = testrun.New(t.Context(), t, nil)
-	require.Error(t, tr.Exec("skill", "install", "--global"))
+	// Exercise configuration bootstrap, which testrun bypasses.
+	var out, stderr bytes.Buffer
+	exec := func(args ...string) error {
+		out.Reset()
+		stderr.Reset()
+		return cli.Execute(t.Context(), os.Stdin, &out, &stderr, args)
+	}
+	require.NoError(t, exec("skill", "install"))
+	require.NoError(t, exec("skills", "status"))
+	require.Equal(t, 2, strings.Count(out.String(), "current (sq "))
+	require.Error(t, exec("skill", "install", "--global"))
 
 	dir := filepath.Join(home, "custom")
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	tr = testrun.New(t.Context(), t, nil)
-	require.Error(t, tr.Exec("skill", "install", "--global"))
+	require.Error(t, exec("skill", "install", "--global"))
 	require.NoDirExists(t, dir)
-	tr = testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("skill", "install", "--global", "-a", "claude-code"))
+	require.NoError(t, exec("skill", "install", "--global", "-a", "claude-code"))
 	require.FileExists(t, filepath.Join(dir, "skills/sq/SKILL.md"))
-	tr = testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("skill", "status", "--global", "-a", "claude-code"))
-	require.Contains(t, tr.Out.String(), "current (sq ")
-	tr = testrun.New(t.Context(), t, nil)
-	require.ErrorContains(t, tr.Exec("skill", "status", "--global"), ".agents")
-	require.Contains(t, tr.Out.String(), filepath.Join(dir, "skills/sq")+": current (sq ")
+	require.NoError(t, exec("skill", "status", "--global", "-a", "claude-code"))
+	require.Contains(t, out.String(), "current (sq ")
+	require.ErrorContains(t, exec("skill", "status", "--global"), ".agents")
+	require.Contains(t, out.String(), filepath.Join(dir, "skills/sq")+": current (sq ")
+
+	require.Error(t, exec("config", "ls"))
+	t.Setenv(config.EnvarConfig, home)
+	require.NoError(t, exec("skill", "status"))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "sq.yml"), []byte("["), 0o644))
+	require.Error(t, exec("skill", "status"))
 }
 
 func TestCmdSkillInstall_GlobalDefaults(t *testing.T) {
@@ -215,6 +228,9 @@ func TestCmdSkillInstall_Global(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(cache, "SKILL.md"), nil, 0o644))
 	}
 	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "status", "--global"))
+	require.NotContains(t, tr.ErrOut.String(), "sq@sq-io")
+	tr = testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Exec("skill", "install", "--global", "--agent", "claude-code"))
 	require.Contains(t, tr.ErrOut.String(), "sq@sq-io")
 	require.FileExists(t, filepath.Join(home, "CLAUDE_CONFIG_DIR/skills/sq/SKILL.md"))
@@ -227,6 +243,9 @@ func TestCmdSkillInstall_Global(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(home, ".agents/.skill-lock.json"))
 	require.NoDirExists(t, ".agents")
 	require.NoDirExists(t, ".claude")
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "status", "--global"))
+	require.Equal(t, 2, strings.Count(tr.ErrOut.String(), "sq@sq-io"))
 }
 
 func TestCmdSkillInstall_Conflicts(t *testing.T) {
@@ -272,7 +291,13 @@ func TestCmdSkillInstall_Symlinks(t *testing.T) {
 	agents, skills := tu.TempDir(t), tu.TempDir(t)
 	require.NoError(t, os.Symlink(agents, filepath.Join(home, ".agents")))
 	require.NoError(t, os.Mkdir(filepath.Join(home, ".claude"), 0o755))
+	// A dangling second target must block both writes.
+	skills = filepath.Join(skills, "shared")
 	require.NoError(t, os.Symlink(skills, filepath.Join(home, ".claude/skills")))
+	tr = testrun.New(t.Context(), t, nil)
+	require.ErrorContains(t, tr.Exec("skill", "install", "--global"), filepath.Join(home, ".claude/skills"))
+	require.NoDirExists(t, filepath.Join(agents, "skills"))
+	require.NoError(t, os.Mkdir(skills, 0o755))
 	tr = testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Exec("skill", "install", "--global"))
 	require.FileExists(t, filepath.Join(agents, "skills/sq/SKILL.md"))

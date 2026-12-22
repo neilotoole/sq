@@ -124,7 +124,7 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	}
 	log := lg.FromContext(ctx)
 	if bootstrap {
-		log, err = initRun(ctx, ru, bootstrapArgs)
+		log, err = initRun(ctx, ru, bootstrapArgs, invokedCmd)
 		if err != nil {
 			if closeErr := ru.Close(); closeErr != nil && log != nil {
 				log.Error("Failed to close run", lga.Err, closeErr)

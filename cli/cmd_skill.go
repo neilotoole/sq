@@ -20,6 +20,10 @@ import (
 	"github.com/neilotoole/sq/plugins"
 )
 
+func isSkillCmd(cmd *cobra.Command) bool {
+	return cmd != nil && (cmd.Name() == "skill" || (cmd.HasParent() && cmd.Parent().Name() == "skill"))
+}
+
 func newSkillCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "skill [TOPIC|FILE]",
@@ -225,6 +229,16 @@ func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
 	}
 }
 
+func (t skillTarget) warnPlugin(ru *run.Run) {
+	if t.pluginHome == "" {
+		return
+	}
+	matches, _ := fs.Glob(os.DirFS(t.pluginHome), "plugins/cache/sq-io/sq/*/skills/sq/SKILL.md")
+	if len(matches) > 0 {
+		fmt.Fprintf(ru.ErrOut, "Warning: found sq@sq-io in %s. Your agent may load both sq:sq and sq.\n", t.pluginHome)
+	}
+}
+
 func execSkillTargets(cmd *cobra.Command, install bool) error {
 	ru := run.FromContext(cmd.Context())
 	targets, err := skillTargets(cmd)
@@ -243,18 +257,15 @@ func execSkillTargets(cmd *cobra.Command, install bool) error {
 			checkErr = errz.Append(checkErr, target.pathErr)
 			continue
 		}
-		if target.pluginHome != "" {
-			matches, _ := fs.Glob(os.DirFS(target.pluginHome), "plugins/cache/sq-io/sq/*/skills/sq/SKILL.md")
-			if len(matches) > 0 {
-				fmt.Fprintf(ru.ErrOut, "Warning: found sq@sq-io in %s. Your agent may load both sq:sq and sq.\n", target.pluginHome)
-			}
-		}
 		status, err := target.check(want)
 		if err != nil {
 			checkErr = errz.Append(checkErr, errz.Wrapf(err, "check skill in %s", target.path()))
 			continue
 		}
 		if !install {
+			if status.state != skillMissing {
+				target.warnPlugin(ru)
+			}
 			fmt.Fprintf(ru.Out, "%s: %s\n", target.path(), status)
 		} else if status.conflict() {
 			checkErr = errz.Append(checkErr, errz.Errorf("%s: %s", target.path(), status))
@@ -269,6 +280,7 @@ func execSkillTargets(cmd *cobra.Command, install bool) error {
 			if err := target.install(want); err != nil {
 				return errz.Wrapf(err, "install skill in %s", target.path())
 			}
+			target.warnPlugin(ru)
 			fmt.Fprintf(ru.Out, "%s: sq %s\n", target.path(), buildinfo.Version)
 		}
 	}
