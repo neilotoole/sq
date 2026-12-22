@@ -1046,3 +1046,46 @@ func TestEditorRun(t *testing.T) {
 	require.EqualError(t, run.Run(), "exit status 1")
 	require.True(t, ran)
 }
+
+// TestModel_helpShort checks that when the help line's full descriptions
+// don't fit, all the keys switch to short ones, and that at 80 columns the
+// full ones fit, even with five keys.
+func TestModel_helpShort(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Items[3] = Item{Name: "mine", User: true, EditPath: "/x/mine.yml"}
+	cfg.Reload = func() ([]Item, func(int, int) string, error) { return cfg.Items, cfg.Preview, nil }
+	cfg.Editor = func(string) error { return nil }
+	m := newModel(cfg)
+	send(m, "G")
+
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 20})
+	require.Equal(t, " ↑/↓ up/down   enter use theme   e edit theme   r reload themes   q quit",
+		lastLine(m.content()))
+
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
+	require.Equal(t, " ↑/↓   enter use   e edit   r reload   q quit", lastLine(m.content()))
+}
+
+// TestModel_noticeStyle checks that a notice is in the hint style, apart
+// from the help line's muted descriptions, and a failure in the error
+// style.
+func TestModel_noticeStyle(t *testing.T) {
+	cfg, _ := testConfig(t)
+	cfg.Pr.EnableColor(true)
+	fail := false
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+		if fail {
+			return nil, nil, errors.New("permission denied")
+		}
+		return cfg.Items, cfg.Preview, nil
+	}
+	m := newModel(cfg)
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 20})
+	send(m, "r")
+	require.Contains(t, m.content(), cfg.Pr.Hint.Sprint("reloaded"))
+	require.NotEqual(t, cfg.Pr.Hint.Sprint("reloaded"), cfg.Pr.Muted.Sprint("reloaded"),
+		"the hint style differs from the help line's muted descriptions")
+	fail = true
+	send(m, "r")
+	require.Contains(t, m.content(), cfg.Pr.Error.Sprint("reload: permission denied"))
+}

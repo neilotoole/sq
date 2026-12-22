@@ -318,7 +318,7 @@ func (m *model) create() {
 		return
 	}
 	if m.reload(name) {
-		m.notice = m.cfg.Pr.Muted.Sprint(notice)
+		m.notice = m.cfg.Pr.Hint.Sprint(notice)
 	}
 }
 
@@ -344,7 +344,7 @@ func (m *model) reload(name string) bool {
 			break
 		}
 	}
-	m.notice = m.cfg.Pr.Muted.Sprint("reloaded")
+	m.notice = m.cfg.Pr.Hint.Sprint("reloaded")
 	return true
 }
 
@@ -418,6 +418,8 @@ func (m *model) content() string {
 	}
 	// A notice, the result of a reload, create or edit, goes in the padding
 	// row right above the help line, so the help line always shows the keys.
+	// It's in the hint style, or for a failure the error style: quiet, but
+	// apart from the help line's muted descriptions.
 	// In a window too short for that row, the help line shows it instead.
 	helpRows := make([]string, helpPad)
 	noticeAbove := helpPad > 0 && m.notice != ""
@@ -685,6 +687,17 @@ func (m *model) previewView(width, height int) []string {
 	return lines
 }
 
+// shortHelp is each key's description in the help line when the full ones
+// don't fit: the arrows alone, and one word for the rest.
+var shortHelp = map[string]string{
+	"↑/↓":   "",
+	"enter": "use",
+	"c":     "create",
+	"e":     "edit",
+	"r":     "reload",
+	"q":     "quit",
+}
+
 // canCreate returns true if the c key creates a theme: the placeholder for
 // no user themes is highlighted, and Config has Create and Reload.
 func (m *model) canCreate() bool {
@@ -735,13 +748,31 @@ func (m *model) helpLine(noticeAbove bool) string {
 		bindings = append(bindings, m.keys.Reload)
 	}
 	bindings = append(bindings, m.keys.Quit)
-	for i, b := range bindings {
-		if i > 0 {
-			sb.WriteString("   ")
+	// The keys' full descriptions, or if they don't all fit, the short
+	// ones, all together, so the line doesn't look half abbreviated.
+	keys := func(short bool) string {
+		var kb strings.Builder
+		for i, b := range bindings {
+			if i > 0 {
+				kb.WriteString("   ")
+			}
+			h := b.Help()
+			desc := h.Desc
+			if short {
+				desc = shortHelp[h.Key]
+			}
+			kb.WriteString(h.Key)
+			if desc != "" {
+				kb.WriteString(pr.Muted.Sprint(" " + desc))
+			}
 		}
-		h := b.Help()
-		sb.WriteString(h.Key + pr.Muted.Sprint(" "+h.Desc))
+		return kb.String()
 	}
+	line := keys(false)
+	if 1+ansi.StringWidth(line) > m.width-rightMargin {
+		line = keys(true)
+	}
+	sb.WriteString(line)
 	// A notice is normally in the row above. If there's no room for that
 	// row, it's right-aligned here at the margin, cut short if need be, so
 	// that a failed reload doesn't look like nothing happened. Otherwise
