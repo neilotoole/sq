@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +46,30 @@ type recordWriter struct {
 	mu         sync.Mutex
 }
 
+// recordIndent is the indentation of a record's keys, which follow the "- "
+// sequence indicator.
+const recordIndent = "  "
+
+// recordKeyString renders node as a key of a record.
+func recordKeyString(node ast.Node) string {
+	if n, ok := node.(*ast.StringNode); ok {
+		// A multiline key cannot use the literal style in a simple mapping.
+		quoteScalar(n, strings.ContainsRune(n.Value, '\n'))
+	}
+	return node.String()
+}
+
+// recordValueString renders node as a value of a record. The encoder produces
+// each value as a standalone document, so a multiline string must be shifted
+// to nest under its key.
+func recordValueString(node ast.Node) string {
+	if n, ok := node.(*ast.StringNode); ok {
+		quoteScalar(n, false)
+		n.AddColumn(len(recordIndent))
+	}
+	return node.String()
+}
+
 // Open implements output.RecordWriter.
 func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	w.recMeta = recMeta
@@ -73,7 +98,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 			return errz.Errorf("yaml: failed to encode field name: %s: encoded to nil", w.recMeta[i].MungedName())
 		}
 
-		w.keys[i] = w.pr.Key.Sprint(node.String())
+		w.keys[i] = w.pr.Key.Sprint(recordKeyString(node))
 
 		// Set up the colors: the column's kind picks the style.
 		if w.recMeta[i].Kind() == kind.Unknown {
@@ -128,7 +153,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 
 		for j := range rec {
 			if j > 0 {
-				buf.WriteString("\n  ")
+				buf.WriteString("\n" + recordIndent)
 			}
 			buf.WriteString(keys[j])
 			buf.WriteString(": ")
@@ -178,7 +203,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 					// may have been transformed above (e.g. []byte to base64).
 					clr = colorForValue(w.pr, rec[j])
 				}
-				buf.WriteString(clr.Sprint(node.String()))
+				buf.WriteString(clr.Sprint(recordValueString(node)))
 			}
 		}
 
@@ -271,7 +296,7 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 		return "", errz.Err(err)
 	}
 
-	return style.Sprint(node.String()), nil
+	return style.Sprint(recordValueString(node)), nil
 }
 
 // isGoccyTimestamp returns true if one of the timestamp values that goccy has
