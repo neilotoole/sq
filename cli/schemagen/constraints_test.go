@@ -1,4 +1,4 @@
-package outputschema
+package schemagen
 
 import (
 	"encoding/json"

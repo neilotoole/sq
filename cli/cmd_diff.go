@@ -214,10 +214,7 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 		cmd.MarkFlagsMutuallyExclusive(flag.DiffAll, nonAllFlags[i])
 	}
 
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptDiffDataFormat.Flag().Name,
-		completeStrings(stringz.Strings(diffFormats)...),
-	))
+	setFlagSupportedValues(cmd, OptDiffDataFormat.Flag().Name, stringz.Strings(diffFormats)...)
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	return cmd

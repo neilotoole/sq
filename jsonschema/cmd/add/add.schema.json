@@ -87,6 +87,10 @@
           "description": "Treat ingest empty CSV fields as NULL",
           "type": "boolean"
         },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
+        },
         "driver.databricks.ansi-mode": {
           "description": "Set the Databricks ansi_mode session setting",
           "type": "boolean"

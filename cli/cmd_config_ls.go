@@ -7,7 +7,7 @@ import (
 	"github.com/neilotoole/sq/cli/run"
 )
 
-func newConfigListCmd() *cobra.Command {
+func newConfigListCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls [--src @HANDLE]",
 		Short: "List config options",
@@ -45,6 +45,7 @@ source overrides them. Use -v to see where each value comes from
 
 	cmd.Flags().String(flag.ConfigSrc, "", flag.ConfigSrcUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.ConfigSrc, completeHandleFlag(true)))
+	schemas.add(cmd, configListContracts, configListSchemaMode)
 
 	return cmd
 }

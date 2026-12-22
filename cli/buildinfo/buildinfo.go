@@ -47,10 +47,15 @@ type JSONSchema struct { //nolint:govet // Keep revision and catalog first in JS
 // JSONSchemaFor returns the same discovery metadata for version and help.
 func JSONSchemaFor(revision string) JSONSchema {
 	base := "https://sq.io/jsonschema/" + revision + "/"
+	globals := map[string]string{"error": base + "error.schema.json"}
+	// The help and version examples describe rev1, which predates theme schemas.
+	if revision != "rev1" {
+		globals["theme"] = base + "theme.schema.json"
+	}
 	return JSONSchema{
 		Revision: revision,
 		Catalog:  base + "schemacatalog.json",
-		Global:   map[string]string{"error": base + "error.schema.json"},
+		Global:   globals,
 	}
 }
 

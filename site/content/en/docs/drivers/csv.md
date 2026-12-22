@@ -113,8 +113,9 @@ Note:
   $ sq add ./actor.tsv
   ```
 
-- The `tsv` driver honors `--driver.csv.delim` and
-  [`--driver.csv.empty-as-null`](/docs/config/#drivercsvempty-as-null), and `sq add` saves them
+- The `tsv` driver honors `--driver.csv.delim`,
+  [`--driver.csv.empty-as-null`](/docs/config/#drivercsvempty-as-null) and
+  [`--driver.csv.text-columns`](/docs/config/#drivercsvtext-columns), and `sq add` saves them
   with a TSV source. For a TSV source, the delimiter defaults to `tab`, not `comma`.
 - A `driver.csv.delim` value set in the base config, with `sq config set driver.csv.delim`,
   applies to TSV sources as well as CSV sources. To change the delimiter for CSV files only,
@@ -189,5 +190,23 @@ are unchanged, but `001` and `1` both become `1`, and `010` and `10` both become
 `10`. That leaves only three distinct IDs across five rows. A join on `ExternalID`
 would match both the bolt and the nut for ID `1`.
 
-Preserving ID columns as text during CSV ingest is tracked in
-[issue #1886](https://github.com/neilotoole/sq/issues/1886).
+To keep the IDs as they are in the file, name the column in
+[`driver.csv.text-columns`](/docs/config/#drivercsvtext-columns). That column is ingested as
+`text`, and the kinds of the other columns are still detected.
+
+```shell
+sq inspect --json --driver.csv.text-columns=ExternalID < inventory.csv
+sq --json --driver.csv.text-columns=ExternalID '.data' < inventory.csv
+```
+
+Now `ExternalID` is `text` and holds all five IDs, while `Quantity` is still `int`. To name
+several columns, separate them with commas. To set the option on a source you've already added:
+
+```shell
+sq config set --src @inventory driver.csv.text-columns ExternalID
+```
+
+A name must match a column name exactly, after `ingest.column.rename`, and can't contain a
+comma. Naming a column that isn't in the file is an error. So set the option on the source it
+applies to, as above, rather than in the base config or as a flag on a query that reads other
+CSV sources, which have different columns.

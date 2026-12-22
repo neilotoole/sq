@@ -118,6 +118,7 @@ theme is a YAML file, `<name>.yml` (or `.yaml`), in the `themes` directory of yo
 `solarized` and makes table headers yellow:
 
 ```yaml
+# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json
 title: Personal
 description: Yellow headers.
 extends: solarized
@@ -140,6 +141,12 @@ again. If `$EDITOR` (or `$SQ_EDITOR`) is set, press `e` on your theme to open it
 the browser reads the themes again when you close it. Until you have a theme of your own, the
 browser lists `none yet` under `user`; highlight it and press `c` to create `personal.yml` in the
 `themes` directory, starting from the theme you use.
+
+The browser includes the first line of the example in new themes. Add that line to an
+existing theme to get suggestions for element names, colors and attributes in editors
+that use the YAML language server, including VS Code with the YAML extension. The URL
+tracks the latest release. For offline editing or to match a particular installation,
+[save a local schema](/docs/cmd/jsonschema-theme).
 
 For the file format, every element, and how `sq` decides which style applies, see
 [Themes](https://github.com/neilotoole/sq/blob/master/docs/THEMES.md) in `sq`'s developer docs.

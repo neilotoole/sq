@@ -132,12 +132,13 @@ Input flags:
       --no-cache              Don't cache ingest data
 
 Driver flags:
-      --driver.csv.delim DELIM       Delimiter for ingest CSV data
-                                     (default "comma")
-      --driver.csv.empty-as-null     Treat ingest empty CSV fields as NULL
-                                     (default true)
-      --driver.databricks.ansi-mode  Set the Databricks ansi_mode session
-                                     setting (default true)
+      --driver.csv.delim DELIM           Delimiter for ingest CSV data
+                                         (default "comma")
+      --driver.csv.empty-as-null         Treat ingest empty CSV fields as NULL
+                                         (default true)
+      --driver.csv.text-columns COLUMNS  Ingest these CSV columns as text
+      --driver.databricks.ansi-mode      Set the Databricks ansi_mode session
+                                         setting (default true)
 
 Formatting flags:
       --format.decimal TYPE           Render decimal as string or number (JSON,

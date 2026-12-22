@@ -31,12 +31,13 @@ Command flags:
       --src @HANDLE  Config for source
 
 Output flags:
-  -t, --text       Output text
-  -h, --header     Print header row (default true)
-  -H, --no-header  Don't print header row
-  -j, --json       Output JSON
-  -y, --yaml       Output YAML
-  -c, --compact    Compact instead of pretty-printed output
+  -t, --text        Output text
+  -h, --header      Print header row (default true)
+  -H, --no-header   Don't print header row
+  -j, --json        Output JSON
+  -y, --yaml        Output YAML
+  -c, --compact     Compact instead of pretty-printed output
+      --jsonschema  Show the JSON Schema without running the command
 
 Global flags:
       --help                 Show help

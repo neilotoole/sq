@@ -168,12 +168,82 @@ func TestDiffUnsupported(t *testing.T) {
 		`{"dependentSchemas":{"x":{"required":["y"]}}}`,
 		`{"unevaluatedProperties":false}`,
 		`{"unevaluatedItems":false}`,
-		`{"propertyNames":{"minLength":1}}`,
 		`{"$schema":"https://json-schema.org/draft/2019-09/schema","type":"object"}`,
 	} {
 		_, err := outputShape([]byte(input))
 		require.ErrorContains(t, err, "unsupported comparison at $", input)
 	}
+}
+
+func TestDiffPropertyNames(t *testing.T) {
+	const unrestricted = `{"type":"object"}`
+	const constrained = `{"type":"object","propertyNames":{"minLength":1,"pattern":"^[a-z]+$"}}`
+	require.Equal(t, []fieldChange{
+		{"$[propertyNames]", "minLength", "unspecified", "1"},
+		{"$[propertyNames]", "pattern", "unspecified", `"^[a-z]+$"`},
+	}, changesFor(t, unrestricted, constrained))
+	require.Equal(t, []fieldChange{
+		{"$[propertyNames]", "minLength", "1", "unspecified"},
+		{"$[propertyNames]", "pattern", `"^[a-z]+$"`, "unspecified"},
+	}, changesFor(t, constrained, unrestricted))
+	for _, rule := range []string{`true`, `{}`, `{"title":"Any key"}`, `{"$ref":"#/$defs/Any"}`} {
+		input := `{"type":"object","propertyNames":` + rule + `,"$defs":{"Any":true}}`
+		require.Empty(t, changesFor(t, unrestricted, input))
+	}
+	const noNames = `{"type":"object","propertyNames":false}`
+	require.Equal(t, []fieldChange{{"$", "propertyNames", "any value", "not allowed"}},
+		changesFor(t, unrestricted, noNames))
+	require.Equal(t, []fieldChange{{"$", "propertyNames", "not allowed", "any value"}},
+		changesFor(t, noNames, unrestricted))
+}
+
+func TestDiffPropertyNamesReferences(t *testing.T) {
+	const doc = `{"$defs":{
+		"Styles":{"propertyNames":{"$ref":"#/$defs/Keys","maxLength":20},
+			"additionalProperties":{"type":"string","minLength":1}},
+		"Keys":{"enum":["header","legacy"]}},
+		"properties":{"styles":{"$ref":"#/$defs/Styles"},
+			"dark":{"properties":{"styles":{"$ref":"#/$defs/Styles"}}}}}`
+	inline := strings.Replace(doc, `"$ref":"#/$defs/Keys"`, `"enum":["legacy","header"],"title":"Keys"`, 1)
+	require.Empty(t, changesFor(t, doc, inline))
+	after := strings.NewReplacer(`"legacy"`, `"new"`, `"minLength":1`, `"minLength":2`).Replace(doc)
+	require.Equal(t, []fieldChange{
+		{"dark.styles[*]", "minLength", "1", "2"},
+		{"dark.styles[propertyNames]", "Enum value removed", `"legacy"`, "absent"},
+		{"dark.styles[propertyNames]", "Enum value added", "absent", `"new"`},
+		{"styles[*]", "minLength", "1", "2"},
+		{"styles[propertyNames]", "Enum value removed", `"legacy"`, "absent"},
+		{"styles[propertyNames]", "Enum value added", "absent", `"new"`},
+	}, changesFor(t, doc, after))
+}
+
+func TestDiffPropertyNamesUnsupported(t *testing.T) {
+	const input = `{"properties":{"a.b":{"items":{"propertyNames":{"$ref":"#/$defs/Keys"}}}},
+		"$defs":{"Keys":{"anyOf":[{"minLength":1},{"not":{"const":"reserved"}}]}}}`
+	_, err := outputShape([]byte(input))
+	require.ErrorContains(t, err, `unsupported comparison at $["a.b"][][propertyNames]`)
+	require.ErrorContains(t, err, `#/$defs/Keys/anyOf/1`)
+}
+
+func TestDiffThemeSchema(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	const file = "theme.schema.json"
+	data, err := os.ReadFile(filepath.Join(root, "jsonschema", file))
+	require.NoError(t, err)
+	before := diffInput{files: collection{file: data}}
+	after := diffInput{files: collection{file: bytes.ReplaceAll(data, []byte(`"header"`), []byte(`"test.new-style"`))}}
+	report, err := compareCollections(before, after, "jsonschema theme")
+	require.NoError(t, err)
+	require.Len(t, report.groups, 1)
+	require.Equal(t, []fieldChange{
+		{"dark.styles[propertyNames]", "Enum value removed", `"header"`, "absent"},
+		{"dark.styles[propertyNames]", "Enum value added", "absent", `"test.new-style"`},
+		{"light.styles[propertyNames]", "Enum value removed", `"header"`, "absent"},
+		{"light.styles[propertyNames]", "Enum value added", "absent", `"test.new-style"`},
+		{"styles[propertyNames]", "Enum value removed", `"header"`, "absent"},
+		{"styles[propertyNames]", "Enum value added", "absent", `"test.new-style"`},
+	}, report.groups[0].changes)
 }
 
 func TestDiffDictionaryDeclarations(t *testing.T) {
@@ -223,7 +293,8 @@ func TestDiffUnrestrictedDictionary(t *testing.T) {
 	// Keep the declaration on one row when it already describes the change.
 	const fields = `{"properties":{
 		"a":{"type":"array","items":{"type":"string"}},
-		"b":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"],"additionalProperties":false},
+		"b":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"],
+            "propertyNames":{"enum":["id"]},"additionalProperties":false},
 		"c":{"enum":["v"]}}}`
 	require.Equal(t, []fieldChange{
 		{"a", "Field declared", "optional, any value", "optional array"},
