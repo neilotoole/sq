@@ -31,7 +31,7 @@ reading credentials or changing your configuration.
 
 ```sh
 sq inspect @sales.orders --jsonschema -M > orders.schema.json
-sq rm @sales --jsonschema -M | jq '.examples[0]'
+sq driver ls --jsonschema -M | jq '.examples[0]'
 ```
 
 Use `-M` to disable color. With the default indentation, the first command writes

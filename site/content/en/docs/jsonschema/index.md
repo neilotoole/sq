@@ -57,16 +57,16 @@ On supported commands, replace `--json` with `--jsonschema` to print the JSON Sc
 instead of the output.
 
 {{< alert icon="👉" >}}
-**The command itself doesn't run.** You can even preview [`sq rm`](/docs/cmd/rm) without
-removing anything.
+**The command itself doesn't run.** `sq` only checks its arguments and flags, then prints the
+JSON Schema.
 {{< /alert >}}
 
 ```shell
 $ sq inspect @tutorial_db.actor --jsonschema > table.schema.json
 ```
 
-This works offline, even if you haven't added `@tutorial_db`. `sq` checks the arguments and
-flags without reading your configuration or connecting to a source.
+This works offline, even if you haven't added `@tutorial_db`, because `sq` doesn't read your
+configuration or connect to a source.
 
 The `required` list names the fields that are always present. Any other field can be missing.
 
