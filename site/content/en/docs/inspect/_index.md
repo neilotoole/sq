@@ -22,6 +22,9 @@ reference for [source](/docs/inspect/source), [table](/docs/inspect/table),
 [database properties](/docs/inspect/dbprops), [catalogs](/docs/inspect/catalogs) and
 [schemata](/docs/inspect/schemata).
 
+Upgrading `sq`? See the [output changelog](/docs/inspect/changelog) for before-and-after
+examples and tips for updating scripts.
+
 Let's start off with a single source, a Postgres [Sakila](https://github.com/neilotoole/sq/blob/master/docs/SAKILA.md) database:
 
 ```shell

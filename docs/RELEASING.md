@@ -134,7 +134,7 @@ Missing history blocks preparation. These commands leave tagging and publication
 2. Review the comparison printed during preparation. It compares the candidate with
    the previous published release. The full report is in `dist-jsonschema/comparison.md`.
    Use `dist-jsonschema/comparison-inspect.md` for the structural changes in the
-   `sq inspect` changelog. Add driver-specific behavior and migration examples separately.
+   [`sq inspect` changelog](#updating-the-inspect-output-changelog).
    Both reports link to permanent revision URLs. Links for a new revision work after
    publication. Preparation replaces the reports on each run. Leave both files out of
    Git and the release assets.
@@ -152,6 +152,68 @@ Missing history blocks preparation. These commands leave tagging and publication
 A report with no structural changes can still accompany a new revision. Preparation
 compares the schema and catalog files byte for byte, including descriptions and examples,
 when deciding whether to reuse the previous revision.
+
+### Updating the inspect output changelog
+
+For each release that changes `sq inspect`, add an entry at the top of the
+[output changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
+anchor such as `## v0.58.0 {#v0-58-0}`. Link both schema catalogs by revision. Explain how to
+update scripts, grouping driver examples by subject. Check changes that don't affect the
+schema, including SQL expressions, text headings and individual `--dbprops` keys and value
+types. Keep the field references focused on current behavior.
+
+1. Compare the **previous published binary** with a fresh candidate on the same fixtures.
+   With the verified `v0.57.0` binary in `scratch/before/sq`, run these commands from the root.
+
+   ```sh
+   make build jsonschemer
+   site/examples/inspect/capture-changes.sh scratch/before/sq dist/sq
+   ```
+
+   The script needs Docker and jq. It starts [Sakila](SAKILA.md) containers one at a time
+   on temporary loopback ports and gives each binary a temporary home, config and cache.
+   Each run records fixtures, commands, versions, JSON, schemas and selected verbose text
+   in a new directory under `dist-jsonschema/inspect-examples/`. Pass a third argument to
+   change that location.
+   It validates each successful `sq inspect` JSON response against that binary's schema.
+   Check the saved Oracle catalog error on `v0.57.0` and compare the MySQL and MariaDB
+   query results with and without the integer override.
+   Add fixtures for new behavior. Copy short excerpts into the release section, preserving
+   omitted fields, nulls and zeros. Leave raw captures out of Git.
+2. Put the structural comparison below the migration notes. During development you can
+   preview the planned revision with the previous tag and the expected revision number.
+
+   ```sh
+   page=site/content/en/docs/inspect/changelog
+   dist/jsonschemer diff v0.57.0 --command inspect --markdown |
+     bun site/scripts/inspect-changelog.js --preview rev2 > "$page/v0.58.0.diff.md"
+   ```
+
+   Include it with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
+   Use a new filename for each release. Keep past fragments and excerpts unchanged.
+   Set `preview_revision: rev2` in the page's front matter and use the planned permanent
+   URLs in the Markdown. On a `dev` checkout Hugo links that revision to the development
+   files until the inventory includes it. Check that the current links open the staged
+   files on the preview host and historical links open sq.io. If the checkout retains the
+   previous numbered revision, use that number for both the preview and catalog links.
+3. After [schema preparation](#preparing-the-json-schemas), check the preview against the
+   actual report. Substitute the version being released throughout.
+
+   ```sh
+   page=site/content/en/docs/inspect/changelog
+   bun site/scripts/inspect-changelog.js < dist-jsonschema/comparison-inspect.md \
+     > dist-jsonschema/inspect.diff.md
+   diff -u "$page/v0.58.0.diff.md" dist-jsonschema/inspect.diff.md
+   ```
+
+   Review any difference. Use the output from the release report for the committed fragment
+   and check that the two catalog links match the report. A reused revision can have changes
+   to values or text output even when the comparison has no tables.
+4. Keep the breaking change summary in `CHANGELOG.md` short and link directly to the release
+   section, e.g. `https://sq.io/docs/inspect/changelog/#v0-58-0`. Before tagging, run
+   `make -C site ci` and check that the link lands on the right heading in the site preview.
+   After publication, open the same link on sq.io and verify both permanent catalog links
+   and the before and after schemas in each table.
 
 ### First publication and integration
 

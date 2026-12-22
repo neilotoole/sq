@@ -44,11 +44,12 @@ bun run preview
 
 ### Linting and Testing
 
-The site's own test/lint suite is **link-checking only** (lychee):
+Site CI runs the Bun tests under `scripts/` and checks internal links with lychee.
 
 ```bash
-make site-test        # internal link check (bun run test:ci); matches Site CI
+make site-test        # script tests and internal links (bun run test:ci)
 make site-test-full   # + external link crawl (bun run test:full)
+bun run test:scripts  # script tests only, including Hugo link rendering
 bun run lint:links:internal   # the internal check directly
 ```
 
@@ -82,6 +83,11 @@ The `/docs/inspect/*` output reference pages link each YAML example to the full 
 trimmed from, in [`examples/inspect/`](examples/inspect/). Regenerate those files in the same PR as
 any change to what `sq inspect` outputs, then update any page snippet whose values changed. dprint
 skips `examples/`, so the files stay byte-for-byte `sq` output.
+
+Keep historical excerpts and generated comparisons in
+[`inspect/changelog/`](content/en/docs/inspect/changelog/index.md) separate from the current
+examples. Follow the [release guide](../docs/RELEASING.md#updating-the-inspect-output-changelog)
+when adding a release.
 
 ## Architecture
 

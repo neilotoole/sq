@@ -157,6 +157,9 @@ Several releases can share a revision. The first, `rev1`, shipped with `sq` v0.5
 Published revisions are immutable, so you can pin a schema URL in a script. When you
 upgrade `sq`, compare the revision and check any changes to the fields your script uses.
 
+The [inspect output changelog](/docs/inspect/changelog) pairs the schema comparison with
+examples of changes a schema can't show, such as how drivers quote SQL defaults.
+
 The [revision history](/jsonschema/revisions.json) lists the first release of each
 revision and links to the complete archives for offline use.
 
