@@ -176,7 +176,7 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
   $ sq diff @prod/sakila @staging/sakila --schema
 
   # Compare schema table structure, and row counts.
-  $ sq diff @prod/sakila @staging/sakila --SN
+  $ sq diff @prod/sakila @staging/sakila -SN
 
   # Compare everything, including table data. Caution: can be slow.
   $ sq diff @prod/sakila @staging/sakila --all
