@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -17,17 +16,34 @@ import (
 // TestSourceEditableText_RoundTrip verifies that the text sq config edit
 // presents for a source parses back to the same source, apart from the edit
 // the user makes. An empty catalog or schema is rendered commented out, and
-// must stay empty when the user edits something else.
+// must stay empty when the user edits something else. A catalog or schema of
+// only whitespace, which earlier versions of sq config edit saved, parses as
+// empty.
 func TestSourceEditableText_RoundTrip(t *testing.T) {
 	testCases := []struct {
-		name    string
-		catalog string
-		schema  string
+		name        string
+		catalog     string
+		schema      string
+		opts        options.Options
+		verbose     bool
+		wantCatalog string
+		wantSchema  string
 	}{
 		{name: "empty"},
-		{name: "catalog", catalog: "sakila"},
-		{name: "schema", schema: "public"},
-		{name: "both", catalog: "sakila", schema: "public"},
+		{name: "catalog", catalog: "sakila", wantCatalog: "sakila"},
+		{name: "schema", schema: "public", wantSchema: "public"},
+		{name: "both", catalog: "sakila", schema: "public", wantCatalog: "sakila", wantSchema: "public"},
+		{name: "verbose", verbose: true},
+		{
+			name: "existing_option",
+			opts: options.Options{driver.OptIngestHeader.Key(): true},
+		},
+		{
+			name:    "existing_option_verbose",
+			opts:    options.Options{driver.OptIngestHeader.Key(): true},
+			verbose: true,
+		},
+		{name: "blank", catalog: " ", schema: "  "},
 	}
 
 	reg := &options.Registry{}
@@ -41,12 +57,13 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 				Location: "/tmp/data.tsv",
 				Catalog:  tc.catalog,
 				Schema:   tc.schema,
+				Options:  tc.opts.Clone(),
 			}
 
 			srcReg := &options.Registry{}
 			srcReg.Add(filterOptionsForSrc(src.Type, reg.Opts()...)...)
 
-			text, err := sourceEditableText(context.Background(), src, srcReg, false)
+			text, err := sourceEditableText(context.Background(), src, srcReg, tc.verbose)
 			require.NoError(t, err)
 			got := string(text)
 
@@ -55,6 +72,14 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 			}
 			if tc.schema == "" {
 				require.Contains(t, got, "\n#schema: \n")
+			}
+
+			// Verbose mode shows each option's help.
+			help := "  # " + strings.SplitN(driver.OptIngestSampleSize.Help(), "\n", 2)[0]
+			if tc.verbose {
+				require.Contains(t, got, help)
+			} else {
+				require.NotContains(t, got, help)
 			}
 
 			// Uncomment one option, as a user would in the editor.
@@ -68,14 +93,20 @@ func TestSourceEditableText_RoundTrip(t *testing.T) {
 				}
 			}
 
-			src2 := &source.Source{}
-			require.NoError(t, ioz.UnmarshallYAML([]byte(strings.Join(lines, "\n")), src2))
+			src2, err := parseEditedSource([]byte(strings.Join(lines, "\n")))
+			require.NoError(t, err)
 			require.Equal(t, src.Handle, src2.Handle)
 			require.Equal(t, src.Type, src2.Type)
 			require.Equal(t, src.Location, src2.Location)
-			require.Equal(t, tc.catalog, src2.Catalog)
-			require.Equal(t, tc.schema, src2.Schema)
+			require.Equal(t, tc.wantCatalog, src2.Catalog)
+			require.Equal(t, tc.wantSchema, src2.Schema)
+
+			// The source keeps its options, and gains only the edited one.
+			require.Len(t, src2.Options, len(tc.opts)+1)
 			require.Equal(t, 100, driver.OptIngestSampleSize.Get(src2.Options))
+			for k, v := range tc.opts {
+				require.Equal(t, v, src2.Options[k])
+			}
 		})
 	}
 }

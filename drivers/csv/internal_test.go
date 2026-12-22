@@ -224,8 +224,8 @@ func TestDetectType_TSVWithCommas(t *testing.T) {
 
 // TestGetDelimiter verifies the delimiter used to read a source. A TSV source
 // defaults to tab, including when driver.csv.delim is present in the source's
-// options with a null value or a value that isn't a string, as config ls --src
-// reports it. See #2104.
+// options with a null value, as config ls --src reports it, or with a value
+// that can't be converted to a string, such as a YAML list. See #2104.
 func TestGetDelimiter(t *testing.T) {
 	t.Parallel()
 

@@ -152,8 +152,8 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	src2 := &source.Source{}
-	if err = ioz.UnmarshallYAML(after, src2); err != nil {
+	src2, err := parseEditedSource(after)
+	if err != nil {
 		return err
 	}
 
@@ -232,6 +232,26 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg *options.Re
 	}
 
 	return []byte(sb.String()), nil
+}
+
+// parseEditedSource parses the text of a source edited with sq config edit.
+// A catalog or schema that is only whitespace is treated as empty. Earlier
+// versions of sq config edit saved an empty catalog and schema as a single
+// space, which breaks SLQ queries on the source, so the next edit of such a
+// source repairs it.
+func parseEditedSource(text []byte) (*source.Source, error) {
+	src := &source.Source{}
+	if err := ioz.UnmarshallYAML(text, src); err != nil {
+		return nil, err
+	}
+
+	if strings.TrimSpace(src.Catalog) == "" {
+		src.Catalog = ""
+	}
+	if strings.TrimSpace(src.Schema) == "" {
+		src.Schema = ""
+	}
+	return src, nil
 }
 
 func getOptionsEditableText(reg *options.Registry, o options.Options, verbose bool) (string, error) {
