@@ -229,13 +229,22 @@ func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
 	}
 }
 
+// pluginMarketplaces are the names of the marketplace that publishes the sq
+// plugin. It was renamed from "sq-io" to "sq" in plugin 1.2.11. Claude Code
+// keeps the name a marketplace had when the user added it, so an older install
+// stays in the plugin cache under "sq-io".
+var pluginMarketplaces = []string{"sq", "sq-io"}
+
 func (t skillTarget) warnPlugin(ru *run.Run) {
 	if t.pluginHome == "" {
 		return
 	}
-	matches, _ := fs.Glob(os.DirFS(t.pluginHome), "plugins/cache/sq-io/sq/*/skills/sq/SKILL.md")
-	if len(matches) > 0 {
-		fmt.Fprintf(ru.ErrOut, "Warning: found sq@sq-io in %s. Your agent may load both sq:sq and sq.\n", t.pluginHome)
+	for _, mkt := range pluginMarketplaces {
+		matches, _ := fs.Glob(os.DirFS(t.pluginHome), "plugins/cache/"+mkt+"/sq/*/skills/sq/SKILL.md")
+		if len(matches) > 0 {
+			fmt.Fprintf(ru.ErrOut, "Warning: found sq@%s in %s. Your agent may load both sq:sq and sq.\n",
+				mkt, t.pluginHome)
+		}
 	}
 }
 

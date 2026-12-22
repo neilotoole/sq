@@ -23,7 +23,7 @@ In Claude Code, from your shell:
 
 ```shell
 claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
-claude plugin install sq@sq-io
+claude plugin install sq@sq
 ```
 
 See [Agent Skills](https://sq.io/docs/agent-skills/) for Codex and the other install routes, and

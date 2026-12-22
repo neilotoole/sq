@@ -224,33 +224,40 @@ func TestCmdSkillInstall_GlobalDefaults(t *testing.T) {
 }
 
 func TestCmdSkillInstall_Global(t *testing.T) {
-	home := skillWorkspace(t)
-	for _, envar := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
-		dir := filepath.Join(home, envar)
-		t.Setenv(envar, dir)
-		cache := filepath.Join(dir, "plugins/cache/sq-io/sq/1.2.8/skills/sq")
-		require.NoError(t, os.MkdirAll(cache, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(cache, "SKILL.md"), nil, 0o644))
-	}
-	tr := testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("skill", "status", "--global"))
-	require.NotContains(t, tr.ErrOut.String(), "sq@sq-io")
-	tr = testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("skill", "install", "--global", "--agent", "claude-code"))
-	require.Contains(t, tr.ErrOut.String(), "sq@sq-io")
-	require.FileExists(t, filepath.Join(home, "CLAUDE_CONFIG_DIR/skills/sq/SKILL.md"))
-	require.NoDirExists(t, filepath.Join(home, ".agents"))
+	// The plugin's marketplace was renamed from sq-io to sq; an older Claude
+	// Code install keeps the old name, so both must be detected.
+	for _, mkt := range []string{"sq", "sq-io"} {
+		t.Run(mkt, func(t *testing.T) {
+			id := "sq@" + mkt
+			home := skillWorkspace(t)
+			for _, envar := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR"} {
+				dir := filepath.Join(home, envar)
+				t.Setenv(envar, dir)
+				cache := filepath.Join(dir, "plugins/cache", mkt, "sq/1.2.8/skills/sq")
+				require.NoError(t, os.MkdirAll(cache, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(cache, "SKILL.md"), nil, 0o644))
+			}
+			tr := testrun.New(t.Context(), t, nil)
+			require.NoError(t, tr.Exec("skill", "status", "--global"))
+			require.NotContains(t, tr.ErrOut.String(), id)
+			tr = testrun.New(t.Context(), t, nil)
+			require.NoError(t, tr.Exec("skill", "install", "--global", "--agent", "claude-code"))
+			require.Contains(t, tr.ErrOut.String(), id)
+			require.FileExists(t, filepath.Join(home, "CLAUDE_CONFIG_DIR/skills/sq/SKILL.md"))
+			require.NoDirExists(t, filepath.Join(home, ".agents"))
 
-	tr = testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("skill", "install", "-g", "-a", "codex"))
-	require.Contains(t, tr.ErrOut.String(), "sq@sq-io")
-	require.FileExists(t, filepath.Join(home, ".agents/skills/sq/SKILL.md"))
-	require.NoFileExists(t, filepath.Join(home, ".agents/.skill-lock.json"))
-	require.NoDirExists(t, ".agents")
-	require.NoDirExists(t, ".claude")
-	tr = testrun.New(t.Context(), t, nil)
-	require.NoError(t, tr.Exec("skill", "status", "--global"))
-	require.Equal(t, 2, strings.Count(tr.ErrOut.String(), "sq@sq-io"))
+			tr = testrun.New(t.Context(), t, nil)
+			require.NoError(t, tr.Exec("skill", "install", "-g", "-a", "codex"))
+			require.Contains(t, tr.ErrOut.String(), id)
+			require.FileExists(t, filepath.Join(home, ".agents/skills/sq/SKILL.md"))
+			require.NoFileExists(t, filepath.Join(home, ".agents/.skill-lock.json"))
+			require.NoDirExists(t, ".agents")
+			require.NoDirExists(t, ".claude")
+			tr = testrun.New(t.Context(), t, nil)
+			require.NoError(t, tr.Exec("skill", "status", "--global"))
+			require.Equal(t, 2, strings.Count(tr.ErrOut.String(), id))
+		})
+	}
 }
 
 func TestCmdSkillInstall_Conflicts(t *testing.T) {

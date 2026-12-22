@@ -72,7 +72,8 @@ tells you which version wrote each copy and whether the files still match. Keep 
 local edits. The command leaves other installers' lock files alone.
 
 If you installed the skill another way, remove that copy with the original tool before switching.
-`sq` warns if it finds the `sq@sq-io` plugin in the agent's cache. It leaves the plugin in place.
+`sq` warns if it finds the `sq@sq` plugin, or `sq@sq-io` from an older install, in the agent's
+cache. It leaves the plugin in place.
 To uninstall a copy installed by `sq`, delete the `sq/` directory shown by `sq skill status` for
 that scope.
 
@@ -91,19 +92,19 @@ maintainers; `--skill sq` installs only the one for using `sq`.
 ### Claude Code plugin
 
 [Claude Code](https://code.claude.com/docs/en/plugins) installs the skill as the plugin `sq` from
-the marketplace `sq-io`, which the repository defines in
+the marketplace `sq`, which the repository defines in
 [`.claude-plugin/marketplace.json`](https://github.com/neilotoole/sq/blob/master/.claude-plugin/marketplace.json).
 
 ```shell
 claude plugin marketplace add neilotoole/sq --sparse .claude-plugin plugins
-claude plugin install sq@sq-io
+claude plugin install sq@sq
 ```
 
 `--sparse` keeps Claude Code's copy of the repository to about 1 MB instead of over 300 MB, by
-leaving out the directories the plugin doesn't need. The installed plugin is about 130 KB either way.
-Inside a session, `/plugin marketplace add neilotoole/sq` and `/plugin install sq@sq-io` do the same
-without `--sparse`, so they copy the whole repository; run `/reload-plugins` if the skill doesn't
-appear. The skill is named `sq:sq`.
+leaving out the directories the plugin doesn't need. The installed plugin is about 130 KB either
+way. Inside a session, `/plugin marketplace add neilotoole/sq` and `/plugin install sq@sq` do the
+same without `--sparse`, so they copy the whole repository; run `/reload-plugins` if the skill
+doesn't appear. The skill is named `sq:sq`.
 
 ### Codex plugin
 
@@ -111,7 +112,7 @@ appear. The skill is named `sq:sq`.
 
 ```shell
 codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
-codex plugin add sq@sq-io
+codex plugin add sq@sq
 ```
 
 As with Claude Code, the `--sparse` flags are optional and keep the copy of the repository small.
@@ -163,22 +164,22 @@ For the raw source, see
 
 ## Updating {#updating}
 
-| Route              | Installs from           | Update with                                                              |
-| ------------------ | ----------------------- | ------------------------------------------------------------------------ |
-| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`       |
-| `npx skills`       | `master`                | `npx skills update sq`                                                   |
-| Claude Code plugin | `master`                | `claude plugin update sq@sq-io`                                          |
-| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq-io` |
-| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                     |
-| Manual copy        | Whatever you copied     | Copy it again                                                            |
+| Route              | Installs from           | Update with                                                           |
+| ------------------ | ----------------------- | --------------------------------------------------------------------- |
+| `sq skill install` | Your `sq` binary        | Repeat `sq skill install` with the same flags after upgrading `sq`    |
+| `npx skills`       | `master`                | `npx skills update sq`                                                |
+| Claude Code plugin | `master`                | `claude plugin update sq@sq`                                          |
+| Codex plugin       | `master`                | Automatic when Codex starts, or `codex plugin marketplace upgrade sq` |
+| `gh skill`         | The latest `sq` release | `gh skill update sq`                                                  |
+| Manual copy        | Whatever you copied     | Copy it again                                                         |
 
-Codex refreshes the `sq-io` marketplace and its plugins in the background each time it starts. The
+Codex refreshes the `sq` marketplace and its plugins in the background each time it starts. The
 other routes keep the version you installed until you update. Claude Code updates the plugin only
 when its version changes.
 
-Claude Code doesn't update plugins from third-party marketplaces such as `sq-io` on its own. To
+Claude Code doesn't update plugins from third-party marketplaces such as `sq` on its own. To
 have it update the skill automatically, run `/plugin`, open the **Marketplaces** tab, select
-`sq-io` and turn on auto-update. After an update from the shell, run `/reload-plugins` or start a
+`sq` and turn on auto-update. After an update from the shell, run `/reload-plugins` or start a
 new session to load the new version.
 
 `gh skill update` finds the skill by its path in the repository, and the skill moved from
@@ -189,6 +190,24 @@ later release is out, run `gh skill install` again with `--force` and the same `
 
 Upgrade the `sq` binary separately with your package manager. A skill installed from GitHub
 may describe features your version of `sq` lacks.
+
+### If you installed the plugin as `sq@sq-io`
+
+Before plugin version 1.2.11, the marketplace was named `sq-io`.
+
+- **Claude Code:** nothing to do. Claude Code keeps the name the marketplace had when you added it,
+  so the plugin stays `sq@sq-io` and keeps updating. Use `sq-io` and `sq@sq-io` in place of `sq`
+  and `sq@sq` in the commands on this page.
+- **Codex:** the plugin stops updating, and `codex plugin marketplace upgrade` reports that the
+  marketplace name `sq` doesn't match the configured `sq-io`. Remove the old plugin and
+  marketplace, then add them again:
+
+```shell
+codex plugin remove sq@sq-io
+codex plugin marketplace remove sq-io
+codex plugin marketplace add neilotoole/sq --sparse .claude-plugin --sparse plugins
+codex plugin add sq@sq
+```
 
 ## Example
 
