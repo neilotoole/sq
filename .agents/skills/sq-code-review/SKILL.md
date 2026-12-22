@@ -9,6 +9,7 @@ description: >-
   commit and PR requirements.
 license: MIT
 metadata:
+  internal: "true"
   homepage: https://sq.io
   version: "0.2.0"
 ---

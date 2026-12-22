@@ -442,5 +442,10 @@ npx skills add . --skill sq-dependabot -y
 The `-l` / `--list` flag prints discoverable skills and descriptions without
 installing. Use `-y` to skip prompts in CI or scripts.
 
+The maintainer skills set `internal: "true"` in their `metadata`, so `npx skills` leaves them
+out of its listings, its install picker and its "new skills available" tip. Users who install
+the `sq` skill aren't prompted to add them. Naming a skill with `--skill` still installs it. Add
+`--include-internal` to `-l` to list them. Set the same field on any new maintainer skill.
+
 Optional: set `DISABLE_TELEMETRY=1` to opt out of anonymous Skills CLI
 telemetry ([docs](https://skills.sh/docs/cli)).
