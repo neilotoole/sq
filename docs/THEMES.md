@@ -7,7 +7,7 @@ adding a built-in theme or a new themeable element. For choosing a theme, start 
 - [Writing a theme](#writing-a-theme)
 - [Element reference](#element-reference)
 - [How a style is resolved](#how-a-style-is-resolved)
-- [Background and color depth](#background-and-color-depth)
+- [Dark and light mode, and color depth](#dark-and-light-mode-and-color-depth)
 - [Trying a theme](#trying-a-theme)
 - [Contributing](#contributing)
 

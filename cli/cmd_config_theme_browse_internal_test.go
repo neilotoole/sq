@@ -60,15 +60,17 @@ func TestNoUserThemes(t *testing.T) {
 		pr.EnableColor(color)
 		item := noUserThemes()
 		// The pane is 56 columns wide in an 80-column terminal.
-		body := noUserThemesBody(pr, "~/.config/sq/themes", "gruvbox", 56)
+		example := ownThemeExample("gruvbox", theme.Dark)
+		body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56)
 
 		plain := ansi.Strip(body)
-		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes/\n",
+		sep := string(filepath.Separator)
+		require.Contains(t, plain, "Guide:       "+ownThemeText+"\nTheme dir:   ~/.config/sq/themes"+sep+"\n",
 			"the guide is above the theme dir")
 		require.Contains(t, plain, "\nPress c to create personal.yml in the theme dir:\n")
 		// The whole example is shown, indented, extending the theme in use.
 		require.Contains(t, plain, "\n  extends: gruvbox\n")
-		for _, line := range strings.Split(strings.TrimRight(ownThemeExample("gruvbox"), "\n"), "\n") {
+		for _, line := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
 			require.Contains(t, plain, "\n  "+line, "example line %q", line)
 		}
 		// No line is wider than the theme browser shows in full at 80
@@ -98,13 +100,18 @@ func TestNoUserThemes_narrow(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(false)
 	const width = 42 // The pane at 60 columns.
-	body := noUserThemesBody(pr, "~/.config/sq/themes", "default", width)
+	example := ownThemeExample("default", theme.Dark)
+	body := noUserThemesBody(pr, "~/.config/sq/themes", example, true, width)
 	require.Contains(t, body, "Guide:\n  "+ownThemeText+"\n")
 	require.Contains(t, body, "\nPress c to create personal.yml in the\ntheme dir:\n")
-	for _, line := range strings.Split(body, "\n") {
+	// Every line but the example's fits; the example is YAML, so it isn't
+	// wrapped, and its section's lines are cut to the pane by the browser.
+	before, _, ok := strings.Cut(body, "\n\n  title:")
+	require.True(t, ok)
+	for _, line := range strings.Split(before, "\n") {
 		require.LessOrEqual(t, ansi.StringWidth(line), width, "line %q", line)
 	}
-	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", "default", 56),
+	require.Contains(t, noUserThemesBody(pr, "~/.config/sq/themes", example, true, 56),
 		"Guide:       "+ownThemeText+"\n")
 }
 
@@ -500,18 +507,19 @@ func TestBrokenThemePane_files(t *testing.T) {
 	}
 }
 
-// TestCreateOwnTheme checks that the browser's c key writes the example,
-// extending the theme in use, to personal.yml, creating the themes dir if
-// need be, and never replaces a file.
+// TestCreateOwnTheme checks that the browser's c key writes the example to
+// personal.yml, creating the themes dir if need be, and never replaces a
+// file, with either extension.
 func TestCreateOwnTheme(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(tu.TempDir(t), "themes")
-	path, err := createOwnTheme(dir, "gruvbox")
+	example := ownThemeExample("gruvbox", theme.Dark)
+	path, err := createOwnTheme(dir, example)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Join(dir, "personal.yml"), path)
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Equal(t, ownThemeExample("gruvbox"), string(data))
+	require.Equal(t, example, string(data))
 
 	// The theme it writes loads, extending the theme in use.
 	th, err := theme.NewLoader(dir).Load("personal")
@@ -519,11 +527,77 @@ func TestCreateOwnTheme(t *testing.T) {
 	require.Equal(t, "gruvbox", th.Chain()[1].Name)
 
 	require.NoError(t, os.WriteFile(path, []byte("title: Mine\n"), 0o600))
-	_, err = createOwnTheme(dir, "nord")
+	_, err = createOwnTheme(dir, example)
 	require.EqualError(t, err, "personal.yml already exists")
 	data, err = os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "title: Mine\n", string(data), "the file isn't replaced")
+
+	// A personal.yaml counts too: a new personal.yml would take its place.
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "personal.yaml"), []byte("title: Mine\n"), 0o600))
+	_, err = createOwnTheme(dir, example)
+	require.EqualError(t, err, "personal.yaml already exists")
+	require.NoFileExists(t, path)
+}
+
+// TestOwnThemeBase checks the theme the example of a theme of your own
+// extends, and the mode it changes: the theme in use and the terminal's
+// mode, or for a theme with one mode only, that mode, so that the new
+// theme keeps it; and the default for a theme in use that's gone.
+func TestOwnThemeBase(t *testing.T) {
+	t.Parallel()
+	loader := theme.NewLoader(tu.TempDir(t))
+	for _, tc := range []struct {
+		inUse    string
+		termBg   theme.Background
+		wantName string
+		wantMode theme.Background
+	}{
+		{"gruvbox", theme.Light, "gruvbox", theme.Light},
+		{"gruvbox", theme.Dark, "gruvbox", theme.Dark},
+		{"nord", theme.Light, "nord", theme.Dark},
+		{"gone", theme.Light, "default", theme.Light},
+	} {
+		name, mode := ownThemeBase(loader, tc.inUse, tc.termBg)
+		require.Equal(t, tc.wantName, name, tc.inUse)
+		require.Equal(t, tc.wantMode, mode, tc.inUse)
+	}
+
+	// A theme of your own extending nord, made on a light terminal, is
+	// still for dark mode only.
+	dir := tu.TempDir(t)
+	_, err := createOwnTheme(dir, ownThemeExample(ownThemeBase(loader, "nord", theme.Light)))
+	require.NoError(t, err)
+	th, err := theme.NewLoader(dir).Load("personal")
+	require.NoError(t, err)
+	require.Equal(t, theme.CoverageDarkOnly, th.Coverage())
+	require.Contains(t, ownThemeExample("gruvbox", theme.Light), "light:\n  styles:\n")
+}
+
+// TestNoUserThemes_noCreate checks the pane when there's no themes dir to
+// create a theme in: no theme dir, and no c key, just the example.
+func TestNoUserThemes_noCreate(t *testing.T) {
+	t.Parallel()
+	pr := output.NewPrinting()
+	pr.EnableColor(false)
+	body := noUserThemesBody(pr, "", ownThemeExample("default", theme.Dark), false, 56)
+	require.NotContains(t, body, "Theme dir")
+	require.NotContains(t, body, "Press c")
+	require.Contains(t, body, "For example, personal.yml:")
+}
+
+// TestEditorRunning checks that EditorRunning is true only while an
+// editor runs, for main's interrupt handler.
+func TestEditorRunning(t *testing.T) {
+	require.False(t, EditorRunning())
+	var during bool
+	require.NoError(t, runEditor(func() error {
+		during = EditorRunning()
+		return nil
+	}))
+	require.True(t, during)
+	require.False(t, EditorRunning())
 }
 
 // TestThemeEditor checks the editor for the browser's e key: none if
@@ -534,6 +608,9 @@ func TestThemeEditor(t *testing.T) {
 	t.Setenv("SQ_EDITOR", "")
 	t.Setenv("EDITOR", "")
 	require.Nil(t, themeEditor(), "no default editor, such as vi")
+	t.Setenv("SQ_EDITOR", "  ")
+	require.Nil(t, themeEditor(), "a blank editor is no editor")
+	t.Setenv("SQ_EDITOR", "")
 	if runtime.GOOS == "windows" {
 		t.Skip("The editors below are POSIX commands.")
 	}

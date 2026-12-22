@@ -497,6 +497,9 @@ func TestCmdConfigThemeBrowse_reload(t *testing.T) {
 // browser describe the background they show, while the JSON color depths
 // cover both backgrounds.
 func TestCmdConfigTheme_mixedColors(t *testing.T) {
+	// The browser below previews dark mode: no light background from the
+	// environment.
+	t.Setenv("COLORFGBG", "")
 	ctx := context.Background()
 	tr := testrun.New(ctx, t, nil).Hush()
 	writeUserTheme(t, tr, "mixed",
@@ -576,6 +579,9 @@ func TestThemeName_invalid(t *testing.T) {
 func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")
+	// 16 colors, for the fallback checked below, whatever the environment.
+	t.Setenv("COLORTERM", "")
+	t.Setenv("COLORFGBG", "")
 	ctx := context.Background()
 	tr := testrun.New(ctx, t, nil).Hush()
 	writeUserTheme(t, tr, "personal", "title: Personal\nextends: nord\n")
@@ -613,6 +619,11 @@ func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
 					details := ansi.Strip(cfg.Preview(i, 80))
 					require.Contains(t, details, "set by the theme; needs 256 colors, so default is used here")
 					require.NotContains(t, details, "the terminal reports 16")
+					// In the pane at 80 columns, the line is wrapped, not cut.
+					details = ansi.Strip(cfg.Preview(i, 57))
+					require.Contains(t, details, "Colors:      set by the theme; needs 256 colors, so\n"+
+						strings.Repeat(" ", 13)+"default is used here")
+					require.NotContains(t, details, "…")
 				}
 			}
 			// A user theme's details aren't padded: the line above the two

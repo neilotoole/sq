@@ -104,8 +104,8 @@ from your terminal's color scheme and match the rest of your terminal. The other
 are set by the theme, the same in any terminal. Those themes need a terminal with 256 colors or
 more: a truecolor terminal shows their colors as they are, a 256-color one approximates them, and
 on a 16-color terminal they fall back to `default`. `sq config theme show` and the theme browser
-say which kind a theme is, and what your terminal does with it, on its `Colors` line. If your terminal supports truecolor but `sq`
-doesn't detect it, set `COLORTERM=truecolor`.
+say which kind a theme is, and what your terminal does with it, on its `Colors` line. If your
+terminal supports truecolor but `sq` doesn't detect it, set `COLORTERM=truecolor`.
 
 Themes only change colors. Whether output is colored at all is unchanged: see
 [`--monochrome`, `NO_COLOR` and `FORCE_COLOR`](/docs/output#no_color-and-force_color).

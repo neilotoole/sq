@@ -279,11 +279,17 @@ type editedMsg struct {
 // edit returns the command that runs Config.Editor on the highlighted
 // item's file, pausing the browser until the editor exits.
 func (m *model) edit() tea.Cmd {
-	it, editor := m.cfg.Items[m.cursor], m.cfg.Editor
-	run := editorRun(func() error { return editor(it.EditPath) })
+	run, name := m.editRun()
 	return tea.Exec(run, func(err error) tea.Msg {
-		return editedMsg{name: it.Name, err: err}
+		return editedMsg{name: name, err: err}
 	})
+}
+
+// editRun returns what the e key runs, Config.Editor on the highlighted
+// item's file, and the item's name.
+func (m *model) editRun() (editorRun, string) {
+	it, editor := m.cfg.Items[m.cursor], m.cfg.Editor
+	return func() error { return editor(it.EditPath) }, it.Name
 }
 
 // editorRun runs an editor for tea.Exec. The editor uses the process's own
@@ -670,8 +676,6 @@ func (m *model) previewView(width, height int) []string {
 	return lines
 }
 
-// helpLine returns the key help: each key in the normal text color, and
-// what it does, muted.
 // canCreate returns true if the c key creates a theme: the placeholder for
 // no user themes is highlighted, and Config has Create and Reload.
 func (m *model) canCreate() bool {
@@ -697,6 +701,8 @@ func (m *model) canChoose() bool {
 	return it.Unusable == "" && !it.placeholder
 }
 
+// helpLine returns the key help: each key in the normal text color, and
+// what it does, muted.
 func (m *model) helpLine() string {
 	pr := m.cfg.Pr
 	var sb strings.Builder

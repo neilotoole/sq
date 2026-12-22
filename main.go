@@ -52,7 +52,16 @@ func main() {
 	signal.Notify(stopCh, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
-		<-stopCh
+		for {
+			sig := <-stopCh
+			// While sq runs the user's editor, the editor has the terminal,
+			// and Ctrl-C is the editor's: it gets the interrupt too, and
+			// decides what to do, as with git. SIGTERM still stops sq.
+			if sig == os.Interrupt && cli.EditorRunning() {
+				continue
+			}
+			break
+		}
 
 		// The context cancellation should propagate down the stack,
 		// and cli.Execute should return, with the context.Canceled error.

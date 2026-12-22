@@ -100,7 +100,7 @@ func (l *Loader) userFiles() (usable map[string]string, flagged []Entry, err err
 	// A .yml file takes precedence over a .yaml file of the same name.
 	yml := map[string]bool{}
 	for _, e := range ents {
-		if name, ok := strings.CutSuffix(e.Name(), Ext); ok && !e.IsDir() {
+		if name, ok := strings.CutSuffix(e.Name(), Ext); ok && l.isFile(e) {
 			yml[name] = true
 		}
 	}
@@ -111,6 +111,11 @@ func (l *Loader) userFiles() (usable map[string]string, flagged []Entry, err err
 			continue
 		}
 		path := filepath.Join(l.UserDir, fname)
+		if !l.isFile(e) {
+			// Such as a named pipe, which would block reading it.
+			flagged = append(flagged, Entry{Name: fname, Path: path, Flag: "skipped: not a regular file"})
+			continue
+		}
 		name, ok := strings.CutSuffix(fname, Ext)
 		isAlt := false
 		if !ok {
@@ -180,6 +185,20 @@ func (l *Loader) Names() []string {
 		}
 	}
 	return names
+}
+
+// isFile returns true if e, an entry in the user themes dir, is a regular
+// file, or a symlink to one. A symlink that can't be followed counts as a
+// file, so that reading it reports why.
+func (l *Loader) isFile(e fs.DirEntry) bool {
+	if e.Type()&fs.ModeSymlink == 0 {
+		return e.Type().IsRegular()
+	}
+	fi, err := os.Stat(filepath.Join(l.UserDir, e.Name()))
+	if err != nil {
+		return true
+	}
+	return fi.Mode().IsRegular()
 }
 
 // readFile reads and parses theme name, from the user dir if user is true,

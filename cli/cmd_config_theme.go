@@ -71,12 +71,11 @@ Output columns:
   NAME         The theme name. The active theme is marked with "*".
   SOURCE       "built-in", or the user theme file's path.
   DARK/LIGHT   Whether the theme's colors differ between dark and light
-               backgrounds: "separate", "same", "dark only" or "light
-               only". A theme for one background always uses that
-               background.
+               mode: "separate", "same", "dark only" or "light only". A
+               theme with one mode only always uses that mode.
 
-With --verbose, the terminal's detected background and color depth are
-also printed.`,
+With --verbose, the mode that themes use (dark or light), how it was
+decided, and the terminal's color depth are also printed.`,
 		RunE: execConfigThemeLs,
 	}
 	addTextFormatFlags(cmd)

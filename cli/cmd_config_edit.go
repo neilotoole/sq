@@ -20,8 +20,6 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
-var editorEnvs = []string{"SQ_EDITOR", "EDITOR"}
-
 func newConfigEditCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "edit [@HANDLE]",
@@ -74,7 +72,12 @@ func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 	before := []byte(optsText)
 
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
-	after, tmpFile, err := ed.LaunchTempFile("sq", ".yml", bytes.NewReader(before))
+	var after []byte
+	var tmpFile string
+	err = runEditor(func() (lerr error) {
+		after, tmpFile, lerr = ed.LaunchTempFile("sq", ".yml", bytes.NewReader(before))
+		return lerr
+	})
 	if tmpFile != "" {
 		defer func() {
 			lg.WarnIfError(log, "Delete editor temp file", errz.Err(os.Remove(tmpFile)))
@@ -192,7 +195,12 @@ func execConfigEditSource(cmd *cobra.Command, args []string) error {
 	before := []byte(sb.String())
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
 	fname := strings.ReplaceAll(src.Handle[1:], "/", "__")
-	after, tmpFile, err := ed.LaunchTempFile(fname, ".yml", bytes.NewReader(before))
+	var after []byte
+	var tmpFile string
+	err = runEditor(func() (lerr error) {
+		after, tmpFile, lerr = ed.LaunchTempFile(fname, ".yml", bytes.NewReader(before))
+		return lerr
+	})
 	if tmpFile != "" {
 		defer func() {
 			lg.WarnIfError(log, "Delete editor temp file", errz.Err(os.Remove(tmpFile)))

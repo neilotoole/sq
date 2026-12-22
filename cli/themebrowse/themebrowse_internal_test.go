@@ -972,7 +972,20 @@ func TestModel_edit(t *testing.T) {
 	_, cmd = m.Update(keyMsg("e"))
 	require.NotNil(t, cmd, "the editor runs, when Bubble Tea runs the command")
 	require.Empty(t, edited, "not before")
+	// What Bubble Tea runs: the editor, on the highlighted theme's file.
+	run, name := m.editRun()
+	require.NoError(t, run.Run())
+	require.Equal(t, []string{"/x/mine.yml"}, edited)
+	require.Equal(t, "mine", name)
 
+	// The reload puts a new theme before the edited one: the cursor stays
+	// on the edited theme.
+	items := append([]Item{{Name: "aardvark"}}, cfg.Items...)
+	cfg.Reload = func() ([]Item, func(int, int) string, error) {
+		reloads++
+		return items, func(i, _ int) string { return "preview of " + items[i].Name }, nil
+	}
+	m.cfg.Reload = cfg.Reload
 	m.Update(editedMsg{name: "mine"})
 	require.Equal(t, 1, reloads)
 	require.Equal(t, "mine", m.cfg.Items[m.cursor].Name)

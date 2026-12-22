@@ -89,12 +89,23 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 
 	pr := ru.Writers.PrOut
 	home, _ := os.UserHomeDir()
-	// load reads the themes and builds the browser's items and their
-	// previews: at the start, and again when the user presses r.
 	// The editor for the e key, if the user has set one.
 	editor := themeEditor()
+	// The theme in use, for the example of a theme of your own. It's the
+	// theme requested, even if the terminal has too few colors to show it.
+	inUse := theme.DefaultName
+	if ru.Theme != nil && ru.Theme.Requested() != nil {
+		inUse = ru.Theme.Requested().Name()
+	}
+	// ownExample is the example theme of your own, shown when there are no
+	// user themes and created by the c key. It's made again on each load:
+	// the theme it extends must still load.
+	var ownExample string
+	// load reads the themes and builds the browser's items and their
+	// previews: at the start, and again when the user presses r.
 	load := func() ([]themebrowse.Item, func(int, int) string, error) {
 		loader := newThemeLoader(ru)
+		ownExample = ownThemeExample(ownThemeBase(loader, inUse, termBg))
 		entries, lerr := loader.List()
 		if lerr != nil {
 			return nil, nil, lerr
@@ -189,24 +200,21 @@ func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	// The theme in use, for the example of a theme of your own: the
-	// default, if the configured theme can't be loaded. It's the theme
-	// requested, even if the terminal has too few colors to show it.
-	inUse := theme.DefaultName
-	if ru.Theme != nil && ru.Theme.Requested() != nil {
-		inUse = ru.Theme.Requested().Name()
-	}
-
+	dir := themesDir(ru)
 	cfg := themebrowse.Config{
 		Items: items, Preview: preview, Reload: load, Pr: pr, Status: status, Editor: editor,
 		NoUserThemes: noUserThemes(),
 		NoUserThemesBody: func(width int) string {
-			return noUserThemesBody(pr, tildePath(home, themesDir(ru)), inUse, width)
+			var shown string
+			if dir != "" {
+				shown = tildePath(home, dir)
+			}
+			return noUserThemesBody(pr, shown, ownExample, dir != "", width)
 		},
 	}
-	if dir := themesDir(ru); dir != "" {
+	if dir != "" {
 		cfg.Create = func() (name, notice string, err error) {
-			path, err := createOwnTheme(dir, inUse)
+			path, err := createOwnTheme(dir, ownExample)
 			if err != nil {
 				return "", "", err
 			}
@@ -248,16 +256,16 @@ const (
 
 // themeEditor returns a function that opens a file in the user's editor,
 // as "sq config edit" finds it ($SQ_EDITOR, then $EDITOR), for the theme
-// browser's e key. It returns nil if neither is set: unlike "sq config
-// edit", the browser doesn't fall back to a default editor such as vi,
-// which the user might not know how to use.
+// browser's e key. It returns nil if neither is set (or both are blank):
+// unlike "sq config edit", the browser doesn't fall back to a default
+// editor such as vi, which the user might not know how to use.
 func themeEditor() func(path string) error {
-	if !slices.ContainsFunc(editorEnvs, func(env string) bool { return os.Getenv(env) != "" }) {
+	if !slices.ContainsFunc(editorEnvs, func(env string) bool { return strings.TrimSpace(os.Getenv(env)) != "" }) {
 		return nil
 	}
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
 	return func(path string) error {
-		return errz.Err(ed.Launch(path))
+		return errz.Err(runEditor(func() error { return ed.Launch(path) }))
 	}
 }
 
@@ -266,12 +274,17 @@ func themeEditor() func(path string) error {
 const ownThemeName = "personal"
 
 // createOwnTheme creates the user theme ownThemeName in dir, the user
-// themes dir, creating dir if need be, from ownThemeExample extending
-// theme extends. It returns the file's path. It doesn't replace a file
-// that exists.
-func createOwnTheme(dir, extends string) (string, error) {
+// themes dir, creating dir if need be, with the contents example. It
+// returns the file's path. It doesn't replace a file that exists, with
+// either theme file extension, and it doesn't leave a partial file behind.
+func createOwnTheme(dir, example string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", errz.Err(err)
+	}
+	for _, ext := range []string{theme.Ext, theme.AltExt} {
+		if _, err := os.Lstat(filepath.Join(dir, ownThemeName+ext)); err == nil {
+			return "", errz.Errorf("%s already exists", ownThemeName+ext)
+		}
 	}
 	path := filepath.Join(dir, ownThemeName+theme.Ext)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, ioz.RWPerms)
@@ -281,22 +294,48 @@ func createOwnTheme(dir, extends string) (string, error) {
 		}
 		return "", errz.Err(err)
 	}
-	if _, err = f.WriteString(ownThemeExample(extends)); err != nil {
-		_ = f.Close()
+	_, err = f.WriteString(example)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path)
 		return "", errz.Err(err)
 	}
-	return path, errz.Err(f.Close())
+	return path, nil
 }
 
-// ownThemeExample returns the example theme shown in the browser when
-// there are no user themes: sq.io's example, but extending theme extends,
-// the theme in use, since a first theme of your own most likely changes
-// that one. Every built-in theme's header is blue, so the yellow header is
-// a change whichever it extends, and yellow is a terminal color, as are the
-// other colors on the page, rather than a hex one.
-func ownThemeExample(extends string) string {
+// ownThemeBase returns the theme for the example of a theme of your own to
+// extend, and the mode it changes: the theme in use, inUse, if it loads,
+// else the default; and that theme's mode if it has one only, else the
+// terminal's, termBg.
+func ownThemeBase(loader *theme.Loader, inUse string, termBg theme.Background) (string, theme.Background) {
+	name := inUse
+	th, err := loader.Load(name)
+	if err != nil {
+		name, th = theme.DefaultName, theme.Default()
+	}
+	if pinned, ok := th.Pinned(); ok {
+		return name, pinned
+	}
+	return name, termBg
+}
+
+// ownThemeExample returns the example theme of your own: sq.io's example,
+// but extending theme extends, the theme in use, since a first theme of
+// your own most likely changes that one. It changes the header in mode's
+// section only, so the theme's other mode is left as it is, and a theme
+// with one mode keeps it. Every built-in theme's header is blue, so the
+// header is a change whichever theme it extends: yellow in dark mode, and
+// in light mode, where yellow reads poorly, the terminal's own text color,
+// underlined. Both are terminal colors, as on the rest of the page.
+func ownThemeExample(extends string, mode theme.Background) string {
+	if mode == theme.Light {
+		return "title: Personal\ndescription: Bold underlined headers.\nextends: " + extends +
+			"\nlight:\n  styles:\n    header: { fg: default, attrs: [bold, underline] }\n"
+	}
 	return "title: Personal\ndescription: Yellow headers.\nextends: " + extends +
-		"\nstyles:\n  header: { fg: yellow, attrs: [bold] }\n"
+		"\ndark:\n  styles:\n    header: { fg: yellow, attrs: [bold] }\n"
 }
 
 // noUserThemes returns the item listed in the browser when there are no
@@ -336,6 +375,21 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 	label := func(l, v string) {
 		lines = append(lines, detailLabel(key, l)+v)
 	}
+	// text labels a plain text value, wrapped to the pane rather than cut,
+	// with its later lines lined up under its first.
+	text := func(l, v string) {
+		if width-detailIndent < minWrapWidth {
+			label(l, value(v))
+			return
+		}
+		for i, line := range strings.Split(ansi.Wrap(v, width-detailIndent, ""), "\n") {
+			if i == 0 {
+				label(l, value(line))
+				continue
+			}
+			lines = append(lines, strings.Repeat(" ", detailIndent)+value(line))
+		}
+	}
 	if info.Builtin {
 		label("Source", value("built-in"))
 	} else {
@@ -352,8 +406,8 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 	palette := theme.NewPalette(th, bg, depth)
 	shownMin, shownFull := theme.RequirementsFor(th, bg)
 	info.ShownMinDepth, info.ShownFullDepth = shownMin.String(), shownFull.String()
-	label("Dark/light", value(theme.Coverage(info.Coverage).Describe()))
-	label("Colors", value(info.Colors(depth.String())))
+	text("Dark/light", theme.Coverage(info.Coverage).Describe())
+	text("Colors", info.Colors(depth.String()))
 	if info.URL != "" {
 		// A link, so no underline, even if the location style has one:
 		// terminals underline links on hover. The URL is from the theme
@@ -372,6 +426,10 @@ func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([
 	}
 	return lines, palette
 }
+
+// minWrapWidth is the fewest columns a detail value is wrapped to, beside
+// its label: in a narrower pane, the value is cut instead.
+const minWrapWidth = 8
 
 // detailIndent is the column at which the values of the theme browser's
 // detail lines start: an 11-column label, then two spaces.
@@ -643,9 +701,9 @@ func boldKey(pr *output.Printing, key string) string {
 
 // noUserThemesBody returns the preview pane's body for noUserThemes, for a
 // pane width columns wide: a link to how to write a theme, where theme
-// files go, dir, shown with a trailing separator so that it reads as a dir,
-// and an example that extends theme extends.
-func noUserThemesBody(pr *output.Printing, dir, extends string, width int) string {
+// files go, dir (if it's known), shown with a trailing separator so that it
+// reads as a dir, and example, the theme the c key creates if canCreate.
+func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, width int) string {
 	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
 	quiet := func(st *colorz.Style) func(string) string { return themebrowse.Quiet(pr, st) }
 	link := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
@@ -654,7 +712,7 @@ func noUserThemesBody(pr *output.Printing, dir, extends string, width int) strin
 		link = colorz.Hyperlink(ownThemeURL, link)
 	}
 
-	if !strings.HasSuffix(dir, string(filepath.Separator)) {
+	if dir != "" && !strings.HasSuffix(dir, string(filepath.Separator)) {
 		dir += string(filepath.Separator)
 	}
 	// The URL isn't wrapped, so that it can be copied: if it doesn't fit
@@ -666,7 +724,9 @@ func noUserThemesBody(pr *output.Printing, dir, extends string, width int) strin
 		lines = append(lines, strings.TrimRight(detailLabel(key, "Guide"), " "), "  "+link)
 	}
 	// The theme dir is right above the example, which is saved there.
-	lines = append(lines, detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)...)
+	if dir != "" {
+		lines = append(lines, detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)...)
+	}
 	lines = append(lines,
 		"",
 		"",
@@ -676,8 +736,11 @@ func noUserThemesBody(pr *output.Printing, dir, extends string, width int) strin
 	// styled like the dir, as a path.
 	const press = "Press c "
 	file := ownThemeName + theme.Ext
-	for _, l := range strings.Split(ansi.Wrap(press+"to create "+file+" in the theme dir:",
-		width, ""), "\n") {
+	intro := press + "to create " + file + " in the theme dir:"
+	if !canCreate {
+		intro = "For example, " + file + ":"
+	}
+	for _, l := range strings.Split(ansi.Wrap(intro, width, ""), "\n") {
 		var lead string
 		if rest, ok := strings.CutPrefix(l, press); ok {
 			lead, l = key("Press ")+boldKey(pr, "c")+key(" "), rest
@@ -690,8 +753,8 @@ func noUserThemesBody(pr *output.Printing, dir, extends string, width int) strin
 		lines = append(lines, lead+key(before)+quiet(pr.Location)(file)+key(after))
 	}
 	lines = append(lines, "")
-	example := string(yamlw.Colorize(pr, []byte(ownThemeExample(extends))))
-	for _, l := range strings.Split(strings.TrimRight(example, "\n"), "\n") {
+	colored := string(yamlw.Colorize(pr, []byte(example)))
+	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
 		lines = append(lines, "  "+l)
 	}
 	return strings.Join(lines, "\n")
