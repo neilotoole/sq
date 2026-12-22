@@ -13,7 +13,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/tablew"
 )
 
-func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
+func TestVersionWriter_verbose_latestVersion(t *testing.T) {
 	t.Parallel()
 
 	bi := buildinfo.Info{
@@ -30,23 +30,36 @@ func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
 		VariantVersion: "26.5.1",
 	}
 
-	t.Run("monochrome", func(t *testing.T) {
-		t.Parallel()
+	testCases := []struct {
+		name   string
+		latest string
+		want   string
+	}{
+		{name: "newer", latest: "v0.54.0", want: "Latest version:        v0.54.0 available\n"},
+		{name: "same", latest: "v0.53.0", want: "Latest version:        v0.53.0\n"},
+		{name: "older", latest: "v0.52.0", want: "Latest version:        v0.52.0\n"},
+		{name: "unknown", latest: "", want: "Latest version:        unknown\n"},
+	}
 
-		buf := &bytes.Buffer{}
-		pr := output.NewPrinting()
-		pr.Verbose = true
-		pr.EnableColor(false)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-		err := tablew.NewVersionWriter(buf, pr).Version(bi, "v0.54.0", hi)
-		require.NoError(t, err)
+			buf := &bytes.Buffer{}
+			pr := output.NewPrinting()
+			pr.Verbose = true
+			pr.EnableColor(false)
 
-		got := buf.String()
-		require.Contains(t, got, "Latest version:        v0.54.0\n")
-		require.NotContains(t, got, "\x1b[")
-	})
+			err := tablew.NewVersionWriter(buf, pr).Version(bi, tc.latest, hi)
+			require.NoError(t, err)
 
-	t.Run("color", func(t *testing.T) {
+			got := buf.String()
+			require.Contains(t, got, tc.want)
+			require.NotContains(t, got, "\x1b[")
+		})
+	}
+
+	t.Run("newer_color", func(t *testing.T) {
 		t.Parallel()
 
 		buf := &bytes.Buffer{}
@@ -58,7 +71,6 @@ func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
 		require.NoError(t, err)
 
 		got := buf.String()
-		require.Contains(t, got, "Latest version:        ")
-		require.Contains(t, got, pr.UpdateAvailable.Sprint("v0.54.0"))
+		require.Contains(t, got, pr.UpdateAvailable.Sprint("v0.54.0 available"))
 	})
 }
