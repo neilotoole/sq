@@ -137,6 +137,7 @@ Flags:
       --render-sql[=true|false]                    Render the SLQ to SQL without executing it
       --version[=true|false]                       Print version info
   -M, --monochrome[=true|false]                    Don't print color output
+      --theme string                               Color theme (default "default")
       --no-progress[=true|false]                   Don't show progress bar
       --reveal[=true|false]                        Show secret values in output (don't redact passwords; print keyring values)
       --no-redact[=true|false]                     Don't redact passwords in output (deprecated, use --reveal)

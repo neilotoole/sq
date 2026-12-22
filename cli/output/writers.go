@@ -238,6 +238,7 @@ type Writers struct {
 	Config       ConfigWriter
 	SQL          SQLWriter
 	Keyring      KeyringWriter
+	Theme        ThemeWriter
 }
 
 // KeyringRef is one row of "sq config keyring ls" output. Each row

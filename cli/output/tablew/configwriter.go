@@ -5,11 +5,12 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/fatih/color"
 	"github.com/samber/lo"
 
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -24,6 +25,7 @@ type configWriter struct {
 
 // NewConfigWriter returns a new output.ConfigWriter.
 func NewConfigWriter(out io.Writer, pr *output.Printing) output.ConfigWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	tbl := &table{out: out, pr: pr, header: pr.ShowHeader}
 	tbl.reset()
 	return &configWriter{tbl: tbl}
@@ -33,7 +35,7 @@ func NewConfigWriter(out io.Writer, pr *output.Printing) output.ConfigWriter {
 func (w *configWriter) Location(path string, origin config.Origin) error {
 	fmt.Fprintln(w.tbl.out, path)
 	if w.tbl.pr.Verbose && origin != "" {
-		w.tbl.pr.Faint.Fprint(w.tbl.out, "Origin: ")
+		w.tbl.pr.Label.Fprint(w.tbl.out, "Origin: ")
 		w.tbl.pr.String.Fprintln(w.tbl.out, origin)
 	}
 
@@ -58,7 +60,7 @@ func (w *configWriter) CacheStat(loc string, enabled bool, size int64) error {
 	if size == -1 {
 		s += w.tbl.pr.Warning.Sprint("(size unavailable)")
 	} else {
-		s += w.tbl.pr.Faint.Sprintf("(%s)", stringz.ByteSized(size, 1, ""))
+		s += w.tbl.pr.Muted.Sprintf("(%s)", stringz.ByteSized(size, 1, ""))
 	}
 	_, err := fmt.Fprintln(w.tbl.out, s)
 	return err
@@ -119,7 +121,7 @@ func (w *configWriter) doPrintOptions(reg *options.Registry, cfg output.ConfigOp
 		}
 		t.SetHeader(headers)
 	}
-	t.SetColTrans(0, pr.Key.SprintFunc())
+	t.SetColTrans(0, pr.Name.SprintFunc())
 
 	keys := o.Keys()
 	if pr.Verbose {
@@ -147,13 +149,13 @@ func (w *configWriter) doPrintOptions(reg *options.Registry, cfg output.ConfigOp
 		}
 
 		if !set {
-			key = pr.Faint.Sprint(k)
+			key = pr.Muted.Sprint(k)
 		}
 		row := []string{key, clr.Sprintf("%v", val)}
 		if pr.Verbose {
 			var def string
 			if opt != nil {
-				def = pr.Faint.Sprintf("%v", opt.GetAny(nil))
+				def = pr.Hint.Sprintf("%v", opt.GetAny(nil))
 			}
 			row = append(row, def)
 		}
@@ -196,7 +198,7 @@ func (w *configWriter) UnsetOption(opt options.Opt) error {
 	return w.doPrintOptions(reg, output.ConfigOptions{Values: o})
 }
 
-func getOptColor(pr *output.Printing, opt options.Opt) *color.Color {
+func getOptColor(pr *output.Printing, opt options.Opt) *colorz.Style {
 	if opt == nil {
 		return pr.Null
 	}

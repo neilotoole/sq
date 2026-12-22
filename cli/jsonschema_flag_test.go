@@ -474,3 +474,86 @@ func TestJSONSchemaFlagParsing(t *testing.T) {
 		require.Contains(t, tr.ErrOut.String(), "sq: invalid input")
 	}
 }
+
+// TestJSONSchemaDiscoveryTheme checks that JSON Schema and JSON help output,
+// which is written before config is loaded, uses a theme named by --theme,
+// including a user theme and its json scope, and that a theme that can't be
+// loaded fails the command, as it does for any other command.
+func TestJSONSchemaDiscoveryTheme(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("COLORTERM", "truecolor")
+	dir := tu.TempDir(t)
+	t.Setenv(config.EnvarConfig, dir)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "themes"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "themes", "red.yml"),
+		[]byte("styles:\n  json.key: { fg: \"#ff0000\" }\n"), 0o600))
+	const red = "\x1b[38;2;255;0;0m"
+
+	for _, args := range []string{"driver ls --jsonschema", "help --json", "jsonschema error"} {
+		t.Run(args, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args)), stderr.String())
+			require.NotContains(t, out.String(), red)
+
+			out.Reset()
+			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr,
+				strings.Fields(args+" --theme red")), stderr.String())
+			require.Contains(t, out.String(), red)
+		})
+	}
+
+	t.Run("error output", func(t *testing.T) {
+		var out, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, &out, &stderr,
+			strings.Fields("driver ls --jsonschema --theme red extra"))
+		require.Error(t, err)
+		require.Contains(t, stderr.String(), red)
+	})
+
+	t.Run("config flag", func(t *testing.T) {
+		// --config wins over the envar, and an empty --config counts as unset.
+		other := tu.TempDir(t)
+		require.NoError(t, os.MkdirAll(filepath.Join(other, "themes"), 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(other, "themes", "other.yml"),
+			[]byte("styles:\n  json.key: { fg: \"#ff0000\" }\n"), 0o600))
+		for _, args := range [][]string{
+			{"driver", "ls", "--jsonschema", "--config", other, "--theme", "other"},
+			{"driver", "ls", "--jsonschema", "--config", "", "--theme", "red"},
+		} {
+			var out, stderr bytes.Buffer
+			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr, args), stderr.String())
+			require.Contains(t, out.String(), red)
+		}
+	})
+
+	t.Run("background", func(t *testing.T) {
+		// The terminal isn't queried: COLORFGBG decides, defaulting to dark.
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "themes", "bg.yml"), []byte(
+			"dark:\n  styles:\n    json.key: { fg: \"#ff0000\" }\n"+
+				"light:\n  styles:\n    json.key: { fg: \"#0000ff\" }\n",
+		), 0o600))
+		const blue = "\x1b[38;2;0;0;255m"
+		for _, tc := range []struct{ colorfgbg, want string }{{"", red}, {"0;15", blue}, {"15;0", red}} {
+			t.Setenv("COLORFGBG", tc.colorfgbg)
+			var out, stderr bytes.Buffer
+			require.NoError(t, cli.Execute(t.Context(), nil, &out, &stderr,
+				strings.Fields("driver ls --jsonschema --theme bg")), stderr.String())
+			require.Contains(t, out.String(), tc.want, "COLORFGBG=%q", tc.colorfgbg)
+		}
+	})
+
+	for _, args := range []string{
+		"driver ls --jsonschema --theme nosuch",
+		"help --json --theme nosuch -M",
+		"jsonschema error --theme nosuch",
+	} {
+		t.Run(args, func(t *testing.T) {
+			var out, stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, &out, &stderr, strings.Fields(args))
+			require.Error(t, err)
+			require.Empty(t, out.String())
+			require.Contains(t, stderr.String(), "theme nosuch: not found")
+		})
+	}
+}

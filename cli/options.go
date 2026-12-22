@@ -100,6 +100,14 @@ func getOptionsFromFlags(flags *pflag.FlagSet, reg *options.Registry) (options.O
 		o[secret.OptSecretsReveal.Key()] = reveal
 	}
 
+	// --theme names a theme, so a bad name is reported as the theme
+	// commands report it, rather than as an error in the theme option.
+	if fl := flags.Lookup(OptTheme.Flag().Name); fl != nil && fl.Changed {
+		if err = themeNameError(fl.Value.String()); err != nil {
+			return nil, err
+		}
+	}
+
 	o, err = reg.Process(o)
 	if err != nil {
 		return nil, errz.Wrap(err, "options from flags")
@@ -241,6 +249,8 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		OptVerbose,
 		OptPrintHeader,
 		OptMonochrome,
+		OptTheme,
+		OptThemeMode,
 		secret.OptSecretsReveal,
 		OptProgress,
 		OptProgressDelay,

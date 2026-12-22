@@ -3,6 +3,7 @@
 package termz
 
 import (
+	"io"
 	"os"
 
 	"golang.org/x/term"
@@ -10,4 +11,9 @@ import (
 
 func isColorTerminal(f *os.File) bool {
 	return term.IsTerminal(int(f.Fd()))
+}
+
+// windowsTrueColor is always false on non-Windows platforms.
+func windowsTrueColor(io.Writer) bool {
+	return false
 }

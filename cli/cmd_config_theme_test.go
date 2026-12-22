@@ -1,0 +1,742 @@
+package cli_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/cli"
+	"github.com/neilotoole/sq/cli/config/yamlstore"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/cli/themebrowse"
+	"github.com/neilotoole/sq/libsq/core/colorz"
+)
+
+// writeUserTheme writes a user theme file into tr's config dir.
+func writeUserTheme(t *testing.T, tr *testrun.TestRun, name, data string) {
+	t.Helper()
+	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+	require.True(t, ok)
+	dir := filepath.Join(filepath.Dir(store.Path), "themes")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".yml"), []byte(data), 0o600))
+}
+
+const mineTheme = `description: Mine.
+extends: contrast
+styles:
+  header: { fg: "#88C0D0", attrs: [bold, blink] }
+  nope: { fg: red }
+`
+
+func TestCmdConfigTheme(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+
+	// ls: the built-in themes, default active.
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	var list struct {
+		Themes   []output.ThemeInfo   `json:"themes"`
+		Terminal output.ThemeTerminal `json:"terminal"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &list))
+	byName := map[string]output.ThemeInfo{}
+	for _, ti := range list.Themes {
+		byName[ti.Name] = ti
+	}
+	require.True(t, byName["default"].Active)
+	require.True(t, byName["default"].Builtin)
+	require.Contains(t, byName, "contrast")
+	require.NotEmpty(t, list.Terminal.Mode)
+	// Output goes to a buffer, so the terminal isn't queried.
+	require.Equal(t, "stdout isn't a terminal", list.Terminal.Skipped)
+
+	// A user theme appears in ls, with its problems.
+	writeUserTheme(t, tr, "mine", mineTheme)
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &list))
+	var mine output.ThemeInfo
+	for _, ti := range list.Themes {
+		if ti.Name == "mine" {
+			mine = ti
+		}
+	}
+	require.Equal(t, []string{"contrast", "default"}, mine.Extends)
+	require.Len(t, mine.Problems, 2)
+	require.Equal(t, "256", mine.MinDepth)
+	require.Equal(t, "truecolor", mine.FullDepth)
+
+	// show: elements and where each came from.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "mine", "--json"))
+	var shown struct {
+		output.ThemeInfo
+		Terminal output.ThemeTerminal  `json:"terminal"`
+		Elements []output.ThemeElement `json:"elements"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+	els := map[string]output.ThemeElement{}
+	for _, el := range shown.Elements {
+		els[el.Key] = el
+	}
+	require.Equal(t, "#88c0d0", els["header"].Fg)
+	require.Equal(t, []string{"bold"}, els["header"].Attrs)
+	require.Equal(t, "mine", els["header"].Origin.Theme)
+	require.Equal(t, "header", els["header"].Origin.Key)
+	require.NotEmpty(t, els["header"].Origin.Path, "a user theme file")
+	require.Equal(t, "contrast", els["key"].Origin.Theme)
+	require.Empty(t, els["key"].Origin.Path, "a built-in theme")
+	require.Equal(t, "default", els["update-available"].Origin.Theme)
+	require.NotContains(t, els, "unknown", "unknown is listed only with -v")
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "mine", "-v", "--json"))
+	require.Contains(t, tr.Out.String(), `"key": "unknown"`)
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+	els = map[string]output.ThemeElement{}
+	for _, el := range shown.Elements {
+		els[el.Key] = el
+	}
+	// A scoped key resolved from the theme's own base element.
+	require.Equal(t, "mine", els["table.header"].Origin.Theme)
+	require.Equal(t, "header", els["table.header"].Origin.Key)
+	// A variant resolved from the parent's base element.
+	require.Equal(t, "contrast", els["string.uuid"].Origin.Theme)
+	require.Equal(t, "string", els["string.uuid"].Origin.Key)
+	require.Empty(t, els["string.uuid"].Origin.Path, "a built-in theme")
+
+	// show --mode light picks the light section.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "contrast", "--mode", "light", "--json"))
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+	for _, el := range shown.Elements {
+		if el.Key == "header" {
+			require.Equal(t, "blue", el.Fg)
+		}
+	}
+	require.Equal(t, "light", shown.Terminal.Mode)
+	require.Equal(t, "flag", shown.Terminal.ModeSource)
+
+	// set: warnings are printed, and the theme is set.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "set", "mine"))
+	require.Contains(t, tr.ErrOut.String(), `unknown element "nope"`)
+	require.Equal(t, "mine", tr.Run.Config.Options[cli.OptTheme.Key()])
+
+	// set: a missing theme is an error, and the setting is unchanged.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.Error(t, tr.Exec("config", "theme", "set", "nonexistent"))
+	require.Equal(t, "mine", tr.Run.Config.Options[cli.OptTheme.Key()])
+
+	// config set theme validates the same way.
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.Error(t, tr.Exec("config", "set", "theme", "nonexistent"))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.Error(t, tr.Exec("config", "set", "theme", "../x"))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "set", "theme", "contrast"))
+	require.Equal(t, "contrast", tr.Run.Config.Options[cli.OptTheme.Key()])
+
+	// A broken theme: show fails, ls reports it.
+	writeUserTheme(t, tr, "broken", "styles: [\n")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.Error(t, tr.Exec("config", "theme", "show", "broken"))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	require.Contains(t, tr.Out.String(), `"broken": "theme broken: line 1, column 9: invalid YAML`)
+}
+
+func TestThemeFlag(t *testing.T) {
+	ctx := context.Background()
+
+	// An unknown --theme fails the command, even when nothing is colored.
+	tr := testrun.New(ctx, t, nil).Hush()
+	err := tr.Exec("--theme", "nonexistent", "-M", "version")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "theme nonexistent: not found")
+
+	// Warnings don't fail it.
+	writeUserTheme(t, tr, "mine", mineTheme)
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("--theme", "mine", "version"))
+
+	// A missing persisted theme doesn't fail commands.
+	tr.Run.Config.Options[cli.OptTheme.Key()] = "gone"
+	require.NoError(t, tr.Run.ConfigStore.Save(ctx, tr.Run.Config))
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("version"))
+}
+
+func TestCompleteTheme(t *testing.T) {
+	tr := testrun.New(context.Background(), t, nil)
+	writeUserTheme(t, tr, "mine", mineTheme)
+
+	got := testComplete(t, tr, "config", "theme", "set", "")
+	require.Contains(t, got.values, "default")
+	require.Contains(t, got.values, "contrast")
+	require.Contains(t, got.values, "mine")
+
+	got = testComplete(t, tr, "config", "theme", "set", "mine", "")
+	require.Empty(t, got.values)
+
+	got = testComplete(t, tr, "config", "theme", "show", "con")
+	require.Equal(t, []string{"contrast"}, got.values)
+
+	got = testComplete(t, tr, "config", "set", "theme", "")
+	require.Contains(t, got.values, "mine")
+
+	got = testComplete(t, tr, "config", "set", "theme.mode", "")
+	require.Equal(t, []string{"auto", "dark", "light"}, got.values)
+
+	got = testComplete(t, tr, "config", "theme", "show", "--mode", "")
+	require.Equal(t, []string{"dark", "light"}, got.values)
+
+	got = testComplete(t, tr, "version", "--theme", "con")
+	require.Equal(t, []string{"contrast"}, got.values)
+}
+
+// TestThemeFlag_errorHonorsMonochrome checks that a bad --theme error is
+// printed with the command's flags: -M means no escape codes, even when
+// color is forced.
+func TestThemeFlag_errorHonorsMonochrome(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "") // NO_COLOR beats FORCE_COLOR.
+	tr := testrun.New(context.Background(), t, nil).Hush().UseColorEnv()
+	require.Error(t, tr.Exec("--theme", "nonexistent", "-M", "version"))
+	require.Contains(t, tr.ErrOut.String(), "theme nonexistent: not found")
+	require.NotContains(t, tr.ErrOut.String(), "\x1b[")
+
+	tr = testrun.New(context.Background(), t, nil).Hush().UseColorEnv()
+	require.Error(t, tr.Exec("--theme", "nonexistent", "version"))
+	require.Contains(t, tr.ErrOut.String(), "\x1b[", "without -M, the forced color applies")
+}
+
+// TestCmdConfigTheme_showDefaultKeys checks the elements "show" lists by
+// default: unknown only with -v, and syntax.name right after syntax.keyword.
+func TestCmdConfigTheme_showDefaultKeys(t *testing.T) {
+	ctx := context.Background()
+	keysOf := func(args ...string) []string {
+		tr := testrun.New(ctx, t, nil).Hush()
+		require.NoError(t, tr.Exec(append([]string{"config", "theme", "show", "default", "--json"}, args...)...))
+		var shown struct {
+			Elements []output.ThemeElement `json:"elements"`
+		}
+		require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+		keys := make([]string, 0, len(shown.Elements))
+		for _, el := range shown.Elements {
+			keys = append(keys, el.Key)
+		}
+		return keys
+	}
+
+	keys := keysOf()
+	require.NotContains(t, keys, "unknown")
+	i := slices.Index(keys, "syntax.keyword")
+	require.NotEqual(t, -1, i)
+	require.Less(t, i+1, len(keys))
+	require.Equal(t, "syntax.name", keys[i+1])
+
+	require.Contains(t, keysOf("-v"), "unknown")
+}
+
+// TestCmdConfigTheme_shadowedBuiltin checks that a user theme extending the
+// built-in theme it shadows reports which of the two supplied each style.
+func TestCmdConfigTheme_shadowedBuiltin(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "nord", "extends: nord\nstyles:\n  header: { fg: red }\n")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "nord", "--json"))
+	var shown struct {
+		Elements []output.ThemeElement `json:"elements"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &shown))
+	els := map[string]output.ThemeElement{}
+	for _, el := range shown.Elements {
+		els[el.Key] = el
+	}
+	require.Equal(t, "nord", els["header"].Origin.Theme)
+	require.NotEmpty(t, els["header"].Origin.Path, "a user theme file")
+	require.Equal(t, "nord", els["key"].Origin.Theme)
+	require.Empty(t, els["key"].Origin.Path, "a built-in theme")
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "nord", "-M"))
+	require.Regexp(t, `(?m)^key\s+nord \(built-in\)\s`, tr.Out.String())
+	require.Regexp(t, `(?m)^header\s+fg:red\s*$`, tr.Out.String())
+}
+
+// TestCmdConfigTheme_skippedReused checks that when color is forced on piped
+// output, the skip reason from startup reaches ls, which reuses the startup
+// result instead of deciding again.
+func TestCmdConfigTheme_skippedReused(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("COLORFGBG", "")
+	ctx := context.Background()
+
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	var list struct {
+		Terminal output.ThemeTerminal `json:"terminal"`
+	}
+	// The JSON is colored: strip the escape codes.
+	plain := regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAll(tr.Out.Bytes(), nil)
+	require.NoError(t, json.Unmarshal(plain, &list))
+	require.Equal(t, "default", list.Terminal.ModeSource)
+	require.Equal(t, "stdout isn't a terminal", list.Terminal.Skipped)
+
+	tr = testrun.New(ctx, t, nil).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "-v"))
+	require.Contains(t, tr.Out.String(), "dark mode (not detected: stdout isn't a terminal)")
+}
+
+// TestCmdConfigThemeBrowse_needsTerminal checks that the browser fails
+// without a terminal, before it changes anything.
+func TestCmdConfigThemeBrowse_needsTerminal(t *testing.T) {
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	err := tr.Exec("config", "theme", "browse")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "theme browser: stdout isn't a terminal")
+	require.Equal(t, "default", cli.OptTheme.Get(tr.Run.Config.Options))
+}
+
+// TestCmdConfigThemeLs_order checks the order themes are listed in: default
+// first, then the other built-in themes, then user themes, each by name.
+func TestCmdConfigThemeLs_order(t *testing.T) {
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "aaa", "extends: nord\n")
+	writeUserTheme(t, tr, "zzz", "extends: nord\n")
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "ls", "--json"))
+	var list struct {
+		Themes []output.ThemeInfo `json:"themes"`
+	}
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &list))
+
+	var names []string
+	for _, ti := range list.Themes {
+		names = append(names, ti.Name)
+	}
+	require.Equal(t, "default", names[0])
+	require.Equal(t, []string{"aaa", "zzz"}, names[len(names)-2:], "user themes last")
+	builtins := names[1 : len(names)-2]
+	require.True(t, slices.IsSorted(builtins), "built-in themes by name: %v", builtins)
+	require.NotContains(t, builtins, "aaa")
+}
+
+// TestCmdConfigThemeBrowse_choose drives the browse command with the browser
+// replaced: what it returns is saved as with "sq config theme set", or not
+// at all, and its errors reach the caller.
+func TestCmdConfigThemeBrowse_choose(t *testing.T) {
+	// The browser needs color output, which go test's output doesn't get.
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	alwaysTerminal := func(io.Writer) bool { return true }
+
+	testCases := []struct {
+		name      string
+		chosen    string
+		runErr    error
+		wantTheme string
+		wantErr   string
+	}{
+		{name: "chosen", chosen: "contrast", wantTheme: "contrast"},
+		{name: "quit", chosen: "", wantTheme: "default"},
+		{name: "browser_error", runErr: errors.New("boom"), wantTheme: "default", wantErr: "boom"},
+		{name: "theme_gone", chosen: "gone", wantTheme: "default", wantErr: "theme gone: not found"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var got themebrowse.Config
+			restore := cli.SetThemeBrowserForTest(alwaysTerminal,
+				func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+					got = cfg
+					return tc.chosen, tc.runErr
+				})
+			defer restore()
+
+			tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+			err := tr.Exec("config", "theme", "browse", "--theme", "default")
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.wantTheme, cli.OptTheme.Get(tr.Run.Config.Options))
+			require.NotEmpty(t, got.Items)
+			require.Equal(t, "default", got.Items[0].Name, "default is listed first")
+			require.Equal(t, "none yet", got.NoUserThemes.Name)
+			body := ansi.Strip(got.NoUserThemesBody(80))
+			// The placeholder says where theme files go, in full: a long
+			// path wraps onto more lines.
+			_, dir, ok := strings.Cut(body, "Theme dir:")
+			require.True(t, ok)
+			dir, _, ok = strings.Cut(dir, "\n\n")
+			require.True(t, ok)
+			dir = strings.Join(strings.Fields(dir), "")
+			require.True(t, strings.HasSuffix(dir, string(filepath.Separator)+"themes"+string(filepath.Separator)), dir)
+			require.Contains(t, body, "Press c to create personal.yml in the theme dir:")
+			// The example extends the theme in use, here from --theme.
+			require.Contains(t, body, "\n  extends: default\n")
+		})
+	}
+}
+
+// TestCmdConfigThemeBrowse_exampleExtends checks that the example theme in
+// the browser's pane for no user themes extends the theme in use: the
+// configured theme, or the default if none is.
+func TestCmdConfigThemeBrowse_exampleExtends(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	var body string
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			body = ansi.Strip(cfg.NoUserThemesBody(80))
+			return "", nil
+		})
+	defer restore()
+
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	require.Contains(t, body, "\n  extends: default\n")
+
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "set", "gruvbox"))
+	// The test's output gets 16 colors, too few for gruvbox's hex colors,
+	// so the default is shown: the example still extends gruvbox.
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	require.Contains(t, body, "\n  extends: gruvbox\n")
+}
+
+// TestCmdConfigThemeBrowse_needs checks the browser's preconditions: a
+// terminal for stdin, and color output.
+func TestCmdConfigThemeBrowse_needs(t *testing.T) {
+	ctx := context.Background()
+	run := func(context.Context, io.Reader, io.Writer, themebrowse.Config) (string, error) {
+		t.Fatal("the browser shouldn't start")
+		return "", nil
+	}
+
+	// stdin is a file under go test; say that only non-files are terminals.
+	restore := cli.SetThemeBrowserForTest(func(w io.Writer) bool {
+		_, isFile := w.(*os.File)
+		return !isFile
+	}, run)
+	tr := testrun.New(ctx, t, nil).Hush()
+	err := tr.Exec("config", "theme", "browse")
+	restore()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "theme browser: stdin isn't a terminal")
+
+	restore = cli.SetThemeBrowserForTest(func(io.Writer) bool { return true }, run)
+	defer restore()
+	tr = testrun.New(ctx, t, nil).Hush()
+	err = tr.Exec("config", "theme", "browse", "-M")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "theme browser: color output is off")
+}
+
+// TestCmdConfigThemeBrowse_reload checks that the browser's Reload reads the
+// themes dir again: a theme added after the browser starts appears, with a
+// working preview.
+func TestCmdConfigThemeBrowse_reload(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			names := func(items []themebrowse.Item) (s []string) {
+				for _, it := range items {
+					s = append(s, it.Name)
+				}
+				return s
+			}
+			require.NotContains(t, names(cfg.Items), "later")
+			require.NotNil(t, cfg.Reload)
+
+			writeUserTheme(t, tr, "later", "title: Later\nextends: nord\n")
+			items, preview, err := cfg.Reload()
+			require.NoError(t, err)
+			require.Contains(t, names(items), "later")
+			for i, it := range items {
+				if it.Name == "later" {
+					require.True(t, it.User)
+					require.Contains(t, preview(i, 80), "Source:")
+				}
+			}
+			return "", nil
+		})
+	defer restore()
+
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+}
+
+// TestCmdConfigTheme_mixedColors checks how a theme with named colors on dark
+// backgrounds and hex colors on light ones is described: show and the theme
+// browser describe the background they show, while the JSON color depths
+// cover both backgrounds.
+func TestCmdConfigTheme_mixedColors(t *testing.T) {
+	// The browser below previews dark mode: no light background from the
+	// environment.
+	t.Setenv("COLORFGBG", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush()
+	writeUserTheme(t, tr, "mixed",
+		"dark:\n  styles:\n    header: { fg: blue }\nlight:\n  styles:\n    header: { fg: \"#123456\" }\n")
+
+	// A truecolor terminal, so that the hex colors are shown as they are.
+	t.Setenv("COLORTERM", "truecolor")
+	for bg, want := range map[string]string{
+		"dark":  "Colors:       from your terminal's color scheme\n",
+		"light": "Colors:       set by the theme, the same in any terminal\n",
+	} {
+		tr = testrun.New(ctx, t, tr).Hush()
+		require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--mode", bg))
+		require.Contains(t, tr.Out.String(), want, bg)
+	}
+
+	tr = testrun.New(ctx, t, tr).Hush()
+	require.NoError(t, tr.Exec("config", "theme", "show", "mixed", "--mode", "dark", "--json"))
+	var info output.ThemeInfo
+	require.NoError(t, json.Unmarshal(tr.Out.Bytes(), &info))
+	require.Equal(t, "256", info.MinDepth)
+
+	// The browser describes the background it previews: dark here, since
+	// the test's output isn't a terminal.
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			for i, it := range cfg.Items {
+				if it.Name == "mixed" {
+					require.Contains(t, string(colorz.Strip([]byte(cfg.Preview(i, 80)))), "from your terminal's color scheme")
+				}
+			}
+			return "", nil
+		})
+	defer restore()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+}
+
+// TestThemeName_invalid checks how an invalid theme name is reported by the
+// theme commands and --theme: a path or a file name is called out as such.
+// "sq config set" reports it as an invalid value of the theme option.
+func TestThemeName_invalid(t *testing.T) {
+	ctx := context.Background()
+	const name = "/tmp/x.yml"
+	for arg, want := range map[string]string{
+		name:        `"/tmp/x.yml" is a file path, not a theme name`,
+		`themes\x`:  `"themes\\x" is a file path, not a theme name`,
+		"mine.yml":  `"mine.yml" is a file name, not a theme name`,
+		"mine.yaml": `"mine.yaml" is a file name, not a theme name`,
+		"Bad Name":  `invalid theme name "Bad Name"`,
+	} {
+		for _, args := range [][]string{
+			{"config", "theme", "set", arg},
+			{"config", "theme", "show", arg},
+			{"--theme", arg, "version"},
+			{"version", "--theme", arg},
+		} {
+			tr := testrun.New(ctx, t, nil).Hush()
+			err := tr.Exec(args...)
+			require.Error(t, err, args)
+			require.Equal(t, want, err.Error(), args)
+		}
+	}
+
+	tr := testrun.New(ctx, t, nil).Hush()
+	err := tr.Exec("config", "set", "theme", name)
+	require.Error(t, err)
+	require.Equal(t, `option {theme}: invalid theme name "/tmp/x.yml"`, err.Error())
+}
+
+// TestCmdConfigThemeBrowse_detailsPadded checks that every built-in theme's
+// details take the same number of lines, with or without a URL, so that the
+// examples start on the same row whichever is highlighted, and that a user
+// theme's details aren't padded.
+func TestCmdConfigThemeBrowse_detailsPadded(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	// 16 colors, for the fallback checked below, whatever the environment:
+	// a TERM such as xterm-256color, as on the Windows CI runners, or
+	// WT_SESSION, would raise it.
+	t.Setenv("COLORTERM", "")
+	t.Setenv("TERM", "xterm")
+	t.Setenv("WT_SESSION", "")
+	t.Setenv("COLORFGBG", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+	writeUserTheme(t, tr, "personal", "title: Personal\nextends: nord\n")
+
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			row := func(i int) int {
+				for n, line := range strings.Split(cfg.Preview(i, 60), "\n") {
+					if strings.Contains(ansi.Strip(line), "EXAMPLES") {
+						return n
+					}
+				}
+				t.Fatalf("no EXAMPLES in %s", cfg.Items[i].Name)
+				return 0
+			}
+			want, builtins, user := -1, 0, -1
+			for i, it := range cfg.Items {
+				if it.User {
+					if it.Name == "personal" {
+						user = i
+					}
+					continue
+				}
+				builtins++
+				if want == -1 {
+					want = row(i)
+				}
+				require.Equal(t, want, row(i), it.Name)
+			}
+			require.Len(t, theme.NewLoader("").Names(), builtins)
+			// The test's terminal has 16 colors: a hex theme's Colors line
+			// says it falls back, with no separate warning.
+			for i, it := range cfg.Items {
+				if it.Name == "nord" {
+					details := ansi.Strip(cfg.Preview(i, 80))
+					require.Contains(t, details, "set by the theme; needs 256 colors, so default is used here")
+					require.NotContains(t, details, "the terminal reports 16")
+					// In the pane at 80 columns, the line is wrapped, not cut.
+					details = ansi.Strip(cfg.Preview(i, 57))
+					require.Contains(t, details, "Colors:      set by the theme; needs 256 colors, so\n"+
+						strings.Repeat(" ", 13)+"default is used here")
+					require.NotContains(t, details, "…")
+				}
+			}
+			// A user theme's details aren't padded: the line above the two
+			// blank lines before EXAMPLES is a detail, not padding.
+			require.NotEqual(t, -1, user)
+			lines := strings.Split(cfg.Preview(user, 60), "\n")
+			require.NotEmpty(t, strings.TrimSpace(ansi.Strip(lines[row(user)-3])))
+			return "", nil
+		})
+	defer restore()
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+}
+
+// TestCmdConfigThemeShow_printable checks that show prints a theme file's
+// title, description and URL only as visible characters, in color too:
+// the file can't send escape codes to the terminal.
+func TestCmdConfigThemeShow_printable(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+	writeUserTheme(t, tr, "sneaky", `title: "Sneaky\e[2J"`+"\n"+
+		`description: "Two\nlines"`+"\n"+
+		`url: "https://example.com/\e]52;c;aGk=\a"`+"\n")
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "show", "sneaky"))
+	out := ansi.Strip(tr.Out.String())
+	require.Contains(t, out, "Sneaky·[2J")
+	require.Contains(t, out, "Two·lines")
+	require.Contains(t, out, "https://example.com/·]52;c;aGk=·")
+	require.NotContains(t, out, "\a")
+	require.NotContains(t, tr.Out.String(), "]52;c;aGk=\a")
+}
+
+// TestCmdConfigThemeBrowse_create checks the browser's c key end to end:
+// Create writes personal.yml to the config's themes dir, and the themes
+// read again then list it.
+func TestCmdConfigThemeBrowse_create(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	ctx := context.Background()
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			require.NotNil(t, cfg.Create)
+			name, path, err := cfg.Create()
+			require.NoError(t, err)
+			require.Equal(t, "personal", name)
+			require.True(t, strings.HasSuffix(path, string(filepath.Separator)+"personal.yml"), path)
+			items, _, err := cfg.Reload()
+			require.NoError(t, err)
+			var found bool
+			for _, it := range items {
+				found = found || (it.Name == "personal" && it.User && it.Unusable == "")
+			}
+			require.True(t, found, "personal is listed as a usable user theme")
+			return "", nil
+		})
+	defer restore()
+
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+	require.True(t, ok)
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(store.Path), "themes", "personal.yml"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), "extends: default\n")
+}
+
+// TestCmdConfigThemeBrowse_edit checks what the browser's e key opens: a
+// user theme's file, or for a broken theme the file with the problem,
+// which can be a theme it extends; never a built-in theme. Without
+// $SQ_EDITOR or $EDITOR, there's no e key.
+func TestCmdConfigThemeBrowse_edit(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("EDITOR", "")
+	ctx := context.Background()
+	tr := testrun.New(ctx, t, nil).Hush().UseColorEnv()
+	writeUserTheme(t, tr, "personal", "title: Personal\nextends: nord\n")
+	writeUserTheme(t, tr, "child", "extends: parent\n")
+	writeUserTheme(t, tr, "parent", "styles: [\n")
+	store, ok := tr.Run.ConfigStore.(*yamlstore.Store)
+	require.True(t, ok)
+	dir := filepath.Join(filepath.Dir(store.Path), "themes")
+
+	var got themebrowse.Config
+	restore := cli.SetThemeBrowserForTest(func(io.Writer) bool { return true },
+		func(_ context.Context, _ io.Reader, _ io.Writer, cfg themebrowse.Config) (string, error) {
+			got = cfg
+			return "", nil
+		})
+	defer restore()
+
+	t.Setenv("SQ_EDITOR", "")
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	require.Nil(t, got.Editor, "no editor is set")
+
+	t.Setenv("SQ_EDITOR", "nano")
+	tr = testrun.New(ctx, t, tr).Hush().UseColorEnv()
+	require.NoError(t, tr.Exec("config", "theme", "browse"))
+	require.NotNil(t, got.Editor)
+	paths := map[string]string{}
+	for _, it := range got.Items {
+		paths[it.Name] = it.EditPath
+	}
+	require.Empty(t, paths["nord"], "a built-in theme can't be edited")
+	require.Equal(t, filepath.Join(dir, "personal.yml"), paths["personal"])
+	require.Equal(t, filepath.Join(dir, "parent.yml"), paths["parent"])
+	require.Equal(t, filepath.Join(dir, "parent.yml"), paths["child"], "the file with the problem")
+}

@@ -7,11 +7,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/fatih/color"
 	runewidth "github.com/mattn/go-runewidth"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 )
 
 const (
@@ -67,6 +68,7 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 	if pe == nil || len(pe.Issues) == 0 {
 		return
 	}
+	pr = pr.Scoped(theme.ScopeSLQ)
 
 	lines := strings.Split(pe.Input, "\n")
 
@@ -157,27 +159,29 @@ func RenderParseError(w io.Writer, pr *output.Printing, pe *ast.ParseError) {
 	}
 
 	// "did you mean 'max'?" directly follows the caret line (no blank
-	// line). The quotes are faint and the suggestion itself takes the
-	// string color, so the candidate reads as the focus.
+	// line). The quotes take the quote style (slq.punc.quote) and the
+	// suggestion itself the string style, so the candidate reads as the
+	// focus.
 	if iss.Suggestion != "" {
 		fmt.Fprint(w, "did you mean ")
-		pr.Faint.Fprint(w, "'")
+		pr.PuncQuote.Fprint(w, "'")
 		pr.String.Fprint(w, iss.Suggestion)
-		pr.Faint.Fprint(w, "'")
+		pr.PuncQuote.Fprint(w, "'")
 		fmt.Fprintln(w, "?")
 	}
 }
 
-// colorForKind returns the *color.Color to use when rendering a token
-// of the given kind, or nil if the token should render in default color.
-func colorForKind(pr *output.Printing, kind ast.TokenKind) *color.Color {
+// colorForKind returns the style to use when rendering a token of the given
+// kind, or nil if the token should render in default color. pr is scoped to
+// slq.
+func colorForKind(pr *output.Printing, kind ast.TokenKind) *colorz.Style {
 	switch kind {
 	case ast.TokenHandle:
 		return pr.Handle
 	case ast.TokenName:
-		return pr.Key
+		return pr.Name
 	case ast.TokenKeyword:
-		return pr.Bold
+		return pr.Keyword
 	case ast.TokenNumber:
 		return pr.Number
 	case ast.TokenString:
@@ -209,7 +213,7 @@ func renderColorizedLine(
 	hiliteStart, hiliteStop int,
 ) {
 	// Build per-rune color map.
-	colors := make([]*color.Color, len(srcRunes))
+	colors := make([]*colorz.Style, len(srcRunes))
 	for _, tok := range tokens {
 		c := colorForKind(pr, tok.Kind)
 		if c == nil {
@@ -227,10 +231,10 @@ func renderColorizedLine(
 			}
 		}
 		// For string tokens (e.g. the SLQ literal "bob", whose double
-		// quotes are part of the token), mute the surrounding quote
-		// characters so the content reads as the focus.
+		// quotes are part of the token), style the surrounding quote
+		// characters as quotes, so the content reads as the focus.
 		if tok.Kind == ast.TokenString {
-			muteStringQuotes(colors, pr.Faint, tok.Start, hi)
+			styleStringQuotes(colors, pr.PuncQuote, tok.Start, hi)
 		}
 	}
 	// Overlay ErrorHilite for the offending span.
@@ -257,20 +261,20 @@ func renderColorizedLine(
 	}
 }
 
-// muteStringQuotes re-paints the first and last positions of a string token
-// in colors with faint, so the surrounding quote characters are visually
-// muted while the inner content keeps the string color. The guard hi >
-// start avoids muting a single-rune token (which can't be a valid quoted
-// string, but is cheap defensive coding).
-func muteStringQuotes(colors []*color.Color, faint *color.Color, start, hi int) {
+// styleStringQuotes re-paints the first and last positions of a string
+// token in colors with quote, so the surrounding quote characters are styled
+// as quotes (faint by default) while the inner content keeps the string
+// style. The guard hi > start avoids restyling a single-rune token (which
+// can't be a valid quoted string, but is cheap defensive coding).
+func styleStringQuotes(colors []*colorz.Style, quote *colorz.Style, start, hi int) {
 	if hi <= start {
 		return
 	}
 	if start >= 0 && start < len(colors) {
-		colors[start] = faint
+		colors[start] = quote
 	}
 	if hi >= 0 && hi < len(colors) {
-		colors[hi] = faint
+		colors[hi] = quote
 	}
 }
 
