@@ -79,7 +79,12 @@ func (w *configWriter) Opt(o options.Options, opt options.Opt) error {
 		return nil
 	}
 
-	o2 := options.Options{opt.Key(): o[opt.Key()]}
+	// Copy opt's key only if it's set, so that an unset opt is
+	// printed as unset.
+	o2 := options.Options{}
+	if v, ok := o[opt.Key()]; ok {
+		o2[opt.Key()] = v
+	}
 	reg2 := &options.Registry{}
 	reg2.Add(opt)
 	return w.Options(reg2, o2)
