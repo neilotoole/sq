@@ -78,10 +78,14 @@ Press `c`, then choose `v` for the selected value, `r` for its row or `c` for th
 Press `c` for CSV or `t` for TSV. For a single value you can also press `enter` to copy
 plain text. Press `esc` to cancel.
 
-For example, `c` `r` `t` copies the row as TSV. The clipboard gets full values without
-headers. Column copies include all fetched rows in the current sort order. CSV and TSV use
-`NULL` for a null, `""` for an empty string and `"NULL"` for the text `NULL`. Binary values
-use base64. To copy the table address, press `y`.
+For example, `c` `r` `t` copies the row as TSV. You can copy a cell or row as soon as it
+appears. To copy a column, wait for the preview to finish loading, then choose CSV or TSV.
+The column includes all fetched rows in the current sort order.
+
+The clipboard gets full values without headers. CSV and TSV use `NULL` for a null, `""` for
+an empty string and `"NULL"` for the text `NULL`. Binary values use base64. If a timestamp's
+UTC offset includes seconds, the inspector and clipboard show the timestamp in UTC to
+preserve the exact instant. To copy the table address, press `y`.
 
 ## Keys
 

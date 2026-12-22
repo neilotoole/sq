@@ -117,7 +117,7 @@ func (m *Model) helpKeys() []key.Binding {
 		}
 		keys = append(keys, k.Filter)
 	case paneDetail:
-		if p := m.preview; p != nil && (p.mode == previewFind || p.err == nil && len(p.rows) > 0) {
+		if p := m.preview; p != nil && (p.mode != previewTable || p.err == nil && len(p.rows) > 0) {
 			switch {
 			case p.mode == previewFind:
 				return []key.Binding{h("enter", "keep"), h("esc", "clear")}

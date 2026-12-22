@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"context"
 	"errors"
 	"math"
 	"strings"
@@ -115,11 +116,9 @@ func TestPreview_Sort(t *testing.T) {
 	require.Equal(t, int64(10), p.rows[0][1])
 	require.NotContains(t, m.content(), "undo")
 	p.done = false
-	for _, k := range []string{"a", "c"} {
-		press(m, k)
-		require.Contains(t, m.content(), "finish loading")
-		require.Equal(t, previewTable, p.mode)
-	}
+	press(m, "a")
+	require.Contains(t, m.content(), "finish loading")
+	require.Equal(t, previewTable, p.mode)
 	require.Nil(t, p.order)
 	m.Update(previewRowsAppendedMsg{rows: []record.Record{p.rows[0]}, done: true})
 	require.NotContains(t, m.content(), "finish loading")
@@ -220,6 +219,52 @@ func TestPreview_Copy(t *testing.T) {
 	require.Contains(t, m.content(), "no clipboard")
 	require.NotNil(t, press(m, "q"))
 	require.Equal(t, "@test.film", m.finalHandle)
+}
+
+func TestPreview_CopyWhileLoading(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"film"}})
+	m.previewFn = func(context.Context, func(any), string, string, int) {}
+	require.NotNil(t, press(m, "enter", "r"))
+	t.Cleanup(m.closePreview)
+	p := m.preview
+	m.Update(previewMetaLoadedMsg{recMeta: record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id"}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "title"}, ""),
+	}})
+	m.Update(previewRowsAppendedMsg{rows: []record.Record{{int64(1), "one"}, {int64(2), "two"}}})
+	var copied string
+	m.copyFn = func(s string) error { copied = s; return nil }
+
+	press(m, "j", "/", "three", "enter", "c")
+	require.Nil(t, press(m, "r"), "the row shortcut must not start another query")
+	require.Same(t, p, m.preview)
+	// The first search match must not change the selection mid-copy.
+	m.Update(previewRowsAppendedMsg{rows: []record.Record{{int64(3), "three"}}})
+	press(m, "t")
+	require.Equal(t, "2\ttwo", copied)
+	press(m, "c", "v", "enter")
+	require.Equal(t, "2", copied)
+	press(m, "n", "c", "c", "t")
+	require.Equal(t, "2", copied, "a partial column must not reach the clipboard")
+	require.Contains(t, m.content(), "finish loading")
+	m.Update(previewRowsAppendedMsg{rows: []record.Record{{int64(4), "four"}}, done: true})
+	require.Contains(t, m.content(), "t TSV")
+	press(m, "t")
+	require.Equal(t, "one\ntwo\nthree\nfour", copied)
+}
+
+func TestPreview_CopyBeforeFirstRow(t *testing.T) {
+	m := widePreview(t)
+	p := m.preview
+	p.rows, p.meta, p.done = nil, nil, false
+	m.copyFn = func(string) error { t.Fatal("copied from an empty preview"); return nil }
+	press(m, "c", "r", "t")
+	require.Equal(t, previewCopy, p.mode)
+	require.Contains(t, m.content(), "cancel")
+	m.Update(previewRowsAppendedMsg{done: true})
+	require.Equal(t, previewTable, p.mode)
+	require.Contains(t, m.content(), "No rows")
 }
 
 func TestPreview_FreezeLongTitle(t *testing.T) {
@@ -325,6 +370,35 @@ func TestPreview_FindDisplayedDate(t *testing.T) {
 		press(m, "0", "d", "n")
 		require.Equal(t, len(p.rows)-1-3, p.row)
 		press(m, "u")
+	}
+}
+
+func TestPreview_TimestampOffsets(t *testing.T) {
+	for _, tc := range []struct {
+		offset int
+		want   string
+	}{
+		{9*60 + 21, "1900-01-01T11:50:39.123456789Z"},
+		{-30, "1900-01-01T12:00:30.123456789Z"},
+		{19800, "1900-01-01T12:00:00.123456789+05:30"},
+	} {
+		m := widePreview(t)
+		p := m.preview
+		p.meta[0] = record.NewFieldMeta(&record.ColumnTypeData{Name: "ts", Kind: kind.Datetime}, "")
+		ts := time.Date(1900, 1, 1, 12, 0, 0, 123456789, time.FixedZone("", tc.offset))
+		p.rows[0][0] = ts
+		press(m, "enter")
+		require.Contains(t, m.content(), tc.want)
+		var copied string
+		m.copyFn = func(s string) error { copied = s; return nil }
+		for _, k := range []string{"enter", "c", "t"} {
+			copied = ""
+			press(m, "c", "v", k)
+			require.Equal(t, tc.want, copied)
+			got, err := time.Parse(time.RFC3339Nano, copied)
+			require.NoError(t, err)
+			require.True(t, ts.Equal(got))
+		}
 	}
 }
 

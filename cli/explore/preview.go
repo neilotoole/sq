@@ -51,14 +51,16 @@ func (p *previewBuffer) appendRows(pr *output.Printing, batch previewRowsAppende
 	if p.done || len(p.rows) >= limit {
 		p.waiting = false
 	}
+	if p.done && len(p.rows) == 0 && p.mode == previewCopy {
+		p.mode = previewTable
+	}
 	if p.query == "" || len(batch.rows) == 0 {
 		return
 	}
-	// Jump only on the first match. Later batches must leave the cursor
-	// alone, especially while the user is inspecting a cell.
+	// Don't let a late first match change what the user is inspecting or copying.
 	hadMatches := len(p.matches) > 0
 	p.find(pr, start)
-	if !hadMatches && len(p.matches) > 0 && !p.inspecting {
+	if !hadMatches && len(p.matches) > 0 && !p.inspecting && p.mode != previewCopy {
 		p.selectMatch(p.matches[0])
 	}
 }
@@ -84,24 +86,23 @@ func (p *previewBuffer) back() bool {
 
 func (m *Model) pressPreview(msg tea.KeyPressMsg) {
 	p, k := m.preview, m.keys
-	// Capture search text even before the first batch arrives. Otherwise
-	// typing a query such as "quiet" would quit the browser.
-	if key.Matches(msg, k.Filter) && !p.inspecting && p.err == nil {
+	if p.err != nil {
+		return
+	}
+	// Capture both shortcuts before the first batch arrives. Otherwise
+	// a search for "quiet" quits, and the r in c r t reruns the query.
+	switch {
+	case key.Matches(msg, k.Filter) && !p.inspecting:
 		p.mode, p.query, p.matches = previewFind, "", nil
 		return
-	}
-	if len(p.rows) == 0 || len(p.meta) == 0 || p.err != nil {
+	case key.Matches(msg, k.CopyData) && (!p.done || len(p.rows) > 0):
+		p.mode, p.copyTarget = previewCopy, ""
 		return
-	}
-
-	switch {
+	case len(p.rows) == 0 || len(p.meta) == 0:
+		return
 	case key.Matches(msg, k.Enter, k.Space):
 		p.inspecting = !p.inspecting
 		p.valueOffset = 0
-	case key.Matches(msg, k.CopyData):
-		if m.previewReady() {
-			p.mode, p.copyTarget = previewCopy, ""
-		}
 	case p.inspecting:
 		p.valueOffset = moveRow(msg, k, p.valueOffset, p.page, math.MaxInt)
 	case key.Matches(msg, k.Left):

@@ -52,6 +52,11 @@ func (p *previewBuffer) value(row, col int) string {
 		case kind.Time:
 			return previewTime(v, p.meta[col].DatabaseTypeName())
 		default:
+			// RFC 3339 only supports whole minutes in the offset.
+			// Switch to UTC when rounding would change the instant.
+			if _, offset := v.Zone(); offset%60 != 0 {
+				v = v.UTC()
+			}
 			return v.Format(time.RFC3339Nano)
 		}
 	default:
@@ -99,6 +104,9 @@ func (m *Model) copyPreview(msg tea.KeyPressMsg) {
 		}
 		return
 	}
+	if len(p.rows) == 0 || len(p.meta) == 0 {
+		return
+	}
 	var sep byte
 	var format string
 	switch msg.String() {
@@ -114,6 +122,9 @@ func (m *Model) copyPreview(msg tea.KeyPressMsg) {
 		m.copyText(p.value(p.row, p.col), "cell")
 		return
 	default:
+		return
+	}
+	if p.copyTarget == "column" && !m.previewReady() {
 		return
 	}
 	p.mode = previewTable
