@@ -20,7 +20,7 @@ into SQLite.
 
 **[CHANGELOG](./CHANGELOG.md) · [Install](#install) · [Try it](#try-it) ·
 [Data sources](#data-sources) · [Output options](#output-options) ·
-[Docs](https://sq.io/docs/overview) ·
+[Docs](https://sq.io/docs) ·
 [Tutorial](https://sq.io/docs/tutorial) · [Contributing](./CONTRIBUTING.md)**
 
 ## Query data

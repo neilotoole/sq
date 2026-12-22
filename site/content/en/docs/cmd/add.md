@@ -13,7 +13,7 @@ url: /docs/cmd/add
 
 Use `sq add` to add a data source. The source can be a SQL database, or a document
 such as a CSV or Excel file. This action will add an entry to `sq`'s
-[config file](/docs/overview/#config).
+[config file](/docs/config).
 
 If you later want to change the source, generally the easiest solution is to
 `sq rm @handle` and then `sq add` again. However, you can also directly edit

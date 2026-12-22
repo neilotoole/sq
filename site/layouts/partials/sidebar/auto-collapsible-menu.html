@@ -8,7 +8,7 @@
 {{ $section := $currentPage.Section -}}
 {{ $groups := slice
   (slice
-    (slice "Overview" "/docs/overview")
+    (slice "Overview" "/docs")
     (slice "Install" "/docs/install")
     (slice "Tutorial" "/docs/tutorial")
     (slice "Concepts" "/docs/concepts")
@@ -35,7 +35,8 @@
 <ul class="list-unstyled collapsible-sidebar docs-nav-group">
   {{ range . -}}
   {{ $url := index . 1 -}}
-  {{ $active := in $currentPage.RelPermalink $url -}}
+  {{- /* Every docs page is under /docs, so that link is active only on its own page. */ -}}
+  {{ $active := cond (eq $url "/docs") (eq $currentPage.RelPermalink "/docs/") (in $currentPage.RelPermalink $url) -}}
   <li class="mb-1">
     <a class="docs-link rounded{{ if $active }} active{{ end }}" href="{{ $url }}">{{ index . 0 }}</a>
   </li>

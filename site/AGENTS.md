@@ -102,7 +102,7 @@ when adding a release.
   - `jsonschema/` - JSON Schema guide and catalog
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
-  - `overview.md`, `install.md` - Key landing pages
+  - `_index.md` (the Overview page, at `/docs`), `install.md` - Key landing pages
 
 **Hugo modules:**
 

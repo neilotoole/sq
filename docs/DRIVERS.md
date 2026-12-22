@@ -161,7 +161,7 @@ past drivers shipped without some of them. Work through the list.
       `driver-ls.output.txt`: run `make install`, then `bun run gen:cmd-help` in `site/` (see
       [AGENTS.md](../AGENTS.md#generated-site-docs)). The script runs the `sq` on your `PATH`,
       so an older build there reverts other commands' help;
-    - [`site/content/en/docs/overview.md`](../site/content/en/docs/overview.md);
+    - [`site/content/en/docs/_index.md`](../site/content/en/docs/_index.md);
     - the list of bundled drivers in `sq add`'s help text, in [`cli/cmd_add.go`](../cli/cmd_add.go);
     - the `coreDrivers` slice, and `sqlDrivers` or `docDrivers`, in
       [`libsq/driver/driver_test.go`](../libsq/driver/driver_test.go).
