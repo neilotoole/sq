@@ -66,7 +66,7 @@ require (
 	github.com/ncruces/go-strftime v1.2.1
 	github.com/neilotoole/jsoncolor v0.11.0
 	github.com/neilotoole/oncecache v0.1.0
-	github.com/neilotoole/shelleditor v0.6.0
+	github.com/neilotoole/shelleditor v0.7.0
 	github.com/neilotoole/slogt v1.1.0
 	github.com/neilotoole/streamcache v0.4.0
 	github.com/neilotoole/tailbuf v0.1.1
