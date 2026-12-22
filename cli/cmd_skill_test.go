@@ -102,8 +102,8 @@ func skillWorkspace(t *testing.T) string {
 	home := tu.TempDir(t)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
-	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	t.Chdir(tu.TempDir(t))
 	return home
 }
@@ -138,6 +138,15 @@ func TestCmdSkillInstall(t *testing.T) {
 	require.NoError(t, tr.Exec("skill", "install"))
 	require.True(t, os.SameFile(initial, tu.MustStat(t, marker)))
 
+	// Git can convert Markdown to CRLF when checking out a project.
+	for _, name := range []string{".agents/skills/sq/SKILL.md", ".agents/skills/sq/references/csv.md"} {
+		data := strings.ReplaceAll(tu.ReadFileToString(t, name), "\n", "\r\n")
+		require.NoError(t, os.WriteFile(name, []byte(data), 0o644))
+	}
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "status", "-a", "codex"))
+	require.Contains(t, tr.Out.String(), "current (sq "+buildinfo.Version+")")
+
 	// A previous sq release may have shipped the same files.
 	data := strings.Replace(tu.ReadFileToString(t, marker), buildinfo.Version, "v0.1.0", 1)
 	require.NoError(t, os.WriteFile(marker, []byte(data), 0o644))
@@ -148,6 +157,52 @@ func TestCmdSkillInstall(t *testing.T) {
 	tr = testrun.New(t.Context(), t, nil)
 	require.NoError(t, tr.Exec("skill", "install", "-a", "codex"))
 	require.Contains(t, tu.ReadFileToString(t, marker), buildinfo.Version)
+}
+
+func TestCmdSkillInstall_NoHome(t *testing.T) {
+	home := skillWorkspace(t)
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "")
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install"))
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "status"))
+	require.Equal(t, 2, strings.Count(tr.Out.String(), "current (sq "))
+
+	tr = testrun.New(t.Context(), t, nil)
+	require.Error(t, tr.Exec("skill", "install", "--global"))
+
+	dir := filepath.Join(home, "custom")
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	tr = testrun.New(t.Context(), t, nil)
+	require.Error(t, tr.Exec("skill", "install", "--global"))
+	require.NoDirExists(t, dir)
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install", "--global", "-a", "claude-code"))
+	require.FileExists(t, filepath.Join(dir, "skills/sq/SKILL.md"))
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "status", "--global", "-a", "claude-code"))
+	require.Contains(t, tr.Out.String(), "current (sq ")
+	tr = testrun.New(t.Context(), t, nil)
+	require.ErrorContains(t, tr.Exec("skill", "status", "--global"), ".agents")
+	require.Contains(t, tr.Out.String(), filepath.Join(dir, "skills/sq")+": current (sq ")
+}
+
+func TestCmdSkillInstall_GlobalDefaults(t *testing.T) {
+	home := skillWorkspace(t)
+	tr := testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install", "--global"))
+	agents := filepath.Join(home, ".agents/skills/sq")
+	claude := filepath.Join(home, ".claude/skills/sq")
+	require.FileExists(t, filepath.Join(claude, "SKILL.md"))
+
+	// A broken marker should not hide the other target's status.
+	require.NoError(t, os.WriteFile(filepath.Join(agents, ".sq-skill.json"), []byte("{"), 0o644))
+	tr = testrun.New(t.Context(), t, nil)
+	require.ErrorContains(t, tr.Exec("skill", "status", "--global"), agents)
+	require.Contains(t, tr.Out.String(), claude+": current (sq ")
+	tr = testrun.New(t.Context(), t, nil)
+	require.ErrorContains(t, tr.Exec("skill", "install", "--global"), agents)
 }
 
 func TestCmdSkillInstall_Global(t *testing.T) {
@@ -212,4 +267,17 @@ func TestCmdSkillInstall_Symlinks(t *testing.T) {
 	tr = testrun.New(t.Context(), t, nil)
 	require.ErrorContains(t, tr.Exec("skill", "install", "--agent", "claude-code"), "not managed")
 	require.NoFileExists(t, filepath.Join(home, "SKILL.md"))
+
+	// Global agent directories and their skills directories may be symlinks.
+	agents, skills := tu.TempDir(t), tu.TempDir(t)
+	require.NoError(t, os.Symlink(agents, filepath.Join(home, ".agents")))
+	require.NoError(t, os.Mkdir(filepath.Join(home, ".claude"), 0o755))
+	require.NoError(t, os.Symlink(skills, filepath.Join(home, ".claude/skills")))
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "install", "--global"))
+	require.FileExists(t, filepath.Join(agents, "skills/sq/SKILL.md"))
+	require.FileExists(t, filepath.Join(skills, "sq/SKILL.md"))
+	tr = testrun.New(t.Context(), t, nil)
+	require.NoError(t, tr.Exec("skill", "status", "--global"))
+	require.Equal(t, 2, strings.Count(tr.Out.String(), "current (sq "))
 }

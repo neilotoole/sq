@@ -133,7 +133,7 @@ func execSkill(cmd *cobra.Command, args []string) error {
 		data, err = fs.ReadFile(files, "references/"+name+".md")
 	}
 	if err != nil {
-		return errz.Wrapf(err, "unknown skill topic or file %q, see 'sq skill ls'", name)
+		return errz.Wrapf(err, "unknown skill topic or file %q", name)
 	}
 	_, err = ru.Out.Write(data)
 	return errz.Err(err)
@@ -179,25 +179,34 @@ func addSkillFlags(cmd *cobra.Command) {
 }
 
 type skillTarget struct {
+	pathErr               error
 	base, dir, pluginHome string
 }
 
 func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, errz.Err(err)
-	}
-	global := cmdFlagBool(cmd, flag.SkillGlobal)
-	base := "."
-	if global {
-		base = home
+	agents := skillTarget{base: ".", dir: ".agents/skills/sq", pluginHome: os.Getenv("CODEX_HOME")}
+	claude := skillTarget{base: ".", dir: ".claude/skills/sq", pluginHome: os.Getenv("CLAUDE_CONFIG_DIR")}
+
+	// Project installs only use the home directory for optional plugin warnings.
+	home, homeErr := os.UserHomeDir()
+	if homeErr == nil {
+		agents.pluginHome = cmp.Or(agents.pluginHome, filepath.Join(home, ".codex"))
+		claude.pluginHome = cmp.Or(claude.pluginHome, filepath.Join(home, ".claude"))
 	}
 
-	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
-	agents := skillTarget{base, ".agents/skills/sq", cmp.Or(os.Getenv("CODEX_HOME"), filepath.Join(home, ".codex"))}
-	claude := skillTarget{base, ".claude/skills/sq", cmp.Or(claudeDir, filepath.Join(home, ".claude"))}
-	if global && claudeDir != "" {
-		claude.base, claude.dir = claude.pluginHome, "skills/sq"
+	if cmdFlagBool(cmd, flag.SkillGlobal) {
+		// OpenRoot follows symlinks in the user's global skills path. For
+		// projects, keep the entire path confined to the working directory.
+		if homeErr != nil {
+			agents.pathErr = errz.Wrap(homeErr, "locate global .agents directory")
+		} else {
+			agents.base, agents.dir = filepath.Join(home, ".agents", "skills"), "sq"
+		}
+		if claude.pluginHome == "" {
+			claude.pathErr = errz.Wrap(homeErr, "locate global Claude Code directory")
+		} else {
+			claude.base, claude.dir = filepath.Join(claude.pluginHome, "skills"), "sq"
+		}
 	}
 
 	agent, _ := cmd.Flags().GetString(flag.SkillAgent)
@@ -212,7 +221,7 @@ func skillTargets(cmd *cobra.Command) ([]skillTarget, error) {
 	case "claude-code":
 		return []skillTarget{claude}, nil
 	default:
-		return nil, errz.Errorf("unknown agent %q, see 'sq skill %s --help'", agent, cmd.Name())
+		return nil, errz.Errorf("unknown agent %q", agent)
 	}
 }
 
@@ -228,7 +237,12 @@ func execSkillTargets(cmd *cobra.Command, install bool) error {
 	}
 
 	// Check both destinations before changing either one.
+	var checkErr error
 	for _, target := range targets {
+		if target.pathErr != nil {
+			checkErr = errz.Append(checkErr, target.pathErr)
+			continue
+		}
 		if target.pluginHome != "" {
 			matches, _ := fs.Glob(os.DirFS(target.pluginHome), "plugins/cache/sq-io/sq/*/skills/sq/SKILL.md")
 			if len(matches) > 0 {
@@ -237,13 +251,17 @@ func execSkillTargets(cmd *cobra.Command, install bool) error {
 		}
 		status, err := target.check(want)
 		if err != nil {
-			return err
+			checkErr = errz.Append(checkErr, errz.Wrapf(err, "check skill in %s", target.path()))
+			continue
 		}
 		if !install {
 			fmt.Fprintf(ru.Out, "%s: %s\n", target.path(), status)
 		} else if status.conflict() {
-			return errz.Errorf("%s: %s. Move it aside before installing", target.path(), status)
+			checkErr = errz.Append(checkErr, errz.Errorf("%s: %s", target.path(), status))
 		}
+	}
+	if checkErr != nil {
+		return checkErr
 	}
 
 	if install {

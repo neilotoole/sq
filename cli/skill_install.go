@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -47,6 +48,10 @@ func skillStampFor(files fs.FS) (skillStamp, error) {
 			data, readErr := fs.ReadFile(files, name)
 			if readErr != nil {
 				return errz.Err(readErr)
+			}
+			// Git may convert Markdown line endings on checkout.
+			if path.Ext(name) == ".md" {
+				data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 			}
 			fmt.Fprintf(hash, "%x\n", sha256.Sum256(data))
 		}
