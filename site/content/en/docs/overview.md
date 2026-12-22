@@ -103,6 +103,9 @@ File any bug reports or other issues in the
 [sq issue tracker](https://github.com/neilotoole/sq/issues).
 When filing a bug report, submit a [log file](/docs/config#logging).
 
+To contribute a fix or a feature, see the
+[contributing guide](https://github.com/neilotoole/sq/blob/master/CONTRIBUTING.md).
+
 ## Config
 
 `sq` is highly configurable. See the [config](/docs/config) section.

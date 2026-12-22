@@ -4,7 +4,7 @@ description: Inspect source or table metadata
 lead: ""
 draft: false
 images:
-weight: 1037
+weight: 1220
 toc: true
 url: /docs/inspect
 sidebar_skip: true

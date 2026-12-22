@@ -4,7 +4,7 @@ description: Diff
 lead: ""
 draft: false
 images:
-weight: 1050
+weight: 1250
 toc: true
 url: /docs/diff
 ---

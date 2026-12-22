@@ -153,6 +153,23 @@ nav.docs-links {
   }
 }
 
+// Separate the groups of links in the docs sidebar with a muted line, like the
+// ones in "On this page".
+.docs-nav-group {
+  margin-bottom: 0;
+}
+
+.docs-nav-group + .docs-nav-group {
+  margin-top: 0.75rem;
+  margin-right: 1.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed $gray-200;
+
+  [data-dark-mode] & {
+    border-top-color: $border-dark;
+  }
+}
+
 nav.docs-links ul li a.docs-link.changelog {
   font-weight: bold;
   margin-top: 50px;

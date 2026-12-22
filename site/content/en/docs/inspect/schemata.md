@@ -5,7 +5,7 @@ description: The fields of sq inspect --schemata output
 lead: ""
 draft: false
 images: []
-weight: 1042
+weight: 1225
 toc: true
 url: /docs/inspect/schemata
 ---

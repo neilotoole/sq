@@ -5,7 +5,7 @@ lead: ""
 draft: false
 images:
   - sq_config_ls.png
-weight: 1044
+weight: 1310
 toc: true
 url: /docs/config
 sidebar_skip: true

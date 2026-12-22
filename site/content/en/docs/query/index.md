@@ -4,7 +4,7 @@ description: Guide to sq's query language
 lead: ""
 draft: false
 images: []
-weight: 1035
+weight: 1210
 toc: true
 tocEndLevel: 4
 url: /docs/query

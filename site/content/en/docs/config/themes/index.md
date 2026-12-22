@@ -5,7 +5,7 @@ lead: ""
 draft: false
 images:
   - sq_config_theme_browse.png
-weight: 1047
+weight: 1311
 toc: true
 url: /docs/config/themes
 ---
