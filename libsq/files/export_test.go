@@ -8,3 +8,9 @@ import "time"
 func SetSweepTimeout(fs *Files, d time.Duration) {
 	fs.sweepTimeout = d
 }
+
+// SweepTimeout returns the time budget of the cache sweep that fs.Close
+// runs.
+func SweepTimeout(fs *Files) time.Duration {
+	return fs.sweepTimeout
+}

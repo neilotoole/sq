@@ -12,11 +12,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
@@ -689,7 +691,7 @@ func TestFiles_Close_prunesEmptyDirs(t *testing.T) {
 const sweepTestTimeout = time.Minute
 
 // newSweepingTestFiles is newTestFiles, with a cache sweep budget long enough
-// that Close always sweeps the cache dir.
+// that a slow machine doesn't skip the sweep that Close runs.
 func newSweepingTestFiles(t *testing.T) (context.Context, *files.Files) {
 	t.Helper()
 	ctx, fs := newTestFiles(t)
@@ -697,42 +699,57 @@ func newSweepingTestFiles(t *testing.T) (context.Context, *files.Files) {
 	return ctx, fs
 }
 
+// TestFiles_New_sweepTimeout verifies the default budget of the cache sweep
+// that Close runs. Tests that assert the sweep's effects override it, so this
+// is what keeps sq's own budget covered.
+func TestFiles_New_sweepTimeout(t *testing.T) {
+	_, fs := newTestFiles(t)
+	require.Equal(t, 500*time.Millisecond, files.SweepTimeout(fs))
+}
+
 // TestFiles_Close_sweepTimeout verifies that the cache sweep that Close runs
-// is skipped when taking the config lock outlasts the sweep's time budget,
-// and runs when the budget is long enough. Tests that assert the sweep's
-// effects use newSweepingTestFiles, which sets a long budget. See #2126.
+// is skipped when taking the config lock outlasts the default budget, as on
+// the loaded CI runner of #2126, and runs with the budget that
+// newSweepingTestFiles sets. The test runs in a synctest bubble, so the lock's
+// delay and the sweep's deadline use a fake clock, and the outcome doesn't
+// depend on how fast the machine is.
 func TestFiles_Close_sweepTimeout(t *testing.T) {
-	const lockDelay = 200 * time.Millisecond
+	const lockDelay = 700 * time.Millisecond
 
 	testCases := []struct {
 		name       string
-		budget     time.Duration
+		budget     time.Duration // zero for the default
 		wantPruned bool
 	}{
-		{name: "short", budget: lockDelay / 4, wantPruned: false},
+		{name: "default", wantPruned: false},
 		{name: "long", budget: sweepTestTimeout, wantPruned: true},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := lg.NewContext(context.Background(), lgt.New(t))
-			slowLock := func(ctx context.Context) (func(), error) {
-				select {
-				case <-time.After(lockDelay):
-					return func() {}, nil
-				case <-ctx.Done():
-					return nil, context.Cause(ctx)
+			synctest.Test(t, func(t *testing.T) {
+				ctx := lg.NewContext(context.Background(), lgt.New(t))
+				slowLock := func(ctx context.Context) (func(), error) {
+					select {
+					case <-time.After(lockDelay):
+						return func() {}, nil
+					case <-ctx.Done():
+						return nil, errz.Err(context.Cause(ctx))
+					}
 				}
-			}
-			fs, err := files.New(ctx, nil, slowLock, tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
-			require.NoError(t, err)
-			files.SetSweepTimeout(fs, tc.budget)
+				fs, err := files.New(ctx, nil, slowLock, tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+				require.NoError(t, err)
+				require.Less(t, files.SweepTimeout(fs), lockDelay)
+				if tc.budget != 0 {
+					files.SetSweepTimeout(fs, tc.budget)
+				}
 
-			emptyDir := filepath.Join(fs.CacheDir(), "sources", "grp")
-			require.NoError(t, os.MkdirAll(emptyDir, 0o700))
+				emptyDir := filepath.Join(fs.CacheDir(), "sources", "grp")
+				require.NoError(t, os.MkdirAll(emptyDir, 0o700))
 
-			require.NoError(t, fs.Close())
-			require.Equal(t, !tc.wantPruned, ioz.DirExists(emptyDir))
+				require.NoError(t, fs.Close())
+				require.Equal(t, !tc.wantPruned, ioz.DirExists(emptyDir))
+			})
 		})
 	}
 }
