@@ -281,6 +281,20 @@
             "null"
           ]
         },
+        "format.html.null": {
+          "description": "Text to print for a NULL cell in HTML output",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.markdown.null": {
+          "description": "Text to print for a NULL cell in Markdown output",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "format.time": {
           "description": "Time format: constant such as TimeOnly or a strftime format",
           "type": [
