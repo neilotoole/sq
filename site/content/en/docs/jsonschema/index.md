@@ -11,10 +11,11 @@ url: /docs/jsonschema
 
 `sq` can print [JSON](/docs/output#json) for other programs to read.
 [JSON Schema](https://json-schema.org/overview/what-is-jsonschema) is a widely used standard for
-describing JSON, and `sq` includes a schema for each supported command. It tells you which fields
-are always there, which can be missing and what values each can hold.
+describing that JSON: which fields are always there, which can be missing and what values each
+can hold. It has nothing to do with the schemas in your database.
 
-You don't need schemas to query data or read results in your terminal. They help when you want to:
+`sq` includes JSON Schemas for many of its commands. You don't need them to query data or read
+results in your terminal. They help when you want to:
 
 - **Write a script that reads the JSON.** [Look up the fields](#preview-a-command) a command
   returns and [test a filter](#try-an-example), all without a database.
@@ -23,11 +24,11 @@ You don't need schemas to query data or read results in your terminal. They help
 - **Write a color theme.** [Get suggestions](#theme-files) in your editor as you type.
 
 {{< alert icon="👉" >}}
-Schemas currently cover commands such as [`sq inspect`](/docs/cmd/inspect) and
+JSON Schemas currently cover commands such as [`sq inspect`](/docs/cmd/inspect) and
 [`sq ls`](/docs/cmd/ls), but not query results.
 {{< /alert >}}
 
-## How a schema helps
+## How a JSON Schema helps
 
 Suppose you're writing a script to list the indexes on each table. You try it on the `actor`
 table from the [tutorial](/docs/tutorial#basics), using [`jq`](https://jqlang.github.io/jq/)
@@ -52,8 +53,8 @@ Knowing that, you'd write `.indexes[]?.name`, which skips a missing field.
 
 ## Preview a command
 
-On supported commands, replace `--json` with `--jsonschema` to print the schema instead
-of the output.
+On supported commands, replace `--json` with `--jsonschema` to print the JSON Schema
+instead of the output.
 
 {{< alert icon="👉" >}}
 **The command itself doesn't run.** You can even preview [`sq rm`](/docs/cmd/rm) without
@@ -74,8 +75,8 @@ $ jq -c '.required' table.schema.json
 ["columns","name","row_count"]
 ```
 
-The arguments and flags determine which schema you get. With `@tutorial_db` alone, the
-schema covers the source and its tables and views. Add `--overview` for the summary.
+The arguments and flags determine which JSON Schema you get. These two describe the output
+for the whole source and for its overview.
 
 ```shell
 $ sq inspect @tutorial_db --jsonschema
@@ -84,8 +85,8 @@ $ sq inspect @tutorial_db --overview --jsonschema
 
 ## Try an example
 
-Each schema includes a sample result in `examples[0]`, so you can work on a filter before
-you have a database to run it on.
+Each JSON Schema includes a sample result in `examples[0]`, so you can work on a filter
+before you have a database to run it on.
 
 ```shell
 $ jq -r '.examples[0].columns[].name' table.schema.json
@@ -103,14 +104,14 @@ $ sq inspect @tutorial_db.actor --json | jq -r '.columns[].name'
 
 ## Validate output
 
-A validator checks a JSON document against a schema. If a script depends on `sq`, save the
-schema it was written for. After you upgrade `sq`, check the new output against that copy.
+A validator checks JSON output against a JSON Schema. If a script depends on `sq`, save the
+JSON Schema it was written for. After you upgrade `sq`, check the new output against that copy.
 
 This example checks the list of drivers with the
 [Sourcemeta JSON Schema CLI](https://github.com/sourcemeta/jsonschema). It doesn't need a source.
 
 ```shell
-# Save the schema once
+# Save the JSON Schema once
 $ sq driver ls --jsonschema > drivers.schema.json
 
 # Check the output, for example in a CI job
@@ -128,14 +129,15 @@ You can use any [validator](https://json-schema.org/tools) that supports
 
 When you [write a color theme](/docs/config/themes#customizing-a-theme), your editor can suggest
 element names and flag invalid colors. Themes that you create in
-[`sq config theme browse`](/docs/cmd/config-theme-browse) already link to the schema. Editors that
-use the YAML language server, such as VS Code with the YAML extension, pick it up from there.
+[`sq config theme browse`](/docs/cmd/config-theme-browse) already link to the JSON Schema for
+themes. Editors that use the YAML language server, such as VS Code with the YAML extension,
+pick it up from there.
 
 To work offline, [save a local copy](/docs/cmd/jsonschema-theme#use-the-schema-offline).
 
 ## Structured errors
 
-A command's schema describes a successful result. To get errors as JSON too, use
+A command's JSON Schema describes a successful result. To get errors as JSON too, use
 `--error.format=json`. `sq` prints them to stderr and exits with a non-zero status.
 
 ```shell
@@ -145,20 +147,21 @@ $ sq inspect @missing --json --error.format=json
 }
 ```
 
-All commands share one [error schema](/docs/cmd/jsonschema-error), which you can print with
-`sq jsonschema error`. A mistake in the flags themselves can still produce a plain text error.
+All commands share one [JSON Schema for errors](/docs/cmd/jsonschema-error), which you can print
+with `sq jsonschema error`. A mistake in the flags themselves can still produce a plain text error.
 
 ## Discover supported commands
 
-The [catalog](#schema-catalog) below lists every schema. To list the supported commands in your
-installed version, read [`sq help --json`](/docs/cmd/help#machine-readable-help). Commands with
+The [catalog](#schema-catalog) below lists every JSON Schema. To list the supported commands in
+your installed version, read [`sq help --json`](/docs/cmd/help#machine-readable-help). Commands with
 a `modes` entry support `--jsonschema`.
 
 ```shell
 $ sq help --json | jq -r '.commands | to_entries[] | select(.value.modes) | .key'
 ```
 
-Each entry under `modes` gives the schema URL and any argument or flag that selects that output.
+Each entry under `modes` gives the JSON Schema's URL and any argument or flag that selects
+that output.
 
 ```shell
 $ sq help inspect --json | jq '.commands.inspect.modes'
@@ -166,7 +169,7 @@ $ sq help inspect --json | jq '.commands.inspect.modes'
 
 ## Revisions and compatibility
 
-The schemas are published together as a numbered revision. The first, `rev1`, shipped with
+The JSON Schemas are published together as a numbered revision. The first, `rev1`, shipped with
 `sq` v0.57.0. A published revision never changes, so you can rely on its URLs in a script.
 Several releases can share a revision.
 
@@ -179,15 +182,15 @@ $ sq version --json | jq '.jsonschema'
 
 If the revision changes when you upgrade `sq`, check the fields that your script uses. For
 `sq inspect`, the [output changelog](/docs/inspect/changelog) lists what changed and how to
-update a script. It also covers changes that a schema can't show, such as how drivers quote
-SQL defaults.
+update a script. It also covers changes that a JSON Schema can't show, such as how drivers
+quote SQL defaults.
 
 The [revision history](/jsonschema/revisions.json) lists the first release of each
 revision and links to the complete archives for offline use.
 
-## Schema catalog
+## JSON Schema catalog {#schema-catalog}
 
-The links below open the schemas for this version of the documentation. If you're
-using a different version of `sq`, run the preview commands to get its schemas.
+The links below open the JSON Schemas for this version of the documentation. If you're
+using a different version of `sq`, run the preview commands instead.
 
 {{< jsonschema-catalog >}}
