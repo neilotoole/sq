@@ -12,6 +12,7 @@ compatibility: >-
   failure locally needs the Go toolchain; the client/server driver legs need the
   sakiladb containers, or a workflow dispatch instead.
 metadata:
+  internal: "true"
   author: Todd Papaioannou
   homepage: https://sq.io
   version: "0.1.0"
