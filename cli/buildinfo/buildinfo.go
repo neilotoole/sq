@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/mod/semver"
 
+	"github.com/neilotoole/sq/jsonschema"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/timez"
 )
@@ -33,10 +34,31 @@ var (
 	Timestamp string
 )
 
-// Info encapsulates Version, Commit and Timestamp.
+// JSONSchema identifies the schema collection shipped with this build.
+type JSONSchema struct { //nolint:govet // Keep revision and catalog first in JSON and YAML.
+	// Revision identifies the collection. Several releases can share a revision.
+	Revision string `json:"revision" yaml:"revision"`
+	// Catalog is the URL of the schema catalog for this revision.
+	Catalog string `json:"catalog" yaml:"catalog"`
+	// Global maps each global schema name to its URL. Run sq jsonschema NAME to retrieve it offline.
+	Global map[string]string `json:"global" yaml:"global"`
+}
+
+// JSONSchemaFor returns the same discovery metadata for version and help.
+func JSONSchemaFor(revision string) JSONSchema {
+	base := "https://sq.io/jsonschema/" + revision + "/"
+	return JSONSchema{
+		Revision: revision,
+		Catalog:  base + "schemacatalog.json",
+		Global:   map[string]string{"error": base + "error.schema.json"},
+	}
+}
+
+// Info captures the build and its command output schema revision.
 type Info struct { //nolint:govet // field alignment
-	Version string `json:"version" yaml:"version"`
-	Commit  string `json:"commit,omitempty" yaml:"commit,omitempty"`
+	JSONSchema JSONSchema `json:"jsonschema" yaml:"jsonschema"`
+	Version    string     `json:"version" yaml:"version"`
+	Commit     string     `json:"commit,omitempty" yaml:"commit,omitempty"`
 	//nolint:revive // revive doesn't recognize yaml omitzero yet
 	Timestamp time.Time `json:"timestamp,omitzero" yaml:"timestamp,omitzero"`
 }
@@ -98,9 +120,10 @@ func Get() Info {
 	}
 
 	return Info{
-		Version:   Version,
-		Commit:    Commit,
-		Timestamp: t,
+		JSONSchema: JSONSchemaFor(jsonschema.Revision()),
+		Version:    Version,
+		Commit:     Commit,
+		Timestamp:  t,
 	}
 }
 

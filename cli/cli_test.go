@@ -32,6 +32,7 @@ import (
 // TestConfigWriteOnFreshInstall verifies that sq can write
 // to the config store when there is no existing config.
 func TestConfigWriteOnFreshInstall(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
 	cfgDir := tu.TempDir(t)
 	t.Setenv(config.EnvarConfigDir, cfgDir)
 	ctx := context.Background()
@@ -53,6 +54,7 @@ func TestConfigWriteOnFreshInstall(t *testing.T) {
 // TestExecute_FlagArgBootstrap uses Execute because ExecuteWith receives
 // a run whose config has already been loaded.
 func TestExecute_FlagArgBootstrap(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
 	t.Setenv(config.EnvarConfigDir, tu.TempDir(t))
 	t.Setenv(config.EnvarLogEnabled, "false")
 	logPath := filepath.Join(tu.TempDir(t), "sq.log")
@@ -71,6 +73,7 @@ func TestExecute_FlagArgBootstrap(t *testing.T) {
 		return stdout.String()
 	}
 	exec(t, "--config", cfgDir, "config", "set", "format", "json")
+	exec(t, "--config", cfgDir, "config", "set", "error.format", "json")
 
 	for _, value := range []string{"--config", "--help", "--debug.pprof", "--log=true"} {
 		t.Run(value, func(t *testing.T) {
@@ -161,7 +164,16 @@ func TestCmdHelp_topic(t *testing.T) {
 	t.Parallel()
 
 	th := testh.New(t)
-	for _, topic := range [][]string{nil, {"inspect"}, {"config", "keyring"}, {"config", "set"}} {
+	for _, topic := range [][]string{
+		nil,
+		{"inspect"},
+		{"config", "keyring"},
+		{"config", "set"},
+		{"slq"},
+		{"scratch"},
+		{"man"},
+		{"x", "progress"},
+	} {
 		want := testrun.New(th.Context, t, nil)
 		require.NoError(t, want.Exec(append(topic, "--help")...))
 		got := testrun.New(th.Context, t, nil)
@@ -174,6 +186,7 @@ func TestCmdHelp_topic(t *testing.T) {
 }
 
 func TestCmdHelp_unusableTempDir(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
 	dir := tu.TempDir(t)
 	tempFile := filepath.Join(dir, "temp-file")
 	require.NoError(t, os.WriteFile(tempFile, nil, 0o600))

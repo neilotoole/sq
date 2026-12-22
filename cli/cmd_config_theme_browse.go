@@ -1,0 +1,783 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/spf13/cobra"
+
+	"github.com/neilotoole/shelleditor"
+
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/cli/output/yamlw"
+	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/themebrowse"
+	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/core/termz"
+)
+
+func newConfigThemeBrowseCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:               "browse",
+		Args:              cobra.NoArgs,
+		ValidArgsFunction: cobra.NoFileCompletions,
+		Short:             "Browse color themes",
+		Long: `Browse the color themes, with a preview of sq's output in each one. Move
+with the arrow keys (or j and k; g and G for the first and last theme).
+Press enter to use the highlighted theme, the same as "sq config theme set",
+or q to quit without changing anything. Press r to read the themes again,
+for example after editing a theme file. If you have no themes of your own,
+press c on "none yet" to create one, personal.yml, from the example shown.
+
+On a theme of your own, press e to open its file in your editor, from
+$SQ_EDITOR or $EDITOR; the themes are read again when the editor exits.
+Without either envar set, there's no e key.
+
+The preview uses the terminal's mode (dark or light) and color depth. To
+see a theme's colors for the other mode, use "sq config theme show THEME
+--mode light" (or dark); a theme with one mode only always shows that one.
+
+The command needs a terminal, and color output.`,
+		RunE: execConfigThemeBrowse,
+		Example: `  # Browse the themes
+  $ sq config theme browse`,
+	}
+	return cmd
+}
+
+// The theme browser's terminal check, and the browser itself. Tests replace
+// them, since go test has no terminal.
+var (
+	browseIsTerminal = termz.IsTerminal
+	browseRun        = themebrowse.Run
+)
+
+func execConfigThemeBrowse(cmd *cobra.Command, _ []string) error {
+	ru := run.FromContext(cmd.Context())
+	o, err := getOptionsFromCmd(cmd)
+	if err != nil {
+		return err
+	}
+
+	switch {
+	case !browseIsTerminal(ru.Stdout):
+		return errz.New("theme browser: stdout isn't a terminal")
+	case ru.Stdin == nil || !browseIsTerminal(ru.Stdin):
+		return errz.New("theme browser: stdin isn't a terminal")
+	case ru.Writers.PrOut.IsMonochrome():
+		return errz.New("theme browser: color output is off")
+	}
+
+	detectBackgroundNow(ru, o)
+
+	// The terminal's own background, as used by a theme with separate dark
+	// and light colors.
+	term, termBg, _ := themeTerminal(ru, o, theme.Default(), nil)
+	status := "Terminal: " + term.Mode + " mode, " + term.Colors()
+
+	pr := ru.Writers.PrOut
+	home, _ := os.UserHomeDir()
+	// The editor for the e key, if the user has set one.
+	editor := themeEditor()
+	// The theme in use, for the example of a theme of your own. It's the
+	// theme requested, even if the terminal has too few colors to show it.
+	inUse := theme.DefaultName
+	if ru.Theme != nil && ru.Theme.Requested() != nil {
+		inUse = ru.Theme.Requested().Name()
+	}
+	// ownExample is the example theme of your own, shown when there are no
+	// user themes and created by the c key. It's made again on each load:
+	// the theme it extends must still load.
+	var ownExample string
+	// load reads the themes and builds the browser's items and their
+	// previews: at the start, and again when the user presses r.
+	load := func() ([]themebrowse.Item, func(int, int) string, error) {
+		loader := newThemeLoader(ru)
+		ownExample = ownThemeExample(ownThemeBase(loader, inUse))
+		entries, lerr := loader.List()
+		if lerr != nil {
+			return nil, nil, lerr
+		}
+
+		active := OptTheme.Get(o)
+		type entry struct {
+			th   *theme.Theme
+			err  error
+			item themebrowse.Item
+			info output.ThemeInfo
+		}
+		var list []entry
+		for _, e := range entries {
+			if e.Flag != "" {
+				// Not a theme, such as a file with an invalid name.
+				continue
+			}
+			info, th, loadErr := themeInfo(loader, e, active)
+			it := themebrowse.Item{
+				Name: info.Name, Title: info.Title, Description: info.Description,
+				Active: info.Active, User: !info.Builtin,
+			}
+			if !info.Builtin {
+				it.EditPath = info.Path
+			}
+			if th == nil {
+				// The header row names the theme, so the problem needn't.
+				it.Unusable = "broken"
+				it.Problem = strings.TrimPrefix(info.Broken, "theme "+info.Name+": ")
+				// The e key opens the file with the problem, which can be
+				// a theme this one extends: the file the pane shows.
+				_, _, _, it.EditPath = brokenTheme(info.Name, info.Path, loadErr)
+			}
+			list = append(list, entry{th: th, err: loadErr, info: info, item: it})
+		}
+		slices.SortStableFunc(list, func(a, b entry) int { return compareThemes(a.info, b.info) })
+		items := make([]themebrowse.Item, len(list))
+		for i := range list {
+			items[i] = list[i].item
+		}
+
+		details := func(i, width int) ([]string, *theme.Palette) {
+			env := browseEnv{ru: ru, o: o, pr: pr, home: home, termBg: termBg}
+			return env.details(list[i].info, list[i].th, width)
+		}
+
+		// A built-in theme's details are padded to the most lines any
+		// built-in theme's details take at the pane's width, so that the
+		// examples below start on the same row whichever built-in theme is
+		// highlighted. A user theme's details aren't padded: like its
+		// description, they take the lines they need.
+		mostDetails := map[int]int{}
+		detailsHeight := func(width int) int {
+			if n, ok := mostDetails[width]; ok {
+				return n
+			}
+			n := 0
+			for i := range list {
+				if list[i].th != nil && list[i].info.Builtin {
+					lines, _ := details(i, width)
+					n = max(n, len(lines))
+				}
+			}
+			mostDetails[width] = n
+			return n
+		}
+
+		preview := func(i, width int) string {
+			if list[i].th == nil {
+				// A broken theme: say what's wrong and how to fix it.
+				return brokenThemePane(pr, list[i].info, list[i].err, home, editor != nil, width)
+			}
+			lines, palette := details(i, width)
+			for list[i].info.Builtin && len(lines) < detailsHeight(width) {
+				lines = append(lines, "")
+			}
+			lines = append(lines, "", "", themebrowse.Subheading(pr, "EXAMPLES"), "")
+
+			sample := pr.Clone()
+			sample.SetTheme(palette)
+			body, perr := themebrowse.Preview(sample)
+			if perr != nil {
+				body = pr.Error.Sprint(perr.Error())
+			}
+			return strings.Join(lines, "\n") + "\n" + body
+		}
+
+		return items, preview, nil
+	}
+	items, preview, err := load()
+	if err != nil {
+		return err
+	}
+	dir := themesDir(ru)
+	cfg := themebrowse.Config{
+		Items: items, Preview: preview, Reload: load, Pr: pr, Status: status, Editor: editor,
+		NoUserThemes: noUserThemes(),
+		NoUserThemesBody: func(width int) string {
+			var shown string
+			if dir != "" {
+				shown = tildePath(home, dir)
+			}
+			return noUserThemesBody(pr, shown, ownExample, dir != "", width)
+		},
+	}
+	if dir != "" {
+		cfg.Create = func() (name, path string, err error) {
+			path, err = createOwnTheme(dir, ownExample)
+			if err != nil {
+				return "", "", err
+			}
+			return ownThemeName, path, nil
+		}
+	}
+
+	chosen, err := browseRun(cmd.Context(), ru.Stdin, ru.Stdout, cfg)
+	if err != nil || chosen == "" {
+		return err
+	}
+	return setTheme(cmd, chosen)
+}
+
+// detectBackgroundNow asks the terminal for its background, if startup
+// didn't (it doesn't when the active theme has colors for one background
+// only), and saves the answer in ru for themeTerminal to reuse. The theme
+// browser calls it before it starts: a query while the browser is reading
+// keys would race it for the terminal's input.
+func detectBackgroundNow(ru *run.Run, o options.Options) {
+	if ru.ThemeBackground != nil && isDetected(ru.ThemeBackground.Method) {
+		return
+	}
+	outColor, _ := themeColorStreams(ru, o)
+	_, detect := themeBackground(ru, o, theme.Default(), outColor)
+	warnBackgroundTimeout(ru, detect)
+	if isDetected(detect.Method) {
+		ru.ThemeBackground = &detect
+	}
+}
+
+// ownThemeURL is the docs section on writing a theme of your own, and
+// ownThemeText is the text shown for its link: the page's URL, which fits
+// beside its label at 80 columns.
+const (
+	ownThemeURL  = "https://sq.io/docs/config/themes/#customizing-a-theme"
+	ownThemeText = "https://sq.io/docs/config/themes"
+)
+
+// themeEditor returns a function that opens a file in the user's editor,
+// as "sq config edit" finds it ($SQ_EDITOR, then $EDITOR), for the theme
+// browser's e key. It returns nil if neither is set (or both are blank):
+// unlike "sq config edit", the browser doesn't fall back to a default
+// editor such as vi, which the user might not know how to use.
+func themeEditor() func(path string) error {
+	if !slices.ContainsFunc(editorEnvs, func(env string) bool { return strings.TrimSpace(os.Getenv(env)) != "" }) {
+		return nil
+	}
+	ed := shelleditor.NewDefaultEditor(editorEnvs...)
+	return func(path string) error {
+		return errz.Err(ed.Launch(path))
+	}
+}
+
+// ownThemeName is the name of the theme the browser's c key creates, from
+// ownThemeExample.
+const ownThemeName = "personal"
+
+// createOwnTheme creates the user theme ownThemeName in dir, the user
+// themes dir, creating dir if need be, with the contents example. It
+// returns the file's path. It doesn't replace a file that exists, with
+// either theme file extension, and it doesn't leave a partial file behind.
+func createOwnTheme(dir, example string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", errz.Err(err)
+	}
+	for _, ext := range []string{theme.Ext, theme.AltExt} {
+		if _, err := os.Lstat(filepath.Join(dir, ownThemeName+ext)); err == nil {
+			return "", errz.Errorf("%s already exists", ownThemeName+ext)
+		}
+	}
+	path := filepath.Join(dir, ownThemeName+theme.Ext)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, ioz.RWPerms)
+	if err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return "", errz.Errorf("%s already exists", filepath.Base(path))
+		}
+		return "", errz.Err(err)
+	}
+	_, err = f.WriteString(example)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		return "", errz.Err(err)
+	}
+	return path, nil
+}
+
+// ownThemeBase returns the theme for the example of a theme of your own to
+// extend, and the modes its example changes: the theme in use, inUse, if
+// it loads, else the default; and that theme's mode if it has one only,
+// else both.
+func ownThemeBase(loader *theme.Loader, inUse string) (string, []theme.Background) {
+	name := inUse
+	th, err := loader.Load(name)
+	if err != nil {
+		name, th = theme.DefaultName, theme.Default()
+	}
+	if pinned, ok := th.Pinned(); ok {
+		return name, []theme.Background{pinned}
+	}
+	return name, []theme.Background{theme.Dark, theme.Light}
+}
+
+// ownThemeExample returns the example theme of your own: sq.io's example,
+// but extending theme extends, the theme in use, since a first theme of
+// your own most likely changes that one. It changes the header in a section
+// for each of modes: both, so that the theme has separate dark and light
+// colors, or for a theme with one mode only, that mode, so that the new
+// theme keeps it. (A section for one mode only, extending default, would
+// pin the new theme to that mode, since default's styles don't count toward
+// a theme's modes. Extending a theme with both modes, the new theme would
+// keep both, but a section for each is still the clearer example.) Every
+// built-in theme's header is blue, so the header is a change whichever
+// theme it extends: yellow in dark mode, and in light mode, where yellow
+// reads poorly, the terminal's own text color, underlined. Both are
+// terminal colors, as on the rest of the page.
+func ownThemeExample(extends string, modes []theme.Background) string {
+	description := "Yellow headers; underlined in light mode."
+	if len(modes) == 1 && modes[0] == theme.Light {
+		description = "Bold underlined headers."
+	}
+	var sb strings.Builder
+	sb.WriteString("title: Personal\ndescription: " + description + "\nextends: " + extends + "\n")
+	for _, mode := range modes {
+		if mode == theme.Light {
+			sb.WriteString("light:\n  styles:\n    header: { fg: default, attrs: [bold, underline] }\n")
+			continue
+		}
+		sb.WriteString("dark:\n  styles:\n    header: { fg: yellow, attrs: [bold] }\n")
+	}
+	return sb.String()
+}
+
+// noUserThemes returns the item listed in the browser when there are no
+// user themes. Its pane's body, noUserThemesBody, says how to create one.
+func noUserThemes() themebrowse.Item {
+	return themebrowse.Item{
+		Name:        "none yet",
+		Title:       "Your own themes",
+		Description: "Create your own themes by adding YAML files to sq's themes directory.",
+	}
+}
+
+// browseEnv is what the theme browser's previews need from the run: the
+// options, the styles for the browser's own text, the user's home dir (for
+// shortening paths), and the terminal's background.
+type browseEnv struct {
+	ru     *run.Run
+	o      options.Options
+	pr     *output.Printing
+	home   string
+	termBg theme.Background
+}
+
+// details returns the theme browser's detail lines for usable theme th,
+// described by info, for a pane width columns wide, and the theme resolved
+// for the terminal.
+func (e browseEnv) details(info output.ThemeInfo, th *theme.Theme, width int) ([]string, *theme.Palette) {
+	ru, o, pr, home, termBg := e.ru, e.o, e.pr, e.home, e.termBg
+	// Labels are muted and bold; values are quieter: muted, or for numbers,
+	// paths and URLs their own styles, quieted.
+	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
+	quiet := func(st *colorz.Style) func(string) string {
+		return themebrowse.Quiet(pr, st)
+	}
+	value := quiet(pr.Muted)
+	var lines []string
+	label := func(l, v string) {
+		lines = append(lines, detailLabel(key, l)+v)
+	}
+	// text labels a plain text value, wrapped to the pane rather than cut,
+	// with its later lines lined up under its first.
+	text := func(l, v string) {
+		if width-detailIndent < minWrapWidth {
+			label(l, value(v))
+			return
+		}
+		for i, line := range strings.Split(ansi.Wrap(v, width-detailIndent, ""), "\n") {
+			if i == 0 {
+				label(l, value(line))
+				continue
+			}
+			lines = append(lines, strings.Repeat(" ", detailIndent)+value(line))
+		}
+	}
+	if info.Builtin {
+		label("Source", value("built-in"))
+	} else {
+		// The path is wrapped, not cut: it's how to find the file.
+		var suffix string
+		if info.Shadows {
+			suffix = " (replaces the built-in)"
+		}
+		lines = append(lines, detailPath(key, "Source", tildePath(home, info.Path),
+			quiet(pr.Location), suffix, value, width)...)
+	}
+
+	_, bg, depth := themeTerminal(ru, o, th, nil)
+	palette := theme.NewPalette(th, bg, depth)
+	shownMin, shownFull := theme.RequirementsFor(th, bg)
+	info.ShownMinDepth, info.ShownFullDepth = shownMin.String(), shownFull.String()
+	text("Dark/light", theme.Coverage(info.Coverage).Describe())
+	text("Colors", info.Colors(depth.String()))
+	if info.URL != "" {
+		// A link, so no underline, even if the location style has one:
+		// terminals underline links on hover. The URL is from the theme
+		// file, so it's shown only as visible characters.
+		target := stringz.Printable(info.URL)
+		url := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
+			colorz.AttrBold|colorz.AttrUnderline)(target)
+		if !pr.IsMonochrome() {
+			url = colorz.Hyperlink(target, url)
+		}
+		label("URL", url)
+	}
+	if bg != termBg {
+		lines = append(lines, pr.Warning.Sprint("Shown in "+bg.String()+
+			" mode: the theme has no "+termBg.String()+" mode."))
+	}
+	return lines, palette
+}
+
+// minWrapWidth is the fewest columns a detail value is wrapped to, beside
+// its label: in a narrower pane, the value is cut instead.
+const minWrapWidth = 8
+
+// detailIndent is the column at which the values of the theme browser's
+// detail lines start: an 11-column label, then two spaces.
+const detailIndent = 13
+
+// detailLabel returns label, such as "Source", styled by key and padded to
+// detailIndent.
+func detailLabel(key func(string) string, label string) string {
+	return key(fmt.Sprintf("%-11s", label+":")) + "  "
+}
+
+// detailPath returns the detail lines for path, labeled with label styled
+// by key: the path, styled by style, is wrapped to fit width so that it's
+// shown in full, followed by suffix, if any, styled by suffixStyle. If the
+// pane is too narrow for the path beside the label, the path goes on the
+// lines below it.
+func detailPath(key func(string) string, label, path string, style func(string) string,
+	suffix string, suffixStyle func(string) string, width int,
+) []string {
+	const minPathWidth = 8
+	indent, lead := detailIndent, detailLabel(key, label)
+	var lines []string
+	if width-detailIndent < minPathWidth {
+		lines = append(lines, strings.TrimRight(lead, " "))
+		indent, lead = 0, ""
+	}
+	pieces := themebrowse.WrapPath(path, width-indent)
+	for i, p := range pieces {
+		if i > 0 || lead == "" {
+			lead = strings.Repeat(" ", indent)
+		}
+		lines = append(lines, lead+style(p))
+	}
+	if suffix != "" {
+		last := len(lines) - 1
+		if indent+ansi.StringWidth(pieces[len(pieces)-1])+ansi.StringWidth(suffix) <= width {
+			lines[last] += suffixStyle(suffix)
+		} else {
+			lines = append(lines, strings.Repeat(" ", indent)+suffixStyle(strings.TrimPrefix(suffix, " ")))
+		}
+	}
+	return lines
+}
+
+// brokenTheme describes why theme name can't be used, from err, the error
+// loading it: a headline, what to fix, the error's detail without the
+// theme name the pane's title already shows, and the path of the file with
+// the problem, which can be a theme it extends. path is the theme's own
+// file.
+func brokenTheme(name, path string, err error) (headline, fix, detail, problemPath string) {
+	const cant = "This theme can't be used: "
+	parentBroken := func(parent string) string {
+		return cant + "the theme it extends, " + parent + ", is broken."
+	}
+	var (
+		readErr   *theme.ReadError
+		brokenErr *theme.BrokenError
+		extErr    *theme.ExtendsError
+		cycleErr  *theme.CycleError
+	)
+	switch {
+	case errors.As(err, &readErr):
+		if readErr.Path == path {
+			return "This theme file can't be read.", "Fix the file", readErr.Err.Error(), readErr.Path
+		}
+		return cant + "the theme it extends, " + readErr.Name + ", can't be read.", "Fix that theme",
+			readErr.Error(), readErr.Path
+	case errors.As(err, &brokenErr) && brokenErr.File != nil:
+		detail = strings.TrimPrefix(err.Error(), "theme "+name+": ")
+		if brokenErr.File.Path == path {
+			return "This theme file is broken and can't be used.", "Fix the file", detail, path
+		}
+		if brokenErr.File.Path != "" {
+			path = brokenErr.File.Path
+		}
+		return parentBroken(brokenErr.File.Name), "Fix that theme", detail, path
+	case errors.As(err, &extErr):
+		if extErr.Path == path {
+			return cant + "the theme it extends doesn't exist.", "Fix its extends line",
+				strings.TrimPrefix(extErr.Error(), "theme "+name+": "), extErr.Path
+		}
+		return parentBroken(extErr.Name), "Fix that theme", extErr.Error(), extErr.Path
+	case errors.As(err, &cycleErr):
+		detail = strings.TrimPrefix(cycleErr.Error(), "theme "+name+": ")
+		if cycleErr.Path == path {
+			return cant + "its extends chain loops back on itself.", "Fix its extends line", detail, path
+		}
+		if cycleErr.Path != "" {
+			path = cycleErr.Path
+		}
+		return parentBroken(cycleErr.At), "Fix that theme", detail, path
+	default:
+		detail = strings.TrimPrefix(err.Error(), "theme "+name+": ")
+		return "This theme file is broken and can't be used.", "Fix the file", detail, path
+	}
+}
+
+// brokenThemePane returns the theme browser's preview pane for a theme that
+// can't be used, for a pane width columns wide: what's wrong, the path of
+// the file with the problem, the errors, the lines around the first if its
+// position is known, and how to see a fix. err is the error loading the
+// theme; home is the user's home dir, for shortening paths.
+func brokenThemePane(pr *output.Printing, info output.ThemeInfo, err error, home string, canEdit bool,
+	width int,
+) string {
+	headline, fix, detail, path := brokenTheme(info.Name, info.Path, err)
+
+	// For a theme whose file has problems, which can be a theme it extends,
+	// each problem: the first's position shows the lines around it, from
+	// the file as it was loaded.
+	msgs := []string{detail}
+	var (
+		problem theme.Problem
+		data    []byte
+		broken  *theme.BrokenError
+	)
+	if errors.As(err, &broken) && broken.File != nil {
+		data = broken.Data
+		var prefix string
+		if broken.File.Name != info.Name {
+			prefix = "theme " + broken.File.Name + ": "
+		}
+		msgs = nil
+		for _, p := range broken.File.Problems {
+			if p.Severity != theme.SeverityBroken {
+				continue
+			}
+			if len(msgs) == 0 {
+				problem = p
+			}
+			msgs = append(msgs, prefix+p.String())
+		}
+		if len(msgs) == 0 {
+			msgs = []string{detail}
+		}
+	}
+
+	lines := strings.Split(ansi.Wrap(headline, width, ""), "\n")
+	for i := range lines {
+		lines[i] = pr.Error.Sprint(lines[i])
+	}
+	// The path is right below the headline, which says whose file it is.
+	lines = append(lines, "")
+	for _, p := range themebrowse.WrapPath(tildePath(home, path), width-2) {
+		lines = append(lines, "  "+themebrowse.Quiet(pr, pr.Location)(p))
+	}
+	heading := "ERROR"
+	if len(msgs) > 1 {
+		heading = "ERRORS"
+	}
+	lines = append(lines, "", "", themebrowse.Subheading(pr, heading), "")
+	// The errors are quieter than the headline above them, like the path.
+	// Each is on its own lines; after the first few, the rest are counted.
+	const maxErrors = 3
+	quietError := themebrowse.Quiet(pr, pr.Error)
+	for i, msg := range msgs {
+		if i == maxErrors {
+			lines = append(lines, "  "+quietError(fmt.Sprintf("and %d more", len(msgs)-maxErrors)))
+			break
+		}
+		for _, l := range strings.Split(ansi.Wrap(stringz.Printable(msg), width-2, ""), "\n") {
+			lines = append(lines, "  "+quietError(l))
+		}
+	}
+	if problem.Line > 0 && data != nil {
+		lines = append(lines, "")
+		lines = append(lines, errorContext(pr, data, problem.Line, problem.Column, width)...)
+	}
+	lines = append(lines, "", "")
+	lines = append(lines, strings.Split(ansi.Wrap(fix+", then press "+boldKey(pr, "r")+" to reload the themes.",
+		width, ""), "\n")...)
+	if canEdit {
+		lines = append(lines, strings.Split(ansi.Wrap("Press "+boldKey(pr, "e")+" to open the file in your editor.",
+			width, ""), "\n")...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// errorContext returns the lines of data around line, numbered, with line
+// marked, and if col is known, a caret under that column: up to two lines
+// before and after it, for a pane width columns wide. A tab is shown as
+// "→", so that it's visible (a tab can be the problem) and the caret lines
+// up; see stringz.Printable. If the caret would be past the pane's right
+// edge, the lines are shifted left, behind a "…", so that it's in view.
+func errorContext(pr *output.Printing, data []byte, line, col, width int) []string {
+	const around = 2
+	// Lines end as the parser counts them: a Windows line ending, or a
+	// lone carriage return, is one line break. The last line ends at the
+	// file's last line break; blank lines before it are lines.
+	text := strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n")
+	src := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	for i := range src {
+		src[i] = stringz.Printable(src[i])
+	}
+	// The parser reports an error on a line of the file, but if a line is
+	// past the last, the last lines are shown, and it's marked after them.
+	first := max(min(line, len(src)+1)-around, 1)
+	last := min(line+around, len(src))
+	numWidth := len(strconv.Itoa(max(last, line)))
+	muted := pr.Muted.Sprint
+	gutter := func(marker, num string) string {
+		return "  " + marker + " " + muted(fmt.Sprintf("%*s │", numWidth, num)) + " "
+	}
+
+	// The caret's cell: the parser counts columns in characters, and some,
+	// such as CJK characters, take two cells.
+	caret := -1
+	if col > 0 {
+		var text string
+		if line <= len(src) {
+			text = src[line-1]
+		}
+		runes := []rune(text)
+		n := min(col-1, len(runes))
+		caret = ansi.StringWidth(string(runes[:n])) + (col - 1 - n)
+	}
+	// If the caret is in or past the pane's last cell, which the browser
+	// cuts to "…", every line is shifted left by the same cells, so that
+	// they stay lined up.
+	shift := 0
+	if room := width - ansi.StringWidth(gutter(" ", "")); caret >= room-1 && room > 2 {
+		shift = caret - room*2/3
+	}
+	clip := func(text string) string {
+		if shift == 0 {
+			return text
+		}
+		if ansi.StringWidth(text) <= shift {
+			return ""
+		}
+		out := ansi.TruncateLeft(text, shift+1, "…")
+		if ansi.StringWidth(out) > ansi.StringWidth(text)-shift {
+			// A two-cell character is cut in half: it's left out, and its
+			// second cell is blank, so that the line stays lined up.
+			out = "… " + ansi.TruncateLeft(text, shift+2, "")
+		}
+		return out
+	}
+	mark := func(n int, text string) []string {
+		lines := []string{gutter(pr.Error.Sprint(">"), strconv.Itoa(n)) + text}
+		if caret >= 0 {
+			lines = append(lines, gutter(" ", "")+strings.Repeat(" ", caret-shift)+pr.Error.Sprint("^"))
+		}
+		return lines
+	}
+
+	var out []string
+	for n := first; n <= last; n++ {
+		if n == line {
+			out = append(out, mark(n, clip(src[n-1]))...)
+			continue
+		}
+		out = append(out, gutter(" ", strconv.Itoa(n))+muted(clip(src[n-1])))
+	}
+	if line > len(src) {
+		out = append(out, mark(line, "")...)
+	}
+	return out
+}
+
+// boldKey returns key, such as "r", in bold, as the theme browser shows keys
+// in its text.
+func boldKey(pr *output.Printing, key string) string {
+	if pr.IsMonochrome() {
+		return key
+	}
+	return colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint(key)
+}
+
+// noUserThemesBody returns the preview pane's body for noUserThemes, for a
+// pane width columns wide: a link to how to write a theme, where theme
+// files go, dir (if it's known), shown with a trailing separator so that it
+// reads as a dir, and example, the theme the c key creates if canCreate.
+func noUserThemesBody(pr *output.Printing, dir, example string, canCreate bool, width int) string {
+	key := themebrowse.Restyle(pr, pr.Muted, colorz.AttrBold, 0)
+	quiet := func(st *colorz.Style) func(string) string { return themebrowse.Quiet(pr, st) }
+	link := themebrowse.Restyle(pr, pr.Location, themebrowse.Deemphasis(pr),
+		colorz.AttrBold|colorz.AttrUnderline)(ownThemeText)
+	if !pr.IsMonochrome() {
+		link = colorz.Hyperlink(ownThemeURL, link)
+	}
+
+	if dir != "" && !strings.HasSuffix(dir, string(filepath.Separator)) {
+		dir += string(filepath.Separator)
+	}
+	// The URL isn't wrapped, so that it can be copied: if it doesn't fit
+	// beside its label, it's on the line below.
+	var lines []string
+	if detailIndent+ansi.StringWidth(ownThemeText) <= width {
+		lines = append(lines, detailLabel(key, "Guide")+link)
+	} else {
+		lines = append(lines, strings.TrimRight(detailLabel(key, "Guide"), " "), "  "+link)
+	}
+	// The theme dir is right above the example, which is saved there.
+	if dir != "" {
+		lines = append(lines, detailPath(key, "Theme dir", dir, quiet(pr.Location), "", nil, width)...)
+	}
+	lines = append(lines,
+		"",
+		"",
+	)
+	// The c key saves the example. The theme dir is above, so the file
+	// name is enough. The key is bold, as in the help line, and the file is
+	// styled like the dir, as a path.
+	const press = "Press c "
+	file := ownThemeName + theme.Ext
+	intro := press + "to create " + file + " in the theme dir:"
+	if !canCreate {
+		intro = "For example, " + file + ":"
+	}
+	for _, l := range strings.Split(ansi.Wrap(intro, width, ""), "\n") {
+		var lead string
+		if rest, ok := strings.CutPrefix(l, press); ok {
+			lead, l = key("Press ")+boldKey(pr, "c")+key(" "), rest
+		}
+		before, after, ok := strings.Cut(l, file)
+		if !ok {
+			lines = append(lines, lead+key(l))
+			continue
+		}
+		lines = append(lines, lead+key(before)+quiet(pr.Location)(file)+key(after))
+	}
+	lines = append(lines, "")
+	colored := string(yamlw.Colorize(pr, []byte(example)))
+	for _, l := range strings.Split(strings.TrimRight(colored, "\n"), "\n") {
+		lines = append(lines, "  "+l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// tildePath returns path for display: with home, if it's a prefix,
+// replaced by "~", and only visible characters (see stringz.Printable).
+func tildePath(home, path string) string {
+	if home != "" && strings.HasPrefix(path, home+string(os.PathSeparator)) {
+		path = "~" + path[len(home):]
+	}
+	return stringz.Printable(path)
+}

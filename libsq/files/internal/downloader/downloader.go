@@ -479,9 +479,28 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 	// The response is not cacheable, so we can just wrap resp.Body in a
 	// streamcache and return it.
 	closeUnusedCachedResp(ctx, cachedResp, resp)
-	dlStream = streamcache.New(resp.Body)
+	dlStream = streamcache.New(&onceCloser{ReadCloser: resp.Body})
 	resp.Body = nil // Unnecessary, but just to be explicit.
 	return "", dlStream, nil
+}
+
+// onceCloser is an io.ReadCloser whose Close closes the wrapped ReadCloser
+// only once, and returns the result of that close every time. The source of
+// a download stream can be closed more than once: by the stream's last
+// reader, and by Files once the stream is done. A response body mustn't be:
+// closing an HTTP/2 response body again can return its unread bytes to the
+// connection's flow-control window twice. A responseCacher already closes
+// only once.
+type onceCloser struct {
+	io.ReadCloser
+	err  error
+	once sync.Once
+}
+
+// Close implements io.Closer.
+func (c *onceCloser) Close() error {
+	c.once.Do(func() { c.err = c.ReadCloser.Close() })
+	return c.err
 }
 
 // errUnexpectedStatus returns the error for resp, a response whose status
@@ -516,6 +535,27 @@ func CacheFileOf(dlStream *streamcache.Stream) (fp string, ok bool) {
 	}
 	// The body file of a GET, as cache.paths names it.
 	return filepath.Join(rc.mainDir, "body"), true
+}
+
+// CacheChecksumOf returns the path of the file in the download cache that
+// dlStream, a stream returned by [Downloader.Get], wrote the download to
+// (see [CacheFileOf]), and the checksum of that file (see
+// [checksum.ForFile]) as dlStream put it in place, and true. The checksum is
+// computed before the file is put in place, so it's that of dlStream's
+// download, even if a later download has replaced the file. CacheChecksumOf
+// returns false if dlStream doesn't write the download to the cache, or if
+// it hasn't put a complete download in place: if it's still in progress, or
+// it failed.
+func CacheChecksumOf(dlStream *streamcache.Stream) (fp string, sum checksum.Checksum, ok bool) {
+	rc, ok := dlStream.Source().(*responseCacher)
+	if !ok {
+		return "", "", false
+	}
+	p := rc.promotedSum.Load()
+	if p == nil {
+		return "", "", false
+	}
+	return filepath.Join(rc.mainDir, "body"), *p, true
 }
 
 // do executes the request.

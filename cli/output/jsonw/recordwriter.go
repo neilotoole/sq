@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/jsonw/internal"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
 )
@@ -34,6 +35,7 @@ var _ output.NewRecordWriterFunc = NewStdRecordWriter
 //	  }
 //	]
 func NewStdRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &stdWriter{
 		out: out,
 		pr:  pr,
@@ -263,6 +265,7 @@ var _ output.NewRecordWriterFunc = NewObjectRecordWriter
 //	{"actor_id": 1, "first_name": "PENELOPE", "last_name": "GUINESS", "last_update": "2006-02-15T04:34:33Z"}
 //	{"actor_id": 2, "first_name": "NICK", "last_name": "WAHLBERG", "last_update": "2006-02-15T04:34:33Z"}
 func NewObjectRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &lineRecordWriter{
 		out:      out,
 		pr:       pr,
@@ -278,6 +281,7 @@ var _ output.NewRecordWriterFunc = NewArrayRecordWriter
 //	[1, "PENELOPE", "GUINESS", "2006-02-15T04:34:33Z"]
 //	[2, "NICK", "WAHLBERG", "2006-02-15T04:34:33Z"]
 func NewArrayRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &lineRecordWriter{
 		out:      out,
 		pr:       pr,

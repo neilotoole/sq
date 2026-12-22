@@ -5,11 +5,9 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 	excelize "github.com/xuri/excelize/v2"
-	uberatomic "go.uber.org/atomic"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -44,67 +42,47 @@ func (it *fakeRowIter) Columns(...excelize.Options) ([]string, error) {
 
 func (it *fakeRowIter) Error() error { return it.iterErr }
 
-// fakeBatchInsert is a driver.BatchInsert whose goroutine records how it
-// stopped, and that takes a while to close ErrCh once it has stopped, as a
-// real batch inserter does while it closes its statement.
-type fakeBatchInsert struct {
-	bi *driver.BatchInsert
-
-	// flushed is set if the goroutine saw RecordCh closed with its ctx not
-	// canceled: that is, it was told that the input is complete.
-	flushed atomic.Bool
-
-	// done is set just before the goroutine closes ErrCh, and after it sends
-	// any error on ErrCh.
-	done atomic.Bool
+// fakeWriter records whether the sender canceled the write before closing
+// the channel, and waited for the writer before returning.
+type fakeWriter struct {
+	munge  driver.InsertMungeFunc
+	done   chan struct{}
+	err    error
+	commit bool
+	waited bool
 }
 
-func newFakeBatchInsert(ctx context.Context, mungeFn driver.InsertMungeFunc) *fakeBatchInsert {
-	recCh := make(chan []any)
+func (w *fakeWriter) Open(ctx context.Context, cancel context.CancelFunc, _ record.Meta) (
+	chan<- record.Record, <-chan error, error,
+) {
+	recCh := make(chan record.Record)
 	errCh := make(chan error, 1)
-	f := &fakeBatchInsert{bi: driver.NewBatchInsert(recCh, errCh, uberatomic.NewInt64(0), mungeFn)}
-
+	w.done = make(chan struct{})
 	go func() {
-		var err error
-	LOOP:
-		for {
-			select {
-			case <-ctx.Done():
-				err = ctx.Err()
-				break LOOP
-			case _, ok := <-recCh:
-				if ok {
-					continue
-				}
-				// Check ctx when RecordCh is closed: the caller must cancel
-				// before it closes RecordCh, not after.
-				if err = ctx.Err(); err == nil {
-					f.flushed.Store(true)
-				}
-				break LOOP
+		defer close(w.done)
+		defer close(errCh)
+		for rec := range recCh {
+			if w.err = w.munge(rec); w.err != nil {
+				errCh <- w.err
+				cancel()
+				return
 			}
 		}
-
-		// Publish the error at once, but close ErrCh only after a while. A
-		// caller that receives the error without waiting for ErrCh to close
-		// returns before done is set.
-		if err != nil {
-			errCh <- err
-		}
-		time.Sleep(50 * time.Millisecond)
-		f.done.Store(true)
-		close(errCh)
+		w.err = ctx.Err()
+		w.commit = w.err == nil
 	}()
-
-	return f
+	return recCh, errCh, nil
 }
 
-// TestInsertSheetRows_Error verifies that when sending a sheet's rows fails,
-// insertSheetRows cancels the batch inserter before it closes RecordCh, so the
-// inserter stops rather than flushes its last batch, and that the inserter has
-// finished before insertSheetRows returns. The caller closes the ingest DB
-// next, and on Windows deletes its file, which must not happen while the
-// inserter is still writing (gh1463, gh1506).
+func (w *fakeWriter) Wait() (int64, error) {
+	<-w.done
+	w.waited = true
+	return 0, w.err
+}
+
+// TestInsertSheetRows_Error checks that a failed read or write cancels
+// the insert and waits for it to finish. The caller can then close the DB
+// and delete its file on Windows (gh1463, gh1506).
 func TestInsertSheetRows_Error(t *testing.T) {
 	t.Parallel()
 
@@ -159,9 +137,6 @@ func TestInsertSheetRows_Error(t *testing.T) {
 			ctx, cancelParent := context.WithCancel(context.Background())
 			defer cancelParent()
 
-			biCtx, cancelBI := context.WithCancel(ctx)
-			defer cancelBI()
-
 			mungeFn := tc.mungeFn
 			if tc.cancelAfter {
 				var n atomic.Int64
@@ -173,17 +148,17 @@ func TestInsertSheetRows_Error(t *testing.T) {
 				}
 			}
 
-			f := newFakeBatchInsert(biCtx, mungeFn)
+			w := &fakeWriter{munge: mungeFn}
 			sheetTbl := &sheetTable{
 				sheet:             &xSheet{name: "Sheet1"},
 				def:               schema.NewTable("Sheet1", []string{"A"}, []kind.Kind{kind.Text}),
 				colIngestMungeFns: []kind.MungeFunc{nil},
 			}
 
-			err := insertSheetRows(ctx, cancelBI, f.bi, tc.iter, sheetTbl, nil)
+			_, err := insertSheetRows(ctx, w, tc.iter, sheetTbl)
 			require.ErrorIs(t, err, tc.wantErr)
-			require.False(t, f.flushed.Load(), "the inserter must be canceled, not told the input is complete")
-			require.True(t, f.done.Load(), "insertSheetRows must wait for the inserter before returning")
+			require.True(t, w.waited, "insertSheetRows must wait for the writer before returning")
+			require.False(t, w.commit, "the writer must be canceled before the channel is closed")
 		})
 	}
 }

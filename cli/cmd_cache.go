@@ -18,9 +18,6 @@ func newCacheCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		Short: "Manage cache",
 		Long:  `Manage cache.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 		Example: `  # Print cache location.
   $ sq cache location
 
@@ -40,10 +37,11 @@ func newCacheCmd() *cobra.Command {
   $ sq cache tree`,
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 
-func newCacheLocationCmd() *cobra.Command {
+func newCacheLocationCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "location",
 		Short: "Print cache location",
@@ -60,10 +58,12 @@ func newCacheLocationCmd() *cobra.Command {
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, cacheLocationContracts, nil)
 	return cmd
 }
 
-func newCacheStatCmd() *cobra.Command {
+func newCacheStatCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stat",
 		Short: "Show cache info",
@@ -78,6 +78,8 @@ func newCacheStatCmd() *cobra.Command {
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, cacheStatContracts, nil)
 	return cmd
 }
 

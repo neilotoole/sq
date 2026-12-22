@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -332,6 +333,7 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 	}
 
 	var a []string
+	directive := cobra.ShellCompDirectiveNoFileComp
 	switch opt.(type) {
 	case options.String:
 		switch opt.Key() {
@@ -344,8 +346,15 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		case pprofile.OptMode.Key():
 			// REVISIT: We really need a generic mechanism for this.
 			return pprofile.Modes(), cobra.ShellCompDirectiveNoFileComp
+		case csv.OptDelim.Key():
+			a = csv.NamedDelims()
+			directive |= cobra.ShellCompDirectiveKeepOrder
 		case mysql.OptTinyint1As.Key():
 			a = mysql.Tinyint1AsValues()
+		case OptTheme.Key():
+			a = newThemeLoader(ru).Names()
+		case OptThemeMode.Key():
+			a = []string{themeModeAuto, themeModeDark, themeModeLight}
 		}
 
 	case LogLevelOpt:
@@ -367,7 +376,7 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		return strings.HasPrefix(item, toComplete)
 	})
 
-	return a, cobra.ShellCompDirectiveNoFileComp
+	return a, directive
 }
 
 // completeTblCopy is a completionFunc for the "tbl copy" command.

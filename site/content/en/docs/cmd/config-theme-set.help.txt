@@ -1,0 +1,43 @@
+Set the color theme. This is equivalent to "sq config set theme THEME".
+
+THEME is the name of a built-in theme, or of a user theme: a file in
+<config dir>/themes, named without its .yml or .yaml extension.
+
+The theme is checked first: a theme that doesn't exist or can't be read
+isn't set. Problems that only discard part of a theme are printed as
+warnings, and the theme is set.
+
+Usage:
+  sq config theme set THEME
+
+Examples:
+  # Use the high-contrast theme
+  $ sq config theme set contrast
+
+  # Go back to the default theme
+  $ sq config theme set default
+
+Flags:
+  -t, --text[=true|false]        Output text
+  -h, --header[=true|false]      Print header row (default true)
+  -H, --no-header[=true|false]   Don't print header row
+  -j, --json[=true|false]        Output JSON
+  -y, --yaml[=true|false]        Output YAML
+      --help[=true|false]        help for set
+
+Global Flags:
+      --config string              Load config from here
+      --debug.pprof string         pprof profiling mode (default "off")
+      --error.format string        Error output format (default "text")
+  -E, --error.stack[=true|false]   Print error stack trace to stderr
+      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
+      --log[=true|false]           Enable logging
+      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format string          Log output format (text or json) (default "text")
+      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
+  -M, --monochrome[=true|false]    Don't print color output
+      --no-progress[=true|false]   Don't show progress bar
+      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
+      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
+      --theme string               Color theme (default "default")
+  -v, --verbose[=true|false]       Print verbose output

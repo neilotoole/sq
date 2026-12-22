@@ -67,8 +67,12 @@ sq --src.schema=system '.tables | .[0:3]'
 
 When `sq` creates tables (e.g., via `--insert` or `tbl copy`), it uses the
 [MergeTree](https://clickhouse.com/docs/en/engines/table-engines/mergetree-family/mergetree)
-engine with `ORDER BY` on the first column. MergeTree is the standard
-ClickHouse table engine for most workloads.
+engine. MergeTree is the standard ClickHouse table engine for most workloads.
+
+MergeTree requires an `ORDER BY` sorting key, and ClickHouse doesn't allow nullable columns in
+it. A table created by `--insert` has every column `Nullable` and `ORDER BY tuple()`, which means
+no sorting key. `sq tbl copy` orders by the first `NOT NULL` column of the source table, else
+`tuple()`.
 
 ### Mutations
 

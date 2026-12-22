@@ -363,32 +363,31 @@ type ReadOnlyConflictDetector interface {
 //
 // TODO: Can driver.Metadata and dialect.Dialect be merged?
 type Metadata struct {
-	// Type is the driver type, e.g. "mysql" or "csv", etc.
+	// Type identifies the driver, for example "mysql" or "csv".
 	Type drivertype.Type `json:"type" yaml:"type"`
 
-	// Description is typically the long name of the driver, e.g.
-	// "MySQL" or "Microsoft Excel XLSX".
+	// Description gives the display name, such as "MySQL" or "Microsoft Excel XLSX".
 	Description string `json:"description" yaml:"description"`
 
-	// Doc is optional documentation, typically a URL.
+	// Doc points to driver documentation, usually a URL.
 	Doc string `json:"doc,omitempty" yaml:"doc,omitempty"`
 
-	// UserDefined is true if this driver is the product of a
-	// user driver definition, and false if built-in.
+	// UserDefined indicates whether a user supplied the driver definition.
 	UserDefined bool `json:"user_defined" yaml:"user_defined"`
 
-	// IsSQL is true if this driver is a SQL driver.
+	// IsSQL indicates whether the driver connects directly to a SQL database.
 	IsSQL bool `json:"is_sql" yaml:"is_sql"`
 
-	// Monotable is true if this is a non-SQL document type that
-	// effectively has a single table, such as CSV.
+	// Monotable indicates whether a document is treated as a single table, as with CSV.
 	Monotable bool `json:"monotable" yaml:"monotable"`
 
-	// IsEmbeddedSQL is true if this is an embedded (in-process, no separate
-	// server or network endpoint) SQL driver, such as SQLite or DuckDB. It is
-	// false for external SQL engines that connect over the network, including
+	// IsEmbeddedSQL identifies in-process SQL engines such as SQLite and DuckDB.
+	//
+	// It is false for external SQL engines that connect over the network, including
 	// rqlite (which is SQLite-backed but reached over HTTP), and for all non-SQL
-	// drivers. An embedded SQL driver is exactly an [IsSQL] driver with no
+	// drivers.
+	//
+	// An embedded SQL driver is exactly an [IsSQL] driver with no
 	// network endpoint.
 	IsEmbeddedSQL bool `json:"is_embedded_sql" yaml:"is_embedded_sql"`
 
@@ -400,8 +399,8 @@ type Metadata struct {
 	// isn't shown in "sq driver ls" output.
 	ReadOnly bool `json:"-" yaml:"-"`
 
-	// DefaultPort is the default port that a driver connects on. A
-	// value <= 0 indicates not applicable.
+	// DefaultPort is the network port used when none is specified.
+	// Zero or a negative value means the driver has no default port.
 	DefaultPort int `json:"default_port" yaml:"default_port"`
 }
 

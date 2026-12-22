@@ -93,6 +93,7 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
   - `cmd/` - Auto-generated command documentation (see below)
   - `drivers/` - Database driver docs
   - `output/` - Output format docs
+  - `jsonschema/` - JSON Schema guide and catalog
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
   - `overview.md`, `install.md` - Key landing pages
@@ -139,6 +140,7 @@ The `content/en/docs/cmd/` directory contains auto-generated help text for sq co
 Hugo configuration is split by environment:
 
 - `config/_default/` - Base config (config.toml, params.toml, menus, etc.)
+- `config/development/` - Static mount for the current schemas staged in `.generated/`
 - `config/production/` - Production overrides
 - `config/next/` - Staging/next environment
 
@@ -155,9 +157,13 @@ Uses Hugo's built-in Chroma (not highlight.js):
 `check-links.sh`:
 
 1. Builds a fresh site with Hugo into `.serve-lint`
-2. Maps generated `https://sq.io` URLs back to the local build
-3. Runs the package.json-pinned lychee binary against every generated HTML file
-4. Reads shared request policy and host exclusions from `lychee.toml`
+2. Stages the checkout's current JSON Schemas in that build
+3. Maps generated `https://sq.io` URLs back to the local build
+4. Runs the package.json-pinned lychee binary against every generated HTML file
+5. Reads shared request policy and host exclusions from `lychee.toml`
+
+See [Previewing JSON Schemas](README.md#previewing-json-schemas) for the shortcode,
+local build commands, and Docker mount.
 
 Two scopes, selected via `LYCHEE_SCOPE` (or a `full`/`internal` argument):
 
@@ -178,14 +184,15 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 
 **Triggers and actions:**
 
-- Push to `master` or `develop` with changes under `site/**` →
-  GitHub Actions runs `make ci` (lint, build, artifact validation); no production deploy
-- PR to `master` or `develop` with changes under `site/**` → CI + Netlify deploy preview
+- Push or PR to `master` or `develop` with changes under `site/**`, `jsonschema/**` or the
+  [Site CI and publishing workflows](../.github/workflows/site-ci.yml) →
+  GitHub Actions runs `make ci` (lint, build, artifact validation). PRs also get a Netlify
+  deploy preview.
 - Stable GitHub release (`vX.Y.Z`, not pre-release) →
   [`site-publish-release.yml`](../.github/workflows/site-publish-release.yml) deploys to
   https://sq.io and runs post-deploy smoke checks
 - Manual [`Site Publish (dispatch)`](../.github/workflows/site-publish-dispatch.yml)
-  for ad-hoc publishes before the next release. Requires `NETLIFY_AUTH_TOKEN` and
+  on `master` (or `v0.57.0` for the bootstrap refresh). Requires `NETLIFY_AUTH_TOKEN` and
   `NETLIFY_SITE_ID`.
 - Nightly ([`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml), 07:00 UTC)
   regenerates `site/data/github.toml`; a push triggers Site CI only (no deploy).
@@ -197,7 +204,7 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 
 **Netlify configuration** (`netlify.toml`):
 
-- Build command: `bun run build` (deploy previews only; production is skipped via `ignore`)
+- Build command: `bun run build:current` for deploy previews. Production Git builds are disabled.
 - Publish directory: `public`
 - Plugins: Lighthouse audits, sitemap submission
 - Deploy previews run Lighthouse against the deployed URL. Scores appear in the build log and
