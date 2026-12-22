@@ -55,6 +55,11 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`--driver.csv.text-columns=ExternalID`](https://sq.io/docs/config#drivercsvtext-columns) to
   keep IDs such as `001` and `1` distinct. Separate column names with commas. `sq` still detects
   types for the other columns. (🫡: [@hackandtoss](https://github.com/hackandtoss))
+- **NULL text in Markdown and HTML** ([#1981]). Set
+  [`format.markdown.null`](https://sq.io/docs/config#formatmarkdownnull) or
+  [`format.html.null`](https://sq.io/docs/config#formathtmlnull) to print a NULL cell as text such
+  as `NULL`, so it differs from an empty string. The default is unchanged.
+  (🫡: [@JuanMCanchala](https://github.com/JuanMCanchala))
 - **[Color themes](https://sq.io/docs/config/themes)** ([#2129]). Preview nine built-in themes with
   [`sq config theme browse`](https://sq.io/docs/cmd/config-theme-browse) or write your own in YAML.
   Themes adapt to light and dark terminals. Use `--theme` for a single command.
