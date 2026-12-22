@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
+# Rosé Pine Dawn colors, from rose-pine/palette. MIT License. Elements mapped as in
+# drluckyspin/rose-pine-glamour's Dawn style.
+title: Rosé Pine Dawn
+description: "Soft pine, rose and gold for warm light backgrounds. Rosé Pine Dawn."
+url: https://rosepinetheme.com/palette/
+
+light:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#b4637a", attrs: [bold] }
+    key: { fg: "#907aa9" }
+    string: { fg: "#ea9d34" }
+    number: { fg: "#56949f" }
+    bool: { fg: "#d7827e" }
+    "null": { fg: "#9893a5", attrs: [italic] }
+    datetime: { fg: "#286983" }
+    duration: { fg: "#286983" }
+    bytes: { fg: "#797593" }
+    punc: { fg: "#797593" }
+
+    # Sources and objects
+    handle: { fg: "#907aa9" }
+    active: { fg: "#56949f", attrs: [bold] }
+    location: { fg: "#286983" }
+    name: { fg: "#d7827e" }
+    tag: { fg: "#ea9d34" }
+
+    # Secondary text
+    muted: { fg: "#797593" }
+    hint: { fg: "#797593", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#b4637a", attrs: [bold] }
+    error-hilite: { fg: "#faf4ed", bg: "#b4637a", attrs: [bold] }
+    warning: { fg: "#ea9d34" }
+    success: { fg: "#56949f", attrs: [bold] }
+    update-available: { fg: "#464261", bg: "#ea9d34", attrs: [bold] } # Base on gold is too faint.
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#286983", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#9893a5", attrs: [italic] }
+    syntax.type: { fg: "#56949f" }
+
+    # Format-specific
+    xml.key: { fg: "#907aa9" }
+    xml.attr: { fg: "#56949f" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#ea9d34" }
+    stack.error-type: { fg: "#797593" }
+
+    # Diff
+    diff.command: { fg: "#d7827e", attrs: [bold] }
+    diff.header: { fg: "#464261", attrs: [bold] }
+    diff.hunk: { fg: "#907aa9" }
+    diff.hunk-comment: { fg: "#797593" }
+    diff.insertion: { fg: "#286983" }
+    diff.deletion: { fg: "#b4637a" }
+
+    # Progress bars
+    progress.bar: { fg: "#286983" }
+    progress.percent: { fg: "#56949f" }
+    progress.timer: { fg: "#797593" }
+    progress.waiting: { fg: "#ea9d34" }
