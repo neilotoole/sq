@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/cli/cobraz"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -1092,4 +1093,37 @@ func TestCompleteOptValue_tinyint1As(t *testing.T) {
 			cobraz.MarshalDirective(got.result))
 		require.Equal(t, mysql.Tinyint1AsValues(), got.values, args)
 	}
+}
+
+// TestCompleteOptValue_csvDelim checks that "sq config set" completes the
+// named delimiter values of driver.csv.delim, globally and for a source.
+func TestCompleteOptValue_csvDelim(t *testing.T) {
+	t.Parallel()
+
+	key := csv.OptDelim.Key()
+	for _, args := range [][]string{
+		{"config", "set", key, ""},
+		{"config", "set", "--" + flag.ConfigSrc, "@csv", key, ""},
+	} {
+		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
+			Handle:   "@csv",
+			Type:     drivertype.CSV,
+			Location: "drivers/csv/testdata/person.csv",
+		})
+		got := testComplete(t, tr, args...)
+		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result,
+			cobraz.MarshalDirective(got.result))
+		require.Equal(t, csv.NamedDelims(), got.values, args)
+	}
+
+	tr := testrun.New(context.Background(), t, nil)
+	got := testComplete(t, tr, "config", "set", key, "t")
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result,
+		cobraz.MarshalDirective(got.result))
+	require.Equal(t, []string{"tab"}, got.values)
+
+	got = testComplete(t, tr, "config", "set", key, "zz")
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result,
+		cobraz.MarshalDirective(got.result))
+	require.Empty(t, got.values)
 }
