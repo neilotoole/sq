@@ -1087,18 +1087,29 @@ func (qm *queryModel) keepInnerOrder() {
 
 const msgMultipleWhere = "only one WHERE clause is supported, but found %d"
 
-// checkInitialWhereClauses checks the part of the query that cannot be
-// split into subqueries. After unique or a range, the function classes
-// can affect the split, so buildSingleQueryModel checks each SELECT.
+// checkInitialWhereClauses checks filters that must share a SELECT, either
+// before any narrowing or immediately after a range. A unique can absorb
+// a filter, and a later projection or group can split the query. Leave
+// those decisions to planQuery and check each SELECT in buildSingleQueryModel.
 func checkInitialWhereClauses(a *ast.AST) error {
+	first, checking := true, true
 	count := 0
 	for _, seg := range a.Segments() {
 		kind := classifySegment(seg)
-		if kind == segRange || kind == segUnique {
+		if !first && kind == segGroup {
+			// After a unique or range, alignGroupBy can move later
+			// filters into different SELECTs. Grouping alone cannot.
 			break
 		}
-		if kind == segWhere {
+		if checking && kind == segWhere {
 			count++
+			continue
+		}
+		if kind == segRange || kind == segUnique || (!first && kind == segProject) {
+			if count > 1 {
+				return errz.Errorf(msgMultipleWhere, count)
+			}
+			first, checking, count = false, kind == segRange, 0
 		}
 	}
 	if count > 1 {

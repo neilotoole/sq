@@ -101,14 +101,31 @@ func TestQueryFuncClassInvalidFilters(t *testing.T) {
 	grips := driver.NewGrips(driver.NewRegistry(th.Log()), th.Files(), nil, nil)
 	t.Cleanup(func() { require.NoError(t, grips.Close()) })
 	qc := &libsq.QueryContext{Collection: coll, Grips: grips}
-	q := sakila.CSVActor + ".data | where(.actor_id > 1) | where(_abs(.actor_id) < 4)"
-	_, err := libsq.SLQ2SQL(th.Context, qc, q)
-	require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2")
+	for _, suffix := range []string{
+		"where(.actor_id > 1) | where(_abs(.actor_id) < 4)",
+		".[0:3] | where(.actor_id > 1) | where(_abs(.actor_id) < 4)",
+		"where(.actor_id > 1) | where(.actor_id < 4) | _total(.actor_id)",
+		".[0:3] | where(.actor_id > 1) | where(.actor_id < 4) | _total(.actor_id)",
+		"group_by(.actor_id) | where(.actor_id > 1) | where(.actor_id < 4) | _abs(.actor_id)",
+	} {
+		_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | "+suffix)
+		require.ErrorContains(t, err, "only one WHERE clause is supported, but found 2", suffix)
+	}
+	_, err := libsq.SLQ2SQL(th.Context, qc, sakila.CSVActor+".data | _abs(.actor_id) | having(.actor_id > 1)")
+	require.ErrorContains(t, err, "expected preceding segment to have child of type {*ast.GroupByNode}")
 
 	// A range puts the filters in separate SELECTs.
 	qc.Grips = th.Grips()
-	q = sakila.CSVActor + ".data | where(.actor_id > 1) | order_by(.actor_id) | .[0:3] | where(_abs(.actor_id) < 4)"
+	q := sakila.CSVActor + ".data | where(.actor_id > 1) | order_by(.actor_id) | .[0:3] | where(_abs(.actor_id) < 4)"
 	sink, err := th.QuerySLQWithContext(q, qc)
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 2)
+
+	// Grouping moves the range after the aggregate. The first filter can
+	// then move before unique, so both filters have a SELECT of their own.
+	q = sakila.CSVActor + ".data | unique | group_by(.actor_id) | .[0:3] | " +
+		"where(.actor_id > 1) | where(.actor_id < 4) | .actor_id, sum(.actor_id), _abs(1)"
+	sink, err = th.QuerySLQWithContext(q, qc)
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 2)
 }
@@ -165,6 +182,25 @@ func TestQueryFuncClassCachedDocument(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, sink.Recs, 1)
 	require.EqualValues(t, 3, sink.Recs[0][0])
+}
+
+// A newly recognized aggregate keeps the database's existing GROUP BY
+// alias resolution. Portable aggregate keys still name the input column.
+func TestQueryFuncClassGroupKey(t *testing.T) {
+	th := testh.New(t, testh.OptReadOnly())
+	qc := &libsq.QueryContext{Collection: th.NewCollection(sakila.SL3), Grips: th.Grips()}
+	for _, tc := range []struct {
+		fn  string
+		key string
+	}{
+		{"_total", `"n"`},
+		{"sum", `"payment"."n"`},
+	} {
+		q := sakila.SL3 + ".payment | " + tc.fn + "(.amount):n | group_by(.n)"
+		res, err := libsq.SLQ2SQL(th.Context, qc, q)
+		require.NoError(t, err, q)
+		require.True(t, strings.HasSuffix(res.SQL, "GROUP BY "+tc.key), res.SQL)
+	}
 }
 
 // The same spelling can mean different things on different engines.

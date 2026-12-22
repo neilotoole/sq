@@ -123,14 +123,16 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string, session *q
 }
 
 // classifyFunctions binds proprietary calls before planQuery decides which
-// segments can share a SELECT. A portable query needs no driver lookup.
+// segments can share a SELECT. Only functions in projections affect that
+// decision. A call in a filter alone should never cause an early ingest.
 func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
-	fns := ast.FindNodes[*ast.FuncNode](a)
-	if !slices.ContainsFunc(fns, (*ast.FuncNode).IsProprietary) {
+	if !slices.ContainsFunc(a.Segments(), func(seg *ast.SegmentNode) bool {
+		return classifySegment(seg) == segProject && ast.HasFunc(seg, (*ast.FuncNode).IsProprietary)
+	}) {
 		return nil
 	}
 	// Opening a document source can consume the entire input. Reject
-	// repeated filters that must share the first SELECT before doing so.
+	// repeated filters that must share a SELECT before doing so.
 	if err := checkInitialWhereClauses(a); err != nil {
 		return err
 	}
@@ -139,7 +141,7 @@ func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
 		return err
 	}
 	classify := drvr.Dialect().ClassifyFunc
-	for _, fn := range fns {
+	for _, fn := range ast.FindNodes[*ast.FuncNode](a) {
 		fn.Classify(classify)
 	}
 	return nil
