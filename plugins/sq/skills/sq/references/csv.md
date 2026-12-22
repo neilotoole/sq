@@ -21,7 +21,7 @@ Data is accessed via the synthetic **`.data`** table, e.g. `@handle.data`.
 
 ## Delimiters
 
-Non-comma delimiters use **`--driver.csv.delim`** with aliases (`comma`, `tab`, `pipe`, etc.). See the delimiter table on [sq.io](https://sq.io/docs/drivers/csv/).
+Non-comma delimiters use **`--driver.csv.delim`** with an alias (`comma`, `tab`, `pipe`, etc.) or a single ASCII character other than a double quote, CR or LF. See the delimiter table on [sq.io](https://sq.io/docs/drivers/csv/).
 
 ## Document source behavior
 

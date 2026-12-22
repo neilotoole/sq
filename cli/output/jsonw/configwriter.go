@@ -98,13 +98,13 @@ func (w *configWriter) Opt(o options.Options, opt options.Opt) error {
 		return nil
 	}
 
-	o2 := options.Options{opt.Key(): o[opt.Key()]}
-
 	if !w.pr.Verbose {
-		return writeJSON(w.out, w.pr, o2)
+		return writeJSON(w.out, w.pr, options.Options{opt.Key(): o[opt.Key()]})
 	}
 
-	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, o2))
+	// Pass o itself, not a copy holding opt's key: the key's presence
+	// is what marks opt as set.
+	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, o))
 	return writeJSON(w.out, w.pr, vo)
 }
 
@@ -143,7 +143,6 @@ func (w *configWriter) UnsetOption(opt options.Opt) error {
 		return nil
 	}
 
-	o := options.Options{opt.Key(): opt.GetAny(nil)}
-	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, o))
+	vo := verboseOptJSON(commonw.NewVerboseOpt(opt, options.Options{}))
 	return writeJSON(w.out, w.pr, vo)
 }
