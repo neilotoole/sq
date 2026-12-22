@@ -41,7 +41,8 @@ const (
 	ListGroupShort = "g"
 	ListGroupUsage = "List groups instead of sources"
 
-	Help = "help"
+	Help    = "help"
+	HelpAll = "all"
 
 	SkillAgent  = "agent"
 	SkillGlobal = "global"

@@ -183,12 +183,12 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 
 	rootCmd.SetArgs(args)
 	rootCmd.SetContext(ctx)
-	help := captureHelp(rootCmd, ru)
+	help := captureHelp(rootCmd)
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
 	cmd, err := rootCmd.ExecuteContextC(ctx)
-	if err == nil && help.Len() > 0 {
-		err = writeTextHelp(cmd, ru, help.String())
+	if err == nil {
+		err = help.write(cmd, ru)
 	}
 	if err != nil && ru.Cmd == nil {
 		// Cobra validates arguments before PreRunE. Keep the parsed flags

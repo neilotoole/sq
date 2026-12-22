@@ -108,7 +108,7 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
 The `content/en/docs/cmd/` directory contains auto-generated help text for sq commands:
 
 1. **Generation script:** `content/en/docs/cmd/generate-cmd-help.sh`
-   - Runs `sq <command> --help` for each command
+   - Runs `sq help <command> --all` for each reference and `sq --help` for the overview
    - Outputs to `.help.txt` files (e.g., `add.help.txt`, `driver-ls.help.txt`)
    - Also generates config option help in `./options/*.help.txt`
 

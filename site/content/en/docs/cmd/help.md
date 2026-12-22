@@ -16,6 +16,22 @@ url: /docs/cmd/help
 `sq help inspect` or `sq inspect --help`. For a nested command, include its full path,
 as in `sq help driver ls`.
 
+Use `sq help flags` to browse query and global flags by purpose. Use `sq help examples` for
+more examples or `sq help --all` for the [full reference](/docs/cmd/sq#reference).
+
+For the same views of a specific command, put its name after `help`. For example, the
+following commands show the flags, examples and full reference for [`sq inspect`](/docs/cmd/inspect).
+
+```sh
+sq help inspect flags
+sq help inspect examples
+sq help inspect --all
+```
+
+For nested commands, use the whole path, as in `sq help config theme show --all`.
+The `--all` flag here belongs to `help`. For example, `sq help diff --all` prints the
+reference for [`sq diff`](/docs/cmd/diff), while `sq diff --all` compares all metadata and data.
+
 ## Machine-readable help
 
 `sq help --json` returns an inventory of the commands, arguments and flags available

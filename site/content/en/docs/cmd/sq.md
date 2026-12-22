@@ -198,4 +198,6 @@ Document sources, such as CSV or Excel, don't accept `--src.schema` at all.
 
 ## Reference
 
+Run `sq help --all` to see the full reference, or `sq help` for a short overview.
+
 {{< readfile file="sq.help.txt" code="true" lang="text" >}}

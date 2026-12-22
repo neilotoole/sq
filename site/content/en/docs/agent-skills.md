@@ -157,8 +157,8 @@ disclosure**:
 - Load driver-specific files under `references/` when the task names a
   database or file format (see the table in `SKILL.md`).
 
-The skill intentionally defers to **`sq help`**, **`sq <cmd> --help`**, and
-[sq.io](https://sq.io/) rather than duplicating full reference material.
+The skill points to `sq help` and [sq.io](https://sq.io/) for details. For a complete
+list of flags, use `sq help <cmd> flags`.
 For the raw source, see
 [`SKILL.md` on GitHub](https://github.com/neilotoole/sq/blob/master/plugins/sq/skills/sq/SKILL.md).
 
@@ -200,7 +200,7 @@ may describe features your version of `sq` lacks.
 
 ### Does the skill replace reading the docs?
 
-No. It steers assistants toward this website and `sq --help` output.
+No. It directs assistants to this website and the installed version of `sq help`.
 
 ### Do I need the skill to use `sq`?
 

@@ -1,0 +1,34 @@
+sq queries, transforms and compares data in databases and files.
+
+Usage:
+  sq [flags] QUERY          Query data with jq-like syntax
+  sq sql [flags] SQL        Run native SQL
+  sq COMMAND [args]         Work with sources, tables and settings
+
+Examples:
+  $ sq -j '.data | .[0:5]' < actor.csv
+  $ sq add --handle @db ./sakila.db
+  $ sq inspect @db.actor
+  $ sq '@db.actor | .first_name, .last_name | .[0:5]'
+
+Commands:
+  Sources     add  ls  src  group  mv  rm  ping
+  Data        inspect  explore  sql  diff  tbl  db
+  Settings    config  driver  cache
+  Tools       completion  version  jsonschema  skill  help
+
+Common flags:
+  -j, --json         Output JSON
+  -C, --csv          Output CSV
+  -f, --format NAME  Specify output format
+  -o, --output FILE  Write output to a file
+      --src @HANDLE  Override active source for this query
+  -v, --verbose      Print verbose output
+
+More help:
+  sq help COMMAND           Get help for a command
+  sq help flags             Browse all query and global flags
+  sq help examples          See more examples
+  sq help --all             Show the full reference
+
+Documentation: https://sq.io
