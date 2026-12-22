@@ -4,7 +4,7 @@ This file lists the notable changes in each `sq` release. `sq` is a decade+ old 
 to reach `v1.0.0`. Until it does, things can change on a regular basis: look for ☢️ before you
 upgrade.
 
-**Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 alpha or beta feature, 🫡 thanks to contributors.
+**Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
 ## Unreleased
 

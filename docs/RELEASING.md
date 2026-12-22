@@ -52,7 +52,7 @@ notes in progress.
 
 Beyond the Keep a Changelog baseline:
 
-- **Markers** at the start of an entry: ☢️ breaking change, 🔒 security fix, 🐥 alpha/beta
+- **Markers** at the start of an entry: ☢️ breaking change, 🔒 security fix, 🐥 beta
   feature, 👉 important callout within entry text.
 - **Mark security fixes with 🔒. Don't add a "Security" section.** Put the entry in `Fixed` or
   `Changed` as usual, ahead of the unmarked entries, and say who is affected. Use 🔒 only when a
