@@ -826,8 +826,8 @@ collection. Production assembles published revisions from the release tags and r
 development schemas from `origin/master`. Site Links (nightly) checks the live
 schemas, aliases and revision inventory with `jsonschemer site verify --nightly`.
 
-The sq.io site under `site/` has its own build (Hugo, Bun) and workflows. Site CI lints and builds
-on `site/**` changes and never deploys. It runs `make lint-shell-site` to check the site's shell scripts.
+Site CI runs the Bun script tests, checks internal links and builds the Hugo site.
+It also runs `make lint-shell-site` to check the site's shell scripts. It never deploys.
 Production deploys go through GitHub Actions and the Netlify CLI only. Netlify's own git integration
 is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 [`site/README.md`](../site/README.md) and [`site/AGENTS.md`](../site/AGENTS.md).

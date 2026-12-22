@@ -15,7 +15,6 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
-	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/metadata"
@@ -71,16 +70,6 @@ type Model struct {
 	focused                         paneID
 	scroll, pan                     int
 	filtering, help, reloading      bool
-}
-
-// The event loop owns the buffer. Replies from an earlier preview, even
-// another query on the same table, carry a different buffer pointer.
-type previewBuffer struct {
-	err   error
-	lines []string
-	meta  record.Meta
-	rows  []record.Record
-	done  bool
 }
 
 // NewModel constructs the browser. A table argument opens the table list.
@@ -185,6 +174,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = v.Width, v.Height
 	case tea.KeyPressMsg:
 		return m, m.press(v)
+	case tea.PasteMsg:
+		if p := m.preview; p != nil && p.mode == previewFind {
+			p.setQuery(m.cfg.Pr, p.query+v.Content)
+		}
 	case sourceOverviewLoadedMsg:
 		if v.handle == m.focusedSrc.Handle {
 			m.overview, m.overviewErr = v.meta, v.err
@@ -229,14 +222,16 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case previewRowsAppendedMsg:
 		if m.preview != nil {
-			m.preview.rows = append(m.preview.rows, v.rows...)
-			m.preview.done = v.done
-			m.preview.lines = nil
+			m.preview.appendRows(m.cfg.Pr, v, m.cfg.PreviewRows)
 		}
 	case previewErrMsg:
-		if m.preview != nil {
-			m.preview.err = v.err
-			m.preview.lines = nil
+		if p := m.preview; p != nil {
+			p.err = v.err
+			p.inspecting = false
+			// Keep capturing search text, but never copy from a failed query.
+			if p.mode == previewCopy {
+				p.mode = previewTable
+			}
 		}
 	}
 	return m, nil
@@ -244,6 +239,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 	m.notice = ""
+	if m.preview != nil {
+		m.preview.waiting = false
+	}
 	k := m.keys
 	switch {
 	case msg.String() == "ctrl+c":
@@ -251,9 +249,15 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return tea.Quit
 	case m.filtering:
 		return m.editFilter(msg)
+	case m.preview != nil && m.preview.mode == previewFind:
+		m.preview.editFind(m.cfg.Pr, msg)
+		return nil
 	case key.Matches(msg, k.Quit):
 		m.finalHandle = m.currentAddress()
 		return tea.Quit
+	case m.preview != nil && m.preview.mode == previewCopy:
+		m.copyPreview(msg)
+		return nil
 	case key.Matches(msg, k.Help) || m.help:
 		m.help = !m.help
 		return nil
@@ -269,6 +273,9 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(msg, k.Preview) && m.focused != paneSources:
 		return m.startPreview()
 	case key.Matches(msg, k.Back):
+		if m.preview != nil && m.preview.back() {
+			return nil
+		}
 		if m.focused == paneDetail {
 			return m.focus(paneSchema)
 		}
@@ -285,6 +292,8 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.focus((m.focused + 1) % numPanes)
 	case key.Matches(msg, k.ShiftTab):
 		return m.focus((m.focused + numPanes - 1) % numPanes)
+	case m.preview != nil:
+		m.pressPreview(msg)
 	case m.focused == paneDetail:
 		return m.scrollDetail(msg)
 	case key.Matches(msg, k.Right):
@@ -432,12 +441,16 @@ func (m *Model) copyCurrentAddress() {
 	if addr == "" {
 		return
 	}
+	m.copyText(addr, m.cfg.Pr.Handle.Sprint(stringz.Printable(addr)))
+}
+
+func (m *Model) copyText(text, description string) {
 	pr := m.cfg.Pr
-	if err := m.copyFn(addr); err != nil {
+	if err := m.copyFn(text); err != nil {
 		m.notice = pr.Error.Sprint("✗ " + stringz.Printable(errz.Wrap(err, "copy to clipboard failed").Error()))
 		return
 	}
-	m.notice = pr.Success.Sprint("✓") + pr.Hint.Sprint(" Copied ") + pr.Handle.Sprint(stringz.Printable(addr))
+	m.notice = pr.Success.Sprint("✓") + pr.Hint.Sprint(" Copied ") + description
 }
 
 func (m *Model) closePreview() {

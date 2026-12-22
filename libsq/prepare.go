@@ -429,8 +429,8 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			}
 		}
 
-		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
-			// The rows can't be numbered in the order of their numbers.
+		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.Class() == ast.FuncWindow }) {
+			// A window can't order its input by another window expression.
 			return "", false, nil
 		}
 		if in, isInput := r.inputOfResult(ref.result); isInput {

@@ -74,6 +74,7 @@ local edits. The command leaves other installers' lock files alone.
 If you installed the skill another way, remove that copy with the original tool before switching.
 `sq` warns if it finds the plugin in the agent's plugin cache, under any marketplace name. It
 leaves the plugin in place.
+
 To uninstall a copy installed by `sq`, delete the `sq/` directory shown by `sq skill status` for
 that scope.
 

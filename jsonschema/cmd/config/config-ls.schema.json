@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/config/config-ls.schema.json",
+  "$id": "https://sq.io/jsonschema/rev2/cmd/config/config-ls.schema.json",
   "title": "sq config ls --json",
   "description": "Configured values, or details including defaults and unset options in verbose output.",
   "examples": [
@@ -278,6 +278,20 @@
           "description": "Embed assets (Mermaid.js) in HTML output for offline use",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "format.html.null": {
+          "description": "Text to print for a NULL cell in HTML output",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format.markdown.null": {
+          "description": "Text to print for a NULL cell in Markdown output",
+          "type": [
+            "string",
             "null"
           ]
         },

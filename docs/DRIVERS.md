@@ -424,6 +424,12 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   that return rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query
   mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
   by its literal statement.
+- **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
+  The driver gets the lower-case name without the leading underscore and the argument count.
+  For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
+  Fall back to `dialect.DefaultFuncClass` for standard window functions, portable names and
+  unlisted calls. Unlisted calls are scalar. Classification affects where the planner places
+  the call. It doesn't add an `OVER` clause or change the SQL function name.
 - **Ops**: The rendering of SLQ operators. Every driver uses `dialect.DefaultOps()`.
 - **Joins**: The join types the engine supports. Every driver uses `jointype.All()` except MySQL,
   which has no full outer join.

@@ -1,18 +1,10 @@
 # CHANGELOG
 
-All notable changes to this project will be documented in this file.
+This file lists the notable changes in each `sq` release. `sq` is a decade+ old and still in no hurry
+to reach `v1.0.0`. Until it does, things can change on a regular basis: look for ☢️ before you
+upgrade.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project
-adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-
-Breaking changes are annotated with ☢️, and alpha/beta features with 🐥.
-
-Thank one contributor or issue reporter inline with `(🫡: [@user](https://github.com/user))`.
-For several people, list their linked handles after `🫡:` in the entry's last nested bullet.
-
-> [!NOTE]
-> Sometimes this `CHANGELOG.md` has gaps between versions, e.g. `v0.18.0` to `v0.18.2`. This
-> typically means that there was some CI/tooling mishap. Ignore those gaps.
+**Emoji:** ☢️ breaking change, 🔒 security fix, 🐥 beta feature, 🫡 thanks to contributors.
 
 ## Unreleased
 
@@ -34,7 +26,8 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 > If you query files, check inferred column types and converted values. If you use
 > [`sq inspect`](https://sq.io/docs/inspect), [`sq diff`](https://sq.io/docs/diff) or
 > [`sq config`](https://sq.io/docs/config) programmatically, review the changes to column metadata,
-> row matching, exit statuses and configuration output.
+> row matching, exit statuses and configuration output. For `sq inspect`, follow the
+> [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-58-0).
 
 ### Added
 
@@ -43,9 +36,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   [`sq sql`](https://sq.io/docs/cmd/sql).
   - 🫡: [@arturbordignon](https://github.com/arturbordignon),
     [@zerafachris](https://github.com/zerafachris), [@dodoshell](https://github.com/dodoshell)
-- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626]). Browse sources,
-  filter tables, inspect columns and preview rows in the terminal without changing the active
-  source.
+- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#626], [#2169]). Browse
+  sources, filter tables and inspect columns in the terminal without changing the active source.
+  Preview rows, then freeze columns, search and sort the fetched rows, or copy values as CSV or TSV.
 - ☢️ **[UUID detection](https://sq.io/docs/detect#uuid-detection)** ([#1488]). `sq` recognizes
   UUIDs in CSV, TSV, JSON and Excel, stores them in lowercase and creates native UUID columns on
   Postgres, SQL Server, DuckDB and ClickHouse.
@@ -58,6 +51,12 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 - **[Color themes](https://sq.io/docs/config/themes)** ([#2129]). Preview nine built-in themes with
   [`sq config theme browse`](https://sq.io/docs/cmd/config-theme-browse) or write your own in YAML.
   Themes adapt to light and dark terminals. Use `--theme` for a single command.
+- **Markdown and HTML output** ([#1981]). Query results show `NULL` as an empty cell by default.
+  To distinguish it from an empty string, set
+  [`format.markdown.null`](https://sq.io/docs/config#formatmarkdownnull) or
+  [`format.html.null`](https://sq.io/docs/config#formathtmlnull). For a single query, use the
+  matching flag, such as `--format.markdown.null=NULL`.
+  (🫡: [@JuanMCanchala](https://github.com/JuanMCanchala))
 - **[Bundled agent skill](https://sq.io/docs/agent-skills/)** ([#2120], [#2043]). Use
   [`sq skill install`](https://sq.io/docs/cmd/skill-install) offline to install the skill matching
   your binary. [`sq skill status`](https://sq.io/docs/cmd/skill-status) checks installed copies. If
@@ -77,6 +76,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
   distinct names instead of 200 actors.
   - Before a range or `unique`, join any other sources and select the columns you'll need later.
     Qualify columns in joins after a subquery. Subqueries can [slow down large queries][#1977].
+  - Ranges also apply before native aggregates ([#1620]). On SQLite,
+    `.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)` now returns three names
+    instead of all 200.
   - As [work on SLQ translation][#1622] continues, the SQL that `sq` generates for the same query
     may change again in future releases.
 - ☢️ **[Joins](https://sq.io/docs/query#cross-source-joins) and schemas** ([#1707], [#1946]).
@@ -108,7 +110,8 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
     [@SMAbbasHussain](https://github.com/SMAbbasHussain)
 - ☢️ **`sq inspect` [column metadata](https://sq.io/docs/inspect/table#column)** ([#1884], [#1936]).
   `base_type` gives the bare type, `column_type` the full declaration and `default_value` the SQL
-  default. Column `position` starts at 1 across drivers.
+  default. Column `position` starts at 1 across drivers. The
+  [upgrade guide](https://sq.io/docs/inspect/changelog/#v0-58-0) shows how to update scripts.
   - Read precision, scale and [`time_zone`](https://sq.io/docs/inspect/table#time-zone) (`clause` or
     `name`) from `type_params`. For domains and aliases, check `type_schema` and `underlying_type`.
   - MySQL and MariaDB now return signed `TINYINT(1)` as `bool`. Set
@@ -162,15 +165,20 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 
 ### Fixed
 
-- **Credentials** ([#1740], [#1951], [#1889]). Fixed password and token leaks in `sq add`,
+- 🔒 **SQL injection through `--arg`** ([#1912]). On MySQL, MariaDB and ClickHouse, a backslash in
+  an [`--arg`](https://sq.io/docs/query#predefined-variables) value or SLQ string could cause part
+  of it to run as SQL. Upgrade if you pass untrusted input to `--arg`.
+  - Known limitation: [MySQL `JSON_VALUE` paths containing backslashes][#1915] can now fail.
+- 🔒 **Credentials** ([#1740], [#1951], [#1889]). Fixed password and token leaks in `sq add`,
   [`sq ls`](https://sq.io/docs/cmd/ls), `sq diff --overview`, connection errors and
   [logs](https://sq.io/docs/config#logging). `SQ_LOG_LEVEL` now takes effect. (🫡:
   [@iefken](https://github.com/iefken))
-- **SLQ** ([#1647], [#1685], [#1912]). Fixed `null` comparisons, operator precedence and quoting of
-  strings and [`--arg`](https://sq.io/docs/query#predefined-variables) values. Restored
-  `count_unique`. (🫡: [@aloneangel45](https://github.com/aloneangel45))
-  - Known limitations remain for [MySQL `JSON_VALUE` paths containing backslashes][#1915] and
-    [Oracle 21c aliases in `group_by` and `having`][#1913].
+- 🔒 **Markdown output** ([#1700]). [`--markdown`](https://sq.io/docs/output#markdown) now escapes
+  more of the text from your data. Previously, query results could add links and images to the
+  output. In `sq inspect --markdown`, a crafted view definition or table name could add live HTML.
+- **SLQ** ([#1647], [#1685], [#1490]). Fixed `null` comparisons, operator precedence and quoted
+  names. Restored `count_unique`. (🫡: [@aloneangel45](https://github.com/aloneangel45))
+  - A known limitation remains for [Oracle 21c aliases in `group_by` and `having`][#1913].
 - **`sq diff`** ([#1847], [#1940]). Fixed missed changes in UTC offsets, fractional seconds and
   columns following times or decimals. A canceled comparison no longer masks the original error.
   (🫡: [@arturbordignon](https://github.com/arturbordignon))
@@ -181,9 +189,9 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 - **Database rows** ([#1669], [#1696]). Fixed DuckDB hangs inserting `NULL`, incorrect affected-row
   counts on rqlite and crashes reading ClickHouse arrays. (🫡:
   [@AmmarBasha2011](https://github.com/AmmarBasha2011))
-- **Output** ([#1937], [#2105], [#1700]). JSON, JSONA and JSONL now write floating-point `NaN`,
-  `+Inf` and `-Inf` as `null`. Fixed multiline YAML strings and Markdown escaping. Markdown and HTML
-  show `NULL` as an empty cell.
+- **Output** ([#1937], [#2105]). JSON, JSONA and JSONL now write floating-point `NaN`, `+Inf` and
+  `-Inf` as `null`. Fixed multiline YAML strings, and line breaks and heading links in Markdown.
+  Markdown and HTML no longer repeat the preceding value in a `NULL` cell.
   - 🫡: [@pfalor](https://github.com/pfalor), [@iefken](https://github.com/iefken),
     [@dmitriybabichev](https://github.com/dmitriybabichev),
     [@hackandtoss](https://github.com/hackandtoss),
@@ -251,7 +259,7 @@ customizable [color themes](https://sq.io/docs/config/themes), a bundled agent s
 
 ### Fixed
 
-- [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6):
+- 🔒 [GHSA-5vj5-xhhw-85m6](https://github.com/neilotoole/sq/security/advisories/GHSA-5vj5-xhhw-85m6):
   [`sq --html`](https://sq.io/docs/output#html) and
   [`sq --markdown`](https://sq.io/docs/output#markdown) now escape column names. Previously a column
   name taken from the data, such as a CSV header, could carry markup into the output.
@@ -2098,10 +2106,12 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1434]: https://github.com/neilotoole/sq/pull/1434
 [#1435]: https://github.com/neilotoole/sq/issues/1435
 [#1488]: https://github.com/neilotoole/sq/pull/1488
+[#1490]: https://github.com/neilotoole/sq/pull/1490
 [#1531]: https://github.com/neilotoole/sq/pull/1531
 [#1606]: https://github.com/neilotoole/sq/pull/1606
 [#1584]: https://github.com/neilotoole/sq/pull/1584
 [#1609]: https://github.com/neilotoole/sq/pull/1609
+[#1620]: https://github.com/neilotoole/sq/issues/1620
 [#1622]: https://github.com/neilotoole/sq/issues/1622
 [#1645]: https://github.com/neilotoole/sq/pull/1645
 [#1647]: https://github.com/neilotoole/sq/pull/1647
@@ -2144,6 +2154,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#1951]: https://github.com/neilotoole/sq/pull/1951
 [#1977]: https://github.com/neilotoole/sq/issues/1977
 [#1980]: https://github.com/neilotoole/sq/pull/1980
+[#1981]: https://github.com/neilotoole/sq/pull/1981
 [#1987]: https://github.com/neilotoole/sq/pull/1987
 [#1995]: https://github.com/neilotoole/sq/pull/1995
 [#2031]: https://github.com/neilotoole/sq/pull/2031
@@ -2167,6 +2178,7 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2160]: https://github.com/neilotoole/sq/pull/2160
 [#2164]: https://github.com/neilotoole/sq/pull/2164
 [#2166]: https://github.com/neilotoole/sq/pull/2166
+[#2169]: https://github.com/neilotoole/sq/pull/2169
 [#2171]: https://github.com/neilotoole/sq/pull/2171
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb

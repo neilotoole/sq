@@ -14,7 +14,7 @@ The driver implements all optional driver features.
 
 ## Supported versions
 
-See the [driver comparison](/docs/drivers#supported-versions) for the MySQL and MariaDB versions
+See the [driver comparison](/docs/drivers#databases) for the MySQL and MariaDB versions
 tested in CI.
 
 ## Add source

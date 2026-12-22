@@ -66,13 +66,16 @@ func TestPreviewWriter_EmitsMetaThenRows(t *testing.T) {
 func TestPreviewWriter_SnapshotsMetadata(t *testing.T) {
 	msgs := make(chan any, 2)
 	pw := newPreviewWriter("@x", "actor", 2, func(msg any) { msgs <- msg }, nil)
-	meta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{Name: "a\tname", Kind: kind.Unknown}, "")}
+	meta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{
+		Name: "a\tname", Kind: kind.Unknown, DatabaseTypeName: "TIMETZ",
+	}, "")}
 	ch, _, err := pw.Open(t.Context(), nil, meta)
 	require.NoError(t, err)
 	close(ch)
 	record.SetKindIfUnknown(meta, 0, kind.Int)
 	got := (<-msgs).(previewMetaLoadedMsg).recMeta
 	require.Equal(t, kind.Unknown, got[0].Kind())
+	require.Equal(t, "TIMETZ", got[0].DatabaseTypeName())
 	require.NotContains(t, got[0].MungedName(), "\t")
 	_, err = pw.Wait()
 	require.NoError(t, err)

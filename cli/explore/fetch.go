@@ -124,14 +124,21 @@ func (rf *runFetcher) runPreview(ctx context.Context, send func(any), handle, ta
 	query := fmt.Sprintf("%s.%s | .[0:%d]", handle, stringz.EncodeStringLiteral(table), n)
 	defer stop(nil)
 	err := libsq.ExecSLQ(ctx, qc, query, pw)
-	// A capped preview stops the pipeline (cause errz.ErrStop), and
-	// program shutdown cancels the parent ctx (context.Canceled).
-	// Neither is a real error, so don't surface them to the user.
-	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, errz.ErrStop) {
+	// The producer also closes the channel on a scan error. Only label a
+	// preview complete once the query and writer have both finished.
+	_, waitErr := pw.Wait()
+	if err == nil {
+		err = waitErr
+	}
+	capped := errors.Is(context.Cause(ctx), errz.ErrStop)
+	if err == nil || errors.Is(err, errz.ErrStop) || capped && errors.Is(err, context.Canceled) {
+		send(previewRowsAppendedMsg{handle: handle, tableName: table, done: true})
+		return
+	}
+	// Closing a preview cancels the parent context.
+	if !errors.Is(err, context.Canceled) {
 		lg.FromContext(ctx).Error("explore: preview query failed",
 			lga.Src, handle, lga.Table, table, lga.Err, err)
 		send(previewErrMsg{handle: handle, tableName: table, err: err})
 	}
-	// Honor the RecordWriter contract: Wait invokes the Open cancelFn.
-	_, _ = pw.Wait()
 }

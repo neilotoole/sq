@@ -179,7 +179,7 @@ sq inspect @sales --catalogs --jsonschema
 ```
 
 See the [JSON Schema guide](/docs/jsonschema) to try a filter on sample output,
-validate a result or browse the [schema catalog](/docs/jsonschema#schema-catalog).
+validate a result or browse the [catalog](/docs/jsonschema#schema-catalog).
 
 ### jsona
 

@@ -8,6 +8,15 @@
         "size": 150016,
         "sha256": "59f3dcafa47f2d84f93f56708bfb6050200479f126d204594dc8e4a06933ebe7"
       }
+    },
+    "rev2": {
+      "introduced": "v0.58.0",
+      "archive": {
+        "name": "sq-jsonschema.tar",
+        "url": "https://github.com/neilotoole/sq/releases/download/v0.58.0/sq-jsonschema.tar",
+        "size": 258560,
+        "sha256": "d2ffa28a209f47c7a9c84353a377d6414117d82ad730d08d3d2447f7b4afe201"
+      }
     }
   }
 }

@@ -167,8 +167,8 @@ image is published to Docker Hub as
 [`neilotoole/sq`](https://hub.docker.com/r/neilotoole/sq). Both are cosign-signed
 and carry SLSA build provenance and an SPDX SBOM for each architecture. The
 default image includes `sq`, `jq`, `yq`, and `sqlite3`. Use the `:full` tag
-for the variant with Vim and the additional database clients. For a pinned
-release, append `-full` to its version tag.
+for the variant with Vim and database clients such as `psql`, which were part of the
+default image before `v0.58.0`. For a pinned release, append `-full` to its version tag.
 
 ### Local
 
@@ -234,10 +234,12 @@ $ sq version
 sq v0.32.0    Update available: v0.33.0
 ```
 
-Note that `sq` is still pre-`v1.0.0`. Occasionally a release introduces a breaking change.
+Note that `sq` is still pre-`v1.0.0`, and a new release can introduce breaking changes.
 
 Before upgrading, check the [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md)
 or the notes for the latest [release](https://github.com/neilotoole/sq/releases).
+Breaking changes are marked with ☢️. If your scripts read the output of `sq inspect`, check the
+[inspect output changelog](/docs/inspect/changelog) too.
 
 {{< alert icon="👉" >}}
 When a new version changes the config schema, `sq` migrates `sq.yml` automatically

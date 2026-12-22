@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/rm/rm.schema.json",
+  "$id": "https://sq.io/jsonschema/rev2/cmd/rm/rm.schema.json",
   "title": "sq rm @sakila/pg --json",
   "description": "The removed sources, including sources in removed groups. An empty result is an empty array.",
   "examples": [

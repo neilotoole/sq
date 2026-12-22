@@ -524,6 +524,11 @@ SELECT count(*) AS "count"
 FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
 ```
 
+- **Function classes.** Before planning, sq classifies each function as scalar, aggregate or
+  window. The [target dialect](./DRIVERS.md#dialect-configuration) supplies the rules for
+  proprietary calls. For example, SQLite's `_group_concat(.first_name)` after a range needs an
+  outer query so it aggregates only the selected rows. A scalar such as `_lower(.first_name)`
+  can stay in the same query as the range. The planner checks nested calls too.
 - **Column scope.** Each outer query reads the columns its subquery exposes.
   `render.SubqueryCols` tracks qualified selectors through aliases. In a join after a
   subquery, qualify columns from the joined table. [Subquery column mapping](../libsq/ast/render/render.go)

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--source.schema.json",
+  "$id": "https://sq.io/jsonschema/rev2/cmd/inspect/inspect--source.schema.json",
   "title": "sq inspect @src --json",
   "description": "Source metadata including tables and views.",
   "examples": [
@@ -262,7 +262,7 @@
           "const": true
         },
         "base_type": {
-          "description": "base_type is the engine's bare type name, with no parameters or modifiers, in the same spelling and case as ColumnType. For a user-defined type, it is the type's own name.",
+          "description": "base_type is the engine's bare type name, such as numeric for numeric(4,2). For a domain, enum or alias with its own schema, it is the unqualified name. SQLite and rqlite report an empty string when the catalog supplies no type.",
           "examples": [
             "integer",
             "character varying",
@@ -276,7 +276,7 @@
           "minLength": 1
         },
         "column_type": {
-          "description": "column_type is the column's type as a native type expression the engine accepts in CREATE TABLE, as the catalog stores it, spelled as the engine's own DDL export spells it.",
+          "description": "column_type is the full native type expression, including parameters and modifiers, as reported by the database. Postgres and SQL Server qualify user-defined type names with their schema. SQLite and rqlite report an empty string when the catalog supplies no type.",
           "examples": [
             "integer",
             "character varying(45)",
@@ -290,7 +290,7 @@
           "minLength": 1
         },
         "default_value": {
-          "description": "default_value is the column's default, as the driver reports it from the catalog. On most engines it is SQL text, such as 4.99, 'G' or CURRENT_TIMESTAMP, but MySQL, and MariaDB before 10.2.7, report a string default unquoted, as G for DEFAULT 'G'. A column declared DEFAULT NULL can report NULL.",
+          "description": "default_value is the column's default as a SQL expression, such as 4.99, 'G' or CURRENT_TIMESTAMP. It is omitted when the database reports no default. Databricks omits it even for columns with a declared default.",
           "examples": [
             "4.99",
             "now()",
@@ -354,16 +354,16 @@
           "type": "boolean"
         },
         "type_params": {
-          "description": "type_params holds the type's parameters and modifiers as fields. It is omitted when the type has no parameters or modifiers.",
+          "description": "type_params holds the parameters and modifiers the driver reports as separate fields. It is omitted when none are available. A numeric value of zero is preserved.",
           "$ref": "#/$defs/TypeParams"
         },
         "type_schema": {
-          "description": "type_schema is the schema of a user-defined type, raw and unquoted. It is empty for built-in types. For a user-defined type, ColumnType is schema-qualified, and quoted where the engine requires it, so it is valid DDL whatever the session's schema search path.",
+          "description": "type_schema is the unquoted schema name of a Postgres user-defined type or a SQL Server alias type. It is omitted for built-in types.",
           "type": "string",
           "minLength": 1
         },
         "underlying_type": {
-          "description": "underlying_type is, for a user-defined type with an underlying built-in type (a Postgres domain, a SQL Server alias type), that built-in type, fully resolved: for a domain over another domain, it is the built-in type at the bottom. It is nil otherwise.",
+          "description": "underlying_type describes the built-in type behind a Postgres domain or SQL Server alias, including its parameters when available. A chain of domains resolves to the final built-in type. The field is omitted if there is no underlying built-in type.",
           "$ref": "#/$defs/TypeInfo"
         }
       },

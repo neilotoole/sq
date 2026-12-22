@@ -25,6 +25,8 @@ of options:
   If an option is not explicitly set on a source, the source inherits that
   option value from base config.
 
+To change the colors of `sq`'s output, see [Themes](/docs/config/themes).
+
 ## Commands
 
 `sq` provides commands to [locate](#location), [list](#ls), [`get`](#get),
@@ -389,6 +391,20 @@ See also: [Excel date/time format reference](https://support.microsoft.com/en-gb
 This option applies to [`sq inspect`](/docs/inspect)'s HTML output. As with
 other options, it can be set per invocation via the matching
 `--format.html.embed-assets` flag.
+
+### `format.html.null`
+
+{{< readfile file="../cmd/options/format.html.null.help.txt" code="true" lang="text" >}}
+
+This option applies to record output (`sq --html`). It can be set per invocation via the
+matching `--format.html.null` flag.
+
+### `format.markdown.null`
+
+{{< readfile file="../cmd/options/format.markdown.null.help.txt" code="true" lang="text" >}}
+
+This option applies to record output (`sq --markdown`). It can be set per invocation via the
+matching `--format.markdown.null` flag.
 
 ### `header`
 

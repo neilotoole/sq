@@ -32,20 +32,35 @@ const (
 // Frame draws a list and the selected item's preview, with a footer
 // for the keys, an optional status, a label and a one-line notice.
 type Frame struct {
-	Pr             *output.Printing
-	Preview        func(width, height int) []string
-	ShortHelp      map[string]string
-	Header, Title  string
-	Notice, Status string
-	FooterLabel    string
-	Keys           []key.Binding
-	Width, Height  int
-	PreviewFocused bool
+	Pr              *output.Printing
+	Preview         func(width, height int) []string
+	ShortHelp       map[string]string
+	Header, Title   string
+	TitleSuffix     string // Keep this visible when truncating a long title.
+	Notice, Status  string
+	FooterLabel     string
+	Keys            []key.Binding
+	Width, Height   int
+	MinPreviewWidth int // Hide the list below this width when the preview has focus.
+	PreviewFocused  bool
 }
 
 // NameLimit leaves at least half the available columns for the preview.
 func (m Frame) NameLimit() int {
 	return max((m.Width-minGap-rightMargin)/2-4, 8)
+}
+
+func (m Frame) title(width int) string {
+	if m.TitleSuffix == "" {
+		return m.Pr.Header.Sprint(ansi.Truncate(m.Title, width, "…"))
+	}
+
+	const sep = " · "
+	space := width - ansi.StringWidth(m.TitleSuffix) - ansi.StringWidth(sep)
+	if space < 4 {
+		return m.Pr.Header.Sprint(ansi.Truncate(m.TitleSuffix, width, "…"))
+	}
+	return m.Pr.Header.Sprint(ansi.Truncate(m.Title, space, "…") + sep + m.TitleSuffix)
 }
 
 // Content returns the screen content. isItem, if supplied, distinguishes
@@ -107,9 +122,9 @@ func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) 
 	rows = append(rows, make([]string, topPad)...)
 
 	switch {
-	case avail < 10 && m.PreviewFocused:
+	case avail < max(10, m.MinPreviewWidth) && m.PreviewFocused:
 		avail = max(m.Width-rightMargin, 1)
-		rows = append(rows, pr.Header.Sprint(ansi.Truncate(m.Title, avail, "…")))
+		rows = append(rows, m.title(avail))
 		rows = append(rows, make([]string, headPad)...)
 		preview := m.Preview(avail, bodyHeight)
 		rows = append(rows, preview...)
@@ -125,7 +140,7 @@ func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) 
 		left := (gap - 1) / 2
 		rule := strings.Repeat(" ", left) + pr.Muted.Sprint("│") + strings.Repeat(" ", gap-1-left)
 		noRule := strings.Repeat(" ", gap)
-		title := pr.Header.Sprint(ansi.Truncate(m.Title, avail, "…"))
+		title := m.title(avail)
 
 		// The rule runs from the header row to the end of the longer pane.
 		rows = append(rows, pad("  "+pr.Header.Sprint(listHeader))+rule+title)

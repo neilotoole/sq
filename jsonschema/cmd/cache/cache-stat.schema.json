@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/cache/cache-stat.schema.json",
+  "$id": "https://sq.io/jsonschema/rev2/cmd/cache/cache-stat.schema.json",
   "title": "sq cache stat --json",
   "description": "Cache location, status and size.",
   "examples": [
