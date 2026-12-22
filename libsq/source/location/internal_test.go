@@ -1102,6 +1102,8 @@ func FuzzParse(f *testing.F) {
 		"postgres://alice:s3cretpw@host:5432/db?sslpassword=pa55word",
 		"postgres://alice:${keyring:pw}@host/db",
 		"postgres://alice@host:99999999999999999999/db?sslpassword=pa55word",
+		"postgres://alice@db.example.com/sales?password=ab#cd1234",
+		"postgres://alice@db.example.com/sales?sslmode=require#x&password=s3cretpw",
 		"https://host/data.csv?api_key=k3yk3yk3y&x=1",
 	} {
 		f.Add(loc)
