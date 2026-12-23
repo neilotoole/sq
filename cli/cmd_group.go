@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/source"
@@ -71,7 +72,10 @@ func execGroup(cmd *cobra.Command, args []string) error {
 		group = ""
 	}
 
-	if err := setActiveGroup(cmd, group); err != nil {
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		return cfg.Collection.SetActiveGroup(group)
+	})
+	if err != nil {
 		return err
 	}
 
@@ -82,27 +86,4 @@ func execGroup(cmd *cobra.Command, args []string) error {
 	}
 
 	return ru.Writers.Source.Group(tree)
-}
-
-// setActiveGroup sets group as the active group, and saves config. It holds
-// the config lock while it reloads, changes and saves config, but not while
-// the caller writes output, which can be slow: --expand can resolve secrets.
-// It replaces ru.Config with config reloaded under the lock, so the caller
-// must read ru.Config only after it returns.
-func setActiveGroup(cmd *cobra.Command, group string) error {
-	ctx := cmd.Context()
-	ru := run.FromContext(ctx)
-
-	// This reloads ru.Config, so read it only after the lock is acquired.
-	unlock, err := lockReloadConfig(cmd)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-
-	if err = ru.Config.Collection.SetActiveGroup(group); err != nil {
-		return err
-	}
-
-	return ru.ConfigStore.Save(ctx, ru.Config)
 }

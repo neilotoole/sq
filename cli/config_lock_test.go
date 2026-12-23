@@ -2,7 +2,7 @@ package cli_test
 
 import (
 	"context"
-	"sync"
+	"io"
 	"testing"
 	"time"
 
@@ -10,72 +10,133 @@ import (
 
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/termz"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
-// newNoWaitConfigLockContext returns a context whose config lock timeout is
-// zero, so that a command fails at once, rather than waiting, when the config
-// lock is busy.
-func newNoWaitConfigLockContext(tb testing.TB) context.Context {
-	tb.Helper()
-	return options.NewContext(tb.Context(), options.Options{
-		config.OptConfigLockTimeout.Key(): time.Duration(0),
-	})
-}
+// TestCmdSrcGroup_ConfigLock verifies that sq src @HANDLE and sq group GROUP
+// reload, change and save config under the config lock. Otherwise they could
+// overwrite a change saved by a concurrent sq process.
+func TestCmdSrcGroup_ConfigLock(t *testing.T) {
+	const password = "p_ssW0rd"
 
-// holdConfigLockShared takes the config lock of tr's store shared, and
-// returns a func that releases it. The lock is also released when the test
-// finishes. No sq command takes the config lock shared: this is a test
-// device. Another sq process would hold the lock exclusive, but within one
-// process an exclusive hold is re-entrant, so it wouldn't block a command
-// run by the test. A shared hold does: while the process holds the lock only
-// shared, Lock is busy.
-func holdConfigLockShared(tb testing.TB, tr *testrun.TestRun) (release func()) {
-	tb.Helper()
-	lock, err := tr.Run.ConfigStore.Lockfile()
-	require.NoError(tb, err)
-	require.NoError(tb, lock.RLock(tr.Context, 0))
-
-	var once sync.Once
-	release = func() {
-		once.Do(func() { require.NoError(tb, lock.RUnlock()) })
+	devSrc := source.Source{Handle: "@dev/db", Type: drivertype.Pg, Location: "postgres://localhost/dev"}
+	prodSrc := source.Source{Handle: "@prod/db", Type: drivertype.Pg, Location: "postgres://localhost/prod"}
+	// newSrc is added by another run while the command under test waits for
+	// the config lock.
+	newSrc := source.Source{
+		Handle: "@prod/new", Type: drivertype.Pg, Location: "postgres://sakila:" + password + "@localhost/new",
 	}
-	tb.Cleanup(release)
-	return release
+
+	testCases := []struct {
+		cmd string
+
+		// arg selects one of the sources above, and newArg selects newSrc.
+		arg, newArg string
+
+		// active returns the value that the command sets.
+		active func(coll *source.Collection) string
+	}{
+		{cmd: "src", arg: "@prod/db", newArg: "@prod/new", active: (*source.Collection).ActiveHandle},
+		{cmd: "group", arg: "prod", newArg: "prod", active: (*source.Collection).ActiveGroup},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.cmd, func(t *testing.T) {
+			// With no lock timeout, a command that needs the lock fails at once
+			// if it's busy.
+			ctx := options.NewContext(t.Context(), options.Options{
+				config.OptConfigLockTimeout.Key(): time.Duration(0),
+			})
+
+			t.Run("busy", func(t *testing.T) {
+				tr := testrun.New(ctx, t, nil).Add(devSrc, prodSrc)
+				lock, err := tr.Run.ConfigStore.Lockfile()
+				require.NoError(t, err)
+				lockfiletest.Hold(t, lock.String())
+
+				// The get form only reads config, so it doesn't need the lock.
+				require.NoError(t, testrun.New(ctx, t, tr).Exec(tc.cmd))
+				err = testrun.New(ctx, t, tr).Exec(tc.cmd, tc.arg)
+				require.ErrorIs(t, err, lockfile.ErrBusy)
+			})
+
+			t.Run("reload", func(t *testing.T) {
+				tr := testrun.New(ctx, t, nil).Add(devSrc, prodSrc)
+				stale := testrun.New(ctx, t, tr)
+				testrun.New(ctx, t, tr).Add(newSrc)
+
+				store := &lockCheckStore{Store: stale.Run.ConfigStore, tb: t}
+				lock, err := store.Lockfile()
+				require.NoError(t, err)
+				stale.Run.ConfigStore = store
+				stale.Run.Stdout = termz.WithoutColor(&lockCheckWriter{Writer: stale.Out, tb: t, lock: lock})
+				require.NoError(t, stale.Exec(tc.cmd, tc.arg, "--json"))
+				require.Equal(t, 1, store.saves)
+				require.Contains(t, stale.OutString(), prodSrc.Handle)
+
+				coll := testrun.New(ctx, t, tr).Run.Config.Collection
+				require.Equal(t, tc.arg, tc.active(coll))
+				require.True(t, coll.IsExistingSource(newSrc.Handle))
+			})
+
+			// The output can include a source that was added while the command
+			// waited for the lock. If secrets.reveal was turned off before that,
+			// the output must not reveal the source.
+			t.Run("redact", func(t *testing.T) {
+				tr := testrun.New(ctx, t, nil).Add(devSrc, prodSrc)
+				require.NoError(t, testrun.New(ctx, t, tr).Exec("config", "set", "secrets.reveal", "true"))
+				text, json, yaml := testrun.New(ctx, t, tr), testrun.New(ctx, t, tr), testrun.New(ctx, t, tr)
+				reveal := testrun.New(ctx, t, tr)
+				require.NoError(t, testrun.New(ctx, t, tr).Exec("config", "set", "secrets.reveal", "false"))
+				testrun.New(ctx, t, tr).Add(newSrc)
+
+				require.NoError(t, text.Exec(tc.cmd, tc.newArg, "--text", "--verbose"))
+				require.NotContains(t, text.OutString(), password)
+				require.NoError(t, json.Exec(tc.cmd, tc.newArg, "--json"))
+				require.Contains(t, json.OutString(), "sakila:xxxxx@")
+				require.NoError(t, yaml.Exec(tc.cmd, tc.newArg, "--yaml"))
+				require.Contains(t, yaml.OutString(), "sakila:xxxxx@")
+
+				// The --reveal flag overrides config.
+				require.NoError(t, reveal.Exec(tc.cmd, tc.newArg, "--json", "--reveal"))
+				require.Contains(t, reveal.OutString(), password)
+			})
+		})
+	}
 }
 
-// configLockWriter is a stdout for a test run that records, on each write,
-// whether any file handle holds the config lock. Unlike the lockfile package,
-// lockfiletest.Held sees holds by this process too.
-type configLockWriter struct {
-	tb       testing.TB
-	lockPath string
-
-	// wrote is true if any output was written.
-	wrote bool
-
-	// heldOnWrite is true if the config lock was held during any write.
-	heldOnWrite bool
+// lockCheckStore is a config.Store that verifies that the config lock is held
+// exclusive during Save.
+type lockCheckStore struct {
+	config.Store
+	tb    testing.TB
+	saves int
 }
 
-// newConfigLockWriter returns a configLockWriter for tr's config lock, and
-// sets it as tr's stdout.
-func newConfigLockWriter(tb testing.TB, tr *testrun.TestRun) *configLockWriter {
-	tb.Helper()
-	lock, err := tr.Run.ConfigStore.Lockfile()
-	require.NoError(tb, err)
-	w := &configLockWriter{tb: tb, lockPath: string(lock)}
-	tr.Run.Stdout = termz.WithoutColor(w)
-	return w
+// Save implements config.Store.
+func (s *lockCheckStore) Save(ctx context.Context, cfg *config.Config) error {
+	lock, err := s.Lockfile()
+	require.NoError(s.tb, err)
+	require.True(s.tb, lockfiletest.HeldExclusive(s.tb, lock.String()))
+	s.saves++
+	return s.Store.Save(ctx, cfg)
+}
+
+// lockCheckWriter is an io.Writer that verifies that this process doesn't
+// hold lock during Write.
+type lockCheckWriter struct {
+	io.Writer
+	tb   testing.TB
+	lock lockfile.Lockfile
 }
 
 // Write implements io.Writer.
-func (w *configLockWriter) Write(p []byte) (int, error) {
-	w.wrote = true
-	if lockfiletest.Held(w.tb, w.lockPath) {
-		w.heldOnWrite = true
-	}
-	return len(p), nil
+func (w *lockCheckWriter) Write(p []byte) (int, error) {
+	require.False(w.tb, w.lock.HeldByProcess())
+	return w.Writer.Write(p)
 }
