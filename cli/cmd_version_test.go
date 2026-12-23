@@ -224,3 +224,13 @@ func TestCmdVersion_check(t *testing.T) {
 	require.Equal(t, 1, calls())
 	require.Equal(t, "v0.60.0", tr.JQ(".latest_version"))
 }
+
+func TestCmdVersion_checkFalse(t *testing.T) {
+	// --check=false is the same as no --check: no request when turned off.
+	setupVersionUpdateCheck(t, "v0.50.0", true)
+	t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("version", "--check=false", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "(update check off: SQ_NO_UPDATE_CHECK)")
+}

@@ -122,8 +122,9 @@ func execVersion(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	check, _ := cmd.Flags().GetBool(flag.VersionCheck)
 	ui := versionUpdateInfo(cmd.Context(), ru, bi.Version, versionLookup{
-		check:   cmdFlagChanged(cmd, flag.VersionCheck),
+		check:   check,
 		text:    !isFormat(getFormat(cmd, o), format.JSON, format.YAML),
 		verbose: OptVerbose.Get(o),
 		optOn:   OptUpdateCheck.Get(o),
