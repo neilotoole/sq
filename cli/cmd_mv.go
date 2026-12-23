@@ -86,6 +86,12 @@ func moveMode(_ *cobra.Command, args []string) (string, error) {
 		return "", diagnoseMoveArgs(old, dest)
 	}
 
+	if mode == moveSource && old == source.ActiveHandle {
+		// The source's name, and thus the resulting handle, isn't known
+		// without loading the configuration. RenameSource validates it.
+		return mode, nil
+	}
+
 	// Report the resulting handle for a source. For a group move, only
 	// the destination prefix is known without loading the configuration.
 	if dest != source.RootGroup && dest != "" {
@@ -180,8 +186,8 @@ func execMoveRenameGroup(cmd *cobra.Command, oldGroup, newGroup string) error {
 //	$ sq mv @prod/sakiladb /
 //	@sakiladb
 func execMoveHandleToGroup(cmd *cobra.Command, oldHandle, newGroup string) error {
-	return moveSrc(cmd, oldHandle, func(coll *source.Collection) (*source.Source, error) {
-		return coll.MoveHandleToGroup(oldHandle, newGroup)
+	return moveSrc(cmd, oldHandle, func(coll *source.Collection, handle string) (*source.Source, error) {
+		return coll.MoveHandleToGroup(handle, newGroup)
 	})
 }
 
@@ -190,15 +196,16 @@ func execMoveHandleToGroup(cmd *cobra.Command, oldHandle, newGroup string) error
 //	$ sq mv @sakila_db @sakiladb
 //	$ sq mv @sakiladb @sakila/db
 func execMoveRenameHandle(cmd *cobra.Command, oldHandle, newHandle string) error {
-	return moveSrc(cmd, oldHandle, func(coll *source.Collection) (*source.Source, error) {
-		return coll.RenameSource(oldHandle, newHandle)
+	return moveSrc(cmd, oldHandle, func(coll *source.Collection, handle string) (*source.Source, error) {
+		return coll.RenameSource(handle, newHandle)
 	})
 }
 
 // moveSrc calls move to change the handle of the source oldHandle, saves
-// config and prints the moved source.
+// config and prints the moved source. The handle passed to move is the
+// source's own handle, even if oldHandle is "@active".
 func moveSrc(cmd *cobra.Command, oldHandle string,
-	move func(coll *source.Collection) (*source.Source, error),
+	move func(coll *source.Collection, handle string) (*source.Source, error),
 ) error {
 	var oldSrc, newSrc *source.Source
 	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
@@ -209,7 +216,7 @@ func moveSrc(cmd *cobra.Command, oldHandle string,
 
 		// Make a clone, because the original may get modified.
 		oldSrc = src.Clone()
-		if newSrc, err = move(cfg.Collection); err != nil {
+		if newSrc, err = move(cfg.Collection, oldSrc.Handle); err != nil {
 			return err
 		}
 

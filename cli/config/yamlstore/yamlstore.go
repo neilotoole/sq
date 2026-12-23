@@ -169,9 +169,9 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 		return cfg, err
 	}
 
-	unlock, err := fs.acquireLock(ctx)
-	if err != nil {
-		return nil, errz.Wrapf(err, "config: %s: repair", fs.Path)
+	unlock, lockErr := fs.acquireLock(ctx)
+	if lockErr != nil {
+		return nil, errz.Combine(err, errz.Wrap(lockErr, "failed to repair config"))
 	}
 	defer unlock()
 
@@ -180,12 +180,15 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 		return cfg, err
 	}
 
-	return nil, errz.Combine(err, fs.Save(ctx, cfg))
+	if saveErr := fs.Save(ctx, cfg); saveErr != nil {
+		return nil, errz.Combine(err, errz.Wrap(saveErr, "failed to repair config"))
+	}
+	return nil, errz.Combine(err, errz.New("config has been repaired: please try again"))
 }
 
 // read reads config from disk, without saving anything. If repaired is true,
-// cfg has been repaired and should be saved, and err is non-nil and reports
-// the repair. Otherwise, cfg is nil if err is non-nil.
+// cfg has been repaired and should be saved, and err is non-nil and says
+// what was wrong. Otherwise, cfg is nil if err is non-nil.
 func (fs *Store) read(ctx context.Context) (cfg *config.Config, repaired bool, err error) {
 	data, err := os.ReadFile(fs.Path)
 	if err != nil {

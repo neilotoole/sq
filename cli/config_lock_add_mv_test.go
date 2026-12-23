@@ -55,6 +55,9 @@ func TestCmdMv_ConfigLock(t *testing.T) {
 	}{
 		{name: "rename_handle", from: "@dev/db", to: "@dev/db2", want: "@dev/db2"},
 		{name: "handle_to_group", from: "@dev/db", to: "staging", want: "@staging/db"},
+		{name: "rename_active", from: "@active", to: "@dev/db2", want: "@dev/db2"},
+		{name: "active_to_group", from: "@active", to: "staging", want: "@staging/db"},
+		{name: "active_to_root", from: "@active", to: "/", want: "@db"},
 		{name: "rename_group", from: "dev", to: "staging", want: "@staging/db"},
 	}
 
@@ -72,6 +75,7 @@ func TestCmdMv_ConfigLock(t *testing.T) {
 
 			coll := testrun.New(ctx, t, tr).Run.Config.Collection
 			require.True(t, coll.IsExistingSource(tc.want))
+			require.Equal(t, tc.want, coll.ActiveHandle(), "the moved source stays active")
 			require.True(t, coll.IsExistingSource(newSrc.Handle))
 		})
 	}
@@ -177,24 +181,53 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		require.NoFileExists(t, dbPath)
 	})
 
-	// Until config is saved, no source refers to the new keyring entry, so
-	// sq config keyring prune can delete it.
+	// Until config is saved, no source refers to the keyring entry, so sq
+	// config keyring prune can delete it.
 	t.Run("keyring_entry_pruned", func(t *testing.T) {
-		gokeyring.MockInit()
-		ctx := noLockWaitContext(t)
-		tr := testrun.New(ctx, t, nil)
-		stale := testrun.New(ctx, t, tr)
-		stale.Run.ConfigStore = &loadHookStore{Store: stale.Run.ConfigStore, hook: func() {
-			for _, id := range keyringEntries(t) {
-				require.NoError(t, keyring.NewStore().Delete(ctx, id))
-			}
-		}}
+		const dsn = "sqlite3://"
+		testCases := []struct {
+			name    string
+			loc     string
+			args    []string
+			wantErr bool
+		}{
+			{
+				name: "created_by_add", loc: "postgres://alice:pw@localhost/db",
+				args: []string{"--store", "keyring", "--skip-verify"}, wantErr: true,
+			},
+			{name: "created_by_user", loc: "${keyring:mine}", wantErr: true},
+			// With --skip-verify, the user's entry doesn't need to exist.
+			{
+				name: "created_by_user_skip_verify", loc: "${keyring:mine}",
+				args: []string{"--driver", "sqlite3", "--skip-verify"},
+			},
+		}
 
-		err := stale.Exec("add", "postgres://alice:pw@localhost/db", "--handle", "@x",
-			"--store", "keyring", "--skip-verify")
-		require.ErrorContains(t, err, "keyring entry was deleted")
-		require.False(t, testrun.New(ctx, t, tr).Run.Config.Collection.IsExistingSource("@x"),
-			"a source with a dangling placeholder must not be saved")
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				gokeyring.MockInit()
+				ctx := noLockWaitContext(t)
+				dbPath := filepath.Join(tu.TempDir(t), "a.db")
+				require.NoError(t, keyring.NewStore().Set(ctx, "mine", dsn+filepath.ToSlash(dbPath)))
+
+				tr := testrun.New(ctx, t, nil)
+				stale := testrun.New(ctx, t, tr)
+				stale.Run.ConfigStore = &loadHookStore{Store: stale.Run.ConfigStore, hook: func() {
+					for _, id := range keyringEntries(t) {
+						require.NoError(t, keyring.NewStore().Delete(ctx, id))
+					}
+				}}
+
+				err := stale.Exec(append([]string{"add", tc.loc, "--handle", "@x"}, tc.args...)...)
+				if tc.wantErr {
+					require.ErrorContains(t, err, "keyring entry was deleted")
+				} else {
+					require.NoError(t, err)
+				}
+				require.Equal(t, !tc.wantErr,
+					testrun.New(ctx, t, tr).Run.Config.Collection.IsExistingSource("@x"))
+			})
+		}
 	})
 }
 

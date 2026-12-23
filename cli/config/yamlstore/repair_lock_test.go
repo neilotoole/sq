@@ -106,6 +106,7 @@ func Test_Store_Load_RepairLockBusy(t *testing.T) {
 	defer cancel()
 	_, err = store.Load(ctx)
 	require.ErrorContains(t, err, "acquire config lock")
+	require.ErrorContains(t, err, "active source {@gone} does not exist in collection")
 	require.NotContains(t, err.Error(), "has been repaired")
 
 	got, err := os.ReadFile(cfgPath)

@@ -6,6 +6,7 @@ package keyring
 import (
 	"context"
 	"errors"
+	"slices"
 
 	gokeyring "github.com/zalando/go-keyring"
 
@@ -66,6 +67,23 @@ func (s *Store) List(_ context.Context) ([]string, error) {
 		return nil, errz.Err(err)
 	}
 	return users, nil
+}
+
+// Exists reports whether there's an entry at path. It looks for the entry in
+// List first, because that doesn't raise an auth prompt. List can miss an
+// entry, such as one that isn't in the default keychain on macOS, so an entry
+// that isn't listed is reported as missing only if Resolve can't find it
+// either.
+func (s *Store) Exists(ctx context.Context, path string) (bool, error) {
+	if paths, err := s.List(ctx); err == nil && slices.Contains(paths, path) {
+		return true, nil
+	}
+
+	_, err := s.Resolve(ctx, path)
+	if errors.Is(err, secret.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // Delete removes the keyring entry at path. Deleting a non-existent

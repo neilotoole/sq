@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -467,19 +466,13 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 // because another process may have taken the handle, or changed the active
 // group, since sq add started.
 //
-// Arg keyringID is the keyring entry that was created for src, or empty. The
-// entry is created before the lock is taken, and until config is saved it
-// looks like an orphan to "sq config keyring prune". So, saveAddedSource
-// returns an error if the entry is gone. Once the lock is held, prune can't
-// delete it, because prune takes the lock too.
+// Arg keyringID is the keyring entry that was created for src, or empty.
 func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID string) error {
 	return lockUpdateConfig(cmd, func(cfg *config.Config) error {
-		if keyringID != "" {
-			_, err := keyring.NewStore().Resolve(cmd.Context(), keyringID)
-			if errors.Is(err, secret.ErrNotFound) {
-				return errz.Errorf("keyring entry was deleted before the source was saved: %s", keyringID)
-			}
-			if err != nil {
+		// With --skip-verify, an entry that the user refers to doesn't need to
+		// exist, but one that sq add created always does.
+		if keyringID != "" || !cmdFlagIsSetTrue(cmd, flag.SkipVerify) {
+			if err := requireKeyringEntries(cmd.Context(), src.Location); err != nil {
 				return err
 			}
 		}
@@ -511,6 +504,32 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 		}
 		return nil
 	})
+}
+
+// requireKeyringEntries returns an error if loc refers to a keyring entry that
+// doesn't exist. Until a source that refers to an entry is saved, the entry
+// looks like an orphan to "sq config keyring prune", which could have deleted
+// it since sq add created or verified it. Call requireKeyringEntries with the
+// config lock held: prune takes the lock too, so it can't delete the entry
+// between the check and the save.
+func requireKeyringEntries(ctx context.Context, loc string) error {
+	refs, err := secret.ExtractRefs(loc)
+	if err != nil {
+		return err
+	}
+	for _, ref := range refs {
+		if ref.Scheme != "keyring" {
+			continue
+		}
+		ok, err := keyring.NewStore().Exists(ctx, ref.Path)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errz.Errorf("keyring entry was deleted before the source was saved: %s", ref.Path)
+		}
+	}
+	return nil
 }
 
 // handleForAdd honors --handle and warns when the URL needs a generic handle.
