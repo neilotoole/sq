@@ -91,8 +91,8 @@ func TestCmdMv_ConfigLock(t *testing.T) {
 }
 
 // TestCmdAdd_ConfigLock verifies that sq add takes the config lock only to
-// change config, and not while it resolves secrets, pings the source or
-// writes output. See #2206.
+// change config and to ping a DuckDB source, and not while it resolves
+// secrets, pings any other source or writes output. See #2206.
 func TestCmdAdd_ConfigLock(t *testing.T) {
 	csvPath := filepath.Join(tu.TempDir(t), "actor.csv")
 	require.NoError(t, os.WriteFile(csvPath, []byte("id,name\n1,alice\n"), 0o600))
