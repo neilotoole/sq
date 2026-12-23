@@ -1269,6 +1269,7 @@ func TestCmdAdd_SQLiteMissingFile(t *testing.T) {
 		{"?mode=rwc", false},
 		{"?mode=rw", true},
 		{"?mode=ro", true},
+		{"?immutable=1", true},
 	} {
 		t.Run(tc.query, func(t *testing.T) {
 			path := filepath.Join(tu.TempDir(t), "new.db")

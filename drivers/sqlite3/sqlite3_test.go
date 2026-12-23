@@ -814,6 +814,35 @@ func TestOpen_CacheParam(t *testing.T) {
 	}
 }
 
+// Connections that share a cache also share its access mode. A read-only
+// source must not share one with a writable source for the same file, or
+// whichever is opened first decides whether both can write (gh2209).
+func TestOpen_CacheSharedReadOnly(t *testing.T) {
+	for _, param := range []string{"mode=ro", "immutable=1"} {
+		for _, roFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/ro_first_%v", param, roFirst), func(t *testing.T) {
+				th := testh.New(t)
+				rwLoc := testSQLiteLocation(newTestDBFile(t), false) + "?cache=shared"
+				roLoc := rwLoc + "&" + param
+
+				var rw, ro *sql.DB
+				if roFirst {
+					ro = openTestDB(t, th, roLoc, driver.ModeReadWrite)
+					rw = openTestDB(t, th, rwLoc, driver.ModeReadWrite)
+				} else {
+					rw = openTestDB(t, th, rwLoc, driver.ModeReadWrite)
+					ro = openTestDB(t, th, roLoc, driver.ModeReadWrite)
+				}
+
+				_, err := ro.ExecContext(th.Context, "INSERT INTO t VALUES (2)")
+				require.ErrorContains(t, err, "attempt to write a readonly database")
+				_, err = rw.ExecContext(th.Context, "INSERT INTO t VALUES (3)")
+				require.NoError(t, err)
+			})
+		}
+	}
+}
+
 // A read-write open creates a missing file only if the location's mode
 // allows it (gh2209).
 func TestReadWriteOpen_MissingFile(t *testing.T) {
@@ -825,6 +854,9 @@ func TestReadWriteOpen_MissingFile(t *testing.T) {
 		{"?mode=rwc", true},
 		{"?mode=rw", false},
 		{"?mode=ro", false},
+		{"?immutable=0", true},
+		{"?immutable=1", false},
+		{"?mode=rwc&immutable=yes", false},
 	} {
 		for opName, op := range sqliteOpenOps {
 			t.Run(tc.query+"/"+opName, func(t *testing.T) {

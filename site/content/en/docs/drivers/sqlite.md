@@ -49,13 +49,13 @@ $ sq add 'sqlite3://sakila.db?mode=ro'
 $ sq add 'sqlite3://cookies.sqlite?immutable=1' --handle @cookies
 ```
 
-With `mode=ro` or `mode=rw`, the file must already exist. Without `mode`, or with `mode=rwc`,
-`sq add` creates a missing file.
+With `mode=ro`, `mode=rw` or `immutable=1`, the file must already exist. Otherwise, `sq add` creates
+a missing file.
 
 With `cache=shared`, connections in the same `sq` process share a
 [cache](https://www.sqlite.org/sharedcache.html) and lock each other's tables. A command that reads
 from a source and inserts into the same table, or into a new table in that source, can fail with
-`database table is locked`.
+`database table is locked`. A `mode=ro` or `immutable=1` source always uses a private cache.
 
 {{< alert icon="👉" >}}
 SQLite doesn't check an `immutable` file for changes. If another process writes to the file

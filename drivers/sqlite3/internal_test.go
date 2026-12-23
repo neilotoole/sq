@@ -160,7 +160,7 @@ func TestConnDSN_ReadWrite(t *testing.T) {
 		{"new #1.db", "file:new%20%231.db"},
 		{"new.db?_loc=UTC", "file:new.db?_loc=UTC"},
 		{"new.db?mode=rwc", "file:new.db?mode=rwc"},
-		{"new.db?immutable=1&cache=true", "file:new.db?immutable=1&cache=shared"},
+		{"new.db?immutable=0&cache=true", "file:new.db?immutable=0&cache=shared"},
 		{"file:new.db", "file:new.db"},
 		{":memory:", ":memory:"},
 	} {
@@ -186,6 +186,9 @@ func TestConnDSN_LegacyCache(t *testing.T) {
 		{"test.db?cache=true", "file:test.db?cache=shared&mode=rw"},
 		{"file:test.db?mode=ro&cache=false", "file:test.db?mode=ro&cache=private"},
 		{"test.db?cache=FAST", "file:test.db?mode=rw"},
+		{"test.db?cache=shared&mode=ro", "file:test.db?cache=private&mode=ro"},
+		{"test.db?cache=true&mode=ro", "file:test.db?cache=private&mode=ro"},
+		{"test.db?cache=shared&immutable=YES", "file:test.db?cache=private&immutable=YES&mode=rw"},
 		{"test.db?tag=%2f&cache=FAST&tag=cache=true#frag", "file:test.db?tag=%2f&tag=cache=true&mode=rw#frag"},
 		{"file:mem?%63ache=%74rue&mode=memory", "file:mem?%63ache=shared&mode=memory"},
 	} {

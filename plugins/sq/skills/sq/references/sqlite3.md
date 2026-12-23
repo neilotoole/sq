@@ -28,7 +28,7 @@ sq add 'sqlite3://sakila.db?mode=ro'
 sq add 'sqlite3://cookies.sqlite?immutable=1' --handle @cookies
 ```
 
-With `mode=ro` or `mode=rw`, the file must already exist.
+With `mode=ro`, `mode=rw` or `immutable=1`, the file must already exist.
 
 ## Create a new empty database
 
