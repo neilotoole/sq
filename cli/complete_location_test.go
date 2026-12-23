@@ -883,9 +883,8 @@ func TestCompleteAddLocation_SQLite3(t *testing.T) {
 		{
 			args: []string{"sqlite3://my.db?_locking_mode=NORMAL&cache="},
 			want: []string{
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=true",
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=false",
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=FAST",
+				"sqlite3://my.db?_locking_mode=NORMAL&cache=shared",
+				"sqlite3://my.db?_locking_mode=NORMAL&cache=private",
 			},
 			wantResult: stdDirective,
 		},
