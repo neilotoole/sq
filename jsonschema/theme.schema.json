@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/theme.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/theme.schema.json",
   "title": "sq jsonschema theme",
   "description": "A YAML color theme for sq. Use the element names under styles to customize terminal output.",
   "examples": [

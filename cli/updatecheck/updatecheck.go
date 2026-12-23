@@ -22,8 +22,38 @@ import (
 )
 
 const (
-	cacheFileName   = "update-check.json"
-	defaultCacheTTL = 24 * time.Hour
+	cacheFileName = "update-check.json"
+
+	// CheckInterval is the minimum time between automatic lookups.
+	CheckInterval = 24 * time.Hour
+
+	// maxCacheAge is the age beyond which a cached result isn't reported.
+	maxCacheAge = 7 * 24 * time.Hour
+
+	// VersionTimeout bounds the lookup that "sq version" makes when the
+	// cache is stale. It's short so that "sq version" returns quickly even
+	// with slow or no connectivity. See also:
+	// https://github.com/neilotoole/sq/issues/531
+	VersionTimeout = 500 * time.Millisecond
+
+	// ExplicitTimeout bounds the lookup made by "sq version --check".
+	ExplicitTimeout = 3 * time.Second
+)
+
+// Mode controls whether a lookup may use the network.
+type Mode int
+
+const (
+	// ModeCacheOnly never uses the network. It returns a cached result
+	// younger than maxCacheAge, or the empty string.
+	ModeCacheOnly Mode = iota
+
+	// ModeCacheOrFetch returns a cached result younger than CheckInterval
+	// without a request. Otherwise it fetches.
+	ModeCacheOrFetch
+
+	// ModeFetch always fetches.
+	ModeFetch
 )
 
 // cacheEntry holds a cached latest-version lookup.
@@ -32,17 +62,77 @@ type cacheEntry struct {
 	LatestVersion string    `json:"latest_version"`
 }
 
-// FetchLatestWithWait fetches the latest sq version from the brew formula,
-// waiting up to timeout. A successful fetch is cached in cacheDir. If the
-// fetch fails or doesn't complete within timeout, the cached version is
-// returned if it is less than 24h old; otherwise the empty string is returned.
-// If cacheDir is empty, caching is disabled.
-func FetchLatestWithWait(ctx context.Context, cacheDir string, timeout time.Duration) string {
-	return fetchLatestWithWait(ctx, cacheDir, timeout, fetchBrewVersion)
+// Checker looks up the latest sq release. A nil Checker reports no release,
+// and makes no request.
+type Checker struct {
+	// Fetch returns the latest release version, with or without a "v"
+	// prefix. If nil, the homebrew-core formula is fetched.
+	Fetch func(ctx context.Context) (string, error)
+
+	// Now returns the current time. If nil, time.Now is used.
+	Now func() time.Time
+
+	// CacheDir is the dir that holds the cache file. If empty, nothing is
+	// cached.
+	CacheDir string
 }
 
-func fetchLatestWithWait(
-	ctx context.Context, cacheDir string, timeout time.Duration, fetch func(context.Context) (string, error),
+// Latest returns the latest known sq release, as "vX.Y.Z", or the empty
+// string if it isn't known. Arg mode determines whether Latest may make a
+// request; a request waits up to timeout. When a request fails or times out,
+// Latest falls back to a cached result younger than maxCacheAge. A
+// successful request is cached.
+func (c *Checker) Latest(ctx context.Context, mode Mode, timeout time.Duration) string {
+	if c == nil {
+		return ""
+	}
+
+	log := lg.FromContext(ctx)
+	switch mode {
+	case ModeCacheOnly:
+		latest, _ := c.readCache(maxCacheAge)
+		return latest
+	case ModeCacheOrFetch:
+		if latest, ok := c.readCache(CheckInterval); ok {
+			log.Debug("Update check: using cached latest version", lga.Val, latest)
+			return latest
+		}
+	case ModeFetch:
+	default:
+		return ""
+	}
+
+	fetch := c.Fetch
+	if fetch == nil {
+		fetch = fetchBrewVersion
+	}
+	return c.fetchWithWait(ctx, timeout, fetch)
+}
+
+func (c *Checker) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// readCache returns the cached latest version if the cache entry is younger
+// than maxAge. An entry with a CheckedAt in the future (e.g. written before
+// the clock was set back) is treated as stale, so that it can't stay fresh
+// indefinitely.
+func (c *Checker) readCache(maxAge time.Duration) (string, bool) {
+	entry, ok := readCache(c.CacheDir)
+	if !ok || entry.LatestVersion == "" {
+		return "", false
+	}
+	if age := c.now().Sub(entry.CheckedAt); age < 0 || age >= maxAge {
+		return "", false
+	}
+	return entry.LatestVersion, true
+}
+
+func (c *Checker) fetchWithWait(
+	ctx context.Context, timeout time.Duration, fetch func(context.Context) (string, error),
 ) string {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -62,7 +152,7 @@ func fetchLatestWithWait(
 
 	select {
 	case <-ctx.Done():
-		latest, ok := readFreshCache(cacheDir)
+		latest, ok := c.readCache(maxCacheAge)
 		log.Debug("Update check did not complete in time",
 			lga.Timeout, timeout, "cache_hit", ok, lga.Val, latest)
 		return latest
@@ -73,14 +163,12 @@ func fetchLatestWithWait(
 		}
 		if err != nil {
 			lg.WarnIfError(log, "Get brew version", err)
-			if cached, ok := readFreshCache(cacheDir); ok {
-				return cached
-			}
-			return ""
+			cached, _ := c.readCache(maxCacheAge)
+			return cached
 		}
-		if latest != "" && cacheDir != "" {
+		if latest != "" && c.CacheDir != "" {
 			lg.WarnIfError(log, "Write update check cache",
-				writeCache(cacheDir, cacheEntry{LatestVersion: latest, CheckedAt: time.Now().UTC()}))
+				writeCache(c.CacheDir, cacheEntry{LatestVersion: latest, CheckedAt: c.now().UTC()}))
 		}
 		return latest
 	}
@@ -119,21 +207,6 @@ func readCache(cacheDir string) (cacheEntry, bool) {
 		return cacheEntry{}, false
 	}
 	return c, true
-}
-
-// readFreshCache returns the cached latest version if the cache entry is
-// less than defaultCacheTTL old. An entry with a CheckedAt in the future
-// (e.g. written before the clock was set back) is treated as stale, so
-// that it can't stay fresh indefinitely.
-func readFreshCache(cacheDir string) (string, bool) {
-	c, ok := readCache(cacheDir)
-	if !ok || c.LatestVersion == "" {
-		return "", false
-	}
-	if age := time.Since(c.CheckedAt); age < 0 || age >= defaultCacheTTL {
-		return "", false
-	}
-	return c.LatestVersion, true
 }
 
 func writeCache(cacheDir string, c cacheEntry) error {

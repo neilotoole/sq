@@ -274,6 +274,7 @@ func RegisterDefaultOpts(reg *options.Registry) {
 		OptShellCompletionTimeout,
 		OptShellCompletionLog,
 		OptShellCompletionGroupFilter,
+		OptUpdateCheck,
 		config.OptConfigLockTimeout,
 		OptLogEnabled,
 		OptLogFile,

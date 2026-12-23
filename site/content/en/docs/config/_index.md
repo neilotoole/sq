@@ -330,6 +330,12 @@ set it in base config, and set a different value for `@sakila`.
 
 {{< readfile file="../cmd/options/shell-completion.log.help.txt" code="true" lang="text" >}}
 
+### `update.check`
+
+{{< readfile file="../cmd/options/update.check.help.txt" code="true" lang="text" >}}
+
+See [`sq version`](/docs/cmd/version#update-check) for when `sq` checks for a new release.
+
 ### `config.lock.timeout`
 
 {{< readfile file="../cmd/options/config.lock.timeout.help.txt" code="true" lang="text" >}}

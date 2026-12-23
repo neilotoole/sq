@@ -159,6 +159,9 @@ const (
 	Version      = "version"
 	VersionUsage = "Print version info"
 
+	VersionCheck      = "check"
+	VersionCheckUsage = "Look up the latest sq release now"
+
 	XLSX      = "xlsx"
 	XLSXShort = "x"
 	XLSXUsage = "Output Excel XLSX"

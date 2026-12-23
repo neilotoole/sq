@@ -3,14 +3,18 @@ package cli_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"runtime"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ecnepsnai/osquery"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/cli/updatecheck"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 )
 
@@ -100,4 +104,123 @@ func TestCmdVersion(t *testing.T) {
 	if bi.Timestamp.IsZero() {
 		require.NotContains(t, text, "timestamp")
 	}
+}
+
+// setupVersionUpdateCheck makes the update check behave as in a release
+// build with no CI envars set, and sets whether stdout is a terminal. It
+// changes package-level state and envars, so callers can't run in parallel.
+func setupVersionUpdateCheck(t *testing.T, version string, terminal bool) {
+	t.Helper()
+
+	oldVersion := buildinfo.Version
+	buildinfo.Version = version
+	t.Cleanup(func() { buildinfo.Version = oldVersion })
+
+	t.Cleanup(cli.SetVersionIsTerminalForTest(func(io.Writer) bool { return terminal }))
+
+	for _, name := range updatecheck.CIEnvars() {
+		t.Setenv(name, "")
+	}
+	t.Setenv(updatecheck.EnvarNoUpdateCheck, "")
+}
+
+// fakeFetch returns a fetch func that returns version, and a func that
+// reports how many times it was called.
+func fakeFetch(version string) (fetch func(context.Context) (string, error), calls func() int) {
+	var n atomic.Int32
+	fetch = func(context.Context) (string, error) {
+		n.Add(1)
+		return version, nil
+	}
+	return fetch, func() int { return int(n.Load()) }
+}
+
+func TestCmdVersion_updateCheck_terminal(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.50.0", true)
+	ctx := context.Background()
+
+	tr := testrun.New(ctx, t, nil)
+	fetch, calls := fakeFetch("0.60.0")
+	tr.Run.UpdateChecker.Fetch = fetch
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Equal(t, 1, calls())
+	require.Contains(t, tr.OutString(), "sq v0.50.0")
+	require.Contains(t, tr.OutString(), "Update available: v0.60.0")
+
+	// The second run uses the cache from the first, so it makes no request.
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Contains(t, tr.OutString(), "Update available: v0.60.0")
+
+	// JSON never makes a request, but reports the cached result.
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("version", "--json"))
+	require.Equal(t, "v0.60.0", tr.JQ(".latest_version"))
+}
+
+func TestCmdVersion_updateCheck_piped(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.50.0", false)
+	ctx := context.Background()
+
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Equal(t, "sq v0.50.0\n", tr.Out.String())
+
+	tr = testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("version", "--json"))
+	require.Equal(t, "", tr.JQ(".latest_version"))
+}
+
+func TestCmdVersion_updateCheck_ci(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.50.0", true)
+	t.Setenv("CI", "true")
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("version", "--text"))
+	require.Equal(t, "sq v0.50.0\n", tr.Out.String())
+}
+
+func TestCmdVersion_updateCheck_off(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("envar", func(t *testing.T) {
+		setupVersionUpdateCheck(t, "v0.50.0", true)
+		t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+
+		tr := testrun.New(ctx, t, nil)
+		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+		require.Contains(t, tr.OutString(), "Latest version:        (update check off: SQ_NO_UPDATE_CHECK)")
+	})
+
+	t.Run("option", func(t *testing.T) {
+		setupVersionUpdateCheck(t, "v0.50.0", true)
+
+		tr := testrun.New(ctx, t, nil)
+		require.NoError(t, tr.Exec("config", "set", cli.OptUpdateCheck.Key(), "false"))
+
+		tr = testrun.New(ctx, t, tr)
+		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+		require.Contains(t, tr.OutString(), "Latest version:        (update check off: update.check is false)")
+	})
+
+	t.Run("dev_build", func(t *testing.T) {
+		setupVersionUpdateCheck(t, "v0.58.2-7-gabc1234", true)
+
+		tr := testrun.New(ctx, t, nil)
+		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+		require.Contains(t, tr.OutString(), "Latest version:        (update check off: development build)")
+	})
+}
+
+func TestCmdVersion_check(t *testing.T) {
+	// --check looks up the latest release even when piped and turned off.
+	setupVersionUpdateCheck(t, "v0.50.0", false)
+	t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+
+	tr := testrun.New(context.Background(), t, nil)
+	fetch, calls := fakeFetch("0.60.0")
+	tr.Run.UpdateChecker.Fetch = fetch
+	require.NoError(t, tr.Exec("version", "--check", "--json"))
+	require.Equal(t, 1, calls())
+	require.Equal(t, "v0.60.0", tr.JQ(".latest_version"))
 }

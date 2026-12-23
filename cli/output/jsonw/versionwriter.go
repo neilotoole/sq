@@ -41,11 +41,11 @@ type VersionInfo struct {
 }
 
 // Version implements output.VersionWriter.
-func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi hostinfo.Info) error {
+func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi hostinfo.Info) error {
 	cbi := VersionInfo{
 		Version:       bi.Version,
 		Commit:        bi.Commit,
-		LatestVersion: latestVersion,
+		LatestVersion: ui.Latest,
 		JSONSchema:    bi.JSONSchema,
 		Host:          hi,
 	}

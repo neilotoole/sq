@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/cmd/inspect/inspect--schemata.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--schemata.schema.json",
   "title": "sq inspect @src --schemata --json",
   "description": "Schemas in the active catalog.",
   "examples": [
