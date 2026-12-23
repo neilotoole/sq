@@ -2,16 +2,16 @@ package updatecheck
 
 import (
 	"slices"
+	"strconv"
 
 	"golang.org/x/mod/semver"
+
+	"github.com/neilotoole/sq/cli/buildinfo"
 )
 
 // EnvarNoUpdateCheck turns off automatic update checks when set to any
 // non-empty value. An explicit check, "sq version --check", still runs.
 const EnvarNoUpdateCheck = "SQ_NO_UPDATE_CHECK"
-
-// devVersion is the version of a build made without release ldflags.
-const devVersion = "v0.0.0-dev"
 
 // IsDevVersion reports whether version is not a release version: empty,
 // v0.0.0-dev, or a version with a prerelease or build suffix, such as the
@@ -20,12 +20,40 @@ const devVersion = "v0.0.0-dev"
 // wrongly report an update.
 func IsDevVersion(version string) bool {
 	switch {
-	case version == "", version == devVersion, !semver.IsValid(version):
+	case version == "", version == buildinfo.DefaultVersion, !semver.IsValid(version):
 		return true
 	case semver.Prerelease(version) != "", semver.Build(version) != "":
 		return true
 	default:
 		return false
+	}
+}
+
+// BuildAllows reports whether this build of sq checks for updates
+// automatically. Arg setting is buildinfo.UpdateCheck, version is the build
+// version, and ch is the install channel. If not allowed, reason says why.
+//
+// Packagers decide by setting buildinfo.UpdateCheck. A build that doesn't set
+// it checks only when installed by Homebrew, which builds sq from source
+// without the sq release ldflags. Nix and container installs never check.
+func BuildAllows(setting, version string, ch Channel) (allowed bool, reason string) {
+	switch {
+	case IsDevVersion(version):
+		return false, "development build"
+	case setting == buildinfo.UpdateCheckDisabled:
+		return false, "turned off in this build"
+	case ch == ChannelNix:
+		return false, "Nix install"
+	case ch == ChannelContainer:
+		return false, "container"
+	case setting == buildinfo.UpdateCheckEnabled:
+		return true, ""
+	case setting == "" && ch == ChannelHomebrew:
+		return true, ""
+	case setting == "":
+		return false, "not turned on in this build"
+	default:
+		return false, "unrecognized build setting " + strconv.Quote(setting)
 	}
 }
 

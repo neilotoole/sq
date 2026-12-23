@@ -101,6 +101,20 @@ Don't use `go install github.com/neilotoole/sq@latest`. It leaves out the SQLite
 enable FTS5 and math functions such as `sqrt`, and the resulting binary reports its version as
 `v0.0.0-dev`.
 
+### Packaging `sq` {#packaging}
+
+A build from source doesn't check for new releases automatically, so a distribution package
+doesn't need a patch to stop `sq` from contacting the network. To turn on the
+[update check](/docs/cmd/version#update-check), as the `sq` release builds do, add this ldflag:
+
+```shell
+-X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
+```
+
+Homebrew builds check unless the ldflag sets `UpdateCheck=disabled`, because `sq` detects them at
+runtime. Nix and container installs never check automatically. Whatever the build, the user can
+run `sq version --check`.
+
 ## Install script
 
 `install.sh` detects your OS and installs `sq` with its package manager:

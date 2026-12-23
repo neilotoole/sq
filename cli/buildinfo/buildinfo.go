@@ -32,6 +32,27 @@ var (
 
 	// Timestamp is the timestamp of when the cli was built.
 	Timestamp string
+
+	// UpdateCheck turns automatic update checks on or off for this build.
+	// Set it via ldflags to UpdateCheckEnabled or UpdateCheckDisabled:
+	//
+	//	-X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
+	//
+	// The sq release builds set it to UpdateCheckEnabled. A build that
+	// leaves it empty doesn't check automatically, unless sq detects at
+	// runtime that it was installed by Homebrew. The user can still turn
+	// checks off, and "sq version --check" works in every build.
+	UpdateCheck string
+)
+
+const (
+	// UpdateCheckEnabled is the UpdateCheck value that turns automatic
+	// update checks on.
+	UpdateCheckEnabled = "enabled"
+
+	// UpdateCheckDisabled is the UpdateCheck value that turns automatic
+	// update checks off.
+	UpdateCheckDisabled = "disabled"
 )
 
 // JSONSchema identifies the schema collection shipped with this build.

@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/updatecheck"
 )
 
@@ -34,6 +35,71 @@ func TestIsDevVersion(t *testing.T) {
 		t.Run(tc.version, func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tc.want, updatecheck.IsDevVersion(tc.version))
+		})
+	}
+}
+
+func TestBuildAllows(t *testing.T) {
+	t.Parallel()
+
+	const (
+		release  = "v0.58.2"
+		enabled  = buildinfo.UpdateCheckEnabled
+		disabled = buildinfo.UpdateCheckDisabled
+	)
+
+	testCases := []struct {
+		name       string
+		setting    string
+		version    string
+		ch         updatecheck.Channel
+		wantOK     bool
+		wantReason string
+	}{
+		{name: "enabled", setting: enabled, version: release, ch: updatecheck.ChannelUnknown, wantOK: true},
+		{name: "enabled_apt", setting: enabled, version: release, ch: updatecheck.ChannelApt, wantOK: true},
+		{name: "enabled_homebrew", setting: enabled, version: release, ch: updatecheck.ChannelHomebrew, wantOK: true},
+		{name: "unset_homebrew", setting: "", version: release, ch: updatecheck.ChannelHomebrew, wantOK: true},
+		{
+			name: "unset_apt", setting: "", version: release, ch: updatecheck.ChannelApt,
+			wantReason: "not turned on in this build",
+		},
+		{
+			name: "unset_unknown", setting: "", version: release, ch: updatecheck.ChannelUnknown,
+			wantReason: "not turned on in this build",
+		},
+		{
+			name: "disabled_homebrew", setting: disabled, version: release, ch: updatecheck.ChannelHomebrew,
+			wantReason: "turned off in this build",
+		},
+		{
+			name: "dev_enabled", setting: enabled, version: "v0.58.2-3-gabc1234", ch: updatecheck.ChannelUnknown,
+			wantReason: "development build",
+		},
+		{
+			name: "dev_before_disabled", setting: disabled, version: "", ch: updatecheck.ChannelUnknown,
+			wantReason: "development build",
+		},
+		{
+			name: "nix_enabled", setting: enabled, version: release, ch: updatecheck.ChannelNix,
+			wantReason: "Nix install",
+		},
+		{
+			name: "container_enabled", setting: enabled, version: release, ch: updatecheck.ChannelContainer,
+			wantReason: "container",
+		},
+		{
+			name: "unrecognized", setting: "yes", version: release, ch: updatecheck.ChannelHomebrew,
+			wantReason: `unrecognized build setting "yes"`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ok, reason := updatecheck.BuildAllows(tc.setting, tc.version, tc.ch)
+			require.Equal(t, tc.wantOK, ok)
+			require.Equal(t, tc.wantReason, reason)
 		})
 	}
 }

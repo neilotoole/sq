@@ -48,7 +48,9 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
   Version:               v0.57.0
   Commit:                #4e176716
   Timestamp:             2023-06-21T11:39:39Z
-  Latest version:        v0.58.0
+  Latest version:        v0.58.0 available
+  Upgrade:               brew upgrade sq
+  Update check:          on
   JSON Schema revision:  rev1
   JSON Schema catalog:   https://sq.io/jsonschema/rev1/schemacatalog.json
   Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
@@ -113,6 +115,11 @@ Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
 // versionIsTerminal is a seam for testing.
 var versionIsTerminal = termz.IsTerminal
 
+// versionChannel returns the way sq was installed. It's a seam for testing.
+var versionChannel = func() updatecheck.Channel {
+	return updatecheck.DetectChannel(updatecheck.HostProbe())
+}
+
 func execVersion(cmd *cobra.Command, _ []string) error {
 	ru := run.FromContext(cmd.Context())
 	bi := buildinfo.Get()
@@ -149,31 +156,36 @@ type versionLookup struct {
 // request only when a person is likely to read the result. A version piped
 // to a script, as in "sq version | awk '{print $2}'", stays "sq vX.Y.Z".
 func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup) output.UpdateInfo {
-	if in.check {
-		return output.UpdateInfo{
-			Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeFetch, updatecheck.ExplicitTimeout),
-		}
-	}
-
-	if updatecheck.IsDevVersion(version) {
-		return output.UpdateInfo{Off: "development build"}
-	}
-
-	if ok, reason := updatecheck.UserAllows(os.Getenv, in.optOn); !ok {
-		return output.UpdateInfo{Off: reason}
+	ch := versionChannel()
+	ui := output.UpdateInfo{
+		Off:  versionOffReason(version, ch, in.optOn),
+		Hint: updatecheck.UpgradeHint(ch),
 	}
 
 	interactive := versionIsTerminal(ru.Stdout) && !updatecheck.IsCI(os.Getenv)
 	switch {
+	case in.check:
+		ui.Latest = ru.UpdateChecker.Latest(ctx, updatecheck.ModeFetch, updatecheck.ExplicitTimeout)
+	case ui.Off != "":
 	case in.text && interactive:
-		return output.UpdateInfo{
-			Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOrFetch, updatecheck.VersionTimeout),
-		}
+		ui.Latest = ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOrFetch, updatecheck.VersionTimeout)
 	case in.text && !in.verbose:
-		return output.UpdateInfo{}
 	default:
-		return output.UpdateInfo{Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOnly, 0)}
+		ui.Latest = ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOnly, 0)
 	}
+	return ui
+}
+
+// versionOffReason returns why automatic update checks are off, or empty if
+// they're on. The build decides first, then the user.
+func versionOffReason(version string, ch updatecheck.Channel, optOn bool) string {
+	if ok, reason := updatecheck.BuildAllows(buildinfo.UpdateCheck, version, ch); !ok {
+		return reason
+	}
+	if ok, reason := updatecheck.UserAllows(os.Getenv, optOn); !ok {
+		return reason
+	}
+	return ""
 }
 
 func isFormat(fm format.Format, fms ...format.Format) bool {

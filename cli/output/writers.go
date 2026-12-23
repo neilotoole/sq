@@ -159,12 +159,15 @@ type UpdateInfo struct {
 	// Off is the reason automatic update checks are off, or empty if
 	// they're on.
 	Off string
+
+	// Hint is how to upgrade sq for the way it was installed, or empty.
+	Hint string
 }
 
 // VersionWriter prints the CLI version.
 type VersionWriter interface {
 	// Version prints version info. Arg ui reports the latest known
-	// release, which may be empty.
+	// release, which may be empty, and how to upgrade.
 	Version(bi buildinfo.Info, ui UpdateInfo, si hostinfo.Info) error
 }
 
