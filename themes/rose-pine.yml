@@ -95,7 +95,7 @@ light:
     error-hilite: { fg: "#faf4ed", bg: "#b4637a", attrs: [bold] }
     warning: { fg: "#ea9d34" }
     success: { fg: "#56949f", attrs: [bold] }
-    update-available: { fg: "#575279", bg: "#ea9d34", attrs: [bold] } # Base on gold is too faint.
+    update-available: { fg: "#464261", bg: "#ea9d34", attrs: [bold] } # Base on gold is too faint.
 
     # Code: SQL (--render-sql), SLQ (parse errors), mermaid
     syntax.keyword: { fg: "#286983", attrs: [bold] }
@@ -113,7 +113,7 @@ light:
 
     # Diff
     diff.command: { fg: "#d7827e", attrs: [bold] }
-    diff.header: { fg: "#575279", attrs: [bold] }
+    diff.header: { fg: "#464261", attrs: [bold] }
     diff.hunk: { fg: "#907aa9" }
     diff.hunk-comment: { fg: "#797593" }
     diff.insertion: { fg: "#286983" }
