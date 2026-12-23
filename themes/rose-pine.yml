@@ -1,0 +1,126 @@
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
+# Rosé Pine colors, from rose-pine/palette. MIT License. Dark uses the Moon accents on the main
+# base. Elements mapped as in drluckyspin/rose-pine-glamour's Moon Dark and Dawn styles.
+title: Rosé Pine
+description: "Soft pine, rose and gold. Rosé Pine Moon on the main base, and Dawn."
+url: https://rosepinetheme.com/palette/
+
+dark:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#eb6f92", attrs: [bold] }
+    key: { fg: "#c4a7e7" }
+    string: { fg: "#f6c177" }
+    number: { fg: "#9ccfd8" }
+    bool: { fg: "#ea9a97" }
+    "null": { fg: "#6e6a86", attrs: [italic] }
+    datetime: { fg: "#3e8fb0" }
+    duration: { fg: "#3e8fb0" }
+    bytes: { fg: "#908caa" }
+    punc: { fg: "#908caa" }
+
+    # Sources and objects
+    handle: { fg: "#c4a7e7" }
+    active: { fg: "#9ccfd8", attrs: [bold] }
+    location: { fg: "#3e8fb0" }
+    name: { fg: "#ea9a97" }
+    tag: { fg: "#f6c177" }
+
+    # Secondary text
+    muted: { fg: "#908caa" }
+    hint: { fg: "#908caa", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#eb6f92", attrs: [bold] }
+    error-hilite: { fg: "#191724", bg: "#eb6f92", attrs: [bold] }
+    warning: { fg: "#f6c177" }
+    success: { fg: "#9ccfd8", attrs: [bold] }
+    update-available: { fg: "#191724", bg: "#f6c177", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#3e8fb0", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#6e6a86", attrs: [italic] }
+    syntax.type: { fg: "#9ccfd8" }
+
+    # Format-specific
+    xml.key: { fg: "#c4a7e7" }
+    xml.attr: { fg: "#9ccfd8" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#f6c177" }
+    stack.error-type: { fg: "#908caa" }
+
+    # Diff
+    diff.command: { fg: "#ea9a97", attrs: [bold] }
+    diff.header: { fg: "#e0def4", attrs: [bold] }
+    diff.hunk: { fg: "#c4a7e7" }
+    diff.hunk-comment: { fg: "#908caa" }
+    diff.insertion: { fg: "#3e8fb0" }
+    diff.deletion: { fg: "#eb6f92" }
+
+    # Progress bars
+    progress.bar: { fg: "#3e8fb0" }
+    progress.percent: { fg: "#9ccfd8" }
+    progress.timer: { fg: "#908caa" }
+    progress.waiting: { fg: "#f6c177" }
+
+light:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#b4637a", attrs: [bold] }
+    key: { fg: "#907aa9" }
+    string: { fg: "#ea9d34" }
+    number: { fg: "#56949f" }
+    bool: { fg: "#d7827e" }
+    "null": { fg: "#9893a5", attrs: [italic] }
+    datetime: { fg: "#286983" }
+    duration: { fg: "#286983" }
+    bytes: { fg: "#797593" }
+    punc: { fg: "#797593" }
+
+    # Sources and objects
+    handle: { fg: "#907aa9" }
+    active: { fg: "#56949f", attrs: [bold] }
+    location: { fg: "#286983" }
+    name: { fg: "#d7827e" }
+    tag: { fg: "#ea9d34" }
+
+    # Secondary text
+    muted: { fg: "#797593" }
+    hint: { fg: "#797593", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#b4637a", attrs: [bold] }
+    error-hilite: { fg: "#faf4ed", bg: "#b4637a", attrs: [bold] }
+    warning: { fg: "#ea9d34" }
+    success: { fg: "#56949f", attrs: [bold] }
+    update-available: { fg: "#575279", bg: "#ea9d34", attrs: [bold] } # Base on gold is too faint.
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#286983", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#9893a5", attrs: [italic] }
+    syntax.type: { fg: "#56949f" }
+
+    # Format-specific
+    xml.key: { fg: "#907aa9" }
+    xml.attr: { fg: "#56949f" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#ea9d34" }
+    stack.error-type: { fg: "#797593" }
+
+    # Diff
+    diff.command: { fg: "#d7827e", attrs: [bold] }
+    diff.header: { fg: "#575279", attrs: [bold] }
+    diff.hunk: { fg: "#907aa9" }
+    diff.hunk-comment: { fg: "#797593" }
+    diff.insertion: { fg: "#286983" }
+    diff.deletion: { fg: "#b4637a" }
+
+    # Progress bars
+    progress.bar: { fg: "#286983" }
+    progress.percent: { fg: "#56949f" }
+    progress.timer: { fg: "#797593" }
+    progress.waiting: { fg: "#ea9d34" }

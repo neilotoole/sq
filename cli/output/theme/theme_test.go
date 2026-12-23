@@ -599,17 +599,16 @@ func TestBuiltins_list(t *testing.T) {
 	t.Parallel()
 
 	want := map[string]Coverage{
-		"catppuccin":     CoverageSeparate,
-		"darcula":        CoverageSeparate,
-		DefaultName:      CoverageSame,
-		"github":         CoverageSeparate,
-		"gruvbox":        CoverageSeparate,
-		"contrast":       CoverageSeparate,
-		"nord":           CoverageDarkOnly,
-		"rose-pine-dark": CoverageDarkOnly,
-		"rose-pine-dawn": CoverageLightOnly,
-		"solarized":      CoverageSeparate,
-		"tokyonight":     CoverageSeparate,
+		"catppuccin": CoverageSeparate,
+		"darcula":    CoverageSeparate,
+		DefaultName:  CoverageSame,
+		"github":     CoverageSeparate,
+		"gruvbox":    CoverageSeparate,
+		"contrast":   CoverageSeparate,
+		"nord":       CoverageDarkOnly,
+		"rose-pine":  CoverageSeparate,
+		"solarized":  CoverageSeparate,
+		"tokyonight": CoverageSeparate,
 	}
 
 	l := NewLoader("")
