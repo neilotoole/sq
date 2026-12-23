@@ -3,6 +3,7 @@ package libsq
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -27,6 +28,13 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
+var errNeedsMetadata = errors.New("query model requires database metadata")
+
+const (
+	msgNoQuerySource    = "query does not specify source, and no active source"
+	msgJoinWithoutTable = "invalid query: join doesn't have a preceding table selector"
+)
+
 // pipeline is used to execute a SLQ query,
 // and write the resulting records to a RecordWriter.
 type pipeline struct {
@@ -38,13 +46,15 @@ type pipeline struct {
 	qc *QueryContext
 
 	// rc is the Context for rendering SQL.
-	// This field is set during pipeline.prepare. It can't be set before
-	// then because the target DB to use is calculated during pipeline.prepare,
-	// based on the input query and other context.
+	// Preparing a table sets it for a column check or for rendering
+	// the final query.
 	rc *render.Context
 
-	// query is the SLQ query
-	query string
+	// session is nil when rendering without executing (SLQ2SQL).
+	session *querySession
+
+	// tableSemver caches the version of the single-source query's database.
+	tableSemver *string
 
 	// targetSQL is the ultimate SQL query to be executed against targetGrip.
 	targetSQL string
@@ -62,6 +72,9 @@ type pipeline struct {
 	// with "database is locked" (gh975), while its source reads still overlap
 	// (#995).
 	tasksSingleWriter bool
+
+	// checkOnly stops model validation at the first live metadata lookup.
+	checkOnly bool
 }
 
 // checkHandles returns an error if a source handle in a isn't in
@@ -80,7 +93,7 @@ func checkHandles(qc *QueryContext, a *ast.AST) error {
 
 // newPipeline parses query, returning a pipeline prepared for
 // execution via pipeline.execute.
-func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline, error) {
+func newPipeline(ctx context.Context, qc *QueryContext, query string, session *querySession) (*pipeline, error) {
 	log := lg.FromContext(ctx)
 
 	a, err := ast.Parse(log, query)
@@ -92,14 +105,19 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 		return nil, err
 	}
 
-	qModel, err := buildQueryModel(qc, a)
-	if err != nil {
+	// Rendering appends driver statements. Keep them local to this pipeline
+	// so a later query using the same context doesn't inherit them.
+	local := *qc
+	local.PreExecStmts = slices.Clip(qc.PreExecStmts)
+	local.PostExecStmts = slices.Clip(qc.PostExecStmts)
+	p := &pipeline{qc: &local, session: session}
+	if err = p.classifyFunctions(ctx, a); err != nil {
 		return nil, err
 	}
 
-	p := &pipeline{
-		qc:    qc,
-		query: query,
+	qModel, err := p.buildQueryModel(ctx, a)
+	if err != nil {
+		return nil, err
 	}
 
 	if err = p.prepare(ctx, qModel); err != nil {
@@ -109,8 +127,115 @@ func newPipeline(ctx context.Context, qc *QueryContext, query string) (*pipeline
 	return p, nil
 }
 
+// classifyFunctions binds proprietary calls before planQuery decides which
+// segments can share a SELECT. Only functions in projections affect that
+// decision. A call in a filter alone should never cause an early ingest.
+func (p *pipeline) classifyFunctions(ctx context.Context, a *ast.AST) error {
+	if !slices.ContainsFunc(a.Segments(), func(seg *ast.SegmentNode) bool {
+		return classifySegment(seg) == segProject && ast.HasFunc(seg, (*ast.FuncNode).IsProprietary)
+	}) {
+		return nil
+	}
+	// Opening a document source can consume the entire input. Reject
+	// invalid plans before doing so.
+	fns := ast.FindNodes[*ast.FuncNode](a)
+	if err := p.checkInitialPlan(ctx, a, fns); err != nil {
+		return err
+	}
+	drvr, err := p.queryDriver(ctx, a)
+	if err != nil {
+		return err
+	}
+	classify := drvr.Dialect().ClassifyFunc
+	for _, fn := range fns {
+		fn.Classify(classify)
+	}
+	return nil
+}
+
+// checkInitialPlan rejects a plan before opening a source only if no
+// registered dialect can make it valid. For example, a native aggregate
+// can put two filters in separate SELECTs where a scalar would leave
+// them in the same SELECT. Try other classifications only on failure.
+func (p *pipeline) checkInitialPlan(ctx context.Context, a *ast.AST, fns []*ast.FuncNode) error {
+	probe := &pipeline{qc: p.qc, checkOnly: true}
+	check := func() error {
+		_, err := probe.buildQueryModel(ctx, a)
+		if errors.Is(err, errNeedsMetadata) {
+			// Only the final plan can check the database's column names.
+			return nil
+		}
+		return err
+	}
+	initial := check()
+	if initial == nil || p.qc.Grips == nil {
+		return initial
+	}
+	drivers, ok := p.qc.Grips.RegisteredSQLDrivers()
+	if !ok {
+		// A custom provider may only know the actual driver at open time.
+		return nil
+	}
+	for _, drvr := range drivers {
+		classify := drvr.Dialect().ClassifyFunc
+		changed := false
+		for _, fn := range fns {
+			before := fn.Class()
+			fn.Classify(classify)
+			changed = changed || fn.Class() != before
+		}
+		if changed && check() == nil {
+			// classifyFunctions will bind the actual connection's dialect.
+			return nil
+		}
+	}
+	return initial
+}
+
+// queryDriver returns the driver that will execute the query. When the
+// target is a scratch database, open it once for planning and rendering.
+func (p *pipeline) queryDriver(ctx context.Context, a *ast.AST) (driver.SQLDriver, error) {
+	in := ast.NewInspector(a)
+	tbl := in.FindFirstTableSelector()
+	joins := ast.FindNodes[*ast.JoinNode](a)
+	if tbl == nil {
+		if len(joins) != 0 {
+			return nil, errz.New(msgJoinWithoutTable)
+		}
+		if err := p.openNoTable(ctx, a); err != nil {
+			return nil, err
+		}
+		return p.targetGrip.SQLDriver(), nil
+	}
+	if tbl.Handle() == "" {
+		tbl.SetHandle(p.qc.Collection.ActiveHandle())
+		if tbl.Handle() == "" {
+			return nil, errz.New(msgNoQuerySource)
+		}
+	}
+	jc := &joinClause{leftTbl: tbl, joins: joins}
+	if !jc.isSingleSource() {
+		if err := p.openJoin(ctx, jc); err != nil {
+			return nil, err
+		}
+		return p.targetGrip.SQLDriver(), nil
+	}
+
+	src, err := p.qc.Collection.Get(tbl.Handle())
+	if err != nil {
+		return nil, err
+	}
+	// Preparation uses the same cached grip. Its driver can outlive a
+	// change to the source behind a handle or to a document's scratch DB.
+	grip, err := p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	if err != nil {
+		return nil, err
+	}
+	return grip.SQLDriver(), nil
+}
+
 // execute executes the pipeline, writing results to recw.
-func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error) {
+func (p *pipeline) execute(ctx context.Context, recw RecordWriter) error {
 	log := lg.FromContext(ctx)
 	hideSQL := len(p.qc.Args) > 0
 	if hideSQL {
@@ -130,67 +255,10 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 		return errw(err)
 	}
 
-	var conn sqlz.DB
-	switch {
-	case len(p.qc.TxStmts) > 0:
-		// The TxStmts, any PreExecStmts and PostExecStmts, and the query all
-		// run in one transaction, which is rolled back when execute returns
-		// (see rollbackQueryTx). If ctx is canceled, such as when sq diff
-		// stops early, database/sql rolls the transaction back itself.
-		db, err := p.targetGrip.DB(ctx)
-		if err != nil {
-			return errw(err)
-		}
-
-		// sq doesn't make the transaction read-only, even for a read-only
-		// command such as sq diff: a query that runs outside a transaction
-		// can lock rows, as a view defined with SELECT ... FOR SHARE does,
-		// or call a function that writes, such as nextval, and a read-only
-		// transaction would reject that. The rollback undoes what a
-		// transaction can undo, including a write that the query makes, such
-		// as an audit row inserted by a function that a view calls, which
-		// outside a transaction would be kept. It doesn't undo everything: a
-		// sequence that nextval advanced stays advanced, as it would outside
-		// a transaction. A server default, such as Postgres's
-		// default_transaction_read_only, can still make the transaction
-		// read-only.
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return errw(err)
-		}
-		defer func() { rollbackQueryTx(log, tx, retErr) }()
-
-		// The caller chose the TxStmts, not the user, so an error says which
-		// statement failed, as the error of ExecSQL does.
-		for _, stmt := range slices.Concat(p.qc.TxStmts, p.qc.PreExecStmts) {
-			if _, err = tx.ExecContext(ctx, stmt); err != nil {
-				return errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", p.targetGrip.Source().Handle, stmt)
-			}
-		}
-		conn = tx
-	case len(p.qc.PreExecStmts) > 0 || len(p.qc.PostExecStmts) > 0:
-		// If there's pre/post exec work to do, we need to
-		// obtain a connection from the pool. We are responsible
-		// for closing these resources.
-		db, err := p.targetGrip.DB(ctx)
-		if err != nil {
-			return errw(err)
-		}
-		defer lg.WarnIfCloseError(log, lgm.CloseDB, db)
-
-		var sqlConn *sql.Conn
-		if sqlConn, err = db.Conn(ctx); err != nil {
-			return errw(err)
-		}
-		conn = sqlConn
-		defer func() { closeQueryConn(log, sqlConn, retErr) }()
-
-		for _, stmt := range p.qc.PreExecStmts {
-			if _, err = conn.ExecContext(ctx, stmt); err != nil {
-				return errw(err)
-			}
-		}
+	if err := p.session.setup(ctx, p.targetGrip, p.qc, false); err != nil {
+		return err
 	}
+	conn := p.session.conn
 
 	// Pass any result-column kind hints recorded during rendering (e.g.
 	// SQLite/rqlite pinning sum() to kind.Decimal) so the driver can apply them
@@ -200,7 +268,8 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 		hints = p.rc.ResultColumnKinds
 	}
 
-	if err := querySQL(ctx, p.targetGrip, conn, recw, hints, sqlQuery{text: p.targetSQL, hideSQL: hideSQL}); err != nil {
+	query := sqlQuery{rc: p.rc, text: p.targetSQL, hideSQL: hideSQL}
+	if err := querySQL(ctx, p.targetGrip, conn, recw, hints, query); err != nil {
 		return err
 	}
 
@@ -215,6 +284,81 @@ func (p *pipeline) execute(ctx context.Context, recw RecordWriter) (retErr error
 	return nil
 }
 
+// querySession keeps setup, any column checks that depend on it and the
+// query on one connection. ExecSLQ closes it even if planning fails.
+type querySession struct {
+	conn      sqlz.DB
+	dedicated *sql.Conn
+	prepared  int
+}
+
+// setup runs the caller's statements once. If planning already needed the
+// session, execution runs only the statements added by the renderer.
+func (s *querySession) setup(ctx context.Context, grip driver.Grip, qc *QueryContext, forProbe bool) error {
+	errw := grip.SQLDriver().ErrWrapFunc()
+	stmts := qc.PreExecStmts[s.prepared:]
+	if s.conn == nil {
+		if len(qc.TxStmts) == 0 && len(stmts) == 0 && len(qc.PostExecStmts) == 0 {
+			return nil
+		}
+		if err := s.open(ctx, grip, len(qc.TxStmts) > 0, forProbe); err != nil {
+			return errw(err)
+		}
+		stmts = slices.Concat(qc.TxStmts, stmts)
+	}
+
+	for _, stmt := range stmts {
+		if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+			if len(qc.TxStmts) > 0 {
+				return errz.Wrapf(errw(err), "SQL stmt against %s failed: %s", grip.Source().Handle, stmt)
+			}
+			return errw(err)
+		}
+	}
+	s.prepared = len(qc.PreExecStmts)
+	return nil
+}
+
+// open reserves a connection for session statements. A transaction normally
+// pins its own connection, but a MySQL temporary table survives rollback, so
+// a transaction that supplies the input for a column check needs one too.
+func (s *querySession) open(ctx context.Context, grip driver.Grip, inTx, forProbe bool) error {
+	db, err := grip.DB(ctx)
+	if err != nil {
+		return err
+	}
+	begin := db.BeginTx
+	if !inTx || forProbe {
+		if s.dedicated, err = db.Conn(ctx); err != nil {
+			return errz.Err(err)
+		}
+		if !inTx {
+			s.conn = s.dedicated
+			return nil
+		}
+		begin = s.dedicated.BeginTx
+	}
+
+	// Use the server's default access mode. A read-only transaction could
+	// reject a view that locks rows or calls a function such as nextval.
+	// Rollback undoes transactional writes, but can't undo a sequence advance.
+	tx, err := begin(ctx, nil)
+	if err != nil {
+		return errz.Err(err)
+	}
+	s.conn = tx
+	return nil
+}
+
+func (s *querySession) close(log *slog.Logger, queryErr error) {
+	if tx, ok := s.conn.(*sql.Tx); ok {
+		rollbackQueryTx(log, tx, queryErr)
+	}
+	if s.dedicated != nil {
+		closeQueryConn(log, s.dedicated, queryErr)
+	}
+}
+
 // closeQueryConn closes conn, the connection that QuerySQL ran on, unless
 // queryErr contains a *RowsLeakedError. Then the query's rows were left open
 // on conn, and conn.Close would block forever, so conn isn't closed.
@@ -223,7 +367,11 @@ func closeQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
 		log.Warn("Not closing connection: query left rows open")
 		return
 	}
-	lg.WarnIfCloseError(log, lgm.CloseConn, conn)
+	// Setup can leave session state such as temporary tables behind.
+	// Discard just this connection. The grip owns the pool and may reuse it.
+	if err := conn.Raw(func(any) error { return sqldriver.ErrBadConn }); !errors.Is(err, sqldriver.ErrBadConn) {
+		lg.WarnIfCloseError(log, lgm.CloseConn, conn)
+	}
 }
 
 // rollbackQueryTx rolls back tx, the transaction that QuerySQL ran in, unless
@@ -321,48 +469,37 @@ func (p *pipeline) executeTasksConcurrent(ctx context.Context) error {
 	return g.Wait()
 }
 
-// prepareNoTable is invoked when the queryModel doesn't have a table.
-// That is to say, the query doesn't have a "FROM table" clause. It is
-// this function's responsibility to figure out what source to use, and
-// to set the relevant pipeline fields.
-func (p *pipeline) prepareNoTable(ctx context.Context, qm *queryModel) error {
-	log := lg.FromContext(ctx)
-	log.Debug("No table in query; will look for source to use...")
+// openNoTable selects the target for a query without a FROM clause.
+func (p *pipeline) openNoTable(ctx context.Context, a *ast.AST) error {
+	if p.targetGrip != nil {
+		return nil
+	}
 
 	var (
 		src    *source.Source
 		err    error
-		handle = ast.NewInspector(qm.AST).FindFirstHandle()
+		handle = ast.NewInspector(a).FindFirstHandle()
 	)
-
 	if handle == "" {
 		src = p.qc.Collection.Active()
-		if src == nil || !p.qc.Grips.IsSQLSource(src) {
-			log.Debug("No active SQL source, will use an ephemeral db.")
+		if !p.qc.Grips.IsSQLSource(src) {
+			lg.FromContext(ctx).Debug("No active SQL source, will use an ephemeral db.")
 			p.targetGrip, err = p.qc.Grips.OpenEphemeral(ctx)
-			if err != nil {
-				return err
-			}
-
-			p.rc = &render.Context{
-				Renderer: p.targetGrip.SQLDriver().Renderer(),
-				Args:     p.qc.Args,
-				Dialect:  p.targetGrip.SQLDriver().Dialect(),
-				DBSemver: dbSemverOf(ctx, p.targetGrip),
-			}
-			return nil
+			return err
 		}
-
-		log.Debug("Using active source.", lga.Src, src)
 	} else if src, err = p.qc.Collection.Get(handle); err != nil {
 		return err
 	}
 
-	// At this point, src is non-nil.
-	if p.targetGrip, err = p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle)); err != nil {
+	p.targetGrip, err = p.qc.Grips.Open(ctx, src, p.qc.openModeFor(src.Handle))
+	return err
+}
+
+// prepareNoTable sets the rendering context for a query without a FROM clause.
+func (p *pipeline) prepareNoTable(ctx context.Context, qm *queryModel) error {
+	if err := p.openNoTable(ctx, qm.AST); err != nil {
 		return err
 	}
-
 	p.rc = &render.Context{
 		Renderer: p.targetGrip.SQLDriver().Renderer(),
 		Args:     p.qc.Args,
@@ -383,7 +520,7 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	if handle == "" {
 		handle = p.qc.Collection.ActiveHandle()
 		if handle == "" {
-			return "", nil, errz.New("query does not specify source, and no active source")
+			return "", nil, errz.New(msgNoQuerySource)
 		}
 	}
 
@@ -402,7 +539,7 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 		Renderer: rndr,
 		Args:     p.qc.Args,
 		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: dbSemverOf(ctx, fromGrip),
+		DBSemver: p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.FromTable(p.rc, tblSel)
@@ -411,6 +548,17 @@ func (p *pipeline) prepareFromTable(ctx context.Context, tblSel *ast.TblSelector
 	}
 
 	return fromClause, fromGrip, nil
+}
+
+// tableDBSemver keeps the version used when checking a group key, even
+// when the lookup failed. Retrying through the pool while rendering the
+// same table or join could wait on the query's own connection.
+func (p *pipeline) tableDBSemver(ctx context.Context, grip driver.Grip) string {
+	if p.tableSemver == nil {
+		version := dbSemverOf(ctx, grip)
+		p.tableSemver = &version
+	}
+	return *p.tableSemver
 }
 
 // dbSemverOf returns grip's canonical semver, or "" if it can't be determined.
@@ -507,7 +655,7 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 		Renderer: rndr,
 		Args:     p.qc.Args,
 		Dialect:  fromGrip.SQLDriver().Dialect(),
-		DBSemver: dbSemverOf(ctx, fromGrip),
+		DBSemver: p.tableDBSemver(ctx, fromGrip),
 	}
 
 	fromClause, err = rndr.Join(p.rc, jc.leftTbl, jc.joins)
@@ -518,6 +666,27 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 	return fromClause, fromGrip, nil
 }
 
+// openJoin selects the scratch database for a cross-source join.
+func (p *pipeline) openJoin(ctx context.Context, jc *joinClause) error {
+	if p.targetGrip != nil {
+		return nil
+	}
+
+	handles := jc.handles()
+	srcs := make([]*source.Source, 0, len(handles))
+	for _, handle := range handles {
+		src, err := p.qc.Collection.Get(handle)
+		if err != nil {
+			return err
+		}
+		srcs = append(srcs, src)
+	}
+
+	var err error
+	p.targetGrip, err = p.qc.Grips.OpenJoin(ctx, srcs...)
+	return err
+}
+
 // joinCrossSource returns a FROM clause that forms part of
 // the SQL SELECT statement against fromDB.
 //
@@ -525,22 +694,10 @@ func (p *pipeline) joinSingleSource(ctx context.Context, jc *joinClause) (fromCl
 func (p *pipeline) joinCrossSource(ctx context.Context, jc *joinClause) (fromClause string,
 	fromDB driver.Grip, err error,
 ) {
-	handles := jc.handles()
-	srcs := make([]*source.Source, 0, len(handles))
-	for _, handle := range handles {
-		var src *source.Source
-		if src, err = p.qc.Collection.Get(handle); err != nil {
-			return "", nil, err
-		}
-		srcs = append(srcs, src)
-	}
-
-	// Open the join db
-	joinGrip, err := p.qc.Grips.OpenJoin(ctx, srcs...)
-	if err != nil {
+	if err = p.openJoin(ctx, jc); err != nil {
 		return "", nil, err
 	}
-
+	joinGrip := p.targetGrip
 	rndr := joinGrip.SQLDriver().Renderer()
 	p.rc = &render.Context{
 		Renderer: rndr,
@@ -571,9 +728,8 @@ func (p *pipeline) joinCrossSource(ctx context.Context, jc *joinClause) (fromCla
 	//     unique against every other destination in use, including any
 	//     pre-existing name that happens to match a generated suffix.
 	//
-	// Collision checks are case-insensitive: the join scratch DB is
-	// always SQLite (see Grips.OpenJoin), and SQLite compares identifier
-	// names case-insensitively even when double-quoted, so "Actor" and
+	// SQLite, the default scratch DB, compares identifier names
+	// case-insensitively even when double-quoted, so "Actor" and
 	// "actor" would still collide at CREATE TABLE time. Original casing
 	// is preserved in the assigned alias and copied destination name —
 	// only the membership-test key is folded.

@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 )
@@ -20,6 +21,7 @@ type recordWriter struct {
 
 // NewRecordWriter returns a RecordWriter for text table output.
 func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	tbl := &table{out: out, pr: pr, header: pr.ShowHeader}
 	w := &recordWriter{tbl: tbl}
 	w.tbl.reset()

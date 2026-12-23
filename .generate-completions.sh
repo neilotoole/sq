@@ -14,5 +14,5 @@ rm -rf completions
 mkdir completions
 
 for sh in bash zsh fish powershell; do
-	go run main.go completion "$sh" >"completions/sq.$sh"
+	go run . completion "$sh" >"completions/sq.$sh"
 done

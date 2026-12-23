@@ -12,7 +12,7 @@ import (
 	"github.com/neilotoole/sq/cli/updatecheck"
 )
 
-func newVersionCmd() *cobra.Command {
+func newVersionCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "Show version info",
@@ -23,27 +23,37 @@ Use --verbose, or --json or --yaml for more detail.
 
 Before upgrading, check the changelog: https://sq.io/changelog`,
 		RunE: execVersion,
+		Args: cobra.NoArgs,
 		Example: `  # Show version (note that an update is available)
   $ sq version
-  sq v0.38.0    Update available: v0.39.0
+  sq v0.57.0    Update available: v0.58.0
 
   # Verbose output
   $ sq version -v
-  sq v0.38.0
-  Version:         v0.38.0
-  Commit:          #4e176716
-  Timestamp:       2023-06-21T11:39:39Z
-  Latest version:  v0.39.0
-  Host:            darwin arm64 | Darwin 22.5.0 | macOS 13.4
+  sq v0.57.0
+  Version:               v0.57.0
+  Commit:                #4e176716
+  Timestamp:             2023-06-21T11:39:39Z
+  Latest version:        v0.58.0
+  JSON Schema revision:  rev1
+  JSON Schema catalog:   https://sq.io/jsonschema/rev1/schemacatalog.json
+  Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
   [...]
 
   # JSON output
   $ sq version -j
   {
-    "version": "v0.38.0",
+    "version": "v0.57.0",
     "commit": "4e176716",
-    "timestamp": "2023-06-19T22:08:54Z",
-    "latest_version": "v0.39.0",
+    "timestamp": "2023-06-21T11:39:39Z",
+    "latest_version": "v0.58.0",
+    "jsonschema": {
+      "revision": "rev1",
+      "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json",
+      "global": {
+        "error": "https://sq.io/jsonschema/rev1/error.schema.json"
+      }
+    },
     "host": {
       "platform": "darwin",
       "arch": "arm64",
@@ -56,7 +66,7 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
 
   # Extract just the semver string
   $ sq version -j | jq -r .version
-  v0.38.0`,
+  v0.57.0`,
 	}
 
 	addTextFormatFlags(cmd)
@@ -64,6 +74,7 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 
+	schemas.add(cmd, versionContracts, nil)
 	return cmd
 }
 

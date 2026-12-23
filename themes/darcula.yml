@@ -1,0 +1,123 @@
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
+# Darcula and IntelliJ Light colors, from JetBrains/intellij-community. Apache License 2.0.
+title: Darcula
+description: "The JetBrains IDE colors. Darcula, with IntelliJ Light for light backgrounds."
+url: https://www.jetbrains.com/help/idea/user-interface-themes.html
+
+dark:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#6897bb", attrs: [bold] }
+    key: { fg: "#9876aa" }
+    string: { fg: "#6a8759" }
+    number: { fg: "#6897bb" }
+    bool: { fg: "#cc7832" }
+    "null": { fg: "#808080", attrs: [italic] }
+    datetime: { fg: "#629755" }
+    duration: { fg: "#629755" }
+    bytes: { fg: "#808080" }
+    punc: { fg: "#808080" }
+
+    # Sources and objects
+    handle: { fg: "#6897bb" }
+    active: { fg: "#6a8759", attrs: [bold] }
+    location: { fg: "#629755" }
+    name: { fg: "#9876aa" }
+    tag: { fg: "#cc7832" }
+
+    # Secondary text
+    muted: { fg: "#808080" }
+    hint: { fg: "#808080", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#ff6b68", attrs: [bold] }
+    error-hilite: { fg: "#2b2b2b", bg: "#ff6b68", attrs: [bold] }
+    warning: { fg: "#ffc66d" }
+    success: { fg: "#6a8759", attrs: [bold] }
+    update-available: { fg: "#2b2b2b", bg: "#ffc66d", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#cc7832", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#808080", attrs: [italic] }
+    syntax.type: { fg: "#629755" }
+
+    # Format-specific
+    xml.key: { fg: "#9876aa" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#ffc66d" }
+    stack.error-type: { fg: "#808080" }
+
+    # Diff
+    diff.command: { fg: "#6897bb", attrs: [bold] }
+    diff.header: { fg: "#a9b7c6", attrs: [bold] }
+    diff.hunk: { fg: "#9876aa" }
+    diff.hunk-comment: { fg: "#808080" }
+    diff.insertion: { fg: "#6a8759" }
+    diff.deletion: { fg: "#ff6b68" }
+
+    # Progress bars
+    progress.bar: { fg: "#6a8759" }
+    progress.percent: { fg: "#629755" }
+    progress.timer: { fg: "#808080" }
+    progress.waiting: { fg: "#ffc66d" }
+
+light:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#1750eb", attrs: [bold] }
+    key: { fg: "#871094" }
+    string: { fg: "#067d17" }
+    number: { fg: "#1750eb" }
+    bool: { fg: "#0033b3" }
+    "null": { fg: "#8c8c8c", attrs: [italic] }
+    datetime: { fg: "#00627a" }
+    duration: { fg: "#00627a" }
+    bytes: { fg: "#8c8c8c" }
+    punc: { fg: "#8c8c8c" }
+
+    # Sources and objects
+    handle: { fg: "#1750eb" }
+    active: { fg: "#067d17", attrs: [bold] }
+    location: { fg: "#00627a" }
+    name: { fg: "#871094" }
+    tag: { fg: "#0033b3" }
+
+    # Secondary text
+    muted: { fg: "#8c8c8c" }
+    hint: { fg: "#8c8c8c", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#c7222d", attrs: [bold] }
+    error-hilite: { fg: "#ffffff", bg: "#c7222d", attrs: [bold] }
+    warning: { fg: "#9e880d" }
+    success: { fg: "#067d17", attrs: [bold] }
+    update-available: { fg: "#ffffff", bg: "#9e880d", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#0033b3", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#8c8c8c", attrs: [italic] }
+    syntax.type: { fg: "#00627a" }
+
+    # Format-specific
+    xml.key: { fg: "#871094" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#9e880d" }
+    stack.error-type: { fg: "#8c8c8c" }
+
+    # Diff
+    diff.command: { fg: "#1750eb", attrs: [bold] }
+    diff.header: { fg: "#080808", attrs: [bold] }
+    diff.hunk: { fg: "#871094" }
+    diff.hunk-comment: { fg: "#8c8c8c" }
+    diff.insertion: { fg: "#067d17" }
+    diff.deletion: { fg: "#c7222d" }
+
+    # Progress bars
+    progress.bar: { fg: "#067d17" }
+    progress.percent: { fg: "#00627a" }
+    progress.timer: { fg: "#8c8c8c" }
+    progress.waiting: { fg: "#9e880d" }

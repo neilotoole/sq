@@ -11,6 +11,7 @@ import (
 
 //nolint:exhaustive
 func TestQuery_count(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "alias",

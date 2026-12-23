@@ -42,7 +42,7 @@ func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
 		require.NoError(t, err)
 
 		got := buf.String()
-		require.Contains(t, got, "Latest version:  v0.54.0\n")
+		require.Contains(t, got, "Latest version:        v0.54.0\n")
 		require.NotContains(t, got, "\x1b[")
 	})
 
@@ -58,7 +58,7 @@ func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
 		require.NoError(t, err)
 
 		got := buf.String()
-		require.Contains(t, got, "Latest version:  ")
+		require.Contains(t, got, "Latest version:        ")
 		require.Contains(t, got, pr.UpdateAvailable.Sprint("v0.54.0"))
 	})
 }

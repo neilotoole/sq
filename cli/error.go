@@ -11,18 +11,17 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/output"
-	"github.com/neilotoole/sq/cli/output/commonw"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/output/jsonw"
+	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq"
-	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -83,21 +82,22 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		// Else we don't have an error writer, so we fall through
 	}
 
-	// If we get this far, something went badly wrong in bootstrap
-	// (probably the config is corrupt).
-	// At this point, we could just print err to os.Stderr and be done.
-	// However, our philosophy is to always provide the ability
-	// to output errors in json if possible. So, even though cobra
-	// may not have initialized and our own config may be borked, we
-	// will still try to determine if the user wants the error
-	// in json, specified via flags (by directly using the pflag
-	// package) or via sq config's default output format.
-
+	// Argument validation and bootstrap can fail before writer setup.
+	// Honor the same error format as newWriters, independently of stdout.
 	opts := options.Options{}
 	if ru != nil && ru.Config != nil && ru.Config.Options != nil {
 		opts = ru.Config.Options
 	} else if ru != nil && ru.OptionsRegistry != nil {
 		opts, _ = ru.OptionsRegistry.Process(opts)
+	}
+
+	if cmd != nil {
+		// Ignore unrelated options, which may themselves have caused the error.
+		reg := &options.Registry{}
+		reg.Add(OptErrorFormat, OptErrorStack, OptMonochrome, OptVerbose, OptCompact)
+		if flags, flagErr := getOptionsFromFlags(cmd.Flags(), reg); flagErr == nil {
+			opts = options.Merge(opts, flags)
+		}
 	}
 
 	// getPrinting requires a cleanup.Cleanup, so we get or create one.
@@ -112,7 +112,7 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 	var errOut io.Writer
 	var pr *output.Printing
 	if ru != nil && ru.Stdout != nil && ru.Stderr != nil {
-		outCfg := getOutputConfig(cmd, ru.Files, clnup, fm, opts, ru.Stdout, ru.Stderr)
+		outCfg := getOutputConfig(cmd, ru.Files, clnup, fm, opts, ru.Theme, ru.Stdout, ru.Stderr)
 		if outCfg != nil {
 			errOut, pr = outCfg.errOut, outCfg.errOutPr
 		}
@@ -134,75 +134,23 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		log.Error("Cleanup failed", lga.Err, cleanErr)
 	}
 
-	if bootstrapIsFormatJSON(ru) {
-		// The user wants JSON, either via defaults or flags.
+	if OptErrorFormat.Get(opts) == format.JSON {
 		jw := jsonw.NewErrorWriter(log, errOut, pr)
 		jw.Error(err, humanErr)
 		return
 	}
 
-	var pe *ast.ParseError
-	if errors.As(err, &pe) && len(pe.Issues) > 0 {
-		if OptErrorFormatTextVerbose.Get(opts) {
-			commonw.RenderParseError(errOut, pr, pe)
-		} else {
-			commonw.RenderParseErrorSummary(errOut, pr, pe)
-		}
-		return
-	}
-
-	// Not JSON and not a renderable parse error: print the human form to
-	// errOut, consistent with the JSON and parse-error paths above. pr carries
-	// the correct color setting for errOut (getOutputConfig matches errOutPr to
-	// the errOut writer; the pr == nil fallback above forces no color), so
-	// there's no need for a separate terminal check against os.Stderr.
-	pr.Error.Fprintln(errOut, "sq: "+humanErr.Error())
+	tablew.NewErrorWriter(errOut, pr, OptErrorStack.Get(opts), OptErrorFormatTextVerbose.Get(opts)).
+		Error(err, humanErr)
 }
 
-// commandErrorForLog omits errors from commands using --arg because even
-// the driver's own error text can include rendered SQL or argument values.
+// commandErrorForLog removes sensitive subprocess diagnostics and omits
+// errors from commands using --arg. Both can include SQL or argument values.
 func commandErrorForLog(cmd *cobra.Command, err error) error {
 	if cmdFlagChanged(cmd, flag.Arg) {
 		return nil
 	}
-	return err
-}
-
-// bootstrapIsFormatJSON is a last-gasp attempt to check if the user
-// supplied --json=true on the command line, to determine if a
-// bootstrap error (hopefully rare) should be output in JSON.
-func bootstrapIsFormatJSON(ru *run.Run) bool {
-	// If no Run, assume false
-	if ru == nil {
-		return false
-	}
-
-	defaultFormat := format.Text
-	if ru.Config != nil {
-		defaultFormat = OptFormat.Get(ru.Config.Options)
-	}
-
-	// If args were provided, create a new flag set and check
-	// for the --json flag.
-	if len(ru.Args) > 0 {
-		flagSet := pflag.NewFlagSet("bootstrap", pflag.ContinueOnError)
-
-		jsonFlag := flagSet.BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
-		err := flagSet.Parse(ru.Args)
-		if err != nil {
-			return false
-		}
-
-		// No --json flag, return true if the config file default is JSON
-		if jsonFlag == nil {
-			return defaultFormat == format.JSON
-		}
-
-		return *jsonFlag
-	}
-
-	// No args, return true if the config file default is JSON
-	return defaultFormat == format.JSON
+	return execz.ErrorForLog(err)
 }
 
 func panicOn(err error) {
@@ -220,6 +168,10 @@ func humanizeError(err error) error {
 		return nil
 	}
 
+	// writeReport is what a canceled --insert wrote, when its message is
+	// kept: see keepCanceledErr.
+	var writeReport string
+
 	switch {
 	// Friendlier messages for context errors. These take precedence
 	// over the HumanReadable check below: cancellation and timeout
@@ -236,6 +188,9 @@ func humanizeError(err error) error {
 	case errors.Is(err, context.Canceled) && keepCanceledErr(err):
 		// A canceled write that may have changed the destination keeps its
 		// message, which says what was written.
+		if pwe, ok := errors.AsType[*libsq.PartialWriteError](err); ok {
+			writeReport = pwe.Report()
+		}
 	case errors.Is(err, context.Canceled):
 		err = errz.New("canceled")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -253,8 +208,14 @@ func humanizeError(err error) error {
 
 	// An error anywhere in the chain that implements errz.HumanReadable
 	// supplies its own concise user-facing message, replacing the full
-	// rendered chain (which remains in the log and in verbose output).
+	// rendered chain (which remains in the log and in verbose output). A
+	// kept write report stays in front of it: the human message replaced
+	// the whole chain, which dropped the counts of rows a canceled --insert
+	// wrote (#1858).
 	if hr, ok := errors.AsType[errz.HumanReadable](err); ok {
+		if writeReport != "" {
+			return errz.New(writeReport + ": " + hr.HumanError())
+		}
 		return errz.New(hr.HumanError())
 	}
 

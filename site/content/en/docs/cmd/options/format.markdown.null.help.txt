@@ -1,0 +1,6 @@
+Usage:
+  sq config set format.markdown.null ''
+
+Text to print for a NULL cell in Markdown output. The text is escaped like any
+other cell text. The default is the empty string, which prints a NULL cell
+the same as an empty-string cell.

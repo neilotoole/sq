@@ -1,0 +1,211 @@
+# OSV Scanner ignores for site/bun.lock, which holds only the sq.io site's build
+# tooling. None of these packages ship in sq or in the published site.
+#
+# Each entry is an advisory that needs input the site build never gives the package,
+# with no fix inside the version range its dependents accept. OSV Scanner, and
+# OpenSSF Scorecard's Vulnerabilities check, read this file because it sits next to
+# bun.lock; a file in another directory doesn't apply here. Entries expire on
+# effectiveUntil, so they come back for review. Before renewing one, check that its
+# reason still holds, and remove it once a dependency bump brings in a fix. See
+# site/AGENTS.md.
+
+# basic-ftp@5.3.1
+
+[[IgnoredVulns]]
+id = "GHSA-5pm8-86m8-9m6r"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via Puppeteer's proxy support (proxy-agent > pac-proxy-agent > get-uri), which uses FTP only for an ftp:// proxy or PAC URL. The build configures no such proxy, and the advisories need a malicious FTP server. Fixed in basic-ftp 6, outside the range get-uri accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-c475-qrg2-pj4r"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via Puppeteer's proxy support (proxy-agent > pac-proxy-agent > get-uri), which uses FTP only for an ftp:// proxy or PAC URL. The build configures no such proxy, and the advisories need a malicious FTP server. Fixed in basic-ftp 6, outside the range get-uri accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-r4jh-29pc-gfqr"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via Puppeteer's proxy support (proxy-agent > pac-proxy-agent > get-uri), which uses FTP only for an ftp:// proxy or PAC URL. The build configures no such proxy, and the advisories need a malicious FTP server. Fixed in basic-ftp 6, outside the range get-uri accepts."
+
+# cookie@0.4.2
+
+[[IgnoredVulns]]
+id = "GHSA-pxg6-pf52-xh8x"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via Lighthouse 9's @sentry/node. The advisory needs attacker-controlled cookie names, paths or domains, which Lighthouse doesn't use. Fixed in cookie 0.7, outside the range @sentry/node 6 accepts."
+
+# decompress@4.2.1
+
+[[IgnoredVulns]]
+id = "GHSA-h39j-r5qq-r9mm"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via hugo-installer, which extracts the pinned Hugo release archive downloaded from github.com/gohugoio/hugo. The advisories need a crafted archive. No fixed decompress release; the fork @xhmikosr/decompress has fixes, but hugo-installer 4.0.1, its latest release, requires decompress 4.2.x."
+
+[[IgnoredVulns]]
+id = "GHSA-hrh2-vp3x-79xf"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via hugo-installer, which extracts the pinned Hugo release archive downloaded from github.com/gohugoio/hugo. The advisories need a crafted archive. No fixed decompress release; the fork @xhmikosr/decompress has fixes, but hugo-installer 4.0.1, its latest release, requires decompress 4.2.x."
+
+[[IgnoredVulns]]
+id = "GHSA-jwp9-9v96-94mx"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via hugo-installer, which extracts the pinned Hugo release archive downloaded from github.com/gohugoio/hugo. The advisories need a crafted archive. No fixed decompress release; the fork @xhmikosr/decompress has fixes, but hugo-installer 4.0.1, its latest release, requires decompress 4.2.x."
+
+[[IgnoredVulns]]
+id = "GHSA-mp2f-45pm-3cg9"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via hugo-installer, which extracts the pinned Hugo release archive downloaded from github.com/gohugoio/hugo. The advisories need a crafted archive. No fixed decompress release; the fork @xhmikosr/decompress has fixes, but hugo-installer 4.0.1, its latest release, requires decompress 4.2.x."
+
+# extract-zip@2.0.1
+
+[[IgnoredVulns]]
+id = "GHSA-7pqw-9j4j-h8q3"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via Puppeteer, from @netlify/plugin-lighthouse and Lighthouse 9. It extracts the browser download from Google's servers. The advisories need a crafted zip archive. No fixed release."
+
+[[IgnoredVulns]]
+id = "GHSA-jmr9-qjv8-65gv"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via Puppeteer, from @netlify/plugin-lighthouse and Lighthouse 9. It extracts the browser download from Google's servers. The advisories need a crafted zip archive. No fixed release."
+
+# glob@13.0.7 (also covers glob@7.2.3)
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only (netlify-cli via @vercel/nft, and purgecss-whitelister and rimraf). The advisories need attacker-controlled patterns or paths; these tools glob only the repo's own files with patterns from their own code and config. Fixed in glob 14, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-qxr8-q827-836c"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only (netlify-cli via @vercel/nft, and purgecss-whitelister and rimraf). The advisories need attacker-controlled patterns or paths; these tools glob only the repo's own files with patterns from their own code and config. Fixed in glob 14, outside the range these packages accept."
+
+# minimatch@10.2.6
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli. The advisories need attacker-controlled patterns; netlify-cli matches only patterns from its own code and the site's config. Fixed in minimatch 11, outside the range netlify-cli accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli. The advisories need attacker-controlled patterns; netlify-cli matches only patterns from its own code and the site's config. Fixed in minimatch 11, outside the range netlify-cli accepts."
+
+# tar@7.5.24
+
+[[IgnoredVulns]]
+id = "GHSA-25mm-r35j-6hgm"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-343g-5v7x-x325"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-3wwj-8j6r-q339"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-4pf9-5fpx-xmr6"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-5qxq-cgm8-6j7r"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-6wwr-g865-f46r"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-72fp-85cc-g945"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-7c32-79xj-j3jp"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-9239-v992-p74f"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-98v3-7xjr-fg83"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-9hmx-4f52-v64x"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-ffhw-4r4q-5cwv"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-gvrf-jx37-rjv5"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-hqgx-p3r3-2cfg"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-jmj2-9c5q-vw73"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-mhqm-9wj8-w7r4"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-mpg7-vg3p-wc3m"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-p96f-8xj2-g85p"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-qv2w-fc3h-pm27"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-rgjp-p5j7-w36x"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-wpwg-r92p-fjjh"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+[[IgnoredVulns]]
+id = "GHSA-xm6h-2993-3ch9"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via netlify-cli's function bundlers (@netlify/edge-bundler, and @mapbox/node-pre-gyp via @vercel/nft). The advisories need a crafted tar archive. The site defines no Netlify functions, and the build never extracts an archive from an untrusted source. Fixed in tar 8, outside the range these packages accept."
+
+# zod@3.25.76
+
+[[IgnoredVulns]]
+id = "GHSA-mrhx-c7xc-m3w5"
+effectiveUntil = 2027-03-17
+reason = "Site build tooling only, via Puppeteer's chromium-bidi, which validates protocol messages from the local browser that Puppeteer launched. The advisory needs attacker-controlled input. Fixed in zod 4, outside the range chromium-bidi accepts."

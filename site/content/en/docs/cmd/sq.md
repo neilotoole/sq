@@ -170,12 +170,9 @@ schema()
 acme
 ```
 
-In addition to overriding the active schema, `--src.schema` can also
-be used to override the active [catalog](/docs/concepts#schema--catalog)
-when used in the `catalog.schema` form.
-Let's say you had another catalog (database) named `projects` on the
-same Postgres cluster, and a schema named `apollo` in that catalog.
-You would specify `catalog.schema` like this:
+`--src.schema` can also override the active [catalog](/docs/concepts#schema--catalog), using the
+form `catalog.schema`. For example, say the same Postgres server has another catalog (database)
+named `projects`, with a schema named `apollo`:
 
 ```shell
 $ sq --src.schema=projects.apollo '.missions | count'
@@ -197,5 +194,7 @@ Not every driver can switch catalog this way. See the
 Document sources, such as CSV or Excel, don't accept `--src.schema` at all.
 
 ## Reference
+
+Run `sq help --all` to see the full reference, or `sq help` for a short overview.
 
 {{< readfile file="sq.help.txt" code="true" lang="text" >}}

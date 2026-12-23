@@ -17,6 +17,7 @@ import (
 	"log/slog"
 
 	"github.com/neilotoole/sq/libsq/ast"
+	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -159,8 +160,11 @@ type RecordWriter interface {
 // statement (which is a sort of pipeline) which could result in multiple
 // backend SQL commands being executed against several different sources. By
 // contrast, ExecSQL executes SQL against a single source.
-func ExecSLQ(ctx context.Context, qc *QueryContext, query string, recw RecordWriter) error {
-	p, err := newPipeline(ctx, qc, query)
+func ExecSLQ(ctx context.Context, qc *QueryContext, query string, recw RecordWriter) (retErr error) {
+	var session querySession
+	defer func() { session.close(lg.FromContext(ctx), retErr) }()
+
+	p, err := newPipeline(ctx, qc, query, &session)
 	if err != nil {
 		return err
 	}
@@ -243,7 +247,7 @@ func CheckSLQ(ctx context.Context, qc *QueryContext, query string) error {
 // scratch DB) so the target dialect can be determined. The rendered
 // query SQL itself is not executed and no result records are read.
 func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult, error) {
-	p, err := newPipeline(ctx, qc, query)
+	p, err := newPipeline(ctx, qc, query, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -351,6 +355,9 @@ func QuerySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 }
 
 type sqlQuery struct {
+	// rc is set for a rendered SLQ query, never for raw SQL.
+	rc *render.Context
+
 	text string
 	args []any
 
@@ -626,6 +633,9 @@ func startQuery(ctx context.Context, log *slog.Logger, grip driver.Grip, db sqlz
 	}
 
 	handle := grip.Source().Handle
+	if rc := query.rc; rc != nil && rc.Renderer.QueryError != nil {
+		err = rc.Renderer.QueryError(rc, handle, query.text, err)
+	}
 	if query.hideSQL {
 		err = errz.Wrapf(errw(err), "SQL query against %s failed", handle)
 	} else {

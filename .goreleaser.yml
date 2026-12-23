@@ -44,10 +44,30 @@ archives:
       - CHANGELOG.md
       - completions/*
       - manpages/*
-      - skills/**
+      # The agent skill lives at plugins/sq/skills/sq so the Claude Code and
+      # Codex plugin installs copy only the skill. Archives keep skills/sq/,
+      # which the AUR package script below reads.
+      - src: plugins/sq/skills/sq/**
+        dst: skills/sq
 
 checksum:
   name_template: "checksums.txt"
+  extra_files:
+    - glob: dist-jsonschema/sq-jsonschema.tar
+
+# Keyless cosign signature over checksums.txt, which lists every archive and
+# package, so it covers them all. The bundle holds the signature, the
+# short-lived certificate naming the release workflow, and the transparency log
+# entry. The publish job installs cosign and grants id-token: write for the
+# OIDC token. GoReleaser signs before it uploads anything, so a signing failure
+# stops the release before it's created. See "Signed release files" in
+# docs/CI.md.
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--bundle=${signature}", "${artifact}", "--yes"]
+    output: true
 snapshot:
   version_template: "{{ .Tag }}-snapshot"
 # No changelog config: the publish job passes the release notes, generated
@@ -65,6 +85,7 @@ release:
   # with a release, not when they merge.
   extra_files:
     - glob: ./install.sh
+    - glob: dist-jsonschema/sq-jsonschema.tar
 
 scoops:
   - repository:
@@ -100,7 +121,6 @@ nfpms:
       - apk
       - deb
       - rpm
-      - termux.deb
       - archlinux
     vendor: "neilotoole"
     maintainer: "neilotoole <neilotoole@apache.org>"
@@ -124,11 +144,11 @@ nfpms:
         dst: /usr/share/man/man1/sq.1.gz
         file_info:
           mode: 0644
-      - src: ./skills/sq/SKILL.md
+      - src: ./plugins/sq/skills/sq/SKILL.md
         dst: /usr/share/doc/sq/skills/sq/SKILL.md
         file_info:
           mode: 0644
-      - src: ./skills/sq/references/*.md
+      - src: ./plugins/sq/skills/sq/references/*.md
         dst: /usr/share/doc/sq/skills/sq/references/
         file_info:
           mode: 0644

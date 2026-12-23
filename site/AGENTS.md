@@ -12,7 +12,7 @@ for the `sq` CLI tool, uses the Doks theme and Bun tooling, and is deployed on N
 **Tech Stack:**
 
 - Hugo 0.139.2+ (extended version) - static site generator
-- Bun 1.2+ - JavaScript runtime and package manager
+- Bun 1.4+ - JavaScript runtime and package manager
 - Doks theme (Hugo theme for documentation sites)
 - Netlify for hosting and CI/CD
 
@@ -21,10 +21,8 @@ for the `sq` CLI tool, uses the Doks theme and Bun tooling, and is deployed on N
 ### Local Development
 
 ```bash
-# Install dependencies (includes Hugo via hugo-installer)
+# Install dependencies (includes Hugo via hugo-installer). Checks for Bun 1.4+ first.
 make deps
-# or
-bun install
 
 # Start local dev server at http://localhost:1313
 # Note: May take 1+ minute to start, be patient
@@ -46,11 +44,12 @@ bun run preview
 
 ### Linting and Testing
 
-The site's own test/lint suite is **link-checking only** (lychee):
+Site CI runs the Bun tests under `scripts/` and checks internal links with lychee.
 
 ```bash
-make site-test        # internal link check (bun run test:ci); matches Site CI
+make site-test        # script tests and internal links (bun run test:ci)
 make site-test-full   # + external link crawl (bun run test:full)
+bun run test:scripts  # script tests only, including Hugo link rendering
 bun run lint:links:internal   # the internal check directly
 ```
 
@@ -85,6 +84,11 @@ trimmed from, in [`examples/inspect/`](examples/inspect/). Regenerate those file
 any change to what `sq inspect` outputs, then update any page snippet whose values changed. dprint
 skips `examples/`, so the files stay byte-for-byte `sq` output.
 
+Keep historical excerpts and generated comparisons in
+[`inspect/changelog/`](content/en/docs/inspect/changelog/index.md) separate from the current
+examples. Follow the [release guide](../docs/RELEASING.md#updating-the-inspect-output-changelog)
+when adding a release.
+
 ## Architecture
 
 ### Content Organization
@@ -95,9 +99,10 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
   - `cmd/` - Auto-generated command documentation (see below)
   - `drivers/` - Database driver docs
   - `output/` - Output format docs
+  - `jsonschema/` - JSON Schema guide and catalog
   - `inspect/` - Inspect command docs
   - `config/` - Configuration docs
-  - `overview.md`, `install.md` - Key landing pages
+  - `_index.md` (the Overview page, at `/docs`), `install.md` - Key landing pages
 
 **Hugo modules:**
 
@@ -109,7 +114,7 @@ skips `examples/`, so the files stay byte-for-byte `sq` output.
 The `content/en/docs/cmd/` directory contains auto-generated help text for sq commands:
 
 1. **Generation script:** `content/en/docs/cmd/generate-cmd-help.sh`
-   - Runs `sq <command> --help` for each command
+   - Runs `sq help <command> --all` for each reference and `sq --help` for the overview
    - Outputs to `.help.txt` files (e.g., `add.help.txt`, `driver-ls.help.txt`)
    - Also generates config option help in `./options/*.help.txt`
 
@@ -141,6 +146,7 @@ The `content/en/docs/cmd/` directory contains auto-generated help text for sq co
 Hugo configuration is split by environment:
 
 - `config/_default/` - Base config (config.toml, params.toml, menus, etc.)
+- `config/development/` - Static mount for the current schemas staged in `.generated/`
 - `config/production/` - Production overrides
 - `config/next/` - Staging/next environment
 
@@ -157,9 +163,13 @@ Uses Hugo's built-in Chroma (not highlight.js):
 `check-links.sh`:
 
 1. Builds a fresh site with Hugo into `.serve-lint`
-2. Maps generated `https://sq.io` URLs back to the local build
-3. Runs the package.json-pinned lychee binary against every generated HTML file
-4. Reads shared request policy and host exclusions from `lychee.toml`
+2. Stages the checkout's current JSON Schemas in that build
+3. Maps generated `https://sq.io` URLs back to the local build
+4. Runs the package.json-pinned lychee binary against every generated HTML file
+5. Reads shared request policy and host exclusions from `lychee.toml`
+
+See [Previewing JSON Schemas](README.md#previewing-json-schemas) for the shortcode,
+local build commands, and Docker mount.
 
 Two scopes, selected via `LYCHEE_SCOPE` (or a `full`/`internal` argument):
 
@@ -180,14 +190,15 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 
 **Triggers and actions:**
 
-- Push to `master` or `develop` with changes under `site/**` →
-  GitHub Actions runs `make ci` (lint, build, artifact validation); no production deploy
-- PR to `master` or `develop` with changes under `site/**` → CI + Netlify deploy preview
+- Push or PR to `master` or `develop` with changes under `site/**`, `jsonschema/**` or the
+  [Site CI and publishing workflows](../.github/workflows/site-ci.yml) →
+  GitHub Actions runs `make ci` (lint, build, artifact validation). PRs also get a Netlify
+  deploy preview.
 - Stable GitHub release (`vX.Y.Z`, not pre-release) →
   [`site-publish-release.yml`](../.github/workflows/site-publish-release.yml) deploys to
   https://sq.io and runs post-deploy smoke checks
 - Manual [`Site Publish (dispatch)`](../.github/workflows/site-publish-dispatch.yml)
-  for ad-hoc publishes before the next release. Requires `NETLIFY_AUTH_TOKEN` and
+  on `master` (or `v0.57.0` for the bootstrap refresh). Requires `NETLIFY_AUTH_TOKEN` and
   `NETLIFY_SITE_ID`.
 - Nightly ([`site-data-nightly.yml`](../.github/workflows/site-data-nightly.yml), 07:00 UTC)
   regenerates `site/data/github.toml`; a push triggers Site CI only (no deploy).
@@ -199,7 +210,7 @@ checksums in `scripts/install-lychee.sh` together. Rust and Cargo are not requir
 
 **Netlify configuration** (`netlify.toml`):
 
-- Build command: `bun run build` (deploy previews only; production is skipped via `ignore`)
+- Build command: `bun run build:current` for deploy previews. Production Git builds are disabled.
 - Publish directory: `public`
 - Plugins: Lighthouse audits, sitemap submission
 - Deploy previews run Lighthouse against the deployed URL. Scores appear in the build log and
@@ -224,6 +235,24 @@ Two separate runners produce Lighthouse scores, and they only agree if kept alig
 `overrides` in `package.json` pins it so the plugin and the harness always run the same version.
 When bumping that plugin, move the override with it, or local numbers stop predicting preview
 numbers.
+
+The other `overrides` entries force patched versions where a parent package pins a version with
+known vulnerabilities (#1964). `puppeteer-core` 13.7.0, which Lighthouse 9 uses, pins `ws` 8.5.0
+and `tar-fs` 2.1.1 exactly, and `hugo-installer` asks for `semver` `7.3.x`. Each override is
+nested under that parent and stays within the major version the parent asks for. Keep them
+nested: a top-level override applies to every copy of the package in the tree, including copies
+that need a different major version. The `puppeteer-core` key names version 13.7.0 because the
+Lighthouse plugin's newer Puppeteer also uses `puppeteer-core`; if Lighthouse moves to another
+version, the override stops applying. When a dependency bump makes one unnecessary (check with
+`bun why <package>`), remove it, or it can hold back a later fix.
+
+`osv-scanner.toml` lists the advisories in `bun.lock` that remain after the overrides. Each one
+needs input the build never gives the package, such as a crafted archive or an
+attacker-controlled glob pattern, and has no fix inside the version range its dependents accept.
+OSV Scanner and OpenSSF Scorecard read the file only because it sits next to `bun.lock`. Each
+entry expires on its `effectiveUntil` date and then shows up again. When it does, check that the
+reason still holds before moving the date, and remove entries that a dependency bump has fixed.
+Don't add an entry for an advisory that the build could actually trigger; fix or override it.
 
 The harness runs `node_modules/.bin/lighthouse`. Do not switch it back to `bunx lighthouse`: bunx
 prefers the local binary but silently falls back to the registry's latest from any other
@@ -271,7 +300,7 @@ Include terminal recordings using the asciicast shortcode:
 - `poster="npt:0:20"` sets cover image at 20 seconds
 - Usually do NOT set `autoPlay="true"`
 
-**Module cache issue:** If you see "shortcode 'asciicast' not found", run `bun install` to
+**Module cache issue:** If you see "shortcode 'asciicast' not found", run `make deps` to
 refresh Hugo modules.
 
 ### Alerts
@@ -294,9 +323,12 @@ Important note for readers.
 ## Important Notes
 
 - **Hugo version:** Extended version required (specified in package.json otherDependencies)
-- **Bun version:** Requires Bun 1.2+ (enforced in package.json engines)
+- **Bun version:** Requires Bun 1.4+. Bun 1.4 writes a `bun.lock` format that earlier versions
+  can't read; an older Bun ignores the lockfile, re-resolves, and drops the nested `overrides`.
+  Bun doesn't enforce `engines` in `package.json`, so `make deps`, `make deps-links` and
+  `make check` check the version.
 - **Build time:** Initial local server start can take 1+ minute
 - **Command help:** The `gen:cmd-help` script requires the `sq` CLI installed locally
-- **Module cache:** Run `bun install` if Hugo module issues occur
+- **Module cache:** Run `make deps` if Hugo module issues occur
 - **Lockfile:** Project uses `bun.lock` (text-based lockfile, introduced in Bun 1.2+) for
   dependency management

@@ -12,8 +12,8 @@ version: 2
 # is built from the linux release binaries, so it always matches this exact
 # release.
 #
-# This config builds and pushes exactly one multi-platform image, under one
-# name and one tag. Everything else is done by the workflow and the script:
+# Each invocation builds and pushes one variant under one tag.
+# Everything else is done by the workflow and the script:
 # Docker Hub (a digest-preserving copy), `latest`, signing, and attestations.
 project_name: sq
 
@@ -49,7 +49,7 @@ dockers_v2:
       # Overridable so a scratch run can push elsewhere with the real config.
       - '{{ envOrDefault "SQ_DOCKER_IMAGE" "ghcr.io/neilotoole/sq" }}'
     tags:
-      - "{{ .Tag }}"
+      - '{{ envOrDefault "SQ_DOCKER_TAG" .Tag }}'
     platforms:
       - linux/amd64
       - linux/arm64
@@ -59,15 +59,24 @@ dockers_v2:
       org.opencontainers.image.revision: "{{ .FullCommit }}"
       org.opencontainers.image.created: "{{ .Date }}"
       org.opencontainers.image.title: sq
+      io.sq.variant: '{{ envOrDefault "SQ_DOCKER_VARIANT" "slim" }}'
     # Keep the pushed index a plain two-platform index. The SBOM and the
     # provenance are produced and attested by the workflow, so the attested
     # digest is the index users pull, with no buildx attestation manifests.
     sbom: false
     flags:
       - --provenance=false
+      - '--target={{ envOrDefault "SQ_DOCKER_VARIANT" "slim" }}'
     extra_files:
+      - packages/docker/alpine-cli-tools-install.sh
       - packages/docker/alpine-mssql-tools-install.sh
+      - packages/docker/alpine-yq-install.sh
+      - packages/docker/apk
+      - packages/docker/check-duckdb.sh
+      - packages/docker/cli-tools.json
+      - packages/docker/clickhouse-sources.md
       - packages/docker/configure-oh-my-zsh.sh
+      - packages/docker/licenses
       - packages/docker/sq.zsh-theme
       - packages/docker/entrypoint.sh
 

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev3/cmd/cache/cache-stat.schema.json",
+  "title": "sq cache stat --json",
+  "description": "Cache location, status and size.",
+  "examples": [
+    {
+      "location": "/home/alex/.cache/sq/f36ac695",
+      "enabled": true,
+      "size": 4096
+    }
+  ],
+  "type": "object",
+  "required": [
+    "enabled",
+    "location"
+  ],
+  "properties": {
+    "enabled": {
+      "description": "enabled reports whether ingest caching is enabled by default.",
+      "type": "boolean"
+    },
+    "location": {
+      "description": "location is the path to the cache directory.",
+      "type": "string"
+    },
+    "size": {
+      "description": "size is the total number of bytes, when available.",
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false
+}

@@ -25,6 +25,24 @@ func ExtractRefs(s string) ([]Ref, error) {
 	return out, nil
 }
 
+// RefSpans returns the byte offsets of every ${scheme:path} reference in s,
+// in ExtractRefs order: s[span[0]:span[1]] is the reference's text. Returns
+// an error if any placeholder is malformed.
+func RefSpans(s string) ([][2]int, error) {
+	placeholders, err := findPlaceholders(s)
+	if err != nil {
+		return nil, err
+	}
+	if len(placeholders) == 0 {
+		return nil, nil
+	}
+	out := make([][2]int, len(placeholders))
+	for i, p := range placeholders {
+		out[i] = [2]int{p.start, p.end}
+	}
+	return out, nil
+}
+
 // ReplaceRefs returns s with each ${scheme:path} reference replaced by
 // repl(i, ref), where i is the reference's index in ExtractRefs order.
 // Replacement happens at each reference's parsed position, so text

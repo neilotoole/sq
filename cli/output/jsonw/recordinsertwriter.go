@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -18,6 +19,7 @@ type recordInsertWriter struct {
 
 // NewRecordInsertWriter returns an output.RecordInsertWriter.
 func NewRecordInsertWriter(out io.Writer, pr *output.Printing) output.RecordInsertWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &recordInsertWriter{
 		out: out,
 		pr:  pr,

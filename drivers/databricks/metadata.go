@@ -35,23 +35,26 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	progress.Incr(ctx, 1)
 
 	md := &metadata.Source{
-		Handle:    src.Handle,
-		Location:  src.RedactedLocation(),
-		Driver:    src.Type,
-		DBDriver:  Type,
-		DBProduct: dbProduct,
-		DBVersion: sess.version,
-		Catalog:   sess.catalog,
-		Schema:    sess.schema,
-		Name:      sess.catalog,
-		FQName:    sess.catalog + "." + sess.schema,
-		User:      sess.user,
+		Handle:   src.Handle,
+		Location: src.RedactedLocation(),
+		Driver:   src.Type,
+		DBDriver: Type,
+		Catalog:  sess.catalog,
+		Schema:   sess.schema,
+		Name:     sess.catalog,
+		FQName:   sess.catalog + "." + sess.schema,
+		User:     sess.user,
 	}
-	if md.DBSemver, err = semverFromVersion(sess.version); err != nil {
-		return nil, err
-	}
+	md.DBProduct, md.DBVersion, md.DBSemver = versionFields(sess.version)
 
-	if md.DBProperties, err = getDBProperties(ctx, db); err != nil {
+	// Check the schema while loading the properties, to save a round trip.
+	g, gCtx := errgroup.WithContext(ctx)
+	g.Go(func() error { return checkSchemaExists(gCtx, db, sess.catalog, sess.schema) })
+	g.Go(func() (err error) {
+		md.DBProperties, err = getDBProperties(gCtx, db)
+		return err
+	})
+	if err = g.Wait(); err != nil {
 		return nil, err
 	}
 
@@ -94,8 +97,24 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	return tbls[0], nil
 }
 
-// dbProduct is the value of metadata.Source.DBProduct.
-const dbProduct = "Databricks SQL"
+// checkSchemaExists returns a driver.NotExistError if schema schma doesn't
+// exist in catalog. A session opens even if its location's schema doesn't
+// exist, and information_schema then reports the schema as empty, so source
+// inspect checks it.
+func checkSchemaExists(ctx context.Context, db sqlz.DB, catalog, schma string) error {
+	if schma == "" {
+		return nil
+	}
+	name := stringz.BacktickQuote(schma)
+	if catalog != "" {
+		name = stringz.BacktickQuote(catalog) + "." + name
+	}
+	_, err := queryPairs(ctx, db, "DESCRIBE SCHEMA "+name)
+	if hasSQLState(err, sqlStateSchemaNotFound) {
+		return driver.NewNotExistError(errz.Errorf("schema {%s} doesn't exist or not referenceable", schma), "")
+	}
+	return err
+}
 
 // session holds facts about the current session.
 type session struct {
@@ -105,8 +124,8 @@ type session struct {
 	version string
 }
 
-// getSession returns the current session's catalog, schema, user and
-// Databricks SQL version.
+// getSession returns the current session's catalog, schema, user and warehouse
+// version.
 func getSession(ctx context.Context, db sqlz.DB) (*session, error) {
 	const query = `SELECT current_catalog(), current_schema(), current_user(), current_version().dbsql_version`
 	sess := &session{}
@@ -323,6 +342,7 @@ WHERE table_schema = current_schema()` + where + ` ORDER BY table_name, ordinal_
 			Position:     pos + 1,
 			BaseType:     baseType,
 			ColumnType:   fullType,
+			TypeParams:   columnTypeParams(fullType),
 			Kind:         kindFromDBTypeName(ctx, colName, fullType),
 			Nullable:     strings.EqualFold(nullable, "YES"),
 			DefaultValue: dflt.String,
@@ -709,7 +729,7 @@ func queryShowNames(ctx context.Context, db sqlz.DB, query, nameCol string) ([]s
 	return names, nil
 }
 
-// getDBSemver returns the Databricks SQL version as a semver, such as
+// getDBSemver returns the warehouse version as a semver, such as
 // "v2026.48.0" for dbsql_version "2026.48".
 func getDBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 	ver, err := queryString(ctx, db, `SELECT current_version().dbsql_version`)
@@ -717,6 +737,18 @@ func getDBSemver(ctx context.Context, db sqlz.DB) (string, error) {
 		return "", err
 	}
 	return semverFromVersion(ver)
+}
+
+// versionFields returns the DBProduct, DBVersion and DBSemver fields of source
+// metadata for the dbsql_version ver. An all-purpose cluster has no
+// dbsql_version, so ver is empty there: the product is then "Databricks", and
+// the version and semver are left empty, as unknown.
+func versionFields(ver string) (product, dbVersion, semver string) {
+	if ver == "" {
+		return productName, "", ""
+	}
+	semver, _ = semverFromVersion(ver)
+	return productName + " " + ver, ver, semver
 }
 
 // semverFromVersion returns the semver for the dbsql_version ver, such as
@@ -903,16 +935,73 @@ func columnBaseType(fullType string) string {
 	return stripCollation(fullType)
 }
 
+// columnTypeParams returns the type parameters of the information_schema
+// full_data_type fullType: the length of a varchar or char, the precision and
+// scale of a decimal, and the fractional-second digits of a time. It returns
+// nil for a type without parameters, and for a complex type such as
+// "array<decimal(5,2)>", whose parameters belong to an element and not to the
+// array. A geospatial type's SRID, as in "geometry(4326)", isn't a type
+// parameter, so it stays in column_type only.
+//
+// Unity Catalog reserves information_schema.columns.character_maximum_length
+// and returns no length in it, so the parameters are read from
+// full_data_type, as the catalog spells it.
+func columnTypeParams(fullType string) *sqlz.TypeParams {
+	if strings.ContainsRune(fullType, '<') {
+		// A complex type. Its element types, struct field names and nested
+		// collation clauses aren't parsed.
+		return nil
+	}
+	typ := stripCollation(fullType)
+	open := strings.IndexByte(typ, '(')
+	if open < 0 || !strings.HasSuffix(typ, ")") {
+		return nil
+	}
+
+	args := strings.Split(typ[open+1:len(typ)-1], ",")
+	nums := make([]int64, len(args))
+	for i, arg := range args {
+		n, err := strconv.ParseInt(strings.TrimSpace(arg), 10, 64)
+		if err != nil {
+			return nil
+		}
+		nums[i] = n
+	}
+
+	switch strings.ToUpper(strings.TrimSpace(typ[:open])) {
+	case "VARCHAR", "CHAR":
+		if len(nums) == 1 {
+			return &sqlz.TypeParams{Length: &nums[0]}
+		}
+	case "DECIMAL", "DEC", "NUMERIC":
+		switch len(nums) {
+		case 1:
+			return &sqlz.TypeParams{Precision: &nums[0]}
+		case 2:
+			return &sqlz.TypeParams{Precision: &nums[0], Scale: &nums[1]}
+		}
+	case "TIME":
+		if len(nums) == 1 {
+			return &sqlz.TypeParams{DatetimePrecision: &nums[0]}
+		}
+	}
+	return nil
+}
+
 // collateClause starts the collation clause of a STRING type, such as
 // "string collate UTF8_LCASE", which DESCRIBE TABLE and
 // information_schema report for a non-default collation.
 const collateClause = " COLLATE "
 
 // stripCollation returns the Databricks type typ without its collation
-// clause, if any, matched case-insensitively.
+// clause, if any, matched case-insensitively. The clause is matched in typ
+// itself, not in an upper-cased copy, since upper-casing can change the byte
+// length of non-ASCII text, and so the clause's offset.
 func stripCollation(typ string) string {
-	if i := strings.Index(strings.ToUpper(typ), collateClause); i >= 0 {
-		return strings.TrimSpace(typ[:i])
+	for i := 0; i+len(collateClause) <= len(typ); i++ {
+		if strings.EqualFold(typ[i:i+len(collateClause)], collateClause) {
+			return strings.TrimSpace(typ[:i])
+		}
 	}
 	return typ
 }

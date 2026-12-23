@@ -1,6 +1,15 @@
 # CodeQL for JavaScript under site/ (sq.io). Go is analyzed in codeql.yml.
 name: CodeQL site
 
+# It runs on every PR, with no path filter. GitHub compares a PR's CodeQL
+# results with the base branch's, and when an analysis that the base has is
+# missing from the PR, it can't tell which alerts the PR added: the CodeQL
+# check comes out neutral and alerts may not show on the PR's changed lines,
+# Go ones included. A run takes under 1.5 minutes alongside Main Pipeline, and
+# it's advisory: not in ci-ok's needs.
+#
+# On a push it runs only when the paths below change. It also runs weekly.
+
 on:
   push:
     branches: [master, develop]
@@ -9,13 +18,19 @@ on:
       - ".github/workflows/codeql-site.yml"
       - ".github/codeql/codeql-site-config.yml"
   pull_request:
-    branches: [master, develop]
-    paths:
-      - "site/**"
-      - ".github/workflows/codeql-site.yml"
-      - ".github/codeql/codeql-site-config.yml"
   schedule:
     - cron: "0 11 * * 5"
+
+# A new push to a PR cancels its in-flight run. Other runs are keyed on the
+# commit, so a burst of master merges doesn't skip one.
+concurrency:
+  group: >-
+    codeql-site-${{ github.event_name == 'pull_request'
+    && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   analyze:
@@ -38,17 +53,17 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           # Excludes generated examples (vendored minified JS); see config file.
           config-file: ./.github/codeql/codeql-site-config.yml
 
       - name: Autobuild
-        uses: github/codeql-action/autobuild@v4.39.6
+        uses: github/codeql-action/autobuild@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

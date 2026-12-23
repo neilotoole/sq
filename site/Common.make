@@ -89,6 +89,31 @@ check_bun:
 		exit 1; \
 	fi
 
+# Check that the host's Bun is BUN_MIN_VERSION or later, for targets that install with it.
+# Bun doesn't enforce the "engines" entry in package.json, and an older Bun can't read bun.lock:
+# it ignores the lockfile, re-resolves, and drops the nested overrides. The Docker targets use
+# check_bun instead, because the image installs with its own Bun.
+BUN_MIN_VERSION := 1.4
+.PHONY: check_bun_version
+check_bun_version:
+	@if ! command -v bun >/dev/null 2>&1; then \
+		$(LOGGER) log_error "Bun is not installed. Install: curl -fsSL https://bun.sh/install | bash"; \
+		exit 1; \
+	fi; \
+	if ! BUN_VERSION=$$(bun --version); then \
+		$(LOGGER) log_error "bun --version failed."; \
+		exit 1; \
+	fi; \
+	rc=0; ./scripts/check-min-version.sh "$$BUN_VERSION" "$(BUN_MIN_VERSION)" 2>/dev/null || rc=$$?; \
+	if [ "$$rc" -eq 1 ]; then \
+		$(LOGGER) log_error "Bun $$BUN_VERSION is installed, but the site requires Bun $(BUN_MIN_VERSION) or later."; \
+		exit 1; \
+	elif [ "$$rc" -ne 0 ]; then \
+		$(LOGGER) log_error "Can't parse the Bun version \"$$BUN_VERSION\" or the minimum \"$(BUN_MIN_VERSION)\"."; \
+		exit 1; \
+	fi; \
+	$(LOGGER) log_info_dim "Bun $$BUN_VERSION is installed."
+
 # Check if Hugo is installed (via node_modules or system)
 check_hugo:
 	@if [ -x "node_modules/.bin/hugo/hugo" ]; then \
@@ -98,7 +123,7 @@ check_hugo:
 		HUGO_VERSION=$$(hugo version 2>/dev/null | grep -o 'v[0-9.]*' | head -1); \
 		$(LOGGER) log_info_dim "Hugo $$HUGO_VERSION is installed (system)."; \
 	else \
-		$(LOGGER) log_error "Hugo not found. Run 'bun install' to install via hugo-installer."; \
+		$(LOGGER) log_error "Hugo not found. Run 'make deps' to install via hugo-installer."; \
 		exit 1; \
 	fi
 
@@ -108,7 +133,7 @@ check_lychee:
 		LYCHEE_VERSION=$$(node_modules/.bin/lychee --version 2>/dev/null); \
 		$(LOGGER) log_info_dim "$$LYCHEE_VERSION is installed (via node_modules)."; \
 	else \
-		$(LOGGER) log_error "lychee not found. Run 'bun install' to install the pinned binary."; \
+		$(LOGGER) log_error "lychee not found. Run 'make deps' to install the pinned binary."; \
 		exit 1; \
 	fi
 
@@ -128,7 +153,7 @@ check_netlify_cli:
 		NETLIFY_VER=$$(bun x netlify-cli --version 2>/dev/null | head -1); \
 		$(LOGGER) log_info_dim "Netlify CLI $$NETLIFY_VER (via bun x)."; \
 	else \
-		$(LOGGER) log_error "Netlify CLI not available via bun x. From site/: bun install"; \
+		$(LOGGER) log_error "Netlify CLI not available via bun x. From site/: make deps"; \
 		if command -v netlify >/dev/null 2>&1; then \
 			$(LOGGER) log_error "A global/brew netlify CLI is on PATH but Layer B requires site/node_modules (lockfile)."; \
 		fi; \
@@ -189,11 +214,12 @@ run: check_docker
 	docker build -t $(DOCKER_IMAGE) . && \
 	docker run --rm --name $(DOCKER_CONTAINER) -p $(HOST_PORT):$(CONTAINER_PORT) \
 		-e HUGO_BASEURL=http://localhost:$(HOST_PORT)/ \
-		-v "$(PWD)/content:/app/content:ro" \
-		-v "$(PWD)/layouts:/app/layouts:ro" \
-		-v "$(PWD)/assets:/app/assets:ro" \
-		-v "$(PWD)/static:/app/static:ro" \
-		-v "$(PWD)/config:/app/config:ro" \
+		-v "$(CURDIR)/content:/app/content:ro" \
+		-v "$(CURDIR)/layouts:/app/layouts:ro" \
+		-v "$(CURDIR)/assets:/app/assets:ro" \
+		-v "$(CURDIR)/static:/app/static:ro" \
+		-v "$(CURDIR)/config:/app/config:ro" \
+		--mount "type=bind,source=$(CURDIR)/../jsonschema,target=/jsonschema,readonly" \
 		$(DOCKER_IMAGE)
 
 .PHONY: run-detached ## Build and run the site in background (live reload)
@@ -205,11 +231,12 @@ run-detached: check_docker
 	docker build -t $(DOCKER_IMAGE) . && \
 	docker run -d --name $(DOCKER_CONTAINER) -p $(HOST_PORT):$(CONTAINER_PORT) \
 		-e HUGO_BASEURL=http://localhost:$(HOST_PORT)/ \
-		-v "$(PWD)/content:/app/content:ro" \
-		-v "$(PWD)/layouts:/app/layouts:ro" \
-		-v "$(PWD)/assets:/app/assets:ro" \
-		-v "$(PWD)/static:/app/static:ro" \
-		-v "$(PWD)/config:/app/config:ro" \
+		-v "$(CURDIR)/content:/app/content:ro" \
+		-v "$(CURDIR)/layouts:/app/layouts:ro" \
+		-v "$(CURDIR)/assets:/app/assets:ro" \
+		-v "$(CURDIR)/static:/app/static:ro" \
+		-v "$(CURDIR)/config:/app/config:ro" \
+		--mount "type=bind,source=$(CURDIR)/../jsonschema,target=/jsonschema,readonly" \
 		$(DOCKER_IMAGE)
 	@$(LOGGER) log_success "Container started in background"
 	@$(LOGGER) log_info "Site available at http://localhost:$(HOST_PORT)"
@@ -240,7 +267,7 @@ clean:
 	@$(LOGGER) log_indent log_dim "Removing Docker image..."
 	@docker rmi $(DOCKER_IMAGE) 2>/dev/null || true
 	@$(LOGGER) log_indent log_dim "Removing Hugo build artifacts..."
-	@rm -rf public resources .hugo_build.lock
+	@rm -rf public resources .generated .hugo_build.lock
 	@$(LOGGER) log_success "Clean complete"
 
 

@@ -11,25 +11,34 @@ Usage:
 Examples:
   # Show version (note that an update is available)
   $ sq version
-  sq v0.38.0    Update available: v0.39.0
+  sq v0.57.0    Update available: v0.58.0
 
   # Verbose output
   $ sq version -v
-  sq v0.38.0
-  Version:         v0.38.0
-  Commit:          #4e176716
-  Timestamp:       2023-06-21T11:39:39Z
-  Latest version:  v0.39.0
-  Host:            darwin arm64 | Darwin 22.5.0 | macOS 13.4
+  sq v0.57.0
+  Version:               v0.57.0
+  Commit:                #4e176716
+  Timestamp:             2023-06-21T11:39:39Z
+  Latest version:        v0.58.0
+  JSON Schema revision:  rev1
+  JSON Schema catalog:   https://sq.io/jsonschema/rev1/schemacatalog.json
+  Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
   [...]
 
   # JSON output
   $ sq version -j
   {
-    "version": "v0.38.0",
+    "version": "v0.57.0",
     "commit": "4e176716",
-    "timestamp": "2023-06-19T22:08:54Z",
-    "latest_version": "v0.39.0",
+    "timestamp": "2023-06-21T11:39:39Z",
+    "latest_version": "v0.58.0",
+    "jsonschema": {
+      "revision": "rev1",
+      "catalog": "https://sq.io/jsonschema/rev1/schemacatalog.json",
+      "global": {
+        "error": "https://sq.io/jsonschema/rev1/error.schema.json"
+      }
+    },
     "host": {
       "platform": "darwin",
       "arch": "arm64",
@@ -42,29 +51,38 @@ Examples:
 
   # Extract just the semver string
   $ sq version -j | jq -r .version
-  v0.38.0
+  v0.57.0
 
-Flags:
-  -t, --text[=true|false]        Output text
-  -h, --header[=true|false]      Print header row (default true)
-  -H, --no-header[=true|false]   Don't print header row
-  -j, --json[=true|false]        Output JSON
-  -c, --compact[=true|false]     Compact instead of pretty-printed output
-  -y, --yaml[=true|false]        Output YAML
-      --help[=true|false]        help for version
+Output flags:
+  -t, --text        Output text
+  -h, --header      Print header row (default true)
+  -H, --no-header   Don't print header row
+  -j, --json        Output JSON
+  -c, --compact     Compact instead of pretty-printed output
+  -y, --yaml        Output YAML
+      --jsonschema  Show the JSON Schema without running the command
 
-Global Flags:
-      --config string              Load config from here
-      --debug.pprof string         pprof profiling mode (default "off")
-      --error.format string        Error output format (default "text")
-  -E, --error.stack[=true|false]   Print error stack trace to stderr
-      --expand[=true|false]        Resolve ${scheme:path} placeholders to their underlying values
-      --log[=true|false]           Enable logging
-      --log.file string            Log file path (default "$HOME/Library/Logs/sq/sq.log")
-      --log.format string          Log output format (text or json) (default "text")
-      --log.level string           Log level, one of: DEBUG, INFO, WARN, ERROR (default "DEBUG")
-  -M, --monochrome[=true|false]    Don't print color output
-      --no-progress[=true|false]   Don't show progress bar
-      --no-redact[=true|false]     Don't redact passwords in output (deprecated, use --reveal)
-      --reveal[=true|false]        Show secret values in output (don't redact passwords; print keyring values)
-  -v, --verbose[=true|false]       Print verbose output
+Global flags:
+      --help                 Show help
+      --config PATH          Load config from here
+      --debug.pprof MODE     pprof profiling mode (default "off")
+      --error.format FORMAT  Error output format (default "text")
+  -E, --error.stack          Print error stack trace to stderr
+      --expand               Resolve ${scheme:path} placeholders to their
+                             underlying values
+      --log                  Enable logging
+      --log.file FILE        Log file path
+                             (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format FORMAT    Log output format (text or json) (default "text")
+      --log.level LEVEL      Log level, one of: DEBUG, INFO, WARN, ERROR
+                             (default "DEBUG")
+  -M, --monochrome           Don't print color output
+      --no-progress          Don't show progress bar
+      --no-redact            Don't redact passwords in output (deprecated, use
+                             --reveal)
+      --reveal               Show secret values in output (don't redact
+                             passwords; print keyring values)
+      --theme NAME           Color theme (default "default")
+  -v, --verbose              Print verbose output
+
+Boolean flags accept =true or =false. For example, --verbose=false.

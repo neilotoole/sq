@@ -8,14 +8,22 @@
 package downloader
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestGetDate tests the [getDate] function, which parses the HTTP Date header
@@ -895,4 +903,55 @@ func TestLogResp(t *testing.T) {
 
 	// req non-nil, err nil -> happy-path Info branch with request fields.
 	logResp(log, req, &http.Response{StatusCode: http.StatusOK}, time.Second, nil)
+}
+
+// countingCloser counts the calls to its Close.
+type countingCloser struct {
+	io.Reader
+	closes int
+}
+
+func (c *countingCloser) Close() error {
+	c.closes++
+	return errors.New("close failed")
+}
+
+// TestOnceCloser verifies that onceCloser closes the wrapped ReadCloser only
+// once, and returns the result of that close every time.
+func TestOnceCloser(t *testing.T) {
+	cc := &countingCloser{Reader: strings.NewReader("body")}
+	oc := &onceCloser{ReadCloser: cc}
+	b, err := io.ReadAll(oc)
+	require.NoError(t, err)
+	require.Equal(t, "body", string(b))
+	err1 := oc.Close()
+	require.Error(t, err1)
+	require.Equal(t, err1, oc.Close())
+	require.Equal(t, 1, cc.closes)
+}
+
+// TestGet_uncachedBodyClosesOnce verifies that a download stream of a
+// response that isn't stored ("Cache-Control: no-store") has the response
+// body, wrapped in onceCloser, as its source, so that closing the source
+// more than once closes the body only once (#2080).
+func TestGet_uncachedBodyClosesOnce(t *testing.T) {
+	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte("a,b\n1,2\n"))
+	}))
+	t.Cleanup(srvr.Close)
+	ctx := options.NewContext(lg.NewContext(context.Background(), lgt.New(t)),
+		options.Options{OptCache.Key(): true})
+
+	dl, err := New("uncached", httpz.NewDefaultClient(), srvr.URL, tu.TempDir(t))
+	require.NoError(t, err)
+	dlFile, dlStream, err := dl.Get(ctx)
+	require.NoError(t, err)
+	require.Empty(t, dlFile)
+	require.NotNil(t, dlStream)
+
+	src, ok := dlStream.Source().(*onceCloser)
+	require.True(t, ok, "the stream's source is %T", dlStream.Source())
+	require.NoError(t, src.Close())
+	require.NoError(t, src.Close())
 }

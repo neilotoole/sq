@@ -141,6 +141,9 @@ type Helper struct {
 
 	// createdTblsMu guards createdTbls.
 	createdTblsMu sync.Mutex
+
+	// readOnly is set by OptReadOnly.
+	readOnly bool
 }
 
 // New returns a new Helper. The helper's Close func will be
@@ -236,7 +239,7 @@ func (h *Helper) init() {
 		csvp := &csv.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.CSV, csvp)
 		h.registry.AddProvider(drivertype.TSV, csvp)
-		h.files.AddDriverDetectors(csv.DetectCSV, csv.DetectTSV)
+		h.files.AddDriverDetectors(csv.DetectCSVOrTSV)
 
 		jsonp := &json.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.JSON, jsonp)
@@ -437,9 +440,14 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 		srcPath, err := sqlite3.PathFromLocation(src)
 		require.NoError(t, err)
 
-		dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-		require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-		src.Location = sqlite3.Prefix + dstPath
+		if h.readOnly {
+			// One read-only copy per process; see OptReadOnly.
+			src.Location = sqlite3.Prefix + sharedFixtureCopy(t, srcPath) + "?_query_only=true"
+		} else {
+			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+			src.Location = sqlite3.Prefix + dstPath
+		}
 
 		// Write the copy's location back to the Helper's own collection
 		// entry. The collection is loaded per Helper, so this stays
@@ -459,19 +467,25 @@ func (h *Helper) loadSource(handle string) (src *source.Source, cached bool) {
 	}
 
 	if src.Type == drivertype.DuckDB {
-		// DuckDB takes a process-exclusive lock on the file. Multiple parallel
-		// tests opening the same fixture cause "file in use" errors on Windows
-		// (POSIX is more forgiving). Copy the fixture per test, mirroring the
-		// SQLite pattern above.
+		// DuckDB takes a process-exclusive lock on a file opened read-write.
+		// Multiple parallel tests opening the same fixture cause "file in use"
+		// errors on Windows (POSIX is more forgiving). Copy the fixture per
+		// test, mirroring the SQLite pattern above, or, under OptReadOnly,
+		// share one copy per process, opened read-only.
 		//
 		// Skip when there is no on-disk file (e.g. duckdb://:memory: sources
 		// registered in test.sq.yml): in-memory DBs are inherently per-
 		// connection so each test already gets its own.
 		srcPath, err := duckdb.PathFromLocation(src)
 		if err == nil {
-			dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
-			require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
-			src.Location = duckdb.Prefix + dstPath
+			if h.readOnly {
+				// One read-only copy per process; see OptReadOnly.
+				src.Location = duckdb.Prefix + sharedFixtureCopy(t, srcPath) + "?access_mode=READ_ONLY"
+			} else {
+				dstPath := filepath.Join(tu.TempDir(t), filepath.Base(srcPath))
+				require.NoError(t, ioz.CopyFile(dstPath, srcPath, true))
+				src.Location = duckdb.Prefix + dstPath
+			}
 
 			// Write back to the collection entry, as in the SQLite branch
 			// above.
@@ -596,7 +610,7 @@ const envDiffDB = "SQ_TEST_DIFFDB"
 // shared container-backed test sources. Other sources, such as the per-test
 // copies of SQLite and DuckDB fixtures, are discarded after the test, so
 // tables a test leaves in them don't outlive it. Call Helper.DiffDB directly
-// to check one of those.
+// to check one of those. The copies that OptReadOnly shares are read-only.
 func (h *Helper) maybeDiffDB(src *source.Source) {
 	if !proj.BoolEnvar(envDiffDB) || !stringz.InSlice(externalHandles(), src.Handle) {
 		return
@@ -1012,16 +1026,19 @@ func (h *Helper) QuerySLQ(query string, args map[string]string) (*RecordSink, er
 		Grips:      h.grips,
 		Args:       args,
 	}
+	return h.QuerySLQWithContext(query, qc)
+}
 
+// QuerySLQWithContext executes the query using the caller's sources and options.
+func (h *Helper) QuerySLQWithContext(query string, qc *libsq.QueryContext) (*RecordSink, error) {
 	sink := &RecordSink{}
 	recw := output.NewRecordWriterAdapter(h.Context, sink)
 
-	err = libsq.ExecSLQ(h.Context, qc, query, recw)
-	if err != nil {
+	if err := libsq.ExecSLQ(h.Context, qc, query, recw); err != nil {
 		return nil, err
 	}
 
-	if _, err = recw.Wait(); err != nil {
+	if _, err := recw.Wait(); err != nil {
 		return nil, err
 	}
 
@@ -1105,9 +1122,9 @@ func (h *Helper) skipUnlessWritable(src *source.Source) {
 }
 
 // skipIfReadOnly skips the test if src's driver is read-only, because sq's
-// writes to such a source return an unsupported error. No built-in driver
-// is read-only: the check is for a future read-only driver, and for the
-// test driver of ReadOnlyProvider.
+// writes to such a source return an unsupported error. The built-in
+// read-only drivers are the document drivers (CSV, JSON, XLSX and the
+// like); there's also the test driver of ReadOnlyProvider.
 func (h *Helper) skipIfReadOnly(src *source.Source) {
 	h.T.Helper()
 	drvr, err := h.Registry().DriverFor(src.Type)
@@ -1118,8 +1135,10 @@ func (h *Helper) skipIfReadOnly(src *source.Source) {
 }
 
 // ReadOnlyType is the driver type of the test-only read-only driver that
-// ReadOnlyProvider provides. No built-in driver is read-only, so tests of
-// sq's read-only handling (driver.Metadata.ReadOnly) use this one.
+// ReadOnlyProvider provides. The built-in read-only drivers are document
+// drivers, which have no SQL driver of their own, so tests of sq's
+// read-only handling of a SQL source (driver.Metadata.ReadOnly) use this
+// one.
 const ReadOnlyType drivertype.Type = "readonly_test"
 
 // ReadOnlyProvider is a driver.Provider for ReadOnlyType, for tests. Its
@@ -1647,8 +1666,7 @@ func DriverDetectors() []files.TypeDetectFunc {
 	return []files.TypeDetectFunc{
 		files.DetectMagicNumber,
 		xlsx.DetectXLSX,
-		csv.DetectCSV,
-		csv.DetectTSV,
+		csv.DetectCSVOrTSV,
 		json.DetectJSON(1000),
 		json.DetectJSONA(1000),
 		json.DetectJSONL(1000),

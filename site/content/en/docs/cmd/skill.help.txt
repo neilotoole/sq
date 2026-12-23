@@ -1,0 +1,51 @@
+Print SKILL.md from this build of sq. The default topic is "overview".
+Give a topic or file path to print a reference. For example, "sq skill clickhouse"
+prints references/clickhouse.md.
+
+Use "sq skill ls" to list topics or "sq skill ls -v" to include file paths.
+Use "sq skill install" to copy the skill and all its references.
+
+Usage:
+  sq skill [TOPIC|FILE]
+  sq skill COMMAND
+
+Aliases:
+  skills
+
+Available Commands:
+  ls           List embedded skill topics
+  install      Install or refresh the embedded sq agent skill
+  status       Check installed skills against this build of sq
+
+Examples:
+  $ sq skill
+  $ sq skill clickhouse
+  $ sq skill ls
+  $ sq skill ls -v
+  $ sq skill references/postgres.md
+  $ sq skill install --global
+
+Global flags:
+      --help                 Show help
+      --config PATH          Load config from here
+      --debug.pprof MODE     pprof profiling mode (default "off")
+      --error.format FORMAT  Error output format (default "text")
+  -E, --error.stack          Print error stack trace to stderr
+      --expand               Resolve ${scheme:path} placeholders to their
+                             underlying values
+      --log                  Enable logging
+      --log.file FILE        Log file path
+                             (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format FORMAT    Log output format (text or json) (default "text")
+      --log.level LEVEL      Log level, one of: DEBUG, INFO, WARN, ERROR
+                             (default "DEBUG")
+  -M, --monochrome           Don't print color output
+      --no-progress          Don't show progress bar
+      --no-redact            Don't redact passwords in output (deprecated, use
+                             --reveal)
+      --reveal               Show secret values in output (don't redact
+                             passwords; print keyring values)
+      --theme NAME           Color theme (default "default")
+  -v, --verbose              Print verbose output
+
+Boolean flags accept =true or =false. For example, --verbose=false.

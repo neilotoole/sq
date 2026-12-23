@@ -46,7 +46,7 @@ func TestTypeFieldsViewAndReplay(t *testing.T) {
 		},
 		{
 			Name: "stamp", BaseType: "DateTime64", ColumnType: "DateTime64(0, 'America/Denver')", Kind: kind.Datetime,
-			TypeParams: &sqlz.TypeParams{DatetimePrecision: new(int64(0)), TZName: "America/Denver"},
+			TypeParams: &sqlz.TypeParams{DatetimePrecision: new(int64(0)), TimeZone: sqlz.TimeZone{Name: "America/Denver"}},
 		},
 		{Name: "choice", BaseType: "Enum16", ColumnType: labels, Kind: kind.Text},
 		{Name: "details", BaseType: composite, ColumnType: composite, Kind: kind.Text},

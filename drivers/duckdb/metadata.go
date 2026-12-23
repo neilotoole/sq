@@ -634,9 +634,9 @@ func columnTypeFields(dataType string, precision, scale sql.NullInt64) (string, 
 		}
 		return "DECIMAL", params
 	case dataType == "TIME WITH TIME ZONE":
-		return "TIME", &sqlz.TypeParams{TimeZone: "with"}
+		return "TIME", &sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}
 	case dataType == "TIMESTAMP WITH TIME ZONE":
-		return "TIMESTAMP", &sqlz.TypeParams{TimeZone: "with"}
+		return "TIMESTAMP", &sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}}
 	case strings.HasPrefix(dataType, "ENUM("):
 		return "ENUM", nil
 	case strings.HasPrefix(dataType, "GEOMETRY("):

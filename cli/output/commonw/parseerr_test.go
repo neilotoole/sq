@@ -358,11 +358,11 @@ func TestRenderParseError_MutesStringQuotes(t *testing.T) {
 	// The byte immediately before the opening `"` must be an ANSI SGR
 	// terminator (`m`) — i.e., we just emitted a color escape for the
 	// faint quote. Same for the inner-content boundary and the closing
-	// quote. Easier to check: confirm pr.Faint's ANSI bytes appear near
+	// quote. Easier to check: confirm pr.PuncQuote's ANSI bytes appear near
 	// the string token.
-	faintEsc := pr.Faint.Sprint("")
-	stringEsc := pr.String.Sprint("")
-	require.NotEmpty(t, faintEsc, "pr.Faint should emit a non-empty SGR sequence when color is on")
+	faintEsc := string(pr.PuncQuote.Seqs().Prefix)
+	stringEsc := string(pr.String.Seqs().Prefix)
+	require.NotEmpty(t, faintEsc, "pr.PuncQuote should emit a non-empty SGR sequence when color is on")
 	require.NotEmpty(t, stringEsc, "pr.String should emit a non-empty SGR sequence when color is on")
 
 	// Region around the string token must contain BOTH faint and string
@@ -371,19 +371,19 @@ func TestRenderParseError_MutesStringQuotes(t *testing.T) {
 	// the surrounding quote characters.
 	regionEnd := min(innerIdx+len(".first_name")+64, len(out)) // slack for closing quote SGR codes
 	region := out[max(0, innerIdx-64):regionEnd]
-	// Extract the SGR-code substring of pr.Faint and pr.String (between
+	// Extract the SGR-code substring of pr.PuncQuote and pr.String (between
 	// the `\x1b[` prefix and the `m` terminator).
 	faintCode := sgrCode(faintEsc)
 	stringCode := sgrCode(stringEsc)
 	require.NotEqual(t, faintCode, stringCode,
-		"pr.Faint and pr.String must differ (otherwise the test can't tell them apart)")
-	require.Contains(t, region, faintCode, "expected pr.Faint SGR around string quote characters")
+		"pr.PuncQuote and pr.String must differ (otherwise the test can't tell them apart)")
+	require.Contains(t, region, faintCode, "expected pr.PuncQuote SGR around string quote characters")
 	require.Contains(t, region, stringCode, "expected pr.String SGR inside string content")
 }
 
 // sgrCode extracts the parameter portion of a single SGR escape
 // sequence (e.g. "\x1b[2m" -> "[2m"). Used by the test to compare
-// pr.Faint vs pr.String escape codes without depending on the exact
+// pr.PuncQuote vs pr.String escape codes without depending on the exact
 // numeric SGR values.
 func sgrCode(s string) string {
 	i := strings.Index(s, "\x1b")
@@ -421,7 +421,7 @@ func TestRenderParseError_MultiLineColorHilite(t *testing.T) {
 	commonw.RenderParseError(buf, pr, pe)
 	out := buf.String()
 
-	hiliteCode := sgrCode(pr.ErrorHilite.Sprint(""))
+	hiliteCode := sgrCode(string(pr.ErrorHilite.Seqs().Prefix))
 	require.NotEmpty(t, hiliteCode, "pr.ErrorHilite should emit an SGR sequence when color is on")
 	require.Contains(t, out, hiliteCode,
 		"multi-line offending span must be wrapped in pr.ErrorHilite SGR codes")
@@ -583,8 +583,8 @@ func TestRenderParseError_SuggestionColorized(t *testing.T) {
 	idx := strings.Index(out, "max")
 	require.NotEqual(t, -1, idx, "suggestion candidate not found in output")
 
-	faintCode := sgrCode(pr.Faint.Sprint(""))
-	stringCode := sgrCode(pr.String.Sprint(""))
+	faintCode := sgrCode(string(pr.PuncQuote.Seqs().Prefix))
+	stringCode := sgrCode(string(pr.String.Seqs().Prefix))
 	require.NotEqual(t, faintCode, stringCode)
 
 	// The suggestion region must carry BOTH the faint SGR (the surrounding
@@ -991,6 +991,139 @@ func TestRenderParseError_ZeroWidthSpan(t *testing.T) {
 			span:      ast.Span{Start: 8, Stop: 8},
 			echo:      "@q | .a \u0301",
 			caretLine: "  " + strings.Repeat(" ", 7) + "~",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			span := tt.span
+			pe := &ast.ParseError{
+				Input:  tt.input,
+				Issues: []ast.ParseIssue{{Line: 1, Span: &span, Token: "x", Msg: "unexpected 'x'"}},
+			}
+
+			buf := &bytes.Buffer{}
+			commonw.RenderParseError(buf, newMonoPrinting(), pe)
+
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			require.Len(t, lines, 4, "expected summary, blank, input and caret lines")
+			require.Equal(t, "  "+tt.echo, lines[2])
+			require.Equal(t, tt.caretLine, lines[3])
+		})
+	}
+}
+
+// TestRenderParseError_VariationSelectors verifies the caret around a
+// character followed by a variation selector. An emoji presentation sequence,
+// such as U+2764 U+FE0F (❤️), is two columns wide, though its base character
+// alone is one. With the text variation selector U+FE0E, or with neither, the
+// character is one column wide. go-runewidth v0.0.32 changed the emoji
+// presentation sequence from one column to two, and these cases pin that
+// width wherever the caret code measures text: the indent before the span,
+// the span itself, the tab stops, and a span that starts with a mark. See
+// #1956.
+func TestRenderParseError_VariationSelectors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		input     string
+		span      ast.Span
+		echo      string // the input line, less the indent
+		caretLine string
+	}{
+		{
+			// 10 one-column runes and the two-column emoji.
+			name:      "emoji presentation before the span",
+			input:     "@q | .\"❤️\", )",
+			span:      ast.Span{Start: 12, Stop: 12},
+			echo:      "@q | .\"❤️\", )",
+			caretLine: "  " + strings.Repeat(" ", 12) + "~",
+		},
+		{
+			name:      "no selector before the span",
+			input:     "@q | .\"❤\", )",
+			span:      ast.Span{Start: 11, Stop: 11},
+			echo:      "@q | .\"❤\", )",
+			caretLine: "  " + strings.Repeat(" ", 11) + "~",
+		},
+		{
+			// The selector is a rune of its own, but takes no column.
+			name:      "text presentation before the span",
+			input:     "@q | .\"❤︎\", )",
+			span:      ast.Span{Start: 12, Stop: 12},
+			echo:      "@q | .\"❤︎\", )",
+			caretLine: "  " + strings.Repeat(" ", 11) + "~",
+		},
+		{
+			// The lexer rejects the heart and then the selector, and the
+			// parser reports the two as one issue whose span covers both.
+			name:      "emoji presentation is the span",
+			input:     "@q | .❤️",
+			span:      ast.Span{Start: 6, Stop: 7},
+			echo:      "@q | .❤️",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~~",
+		},
+		{
+			name:      "emoji presentation inside the span",
+			input:     "@q | .\"a❤️b\"",
+			span:      ast.Span{Start: 6, Stop: 11},
+			echo:      "@q | .\"a❤️b\"",
+			caretLine: "  " + strings.Repeat(" ", 6) + strings.Repeat("~", 6),
+		},
+		{
+			name:      "no selector is the span",
+			input:     "@q | .❤",
+			span:      ast.Span{Start: 6, Stop: 6},
+			echo:      "@q | .❤",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~",
+		},
+		{
+			name:      "text presentation is the span",
+			input:     "@q | .❤︎",
+			span:      ast.Span{Start: 6, Stop: 7},
+			echo:      "@q | .❤︎",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~",
+		},
+		{
+			// U+FE0F is a nonspacing mark, so a span that starts with it is
+			// marked from the character it's drawn with, across both columns.
+			name:      "span starting at the emoji selector",
+			input:     "@q | .❤️",
+			span:      ast.Span{Start: 7, Stop: 7},
+			echo:      "@q | .❤️",
+			caretLine: "  " + strings.Repeat(" ", 6) + "~~",
+		},
+		{
+			// The text before the tab is 12 columns, so the tab advances to
+			// column 16. Were the emoji one column, the tab would advance
+			// to column 12, and the caret would move with it.
+			name:      "tab after emoji presentation",
+			input:     "@xyz | .\"❤️\"\t, )",
+			span:      ast.Span{Start: 15, Stop: 15},
+			echo:      "@xyz | .\"❤️\"    , )",
+			caretLine: "  " + strings.Repeat(" ", 18) + "~",
+		},
+		{
+			// The text before the tab is 10 runes but 9 columns, so the tab
+			// advances to column 12 by three spaces.
+			name:      "tab after text presentation",
+			input:     "@x | .\"❤︎\"\t, )",
+			span:      ast.Span{Start: 13, Stop: 13},
+			echo:      "@x | .\"❤︎\"   , )",
+			caretLine: "  " + strings.Repeat(" ", 14) + "~",
+		},
+		{
+			// The span is the acute accent alone. It and the selector are
+			// both marks drawn with the heart, so the caret steps back to
+			// the heart and covers the two columns of the whole character.
+			name:      "combining mark after emoji presentation",
+			input:     "@q | .\"❤️́\"",
+			span:      ast.Span{Start: 9, Stop: 9},
+			echo:      "@q | .\"❤️́\"",
+			caretLine: "  " + strings.Repeat(" ", 7) + "~~",
 		},
 	}
 

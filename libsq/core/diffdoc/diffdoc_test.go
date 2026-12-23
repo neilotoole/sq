@@ -248,6 +248,50 @@ func TestExecute_ReportsCancelCause(t *testing.T) {
 	require.False(t, errz.IsErrContext(err), "want the cause, not the context error: %v", err)
 }
 
+// TestExecute_ReportsCancelCauseOverInterruptError verifies that when one
+// differ fails, and so cancels the others, Execute returns the failing
+// differ's error, rather than the error that a canceled differ sealed into its
+// doc when the cancellation interrupted its query. A driver can report the
+// interruption with an error of its own, such as DuckDB's "INTERRUPT Error:
+// Interrupted!", which isn't a context error. The canceled differ's doc comes
+// first in the output, so it's read first. See #1759.
+func TestExecute_ReportsCancelCauseOverInterruptError(t *testing.T) {
+	wantErr := errz.New("the real failure")
+	interruptErr := errz.New("INTERRUPT Error: Interrupted!")
+
+	canceledDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("CANCELED\n"))
+	canceled := diffdoc.NewDiffer(canceledDoc, func(ctx context.Context, _ func(error)) {
+		<-ctx.Done()
+		canceledDoc.Seal(interruptErr)
+	})
+
+	failingDoc := diffdoc.NewUnifiedDoc(diffdoc.Title("FAILING\n"))
+	failing := diffdoc.NewDiffer(failingDoc, func(_ context.Context, _ func(error)) {
+		failingDoc.Seal(wantErr)
+	})
+
+	buf := &bytes.Buffer{}
+	_, err := diffdoc.Execute(context.Background(), buf, -1, []*diffdoc.Differ{canceled, failing})
+	require.Error(t, err)
+	require.ErrorIs(t, err, wantErr)
+	require.NotErrorIs(t, err, interruptErr)
+}
+
+// TestExecute_ReportsDocErrorWithoutCancel verifies that a doc's error is
+// returned as is when no differ canceled ctx: here, the only differ seals an
+// error without canceling.
+func TestExecute_ReportsDocErrorWithoutCancel(t *testing.T) {
+	wantErr := errz.New("doc failure")
+
+	doc := diffdoc.NewUnifiedDoc(diffdoc.Title("DOC\n"))
+	differ := diffdoc.NewDiffer(doc, func(_ context.Context, _ func(error)) {
+		doc.Seal(wantErr)
+	})
+
+	_, err := diffdoc.Execute(context.Background(), io.Discard, 1, []*diffdoc.Differ{differ})
+	require.ErrorIs(t, err, wantErr)
+}
+
 // TestExecute_WaitsForDiffers verifies that Execute doesn't return until every
 // differ has returned, even one that keeps working after its doc is sealed and
 // read. Previously, Execute returned once it had read the docs, and a differ

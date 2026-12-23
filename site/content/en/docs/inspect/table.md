@@ -5,18 +5,10 @@ description: The fields of sq inspect output for a table
 lead: ""
 draft: false
 images: []
-weight: 1039
+weight: 1222
 toc: true
 url: /docs/inspect/table
 ---
-
-<!--
-TODO(#1575): DRAFT. The column type fields (base_type, type_schema, column_type, type_params,
-underlying_type, default_value) are described as defined in #1365, which phase A (#1491) implements.
-The sample output below comes from master before phase A, so for drivers not yet converted, its
-type values don't match those descriptions yet. Rerun every sample against the phase A release
-before this merges.
--->
 
 [`sq inspect @source.table`](/docs/cmd/inspect) reports a table's metadata: its columns, keys,
 constraints, indexes and more. This page describes each field of that output. For the
@@ -228,6 +220,13 @@ jq: `.row_count` · integer
 
 The number of rows in the table or view. Always present.
 
+A count of `-1` means the number of rows is unknown, as for a
+[view on Databricks](/docs/drivers/databricks#row-counts). Leave those out when you add up counts:
+
+```shell
+$ sq inspect @sakila_pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'
+```
+
 ### `size` {#table-size}
 
 jq: `.size` · integer
@@ -328,9 +327,9 @@ uniqueness. Always present.
 jq: `.columns[].base_type` · string
 {.field-meta}
 
-The database's bare name for the column's type, with no parameters or modifiers, spelled the same
-way as in [`column_type`](#column-column_type). For a user-defined type, it's the type's own name.
-Always present.
+The bare type name. For example, both `varchar(16)` and `varchar(255)` have `base_type: varchar`.
+For Postgres domains, Postgres enums and SQL Server aliases, this is the type's own name without its
+schema. Always present.
 
 | Database   | `column_type`            | `base_type` |
 | ---------- | ------------------------ | ----------- |
@@ -343,27 +342,28 @@ Always present.
 
 SQLite and rqlite report empty strings in both type fields when the catalog reports no type.
 
-ClickHouse reports a provisional `base_type` for collections such as `Array(String)` and
-`Map(String, UInt8)`, and for JSON with typed paths such as `JSON(x UInt8)`. The type includes
-its arguments until the composite type fields are defined.
-[#1836](https://github.com/neilotoole/sq/issues/1836)
+For collections and composite types, `base_type` depends on the driver. For example, Postgres
+reports `_text` for `text[]`. ClickHouse keeps the arguments in `Array(String)`, `Map(String, UInt8)`
+and JSON with typed paths such as `JSON(x UInt8)`. These names are provisional
+([#1836](https://github.com/neilotoole/sq/issues/1836)).
 
 ### `type_schema` {#column-type_schema}
 
 jq: `.columns[].type_schema` · string
 {.field-meta}
 
-For a user-defined type, the schema the type belongs to, such as `public`. Not present for a
-built-in type.
+The unquoted schema name for a Postgres user-defined type or SQL Server alias, such as `public`
+for the Postgres domain `public.year`. Omitted for built-in types.
 
 ### `column_type` {#column-column_type}
 
 jq: `.columns[].column_type` · string
 {.field-meta}
 
-The column's full type, as you'd write it in a `CREATE TABLE` statement for that database, with its
-parameters and modifiers. It's spelled the way the database's own DDL export spells it. A
-user-defined type is qualified with its schema, such as `public.year`. Always present.
+The full native type expression, including parameters and modifiers. The database can normalize
+the original declaration. For example, Postgres reports `integer` for `int4`. Postgres and SQL
+Server include the schema for user-defined types, as in `public.year`. Always present, even when
+SQLite or rqlite reports an empty string for a column with no type.
 
 | Database   | `column_type`                      |
 | ---------- | ---------------------------------- |
@@ -378,24 +378,37 @@ user-defined type is qualified with its schema, such as `public.year`. Always pr
 jq: `.columns[].type_params` · object
 {.field-meta}
 
-The parameters and modifiers of the column's type, as separate fields, so you don't need to parse
-[`column_type`](#column-column_type) to get them. Not present when the type has none, such as
-Postgres `integer`. See [Type parameters](#type-parameters).
+The [type parameters](#type-parameters) that `sq` reports separately. For example, read
+`.type_params.length` for the length of a `varchar` column. The object is omitted when there are
+no fields to report, as for Postgres `integer`. Some details appear only in
+[`column_type`](#column-column_type), such as the labels of a MySQL `enum`.
 
 ### `underlying_type` {#column-underlying_type}
 
 jq: `.columns[].underlying_type` · object
 {.field-meta}
 
-For a user-defined type that's based on a built-in type, such as a Postgres domain or a SQL Server
-alias type, that built-in type. If the type is based on another user-defined type, this is the
-built-in type at the bottom of the chain. Not present for a built-in type, or for a user-defined
-type with no underlying built-in type, such as a Postgres enum.
+The built-in type behind a Postgres domain or SQL Server alias. For a chain of domains, `sq`
+follows the chain to the end. The object has its own `base_type` and `column_type`, plus
+`type_params` when available.
 
-Unlike `base_type` and `column_type`, which are strings, `underlying_type` is an object, with its
-own `base_type`, `column_type` and `type_params` fields.
+Built-in types omit `underlying_type`. So do user-defined types with no underlying built-in type,
+such as a Postgres enum or a domain over an enum.
 
-To get the name of a column's built-in type, whether or not the column uses a user-defined type,
+For example, the Postgres [`film` table](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_pg-film.yaml)
+uses the domain `public.year` for `release_year`.
+
+```yaml
+- name: release_year
+  base_type: year
+  type_schema: public
+  column_type: public.year
+  underlying_type:
+    base_type: integer
+    column_type: integer
+```
+
+To list the underlying type name when available and the column's own type name otherwise,
 use this `jq` expression:
 
 ```shell
@@ -423,9 +436,13 @@ jq: `.columns[].nullable` · boolean
 jq: `.columns[].default_value` · string
 {.field-meta}
 
-The column's default value, as SQL text, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. SQLite and
-rqlite include the parentheses required for expression defaults such as `(1 + 6)`. Not present
-when the column has no default.
+The column's default as a SQL expression, such as `4.99`, `'G'` or `CURRENT_TIMESTAMP`. For
+example, MySQL reports the empty string default as `''`. SQLite and rqlite include parentheses
+around expression defaults such as `(1 + 6)`.
+
+The field is omitted when the database reports no default. Depending on the catalog, an explicit
+`DEFAULT NULL` can appear as the SQL text `NULL` or be omitted. Databricks omits the field even
+for columns with a declared default.
 
 ### `comment` {#column-comment}
 
@@ -500,24 +517,24 @@ rqlite don't, even for a column declared with `COLLATE`.
 jq: `.columns[].type_params` · object
 {.field-meta}
 
-The fields of [`type_params`](#column-type_params). Each is present only when the type has it.
+The fields of [`type_params`](#column-type_params). A numeric zero is a value. For
+example, `decimal(10,0)` reports `scale: 0`. Boolean flags appear only when true.
 
-| Field                | Type    | Description                                                                               | Column type                | Value  |
-| -------------------- | ------- | ----------------------------------------------------------------------------------------- | -------------------------- | ------ |
-| `length`             | integer | Maximum length of a character, binary or bit-string type.                                 | `varchar(16)`              | `16`   |
-| `length_max`         | boolean | `true` when the length is the database's maximum keyword.                                 | `varchar(max)`             | `true` |
-| `length_unit`        | string  | The length unit written in the type. Oracle only: `char`, for character semantics.        | `VARCHAR2(45 CHAR)`        | `char` |
-| `precision`          | integer | Total number of digits of a numeric type.                                                 | `decimal(5,2)`             | `5`    |
-| `precision_max`      | boolean | `true` when the precision is the database's maximum keyword.                              | `NUMBER(*,0)`              | `true` |
-| `scale`              | integer | Number of digits after the decimal point. Can be negative on Oracle and Postgres.         | `decimal(5,2)`             | `2`    |
-| `binary_precision`   | integer | Precision in binary bits. Oracle `FLOAT` only.                                            | `FLOAT(126)`               | `126`  |
-| `datetime_precision` | integer | Number of fractional-second digits of a time type.                                        | `timestamp(3)`             | `3`    |
-| `time_zone`          | string  | The time zone words in the type: `with`, or `local` for Oracle `WITH LOCAL TIME ZONE`.    | `timestamp with time zone` | `with` |
-| `tz_name`            | string  | The time zone name of a ClickHouse time type. This is a different thing from `time_zone`. | `DateTime64(3, 'UTC')`     | `UTC`  |
-| `display_width`      | integer | MySQL integer display width. It doesn't affect what the column can store.                 | `tinyint(1)`               | `1`    |
-| `unsigned`           | boolean | `true` for a MySQL `UNSIGNED` type.                                                       | `tinyint unsigned`         | `true` |
-| `zerofill`           | boolean | `true` for a MySQL `ZEROFILL` type.                                                       | `int(5) unsigned zerofill` | `true` |
-| `low_cardinality`    | boolean | `true` for a ClickHouse `LowCardinality(...)` type.                                       | `LowCardinality(String)`   | `true` |
+| Field                     | Type    | Description                                                                        | Column type                | Value         |
+| ------------------------- | ------- | ---------------------------------------------------------------------------------- | -------------------------- | ------------- |
+| `length`                  | integer | Maximum length of a character, binary or bit-string type.                          | `varchar(16)`              | `16`          |
+| `length_max`              | boolean | `true` when the length is the database's maximum keyword.                          | `varchar(max)`             | `true`        |
+| `length_unit`             | string  | The length unit written in the type. Oracle only: `char`, for character semantics. | `VARCHAR2(45 CHAR)`        | `char`        |
+| `precision`               | integer | Total number of digits of a numeric type.                                          | `decimal(5,2)`             | `5`           |
+| `precision_max`           | boolean | `true` when the precision is the database's maximum keyword.                       | `NUMBER(*,0)`              | `true`        |
+| `scale`                   | integer | Number of digits after the decimal point. Can be negative on Oracle and Postgres.  | `decimal(5,2)`             | `2`           |
+| `binary_precision`        | integer | Precision in binary bits. Oracle `FLOAT` only.                                     | `FLOAT(126)`               | `126`         |
+| `datetime_precision`      | integer | Number of fractional-second digits of a time type.                                 | `timestamp(3)`             | `3`           |
+| [`time_zone`](#time-zone) | object  | A SQL time zone clause or a named zone argument.                                   | `DateTime('UTC')`          | `{name: UTC}` |
+| `display_width`           | integer | Integer display width on MySQL and MariaDB. It doesn't affect storage.             | `tinyint(1)`               | `1`           |
+| `unsigned`                | boolean | `true` for a MySQL or MariaDB `UNSIGNED` type.                                     | `tinyint unsigned`         | `true`        |
+| `zerofill`                | boolean | `true` for a MySQL or MariaDB `ZEROFILL` type.                                     | `int(5) unsigned zerofill` | `true`        |
+| `low_cardinality`         | boolean | `true` for a ClickHouse `LowCardinality(...)` type.                                | `LowCardinality(String)`   | `true`        |
 
 For example, a SQL Server `varchar(255)` column has a `length`, and a `decimal(4,2)` column has a
 `precision` and a `scale`:
@@ -548,6 +565,60 @@ columns:
 ```
 
 Full output: [`table-sakila_ms-film.yaml`](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_ms-film.yaml)
+
+### Time zone {#time-zone}
+
+jq: `.columns[].type_params.time_zone` · object
+{.field-meta}
+
+A column type can specify a SQL clause or a named time zone. When present, `time_zone` has
+exactly one field.
+
+| Field    | Type   | Meaning                                                                                               |
+| -------- | ------ | ----------------------------------------------------------------------------------------------------- |
+| `clause` | string | `with_time_zone` for `WITH TIME ZONE`, or `with_local_time_zone` for Oracle's `WITH LOCAL TIME ZONE`. |
+| `name`   | string | The zone argument of ClickHouse `DateTime` or `DateTime64`, with case preserved.                      |
+
+DuckDB reports the SQL clause for a `TIMESTAMPTZ` column.
+
+<!-- dprint-ignore -->
+```yaml
+- name: paid_at
+  base_type: TIMESTAMP
+  column_type: TIMESTAMP WITH TIME ZONE
+  type_params:
+    time_zone:
+      clause: with_time_zone
+```
+
+See the [full DuckDB output](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-duck-payment.yaml).
+
+ClickHouse reports the zone name for a `DateTime64` column. The fractional-second precision
+stays alongside `time_zone`, even when it is zero.
+
+<!-- dprint-ignore -->
+```yaml
+- name: received_at
+  base_type: DateTime64
+  column_type: DateTime64(0, 'America/Denver')
+  type_params:
+    datetime_precision: 0
+    time_zone:
+      name: America/Denver
+```
+
+See the [full ClickHouse output](https://github.com/neilotoole/sq/blob/master/site/examples/inspect/table-sakila_ch-events.yaml).
+
+The field describes the declaration. Postgres `timestamp(3) without time zone` reports only
+`datetime_precision: 3`. SQL Server `datetimeoffset` and MySQL `timestamp` also omit `time_zone`,
+even though their values can carry an offset or depend on the session's zone. Databricks
+`timestamp` and `timestamp_ntz` also omit the field.
+
+To list columns with either form, including domains, look at the underlying type when present.
+
+```shell
+$ sq inspect @src.tbl --json | jq '.columns[] | (.underlying_type // .).type_params.time_zone as $z | select($z) | {column: .name, time_zone: $z}'
+```
 
 ## Foreign keys
 

@@ -366,6 +366,9 @@ linters:
       - common-false-positives
       - std-error-handling
     rules:
+      - path: ^tools/jsonschemer/go\.mod$
+        text: "local replacement are not allowed: github.com/neilotoole/sq$"
+        linters: [gomoddirectives]
       # From the legacy preset. G104 (unhandled error) duplicates errcheck,
       # which has its own exclusions; G301 flags 0o777 dirs that umask narrows.
       - linters:
