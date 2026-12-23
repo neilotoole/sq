@@ -1506,8 +1506,8 @@ func TestDiff_Data_StableRead_ClickHouse(t *testing.T) {
 // read only sometimes returns the rows in a different order.
 //
 // There's no case for a table: DuckDB returns a table's rows in insertion order
-// unless preserve_insertion_order is off, and with it off, DuckDB 2.0.1 doesn't
-// return a large result in the order that its ORDER BY asks for.
+// unless preserve_insertion_order is off, and with it off, DuckDB 2.0 ignores
+// the ORDER BY of a large result (duckdb/duckdb#30665).
 func TestDiff_Data_StableRead_DuckDB(t *testing.T) {
 	tu.SkipShort(t, true)
 
