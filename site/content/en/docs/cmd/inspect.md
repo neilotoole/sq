@@ -19,7 +19,8 @@ inspects piped input if present, otherwise the active source. See the
 
 Add `--json` to a command below to get the data, or `--jsonschema` to get its
 [JSON Schema](/docs/jsonschema). The target and flags select one of six
-output structures.
+output structures. If you parse the results in a script, check the
+[inspect output changelog](/docs/inspect/changelog) before upgrading.
 
 | Command                        | JSON result                                            | JSON Schema                                    |
 | ------------------------------ | ------------------------------------------------------ | ---------------------------------------------- |
@@ -31,16 +32,17 @@ output structures.
 | `sq inspect @sales --schemata` | Array of [database schemas](/docs/inspect/schemata)    | {{< jsonschema "inspect/inspect--schemata" >}} |
 
 The preview works offline, even if `@sales` doesn't exist. It skips reading stdin,
-resolving credentials and connecting to the source. For example, save the table
-schema without color and use [jq](https://jqlang.github.io/jq/) to list the required fields.
+resolving credentials and connecting to the source. For example, save the JSON Schema for
+table metadata without color and use [jq](https://jqlang.github.io/jq/) to list the required
+fields.
 
 ```sh
 sq inspect @sales.orders --jsonschema -M > table.schema.json
 jq '.required' table.schema.json
 ```
 
-The source and overview schemas both mark `db_properties` as optional. Use
-`--verbose` to include database properties when the driver provides them.
+The JSON Schemas for the source and the overview both mark `db_properties` as optional.
+Use `--verbose` to include database properties when the driver provides them.
 
 ![sq_inspect_source_text_verbose.png](/images/sq_inspect_source_text_verbose.png)
 

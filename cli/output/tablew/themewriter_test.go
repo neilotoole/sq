@@ -210,7 +210,7 @@ func TestThemeWriter_Show_printablePath(t *testing.T) {
 // origin returns the origin of a theme element's style: theme, which is
 // built-in if builtin is true, and otherwise a user theme file, and key.
 func origin(theme, key string, builtin bool) *output.ThemeElementOrigin {
-	o := &output.ThemeElementOrigin{Theme: theme, Key: key}
+	o := &output.ThemeElementOrigin{Theme: theme, Key: output.ThemeElementKey(key)}
 	if !builtin {
 		o.Path = "/home/alice/.config/sq/themes/" + theme + ".yml"
 	}

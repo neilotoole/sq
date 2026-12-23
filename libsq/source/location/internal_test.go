@@ -329,13 +329,13 @@ func TestReplaceSecretQueryValues_UnescapeFallback(t *testing.T) {
 	// "%zz" is not a valid percent-escape, so QueryUnescape fails and
 	// the raw key is used for the secret check. The raw key still ends
 	// in "password", so the value is masked.
-	got := replaceSecretQueryValues("my%zzpassword=hunter2", "xxxxx", nil)
+	got := replaceSecretQueryValues("my%zzpassword=hunter2", "xxxxx", nil, false)
 	require.NotContains(t, got, "hunter2")
 	require.Contains(t, got, "xxxxx")
 
 	// A non-secret key with an invalid escape: unescape fails, raw key
 	// used, no match, value left intact.
-	got = replaceSecretQueryValues("my%zzkey=plainval", "xxxxx", nil)
+	got = replaceSecretQueryValues("my%zzkey=plainval", "xxxxx", nil, false)
 	require.Equal(t, "my%zzkey=plainval", got)
 }
 
@@ -649,8 +649,8 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 			want: "postgres://u:${env:P}@h/db?" + decodedTailPairs,
 		},
 		{
-			// Escaping ")" as "%29" supplies the digits that complete the
-			// sentinel.
+			// The userinfo is kept as typed, so ")" isn't escaped as "%29",
+			// which would supply the digits that complete the sentinel.
 			name: "classify_databricks_escaped_byte_before_digits",
 			got: func(t *testing.T) string {
 				t.Helper()
@@ -660,7 +660,7 @@ func TestPlaceholders_AdjacentDigitsFormSentinel(t *testing.T) {
 				require.NoError(t, err)
 				return loc
 			},
-			want: "databricks://token:p%29999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
+			want: "databricks://token:p)999" + digits[4:] + "${env:P}@ws.cloud.databricks.com:443/sql/1.0/warehouses/abc",
 		},
 	}
 
@@ -775,11 +775,11 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 			want: "databricks://token:50%25${env:PAT}@" + ws + ":443/sql/1.0/warehouses/abc?schema=default",
 		},
 		{
-			// Escaping ")" as "%29" forms a sentinel's tail, but not a whole
-			// sentinel, so restoring succeeds.
+			// The userinfo is kept as typed, so ")" isn't escaped as "%29",
+			// which would form a sentinel's tail.
 			name: "classify_databricks_escaped_byte_forms_tail",
 			got:  classify("databricks://token:p)900000000009999@" + ws + "/sql/1.0/warehouses/${env:WH}"),
-			want: "databricks://token:p%29900000000009999@" + ws + ":443/sql/1.0/warehouses/${env:WH}",
+			want: "databricks://token:p)900000000009999@" + ws + ":443/sql/1.0/warehouses/${env:WH}",
 		},
 		{
 			name: "redact_escaped_byte_forms_tail",
@@ -812,6 +812,52 @@ func TestPlaceholders_PartialEscape(t *testing.T) {
 	// The workspace ID's value isn't known.
 	_, _, err := ClassifyDatabricks("databricks://token:${env:PAT}@"+ws+"/sql/1.0/warehouses/abc?o=%${env:W}", false)
 	require.EqualError(t, err, "databricks: invalid workspace ID")
+
+	// A JDBC URL's host and port are decoded, unlike its properties, so a
+	// partial escape there would take the sentinel's first digits. See #2140.
+	// Go's url.Parse accepts each of these hosts, so only the new check
+	// rejects them.
+	const props = ";httpPath=/sql/1.0/warehouses/abc;UID=token;PWD=p"
+	for _, in := range []string{
+		"jdbc:databricks://h%C${env:X}.cloud.databricks.com:443" + props,
+		"jdbc:databricks://ws%c${env:X}.cloud.databricks.com:443" + props,
+		"JDBC:Databricks://ws%c${env:X}.cloud.databricks.com:443" + props,
+		"jdbc:spark://%${env:H}:443" + props,
+		"jdbc:databricks://h%8${env:X}:443" + props,
+		"jdbc:databricks://h%C3%A${env:X}:443" + props,
+		"jdbc:databricks://h%25%C${env:X}:443" + props,
+		"jdbc:databricks://${env:A}%${env:B}:443" + props,
+		"jdbc:databricks://[fe80::1%25en%4${env:X}]:443" + props,
+	} {
+		_, _, err = ClassifyDatabricks(in, false)
+		require.EqualError(t, err, "databricks: invalid location", in)
+	}
+
+	// url.Parse rejects these hosts and ports on its own.
+	for _, in := range []string{
+		"jdbc:spark://h%%4${env:X}:443" + props,
+		"jdbc:databricks://h%4${env:X}:443" + props,
+		"jdbc:databricks://" + ws + ":%${env:P}" + props,
+		"jdbc:databricks://" + ws + ":%${env:P}/default" + props,
+	} {
+		_, _, err = ClassifyDatabricks(in, false)
+		require.EqualError(t, err, "databricks: invalid location", in)
+	}
+
+	// A complete escape before a placeholder in the host is kept as typed,
+	// with the host and port placeholders intact, and a partial escape in the
+	// schema is literal.
+	for in, want := range map[string]string{
+		"jdbc:databricks://h%C3%A9${env:X}:${env:P}" + props: "databricks://token:p@h%C3%A9${env:X}:${env:P}" +
+			"/sql/1.0/warehouses/abc",
+		"jdbc:spark://" + ws + ":443/a%${env:S}" + props: "databricks://token:p@" + ws +
+			":443/sql/1.0/warehouses/abc?schema=a%25${env:S}",
+	} {
+		got, ok, err := ClassifyDatabricks(in, false)
+		require.NoError(t, err, in)
+		require.True(t, ok, in)
+		require.Equal(t, want, got, in)
+	}
 }
 
 // TestSentinelSwap_Restore checks that restoring swaps each sentinel back
@@ -1056,6 +1102,8 @@ func FuzzParse(f *testing.F) {
 		"postgres://alice:s3cretpw@host:5432/db?sslpassword=pa55word",
 		"postgres://alice:${keyring:pw}@host/db",
 		"postgres://alice@host:99999999999999999999/db?sslpassword=pa55word",
+		"postgres://alice@db.example.com/sales?password=ab#cd1234",
+		"postgres://alice@db.example.com/sales?sslmode=require#x&password=s3cretpw",
 		"https://host/data.csv?api_key=k3yk3yk3y&x=1",
 	} {
 		f.Add(loc)

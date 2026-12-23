@@ -19,6 +19,12 @@ fails part-way isn't rolled back: see [Writes](#writes). If you find a bug, plea
 [issue](https://github.com/neilotoole/sq/issues/new/choose).
 {{< /alert >}}
 
+{{< alert icon="👉" >}}
+A SQL warehouse bills while it runs. Any `sq` command that connects to a stopped warehouse starts
+it, and so does shell completion of table names. See
+[Warehouse cost and cold starts](#warehouse-cost-and-cold-starts).
+{{< /alert >}}
+
 ## Add source
 
 Use [`sq add`](/docs/cmd/add) to add a source. You need three things from the Databricks
@@ -35,9 +41,10 @@ $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sq
 ```
 
 The user in the location is always `token`, and the PAT is the password. `sq` lists the source as
-its workspace name (the hostname without the cloud domain), followed by `catalog.schema`. Without
-`--handle`, `sq` names the source after its catalog, or if there's no catalog, after the first label
-of the hostname:
+its workspace name (the hostname without the cloud domain), followed by `catalog.schema`.
+
+Without `--handle`, `sq` names the source after its catalog. If there's no catalog, it uses the
+first label of the hostname:
 
 ```shell
 $ sq add 'databricks://token:xxxxx@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main&schema=sakila'
@@ -269,11 +276,18 @@ ALTER TABLE table_name SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name').
 If your table is not on the required protocol version it will be upgraded. Column mapping requires at least protocol (2, 5).
 ```
 
-`sq` doesn't enable column mapping, or any other table feature. Likewise, a table needs the
-`timestampNtz` feature to hold a `TIMESTAMP_NTZ` column, and the `timeType` feature to hold a
-`TIME` column. A table created with such a column has the feature, but adding such a column to a
-table without the feature fails. `TIME` is in beta on Databricks and requires a SQL warehouse or
-Databricks Runtime 18 LTS or later.
+`sq` doesn't enable column mapping, or any other table feature. Two column types also depend on a
+table feature:
+
+| Column type     | Table feature  |
+| --------------- | -------------- |
+| `TIMESTAMP_NTZ` | `timestampNtz` |
+| `TIME`          | `timeType`     |
+
+A table created with one of these columns has the feature. Adding such a column to a table without
+the feature fails.
+
+`TIME` is in beta on Databricks, and requires a SQL warehouse or Databricks Runtime 18 LTS or later.
 
 ### Values
 
@@ -291,9 +305,10 @@ Databricks Runtime 18 LTS or later.
   (at most microseconds). Text goes to the warehouse to parse, and text it can't parse is an error.
 - **`STRING`**: a date-time value is written as UTC text in RFC 3339 format, such as
   `2005-05-24T22:53:30Z`, whatever the session's [time zone](#time-zone).
-- **NULL** is written as NULL. `sq` never replaces it with a zero value, so a NULL in a `NOT NULL`
-  column fails with the warehouse's error, which names the column. An empty string is written as
-  NULL to a column that isn't text or `BINARY`, and as empty bytes to a `BINARY` column.
+- **NULL** is written as NULL, never as a zero value. A NULL in a `NOT NULL` column fails with the
+  warehouse's error, which names the column.
+- **An empty string** is written as is to a text column, as empty bytes to a `BINARY` column, and as
+  NULL to a column of any other type.
 
 A write into an `ARRAY` column is refused:
 
@@ -329,10 +344,11 @@ for every session by default, so a value the warehouse can't cast to its column'
 error, never a silent NULL. That's also the warehouse default.
 
 To turn it off, set the [`driver.databricks.ansi-mode`](/docs/config#driverdatabricksansi-mode)
-option to `false`, for one source, all sources, or one command, or add `ansi_mode=false` to the
-location. If the option is set, it overrides the location. Like every option flag, the flag applies
-only to the sources a query reads, not to an [`--insert`](/docs/output#insert) destination, so for
-a destination, set the option in the config instead.
+option to `false`, for one source, all sources or one command. You can also add `ansi_mode=false` to
+the location, but the option overrides it.
+
+The flag applies only to the sources that a query reads. For an [`--insert`](/docs/output#insert)
+destination, set the option in the config instead.
 
 With `ansi_mode` off, the warehouse returns NULL for an invalid cast, and lets an integer overflow
 wrap around, in a query or an `--insert`:
@@ -353,10 +369,11 @@ Either way, `sq` itself refuses a `DECIMAL` value that doesn't fit its column.
 
 ### `sq tbl copy`
 
-`sq tbl copy` creates the copy with `CREATE TABLE ... LIKE`, so the copy has what that statement
-carries from the source table: column types, `NOT NULL`, comments, constraints, column defaults,
-table properties and column mapping. It then copies the rows with `INSERT ... SELECT`, unless you
-pass `--data=false`. If the `INSERT` fails, `sq` drops the copy.
+`sq tbl copy` creates the copy with `CREATE TABLE ... LIKE`. The copy gets the source table's column
+types, `NOT NULL`, comments, constraints, column defaults, table properties and column mapping.
+
+`sq` then copies the rows with `INSERT ... SELECT`, unless you pass `--data=false`. If the `INSERT`
+fails, `sq` drops the copy.
 
 An identity column comes with its counter. Copying the rows of a table with a
 `GENERATED ALWAYS AS IDENTITY` column fails, since the warehouse won't take explicit values for
@@ -481,10 +498,9 @@ rental_id  rental_date
 1          2005-05-24T22:53:30Z
 ```
 
-The warehouse normally returns results in Arrow format, and the guarantee for `DATE` values is
-made for that format. For a result in the older row format, a date that doesn't exist at local
-midnight in the session time zone (such as 2011-12-30 in `Pacific/Apia`, a skipped day) can read
-back wrong.
+A `DATE` reads back as the date stored when results are in Arrow format, which the warehouse
+normally uses. In the older row format, a date can read back wrong if it doesn't exist at local
+midnight in the session time zone. An example is 2011-12-30 in `Pacific/Apia`, a skipped day.
 
 ## Inspect
 
@@ -540,10 +556,11 @@ $ sq inspect --json @sakila_dbx.film_list | jq '{name, table_type, row_count}'
 }
 ```
 
-[`sq diff`](/docs/diff) loads each table's metadata separately, which takes a few statements per
-table, including a count for a Delta table. So diffing two sources with many tables runs many
-more statements than inspecting them. When one side's row count is unknown, the diff leaves out
-the row count on both sides.
+[`sq diff`](/docs/diff) loads each table's metadata separately. That takes a few statements per
+table, including a count for a Delta table, so diffing two sources with many tables runs many more
+statements than inspecting them.
+
+When one side's row count is unknown, the diff leaves out the row count on both sides.
 
 ### Constraints
 
@@ -580,12 +597,13 @@ A SQL warehouse bills while it runs. Any `sq` command that connects to the sourc
 `sq add`, [`sq ping`](/docs/cmd/ping) and shell completion of table names, starts a stopped
 warehouse, which then runs until it auto-stops.
 
-A serverless warehouse starts in seconds. A pro or classic warehouse can take minutes, longer than
-`sq`'s default connection timeout,
-[`conn.open-timeout`](/docs/config#connopen-timeout), of 10 seconds. When a connection fails while
-the warehouse is starting or stopped, `sq` asks the workspace for the warehouse's state, and the
-error says so, for example `databricks: warehouse abcdef1234567890 is starting`. To wait longer
-for a slow warehouse, raise the timeout for that source:
+A serverless warehouse starts in seconds. A pro or classic warehouse can take minutes, which is
+longer than `sq`'s default connection timeout of 10 seconds. If a connection fails because the
+warehouse is starting or stopped, the error says so, for example `databricks: warehouse
+abcdef1234567890 is starting`.
+
+To wait longer for a slow warehouse, raise [`conn.open-timeout`](/docs/config#connopen-timeout) for
+that source:
 
 ```shell
 $ sq config set --src @sakila_dbx conn.open-timeout 5m
@@ -595,10 +613,12 @@ $ sq config set --src @sakila_dbx conn.open-timeout 5m
 
 ## Cloud Fetch and firewalls
 
-For a large result, the warehouse returns links to the result's files in the workspace's cloud
-storage, which the driver downloads directly ("Cloud Fetch"). If a firewall or proxy allows only
-the workspace host, those downloads fail, and so does the query. Add `useCloudFetch=false` to the
-location to fetch every result through the workspace host, which is slower for a large result.
+For a large result, the warehouse returns links to files in the workspace's cloud storage, and the
+driver downloads them directly. Databricks calls this "Cloud Fetch".
+
+If a firewall or proxy allows only the workspace host, those downloads fail, and so does the query.
+To fetch every result through the workspace host instead, add `useCloudFetch=false` to the location.
+This is slower for a large result.
 
 ## Privacy
 

@@ -98,7 +98,7 @@ target = "assets"
 [[module.mounts]]
 source = "../jsonschema"
 target = "assets/jsonschema"
-includeFiles = ["cmd/**", "REVISION", "schemacatalog.json"]
+includeFiles = ["cmd/**", "REVISION", "schemacatalog.json", "revisions.json"]
 [[module.mounts]]
 source = "layouts"
 target = "layouts"

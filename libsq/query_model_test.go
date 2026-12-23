@@ -107,4 +107,7 @@ func TestSLQ2SQL_join_no_table_no_grips(t *testing.T) {
 	_, err = libsq.SLQ2SQL(th.Context, qc, "join("+sakila.SL3+".actor, .actor_id)")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "join doesn't have a preceding table selector")
+
+	_, err = libsq.SLQ2SQL(th.Context, qc, "join("+sakila.SL3+".actor, .actor_id) | _total(.actor_id)")
+	require.ErrorContains(t, err, "join doesn't have a preceding table selector")
 }

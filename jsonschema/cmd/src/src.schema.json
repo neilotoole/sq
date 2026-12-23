@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/src/src.schema.json",
+  "$id": "https://sq.io/jsonschema/rev3/cmd/src/src.schema.json",
   "title": "sq src --json",
   "description": "The active data source, or null when none is active.",
   "examples": [
@@ -95,6 +95,10 @@
           "description": "Treat ingest empty CSV fields as NULL",
           "type": "boolean"
         },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
+        },
         "driver.databricks.ansi-mode": {
           "description": "Set the Databricks ansi_mode session setting",
           "type": "boolean"
@@ -128,7 +132,7 @@
           "type": "boolean"
         },
         "ingest.sample-size": {
-          "description": "Ingest data sample size for type detection",
+          "description": "Initial sample size for document ingest",
           "type": "integer"
         },
         "retry.max-interval": {

@@ -10,7 +10,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/jsonw"
-	"github.com/neilotoole/sq/internal/outputschema"
+	"github.com/neilotoole/sq/cli/schemagen"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -70,11 +70,11 @@ func TestJSONSchemaModelExamples(t *testing.T) {
 
 func TestJSONSchemaInvalidExamples(t *testing.T) {
 	c := inspectContract(t, "overview")
-	c.Root = c.Root.WithPropertyExamples(outputschema.PropertyExamples{"tables": {[]metadata.Table{}}})
+	c.Root = c.Root.WithPropertyExamples(schemagen.PropertyExamples{"tables": {[]metadata.Table{}}})
 	_, err := c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, `unknown example property "tables"`)
 
-	c.Root = c.Root.WithPropertyExamples(outputschema.PropertyExamples{"handle": {}})
+	c.Root = c.Root.WithPropertyExamples(schemagen.PropertyExamples{"handle": {}})
 	_, err = c.Schema("dev", io.Discard)
 	require.ErrorContains(t, err, "empty examples")
 

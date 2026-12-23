@@ -502,13 +502,14 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 
 	// The driver flag can be used if data is piped to sq over stdin
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeDriverType))
+	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Key(), completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
 }
 
@@ -536,6 +537,9 @@ func addResultFormatFlags(cmd *cobra.Command) {
 	// available. It currently only affects sq inspect's HTML output (the
 	// Mermaid ERD); for query --html (a plain data table) it's a no-op.
 	addOptionFlag(cmd.Flags(), OptHTMLEmbedAssets)
+	// The NULL text options only apply to record output.
+	addOptionFlag(cmd.Flags(), OptHTMLNull)
+	addOptionFlag(cmd.Flags(), OptMarkdownNull)
 }
 
 // extractFlagArgsValues returns a map {key:value} of predefined variables

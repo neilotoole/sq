@@ -524,12 +524,23 @@ SELECT count(*) AS "count"
 FROM (SELECT DISTINCT "first_name" FROM "actor") "actor"
 ```
 
+- **Function classes.** Before planning, sq classifies each function as scalar, aggregate or
+  window. The [target dialect](./DRIVERS.md#dialect-configuration) supplies the rules for
+  proprietary calls. For example, SQLite's `_group_concat(.first_name)` after a range needs an
+  outer query so it aggregates only the selected rows. A scalar such as `_lower(.first_name)`
+  can stay in the same query as the range. The planner checks nested calls too.
 - **Column scope.** Each outer query reads the columns its subquery exposes.
   `render.SubqueryCols` tracks qualified selectors through aliases. In a join after a
   subquery, qualify columns from the joined table. [Subquery column mapping](../libsq/ast/render/render.go)
 - **Aliases and grouping.** The resolver uses the clause and its position in the pipeline
   to choose between input columns and result aliases. The planner pairs `group_by` and
-  `having` with their aggregate projection. [Name resolver](../libsq/query_resolve.go)
+  `having` with their aggregate projection. On MySQL and MariaDB, a group key can name
+  either an input column or a `rownum()` alias. If a sort needs that key and the input
+  columns are unknown, the driver prepares a `SELECT` without executing it to check whether
+  the input has that column. If the caller supplies session or transaction setup statements,
+  `ExecSLQ` checks the column after setup on the query's connection, so it sees temporary
+  tables. `SLQ2SQL` skips setup and checks the current schema. If the table doesn't exist yet,
+  it keeps the input binding. [Name resolver](../libsq/query_resolve.go)
 - **Ordering.** An outer query can reuse a subquery's sort keys. Plain projections can carry
   them as hidden columns. If a required sort key is lost, a later row range or `rownum()`
   reports an error. On Databricks, `SELECT DISTINCT` sorts a renamed key by its position in

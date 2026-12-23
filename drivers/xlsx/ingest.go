@@ -25,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -55,18 +56,12 @@ type xSheet struct {
 // xSheet.sampleRows. Empty rows are skipped, and don't count toward
 // sampleSize. The row count may be less than sampleSize, if the sheet
 // doesn't have that many non-empty rows.
-func (xs *xSheet) loadSampleRows(ctx context.Context, sampleSize int) error {
-	iter, err := xs.file.Rows(xs.name)
-	if err != nil {
-		return err
-	}
-
-	defer lg.WarnIfCloseError(lg.FromContext(ctx), msgCloseRowIter, iter)
-
+func (xs *xSheet) loadSampleRows(iter rowIter, sampleSize int) error {
+	var err error
 	for len(xs.sampleRows) < sampleSize && iter.Next() {
 		var cells []string
 		if cells, err = iter.Columns(); err != nil {
-			return err
+			return errw(err)
 		}
 
 		if langz.IsSliceZeroed(cells) {
@@ -81,7 +76,7 @@ func (xs *xSheet) loadSampleRows(ctx context.Context, sampleSize int) error {
 
 	langz.AlignMatrixWidth(xs.sampleRows, "")
 
-	return nil
+	return errz.Wrap(iter.Error(), "excel: sheet iterator")
 }
 
 // ingestXLSX loads the data in xfile into destGrip.
@@ -102,7 +97,7 @@ func ingestXLSX(ctx context.Context, src *source.Source, destGrip driver.Grip, x
 	}
 
 	srcIngestHeader := getSrcIngestHeader(src.Options)
-	sheetTbls, err := buildSheetTables(ctx, srcIngestHeader, sheets)
+	sheetTbls, err := buildSheetTables(ctx, srcIngestHeader, sheets, destGrip.SQLDriver().Dialect())
 	if err != nil {
 		return err
 	}
@@ -239,7 +234,9 @@ func insertSheetRows(ctx context.Context, w libsq.RecordWriter, iter rowIter, sh
 
 // buildSheetTables executes buildSheetTable for each sheet. If sheet is
 // empty (has no data), the sheetTable element for that sheet will be nil.
-func buildSheetTables(ctx context.Context, srcIngestHeader *bool, sheets []*xSheet) ([]*sheetTable, error) {
+func buildSheetTables(ctx context.Context, srcIngestHeader *bool, sheets []*xSheet,
+	dl dialect.Dialect,
+) ([]*sheetTable, error) {
 	sheetTbls := make([]*sheetTable, len(sheets))
 
 	g, gCtx := errgroup.WithContext(ctx)
@@ -251,7 +248,7 @@ func buildSheetTables(ctx context.Context, srcIngestHeader *bool, sheets []*xShe
 			default:
 			}
 
-			sheetTbl, err := buildSheetTable(gCtx, srcIngestHeader, sheets[i])
+			sheetTbl, err := buildSheetTable(gCtx, srcIngestHeader, sheets[i], dl)
 			if err != nil {
 				if errz.Has[driver.EmptyDataError](err) {
 					// If the sheet has no data, we log it and skip it.
@@ -293,7 +290,9 @@ func getSrcIngestHeader(o options.Options) *bool {
 // is returned. If srcIngestHeader is nil, the function attempts
 // to detect if the sheet has a header row.
 // If the sheet has no data, errz.EmptyDataError is returned.
-func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) (*sheetTable, error) {
+func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet,
+	dl dialect.Dialect,
+) (*sheetTable, error) {
 	log := lg.FromContext(ctx)
 
 	sampleSize := driver.OptIngestSampleSize.Get(options.FromContext(ctx))
@@ -303,7 +302,12 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 		// every column would be typed as text.
 		sampleSize++
 	}
-	if err := sheet.loadSampleRows(ctx, sampleSize); err != nil {
+	rows, openErr := sheet.file.Rows(sheet.name)
+	if openErr != nil {
+		return nil, errw(openErr)
+	}
+	defer lg.WarnIfCloseError(log, msgCloseRowIter, rows)
+	if err := sheet.loadSampleRows(rows, sampleSize); err != nil {
 		return nil, err
 	}
 
@@ -362,7 +366,13 @@ func buildSheetTable(ctx context.Context, srcIngestHeader *bool, sheet *xSheet) 
 	} else {
 		// we have at least one data row, let's get the column types
 		var err error
-		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(sheet, firstDataRow)
+		var rest rowIter
+		if !dl.CanWidenIngest {
+			rest = rows
+		}
+		colKinds, colIngestMungeFns, colDetectors, err = detectSheetColumnKinds(
+			ctx, sheet, firstDataRow, rest, dl.IngestDecimal,
+		)
 		if err != nil {
 			return nil, err
 		}

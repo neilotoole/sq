@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/dev/cmd/cache/cache-location.schema.json",
+  "$id": "https://sq.io/jsonschema/rev3/cmd/cache/cache-location.schema.json",
   "title": "sq cache location --json",
   "description": "Location of the cache directory.",
   "examples": [

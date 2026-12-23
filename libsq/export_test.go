@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 )
@@ -53,7 +54,9 @@ func CloseQueryConn(log *slog.Logger, conn *sql.Conn, queryErr error) {
 // PreExecStmts in the same transaction.
 func ExecutePipeline(ctx context.Context, grip driver.Grip, qc *QueryContext,
 	query string, recw RecordWriter,
-) error {
-	p := &pipeline{qc: qc, targetGrip: grip, targetSQL: query}
+) (retErr error) {
+	var session querySession
+	defer func() { session.close(lg.FromContext(ctx), retErr) }()
+	p := &pipeline{qc: qc, targetGrip: grip, targetSQL: query, session: &session}
 	return p.execute(ctx, recw)
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	stdj "encoding/json"
 	"io"
+	"math"
 	"time"
 
 	"github.com/neilotoole/sq/libsq"
@@ -108,7 +109,12 @@ func ingestJSONA(ctx context.Context, job *ingestJob) error {
 
 	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, predictR)
 
-	colKinds, readMungeFns, detectors, err := detectColKindsJSONA(ctx, predictR, job.sampleSize)
+	dl := job.destGrip.SQLDriver().Dialect()
+	sampleSize := job.sampleSize
+	if !dl.CanWidenIngest {
+		sampleSize = math.MaxInt
+	}
+	colKinds, readMungeFns, detectors, err := detectColKindsJSONA(ctx, predictR, sampleSize, dl.IngestDecimal)
 	if err != nil {
 		return err
 	}
@@ -196,9 +202,8 @@ func execInsertJSONA(ctx context.Context, w libsq.RecordWriter, tbl *schema.Tabl
 // func that should be applied to each value (or the element may be nil).
 // It also returns the detectors, which hold the samples, for use with
 // kind.NewWidener.
-func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]kind.Kind, []kind.MungeFunc,
-	[]*kind.Detector, error,
-) {
+func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int, decimals kind.DecimalRange,
+) ([]kind.Kind, []kind.MungeFunc, []*kind.Detector, error) {
 	var (
 		totalLineCount int
 		// jLineCount is the number of JSONA lines (totalLineCount minus empty lines)
@@ -247,7 +252,7 @@ func detectColKindsJSONA(ctx context.Context, r io.Reader, sampleSize int) ([]ki
 			mungeFns = make([]kind.MungeFunc, len(vals))
 			detectors = make([]*kind.Detector, len(vals))
 			for i := range detectors {
-				detectors[i] = kind.NewDetector()
+				detectors[i] = kind.NewDetectorWithDecimal(decimals)
 			}
 		}
 

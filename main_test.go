@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -22,7 +23,7 @@ import (
 func sqTempDirs(t *testing.T, tmpDir string) []string {
 	t.Helper()
 
-	matches, err := filepath.Glob(filepath.Join(tmpDir, "sq", "*", "files_*"))
+	matches, err := filepath.Glob(filepath.Join(tmpDir, filepath.Base(files.DefaultTempDir()), "*", "files_*"))
 	require.NoError(t, err)
 	return matches
 }
