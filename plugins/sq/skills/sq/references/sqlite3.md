@@ -18,8 +18,17 @@ sq add --driver=sqlite3 ./sakila.db
 **Connection string form** with prefix `sqlite3://` and optional [parameters](https://github.com/mattn/go-sqlite3#connection-string):
 
 ```shell
-sq add 'sqlite3://sakila.db?cache=shared&mode=rw'
+# Read/write, but don't create the file if it's missing.
+sq add 'sqlite3://sakila.db?mode=rw'
+
+# Read-only: any write fails.
+sq add 'sqlite3://sakila.db?mode=ro'
+
+# Read a file that another process has locked.
+sq add 'sqlite3://cookies.sqlite?immutable=1' --handle @cookies
 ```
+
+With `mode=ro` or `mode=rw`, the file must already exist.
 
 ## Create a new empty database
 

@@ -499,25 +499,22 @@ func TestReadOnlyOpen_NewConnection(t *testing.T) {
 	}
 }
 
-func TestReadOnlyOpen_Memory(t *testing.T) {
+func TestOpen_Memory(t *testing.T) {
 	t.Chdir(tu.TempDir(t))
 	for _, dsn := range []string{
 		":memory:", "file::memory:?cache=shared", "file:?mode=memory&cache=shared",
 		"file:memdb?mode=memory", "memdb?mode=memory",
 	} {
-		t.Run(dsn, func(t *testing.T) {
-			th := testh.New(t)
-			src := &source.Source{Handle: "@mem", Type: drivertype.SQLite, Location: sqlite3.Prefix + dsn}
-			grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, grip.Close()) })
-			db, err := grip.DB(th.Context)
-			require.NoError(t, err)
-			var path string
-			const q = "SELECT file FROM pragma_database_list WHERE name = 'main'"
-			require.NoError(t, db.QueryRowContext(th.Context, q).Scan(&path))
-			require.Empty(t, path)
-		})
+		for _, mode := range allAccessModes {
+			t.Run(dsn+"/"+mode.String(), func(t *testing.T) {
+				th := testh.New(t)
+				db := openTestDB(t, th, sqlite3.Prefix+dsn, mode)
+				var path string
+				const q = "SELECT file FROM pragma_database_list WHERE name = 'main'"
+				require.NoError(t, db.QueryRowContext(th.Context, q).Scan(&path))
+				require.Empty(t, path)
+			})
+		}
 	}
 }
 
@@ -676,6 +673,176 @@ func TestReadOnlyOpen_LegacyCache(t *testing.T) {
 				src := base.Clone()
 				src.Location += "?cache=" + cache
 				require.NoError(t, op(th.Context, th.DriverFor(src), src, driver.ModeReadOnly))
+			})
+		}
+	}
+}
+
+// openTestDB opens a grip on loc in mode, and returns its DB.
+func openTestDB(t *testing.T, th *testh.Helper, loc string, mode driver.AccessMode) *sql.DB {
+	t.Helper()
+	src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: loc}
+	grip, err := th.DriverFor(src).Open(th.Context, src, mode)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, grip.Close()) })
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	return db
+}
+
+// newTestDBFile creates a database file with a one-row table t, and returns
+// the file's path.
+func newTestDBFile(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(tu.TempDir(t, "db %2F #1"), "test.db")
+	db, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	_, err = db.ExecContext(t.Context(), "CREATE TABLE t (id INTEGER); INSERT INTO t VALUES (1)")
+	require.NoError(t, db.Close())
+	require.NoError(t, err)
+	return path
+}
+
+var allAccessModes = []driver.AccessMode{
+	driver.ModeReadWrite, driver.ModeReadOnly, driver.ModeReadOnlyExplicit,
+}
+
+// The location's mode param applies whichever way sq opens the source: a
+// read-write open of a mode=ro source can read but not write (gh2209).
+func TestOpen_ModeParam(t *testing.T) {
+	for _, tc := range []struct {
+		query    string
+		writable bool
+	}{
+		{"", true},
+		{"?mode=rw", true},
+		{"?mode=rwc", true},
+		{"?mode=ro", false},
+		{"?immutable=1", false},
+	} {
+		for _, asURI := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/uri_%v", tc.query, asURI), func(t *testing.T) {
+				th := testh.New(t)
+				loc := testSQLiteLocation(newTestDBFile(t), asURI) + tc.query
+				db := openTestDB(t, th, loc, driver.ModeReadWrite)
+
+				_, err := db.ExecContext(th.Context, "INSERT INTO t VALUES (2)")
+				want := 2
+				if !tc.writable {
+					require.ErrorContains(t, err, "attempt to write a readonly database")
+					want = 1
+				} else {
+					require.NoError(t, err)
+				}
+
+				var got int
+				require.NoError(t, db.QueryRowContext(th.Context, "SELECT count(*) FROM t").Scan(&got))
+				require.Equal(t, want, got)
+			})
+		}
+	}
+}
+
+// An immutable source can be read while another connection has the file
+// exclusively locked (gh2209).
+func TestOpen_ImmutableIgnoresLock(t *testing.T) {
+	for _, mode := range allAccessModes {
+		t.Run(mode.String(), func(t *testing.T) {
+			th := testh.New(t)
+			path := newTestDBFile(t)
+
+			locker, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, locker.Close()) })
+			conn, err := locker.Conn(th.Context)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			_, err = conn.ExecContext(th.Context, "BEGIN EXCLUSIVE")
+			require.NoError(t, err)
+
+			// Without immutable, the lock blocks the open.
+			src := &source.Source{
+				Handle:   "@db",
+				Type:     drivertype.SQLite,
+				Location: testSQLiteLocation(path, false) + "?_busy_timeout=1",
+			}
+			_, err = th.DriverFor(src).Open(th.Context, src, mode)
+			require.ErrorContains(t, err, "database is locked")
+
+			db := openTestDB(t, th, src.Location+"&immutable=1", mode)
+			var got int
+			require.NoError(t, db.QueryRowContext(th.Context, "SELECT count(*) FROM t").Scan(&got))
+			require.Equal(t, 1, got)
+		})
+	}
+}
+
+// Only connections that share a cache can read each other's uncommitted rows.
+func TestOpen_CacheParam(t *testing.T) {
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"", 1},
+		{"?cache=private", 1},
+		{"?cache=false", 1},
+		{"?cache=FAST", 1},
+		{"?cache=shared", 2},
+		{"?cache=true", 2},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			th := testh.New(t)
+			db := openTestDB(t, th, testSQLiteLocation(newTestDBFile(t), false)+tc.query, driver.ModeReadWrite)
+
+			writer, err := db.Conn(th.Context)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, writer.Close()) }()
+			reader, err := db.Conn(th.Context)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, reader.Close()) }()
+
+			_, err = writer.ExecContext(th.Context, "BEGIN; INSERT INTO t VALUES (2)")
+			require.NoError(t, err)
+			_, err = reader.ExecContext(th.Context, "PRAGMA read_uncommitted = 1")
+			require.NoError(t, err)
+			var got int
+			require.NoError(t, reader.QueryRowContext(th.Context, "SELECT count(*) FROM t").Scan(&got))
+			require.Equal(t, tc.want, got)
+			_, err = writer.ExecContext(th.Context, "ROLLBACK")
+			require.NoError(t, err)
+		})
+	}
+}
+
+// A read-write open creates a missing file only if the location's mode
+// allows it (gh2209).
+func TestReadWriteOpen_MissingFile(t *testing.T) {
+	for _, tc := range []struct {
+		query  string
+		create bool
+	}{
+		{"", true},
+		{"?mode=rwc", true},
+		{"?mode=rw", false},
+		{"?mode=ro", false},
+	} {
+		for opName, op := range sqliteOpenOps {
+			t.Run(tc.query+"/"+opName, func(t *testing.T) {
+				th := testh.New(t)
+				path := filepath.Join(tu.TempDir(t, "db %2F #1"), "missing.db")
+				src := &source.Source{
+					Handle:   "@db",
+					Type:     drivertype.SQLite,
+					Location: testSQLiteLocation(path, false) + tc.query,
+				}
+				err := op(th.Context, th.DriverFor(src), src, driver.ModeReadWrite)
+				if tc.create {
+					require.NoError(t, err)
+					require.FileExists(t, path)
+					return
+				}
+				require.EqualError(t, err, "@db: database file does not exist")
+				require.NoFileExists(t, path)
 			})
 		}
 	}

@@ -122,7 +122,7 @@ CREATE INDEX ix_gone ON t(b);`)
 	require.Equal(t, []string{"a", "b"}, indexes[0].Columns)
 }
 
-func TestReadOnlyDSN(t *testing.T) {
+func TestConnDSN_ReadOnly(t *testing.T) {
 	t.Chdir(tu.TempDir(t))
 	const (
 		path   = "db %2F #1.sqlite"
@@ -145,21 +145,41 @@ func TestReadOnlyDSN(t *testing.T) {
 		{":memory:?cache=shared", ":memory:?cache=shared"},
 	} {
 		t.Run(tc.dsn, func(t *testing.T) {
-			got, err := readOnlyDSN("@db", tc.dsn)
+			got, err := connDSN("@db", tc.dsn, driver.ModeReadOnly)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})
 	}
 }
 
-func TestReadOnlyDSN_InvalidURI(t *testing.T) {
+// A read-write DSN is also a file: URI, but gets no mode of its own, so that
+// SQLite can create a missing file.
+func TestConnDSN_ReadWrite(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	for _, tc := range []struct{ dsn, want string }{
+		{"new #1.db", "file:new%20%231.db"},
+		{"new.db?_loc=UTC", "file:new.db?_loc=UTC"},
+		{"new.db?mode=rwc", "file:new.db?mode=rwc"},
+		{"new.db?immutable=1&cache=true", "file:new.db?immutable=1&cache=shared"},
+		{"file:new.db", "file:new.db"},
+		{":memory:", ":memory:"},
+	} {
+		t.Run(tc.dsn, func(t *testing.T) {
+			got, err := connDSN("@db", tc.dsn, driver.ModeReadWrite)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestConnDSN_InvalidURI(t *testing.T) {
 	for _, dsn := range []string{"file:/private%zz.db", "file://private@localhost/db", "file://private/db"} {
-		_, err := readOnlyDSN("@db", dsn)
+		_, err := connDSN("@db", dsn, driver.ModeReadOnly)
 		require.EqualError(t, err, "@db: invalid SQLite file URI")
 	}
 }
 
-func TestReadOnlyDSN_LegacyCache(t *testing.T) {
+func TestConnDSN_LegacyCache(t *testing.T) {
 	t.Chdir(tu.TempDir(t))
 	require.NoError(t, os.WriteFile("test.db", nil, 0o600))
 	for _, tc := range []struct{ dsn, want string }{
@@ -170,7 +190,7 @@ func TestReadOnlyDSN_LegacyCache(t *testing.T) {
 		{"file:mem?%63ache=%74rue&mode=memory", "file:mem?%63ache=shared&mode=memory"},
 	} {
 		t.Run(tc.dsn, func(t *testing.T) {
-			got, err := readOnlyDSN("@db", tc.dsn)
+			got, err := connDSN("@db", tc.dsn, driver.ModeReadOnly)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got)
 		})

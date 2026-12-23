@@ -54,19 +54,13 @@ const (
 	// dbDrvr is the backing sqlite3 SQL driver impl name.
 	dbDrvr = "sqlite3"
 
-	// sqDBDrvr registers the float formatter used by alterProjection.
-	sqDBDrvr = "sqlite3-sq"
-
 	// Prefix is the scheme+separator value "sqlite3://".
 	Prefix = "sqlite3://"
 )
 
-func init() { //nolint:gochecknoinits
-	sql.Register(sqDBDrvr, NewDBDriver())
-}
-
 // NewDBDriver returns the database/sql driver with the functions that
-// sq uses when rebuilding tables, including for custom connectors.
+// sq uses when rebuilding tables, such as the float formatter used by
+// alterProjection.
 func NewDBDriver() *msqlite3.SQLiteDriver {
 	return &msqlite3.SQLiteDriver{
 		ConnectHook: func(conn *msqlite3.SQLiteConn) error {
@@ -124,6 +118,7 @@ func (d *driveri) ConnParams() map[string][]string {
 		"_synchronous":              {"OFF", "NORMAL", "FULL", "EXTRA"},
 		"_txlock":                   {"immediate", "deferred", "exclusive"},
 		"cache":                     {"shared", "private"},
+		"immutable":                 {"1", "0"},
 		"mode":                      {"ro", "rw", "rwc", "memory"},
 	}
 }
@@ -194,43 +189,34 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.Acce
 // instead: a command that only reads doesn't leave an empty database file
 // behind (gh1599). This matches DuckDB, which can't open a missing file
 // read-only. A read-write open still creates the file, which is how
-// "sq add" and an insert into a new file work.
+// "sq add" and an insert into a new file work, unless the location's mode
+// param is "ro" or "rw". The location's params apply in every mode, so a
+// read-write open of a "?mode=ro" source can't write to it (gh2209).
 func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.AccessMode) (*sql.DB, error) {
 	dsn, err := dsnFromLocation(src.Location)
 	if err != nil {
 		return nil, err
 	}
 
-	var db *sql.DB
-	if mode.IsReadOnly() {
-		dsn, err = readOnlyDSN(src.Handle, dsn)
-		if err != nil {
-			return nil, err
-		}
-		db = sql.OpenDB(&readOnlyConnector{driver: NewDBDriver(), dsn: dsn})
-	} else {
-		db, err = sql.Open(sqDBDrvr, dsn)
-		if err != nil {
-			// Don't include dsn in the error: it may contain secret
-			// connection params (e.g. _auth_pass).
-			return nil, errz.Wrapf(errw(err), "failed to open sqlite3 source %s", src.Handle)
-		}
+	if dsn, err = connDSN(src.Handle, dsn, mode); err != nil {
+		return nil, err
 	}
 
+	db := sql.OpenDB(&connector{driver: NewDBDriver(), dsn: dsn})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
 
-// readOnlyConnector scrubs errors before OpeningPing logs them and on
+// connector scrubs errors before OpeningPing logs them and on
 // every subsequent connection opened by the pool.
-type readOnlyConnector struct {
+type connector struct {
 	driver *msqlite3.SQLiteDriver
 	dsn    string
 }
 
-func (c *readOnlyConnector) Driver() sqldriver.Driver { return c.driver }
+func (c *connector) Driver() sqldriver.Driver { return c.driver }
 
-func (c *readOnlyConnector) Connect(_ context.Context) (sqldriver.Conn, error) {
+func (c *connector) Connect(_ context.Context) (sqldriver.Conn, error) {
 	conn, err := c.driver.Open(c.dsn)
 	if err != nil {
 		// Only the driver sees the DSN. Scrub its error before errz records
@@ -292,7 +278,8 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 // Ping implements driver.Driver. As with Open, a read-only ping of a missing
 // database file returns an error instead of creating the file, while a
 // read-write ping creates it, so "sq add" of a new .sqlite file still
-// creates it. See driver.Driver.Ping.
+// creates it. If the location sets mode=ro or mode=rw, a read-write ping of a
+// missing file returns an error too. See driver.Driver.Ping.
 func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.AccessMode) error {
 	db, err := d.doOpen(ctx, src, mode)
 	if err != nil {
@@ -1300,10 +1287,15 @@ func PathFromLocation(src *source.Source) (string, error) {
 	return filepath.Clean(loc), nil
 }
 
-// readOnlyDSN uses SQLite's mode=rw so every connection in the pool can
-// open an existing database for writing but can't create a missing file
-// (gh1623). go-sqlite3 only passes query parameters to SQLite for file: URIs.
-func readOnlyDSN(handle, dsn string) (string, error) {
+// connDSN returns dsn as a "file:" URI, because go-sqlite3 passes query
+// parameters such as mode, cache and immutable to SQLite only in that form
+// (gh2209). It returns an error if the database file doesn't exist and
+// either accessMode is read-only or the mode param is "ro" or "rw".
+//
+// If accessMode is read-only and dsn doesn't set mode, connDSN sets mode=rw,
+// so that every connection in the pool can open an existing database for
+// writing but can't create a missing file (gh1623).
+func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	uri := dsn
 	if !strings.HasPrefix(dsn, "file:") {
 		path, query, _ := strings.Cut(dsn, "?")
@@ -1321,7 +1313,7 @@ func readOnlyDSN(handle, dsn string) (string, error) {
 	if err != nil || u.User != nil || (u.Host != "" && u.Host != "localhost") {
 		return "", errz.Errorf("%s: invalid SQLite file URI", handle)
 	}
-	mode, err := normalizeReadOnlyQuery(handle, u)
+	mode, err := normalizeQuery(handle, u)
 	if err != nil {
 		return "", err
 	}
@@ -1351,10 +1343,12 @@ func readOnlyDSN(handle, dsn string) (string, error) {
 	if p, ok := strings.CutPrefix(path, "/"); ok && filepath.VolumeName(p) != "" {
 		path = p
 	}
-	if err = checkFileExists(handle, path); err != nil {
-		return "", err
+	if accessMode.IsReadOnly() || mode == "ro" || mode == "rw" {
+		if err = checkFileExists(handle, path); err != nil {
+			return "", err
+		}
 	}
-	if mode != "" {
+	if mode != "" || !accessMode.IsReadOnly() {
 		return u.String(), nil
 	}
 
@@ -1366,9 +1360,9 @@ func readOnlyDSN(handle, dsn string) (string, error) {
 	return u.String(), nil
 }
 
-// normalizeReadOnlyQuery checks every occurrence of mode and cache before
+// normalizeQuery checks every occurrence of mode and cache before
 // SQLite can echo a bad value. It returns the explicit mode, if any.
-func normalizeReadOnlyQuery(handle string, u *url.URL) (string, error) {
+func normalizeQuery(handle string, u *url.URL) (string, error) {
 	params, err := url.ParseQuery(u.RawQuery)
 	// SQLite truncates names and values at NUL. Check the fragment too.
 	// go-sqlite3 parses it as part of the query and passes vfs as a C string.
