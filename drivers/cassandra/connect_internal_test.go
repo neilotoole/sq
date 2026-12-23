@@ -96,6 +96,25 @@ func TestHostPolicy_sharedAddress(t *testing.T) {
 	}
 }
 
+// TestHostTimeouts checks that each host gets a share of the time to open a
+// session, but not so little that a distant host can't answer.
+func TestHostTimeouts(t *testing.T) {
+	for _, tc := range []struct {
+		timeout, wantDial, wantStartup time.Duration
+		hosts                          int
+	}{
+		{timeout: 10 * time.Second, hosts: 1, wantDial: 5 * time.Second, wantStartup: 5 * time.Second},
+		{timeout: 10 * time.Second, hosts: 5, wantDial: time.Second, wantStartup: minStartupTimeout},
+		{timeout: 10 * time.Second, hosts: 50, wantDial: minDialTimeout, wantStartup: minStartupTimeout},
+		{timeout: time.Second, hosts: 3, wantDial: minDialTimeout, wantStartup: time.Second},
+		{timeout: 100 * time.Millisecond, hosts: 3, wantDial: 100 * time.Millisecond, wantStartup: 100 * time.Millisecond},
+	} {
+		dial, startup := hostTimeouts(tc.timeout, tc.hosts)
+		require.Equal(t, tc.wantDial, dial, "%s, %d hosts", tc.timeout, tc.hosts)
+		require.Equal(t, tc.wantStartup, startup, "%s, %d hosts", tc.timeout, tc.hosts)
+	}
+}
+
 // TestConnect_canceled checks that a canceled context stops a connection to a
 // host that doesn't answer, and that the error says so, even if another host
 // has already refused.

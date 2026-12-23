@@ -637,8 +637,8 @@ executes what the engine can't on the scratch database. See
   if it can match fewer.
 - **Values** go in `Args`, not in `Stmt`, which `sq` logs. `SQL` is for `--render-sql`.
 - **Cost.** Return an error for a read that costs more than the user is likely to expect.
-  Cassandra's driver returns a `driver.FeatureUnavailableError` with `ReasonDisabled`, and has an
-  option that allows the read.
+  Cassandra's driver returns a `driver.FeatureUnavailableError` with `ReasonDisabled`, whose `Option`
+  names the option that allows the read.
 
 The shared query tests run on such a driver too. Its SQL is that of the scratch database, so those
 tests compare only the results.

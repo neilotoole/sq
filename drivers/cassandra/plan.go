@@ -573,7 +573,6 @@ func (p *readPlanner) refuse(handle, semver string) error {
 	lines := []string{"The query has to read every row of " + tbl + ", but doesn't return every row. " +
 		"It has no usable filter on the partition key (" + strings.Join(key, driver.Comma) + ") or an indexed column."}
 	lines = append(lines, p.notes...)
-	lines = append(lines, "To allow it: sq config set --src "+handle+" "+OptAllowFullScan.Key()+" true")
 
 	return errz.Err(&driver.FeatureUnavailableError{
 		Err:      errz.WithHuman(errz.New("query reads the whole table"), strings.Join(lines, "\n")),
@@ -581,6 +580,7 @@ func (p *readPlanner) refuse(handle, semver string) error {
 		Handle:   handle,
 		Feature:  "scan of table " + strconv.Quote(tbl),
 		Reason:   driver.ReasonDisabled,
+		Option:   OptAllowFullScan.Key(),
 		DBMS:     productName,
 		DBSemver: semver,
 	})

@@ -126,9 +126,8 @@ The error says what the query lacks:
 
 ```shell
 $ sq '@sakila_cass.actor | where(.first_name == "TOM")'
-sq: @sakila_cass: scan of table "actor": disabled on Apache Cassandra 5.0.9
+sq: @sakila_cass: scan of table "actor": disabled by option driver.cassandra.allow-full-scan
 The query has to read every row of actor, but doesn't return every row. It has no usable filter on the partition key (actor_id) or an indexed column.
-To allow it: sq config set --src @sakila_cass driver.cassandra.allow-full-scan true
 ```
 
 If the table is small, or you accept the cost, allow scans for one query:

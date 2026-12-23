@@ -221,7 +221,7 @@ func TestPlan(t *testing.T) {
 					unavailable, ok := errz.As[*driver.FeatureUnavailableError](err)
 					require.True(t, ok)
 					require.Equal(t, driver.ReasonDisabled, unavailable.Reason)
-					require.Contains(t, unavailable.HumanError(), cassandra.OptAllowFullScan.Key()+" true")
+					require.Contains(t, unavailable.HumanError(), ": disabled by option "+cassandra.OptAllowFullScan.Key()+"\n")
 					continue
 				}
 				require.NoError(t, err)
@@ -344,7 +344,9 @@ func TestScratch_inexact(t *testing.T) {
 	require.NoError(t, err, "the query doesn't read the values")
 
 	_, err = th.QuerySLQ(src.Handle+"."+tbl+" | where(.dc == 1.23456789012345678 || .id == 2)", nil)
-	require.ErrorContains(t, err, "column {dc}: the scratch database (sqlite3) can't compare it with 1.23456789012345678")
+	require.ErrorContains(t, err,
+		"column {dc}: the scratch database (sqlite3) can't exactly hold the value to compare it with")
+	require.NotContains(t, err.Error(), "1.23456789012345678")
 }
 
 // TestInsert_lastRowWins checks that when rows with the same primary key are

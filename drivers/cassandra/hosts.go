@@ -30,10 +30,9 @@ func useOnlyHosts(ctx context.Context, cfg *gocql.ClusterConfig, timeout time.Du
 		return err
 	}
 	cfg.Hosts = slices.Sorted(maps.Keys(names))
-	// Opening a session tries the hosts one at a time, twice. One that doesn't
-	// answer shouldn't use up the time to try the others.
-	cfg.ConnectTimeout = timeout / time.Duration(2*len(cfg.Hosts))
-	if err = setDialer(cfg, names); err != nil {
+	var dialTimeout time.Duration
+	dialTimeout, cfg.ConnectTimeout = hostTimeouts(timeout, len(cfg.Hosts))
+	if err = setDialer(cfg, names, dialTimeout); err != nil {
 		return err
 	}
 
@@ -45,6 +44,30 @@ func useOnlyHosts(ctx context.Context, cfg *gocql.ClusterConfig, timeout time.Du
 		return ok
 	})
 	return nil
+}
+
+const (
+	// minDialTimeout is the least time for a host to accept a connection, which
+	// takes one round trip.
+	minDialTimeout = 500 * time.Millisecond
+	// minStartupTimeout is the least time for a host that has accepted a
+	// connection to complete the CQL handshake, which takes about three round
+	// trips with a password.
+	minStartupTimeout = 2 * time.Second
+)
+
+// hostTimeouts returns how long to wait for each of n hosts to accept a
+// connection, and then to complete the CQL handshake, if opening a session can
+// take as long as timeout.
+//
+// Opening a session tries the hosts one at a time, twice. One that doesn't
+// answer shouldn't use up the time to try the others, so each gets a share of
+// timeout. But with many hosts, a share is too short for a distant host. The
+// minimum for the handshake is longer, because a host that's down rarely gets
+// that far.
+func hostTimeouts(timeout time.Duration, n int) (dial, startup time.Duration) {
+	share := timeout / time.Duration(2*n)
+	return min(max(share, minDialTimeout), timeout), min(max(share, minStartupTimeout), timeout)
 }
 
 // resolveHosts returns the "ip:port" of each address of hosts, each of the form
@@ -83,9 +106,10 @@ type hostDialer struct {
 
 var _ gocql.HostDialer = (*hostDialer)(nil)
 
-// setDialer makes cfg use a hostDialer. gocql then ignores cfg.SslOpts.
-func setDialer(cfg *gocql.ClusterConfig, names map[string]string) error {
-	d := &hostDialer{names: names, dialer: &net.Dialer{Timeout: cfg.ConnectTimeout}}
+// setDialer makes cfg use a hostDialer that waits as long as timeout for a host
+// to accept a connection. gocql then ignores cfg.SslOpts.
+func setDialer(cfg *gocql.ClusterConfig, names map[string]string, timeout time.Duration) error {
+	d := &hostDialer{names: names, dialer: &net.Dialer{Timeout: timeout}}
 	if opts := cfg.SslOpts; opts != nil {
 		d.tls = &tls.Config{
 			MinVersion:         tls.VersionTLS12,

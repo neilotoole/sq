@@ -467,8 +467,9 @@ func (p *pipeline) checkScratch() error {
 			}
 			for _, cmp := range comparisonsIn(c.node) {
 				if val, ok := p.operands[cmp.operand]; ok && !scratchHolds(dia, val) {
-					return errz.Errorf("column {%s}: the scratch database (%s) can't compare it with %v exactly",
-						selectorColName(cmp.sel), dia.Type, val)
+					// The value may be from --arg, so it isn't in the error.
+					return errz.Errorf("column {%s}: the scratch database (%s) can't exactly hold the value to compare it with",
+						selectorColName(cmp.sel), dia.Type)
 				}
 			}
 		}
