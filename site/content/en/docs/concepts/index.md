@@ -24,7 +24,8 @@ by [Neil O'Toole](https://github.com/neilotoole).
 [jq](https://jqlang.github.io/jq/)'s syntax. The [Antlr](https://www.antlr.org) grammar
 is available on [GitHub](https://github.com/neilotoole/sq/tree/master/grammar).
 Ultimately, `SLQ` is transpiled to SQL, which is executed against the target
-data source.
+data source. On [Cassandra](/docs/drivers/cassandra#queries), `sq` uses CQL, and SQL on the
+[join DB](#join-db) for what CQL can't do.
 
 {{< alert icon="👉" >}}
 Use [`--render-sql`](/docs/cmd/sq#render-sql) to preview the SQL.
@@ -152,8 +153,10 @@ format. By default, `sq` uses an embedded [SQLite](/docs/drivers/sqlite) instanc
 
 ## Join DB
 
-_Join DB_ is similar to [Ingest DB](#ingest-db), but is used for cross-source joins. By default, `sq`
-uses an embedded [SQLite](/docs/drivers/sqlite) instance for the Join DB.
+_Join DB_ is similar to [Ingest DB](#ingest-db), but is used for cross-source joins, and for what
+CQL can't do in a query on [Cassandra](/docs/drivers/cassandra#queries). It's also called the
+_scratch database_. By default, `sq` uses an embedded [SQLite](/docs/drivers/sqlite) instance for
+the Join DB.
 
 ## Schema & catalog
 
@@ -164,7 +167,7 @@ _database_ often mean the same thing.
 {{< alert icon="👉" >}}
 Above _catalog_, there's also the concept of a _cluster_,
 which is the database server (logical or physical) that hosts catalogs. `sq` doesn't concern itself
-with clusters.
+with clusters, except that on Cassandra the cluster is the catalog.
 {{< /alert >}}
 
 Here's what the hierarchy looks like for Postgres ([credit](https://stackoverflow.com/a/17943883)):

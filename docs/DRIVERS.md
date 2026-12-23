@@ -26,8 +26,8 @@ The SQL drivers divide again, by how the engine is reached:
   They implement `driver.SQLDriver` like any other SQL driver, but need no
   server, and so no docker image, to serve up their SQL interface.
 - **Client/server**: the engine is a separate process reached over the network,
-  with a docker image for tests. `sq` has six: `postgres`, `mysql`, `sqlserver`,
-  `clickhouse`, `oracle` and `rqlite`.
+  with a docker image for tests. `sq` has seven: `postgres`, `mysql`, `sqlserver`,
+  `clickhouse`, `oracle`, `rqlite` and `cassandra`.
 - **Hosted**: the engine is a cloud service with no docker image. `sq` has one,
   [`databricks`](../drivers/databricks).
 
@@ -67,6 +67,9 @@ copying it. `rqlite` runs SQLite SQL, and reuses the SQLite grammar in
 [`drivers/sqlite3/sqlparser`](../drivers/sqlite3/sqlparser) for DDL parsing and rewriting.
 Its statement builders, in `drivers/rqlite/builders.go`, are copies of the `sqlite3` driver's,
 and copies drift: they're a source of bugs that the shared parser avoids.
+
+If the engine's query language can't express most of the SQL that `sq` renders, see
+[`cassandra`](../drivers/cassandra) and [Engines without SQL](#engines-without-sql).
 
 > As mentioned above, a client/server SQL driver needs a `sakiladb/DRIVER_NAME`
 > docker image: [open a `sq` issue](https://github.com/neilotoole/sq/issues)
@@ -229,6 +232,9 @@ Every SQL driver package has these files:
 - **`coltype_test.go`** and **`testdata/coltypes.ddl`**: the
   [column-type tests](#column-type-tests) and their generated DDL.
 
+Cassandra is the exception: it has no `render.go`, `internal_test.go` or `coltypes.ddl`, and its
+type mapping is in `decode.go`.
+
 Most also have:
 
 - **`grip.go`**: Database handle wrapper (`Grip` implementation). DuckDB keeps its grip in
@@ -236,11 +242,10 @@ Most also have:
 - **`{driver}_test.go`**: Integration tests using the external test package.
 
 Other files appear where a driver needs them: the write path (`write.go`, `ddl.go`, `insert.go`),
-its own batch inserter (`batch.go`, ClickHouse), statement classification for `sq sql`
-(`exec.go`, Databricks), and table layout metadata (`layout.go`, ClickHouse). A driver can also
-wrap its Go client's `database/sql` driver to fix what the client reports: rqlite's
-`sqldriver.go` supplies column type names the client doesn't, and converts its date and boolean
-values.
+its own batch inserter (`batch.go`, ClickHouse), statement classification for `sq sql` (`exec.go`,
+Databricks and Cassandra), and table layout metadata (`layout.go`, ClickHouse). A driver can also
+wrap its Go client's `database/sql` driver to fix what the client reports: rqlite's `sqldriver.go`
+supplies column type names the client doesn't, and converts its date and boolean values.
 
 #### Test file organization
 
@@ -383,10 +388,11 @@ type system. Key considerations:
   `VARCHAR(100)` must be matched by their base name. ClickHouse parses its native
   type expression to find that name and report any supported parameters.
 - **Unrecognized types**: return `kind.Unknown` and log a warning naming the
-  type and column. Eight of the nine SQL drivers return `kind.Unknown` (DuckDB
-  without the warning); ClickHouse is the exception, falling back to `kind.Text`
-  because its unrecognized types are usually composites it serializes as text
-  anyway. Prefer `kind.Unknown`: it tells the rest of `sq` that the kind was not
+  type and column. Eight of the ten SQL drivers return `kind.Unknown` (DuckDB
+  without the warning). ClickHouse falls back to `kind.Text`, because its
+  unrecognized types are usually composites it serializes as text anyway.
+  Cassandra does so for a user-defined type, which it serializes as JSON.
+  Prefer `kind.Unknown`: it tells the rest of `sq` that the kind was not
   resolved, whereas `kind.Text` asserts something that may be wrong.
 
 #### Column-type tests
@@ -394,7 +400,8 @@ type system. Key considerations:
 Every SQL driver has a `TestColumnTypes`, in `coltype_test.go`, that checks what
 `sq` reports for every column type the database supports: the inspect fields,
 the query result kind, and the values read back. It's built on the shared
-harness in [`testh/typetest`](../testh/typetest). A new SQL driver needs one
+harness in [`testh/typetest`](../testh/typetest), other than Cassandra's: CQL has no `NOT NULL` or
+`DEFAULT`. A new SQL driver needs one
 (see the [driver ship checklist](#driver-ship-checklist)). See
 [`testh/typetest/README.md`](../testh/typetest/README.md) for what the tests
 prove and how to write them.
@@ -416,14 +423,15 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   its `enquoteClickHouse` doubles backslashes as well as backticks. Oracle
   double-quotes and uppercases, because it folds unquoted identifiers to
   uppercase but stores quoted ones as written.
-- **Placeholders**: `?` positional (SQLite, rqlite, MySQL, ClickHouse, Databricks),
+- **Placeholders**: `?` positional (SQLite, rqlite, MySQL, ClickHouse, Databricks, Cassandra),
   `$1` numbered (DuckDB, Postgres), `@p1` (SQL Server), or `:1` (Oracle).
 - **ExecModeFor**: Decides whether `sq sql` runs a statement as a query or as an exec. It must be
   set: `sq sql` calls it with no nil check. Most drivers use `dialect.DefaultExecModeFor`.
   Databricks has its own (`execModeFor` in `drivers/databricks/exec.go`), which sends statements
   that return rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query
   mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
-  by its literal statement.
+  by its literal statement. Cassandra's sends a conditional write, such as
+  `INSERT ... IF NOT EXISTS`, to query mode, because it returns a row.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.
   For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
@@ -466,7 +474,7 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
 
 See the
 [dialect comparison table](./ARCHITECTURE.md#dialect-comparison-table) in
-ARCHITECTURE.md for all nine drivers side by side.
+ARCHITECTURE.md for all ten drivers side by side.
 
 #### Transactions and writes
 
@@ -477,7 +485,7 @@ cross-source copies. How it writes depends on `Dialect.TxSupport`:
 | --------------- | ------------------------------------------- | --------------------------------------------------- |
 | `TxFull` (zero) | Real `database/sql` transactions            | Postgres, MySQL, SQL Server, Oracle, SQLite, DuckDB |
 | `TxNoOp`        | The client fakes them: writes aren't atomic | ClickHouse, rqlite                                  |
-| `TxNone`        | `BeginTx` fails                             | Databricks                                          |
+| `TxNone`        | `BeginTx` fails                             | Databricks, Cassandra                               |
 
 With `TxFull`, `DBWriter` writes in a transaction, and rolls it back on failure. Otherwise it
 writes through one pinned connection, never claims a rollback, and a failure returns a
@@ -611,6 +619,29 @@ A driver's renderer ([`libsq/ast/render`](../libsq/ast/render)) often needs over
 
 Add the driver's expected SQL to the query tests in `libsq/query_*_test.go` (see
 [Shared test suites](#shared-test-suites)).
+
+#### Engines without SQL
+
+An engine whose query language can't express most of SLQ, such as Cassandra, needs no renderer. Its
+driver implements [`driver.TableReadPlanner`](../libsq/driver/tableread.go) instead, and `sq`
+executes what the engine can't on the scratch database. See
+[ARCHITECTURE.md](./ARCHITECTURE.md#engines-that-cant-execute-sql) for how `sq` uses it.
+
+- **`TableReadCols`** returns a table's columns. For each one, `Operand` converts a value in the
+  query to the form that a record has, so that the scratch database compares like with like. Set
+  `Unordered` if the engine orders the type differently from the values in records, and the query
+  should fail rather than use the scratch database's order.
+- **`PlanTableRead`** returns the statement for a read. List a filter in `Applied` only if the
+  engine matches exactly the rows that SLQ would. If it can match more, such as with an index that
+  ignores case, use the filter but leave it out of `Applied`. Leave the filter out of the statement
+  if it can match fewer.
+- **Values** go in `Args`, not in `Stmt`, which `sq` logs. `SQL` is for `--render-sql`.
+- **Cost.** Return an error for a read that costs more than the user is likely to expect.
+  Cassandra's driver returns a `driver.FeatureUnavailableError` with `ReasonDisabled`, and has an
+  option that allows the read.
+
+The shared query tests run on such a driver too. Its SQL is that of the scratch database, so those
+tests compare only the results.
 
 #### Library logging
 

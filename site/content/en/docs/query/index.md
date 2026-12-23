@@ -13,14 +13,18 @@ url: /docs/query
 `sq` implements a [jq](https://jqlang.github.io/jq/)-style query language, formally
 known as [`SLQ`](https://github.com/neilotoole/sq/tree/master/grammar).
 
-Behind the scenes, all `sq` queries execute against a SQL database. This is true even for
+Behind the scenes, nearly all `sq` queries execute against a SQL database. This is true even for
 [document sources](/docs/source#document-source) such as [CSV](/docs/drivers/csv)
 or [XLSX](/docs/drivers/xlsx). For those document
 sources, `sq` loads the source data into an [ingest database](/docs/source#ingest),
 and executes the query against that database.
 
+[Cassandra](/docs/drivers/cassandra#queries) is different. `sq` sends it CQL, and runs what CQL
+can't do in SQLite. By default, `sq` refuses a query, such as a `count` or a join, that has to read
+a whole table.
+
 {{< alert icon="👉" >}}
-Because it's all SQL at the backend, you can always bypass `sq`'s query language
+You can always bypass `sq`'s query language
 and execute database-native SQL queries using the [`sq sql`](/docs/cmd/sql) command.
 {{< /alert >}}
 
@@ -898,6 +902,9 @@ Given a two-source join:
 
 Given that this naive implementation performs a full copy of both tables, cross-source joins
 are only suitable for smaller datasets.
+
+From a [Cassandra](/docs/drivers/cassandra#full-table-scans) table, `sq` copies only the rows and
+columns that the query needs.
 {{< /alert >}}
 
 #### Same-name tables across sources
@@ -1424,6 +1431,7 @@ The mechanism and any fidelity caveat vary by driver:
 | [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
 | [`duckdb`](/docs/drivers/duckdb)         | native (float)                                | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
 | [`databricks`](/docs/drivers/databricks) | widen projected `DECIMAL` results to `DOUBLE` | cast result to `DECIMAL(38, 6)`           | The sum rounds to 6 fractional places and overflows beyond 32 integer digits.                                                                |
+| [`cassandra`](/docs/drivers/cassandra)   | native (float)                                | kind pinned, no SQL cast                  | As `sqlite3`, which computes it.                                                                                                             |
 
 {{< alert icon="⚠️" >}}
 How `sq` harmonizes numeric types is still evolving. Proposed changes, including
@@ -1560,7 +1568,7 @@ How exact the sum is depends on the database:
 | Database                       | Sum of an integer or decimal column                                                                      |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | Postgres, MySQL, DuckDB        | Exact.                                                                                                   |
-| SQLite, rqlite                 | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`. |
+| SQLite, rqlite, Cassandra      | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`. |
 | Oracle, ClickHouse, Databricks | Rounded to 6 decimal places. Fails if the sum has more than 32 digits before the decimal point.          |
 | SQL Server                     | The same, except that each value is rounded before it's added.                                           |
 
@@ -1918,7 +1926,8 @@ index  first_name
 ### Proprietary functions
 
 To call a database-specific function, prefix its name with an underscore. `sq` passes the function
-through to the database.
+through to the database. For a Cassandra source, that's SQLite. To call a CQL function, use
+[`sq sql`](/docs/cmd/sql).
 
 Each driver tells `sq` which functions aggregate rows or read a window. For example, the SQLite
 driver recognizes `_group_concat` as an aggregate. In this query, `sq` selects the first three

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
-# Starts local Postgres, MySQL, MariaDB, SQL Server, ClickHouse, Oracle, and rqlite
-# (via the sakiladb/* docker images) for repo-wide integration tests.
+# Starts local Postgres, MySQL, MariaDB, SQL Server, ClickHouse, Oracle, rqlite, and
+# Cassandra (via the sakiladb/* docker images) for repo-wide integration tests.
 #
 # Usage: source its output to export the SQ_TEST_SRC__SAKILA_* DSN vars into the
 # current shell, then run the tests:
@@ -11,8 +11,8 @@
 #   make test
 #
 # Engine names are the keys of .github/sakila-db.json: postgres, mysql,
-# mariadb, sqlserver, clickhouse, oracle, rqlite. Tests for engines that aren't
-# started skip themselves, since their envar is unset.
+# mariadb, sqlserver, clickhouse, oracle, rqlite, cassandra. Tests for engines
+# that aren't started skip themselves, since their envar is unset.
 #
 # Progress and health-check status are written to stderr; stdout carries only
 # the `export ...` lines, so the output is safe to source.
@@ -41,6 +41,7 @@ cname() {
     clickhouse) echo sakiladb-ch ;;
     oracle) echo sakiladb-or ;;
     rqlite) echo sakiladb-rq ;;
+    cassandra) echo sakiladb-cass ;;
   esac
 }
 
@@ -53,7 +54,7 @@ platform() {
 
 engines=("$@")
 if [ ${#engines[@]} -eq 0 ]; then
-  engines=(postgres mysql mariadb sqlserver clickhouse oracle rqlite)
+  engines=(postgres mysql mariadb sqlserver clickhouse oracle rqlite cassandra)
 fi
 
 for engine in "${engines[@]}"; do

@@ -668,6 +668,12 @@ different options, and you can use both:
 
 {{< readfile file="../cmd/options/driver.csv.text-columns.help.txt" code="true" lang="text" >}}
 
+### `driver.cassandra.allow-full-scan`
+
+{{< readfile file="../cmd/options/driver.cassandra.allow-full-scan.help.txt" code="true" lang="text" >}}
+
+See [Full table scans](/docs/drivers/cassandra#full-table-scans).
+
 ### `driver.databricks.ansi-mode`
 
 {{< readfile file="../cmd/options/driver.databricks.ansi-mode.help.txt" code="true" lang="text" >}}
