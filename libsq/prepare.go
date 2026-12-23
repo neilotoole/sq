@@ -25,9 +25,17 @@ const subqueryAlias = "sq_subquery"
 // against targetGrip before targetSQL is executed (the pipeline.execute
 // method does this work).
 func (p *pipeline) prepare(ctx context.Context, qm *queryModel) error {
-	var err error
-	p.targetSQL, err = p.renderModel(ctx, qm, false)
-	return err
+	err := p.loadReads(ctx)
+	if err != nil {
+		return err
+	}
+	if done, readErr := p.prepareTableRead(ctx, qm); done || readErr != nil {
+		return readErr
+	}
+	if p.targetSQL, err = p.renderModel(ctx, qm, false); err != nil {
+		return err
+	}
+	return p.checkScratch()
 }
 
 // renderModel renders qm into a SQL query. If qm reads from a subquery
@@ -52,8 +60,11 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 			return "", err
 		}
 	case len(qm.Joins) > 0:
-		jc := &joinClause{leftTbl: qm.Table, joins: qm.Joins}
-		if frags.From, p.targetGrip, err = p.prepareFromJoin(ctx, jc); err != nil {
+		if frags.From, p.targetGrip, err = p.prepareFromJoin(ctx, qm); err != nil {
+			return "", err
+		}
+	case p.reads[qm.Table] != nil:
+		if frags.From, p.targetGrip, err = p.stageFrom(ctx, qm); err != nil {
 			return "", err
 		}
 	default:
@@ -112,7 +123,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	}
 
 	if qm.Where != nil {
-		if frags.Where, err = rndr.Where(p.rc, qm.Where); err != nil {
+		if frags.Where, err = p.renderWhere(qm); err != nil {
 			return "", err
 		}
 	}
@@ -778,7 +789,12 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 			if err, ok := checked[col]; ok {
 				return err
 			}
-			err := p.checkTableColumn(ctx, handle, table, col)
+			var err error
+			if rt := p.reads[left]; rt == nil {
+				err = p.checkTableColumn(ctx, handle, table, col)
+			} else if rt.col(col) == nil {
+				err = errz.Errorf("column {%s} not found in {%s.%s}", col, handle, table.Table)
+			}
 			checked[col] = err
 			return err
 		}
@@ -819,6 +835,12 @@ func (p *pipeline) renderFromSubquery(ctx context.Context, qm *queryModel) (stri
 		if h := join.Table().Handle(); h != "" && h != leftTbl.Handle() {
 			return "", nil, errz.Errorf("invalid query: cross-source join {%s} can't follow a subquery",
 				join.Text())
+		}
+	}
+
+	if p.reads[leftTbl] != nil {
+		if err = p.stageTables(ctx, qm); err != nil {
+			return "", nil, err
 		}
 	}
 

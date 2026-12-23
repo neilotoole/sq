@@ -1019,6 +1019,9 @@ func (qm *queryModel) rowNumGroupKeyIsAlias(ctx context.Context, p *pipeline, na
 	if p.checkOnly {
 		return false, errNeedsMetadata
 	}
+	if p.isStaged(tbl.Handle()) {
+		return false, nil
+	}
 	from, grip, err := p.prepareFromTable(ctx, tbl)
 	if err != nil {
 		return false, err

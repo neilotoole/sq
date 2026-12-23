@@ -751,7 +751,7 @@ func TestGrip_SourceMetadata(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, strings.EqualFold(sakila.TblActor, md.Tables[0].Name),
 				"first table name got %q want ~%q", md.Tables[0].Name, sakila.TblActor)
-			require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
+			require.Equal(t, wantActorRowCount(handle), md.Tables[0].RowCount)
 			requirePositionsFrom1(t, md.Tables[0])
 		})
 	}
