@@ -16,7 +16,7 @@ name: DB integration (Databricks)
 # engines' tests: weekly (db-scheduled.yml calls it on Monday), as a release
 # gate (main.yml's db-release-databricks calls it), and on PRs that change the
 # Databricks driver or this workflow. PR and weekly runs skip the tests once
-# the month's usage reaches MAX_MONTH_USD.
+# the month's usage reaches SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD.
 
 on:
   workflow_dispatch:
@@ -64,8 +64,8 @@ jobs:
     env:
       CATALOG: sq_test_run_gh${{ github.run_id }}_${{ github.run_attempt }}
       # The limit on the account's usage per calendar month, in US dollars at
-      # list price.
-      MAX_MONTH_USD: "20"
+      # list price. Set the repository variable of the same name to change it.
+      SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD: ${{ vars.SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD || '20' }}
     steps:
       - name: Mask the access token
         timeout-minutes: 1
@@ -139,10 +139,10 @@ jobs:
           # If the check fails, so does the job, and the tests don't run.
           # Usage data lags by hours, so spending can pass the limit by a few
           # runs. The amount isn't printed, because this log is public.
-          status=$("$RUNNER_TEMP/dbxfixture" spend --max-usd "$MAX_MONTH_USD")
+          status=$("$RUNNER_TEMP/dbxfixture" spend --max-usd "$SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD")
           echo "status=$status" >> "$GITHUB_OUTPUT"
           if [ "$status" = over ]; then
-            echo "::warning::Databricks tests skipped: this month's usage has reached \$$MAX_MONTH_USD. To run them anyway, dispatch this workflow."
+            echo "::warning::Databricks tests skipped: this month's usage has reached \$$SQ_DATABRICKS_CI_BUDGET_MAX_MONTH_USD. To run them anyway, dispatch this workflow."
           fi
 
       - name: Test
