@@ -7,8 +7,8 @@
 #   make deps        — bun install
 #   make deps-links  — install only dependencies needed by link checks
 #   make smoke-test  — docker smoke checks (./scripts/validate-build.sh --start)
-#   make site-test   — stable lint suite (bun run test:ci; internal link check)
-#   make site-test-full — full lint suite (bun run test:full; includes external link crawl)
+#   make site-test     script tests and internal links (bun run test:ci)
+#   make site-test-full  script tests and full link crawl (bun run test:full)
 #   make site-build  — bun run build (Hugo → public/)
 #   make site-local  — local dev server (bun scripts/dev-server.js)
 #   make screencap-terminal   Open Ghostty for screenshots and recordings (macOS)
@@ -84,21 +84,21 @@ smoke-test:
 	@./scripts/validate-build.sh --start
 	@$(LOGGER) log_success "Docker smoke tests passed"
 
-.PHONY: site-test ## Run stable lint suite (bun run test:ci; internal link check)
+.PHONY: site-test ## Run script tests and check internal links (bun run test:ci)
 site-test:
 	@$(LOGGER) log_separator
-	@$(LOGGER) log_info "Running site lint suite (CI-stable)"
-	@$(LOGGER) log_indent log_dim "internal link check (formatting + JS lint run at repo root via dprint/biome)"
+	@$(LOGGER) log_info "Running site tests and checking internal links"
+	@$(LOGGER) log_indent log_dim "formatting and JS lint run at the repo root via dprint and Biome"
 	bun run test:ci
-	@$(LOGGER) log_success "Lint suite passed"
+	@$(LOGGER) log_success "Site tests passed"
 
-.PHONY: site-test-full ## Run full lint suite including external link crawl (bun run test:full)
+.PHONY: site-test-full ## Run script tests and check all links (bun run test:full)
 site-test-full:
 	@$(LOGGER) log_separator
-	@$(LOGGER) log_info "Running full site lint suite"
+	@$(LOGGER) log_info "Running site tests and checking all links"
 	@$(LOGGER) log_indent log_dim "links (internal + external); formatting + JS lint run at repo root via dprint/biome"
 	bun run test:full
-	@$(LOGGER) log_success "Full lint suite passed"
+	@$(LOGGER) log_success "Full site tests passed"
 
 .PHONY: site-build ## Build production site to public/ (bun run build; Hugo)
 site-build:
@@ -129,6 +129,7 @@ site-lighthouse-serve:
 	log_indent log_dim "[1/2] bun run clean && hugo --gc --minify"; \
 	bun run clean >/dev/null; \
 	node_modules/.bin/hugo/hugo --gc --minify -b "$(LH_URL)/" >/dev/null; \
+	./scripts/stage-jsonschema.sh public; \
 	{ [ -f static/_redirects ] && cat static/_redirects >> public/_redirects 2>/dev/null; } || true; \
 	log_indent log_dim "[2/2] bun scripts/lighthouse-server.ts"; \
 	log_info "Serving public/ on $(LH_URL) (gzip/brotli enabled)"; \
@@ -145,6 +146,7 @@ site-lighthouse:
 	log_indent log_dim "[1/4] Building production site (hugo --gc --minify)…"; \
 	bun run clean >/dev/null; \
 	node_modules/.bin/hugo/hugo --gc --minify -b "$(LH_URL)/" >/dev/null; \
+	./scripts/stage-jsonschema.sh public; \
 	{ [ -f static/_redirects ] && cat static/_redirects >> public/_redirects 2>/dev/null; } || true; \
 	log_indent log_dim "[2/4] Starting prod-like static server (gzip/brotli)…"; \
 	bun scripts/lighthouse-server.ts --port "$(LH_PORT)" --dir public >/tmp/lighthouse-server.log 2>&1 & \

@@ -176,7 +176,7 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
   $ sq diff @prod/sakila @staging/sakila --schema
 
   # Compare schema table structure, and row counts.
-  $ sq diff @prod/sakila @staging/sakila --SN
+  $ sq diff @prod/sakila @staging/sakila -SN
 
   # Compare everything, including table data. Caution: can be slow.
   $ sq diff @prod/sakila @staging/sakila --all
@@ -214,10 +214,7 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 		cmd.MarkFlagsMutuallyExclusive(flag.DiffAll, nonAllFlags[i])
 	}
 
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptDiffDataFormat.Flag().Name,
-		completeStrings(stringz.Strings(diffFormats)...),
-	))
+	setFlagSupportedValues(cmd, OptDiffDataFormat.Flag().Name, stringz.Strings(diffFormats)...)
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	return cmd
@@ -272,6 +269,7 @@ func execDiff(cmd *cobra.Command, args []string) error {
 		OptDiffDataFormat.Get(o),
 		pr,
 		numLines,
+		o,
 	); err != nil {
 		return err
 	}
@@ -378,7 +376,12 @@ func isAnyDiffModeFlagChanged(cmd *cobra.Command) bool {
 	return false
 }
 
-func getDiffRecordWriter(f format.Format, pr *output.Printing, lines int) (diff.RecordHunkWriter, error) {
+func getDiffRecordWriter(
+	f format.Format,
+	pr *output.Printing,
+	lines int,
+	o options.Options,
+) (diff.RecordHunkWriter, error) {
 	// diffFormats is the set of text-based formats diff can render; other
 	// formats (xlsx, raw, mermaid-erd, …) have no meaningful line-based diff.
 	if !slices.Contains(diffFormats, f) {
@@ -398,7 +401,7 @@ func getDiffRecordWriter(f format.Format, pr *output.Printing, lines int) (diff.
 	}
 
 	// All the rest of the formats have to use the adapter.
-	recWriterFn := getRecordWriterFunc(f)
+	recWriterFn := getRecordWriterFunc(f, o)
 	if recWriterFn == nil {
 		// Shouldn't happen
 		return nil, errz.Errorf("no diff record writer impl for format: %s", f)

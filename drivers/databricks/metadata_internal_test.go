@@ -341,3 +341,25 @@ func TestStripCollation(t *testing.T) {
 		require.Equal(t, want, stripCollation(in), in)
 	}
 }
+
+// TestVersionFields checks the version fields of source metadata, including
+// an all-purpose cluster's empty dbsql_version, which leaves the version
+// unknown rather than failing source inspect.
+func TestVersionFields(t *testing.T) {
+	testCases := []struct {
+		ver, product, dbVersion, semver string
+	}{
+		{"2026.48", "Databricks 2026.48", "2026.48", "v2026.48.0"},
+		{"2026.48.1", "Databricks 2026.48.1", "2026.48.1", "v2026.48.1"},
+		{"", "Databricks", "", ""},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.ver, func(t *testing.T) {
+			product, dbVersion, semver := versionFields(tc.ver)
+			require.Equal(t, tc.product, product)
+			require.Equal(t, tc.dbVersion, dbVersion)
+			require.Equal(t, tc.semver, semver)
+		})
+	}
+}

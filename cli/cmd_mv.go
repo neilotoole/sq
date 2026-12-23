@@ -14,7 +14,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
-func newMoveCmd() *cobra.Command {
+func newMoveCmd(registry commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mv OLD NEW",
 		Short: "Move/rename sources and groups",
@@ -48,23 +48,70 @@ source handles are files, and groups are directories.`,
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 
+	registry.add(cmd, moveContracts, moveMode)
+	registry.describe(cmd, []helpArgument{
+		{
+			Name: "old", Description: "Source or group to move.", Required: true,
+			Forms: []argumentForm{
+				{Name: moveSource, Syntax: "@HANDLE", Description: "Rename a source or move it to a group."},
+				{Name: moveGroup, Syntax: "GROUP", Description: "Rename a group and its descendants."},
+			},
+		},
+		{Name: "new", Description: "Destination group, or a new handle when moving a source.", Required: true},
+	}, modeMetadata{name: moveSource, argument: moveSource}, modeMetadata{name: moveGroup, argument: moveGroup})
 	return cmd
 }
 
-func execMove(cmd *cobra.Command, args []string) error {
+const (
+	moveSource = "source"
+	moveGroup  = "group"
+)
+
+// The first argument selects the result type. Moving a handle into a
+// group still returns the source, just like renaming the handle.
+func moveMode(_ *cobra.Command, args []string) (string, error) {
+	old, dest := args[0], args[1]
+	var mode string
 	switch {
-	case source.IsValidHandle(args[0]) && source.IsValidHandle(args[1]):
-		// Effectively a handle rename
-		// sq mv @staging/db @prod/db
-		return execMoveRenameHandle(cmd, args[0], args[1])
-	case source.IsValidHandle(args[0]) && source.IsValidGroup(args[1]):
-		// sq mv @staging/db prod
-		return execMoveHandleToGroup(cmd, args[0], args[1])
-	case source.IsValidGroup(args[0]) && source.IsValidGroup(args[1]):
-		return execMoveRenameGroup(cmd, args[0], args[1])
+	case source.IsValidHandle(old) && source.IsValidHandle(dest):
+		return moveSource, source.ValidNewHandle(dest)
+	case source.IsValidHandle(old) && source.IsValidGroup(dest):
+		mode = moveSource
+	case source.IsValidGroup(old) && source.IsValidGroup(dest):
+		if old == source.RootGroup || old == "" {
+			return "", errz.New("cannot rename root group")
+		}
+		mode = moveGroup
 	default:
-		return diagnoseMoveArgs(args[0], args[1])
+		return "", diagnoseMoveArgs(old, dest)
 	}
+
+	// Report the resulting handle for a source. For a group move, only
+	// the destination prefix is known without loading the configuration.
+	if dest != source.RootGroup && dest != "" {
+		if mode == moveSource {
+			dest += "/" + lastHandlePart(old)
+		}
+		return mode, source.ValidNewHandle("@" + dest)
+	}
+	if mode == moveSource && strings.Contains(old, "/") {
+		return mode, source.ValidNewHandle("@" + lastHandlePart(old))
+	}
+	return mode, nil
+}
+
+func execMove(cmd *cobra.Command, args []string) error {
+	mode, err := moveMode(cmd, args)
+	if err != nil {
+		return err
+	}
+	if mode == moveGroup {
+		return execMoveRenameGroup(cmd, args[0], args[1])
+	}
+	if source.IsValidHandle(args[1]) {
+		return execMoveRenameHandle(cmd, args[0], args[1])
+	}
+	return execMoveHandleToGroup(cmd, args[0], args[1])
 }
 
 // diagnoseMoveArgs returns a specific error for an mv invocation

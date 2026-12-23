@@ -15,6 +15,33 @@ permissions:
   contents: read
 
 jobs:
+  jsonschema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/jsonschemer/go.mod
+            tools/jsonschemer/go.sum
+      - name: Verify live JSON Schemas and aliases
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          make jsonschemer
+          dist/jsonschemer site verify --nightly
+
   links:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -70,6 +70,15 @@ var validHandleTests = []struct {
 	{in: "@h__1__a___"},
 }
 
+func TestValidNewHandle(t *testing.T) {
+	for _, handle := range []string{"@in", "@active", "@stdin/archive"} {
+		require.NoError(t, source.ValidHandle(handle))
+		require.ErrorContains(t, source.ValidNewHandle(handle), "handle reserved for system use")
+	}
+	require.NoError(t, source.ValidNewHandle("@prod/active"))
+	require.EqualError(t, source.ValidNewHandle("@bad-name"), source.ValidHandle("@bad-name").Error())
+}
+
 func TestValidHandle(t *testing.T) {
 	for i, tc := range validHandleTests {
 		t.Run(tu.Name(i, tc.in), func(t *testing.T) {

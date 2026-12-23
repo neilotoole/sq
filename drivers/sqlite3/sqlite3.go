@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3" // Import for side effect of loading the driver
+	msqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
@@ -49,9 +49,26 @@ const (
 	// dbDrvr is the backing sqlite3 SQL driver impl name.
 	dbDrvr = "sqlite3"
 
+	// sqDBDrvr registers the float formatter used by alterProjection.
+	sqDBDrvr = "sqlite3-sq"
+
 	// Prefix is the scheme+separator value "sqlite3://".
 	Prefix = "sqlite3://"
 )
+
+func init() { //nolint:gochecknoinits
+	sql.Register(sqDBDrvr, NewDBDriver())
+}
+
+// NewDBDriver returns the database/sql driver with the functions that
+// sq uses when rebuilding tables, including for custom connectors.
+func NewDBDriver() *msqlite3.SQLiteDriver {
+	return &msqlite3.SQLiteDriver{
+		ConnectHook: func(conn *msqlite3.SQLiteConn) error {
+			return errz.Err(conn.RegisterFunc("sq_format_float", kind.FormatIngestFloat, true))
+		},
+	}
+}
 
 var _ driver.Provider = (*Provider)(nil)
 
@@ -178,7 +195,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		}
 	}
 
-	db, err := sql.Open(dbDrvr, dsn)
+	db, err := sql.Open(sqDBDrvr, dsn)
 	if err != nil {
 		// Don't include dsn in the error: it may contain secret
 		// connection params (e.g. _auth_pass).
@@ -264,10 +281,13 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.Acce
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		CanWidenIngest: true,
+		ClassifyFunc:   dialect.SQLiteFuncClass,
 		Type:           drivertype.SQLite,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,
 		MaxBatchValues: 500,
+		TextKinds:      []kind.Kind{kind.UUID},
 		SingleWriter:   true,
 		Ops:            dialect.DefaultOps(),
 		ExecModeFor:    dialect.DefaultExecModeFor,
@@ -1031,7 +1051,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 	}
 
 	// A UUID column is stored as text, so it keeps an empty string.
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, d.Dialect().TextKinds),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }
@@ -1063,7 +1083,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 	}
 
 	// A UUID column is stored as text, so it keeps an empty string.
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, d.Dialect().TextKinds),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }

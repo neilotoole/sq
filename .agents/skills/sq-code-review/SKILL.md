@@ -9,6 +9,7 @@ description: >-
   commit and PR requirements.
 license: MIT
 metadata:
+  internal: "true"
   homepage: https://sq.io
   version: "0.2.0"
 ---
@@ -64,15 +65,15 @@ A change can be correct and still unfinished. Flag:
 
 - **A new driver type** without the
   [driver ship checklist](../../../docs/DRIVERS.md#driver-ship-checklist): the
-  site page under `site/content/en/docs/drivers/`, plus `skills/sq/SKILL.md` and
-  `skills/sq/references/<driver>.md`.
-- **A change under `skills/sq/`** without a `version` bump in
-  `.claude-plugin/plugin.json` and `marketplace.json`. Claude Code plugin users
-  only get the new skill when the version changes.
+  site page under `site/content/en/docs/drivers/`, plus `plugins/sq/skills/sq/SKILL.md` and
+  `plugins/sq/skills/sq/references/<driver>.md`.
+- **A change under `plugins/sq/`** without a `version` bump in
+  `plugins/sq/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`.
+  Claude Code plugin users only get the new skill when the version changes.
 - **A change that makes a contributor doc wrong** (`docs/*.md`, an `AGENTS.md`,
-  a skill under `.agents/skills/` or `skills/`) without updating it in the same
-  PR. Behavior changes to a driver often make its `skills/sq/references/` file
-  stale.
+  a skill under `.agents/skills/` or `plugins/`) without updating it in the same
+  PR. Behavior changes to a driver often make its
+  `plugins/sq/skills/sq/references/` file stale.
 - **A change to a command's flags, usage or help text** (`cli/cmd_*.go`,
   `cli/flag/`) without regenerated `site/content/en/docs/cmd/*.help.txt`
   (`bun run gen:cmd-help` in `site/`).

@@ -79,11 +79,12 @@ func TestRecordWriter_EscapeColumnName(t *testing.T) {
 
 // TestRecordWriter_EscapeCarriageReturn verifies that a lone carriage return
 // in a column name or cell value doesn't split the table row. CommonMark
-// treats a lone "\r" as a line ending, the same as "\n" and "\r\n".
+// treats a lone "\r" as a line ending, the same as "\n" and "\r\n". It's
+// written as "&#13;", not "<br/>", so that it differs from "\n" (see #1751).
 func TestRecordWriter_EscapeCarriageReturn(t *testing.T) {
-	const want = `| a<br/>b<br/>c<br/>d |
+	const want = `| a&#13;b<br/>c<br/>d |
 | --- |
-| v1<br/>v2<br/>v3<br/>v4 |
+| v1&#13;v2<br/>v3<br/>v4 |
 `
 
 	ctx := context.Background()
@@ -115,7 +116,7 @@ func TestRecordWriter_EscapeInlineSyntax(t *testing.T) {
 		{name: "ref_link", in: "[a][b]", want: `\[a\]\[b\]`},
 		{name: "code_span", in: "`a\nb`", want: "\\`a<br/>b\\`"},
 		{name: "backslash_before_newline", in: "a\\\nb", want: `a\\<br/>b`},
-		{name: "backslash_before_cr", in: "a\\\rb", want: `a\\<br/>b`},
+		{name: "backslash_before_cr", in: "a\\\rb", want: `a\\&#13;b`},
 		{name: "escaped_bracket", in: `\[x]`, want: `\\\[x\]`},
 		{name: "backslash_before_pipe", in: `a\|b`, want: `a\\&vert;b`},
 		{name: "backslash_before_amp", in: `a\&b`, want: `a\\&amp;b`},
@@ -166,4 +167,37 @@ func TestRecordWriter_NullAfterValue(t *testing.T) {
 	require.NoError(t, w.WriteRecords(ctx, recs))
 	require.NoError(t, w.Close(ctx))
 	require.Equal(t, want, buf.String())
+}
+
+// TestRecordWriterFunc_Null verifies that a NULL cell is distinguishable from
+// an empty-string cell when a NULL text is set, that the default is unchanged,
+// and that the NULL text is escaped like other cell text.
+func TestRecordWriterFunc_Null(t *testing.T) {
+	testCases := []struct {
+		name     string
+		nullText string
+		want     string
+	}{
+		{name: "default", nullText: "", want: "| 1 |  |\n| 2 |  |\n"},
+		{name: "text", nullText: "(null)", want: "| 1 |  |\n| 2 | (null) |\n"},
+		{name: "escaped", nullText: "a|b<null>", want: "| 1 |  |\n| 2 | a&vert;b&lt;null&gt; |\n"},
+	}
+
+	ctx := context.Background()
+	recMeta := record.Meta{
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "id", Kind: kind.Int}, ""),
+		record.NewFieldMeta(&record.ColumnTypeData{Name: "name", Kind: kind.Text}, ""),
+	}
+	recs := []record.Record{{int64(1), ""}, {int64(2), nil}}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			buf := &bytes.Buffer{}
+			w := markdownw.NewRecordWriterFunc(tc.nullText)(buf, output.NewPrinting())
+			require.NoError(t, w.Open(ctx, recMeta))
+			require.NoError(t, w.WriteRecords(ctx, recs))
+			require.NoError(t, w.Close(ctx))
+			require.Equal(t, "| id | name |\n| --- | --- |\n"+tc.want, buf.String())
+		})
+	}
 }

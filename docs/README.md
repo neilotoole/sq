@@ -18,8 +18,11 @@ See the [`sq` user documentation](https://sq.io).
 - **[Local development](./DEVELOPER.md)** covers prerequisites, tools, Makefile targets,
   Git hooks and the dev container.
 - **[Architecture](./ARCHITECTURE.md)** maps the core types, interfaces and their relationships.
+- **[JSON Schemas](./JSONSCHEMA.md)** covers command output, validation and schema revisions.
 - **[Driver development](./DRIVERS.md)** covers implementing and testing data source drivers.
 - **[SLQ grammar](./GRAMMAR.md)** explains the query language, the parser and how to edit the grammar.
+- **[Themes](./THEMES.md)** covers the theme element reference and adding a built-in theme or a
+  new themeable element.
 - **[Website](../site/README.md)** covers developing, testing and publishing sq.io.
 
 ## Testing, CI and releases

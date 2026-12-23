@@ -6,7 +6,10 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/options"
 )
 
 func newConfigCmd() *cobra.Command {
@@ -15,9 +18,6 @@ func newConfigCmd() *cobra.Command {
 		Args:  cobra.NoArgs,
 		Short: "Manage config",
 		Long:  `View and edit config.`,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		},
 		Example: `  # Print config location
   $ sq config location
 
@@ -55,10 +55,11 @@ func newConfigCmd() *cobra.Command {
   $ sq config set -D log.level`,
 	}
 
+	markCommandGroup(cmd)
 	return cmd
 }
 
-func newConfigLocationCmd() *cobra.Command {
+func newConfigLocationCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "location",
 		Short: "Print config location",
@@ -78,6 +79,8 @@ func newConfigLocationCmd() *cobra.Command {
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
+	addOptionFlag(cmd.Flags(), OptCompact)
+	schemas.add(cmd, configLocationContracts, nil)
 	return cmd
 }
 
@@ -90,4 +93,39 @@ func execConfigLocation(cmd *cobra.Command, _ []string) error {
 	}
 
 	return ru.Writers.Config.Location(path, origin)
+}
+
+// configOptions returns the options for config get and ls. With --src,
+// inherit only base options that apply to the source's driver.
+func configOptions(cmd *cobra.Command) (*options.Registry, output.ConfigOptions, error) {
+	ru := run.FromContext(cmd.Context())
+	if !cmdFlagChanged(cmd, flag.ConfigSrc) {
+		return ru.OptionsRegistry, output.ConfigOptions{Values: ru.Config.Options}, nil
+	}
+
+	handle, err := cmd.Flags().GetString(flag.ConfigSrc)
+	if err != nil {
+		return nil, output.ConfigOptions{}, errz.Err(err)
+	}
+	src, err := ru.Config.Collection.Get(handle)
+	if err != nil {
+		return nil, output.ConfigOptions{}, err
+	}
+
+	opts := filterOptionsForSrc(src.Type, ru.OptionsRegistry.Opts()...)
+	reg := &options.Registry{}
+	reg.Add(opts...)
+
+	base := options.Options{}
+	for _, opt := range opts {
+		if v, ok := ru.Config.Options[opt.Key()]; ok {
+			base[opt.Key()] = v
+		}
+	}
+
+	local := src.Options
+	if local == nil {
+		local = options.Options{}
+	}
+	return reg, output.ConfigOptions{Values: options.Merge(base, local), Source: local}, nil
 }

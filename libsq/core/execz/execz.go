@@ -52,6 +52,10 @@ type Cmd struct {
 	// Env is the set of environment variables to set for the command.
 	Env []string
 
+	// SensitiveStderr omits child diagnostics from ErrorForLog without
+	// changing the stderr stream or the error returned to the caller.
+	SensitiveStderr bool
+
 	// NoProgress indicates that progress messages should not be output.
 	NoProgress bool
 
@@ -273,6 +277,21 @@ func (e *execError) Error() string {
 	}
 
 	return s
+}
+
+// ErrorForLog returns a separate error for commands with sensitive stderr.
+// Keep the process failure and omit both the captured output and the original
+// error chain, since a logger can also render wrapped errors.
+func ErrorForLog(err error) error {
+	e, ok := errz.As[*execError](err)
+	if !ok || !e.cmd.SensitiveStderr {
+		return err
+	}
+	// A stream writer can also return an error quoting the bytes it saw.
+	if code := e.ExitCode(); code >= 0 {
+		return errz.Errorf("%s: exit status %d", e.cmd.Name, code)
+	}
+	return errz.Errorf("%s: execution failed", e.cmd.Name)
 }
 
 // Unwrap returns the underlying error.

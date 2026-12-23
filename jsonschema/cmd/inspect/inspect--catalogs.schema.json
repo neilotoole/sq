@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev3/cmd/inspect/inspect--catalogs.schema.json",
+  "title": "sq inspect @src --catalogs --json",
+  "description": "Catalogs available to a source.",
+  "examples": [
+    [
+      {
+        "catalog": "postgres"
+      },
+      {
+        "catalog": "sakila",
+        "active": true
+      }
+    ],
+    []
+  ],
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Catalog"
+  },
+  "$defs": {
+    "Catalog": {
+      "description": "A database catalog available on the source.",
+      "type": "object",
+      "required": [
+        "catalog"
+      ],
+      "properties": {
+        "active": {
+          "description": "active is true for the current catalog and omitted for all others.",
+          "type": "boolean",
+          "const": true
+        },
+        "catalog": {
+          "description": "catalog is the database catalog name.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

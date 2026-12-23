@@ -452,9 +452,8 @@ func TestExpand_PerCommandWiring(t *testing.T) {
 		// persisted (TestRun.Add saves), not just added in-memory.
 		tr := testrun.New(t.Context(), t, nil).Add(*makeSrc())
 
-		// rm's --json output for removed sources is verbose-gated.
-		require.NoError(t, tr.Exec("rm", "@h", "--json", "-v", "--expand"),
-			"sq rm --json -v --expand must succeed")
+		require.NoError(t, tr.Exec("rm", "@h", "--json", "--expand"),
+			"sq rm --json --expand must succeed")
 		out := tr.OutString()
 		require.Contains(t, out, "postgres://alice:"+redactedPass+"@db.example.com/sakila",
 			"sq rm --json --expand must show the resolved, redacted DSN")
@@ -585,6 +584,29 @@ func TestExpandCentral_GroupCmd(t *testing.T) {
 			if tc.wantNot != "" {
 				require.NotContains(t, got, tc.wantNot)
 			}
+		})
+	}
+}
+
+func TestCmdLs_SignedHTTPQuery(t *testing.T) {
+	const canary = "SignedQueryCanary"
+	t.Setenv("SQ_TEST_SIGNED_QUERY", canary)
+	for _, format := range []string{"-v", "--json", "--yaml"} {
+		t.Run(format, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil)
+			tr.Add(source.Source{
+				Handle:   "@report",
+				Type:     drivertype.CSV,
+				Location: "https://example.test/data.csv?part=1&sig=${env:SQ_TEST_SIGNED_QUERY}&key=" + canary,
+			})
+			require.NoError(t, tr.Exec("ls", format, "--expand"))
+			require.Contains(t, tr.OutString(), "part=1")
+			require.Contains(t, tr.OutString(), "sig=xxxxx")
+			require.Contains(t, tr.OutString(), "key=xxxxx")
+			require.NotContains(t, tr.OutString(), canary)
+			require.NoError(t, tr.Reset().Exec("ls", format, "--expand", "--reveal"))
+			require.Contains(t, tr.OutString(), "sig="+canary)
+			require.Contains(t, tr.OutString(), "key="+canary)
 		})
 	}
 }

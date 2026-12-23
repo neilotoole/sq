@@ -2,6 +2,7 @@ package options_test
 
 import (
 	"errors"
+	"math"
 	"testing"
 	"time"
 
@@ -203,4 +204,54 @@ func TestStringValidFnGet(t *testing.T) {
 	require.Equal(t, "good", opt.Get(options.Options{"s": "good"}))
 	require.Equal(t, "123", opt.Get(options.Options{"s": 123}),
 		"a value converted from another type is still validated, and accepted")
+}
+
+// TestIntConvertRange verifies that an Int option rejects a raw value that
+// isn't a whole number within the int range, of the kinds YAML unmarshalling
+// produces, rather than wrapping or truncating it. Get then returns the
+// default, and Process returns an error. See #2158.
+func TestIntConvertRange(t *testing.T) {
+	const def = 7
+	opt := options.NewInt("i", nil, def, nil, "", "")
+
+	testCases := []struct {
+		name string
+		v    any
+		want int // ignored if wantErr
+		// wantErr is true if v isn't a valid int value.
+		wantErr bool
+	}{
+		{name: "int_max", v: math.MaxInt, want: math.MaxInt},
+		{name: "int64_max", v: int64(math.MaxInt), want: math.MaxInt},
+		{name: "uint64_max_int", v: uint64(math.MaxInt), want: math.MaxInt},
+		{name: "uint64_over", v: uint64(math.MaxInt) + 1, wantErr: true},
+		{name: "uint64_max", v: uint64(math.MaxUint64), wantErr: true},
+		{name: "uint_max", v: uint(math.MaxUint), wantErr: true},
+		{name: "float64_whole", v: float64(2), want: 2},
+		{name: "float64_negative_whole", v: float64(-3), want: -3},
+		{name: "float64_fraction", v: 1.5, wantErr: true},
+		{name: "float32_fraction", v: float32(1.5), wantErr: true},
+		{name: "float64_over", v: 1e300, wantErr: true},
+		{name: "float64_under", v: -1e300, wantErr: true},
+		{name: "float64_max_int_plus_one", v: -float64(math.MinInt), wantErr: true},
+		{name: "float64_nan", v: math.NaN(), wantErr: true},
+		{name: "float64_inf", v: math.Inf(1), wantErr: true},
+		{name: "string_over", v: "18446744073709551615", wantErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			o := options.Options{"i": tc.v}
+			got, err := opt.Process(o)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "invalid int value for {i}")
+				require.Equal(t, def, opt.Get(o), "Get returns the default")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got["i"])
+			require.Equal(t, tc.want, opt.Get(o))
+		})
+	}
 }

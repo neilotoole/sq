@@ -44,6 +44,7 @@ type DBWriter struct {
 	destTbl  string
 	recordCh chan record.Record
 	bi       *driver.BatchInsert
+	ingest   *ingestState
 	errCh    chan error
 
 	// conn is the destination connection that the writer writes through
@@ -52,7 +53,8 @@ type DBWriter struct {
 	// releaseConn.
 	conn *sql.Conn
 
-	// biCancel cancels the ctx of bi, on the no-transaction path.
+	// biCancel stops the batch inserter on the no-transaction and ingest
+	// paths. For ingest the same context spans every replacement batch.
 	biCancel context.CancelFunc
 
 	errs []error
@@ -179,6 +181,9 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	chan<- record.Record, <-chan error, error,
 ) {
 	w.cancelFn = cancelFn
+	if s := w.ingest; s != nil && len(s.opts.MungeFuncs) != len(s.names) {
+		return nil, nil, errz.Errorf("ingest: got %d munge funcs for %d columns", len(s.opts.MungeFuncs), len(s.names))
+	}
 
 	// A read-only destination must be refused before anything opens or
 	// touches the DB.
@@ -242,8 +247,15 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 		}
 	}
 
+	// Ingest must be able to stop and join the inserter even if Open was
+	// given no cancelFn. BatchInsert.Cancel can be a no-op for a driver
+	// that supplies its own inserter.
+	biCtx := ctx
+	if w.ingest != nil {
+		biCtx, w.biCancel = context.WithCancel(ctx)
+	}
 	w.bi, err = w.destGrip.SQLDriver().NewBatchInsert(
-		ctx,
+		biCtx,
 		w.msg,
 		tx,
 		w.destGrip.Source(),
@@ -259,6 +271,10 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	w.wg.Add(1)
 	go func() {
 		defer func() {
+			if w.biCancel != nil {
+				w.biCancel()
+			}
+
 			// When the inserter goroutine finishes, the tx has been committed
 			// or rolled back. Then:
 			// - we return conn to the pool
@@ -288,60 +304,13 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 				w.fail(ctx, tx, err)
 				return
 
-			case rec := <-w.recordCh:
-				if rec == nil {
-					// No more results on recordCh, it has been closed.
-
-					// A closed recordCh alone is ambiguous: QuerySQL closes it
-					// (via defer) on both success and failure, and on failure it
-					// cancels ctx *before* the close. So if ctx is cancelled here,
-					// the source read failed (or was cancelled); roll back rather
-					// than committing a partially-written table. Checking ctx.Err
-					// makes commit-vs-rollback deterministic even when this
-					// select picks recordCh over the ctx.Done case above (gh1017).
-					if ctxErr := ctx.Err(); ctxErr != nil {
-						w.rollback(ctx, tx, ctxErr)
-						return
-					}
-
-					// It's time to commit the tx.
-					// Note that Commit automatically closes any stmts
-					// that were prepared by tx.
-
-					// Tell batch inserter that we're done sending records
-					close(w.bi.RecordCh)
-
-					err = <-w.bi.ErrCh // Wait for batch inserter to complete
-					if err != nil {
-						// rollback logs err and adds it to w.errs.
-						w.rollback(ctx, tx, err)
-						return
-					}
-
-					// The tx ctx can't be canceled (see above), so tx.Commit
-					// won't refuse on ctx's behalf. Check ctx here so that a
-					// cancel that arrived while the final batch was written
-					// still rolls back.
-					if ctxErr := ctx.Err(); ctxErr != nil {
-						w.rollback(ctx, tx, ctxErr)
-						return
-					}
-
-					commitErr := errz.Err(tx.Commit())
-					if commitErr != nil {
-						lg.FromContext(ctx).Error(commitErr.Error())
-						w.addErrs(commitErr)
-					} else {
-						lg.FromContext(ctx).Debug("Tx commit success",
-							lga.Target, source.Target(w.destGrip.Source(), w.destTbl))
-					}
-
+			case rec, ok := <-w.recordCh:
+				if !ok {
+					w.commit(ctx, tx)
 					return
 				}
 
-				// rec is not nil, therefore we write it to the db
-				err = w.doInsert(ctx, rec)
-				if err != nil {
+				if err = w.doInsert(biCtx, tx, rec); err != nil {
 					w.fail(ctx, tx, err)
 					return
 				}
@@ -355,6 +324,38 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	}()
 
 	return w.recordCh, w.errCh, nil
+}
+
+// commit flushes the final batch and commits the transaction if the source
+// and destination both succeeded.
+func (w *DBWriter) commit(ctx context.Context, tx *sql.Tx) {
+	// QuerySQL closes recordCh on both success and failure. On failure it
+	// cancels ctx first, so check even if the select chose recordCh over
+	// ctx.Done (gh1017).
+	if err := ctx.Err(); err != nil {
+		w.rollback(ctx, tx, err)
+		return
+	}
+
+	if err := w.flushBatch(); err != nil {
+		w.rollback(ctx, tx, err)
+		return
+	}
+
+	// BeginTx used a non-cancelable context. Check again for cancellation
+	// while writing the final batch before calling Commit.
+	if err := ctx.Err(); err != nil {
+		w.rollback(ctx, tx, err)
+		return
+	}
+
+	if err := errz.Err(tx.Commit()); err != nil {
+		lg.FromContext(ctx).Error(err.Error())
+		w.addErrs(err)
+		return
+	}
+	lg.FromContext(ctx).Debug("Tx commit success",
+		lga.Target, source.Target(w.destGrip.Source(), w.destTbl))
 }
 
 // openNoTx is Open's path for a destination without real transactions
@@ -421,15 +422,15 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 				w.failNoTx(ctx, err)
 				return
 
-			case rec := <-w.recordCh:
-				if rec == nil {
+			case rec, ok := <-w.recordCh:
+				if !ok {
 					// recordCh is closed. That alone doesn't mean success:
 					// see endSuccess.
 					w.endSuccess(ctx)
 					return
 				}
 
-				if err := w.doInsert(ctx, rec); err != nil {
+				if err := w.doInsert(biCtx, conn, rec); err != nil {
 					w.failNoTx(ctx, err)
 					return
 				}
@@ -544,6 +545,9 @@ func (w *DBWriter) partialWriteErr(causes ...error) error {
 	if w.bi != nil {
 		pwe.Written, pwe.Unconfirmed = w.bi.Acknowledged(), w.bi.Unconfirmed()
 	}
+	if w.ingest != nil {
+		pwe.Written += w.ingest.acked
+	}
 	return errz.Err(pwe)
 }
 
@@ -572,8 +576,18 @@ type PartialWriteError struct {
 	MayHaveCreated bool
 }
 
-// Error implements error.
+// Error implements error. It's the Report, followed by the Cause.
 func (e *PartialWriteError) Error() string {
+	if e.Cause == nil {
+		return e.Report()
+	}
+	return e.Report() + ": " + e.Cause.Error()
+}
+
+// Report returns what the write did, without its cause: "insert into
+// <table>: N rows written", and the unconfirmed batch and the table's
+// possible creation, when there are any.
+func (e *PartialWriteError) Report() string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "insert into %s: %s written", e.Table, rowsPhrase(e.Written))
 	if e.Unconfirmed > 0 {
@@ -581,10 +595,6 @@ func (e *PartialWriteError) Error() string {
 	}
 	if e.MayHaveCreated {
 		sb.WriteString("; the table may have been created by this command")
-	}
-	if e.Cause != nil {
-		sb.WriteString(": ")
-		sb.WriteString(e.Cause.Error())
 	}
 	return sb.String()
 }
@@ -630,6 +640,9 @@ func (w *DBWriter) Wait() (written int64, err error) {
 
 	if w.bi != nil {
 		written = w.bi.Written()
+	}
+	if w.ingest != nil {
+		written += w.ingest.written
 	}
 
 	return written, errz.Combine(w.errs...)
@@ -688,12 +701,40 @@ func (w *DBWriter) logRollback(ctx context.Context, cause error) {
 
 // rollbackTx rolls back tx, and returns any error, which it also logs.
 func (w *DBWriter) rollbackTx(ctx context.Context, tx *sql.Tx) error {
+	if w.biCancel != nil {
+		// A read or munge error can leave the ingest batch running.
+		// Stop it before rolling back or returning the connection (gh1463).
+		w.biCancel()
+		if w.bi != nil {
+			for range w.bi.ErrCh {
+			}
+		}
+	}
 	rollbackErr := errz.Err(tx.Rollback())
 	lg.WarnIfError(lg.FromContext(ctx), lgm.TxRollback, rollbackErr)
 	return rollbackErr
 }
 
-func (w *DBWriter) doInsert(ctx context.Context, rec record.Record) error {
+// flushBatch finishes the current batch and waits for its statements to
+// close before the writer alters the table or commits the transaction.
+func (w *DBWriter) flushBatch() error {
+	close(w.bi.RecordCh)
+	var firstErr error
+	for err := range w.bi.ErrCh {
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+func (w *DBWriter) doInsert(ctx context.Context, db sqlz.DB, rec record.Record) error {
+	if w.ingest != nil {
+		if err := w.prepareIngest(ctx, db, rec); err != nil {
+			return err
+		}
+	}
+
 	err := w.bi.Munge(rec)
 	if err != nil {
 		return err
@@ -701,8 +742,11 @@ func (w *DBWriter) doInsert(ctx context.Context, rec record.Record) error {
 
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return errz.Err(ctx.Err())
 	case err = <-w.bi.ErrCh:
+		if err == nil {
+			return errz.Errorf("%s: batch insert to %s stopped early", w.msg, w.destTbl)
+		}
 		return err
 	case w.bi.RecordCh <- rec:
 		return nil

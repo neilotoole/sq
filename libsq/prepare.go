@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
@@ -377,6 +378,9 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 	enquote := p.rc.Dialect.Enquote
 	switch ref.kind {
 	case refInput:
+		if ref.rowNumAlias && p.rc.Renderer.RowNumGroupKeyIsAlias != nil {
+			return enquote(name), true, nil
+		}
 		if r.sc == nil && len(r.qm.Joins) == 0 && !r.shadows(name) {
 			return "", false, nil
 		}
@@ -425,8 +429,8 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 			}
 		}
 
-		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.FuncName() == ast.FuncNameRowNum }) {
-			// The rows can't be numbered in the order of their numbers.
+		if ast.HasFunc(col, func(fn *ast.FuncNode) bool { return fn.Class() == ast.FuncWindow }) {
+			// A window can't order its input by another window expression.
 			return "", false, nil
 		}
 		if in, isInput := r.inputOfResult(ref.result); isInput {
@@ -834,12 +838,15 @@ func (p *pipeline) checkTableColumn(ctx context.Context, handle string, tbl tabl
 	if err != nil {
 		return err
 	}
-	db, err := grip.DB(ctx)
-	if err != nil {
+	// A group key check may have reserved the only connection. The
+	// qualified column must be checked against the same temporary tables.
+	var db sqlz.Queryer
+	if p.session != nil && p.session.conn != nil {
+		db = p.session.conn
+	} else if db, err = grip.DB(ctx); err != nil {
 		return err
 	}
 	enquote := grip.SQLDriver().Dialect().Enquote
-	//nolint:gosec // The driver quotes the column and each part of the table name.
 	query := "SELECT sq_left." + enquote(col) + " FROM (SELECT * FROM " + tbl.Render(enquote) + ") sq_left WHERE 1 = 0"
 	rows, err := db.QueryContext(ctx, query)
 	if err != nil {

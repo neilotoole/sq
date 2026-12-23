@@ -52,7 +52,7 @@ func TestDefaultCacheDirAndTempDir(t *testing.T) {
 	require.NotEmpty(t, files.DefaultCacheDir())
 	tmp := files.DefaultTempDir()
 	require.NotEmpty(t, tmp)
-	require.True(t, strings.HasSuffix(tmp, "sq"), "got %s", tmp)
+	require.True(t, strings.HasPrefix(filepath.Base(tmp), "sq"), "got %s", tmp)
 }
 
 func TestFiles_CacheDirFor(t *testing.T) {
@@ -162,7 +162,7 @@ func TestFiles_CacheClearAll_TempDirUnusable(t *testing.T) {
 	// Populate the cache dir so that the clear has something to delete.
 	require.NoError(t, os.WriteFile(filepath.Join(cacheDir, "stale"), []byte("x"), 0o600))
 
-	// Point TMPDIR at a regular file so DefaultTempDir() (os.TempDir()/sq)
+	// Point TMPDIR at a regular file so DefaultTempDir() (in os.TempDir())
 	// cannot be created. A no-op config lock keeps the cache sweep on Close
 	// from depending on TMPDIR too.
 	bogusTmp := filepath.Join(work, "tmpfile")
@@ -538,7 +538,7 @@ func TestFiles_DoCacheClearAll_WithFiles(t *testing.T) {
 	// Populate the cache dir with a nested file.
 	sub := filepath.Join(fs.CacheDir(), "sources", "h", "abc")
 	require.NoError(t, os.MkdirAll(sub, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(sub, "cache.v2.sqlite.db"), []byte("data"), 0o600))
+	require.NoError(t, os.WriteFile(files.CacheDBPath(sub), []byte("data"), 0o600))
 	require.True(t, ioz.DirExists(fs.CacheDir()))
 
 	require.NoError(t, fs.CacheClearAll(ctx))
