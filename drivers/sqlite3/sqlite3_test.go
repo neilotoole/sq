@@ -1,9 +1,12 @@
 package sqlite3_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
+	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,12 +14,15 @@ import (
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/mod/semver"
 
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/secret/env"
@@ -381,40 +387,48 @@ func TestPlaceholderLocation_Connect(t *testing.T) {
 // and doesn't create the file. A read-write open or ping creates the file,
 // which is how "sq add" of a new file works (gh1599).
 func TestReadOnlyOpen_MissingFile(t *testing.T) {
-	// Each of Open and Ping is tested on its own file, so that one creating
-	// the file can't hide whether the other does.
-	ops := map[string]func(ctx context.Context, drvr driver.Driver, src *source.Source,
-		mode driver.AccessMode) error{
-		"open": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
-			grip, err := drvr.Open(ctx, src, mode)
-			if err != nil {
-				return err
-			}
-			return grip.Close()
-		},
-		"ping": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
-			return drvr.Ping(ctx, src, mode)
-		},
-	}
+	testReadOnlyOpenMissingFile(t, false)
+}
 
+func TestReadOnlyOpen_MissingFileURI(t *testing.T) {
+	testReadOnlyOpenMissingFile(t, true)
+}
+
+var sqliteOpenOps = map[string]func(context.Context, driver.Driver, *source.Source, driver.AccessMode) error{
+	"open": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+		grip, err := drvr.Open(ctx, src, mode)
+		if err != nil {
+			return err
+		}
+		return grip.Close()
+	},
+	"ping": func(ctx context.Context, drvr driver.Driver, src *source.Source, mode driver.AccessMode) error {
+		return drvr.Ping(ctx, src, mode)
+	},
+}
+
+func testReadOnlyOpenMissingFile(t *testing.T, asURI bool) {
+	t.Helper()
+
+	// Use separate files so that one operation creating a file can't hide
+	// whether the other does.
 	modes := []driver.AccessMode{driver.ModeReadOnly, driver.ModeReadOnlyExplicit, driver.ModeReadWrite}
-	for opName, op := range ops {
+	for opName, op := range sqliteOpenOps {
 		for _, mode := range modes {
 			t.Run(opName+"/"+mode.String(), func(t *testing.T) {
 				th := testh.New(t)
 				ctx := th.Context
-				path := filepath.Join(tu.TempDir(t), "missing.db")
+				path := filepath.Join(tu.TempDir(t, "db %2F #1"), "missing.db")
 				src := &source.Source{
 					Handle:   "@missing_" + stringz.Uniq8(),
 					Type:     drivertype.SQLite,
-					Location: "sqlite3://" + filepath.ToSlash(path),
+					Location: testSQLiteLocation(path, asURI),
 				}
 				drvr := th.DriverFor(src)
 
 				err := op(ctx, drvr, src, mode)
 				if mode.IsReadOnly() {
-					require.Error(t, err)
-					require.Contains(t, err.Error(), src.Handle+": database file does not exist")
+					assert.EqualError(t, err, src.Handle+": database file does not exist")
 					require.NoFileExists(t, path)
 					return
 				}
@@ -426,6 +440,242 @@ func TestReadOnlyOpen_MissingFile(t *testing.T) {
 				grip, err := drvr.Open(ctx, src, driver.ModeReadOnly)
 				require.NoError(t, err)
 				require.NoError(t, grip.Close())
+			})
+		}
+	}
+}
+
+func testSQLiteLocation(path string, asURI bool) string {
+	p := filepath.ToSlash(path)
+	if asURI {
+		u := url.URL{Scheme: "file", Path: p, OmitHost: true}
+		return sqlite3.Prefix + u.String()
+	}
+	return sqlite3.Prefix + p
+}
+
+// A connection opened after the initial file check must not recreate a
+// database that was removed while the pool was open (gh1623).
+func TestReadOnlyOpen_NewConnection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		suffix string
+		uri    bool
+	}{
+		{name: "path"},
+		{name: "file_uri", uri: true},
+		{name: "explicit_mode", suffix: "?cache=private&mode=ro"},
+		{name: "fragment", suffix: "?tag=one#fragment"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			path := filepath.Join(tu.TempDir(t, "db %2F #1"), "test.db")
+
+			// Verify that escaping the path opens this exact database.
+			seed, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			_, err = seed.ExecContext(th.Context, "PRAGMA user_version = 42")
+			require.NoError(t, seed.Close())
+			require.NoError(t, err)
+
+			loc := testSQLiteLocation(path, tc.uri) + tc.suffix
+			src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: loc}
+			drvr := th.DriverFor(src)
+			grip, err := drvr.Open(th.Context, src, driver.ModeReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, grip.Close()) })
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			var version int
+			require.NoError(t, db.QueryRowContext(th.Context, "PRAGMA user_version").Scan(&version))
+			require.Equal(t, 42, version)
+
+			// Close the idle connection from Open so PingContext needs a new one.
+			db.SetMaxIdleConns(0)
+			require.NoError(t, os.Remove(path))
+			assert.Error(t, db.PingContext(th.Context))
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+func TestReadOnlyOpen_Memory(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	for _, dsn := range []string{
+		":memory:", "file::memory:?cache=shared", "file:?mode=memory&cache=shared",
+		"file:memdb?mode=memory", "memdb?mode=memory",
+	} {
+		t.Run(dsn, func(t *testing.T) {
+			th := testh.New(t)
+			src := &source.Source{Handle: "@mem", Type: drivertype.SQLite, Location: sqlite3.Prefix + dsn}
+			grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, grip.Close()) })
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			var path string
+			const q = "SELECT file FROM pragma_database_list WHERE name = 'main'"
+			require.NoError(t, db.QueryRowContext(th.Context, q).Scan(&path))
+			require.Empty(t, path)
+		})
+	}
+}
+
+func TestReadOnlyOpen_Errors(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	require.NoError(t, os.WriteFile("private.db", nil, 0o600))
+	require.NoError(t, os.Mkdir("private-dir", 0o700))
+
+	for _, tc := range []struct{ name, dsn, want string }{
+		{"bad_path", "file:private%zz.db", "@db: invalid SQLite file URI"},
+		{"bad_query", "file:private.db?_auth_pass=%zz", "@db: invalid SQLite query parameters"},
+		{"memory_query", ":memory:?_auth_pass=%zz", "@db: invalid SQLite query parameters"},
+		{"missing_query", "missing.db?tag=file&_auth_pass=private", "@db: database file does not exist"},
+		{"query_only", "?tag=private", "@db: missing SQLite database path"},
+		{"empty_path", "file://?_auth_pass=private", "@db: missing SQLite database path"},
+		{"localhost", "file://localhost?_auth_pass=private", "@db: missing SQLite database path"},
+		{"stat", "file:private%00.db", "@db: stat database file"},
+		{"directory", "private-dir", "ping @db"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			loc := sqlite3.Prefix + tc.dsn
+			src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: loc}
+			err := th.DriverFor(src).Ping(th.Context, src, driver.ModeReadOnly)
+			if strings.HasPrefix(tc.dsn, "?") {
+				assert.NoFileExists(t, tc.dsn)
+			}
+			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, err.Error(), "private")
+			require.NotContains(t, err.Error(), "%zz")
+		})
+	}
+}
+
+// A resolved secret can be in the path even when there's no query.
+func TestReadOnlyOpen_RedactsPathInLogs(t *testing.T) {
+	const marker = "private_path_marker"
+	th := testh.New(t)
+	path := tu.TempFile(t, marker+".db")
+	src := &source.Source{
+		Handle:          "@probe",
+		Type:            drivertype.SQLite,
+		Location:        testSQLiteLocation(path, false),
+		SecretsResolved: true,
+	}
+	drvr := th.DriverFor(src)
+	var logs bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	ctx := lg.NewContext(th.Context, log)
+
+	t.Run("missing_file", func(t *testing.T) {
+		_, err := drvr.Open(ctx, src, driver.ModeReadOnly)
+		require.EqualError(t, err, "@probe: database file does not exist")
+		require.Contains(t, logs.String(), "level=DEBUG")
+		require.NotContains(t, logs.String(), marker)
+	})
+
+	t.Run("opening_ping", func(t *testing.T) {
+		// A directory passes the file check but fails the opening ping.
+		require.NoError(t, os.Mkdir(path, 0o700))
+		logs.Reset()
+		_, err := drvr.Open(ctx, src, driver.ModeReadOnlyExplicit)
+		require.ErrorContains(t, err, "open ping @probe")
+		require.Contains(t, logs.String(), "level=ERROR")
+		require.NotContains(t, logs.String(), marker)
+	})
+	require.Equal(t, testSQLiteLocation(path, false), src.Location)
+}
+
+func TestReadOnlyOpen_ContextErrors(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3).Clone()
+	src.Location += "?_foreign_keys=on"
+	drvr := th.DriverFor(src)
+
+	for name, op := range sqliteOpenOps {
+		t.Run(name+"/canceled", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(th.Context)
+			cancel()
+			err := op(ctx, drvr, src, driver.ModeReadOnly)
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorContains(t, err, "context canceled")
+		})
+		t.Run(name+"/deadline", func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(th.Context, 0)
+			defer cancel()
+			err := op(ctx, drvr, src, driver.ModeReadOnly)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.ErrorContains(t, err, "context deadline exceeded")
+		})
+	}
+}
+
+// Both SQLite and go-sqlite3 can include a resolved query value in an
+// error, even when the value belongs to an unexpected parameter.
+func TestReadOnlyOpen_RedactsQueryValues(t *testing.T) {
+	const (
+		marker = "review_marker"
+		ref    = "${env:SQ_TEST_SQLITE_VALUE}"
+	)
+	t.Setenv("SQ_TEST_SQLITE_VALUE", marker)
+	reg := secret.NewRegistry()
+	reg.Register("env", env.NewResolver())
+	path := filepath.Join(tu.TempDir(t), "probe.db")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	for _, tc := range []struct{ name, query, want string }{
+		{"mode", "mode=ro?_auth_pass=" + ref, "invalid SQLite mode"},
+		{"cache", "cache=shared?_auth_pass=" + ref, "invalid SQLite cache"},
+		{"second_mode", "mode=rw&%6dode=" + ref, "invalid SQLite mode"},
+		{"second_cache", "cache=private&cache=" + ref, "invalid SQLite cache"},
+		{"vfs", "vfs=bad+%2F" + ref, "no such vfs: " + stringz.Redacted},
+		{"vfs_fragment", "mode=ro&vfs=" + ref + "#frag", "no such vfs: " + stringz.Redacted},
+		{"vfs_overlap", "tag=+bad&vfs=bad" + ref, "no such vfs:" + stringz.Redacted},
+		{"nul", "vfs=" + ref + "%00suffix", "invalid SQLite query parameters"},
+		{"fragment_nul", "mode=ro#tail&vfs=bad+%2F" + ref + "%00suffix", "invalid SQLite query parameters"},
+		{"driver", "_busy_timeout=bad+%22" + ref, "Invalid _busy_timeout: " + stringz.Redacted},
+		{"quoted_overlap", "tag=%22bad&_busy_timeout=bad" + ref, "Invalid _busy_timeout: " + stringz.Redacted},
+	} {
+		for opName, op := range sqliteOpenOps {
+			t.Run(tc.name+"/"+opName, func(t *testing.T) {
+				th := testh.New(t)
+				src := &source.Source{
+					Handle:   "@probe",
+					Type:     drivertype.SQLite,
+					Location: sqlite3.Prefix + filepath.ToSlash(path) + "?" + tc.query,
+				}
+				resolved, err := driver.ResolveSourceSecrets(th.Context, reg, src)
+				require.NoError(t, err)
+				require.Contains(t, resolved.Location, marker)
+
+				var logs bytes.Buffer
+				log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+				ctx := lg.NewContext(th.Context, log)
+				err = op(ctx, th.DriverFor(resolved), resolved, driver.ModeReadOnly)
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), marker)
+				require.NotContains(t, fmt.Sprintf("%+v", err), marker)
+				for _, stack := range errz.Stacks(err) {
+					require.NotContains(t, stack.Error.Error(), marker)
+				}
+				require.NotContains(t, logs.String(), marker)
+				require.ErrorContains(t, err, src.Handle)
+				require.ErrorContains(t, err, tc.want)
+			})
+		}
+	}
+}
+
+func TestReadOnlyOpen_LegacyCache(t *testing.T) {
+	th := testh.New(t)
+	base := th.Source(sakila.SL3)
+	for _, cache := range []string{"true", "false", "FAST"} {
+		for opName, op := range sqliteOpenOps {
+			t.Run(cache+"/"+opName, func(t *testing.T) {
+				src := base.Clone()
+				src.Location += "?cache=" + cache
+				require.NoError(t, op(th.Context, th.DriverFor(src), src, driver.ModeReadOnly))
 			})
 		}
 	}
