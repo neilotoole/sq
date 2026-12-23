@@ -480,6 +480,33 @@ func lockReloadConfig(cmd *cobra.Command) (unlock func(), err error) {
 	}, nil
 }
 
+// lockUpdateConfig acquires the config lock, reloads config, calls fn to
+// change it, saves it, and releases the lock. It may replace ru.Config and
+// ru.Writers.Source (but no other writer), so the caller should read them only
+// after it returns.
+//
+// Unlike with cmdMarkRequiresConfigLock, the lock isn't held while the command
+// writes output, which can be slow: --expand can resolve secrets.
+func lockUpdateConfig(cmd *cobra.Command, fn func(cfg *config.Config) error) error {
+	unlock, err := lockReloadConfig(cmd)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if err = refreshSourceRedaction(cmd); err != nil {
+		return err
+	}
+
+	ctx := cmd.Context()
+	ru := run.FromContext(ctx)
+	if err = fn(ru.Config); err != nil {
+		return err
+	}
+
+	return ru.ConfigStore.Save(ctx, ru.Config)
+}
+
 // newProgressLockFunc returns a new lockfile.LockFunc that that acquires lock,
 // and displays a progress bar while doing so.
 func newProgressLockFunc(lock lockfile.Lockfile, msg string, timeout time.Duration) lockfile.LockFunc {
