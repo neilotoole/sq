@@ -9,6 +9,7 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	_ "github.com/neilotoole/sq/drivers" // Load drivers
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/libsq/core/secret"
 )
 
@@ -104,6 +105,7 @@ See docs and more: https://sq.io`,
 	// the slq registration alone isn't surfaced). `sq sql` still rejects
 	// the flag because it's not added to the sql subcommand.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	cmd.Flags().Bool(flag.Version, false, flag.VersionUsage)
 

@@ -24,6 +24,7 @@ import (
 )
 
 var locSchemes = []string{
+	"cassandra://",
 	"clickhouse://",
 	"databricks://",
 	"duckdb://",
@@ -1004,7 +1005,7 @@ func TestCompleteAddLocation_ClickHouse(t *testing.T) {
 	}{
 		{
 			args:       []string{"c"},
-			want:       []string{"clickhouse://"},
+			want:       []string{"cassandra://", "clickhouse://"},
 			wantResult: stdDirective,
 		},
 		{

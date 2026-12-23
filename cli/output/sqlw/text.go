@@ -32,9 +32,14 @@ type TextWriter struct {
 	pr  *output.Printing
 }
 
-// Render implements output.SQLWriter.
+// Render implements output.SQLWriter. Each of p.Reads is written before the
+// SQL, as a comment that starts with the handle of its source.
 func (w *TextWriter) Render(p output.SQLPayload) error {
-	sql := p.SQL
+	var sb strings.Builder
+	for _, read := range p.Reads {
+		sb.WriteString("-- " + read.Source + ": " + strings.ReplaceAll(read.SQL, "\n", "\n-- ") + "\n")
+	}
+	sql := sb.String() + p.SQL
 	if !w.pr.IsMonochrome() {
 		if h, ok := highlight(sql, w.pr); ok {
 			sql = h

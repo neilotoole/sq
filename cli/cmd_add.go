@@ -15,6 +15,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/duckdb"
@@ -114,6 +115,7 @@ minimum, the following drivers are bundled:
   clickhouse ClickHouse
   oracle     Oracle Database (experimental)
   databricks Databricks (beta)
+  cassandra  Apache Cassandra (beta)
   csv        Comma-Separated Values
   tsv        Tab-Separated Values
   json       JSON
@@ -163,6 +165,9 @@ More examples:
 
   # Add a SQL warehouse on Databricks (beta), prompting for the token
   $ sq add 'databricks://dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890?catalog=main' -p
+
+  # Add a Cassandra source, with two hosts and the keyspace "sakila"
+  $ sq add 'cassandra://user@node1,node2:9042/sakila' -p
 
   # Add a SQLite DB, and immediately make it the active source
   $ sq add ./testdata/sqlite1.db --active
@@ -216,6 +221,7 @@ func newSrcAddCmd(registry commandRegistry) *cobra.Command {
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Flag().Name, completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	registry.add(cmd, addContracts, func(cmd *cobra.Command, args []string) (string, error) {
 		return "", validateAddArgs(cmd, args)

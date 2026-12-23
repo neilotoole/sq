@@ -1,0 +1,270 @@
+package cassandra
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"maps"
+	"net"
+	"os"
+	"slices"
+	"sync"
+	"time"
+
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
+
+	"github.com/neilotoole/sq/libsq/core/errz"
+)
+
+// useOnlyHosts makes a session of cfg connect only to the hosts that cfg names,
+// as cqlsh does, within timeout.
+//
+// By default, gocql connects to every node of the cluster. That suits a server
+// that keeps its connections, but sq sends a few statements and exits. And the
+// other nodes may not be reachable, as through a tunnel, or may be in another
+// data center, where a LOCAL_ consistency wouldn't mean what the user expects.
+func useOnlyHosts(ctx context.Context, cfg *gocql.ClusterConfig, timeout time.Duration) error {
+	names, err := resolveHosts(ctx, cfg.Hosts)
+	if err != nil {
+		return err
+	}
+	cfg.Hosts = slices.Sorted(maps.Keys(names))
+	// Opening a session tries the hosts one at a time, twice. One that doesn't
+	// answer shouldn't use up the time to try the others.
+	cfg.ConnectTimeout = timeout / time.Duration(2*len(cfg.Hosts))
+	if err = setDialer(cfg, names); err != nil {
+		return err
+	}
+
+	cfg.ConvictionPolicy = keepHosts{}
+	cfg.DisableInitialHostLookup = true
+	cfg.HostFilter = gocql.HostFilterFunc(func(host *gocql.HostInfo) bool {
+		// gocql looks up the other nodes if it has to reconnect.
+		_, ok := names[host.ConnectAddressAndPort()]
+		return ok
+	})
+	return nil
+}
+
+// resolveHosts returns the "ip:port" of each address of hosts, each of the form
+// "host:port", with the name of its host. It leaves out a name that can't be
+// resolved, unless that's all of them.
+func resolveHosts(ctx context.Context, hosts []string) (map[string]string, error) {
+	names := map[string]string{}
+	var firstErr error
+	for _, hostport := range hosts {
+		host, port, err := net.SplitHostPort(hostport)
+		if err != nil {
+			return nil, errz.Err(err)
+		}
+		ips, err := net.DefaultResolver.LookupHost(ctx, host)
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+		for _, ip := range ips {
+			names[net.JoinHostPort(ip, port)] = host
+		}
+	}
+	if len(names) == 0 {
+		return nil, errz.Err(firstErr)
+	}
+	return names, nil
+}
+
+// hostDialer is a gocql.HostDialer that verifies the certificate of a host
+// against the name of the host in the source's location. gocql's own dialer
+// knows only the IP address, which few certificates have.
+type hostDialer struct {
+	dialer *net.Dialer
+	tls    *tls.Config       // Nil without TLS.
+	names  map[string]string // As resolveHosts returns.
+}
+
+var _ gocql.HostDialer = (*hostDialer)(nil)
+
+// setDialer makes cfg use a hostDialer. gocql then ignores cfg.SslOpts.
+func setDialer(cfg *gocql.ClusterConfig, names map[string]string) error {
+	d := &hostDialer{names: names, dialer: &net.Dialer{Timeout: cfg.ConnectTimeout}}
+	if opts := cfg.SslOpts; opts != nil {
+		d.tls = &tls.Config{
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: !opts.EnableHostVerification, //nolint:gosec // The user's choice.
+		}
+		if opts.CaPath != "" {
+			pem, err := os.ReadFile(opts.CaPath)
+			if err != nil {
+				return errz.Wrapf(err, "cassandra: param {%s}", paramTLSCA)
+			}
+			d.tls.RootCAs = x509.NewCertPool()
+			if !d.tls.RootCAs.AppendCertsFromPEM(pem) {
+				return errz.Errorf("cassandra: param {%s}: no certificates in {%s}", paramTLSCA, opts.CaPath)
+			}
+		}
+		if opts.CertPath != "" {
+			cert, err := tls.LoadX509KeyPair(opts.CertPath, opts.KeyPath)
+			if err != nil {
+				return errz.Wrapf(err, "cassandra: params {%s} and {%s}", paramTLSCert, paramTLSKey)
+			}
+			d.tls.Certificates = []tls.Certificate{cert}
+		}
+	}
+	cfg.HostDialer = d
+	return nil
+}
+
+// DialHost implements gocql.HostDialer. It doesn't wrap an error, because gocql
+// retries a refused connection, with a delay, unless the error is a
+// *net.OpError.
+func (d *hostDialer) DialHost(ctx context.Context, host *gocql.HostInfo) (*gocql.DialedHost, error) {
+	addr := host.ConnectAddressAndPort()
+	conn, err := d.dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	cfg := d.tls
+	if cfg != nil {
+		cfg = cfg.Clone()
+		cfg.ServerName = d.names[addr]
+	}
+	return gocql.WrapTLS(ctx, conn, addr, cfg)
+}
+
+var (
+	_ gocql.HostSelectionPolicy = (*hostPolicy)(nil)
+	_ gocql.ConvictionPolicy    = keepHosts{}
+)
+
+// hostPolicy sends each statement to the next host in turn. gocql's own
+// policies identify a host by its IP address, so they use only one of several
+// nodes that share an address, as with a tunnel or a published container port
+// for each.
+type hostPolicy struct {
+	hosts []*gocql.HostInfo
+	next  int
+	mu    sync.Mutex
+}
+
+// Pick implements gocql.HostSelectionPolicy.
+func (p *hostPolicy) Pick(gocql.ExecutableStatement) gocql.NextHost {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	hosts := slices.Clone(p.hosts)
+	start := p.next
+	p.next++
+
+	var i int
+	return func() gocql.SelectedHost {
+		if i == len(hosts) {
+			return nil
+		}
+		host := hosts[(start+i)%len(hosts)]
+		i++
+		return selectedHost{host: host}
+	}
+}
+
+// AddHost implements gocql.HostStateNotifier.
+func (p *hostPolicy) AddHost(host *gocql.HostInfo) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !slices.Contains(p.hosts, host) {
+		p.hosts = append(p.hosts, host)
+	}
+}
+
+// RemoveHost implements gocql.HostStateNotifier.
+func (p *hostPolicy) RemoveHost(host *gocql.HostInfo) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.hosts = slices.DeleteFunc(p.hosts, func(h *gocql.HostInfo) bool { return h == host })
+}
+
+// HostUp implements gocql.HostStateNotifier.
+func (p *hostPolicy) HostUp(*gocql.HostInfo) {}
+
+// HostDown implements gocql.HostStateNotifier.
+func (p *hostPolicy) HostDown(*gocql.HostInfo) {}
+
+// Init implements gocql.HostSelectionPolicy.
+func (p *hostPolicy) Init(*gocql.Session) {}
+
+// IsLocal implements gocql.HostSelectionPolicy.
+func (p *hostPolicy) IsLocal(*gocql.HostInfo) bool { return true }
+
+// SetPartitioner implements gocql.HostSelectionPolicy.
+func (p *hostPolicy) SetPartitioner(string) {}
+
+// KeyspaceChanged implements gocql.HostSelectionPolicy.
+func (p *hostPolicy) KeyspaceChanged(gocql.KeyspaceUpdateEvent) {}
+
+// selectedHost implements gocql.SelectedHost.
+type selectedHost struct {
+	host *gocql.HostInfo
+}
+
+// Info implements gocql.SelectedHost.
+func (h selectedHost) Info() *gocql.HostInfo { return h.host }
+
+// Mark implements gocql.SelectedHost.
+func (h selectedHost) Mark(error) {}
+
+// keepHosts never marks a host as down, for the same reason: gocql would mark
+// the first host with the address. A host without a connection is skipped, and
+// gocql keeps trying to connect to it.
+type keepHosts struct{}
+
+// AddFailure implements gocql.ConvictionPolicy.
+func (keepHosts) AddFailure(error, *gocql.HostInfo) bool { return false }
+
+// Reset implements gocql.ConvictionPolicy.
+func (keepHosts) Reset(*gocql.HostInfo) {}
+
+var _ gocql.ConnectObserver = (*connectErrs)(nil)
+
+// connectErrs records why connections failed. If gocql can't open a session, it
+// returns the error of whichever host it tried last.
+type connectErrs struct {
+	errs map[string]error // By "host:port".
+	mu   sync.Mutex
+}
+
+// ObserveConnect implements gocql.ConnectObserver.
+func (c *connectErrs) ObserveConnect(o gocql.ObservedConnect) {
+	if o.Err == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.errs == nil {
+		c.errs = map[string]error{}
+	}
+	c.errs[o.Host.ConnectAddressAndPort()] = o.Err
+}
+
+// best returns the error that says most about why no session could be opened, or
+// nil if no connection failed. A host that answered says more than one that
+// didn't, such as the IPv6 address of "localhost".
+func (c *connectErrs) best() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rank := func(err error) int {
+		if _, ok := errors.AsType[gocql.RequestError](err); ok {
+			return 2
+		}
+		if opErr, ok := errors.AsType[*net.OpError](err); ok && opErr.Op == "dial" {
+			return 0
+		}
+		return 1
+	}
+	var bestHost string
+	for _, host := range slices.Sorted(maps.Keys(c.errs)) {
+		if bestHost == "" || rank(c.errs[host]) > rank(c.errs[bestHost]) {
+			bestHost = host
+		}
+	}
+	if bestHost == "" {
+		return nil
+	}
+	return errz.Wrapf(c.errs[bestHost], "connect to %s", bestHost)
+}

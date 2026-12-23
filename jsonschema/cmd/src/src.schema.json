@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/cmd/src/src.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/src/src.schema.json",
   "title": "sq src --json",
   "description": "The active data source, or null when none is active.",
   "examples": [
@@ -85,6 +85,10 @@
         },
         "download.refresh.ok-on-err": {
           "description": "Continue with stale download if refresh fails",
+          "type": "boolean"
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
           "type": "boolean"
         },
         "driver.csv.delim": {

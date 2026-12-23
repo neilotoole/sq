@@ -1,0 +1,198 @@
+package cassandra
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
+	"github.com/stretchr/testify/require"
+
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/driver"
+)
+
+// newHost returns the host at addr, an "ip:port".
+func newHost(t *testing.T, addr string) *gocql.HostInfo {
+	t.Helper()
+	tcpAddr, err := net.ResolveTCPAddr("tcp", addr)
+	require.NoError(t, err)
+	host, err := gocql.NewHostInfoFromAddrPort(tcpAddr.IP, tcpAddr.Port)
+	require.NoError(t, err)
+	return host
+}
+
+// TestHostDialer_verifiesName checks that a host's certificate is verified
+// against the name in the location, and not the IP address that it resolves to.
+func TestHostDialer_verifiesName(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	var serverName string
+	srv.TLS = &tls.Config{GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		serverName = hello.ServerName
+		return nil, nil //nolint:nilnil // It keeps the server's config.
+	}}
+	srv.StartTLS() // Its certificate is for example.com.
+	t.Cleanup(srv.Close)
+
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	addr := srv.Listener.Addr().String()
+	d := &hostDialer{
+		dialer: &net.Dialer{},
+		tls:    &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
+		names:  map[string]string{addr: "example.com"},
+	}
+	conn, err := d.DialHost(t.Context(), newHost(t, addr))
+	require.NoError(t, err)
+	require.NoError(t, conn.Conn.Close())
+	require.Equal(t, "example.com", serverName)
+
+	d.names[addr] = "node1.test"
+	_, err = d.DialHost(t.Context(), newHost(t, addr))
+	require.ErrorContains(t, err, "not node1.test")
+}
+
+// TestHostDialer_refused checks that gocql can tell that a host refused the
+// connection. Otherwise it tries again for seconds, as it would each time for
+// the IPv6 address of localhost.
+func TestHostDialer_refused(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, lis.Close())
+
+	_, err = (&hostDialer{dialer: &net.Dialer{}}).DialHost(t.Context(), newHost(t, lis.Addr().String()))
+	opErr, ok := err.(*net.OpError) //nolint:errorlint // As gocql checks it.
+	require.True(t, ok, "got: %T", err)
+	require.False(t, opErr.Temporary())
+}
+
+// TestHostPolicy_sharedAddress checks that nodes that share an IP address, as
+// with a published container port for each, all get statements. gocql's own
+// policies use only the first of them.
+func TestHostPolicy_sharedAddress(t *testing.T) {
+	p := &hostPolicy{}
+	var hosts []*gocql.HostInfo
+	for _, addr := range []string{"127.0.0.1:9001", "127.0.0.1:9002", "127.0.0.1:9003"} {
+		hosts = append(hosts, newHost(t, addr))
+		p.AddHost(hosts[len(hosts)-1])
+	}
+
+	// Each statement starts at the next host, and can move on to all of them.
+	for i := range 4 {
+		var got []*gocql.HostInfo
+		next := p.Pick(nil)
+		for host := next(); host != nil; host = next() {
+			got = append(got, host.Info())
+		}
+		start := i % len(hosts)
+		require.Equal(t, slices.Concat(hosts[start:], hosts[:start]), got)
+	}
+}
+
+// TestConnect_canceled checks that a canceled context stops a connection to a
+// host that doesn't answer, and that the error says so, even if another host
+// has already refused.
+func TestConnect_canceled(t *testing.T) {
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = silent.Close() })
+	refusing, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, refusing.Close())
+
+	cfg, err := clusterConfig("cassandra://"+refusing.Addr().String()+"/ks", "")
+	require.NoError(t, err)
+	cfg.Hosts = append(cfg.Hosts, silent.Addr().String())
+	require.NoError(t, useOnlyHosts(t.Context(), cfg, time.Minute))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	time.AfterFunc(300*time.Millisecond, cancel)
+	start := time.Now()
+	c := newConnector(cfg, lgt.New(t))
+	t.Cleanup(func() { require.NoError(t, c.Close()) })
+	_, err = c.Connect(ctx)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Less(t, time.Since(start), 10*time.Second)
+}
+
+// serverError is an error response from a server.
+type serverError struct {
+	gocql.RequestError
+	msg  string
+	code int
+}
+
+func (e serverError) Code() int       { return e.code }
+func (e serverError) Message() string { return e.msg }
+func (e serverError) Error() string   { return e.msg }
+
+// TestErrors checks what each kind of failure of a statement leads to: whether
+// it's sent again, and whether a row of an insert may have been written.
+func TestErrors(t *testing.T) {
+	testCases := []struct {
+		name      string
+		err       error
+		wantRetry gocql.RetryType
+		wantClass driver.ExecErrClass
+	}{
+		{
+			name: "invalid", err: serverError{code: gocql.ErrCodeInvalid},
+			wantRetry: gocql.Rethrow, wantClass: driver.ExecErrRejected,
+		},
+		{
+			name: "write-timeout", err: serverError{code: gocql.ErrCodeWriteTimeout},
+			wantRetry: gocql.Retry, wantClass: driver.ExecErrUnconfirmed,
+		},
+		{
+			name: "bootstrapping", err: serverError{code: gocql.ErrCodeBootstrapping},
+			wantRetry: gocql.RetryNextHost, wantClass: driver.ExecErrUnconfirmed,
+		},
+		{
+			name: "connection", err: &net.OpError{Op: "read", Err: errors.New("connection reset")},
+			wantRetry: gocql.RetryNextHost, wantClass: driver.ExecErrUnconfirmed,
+		},
+		{
+			// The server may still be executing it.
+			name: "no-response", err: gocql.ErrTimeoutNoResponse,
+			wantRetry: gocql.Rethrow, wantClass: driver.ExecErrUnconfirmed,
+		},
+		{
+			name: "never-sent", err: gocql.ErrNoConnections,
+			wantRetry: gocql.RetryNextHost, wantClass: driver.ExecErrLocal,
+		},
+		{
+			name: "bad-value", err: &valueError{val: "x", typ: typeInt},
+			wantRetry: gocql.Rethrow, wantClass: driver.ExecErrLocal,
+		},
+		{name: "canceled", err: context.Canceled, wantRetry: gocql.Rethrow, wantClass: driver.ExecErrUnconfirmed},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.wantRetry, retryPolicy{}.GetRetryType(tc.err))
+			require.Equal(t, tc.wantClass, classifyExecErr(errw(tc.err), true))
+		})
+	}
+}
+
+func TestMissingTable(t *testing.T) {
+	for msg, want := range map[string]string{
+		"table nope does not exist":             "nope",
+		"unconfigured table nope":               "nope",
+		"table options foo does not exist":      "",
+		"Undefined column name nope in table t": "",
+	} {
+		got, ok := missingTable(serverError{code: gocql.ErrCodeInvalid, msg: msg})
+		require.Equal(t, want != "", ok, msg)
+		if ok {
+			require.Equal(t, want, got)
+		}
+	}
+}

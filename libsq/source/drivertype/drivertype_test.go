@@ -39,6 +39,7 @@ var typeCases = []struct {
 	{"ClickHouse", drivertype.ClickHouse, "clickhouse"},
 	{"Oracle", drivertype.Oracle, "oracle"},
 	{"Databricks", drivertype.Databricks, "databricks"},
+	{"Cassandra", drivertype.Cassandra, "cassandra"},
 	{"CSV", drivertype.CSV, "csv"},
 	{"TSV", drivertype.TSV, "tsv"},
 	{"JSON", drivertype.JSON, "json"},

@@ -170,6 +170,7 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle) // Will skip test if source not available
+			tu.SkipIf(t, handle == sakila.Cass, "Cassandra: not all of the statements are valid CQL")
 			if handle == sakila.DBX {
 				th.DBXWritable() // The statements below write with raw SQL.
 			}
@@ -491,6 +492,7 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle)
+			tu.SkipIf(t, handle == sakila.Cass, "Cassandra: not all of the statements are valid CQL")
 			if handle == sakila.DBX {
 				th.DBXWritable() // The statements below write with raw SQL.
 			}

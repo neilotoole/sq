@@ -72,6 +72,22 @@ func TestTextWriter_NoColor(t *testing.T) {
 	require.Equal(t, "SELECT * FROM \"actor\"\n", buf.String())
 }
 
+// TestTextWriter_Reads checks that the queries that read the input tables are
+// comments, so that the output is still valid SQL.
+func TestTextWriter_Reads(t *testing.T) {
+	t.Parallel()
+
+	buf := &bytes.Buffer{}
+	require.NoError(t, sqlw.NewTextWriter(buf, newMonochromePrinting()).Render(output.SQLPayload{
+		SQL: "SELECT 1",
+		Reads: []output.SQLRead{
+			{Source: "@cass", SQL: "SELECT a\nFROM t"},
+			{Source: "@cass", SQL: "SELECT b FROM u"},
+		},
+	}))
+	require.Equal(t, "-- @cass: SELECT a\n-- FROM t\n-- @cass: SELECT b FROM u\nSELECT 1\n", buf.String())
+}
+
 // TestTextWriter_Color_StringQuoteSlot verifies the quote-vs-content
 // slot routing for chroma's LiteralString family: the content of a string
 // literal is styled with pr.String, the content of a double-quoted
