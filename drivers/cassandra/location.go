@@ -3,6 +3,7 @@ package cassandra
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,13 +61,34 @@ func connParams() map[string][]string {
 //	cassandra://user:pass@host1,host2:9042/keyspace?consistency=ONE
 //
 // If schma is non-empty, it's used in place of the location's keyspace. An
-// error never includes the location, which can hold a password.
+// error never includes any of the password.
 func clusterConfig(loc, schma string) (*gocql.ClusterConfig, error) {
+	errMalformed := errz.New("cassandra: invalid location: malformed URL")
 	u, err := url.Parse(loc)
 	if err != nil {
 		// The error can quote a part of the password as if it were a port.
-		return nil, errz.New("cassandra: invalid location: malformed URL")
+		return nil, errMalformed
 	}
+	if strings.Contains(loc, "#") {
+		// A location has no fragment, so it's probably in the password, whose
+		// start would be the host.
+		return nil, errMalformed
+	}
+	cfg, err := urlConfig(u, schma)
+	if err != nil && strings.Contains(u.Path+u.RawQuery, "@") {
+		// If the password has an unescaped "/" or "?", the rest of it is in one of
+		// these, and the error can quote it.
+		return nil, errMalformed
+	}
+	return cfg, err
+}
+
+// keyspaceRx matches the name of a keyspace, or no name. Only ScyllaDB has names
+// with "-" or ".", for the tables of its DynamoDB API.
+var keyspaceRx = regexp.MustCompile(`^[\w.-]*$`)
+
+// urlConfig implements clusterConfig for u, a parsed location.
+func urlConfig(u *url.URL, schma string) (*gocql.ClusterConfig, error) {
 	if u.Scheme != string(Type) {
 		return nil, errz.Errorf("cassandra: invalid location: scheme must be {%s}", Type)
 	}
@@ -80,7 +102,7 @@ func clusterConfig(loc, schma string) (*gocql.ClusterConfig, error) {
 	cfg.Timeout = defaultTimeout
 
 	cfg.Keyspace = strings.Trim(u.Path, "/")
-	if strings.Contains(cfg.Keyspace, "/") {
+	if !keyspaceRx.MatchString(cfg.Keyspace) {
 		return nil, errz.Errorf("cassandra: invalid location: invalid keyspace {%s}", cfg.Keyspace)
 	}
 	if schma != "" {

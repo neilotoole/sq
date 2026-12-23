@@ -22,17 +22,18 @@ func TestClusterConfig(t *testing.T) {
 	require.Equal(t, 5*time.Second, cfg.Timeout)
 	require.Nil(t, cfg.SslOpts)
 
-	cfg, err = clusterConfig("cassandra://localhost?tls=true&tls_ca=ca.pem&tls_cert=c.pem&tls_key=k.pem", "other")
+	cfg, err = clusterConfig("cassandra://localhost?tls=true&tls_ca=a@b.pem&tls_cert=c.pem&tls_key=k.pem", "other")
 	require.NoError(t, err)
 	require.Equal(t, []string{"localhost:9042"}, cfg.Hosts)
 	require.Nil(t, cfg.Authenticator)
 	require.Equal(t, "other", cfg.Keyspace, "the schema override replaces the location's keyspace")
 	require.Equal(t, gocql.LocalQuorum, cfg.Consistency)
 	require.True(t, cfg.SslOpts.EnableHostVerification)
-	require.Equal(t, "ca.pem", cfg.SslOpts.CaPath)
+	require.Equal(t, "a@b.pem", cfg.SslOpts.CaPath)
 
-	cfg, err = clusterConfig("cassandra://[::1]/ks?tls=true&tls_skip_verify=true", "")
+	cfg, err = clusterConfig("cassandra://[::1]/alternator_my-tbl.v2?tls=true&tls_skip_verify=true", "")
 	require.NoError(t, err)
+	require.Equal(t, "alternator_my-tbl.v2", cfg.Keyspace, "ScyllaDB allows such a name")
 	require.Equal(t, []string{"[::1]:9042"}, cfg.Hosts)
 	require.False(t, cfg.SslOpts.EnableHostVerification)
 }
@@ -49,7 +50,15 @@ func TestClusterConfig_errors(t *testing.T) {
 		{loc: "cassandra://u:s3cret@h:99999/ks", wantErr: "invalid port"},
 		{loc: "cassandra://u:s3cret@h:port/ks", wantErr: "malformed URL"},
 		{loc: "cassandra://u:s3cret?@h/ks", wantErr: "malformed URL"},
+		// An unescaped character ends the password early, and what follows looks like
+		// a host, a keyspace, a param or a fragment.
+		{loc: "cassandra://u:123/s3cret@h/ks", wantErr: "malformed URL"},
+		{loc: "cassandra://u:123/s3cret@h", wantErr: "malformed URL"},
+		{loc: "cassandra://u:123?s3cret@h/ks", wantErr: "malformed URL"},
+		{loc: "cassandra://u:123/s3cret#b@h/ks", wantErr: "malformed URL"},
+		{loc: "cassandra://u:a@s3cret#b@h/ks", wantErr: "malformed URL"},
 		{loc: "cassandra://u:s3cret@h/ks/tbl", wantErr: "invalid keyspace {ks/tbl}"},
+		{loc: "cassandra://u:s3cret@h/my ks", wantErr: "invalid keyspace {my ks}"},
 		{loc: "cassandra://u:s3cret@h/ks?consistency=most", wantErr: "param {consistency}"},
 		// That's for conditional writes. sq's inserts would fail.
 		{loc: "cassandra://u:s3cret@h/ks?consistency=SERIAL", wantErr: "unknown consistency {SERIAL}"},
