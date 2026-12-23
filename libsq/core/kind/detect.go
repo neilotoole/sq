@@ -2,6 +2,7 @@ package kind
 
 import (
 	stdj "encoding/json"
+	"fmt"
 	"math"
 	"math/big"
 	"strconv"
@@ -16,6 +17,45 @@ import (
 	"github.com/neilotoole/sq/libsq/core/uuidz"
 )
 
+// DecimalRange describes the exact base-10 digits available on each side
+// of the point in a scratch Decimal column. The zero value uses the float64
+// round-trip check for databases such as SQLite that may store a REAL.
+type DecimalRange struct {
+	IntegerDigits    int
+	FractionalDigits int
+
+	// SignificantDigits is nonzero for a variable-scale type such as
+	// Oracle NUMBER. FractionalDigits then bounds the position of the
+	// first nonzero digit after the point for values smaller than one.
+	SignificantDigits int
+
+	// BindAsExponent binds Decimal and Float as an integer coefficient
+	// and a base-10 exponent, independent of the session's decimal separator.
+	BindAsExponent bool
+}
+
+// fits checks a plain number without an exponent. Leading integer zeros
+// and trailing fractional zeros need no storage.
+func (r DecimalRange) fits(s string) bool {
+	whole, fraction, _ := strings.Cut(s, ".")
+	whole = strings.TrimLeft(whole, "+-0")
+	fraction = strings.TrimRight(fraction, "0")
+	if len(whole) > r.IntegerDigits {
+		return false
+	}
+	if r.SignificantDigits == 0 {
+		return len(fraction) <= r.FractionalDigits
+	}
+	if whole == "" {
+		significant := strings.TrimLeft(fraction, "0")
+		return len(significant) <= r.SignificantDigits && len(fraction)-len(significant) < r.FractionalDigits
+	}
+	if fraction == "" {
+		whole = strings.TrimRight(whole, "0")
+	}
+	return len(whole)+len(fraction) <= r.SignificantDigits
+}
+
 // Detector is used to detect the kind of a stream of values.
 // The caller adds values via Sample and then invokes Detect.
 type Detector struct {
@@ -27,20 +67,27 @@ type Detector struct {
 	// parses with the first of them.
 	layouts map[Kind][]string
 
-	dirty bool
+	decimalRange DecimalRange
+	dirty        bool
 
 	// foundString is set to true if any of the values passed
 	// to Detector.Sample had type string.
 	foundString bool
 
-	// forHeader lets integers that would lose precision as floats
+	// forHeader lets numbers that would lose precision as floats
 	// count as numbers when comparing columns for a header.
 	forHeader bool
 }
 
 // NewDetector returns a new instance.
 func NewDetector() *Detector {
-	return &Detector{
+	return NewDetectorWithDecimal(DecimalRange{})
+}
+
+// NewDetectorWithDecimal accounts for the scratch database's Decimal type.
+func NewDetectorWithDecimal(r DecimalRange) *Detector {
+	d := &Detector{
+		decimalRange: r,
 		kinds: map[Kind]struct{}{ //nolint:exhaustive
 			Int:      {},
 			Float:    {},
@@ -54,14 +101,100 @@ func NewDetector() *Detector {
 		mungeFns: make(map[Kind]MungeFunc),
 		layouts:  make(map[Kind][]string),
 	}
+	if r != (DecimalRange{}) {
+		if r.BindAsExponent {
+			d.mungeFns[Decimal] = mungeExponent
+			d.mungeFns[Float] = mungeExponent
+		} else {
+			d.mungeFns[Decimal] = mungeDecimal
+			d.mungeFns[Float] = mungeFloat
+		}
+		d.mungeFns[Int] = mungeInt
+	}
+	return d
 }
 
-// NewHeaderDetector returns a detector for header comparisons. Integers
+// NewHeaderDetector returns a detector for header comparisons. Numbers
 // count as numbers even when storing them as floats would lose precision.
 func NewHeaderDetector() *Detector {
 	d := NewDetector()
 	d.forHeader = true
 	return d
+}
+
+// decimalFloatString uses the input's original precision. Binding a float
+// directly to a fixed-scale column can introduce rounding when the database
+// multiplies it by a power of ten.
+func decimalFloatString(v any) string {
+	if f, ok := v.(float32); ok {
+		return strconv.FormatFloat(float64(f), 'f', -1, 32)
+	}
+	return stringz.FormatFloat(v.(float64))
+}
+
+// Native batch inserts require a value of the destination type. Keep
+// blank handling in the insert statement, where nullability is known.
+func mungeFloat(v any) (any, error) {
+	switch n := v.(type) {
+	case string:
+		if n != "" {
+			return errz.Return(strconv.ParseFloat(n, 64))
+		}
+	case int64:
+		return float64(n), nil
+	}
+	return v, nil
+}
+
+func mungeInt(v any) (any, error) {
+	if s, ok := v.(string); ok && s != "" {
+		return errz.Return(strconv.ParseInt(s, 10, 64))
+	}
+	if f, ok := v.(float64); ok {
+		// JSON samples whole floats in the int64 range as integers.
+		return int64(f), nil
+	}
+	return v, nil
+}
+
+// mungeExponent expresses 1.5 as 15E-1. Parse decimal strings directly
+// so that coefficients longer than a float64 can hold stay exact.
+func mungeExponent(v any) (any, error) {
+	var s string
+	switch n := v.(type) {
+	case string:
+		s = n
+	case float64:
+		s = strconv.FormatFloat(n, 'g', -1, 64)
+	case float32:
+		s = strconv.FormatFloat(float64(n), 'g', -1, 32)
+	case decimal.Decimal:
+		s = n.String()
+	case stdj.Number:
+		s = n.String()
+	default:
+		return mungeDecimal(v)
+	}
+	if !strings.Contains(s, ".") {
+		return s, nil
+	}
+
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return nil, errz.Err(err)
+	}
+	return d.Coefficient().String() + "E" + strconv.Itoa(int(d.Exponent())), nil
+}
+
+func mungeDecimal(v any) (any, error) {
+	switch n := v.(type) {
+	case int64:
+		return strconv.FormatInt(n, 10), nil
+	case float32, float64:
+		return decimalFloatString(v), nil
+	default:
+		return v, nil
+	}
 }
 
 // Sample adds a sample to the detector.
@@ -76,6 +209,11 @@ func (d *Detector) Sample(v any) {
 		return
 	case float32, float64:
 		d.retain(Float, Decimal)
+		if d.has(Decimal) && d.decimalRange != (DecimalRange{}) {
+			if !d.decimalRange.fits(decimalFloatString(v)) {
+				d.delete(Decimal)
+			}
+		}
 		return
 	case decimal.Decimal:
 		d.retain(Decimal)
@@ -131,48 +269,8 @@ func (d *Detector) doSampleString(s string) {
 		}
 	}
 
-	if d.has(Int) || d.has(Decimal) {
-		if strings.ContainsRune(s, '.') {
-			// Int cannot contain '.', e.g. "1.0".
-			d.delete(Int)
-		}
-
-		if strings.ContainsAny(s, "eE") {
-			// Int and Decimal cannot contain E or e.
-			// Most likely a float, e.g. "6.67428e-11"
-			d.delete(Int, Decimal)
-		}
-	}
-
-	if d.has(Decimal) {
-		// If Decimal is still a candidate, check that we can parse it
-		if !isDecimal(s) {
-			// If s cannot be parsed as a decimal, it also can't
-			// be int or float
-			d.delete(Decimal, Int, Float)
-		} else {
-			// s can be parsed as decimal, can't be time
-			d.delete(Time, Date, Datetime)
-		}
-	}
-
-	if d.has(Int) || d.has(Float) {
-		if n, intErr := strconv.ParseInt(s, 10, 64); intErr != nil {
-			d.delete(Int)
-		} else {
-			d.checkIntPrecision(n)
-			// s can be parsed as int, can't be time
-			d.delete(Time, Date, Datetime)
-		}
-	}
-
-	if d.has(Float) {
-		if _, err = strconv.ParseFloat(s, 64); err != nil {
-			d.delete(Float)
-		} else {
-			// s can be parsed as float, can't be time
-			d.delete(Time, Date, Datetime)
-		}
+	if d.has(Int) || d.has(Decimal) || d.has(Float) {
+		d.sampleNumber(s)
 	}
 
 	if d.has(Bool) {
@@ -191,6 +289,45 @@ func (d *Detector) doSampleString(s string) {
 	for _, k := range []Kind{Time, Date, Datetime} {
 		if d.has(k) && d.sampleTimeString(k, s) {
 			d.retain(k)
+		}
+	}
+}
+
+// sampleNumber checks a plain number against the remaining numeric kinds.
+func (d *Detector) sampleNumber(s string) {
+	d.delete(Time, Date, Datetime)
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		// SQLite can store an int64 exactly in a Decimal column.
+		d.checkIntPrecision(n)
+		return
+	}
+
+	d.delete(Int)
+	hasExponent := strings.ContainsAny(s, "eE")
+	if hasExponent {
+		d.delete(Decimal)
+	}
+
+	// Keep the existing range check for header comparisons. Storage
+	// precision shouldn't decide whether the first row is data.
+	if d.forHeader && d.has(Decimal) {
+		if !isDecimal(s) {
+			d.delete(Decimal, Float)
+		}
+		return
+	}
+
+	// Keep exact decimal storage independent of Float. A later exponent
+	// can rule out Decimal even if every earlier value fit it.
+	exact := d.decimalRange != (DecimalRange{})
+	if exact && d.has(Decimal) && !d.decimalRange.fits(s) {
+		d.delete(Decimal)
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || (!d.forHeader && !floatPreservesNumber(s, f, !hasExponent && !exact)) {
+		d.delete(Float)
+		if !exact {
+			d.delete(Decimal)
 		}
 	}
 }
@@ -337,20 +474,20 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 		if d.has(Decimal, Int) {
 			// If we have to choose between Decimal and Int, we
 			// pick Int, as it's stricter.
-			return Int, nil, nil
+			return Int, d.mungeFns[Int], nil
 		}
 
 		if d.has(Decimal) {
-			return Decimal, nil, nil
+			return Decimal, d.mungeFns[Decimal], nil
 		}
 	}
 
 	if d.has(Int) {
-		return Int, nil, nil
+		return Int, d.mungeFns[Int], nil
 	}
 
 	if d.has(Float) {
-		return Float, nil, nil
+		return Float, d.mungeFns[Float], nil
 	}
 
 	if d.has(Bool) {
@@ -362,6 +499,11 @@ func (d *Detector) Detect() (kind Kind, mungeFn MungeFunc, err error) {
 
 // checkIntPrecision rules out Float when widening could round v.
 func (d *Detector) checkIntPrecision(v any) {
+	// A narrow fixed-scale decimal can hold fewer whole digits than
+	// an int64. Keep Int available until a fraction rules it out.
+	if r := d.decimalRange; r != (DecimalRange{}) && r.IntegerDigits < 19 && !r.fits(fmt.Sprint(v)) {
+		d.delete(Decimal)
+	}
 	if !d.forHeader && !intFitsFloat(v) {
 		d.delete(Float)
 	}
@@ -492,6 +634,40 @@ func isPlainNumber(s string) bool {
 
 func isDigit(b byte) bool {
 	return b >= '0' && b <= '9'
+}
+
+// FloatPreservesNumber reports whether the finite float64 parsed from a
+// plain base-10 number s preserves its value, including when a whole float
+// is stored as an integer.
+func FloatPreservesNumber(s string, f float64) bool {
+	return floatPreservesNumber(s, f, true)
+}
+
+// A Float column only needs the shortest decimal to round-trip. A whole
+// float in a NUMERIC column may instead be read back as an exact integer.
+func floatPreservesNumber(s string, f float64, mayStoreInt bool) bool {
+	// Normal floats round-trip at least 15 significant decimal digits.
+	// Skip decimal parsing for short inputs in that range.
+	if len(s) <= 15 && math.Abs(f) >= 0x1p-1022 && math.Abs(f) <= 1<<53 {
+		return true
+	}
+
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return false
+	}
+	if f == 0 {
+		// A nonzero number may have underflowed.
+		return d.IsZero()
+	}
+	if mayStoreInt && math.Abs(f) > 1<<53 && math.Abs(f) < 1<<63 {
+		// SQLite can store a whole float as an integer. Its exact value
+		// can differ from the shortest decimal that parses to f.
+		if !d.Equal(decimal.NewFromInt(int64(f))) {
+			return false
+		}
+	}
+	return d.Equal(decimal.NewFromFloat(f))
 }
 
 // isDecimal returns true if s parses as a decimal within the range of a

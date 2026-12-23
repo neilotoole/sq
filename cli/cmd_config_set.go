@@ -67,7 +67,7 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 	var src *source.Source
 	if cmdFlagChanged(cmd, flag.ConfigSrc) {
 		if !opt.HasTag(options.TagSource) {
-			return errz.Errorf("config option {%s} does not apply to source config", opt.Key())
+			return errBaseOnlyOpt(opt)
 		}
 
 		handle, err := cmd.Flags().GetString(flag.ConfigSrc)
@@ -80,6 +80,12 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
+		// An option of another driver can't be set on the source, but one
+		// already saved there can still be deleted. See #2103.
+		if isOtherDriverOpt(src.Type, opt) && !cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
+			return errOtherDriverOpt(opt, src.Type, src.Handle)
+		}
+
 		if src.Options == nil {
 			src.Options = options.Options{}
 		}
@@ -88,7 +94,7 @@ func execConfigSet(cmd *cobra.Command, args []string) error {
 		opt = optForSrcType(src.Type, opt)
 	}
 
-	if cmdFlagChanged(cmd, flag.ConfigDelete) {
+	if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 		if len(args) > 1 {
 			return errz.Errorf("accepts 1 arg when used with --%s flag", flag.ConfigDelete)
 		}
@@ -155,7 +161,7 @@ func completeConfigSet(cmd *cobra.Command, args []string, toComplete string) ([]
 		return completeOptKey(cmd, args, toComplete)
 
 	case 1:
-		if cmdFlagChanged(cmd, flag.ConfigDelete) {
+		if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 			lg.From(cmd).Warn(fmt.Sprintf("No 2nd arg when using --%s flag", flag.ConfigDelete))
 			return nil, cobra.ShellCompDirectiveError
 		}

@@ -15,6 +15,26 @@ type ThemeWriter interface {
 	Show(info ThemeInfo, elements []ThemeElement, term ThemeTerminal, sample *Printing) error
 }
 
+// ThemeList is the structured response from "sq config theme ls".
+type ThemeList struct {
+	// Themes includes built-in and user themes and reports unusable files inline.
+	Themes []ThemeInfo `json:"themes"`
+
+	// Terminal describes the background and color depth used for the active theme.
+	Terminal ThemeTerminal `json:"terminal"`
+}
+
+// ThemeShow is the structured response from a successful "sq config theme show".
+type ThemeShow struct { //nolint:govet // Keep terminal and elements after the theme details.
+	ThemeInfo `yaml:",inline"`
+
+	// Terminal describes the background used to resolve the theme and the terminal's color depth.
+	Terminal ThemeTerminal `json:"terminal"`
+
+	// Elements lists the resolved styles. With --verbose, it includes every element key.
+	Elements []ThemeElement `json:"elements"`
+}
+
 // ThemeTerminal describes the terminal, as relevant to themes.
 type ThemeTerminal struct {
 	// Mode is "dark" or "light": the mode themes are resolved for, which
@@ -31,7 +51,7 @@ type ThemeTerminal struct {
 	// Depth is the detected color depth: "16", "256" or "truecolor".
 	Depth string `json:"color_depth"`
 
-	// Skipped, if non-empty, is why the terminal wasn't queried for its
+	// Skipped explains why the terminal was not queried for its
 	// background, such as "stdout isn't a terminal".
 	Skipped string `json:"background_query_skipped,omitempty"`
 
@@ -98,7 +118,7 @@ type ThemeInfo struct {
 	// URL is where the theme or its palette comes from.
 	URL string `json:"url,omitempty"`
 
-	// Path is the user theme file's path; empty for a built-in theme.
+	// Path is the user theme file path. It is omitted for built-in themes.
 	Path string `json:"path,omitempty"`
 
 	// Coverage is how the theme's colors relate to dark and light
@@ -120,11 +140,10 @@ type ThemeInfo struct {
 	// "256" or "truecolor").
 	FullDepth string `json:"full_color_depth,omitempty"`
 
-	// Broken, if non-empty, is why the theme can't be used.
+	// Broken explains why this theme cannot be used.
 	Broken string `json:"broken,omitempty"`
 
-	// Skipped, if non-empty, is why a file in the user themes dir isn't a
-	// theme.
+	// Skipped explains why a file in the user themes directory was ignored.
 	Skipped string `json:"skipped,omitempty"`
 
 	// Extends is the theme's extends chain, parent first, ending with
@@ -141,8 +160,11 @@ type ThemeInfo struct {
 	Shadows bool `json:"shadows_builtin,omitempty"`
 
 	// Active is true for the theme named by the theme option or --theme.
-	Active bool `json:"active,omitempty"`
+	Active bool `json:"active"`
 }
+
+// ThemeElementKey is the serialized name of an element in the theme registry.
+type ThemeElementKey string
 
 // ThemeElement is one element of a resolved theme.
 type ThemeElement struct { //nolint:govet // Keep origin after the style in JSON and YAML.
@@ -150,18 +172,18 @@ type ThemeElement struct { //nolint:govet // Keep origin after the style in JSON
 	// monochrome mode.
 	Style *colorz.Style `json:"-"`
 	// Key is the element key, such as "header" or "json.punc.colon".
-	Key string `json:"key"`
+	Key ThemeElementKey `json:"key"`
 
-	// Fg is the foreground color, in theme file syntax, or empty.
+	// Fg is the foreground color. The value is a name, a decimal index string, or lowercase hex.
 	Fg string `json:"fg,omitempty"`
 
-	// Bg is the background color, in theme file syntax, or empty.
+	// Bg is the background color. The value is a name, a decimal index string, or lowercase hex.
 	Bg string `json:"bg,omitempty"`
 
 	// Attrs are the text attributes.
 	Attrs []string `json:"attrs,omitempty"`
 
-	// Origin is where the style came from, or nil if no theme sets it.
+	// Origin identifies the style source. It is omitted if no theme sets this style.
 	Origin *ThemeElementOrigin `json:"origin,omitempty"`
 }
 
@@ -175,10 +197,8 @@ type ThemeElementOrigin struct {
 
 	// Key is the key the style is set under, such as "number" for the
 	// element "number.int".
-	Key string `json:"key"`
+	Key ThemeElementKey `json:"key"`
 
-	// Path is the user theme file that sets the style, or empty for a
-	// built-in theme. It tells a built-in theme apart from a user theme of
-	// the same name that shadows it.
+	// Path is the file that sets the style. It is omitted for built-in themes.
 	Path string `json:"path,omitempty"`
 }

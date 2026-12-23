@@ -1,15 +1,32 @@
 {
-    "version": "0.57.0",
+    "version": "0.58.2",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/neilotoole/sq/releases/download/v0.57.0/sq-0.57.0-windows-amd64.zip",
+            "url": "https://github.com/neilotoole/sq/releases/download/v0.58.2/sq-0.58.2-windows-amd64.zip",
             "bin": [
                 "sq.exe"
             ],
-            "hash": "5815ca67046cc820fb4a0a5a922f523551fd85ee89858e33da91cfa1def90919"
+            "hash": "b9a0095b33831af524664d216091cdf4d4479424bfc3cefae478eb47ca367d82"
         }
     },
     "homepage": "https://sq.io",
     "license": "MIT",
-    "description": "sq data wrangler"
+    "description": "sq data wrangler",
+    "post_install": [
+        "Write-Host",
+        "Write-Host 'The neilotoole/sq Scoop bucket will stop receiving updates.' -ForegroundColor Yellow",
+        "Write-Host 'After Scoop finishes, check the version in the main bucket.'",
+        "Write-Host '  scoop update'",
+        "Write-Host '  scoop cat main/sq'",
+        "Write-Host \"Once main/sq lists version $($manifest.version) or newer, switch as follows.\"",
+        "if ($global) {",
+        "    Write-Host 'Run in PowerShell as Administrator.'",
+        "    Write-Host '  scoop uninstall sq --global'",
+        "    Write-Host '  scoop install main/sq --arch 64bit --global'",
+        "} else {",
+        "    Write-Host '  scoop uninstall sq'",
+        "    Write-Host '  scoop install main/sq --arch 64bit'",
+        "}",
+        "Write-Host 'If \"scoop bucket list\" shows neilotoole/sq under the name \"sq\", you can run \"scoop bucket rm sq\".'"
+    ]
 }

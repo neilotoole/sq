@@ -183,12 +183,12 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 
 	rootCmd.SetArgs(args)
 	rootCmd.SetContext(ctx)
-	help := captureHelp(rootCmd, ru)
+	help := captureHelp(rootCmd)
 	// Execute rootCmd; cobra will find the appropriate
 	// sub-command, and ultimately execute that command.
 	cmd, err := rootCmd.ExecuteContextC(ctx)
-	if err == nil && help.Len() > 0 {
-		err = writeTextHelp(cmd, ru, help.String())
+	if err == nil {
+		err = help.write(cmd, ru)
 	}
 	if err != nil && ru.Cmd == nil {
 		// Cobra validates arguments before PreRunE. Keep the parsed flags
@@ -285,6 +285,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, rootCmd, newRemoveCmd(registry))
 
 	addCmd(ru, rootCmd, newInspectCmd(registry))
+	addCmd(ru, rootCmd, newExploreCmd(registry))
 	addCmd(ru, rootCmd, newPingCmd())
 	addCmd(ru, rootCmd, newSQLCmd())
 	addCmd(ru, rootCmd, newScratchCmd())
@@ -309,16 +310,16 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 	addCmd(ru, driverCmd, newDriverListCmd(registry))
 
 	configCmd := addCmd(ru, rootCmd, newConfigCmd())
-	addCmd(ru, configCmd, newConfigListCmd())
-	addCmd(ru, configCmd, newConfigGetCmd())
+	addCmd(ru, configCmd, newConfigListCmd(registry))
+	addCmd(ru, configCmd, newConfigGetCmd(registry))
 	addCmd(ru, configCmd, newConfigSetCmd())
 	addCmd(ru, configCmd, newConfigLocationCmd(registry))
 	addCmd(ru, configCmd, newConfigEditCmd())
 	addCmd(ru, configCmd, newConfigExportCmd())
 	configThemeCmd := addCmd(ru, configCmd, newConfigThemeCmd())
-	addCmd(ru, configThemeCmd, newConfigThemeLsCmd())
+	addCmd(ru, configThemeCmd, newConfigThemeLsCmd(registry))
 	addCmd(ru, configThemeCmd, newConfigThemeSetCmd())
-	addCmd(ru, configThemeCmd, newConfigThemeShowCmd())
+	addCmd(ru, configThemeCmd, newConfigThemeShowCmd(registry))
 	addCmd(ru, configThemeCmd, newConfigThemeBrowseCmd())
 	configKeyringCmd := addCmd(ru, configCmd, newConfigKeyringCmd())
 	addCmd(ru, configKeyringCmd, newConfigKeyringLsCmd())
@@ -339,6 +340,7 @@ func newCommandTree(ru *run.Run) (rootCmd *cobra.Command, registry commandRegist
 
 	schemaCmd := addCmd(ru, rootCmd, newJSONSchemaCmd())
 	addCmd(ru, schemaCmd, newJSONSchemaErrorCmd(registry))
+	addCmd(ru, schemaCmd, newJSONSchemaThemeCmd(registry))
 
 	skillCmd := addCmd(ru, rootCmd, newSkillCmd())
 	addCmd(ru, skillCmd, newSkillLsCmd())

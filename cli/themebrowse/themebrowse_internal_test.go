@@ -15,6 +15,7 @@ import (
 	teatest "github.com/charmbracelet/x/exp/teatest/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/colorz"
 )
@@ -226,7 +227,7 @@ func TestModel_viewColors(t *testing.T) {
 			"key %s is in the normal text color, its description muted", k)
 	}
 	require.Contains(t, v, cfg.Pr.Muted.Sprint(" use theme"))
-	require.Contains(t, v, Restyle(cfg.Pr, cfg.Pr.Muted, colorz.AttrStrikethrough, 0)("mine"),
+	require.Contains(t, v, browse.Restyle(cfg.Pr, cfg.Pr.Muted, colorz.AttrStrikethrough, 0)("mine"),
 		"a broken theme's name is muted and struck through")
 	require.NotContains(t, v, "broken")
 	for i, line := range strings.Split(v, "\n") {
@@ -251,9 +252,9 @@ func TestModel_gap(t *testing.T) {
 		t.Fatal("preview not found")
 		return 0
 	}
-	require.Equal(t, maxGap, gapAt(120))
-	require.Equal(t, minGap, gapAt(70))
-	require.Equal(t, 5, gapAt(listWidth+5+minPreview+rightMargin))
+	require.Equal(t, 8, gapAt(120))
+	require.Equal(t, 3, gapAt(70))
+	require.Equal(t, 5, gapAt(listWidth+5+56+2))
 }
 
 // TestModel_viewRule checks that the rule between the panes runs from the
@@ -354,10 +355,10 @@ func TestSubheading(t *testing.T) {
 	spec := pr.Header.Spec()
 	require.NotZero(t, spec.Attrs&colorz.AttrBold, "the test needs a bold header style")
 	spec.Attrs = (spec.Attrs | colorz.AttrFaint) &^ colorz.AttrBold
-	require.Equal(t, colorz.NewStyle(spec).Sprint("EXAMPLES"), Subheading(pr, "EXAMPLES"))
+	require.Equal(t, colorz.NewStyle(spec).Sprint("EXAMPLES"), browse.Subheading(pr, "EXAMPLES"))
 
 	pr.EnableColor(false)
-	require.Equal(t, "EXAMPLES", Subheading(pr, "EXAMPLES"))
+	require.Equal(t, "EXAMPLES", browse.Subheading(pr, "EXAMPLES"))
 }
 
 // TestModel_viewDescription checks that a description is wrapped to the
@@ -372,7 +373,7 @@ func TestModel_viewDescription(t *testing.T) {
 	for _, line := range strings.Split(m.content(), "\n") {
 		if _, r, ok := strings.Cut(line, "│"); ok {
 			right = append(right, strings.TrimSpace(r))
-			require.LessOrEqual(t, ansi.StringWidth(line), 60-rightMargin, "the last columns stay empty: %q", line)
+			require.LessOrEqual(t, ansi.StringWidth(line), 60-2, "the last columns stay empty: %q", line)
 		}
 		require.LessOrEqual(t, ansi.StringWidth(line), 60, line)
 	}
@@ -564,7 +565,7 @@ func TestModel_viewLongNames(t *testing.T) {
 	m := newModel(cfg)
 	m.Update(tea.WindowSizeMsg{Width: 60, Height: 12})
 	for _, line := range strings.Split(m.content(), "\n") {
-		require.LessOrEqual(t, ansi.StringWidth(line), 60-rightMargin, line)
+		require.LessOrEqual(t, ansi.StringWidth(line), 60-2, line)
 	}
 
 	cfg, _ = testConfig(t)
@@ -597,14 +598,14 @@ func TestModel_viewWrapLongWords(t *testing.T) {
 func TestDeemphasis(t *testing.T) {
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
-	require.Equal(t, colorz.AttrFaint, Deemphasis(pr), "default: muted is faint")
+	require.Equal(t, colorz.AttrFaint, browse.Deemphasis(pr), "default: muted is faint")
 
 	pr.Muted = colorz.NewStyle(colorz.Spec{Fg: colorz.IndexColor(102)})
-	require.Equal(t, colorz.AttrFaint, Deemphasis(pr), "a muted color: faint")
+	require.Equal(t, colorz.AttrFaint, browse.Deemphasis(pr), "a muted color: faint")
 
 	pr.Muted = colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrItalic})
-	require.Equal(t, colorz.AttrItalic, Deemphasis(pr), "contrast: italic, not faint")
-	got := Quiet(pr, pr.String)("x")
+	require.Equal(t, colorz.AttrItalic, browse.Deemphasis(pr), "contrast: italic, not faint")
+	got := browse.Quiet(pr, pr.String)("x")
 	require.NotRegexp(t, `\x1b\[(\d+;)*2[;m]`, got, "no faint")
 	require.Regexp(t, `\x1b\[(\d+;)*3[;m]`, got, "italic")
 }
@@ -700,7 +701,7 @@ func TestModel_statusRightAligned(t *testing.T) {
 	lines := strings.Split(m.content(), "\n")
 	help := lines[len(lines)-1]
 	require.True(t, strings.HasSuffix(help, cfg.Status), help)
-	require.Equal(t, 120-rightMargin, ansi.StringWidth(help))
+	require.Equal(t, 120-2, ansi.StringWidth(help))
 
 	m.Update(tea.WindowSizeMsg{Width: 70, Height: 12})
 	lines = strings.Split(m.content(), "\n")
@@ -733,7 +734,7 @@ func TestModel_paneFitsAt80(t *testing.T) {
 	var items []Item
 	for _, name := range []string{
 		"default", "catppuccin", "contrast", "darcula", "github",
-		"gruvbox", "nord", "solarized", "tokyonight",
+		"gruvbox", "nord", "rose-pine-dark", "rose-pine-dawn", "solarized", "tokyonight",
 	} {
 		items = append(items, Item{Name: name})
 	}
@@ -788,7 +789,7 @@ func TestModel_noticeShortWindow(t *testing.T) {
 	require.Contains(t, help, "r reload   q quit")
 	require.Contains(t, help, "✗ reload: open")
 	require.True(t, strings.HasSuffix(help, "…"), "the notice is cut short: %q", help)
-	require.LessOrEqual(t, ansi.StringWidth(help), 80-rightMargin)
+	require.LessOrEqual(t, ansi.StringWidth(help), 80-2)
 
 	m.Update(tea.WindowSizeMsg{Width: 160, Height: 5})
 	send(m, "r")
@@ -840,7 +841,7 @@ func TestWrapPath(t *testing.T) {
 		{"/日本/x", 1, []string{"/", "日", "本", "/", "x"}},
 		{"/home/日本語/x.yml", 5, []string{"/", "home/", "日本", "語/", "x.yml"}},
 	} {
-		got := WrapPath(tc.path, tc.width)
+		got := browse.WrapPath(tc.path, tc.width)
 		require.Equal(t, tc.want, got, "%q at %d", tc.path, tc.width)
 		require.Equal(t, tc.path, strings.Join(got, ""))
 	}
@@ -1211,7 +1212,7 @@ func TestModel_noticeParts(t *testing.T) {
 
 	pr := cfg.Pr
 	bold := colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrBold}).Sprint
-	want := pr.Success.Sprint("✓") + " " + pr.Hint.Sprint("Created ") + Quiet(pr, pr.Location)("personal.yml") +
+	want := pr.Success.Sprint("✓") + " " + pr.Hint.Sprint("Created ") + browse.Quiet(pr, pr.Location)("personal.yml") +
 		pr.Hint.Sprint(": press ") + bold("enter") + pr.Hint.Sprint(" to use it, or ") + bold("e") +
 		pr.Hint.Sprint(" to edit it.")
 	require.Contains(t, m.content(), want)

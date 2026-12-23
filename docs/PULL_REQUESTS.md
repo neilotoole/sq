@@ -112,9 +112,11 @@ Put issue references in the [PR description](#pr-description).
   failed and anything you couldn't test.
 - **Suggest a CHANGELOG entry.** Leave
   [`CHANGELOG.md`](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md) unchanged.
-  Briefly describe what changes for users and flag any breaking changes. If no entry is needed,
-  write `None` and explain why, for example `None (site docs only)`. At release time, maintainers
-  use your suggestion to write the `CHANGELOG.md` entry.
+  Briefly describe what changes for users and flag any breaking changes or security fixes. The
+  CHANGELOG [marks security fixes with 🔒](./RELEASING.md#sq-conventions) and has no "Security"
+  section. If no entry is needed, write `None` and explain why, for example
+  `None (site docs only)`. At release time, maintainers use your suggestion to write the
+  `CHANGELOG.md` entry.
 - **Complete the checklist.** Review the entire diff and check each box only after completing
   that step. Be prepared to explain the change and respond to feedback.
 

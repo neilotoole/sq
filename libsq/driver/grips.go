@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -133,6 +134,30 @@ func (gs *Grips) Open(ctx context.Context, src *source.Source, mode AccessMode) 
 // DriverFor returns the driver for typ.
 func (gs *Grips) DriverFor(typ drivertype.Type) (Driver, error) {
 	return gs.drvrs.DriverFor(typ)
+}
+
+// RegisteredSQLDrivers returns the available SQL drivers without opening
+// any connections. The second result is false for a provider that cannot
+// enumerate its drivers.
+func (gs *Grips) RegisteredSQLDrivers() ([]SQLDriver, bool) {
+	reg, ok := gs.drvrs.(*Registry)
+	if !ok {
+		return nil, false
+	}
+	reg.mu.Lock()
+	types := slices.Clone(reg.types)
+	reg.mu.Unlock()
+	var drivers []SQLDriver
+	for _, typ := range types {
+		drvr, err := reg.DriverFor(typ)
+		if err != nil {
+			return nil, false
+		}
+		if sqlDrvr, ok := drvr.(SQLDriver); ok {
+			drivers = append(drivers, sqlDrvr)
+		}
+	}
+	return drivers, true
 }
 
 // IsSQLSource returns true if src's driver is a SQLDriver.
@@ -735,6 +760,15 @@ func (gs *Grips) OpenJoin(ctx context.Context, srcs ...*source.Source) (Grip, er
 	gs.clnup.AddC(g)
 	gs.grips[newGripCacheKey(g.Source(), ModeReadWrite)] = g
 	return g, nil
+}
+
+// Reset closes all open grips and clears the cache. Subsequent calls to
+// Open acquire fresh grips. Callers must first stop all users of the grips.
+func (gs *Grips) Reset() error {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	clear(gs.grips)
+	return gs.clnup.Run()
 }
 
 // Close closes gs, invoking any cleanup funcs.

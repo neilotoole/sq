@@ -5,7 +5,7 @@ lead: ""
 draft: false
 images:
   - sq_config_theme_browse.png
-weight: 1047
+weight: 1311
 toc: true
 url: /docs/config/themes
 ---
@@ -21,21 +21,23 @@ marked with `*`.
 
 ```shell
 $ sq config theme ls
-NAME        SOURCE    DARK/LIGHT
-default*    built-in  same
-catppuccin  built-in  separate
-contrast    built-in  separate
-darcula     built-in  separate
-github      built-in  separate
-gruvbox     built-in  separate
-nord        built-in  dark only
-solarized   built-in  separate
-tokyonight  built-in  separate
+NAME            SOURCE    DARK/LIGHT
+default*        built-in  same
+catppuccin      built-in  separate
+contrast        built-in  separate
+darcula         built-in  separate
+github          built-in  separate
+gruvbox         built-in  separate
+nord            built-in  dark only
+rose-pine-dark  built-in  dark only
+rose-pine-dawn  built-in  light only
+solarized       built-in  separate
+tokyonight      built-in  separate
 ```
 
 To try the themes out, use [`sq config theme browse`](/docs/cmd/config-theme-browse). It lists
 the themes next to a preview of `sq`'s output in the highlighted one: a table, JSON, SQL and a
-diff. Press enter to use the highlighted theme, or `q` to quit without changing anything.
+diff. Press `enter` to use the highlighted theme, or `q` to quit without changing anything.
 
 ![sq config theme browse, with the github theme highlighted: the theme list on the left, and on the right the theme's details and a table, JSON, SQL and diff in its colors](sq_config_theme_browse.png)
 
@@ -55,17 +57,19 @@ element's style and, when the theme doesn't set the element itself, where the st
 parent theme, another element, or both. In a color terminal it also prints sample output with the
 theme applied.
 
-| Theme                      | What it looks like                                                                           |
-| -------------------------- | -------------------------------------------------------------------------------------------- |
-| `default`                  | `sq`'s standard colors, in your terminal's own palette, on any background                    |
-| `contrast`                 | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
-| [`solarized`][solarized]   | Solarized Dark, and Solarized Light on light backgrounds                                     |
-| [`gruvbox`][gruvbox]       | gruvbox dark and light                                                                       |
-| [`catppuccin`][catppuccin] | Catppuccin Mocha, and Latte on light backgrounds                                             |
-| [`tokyonight`][tokyonight] | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
-| [`github`][github]         | GitHub's dark and light syntax colors                                                        |
-| [`darcula`][darcula]       | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
-| [`nord`][nord]             | Nord. Designed for dark backgrounds only                                                     |
+| Theme                         | What it looks like                                                                           |
+| ----------------------------- | -------------------------------------------------------------------------------------------- |
+| `default`                     | `sq`'s standard colors, in your terminal's own palette, on any background                    |
+| `contrast`                    | High contrast: no faint text, bright colors on dark backgrounds, strong colors on light ones |
+| [`solarized`][solarized]      | Solarized Dark, and Solarized Light on light backgrounds                                     |
+| [`gruvbox`][gruvbox]          | gruvbox dark and light                                                                       |
+| [`catppuccin`][catppuccin]    | Catppuccin Mocha, and Latte on light backgrounds                                             |
+| [`tokyonight`][tokyonight]    | Tokyo Night, and Tokyo Night Day on light backgrounds                                        |
+| [`github`][github]            | GitHub's dark and light syntax colors                                                        |
+| [`darcula`][darcula]          | JetBrains Darcula, and IntelliJ Light on light backgrounds                                   |
+| [`nord`][nord]                | Nord. Designed for dark backgrounds only                                                     |
+| [`rose-pine-dark`][rose-pine] | Rosé Pine Moon's colors, for dark backgrounds only                                           |
+| [`rose-pine-dawn`][rose-pine] | Rosé Pine Dawn, for light backgrounds only                                                   |
 
 [solarized]: https://ethanschoonover.com/solarized/
 [gruvbox]: https://github.com/morhetz/gruvbox
@@ -74,6 +78,7 @@ theme applied.
 [github]: https://primer.style/foundations/color
 [darcula]: https://www.jetbrains.com/help/idea/user-interface-themes.html
 [nord]: https://www.nordtheme.com
+[rose-pine]: https://rosepinetheme.com/palette/
 
 The same output with `default`, then with `solarized`:
 
@@ -99,15 +104,31 @@ mode.
 
 ## Color depth
 
-`default` and `contrast` use your terminal's 16 named colors (such as `blue`), so their colors come
-from your terminal's color scheme and match the rest of your terminal. The other themes' colors
-are set by the theme, the same in any terminal. Those themes need a terminal with 256 colors or
-more: a truecolor terminal shows their colors as they are, a 256-color one approximates them, and
-on a 16-color terminal they fall back to `default`. `sq config theme show` and the theme browser
-say which kind a theme is, and what your terminal does with it, on its `Colors` line. If your
-terminal supports truecolor but `sq` doesn't detect it, set `COLORTERM=truecolor`.
+`default` and `contrast` use your terminal's own color scheme, so they work in any color terminal.
+The other themes set their own colors, so what you see depends on your terminal:
 
-Themes only change colors. Whether output is colored at all is unchanged: see
+| Your terminal supports | What you see                         |
+| ---------------------- | ------------------------------------ |
+| Truecolor              | The theme's exact colors             |
+| 256 colors             | The closest match for each color     |
+| 16 colors              | The `default` theme's colors instead |
+
+To check yours, look at the `Colors` and `Terminal` lines in `sq config theme show`:
+
+```shell
+$ sq config theme show nord
+[...]
+Colors:       set by the theme, approximated in 256 colors
+Terminal:     dark mode (the theme has one mode only), 256 colors
+```
+
+If your terminal supports truecolor but `sq` doesn't detect it, set the `COLORTERM` envar:
+
+```shell
+$ export COLORTERM=truecolor
+```
+
+A theme doesn't turn color on or off. For that, see
 [`--monochrome`, `NO_COLOR` and `FORCE_COLOR`](/docs/output#no_color-and-force_color).
 
 ## Customizing a theme
@@ -118,6 +139,7 @@ theme is a YAML file, `<name>.yml` (or `.yaml`), in the `themes` directory of yo
 `solarized` and makes table headers yellow:
 
 ```yaml
+# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json
 title: Personal
 description: Yellow headers.
 extends: solarized
@@ -135,11 +157,28 @@ Without `extends`, a theme starts from `default`.
 The elements most often changed are `header`, `key`, `string`, `number`, `null`, `diff.insertion`
 and `diff.deletion`. `sq config theme show -v` lists every element, with its current style.
 
-While you edit, `sq config theme browse` previews your theme: press `r` to read the theme files
-again. If `$EDITOR` (or `$SQ_EDITOR`) is set, press `e` on your theme to open it in your editor;
-the browser reads the themes again when you close it. Until you have a theme of your own, the
-browser lists `none yet` under `user`; highlight it and press `c` to create `personal.yml` in the
-`themes` directory, starting from the theme you use.
+### Previewing your theme
+
+Keep `sq config theme browse` open to preview your theme while you edit it:
+
+- Press `r` to reload the theme files after a change.
+- Press `e` on your theme to open it in your editor. The browser reloads it when you close the
+  editor. This needs the `$EDITOR` or `$SQ_EDITOR` envar.
+- If you don't have a theme yet, highlight `none yet` under `user` and press `c`. This creates
+  `personal.yml` in the `themes` directory, starting from the theme you use now.
+
+### Suggestions in your editor
+
+The first line of the [example](#customizing-a-theme) tells your editor which elements, colors and
+attributes it can suggest. It works in editors that use the YAML language server, such as VS Code
+with the YAML extension.
+
+The theme browser adds this line to new themes. For an existing theme, add it yourself.
+
+The URL always points to the latest release. To work offline, or to match the version you have
+installed, [save a local copy of the JSON Schema for themes](/docs/cmd/jsonschema-theme).
+
+### More about themes
 
 For the file format, every element, and how `sq` decides which style applies, see
 [Themes](https://github.com/neilotoole/sq/blob/master/docs/THEMES.md) in `sq`'s developer docs.

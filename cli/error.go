@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/cleanup"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/execz"
 	"github.com/neilotoole/sq/libsq/core/ioz/scannerz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -143,13 +144,13 @@ func PrintError(ctx context.Context, ru *run.Run, err error) {
 		Error(err, humanErr)
 }
 
-// commandErrorForLog omits errors from commands using --arg because even
-// the driver's own error text can include rendered SQL or argument values.
+// commandErrorForLog removes sensitive subprocess diagnostics and omits
+// errors from commands using --arg. Both can include SQL or argument values.
 func commandErrorForLog(cmd *cobra.Command, err error) error {
 	if cmdFlagChanged(cmd, flag.Arg) {
 		return nil
 	}
-	return err
+	return execz.ErrorForLog(err)
 }
 
 func panicOn(err error) {
@@ -167,6 +168,10 @@ func humanizeError(err error) error {
 		return nil
 	}
 
+	// writeReport is what a canceled --insert wrote, when its message is
+	// kept: see keepCanceledErr.
+	var writeReport string
+
 	switch {
 	// Friendlier messages for context errors. These take precedence
 	// over the HumanReadable check below: cancellation and timeout
@@ -183,6 +188,9 @@ func humanizeError(err error) error {
 	case errors.Is(err, context.Canceled) && keepCanceledErr(err):
 		// A canceled write that may have changed the destination keeps its
 		// message, which says what was written.
+		if pwe, ok := errors.AsType[*libsq.PartialWriteError](err); ok {
+			writeReport = pwe.Report()
+		}
 	case errors.Is(err, context.Canceled):
 		err = errz.New("canceled")
 	case errors.Is(err, context.DeadlineExceeded):
@@ -200,8 +208,14 @@ func humanizeError(err error) error {
 
 	// An error anywhere in the chain that implements errz.HumanReadable
 	// supplies its own concise user-facing message, replacing the full
-	// rendered chain (which remains in the log and in verbose output).
+	// rendered chain (which remains in the log and in verbose output). A
+	// kept write report stays in front of it: the human message replaced
+	// the whole chain, which dropped the counts of rows a canceled --insert
+	// wrote (#1858).
 	if hr, ok := errors.AsType[errz.HumanReadable](err); ok {
+		if writeReport != "" {
+			return errz.New(writeReport + ": " + hr.HumanError())
+		}
 		return errz.New(hr.HumanError())
 	}
 

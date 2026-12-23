@@ -19,8 +19,9 @@ Use **`@handle.data`** like CSV.
 
 ## Delimiters
 
-The `tsv` driver honors the CSV options **`--driver.csv.delim`** and
-**`--driver.csv.empty-as-null`**, and `sq add --driver=tsv` saves them with the source. A TSV
+The `tsv` driver honors the CSV options **`--driver.csv.delim`**,
+**`--driver.csv.empty-as-null`** and **`--driver.csv.text-columns`**, and `sq add --driver=tsv`
+saves them with the source. A TSV
 source's delimiter defaults to `tab`.
 
 For a file with a delimiter other than tab, the usual choice is the `csv` driver, e.g.

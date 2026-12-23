@@ -11,6 +11,8 @@ type fieldChange struct {
 	path, change, before, after string
 }
 
+const propertyNamesPath = "[propertyNames]"
+
 var pathIdentifier = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 func fieldPath(parent, key string) string {
@@ -30,7 +32,8 @@ func unionKeys[T any](left, right map[string]T) []string {
 }
 
 // Compare explicit constraints at one output path, then follow object members,
-// array items and dictionary values. Summarize an added object once at its root.
+// array items, dictionary values and property names. Summarize an added object
+// once at its root.
 func compareShapes(path string, a, b shape) []fieldChange {
 	var changes []fieldChange
 	for _, key := range unionKeys(a, b) {
@@ -44,12 +47,17 @@ func compareShapes(path string, a, b shape) []fieldChange {
 				changes = append(changes, enumChanges(path, before, after)...)
 				continue
 			}
-		case "items", "additionalProperties":
+		case "items", "additionalProperties", "propertyNames":
 			left, _ := a[key].(shape)
 			right, _ := b[key].(shape)
-			suffix := "[]"
-			if key == "additionalProperties" {
+			var suffix string
+			switch key {
+			case "items":
+				suffix = "[]"
+			case "additionalProperties":
 				suffix = "[*]"
+			case "propertyNames":
+				suffix = propertyNamesPath
 			}
 			if disallowed(left) || disallowed(right) {
 				if left["schema"] != right["schema"] {
@@ -134,7 +142,7 @@ func declarationRules(field, extra shape) shape {
 		return nil
 	}
 	rules := maps.Clone(field)
-	for _, key := range []string{"properties", "required", "additionalProperties", "items"} {
+	for _, key := range []string{"properties", "required", "additionalProperties", "propertyNames", "items"} {
 		delete(rules, key)
 	}
 	return rules

@@ -120,6 +120,75 @@ func TestClassifyDatabricks(t *testing.T) {
 			in:   "jdbc:databricks://" + dbxHost + ":443/default;transportMode=http;ssl=1;httpPath=" + dbxWH,
 			want: dbxNoCreds + "?schema=default",
 		},
+
+		// A "%" in the host stays escaped (gh2107).
+		{
+			in:   "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+		},
+		{
+			in:   "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+		},
+		{
+			in:   "jdbc:databricks://ws%2525.cloud.databricks.com;httpPath=" + dbxWH + ";UID=token;PWD=" + dbxPAT,
+			want: "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+		},
+		{
+			in:   "jdbc:databricks://ws%2525.cloud.databricks.com:443;httpPath=" + dbxWH + ";UID=token;PWD=" + dbxPAT,
+			want: "databricks://token:" + dbxPAT + "@ws%2525.cloud.databricks.com:443" + dbxWH,
+		},
+		{
+			in:   "databricks://token:" + dbxPAT + "@ws%25${env:DBX_WS}.cloud.databricks.com" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@ws%25${env:DBX_WS}.cloud.databricks.com" + dbxWH,
+		},
+		{
+			in:   "databricks://token:" + dbxPAT + "@[fe80::1%25en0]" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@[fe80::1%25en0]:443" + dbxWH,
+		},
+
+		// The userinfo and host are kept as typed, so a "$" escaped as "%24"
+		// stays escaped, and can't form "$$", the escape for a literal "$",
+		// with a placeholder or another "$" (gh2163).
+		{
+			in:   "databricks://token:%24${env:P}@" + dbxHost + dbxWH,
+			want: "databricks://token:%24${env:P}@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			in:   "token:%24${env:P}@" + dbxHost + dbxWH,
+			want: "databricks://token:%24${env:P}@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			in:   "https://token:%24${env:P}@" + dbxHost + dbxWH,
+			want: "databricks://token:%24${env:P}@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			in:   "databricks://token:$$${env:P}@" + dbxHost + dbxWH,
+			want: "databricks://token:$$${env:P}@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			in:   "databricks://token:a%24%24b@" + dbxHost + dbxWH,
+			want: "databricks://token:a%24%24b@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			// A raw "@" or ":" in the password isn't escaped.
+			in:   "databricks://token:a@b:c@" + dbxHost + dbxWH,
+			want: "databricks://token:a@b:c@" + dbxHost + ":443" + dbxWH,
+		},
+		{
+			// An escaped byte that isn't valid UTF-8 stays escaped.
+			in:   "databricks://token:" + dbxPAT + "@h%C3${env:X}.cloud.databricks.com" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@h%C3${env:X}.cloud.databricks.com" + dbxWH,
+		},
+		{
+			// No port is added, since the placeholder may carry it.
+			in:   "databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]" + dbxWH,
+			want: "databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]" + dbxWH,
+		},
+		{
+			in:   "jdbc:databricks://[fe80::1%25%24${env:H}]:443;httpPath=" + dbxWH + ";UID=token;PWD=" + dbxPAT,
+			want: "databricks://token:" + dbxPAT + "@[fe80::1%25%24${env:H}]:443" + dbxWH,
+		},
 	}
 
 	for i, tc := range valid {
@@ -252,6 +321,15 @@ func TestClassifyDatabricks(t *testing.T) {
 		{in: "databricks://" + dbxHost + ":443?catalog=c&o=7474651956624955", wantErr: "HTTP path"},
 		{in: "token:SENTINEL@" + dbxHost + dbxWH + "#SENTINEL", wantErr: "invalid location"},
 		{in: "token:SENTINEL@" + dbxHost + ":SENTINEL" + dbxWH, wantErr: "invalid location"},
+
+		// An escaped bracket in an IPv6 zone, which the driver can't parse
+		// once it writes the host back decoded.
+		{in: "databricks://token:SENTINEL@[fe80::1%25x%5By]" + dbxWH, wantErr: "invalid location"},
+		{in: "databricks://token:SENTINEL@[fe80::1%25x%5Dy]:443" + dbxWH, wantErr: "invalid location"},
+		{
+			in:      "jdbc:databricks://[fe80::1%25x%5By]:443;httpPath=" + dbxWH + ";UID=token;PWD=SENTINEL",
+			wantErr: "invalid location",
+		},
 	}
 
 	for i, tc := range invalid {
@@ -366,6 +444,12 @@ func TestMungeForDriver_Databricks(t *testing.T) {
 	got, err = location.MungeForDriver(drivertype.Databricks, dbxCanon)
 	require.NoError(t, err)
 	require.Equal(t, dbxCanon, got)
+
+	// A resolved location keeps its escapes. See #2163.
+	const escaped = "databricks://token:%24" + dbxPAT + "@" + dbxHost + ":443" + dbxWH
+	got, err = location.MungeForDriver(drivertype.Databricks, escaped)
+	require.NoError(t, err)
+	require.Equal(t, escaped, got)
 
 	_, err = location.MungeForDriver(drivertype.Databricks,
 		"jdbc:databricks://"+dbxHost+":443;AuthMech=11;httpPath="+dbxWH+";PWD=SENTINEL")

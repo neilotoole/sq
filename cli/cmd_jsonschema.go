@@ -3,7 +3,7 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
-	"github.com/neilotoole/sq/internal/outputschema"
+	"github.com/neilotoole/sq/cli/schemagen"
 )
 
 func newJSONSchemaCmd() *cobra.Command {
@@ -14,6 +14,7 @@ func newJSONSchemaCmd() *cobra.Command {
 For the output of a specific command, append --jsonschema to that command.`,
 		Args: cobra.NoArgs,
 		Example: `  $ sq jsonschema error
+  $ sq jsonschema theme
   $ sq inspect @sakila.actor --jsonschema`,
 	}
 	markCommandGroup(cmd)
@@ -26,13 +27,31 @@ func newJSONSchemaErrorCmd(reg commandRegistry) *cobra.Command {
 		Short: "Print the JSON Schema for structured errors",
 		Long: `Print the schema for JSON errors written to stderr with --error.format=json.
 Some failures, such as invalid flags, can occur before JSON error output is enabled.`,
-		Args:    cobra.NoArgs,
 		Example: `  $ sq jsonschema error > error.schema.json`,
-		RunE:    func(cmd *cobra.Command, _ []string) error { return reg.write(cmd) },
 	}
+	return globalSchemaCmd(reg, cmd, errorContract)
+}
+
+func newJSONSchemaThemeCmd(reg commandRegistry) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "theme",
+		Short: "Print the JSON Schema for color theme files",
+		Long: `Print the schema for YAML color theme files. Save it in the configuration
+directory, one level above themes/.
+
+For editor suggestions, put this line at the top of your theme file.
+  # yaml-language-server: $schema=../theme.schema.json`,
+		Example: `  $ sq jsonschema theme -M > theme.schema.json`,
+	}
+	return globalSchemaCmd(reg, cmd, themeContract)
+}
+
+func globalSchemaCmd(reg commandRegistry, cmd *cobra.Command, contract func() schemagen.Contract) *cobra.Command {
+	cmd.Args = cobra.NoArgs
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error { return reg.write(cmd) }
 	addOptionFlag(cmd.Flags(), OptCompact)
-	reg[cmd] = commandMetadata{global: true, contracts: func() []outputschema.Contract {
-		return []outputschema.Contract{errorContract()}
+	reg[cmd] = commandMetadata{global: true, contracts: func() []schemagen.Contract {
+		return []schemagen.Contract{contract()}
 	}}
 	return cmd
 }

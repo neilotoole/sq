@@ -160,8 +160,11 @@ type RecordWriter interface {
 // statement (which is a sort of pipeline) which could result in multiple
 // backend SQL commands being executed against several different sources. By
 // contrast, ExecSQL executes SQL against a single source.
-func ExecSLQ(ctx context.Context, qc *QueryContext, query string, recw RecordWriter) error {
-	p, err := newPipeline(ctx, qc, query)
+func ExecSLQ(ctx context.Context, qc *QueryContext, query string, recw RecordWriter) (retErr error) {
+	var session querySession
+	defer func() { session.close(lg.FromContext(ctx), retErr) }()
+
+	p, err := newPipeline(ctx, qc, query, &session)
 	if err != nil {
 		return err
 	}
@@ -244,7 +247,7 @@ func CheckSLQ(ctx context.Context, qc *QueryContext, query string) error {
 // scratch DB) so the target dialect can be determined. The rendered
 // query SQL itself is not executed and no result records are read.
 func SLQ2SQL(ctx context.Context, qc *QueryContext, query string) (*RenderResult, error) {
-	p, err := newPipeline(ctx, qc, query)
+	p, err := newPipeline(ctx, qc, query, nil)
 	if err != nil {
 		return nil, err
 	}
