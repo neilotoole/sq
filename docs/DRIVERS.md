@@ -652,8 +652,9 @@ A hosted engine, such as Databricks, has no docker image, so its tests need a di
   in a throwaway catalog for each test run, and the test handle resolves its location at run time.
   Local runs can pin a catalog instead. See [SAKILA.md](./SAKILA.md#databricks).
 - **Its own workflow**: [`db-databricks.yml`](../.github/workflows/db-databricks.yml) runs the
-  shared suites on its own schedule, from the weekly scheduled run and as a release gate, and
-  `db-pr.yml` leaves it out of its matrix selection. See [CI.md](./CI.md#databricks).
+  shared suites weekly, as a release gate, and on PRs that change the driver. `db-pr.yml` leaves
+  it out of its matrix selection. A hosted engine costs money to test, so the workflow also has a
+  monthly spending limit. See [CI.md](./CI.md#databricks).
 - **Latency**: each statement takes 0.2 to 2 seconds, so test counts and batch sizes matter.
 
 ### Non-SQL drivers
