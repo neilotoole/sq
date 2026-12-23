@@ -47,6 +47,6 @@
     "port": 9042,
     "env": "SQ_TEST_SRC__SAKILA_CASS",
     "dsn": "cassandra://sakila:p_ssW0rd@localhost:9042/sakila",
-    "tags": ["5.0", "4.1"]
+    "tags": ["5", "4"]
   }
 }
