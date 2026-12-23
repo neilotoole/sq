@@ -53,6 +53,7 @@ func (d *Driver) DriverMetadata() driver.Metadata {
 		Type:        drivertype.XLSX,
 		Description: "Microsoft Excel XLSX",
 		Doc:         "https://en.wikipedia.org/wiki/Microsoft_Excel",
+		ReadOnly:    true,
 	}
 }
 

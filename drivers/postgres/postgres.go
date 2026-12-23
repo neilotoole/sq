@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -102,9 +104,24 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "array_agg", "string_agg", "json_agg", "jsonb_agg", "json_object_agg",
+		"jsonb_object_agg", "xmlagg", "bool_and", "bool_or", "every", "bit_and", "bit_or",
+		"bit_xor", "stddev", "stddev_pop", "stddev_samp", "variance", "var_pop", "var_samp",
+		"corr", "covar_pop", "covar_samp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		// Unconstrained DECIMAL limits from https://www.postgresql.org/docs/current/datatype-numeric.html.
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 131072, FractionalDigits: 16383},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.Pg,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,
@@ -113,6 +130,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		CatalogConnect: true,
 		StableRead:     dialect.StableRead{TxStmts: stableReadTxStmts},
 	}
 }
@@ -253,13 +271,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 				newSearchPath += ", " + oldSearchPath
 			}
 
-			log.Debug("Setting default schema (search_path) on Postgres DB connection",
-				lga.Src, src,
-				lga.Conn, location.Redact(poolCfg.ConnString()),
-				lga.Catalog, src.Catalog,
-				lga.Schema, src.Schema,
-				lga.Old, oldSearchPath,
-				lga.New, newSearchPath)
+			logSearchPathChange(log, src, poolCfg.ConnString(), oldSearchPath, newSearchPath)
 
 			_, err = conn.Exec(ctx, "SET search_path TO "+newSearchPath)
 			return errw(err)
@@ -272,6 +284,16 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
+}
+
+func logSearchPathChange(log *slog.Logger, src *source.Source, connString, oldSearchPath, newSearchPath string) {
+	log.Debug("Setting default schema (search_path) on Postgres DB connection",
+		lga.Src, src,
+		lga.Conn, location.RedactLiteral(connString),
+		lga.Catalog, src.Catalog,
+		lga.Schema, src.Schema,
+		lga.Old, oldSearchPath,
+		lga.New, newSearchPath)
 }
 
 // ValidateSource implements driver.Driver.
@@ -905,67 +927,126 @@ func (d *driveri) RecordMeta(ctx context.Context, colTypes []*sql.ColumnType, _ 
 func getPoolConfig(src *source.Source, includeConnTimeout bool) (*pgxpool.Config, error) {
 	poolCfg, err := pgxpool.ParseConfig(src.Location)
 	if err != nil {
-		return nil, errw(err)
+		return nil, configParseError(err)
 	}
 
-	if src.Catalog != "" && src.Catalog != poolCfg.ConnConfig.Database {
-		// The catalog differs from the database in the connection string.
-		// OOTB, Postgres doesn't support cross-database references. So,
-		// we'll need to change the connection string to use the catalog
-		// as the database. Note that we don't modify src.Location, but it's
-		// not entirely clear if that's the correct approach. Are there any
-		// downsides to modifying it (as long as the modified Location is not
-		// persisted back to config)?
-		var u *dburl.URL
-		if u, err = dburl.Parse(src.Location); err != nil {
-			return nil, errw(err)
-		}
-
-		u.Path = src.Catalog
-		connStr := u.String()
-		poolCfg, err = pgxpool.ParseConfig(connStr)
-		if err != nil {
-			return nil, errw(err)
-		}
+	setCatalog := src.Catalog != "" && src.Catalog != poolCfg.ConnConfig.Database
+	// CATALOG. requests the database's default search path even when
+	// the location already names that database. With an explicit schema,
+	// doOpen prepends it to the existing search path instead.
+	catalogOnly := src.Catalog != "" && src.Schema == ""
+	timeout := driver.OptConnOpenTimeout.Get(src.Options)
+	setTimeout := includeConnTimeout && (timeout > 0 || poolCfg.ConnConfig.ConnectTimeout != timeout)
+	if !setCatalog && !setTimeout && !catalogOnly {
+		return poolCfg, nil
 	}
 
-	if includeConnTimeout {
-		srcTimeout := driver.OptConnOpenTimeout.Get(src.Options)
-		// Only set connect_timeout if it's non-zero and differs from the
-		// already-configured value.
-		// REVISIT: We should actually always set it, otherwise the user's
-		// envar PGCONNECT_TIMEOUT may override it?
+	var base, query string
+	if setCatalog || setTimeout {
+		// pgx reads a literal # as data. Escape it before the generic URL
+		// parser can treat the rest of the connection string as a fragment.
+		u, parseErr := dburl.Parse(strings.ReplaceAll(src.Location, "#", "%23"))
+		if parseErr != nil {
+			return nil, configParseError(parseErr)
+		}
+		switch {
+		case setCatalog:
+			u.Path = "/" + src.Catalog
+		case u.Path == "":
+			// Delimit the authority so an @ in the query stays in its value.
+			u.Path = "/"
+		}
+		query, u.RawQuery, u.ForceQuery = u.RawQuery, "", false
+		base = u.String()
+	} else {
+		// Only the query can change. Keep the authority exactly as pgx
+		// parsed it, including any literal ? in userinfo.
+		_, rest, _ := strings.Cut(src.Location, "://")
+		if i := strings.IndexAny(rest, "@/"); i >= 0 && rest[i] == '@' {
+			rest = rest[i+1:]
+		}
+		var found bool
+		_, query, found = strings.Cut(rest, "?")
+		if !found {
+			return poolCfg, nil
+		}
+		base = strings.TrimSuffix(src.Location, "?"+query)
+	}
 
-		if srcTimeout > 0 || poolCfg.ConnConfig.ConnectTimeout != srcTimeout {
-			var u *dburl.URL
-			if u, err = dburl.Parse(poolCfg.ConnString()); err != nil {
-				return nil, errw(err)
+	// pgx gives both database query spellings precedence over the path.
+	// Filter the raw query to preserve libpq parameter order and escapes.
+	var params []string
+	for param := range strings.SplitSeq(query, "&") {
+		if param == "" {
+			continue
+		}
+		key, value, _ := strings.Cut(param, "=")
+		key, _ = url.PathUnescape(strings.Trim(key, " "))
+		switch {
+		case setCatalog && (key == "dbname" || key == "database"),
+			setTimeout && key == "connect_timeout",
+			catalogOnly && strings.EqualFold(key, "search_path"):
+			continue
+		case catalogOnly && key == "options":
+			// pgx already validated the escapes. Like libpq, it treats
+			// + literally and requires %20 for spaces.
+			opts, _ := url.PathUnescape(strings.Trim(value, " "))
+			if cleaned := withoutSearchPath(opts); cleaned != opts {
+				param = "options=" + strings.ReplaceAll(url.QueryEscape(cleaned), "+", "%20")
 			}
-
-			q := u.Query()
-			q.Set("connect_timeout", strconv.Itoa(int(srcTimeout.Seconds())))
-			u.RawQuery = q.Encode()
-			poolCfg, err = pgxpool.ParseConfig(u.String())
-			if err != nil {
-				return nil, errw(err)
-			}
 		}
+		params = append(params, param)
 	}
-
+	if setTimeout {
+		params = append(params, "connect_timeout="+strconv.Itoa(int(timeout.Seconds())))
+	}
+	if len(params) > 0 {
+		base += "?" + strings.Join(params, "&")
+	}
+	poolCfg, err = pgxpool.ParseConfig(base)
+	if err != nil {
+		return nil, configParseError(err)
+	}
 	return poolCfg, nil
 }
 
-// doRetry executes fn with retry on isErrTooManyConnections.
-func doRetry(ctx context.Context, fn func() error) error {
-	maxRetryInterval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
-	return retry.Do(ctx, maxRetryInterval, fn, isErrTooManyConnections)
+// Postgres splits startup options on unescaped whitespace, then removes
+// backslash escapes. Decode only for matching so other arguments keep
+// their original escapes.
+var (
+	startupArg    = regexp.MustCompile(`(?s)(?:\\.|[^\\[:space:]])+`)
+	startupEscape = regexp.MustCompile(`(?s)\\(.)`)
+)
+
+// withoutSearchPath removes search_path assignments from a URL's options.
+func withoutSearchPath(opts string) string {
+	args := startupArg.FindAllString(opts, -1)
+	keep := args[:0]
+	for i := 0; i < len(args); i++ {
+		start := i
+		arg := startupEscape.ReplaceAllString(args[i], "$1")
+		var setting string
+		switch {
+		case arg == "-c" && i+1 < len(args):
+			i++
+			setting = startupEscape.ReplaceAllString(args[i], "$1")
+		case strings.HasPrefix(arg, "-c"), strings.HasPrefix(arg, "--"):
+			setting = arg[2:]
+		}
+		name, _, ok := strings.Cut(setting, "=")
+		if ok && (strings.EqualFold(name, "search_path") || strings.EqualFold(name, "search-path")) {
+			continue
+		}
+		keep = append(keep, args[start:i+1]...)
+	}
+	if len(keep) == len(args) {
+		return opts
+	}
+	return strings.Join(keep, " ")
 }
 
-// doRetryVanished is like doRetry, but also retries when a relation vanishes
-// mid-operation because of concurrent DDL. A source-wide metadata scan issues
-// bulk catalog queries against a live database, so a table dropped mid-query is
-// transient; retrying lets the churn settle. The error is still returned if
-// retries are exhausted.
+// doRetryVanished retries connection-limit errors and errors caused by a
+// relation vanishing mid-scan. The error is returned if retries are exhausted.
 func doRetryVanished(ctx context.Context, fn func() error) error {
 	maxRetryInterval := tuning.OptMaxRetryInterval.Get(options.FromContext(ctx))
 	return retry.Do(ctx, maxRetryInterval, fn, isErrScanRetryable)

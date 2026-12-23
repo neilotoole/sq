@@ -512,6 +512,25 @@ func TestDriveri_AlterTableColumnKinds(t *testing.T) {
 	require.Equal(t, kind.Float.String(), gotTblMeta.Column("weight").Kind.String())
 }
 
+func TestDriveri_AlterTableColumnKinds_RealText(t *testing.T) {
+	th := testh.New(t)
+	grip, err := th.Grips().OpenEphemeral(th.Context)
+	require.NoError(t, err)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	_, err = db.ExecContext(th.Context, `CREATE TABLE t (id, "a""b" REAL, c NUMERIC);
+		INSERT INTO t VALUES (1, -2175.9952394839715, 9007199254740993), (2, NULL, 0.1234567890123456)`)
+	require.NoError(t, err)
+	require.NoError(t, grip.SQLDriver().AlterTableColumnKinds(th.Context, db, "t",
+		[]string{`a"b`, "c"}, []kind.Kind{kind.Text, kind.Text}))
+	var a, c string
+	require.NoError(t, db.QueryRowContext(th.Context, `SELECT "a""b", c FROM t WHERE id = 1`).Scan(&a, &c))
+	require.Equal(t, "-2175.9952394839715", a)
+	require.Equal(t, "9007199254740993", c)
+	require.NoError(t, db.QueryRowContext(th.Context, `SELECT c FROM t WHERE id = 2 AND "a""b" IS NULL`).Scan(&c))
+	require.Equal(t, "0.1234567890123456", c)
+}
+
 // TestDriveri_AlterTableColumnKinds_QuotedIdentifier reproduces gh752: a
 // column declared with a non-double-quote SQLite identifier-quote style
 // (square brackets, backticks, or single quotes) used to fail the lookup in

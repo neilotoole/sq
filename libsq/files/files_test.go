@@ -21,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -31,7 +32,7 @@ func TestFiles_DetectType(t *testing.T) {
 	testCases := []struct {
 		loc      string
 		wantType drivertype.Type
-		wantErr  bool
+		wantErr  string // If non-empty, the error must contain it.
 	}{
 		{loc: proj.Abs(sakila.PathSL3), wantType: drivertype.SQLite},
 		{loc: proj.Abs("drivers/sqlite3/testdata/sakila_db"), wantType: drivertype.SQLite},
@@ -48,7 +49,10 @@ func TestFiles_DetectType(t *testing.T) {
 		{loc: proj.Abs("drivers/json/testdata/actor.json"), wantType: drivertype.JSON},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsona"), wantType: drivertype.JSONA},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsonl"), wantType: drivertype.JSONL},
-		{loc: proj.Abs("README.md"), wantType: drivertype.None, wantErr: true},
+		{
+			loc: proj.Abs(fixt.UndetectablePath), wantType: drivertype.None,
+			wantErr: "unable to determine driver type",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -66,8 +70,8 @@ func TestFiles_DetectType(t *testing.T) {
 			fs.AddDriverDetectors(testh.DriverDetectors()...)
 
 			typ, err := fs.DetectType(ctx, "@test_"+stringz.Uniq8(), tc.loc)
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 			} else {
 				require.NoError(t, err)
 			}
@@ -459,4 +463,51 @@ func TestFiles_NewBuffer(t *testing.T) {
 	require.Equal(t, want, got)
 	buf.Reset()
 	require.NoError(t, buf.Close())
+}
+
+// TestFiles_TwoPassReaderCancel leaves the producer open. Cancellation
+// during detection must interrupt a read even before there is a writer.
+func TestFiles_TwoPassReaderCancel(t *testing.T) {
+	for _, name := range []string{"stdin", "download"} {
+		t.Run(name, func(t *testing.T) {
+			const head = "a,b\n"
+			parent, fs := newTestFiles(t)
+			src := &source.Source{Type: drivertype.CSV}
+			var release func()
+			if name == "stdin" {
+				in, out, err := os.Pipe()
+				require.NoError(t, err)
+				defer out.Close()
+				require.NoError(t, fs.AddStdin(parent, in))
+				_, err = io.WriteString(out, head)
+				require.NoError(t, err)
+				src.Handle, src.Location = source.StdinHandle, source.StdinHandle
+				release = func() { _ = out.Close() }
+			} else {
+				server, unblock := newBlockingCSVServer(t, head, "1,2\n")
+				src.Handle, src.Location = "@remote", server.URL
+				release = unblock
+			}
+			// The download may already be running under a different context.
+			sample, err := fs.NewReader(parent, src, false)
+			require.NoError(t, err)
+			_, err = io.ReadFull(sample, make([]byte, len(head)))
+			require.NoError(t, err)
+			require.NoError(t, sample.Close())
+
+			ctx, cancel := context.WithCancel(parent)
+			defer cancel()
+			open, closeReaders, err := fs.TwoPassReader(ctx, src)
+			require.NoError(t, err)
+			defer closeReaders()
+			r, err := open(ctx)
+			require.NoError(t, err)
+			timer := time.AfterFunc(5*time.Second, release)
+			time.AfterFunc(20*time.Millisecond, cancel)
+			got, err := readAllAndClose(t, r)
+			require.True(t, timer.Stop(), "detection waited for EOF")
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, head, string(got))
+		})
+	}
 }

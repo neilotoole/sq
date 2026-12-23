@@ -36,6 +36,36 @@ func TestRenderFuncSum(t *testing.T) {
 	require.Equal(t, "CAST(sum(`actor_id`) AS DECIMAL(38, 6))", got)
 }
 
+// TestRenderFuncAvg checks that projections widen portable averages in SQL
+// and that expressions and the proprietary escape use native AVG (#1934).
+func TestRenderFuncAvg(t *testing.T) {
+	const projected = "coalesce(avg(`amount`), avg(`amount`) * CAST(NULL AS DOUBLE))"
+	testCases := []struct {
+		name string
+		col  string
+		sql  string
+	}{
+		{"direct", "avg(.amount):mean", projected + " AS `mean`"},
+		{"parenthesized", "((avg(.amount))):mean", "((" + projected + ")) AS `mean`"},
+		{"arithmetic", "(avg(.amount) + 1):mean", "(avg(`amount`)+1) AS `mean`"},
+		{"proprietary", "_avg(.amount):mean", "avg(`amount`) AS `mean`"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRenderer()
+			rc := &render.Context{Renderer: r, Dialect: (&driveri{}).Dialect()}
+			a, err := ast.Parse(lg.Discard(), ".payment | "+tc.col)
+			require.NoError(t, err)
+			col, ok := a.Segments()[1].Children()[0].(ast.ResultColumn)
+			require.True(t, ok)
+
+			got, err := r.SelectCols(rc, []ast.ResultColumn{col})
+			require.NoError(t, err)
+			require.Equal(t, tc.sql, got)
+		})
+	}
+}
+
 // TestRenderStringLiteral checks that a string literal escapes a single
 // quote and a backslash with a backslash (see quoteString).
 func TestRenderStringLiteral(t *testing.T) {

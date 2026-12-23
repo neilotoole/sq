@@ -41,7 +41,11 @@ const (
 	ListGroupShort = "g"
 	ListGroupUsage = "List groups instead of sources"
 
-	Help = "help"
+	Help    = "help"
+	HelpAll = "all"
+
+	SkillAgent  = "agent"
+	SkillGlobal = "global"
 
 	Insert      = "insert"
 	InsertUsage = "Insert query results into @HANDLE.TABLE; if not existing, TABLE will be created"
@@ -58,9 +62,13 @@ const (
 	NoRedact      = "no-redact"
 	NoRedactUsage = "Don't redact passwords in output (deprecated, use --reveal)"
 
-	JSON       = "json"
-	JSONShort  = "j"
-	JSONUsage  = "Output JSON"
+	JSON      = "json"
+	JSONShort = "j"
+	JSONUsage = "Output JSON"
+
+	JSONSchema      = "jsonschema"
+	JSONSchemaUsage = "Print the JSON Schema to stdout without running the command"
+
 	JSONA      = "jsona"
 	JSONAShort = "A"
 	JSONAUsage = "Output LF-delimited JSON arrays"
@@ -171,6 +179,9 @@ const (
 	Config      = "config"
 	ConfigUsage = "Load config from here"
 
+	ThemeMode      = "mode"
+	ThemeModeUsage = "Show the theme's dark or light mode colors"
+
 	ConfigDelete      = "delete"
 	ConfigDeleteShort = "D"
 	ConfigDeleteUsage = "Reset this option to default value"
@@ -250,3 +261,16 @@ var OutputFormatFlags = []string{
 	XML,
 	YAML,
 }
+
+// Flags for `sq explore`.
+const (
+	ExploreEmitHandle      = "emit-handle"
+	ExploreEmitHandleShort = "q"
+	ExploreEmitHandleUsage = "Print only the selected address (e.g. @src.table) on quit"
+
+	ExploreNoTUI      = "no-tui"
+	ExploreNoTUIUsage = "Print the source overview without opening the browser"
+
+	ExplorePreviewRows      = "preview-rows"
+	ExplorePreviewRowsUsage = "Max rows fetched for the preview pane"
+)

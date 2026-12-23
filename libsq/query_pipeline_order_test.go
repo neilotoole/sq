@@ -98,6 +98,8 @@ import (
 // unique or row range (#1613); and a where after rownum() (#1631), or after
 // an aggregation before any unique or row range.
 func TestQuery_pipelineOrder(t *testing.T) {
+	t.Parallel()
+
 	const seed = 1583
 	pipelines := 800
 	if testing.Short() {

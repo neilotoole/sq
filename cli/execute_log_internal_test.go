@@ -141,7 +141,7 @@ func TestLogCommand(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			rootCmd := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
+			rootCmd, _ := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
 			got := logCommand(rootCmd, tc.args)
 			require.Equal(t, tc.want, got)
 			require.NotContains(t, got, secret)

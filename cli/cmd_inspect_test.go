@@ -851,6 +851,7 @@ func TestCmdInspect_stdin(t *testing.T) {
 // driver inspect uses for piped data. A CSV with only two columns isn't
 // detected, and the flag makes it readable. Comma-separated values in a
 // single TSV column are detected as CSV, and the flag overrides that.
+// Automatic detection samples more rows when CSV and TSV tie.
 func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 	t.Parallel()
 
@@ -893,6 +894,22 @@ func TestCmdInspect_stdin_ingestDriver(t *testing.T) {
 			args:     []string{"inspect", "--json", "--ingest.driver", "tsv"},
 			wantType: drivertype.TSV,
 			wantCols: 1,
+		},
+		{
+			name: "delimiters-tie-in-initial-sample",
+			data: strings.Repeat("1\tPerson 1\tMain St, Apt 2, Springfield\n", 100) +
+				"2\tPerson 2\tOak Ave, Portland\n",
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.TSV,
+			wantCols: 3,
+		},
+		{
+			name: "delimiters-still-tie",
+			data: "1\tPerson 1\tMain St, Apt 2, Springfield\n" +
+				"2\tPerson 2\tOak Ave, Unit 3, Portland\n",
+			args:     []string{"inspect", "--json"},
+			wantType: drivertype.CSV,
+			wantCols: 3,
 		},
 	}
 
@@ -990,6 +1007,126 @@ func TestCmdInspect_stdin_ingestFlags(t *testing.T) {
 				gotCols = append(gotCols, col.Name)
 			}
 			require.Equal(t, tc.wantCols, gotCols)
+		})
+	}
+}
+
+// TestCmdInspect_stdin_withArg verifies that piped data is the @stdin
+// source, and the active source, when inspect is given an argument, as for
+// the query command. Previously inspect read stdin only without an argument:
+// @stdin couldn't be named, and --ingest.driver was silently ignored. See
+// #1709.
+func TestCmdInspect_stdin_withArg(t *testing.T) {
+	t.Parallel()
+
+	// sq doesn't detect a CSV with two columns, so --ingest.driver is
+	// needed, and shows that it reaches the piped data.
+	const twoColCSV = "name,score\nalice,90\nbob,85\n"
+
+	testCases := []struct {
+		name    string
+		args    []string
+		wantErr string
+		// wantTable is the table the output must describe, else the source.
+		wantTable string
+	}{
+		{name: "handle", args: []string{"inspect", "--json", "@stdin", "--ingest.driver", "csv"}},
+		{
+			name:      "handle_table",
+			args:      []string{"inspect", "--json", "@stdin.data", "--ingest.driver", "csv"},
+			wantTable: source.MonotableName,
+		},
+		{
+			name:      "active_table",
+			args:      []string{"inspect", "--json", ".data", "--ingest.driver", "csv"},
+			wantTable: source.MonotableName,
+		},
+		{
+			// The flag is no longer ignored: without it, the data isn't
+			// detected, as with no argument.
+			name:    "handle_table_undetected",
+			args:    []string{"inspect", "--json", "@stdin.data"},
+			wantErr: "unable to detect type of stdin",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fpath := filepath.Join(tu.TempDir(t), "stdin.txt")
+			require.NoError(t, os.WriteFile(fpath, []byte(twoColCSV), 0o600))
+			f, err := os.Open(fpath) // Files.AddStdin takes ownership; Files.Close closes f
+			require.NoError(t, err)
+
+			tr := testrun.New(context.Background(), t, nil)
+			tr.Run.Stdin = f
+
+			err = tr.Exec(tc.args...)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			if tc.wantTable != "" {
+				tbl := &metadata.Table{}
+				require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tbl))
+				require.Equal(t, tc.wantTable, tbl.Name)
+				require.Len(t, tbl.Columns, 2)
+				return
+			}
+			md := &metadata.Source{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), md))
+			require.Equal(t, drivertype.CSV, md.Driver)
+			require.Equal(t, source.StdinHandle, md.Handle)
+		})
+	}
+}
+
+// TestCmdInspect_stdin_otherSource verifies that a target naming another
+// source inspects that source without reading stdin, whatever stdin holds:
+// detectable data, an empty pipe, or text no driver detects. A shell loop such
+// as `sq ls -H | while read h; do sq inspect "$h"; done` relies on it.
+func TestCmdInspect_stdin_otherSource(t *testing.T) {
+	t.Parallel()
+
+	csvData, err := os.ReadFile(proj.Abs(sakila.PathCSVActor))
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name  string
+		input []byte
+	}{
+		{"csv", csvData},
+		{"empty", nil},
+		{"undetectable", []byte("not csv\n")},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(sakila.SL3)
+
+			r, w, err := os.Pipe()
+			require.NoError(t, err)
+			go func() {
+				_, _ = w.Write(tc.input)
+				_ = w.Close()
+			}()
+			t.Cleanup(func() { _ = r.Close() })
+
+			tr := testrun.New(th.Context, t, nil).Add(*src)
+			tr.Run.Stdin = r
+			require.NoError(t, tr.Exec("inspect", "--json", src.Handle+"."+sakila.TblActor))
+
+			tbl := &metadata.Table{}
+			require.NoError(t, json.Unmarshal(tr.Out.Bytes(), tbl))
+			require.Equal(t, sakila.TblActor, tbl.Name)
+			require.Len(t, tbl.Columns, len(sakila.TblActorCols()))
 		})
 	}
 }

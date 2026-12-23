@@ -363,42 +363,44 @@ type ReadOnlyConflictDetector interface {
 //
 // TODO: Can driver.Metadata and dialect.Dialect be merged?
 type Metadata struct {
-	// Type is the driver type, e.g. "mysql" or "csv", etc.
+	// Type identifies the driver, for example "mysql" or "csv".
 	Type drivertype.Type `json:"type" yaml:"type"`
 
-	// Description is typically the long name of the driver, e.g.
-	// "MySQL" or "Microsoft Excel XLSX".
+	// Description gives the display name, such as "MySQL" or "Microsoft Excel XLSX".
 	Description string `json:"description" yaml:"description"`
 
-	// Doc is optional documentation, typically a URL.
+	// Doc points to driver documentation, usually a URL.
 	Doc string `json:"doc,omitempty" yaml:"doc,omitempty"`
 
-	// UserDefined is true if this driver is the product of a
-	// user driver definition, and false if built-in.
+	// UserDefined indicates whether a user supplied the driver definition.
 	UserDefined bool `json:"user_defined" yaml:"user_defined"`
 
-	// IsSQL is true if this driver is a SQL driver.
+	// IsSQL indicates whether the driver connects directly to a SQL database.
 	IsSQL bool `json:"is_sql" yaml:"is_sql"`
 
-	// Monotable is true if this is a non-SQL document type that
-	// effectively has a single table, such as CSV.
+	// Monotable indicates whether a document is treated as a single table, as with CSV.
 	Monotable bool `json:"monotable" yaml:"monotable"`
 
-	// IsEmbeddedSQL is true if this is an embedded (in-process, no separate
-	// server or network endpoint) SQL driver, such as SQLite or DuckDB. It is
-	// false for external SQL engines that connect over the network, including
+	// IsEmbeddedSQL identifies in-process SQL engines such as SQLite and DuckDB.
+	//
+	// It is false for external SQL engines that connect over the network, including
 	// rqlite (which is SQLite-backed but reached over HTTP), and for all non-SQL
-	// drivers. An embedded SQL driver is exactly an [IsSQL] driver with no
+	// drivers.
+	//
+	// An embedded SQL driver is exactly an [IsSQL] driver with no
 	// network endpoint.
 	IsEmbeddedSQL bool `json:"is_embedded_sql" yaml:"is_embedded_sql"`
 
 	// ReadOnly is true if sq's own write operations on the driver's sources
-	// return an error wrapping errors.ErrUnsupported. No bundled driver is
-	// read-only, so the field isn't shown in "sq driver ls" output.
+	// return a [FeatureUnavailableError] matching [errors.ErrUnsupported].
+	// See [Metadata.CheckWritable]. The document drivers (CSV, TSV, the JSON
+	// drivers, XLSX and user-defined drivers) are read-only: a write would
+	// change only the source's ingest cache, not the document. The field
+	// isn't shown in "sq driver ls" output.
 	ReadOnly bool `json:"-" yaml:"-"`
 
-	// DefaultPort is the default port that a driver connects on. A
-	// value <= 0 indicates not applicable.
+	// DefaultPort is the network port used when none is specified.
+	// Zero or a negative value means the driver has no default port.
 	DefaultPort int `json:"default_port" yaml:"default_port"`
 }
 
@@ -524,11 +526,12 @@ func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *sourc
 	if !errz.Has[*NotExistError](lookupErr) {
 		return lookupErr
 	}
-	// Name the table as a query against src does: with a catalog override
-	// and no schema override, that's catalog.table. A dialect without
-	// catalogs leaves the catalog out.
+	// Name the table as a query against src does. A dialect without
+	// catalogs leaves the catalog out. With a catalog override and no schema
+	// override, that's catalog.table, unless the driver connects to the
+	// catalog, where the name is unqualified (sq#1840).
 	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
-	if drvr.Dialect().Catalog {
+	if dia := drvr.Dialect(); dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
 		tbl.Catalog = src.Catalog
 	}
 	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"

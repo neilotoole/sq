@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -66,6 +67,31 @@ func TestFiles_NewReader_HTTP(t *testing.T) {
 	got2, err := readAllAndClose(t, r2)
 	require.NoError(t, err)
 	require.Equal(t, body, string(got2))
+}
+
+// TestFiles_InterruptDownload starts a download with a sampling reader.
+// The ingest reader must still be able to interrupt the underlying request.
+func TestFiles_InterruptDownload(t *testing.T) {
+	const head = "a,b\n"
+	srvr, release := newBlockingCSVServer(t, head, "1,2\n")
+	ctx, fs := newTestFiles(t)
+	src := &source.Source{Handle: "@remote", Type: drivertype.CSV, Location: srvr.URL}
+	sample, err := fs.NewReader(ctx, src, false)
+	require.NoError(t, err)
+	_, err = io.ReadFull(sample, make([]byte, len(head)))
+	require.NoError(t, err)
+	require.NoError(t, sample.Close())
+
+	r, err := fs.NewReader(ctx, src, true)
+	require.NoError(t, err)
+	interrupt, closeReader := files.IngestReaderCleanup(ctx, r)
+	defer closeReader()
+	timer := time.AfterFunc(5*time.Second, release)
+	time.AfterFunc(20*time.Millisecond, interrupt)
+	got, err := io.ReadAll(r)
+	require.True(t, timer.Stop(), "read waited for the rest of the response")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, head, string(got))
 }
 
 // TestFiles_NewReader_HTTP_Final exercises the finalRdr seal path when

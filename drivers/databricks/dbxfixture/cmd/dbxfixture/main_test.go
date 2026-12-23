@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/databricks/dbxfixture"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 const (
@@ -58,9 +61,46 @@ func TestCheckEnv(t *testing.T) {
 	}
 }
 
+func TestFailures(t *testing.T) {
+	file := filepath.Join(tu.TempDir(t), "test.json")
+	const events = `{"Action":"output","Package":"p","Test":"T","OutputType":"error","Output":"bad ` + testToken + `\n"}
+{"Action":"fail","Package":"p","Test":"T","Elapsed":10.5}
+`
+	require.NoError(t, os.WriteFile(file, []byte(events), 0o600))
+
+	const (
+		namesOnly = "FAIL p T (10.50s)\n"
+		withText  = namesOnly + "  | bad xxxxx\n"
+		malformed = "databricks://token:" + testToken + "@h/x"
+	)
+	testCases := []struct {
+		name     string
+		val      string
+		file     string
+		wantOut  string
+		wantCode int
+	}{
+		{name: "valid", val: testLoc, file: file, wantOut: withText},
+		{name: "run_catalog", val: testLoc + "?catalog=sq_test_run_gh1_1", file: file, wantOut: withText},
+		{name: "blank", val: "", file: file, wantOut: namesOnly},
+		{name: "malformed", val: malformed, file: file, wantOut: namesOnly, wantCode: 1},
+		{name: "missing_file", val: testLoc, file: file + ".nope", wantCode: 1},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(dbxfixture.EnvVar, tc.val)
+			var stdout, stderr bytes.Buffer
+			code := run(context.Background(), []string{"failures", tc.file}, &stdout, &stderr)
+			require.Equal(t, tc.wantCode, code, "stderr: %s", stderr.String())
+			require.Equal(t, tc.wantOut, stdout.String())
+			require.NotContains(t, stderr.String(), testToken)
+		})
+	}
+}
+
 func TestUsage(t *testing.T) {
 	t.Setenv(dbxfixture.EnvVar, "")
-	for _, args := range [][]string{nil, {"bogus"}, {"drop"}, {"ensure", "x"}, {"sweep", "x"}} {
+	for _, args := range [][]string{nil, {"bogus"}, {"drop"}, {"ensure", "x"}, {"sweep", "x"}, {"failures"}} {
 		var stdout, stderr bytes.Buffer
 		require.Equal(t, 2, run(context.Background(), args, &stdout, &stderr), "%v", args)
 	}

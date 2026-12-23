@@ -295,27 +295,29 @@ no leading zeros) is subtle:
 
 If you reorder these lexer rules, expect numeric-literal regressions.
 
-### The `ALIAS_RESERVED` hack
+### Keywords as aliases
 
 `alias` allows `:` + identifier/string. But what if the alias _text_ is a
 SLQ keyword? For example:
 
 ```text
 .actor | count:count
+.data | sum(.a):sum
 ```
 
-The bare `count` after the colon would be lexed as the `count` keyword,
-not as an alias name, and parsing fails. `ALIAS_RESERVED` is the
-workaround: for each problematic keyword, the literal `:keyword` is
-pre-baked as a single token. The AST builder then strips the leading
-colon (see [`alias.go`](../libsq/ast/alias.go)). The list is small
-(`:count`, `:avg`, `:min`, `:max`, `:group_by`, `:order_by`, `:unique`,
-`:count_unique`) and needs to be kept in sync as new keywords are added. Other keywords, such as
-`sum` and `where`, can't be used bare as an alias: `.a:sum` is a syntax error. Quote them
-instead (`.a:"sum"`).
+The bare `count` after the colon is lexed as the `count` keyword, not as an
+`ID`. So the `alias` rule also accepts a `keyword`, a parser rule that lists
+every reserved word: the funcName literals, `count` and `count_unique`,
+`unique` and `uniq`, and the `JOIN_TYPE`, `WHERE`, `GROUP_BY`, `HAVING`,
+`ORDER_BY`, `BOOL` and `NULL` tokens. The AST builder takes the keyword's text
+as the alias name (see [`alias.go`](../libsq/ast/alias.go)), so `.a:select`
+names the column `select`, not `where`.
 
-This is acknowledged as a wart and could likely be refactored away with
-a redesigned `alias` rule.
+A new keyword must be added to `keyword`, or it can't be used bare as an alias
+(quoting still works: `.a:"sum"`). `TestAlias_EveryKeyword` in
+[`alias_test.go`](../libsq/ast/alias_test.go) reads every quoted word in
+`SLQ.g4` that doesn't lex as an `ID`, and parses it as an alias in every alias
+position, so it fails for a keyword that's missing from the rule.
 
 ### Comments and whitespace
 
@@ -419,17 +421,20 @@ parentheses around `null`, swapping `null == .a` to `"a" IS NULL`) is in
 
 ### Regenerating the parser
 
-`make gen` runs `go generate ./...`, which runs the bundled `antlr4` JAR (under `tools/`) and
-writes Go sources to `libsq/ast/internal/slq/`, and then reorders the generated structs' fields
-with betteralign. Use `make gen` rather than `go generate` or `grammar/generate.sh` alone: the
-committed structs are betteraligned, so skipping that step leaves a spurious diff.
+`make gen` runs `go generate ./...`, which runs ANTLR through
+[`tools/antlr4.sh`](../tools/antlr4.sh) and writes Go sources to `libsq/ast/internal/slq/`, and
+then reorders the generated structs' fields with betteralign. Use `make gen` rather than
+`go generate` or `grammar/generate.sh` alone: the committed structs are betteraligned, so skipping
+that step leaves a spurious diff.
 
 ```shell
 make gen
 ```
 
-You need Java, because `antlr4` is Java-based. The exact JAR is committed in
-`tools/antlr-4.13.0-complete.jar`, so no separate ANTLR install is required.
+You need Java, because ANTLR is Java-based, but no separate ANTLR install. On the first run,
+`tools/antlr4.sh` downloads the pinned ANTLR 4.13.0 JAR from Maven Central with `curl` and caches
+it under `cache/antlr/`. Every run verifies the cached JAR's SHA-256 with `sha256sum` or `shasum`
+and downloads it again if it doesn't match.
 
 The generated files **must not be hand-edited**: they are wholly derived from `SLQ.g4` and are
 overwritten on the next regeneration.
@@ -474,7 +479,7 @@ Before sending a grammar change:
    `go test ./libsq/ast/ -run TestParse_Corpus -update`.
    [`libsq/ast/testdata/slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json)
    records whether each SLQ query found in the repo's Go tests, the markdown under
-   `site/content` and `skills`, `README.md` and `grammar/testdata` parses, and if
+   `site/content` and `plugins`, `README.md` and `grammar/testdata` parses, and if
    not, the error, so the diff shows the queries whose result the change alters.
    The search is heuristic and misses some queries, such as those built at
    runtime: see `extractCorpus`. `TestParse_Corpus` fails when a result differs

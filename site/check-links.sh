@@ -35,15 +35,34 @@ done
 
 rm -rf "${lint_dir}"
 "${hugo}" --gc --minify --destination "${lint_dir}"
+./scripts/stage-jsonschema.sh "${lint_dir}"
 
 site_root="$(cd "${lint_dir}" && pwd -P)"
 site_url="$(bun -e \
   'import { pathToFileURL } from "node:url"; console.log(pathToFileURL(process.argv.at(-1)).href)' \
   "${site_root}")"
+# Only the current collection is local. Exempt known historical revisions and
+# production aliases after lychee remaps both absolute and site-relative links.
+# shellcheck disable=SC2016
+schema_exclusions="$(bun -e '
+  import { readdir } from "node:fs/promises";
+  const [siteURL, siteRoot] = process.argv.slice(-2);
+  const schemaRoot = `${siteRoot}/jsonschema`;
+  const { revisions } = await Bun.file(`${schemaRoot}/revisions.json`).json();
+  const stagedEntries = await readdir(schemaRoot, { withFileTypes: true });
+  const current = stagedEntries.find((entry) => entry.isDirectory()).name;
+  const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const unstaged = ["dev", ...Object.keys(revisions)]
+    .filter((revision) => revision !== current)
+    .map(escapeRegex);
+  const aliases = ["latest", "v[0-9]+\\.[0-9]+\\.[0-9]+", ...unstaged];
+  console.log(`^${escapeRegex(siteURL)}/jsonschema/(?:${aliases.join("|")})(?:[/?#]|$)`);
+' "${site_url}" "${site_root}")"
 args=(
   --config "${config}"
   --root-dir "${site_root}"
-  --remap "^https://sq\\.io ${site_url}"
+  --remap "^https://sq\\.io/ ${site_url}/"
+  --exclude "${schema_exclusions}"
 )
 
 if [[ "${scope}" == "internal" ]]; then

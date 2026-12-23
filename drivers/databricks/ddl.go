@@ -190,8 +190,13 @@ func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, c
 	return errw(err)
 }
 
-// AlterTableColumnKinds implements driver.SQLDriver. Changing a column's
-// type isn't supported.
+// AlterTableColumnKinds implements driver.SQLDriver. The sq Databricks
+// driver does not implement column type changes.
 func (d *driveri) AlterTableColumnKinds(_ context.Context, _ sqlz.DB, _ string, _ []string, _ []kind.Kind) error {
-	return errUnsupported("alter column kinds")
+	return errz.Err(&driver.FeatureUnavailableError{
+		Driver:  Type,
+		DBMS:    "Databricks",
+		Feature: "alter column kinds",
+		Reason:  driver.ReasonDriver,
+	})
 }

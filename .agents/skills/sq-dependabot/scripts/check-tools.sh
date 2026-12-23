@@ -47,11 +47,11 @@ ensure_site_deps() {
 		echo "netlify-cli present in site/node_modules"
 		return 0
 	fi
-	echo "netlify-cli not in node_modules; running bun install (needs network)..."
-	(cd "${SITE_DIR}" && bun install)
+	echo "netlify-cli not in node_modules; running make deps (needs network)..."
+	make -C "${SITE_DIR}" deps
 	if ! netlify_cli_in_node_modules; then
-		echo "error: netlify-cli still missing after bun install" >&2
-		echo "From site/: bun install. Full mode requires bun x, not only brew netlify-cli." >&2
+		echo "error: netlify-cli still missing after make deps" >&2
+		echo "From site/: make deps. Full mode requires bun x, not only brew netlify-cli." >&2
 		exit 1
 	fi
 	echo "netlify-cli installed (verify with: cd site && bun x netlify-cli --version)"

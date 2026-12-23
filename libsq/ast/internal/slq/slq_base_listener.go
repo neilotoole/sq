@@ -140,6 +140,12 @@ func (s *BaseSLQListener) EnterAlias(ctx *AliasContext) {}
 // ExitAlias is called when production alias is exited.
 func (s *BaseSLQListener) ExitAlias(ctx *AliasContext) {}
 
+// EnterKeyword is called when production keyword is entered.
+func (s *BaseSLQListener) EnterKeyword(ctx *KeywordContext) {}
+
+// ExitKeyword is called when production keyword is exited.
+func (s *BaseSLQListener) ExitKeyword(ctx *KeywordContext) {}
+
 // EnterArg is called when production arg is entered.
 func (s *BaseSLQListener) EnterArg(ctx *ArgContext) {}
 

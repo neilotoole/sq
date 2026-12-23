@@ -1,7 +1,7 @@
-# sq driver development
+# `sq` driver development
 
 This is the developer guide for implementing and maintaining `sq` drivers. The
-[`drivers/`](../drivers/) directory holds the concrete driver implementations:
+[`drivers/`](../drivers/README.md) directory holds the concrete driver implementations:
 one package per datasource type (Postgres, MySQL, CSV, JSON, etc.). In `sq`
 parlance, a "driver" implements a datasource type. See the
 [sq.io drivers section](https://sq.io/docs/drivers) for user-facing
@@ -161,7 +161,7 @@ past drivers shipped without some of them. Work through the list.
       `driver-ls.output.txt`: run `make install`, then `bun run gen:cmd-help` in `site/` (see
       [AGENTS.md](../AGENTS.md#generated-site-docs)). The script runs the `sq` on your `PATH`,
       so an older build there reverts other commands' help;
-    - [`site/content/en/docs/overview.md`](../site/content/en/docs/overview.md);
+    - [`site/content/en/docs/_index.md`](../site/content/en/docs/_index.md);
     - the list of bundled drivers in `sq add`'s help text, in [`cli/cmd_add.go`](../cli/cmd_add.go);
     - the `coreDrivers` slice, and `sqlDrivers` or `docDrivers`, in
       [`libsq/driver/driver_test.go`](../libsq/driver/driver_test.go).
@@ -172,19 +172,21 @@ past drivers shipped without some of them. Work through the list.
 11. **Counts**: `AGENTS.md`, this file and [ARCHITECTURE.md](./ARCHITECTURE.md) count the SQL
     drivers and engines in places. Search them for the old count when you add one.
 12. **End-user agent skill**: required for every new driver:
-    - Add `skills/sq/references/{driver}.md` (short CLI-focused summary;
+    - Add `plugins/sq/skills/sq/references/{driver}.md` (short CLI-focused summary;
       **canonical detail stays on sq.io**). Copy
-      [`skills/sq/references/postgres.md`](../skills/sq/references/postgres.md)
-      (SQL) or [`skills/sq/references/csv.md`](../skills/sq/references/csv.md)
+      [`references/postgres.md`](../plugins/sq/skills/sq/references/postgres.md)
+      (SQL) or [`references/csv.md`](../plugins/sq/skills/sq/references/csv.md)
       (document).
     - Update the frontmatter `description`, the driver table and the `sq driver ls` examples in
-      [`skills/sq/SKILL.md`](../skills/sq/SKILL.md).
-    - Bump `version` in `.claude-plugin/plugin.json` and
+      [`plugins/sq/skills/sq/SKILL.md`](../plugins/sq/skills/sq/SKILL.md).
+    - Bump `version` in `plugins/sq/.claude-plugin/plugin.json` and
       `.claude-plugin/marketplace.json`, so Claude Code plugin users get the update.
     - Run `make fmt` to format the markdown (or `make fmt-check` to verify);
-      `skills/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
-13. **CHANGELOG**: add an `## Unreleased` / `Added` entry when the driver is
-    user-visible (maintainers may edit wording at release time).
+      `plugins/**` is formatted by the repo-root [`dprint.json`](../dprint.json).
+13. **Suggested CHANGELOG entry.** In the
+    [PR description](./PULL_REQUESTS.md#pr-description), name the new driver and
+    describe what users can do with it. Mention any preview status or important limitations.
+    Leave `CHANGELOG.md` to the release maintainer.
 
 Optional: `drivers/{driver}/README.md` for maintainers (connection strings,
 local Docker, envars for tests).
@@ -371,7 +373,7 @@ rqlite ([#775](https://github.com/neilotoole/sq/issues/775),
 
 #### Type mapping
 
-SQL drivers must map between the database's native types and sq's `kind.Kind`
+SQL drivers must map between the database's native types and `sq`'s `kind.Kind`
 type system. Key considerations:
 
 - **Wrapper types**: Some databases use wrapper types like `Nullable(T)` or
@@ -422,11 +424,25 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   that return rows on Databricks, such as `SHOW`, `DESCRIBE`, `OPTIMIZE` and `VACUUM`, to query
   mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
   by its literal statement.
+- **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
+  The driver gets the lower-case name without the leading underscore and the argument count.
+  For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.
+  Fall back to `dialect.DefaultFuncClass` for standard window functions, portable names and
+  unlisted calls. Unlisted calls are scalar. Classification affects where the planner places
+  the call. It doesn't add an `OVER` clause or change the SQL function name.
 - **Ops**: The rendering of SLQ operators. Every driver uses `dialect.DefaultOps()`.
 - **Joins**: The join types the engine supports. Every driver uses `jointype.All()` except MySQL,
   which has no full outer join.
 - **Catalog**: Whether the database has catalogs as well as schemas. Postgres, SQL Server, DuckDB
   and Databricks set it.
+- **CatalogConnect**: Postgres, SQL Server and Databricks connect to the catalog selected in
+  the source configuration or by `--src.schema`. Without a schema override, the table stays
+  unqualified so the connection uses the target catalog's default schema lookup. For a catalog-only
+  override, Postgres ignores `search_path` in the location, including assignments in `options`,
+  even when the catalog is unchanged. An explicit schema comes first in the existing search path.
+  These drivers interpret `catalog.table` as `schema.table`. DuckDB stays connected to the
+  source database, so it still needs the catalog in the table name.
+  See [#1840](https://github.com/neilotoole/sq/issues/1840).
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
   ClickHouse's own batch inserter reads it as rows per batch instead.
@@ -454,7 +470,7 @@ ARCHITECTURE.md for all nine drivers side by side.
 
 #### Transactions and writes
 
-`DBWriter` ([`libsq/dbwriter.go`](../libsq/dbwriter.go)) does sq's own writes: `--insert` and
+`DBWriter` ([`libsq/dbwriter.go`](../libsq/dbwriter.go)) does `sq`'s own writes: `--insert` and
 cross-source copies. How it writes depends on `Dialect.TxSupport`:
 
 | `TxSupport`     | Meaning                                     | Drivers                                             |
@@ -509,7 +525,7 @@ fails before it's sent. `MaxBatchValues` alone counts values, not bytes.
   value when the column is NOT NULL, and also when its nullability is unknown, since it reads
   only the nullable flag. A driver whose client never reports nullability needs its own munge
   func, as Databricks has, or NULLs become zeros.
-- **Scan types**: sq allocates each scan destination from the column's `ScanType`
+- **Scan types**: `sq` allocates each scan destination from the column's `ScanType`
   (`record.Meta.NewScanRow`). If the client reports a non-null type, such as `string`, for a
   nullable column, scanning a NULL fails, so report nullable scan types where nullability is
   unknown.
@@ -535,7 +551,7 @@ Some `SQLDriver` methods have contracts that only their doc comments, in
   opening ping and caches the result.
 - `DBProperties` returns a map whose values may be nested.
 
-For tables sq creates, honor `schema.Table.PKColName`, and handle `tablefq.T`'s empty `Catalog`
+For tables `sq` creates, honor `schema.Table.PKColName`, and handle `tablefq.T`'s empty `Catalog`
 or `Schema` ([#652](https://github.com/neilotoole/sq/issues/652),
 [#1029](https://github.com/neilotoole/sq/issues/1029)).
 
@@ -547,7 +563,7 @@ from `sq add --store keyring`. Find references with `secret.ExtractRefs` rather 
 `${`, since `$${` is an escape. Then either skip the checks that need the resolved text, as
 ClickHouse and rqlite do, or validate the template with each reference replaced by a stand-in, as
 Databricks does, deferring a whole-location reference to connect time. Otherwise
-`sq add --store keyring` breaks ([#766](https://github.com/neilotoole/sq/issues/766)). sq
+`sq add --store keyring` breaks ([#766](https://github.com/neilotoole/sq/issues/766)). `sq`
 resolves references when it opens the source (`driver.ResolveSourceSecrets`), so a driver
 needn't.
 
@@ -559,8 +575,19 @@ These are optional, and only some drivers need them:
   ([#769](https://github.com/neilotoole/sq/issues/769)). rqlite implements it.
 - **`errz.WithHuman`**: gives an error a one-line message that the CLI shows instead of the full
   error chain ([#772](https://github.com/neilotoole/sq/issues/772)). rqlite uses it.
+- **[`driver.FeatureUnavailableError`](../libsq/driver/feature.go)**: when the driver knows why a
+  feature is unavailable, return this error via `errz.Err`. Include the source handle, any known
+  server version and the original error, if any. Use `errz.WithHuman` on the cause only for details
+  safe to show to the user. Callers can test `errors.Is(err, errors.ErrUnsupported)` or inspect the
+  reason with `errors.As`. Use `ReasonDriver` for an operation the `sq` driver lacks and `ReasonDBMS`
+  for one the engine lacks. For `ReasonVersion`, `MinDBSemver` is inclusive and `MaxDBSemver` is
+  exclusive. Leave either bound empty if it doesn't apply. Oracle uses `Renderer.QueryError` to
+  check the server version and the position of an invalid identifier in rendered SLQ. The Oracle
+  error code alone is ambiguous.
 - **`driver.Metadata`** fields: `DefaultPort` for location completion (also shown by `sq driver
   ls`), and `IsEmbeddedSQL` for SQLite and DuckDB.
+- **`Renderer.OmitTableAliasAS`**: Oracle omits `AS` for table aliases in `FROM` and `JOIN`.
+  Rendering aliases directly keeps quoted text and nested queries intact.
 - **`Renderer.FunctionResultKinds`**, with the `hints` argument of `SQLDriver.RecordMeta`: pins
   the result kind of an SLQ function whose SQL type the engine reports loosely
   ([#844](https://github.com/neilotoole/sq/issues/844),
@@ -578,7 +605,7 @@ A driver's renderer ([`libsq/ast/render`](../libsq/ast/render)) often needs over
 
 - `LIKE` and its `ESCAPE` clause;
 - function names;
-- the result kinds of `sum` and `avg`, which sq harmonizes across engines (see the
+- the result kinds of `sum` and `avg`, which `sq` harmonizes across engines (see the
   [query docs](https://sq.io/docs/query/#aggregate-functions));
 - `schema()` and `catalog()`.
 
@@ -643,26 +670,67 @@ Key considerations:
   `driveri` carries its type). Set `driver.Metadata.Monotable` for a format that holds a single
   table, as CSV does and an XLSX workbook doesn't.
 - **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
-  which manages the scratch database (SQLite) and the ingest cache, and returns a `Grip` on the
-  scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
+  which manages the scratch database (SQLite by default) and the ingest cache, and returns
+  a `Grip` on the scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It
   returns a type plus a confidence score, so that competing detectors can be ranked. A format
   with magic bytes (as XLSX has) can be far more decisive than CSV, which has to guess from
   structure. See [`csv/detect_type.go`](../drivers/csv/detect_type.go). Register the detectors
   with `Files.AddDriverDetectors` next to the provider, in both `FinishRunInit` and the test
-  harness's `Helper.init` in [`testh.go`](../testh/testh.go).
+  harness's `Helper.init` in [`testh.go`](../testh/testh.go). The CSV driver registers one
+  detector for both delimiters so it can compare a larger sample when its initial scores tie
+  at high confidence.
 - **Column kind detection**: Implement heuristics to detect column types from data
   values. See [`csv/detect_field_kinds.go`](../drivers/csv/detect_field_kinds.go).
-  Types are detected from a sample of the data (`ingest.sample-size` rows), so
-  pass every row to a [`kind.Widener`](../libsq/core/kind/widen.go) built from
-  the sample's detectors, and apply each munge func via `Widener.Munge`, which
-  handles a value that the munge func can't parse. After the insert, call
-  `driver.WidenIngestColKinds`. Otherwise a later value that
-  doesn't fit its column, such as `1.5` in an int column, is stored anyway and
-  every query of the source fails with a scan error. Treat the input as a stream
-  that is read once: don't read it again to redo the insert. The values inserted
-  before a column widens keep their conversion to the sampled type, so `"0001"`
-  in an int column becomes `"1"`.
+  A driver sets `Dialect.CanWidenIngest` only if it can change column kinds without
+  rounding or reformatting earlier numbers. SQLite supports this, so it can start
+  inserting after `ingest.sample-size` rows. Other scratch databases need the final
+  column kinds before the first insert. Scan the remaining rows without retaining them,
+  then replay the input. `files.Files.TwoPassReader` rewinds regular files and buffers
+  streams with overflow to disk. It interrupts a blocked pipe or download if the context
+  is canceled during detection. Header detection still uses the configured sample.
+  Pass the sample's detectors and munge funcs to
+  [`libsq.NewIngestWriter`](../libsq/ingest.go) and send the raw rows, including the
+  sample, with `libsq.WriteIngestRecords`. If reading can block, pass the interrupt
+  function from `files.IngestReaderCleanup` and defer the returned close function.
+  The writer uses a [`kind.Widener`](../libsq/core/kind/widen.go) to check each value.
+  When a row changes one or more column kinds, the writer flushes the preceding rows,
+  alters the table and starts a new batch insert in the same transaction. On a database without
+  transactions, it keeps the same connection throughout. The row that caused the change
+  and subsequent rows use the new kinds and munge funcs. Integers outside the range
+  from -2^53 to 2^53 rule out `Float`, since even a float that represents the integer
+  exactly can lose digits when SQLite converts it to text.
+  Pass `Dialect.IngestDecimal` to `kind.NewDetectorWithDecimal` so the detector can
+  check the scratch database's decimal range separately from the float64 round-trip
+  check. With the default SQLite scratch database, both `Decimal` and `Float` can
+  store a REAL, so a value that loses digits rules out both. A number in exponent
+  notation can only be a `Float` and avoids the integer conversion of a NUMERIC column.
+  Fixed-scale databases use the integer and fractional limits of the actual column.
+  For Oracle NUMBER, check the magnitude and significant digits independently.
+  Bind Oracle NUMBER and BINARY_DOUBLE values as strings with an integer coefficient
+  and exponent, such as `15E-1` for `1.5`. This avoids the session's decimal separator
+  and keeps go-ora from encoding native floats as NUMBER, which has a smaller exponent range.
+  Bind floats to exact decimal columns as decimal strings to avoid rounding when
+  the database scales a binary float. Drivers such as ClickHouse require native
+  integer and float arguments, and can reject integers in text and decimal columns.
+  Use the detector's munge funcs to bind values to the detected column types.
+  JSON keeps numbers that would lose digits as strings during decoding so the
+  detector sees the original digits. Header detection still counts them as numbers.
+  When a numeric column widens to text, SQLite uses `kind.FormatIngestFloat` for
+  existing REAL values, just as JSON does for floats inserted directly as text.
+  For CSV with `driver.csv.empty-as-null=false`, a UUID column stored as text keeps
+  blanks as empty strings. A native UUID column in DuckDB uses NULL for blanks
+  before and after the change. Drivers pass `Dialect.TextKinds` to
+  `driver.DefaultInsertMungeFunc` for kinds stored as text.
+  JSON and JSONL handle schema changes in [`json/ingest.go`](../drivers/json/ingest.go)
+  because a row can also add columns. When the full schema is known before insertion
+  and the scratch database lacks real transactions, write a full record per object with
+  `NewIngestWriter`. This lets ClickHouse send the native batch explicitly. Its prepared
+  inserts buffer rows until commit, which a nontransactional writer never calls.
+  Do not reread the source to convert earlier rows. In an int column that widens to text,
+  `"0001"` inserted before the change becomes `"1"`, while `"0002"` inserted after it keeps
+  its leading zeros.
 - **Header detection**: For tabular formats, detect whether the first row
-  contains headers. See [`csv/detect_header.go`](../drivers/csv/detect_header.go).
+  contains headers. Pass the sample rows to `driver.DetectHeaderRow` in
+  [`libsq/driver/ingest.go`](../libsq/driver/ingest.go), the rule that CSV and XLSX share.

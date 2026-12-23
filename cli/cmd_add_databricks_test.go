@@ -158,6 +158,20 @@ func TestCmdAdd_DatabricksPlaceholderHandle(t *testing.T) {
 			wantLoc:    "databricks://token:${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + ":443" + dbxTestWH,
 			wantHandle: dbxTestHandle,
 		},
+		{
+			// An escaped "$" before the placeholder stays escaped, so it can't
+			// form "$$" with the placeholder's "$". See #2163.
+			name:       "escaped_dollar",
+			in:         "databricks://token:%24${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + dbxTestWH,
+			wantLoc:    "databricks://token:%24${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + ":443" + dbxTestWH,
+			wantHandle: dbxTestHandle,
+		},
+		{
+			name:       "escaped_dollar_raw",
+			in:         "token:%24${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + dbxTestWH,
+			wantLoc:    "databricks://token:%24${env:SQ_TEST_DBX_PAT}@" + dbxTestHost + ":443" + dbxTestWH,
+			wantHandle: dbxTestHandle,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -170,6 +184,40 @@ func TestCmdAdd_DatabricksPlaceholderHandle(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, drivertype.Databricks, src.Type)
 			require.Equal(t, tc.wantLoc, src.Location)
+		})
+	}
+}
+
+// TestCmdAdd_DatabricksMalformedPlaceholder verifies that sq add rejects a
+// Databricks location with a malformed placeholder, as it does for other
+// drivers, instead of storing its placeholders percent-encoded. See #2096.
+func TestCmdAdd_DatabricksMalformedPlaceholder(t *testing.T) {
+	testCases := []struct {
+		name string
+		in   string
+	}{
+		{
+			name: "jdbc",
+			in: "jdbc:databricks://" + dbxTestHost + ":443;httpPath=" + dbxTestWH +
+				";UID=token;PWD=${env:P};ConnCatalog=${bad",
+		},
+		{
+			name: "raw",
+			in:   "token:${env:P}@" + dbxTestHost + dbxTestWH + "?catalog=${bad",
+		},
+		{
+			name: "canonical",
+			in:   "databricks://token:${env:P}@" + dbxTestHost + ":443" + dbxTestWH + "?catalog=${bad",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tr := testrun.New(ctx, t, nil)
+			err := tr.Exec("add", tc.in, "--skip-verify", "--handle", "@dbx_mal")
+			require.ErrorContains(t, err, "parse placeholders in location")
+			require.Empty(t, tr.Run.Config.Collection.Sources())
 		})
 	}
 }

@@ -1,0 +1,978 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/rev3/cmd/inspect/inspect--source.schema.json",
+  "title": "sq inspect @src --json",
+  "description": "Source metadata including tables and views.",
+  "examples": [
+    {
+      "handle": "@sakila/pg",
+      "location": "postgres://sakila@localhost/sakila",
+      "name": "sakila",
+      "name_fq": "sakila.public",
+      "schema": "public",
+      "catalog": "sakila",
+      "driver": "postgres",
+      "db_driver": "postgres",
+      "db_product": "PostgreSQL 16.4",
+      "db_version": "16.4",
+      "db_semver": "v16.4.0",
+      "user": "sakila",
+      "table_count": 1,
+      "view_count": 0,
+      "tables": [
+        {
+          "name": "actor",
+          "name_fq": "sakila.public.actor",
+          "table_type": "table",
+          "table_type_db": "BASE TABLE",
+          "row_count": 200,
+          "columns": [
+            {
+              "name": "actor_id",
+              "position": 1,
+              "primary_key": true,
+              "base_type": "integer",
+              "column_type": "integer",
+              "kind": "int",
+              "nullable": false,
+              "default_value": "nextval('public.actor_actor_id_seq'::regclass)"
+            },
+            {
+              "name": "first_name",
+              "position": 2,
+              "primary_key": false,
+              "base_type": "character varying",
+              "column_type": "character varying(45)",
+              "type_params": {
+                "length": 45
+              },
+              "kind": "text",
+              "nullable": false
+            },
+            {
+              "name": "last_name",
+              "position": 3,
+              "primary_key": false,
+              "base_type": "character varying",
+              "column_type": "character varying(45)",
+              "type_params": {
+                "length": 45
+              },
+              "kind": "text",
+              "nullable": false
+            },
+            {
+              "name": "last_update",
+              "position": 4,
+              "primary_key": false,
+              "base_type": "timestamp",
+              "column_type": "timestamp without time zone",
+              "kind": "datetime",
+              "nullable": false,
+              "default_value": "now()"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "type": "object",
+  "required": [
+    "db_driver",
+    "db_product",
+    "db_version",
+    "driver",
+    "handle",
+    "location",
+    "name",
+    "name_fq",
+    "table_count",
+    "tables",
+    "view_count"
+  ],
+  "properties": {
+    "catalog": {
+      "description": "catalog is the catalog name, for example \"sakila\".",
+      "type": "string",
+      "minLength": 1
+    },
+    "db_driver": {
+      "description": "db_driver identifies the underlying database engine. A document such as a CSV file can use a different driver for its scratch database.",
+      "examples": [
+        "postgres",
+        "sqlite3"
+      ],
+      "type": "string"
+    },
+    "db_product": {
+      "description": "db_product is the database product string reported by the driver, for example \"PostgreSQL 9.6.17 on x86_64-pc-linux-gnu\".",
+      "type": "string"
+    },
+    "db_properties": {
+      "description": "db_properties contains driver-specific settings in verbose output, when available. Values may be scalars, objects or arrays.",
+      "examples": [
+        {
+          "max_connections": 100,
+          "server_encoding": "UTF8"
+        }
+      ],
+      "type": "object",
+      "minProperties": 1
+    },
+    "db_semver": {
+      "description": "db_semver is the database version in semantic version form, such as \"v8.0.36\". Omitted when the version cannot be parsed.",
+      "type": "string",
+      "minLength": 1
+    },
+    "db_version": {
+      "description": "db_version is the version string reported by the database.",
+      "type": "string"
+    },
+    "driver": {
+      "description": "driver identifies the driver that reads this source, for example \"csv\" or \"postgres\".",
+      "examples": [
+        "postgres",
+        "csv"
+      ],
+      "type": "string"
+    },
+    "handle": {
+      "description": "handle is the source handle.",
+      "examples": [
+        "@sakila/pg"
+      ],
+      "type": "string"
+    },
+    "location": {
+      "description": "location is a connection string, path or URL. It may contain redacted credentials or unresolved placeholders.",
+      "type": "string"
+    },
+    "name": {
+      "description": "name is the database name or base filename, such as \"sakila\".",
+      "type": "string"
+    },
+    "name_fq": {
+      "description": "name_fq is the full name of the data source, typically including the catalog and schema, such as \"sakila.public\".",
+      "examples": [
+        "sakila.public"
+      ],
+      "type": "string"
+    },
+    "schema": {
+      "description": "schema is the schema name, such as \"public\". Omitted when unavailable.",
+      "type": "string",
+      "minLength": 1
+    },
+    "size": {
+      "description": "size is the physical size of the source in bytes, such as the size of a database file. Omitted if unavailable. A reported zero is a valid size.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "table_count": {
+      "description": "table_count counts tables, including virtual tables. It excludes views.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "tables": {
+      "description": "tables lists the tables and views in the source. An empty source yields an empty array.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Table"
+      }
+    },
+    "user": {
+      "description": "user is the username, if applicable.",
+      "type": "string",
+      "minLength": 1
+    },
+    "view_count": {
+      "description": "view_count counts views, including materialized views.",
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "CheckConstraint": {
+      "description": "A CHECK constraint on a table.",
+      "type": "object",
+      "required": [
+        "clause",
+        "table"
+      ],
+      "properties": {
+        "clause": {
+          "description": "clause is the raw, engine-specific CHECK expression text. It is not comparable across engines.",
+          "type": "string"
+        },
+        "name": {
+          "description": "name is the constraint name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "table": {
+          "description": "table is the owning table name.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Column": {
+      "description": "A column of a table or view.",
+      "examples": [
+        {
+          "name": "rental_rate",
+          "position": 8,
+          "primary_key": false,
+          "base_type": "numeric",
+          "column_type": "numeric(4,2)",
+          "type_params": {
+            "precision": 4,
+            "scale": 2
+          },
+          "kind": "decimal",
+          "nullable": false,
+          "default_value": "4.99"
+        },
+        {
+          "name": "actor_id",
+          "position": 1,
+          "primary_key": true,
+          "base_type": "INTEGER",
+          "column_type": "INTEGER",
+          "kind": "int",
+          "nullable": false,
+          "auto_increment": true
+        }
+      ],
+      "type": "object",
+      "required": [
+        "base_type",
+        "column_type",
+        "kind",
+        "name",
+        "nullable",
+        "position",
+        "primary_key"
+      ],
+      "properties": {
+        "auto_increment": {
+          "description": "auto_increment is true for a MySQL AUTO_INCREMENT column, or a SQLite or rqlite column declared with AUTOINCREMENT.",
+          "type": "boolean",
+          "const": true
+        },
+        "base_type": {
+          "description": "base_type is the engine's bare type name, such as numeric for numeric(4,2). For a domain, enum or alias with its own schema, it is the unqualified name. SQLite and rqlite report an empty string when the catalog supplies no type.",
+          "examples": [
+            "integer",
+            "character varying",
+            "numeric"
+          ],
+          "type": "string"
+        },
+        "collation": {
+          "description": "collation is the column's collation name, such as utf8mb4_0900_ai_ci, where the driver reports one. The SQLite and rqlite drivers don't, even for a column declared with COLLATE.",
+          "type": "string",
+          "minLength": 1
+        },
+        "column_type": {
+          "description": "column_type is the full native type expression, including parameters and modifiers, as reported by the database. Postgres and SQL Server qualify user-defined type names with their schema. SQLite and rqlite report an empty string when the catalog supplies no type.",
+          "examples": [
+            "integer",
+            "character varying(45)",
+            "numeric(4,2)"
+          ],
+          "type": "string"
+        },
+        "comment": {
+          "description": "comment is the column's comment, where the driver reports one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "default_value": {
+          "description": "default_value is the column's default as a SQL expression, such as 4.99, 'G' or CURRENT_TIMESTAMP. It is omitted when the database reports no default. Databricks omits it even for columns with a declared default.",
+          "examples": [
+            "4.99",
+            "now()",
+            "nextval('public.actor_actor_id_seq'::regclass)"
+          ],
+          "type": "string",
+          "minLength": 1
+        },
+        "generated": {
+          "description": "generated is true for a generated (computed) column, whose value the engine computes from an expression. GeneratedExpr holds that expression where the driver reports it, including ClickHouse MATERIALIZED and ALIAS columns.",
+          "type": "boolean",
+          "const": true
+        },
+        "generated_expr": {
+          "description": "generated_expr is the expression of a generated column, as SQL text, where the driver reports it. It can be empty even when Generated is true.",
+          "type": "string",
+          "minLength": 1
+        },
+        "identity": {
+          "description": "identity is true for an identity column: Postgres GENERATED ... AS IDENTITY, SQL Server IDENTITY, or Oracle GENERATED ... AS IDENTITY.",
+          "type": "boolean",
+          "const": true
+        },
+        "kind": {
+          "description": "kind is sq's engine-independent kind of the column's data, such as int, text or datetime, derived from the column's type.",
+          "type": "string",
+          "enum": [
+            "unknown",
+            "null",
+            "text",
+            "int",
+            "float",
+            "decimal",
+            "bool",
+            "bytes",
+            "datetime",
+            "date",
+            "time",
+            "uuid"
+          ]
+        },
+        "name": {
+          "description": "name is the column's name, unquoted.",
+          "type": "string"
+        },
+        "nullable": {
+          "description": "nullable is true if the column accepts NULL.",
+          "type": "boolean"
+        },
+        "position": {
+          "description": "position is the column's ordinal position in its table. It counts from 1 on every driver, including document sources such as CSV or XLSX.",
+          "examples": [
+            1,
+            2
+          ],
+          "type": "integer",
+          "minimum": 1
+        },
+        "primary_key": {
+          "description": "primary_key is true if the column is part of the table's primary key. Each column of a composite key has it set. The ClickHouse driver always reports false: a ClickHouse primary key doesn't enforce uniqueness.",
+          "type": "boolean"
+        },
+        "type_params": {
+          "description": "type_params holds the parameters and modifiers the driver reports as separate fields. It is omitted when none are available. A numeric value of zero is preserved.",
+          "$ref": "#/$defs/TypeParams"
+        },
+        "type_schema": {
+          "description": "type_schema is the unquoted schema name of a Postgres user-defined type or a SQL Server alias type. It is omitted for built-in types.",
+          "type": "string",
+          "minLength": 1
+        },
+        "underlying_type": {
+          "description": "underlying_type describes the built-in type behind a Postgres domain or SQL Server alias, including its parameters when available. A chain of domains resolves to the final built-in type. The field is omitted if there is no underlying built-in type.",
+          "$ref": "#/$defs/TypeInfo"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ForeignKey": {
+      "description": "A foreign key constraint that may reference the same table or another table.",
+      "examples": [
+        {
+          "name": "fk_film_language",
+          "table": "film",
+          "columns": [
+            "language_id"
+          ],
+          "ref_table": "language",
+          "ref_columns": [
+            "language_id"
+          ]
+        }
+      ],
+      "type": "object",
+      "required": [
+        "columns",
+        "ref_columns",
+        "ref_table",
+        "table"
+      ],
+      "properties": {
+        "columns": {
+          "description": "columns lists the column names in the table declaring the foreign key, in key order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "name is the constraint name, such as \"fk_film_language\". Omitted when the source does not report a name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "on_delete": {
+          "description": "on_delete is the referential action on DELETE, such as \"CASCADE\" or \"SET NULL\". Omitted when the source does not report it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "on_update": {
+          "description": "on_update is the referential action on UPDATE. Omitted when the source does not report it.",
+          "type": "string",
+          "minLength": 1
+        },
+        "ref_catalog": {
+          "description": "ref_catalog is the catalog of the referenced table. Omitted when the source does not report a catalog qualifier.",
+          "type": "string",
+          "minLength": 1
+        },
+        "ref_columns": {
+          "description": "ref_columns lists the target column names in key order. Each entry pairs with the entry at the same position in columns.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "ref_schema": {
+          "description": "ref_schema is the schema of the referenced table. Omitted when the source does not report a schema qualifier.",
+          "type": "string",
+          "minLength": 1
+        },
+        "ref_table": {
+          "description": "ref_table is the name of the referenced table.",
+          "type": "string"
+        },
+        "table": {
+          "description": "table is the unqualified name of the table declaring the constraint.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ForeignKeyGroup": {
+      "description": "The outgoing and incoming foreign keys of a table.",
+      "examples": [
+        {
+          "outgoing": [
+            {
+              "name": "fk_film_language",
+              "table": "film",
+              "columns": [
+                "language_id"
+              ],
+              "ref_table": "language",
+              "ref_columns": [
+                "language_id"
+              ]
+            }
+          ]
+        }
+      ],
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "incoming": {
+          "description": "incoming lists constraints that reference this table, including any self-referencing foreign keys.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ForeignKey"
+          }
+        },
+        "outgoing": {
+          "description": "outgoing lists foreign keys declared on this table, including any self-referencing foreign keys.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/ForeignKey"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Index": {
+      "description": "An index on a table.",
+      "examples": [
+        {
+          "name": "idx_actor_names",
+          "table": "actor",
+          "columns": [
+            "last_name",
+            "first_name"
+          ],
+          "unique": false,
+          "type": "BTREE"
+        }
+      ],
+      "type": "object",
+      "required": [
+        "columns",
+        "name",
+        "table",
+        "unique"
+      ],
+      "properties": {
+        "columns": {
+          "description": "columns lists index keys in order. An empty string marks the position of an expression key. Indexes containing only expressions are omitted. Included columns that are not keys do not appear here.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "name is the index name as reported by the source.",
+          "type": "string"
+        },
+        "primary": {
+          "description": "primary reports whether the index backs this table's primary key.",
+          "type": "boolean",
+          "const": true
+        },
+        "table": {
+          "description": "table is the bare name of the owning table.",
+          "type": "string"
+        },
+        "type": {
+          "description": "type is the driver-specific access method, such as \"BTREE\", \"HASH\", \"GIN\" or \"NONCLUSTERED\". Omitted when unavailable.",
+          "type": "string",
+          "minLength": 1
+        },
+        "unique": {
+          "description": "unique reports whether the index enforces uniqueness of its keys.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "KeyPart": {
+      "description": "A partition column or expression.",
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "column"
+          ]
+        },
+        {
+          "required": [
+            "expr"
+          ]
+        }
+      ],
+      "properties": {
+        "column": {
+          "description": "column is the column name, when the key position is a plain column.",
+          "type": "string",
+          "minLength": 1
+        },
+        "expr": {
+          "description": "expr is the expression text, as the database reports it, when the key position is an expression, such as toYYYYMM(ts). It's not comparable across databases.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "Layout": {
+      "description": "A table's sort order and partitioning.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "partitioning": {
+          "description": "partitioning is how the table is split into partitions. It's nil when the table isn't partitioned.",
+          "$ref": "#/$defs/Partitioning"
+        },
+        "sort_order": {
+          "description": "sort_order is the order the database keeps the table's rows in, such as a ClickHouse sorting key, in key order. It's empty when the database keeps the rows in no particular order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/SortKeyPart"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "Partitioning": {
+      "description": "A partitioning method and its keys.",
+      "type": "object",
+      "required": [
+        "keys",
+        "method"
+      ],
+      "properties": {
+        "count": {
+          "description": "count is the number of partitions, where the database fixes it, as it does for hash partitioning. It's zero otherwise.",
+          "type": "integer"
+        },
+        "keys": {
+          "description": "keys are the partition key positions, in key order.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/KeyPart"
+          }
+        },
+        "method": {
+          "description": "method is how rows are assigned to partitions. Its value is \"range\", \"list\", \"hash\", \"key\" or \"value\".",
+          "type": "string",
+          "enum": [
+            "range",
+            "list",
+            "hash",
+            "key",
+            "value"
+          ]
+        },
+        "subpartitioning": {
+          "description": "subpartitioning is how each partition is split again, for composite partitioning. It's nil when partitions aren't split.",
+          "$ref": "#/$defs/Partitioning"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SortKeyPart": {
+      "description": "A sort column or expression and its direction.",
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "column"
+          ]
+        },
+        {
+          "required": [
+            "expr"
+          ]
+        }
+      ],
+      "required": [
+        "direction"
+      ],
+      "properties": {
+        "column": {
+          "description": "column is the column name, when the key position is a plain column.",
+          "type": "string",
+          "minLength": 1
+        },
+        "direction": {
+          "description": "direction is \"asc\" or \"desc\". It's always set.",
+          "type": "string",
+          "enum": [
+            "asc",
+            "desc"
+          ]
+        },
+        "expr": {
+          "description": "expr is the expression text, as the database reports it, when the key position is an expression, such as toYYYYMM(ts). It's not comparable across databases.",
+          "type": "string",
+          "minLength": 1
+        },
+        "nulls": {
+          "description": "nulls is where nulls sort, \"first\" or \"last\", when the database reports it. It is omitted otherwise.",
+          "type": "string",
+          "enum": [
+            "first",
+            "last"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Table": {
+      "description": "A table or view in a data source.",
+      "type": "object",
+      "required": [
+        "columns",
+        "name",
+        "row_count"
+      ],
+      "properties": {
+        "check_constraints": {
+          "description": "check_constraints are the CHECK constraint declarations on this table.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/CheckConstraint"
+          }
+        },
+        "columns": {
+          "description": "columns lists the columns in order. A zero-column table yields an empty array.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Column"
+          }
+        },
+        "comment": {
+          "description": "comment is the table comment. Omitted when empty.",
+          "type": "string",
+          "minLength": 1
+        },
+        "fk": {
+          "description": "fk groups outgoing and incoming foreign keys. A self-referencing key appears in both directions. Omitted when no relationships are reported.",
+          "$ref": "#/$defs/ForeignKeyGroup"
+        },
+        "indexes": {
+          "description": "indexes lists the physical indexes on this table. The driver determines whether to include indexes created implicitly for constraints.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Index"
+          }
+        },
+        "layout": {
+          "description": "layout is how the database arranges the table's rows: their sort order, and the table's partitioning. Nil when the table has neither, or the driver doesn't report them.",
+          "$ref": "#/$defs/Layout"
+        },
+        "name": {
+          "description": "name is the table name, such as \"actor\".",
+          "type": "string"
+        },
+        "name_fq": {
+          "description": "name_fq is the fully qualified name, such as \"sakila.public.actor\".",
+          "examples": [
+            "sakila.public.actor"
+          ],
+          "type": "string",
+          "minLength": 1
+        },
+        "row_count": {
+          "description": "row_count is the number of rows in the table. A value of -1 means the count is unknown: the driver didn't count the rows, for example because counting them would be too costly, or the count failed. The text table output shows an unknown count as an empty cell, the Markdown and HTML summaries omit it, and JSON and YAML output -1.",
+          "type": "integer",
+          "minimum": -1
+        },
+        "size": {
+          "description": "size is the physical size of the table in bytes. Omitted if unavailable.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "table_type": {
+          "description": "table_type identifies a table, view, virtual table or materialized view using a driver-independent name.",
+          "type": "string",
+          "enum": [
+            "table",
+            "view",
+            "materialized_view",
+            "virtual"
+          ]
+        },
+        "table_type_db": {
+          "description": "table_type_db is the database-specific table type, such as \"BASE TABLE\" or \"VIEW\".",
+          "examples": [
+            "BASE TABLE",
+            "VIEW"
+          ],
+          "type": "string",
+          "minLength": 1
+        },
+        "triggers": {
+          "description": "triggers lists the triggers attached to this table or view.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/Trigger"
+          }
+        },
+        "unique_constraints": {
+          "description": "unique_constraints lists declared UNIQUE constraints. Each constraint lists its columns in declaration order. Primary keys are reported separately.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/UniqueConstraint"
+          }
+        },
+        "view_definition": {
+          "description": "view_definition is the original or reconstructed view definition in the database dialect. Omitted for tables or when unavailable.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "TimeZone": {
+      "description": "A declared time zone clause or name.",
+      "type": "object",
+      "oneOf": [
+        {
+          "required": [
+            "clause"
+          ]
+        },
+        {
+          "required": [
+            "name"
+          ]
+        }
+      ],
+      "properties": {
+        "clause": {
+          "description": "clause is \"with_time_zone\" or \"with_local_time_zone\".",
+          "type": "string",
+          "enum": [
+            "with_time_zone",
+            "with_local_time_zone"
+          ]
+        },
+        "name": {
+          "description": "name is the case-preserved zone name in a ClickHouse DateTime or DateTime64 argument, without the SQL quotes.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "Trigger": {
+      "description": "A trigger associated with a table or view.",
+      "type": "object",
+      "required": [
+        "name",
+        "table"
+      ],
+      "properties": {
+        "definition": {
+          "description": "definition is the original or reconstructed trigger definition in the database dialect.",
+          "type": "string",
+          "minLength": 1
+        },
+        "enabled": {
+          "description": "enabled reports whether the trigger is enabled. Omitted when unknown or when the engine does not support disabling triggers.",
+          "type": "boolean"
+        },
+        "events": {
+          "description": "events lists the operations that fire the trigger, such as INSERT, UPDATE or DELETE.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "name is the trigger name.",
+          "type": "string"
+        },
+        "table": {
+          "description": "table is the name of the table or view that owns the trigger.",
+          "type": "string"
+        },
+        "timing": {
+          "description": "timing indicates when the trigger fires (BEFORE, AFTER or INSTEAD OF). Omitted when unknown.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "TypeInfo": {
+      "description": "The built-in type underlying a user-defined type.",
+      "type": "object",
+      "required": [
+        "base_type",
+        "column_type"
+      ],
+      "properties": {
+        "base_type": {
+          "description": "base_type is the engine's bare type name, with no parameters or modifiers.",
+          "type": "string"
+        },
+        "column_type": {
+          "description": "column_type is the type as a native type expression the engine accepts in CREATE TABLE.",
+          "type": "string"
+        },
+        "type_params": {
+          "description": "type_params holds the type's parameters and modifiers; nil or empty when there are none, and omitted from output then.",
+          "$ref": "#/$defs/TypeParams"
+        }
+      },
+      "additionalProperties": false
+    },
+    "TypeParams": {
+      "description": "Parameters and modifiers of a database type.",
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "binary_precision": {
+          "description": "binary_precision is the precision in binary bits, for Oracle FLOAT only, as in FLOAT(126).",
+          "type": "integer"
+        },
+        "datetime_precision": {
+          "description": "datetime_precision is the number of fractional-second digits of a time type, as in timestamp(3), datetime2(7) or DateTime64(3).",
+          "type": "integer"
+        },
+        "display_width": {
+          "description": "display_width is the MySQL integer display width, as in tinyint(1). It doesn't affect storage.",
+          "type": "integer"
+        },
+        "length": {
+          "description": "length is the maximum length of a character, binary or bit-string type, in the type's unit, as in varchar(16), VARCHAR2(45) or bit(64).",
+          "type": "integer"
+        },
+        "length_max": {
+          "description": "length_max is true when the length is declared with the engine's maximum keyword, as in varchar(max) or varbinary(max).",
+          "type": "boolean",
+          "const": true
+        },
+        "length_unit": {
+          "description": "length_unit is the length unit written in the type. For Oracle it is \"char\", set only for character semantics, as in VARCHAR2(45 CHAR).",
+          "type": "string",
+          "minLength": 1
+        },
+        "low_cardinality": {
+          "description": "low_cardinality is the ClickHouse LowCardinality(...) wrapper, as in LowCardinality(String).",
+          "type": "boolean",
+          "const": true
+        },
+        "precision": {
+          "description": "precision is the numeric precision (total digits), as in decimal(5,2).",
+          "type": "integer"
+        },
+        "precision_max": {
+          "description": "precision_max is true when the precision is declared with the engine's maximum keyword, as in NUMBER(*,0).",
+          "type": "boolean",
+          "const": true
+        },
+        "scale": {
+          "description": "scale is the numeric scale (digits after the decimal point), as in decimal(5,2). It may be negative, as in NUMBER(5,-2).",
+          "type": "integer"
+        },
+        "time_zone": {
+          "description": "time_zone describes a clause or named argument in the declared type.",
+          "$ref": "#/$defs/TimeZone"
+        },
+        "unsigned": {
+          "description": "unsigned is the MySQL UNSIGNED modifier, as in tinyint unsigned.",
+          "type": "boolean",
+          "const": true
+        },
+        "zerofill": {
+          "description": "zerofill is the MySQL ZEROFILL modifier, as in int(5) unsigned zerofill.",
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "UniqueConstraint": {
+      "description": "A UNIQUE constraint on a table. Primary keys are reported separately.",
+      "type": "object",
+      "required": [
+        "columns",
+        "table"
+      ],
+      "properties": {
+        "columns": {
+          "description": "columns are the column names that participate in the constraint, in declaration order.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "description": "name is the constraint name, such as \"address_postal_code_key\". Omitted when the source does not report a name.",
+          "type": "string",
+          "minLength": 1
+        },
+        "table": {
+          "description": "table is the bare name of the owning table.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

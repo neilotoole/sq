@@ -2,7 +2,7 @@
 
 What runs on a PR that touches `site/`, and how to read the results.
 
-## Site CI (merge-blocking)
+## Site CI (must pass, though not a required check)
 
 Workflow: [`.github/workflows/site-ci.yml`](../../../../.github/workflows/site-ci.yml),
 one `build` job. Locally, from `site/`:
@@ -20,10 +20,13 @@ that is what the deploy preview (Layer A) is for.
 
 ### Stable vs full link crawl
 
-| Step                | Command                    | Blocks merge? |
-| ------------------- | -------------------------- | ------------- |
-| Internal links      | `make site-test` (test:ci) | **Yes**       |
-| External link crawl | `bun run lint:links`       | **No**        |
+Site CI is advisory to GitHub: only `ci-ok` is a required check, so GitHub allows
+the merge with Site CI red. Don't merge a site bump unless the internal links pass.
+
+| Step                | Command                    | Must pass before merge? |
+| ------------------- | -------------------------- | ----------------------- |
+| Internal links      | `make site-test` (test:ci) | **Yes**                 |
+| External link crawl | `bun run lint:links`       | **No**                  |
 
 External crawl failures are usually third-party sites erroring or timing out
 in lychee. If **only** the external crawl failed, confirm `make site-test`

@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/neilotoole/sq/cli/cobraz"
-	"github.com/neilotoole/sq/cli/run"
 )
 
 // guardCompletionDiagnostics runs after Cobra installs its hidden completion
@@ -32,17 +31,49 @@ func guardCompletionDiagnostics(cmd *cobra.Command, args []string) {
 		target = cmd
 		diagnostic = "could not find the command"
 	case !target.DisableFlagParsing && needsCompletionFlagProbe(finishedArgs, word):
-		diagnostic = checkCompletionFlags(target, finishedArgs, word)
+		probe := newCompletionProbe(target)
+		parsed, unknown := completionFlagArgs(probe.FlagSet, finishedArgs, word)
+		diagnostic = checkCompletionFlags(probe.FlagSet, parsed, unknown)
+		if diagnostic == "" && probe.hasHostFlag {
+			run := cmd.Run
+			cmd.Run = func(c *cobra.Command, _ []string) {
+				// Only the live parser knows the host's layouts and custom
+				// setters. Catch errors here before Cobra can print the args.
+				if err := target.ParseFlags(parsed); err != nil {
+					reportCompletionError(target, completionFlagError(err))
+					return
+				}
+				run(c, completionArgsAfterParse(target, finishedArgs[len(parsed):], word))
+			}
+		}
 	}
-	if diagnostic == "" {
-		return
+	if diagnostic != "" {
+		cmd.Run = func(_ *cobra.Command, _ []string) {
+			reportCompletionError(target, diagnostic)
+		}
 	}
+}
 
-	cmd.Run = func(_ *cobra.Command, _ []string) {
-		cobra.CompErrorln("shell completion: " + diagnostic)
-		_, _ = fmt.Fprintf(target.OutOrStdout(), ":%d\n", cobra.ShellCompDirectiveDefault)
-		target.PrintErrln("Completion ended with directive: " + cobraz.ShellCompDirectiveDefaultText)
+func reportCompletionError(target *cobra.Command, diagnostic string) {
+	cobra.CompErrorln("shell completion: " + diagnostic)
+	_, _ = fmt.Fprintf(target.OutOrStdout(), ":%d\n", cobra.ShellCompDirectiveDefault)
+	target.PrintErrln("Completion ended with directive: " + cobraz.ShellCompDirectiveDefaultText)
+}
+
+// completionArgsAfterParse passes Cobra the remaining operands and the flag
+// being completed. Finished flags are already set, so don't run their setters
+// again. Keep -- in place so operands after it stay literal.
+func completionArgsAfterParse(target *cobra.Command, pending []string, word string) []string {
+	args := commandWords(target)
+	operands := target.Flags().Args()
+	if dash := target.Flags().ArgsLenAtDash(); dash >= 0 {
+		args = append(args, operands[:dash]...)
+		args = append(args, "--")
+		operands = operands[dash:]
 	}
+	args = append(args, operands...)
+	args = append(args, pending...)
+	return append(args, word)
 }
 
 // needsCompletionFlagProbe reports whether finished flags or an attached flag
@@ -55,40 +86,80 @@ func needsCompletionFlagProbe(finishedArgs []string, word string) bool {
 		})
 }
 
-// checkCompletionFlags parses on a fresh command tree because parsing mutates
-// flag values and Changed state. The live tree goes through Cobra's own
-// parsing and completion with its original state.
-func checkCompletionFlags(target *cobra.Command, args []string, word string) string {
-	probeRoot := newCommandTree(&run.Run{Out: io.Discard, ErrOut: io.Discard})
-	probe, _, err := probeRoot.Find(commandWords(target))
-	if err != nil || probe.Name() != target.Name() {
-		return "could not find the command"
-	}
-	probe.InitDefaultHelpFlag()
-	probe.InitDefaultVersionFlag()
-
-	args, unknownFlag := completionFlagArgs(probe.Flags(), args, word)
+// checkCompletionFlags validates the request without changing the values or
+// Changed state that Cobra's completion handler will see.
+func checkCompletionFlags(probe *pflag.FlagSet, args []string, unknownFlag bool) string {
 	// Cobra tests whether flags are still accepted by comparing the positional
 	// arg counts with and without a trailing --. An unknown flag at the
 	// cursor is ordinary text once flag parsing has stopped.
-	_ = probe.ParseFlags(append(slices.Clone(args), "--"))
-	argCountWithDash := probe.Flags().NArg()
-	if err := probe.ParseFlags(args); err != nil {
-		if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
-			return "invalid value for --" + invalid.GetFlag().Name
-		}
-		if missing, ok := errors.AsType[*pflag.ValueRequiredError](err); ok {
-			return "missing value for --" + missing.GetFlag().Name
-		}
-		if _, ok := errors.AsType[*pflag.NotExistError](err); ok {
-			return "unknown flag"
-		}
-		return "could not parse flags"
+	_ = probe.Parse(append(slices.Clone(args), "--"))
+	argCountWithDash := probe.NArg()
+	if err := probe.Parse(args); err != nil {
+		return completionFlagError(err)
 	}
-	if unknownFlag && argCountWithDash <= probe.Flags().NArg() {
+	if unknownFlag && argCountWithDash <= probe.NArg() {
 		return "unknown flag"
 	}
 	return ""
+}
+
+func completionFlagError(err error) string {
+	if invalid, ok := errors.AsType[*pflag.InvalidValueError](err); ok {
+		return "invalid value for --" + invalid.GetFlag().Name
+	}
+	if missing, ok := errors.AsType[*pflag.ValueRequiredError](err); ok {
+		return "missing value for --" + missing.GetFlag().Name
+	}
+	if _, ok := errors.AsType[*pflag.NotExistError](err); ok {
+		return "unknown flag"
+	}
+	return "could not parse flags"
+}
+
+type completionProbe struct {
+	*pflag.FlagSet
+	hasHostFlag bool
+}
+
+// newCompletionProbe creates independent pflag values for the target's flags.
+// A shallow copy would share values, and rebuilding the command tree would
+// register another set of callbacks in Cobra's global map (#1928).
+func newCompletionProbe(target *cobra.Command) *completionProbe {
+	// Match Cobra's completion handler. This also merges inherited flags.
+	target.InitDefaultHelpFlag()
+	target.InitDefaultVersionFlag()
+
+	probe := &completionProbe{FlagSet: pflag.NewFlagSet(target.Name(), pflag.ContinueOnError)}
+	probe.SetOutput(io.Discard)
+	probe.ParseErrorsAllowlist = pflag.ParseErrorsAllowlist(target.FParseErrWhitelist)
+	target.Flags().VisitAll(func(f *pflag.Flag) {
+		// Cobra inherits pflag.CommandLine. A host flag can report the
+		// same type as an sq flag but accept different values. Record
+		// its presence without invoking the application's setter.
+		if pflag.CommandLine.Lookup(f.Name) == f {
+			probe.FuncP(f.Name, f.Shorthand, "", func(string) error {
+				probe.hasHostFlag = true
+				return nil
+			})
+		} else {
+			switch f.Value.Type() {
+			case "bool":
+				probe.BoolP(f.Name, f.Shorthand, false, "")
+			case "duration":
+				probe.DurationP(f.Name, f.Shorthand, 0, "")
+			case "int":
+				probe.IntP(f.Name, f.Shorthand, 0, "")
+			case "string":
+				probe.StringP(f.Name, f.Shorthand, "", "")
+			case "stringArray":
+				probe.StringArrayP(f.Name, f.Shorthand, nil, "")
+			default:
+				return
+			}
+		}
+		probe.Lookup(f.Name).NoOptDefVal = f.NoOptDefVal
+	})
+	return probe
 }
 
 // completionFlagArgs mirrors Cobra's checkIfFlagCompletion. A flag that

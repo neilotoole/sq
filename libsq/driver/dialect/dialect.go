@@ -10,8 +10,10 @@ import (
 	udrivers "github.com/xo/usql/drivers"
 	ustmt "github.com/xo/usql/stmt"
 
+	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
@@ -57,6 +59,11 @@ type Dialect struct {
 	// keywords that return rows).
 	ExecModeFor func(sql string) (ExecMode, error)
 
+	// ClassifyFunc identifies proprietary calls before query planning.
+	// The name is lower-case without the leading underscore. The argument
+	// count distinguishes overloads such as SQLite's max(x) and max(x,y).
+	ClassifyFunc func(name string, argc int) ast.FuncClass
+
 	// Ops is a map of SLQ operator (e.g. "==" or "!=") to its SQL rendering.
 	// The default implementation is DefaultOps, which handles standard SQL
 	// operators. Drivers can override specific operators if a dialect has
@@ -71,13 +78,26 @@ type Dialect struct {
 	// example, MySQL doesn't support jointype.FullOuter.
 	Joins []jointype.Type
 
+	// TextKinds lists kinds in addition to kind.Text that store empty
+	// strings as text during inserts and ingest column changes.
+	TextKinds []kind.Kind
+
 	// StableRead describes how to read all of a table's rows in an order that
 	// repeats from one read to the next. The zero value means that the table
 	// is read as is, with a plain read. See [StableRead].
 	StableRead StableRead
 
+	// IngestDecimal is the exact range of the Decimal type created for
+	// document ingest. Leave it zero to require a float64 round trip.
+	IngestDecimal kind.DecimalRange `json:"-"`
+
 	// MaxBatchValues is the maximum number of values in a batch insert.
 	MaxBatchValues int
+
+	// CanWidenIngest is true when the driver can change column kinds
+	// without rounding or reformatting earlier values. Other drivers
+	// need the final kinds before creating the scratch table.
+	CanWidenIngest bool `json:"-"`
 
 	// SingleWriter indicates that a database of this dialect permits only one
 	// write transaction at a time, so writers must be serialized. It governs
@@ -97,6 +117,14 @@ type Dialect struct {
 	// and schema (sakila.public.actor), whereas MySQL only supports schema
 	// (sakila.actor).
 	Catalog bool
+
+	// CatalogConnect indicates that the driver connects to the source's
+	// catalog override, when one is set: the connection's current catalog
+	// is then the override, and an unqualified table name resolves in the
+	// override's default schema. For example, the Postgres and SQL Server
+	// drivers open the connection to that database, whereas DuckDB stays in
+	// the source's own database. It applies only when Catalog is true.
+	CatalogConnect bool
 
 	// IsRowsAffectedUnsupported indicates that this dialect does not reliably
 	// report rows affected for DML operations via sql.Result.RowsAffected().

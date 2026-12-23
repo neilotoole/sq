@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -33,6 +34,18 @@ func assertSinkCellString(rowi, coli int, want string) SinkTestFunc {
 //
 //nolint:exhaustive,lll
 func TestQuery_subquery(t *testing.T) {
+	t.Parallel()
+	// Oracle added SELECT aliases in GROUP BY and HAVING in 23ai.
+	// Earlier releases must return the diagnostic for #1913.
+	groupAliasMinVersion := map[drivertype.Type]string{drivertype.Oracle: "v23.0.0"}
+	aliasError := func(clause, identifier string) func(*testing.T, *driver.FeatureUnavailableError) {
+		return func(t *testing.T, fe *driver.FeatureUnavailableError) {
+			t.Helper()
+			require.Equal(t, "SELECT aliases in "+clause, fe.Feature)
+			require.ErrorContains(t, fe.Err, `ORA-00904: "`+identifier+`"`)
+		}
+	}
+
 	testCases := []queryTestCase{
 		{
 			name:    "unique-count",
@@ -266,6 +279,63 @@ func TestQuery_subquery(t *testing.T) {
 			},
 			wantRecCount: 3,
 			sinkFns:      []SinkTestFunc{assertSinkCellValue(0, 0, int64(1)), assertSinkCellValue(0, 1, int64(32))},
+		},
+		{
+			// The aggregate reads the three selected rows (#1614).
+			name:         "range-proprietary-aggregate",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)`,
+			wantSQL:      `SELECT group_concat("first_name") AS "group_concat(.first_name)" FROM (SELECT * FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 0) "actor"`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "PENELOPE,NICK,ED")},
+		},
+		{
+			// A scalar wrapper must not hide an aggregate. Check the length
+			// because the aggregate's input order can vary across engines.
+			name:         "range-proprietary-aggregate-nested",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _length(_GROUP_CONCAT(.first_name)):n`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite, drivertype.MySQL, drivertype.DuckDB},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "16")},
+		},
+		{
+			// Without OVER these calls are aggregates on both engines.
+			name:         "range-proprietary-first-last",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:2] | _first_value(.actor_id):a, _last_value(.actor_id):b`,
+			onlyFor:      []drivertype.Type{drivertype.ClickHouse, drivertype.Databricks},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(0, 1, "2")},
+		},
+		{
+			name:         "range-proprietary-aggregate-offset",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:3] | _length(_string_agg(.first_name, ",")):n`,
+			onlyFor:      []drivertype.Type{drivertype.Pg, drivertype.DuckDB},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "7")},
+		},
+		{
+			// A scalar projection after the range can stay in the same SELECT.
+			name:         "range-proprietary-scalars",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[1:3] | _lower(.first_name):s, _strftime("%Y", .last_update):y`,
+			wantSQL:      `SELECT lower("first_name") AS "s", strftime('%Y', "last_update") AS "y" FROM "actor" ORDER BY "actor_id" LIMIT 2 OFFSET 1`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 2,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "nick"), assertSinkCellString(1, 0, "ed")},
+		},
+		{
+			name:         "range-proprietary-max-scalar",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _max(.actor_id, 2):v`,
+			wantSQL:      `SELECT max("actor_id", 2) AS "v" FROM "actor" ORDER BY "actor_id" LIMIT 3 OFFSET 0`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 3,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "2"), assertSinkCellString(2, 0, "3")},
+		},
+		{
+			name:         "range-proprietary-max-aggregate",
+			in:           `@sakila | .actor | order_by(.actor_id) | .[0:3] | _max(.actor_id):v`,
+			onlyFor:      []drivertype.Type{drivertype.SQLite, drivertype.Rqlite},
+			wantRecCount: 1,
+			sinkFns:      []SinkTestFunc{assertSinkCellString(0, 0, "3")},
 		},
 		{
 			// A proprietary function is a scalar here: no subquery, and the
@@ -1384,8 +1454,13 @@ func TestQuery_subquery(t *testing.T) {
 			// selects actor_id, so the query can sort on the table's
 			// actor_id. SQL Server can't group by an alias, and ClickHouse
 			// resolves the projection's own actor_id to the alias: see #1635.
-			name: "order-by-before-shadowing-alias-group-by-alias-range",
-			in:   `@sakila | .actor | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | group_by(.id) | .[0:3]`,
+			name:                   "order-by-before-shadowing-alias-group-by-alias-range",
+			in:                     `@sakila | .actor | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | group_by(.id) | .[0:3]`,
+			minDBVersion:           groupAliasMinVersion,
+			wantErrBelowMinVersion: aliasError("GROUP BY", "ID"),
+			override: driverMap{
+				drivertype.Oracle: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM "ACTOR" GROUP BY "ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
 				drivertype.MySQL, drivertype.Oracle,
@@ -1778,8 +1853,13 @@ func TestQuery_subquery(t *testing.T) {
 		{
 			// As above, after a unique that selects every column. SQL Server
 			// can't group by an alias.
-			name: "unique-all-group-by-alias-order-by-key-shadowing-alias-range",
-			in:   `@sakila | .actor | unique | group_by(.id) | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | .[0:3]`,
+			name:                   "unique-all-group-by-alias-order-by-key-shadowing-alias-range",
+			in:                     `@sakila | .actor | unique | group_by(.id) | order_by(.actor_id) | .actor_id:id, 1000-.actor_id:actor_id, count:n | .[0:3]`,
+			minDBVersion:           groupAliasMinVersion,
+			wantErrBelowMinVersion: aliasError("GROUP BY", "ID"),
+			override: driverMap{
+				drivertype.Oracle: `SELECT "ACTOR_ID" AS "ID", 1000-"ACTOR_ID" AS "ACTOR_ID", count(*) AS "N" FROM (SELECT DISTINCT * FROM "ACTOR") "ACTOR" GROUP BY "ID" ORDER BY "ACTOR"."ACTOR_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY`,
+			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.Pg,
 				drivertype.MySQL, drivertype.Oracle,
@@ -2821,9 +2901,11 @@ func TestQuery_subquery(t *testing.T) {
 			// The projection doesn't aggregate: only the GROUP BY groups the
 			// rows, so it keeps the constant, by its alias, as it always has.
 			// SQL Server can't group by an alias.
-			name:    "unique-group-by-literal-alias-no-aggregate",
-			in:      `@sakila | .payment | .payment_id, .staff_id | unique | 1:g, .staff_id | group_by(.g, .staff_id) | order_by(.staff_id)`,
-			wantSQL: `SELECT 1 AS "g", "staff_id" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY "g", "payment"."staff_id" ORDER BY "staff_id"`,
+			name:                   "unique-group-by-literal-alias-no-aggregate",
+			in:                     `@sakila | .payment | .payment_id, .staff_id | unique | 1:g, .staff_id | group_by(.g, .staff_id) | order_by(.staff_id)`,
+			minDBVersion:           groupAliasMinVersion,
+			wantErrBelowMinVersion: aliasError("GROUP BY", "G"),
+			wantSQL:                `SELECT 1 AS "g", "staff_id" FROM (SELECT DISTINCT "payment_id", "staff_id" FROM "payment") "payment" GROUP BY "g", "payment"."staff_id" ORDER BY "staff_id"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT 1 AS `g`, `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY `g`, `payment`.`staff_id` ORDER BY `staff_id`",
 				drivertype.ClickHouse: "SELECT 1 AS `g`, `staff_id` FROM (SELECT DISTINCT `payment_id`, `staff_id` FROM `payment`) `payment` GROUP BY `g`, `payment`.`staff_id` ORDER BY `staff_id`",
@@ -4587,8 +4669,13 @@ func TestQuery_subquery(t *testing.T) {
 			// doesn't replace that one, whose having would lose its column:
 			// it reads the range's SELECT as a subquery. Postgres and SQL
 			// Server don't allow an alias in HAVING.
-			name: "aggregate-having-order-by-range-projection-of-key",
-			in:   `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
+			name:                   "aggregate-having-order-by-range-projection-of-key",
+			in:                     `@sakila | .payment | .customer_id, count:n | group_by(.customer_id) | having(.n > 40) | order_by(.customer_id) | .[0:3] | .customer_id`,
+			minDBVersion:           groupAliasMinVersion,
+			wantErrBelowMinVersion: aliasError("HAVING", "N"),
+			override: driverMap{
+				drivertype.Oracle: `SELECT "CUSTOMER_ID" FROM (SELECT "CUSTOMER_ID", count(*) AS "N" FROM "PAYMENT" GROUP BY "CUSTOMER_ID" HAVING "N" > 40 ORDER BY "CUSTOMER_ID" OFFSET 0 ROWS FETCH NEXT 3 ROWS ONLY) "PAYMENT" ORDER BY "PAYMENT"."CUSTOMER_ID"`,
+			},
 			onlyFor: []drivertype.Type{
 				drivertype.SQLite, drivertype.Rqlite, drivertype.DuckDB, drivertype.MySQL,
 				drivertype.ClickHouse, drivertype.Oracle,

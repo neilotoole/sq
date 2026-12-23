@@ -4,7 +4,7 @@ description: Guide to sq's query language
 lead: ""
 draft: false
 images: []
-weight: 1035
+weight: 1210
 toc: true
 tocEndLevel: 4
 url: /docs/query
@@ -62,6 +62,28 @@ To see the SQL that `sq` generates for a query, without executing it, add the
 [`--render-sql`](/docs/cmd/sq#render-sql) flag.
 {{< /alert >}}
 
+### Multiline queries and comments
+
+SLQ supports comments in both single-line and multiline queries. Use `#` to add a comment
+at the end of a line or on a line of its own.
+
+```shell
+sq '@sakila_pg.actor | .[0:2]  # First two actors'
+```
+
+For longer queries, you can split the query across multiple lines and annotate individual segments.
+
+```shell
+sq '@sakila_pg                  # Select the data source
+    | .actor                    # Select the table
+    | where(.actor_id < 10)     # Keep actors with IDs below 10
+    | .first_name, .last_name   # Select the columns to display
+    | .[0:3]                    # Return the first three rows'
+```
+
+Leave a space or tab before an inline comment. A `#` inside a string literal or quoted identifier
+is treated as ordinary text.
+
 ## Shorthand
 
 For a single-table query, you can concatenate the handle and table name.
@@ -114,9 +136,13 @@ $ sq --src @sakila_pg --src.schema inventory.public '.products'
 ## Stdin
 
 Data piped into `sq` becomes a source with the handle `@stdin`. You don't need to
-[`sq add`](/docs/cmd/add) it, and it isn't saved to your config. A CSV, TSV, JSON, JSONA or JSONL
-document has a single table, `.data`. An Excel workbook has one table per sheet that has data, and a
-SQLite or DuckDB database file keeps its own tables.
+[`sq add`](/docs/cmd/add) it, and it isn't saved to your config. Its tables depend on the format:
+
+| Format                         | Tables                            |
+| ------------------------------ | --------------------------------- |
+| CSV, TSV, JSON, JSONA or JSONL | One table, `.data`                |
+| Excel workbook                 | One table per sheet that has data |
+| SQLite or DuckDB database file | The database's own tables         |
 
 ```shell
 $ cat actor.csv | sq '@stdin.data | .first_name, .last_name | .[0:3]'
@@ -141,9 +167,11 @@ Like a query without a handle, [`--src.schema`](/docs/source#source-override) ap
 source. So when a SQLite or DuckDB database is piped in, `--src.schema` applies to `@stdin`, unless
 you give `--src`, or the query reads another source instead.
 
-`sq` detects the format of the piped data. If it can't, or it detects the wrong format, specify
-the driver with `--ingest.driver`. For example, `sq` doesn't detect a CSV or TSV file with only
-one or two columns.
+`sq` detects the format of the piped data. If it can't, or it gets the format wrong, specify the
+driver with `--ingest.driver`. The driver must be one that reads files: a document driver such as
+`csv` or `json`, or `sqlite3` or `duckdb`.
+
+For example, `sq` doesn't detect a CSV or TSV file with only one or two columns:
 
 ```shell
 $ printf 'name,score\nalice,90\nbob,85\n' | sq --ingest.driver csv '.data'
@@ -152,10 +180,9 @@ alice  90
 bob    85
 ```
 
-For CSV and TSV, `sq` detects a header row when the types of the first row's values differ from the
-rows below it, such as the text `score` above a column of numbers. If the types match, as when every
-value is text (UUIDs count as text), `sq` reads the first row as data and names the columns `A`,
-`B`, and so on. Add `--ingest.header` to use the first row as the header:
+As with any CSV or TSV data, `sq` can [miss a header row](/docs/detect#header-row), for example when
+every column is text. It then names the columns `A`, `B`, and so on. Add `--ingest.header` to use
+the first row as the header:
 
 ```shell
 $ printf 'name,city\nalice,Paris\nbob,Oslo\n' | sq --ingest.driver csv --ingest.header '.data'
@@ -330,8 +357,11 @@ Use `having` to filter results after grouping. It must always be preceded
 by [`group_by`](#group_by).
 
 ```shell
-$ sq '.payment | .customer_id, sum(.amount) |
-group_by(.customer_id) | having(sum(.amount) > 180 && sum(.amount) < 195) | order_by(.customer_id)'
+$ sq '.payment
+    | .customer_id, sum(.amount)
+    | group_by(.customer_id)                            # Total by customer
+    | having(sum(.amount) > 180 && sum(.amount) < 195)  # Filter the totals
+    | order_by(.customer_id)'
 customer_id  sum(.amount)
 137          194.61
 178          194.61
@@ -344,6 +374,23 @@ That renders to something like:
 SELECT "customer_id", sum("amount") AS "sum(.amount)" FROM "payment"
 GROUP BY "customer_id" HAVING sum("amount") > 180 AND sum("amount") < 195
 ORDER BY "customer_id"
+```
+
+#### Oracle before 23ai
+
+On older Oracle versions, `group_by` and `having` can't refer to an alias defined in the
+same `SELECT`. For example, with `count:n`, use `_count(*)` in the filter.
+
+```shell
+$ sq '.payment | .customer_id, count:n | group_by(.customer_id) | having(_count(*) > 40)'
+```
+
+For a computed group key such as `.amount + .staff_id:k`, put the calculation in a
+subquery. The range `.[0:]` keeps all rows and makes `k` an input column for the
+outer query. This uses the query's one allowed row range.
+
+```shell
+$ sq '.payment | .amount + .staff_id:k | .[0:] | .k, count:n | group_by(.k)'
 ```
 
 ### `order_by`
@@ -503,8 +550,8 @@ PENELOPE
 NICK
 ```
 
-Some SLQ keywords, such as `count`, work as bare aliases. Others, such as `sum`,
-require double quotes. For example, use `.first_name:"sum"`.
+An SLQ keyword, such as `count`, `sum` or `where`, works as a bare alias, as in
+`sum(.amount):sum`.
 An [argument](#predefined-variables) reference such as `$x` can't be used as
 an alias, however.
 
@@ -828,7 +875,11 @@ $ sq '.actor
 joined with a table in `@sakila/pg12`:
 
 ```shell
-$ cat actor.csv | sq '@stdin.data | join(@sakila/pg12.film_actor, .actor_id) | order_by(.data.actor_id, .film_id) | .first_name, .last_name, .film_id | .[0:3]'
+$ cat actor.csv | sq '@stdin.data
+    | join(@sakila/pg12.film_actor, .actor_id)  # Match CSV actors to films
+    | order_by(.data.actor_id, .film_id)        # Sort by the CSV actor ID
+    | .first_name, .last_name, .film_id
+    | .[0:3]'
 first_name  last_name  film_id
 PENELOPE    GUINESS    1
 PENELOPE    GUINESS    23
@@ -978,6 +1029,12 @@ Where you put [`unique`](#unique) or a [row range](#row-range) matters.
 For example, `count` after `unique` counts the distinct rows, and `where` after a
 range filters just the rows in that range. Other segments can share a SQL `SELECT`
 and follow SQL clause order. See [limitations](#limitations).
+
+{{< alert icon="👉" >}}
+This changed in `v0.58.1`, so an existing query can return a different result. In earlier versions,
+`.actor | .first_name | unique | count` returned 200, the number of actors. It now returns 128,
+the number of distinct first names.
+{{< /alert >}}
 
 ```shell
 # Count the distinct first names.
@@ -1143,10 +1200,13 @@ PENELOPE    19
 ```
 
 In an `order_by`, a `group_by` or a `having`, a name without a table can also be an
-[alias](#column-aliases) of the join's columns. A name that could be more than one column
-is an error. So is a name in a `where` that follows the join's columns, if the rows before
-the join have a column of that name and the join's columns give the name to another
-column. Here, `customer_id` could be the payments' column or the customer's:
+[alias](#column-aliases) of the join's columns.
+
+A name that could be more than one column is an error. In a `where` that follows the join's columns,
+a name is also an error if the rows before the join have a column with that name, and the join's
+columns give the name to a different column.
+
+Here, `customer_id` could be the payments' column or the customer's:
 
 ```shell
 $ sq '.payment | .customer_id, .amount | unique | join(.customer:c, .customer_id) | .c.customer_id, max(.amount):m | group_by(.customer_id)'
@@ -1205,10 +1265,11 @@ HOFFMAN
 JOLIE
 ```
 
-Where the row range, or [`rownum`](#rownum), is in a later `SELECT` than the `order_by`,
-the sort columns must reach that `SELECT`. A projection followed by a filter can keep the
-order even when its result omits a sort column. If an intervening segment prevents a sort
-column from reaching the range, the query reports an error:
+Where the row range, or [`rownum`](#rownum), is in a later `SELECT` than the `order_by`, the sort
+columns must reach that `SELECT`. A projection followed by a filter can keep the order even when its
+result omits a sort column.
+
+If a segment in between stops a sort column from reaching the range, the query reports an error:
 
 ```shell
 $ sq '.film | .title, .length | unique | order_by(.length) | .title | unique | .[0:3]'
@@ -1284,8 +1345,8 @@ Queries with `unique` or a row range have additional limitations.
 
 - **Aliases.** A later selection can replace the one that defined an alias.
   See [consecutive column selections](#consecutive-column-selections).
-- **Proprietary aggregates.** A function such as SQLite's `_group_concat` can
-  aggregate the whole table even after a range. See [proprietary functions](#proprietary-functions).
+- **Proprietary aggregates.** If the driver doesn't recognize an aggregate,
+  it can read the whole table even after a range. See [proprietary functions](#proprietary-functions).
 - **SQL Server.** For `unique` followed by a range, sort by a selected column
   first, as in `.actor | .first_name | unique | order_by(.first_name) | .[0:3]`.
   Omitting `order_by` can cause [error 145](https://github.com/neilotoole/sq/issues/1605).
@@ -1329,12 +1390,12 @@ The tables below show the result kinds and where drivers differ.
 
 Result kind by function:
 
-| Function                                           | Result kind          | Notes                                                                                  |
-| -------------------------------------------------- | -------------------- | -------------------------------------------------------------------------------------- |
-| [`avg`](#avg)                                      | `float` or `decimal` | Databricks returns `decimal` for a `DECIMAL` input. Other averages use floating point. |
-| [`sum`](#sum)                                      | `decimal`            | Precision depends on the input type and driver. See the table below.                   |
-| [`count`](#count), [`count_unique`](#count_unique) | `int`                | Row and value counts are always integers.                                              |
-| [`max`](#max), [`min`](#min)                       | same as the column   | No cast; the result kind is inherited from the operand column.                         |
+| Function                                           | Result kind        | Notes                                                                                                                                               |
+| -------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`avg`](#avg)                                      | `float`            | On Databricks, directly selected decimal averages return `float`, interval averages return `text`, and expressions around `avg()` use native types. |
+| [`sum`](#sum)                                      | `decimal`          | Precision depends on the input type and driver. See the table below.                                                                                |
+| [`count`](#count), [`count_unique`](#count_unique) | `int`              | Row and value counts are always integers.                                                                                                           |
+| [`max`](#max), [`min`](#min)                       | same as the column | No cast; the result kind is inherited from the operand column.                                                                                      |
 
 {{< alert icon="👉" >}}
 `avg` generally returns a `float` to preserve fractional results for integer
@@ -1352,17 +1413,17 @@ bare number), which is precision-safe. Use
 uniform, `sq` injects a SQL cast, or, where a cast can't help, pins the kind.
 The mechanism and any fidelity caveat vary by driver:
 
-| Driver                                   | `avg`                                               | `sum`                                     | Fidelity notes                                                                                                                               |
-| ---------------------------------------- | --------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`postgres`](/docs/drivers/postgres)     | cast result to `DOUBLE PRECISION`                   | cast result to unconstrained `NUMERIC`    | Sum is exact; full scale preserved.                                                                                                          |
-| [`mysql`](/docs/drivers/mysql)           | cast result to `DOUBLE`                             | cast result to `DECIMAL(65, 30)`          | Full scale preserved (MySQL maxima).                                                                                                         |
-| [`sqlite3`](/docs/drivers/sqlite)        | native (float)                                      | kind pinned, no SQL cast                  | A sum over a non-integer column is computed in float, so small drift is possible.                                                            |
-| [`rqlite`](/docs/drivers/rqlite)         | native (float)                                      | kind pinned, no SQL cast                  | As `sqlite3`, plus a very large integer sum (beyond 2^53) can drift over the HTTP API.                                                       |
-| [`sqlserver`](/docs/drivers/sqlserver)   | cast operand to `FLOAT`                             | cast operand to `DECIMAL(38, 6)`          | Operand cast avoids integer-division truncation and overflow; the sum rounds per row at 6 places.                                            |
-| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                                      | cast result to `Nullable(Decimal(38, 6))` | Rounds to 6 fractional places; overflows beyond 32 integer digits.                                                                           |
-| [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                      | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
-| [`duckdb`](/docs/drivers/duckdb)         | native (float)                                      | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
-| [`databricks`](/docs/drivers/databricks) | native (float, but decimal over a `DECIMAL` column) | cast result to `DECIMAL(38, 6)`           | Rounds to 6 fractional places; overflows beyond 32 integer digits. `avg` over a `DECIMAL` column returns `decimal`, not `float`.             |
+| Driver                                   | `avg`                                         | `sum`                                     | Fidelity notes                                                                                                                               |
+| ---------------------------------------- | --------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`postgres`](/docs/drivers/postgres)     | cast result to `DOUBLE PRECISION`             | cast result to unconstrained `NUMERIC`    | Sum is exact; full scale preserved.                                                                                                          |
+| [`mysql`](/docs/drivers/mysql)           | cast result to `DOUBLE`                       | cast result to `DECIMAL(65, 30)`          | Full scale preserved (MySQL maxima).                                                                                                         |
+| [`sqlite3`](/docs/drivers/sqlite)        | native (float)                                | kind pinned, no SQL cast                  | A sum over a non-integer column is computed in float, so small drift is possible.                                                            |
+| [`rqlite`](/docs/drivers/rqlite)         | native (float)                                | kind pinned, no SQL cast                  | As `sqlite3`, plus a very large integer sum (beyond 2^53) can drift over the HTTP API.                                                       |
+| [`sqlserver`](/docs/drivers/sqlserver)   | cast operand to `FLOAT`                       | cast operand to `DECIMAL(38, 6)`          | Operand cast avoids integer-division truncation and overflow; the sum rounds per row at 6 places.                                            |
+| [`clickhouse`](/docs/drivers/clickhouse) | native (float)                                | cast result to `Nullable(Decimal(38, 6))` | Rounds to 6 fractional places; overflows beyond 32 integer digits.                                                                           |
+| [`oracle`](/docs/drivers/oracle)         | cast result to `BINARY_DOUBLE`                | cast result to `NUMBER(38, 6)`            | Rounds to 6 fractional places; overflows beyond 32 integer digits. `count`, `count_unique`, and `rownum` are pinned to `int`.                |
+| [`duckdb`](/docs/drivers/duckdb)         | native (float)                                | kind pinned, no SQL cast                  | Native sum over integer (HUGEINT) and decimal columns is lossless; a `DOUBLE` column's sum is computed in float, so small drift is possible. |
+| [`databricks`](/docs/drivers/databricks) | widen projected `DECIMAL` results to `DOUBLE` | cast result to `DECIMAL(38, 6)`           | The sum rounds to 6 fractional places and overflows beyond 32 integer digits.                                                                |
 
 {{< alert icon="⚠️" >}}
 How `sq` harmonizes numeric types is still evolving. Proposed changes, including
@@ -1383,12 +1444,20 @@ avg(.actor_id)
 100.5
 ```
 
-`avg` returns a floating-point value except on Databricks, where the average
-of a `DECIMAL` column is a decimal. On Postgres and MySQL, whose native `AVG`
-returns an exact decimal, `sq` casts the result to a float for portability,
-which can lose precision for averages beyond roughly 15 to 17 significant
-digits. If you need the exact decimal, query with native SQL via the
-[`sq sql`](/docs/cmd/sql) command.
+For numeric input, `avg` normally returns a `float`. Postgres, MySQL and Oracle cast the result in
+SQL. Averages of day-time and year-month intervals return `text`.
+
+On Databricks, `sq` converts a `DECIMAL` average to `DOUBLE` in SQL, so that later operations such
+as `unique` use the converted value:
+
+- This applies to an average that you select directly or in parentheses, and to one passed on from
+  an earlier stage.
+- An expression such as `avg(.amount) + 1` keeps its Databricks result type.
+
+Converting a decimal to a float can lose precision beyond roughly 15 to 17
+significant digits. On Databricks, use `_avg(.amount)` to read the native
+decimal result in SLQ, or run native SQL with [`sq sql`](/docs/cmd/sql). The
+database may round the average before returning it.
 
 {{< alert icon="👉" >}}
 On SQL Server, `AVG` over an integer column natively performs integer division
@@ -1483,41 +1552,29 @@ sum(.amount)
 67416.51
 ```
 
-`sum` over an integer or decimal column returns a decimal value on every SQL
-driver, so its type is consistent regardless of source. Unlike [`avg`](#avg),
-`sum` is not cast to a float: the sum of integers or of exact decimals is itself
-exact, and a float would lose precision. In JSON output a decimal is rendered as
-a quoted string, so `sum(.actor_id)` is `"20100"` rather than a bare number.
+`sum` returns a `decimal` on every database, because a float could lose precision. In JSON output, a
+decimal is a quoted string, so `sum(.actor_id)` is `"20100"` rather than a bare number.
 
-{{< alert icon="👉" >}}
-SQLite (and rqlite) compute a sum over a non-integer column in floating point
-internally, so such a sum can carry a small drift (for example
-`67416.51000000001` instead of `67416.51`). The surfaced type is still a
-decimal, but a value the engine already computed in float cannot be recovered
-after the fact. SQLite sums over integer columns are exact; on rqlite a very
-large integer sum (beyond 2^53) can also drift, because rqlite returns numbers
-over its HTTP API as floating point.
+How exact the sum is depends on the database:
 
-On Oracle, ClickHouse, Databricks and SQL Server the decimal cast uses a fixed
-precision of 38 and scale of 6. So a sum of a column with more than 6 fractional digits is
-rounded to 6 places, and a sum whose integer part needs more than 32 digits
-overflows (a query error). On SQL Server the operand is cast before summing, so
-that rounding is applied per row. Postgres (unconstrained `NUMERIC`) and MySQL
-(its maximum scale of 30) preserve the full scale. DuckDB is not cast (its
-native sum is already a lossless decimal for integer and decimal columns); a sum
-over a `DOUBLE` column is computed in float and surfaced as a decimal, so it can
-carry the same small drift as SQLite. The common integer and currency cases are
-unaffected.
-{{< /alert >}}
+| Database                       | Sum of an integer or decimal column                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Postgres, MySQL, DuckDB        | Exact.                                                                                                   |
+| SQLite, rqlite                 | Integers are exact, except above 2^53 on rqlite. Decimals can be slightly off, e.g. `67416.51000000001`. |
+| Oracle, ClickHouse, Databricks | Rounded to 6 decimal places. Fails if the sum has more than 32 digits before the decimal point.          |
+| SQL Server                     | The same, except that each value is rounded before it's added.                                           |
+
+A sum of a floating-point column can be slightly off on any database. For how `sq` converts the
+result on each database, see [Aggregate functions](#aggregate-functions).
 
 ### String functions
 
-These functions test a column against a string and return a boolean, so
-they're typically used inside [`where`](#filter-results-where). Each
-case-sensitive function has a case-insensitive counterpart prefixed with `i`
-(for example [`contains`](#contains) / [`icontains`](#icontains)). The
-[`like`](#like) / [`ilike`](#ilike) pair exposes raw SQL `LIKE` wildcards;
-the other functions treat their argument as a literal substring.
+These functions test a column against a string and return a boolean, so they're typically used
+inside [`where`](#filter-results-where). Most of them look for the exact text you give.
+[`like`](#like) and [`ilike`](#ilike) take a pattern instead, with SQL `LIKE` wildcards.
+
+Each case-sensitive function has a case-insensitive version that starts with `i`, such as
+[`contains`](#contains) and [`icontains`](#icontains).
 
 #### `contains`
 
@@ -1529,12 +1586,12 @@ collation. See also: [`startswith`](#startswith), [`endswith`](#endswith).
 $ sq '.actor | where(contains(.first_name, "AN"))'
 ```
 
-The second argument must be a quoted string literal. Any `%`, `_`, or `|`
-characters in the literal are escaped automatically, so you don't need to
-think about `LIKE` wildcards. On SQL Server, `[` and `]` are also escaped
-because SQL Server's `LIKE` treats `[...]` as a character class (e.g.
-without escaping, `contains(.col, "[A-Z]")` would match any uppercase
-letter instead of the literal `[A-Z]` substring).
+The second argument must be a quoted string literal. `sq` automatically escapes any `%`, `_` or `|`
+in it, so you don't need to think about `LIKE` wildcards.
+
+On SQL Server, `sq` also escapes `[` and `]`, because `LIKE` there treats `[...]` as a character
+class. Without this, `contains(.col, "[A-Z]")` would match any uppercase letter instead of the text
+`[A-Z]`.
 
 Under the hood, `sq` chooses the right primitive per driver to guarantee
 case-sensitive matching:
@@ -1664,13 +1721,10 @@ case-sensitive under its default `NLS_COMP=BINARY` setting; sessions that
 set `NLS_COMP=LINGUISTIC` with a case-insensitive `NLS_SORT` get
 case-insensitive matching — same caveat as [`contains`](#contains).
 
-**SQL Server character classes:** SQL Server's `LIKE` treats `[…]` as
-a character-class wildcard (e.g. `[A-Z]` matches any uppercase
-letter). `like` and `ilike` pass the pattern through verbatim, so on
-SQL Server `like(.col, "[abc]")` matches a single character — `a`,
-`b`, or `c` — whereas on every other driver it matches the literal
-three-character substring `[abc]`. Use [`contains`](#contains) if you
-need portable literal-substring matching.
+**SQL Server character classes:** On SQL Server, `LIKE` treats `[...]` as a character class, and
+`like` and `ilike` pass the pattern through unchanged. So `like(.col, "[abc]")` matches a single
+character: `a`, `b` or `c`. On every other driver, it matches the text `[abc]`. To match literal
+text on any database, use [`contains`](#contains).
 
 **SQLite quirk:** SQLite's default `LIKE` is ASCII case-insensitive,
 so on SQLite `like` behaves the same as [`ilike`](#ilike) for ASCII
@@ -1679,13 +1733,12 @@ overriding them globally via `PRAGMA case_sensitive_like`.
 Non-ASCII characters are not case-folded, the same caveat as
 [`icontains`](#icontains).
 
-No `ESCAPE '|'` clause is emitted on any driver, so `|` is a literal
-character in the pattern. Other engine-default escape semantics remain
-driver-specific — notably MySQL's default backslash escape (`\`) still
-applies in `LIKE` patterns unless the session sets the
-`NO_BACKSLASH_ESCAPES` SQL mode. If you need to match a literal `%` or
-`_` rather than treat them as wildcards, use [`contains`](#contains),
-which auto-escapes wildcards in the pattern.
+**Literal wildcards:** To match a literal `%` or `_`, use [`contains`](#contains), which escapes
+them for you. `like` and `ilike` don't add an `ESCAPE` clause, so `|` is an ordinary character in
+the pattern.
+
+Each database's own escape rules still apply. For example, a backslash (`\`) in a pattern is an
+escape on MySQL, unless the session sets the `NO_BACKSLASH_ESCAPES` SQL mode.
 
 An empty pattern matches only empty strings (`col = ''`) — not every
 non-NULL row, in contrast with [`contains`](#contains) `(.col, "")`.
@@ -1702,13 +1755,11 @@ $ sq '.actor | where(ilike(.first_name, .last_name))'
 $ sq '.events | where(like(.message, .pattern))'
 ```
 
-Useful for matching stored rules against incoming data, correlated
-pattern lookups, and similar data-wrangling workflows. NULL values
-in the RHS column yield NULL from `LIKE`, which `WHERE` treats as
-false (row excluded); this matches standard SQL semantics. Wildcards
-(`%`, `_`) in the RHS column's data behave exactly as in a literal
-pattern — they are not auto-escaped, since the value isn't known
-until execution.
+This is useful for matching stored rules against incoming data, and for similar lookups.
+
+- **Wildcards** (`%` and `_`) in the pattern column work as they do in a literal pattern. `sq` can't
+  escape them, since it doesn't know the values until the query runs.
+- **A NULL** in the pattern column excludes the row, as in standard SQL.
 
 The [`contains`](#contains) family stays literal-only by design. Its
 auto-escape of wildcards in the user pattern is performed at SLQ-render
@@ -1736,10 +1787,8 @@ Per-driver implementation:
 - **SQLite:** plain `LIKE` (already ASCII-CI by default).
 - **ClickHouse:** native `ILIKE`.
 
-No `ESCAPE '|'` clause is emitted on any driver — see [`like`](#like)
-for escape behavior and [Column as pattern](#column-as-pattern) for
-column-RHS semantics. For literal `%` / `_` matching, use
-[`icontains`](#icontains), which auto-escapes wildcards.
+As with [`like`](#like), each database's own escape rules apply. To match a literal `%` or `_`, use
+[`icontains`](#icontains), which escapes them for you. To use a column as the pattern, see [Column as pattern](#column-as-pattern).
 
 ### Other functions
 
@@ -1868,19 +1917,22 @@ index  first_name
 
 ### Proprietary functions
 
-To call a database-specific function, prefix its name with an underscore.
-`sq` passes the function through to the database and treats it as a scalar
-when planning the query. For example, on SQLite,
-`.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name)`
-aggregates all 200 actors. The database applies the limit to the aggregate
-result. To aggregate just three rows, use [`sq sql`](/docs/cmd/sql) with the
-range in a subquery ([#1614](https://github.com/neilotoole/sq/issues/1614)).
+To call a database-specific function, prefix its name with an underscore. `sq` passes the function
+through to the database.
+
+Each driver tells `sq` which functions aggregate rows or read a window. For example, the SQLite
+driver recognizes `_group_concat` as an aggregate. In this query, `sq` selects the first three
+actors in a subquery before concatenating their names:
 
 ```shell
-$ sq sql 'SELECT group_concat(first_name) FROM (SELECT first_name FROM actor ORDER BY actor_id LIMIT 3)'
-group_concat(first_name)
+$ sq '.actor | order_by(.actor_id) | .[0:3] | _group_concat(.first_name):names'
+names
 PENELOPE,NICK,ED
 ```
+
+`sq` treats unrecognized functions as scalars. If the driver doesn't recognize
+an aggregate, the database can apply the range to the aggregate result. In
+that case, use [`sq sql`](/docs/cmd/sql) with the range in a subquery.
 
 Here are examples of scalar functions on different databases.
 

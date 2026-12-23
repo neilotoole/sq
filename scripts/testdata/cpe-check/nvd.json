@@ -1,0 +1,3805 @@
+{
+  "resultsPerPage": 115,
+  "startIndex": 0,
+  "totalResults": 115,
+  "format": "NVD_CPE",
+  "version": "2.0",
+  "timestamp": "2026-12-17T21:59:04.274",
+  "products": [
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.12.1:*:*:*:*:*:*:*",
+        "cpeNameId": "1D330463-50BC-4DD6-A482-00E1B6BEB209",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.12.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.12.2:*:*:*:*:*:*:*",
+        "cpeNameId": "964DD06A-4216-463E-A825-FDF292B871D5",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.12.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.12.3:*:*:*:*:*:*:*",
+        "cpeNameId": "9571018E-5135-47C6-9FDE-A0D4ACAE090D",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.12.3",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.12.4:*:*:*:*:*:*:*",
+        "cpeNameId": "B92CDB97-1285-44B0-97C9-C7FDCD4776D5",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.12.4",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.12.5:*:*:*:*:*:*:*",
+        "cpeNameId": "367CE6A0-C78D-4F1D-93A6-5D5D1BF3E9A7",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.12.5",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.12.6:*:*:*:*:*:*:*",
+        "cpeNameId": "62273A2D-B42A-4637-82DF-BA572782A863",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.12.6",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.13.0:*:*:*:*:*:*:*",
+        "cpeNameId": "439881BD-701F-45A5-9BB9-FB27B7F02060",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.13.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.1:*:*:*:*:*:*:*",
+        "cpeNameId": "C45B0D3C-4BAF-4C6C-A1EF-D11CAB4B7877",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.2:*:*:*:*:*:*:*",
+        "cpeNameId": "B7042D9B-885F-4D38-9E74-F56BFA12F08C",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.3:*:*:*:*:*:*:*",
+        "cpeNameId": "9A46D19E-EC0B-4BB0-AEDA-2A4ECC23FE09",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.3",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.4:*:*:*:*:*:*:*",
+        "cpeNameId": "7A85EDA2-4166-4E78-9997-402EC10B6EF3",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.4",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.5:*:*:*:*:*:*:*",
+        "cpeNameId": "79E354F6-4A82-4C46-AEB6-4F3E58C0007A",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.5",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.6:*:*:*:*:*:*:*",
+        "cpeNameId": "CB7CBE9B-520F-4742-9DAA-1EF9AF43CF23",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.6",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.7:*:*:*:*:*:*:*",
+        "cpeNameId": "91C11B3B-13A7-488A-86EA-B7C98A889451",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.7",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.8:*:*:*:*:*:*:*",
+        "cpeNameId": "D688DB9D-5C52-40DF-A195-BFED1B5980BD",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.8",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.14.9:*:*:*:*:*:*:*",
+        "cpeNameId": "A0646EC0-4CC3-46EC-BFBB-EC3113F85188",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.14.9",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.0:*:*:*:*:*:*:*",
+        "cpeNameId": "09A74285-1FB8-4F72-A57A-DB6CA4CE310A",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.2:*:*:*:*:*:*:*",
+        "cpeNameId": "529B4E64-C219-4274-8EED-0A450EEE4248",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.3:*:*:*:*:*:*:*",
+        "cpeNameId": "B6A29821-70F1-4417-B9D8-CB14D0F979AC",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.3",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.4:*:*:*:*:*:*:*",
+        "cpeNameId": "06BEFE15-62AC-4FCE-9D3E-5D2ED6F4FC52",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.4",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.6:*:*:*:*:*:*:*",
+        "cpeNameId": "8E791A83-5B84-4FB8-962B-08544A841840",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.6",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.7:*:*:*:*:*:*:*",
+        "cpeNameId": "85F82970-85D3-4AA5-91D1-96384346A4E3",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.7",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.8:*:*:*:*:*:*:*",
+        "cpeNameId": "02025B05-2DB6-4351-B333-61F4E6953875",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.8",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.9:*:*:*:*:*:*:*",
+        "cpeNameId": "F6163AE5-D816-40DD-8AF4-7A469BFE4FDA",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.9",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.10:*:*:*:*:*:*:*",
+        "cpeNameId": "286E81A8-F740-4C05-8AF0-389428893A77",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.10",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.15.11:*:*:*:*:*:*:*",
+        "cpeNameId": "9E1C321C-FE52-496B-AE08-052B5439C585",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.15.11",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.16.0:*:*:*:*:*:*:*",
+        "cpeNameId": "E7E808FC-1DFD-4DCA-B7E6-4721DE83FDB9",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.16.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.16.1:*:*:*:*:*:*:*",
+        "cpeNameId": "0EEEAB76-FCED-4732-936B-BC5C7C651040",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.16.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.17.0:*:*:*:*:*:*:*",
+        "cpeNameId": "A1C291A6-80C8-49BA-9A3A-DAF08443A07F",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.17.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.18.0:*:*:*:*:*:*:*",
+        "cpeNameId": "8DC7315C-7EF7-4217-9592-BA87FC4003FF",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.18.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.18.1:-:*:*:*:*:*:*",
+        "cpeNameId": "CED7F65D-71CE-4657-8B20-55E98D0225B0",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.18.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.18.2:*:*:*:*:*:*:*",
+        "cpeNameId": "900AAA86-1510-4E07-AFA0-620BEC724609",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.18.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.19.0:-:*:*:*:*:*:*",
+        "cpeNameId": "38860251-0400-4F82-A43F-70801FFBCB88",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.19.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.19.1:*:*:*:*:*:*:*",
+        "cpeNameId": "9483D769-8D04-4304-8DCB-9BAFFE364E22",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.19.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.19.2:*:*:*:*:*:*:*",
+        "cpeNameId": "3FFD2E77-86FA-40EE-9C4F-2042DA1F6F43",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.19.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.20.0:*:*:*:*:*:*:*",
+        "cpeNameId": "272E8A69-4496-462A-A39F-33B40B9B0669",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.20.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.21.0:*:*:*:*:*:*:*",
+        "cpeNameId": "E6A0B658-3F73-443C-9B80-3CF04C9E1C0A",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.21.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.21.1:*:*:*:*:*:*:*",
+        "cpeNameId": "ED4CA584-A14B-4A53-B64A-C864926DB3A3",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.21.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.21.2:*:*:*:*:*:*:*",
+        "cpeNameId": "11C3FE8D-8D04-45BD-B357-16AE11627EFF",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.21.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.21.3:*:*:*:*:*:*:*",
+        "cpeNameId": "34EADF58-963F-4011-B220-19F82D5EA574",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.21.3",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.22.4:dev:*:*:*:*:*:*",
+        "cpeNameId": "36E90450-A574-4444-9FBA-6321F9E1F45A",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.22.4 Dev",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.22.5:*:*:*:*:*:*:*",
+        "cpeNameId": "09E552FB-05F1-4E56-92BA-6A3020640A7C",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.22.5",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.22.6:*:*:*:*:*:*:*",
+        "cpeNameId": "E91D6330-D853-4B1F-89CD-51E782110713",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.22.6",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.22.7:*:*:*:*:*:*:*",
+        "cpeNameId": "36756DF8-8E46-44AE-8DBD-BD8ECA0AE5BA",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.22.7",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.22.8:*:*:*:*:*:*:*",
+        "cpeNameId": "A61518E8-80B1-493B-9E95-E45D30D9218F",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.22.8",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.23.0:*:*:*:*:*:*:*",
+        "cpeNameId": "EFDD9C9C-D6B6-478C-9C93-804CD8D750FA",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.23.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.23.1:*:*:*:*:*:*:*",
+        "cpeNameId": "BAB9CBDE-E0B2-4260-B478-846E1E6CB4E5",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.23.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.24.0:*:*:*:*:*:*:*",
+        "cpeNameId": "54D7DF41-681C-464B-BEB7-A7926F6443C9",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.24.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.24.1:*:*:*:*:*:*:*",
+        "cpeNameId": "E521D915-9F04-4010-9DF5-572A75E175DC",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.24.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.24.2:*:*:*:*:*:*:*",
+        "cpeNameId": "3F19DFB2-64F9-4522-99E4-5B41B406C870",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.24.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.24.3:*:*:*:*:*:*:*",
+        "cpeNameId": "2A0BA92C-DD08-487F-A17D-74F9F987CE77",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.24.3",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.24.4:*:*:*:*:*:*:*",
+        "cpeNameId": "8F1D3B42-4AB2-4FDA-8DCB-6C1BE1254F88",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.24.4",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.25.0:*:*:*:*:*:*:*",
+        "cpeNameId": "E4453D4E-59FF-4285-B209-13A5CECB9779",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.25.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.25.1:*:*:*:*:*:*:*",
+        "cpeNameId": "25A0D049-E776-4FFC-A725-D9B00DAC5939",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.25.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.26.0:*:*:*:*:*:*:*",
+        "cpeNameId": "F2D003FB-8B2D-48A8-AF4D-489363BCCFEB",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.26.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.27.0:*:*:*:*:*:*:*",
+        "cpeNameId": "618156CC-DABC-4C1E-BC46-FA5BE27897A7",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.27.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.28.0:*:*:*:*:*:*:*",
+        "cpeNameId": "54E49C18-86D0-4CC5-811F-4110CA2CD5A0",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.28.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.29.0:*:*:*:*:*:*:*",
+        "cpeNameId": "9070A315-D738-42AA-BCDE-4EE79724A2F2",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.29.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.30.0:*:*:*:*:*:*:*",
+        "cpeNameId": "742EA1C3-A28A-4CEB-B694-889A7EDBBFD0",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.30.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.31.0:*:*:*:*:*:*:*",
+        "cpeNameId": "C8366D45-5769-456D-9079-6E2C38026966",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.31.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.32.0:*:*:*:*:*:*:*",
+        "cpeNameId": "90DCC898-AB64-4513-91F5-AD4D1222DA1C",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.32.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.33.0:*:*:*:*:*:*:*",
+        "cpeNameId": "ACDA40AA-7B48-4D6F-8FEC-78177F074285",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.33.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.34.0:*:*:*:*:*:*:*",
+        "cpeNameId": "D9CF75E5-41E8-436F-AE60-51481E05C90D",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.34.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.34.1:*:*:*:*:*:*:*",
+        "cpeNameId": "40D1EDEE-FA9C-4B8F-9EF2-93950D013D58",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.34.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.34.2:*:*:*:*:*:*:*",
+        "cpeNameId": "4B7C7474-1667-4048-B458-A00962902AE9",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.34.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.35.0:*:*:*:*:*:*:*",
+        "cpeNameId": "81D70219-7192-4BCA-A50C-A1F3CD6C5794",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.35.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.36.0:*:*:*:*:*:*:*",
+        "cpeNameId": "D787E767-75C7-404B-A1BF-E40B80AF1945",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.36.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.36.1:*:*:*:*:*:*:*",
+        "cpeNameId": "2BC045C8-B761-4E11-9B69-C48191742627",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.36.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.36.2:*:*:*:*:*:*:*",
+        "cpeNameId": "C5659B32-1742-4C5F-9CB5-D0F5E6D888D3",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.36.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.37.0:*:*:*:*:*:*:*",
+        "cpeNameId": "E105BC6E-BAAC-48FC-A08B-4BC0E4E44C2A",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.37.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.37.1:*:*:*:*:*:*:*",
+        "cpeNameId": "162E1FAB-7754-4ABF-BC13-EB34ACE5C541",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.37.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.38.0:*:*:*:*:*:*:*",
+        "cpeNameId": "B0ECBFA6-C021-45CD-9D1E-E1755224B794",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.38.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.38.1:*:*:*:*:*:*:*",
+        "cpeNameId": "F0247188-699A-4B30-BC29-004DD5346973",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.38.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.39.0:*:*:*:*:*:*:*",
+        "cpeNameId": "5E181044-E129-4EED-81A9-95786CD6D5C9",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.39.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.39.1:*:*:*:*:*:*:*",
+        "cpeNameId": "949243F3-BBFB-436D-84CD-F7488BD58287",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.39.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.40.0:*:*:*:*:*:*:*",
+        "cpeNameId": "70723C92-333F-4A9C-86CF-5D2ABD994AF4",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.40.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.41.0:*:*:*:*:*:*:*",
+        "cpeNameId": "CE03DC74-CB30-46C6-9402-5E871653C186",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.41.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.41.1:*:*:*:*:*:*:*",
+        "cpeNameId": "706BCA7E-43D2-4BAE-81DB-E896CFCAEF5F",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.41.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.42.0:*:*:*:*:*:*:*",
+        "cpeNameId": "2D24FCDF-E342-4808-8F74-DB7EF8806E6A",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.42.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.42.1:*:*:*:*:*:*:*",
+        "cpeNameId": "7B17EA93-24E5-49DA-8141-C91352F9B717",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.42.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.43.0:*:*:*:*:*:*:*",
+        "cpeNameId": "3A4BDA6F-D63C-4330-9DDD-A4A7115C373B",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.43.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.43.1:*:*:*:*:*:*:*",
+        "cpeNameId": "52DF822E-8A54-4F2A-A01D-F7751C8C0596",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.43.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.44.0:*:*:*:*:*:*:*",
+        "cpeNameId": "56092742-2361-4BFA-B867-C8F4D22FAB68",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.44.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.45.0:*:*:*:*:*:*:*",
+        "cpeNameId": "DA7A2A01-68D7-4736-B0E8-948032352166",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.45.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.46.0:*:*:*:*:*:*:*",
+        "cpeNameId": "1BAD1452-B369-4769-A616-3F43E1E1F05F",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.46.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.46.1:*:*:*:*:*:*:*",
+        "cpeNameId": "9E8F223A-2BBA-4EB7-B717-9243BE02884E",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.46.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.47.0:*:*:*:*:*:*:*",
+        "cpeNameId": "DBDADD35-B31E-417A-ACE5-4008B89714B9",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.47.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.47.1:*:*:*:*:*:*:*",
+        "cpeNameId": "0EC3D5D9-FF85-4A89-BCEB-68944A518011",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.47.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.47.2:*:*:*:*:*:*:*",
+        "cpeNameId": "2C8D4280-8AF6-4E17-97A2-0A58A56550C5",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.47.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.47.3:*:*:*:*:*:*:*",
+        "cpeNameId": "518B30C0-6675-4753-9289-E28BCE1A19CE",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.47.3",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.47.4:*:*:*:*:*:*:*",
+        "cpeNameId": "6D012E70-20FC-471E-90CD-5E16AB19B42F",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.47.4",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.0:*:*:*:*:*:*:*",
+        "cpeNameId": "01D26260-8ED6-43D0-85A1-05A6A94BE200",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.1:*:*:*:*:*:*:*",
+        "cpeNameId": "1505F3A4-3CB5-443D-9CF0-0128D4FC9A12",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.2:*:*:*:*:*:*:*",
+        "cpeNameId": "1D685131-8863-448F-B1FF-E41EF5B54788",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.3:*:*:*:*:*:*:*",
+        "cpeNameId": "7A10E767-75A2-447E-B84A-BEA037265BD7",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.3",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.4:*:*:*:*:*:*:*",
+        "cpeNameId": "BF9A55CE-2239-4FE1-9439-13FEA74BF96F",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.4",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.5:*:*:*:*:*:*:*",
+        "cpeNameId": "92AB4D42-F8F7-4ACF-B1E8-E18B442DD6D2",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.5",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.8:*:*:*:*:*:*:*",
+        "cpeNameId": "9E8E4028-8499-4815-8B34-DCC375633CC7",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.8",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.9:*:*:*:*:*:*:*",
+        "cpeNameId": "72280994-7566-42EB-B078-FC796DC7BC14",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.9",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.10:*:*:*:*:*:*:*",
+        "cpeNameId": "AE593C8C-6B5B-4EAE-8D42-C1084D4C1AB1",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.10",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.11:*:*:*:*:*:*:*",
+        "cpeNameId": "3AB94972-43A7-4E40-8B63-22994E45800B",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.11",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.48.12:*:*:*:*:*:*:*",
+        "cpeNameId": "D522DDE7-48B1-4E21-8822-E82489BFCC03",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.48.12",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.49.0:*:*:*:*:*:*:*",
+        "cpeNameId": "B1495C1F-1476-4AF0-A523-2A3468037AB0",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.49.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.50.0:*:*:*:*:*:*:*",
+        "cpeNameId": "59EB7096-8D9A-47CC-A8A0-789566C053EA",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.50.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.50.2:*:*:*:*:*:*:*",
+        "cpeNameId": "FCB62BA6-B110-496D-A63A-ADC12910BB1D",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.50.2",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.51.0:*:*:*:*:*:*:*",
+        "cpeNameId": "28EA7406-456D-43A1-99D3-213A8D3C7BCE",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.51.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.52.0:*:*:*:*:*:*:*",
+        "cpeNameId": "0220E5E4-929D-4468-8618-B8C358FB31CE",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.52.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.53.0:*:*:*:*:*:*:*",
+        "cpeNameId": "2C5B3057-06EE-48BC-9C1C-27DFF0946B86",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.53.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.54.0:*:*:*:*:*:*:*",
+        "cpeNameId": "6DFA86EF-80E3-40B5-8A0D-F9EB84037818",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.54.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.54.1:*:*:*:*:*:*:*",
+        "cpeNameId": "3A3D71E7-2B48-4F76-AFC2-CF09A02D0639",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.54.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.55.0:*:*:*:*:*:*:*",
+        "cpeNameId": "14EE0AFE-4CB6-4977-9D90-79CBED0FE975",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.55.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.56.0:*:*:*:*:*:*:*",
+        "cpeNameId": "060E26CB-729A-49CD-B186-EA1FF90B7C4D",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.56.0",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.56.1:*:*:*:*:*:*:*",
+        "cpeNameId": "25119D93-8B7A-4AD1-A557-2FD8E12D7D1B",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.56.1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.19.0:dev1:*:*:*:*:*:*",
+        "cpeNameId": "9630AAB1-7CE1-4396-A949-A4D8237A54C8",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.19.0 Dev1",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    },
+    {
+      "cpe": {
+        "deprecated": false,
+        "cpeName": "cpe:2.3:a:neilotoole:sq:0.18.1:dev:*:*:*:*:*:*",
+        "cpeNameId": "F0EABF4A-EADB-4E91-B04D-BE76F1CE187D",
+        "lastModified": "2026-12-17T21:14:35.363",
+        "created": "2026-12-17T21:14:35.363",
+        "titles": [
+          {
+            "title": "neilotoole (Neil O'Toole) sq 0.18.1 Dev",
+            "lang": "en"
+          }
+        ],
+        "refs": [
+          {
+            "ref": "https://github.com/neilotoole/sq",
+            "type": "Product"
+          },
+          {
+            "ref": "https://github.com/neilotoole/sq/tags",
+            "type": "Change Log"
+          },
+          {
+            "ref": "https://sq.io/",
+            "type": "Product"
+          },
+          {
+            "ref": "https://neilotoole.io/",
+            "type": "Vendor"
+          }
+        ]
+      }
+    }
+  ]
+}

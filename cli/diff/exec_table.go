@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/lg"
@@ -40,6 +41,25 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 	)
 
 	listed := tableListingPair(cfg, src1, table1, src2, table2)
+	// There is only one data differ. Check whether a shared pool can serve
+	// both reads, then let the schema and data differs run concurrently.
+	if elems.Data && src1.Handle == src2.Handle {
+		_, pool, poolErr := cfg.readPool(ctx, src1)
+		if poolErr != nil {
+			return false, poolErr
+		}
+		if pool.maxOpen == 1 {
+			// With one available connection, probe for a side whose read
+			// fails before starting the other side's stream.
+			missing, probeErr := probeMissingTable(ctx, cfg, td1, td2, &listed)
+			if probeErr != nil {
+				return false, probeErr
+			}
+			if !missing {
+				return false, errNeedsTwoConnections(src1.Handle)
+			}
+		}
+	}
 
 	// Without a data diff, no data query runs, so check here that the table
 	// exists in at least one source, and that each side's table either
@@ -77,13 +97,16 @@ func ExecTableDiff(ctx context.Context, cfg *Config, src1 *source.Source, table1
 			diffdoc.Titlef(cfg.Colors, "sq diff --schema %s %s", td1.String(), td2.String()),
 			getBufFactory(cfg),
 		)
-		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, _ func(error)) {
+		differs = append(differs, diffdoc.NewDiffer(doc, func(ctx context.Context, cancel func(error)) {
+			var wg sync.WaitGroup
+			defer wg.Wait()
+			listed.probe.start(ctx, &wg, cancel)
 			diffTableSchema(ctx, cfg, elems.RowCount, td1, td2, listed, doc)
 		}))
 	}
 
 	if elems.Data {
-		differ := differForTableData(cfg, false, td1, td2, listed)
+		differ := differForTableData(cfg, false, td1, td2, listed, nil)
 		differs = append(differs, differ)
 	}
 
@@ -113,16 +136,18 @@ func tableListingPair(cfg *Config, src1 *source.Source, table1 string,
 // says about table the first time it's needed, with the context of the
 // differ that needs it.
 func newSideListing(cfg *Config, src *source.Source, table string) *sideListing {
-	return &sideListing{fetch: func(ctx context.Context) (listing, error) {
-		return tableListingOf(ctx, cfg, src, table)
+	return &sideListing{fetch: func(ctx context.Context, allowPeer func()) (listing, error) {
+		return tableListingOf(ctx, cfg, src, table, allowPeer)
 	}}
 }
 
 // tableListingOf reports what src's metadata says about table: see
 // [tableListingPair]. If src's table names can't be fetched, it returns
 // [listingUnknown] and the error.
-func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string) (listing, error) {
-	names, err := cfg.tableNames(ctx, src.Handle)
+func tableListingOf(ctx context.Context, cfg *Config, src *source.Source, table string,
+	allowPeer func(),
+) (listing, error) {
+	names, err := cfg.tableNames(ctx, src.Handle, allowPeer)
 	if err != nil {
 		lg.FromContext(ctx).Warn("Diff: could not fetch table names; table listing is unknown",
 			lga.Src, src.Handle, lga.Table, table, lga.Err, err)

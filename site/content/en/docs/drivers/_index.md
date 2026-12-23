@@ -3,9 +3,11 @@ title: "Drivers"
 description: "Drivers"
 draft: false
 images: []
-weight: 4000
+weight: 1120
 url: /docs/drivers
 sidebar_skip: true
+docs_navigation: true
+docs_navigation_own: true
 card_list: false
 toc: true
 ---
@@ -19,24 +21,27 @@ connection options, and quirks.
 network. SQLite and DuckDB are embedded: the database engine is built into `sq`, and the database is
 usually a local file.
 
-| Driver                                 | Versions                          |
-| -------------------------------------- | --------------------------------- |
-| [Postgres](/docs/drivers/postgres)     | `18` - `10`, `9.6`                |
-| [MySQL](/docs/drivers/mysql)           | `9.7`, `8.4`, `5.7`, `5.6`        |
-| [MariaDB](/docs/drivers/mysql#mariadb) | `12`, `11.8`, `10.11`             |
-| [SQL Server](/docs/drivers/sqlserver)  | `2022`, `2019`, `2017`            |
-| [ClickHouse](/docs/drivers/clickhouse) | `26.11`, `26.8`, `26.3`, `25.8`   |
-| [Oracle](/docs/drivers/oracle)         | `26ai` (formerly `23ai`), `21c`   |
-| [Databricks](/docs/drivers/databricks) | Databricks SQL `2026.48` (hosted) |
-| [rqlite](/docs/drivers/rqlite)         | `10`                              |
-| [SQLite](/docs/drivers/sqlite)         | `3.54.1` (embedded)               |
-| [DuckDB](/docs/drivers/duckdb)         | `2.0.1` (embedded)                |
+| Driver                                 | Versions                        |
+| -------------------------------------- | ------------------------------- |
+| [Postgres](/docs/drivers/postgres)     | `18` - `10`, `9.6`              |
+| [MySQL](/docs/drivers/mysql)           | `9.7`, `8.4`, `5.7`, `5.6`      |
+| [MariaDB](/docs/drivers/mysql#mariadb) | `12`, `11.8`, `10.11`           |
+| [SQL Server](/docs/drivers/sqlserver)  | `2022`, `2019`, `2017`          |
+| [ClickHouse](/docs/drivers/clickhouse) | `26.11`, `26.8`, `26.3`, `25.8` |
+| [Oracle](/docs/drivers/oracle)         | `26ai` (formerly `23ai`), `21c` |
+| [Databricks](/docs/drivers/databricks) | `2026.48` (hosted)              |
+| [rqlite](/docs/drivers/rqlite)         | `10`                            |
+| [SQLite](/docs/drivers/sqlite)         | `3.54.1` (embedded)             |
+| [DuckDB](/docs/drivers/duckdb)         | `2.0.1` (embedded)              |
 
-For a database server, the versions are the ones CI runs the driver's test suite against, using
-the [`sakiladb`](https://github.com/sakiladb) images. Databricks is hosted, so CI runs against a
-serverless SQL warehouse instead. Other versions may work, but aren't tested.
-A version given as a major release only, such as PostgreSQL 18, is tested at the newest release
-in that series when its test image was built.
+The ClickHouse and Databricks drivers are in beta, and the Oracle driver is experimental.
+
+For a database server, the versions are the ones that CI tests the driver against, using the
+[`sakiladb`](https://github.com/sakiladb) images. Other versions may work, but aren't tested. For a
+major version, such as Postgres 18, CI tests the newest release in that series when its test image
+was built.
+
+Databricks is hosted, so CI tests against a serverless SQL warehouse instead.
 
 For SQLite and DuckDB, the version shown is the engine that ships with the current `sq` release.
 [`sq inspect --json`](/docs/inspect) reports it as `db_version`.
@@ -58,11 +63,12 @@ Document sources are read-only: you can query them, but you can't
 
 ## Schema and catalog
 
-See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In the table below,
-_Catalog_ is what the database has at the level above schema, and _Switch catalog?_ is whether
-`--src.schema CATALOG.SCHEMA` can select a different catalog from the one the source's
-[location](/docs/concepts#location) names. For example, the location
-`mysql://sakila:p_ssW0rd@localhost/sakila` names the database `sakila`.
+See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In the table below:
+
+- _Catalog_ is what the database has at the level above schema.
+- _Switch catalog?_ is whether `--src.schema CATALOG.SCHEMA` can select a different catalog from the
+  one that the source's [location](/docs/concepts#location) names. For example, the location
+  `mysql://sakila:p_ssW0rd@localhost/sakila` names the database `sakila`.
 
 | Driver                                                                            | Default schema                                                                  | Catalog                                                                                                                       | Switch catalog? |
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | --------------- |

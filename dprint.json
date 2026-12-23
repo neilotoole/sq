@@ -29,6 +29,10 @@
   ],
   "excludes": [
     "**/node_modules",
+    "jsonschema/*.schema.json",
+    "jsonschema/cmd/**/*.schema.json",
+    "jsonschema/schemacatalog.json",
+    "jsonschema/revisions.json",
     "**/testdata/**",
     "scratch/**",
     "**/scratch/**",
@@ -38,6 +42,7 @@
     "site/layouts/**",
     "site/static/**",
     "site/examples/**",
+    "site/content/en/docs/inspect/changelog/*.diff.md",
     "**/*-lock.json",
     "sq.json",
     "site/assets/js/vendor/**",

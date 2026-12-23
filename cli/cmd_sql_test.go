@@ -2,6 +2,7 @@ package cli_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/drivers/userdriver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -20,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -674,7 +677,7 @@ func TestCmdSQL_StdinQuery(t *testing.T) {
 		tbl       string
 		flags     map[string]string
 		wantCount int
-		wantErr   bool
+		wantErr   string // If non-empty, the error must contain it.
 	}{
 		{
 			fpath:     proj.Abs(sakila.PathCSVActorNoHeader),
@@ -701,8 +704,10 @@ func TestCmdSQL_StdinQuery(t *testing.T) {
 			wantCount: sakila.TblActorCount,
 		},
 		{
-			fpath:   proj.Abs("README.md"),
-			wantErr: true,
+			// The query is valid, so the error can only come from detection.
+			fpath:   proj.Abs(fixt.UndetectablePath),
+			tbl:     source.MonotableName,
+			wantErr: "unable to detect type of stdin",
 		},
 	}
 
@@ -724,8 +729,8 @@ func TestCmdSQL_StdinQuery(t *testing.T) {
 			args = append(args, "SELECT * FROM "+tc.tbl)
 
 			err = tr.Exec(args...)
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 				return
 			}
 
@@ -837,6 +842,74 @@ func TestSQL_ROAlias_ConflictWithURL(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "--readonly",
 		"error message should name the canonical flag")
+}
+
+// TestSQL_ReadOnly_Stdin verifies that, with input on stdin and no --src,
+// --readonly isn't checked against the configured active source, since the
+// query runs against @stdin. With --src, the named source is checked, and
+// its conflict is still reported. Stdin is a redirected file, or a pipe.
+// See gh1809.
+func TestSQL_ReadOnly_Stdin(t *testing.T) {
+	t.Parallel()
+
+	flagIngestHeader := driver.OptIngestHeader.Flag().Name
+	testCases := []struct {
+		name    string
+		srcFlag bool
+		pipe    bool
+		wantErr bool
+	}{
+		{name: "no_src"},
+		{name: "no_src_pipe", pipe: true},
+		{name: "src", srcFlag: true, wantErr: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			src := th.Source(sakila.Duck).Clone()
+			src.Handle = "@sakila_duck_rw_stdin_" + tc.name
+			src.Location += "?access_mode=READ_WRITE"
+
+			f, err := os.Open(proj.Abs(sakila.PathCSVActor))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = f.Close() })
+			stdin := f
+			if tc.pipe {
+				pr, pw, pipeErr := os.Pipe()
+				require.NoError(t, pipeErr)
+				t.Cleanup(func() { _ = pr.Close() })
+				go func() {
+					_, _ = io.Copy(pw, f)
+					_ = pw.Close()
+				}()
+				stdin = pr
+			}
+
+			// The RW source is the only one, so it's the active source.
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+			tr.Run.Stdin = stdin
+
+			args := []string{"sql", "--readonly", "--header=false", "--" + flagIngestHeader + "=true"}
+			if tc.srcFlag {
+				args = append(args, "--src", src.Handle)
+			}
+			args = append(args, "SELECT * FROM "+source.MonotableName)
+
+			err = tr.Exec(args...)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "--readonly")
+				require.Contains(t, err.Error(), "READ_WRITE")
+				require.Contains(t, err.Error(), src.Handle)
+				return
+			}
+
+			require.NoError(t, err)
+			require.Len(t, tr.BindCSV(), sakila.TblActorCount)
+		})
+	}
 }
 
 // TestSQL_ReadOnlyWithInsert_DestStaysRW verifies that --readonly applies
@@ -1286,4 +1359,329 @@ func TestCmdInsert_ServerDestOpenedBeforeQuery(t *testing.T) {
 		require.Contains(t, err.Error(), "invalid port")
 		require.NotContains(t, err.Error(), "no such table")
 	})
+}
+
+// documentActorSources returns a CSV and a JSON document source, each
+// containing the 200-row actor fixture. The CSV source is the testh temp
+// copy; the JSON source reads the shared fixture directly because a
+// document source is never written in place.
+func documentActorSources(t *testing.T, th *testh.Helper) map[string]*source.Source {
+	t.Helper()
+
+	return map[string]*source.Source{
+		"csv": th.Source(sakila.CSVActor),
+		"json": {
+			Handle:   "@sakila_json_actor_writetest",
+			Type:     drivertype.JSON,
+			Location: proj.Abs("drivers/json/testdata/actor.json"),
+		},
+	}
+}
+
+func documentActorQuery(t *testing.T, tr *testrun.TestRun, handle, query string, extraArgs ...string) string {
+	t.Helper()
+
+	args := []string{"sql", "--src", handle, "--csv", "--header=false"}
+	args = append(args, extraArgs...)
+	args = append(args, query)
+	require.NoError(t, tr.Exec(args...))
+	return strings.TrimSpace(tr.OutString())
+}
+
+func documentActorCount(t *testing.T, tr *testrun.TestRun, handle string, extraArgs ...string) string {
+	t.Helper()
+	return documentActorQuery(t, tr, handle, "SELECT count(*) FROM data", extraArgs...)
+}
+
+// TestSQL_DocumentSource_QueryAllowed verifies that normal read queries
+// against document sources continue to work, both normally and with
+// --readonly.
+func TestSQL_DocumentSource_QueryAllowed(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"csv", "json"} {
+		for _, mode := range []string{"default", "readonly"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+
+				th := testh.New(t)
+				src := documentActorSources(t, th)[name]
+				tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+
+				var extra []string
+				if mode == "readonly" {
+					extra = []string{"--readonly"}
+				}
+				require.Equal(t, "200", documentActorCount(t, tr, src.Handle, extra...))
+
+				// Semicolons inside string literals and comments don't make
+				// a statement multi-statement, so these queries still run.
+				tr = tr.Reset()
+				require.Equal(t, "a;b",
+					documentActorQuery(t, tr, src.Handle, "SELECT 'a;b' AS s", extra...))
+				tr = tr.Reset()
+				require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
+					"SELECT 1 AS n -- ; DELETE FROM data", extra...))
+				tr = tr.Reset()
+				require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
+					"SELECT 1 AS n /* ; DELETE FROM data */", extra...))
+			})
+		}
+	}
+}
+
+// TestSQL_DocumentSource_CachePathSpecialChars verifies that the read-only
+// cache URI escapes the cache path. A cache directory containing '#' must not
+// truncate the path as a URI fragment, and a '%' sequence must not be decoded.
+func TestSQL_DocumentSource_CachePathSpecialChars(t *testing.T) {
+	specialDir := filepath.Join(tu.TempDir(t), "home#1%2F")
+	require.NoError(t, os.Mkdir(specialDir, 0o700))
+	t.Setenv("GOTMPDIR", specialDir)
+
+	th := testh.New(t)
+	src := documentActorSources(t, th)["csv"]
+	tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+	require.Contains(t, tr.Run.Files.CacheDir(), "home#1%2F")
+	require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+}
+
+// TestSQL_DocumentSource_RejectsWrites is the regression test for
+// https://github.com/neilotoole/sq/issues/1788: DML/DDL against a CSV or JSON
+// document source must fail before it can mutate the document's backing
+// ingest cache, both normally and with --readonly, and later queries must
+// still see the original rows.
+func TestSQL_DocumentSource_RejectsWrites(t *testing.T) {
+	t.Parallel()
+
+	writeStmts := map[string]string{
+		"delete": "DELETE FROM data WHERE actor_id = 1",
+		"insert": "INSERT INTO data (actor_id, first_name, last_name, last_update) " +
+			"VALUES (9999, 'MALLORY', 'X', '2026-01-01T00:00:00Z')",
+		"drop_table": "DROP TABLE data",
+	}
+
+	for _, name := range []string{"csv", "json"} {
+		for _, mode := range []string{"default", "readonly"} {
+			for stmtName, stmt := range writeStmts {
+				t.Run(name+"/"+mode+"/"+stmtName, func(t *testing.T) {
+					t.Parallel()
+
+					th := testh.New(t)
+					src := documentActorSources(t, th)[name]
+					tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+
+					// Warm the ingest cache and confirm the control query.
+					require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+
+					var extra []string
+					if mode == "readonly" {
+						extra = []string{"--readonly"}
+					}
+					args := append([]string{"sql", "--src", src.Handle}, extra...)
+					args = append(args, stmt)
+					tr = tr.Reset()
+					err := tr.Exec(args...)
+					require.Error(t, err, "write against document source must be rejected")
+					require.Contains(t, err.Error(), "document source")
+					require.Contains(t, err.Error(), "read-only")
+
+					// The backing cache and subsequent query results are
+					// unchanged: all 200 original actor rows are still there.
+					tr = tr.Reset()
+					require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+					tr = tr.Reset()
+					require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
+						"SELECT count(*) FROM data WHERE actor_id = 1"))
+				})
+			}
+		}
+	}
+}
+
+// TestSQL_DocumentSource_CTEWritesDoNotMutateCache verifies the defense in
+// depth for statements that the dialect classifier treats as queries because
+// they begin with WITH, but that are actually DML (SQLite supports
+// "WITH ... DELETE/INSERT/UPDATE"). Document-source queries run on a SQLite
+// connection opened with mode=ro, so the write fails and the cached rows stay
+// intact.
+func TestSQL_DocumentSource_CTEWritesDoNotMutateCache(t *testing.T) {
+	t.Parallel()
+
+	stmts := map[string]string{
+		"delete": "WITH x AS (SELECT 1) DELETE FROM data WHERE actor_id = 1",
+		"insert": "WITH x AS (SELECT 1) INSERT INTO data " +
+			"(actor_id, first_name, last_name, last_update) " +
+			"VALUES (9999, 'MALLORY', 'X', '2026-01-01T00:00:00Z')",
+	}
+
+	for _, name := range []string{"csv", "json"} {
+		for stmtName, stmt := range stmts {
+			t.Run(name+"/"+stmtName, func(t *testing.T) {
+				t.Parallel()
+
+				th := testh.New(t)
+				src := documentActorSources(t, th)[name]
+				tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+
+				require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+
+				tr = tr.Reset()
+				err := tr.Exec("sql", "--src", src.Handle, stmt)
+				require.Error(t, err, "WITH-prefixed DML must not write the document cache")
+				require.Contains(t, err.Error(), "readonly")
+
+				tr = tr.Reset()
+				require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+				tr = tr.Reset()
+				require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
+					"SELECT count(*) FROM data WHERE actor_id = 1"))
+			})
+		}
+	}
+}
+
+// TestSQL_DocumentSource_MultiStatementRejected is the regression test for
+// the multi-statement bypass: go-sqlite3 executes every statement in a
+// semicolon-separated string, so a leading SELECT previously allowed a
+// trailing statement to turn off PRAGMA query_only and then write the cache.
+// Document sources must reject multi-statement input and leave the cache
+// unchanged, both normally and with --readonly.
+func TestSQL_DocumentSource_MultiStatementRejected(t *testing.T) {
+	t.Parallel()
+
+	stmts := map[string]string{
+		"select_delete": "SELECT 1; DELETE FROM data WHERE actor_id = 1",
+		"select_insert": "SELECT 1; INSERT INTO data " +
+			"(actor_id, first_name, last_name, last_update) " +
+			"VALUES (9999, 'MALLORY', 'X', '2026-01-01T00:00:00Z')",
+		"select_drop_table": "SELECT 1; DROP TABLE data",
+		"query_only_off_delete": "SELECT 1; PRAGMA query_only = OFF; " +
+			"DELETE FROM data WHERE actor_id = 1",
+		"query_only_fn_delete": "SELECT 1; PRAGMA query_only(OFF); " +
+			"DELETE FROM data WHERE actor_id = 1",
+	}
+
+	for _, name := range []string{"csv", "json"} {
+		for _, mode := range []string{"default", "readonly"} {
+			for stmtName, stmt := range stmts {
+				t.Run(name+"/"+mode+"/"+stmtName, func(t *testing.T) {
+					t.Parallel()
+
+					th := testh.New(t)
+					src := documentActorSources(t, th)[name]
+					tr := testrun.New(th.Context, t, nil).Hush().Add(*src)
+
+					require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+
+					args := []string{"sql", "--src", src.Handle}
+					if mode == "readonly" {
+						args = append(args, "--readonly")
+					}
+					args = append(args, stmt)
+					tr = tr.Reset()
+					err := tr.Exec(args...)
+					require.Error(t, err, "multi-statement input must be rejected for document sources")
+					require.Contains(t, err.Error(), "multiple statements")
+
+					tr = tr.Reset()
+					require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+					tr = tr.Reset()
+					require.Equal(t, "1", documentActorQuery(t, tr, src.Handle,
+						"SELECT count(*) FROM data WHERE actor_id = 1"))
+				})
+			}
+		}
+	}
+}
+
+// TestCmdSQL_Insert_FlagsNotAppliedToDest verifies that sq sql applies
+// option flags to the source it queries, but not to the --insert
+// destination (gh1811). See TestCmdSLQ_Insert_FlagsNotAppliedToDest.
+func TestCmdSQL_Insert_FlagsNotAppliedToDest(t *testing.T) {
+	t.Parallel()
+
+	ansiMode := databricks.OptAnsiMode
+	th := testh.New(t)
+	origin, dest := th.Source(sakila.SL3), th.Source(sakila.Duck)
+	destTbl := stringz.UniqSuffix("copy")
+
+	tr := testrun.New(th.Context, t, nil).Add(*origin, *dest).Hush()
+	require.NoError(t, tr.Exec("sql", "--src", origin.Handle, "--"+ansiMode.Flag().Name+"=false",
+		"--insert="+dest.Handle+"."+destTbl, "SELECT actor_id FROM actor LIMIT 1"))
+
+	coll := tr.Run.Config.Collection
+	gotOrigin, err := coll.Get(origin.Handle)
+	require.NoError(t, err)
+	gotDest, err := coll.Get(dest.Handle)
+	require.NoError(t, err)
+	require.True(t, ansiMode.IsSet(gotOrigin.Options), "origin has the flag")
+	require.False(t, ansiMode.IsSet(gotDest.Options), "dest has the flag")
+}
+
+// TestInsertDocumentDestRejected verifies that a document source can't be
+// the destination of --insert, in sq sql or the query command: the document
+// drivers are read-only, as an insert would change only the source's ingest
+// cache, not the document (gh1788). The ingest flag cases are those of
+// gh1811, where the rows went to a different cache, or to none.
+func TestInsertDocumentDestRejected(t *testing.T) {
+	t.Parallel()
+
+	const sqlQuery = "SELECT 1 AS actor_id, 'MALLORY' AS first_name, 'X' AS last_name, " +
+		"'2026-01-01T00:00:00Z' AS last_update"
+
+	testCases := []struct {
+		name string
+		args func(origin, dest string) []string
+	}{
+		{
+			name: "sql",
+			args: func(origin, dest string) []string {
+				return []string{"sql", "--src", origin, "--insert=" + dest + ".data", sqlQuery}
+			},
+		},
+		{
+			name: "slq",
+			args: func(origin, dest string) []string {
+				return []string{origin + ".actor | .[0:1]", "--insert=" + dest + ".data"}
+			},
+		},
+		{
+			name: "slq_ingest_header_false",
+			args: func(origin, dest string) []string {
+				return []string{
+					origin + ".actor | .[0:1]", "--insert=" + dest + ".data",
+					"--" + driver.OptIngestHeader.Flag().Name + "=false",
+				}
+			},
+		},
+		{
+			name: "slq_no_cache",
+			args: func(origin, dest string) []string {
+				return []string{
+					origin + ".actor | .[0:1]", "--insert=" + dest + ".data",
+					"--" + driver.OptIngestCache.Flag().Name,
+				}
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			origin := th.Source(sakila.SL3)
+			dest := th.Source(sakila.CSVActor)
+			tr := testrun.New(th.Context, t, nil).Hush().Add(*origin).Add(*dest)
+
+			err := tr.Exec(tc.args(origin.Handle, dest.Handle)...)
+			require.Error(t, err)
+			require.ErrorIs(t, err, errors.ErrUnsupported)
+			require.Contains(t, err.Error(), dest.Handle)
+			require.Contains(t, err.Error(), "read-only")
+
+			tr = tr.Reset()
+			require.Equal(t, "200", documentActorCount(t, tr, dest.Handle))
+		})
+	}
 }

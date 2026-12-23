@@ -1,10 +1,17 @@
 package ast
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"testing"
 
+	antlr "github.com/antlr4-go/antlr/v4"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/ast/internal/slq"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -44,8 +51,8 @@ func collectAliases(ast *AST) []string {
 }
 
 // TestAlias_ReservedWordApplied verifies that an alias which is a reserved
-// word (the ALIAS_RESERVED token, e.g. ":count") is applied as the alias,
-// not silently dropped, in every alias position. See issue #646.
+// word (e.g. ":count") is applied as the alias, not silently dropped, in
+// every alias position. See issue #646.
 func TestAlias_ReservedWordApplied(t *testing.T) {
 	t.Parallel()
 
@@ -86,9 +93,8 @@ func TestAlias_ReservedWordApplied(t *testing.T) {
 }
 
 // TestAlias_CountKeywords verifies that the count keywords, count and
-// count_unique, are applied as an alias (ALIAS_RESERVED, as in
-// ":count_unique") in every alias position, and that count(*) and
-// count_unique take an alias.
+// count_unique, are applied as an alias (as in ":count_unique") in every
+// alias position, and that count(*) and count_unique take an alias.
 func TestAlias_CountKeywords(t *testing.T) {
 	t.Parallel()
 
@@ -178,5 +184,80 @@ func TestAlias_QuotedUnescaped(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, []string{tc.want}, collectAliases(ast))
 		})
+	}
+}
+
+// grammarKeywords returns every reserved word of the SLQ grammar: each
+// quoted word in grammar/SLQ.g4 that the lexer doesn't read as an ID. It's
+// read from the grammar, so that a new keyword is covered by the tests that
+// use it without being listed here.
+func grammarKeywords(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "grammar", "SLQ.g4"))
+	require.NoError(t, err)
+
+	seen := map[string]bool{}
+	var keywords []string
+	for _, m := range regexp.MustCompile(`'([a-z_]+)'`).FindAllStringSubmatch(string(b), -1) {
+		word := m[1]
+		if seen[word] {
+			continue
+		}
+		seen[word] = true
+
+		lexer := slq.NewSLQLexer(antlr.NewInputStream(word))
+		lexer.RemoveErrorListeners()
+		if tok := lexer.NextToken(); tok.GetTokenType() != slq.SLQLexerID {
+			keywords = append(keywords, word)
+		}
+	}
+	slices.Sort(keywords)
+	return keywords
+}
+
+// TestAlias_EveryKeyword verifies that every keyword of the grammar can be a
+// bare alias, in every alias position, and is applied as written. Before
+// #1880, only eight keywords could: `.a:sum` and `.a:where` were syntax
+// errors, while `.a:avg` worked.
+func TestAlias_EveryKeyword(t *testing.T) {
+	t.Parallel()
+
+	keywords := grammarKeywords(t)
+	// A sample of the keywords, of each kind of token, guards against the
+	// list being read wrongly, such as coming back empty.
+	for _, want := range []string{
+		"avg", "count", "count_unique", "sum", "where", "select", "gb", "group_by",
+		"having", "ob", "order_by", "sort_by", "join", "xjoin", "unique", "uniq",
+		"true", "false", "null", "like",
+	} {
+		require.Contains(t, keywords, want)
+	}
+
+	positions := []struct {
+		name   string
+		format string
+	}{
+		{"col-selector", `@sakila | .actor | .first_name:%s`},
+		{"tbl-selector-multiseg", `@sakila | .actor:%s | .first_name`},
+		{"handle-table", `@sakila.actor:%s | .first_name`},
+		{"join-table", `@sakila | .actor | join(.film_actor:%s, .actor.actor_id == .film_actor.actor_id)`},
+		{"expr-element", `@sakila | .actor | (1+2):%s`},
+		{"func", `@sakila | .actor | sum(.actor_id):%s`},
+		{"func-count-bare", `@sakila | .actor | count:%s`},
+		{"func-count-paren", `@sakila | .actor | count(.first_name):%s`},
+		{"func-count-unique", `@sakila | .actor | count_unique(.first_name):%s`},
+	}
+
+	for _, kw := range keywords {
+		for _, pos := range positions {
+			in := fmt.Sprintf(pos.format, kw)
+			t.Run(tu.Name(kw, pos.name), func(t *testing.T) {
+				t.Parallel()
+
+				ast, err := Parse(lgt.New(t), in)
+				require.NoError(t, err, in)
+				require.Equal(t, []string{kw}, collectAliases(ast), in)
+			})
+		}
 	}
 }

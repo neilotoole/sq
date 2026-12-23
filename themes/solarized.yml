@@ -1,0 +1,123 @@
+# yaml-language-server: $schema=../jsonschema/theme.schema.json
+# Solarized colors, Copyright (c) 2011 Ethan Schoonover. MIT License.
+title: Solarized
+description: "Precise, low-contrast colors with a fixed set of accents. By Ethan Schoonover."
+url: https://ethanschoonover.com/solarized/
+
+dark:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#268bd2", attrs: [bold] }
+    key: { fg: "#268bd2" }
+    string: { fg: "#859900" }
+    number: { fg: "#d33682" }
+    bool: { fg: "#cb4b16" }
+    "null": { fg: "#657b83", attrs: [italic] }
+    datetime: { fg: "#2aa198" }
+    duration: { fg: "#2aa198" }
+    bytes: { fg: "#657b83" }
+    punc: { fg: "#657b83" }
+
+    # Sources and objects
+    handle: { fg: "#268bd2" }
+    active: { fg: "#859900", attrs: [bold] }
+    location: { fg: "#2aa198" }
+    name: { fg: "#b58900" }
+    tag: { fg: "#cb4b16" }
+
+    # Secondary text
+    muted: { fg: "#657b83" }
+    hint: { fg: "#657b83", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#dc322f", attrs: [bold] }
+    error-hilite: { fg: "#002b36", bg: "#dc322f", attrs: [bold] }
+    warning: { fg: "#b58900" }
+    success: { fg: "#859900", attrs: [bold] }
+    update-available: { fg: "#002b36", bg: "#b58900", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#859900", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#657b83", attrs: [italic] }
+    syntax.type: { fg: "#2aa198" }
+
+    # Format-specific
+    xml.key: { fg: "#268bd2" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#b58900" }
+    stack.error-type: { fg: "#657b83" }
+
+    # Diff
+    diff.command: { fg: "#268bd2", attrs: [bold] }
+    diff.header: { fg: "#839496", attrs: [bold] }
+    diff.hunk: { fg: "#6c71c4" }
+    diff.hunk-comment: { fg: "#657b83" }
+    diff.insertion: { fg: "#859900" }
+    diff.deletion: { fg: "#dc322f" }
+
+    # Progress bars
+    progress.bar: { fg: "#859900" }
+    progress.percent: { fg: "#2aa198" }
+    progress.timer: { fg: "#657b83" }
+    progress.waiting: { fg: "#b58900" }
+
+light:
+  styles:
+    # Values: query output in every format; also code, through the scope rule
+    header: { fg: "#268bd2", attrs: [bold] }
+    key: { fg: "#268bd2" }
+    string: { fg: "#859900" }
+    number: { fg: "#d33682" }
+    bool: { fg: "#cb4b16" }
+    "null": { fg: "#839496", attrs: [italic] }
+    datetime: { fg: "#2aa198" }
+    duration: { fg: "#2aa198" }
+    bytes: { fg: "#839496" }
+    punc: { fg: "#839496" }
+
+    # Sources and objects
+    handle: { fg: "#268bd2" }
+    active: { fg: "#859900", attrs: [bold] }
+    location: { fg: "#2aa198" }
+    name: { fg: "#b58900" }
+    tag: { fg: "#cb4b16" }
+
+    # Secondary text
+    muted: { fg: "#839496" }
+    hint: { fg: "#839496", attrs: [italic] }
+
+    # Messages
+    error: { fg: "#dc322f", attrs: [bold] }
+    error-hilite: { fg: "#fdf6e3", bg: "#dc322f", attrs: [bold] }
+    warning: { fg: "#b58900" }
+    success: { fg: "#859900", attrs: [bold] }
+    update-available: { fg: "#fdf6e3", bg: "#b58900", attrs: [bold] }
+
+    # Code: SQL (--render-sql), SLQ (parse errors), mermaid
+    syntax.keyword: { fg: "#859900", attrs: [bold] }
+    syntax.name: {}
+    syntax.comment: { fg: "#839496", attrs: [italic] }
+    syntax.type: { fg: "#2aa198" }
+
+    # Format-specific
+    xml.key: { fg: "#268bd2" }
+
+    # Stack traces (verbose errors)
+    stack.error: { fg: "#b58900" }
+    stack.error-type: { fg: "#839496" }
+
+    # Diff
+    diff.command: { fg: "#268bd2", attrs: [bold] }
+    diff.header: { fg: "#657b83", attrs: [bold] }
+    diff.hunk: { fg: "#6c71c4" }
+    diff.hunk-comment: { fg: "#839496" }
+    diff.insertion: { fg: "#859900" }
+    diff.deletion: { fg: "#dc322f" }
+
+    # Progress bars
+    progress.bar: { fg: "#859900" }
+    progress.percent: { fg: "#2aa198" }
+    progress.timer: { fg: "#839496" }
+    progress.waiting: { fg: "#b58900" }

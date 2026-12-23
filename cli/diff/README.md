@@ -460,6 +460,21 @@ Changes to this package must preserve these:
   waiting for the collation to read up to it. (A command that writes more than one diff, for several
   tables, or for another mode such as `--schema` with `--data`, still returns only once any write of
   an earlier diff to its output has returned.)
+- **Data diffs stay within the sources' connection limits.** Each table data diff holds one
+  connection on each side until its reads finish. When both pools are bounded, table diffs that
+  each hold one connection and wait for another can fill both pools and wait forever
+  ([#1610](https://github.com/neilotoole/sq/issues/1610)). `ExecSourceDiff` uses the lower positive
+  pool limit for paired reads, or half the limit when both sides share a pool. An unlimited
+  embedded pool lets the other pool govern its own reads. Remote pools can have limits on a
+  server or proxy. Verified one-sided reads can stream independently of the pair limit. A pair
+  frees its slot when both reads finish, while its rendering can continue. Metadata work uses
+  the configured concurrency, so a data query error can cancel a stalled lookup.
+  `ExecTableDiff` also keeps the configured
+  concurrency. With one connection for both sides, `ExecSourceDiff` checks the limit when it has
+  tables to compare. `ExecTableDiff` probes for a table whose read fails as not found. If it needs
+  the catalog to verify that error, the lookup gets first use of the shared pool, including any
+  bad-connection retries. It
+  publishes the one-sided data diff only after confirming the table is missing.
 - **One `QueryContext` per query.** The two table queries run concurrently, and preparing a query
   mutates its `libsq.QueryContext`, so each query must get its own. Run `go test -race` on this
   package after changing the pipeline: CI runs the race detector on master merges and nightly,
@@ -501,6 +516,9 @@ Follow-up work is tracked in [#1390](https://github.com/neilotoole/sq/issues/139
 - `tabledata_test.go` and `listing_test.go`: runs of a single table's diff against local files,
   mostly SQLite, for query errors, stops, failed table listings, a failed or blocked hunk writer,
   and the read for no rows.
+- `connlimit_test.go` and `connlimit_internal_test.go`: diffs of SQLite and CSV sources with a
+  low `conn.max-open`, including empty sources and missing tables, and the limit that
+  `dataConcurrency` computes.
 - `internal_test.go` and `render_internal_test.go`: metadata rendered as YAML, hunk offsets, and
   the matching of table names between two listings.
 - `benchmark_test.go`: a benchmark of a single table's diff.

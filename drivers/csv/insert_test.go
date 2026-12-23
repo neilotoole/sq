@@ -16,7 +16,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/testh"
-	"github.com/neilotoole/sq/testh/testsrc"
 )
 
 // waitSpy is a libsq.RecordWriter that records whether its Wait method was
@@ -41,15 +40,15 @@ func (w *waitSpy) Wait() (int64, error) {
 func TestExecInsert_MungeError(t *testing.T) {
 	t.Parallel()
 
-	th, _, drvr, grip, db := testh.NewWith(t, testsrc.EmptyDB)
+	th := testh.New(t)
 	ctx := th.Context
+	grip, err := th.Grips().OpenEphemeral(ctx)
+	require.NoError(t, err)
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
 
 	tblDef := schema.NewTable("munge_err", []string{"val"}, []kind.Kind{kind.Text})
-	require.NoError(t, drvr.CreateTable(ctx, db, tblDef))
-	colTypes, err := drvr.TableColumnTypes(ctx, db, tblDef.Name, tblDef.ColNames())
-	require.NoError(t, err)
-	recMeta, _, err := drvr.RecordMeta(ctx, colTypes, nil)
-	require.NoError(t, err)
+	require.NoError(t, grip.SQLDriver().CreateTable(ctx, db, tblDef))
 
 	errBad := errors.New("bad value")
 	munge := func(v any) (any, error) {
@@ -64,8 +63,10 @@ func TestExecInsert_MungeError(t *testing.T) {
 	readAhead := [][]string{{"a"}, {"b"}}
 	r := stdcsv.NewReader(strings.NewReader("c\nbad\nd\n"))
 
-	w := &waitSpy{RecordWriter: libsq.NewDBWriter(libsq.MsgIngestRecords, grip, tblDef.Name, 10)}
-	_, err = csv.ExecInsert(ctx, w, recMeta, []kind.MungeFunc{munge}, nil, readAhead, r)
+	w := &waitSpy{RecordWriter: libsq.NewIngestWriter(libsq.MsgIngestRecords, grip, tblDef, libsq.IngestOptions{
+		MungeFuncs: []kind.MungeFunc{munge},
+	})}
+	_, err = csv.ExecInsert(ctx, w, tblDef, true, readAhead, r, nil)
 	require.ErrorIs(t, err, errBad)
 	require.Contains(t, err.Error(), `column "val", row 4`)
 
@@ -121,6 +122,7 @@ func TestExecInsert_InsertError(t *testing.T) {
 	insertErr := errors.New("insert failed")
 	w := &cancelingWriter{err: insertErr}
 	r := stdcsv.NewReader(strings.NewReader("a\nb\nc\n"))
-	_, err := csv.ExecInsert(t.Context(), w, nil, []kind.MungeFunc{nil}, nil, nil, r)
+	tbl := schema.NewTable("data", []string{"val"}, []kind.Kind{kind.Text})
+	_, err := csv.ExecInsert(t.Context(), w, tbl, true, nil, r, nil)
 	require.ErrorIs(t, err, insertErr)
 }

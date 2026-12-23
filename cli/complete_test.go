@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -18,13 +19,16 @@ import (
 	"github.com/neilotoole/sq/cli/cobraz"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/mysql"
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -562,6 +566,79 @@ func TestCompleteAllCobraRequestCmds(t *testing.T) {
 	}
 }
 
+// hostWorkers accepts "auto" in addition to integers, even though its
+// displayed type is the same as pflag's built-in integer flag.
+type hostWorkers struct {
+	calls int
+}
+
+func (*hostWorkers) Type() string   { return "int" }
+func (*hostWorkers) String() string { return "auto" }
+func (w *hostWorkers) Set(s string) error {
+	w.calls++
+	if s == "auto" {
+		return nil
+	}
+	_, err := strconv.Atoi(s)
+	return errz.Err(err)
+}
+
+// Cobra inherits pflag.CommandLine from applications that embed sq (#1932).
+func TestCompleteHostFlags(t *testing.T) {
+	// This test replaces a process-wide flag set, so it must run serially.
+	original := pflag.CommandLine
+	t.Cleanup(func() { pflag.CommandLine = original })
+
+	for _, mode := range []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd} {
+		t.Run(mode, func(t *testing.T) {
+			debugFile := filepath.Join(tu.TempDir(t), "completion.log")
+			t.Setenv("BASH_COMP_DEBUG_FILE", debugFile)
+			pflag.CommandLine = pflag.NewFlagSet("host", pflag.ContinueOnError)
+			pflag.CommandLine.Uint("host-workers", 0, "")
+			pflag.CommandLine.StringSliceP("host-tags", "T", nil, "")
+			pflag.CommandLine.Time("host-since", time.Time{}, []string{time.DateOnly}, "")
+			workers := &hostWorkers{}
+			pflag.CommandLine.VarP(workers, "host-pool", "W", "")
+
+			complete := func(args ...string) completion {
+				t.Helper()
+				tr := testrun.New(t.Context(), t, nil)
+				require.NoError(t, tr.Exec(append([]string{mode, "inspect"}, args...)...))
+				return parseCompletion(tr)
+			}
+
+			want := complete("--log.level=D")
+			require.Contains(t, want.values, "DEBUG")
+			require.Equal(t, want, complete("--host-workers=2", "--log.level=D"))
+			require.Equal(t, want, complete("-T", "one,two", "--log.level=D"))
+			require.Equal(t, want, complete("--host-since=2026-12-15", "--log.level=D"))
+			require.Equal(t, want, complete("--host-pool=auto", "--log.level=D"))
+			require.Equal(t, 1, workers.calls, "only the live parse should call the host setter")
+			require.Equal(t, want, complete("-W", "auto", "--log.level", "D"))
+			require.Equal(t, want, complete("user", "--host-pool=auto", "--log.level=D"))
+			require.Equal(t, complete("--", "--literal", "--lo"),
+				complete("--host-pool=auto", "--", "--literal", "--lo"))
+			require.Equal(t, 4, workers.calls)
+			complete("--host-pool", "au")
+			require.Equal(t, 4, workers.calls, "leave the unfinished flag alone")
+			require.NoFileExists(t, debugFile)
+
+			got := complete("--host-pool=auto", "--monochrome=invalid-sentinel", "--log.level=D")
+			require.Empty(t, got.values)
+			require.Equal(t, 4, workers.calls, "the probe must not call the host setter")
+			for _, name := range []string{"host-workers", "host-since", "host-pool"} {
+				got := complete("operand-sentinel", "--"+name+"=invalid-sentinel", "--log.level=D")
+				require.Empty(t, got.values)
+				require.Equal(t, cobra.ShellCompDirectiveDefault, got.result)
+				debugLog, err := os.ReadFile(debugFile)
+				require.NoError(t, err)
+				require.Contains(t, string(debugLog), "invalid value for --"+name)
+				require.NotContains(t, string(debugLog), "sentinel")
+			}
+		})
+	}
+}
+
 // TestCompleteFlagValues_afterPositional is a regression test for flag value
 // completion being suppressed once the command already has a positional arg.
 // The bug: completion helpers capped on len(args) (the positional args), which
@@ -815,8 +892,10 @@ func TestComplete_help(t *testing.T) {
 		{args: []string{"he"}, want: "help"},
 		{args: []string{"slq"}},
 		{args: []string{"config", "keyr"}, want: "keyring"},
-		{args: []string{"config", "keyring", "li"}, want: "list"},
+		{args: []string{"config", "keyring", "li"}},
 		{args: []string{"config", "keyring", "ls"}, want: "ls"},
+		{args: []string{"skill", "li"}},
+		{args: []string{"skill", "ls"}, want: "ls"},
 		{args: []string{"completion", "za"}},
 		{args: []string{"unknown", ""}},
 	} {
@@ -997,6 +1076,57 @@ func TestCompletionCmd_leadingFlags(t *testing.T) {
 	}
 }
 
+// TestCompleteOptValue_csvDelim checks that "sq config set" completes the
+// delimiter aliases of driver.csv.delim, in order, with prefix matching, globally
+// and with --src for a CSV or TSV source.
+func TestCompleteOptValue_csvDelim(t *testing.T) {
+	t.Parallel()
+
+	tr := testrun.New(context.Background(), t, nil)
+	full := testComplete(t, tr, "config", "set", "driver.csv.delim", "")
+	require.Equal(t, []string{"comma", "tab", "semi", "colon", "space", "pipe", "period"}, full.values)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp|cobra.ShellCompDirectiveKeepOrder, full.result)
+
+	prefix := testComplete(t, tr, "config", "set", "driver.csv.delim", "pe")
+	require.Equal(t, []string{"period"}, prefix.values)
+	require.Equal(t, full.result, prefix.result)
+
+	// An unmatched prefix completes nothing.
+	none := testComplete(t, tr, "config", "set", "driver.csv.delim", "zz")
+	require.Empty(t, none.values)
+	require.Equal(t, full.result, none.result)
+
+	// With --src, a source of another driver gets no values: sq config set
+	// rejects the option for it (#2103).
+	xtr := testrun.New(context.Background(), t, nil).Add(source.Source{
+		Handle:   "@xlsx",
+		Type:     drivertype.XLSX,
+		Location: proj.Abs(sakila.PathXLSX),
+	})
+	got := testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "driver.csv.delim", "")
+	require.Empty(t, got.values)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+
+	// Nor does a base-only option, such as format, which sq config set also
+	// rejects with --src. Without --src, its values are offered.
+	got = testComplete(t, xtr, "config", "set", "--"+flag.ConfigSrc, "@xlsx", "format", "")
+	require.Empty(t, got.values)
+	got = testComplete(t, xtr, "config", "set", "format", "")
+	require.NotEmpty(t, got.values)
+
+	// With --src, the values are the same for a CSV or TSV source.
+	for _, typ := range []drivertype.Type{drivertype.CSV, drivertype.TSV} {
+		tr := testrun.New(context.Background(), t, nil).Add(source.Source{
+			Handle:   "@data",
+			Type:     typ,
+			Location: proj.Abs(sakila.PathCSVActor),
+		})
+		got := testComplete(t, tr, "config", "set", "--"+flag.ConfigSrc, "@data", "driver.csv.delim", "")
+		require.Equal(t, full.values, got.values, typ)
+		require.Equal(t, full.result, got.result, typ)
+	}
+}
+
 // TestCompleteOptValue_tinyint1As checks that "sq config set" completes the
 // values of driver.mysql.tinyint1-as, globally and for a source.
 func TestCompleteOptValue_tinyint1As(t *testing.T) {
@@ -1016,5 +1146,68 @@ func TestCompleteOptValue_tinyint1As(t *testing.T) {
 		require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result,
 			cobraz.MarshalDirective(got.result))
 		require.Equal(t, mysql.Tinyint1AsValues(), got.values, args)
+	}
+}
+
+// TestComplete_configSetSrcDriverOptKeys verifies that sq config set --src
+// completes the CSV driver options for a CSV or TSV source, but not for a
+// source of another driver. See #2100.
+func TestComplete_configSetSrcDriverOptKeys(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want bool
+	}{
+		{loc: sakila.PathCSVActor, want: true},
+		{loc: sakila.PathTSVActor, want: true},
+		{loc: sakila.PathXLSX, want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(filepath.Ext(tc.loc), func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil).Hush()
+			require.NoError(t, tr.Exec("add", proj.Abs(tc.loc), "--handle=@src"))
+
+			got := testComplete(t, tr, "config", "set", "--src", "@src", "driver.")
+			for _, key := range []string{csv.OptDelim.Key(), csv.OptEmptyAsNull.Key()} {
+				if tc.want {
+					require.Contains(t, got.values, key)
+				} else {
+					require.NotContains(t, got.values, key)
+				}
+			}
+		})
+	}
+}
+
+// TestCompleteFlagIngestDriver verifies that --ingest.driver completion
+// offers only the drivers that can read piped input: the document drivers,
+// and SQLite and DuckDB. A client/server driver, such as postgres, can't.
+// See #1709.
+func TestCompleteFlagIngestDriver(t *testing.T) {
+	t.Parallel()
+
+	for _, args := range [][]string{
+		{"--ingest.driver", ""},
+		{"sql", "--ingest.driver", ""},
+		{"inspect", "--ingest.driver", ""},
+	} {
+		t.Run(strings.Join(args[:len(args)-1], "_"), func(t *testing.T) {
+			t.Parallel()
+
+			got := testComplete(t, nil, args...)
+			require.Equal(t, cobra.ShellCompDirectiveNoFileComp, got.result)
+			for _, want := range []drivertype.Type{
+				drivertype.SQLite, drivertype.DuckDB, drivertype.CSV, drivertype.TSV,
+				drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
+			} {
+				require.Contains(t, got.values, string(want))
+			}
+			for _, notWant := range []drivertype.Type{
+				drivertype.Pg, drivertype.MSSQL, drivertype.MySQL, drivertype.ClickHouse,
+				drivertype.Oracle, drivertype.Rqlite, drivertype.Databricks,
+			} {
+				require.NotContains(t, got.values, string(notWant))
+			}
+		})
 	}
 }
