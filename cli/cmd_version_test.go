@@ -270,5 +270,5 @@ func TestCmdVersion_checkFalse(t *testing.T) {
 
 	tr := testrun.New(context.Background(), t, nil)
 	require.NoError(t, tr.Exec("version", "--check=false", "--text", "--verbose"))
-	require.Contains(t, tr.OutString(), "(update check off: SQ_NO_UPDATE_CHECK)")
+	require.Contains(t, tr.OutString(), "Update check:          off (SQ_NO_UPDATE_CHECK)")
 }
