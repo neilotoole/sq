@@ -47,16 +47,21 @@ func checkConfigLockScope(t *testing.T, tr *testrun.TestRun) *lockCheckStore {
 // under the config lock, and releases the lock before it writes output, which
 // can block on a secret. See #2206.
 func TestCmdMv_ConfigLock(t *testing.T) {
-	devSrc := source.Source{Handle: "@dev/db", Type: drivertype.Pg, Location: "postgres://localhost/dev"}
 	newSrc := source.Source{Handle: "@prod/new", Type: drivertype.Pg, Location: "postgres://localhost/new"}
 
 	testCases := []struct {
-		name, from, to, want string
+		name string
+
+		// handle is the handle of the active source. It defaults to "@dev/db".
+		handle string
+
+		from, to, want string
 	}{
 		{name: "rename_handle", from: "@dev/db", to: "@dev/db2", want: "@dev/db2"},
 		{name: "handle_to_group", from: "@dev/db", to: "staging", want: "@staging/db"},
 		{name: "rename_active", from: "@active", to: "@dev/db2", want: "@dev/db2"},
 		{name: "active_to_group", from: "@active", to: "staging", want: "@staging/db"},
+		{name: "active_in_root_to_group", handle: "@db", from: "@active", to: "staging", want: "@staging/db"},
 		{name: "active_to_root", from: "@active", to: "/", want: "@db"},
 		{name: "rename_group", from: "dev", to: "staging", want: "@staging/db"},
 	}
@@ -64,7 +69,11 @@ func TestCmdMv_ConfigLock(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := noLockWaitContext(t)
-			tr := testrun.New(ctx, t, nil).Add(devSrc)
+			src := source.Source{Handle: tc.handle, Type: drivertype.Pg, Location: "postgres://localhost/dev"}
+			if src.Handle == "" {
+				src.Handle = "@dev/db"
+			}
+			tr := testrun.New(ctx, t, nil).Add(src)
 			stale := testrun.New(ctx, t, tr)
 			testrun.New(ctx, t, tr).Add(newSrc)
 
@@ -143,6 +152,25 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 		coll := testrun.New(ctx, t, tr).Run.Config.Collection
 		require.Equal(t, []string{"@actor", "@actor2"}, coll.Handles())
 		require.Equal(t, "@actor", coll.ActiveHandle(), "the first source added stays active")
+	})
+
+	// Another run changes the active group, so that the handle suggested from
+	// the reloaded config is reserved.
+	t.Run("handle_reserved", func(t *testing.T) {
+		activeCSV := filepath.Join(tu.TempDir(t), "active.csv")
+		require.NoError(t, os.WriteFile(activeCSV, []byte("id,name\n1,alice\n"), 0o600))
+
+		ctx := noLockWaitContext(t)
+		tr := testrun.New(ctx, t, nil).Add(
+			source.Source{Handle: "@dev/db", Type: drivertype.Pg, Location: "postgres://localhost/dev"},
+		)
+		require.NoError(t, testrun.New(ctx, t, tr).Exec("group", "dev"))
+		stale := testrun.New(ctx, t, tr)
+		require.NoError(t, testrun.New(ctx, t, tr).Exec("group", "/"))
+
+		err := stale.Exec("add", activeCSV)
+		require.ErrorContains(t, err, "handle reserved for system use: @active")
+		require.Equal(t, []string{"@dev/db"}, testrun.New(ctx, t, tr).Run.Config.Collection.Handles())
 	})
 
 	t.Run("handle_taken", func(t *testing.T) {

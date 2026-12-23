@@ -482,6 +482,9 @@ func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID
 			if src.Handle, err = suggestHandleForAdd(cfg.Collection, typedLoc); err != nil {
 				return err
 			}
+			if err = source.ValidNewHandle(src.Handle); err != nil {
+				return err
+			}
 		}
 
 		if cfg.Collection.IsExistingSource(src.Handle) {
