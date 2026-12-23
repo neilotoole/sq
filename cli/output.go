@@ -390,7 +390,7 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		RecordInsert: tablew.NewRecordInsertWriter(outCfg.out, outCfg.outPr),
 		StmtExec:     tablew.NewStmtExecWriter(outCfg.out, outCfg.outPr),
 		Metadata:     tablew.NewMetadataWriter(outCfg.out, outCfg.outPr),
-		Source:       tablew.NewSourceWriter(outCfg.out, outCfg.outPr),
+		Source:       newSourceWriter(ru, fm, outCfg.out, outCfg.outPr),
 		Ping:         tablew.NewPingWriter(outCfg.out, outCfg.outPr),
 		Error: tablew.NewErrorWriter(outCfg.errOut, outCfg.errOutPr,
 			OptErrorStack.Get(o), OptErrorFormatTextVerbose.Get(o)),
@@ -412,7 +412,6 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		w.RecordInsert = jsonw.NewRecordInsertWriter(outCfg.out, outCfg.outPr)
 		w.StmtExec = jsonw.NewStmtExecWriter(outCfg.out, outCfg.outPr)
 		w.Metadata = jsonw.NewMetadataWriter(outCfg.out, outCfg.outPr)
-		w.Source = jsonw.NewSourceWriter(outCfg.out, outCfg.outPr)
 		w.Version = jsonw.NewVersionWriter(outCfg.out, outCfg.outPr)
 		w.Ping = jsonw.NewPingWriter(outCfg.out, outCfg.outPr)
 		w.Config = jsonw.NewConfigWriter(outCfg.out, outCfg.outPr)
@@ -436,7 +435,6 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 	case format.YAML:
 		w.Config = yamlw.NewConfigWriter(outCfg.out, outCfg.outPr)
 		w.Metadata = yamlw.NewMetadataWriter(outCfg.out, outCfg.outPr)
-		w.Source = yamlw.NewSourceWriter(outCfg.out, outCfg.outPr)
 		w.Version = yamlw.NewVersionWriter(outCfg.out, outCfg.outPr)
 		w.Theme = yamlw.NewThemeWriter(outCfg.out, outCfg.outPr)
 		w.SQL = sqlw.NewYAMLWriter(outCfg.out, outCfg.outPr)
@@ -475,13 +473,53 @@ func newWriters(ru *run.Run, o options.Options) (w *output.Writers, outCfg *outp
 		// fallible resolver I/O that shouldn't be duplicated into every
 		// writer impl. See expand_writer.go for that rationale.) Any
 		// command that prints a location gets --expand for free; the
-		// decorators no-op when the flag is unset.
-		w.Source = &expandSourceWriter{w: w.Source, cmd: cmd, ru: ru}
+		// decorators no-op when the flag is unset. newSourceWriter
+		// decorates w.Source.
 		w.Ping = &expandPingWriter{w: w.Ping, cmd: cmd, ru: ru}
 		w.Metadata = &expandMetadataWriter{w: w.Metadata, cmd: cmd, ru: ru}
 	}
 
 	return w, outCfg
+}
+
+// newSourceWriter returns the source writer for format fm, decorated to honor
+// --expand (see newWriters).
+func newSourceWriter(ru *run.Run, fm format.Format, out io.Writer, pr *output.Printing) output.SourceWriter {
+	var w output.SourceWriter
+	switch fm { //nolint:exhaustive
+	case format.JSON:
+		w = jsonw.NewSourceWriter(out, pr)
+	case format.YAML:
+		w = yamlw.NewSourceWriter(out, pr)
+	default:
+		w = tablew.NewSourceWriter(out, pr)
+	}
+
+	if ru.Cmd == nil {
+		return w
+	}
+	return &expandSourceWriter{w: w, cmd: ru.Cmd, ru: ru}
+}
+
+// refreshSourceRedaction replaces ru.Writers.Source with a writer that redacts
+// if secrets.reveal was on when ru.Writers was built, but is off in ru.Config,
+// which has since been reloaded. Otherwise the command could reveal a source
+// that was added after secrets.reveal was turned off.
+func refreshSourceRedaction(cmd *cobra.Command) error {
+	o, err := getOptionsFromCmd(cmd)
+	if err != nil {
+		return err
+	}
+
+	ru := run.FromContext(cmd.Context())
+	if ru.Writers.PrOut.Redact || secret.OptSecretsReveal.Get(o) {
+		return nil
+	}
+
+	pr := ru.Writers.PrOut.Clone()
+	pr.Redact = true
+	ru.Writers.Source = newSourceWriter(ru, getFormat(cmd, o), ru.Out, pr)
+	return nil
 }
 
 // getRecordWriterFunc returns a func that creates a new output.RecordWriter
