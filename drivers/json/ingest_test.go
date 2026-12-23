@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	stdj "encoding/json"
+	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -19,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/drivers/json"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -1747,5 +1750,164 @@ func TestIngest_DuckDBDecimal(t *testing.T) {
 				require.Equal(t, [][]string{{f}, {n}, {f}}, tr.BindCSV())
 			})
 		}
+	}
+}
+
+// cancelingObjectReader returns one JSON object per Read call. After
+// cancelAfter objects, it cancels the ingest ctx and keeps producing objects,
+// so that the ingest sees the cancel partway through its input.
+type cancelingObjectReader struct {
+	cancel      context.CancelFunc
+	pending     []byte
+	array       bool
+	n           int
+	cancelAfter int
+}
+
+func (r *cancelingObjectReader) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		switch {
+		case r.array && r.n == 0:
+			r.pending = []byte(`[{"a": 0}`)
+		case r.array:
+			r.pending = []byte(`,{"a": ` + strconv.Itoa(r.n) + `}`)
+		default:
+			r.pending = []byte(`{"a": ` + strconv.Itoa(r.n) + "}\n")
+		}
+		r.n++
+		if r.n == r.cancelAfter {
+			r.cancel()
+		}
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
+// TestIngest_cancelReleasesConnBeforeReturn verifies that when a JSON or JSONL
+// ingest is canceled partway through, the ingest does not return until its tx
+// is rolled back and its connection is released back to the pool (gh1689).
+//
+// The ingest tx was begun with the cancelable ctx, so database/sql's own
+// Tx.awaitDone goroutine also rolled back the tx on cancel, racing the
+// ingest's deferred rollback. When awaitDone won, the deferred Rollback
+// returned ErrTxDone immediately, and the ingest returned while that goroutine
+// still held (and then closed) the connection. The caller then closes the
+// cache DB and deletes its file, which on Windows fails while the file is
+// still open. The race is timing dependent, so the test runs many iterations.
+func TestIngest_cancelReleasesConnBeforeReturn(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		array    bool
+	}{
+		{name: "json", ingestFn: json.IngestJSON, array: true},
+		{name: "jsonl", ingestFn: json.IngestJSONL},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			grip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			src := grip.Source()
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+
+			const iterations = 100
+			for i := range iterations {
+				logBuf := &bytes.Buffer{}
+				log := slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+				ctx, cancel := context.WithCancel(lg.NewContext(th.Context, log))
+
+				rdr := &cancelingObjectReader{cancel: cancel, array: tc.array, cancelAfter: 500}
+				newRdrFn := func(context.Context) (io.ReadCloser, error) {
+					return io.NopCloser(rdr), nil
+				}
+				job := json.NewIngestJob(src, newRdrFn, grip, 0, true)
+
+				err = tc.ingestFn(ctx, job)
+				cancel()
+				require.ErrorIs(t, err, context.Canceled, "iteration %d", i)
+				require.Zero(t, db.Stats().InUse,
+					"iteration %d: tx conn still in use after the ingest returned", i)
+				require.NotContains(t, logBuf.String(), "already been committed or rolled back",
+					"iteration %d: tx was rolled back by another goroutine", i)
+				require.NotContains(t, logBuf.String(), "connection is already closed",
+					"iteration %d: conn was closed by another goroutine", i)
+			}
+		})
+	}
+}
+
+// cancelAtEOFReader reads from r, and cancels the ingest ctx when r is
+// exhausted, just before reporting io.EOF.
+type cancelAtEOFReader struct {
+	r      io.Reader
+	cancel context.CancelFunc
+}
+
+func (r *cancelAtEOFReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if errors.Is(err, io.EOF) {
+		r.cancel()
+	}
+	return n, err
+}
+
+// TestIngest_cancelBeforeCommitRollsBack verifies that a cancel that arrives
+// after the last object is inserted, but before the commit, still rolls back
+// the ingest tx. The tx ctx can't be canceled (gh1689), so tx.Commit won't
+// refuse on its own; the ingest must check ctx before committing.
+func TestIngest_cancelBeforeCommitRollsBack(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{
+			name:     "json",
+			ingestFn: json.IngestJSON,
+			input:    `[{"a": 1},{"a": 2},{"a": 3},{"a": 4},{"a": 5}]`,
+		},
+		{
+			name:     "jsonl",
+			ingestFn: json.IngestJSONL,
+			input:    "{\"a\": 1}\n{\"a\": 2}\n{\"a\": 3}\n{\"a\": 4}\n{\"a\": 5}\n",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			grip, err := th.Grips().OpenEphemeral(th.Context)
+			require.NoError(t, err)
+			src := grip.Source()
+
+			ctx, cancel := context.WithCancel(th.Context)
+			t.Cleanup(cancel)
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(&cancelAtEOFReader{r: strings.NewReader(tc.input), cancel: cancel}), nil
+			}
+			// With a sample size of 1, each object is inserted as soon as it's
+			// read, so nothing is left to write after the input is exhausted.
+			job := json.NewIngestJob(src, newRdrFn, grip, 1, true)
+
+			err = tc.ingestFn(ctx, job)
+			require.ErrorIs(t, err, context.Canceled)
+
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			var n int
+			require.NoError(t, db.QueryRowContext(th.Context,
+				"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'data'").Scan(&n))
+			require.Zero(t, n, "a canceled ingest must not commit")
+		})
 	}
 }
