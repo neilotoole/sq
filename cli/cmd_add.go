@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/drivers/csv"
@@ -193,7 +195,6 @@ func newSrcAddCmd(registry commandRegistry) *cobra.Command {
 		Long:              `Add data source specified by LOCATION, optionally identified by @HANDLE.`,
 	}
 
-	cmdMarkRequiresConfigLock(cmd)
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
@@ -275,7 +276,11 @@ func checkAddPlaceholder(cmd *cobra.Command, loc string) (bool, error) {
 func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
-	cfg := ru.Config
+
+	// The config lock is taken only to save the source (see saveAddedSource),
+	// because the steps before that can wait on the user or the network. Until
+	// then, ru.Config is config as loaded at startup, and checks against it
+	// only serve to fail early.
 
 	// keyringRollbackID is set non-empty by applyPassword when (and only
 	// when) --store keyring mints a fresh keyring entry. If anything in
@@ -311,7 +316,8 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 	loc = location.Abs(loc)
-	handle, err := handleForAdd(cmd, cfg.Collection, loc)
+	typedLoc := loc
+	handle, err := handleForAdd(cmd, ru.Config.Collection, loc)
 	if err != nil {
 		return err
 	}
@@ -320,7 +326,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if cfg.Collection.IsExistingSource(handle) {
+	if ru.Config.Collection.IsExistingSource(handle) {
 		return errz.Errorf("source handle already exists: %s", handle)
 	}
 
@@ -412,19 +418,10 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		return err
 	}
 
-	if err = cfg.Collection.Add(src); err != nil {
+	// Check that src can be added before pinging it, because the ping can
+	// create a file. Use a clone: saveAddedSource adds src to the real thing.
+	if err = ru.Config.Collection.Clone().Add(src); err != nil {
 		return err
-	}
-
-	if cfg.Collection.Active() == nil || cmdFlagIsSetTrue(cmd, flag.AddActive) {
-		// If no current active data source, use this one, OR if
-		// flagAddActive is true.
-		if _, err = cfg.Collection.SetActive(src.Handle, false); err != nil {
-			return err
-		}
-
-		// However, we do not set the active group to be the new src's group.
-		// In UX testing, it led to confused users.
 	}
 
 	if !cmdFlagIsSetTrue(cmd, flag.SkipVerify) {
@@ -450,7 +447,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		}
 	}
 
-	if err = ru.ConfigStore.Save(ctx, ru.Config); err != nil {
+	if err = saveAddedSource(cmd, src, typedLoc, keyringRollbackID); err != nil {
 		return err
 	}
 	// Placeholder is now persisted to YAML; the keyring entry it
@@ -465,19 +462,79 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	return ru.Writers.Source.Added(ru.Config.Collection, src)
 }
 
+// saveAddedSource adds src to config, under the config lock. If the user
+// didn't specify a handle, src's handle is suggested again from typedLoc,
+// because another process may have taken the handle, or changed the active
+// group, since sq add started.
+//
+// Arg keyringID is the keyring entry that was created for src, or empty. The
+// entry is created before the lock is taken, and until config is saved it
+// looks like an orphan to "sq config keyring prune". So, saveAddedSource
+// returns an error if the entry is gone. Once the lock is held, prune can't
+// delete it, because prune takes the lock too.
+func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID string) error {
+	return lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		if keyringID != "" {
+			_, err := keyring.NewStore().Resolve(cmd.Context(), keyringID)
+			if errors.Is(err, secret.ErrNotFound) {
+				return errz.Errorf("keyring entry was deleted before the source was saved: %s", keyringID)
+			}
+			if err != nil {
+				return err
+			}
+		}
+
+		if !cmdFlagChanged(cmd, flag.Handle) {
+			var err error
+			if src.Handle, err = suggestHandleForAdd(cfg.Collection, typedLoc); err != nil {
+				return err
+			}
+		}
+
+		if cfg.Collection.IsExistingSource(src.Handle) {
+			return errz.Errorf("source handle already exists: %s", src.Handle)
+		}
+
+		if err := cfg.Collection.Add(src); err != nil {
+			return err
+		}
+
+		if cfg.Collection.Active() == nil || cmdFlagIsSetTrue(cmd, flag.AddActive) {
+			// If no current active data source, use this one, OR if
+			// flagAddActive is true.
+			if _, err := cfg.Collection.SetActive(src.Handle, false); err != nil {
+				return err
+			}
+
+			// However, we do not set the active group to be the new src's group.
+			// In UX testing, it led to confused users.
+		}
+		return nil
+	})
+}
+
 // handleForAdd honors --handle and warns when the URL needs a generic handle.
 func handleForAdd(cmd *cobra.Command, coll *source.Collection, loc string) (string, error) {
 	if cmdFlagChanged(cmd, flag.Handle) {
 		handle, _ := cmd.Flags().GetString(flag.Handle)
 		return handle, nil
 	}
-	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+	handle, err := suggestHandleForAdd(coll, loc)
 	if err != nil {
-		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
+		return "", err
 	}
 	if location.HasAmbiguousUserinfo(loc) {
 		lg.FromContext(cmd.Context()).Warn("Using a generic handle to avoid including part of a URL password",
 			lga.Handle, handle)
+	}
+	return handle, nil
+}
+
+// suggestHandleForAdd returns a handle for loc that isn't used in coll.
+func suggestHandleForAdd(coll *source.Collection, loc string) (string, error) {
+	handle, err := source.SuggestHandle(coll, drivertype.None, loc)
+	if err != nil {
+		return "", errz.Wrap(err, "unable to suggest a handle: use --handle flag")
 	}
 	return handle, nil
 }

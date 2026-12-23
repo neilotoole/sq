@@ -7,6 +7,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -42,7 +43,6 @@ source handles are files, and groups are directories.`,
   $ sq mv production prod`,
 	}
 
-	cmdMarkRequiresConfigLock(cmd)
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
@@ -153,16 +153,14 @@ func validateMoveArg(arg string) error {
 //	prod
 func execMoveRenameGroup(cmd *cobra.Command, oldGroup, newGroup string) error {
 	ru := run.FromContext(cmd.Context())
-	_, err := ru.Config.Collection.RenameGroup(oldGroup, newGroup)
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		if _, err := cfg.Collection.RenameGroup(oldGroup, newGroup); err != nil {
+			return err
+		}
+		_, err := source.VerifyIntegrity(cfg.Collection)
+		return err
+	})
 	if err != nil {
-		return err
-	}
-
-	if _, err = source.VerifyIntegrity(ru.Config.Collection); err != nil {
-		return err
-	}
-
-	if err = ru.ConfigStore.Save(cmd.Context(), ru.Config); err != nil {
 		return err
 	}
 
@@ -182,28 +180,9 @@ func execMoveRenameGroup(cmd *cobra.Command, oldGroup, newGroup string) error {
 //	$ sq mv @prod/sakiladb /
 //	@sakiladb
 func execMoveHandleToGroup(cmd *cobra.Command, oldHandle, newGroup string) error {
-	ru := run.FromContext(cmd.Context())
-	oldSrc, err := ru.Config.Collection.Get(oldHandle)
-	if err != nil {
-		return err
-	}
-
-	// Make a clone, because the original may get modified.
-	oldSrc = oldSrc.Clone()
-	newSrc, err := ru.Config.Collection.MoveHandleToGroup(oldHandle, newGroup)
-	if err != nil {
-		return err
-	}
-
-	if _, err = source.VerifyIntegrity(ru.Config.Collection); err != nil {
-		return err
-	}
-
-	if err = ru.ConfigStore.Save(cmd.Context(), ru.Config); err != nil {
-		return err
-	}
-
-	return ru.Writers.Source.Moved(ru.Config.Collection, oldSrc, newSrc)
+	return moveSrc(cmd, oldHandle, func(coll *source.Collection) (*source.Source, error) {
+		return coll.MoveHandleToGroup(oldHandle, newGroup)
+	})
 }
 
 // execMoveRenameHandle renames a handle.
@@ -211,28 +190,37 @@ func execMoveHandleToGroup(cmd *cobra.Command, oldHandle, newGroup string) error
 //	$ sq mv @sakila_db @sakiladb
 //	$ sq mv @sakiladb @sakila/db
 func execMoveRenameHandle(cmd *cobra.Command, oldHandle, newHandle string) error {
+	return moveSrc(cmd, oldHandle, func(coll *source.Collection) (*source.Source, error) {
+		return coll.RenameSource(oldHandle, newHandle)
+	})
+}
+
+// moveSrc calls move to change the handle of the source oldHandle, saves
+// config and prints the moved source.
+func moveSrc(cmd *cobra.Command, oldHandle string,
+	move func(coll *source.Collection) (*source.Source, error),
+) error {
+	var oldSrc, newSrc *source.Source
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		src, err := cfg.Collection.Get(oldHandle)
+		if err != nil {
+			return err
+		}
+
+		// Make a clone, because the original may get modified.
+		oldSrc = src.Clone()
+		if newSrc, err = move(cfg.Collection); err != nil {
+			return err
+		}
+
+		_, err = source.VerifyIntegrity(cfg.Collection)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
 	ru := run.FromContext(cmd.Context())
-	oldSrc, err := ru.Config.Collection.Get(oldHandle)
-	if err != nil {
-		return err
-	}
-
-	// Make a clone, because the original may get modified.
-	oldSrc = oldSrc.Clone()
-
-	newSrc, err := ru.Config.Collection.RenameSource(oldSrc.Handle, newHandle)
-	if err != nil {
-		return err
-	}
-
-	if _, err = source.VerifyIntegrity(ru.Config.Collection); err != nil {
-		return err
-	}
-
-	if err = ru.ConfigStore.Save(cmd.Context(), ru.Config); err != nil {
-		return err
-	}
-
 	return ru.Writers.Source.Moved(ru.Config.Collection, oldSrc, newSrc)
 }
 

@@ -156,23 +156,53 @@ func (fs *Store) applyVersionCheck(ctx context.Context, foundVers string, checkE
 	}
 }
 
+// doLoad reads config from disk. If the config's integrity can be repaired
+// (see source.VerifyIntegrity), doLoad saves the repaired config and returns
+// an error that reports the repair.
+//
+// The repair is made under the config lock, on config as reread once the lock
+// is held, so that it can't overwrite a change saved by another process. It's
+// fine for the caller to already hold the lock, as the lock is re-entrant.
 func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
+	cfg, repaired, err := fs.read(ctx)
+	if !repaired {
+		return cfg, err
+	}
+
+	unlock, err := fs.acquireLock(ctx)
+	if err != nil {
+		return nil, errz.Wrapf(err, "config: %s: repair", fs.Path)
+	}
+	defer unlock()
+
+	// Another process may have repaired or changed config in the meantime.
+	if cfg, repaired, err = fs.read(ctx); !repaired {
+		return cfg, err
+	}
+
+	return nil, errz.Combine(err, fs.Save(ctx, cfg))
+}
+
+// read reads config from disk, without saving anything. If repaired is true,
+// cfg has been repaired and should be saved, and err is non-nil and reports
+// the repair. Otherwise, cfg is nil if err is non-nil.
+func (fs *Store) read(ctx context.Context) (cfg *config.Config, repaired bool, err error) {
 	data, err := os.ReadFile(fs.Path)
 	if err != nil {
-		return nil, errz.Wrapf(err, "config: failed to load file: %s", fs.Path)
+		return nil, false, errz.Wrapf(err, "config: failed to load file: %s", fs.Path)
 	}
 
 	loadHookFn := fs.HookLoad
 	if loadHookFn != nil {
 		data, err = loadHookFn(data)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 
-	cfg := config.New()
+	cfg = config.New()
 	if err = ioz.UnmarshallYAML(data, cfg); err != nil {
-		return nil, errz.Wrapf(err, "config: %s: failed to unmarshal config YAML", fs.Path)
+		return nil, false, errz.Wrapf(err, "config: %s: failed to unmarshal config YAML", fs.Path)
 	}
 
 	if cfg.Version == "" {
@@ -201,20 +231,19 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 		return nil
 	})
 
-	repaired, err := source.VerifyIntegrity(cfg.Collection)
-	if err != nil {
+	if repaired, err = source.VerifyIntegrity(cfg.Collection); err != nil {
+		err = errz.Wrapf(err, "config: %s", fs.Path)
 		if repaired {
-			// The config was repaired. Save the changes.
-			err = errz.Combine(err, fs.Save(ctx, cfg))
+			return cfg, true, err
 		}
-		return nil, errz.Wrapf(err, "config: %s", fs.Path)
+		return nil, false, err
 	}
 
 	if err = fs.loadExt(cfg); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
-	return cfg, nil
+	return cfg, false, nil
 }
 
 // processOptionsLenient returns a copy of o in which each registered option's
