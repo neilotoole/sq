@@ -1,0 +1,77 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/neilotoole/sq/cli/buildinfo"
+	"github.com/neilotoole/sq/cli/flag"
+	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
+)
+
+// noticeIsTerminal is a seam for testing.
+var noticeIsTerminal = termz.IsTerminal
+
+// startUpdateSession starts the background update check for cmd, and
+// returns nil if the command, the user or the build doesn't allow it. All
+// of those are decided here, before any request starts.
+func startUpdateSession(
+	ctx context.Context, ru *run.Run, cmd *cobra.Command, o options.Options, completing bool,
+) *updatecheck.Session {
+	if ru.UpdateChecker == nil {
+		return nil
+	}
+
+	inv := updatecheck.Invocation{
+		Getenv:         os.Getenv,
+		Command:        cmd.CommandPath(),
+		Completing:     completing,
+		Version:        cmd.Flags().Changed(flag.Version),
+		StdoutTerminal: noticeIsTerminal(ru.Stdout),
+		StderrTerminal: noticeIsTerminal(ru.Stderr),
+	}
+	if !updatecheck.InvocationAllows(inv) {
+		return nil
+	}
+
+	if reason := updateCheckOffReason(buildinfo.Version, installChannel(), OptUpdateCheck.Get(o)); reason != "" {
+		lg.FromContext(ctx).Debug("Update check off", "reason", reason)
+		return nil
+	}
+
+	return ru.UpdateChecker.Start(ctx, buildinfo.Version)
+}
+
+// printUpdateNotice finishes the command's update check, and tells the user
+// on stderr if a new release is available. Call it only after the command
+// has succeeded and the run is closed, so that the notice can't land above
+// an error or among progress bars.
+func printUpdateNotice(ctx context.Context, ru *run.Run) {
+	if ru == nil || ru.UpdateSession == nil {
+		return
+	}
+
+	latest := ru.UpdateSession.Finish(ctx, updatecheck.ExitGrace)
+	if latest == "" || ru.ErrOut == nil || ru.Writers == nil || ru.Writers.PrErr == nil {
+		return
+	}
+
+	w, pr := ru.ErrOut, ru.Writers.PrErr
+	fmt.Fprintln(w)
+	pr.Muted.Fprint(w, "sq ")
+	pr.UpdateAvailable.Fprint(w, latest)
+	pr.Muted.Fprintf(w, " is available (you have %s).", buildinfo.Version)
+	if hint := updatecheck.UpgradeHint(installChannel()); hint != "" {
+		pr.Muted.Fprint(w, " To upgrade: "+hint)
+	}
+	fmt.Fprintln(w)
+	pr.Muted.Fprintln(w, "Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: "+
+		updatecheck.EnvarNoUpdateCheck+"=1")
+}

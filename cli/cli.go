@@ -96,7 +96,11 @@ func execute(ctx context.Context, ru *run.Run, args []string, bootstrap bool) (e
 	var invokedCmd *cobra.Command
 	defer func() {
 		if err == nil {
+			printUpdateNotice(ctx, ru)
 			return
+		}
+		if ru != nil {
+			ru.UpdateSession.Stop()
 		}
 		err = commandExitError(invokedCmd, err)
 		PrintError(ctx, ru, err)

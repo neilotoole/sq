@@ -3,6 +3,7 @@ package updatecheck
 import (
 	"slices"
 	"strconv"
+	"strings"
 
 	"golang.org/x/mod/semver"
 
@@ -68,6 +69,57 @@ func UserAllows(getenv func(string) string, optEnabled bool) (allowed bool, reas
 		return false, "update.check is false"
 	}
 	return true, ""
+}
+
+// Invocation describes a command, for InvocationAllows.
+type Invocation struct {
+	// Getenv is typically os.Getenv.
+	Getenv func(key string) string
+
+	// Command is the command path, such as "sq config edit".
+	Command string
+
+	// Completing is true for shell completion.
+	Completing bool
+
+	// Version is true when the --version flag is set.
+	Version bool
+
+	// StdoutTerminal is true if stdout is a terminal.
+	StdoutTerminal bool
+
+	// StderrTerminal is true if stderr is a terminal.
+	StderrTerminal bool
+}
+
+// noticeExcludedCmds are the commands, with their subcommands, that never
+// get an update notice: commands about sq itself, which have their own
+// update reporting or no place for a notice, and full-screen commands.
+var noticeExcludedCmds = []string{
+	"sq version",
+	"sq help",
+	"sq completion",
+	"sq man",
+	"sq skill",
+	"sq explore",
+	"sq config edit",
+	"sq config theme browse",
+}
+
+// InvocationAllows reports whether a command may check for updates in the
+// background and show a notice. It allows only commands that a person is
+// watching: both stdout and stderr are terminals, sq isn't in CI, and the
+// command isn't excluded.
+func InvocationAllows(inv Invocation) bool {
+	if inv.Completing || inv.Version || !inv.StdoutTerminal || !inv.StderrTerminal {
+		return false
+	}
+	for _, excluded := range noticeExcludedCmds {
+		if inv.Command == excluded || strings.HasPrefix(inv.Command, excluded+" ") {
+			return false
+		}
+	}
+	return !IsCI(inv.Getenv)
 }
 
 // ciEnvars are set by common CI systems.

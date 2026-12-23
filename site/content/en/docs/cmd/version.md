@@ -34,7 +34,24 @@ The update check is off in development builds, Nix and container installs, and b
 that don't turn it on. Homebrew and the `sq` release builds, which the install script and the
 package repositories use, have it on. See [packaging `sq`](/docs/install/other#packaging).
 
-No other command checks for updates.
+### Notices
+
+When you run other commands in a terminal, `sq` makes the same lookup at most once a day, in the
+background while the command runs. If there's a new release, `sq` tells you on stderr after the
+command succeeds:
+
+```text
+sq v0.58.2 is available (you have v0.57.0). To upgrade: brew upgrade sq
+Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: SQ_NO_UPDATE_CHECK=1
+```
+
+You see the notice at most once a day, or sooner when another release comes out. It never changes
+the exit code, and never shows after an error. When the lookup is still running as the command
+ends, `sq` waits up to 250ms for it.
+
+`sq` only checks while a person is watching. It doesn't check when stdout or stderr is piped or
+redirected, in CI, during shell completion, or for `help`, `version`, `man`, `skill`, `explore`,
+`config edit` and `config theme browse`.
 
 To look up the latest release now, use `--check`. It works even when the update check is off:
 

@@ -118,7 +118,7 @@ func setupVersionUpdateCheck(t *testing.T, version string, terminal bool) {
 	t.Cleanup(func() { buildinfo.Version, buildinfo.UpdateCheck = oldVersion, oldUpdateCheck })
 
 	t.Cleanup(cli.SetVersionIsTerminalForTest(func(io.Writer) bool { return terminal }))
-	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelUnknown))
+	t.Cleanup(cli.SetInstallChannelForTest(updatecheck.ChannelUnknown))
 
 	for _, name := range updatecheck.CIEnvars() {
 		t.Setenv(name, "")
@@ -126,13 +126,13 @@ func setupVersionUpdateCheck(t *testing.T, version string, terminal bool) {
 	t.Setenv(updatecheck.EnvarNoUpdateCheck, "")
 }
 
-// fakeFetch returns a fetch func that returns version, and a func that
-// reports how many times it was called.
-func fakeFetch(version string) (fetch func(context.Context) (string, error), calls func() int) {
+// fakeFetch returns a fetch func that reports release 0.60.0, and a func
+// that reports how many times it was called.
+func fakeFetch() (fetch func(context.Context) (string, error), calls func() int) {
 	var n atomic.Int32
 	fetch = func(context.Context) (string, error) {
 		n.Add(1)
-		return version, nil
+		return "0.60.0", nil
 	}
 	return fetch, func() int { return int(n.Load()) }
 }
@@ -142,7 +142,7 @@ func TestCmdVersion_updateCheck_terminal(t *testing.T) {
 	ctx := context.Background()
 
 	tr := testrun.New(ctx, t, nil)
-	fetch, calls := fakeFetch("0.60.0")
+	fetch, calls := fakeFetch()
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("version", "--text"))
 	require.Equal(t, 1, calls())
@@ -224,7 +224,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 
 	t.Run("nix", func(t *testing.T) {
 		setupVersionUpdateCheck(t, "v0.50.0", true)
-		t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelNix))
+		t.Cleanup(cli.SetInstallChannelForTest(updatecheck.ChannelNix))
 
 		tr := testrun.New(ctx, t, nil)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
@@ -237,10 +237,10 @@ func TestCmdVersion_updateCheck_homebrew(t *testing.T) {
 	// buildinfo.UpdateCheck is empty, but the update check is still on.
 	setupVersionUpdateCheck(t, "v0.50.0", true)
 	buildinfo.UpdateCheck = ""
-	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelHomebrew))
+	t.Cleanup(cli.SetInstallChannelForTest(updatecheck.ChannelHomebrew))
 
 	tr := testrun.New(context.Background(), t, nil)
-	fetch, calls := fakeFetch("0.60.0")
+	fetch, calls := fakeFetch()
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 	require.Equal(t, 1, calls())
@@ -256,7 +256,7 @@ func TestCmdVersion_check(t *testing.T) {
 	t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
 
 	tr := testrun.New(context.Background(), t, nil)
-	fetch, calls := fakeFetch("0.60.0")
+	fetch, calls := fakeFetch()
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("version", "--check", "--json"))
 	require.Equal(t, 1, calls())

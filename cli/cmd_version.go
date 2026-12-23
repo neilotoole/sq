@@ -105,18 +105,20 @@ var OptUpdateCheck = options.NewBool(
 	nil,
 	true,
 	"Check for new sq releases",
-	`Check for new sq releases. When true, "sq version" in a terminal looks up
-the latest release at most once a day. When the output is piped, in CI, or
-with --json or --yaml, it reports the result of an earlier lookup instead.
-Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
+	`Check for new sq releases. When true, sq looks up the latest release at
+most once a day, when "sq version" or another command runs in a terminal.
+After another command succeeds, sq shows a notice on stderr if there's a
+new release. When the output is piped, in CI, or with --json or --yaml,
+"sq version" reports the result of an earlier lookup instead. Setting envar
+SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
 "sq version --check" looks up the latest release regardless of this option.`,
 )
 
 // versionIsTerminal is a seam for testing.
 var versionIsTerminal = termz.IsTerminal
 
-// versionChannel returns the way sq was installed. It's a seam for testing.
-var versionChannel = func() updatecheck.Channel {
+// installChannel returns the way sq was installed. It's a seam for testing.
+var installChannel = func() updatecheck.Channel {
 	return updatecheck.DetectChannel(updatecheck.HostProbe())
 }
 
@@ -156,9 +158,9 @@ type versionLookup struct {
 // request only when a person is likely to read the result. A version piped
 // to a script, as in "sq version | awk '{print $2}'", stays "sq vX.Y.Z".
 func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup) output.UpdateInfo {
-	ch := versionChannel()
+	ch := installChannel()
 	ui := output.UpdateInfo{
-		Off:  versionOffReason(version, ch, in.optOn),
+		Off:  updateCheckOffReason(version, ch, in.optOn),
 		Hint: updatecheck.UpgradeHint(ch),
 	}
 
@@ -176,9 +178,9 @@ func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in vers
 	return ui
 }
 
-// versionOffReason returns why automatic update checks are off, or empty if
-// they're on. The build decides first, then the user.
-func versionOffReason(version string, ch updatecheck.Channel, optOn bool) string {
+// updateCheckOffReason returns why automatic update checks are off, or empty
+// if they're on. The build decides first, then the user.
+func updateCheckOffReason(version string, ch updatecheck.Channel, optOn bool) string {
 	if ok, reason := updatecheck.BuildAllows(buildinfo.UpdateCheck, version, ch); !ok {
 		return reason
 	}

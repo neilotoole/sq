@@ -56,10 +56,14 @@ const (
 	ModeFetch
 )
 
-// cacheEntry holds a cached latest-version lookup.
+// cacheEntry holds a cached latest-version lookup, and when sq last showed
+// a notice about a new release.
 type cacheEntry struct {
 	CheckedAt     time.Time `json:"checked_at"`
 	LatestVersion string    `json:"latest_version"`
+
+	NotifiedAt      time.Time `json:"notified_at,omitzero"`
+	NotifiedVersion string    `json:"notified_version,omitempty"`
 }
 
 // Checker looks up the latest sq release. A nil Checker reports no release,
@@ -125,7 +129,7 @@ func (c *Checker) readCache(maxAge time.Duration) (string, bool) {
 	if !ok || entry.LatestVersion == "" {
 		return "", false
 	}
-	if age := c.now().Sub(entry.CheckedAt); age < 0 || age >= maxAge {
+	if !isRecent(c.now(), entry.CheckedAt, maxAge) {
 		return "", false
 	}
 	return entry.LatestVersion, true
@@ -167,8 +171,10 @@ func (c *Checker) fetchWithWait(
 			return cached
 		}
 		if latest != "" && c.CacheDir != "" {
-			lg.WarnIfError(log, "Write update check cache",
-				writeCache(c.CacheDir, cacheEntry{LatestVersion: latest, CheckedAt: c.now().UTC()}))
+			// Keep the notice fields, so that a lookup doesn't repeat a notice.
+			entry, _ := readCache(c.CacheDir)
+			entry.LatestVersion, entry.CheckedAt = latest, c.now().UTC()
+			lg.WarnIfError(log, "Write update check cache", writeCache(c.CacheDir, entry))
 		}
 		return latest
 	}

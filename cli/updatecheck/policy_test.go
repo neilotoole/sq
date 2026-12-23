@@ -141,6 +141,59 @@ func TestUserAllows(t *testing.T) {
 	}
 }
 
+func TestInvocationAllows(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		command string
+		mod     func(inv *updatecheck.Invocation)
+		want    bool
+	}{
+		{name: "ls", command: "sq ls", want: true},
+		{name: "query", command: "sq slq", want: true},
+		{name: "config_set", command: "sq config set", want: true},
+		{name: "similar_name", command: "sq versionx", want: true},
+		{name: "version", command: "sq version"},
+		{name: "help", command: "sq help"},
+		{name: "completion", command: "sq completion bash"},
+		{name: "man", command: "sq man"},
+		{name: "skill", command: "sq skill"},
+		{name: "skill_install", command: "sq skill install"},
+		{name: "explore", command: "sq explore"},
+		{name: "config_edit", command: "sq config edit"},
+		{name: "theme_browse", command: "sq config theme browse"},
+		{name: "version_flag", command: "sq ls", mod: func(inv *updatecheck.Invocation) { inv.Version = true }},
+		{name: "completing", command: "sq ls", mod: func(inv *updatecheck.Invocation) { inv.Completing = true }},
+		{name: "stdout_piped", command: "sq ls", mod: func(inv *updatecheck.Invocation) { inv.StdoutTerminal = false }},
+		{
+			name: "stderr_redirected", command: "sq ls",
+			mod: func(inv *updatecheck.Invocation) { inv.StderrTerminal = false },
+		},
+		{
+			name: "ci", command: "sq ls",
+			mod: func(inv *updatecheck.Invocation) { inv.Getenv = envFunc(map[string]string{"CI": "true"}) },
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			inv := updatecheck.Invocation{
+				Getenv:         envFunc(nil),
+				Command:        tc.command,
+				StdoutTerminal: true,
+				StderrTerminal: true,
+			}
+			if tc.mod != nil {
+				tc.mod(&inv)
+			}
+			require.Equal(t, tc.want, updatecheck.InvocationAllows(inv))
+		})
+	}
+}
+
 func TestIsCI(t *testing.T) {
 	t.Parallel()
 

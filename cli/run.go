@@ -253,6 +253,8 @@ func preRun(cmd *cobra.Command, ru *run.Run, completing bool) error {
 		}
 		ru.Cleanup.Add(unlock)
 	}
+
+	ru.UpdateSession = startUpdateSession(ctx, ru, cmd, cmdOpts, completing)
 	return nil
 }
 
