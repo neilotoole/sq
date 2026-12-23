@@ -276,10 +276,11 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
 
-	// The config lock is taken only to save the source (see saveAddedSource),
-	// because the steps before that can wait on the user or the network. Until
-	// then, ru.Config is config as loaded at startup, and checks against it
-	// only serve to fail early.
+	// The config lock is taken only to save the source (see saveAddedSource)
+	// and to ping a DuckDB source (see pingAddedSource), because the other
+	// steps can wait on the user or the network. Until the source is saved,
+	// ru.Config is config as loaded at startup, and checks against it only
+	// serve to fail early.
 
 	// keyringRollbackID is set non-empty by applyPassword when (and only
 	// when) --store keyring mints a fresh keyring entry. If anything in
@@ -441,7 +442,7 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 		// not-yet-existing file source (DuckDB, SQLite) the read-write ping
 		// creates the file, which is the established add-a-new-file behavior.
 		// See driver.Driver.Ping.
-		if err = drvr.Ping(ctx, pingSrc, driver.ModeReadWrite); err != nil {
+		if err = pingAddedSource(ctx, ru, drvr, pingSrc); err != nil {
 			return err
 		}
 	}
@@ -461,6 +462,30 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 	return ru.Writers.Source.Added(ru.Config.Collection, src)
 }
 
+// pingAddedSource pings src read-write. Arg src's secrets must already be
+// resolved.
+//
+// Two processes can't have a DuckDB file open read-write at once. So, for
+// DuckDB, the config lock is held during the ping, to keep concurrent sq add
+// runs for the same file from failing. The ping only opens a local file, so it
+// doesn't hold up other commands for long.
+func pingAddedSource(ctx context.Context, ru *run.Run, drvr driver.Driver, src *source.Source) error {
+	if src.Type == drivertype.DuckDB {
+		lock, err := ru.ConfigStore.Lockfile()
+		if err != nil {
+			return errz.Wrap(err, "failed to get config lock")
+		}
+		timeout := config.OptConfigLockTimeout.Get(options.FromContext(ctx))
+		unlock, err := newProgressLockFunc(lock, "acquire config lock", timeout)(ctx)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
+	return drvr.Ping(ctx, src, driver.ModeReadWrite)
+}
+
 // saveAddedSource adds src to config, under the config lock. If the user
 // didn't specify a handle, src's handle is suggested again from typedLoc,
 // because another process may have taken the handle, or changed the active
@@ -469,9 +494,11 @@ func execSrcAdd(cmd *cobra.Command, args []string) (err error) {
 // Arg keyringID is the keyring entry that was created for src, or empty.
 func saveAddedSource(cmd *cobra.Command, src *source.Source, typedLoc, keyringID string) error {
 	return lockUpdateConfig(cmd, func(cfg *config.Config) error {
-		// With --skip-verify, an entry that the user refers to doesn't need to
-		// exist, but one that sq add created always does.
-		if keyringID != "" || !cmdFlagIsSetTrue(cmd, flag.SkipVerify) {
+		// With both --skip-verify and --driver, sq add never reads an entry that
+		// the user refers to, so the entry doesn't need to exist. An entry that
+		// sq add created always does.
+		neverRead := cmdFlagIsSetTrue(cmd, flag.SkipVerify) && cmdFlagChanged(cmd, flag.AddDriver)
+		if keyringID != "" || !neverRead {
 			if err := requireKeyringEntries(cmd.Context(), src.Location); err != nil {
 				return err
 			}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/config"
@@ -95,7 +96,10 @@ func (fs *Store) Load(ctx context.Context) (*config.Config, error) {
 			// where another process might upgrade the config file before we
 			// get a chance to do so. So, we acquire the config lock, and
 			// then check again if it still needs upgrade.
-			unlock, err := fs.acquireLock(ctx)
+			//
+			// Config isn't loaded yet, so we don't know what the lock timeout
+			// is set to: use the default.
+			unlock, err := fs.acquireLock(ctx, config.OptConfigLockTimeout.Default())
 			if err != nil {
 				return nil, err
 			}
@@ -169,7 +173,7 @@ func (fs *Store) doLoad(ctx context.Context) (*config.Config, error) {
 		return cfg, err
 	}
 
-	unlock, lockErr := fs.acquireLock(ctx)
+	unlock, lockErr := fs.acquireLock(ctx, config.OptConfigLockTimeout.Get(cfg.Options))
 	if lockErr != nil {
 		return nil, errz.Combine(err, errz.Wrap(lockErr, "failed to repair config"))
 	}
@@ -476,17 +480,15 @@ func (fs *Store) Exists() bool {
 	return err == nil
 }
 
-// acquireLock acquires the config lock, and returns an unlock func.
-func (fs *Store) acquireLock(ctx context.Context) (unlock func(), err error) {
+// acquireLock acquires the config lock, waiting up to timeout, and returns an
+// unlock func.
+func (fs *Store) acquireLock(ctx context.Context, timeout time.Duration) (unlock func(), err error) {
 	lock, err := fs.Lockfile()
 	if err != nil {
 		return nil, errz.Wrap(err, "failed to get config lock")
 	}
 
-	// We use the default timeout because config isn't loaded yet,
-	// so we don't know what the value is.
-	lockTimeout := config.OptConfigLockTimeout.Default()
-	if err = lock.Lock(ctx, lockTimeout); err != nil {
+	if err = lock.Lock(ctx, timeout); err != nil {
 		return nil, errz.Wrap(err, "acquire config lock")
 	}
 

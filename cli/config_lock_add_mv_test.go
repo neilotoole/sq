@@ -99,8 +99,9 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 
 	t.Run("busy", func(t *testing.T) {
 		const missing = "postgres://alice:${env:SQ_TEST_GH2206_MISSING}@localhost/db"
-		// The ping creates this file.
-		newDB := filepath.Join(tu.TempDir(t), "new.db")
+		// The ping creates the file.
+		dir := tu.TempDir(t)
+		sqliteDB, duckDB := filepath.Join(dir, "sqlite.db"), filepath.Join(dir, "duck.db")
 
 		testCases := []struct {
 			name string
@@ -109,10 +110,21 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 			// busy is true if the command gets as far as taking the lock.
 			// Otherwise it fails before that.
 			busy bool
+
+			// wantFile is the file that the ping should create, and wantNoFile
+			// is the one that it shouldn't, because it waits for the lock.
+			wantFile, wantNoFile string
 		}{
 			{name: "infer_driver", args: []string{missing, "--skip-verify"}},
 			{name: "resolve_for_ping", args: []string{missing, "--driver", "postgres"}},
-			{name: "save", args: []string{"sqlite3://" + filepath.ToSlash(newDB)}, busy: true},
+			{
+				name: "resolve_for_duckdb_ping",
+				args: []string{"${env:SQ_TEST_GH2206_MISSING}", "--driver", "duckdb"},
+			},
+			{name: "save", args: []string{"sqlite3://" + filepath.ToSlash(sqliteDB)}, busy: true, wantFile: sqliteDB},
+			// Two processes can't open a DuckDB file read-write at once, so
+			// that ping takes the lock.
+			{name: "duckdb_ping", args: []string{"duckdb://" + filepath.ToSlash(duckDB)}, busy: true, wantNoFile: duckDB},
 		}
 
 		for _, tc := range testCases {
@@ -127,9 +139,14 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 				require.Error(t, err)
 				if tc.busy {
 					require.ErrorIs(t, err, lockfile.ErrBusy)
-					require.FileExists(t, newDB, "the ping doesn't wait for the lock")
 				} else {
 					require.NotErrorIs(t, err, lockfile.ErrBusy)
+				}
+				if tc.wantFile != "" {
+					require.FileExists(t, tc.wantFile)
+				}
+				if tc.wantNoFile != "" {
+					require.NoFileExists(t, tc.wantNoFile)
 				}
 				require.False(t, testrun.New(ctx, t, tr).Run.Config.Collection.IsExistingSource("@x"))
 			})
@@ -224,9 +241,14 @@ func TestCmdAdd_ConfigLock(t *testing.T) {
 				args: []string{"--store", "keyring", "--skip-verify"}, wantErr: true,
 			},
 			{name: "created_by_user", loc: "${keyring:mine}", wantErr: true},
-			// With --skip-verify, the user's entry doesn't need to exist.
+			// Without --driver, the entry is read to infer the driver.
 			{
 				name: "created_by_user_skip_verify", loc: "${keyring:mine}",
+				args: []string{"--skip-verify"}, wantErr: true,
+			},
+			// With both flags, the user's entry doesn't need to exist.
+			{
+				name: "created_by_user_never_read", loc: "${keyring:mine}",
 				args: []string{"--driver", "sqlite3", "--skip-verify"},
 			},
 		}

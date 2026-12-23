@@ -1,7 +1,6 @@
 package yamlstore
 
 import (
-	"context"
 	"os"
 	"strings"
 	"testing"
@@ -9,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/config"
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
@@ -94,22 +95,26 @@ func Test_Store_Load_RepairLock(t *testing.T) {
 }
 
 // Test_Store_Load_RepairLockBusy verifies that Load doesn't save a repair
-// while another process holds the config lock.
+// while another process holds the config lock, and that it waits for the lock
+// only as long as config.lock.timeout allows.
 func Test_Store_Load_RepairLockBusy(t *testing.T) {
-	_, cfgPath := writeTestConfig(t, danglingConfig)
-	store := &Store{Path: cfgPath, OptionsRegistry: &options.Registry{}}
+	const cfgContent = danglingConfig + "options:\n  config.lock.timeout: 1ms\n"
+	_, cfgPath := writeTestConfig(t, cfgContent)
+	reg := &options.Registry{}
+	reg.Add(config.OptConfigLockTimeout)
+	store := &Store{Path: cfgPath, OptionsRegistry: reg}
 	lock, err := store.Lockfile()
 	require.NoError(t, err)
 	lockfiletest.Hold(t, lock.String())
 
-	ctx, cancel := context.WithTimeout(lg.NewContext(t.Context(), lgt.New(t)), 50*time.Millisecond)
-	defer cancel()
-	_, err = store.Load(ctx)
-	require.ErrorContains(t, err, "acquire config lock")
+	start := time.Now()
+	_, err = store.Load(lg.NewContext(t.Context(), lgt.New(t)))
+	require.Less(t, time.Since(start), config.OptConfigLockTimeout.Default())
+	require.ErrorIs(t, err, lockfile.ErrBusy)
 	require.ErrorContains(t, err, "active source {@gone} does not exist in collection")
 	require.NotContains(t, err.Error(), "has been repaired")
 
 	got, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
-	require.Equal(t, danglingConfig, string(got))
+	require.Equal(t, cfgContent, string(got))
 }
