@@ -1939,9 +1939,10 @@ func TestSQL_DocumentSource_ScratchSource(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			th := testh.New(t)
-			src := th.Source(sakila.CSVActor)
+			srcs := documentActorSources(t, th)
+			srcs["xlsx"] = th.Source(sakila.XLSX)
 
-			newRun := func(t *testing.T) (tr *testrun.TestRun, scratch source.Source) {
+			newRun := func(t *testing.T, src *source.Source) (tr *testrun.TestRun, scratch source.Source) {
 				t.Helper()
 				path := tc.path
 				if path == "" {
@@ -1958,21 +1959,40 @@ func TestSQL_DocumentSource_ScratchSource(t *testing.T) {
 			}
 
 			t.Run("query", func(t *testing.T) {
-				tr, _ := newRun(t)
-				require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
+				tr, _ := newRun(t, srcs["csv"])
+				require.Equal(t, "200", documentActorCount(t, tr, srcs["csv"].Handle))
 			})
 
 			if tc.wantErr == "" {
 				return
 			}
-			t.Run("write", func(t *testing.T) {
-				tr, scratch := newRun(t)
-				err := tr.Exec("sql", "--src", src.Handle,
-					"WITH x AS (SELECT 1) DELETE FROM data RETURNING actor_id")
-				require.ErrorContains(t, err, tc.wantErr)
-				tr = tr.Reset()
-				require.Equal(t, "200", documentActorCount(t, tr, scratch.Handle))
-			})
+			for name, src := range srcs {
+				tbl := source.MonotableName
+				if src.Type == drivertype.XLSX {
+					tbl = sakila.TblActor
+				}
+				for _, insert := range []bool{false, true} {
+					t.Run(fmt.Sprintf("write/%s/insert=%v", name, insert), func(t *testing.T) {
+						tr, scratch := newRun(t, src)
+						args := []string{"sql", "--src", src.Handle}
+						if insert {
+							dest := source.Source{
+								Handle:   "@dest",
+								Type:     drivertype.SQLite,
+								Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+							}
+							tr.Add(dest)
+							args = append(args, "--insert", dest.Handle+".t")
+						}
+						err := tr.Exec(append(args,
+							"WITH x AS (SELECT 1) DELETE FROM "+tbl+" RETURNING actor_id")...)
+						require.ErrorContains(t, err, tc.wantErr)
+						tr = tr.Reset()
+						require.Equal(t, "200",
+							documentActorQuery(t, tr, scratch.Handle, "SELECT count(*) FROM "+tbl))
+					})
+				}
+			}
 		})
 	}
 }

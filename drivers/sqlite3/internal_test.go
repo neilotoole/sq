@@ -595,6 +595,9 @@ func TestCanReopenReadOnly(t *testing.T) {
 		{loc: "sqlite3://file:?mode=rwc", want: false},
 		{loc: "sqlite3://file:x?mode=memory&cache=shared", want: false},
 		{loc: "sqlite3:///d/x.db?vfs=memdb", want: false},
+		{loc: "sqlite3://file:x?mode=memory#frag", want: false},
+		{loc: "sqlite3://file:x?vfs=memdb#frag", want: false},
+		{loc: "sqlite3://file:/d/x.db?mode=rwc#frag", want: true},
 		{loc: "sqlite3://x.db?mode=%zz", want: false},
 		{loc: "/d/x.db", want: false},
 	}

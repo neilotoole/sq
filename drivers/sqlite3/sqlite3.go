@@ -1675,13 +1675,17 @@ func (d *driveri) CanReopenReadOnly(loc string) bool {
 	if err != nil {
 		return false
 	}
+	isURI := strings.HasPrefix(dsn, "file:")
+	if isURI {
+		dsn, _, _ = strings.Cut(dsn, "#") // Only a URI has a fragment.
+	}
 	path, query, _ := strings.Cut(dsn, "?")
 	params, err := url.ParseQuery(query)
 	if err != nil {
 		return false
 	}
-	if uriPath, ok := strings.CutPrefix(path, "file:"); ok {
-		uriPath, _, _ = strings.Cut(uriPath, "#")
+	if isURI {
+		uriPath := strings.TrimPrefix(path, "file:")
 		if path, err = url.PathUnescape(strings.TrimPrefix(uriPath, "//")); err != nil {
 			return false
 		}

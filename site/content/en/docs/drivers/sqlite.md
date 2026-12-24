@@ -71,8 +71,8 @@ $ sq sql --src @sakila --readonly 'DELETE FROM actor'
 sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
 ```
 
-`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode`. It also
-refuses:
+`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode` and
+`_auto_vacuum`. It also refuses:
 
 - Writes to temporary tables, and to files that the SQL attaches.
 - `VACUUM INTO`, which writes a copy of the database.
