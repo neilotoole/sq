@@ -75,6 +75,14 @@ func TestBigQueryLocation(t *testing.T) {
 			project: "example.com:my-proj", short: "example.com:my-proj/d",
 		},
 		{
+			loc:     "bigquery://p/d?credentials_file=/Users/a@b.com/k.json",
+			project: "p", short: "p/d",
+		},
+		{
+			loc:     "bigquery://p/d?credentials_file=${file:/a&b@c}",
+			project: "p", short: "p/d",
+		},
+		{
 			loc:     "bigquery://${env:PROJ}/d?credentials_file=${env:CREDS}",
 			project: "${env:PROJ}", short: "${env:PROJ}/d",
 		},
@@ -141,7 +149,7 @@ func TestBigQueryLocation_Invalid(t *testing.T) {
 // TestBigQueryLocation_PasswordLikeProject verifies that a malformed
 // location whose "user:password" passes for a domain-scoped project is
 // still treated as ambiguous userinfo, since an '@' in the query isn't in
-// a param's value.
+// the value of credentials_file.
 func TestBigQueryLocation_PasswordLikeProject(t *testing.T) {
 	for _, loc := range []string{
 		"bigquery://neil.o:hun/ter2?x@p/d",
@@ -150,6 +158,12 @@ func TestBigQueryLocation_PasswordLikeProject(t *testing.T) {
 		"bigquery://neil.o:hun/ter2?@p/d",
 		"bigquery://neil.o:${env:PW}/ter2?x@p/d",
 		"bigquery://user:hun/ter2?x@p/d",
+		"bigquery://neil.o:hun/ter2?x=@p/d",
+		"bigquery://neil.o:hun/ter2?billing_project=a@b",
+		"bigquery://neil.o:hun/ter2?billing_project=a%40b",
+		"bigquery://neil.o:hun/ter2?Credentials_File=a@b",
+		"bigquery://example.com:my-proj/ter2?billing_project=a@b",
+		"bigquery://example.com:my-proj/ter2?credentials_file=/k@.json&x=@p",
 	} {
 		t.Run(tu.Name(loc), func(t *testing.T) {
 			require.True(t, location.HasAmbiguousUserinfo(loc))

@@ -105,15 +105,19 @@ func validBigQueryColon(project string) bool {
 // isUnambiguousBigQuery reports whether loc is a BigQuery location that
 // can't be a mistyped "user:password@host". A "user.name:password" passes
 // for a domain-scoped project, so each '@', or "%40", in the query must be
-// in a param's value, as in a credentials_file path.
+// in the value of credentials_file, the only param that can hold one.
 func isUnambiguousBigQuery(loc string, sentinels []string) bool {
 	_, _, rawQuery, err := splitBigQuery(loc, sentinels)
 	if err != nil {
 		return false
 	}
+	// A placeholder's text isn't a part of the query.
+	if masked, err := MaskRefs(rawQuery); err == nil {
+		rawQuery = masked
+	}
 	for pair := range strings.SplitSeq(rawQuery, "&") {
 		name, _, hasValue := strings.Cut(pair, "=")
-		if (!hasValue || containsAtSign(name)) && containsAtSign(pair) {
+		if containsAtSign(pair) && (name != "credentials_file" || !hasValue) {
 			return false
 		}
 	}
