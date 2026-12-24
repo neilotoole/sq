@@ -186,6 +186,7 @@ func TestSourceMetadata_ScopedToCurrentSchema(t *testing.T) {
 // database's collation ignores case, so a query accepts either spelling.
 func TestSourceMetadata_SchemaOverrideCase(t *testing.T) {
 	th := testh.New(t)
+	baseSrc := th.Source(sakila.MS) // Skips the test, so not in a subtest.
 	for _, tc := range []struct{ override, want string }{
 		{"DBO", "dbo"},
 		{"dbo", "dbo"},
@@ -193,7 +194,7 @@ func TestSourceMetadata_SchemaOverrideCase(t *testing.T) {
 		{"no_such_schema", "no_such_schema"},
 	} {
 		t.Run(tc.override, func(t *testing.T) {
-			src := th.Source(sakila.MS).Clone()
+			src := baseSrc.Clone()
 			src.Handle += "_" + stringz.Uniq8()
 			src.Schema = tc.override
 			th.Add(src)
