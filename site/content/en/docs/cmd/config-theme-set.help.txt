@@ -1,0 +1,50 @@
+Set the color theme. This is equivalent to "sq config set theme THEME".
+
+THEME is the name of a built-in theme, or of a user theme: a file in
+<config dir>/themes, named without its .yml or .yaml extension.
+
+The theme is checked first: a theme that doesn't exist or can't be read
+isn't set. Problems that only discard part of a theme are printed as
+warnings, and the theme is set.
+
+Usage:
+  sq config theme set THEME
+
+Examples:
+  # Use the high-contrast theme
+  $ sq config theme set contrast
+
+  # Go back to the default theme
+  $ sq config theme set default
+
+Output flags:
+  -t, --text       Output text
+  -h, --header     Print header row (default true)
+  -H, --no-header  Don't print header row
+  -j, --json       Output JSON
+  -y, --yaml       Output YAML
+
+Global flags:
+      --help                 Show help
+      --config PATH          Load config from here
+      --debug.pprof MODE     pprof profiling mode (default "off")
+      --error.format FORMAT  Error output format (default "text")
+  -E, --error.stack          Print error stack trace to stderr
+      --expand               Resolve ${scheme:path} placeholders to their
+                             underlying values
+      --log                  Enable logging
+      --log.file FILE        Log file path
+                             (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format FORMAT    Log output format (text or json) (default "text")
+      --log.level LEVEL      Log level, one of: DEBUG, INFO, WARN, ERROR
+                             (default "DEBUG")
+  -M, --monochrome           Don't print color output
+      --no-progress          Don't show progress bar
+      --no-redact            Don't redact passwords in output (deprecated, use
+                             --reveal)
+      --reveal               Show secret values in output (don't redact
+                             passwords; print keyring values)
+      --theme NAME           Color theme (default "default")
+  -v, --verbose              Print verbose output
+
+Boolean flags accept =true or =false. For example, --verbose=false.

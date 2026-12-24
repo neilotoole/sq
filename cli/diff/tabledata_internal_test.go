@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 )
 
@@ -509,6 +510,34 @@ func runRecordDifferWithPK(t *testing.T, pkColNames []string,
 	numLines, hunkMaxSize int, equal []bool,
 ) string {
 	t.Helper()
+	return runRecordDifferSorted(t, pkColNames, false, numLines, hunkMaxSize, equal)
+}
+
+// runRecordDifferSorted is like runRecordDifferWithPK, and also sets
+// recordDiffer.sorted.
+func runRecordDifferSorted(t *testing.T, pkColNames []string, sorted bool,
+	numLines, hunkMaxSize int, equal []bool,
+) string {
+	t.Helper()
+
+	pairs := make([]record.Pair, len(equal))
+	for i, eq := range equal {
+		if eq {
+			rec := record.Record{fmt.Sprintf("r%d", i)}
+			pairs[i] = record.NewPair(i, rec, rec)
+			continue
+		}
+		pairs[i] = record.NewPair(i, record.Record{fmt.Sprintf("a%d", i)}, record.Record{fmt.Sprintf("b%d", i)})
+	}
+	return runRecordDifferPairs(t, pkColNames, sorted, numLines, hunkMaxSize, pairs)
+}
+
+// runRecordDifferPairs is like runRecordDifferSorted, but takes the record
+// pairs themselves.
+func runRecordDifferPairs(t *testing.T, pkColNames []string, sorted bool,
+	numLines, hunkMaxSize int, pairs []record.Pair,
+) string {
+	t.Helper()
 
 	fake := &fakeHunkWriter{}
 	rd := &recordDiffer{
@@ -518,6 +547,7 @@ func runRecordDifferWithPK(t *testing.T, pkColNames []string,
 			RecordHunkWriter: fake,
 		},
 		pkColNames: pkColNames,
+		sorted:     sorted,
 		recMetaFn:  func() (rm1, rm2 record.Meta) { return nil, nil },
 	}
 
@@ -526,14 +556,9 @@ func runRecordDifferWithPK(t *testing.T, pkColNames []string,
 		diffdoc.Headerf(nil, "left", "right"),
 	)
 
-	ch := make(chan record.Pair, len(equal)+1)
-	for i, eq := range equal {
-		if eq {
-			rec := record.Record{fmt.Sprintf("r%d", i)}
-			ch <- record.NewPair(i, rec, rec)
-			continue
-		}
-		ch <- record.NewPair(i, record.Record{fmt.Sprintf("a%d", i)}, record.Record{fmt.Sprintf("b%d", i)})
+	ch := make(chan record.Pair, len(pairs))
+	for _, rp := range pairs {
+		ch <- rp
 	}
 	close(ch)
 
@@ -546,7 +571,8 @@ func runRecordDifferWithPK(t *testing.T, pkColNames []string,
 }
 
 // TestPositionalFallbackNote verifies that execAndSeal appends the fallback note
-// exactly when pkColNames is nil AND the tables actually differ.
+// exactly when pkColNames is nil AND the tables actually differ, and both have
+// rows (see TestPositionalFallbackNote_OneSided).
 func TestPositionalFallbackNote(t *testing.T) {
 	const noteText = "no usable primary key"
 	const notePosition = "by position"
@@ -563,6 +589,114 @@ func TestPositionalFallbackNote(t *testing.T) {
 	// Has eligible PK, tables differ: note must NOT be present.
 	out = runRecordDifferWithPK(t, []string{"id"}, 1, 5000, makeAllDiff(3))
 	require.NotContains(t, out, noteText, "note must not appear when an eligible PK exists")
+}
+
+// TestPositionalFallbackNote_Sorted verifies that the positional note doesn't
+// mention the same rows in a different order when both tables were read
+// sorted, because those rows line up.
+func TestPositionalFallbackNote_Sorted(t *testing.T) {
+	out := runRecordDifferSorted(t, nil, false, 1, 5000, makeAllDiff(3))
+	require.Contains(t, out, strings.TrimSuffix(positionalNote, "\n"))
+
+	out = runRecordDifferSorted(t, nil, true, 1, 5000, makeAllDiff(3))
+	require.Contains(t, out, strings.TrimSuffix(positionalNoteSorted, "\n"))
+	require.NotContains(t, out, "different order")
+}
+
+// TestPositionalFallbackNote_OneSided verifies that the positional note is
+// omitted when one side has no rows: every row is one-sided, so nothing can
+// be out of step (sq#1598).
+func TestPositionalFallbackNote_OneSided(t *testing.T) {
+	const noteText = "no usable primary key"
+	recs := []record.Record{{"a"}, {"b"}, {"c"}}
+
+	var leftOnly, rightOnly, shorter []record.Pair
+	for i, rec := range recs {
+		leftOnly = append(leftOnly, record.NewPair(i, rec, nil))
+		rightOnly = append(rightOnly, record.NewPair(i, nil, rec))
+		if i == 0 {
+			shorter = append(shorter, record.NewPair(i, rec, rec))
+		} else {
+			shorter = append(shorter, record.NewPair(i, rec, nil))
+		}
+	}
+
+	// The left side's row comes after a differing pair, while exec gathers
+	// the pairs that follow it into the hunk.
+	late := []record.Pair{
+		record.NewPair(0, recs[0], nil),
+		record.NewPair(1, nil, recs[1]),
+	}
+
+	for _, sorted := range []bool{false, true} {
+		out := runRecordDifferPairs(t, nil, sorted, 1, 5000, late)
+		require.Contains(t, out, noteText)
+
+		out = runRecordDifferPairs(t, nil, sorted, 1, 5000, leftOnly)
+		require.Contains(t, out, "@@", "the rows must differ")
+		require.NotContains(t, out, noteText)
+
+		out = runRecordDifferPairs(t, nil, sorted, 1, 5000, rightOnly)
+		require.Contains(t, out, "@@", "the rows must differ")
+		require.NotContains(t, out, noteText)
+
+		// Both sides have rows, so the note is there.
+		out = runRecordDifferPairs(t, nil, sorted, 1, 5000, shorter)
+		require.Contains(t, out, noteText)
+	}
+}
+
+// TestRowProbe verifies that rowProbe reports whether its query sent a
+// record, including when the query sends more records than the probe's
+// buffer holds, and when it never opens the probe, as for a table that
+// doesn't exist; and that one record is enough for it to stop the query,
+// with errz.ErrStop, and that it stops the query only then (sq#1598).
+func TestRowProbe(t *testing.T) {
+	rm := record.Meta{newFieldMeta("id"), newFieldMeta("v")}
+
+	testCases := []struct {
+		name    string
+		records int
+		open    bool
+		want    bool
+	}{
+		{name: "not_opened", open: false, want: false},
+		{name: "no_rows", open: true, records: 0, want: false},
+		{name: "one_row", open: true, records: 1, want: true},
+		{name: "many_rows", open: true, records: 5, want: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, stop := context.WithCancelCause(context.Background())
+			defer stop(nil)
+			p := newRowProbe(stop)
+			if tc.open {
+				recCh, _, err := p.Open(ctx, nil, rm)
+				require.NoError(t, err)
+				require.Equal(t, rm, p.recMeta)
+				for i := range tc.records {
+					recCh <- record.Record{int64(i), "a"}
+					if i == 0 {
+						// The probe stops the query once it gets the first
+						// record, not when the query returns.
+						select {
+						case <-ctx.Done():
+						case <-time.After(10 * time.Second):
+							t.Fatal("probe didn't stop the query at the first record")
+						}
+					}
+				}
+				close(recCh)
+			}
+			require.Equal(t, tc.want, p.hasRow())
+			if tc.want {
+				require.ErrorIs(t, context.Cause(ctx), errz.ErrStop)
+			} else {
+				require.NoError(t, ctx.Err())
+			}
+		})
+	}
 }
 
 // TestCollateByKey_MissingSide verifies that collateByKey treats a side whose
@@ -898,6 +1032,24 @@ func TestExecAndSeal_NotExistBothSides(t *testing.T) {
 			require.Contains(t, doc.Err().Error(), "@right.tbl")
 		})
 	}
+}
+
+// TestNotExistNamesTable verifies that a not-found error is taken to be about
+// the queried table only if its name matches the table's name exactly. See
+// #1568.
+func TestNotExistNamesTable(t *testing.T) {
+	td := source.Table{Handle: "@h", Name: "t"}
+	newNFE := func(name string) *driver.NotExistError {
+		nfe, ok := errz.As[*driver.NotExistError](driver.NewNotExistError(errz.New("not found"), name))
+		require.True(t, ok)
+		return nfe
+	}
+
+	require.False(t, notExistNamesTable(nil, td))
+	require.False(t, notExistNamesTable(newNFE(""), td))
+	require.False(t, notExistNamesTable(newNFE("other"), td))
+	require.False(t, notExistNamesTable(newNFE("T"), td), "case differs")
+	require.True(t, notExistNamesTable(newNFE("t"), td))
 }
 
 // TestDBResultsNext verifies that dbResults.next returns every record the

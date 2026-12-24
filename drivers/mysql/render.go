@@ -13,6 +13,27 @@ import (
 	"github.com/neilotoole/sq/libsq/core/stringz"
 )
 
+// quoteString renders a MySQL or MariaDB string with the connection's collation
+// and the coercibility of a literal. QUOTE always puts a backslash before the
+// embedded quote. Extracting that character keeps backslashes out of the SQL
+// literal syntax in both modes and lets a column's collation take precedence.
+func quoteString(s string) string {
+	if !strings.ContainsRune(s, '\\') {
+		return stringz.SingleQuote(s)
+	}
+
+	parts := strings.Split(s, `\`)
+	for i, part := range parts {
+		if part == "" {
+			// CONCAT_WS must keep empty pieces even in MariaDB's EMPTY_STRING_IS_NULL mode.
+			parts[i] = "SPACE(0)"
+		} else {
+			parts[i] = stringz.SingleQuote(part)
+		}
+	}
+	return "CONCAT_WS(SUBSTRING(QUOTE(''''), 2, 1), " + strings.Join(parts, ", ") + ")"
+}
+
 func dbTypeNameFromKind(knd kind.Kind) string {
 	switch knd { //nolint:exhaustive // ignore kind.Unknown and kind.Null
 	case kind.Text:
@@ -231,6 +252,11 @@ func buildUpdateStmt(tbl string, cols []string, where string) (string, error) {
 // the code isn't really set up to execute different impls for different
 // driver versions. Although, this is probably something we need to face up to.
 func renderFuncRowNum(rc *render.Context, _ *ast.FuncNode) (string, error) {
+	// A join's ON clause is rendered before the SELECT fragments are attached.
+	if rc.Fragments == nil {
+		return "", errz.New("rownum() cannot be used in a join predicate")
+	}
+
 	// We use a unique variable name to avoid collisions if there are
 	// multiple uses of rownum() in the same query.
 	variable := "@row_number_" + stringz.Uniq8()
@@ -275,4 +301,19 @@ func renderFuncEndsWithBinary(rc *render.Context, fn *ast.FuncNode) (string, err
 
 func renderFuncLikeBinary(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	return render.RenderLikeRaw(rc, fn, render.LikeRawOpts{Op: "LIKE BINARY"})
+}
+
+// renderNoMergeHint returns the optimizer hint that keeps MySQL from merging
+// the derived table alias into the query that reads from it: see
+// render.Renderer.NoMergeHint.
+//
+// MySQL merges a derived table that it can, such as "SELECT * FROM (...)",
+// into the outer query. If a derived table inside the merged one has the
+// same alias, MySQL then binds a column that the outer query's ORDER BY,
+// GROUP BY or HAVING names in full, such as `actor`.`actor_id`, to a result
+// column named actor_id, rather than to the derived table's column.
+// It was seen on MySQL 9.7. MariaDB binds the name to the derived table's
+// column, with or without the hint, which it accepts.
+func renderNoMergeHint(rc *render.Context, alias string) string {
+	return "/*+ NO_MERGE(" + rc.Dialect.Enquote(alias) + ") */"
 }

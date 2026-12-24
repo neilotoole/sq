@@ -75,11 +75,12 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 		Description: d.def.Title,
 		Doc:         d.def.Doc,
 		UserDefined: true,
+		ReadOnly:    true,
 	}
 }
 
 // Open implements driver.Driver.
-func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
+func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	log := lg.FromContext(ctx).With(lga.Src, src)
 	log.Debug(lgm.OpenSrc)
 
@@ -100,7 +101,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	}
 
 	var err error
-	if g.impl, err = d.ingester.OpenIngest(ctx, src, allowCache, ingestFn); err != nil {
+	if g.impl, err = d.ingester.OpenIngest(ctx, src, mode, allowCache, ingestFn); err != nil {
 		return nil, err
 	}
 	return g, nil

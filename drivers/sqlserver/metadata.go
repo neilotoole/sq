@@ -3,7 +3,6 @@ package sqlserver
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"regexp"
 	"strconv"
@@ -128,20 +127,28 @@ func setScanType(ct *record.ColumnTypeData, knd kind.Kind) {
 	}
 }
 
-// deadlockRetryBudget bounds the total retry window for doRetryDeadlock. It
-// is deliberately larger than tuning.OptMaxRetryInterval (the general retry
-// budget, 3s by default): a deadlock storm lasts as long as the competing DDL
-// keeps running, and a deadlock-victim error returns instantly, so waiting
-// out a storm is cheap. Observed under parallel test load: a 3s window was
-// exhausted while a storm was still in progress.
+// deadlockRetryBudget bounds the window in which doRetryDeadlock starts new
+// attempts. The last can start at, or just after, the deadline, and every
+// attempt runs to completion, so the total time can exceed the budget: SQL
+// Server's lock monitor can take seconds to choose a deadlock victim, and a
+// per-table attempt runs several queries. The budget is deliberately larger
+// than tuning.OptMaxRetryInterval (the general retry budget, 3s by default),
+// because a deadlock storm lasts as long as the competing DDL keeps running.
+// Observed under parallel test load: a 3s window was exhausted while a storm
+// was still in progress.
 const deadlockRetryBudget = 15 * time.Second
 
 // doRetryDeadlock runs fn, retrying if fn's query is chosen as a deadlock
 // victim (error 1205), which happens when catalog metadata queries lose a
 // lock race against concurrent DDL. The error is still returned if the retry
-// budget is exhausted.
+// budget is exhausted. retry.Do returns a context error unwrapped, so an
+// error without a stack trace is wrapped here.
 func doRetryDeadlock(ctx context.Context, fn func() error) error {
-	return retry.Do(ctx, deadlockRetryBudget, fn, isErrDeadlockVictim)
+	err := retry.Do(ctx, deadlockRetryBudget, fn, isErrDeadlockVictim)
+	if err != nil && len(errz.Stacks(err)) == 0 {
+		err = errz.Err(err)
+	}
+	return err
 }
 
 // loadWithRetry runs a metadata loader with deadlock retry (doRetryDeadlock),
@@ -204,7 +211,7 @@ GROUP BY database_id) AS total_size_bytes`
 		return md, nil
 	}
 
-	tblNames, tblTypes, err := getAllTables(ctx, db, schema)
+	tblNames, tblTypes, err := getAllTablesRetry(ctx, db, schema)
 	if err != nil {
 		return nil, err
 	}
@@ -376,7 +383,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		// "converting NULL to string" scan error). Return the canonical
 		// vanished error: the source scan skips the object
 		// (isObjectVanishedErr), and the per-table path reports not-found.
-		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName))
+		return nil, driver.NewNotExistError(errz.Errorf("table {%s} not found", tblName), tblName)
 	}
 	tblMeta.Name = spName.String
 	progress.Incr(ctx, 1)
@@ -435,13 +442,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		cols[i] = &metadata.Column{
 			Name:         dbCols[i].ColumnName,
 			Position:     dbCols[i].OrdinalPosition,
-			BaseType:     dbCols[i].DataType,
 			Kind:         kindFromDBTypeName(lg.FromContext(ctx), dbCols[i].ColumnName, dbCols[i].DataType),
 			Nullable:     dbCols[i].Nullable.Bool,
 			DefaultValue: dbCols[i].ColumnDefault.String,
 		}
 
-		cols[i].ColumnType = formatColumnType(dbCols[i])
+		setTypeFields(cols[i], dbCols[i])
 
 		cols[i].Identity = dbCols[i].IsIdentity
 		cols[i].Generated = dbCols[i].IsComputed
@@ -521,38 +527,6 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 	}
 
 	return tblMeta, nil
-}
-
-// formatColumnType formats SQL Server's INFORMATION_SCHEMA type details as a
-// declared type. The metadata columns are populated for many types even when
-// those values are fixed implementation details rather than type parameters.
-func formatColumnType(c columnMeta) string {
-	dataType := c.DataType
-	switch strings.ToLower(dataType) {
-	case "char", "varchar", "nchar", "nvarchar", "binary", "varbinary":
-		if !c.CharMaxLength.Valid {
-			break
-		}
-		isVariableLength := strings.EqualFold(dataType, "varchar") ||
-			strings.EqualFold(dataType, "nvarchar") || strings.EqualFold(dataType, "varbinary")
-		if c.CharMaxLength.Int64 == -1 && isVariableLength {
-			return dataType + "(max)"
-		}
-		return fmt.Sprintf("%s(%d)", dataType, c.CharMaxLength.Int64)
-	case "decimal", "numeric":
-		if c.NumericPrecision.Valid && c.NumericScale.Valid {
-			return fmt.Sprintf("%s(%d,%d)", dataType, c.NumericPrecision.Int64, c.NumericScale.Int64)
-		}
-	case "datetime2", "time", "datetimeoffset":
-		if c.DateTimePrecision.Valid {
-			return fmt.Sprintf("%s(%d)", dataType, c.DateTimePrecision.Int64)
-		}
-	case "float":
-		if c.NumericPrecision.Valid {
-			return fmt.Sprintf("%s(%d)", dataType, c.NumericPrecision.Int64)
-		}
-	}
-	return dataType
 }
 
 // getMSSQLUniqueConstraints returns the UNIQUE constraints declared on
@@ -884,6 +858,25 @@ ORDER BY parent_t.name, fk.name, fkc.constraint_column_id`
 	return fks, errw(rows.Err())
 }
 
+// getAllTablesRetry is getAllTables, retried if its query is chosen as a
+// deadlock victim (error 1205) by concurrent DDL, as the per-table loaders
+// in getSourceMetadata are. It advances the progress bar once per table,
+// after the attempt that succeeds.
+func getAllTablesRetry(ctx context.Context, db sqlz.DB, tblSchema string) (tblNames, tblTypes []string,
+	err error,
+) {
+	err = doRetryDeadlock(ctx, func() error {
+		var e error
+		tblNames, tblTypes, e = getAllTables(ctx, db, tblSchema)
+		return e
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	progress.Incr(ctx, len(tblNames))
+	return tblNames, tblTypes, nil
+}
+
 // getAllTables returns all of the table names, and the table types
 // (i.e. "BASE TABLE" or "VIEW") in the given schema. The query is scoped to
 // tblSchema because the connected user typically sees tables across multiple
@@ -909,7 +902,6 @@ ORDER BY TABLE_NAME ASC, TABLE_TYPE ASC`
 		if err != nil {
 			return nil, nil, errw(err)
 		}
-		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
 
 		tblNames = append(tblNames, tblName)

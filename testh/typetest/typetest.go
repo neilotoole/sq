@@ -1,11 +1,34 @@
 // Package typetest is a shared harness for testing how a SQL driver handles
 // each of its database's column types. A driver declares a table of cases,
 // one per column type, and Run checks what sq reports for each: the inspect
-// fields (base_type, column_type, kind, nullable, default_value, the
-// identity, auto_increment and generated flags, generated_expr, and
-// collation where a case sets it) from both
+// fields (base_type, type_schema, column_type, type_params, underlying_type,
+// kind, nullable, default_value, the identity, auto_increment and generated
+// flags, generated_expr, and collation where a case sets it) from both
 // the single-table and the source-wide inspect paths, the kind of the query
 // result column, and the values read back through sq's query pipeline.
+//
+// # Rebuilding column_type
+//
+// A driver that sets Config.Rebuild also has its rebuild rule checked: for
+// every column, the column_type rebuilt from the type fields of its inspect
+// output, as sq inspect --json prints a table, must be the case's expected
+// column_type, or Want.RebuiltColumnType where the rebuild is a canonical
+// spelling of it. The expected value is written out in the case, not taken
+// from what the driver reports, so a bug in the driver's formatter can't
+// pass its own test. A column whose type is outside the type_params
+// vocabulary is exempt, with Want.RebuildExempt saying why. See DiffRebuild
+// and #1365's spec, D7.
+//
+// # Query kinds and the default round trip
+//
+// A column's query result kind is expected to be its inspect kind. A known
+// difference is recorded with Want.KindMismatch, which must cite the issue
+// that tracks it, so that a new mismatch fails and a tolerated one is listed.
+//
+// A driver that sets Config.DefaultRoundTrip also has each Defaulted
+// column's default_value checked as DDL-ready (the spec's D18): declared
+// again as DEFAULT followed by that default_value, in a table of its own,
+// the column must report the same default_value.
 //
 // Expectations record what sq does today, including values known to be
 // wrong. A known-wrong expectation carries the issue that tracks it in
@@ -107,7 +130,10 @@
 package typetest
 
 import (
+	"regexp"
+
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 )
 
 // Variant identifies one of the columns created for a case. A case tests one
@@ -225,6 +251,35 @@ func WantNull() Opt[any] {
 	return Opt[any]{Set: true, Val: nil}
 }
 
+// KindMismatch is a known difference between a column's inspect kind and
+// the kind of its query result column. See Want.KindMismatch.
+type KindMismatch struct {
+	// Issue is the issue that tracks the mismatch, such as "#1388", or
+	// "owner/repo#123" for an issue in another repository.
+	Issue string
+
+	// QueryKind is the kind of the query result column.
+	QueryKind kind.Kind
+}
+
+// KnownKindMismatch returns a Want.KindMismatch: the query result column is
+// queryKind, which differs from the inspect kind, as tracked by issue, such
+// as "#1388". For example, where only the Defaulted column's query kind
+// differs:
+//
+//	PerVariant{Defaulted: Want{KindMismatch: KnownKindMismatch(kind.Text, "#1388")}}
+func KnownKindMismatch(queryKind kind.Kind, issue string) Opt[KindMismatch] {
+	return Is(KindMismatch{QueryKind: queryKind, Issue: issue})
+}
+
+// issueRefRx matches a reference to one issue: "#1388", or "owner/repo#123"
+// for another repository.
+var issueRefRx = regexp.MustCompile(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[1-9][0-9]*$`)
+
+// citedIssueRx matches an issue reference within text, such as a
+// Want.RebuildExempt reason: "#681", or "owner/repo#123", but not "##681".
+var citedIssueRx = regexp.MustCompile(`(^|[^#])#[1-9][0-9]*\b`)
+
 // SQL is a raw SQL expression used as an input in place of a bound
 // parameter, for values a driver can't bind, e.g.
 // SQL("ST_GeomFromText('POINT(1 1)')"). A SQL input always needs an explicit
@@ -259,6 +314,36 @@ type Want struct {
 	// ColumnType is the expected column_type. Required after resolution.
 	ColumnType Opt[string]
 
+	// TypeSchema is the expected type_schema, the schema of a user-defined
+	// type. Defaults to "" (a built-in type).
+	TypeSchema Opt[string]
+
+	// TypeParams is the expected type_params. Defaults to none: a nil or
+	// empty TypeParams, which inspect output omits.
+	TypeParams Opt[sqlz.TypeParams]
+
+	// UnderlyingType is the expected underlying_type, the built-in type
+	// under a user-defined type. Defaults to nil (none).
+	UnderlyingType Opt[*sqlz.TypeInfo]
+
+	// RebuiltColumnType is the expected column_type rebuilt from the type
+	// fields by Config.Rebuild. Defaults to ColumnType. Set it where the
+	// rebuild is the canonical spelling of a column_type the database keeps
+	// as declared: SQLite reports DECIMAL(05,+02), which rebuilds as
+	// DECIMAL(5,2). It must not be empty. See DiffRebuild.
+	RebuiltColumnType Opt[string]
+
+	// RebuildExempt, if set, says why the column's type is outside the
+	// type_params vocabulary, so that Config.Rebuild isn't checked on it, or
+	// on its underlying_type: an enum's value list, an array, a composite or
+	// an interval's fields (the spec's D7), or a free-form SQLite name such
+	// as WHATEVER(7, 2). An exempt column needn't fail the rebuild. It must
+	// cite the issue that tracks the gap, such as #1835 for interval fields,
+	// so that the exempt list stays tied to work that would remove it, or
+	// #1365 for a gap D7 accepts for good, such as a free-form SQLite name.
+	// It can't be set with RebuiltColumnType. See DiffRebuild.
+	RebuildExempt Opt[string]
+
 	// Default is the expected default_value. Defaults to "" (no default).
 	Default Opt[string]
 
@@ -283,12 +368,17 @@ type Want struct {
 	// query text, or only this text if set by UnnamedQueryErr.
 	QueryErr Opt[string]
 
+	// KindMismatch records a known difference between Kind and the kind of
+	// the query result column, which is otherwise expected to be Kind. Set it
+	// with KnownKindMismatch or Case.WithKnownKindMismatch. It must cite the
+	// issue that tracks the difference, so that a tolerated mismatch can't be
+	// mistaken for one added to hide a new bug. Resolve rejects one that
+	// cites none, and one whose query kind is Kind, since that records no
+	// mismatch.
+	KindMismatch Opt[KindMismatch]
+
 	// Kind is the expected inspect kind. Required after resolution.
 	Kind Opt[kind.Kind]
-
-	// QueryKind is the expected kind of the query result column. Defaults to
-	// Kind.
-	QueryKind Opt[kind.Kind]
 
 	// Nullable is the expected nullable. Defaults to what the variant
 	// declares: false for NotNull, Defaulted and Identity, true for Nullable
@@ -470,9 +560,25 @@ type Column struct {
 	GenClause string
 
 	BaseType      string
+	TypeSchema    string
 	ColumnType    string
 	Default       string
 	GeneratedExpr string
+
+	// TypeParams is the expected type_params; its zero value means none.
+	TypeParams sqlz.TypeParams
+
+	// UnderlyingType is the expected underlying_type, or nil for none.
+	UnderlyingType *sqlz.TypeInfo
+
+	// RebuiltColumnType is the expected column_type rebuilt from the type
+	// fields: Want.RebuiltColumnType, or ColumnType. Empty also means
+	// ColumnType, for a Column built by hand rather than by Resolve.
+	RebuiltColumnType string
+
+	// RebuildExempt, if not empty, says why column_type isn't rebuilt from
+	// the type fields. See Want.RebuildExempt.
+	RebuildExempt string
 
 	// Collation, if set, is the expected collation. Unset means it isn't
 	// checked (see Want.Collation).

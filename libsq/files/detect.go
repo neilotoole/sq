@@ -14,6 +14,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -33,7 +34,8 @@ import (
 type TypeDetectFunc func(ctx context.Context, newRdrFn NewReaderFunc) (
 	detected drivertype.Type, score float32, err error)
 
-// AddDriverDetectors adds driver type detectors.
+// AddDriverDetectors adds driver type detectors. If detectors tie for the
+// highest score, the first registered detector wins.
 func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
@@ -43,7 +45,8 @@ func (fs *Files) AddDriverDetectors(detectFns ...TypeDetectFunc) {
 // DetectType returns the driver type of loc.
 // This may result in loading files into the cache.
 func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype.Type, error) {
-	log := lg.FromContext(ctx).With(lga.Loc, loc)
+	// Both loc and a handle inferred from it may contain credentials.
+	log := lg.FromContext(ctx).With(lga.Scheme, location.Scheme(loc))
 	fields, err := location.Parse(loc)
 	if err != nil {
 		return drivertype.None, err
@@ -95,7 +98,11 @@ func (fs *Files) DetectType(ctx context.Context, handle, loc string) (drivertype
 	}
 
 	if !ok {
-		return drivertype.None, errz.Errorf("unable to determine driver type: %s", loc)
+		if location.TypeOf(loc) == location.TypeHTTP {
+			// A remote file's URL may carry credentials (gh1561).
+			return drivertype.None, errz.Errorf("unable to determine driver type: %s", httpz.RedactURLString(loc))
+		}
+		return drivertype.None, errz.New("unable to determine driver type")
 	}
 
 	return typ, nil
@@ -132,15 +139,37 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	if len(fs.detectFns) == 0 {
 		return drivertype.None, false, nil
 	}
-	log := lg.FromContext(ctx).With(lga.Loc, loc)
+	// Both loc and a handle inferred from it may contain credentials.
+	log := lg.FromContext(ctx).With(lga.Scheme, location.Scheme(loc))
 	start := time.Now()
 
 	var newRdrFn NewReaderFunc
-	if location.TypeOf(loc) == location.TypeFile {
-		newRdrFn = func(_ context.Context) (io.ReadCloser, error) {
-			return errz.Return(os.Open(loc))
+	locType := location.TypeOf(loc)
+	switch locType {
+	case location.TypeHTTP:
+		// Resolve the download once, before the detectors run concurrently.
+		// If the first GET fails there's no stream for them to share, and
+		// each would start a new download into the same directory (gh1797).
+		src := &source.Source{Handle: handle, Location: loc}
+		file, stream, dlErr := fs.maybeStartDownload(ctx, src, false)
+		if dlErr != nil {
+			err = errz.Wrap(dlErr, "detect")
+			log.Error("Failed to detect driver type", lga.Err, err)
+			return drivertype.None, false, err
 		}
-	} else {
+		newRdrFn = func(ctx context.Context) (io.ReadCloser, error) {
+			if stream != nil {
+				return stream.NewReader(ctx), nil
+			}
+			return errz.Return(os.Open(file))
+		}
+	case location.TypeFile:
+		newRdrFn = func(_ context.Context) (io.ReadCloser, error) {
+			f, openErr := os.Open(loc)
+			omitDetectionPath(openErr, loc)
+			return errz.Return(f, openErr)
+		}
+	default:
 		newRdrFn = func(ctx context.Context) (io.ReadCloser, error) {
 			src := &source.Source{Handle: handle, Location: loc}
 			return fs.newReader(ctx, src, false)
@@ -158,7 +187,9 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 		score float32
 	}
 
-	resultCh := make(chan result, len(fs.detectFns))
+	// Each detector writes only to its own slot, so that ties can be broken
+	// by detectFns order rather than by goroutine completion order.
+	results := make([]result, len(fs.detectFns))
 
 	select {
 	case <-ctx.Done():
@@ -167,7 +198,7 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	}
 
 	g, gCtx := errgroup.WithContext(ctx)
-	for _, detectFn := range fs.detectFns {
+	for i, detectFn := range fs.detectFns {
 		g.Go(func() error {
 			select {
 			case <-gCtx.Done():
@@ -181,7 +212,7 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 			}
 
 			if gScore > 0 {
-				resultCh <- result{typ: gTyp, score: gScore}
+				results[i] = result{typ: gTyp, score: gScore}
 			}
 			return nil
 		})
@@ -193,13 +224,23 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 	// goroutines).
 
 	if err = g.Wait(); err != nil {
-		log.Error(err.Error())
+		switch locType {
+		case location.TypeHTTP, location.TypeStdin:
+			// The downloader masks a remote file's URL in its errors.
+			log.Error("Failed to detect driver type", lga.Err, err)
+		default:
+			// A detector can also get a PathError while reading the file.
+			omitDetectionPath(err, loc)
+			// Other details in detector errors can include unvalidated input (gh1561).
+			log.Error("Failed to detect driver type")
+		}
 		return drivertype.None, false, err
 	}
-	close(resultCh)
 
+	// On a tie, the first detector in detectFns wins, because only a
+	// strictly higher score replaces the current best.
 	var highestScore float32
-	for res := range resultCh {
+	for _, res := range results {
 		if res.score > highestScore {
 			highestScore = res.score
 			typ = res.typ
@@ -214,6 +255,14 @@ func (fs *Files) detectType(ctx context.Context, handle, loc string) (typ driver
 
 	log.Warn("No type detected", lga.Type, typ, lga.Elapsed, time.Since(start))
 	return drivertype.None, false, nil
+}
+
+// omitDetectionPath removes the unvalidated location from an OS error.
+// It may be a mistyped DSN. The filesystem operation and cause are retained.
+func omitDetectionPath(err error, loc string) {
+	if pathErr, ok := errz.As[*os.PathError](err); ok && pathErr.Path == loc {
+		pathErr.Path = "<location>"
+	}
 }
 
 var _ TypeDetectFunc = DetectMagicNumber

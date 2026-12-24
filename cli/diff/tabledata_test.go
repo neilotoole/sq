@@ -14,11 +14,13 @@ import (
 	"github.com/neilotoole/sq/cli/diff"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
+	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/diffdoc"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/tuning"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
@@ -415,4 +417,54 @@ func TestExecTableDiff_NoStopQueryErrorWhileHunkWriterBlocked(t *testing.T) {
 	require.NoError(t, ctx.Err(), "diff must complete, not wait for the blocked hunk writer")
 	require.Less(t, time.Since(start), 5*time.Second)
 	require.ErrorContains(t, err, "integer overflow")
+}
+
+// TestResultColumns verifies that resultColumns returns the names of the
+// columns that a read of a table returns, in the order it returns them,
+// whether or not the table has rows. It also verifies the error that
+// sortedColumns returns when the names can't be had: it names the table, and
+// isn't a not-found error, even when the table wasn't found, so that the
+// failure of a side that has rows can't be taken for that of a table that
+// doesn't exist (sq#1598).
+func TestResultColumns(t *testing.T) {
+	th := testh.New(t)
+	src := &source.Source{
+		Handle:   "@result_cols",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "result_cols.db"),
+	}
+	th.ExecSQL(src, "CREATE TABLE no_rows (b INTEGER, a TEXT)")
+	th.ExecSQL(src, "CREATE TABLE has_rows (b INTEGER, a TEXT, c REAL)")
+	th.ExecSQL(src, "INSERT INTO has_rows VALUES (1, 'x', 1.5), (2, 'y', 2.5)")
+	th.ExecSQL(src, "CREATE VIEW other_order AS SELECT c, b FROM has_rows")
+
+	ru := th.Run()
+	require.NoError(t, cli.FinishRunInit(th.Context, ru))
+	require.NoError(t, ru.Config.Collection.Add(src))
+
+	for name, want := range map[string][]string{
+		"no_rows":     {"b", "a"},
+		"has_rows":    {"b", "a", "c"},
+		"other_order": {"c", "b"},
+	} {
+		td := source.Table{Handle: src.Handle, Name: name}
+		got, err := diff.ResultColumns(th.Context, run.NewQueryContext(ru, nil), td)
+		require.NoError(t, err, name)
+		require.Equal(t, want, got, name)
+
+		got, err = diff.SortedColumns(th.Context, run.NewQueryContext(ru, nil), td)
+		require.NoError(t, err, name)
+		require.Equal(t, want, got, name)
+	}
+
+	missing := source.Table{Handle: src.Handle, Name: "missing"}
+	_, err := diff.ResultColumns(th.Context, run.NewQueryContext(ru, nil), missing)
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+	got, err := diff.SortedColumns(th.Context, run.NewQueryContext(ru, nil), missing)
+	require.Nil(t, got)
+	require.ErrorContains(t, err, "read @result_cols.missing in sorted order: get result columns: ")
+	require.ErrorContains(t, err, "no such table")
+	require.False(t, errz.Has[*driver.NotExistError](err), "the error must not be a not-found error")
 }

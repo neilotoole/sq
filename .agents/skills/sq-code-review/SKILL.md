@@ -9,14 +9,15 @@ description: >-
   commit and PR requirements.
 license: MIT
 metadata:
+  internal: "true"
   homepage: https://sq.io
   version: "0.2.0"
 ---
 
 # sq-code-review
 
-Review conventions for [`sq`](https://github.com/neilotoole/sq). The canonical
-source is [`AGENTS.md`](../../../AGENTS.md); this is the reviewer-facing subset.
+Review code against [`AGENTS.md`](../../../AGENTS.md) and PR descriptions against the
+[PR guidelines](../../../docs/PULL_REQUESTS.md#submitting-a-pr).
 
 Spend review effort on what a general-purpose reviewer would miss. Ordinary Go
 correctness and nil handling are already covered without this skill. What
@@ -32,7 +33,7 @@ follows is repo knowledge that is invisible in a diff.
 | **`godot`**                 | A comment block whose last line does not end with a period.                                                                                                                         |
 | **`require` over `assert`** | New test code uses `assert.*` without needing to report several independent failures in one run.                                                                                    |
 | **Skipped flaky test**      | A `t.Skip` is added because a test sometimes fails. See [Flaky tests](#flaky-tests).                                                                                                |
-| **AI attribution**          | A commit message or PR description contains "Generated with", a co-author trailer, or any Claude / AI attribution.                                                                  |
+| **AI attribution**          | Contributor-supplied credit is dropped. AI attribution is optional.                                                                                                                 |
 | **Generated fixtures**      | `site/static/testdata/` is edited by hand. See [Generated fixtures](#generated-fixtures).                                                                                           |
 | **`errz`**                  | New code creates or returns an error with `fmt.Errorf` or `errors.New` (outside a package-level sentinel), or returns an external library's error unwrapped. See [Errors](#errors). |
 | **`context.Value`**         | A value that changes what a function returns is passed through `context.Value` to avoid changing a signature or interface. Thread it as a parameter.                                |
@@ -44,7 +45,7 @@ prose.
 
 ## Errors
 
-Every error produced inside sq goes through
+Every error produced inside `sq` goes through
 [`libsq/core/errz`](../../../libsq/core/errz), which attaches the stack trace
 the CLI's debug output relies on.
 
@@ -64,17 +65,28 @@ A change can be correct and still unfinished. Flag:
 
 - **A new driver type** without the
   [driver ship checklist](../../../docs/DRIVERS.md#driver-ship-checklist): the
-  site page under `site/content/en/docs/drivers/`, plus `skills/sq/SKILL.md` and
-  `skills/sq/references/<driver>.md`.
-- **A change under `skills/sq/`** without a `version` bump in
-  `.claude-plugin/plugin.json` and `marketplace.json`. Claude Code plugin users
-  only get the new skill when the version changes.
+  site page under `site/content/en/docs/drivers/`, plus `plugins/sq/skills/sq/SKILL.md` and
+  `plugins/sq/skills/sq/references/<driver>.md`.
+- **A change under `plugins/sq/`** without a `version` bump in
+  `plugins/sq/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`.
+  Claude Code plugin users only get the new skill when the version changes.
 - **A change that makes a contributor doc wrong** (`docs/*.md`, an `AGENTS.md`,
-  a skill under `.agents/skills/` or `skills/`) without updating it in the same
-  PR. Behavior changes to a driver often make its `skills/sq/references/` file
-  stale.
-- **User-visible behavior with no `CHANGELOG.md` entry**, or an entry that
-  describes internals instead of the outcome. See [Other conventions](#other-conventions).
+  a skill under `.agents/skills/` or `plugins/`) without updating it in the same
+  PR. Behavior changes to a driver often make its
+  `plugins/sq/skills/sq/references/` file stale.
+- **A change to a command's flags, usage or help text** (`cli/cmd_*.go`,
+  `cli/flag/`) without regenerated `site/content/en/docs/cmd/*.help.txt`
+  (`bun run gen:cmd-help` in `site/`).
+- **A change to what `sq inspect` outputs** (`libsq/source/metadata/`,
+  `libsq/core/sqlz/typeparams.go`, a driver's metadata code, or
+  `cli/output/*/metadatawriter.go`) without regenerated
+  `site/examples/inspect/*.yaml` (`bun run gen:inspect-examples` in `site/`),
+  or with `/docs/inspect/*` snippets that no longer match those files.
+- **A contributor PR that edits `CHANGELOG.md`.** Ask the author to put the
+  [suggested entry](../../../docs/PULL_REQUESTS.md#pr-description) in the PR body.
+  When the body is available, check that it describes the user-visible change and flags
+  breaking changes, or explains why no entry is needed. A diff alone cannot tell you whether
+  the author supplied a suggestion. Never flag an unchanged `CHANGELOG.md` on a contributor PR.
 
 ## What lint does and does not catch
 
@@ -127,12 +139,10 @@ Editing a Sakila fixture also changes documented query output, so check whether
 
 ## Other conventions
 
-- **CHANGELOG.** Work in progress goes under `## Unreleased`. Changes confined
-  to `site/` need no entry. Entries describe what users see, not Go API names
-  or mechanics. The first mention of an `sq` command in a release section links
-  to its sq.io page. A feature that has never shipped gets no Changed or Fixed
-  entry; fold it into its Added bullet.
-- **No prereleases.** sq never cuts prerelease tags (`-rc.1`, `-dev`), and CI is
+- **Release PRs.** Maintainers edit `CHANGELOG.md` when preparing a release.
+  Check those edits against the [release conventions](../../../docs/RELEASING.md#sq-conventions),
+  including the first link to each `sq` command, contributor credit and breaking changes.
+- **No prereleases.** `sq` never cuts prerelease tags (`-rc.1`, `-dev`), and CI is
   not built for them (see `docs/RELEASING.md`, "No prereleases"). A finding that
   only triggers on a prerelease tag is not a defect; don't report it.
 - **Markdown.** Wrap at 100 characters where feasible; `dprint` formats it.

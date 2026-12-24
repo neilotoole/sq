@@ -32,7 +32,7 @@ import (
 func executeCopyTasksFanIn(ctx context.Context, tasks []*joinCopyTask) error {
 	buffers := make([]*copyBuffer, len(tasks))
 	for i := range tasks {
-		// Size from the destination (join DB) options, matching execCopyTable,
+		// Size from the destination (join DB) options, matching executeTask,
 		// so tuning.record-buffer behaves consistently across the copy paths.
 		// The actual recCh is allocated lazily in copyBuffer.Open, so only about
 		// one buffer per concurrently-reading source is live at a time.
@@ -144,15 +144,15 @@ func runCopyFanIn(ctx context.Context, readers []func(context.Context) error,
 
 // newJoinDestTableHook returns a DBWriter pre-write hook that creates the join
 // DB destination table destTbl from the incoming source record metadata. It is
-// shared by the fan-in writer and execCopyTable so the two copy paths create
+// shared by the fan-in writer and executeTask so the two copy paths create
 // join dest tables identically.
 func newJoinDestTableHook(destTbl tablefq.T) DBWriterPreWriteHook {
-	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) error {
+	return func(ctx context.Context, recMeta record.Meta, destGrip driver.Grip, tx sqlz.DB) (bool, error) {
 		destTblDef := schema.NewTable(destTbl.Table, recMeta.Names(), recMeta.Kinds())
 		if err := destGrip.SQLDriver().CreateTable(ctx, tx, destTblDef); err != nil {
-			return errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
+			return true, errz.Wrapf(err, "failed to create dest table %s.%s", destGrip.Source().Handle, destTbl)
 		}
-		return nil
+		return true, nil
 	}
 }
 
@@ -260,8 +260,7 @@ func (b *copyBuffer) finish(err error) {
 // writer is never left waiting, and returns any read error so the fan-in
 // cancels promptly.
 func readCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) error {
-	query := "SELECT * FROM " + task.fromTbl.Render(task.fromGrip.SQLDriver().Dialect().Enquote)
-	err := QuerySQL(ctx, task.fromGrip, nil, buf, nil, query)
+	err := task.read(ctx, buf)
 	buf.finish(err)
 	if err != nil {
 		return errz.Wrapf(err, "read %s.%s failed", task.fromGrip.Source().Handle, task.fromTbl)
@@ -324,8 +323,9 @@ func writeCopyTable(ctx context.Context, task *joinCopyTask, buf *copyBuffer) er
 	// closes) or something fails.
 	if err = forwardRecords(wCtx, buf.recCh, destCh, dbErrCh); err != nil {
 		wCancel()
-		_, _ = inserter.Wait()
-		return errz.Wrapf(err, "insert %s.%s failed", task.toGrip.Source().Handle, task.toTbl)
+		_, waitErr := inserter.Wait()
+		return errz.Wrapf(PreferWriterErr(err, waitErr), "insert %s.%s failed",
+			task.toGrip.Source().Handle, task.toTbl)
 	}
 
 	// recCh drained. Confirm the source read actually succeeded before

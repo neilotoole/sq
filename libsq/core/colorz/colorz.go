@@ -4,28 +4,23 @@ package colorz
 import (
 	"bytes"
 	"io"
-	"reflect"
 
-	"github.com/fatih/color"
 	colorable "github.com/mattn/go-colorable"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 )
 
-// NewPrinter returns a new Printer that uses c for colorization. If c is nil,
-// or if c has no effect (see [HasEffect]), the returned Printer will not
+// NewPrinter returns a new Printer that uses s for colorization. If s is nil,
+// or if s has no effect (see [Style.HasEffect]), the returned Printer will not
 // perform colorization.
-func NewPrinter(c *color.Color) Printer {
-	if !HasEffect(c) {
+func NewPrinter(s *Style) Printer {
+	seqs := s.Seqs()
+	if len(seqs.Prefix) == 0 {
 		return monoPrinter{}
 	}
 
-	codes := ExtractSeqs(c)
-	if len(codes.Prefix) == 0 {
-		return monoPrinter{}
-	}
-
-	return colorPrinter{prefix: codes.Prefix, suffix: codes.Suffix}
+	return colorPrinter{prefix: seqs.Prefix, suffix: seqs.Suffix}
 }
 
 // Printer provides color-aware printing.
@@ -104,7 +99,7 @@ func (p colorPrinter) Fragment(w io.Writer, b []byte) (n int, err error) {
 	if len(b) == 0 {
 		return 0, nil
 	}
-	return writeAll(w, 0, p.prefix, b, p.suffix)
+	return writeAll(w, 0, p.prefix, b, closing(p.suffix, b))
 }
 
 func (p colorPrinter) Line(w io.Writer, b []byte) (n int, err error) {
@@ -112,7 +107,7 @@ func (p colorPrinter) Line(w io.Writer, b []byte) (n int, err error) {
 		return writeAll(w, 0, newline)
 	}
 
-	if n, err = writeAll(w, 0, p.prefix, b, p.suffix); err != nil {
+	if n, err = writeAll(w, 0, p.prefix, b, closing(p.suffix, b)); err != nil {
 		return n, err
 	}
 
@@ -139,7 +134,7 @@ func (p colorPrinter) Block(w io.Writer, b []byte) (n int, err error) {
 		// Only wrap non-empty line content in color sequences; a blank line
 		// emits just its newline, with no empty colorized span.
 		if len(line) > 0 {
-			if n, err = writeAll(w, n, p.prefix, line, p.suffix); err != nil {
+			if n, err = writeAll(w, n, p.prefix, line, closing(p.suffix, line)); err != nil {
 				return n, err
 			}
 		}
@@ -154,22 +149,8 @@ func (p colorPrinter) Block(w io.Writer, b []byte) (n int, err error) {
 	return n, nil
 }
 
-// HasEffect returns true if c has an effect, i.e. if c is non-nil and produces
-// a non-empty color sequence. For example, if [color.Color.DisableColor] is
-// invoked on c, HasEffect returns false.
-func HasEffect(c *color.Color) bool {
-	if c == nil {
-		return false
-	}
-
-	return c.Sprint(" ") != " "
-}
-
 // Seqs represents the prefix and suffix bytes for a terminal color sequence.
-// Use [ExtractSeqs] to build a Seqs from a [color.Color].
-//
-// REVISIT: Life would be simpler if we just implemented our own Color type that
-// embedded fatih/color.Color. There's a lot of messing around in this pkg.
+// Use [Style.Seqs] or [ExtractSeqs] to get the Seqs for a [Style].
 type Seqs struct {
 	Prefix []byte
 	Suffix []byte
@@ -192,7 +173,7 @@ func (s Seqs) Write(w io.Writer, p []byte) {
 	default:
 		_, _ = w.Write(s.Prefix)
 		_, _ = w.Write(p)
-		_, _ = w.Write(s.Suffix)
+		_, _ = w.Write(closing(s.Suffix, p))
 	}
 }
 
@@ -224,7 +205,7 @@ func (s Seqs) Append(dest, p []byte) []byte {
 	default:
 		dest = append(dest, s.Prefix...)
 		dest = append(dest, p...)
-		dest = append(dest, s.Suffix...)
+		dest = append(dest, closing(s.Suffix, p)...)
 		return dest
 	}
 }
@@ -240,70 +221,10 @@ func (s Seqs) Appendln(dest, p []byte) []byte {
 	return dest
 }
 
-// ExtractSeqs extracts the prefix and suffix bytes for the terminal color
-// sequence produced by c. The prefix and suffix are extracted even if c is
-// disabled, e.g. via [color.Color.DisableColor]. If c is nil, or if there's no
-// color sequence, the zero value is returned.
-func ExtractSeqs(c *color.Color) Seqs {
-	var seqs Seqs
-
-	if c == nil {
-		return seqs
-	}
-
-	// Dirty hack ahead: print a space using c, then grab the bytes printed before
-	// and after the space, and those are the bytes we need for the prefix and
-	// suffix. There's got to be a better way to do this.
-
-	// Make a copy because the pkg-level color.NoColor could be false.
-	c2 := *c
-	c2.EnableColor()
-
-	b := []byte(c2.Sprint(" "))
-	i := bytes.IndexByte(b, ' ')
-	if i <= 0 {
-		// Shouldn't be possible.
-		return seqs
-	}
-	// i > 0 here, so prefix is guaranteed non-empty.
-	seqs.Prefix = b[:i]
-	seqs.Suffix = b[i+1:]
-	return seqs
-}
-
-// Clone returns an independent copy of c, or nil if c is nil. The copy has its
-// own SGR attributes, so Add on either color does not affect the other. It
-// keeps c's per-instance color state: enabled, disabled, or unset (following
-// the package-level color.NoColor).
-//
-// fatih/color has no accessors for those fields, so Clone reads them by
-// reflection. TestClone fails if a fatih/color release renames them.
-func Clone(c *color.Color) *color.Color {
-	if c == nil {
-		return nil
-	}
-
-	// Construct the struct directly rather than calling color.New, which reads
-	// NO_COLOR and disables the color when that envar is non-empty.
-	c2 := &color.Color{}
-	rv := reflect.ValueOf(c).Elem()
-
-	params := rv.FieldByName("params")
-	attrs := make([]color.Attribute, params.Len())
-	for i := range attrs {
-		attrs[i] = color.Attribute(params.Index(i).Int())
-	}
-	c2.Add(attrs...)
-
-	if noColor := rv.FieldByName("noColor"); !noColor.IsNil() {
-		if noColor.Elem().Bool() {
-			c2.DisableColor()
-		} else {
-			c2.EnableColor()
-		}
-	}
-
-	return c2
+// ExtractSeqs returns the prefix and suffix bytes for s, even if s is
+// disabled. If s is nil, or its spec is zero, the zero value is returned.
+func ExtractSeqs(s *Style) Seqs {
+	return s.RawSeqs()
 }
 
 // Strip returns a copy of b with all terminal color sequences removed.
@@ -315,4 +236,36 @@ func Strip(b []byte) []byte {
 	buf := bytes.Buffer{}
 	_, _ = colorable.NewNonColorable(&buf).Write(b)
 	return buf.Bytes()
+}
+
+// NewStripWriter returns a writer that removes terminal color sequences from
+// what it writes to w, like [colorable.NewNonColorable]. Unlike that writer,
+// it returns the error from w: NonColorable discards it, so a caller writing
+// to a closed pipe would never find out. Once a write to w fails, every later
+// write returns the same error without writing. A failed write reports 0 bytes
+// written, even if part of p was written: what reached w is p with the color
+// sequences removed, so it has no simple relation to a count of p's bytes.
+func NewStripWriter(w io.Writer) io.Writer {
+	sw := &stripWriter{dest: &ioz.WrittenWriter{W: w}}
+	sw.nc = colorable.NewNonColorable(sw.dest)
+	return sw
+}
+
+type stripWriter struct {
+	nc   io.Writer
+	dest *ioz.WrittenWriter
+}
+
+// Write implements io.Writer.
+func (sw *stripWriter) Write(p []byte) (int, error) {
+	if sw.dest.Err != nil {
+		return 0, sw.dest.Err
+	}
+
+	// NonColorable always reports success; the real outcome is in sw.dest.
+	_, _ = sw.nc.Write(p)
+	if sw.dest.Err != nil {
+		return 0, sw.dest.Err
+	}
+	return len(p), nil
 }

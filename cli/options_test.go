@@ -15,6 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -24,7 +25,7 @@ func TestRegisterDefaultOpts(t *testing.T) {
 	lgt.New(t).Debug("options.Registry (after)", "reg", reg)
 
 	keys := reg.Keys()
-	require.Len(t, keys, 65)
+	require.Len(t, keys, 74)
 
 	for _, opt := range reg.Opts() {
 		t.Run(opt.Key(), func(t *testing.T) {
@@ -40,6 +41,30 @@ func TestRegisterDefaultOpts(t *testing.T) {
 			require.NotEmpty(t, opt.Help())
 		})
 	}
+}
+
+// TestDriverOptsTaggedWithDriverType verifies that each driver option, with
+// key "driver.TYPE.*", is tagged with its driver type, because that tag decides
+// which sources the option applies to. A CSV option applies to TSV sources too,
+// so it must also be tagged "tsv". See #2100.
+func TestDriverOptsTaggedWithDriverType(t *testing.T) {
+	reg := &options.Registry{}
+	cli.RegisterDefaultOpts(reg)
+
+	var count int
+	for _, opt := range reg.Opts() {
+		parts := strings.Split(opt.Key(), ".")
+		if parts[0] != "driver" {
+			continue
+		}
+		count++
+		require.True(t, len(parts) >= 3, opt.Key())
+		require.True(t, opt.HasTag(parts[1]), "%s: missing tag %q", opt.Key(), parts[1])
+		if parts[1] == string(drivertype.CSV) {
+			require.True(t, opt.HasTag(string(drivertype.TSV)), "%s: missing tag %q", opt.Key(), drivertype.TSV)
+		}
+	}
+	require.NotZero(t, count)
 }
 
 // TestInvalidConfigOptionUsesDefault verifies that an invalid option value

@@ -270,6 +270,79 @@ type SQLDriver interface {
 	DBSemver(ctx context.Context, db sqlz.DB) (string, error)
 }
 
+// ExecErrClass classifies the error of a batch insert's statement
+// execution, by what it says about the batch's rows. See
+// ExecErrClassifier.
+type ExecErrClass int
+
+const (
+	// ExecErrLocal is a failure before the statement was submitted, such as
+	// sq's own value conversion. None of the batch's rows were written.
+	ExecErrLocal ExecErrClass = iota
+
+	// ExecErrRejected is a statement that the server reported as failed.
+	// None of the batch's rows were written.
+	ExecErrRejected
+
+	// ExecErrUnconfirmed is any other failure after the statement was
+	// submitted, such as a transport error, a lost status, or a
+	// cancellation mid-statement. The batch's rows may or may not have been
+	// written.
+	ExecErrUnconfirmed
+)
+
+// ExecErrClassifier classifies err, the error of a batch insert's
+// statement. Arg submitted reports whether the statement was handed to the
+// database driver for execution, so that the server may have received it.
+// A classifier should be conservative: when in doubt about a submitted
+// statement, the answer is ExecErrUnconfirmed.
+//
+// The batch inserter calls the classifier only for a destination without
+// real transactions (see dialect.Dialect.TxSupport). With a transaction,
+// the rollback discards every batch, whatever the class.
+type ExecErrClassifier func(err error, submitted bool) ExecErrClass
+
+// ExecErrClassifierProvider is an optional interface that a SQLDriver
+// implements to classify its batch insert errors, since what an error says
+// about the server's state is driver-specific. Without it, or if it returns
+// nil, DefaultExecErrClassifier is used.
+type ExecErrClassifierProvider interface {
+	// ExecErrClassifier returns the driver's classifier.
+	ExecErrClassifier() ExecErrClassifier
+}
+
+// DefaultExecErrClassifier is the ExecErrClassifier for a driver that
+// supplies none: a failure after submission is ExecErrUnconfirmed, and one
+// before it is ExecErrLocal.
+func DefaultExecErrClassifier(_ error, submitted bool) ExecErrClass {
+	if submitted {
+		return ExecErrUnconfirmed
+	}
+	return ExecErrLocal
+}
+
+// ExecErrClassifierFor returns the ExecErrClassifier of drvr if it implements
+// ExecErrClassifierProvider and supplies one, or else
+// DefaultExecErrClassifier.
+func ExecErrClassifierFor(drvr SQLDriver) ExecErrClassifier {
+	if p, ok := drvr.(ExecErrClassifierProvider); ok {
+		if c := p.ExecErrClassifier(); c != nil {
+			return c
+		}
+	}
+	return DefaultExecErrClassifier
+}
+
+// InsertConnPreparer is an optional interface implemented by a SQLDriver that
+// needs to configure a connection before the results of a query are inserted
+// through it.
+type InsertConnPreparer interface {
+	// PrepareInsertConn is called before the insert's transaction begins on
+	// conn, a connection to destSrc. The query, against querySrc, is still
+	// being read, and may be using the same database as destSrc.
+	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's
@@ -296,41 +369,64 @@ type ReadOnlyConflictDetector interface {
 	DetectReadOnlyConflict(loc string) (conflict string, ok bool)
 }
 
+// ReadOnlyReopener is an optional interface implemented by a driver whose
+// databases can hold the data ingested from a document source. After the
+// ingest, [Grips.OpenIngest] can then close the database and reopen it with
+// ModeReadOnlyExplicit, so that a query of the document source can't change
+// the ingested data. If the driver doesn't implement ReadOnlyReopener, the
+// database stays open for writing.
+type ReadOnlyReopener interface {
+	// CanReopenReadOnly returns true if the database at loc can be closed
+	// and then opened with ModeReadOnlyExplicit, with its data intact. It
+	// returns false for an in-memory database, whose data is discarded when
+	// it's closed, for a location that demands write access, and for an
+	// invalid location. Implementations must not perform I/O: this is a pure
+	// inspection of the location string.
+	CanReopenReadOnly(loc string) bool
+}
+
 // Metadata holds driver metadata.
 //
 // TODO: Can driver.Metadata and dialect.Dialect be merged?
 type Metadata struct {
-	// Type is the driver type, e.g. "mysql" or "csv", etc.
+	// Type identifies the driver, for example "mysql" or "csv".
 	Type drivertype.Type `json:"type" yaml:"type"`
 
-	// Description is typically the long name of the driver, e.g.
-	// "MySQL" or "Microsoft Excel XLSX".
+	// Description gives the display name, such as "MySQL" or "Microsoft Excel XLSX".
 	Description string `json:"description" yaml:"description"`
 
-	// Doc is optional documentation, typically a URL.
+	// Doc points to driver documentation, usually a URL.
 	Doc string `json:"doc,omitempty" yaml:"doc,omitempty"`
 
-	// UserDefined is true if this driver is the product of a
-	// user driver definition, and false if built-in.
+	// UserDefined indicates whether a user supplied the driver definition.
 	UserDefined bool `json:"user_defined" yaml:"user_defined"`
 
-	// IsSQL is true if this driver is a SQL driver.
+	// IsSQL indicates whether the driver connects directly to a SQL database.
 	IsSQL bool `json:"is_sql" yaml:"is_sql"`
 
-	// Monotable is true if this is a non-SQL document type that
-	// effectively has a single table, such as CSV.
+	// Monotable indicates whether a document is treated as a single table, as with CSV.
 	Monotable bool `json:"monotable" yaml:"monotable"`
 
-	// IsEmbeddedSQL is true if this is an embedded (in-process, no separate
-	// server or network endpoint) SQL driver, such as SQLite or DuckDB. It is
-	// false for external SQL engines that connect over the network, including
+	// IsEmbeddedSQL identifies in-process SQL engines such as SQLite and DuckDB.
+	//
+	// It is false for external SQL engines that connect over the network, including
 	// rqlite (which is SQLite-backed but reached over HTTP), and for all non-SQL
-	// drivers. An embedded SQL driver is exactly an [IsSQL] driver with no
+	// drivers.
+	//
+	// An embedded SQL driver is exactly an [IsSQL] driver with no
 	// network endpoint.
 	IsEmbeddedSQL bool `json:"is_embedded_sql" yaml:"is_embedded_sql"`
 
-	// DefaultPort is the default port that a driver connects on. A
-	// value <= 0 indicates not applicable.
+	// ReadOnly is true if sq's own write operations on the driver's sources
+	// return a [FeatureUnavailableError] matching [errors.ErrUnsupported].
+	// See [Metadata.CheckWritable]. The document drivers (CSV, TSV, the JSON
+	// drivers, XLSX and user-defined drivers) are read-only: a write would
+	// change only the source's ingest cache, not the document. The field
+	// isn't shown in "sq driver ls" output.
+	ReadOnly bool `json:"-" yaml:"-"`
+
+	// DefaultPort is the network port used when none is specified.
+	// Zero or a negative value means the driver has no default port.
 	DefaultPort int `json:"default_port" yaml:"default_port"`
 }
 
@@ -409,15 +505,76 @@ func NewEmptyDataError(format string, args ...any) error {
 // as a table, does not exist.
 type NotExistError struct {
 	error
+
+	// Name is the name of the table or view that wasn't found. It's empty if
+	// the driver doesn't know the name, or the missing object isn't known to
+	// be a table or view. Callers compare it with the name of the table they
+	// queried, so a driver must set it only when not-found is authoritative
+	// for that name.
+	Name string
 }
 
 // Unwrap satisfies the stdlib errors.Unwrap function.
 func (e *NotExistError) Unwrap() error { return e.error }
 
-// NewNotExistError returns a NotExistError, or nil.
-func NewNotExistError(err error) error {
+// NewNotExistError returns a NotExistError wrapping err, or nil if err is
+// nil. The name arg is the name of the missing table or view, or empty if it
+// isn't known: see [NotExistError.Name].
+func NewNotExistError(err error, name string) error {
 	if err == nil {
 		return nil
 	}
-	return errz.Err(&NotExistError{error: err})
+	return errz.Err(&NotExistError{error: err, Name: name}, errz.Skip(1))
+}
+
+// ConfirmNotExist is for a driver whose table metadata lookup can miss a table
+// that a query finds: the lookup may search only the catalog's tables and
+// views, missing a synonym, or ignore the source's schema and catalog
+// overrides, which a query applies. If lookupErr, the error of the lookup of
+// table tblName in src, is a NotExistError, ConfirmNotExist queries the table
+// as a query against src would, with the overrides, and reads no rows:
+//
+//   - If the query fails as not found, the table doesn't exist, and lookupErr
+//     is returned.
+//   - If the query works, the table exists, though the lookup didn't find it,
+//     and a plain error is returned.
+//   - If the query fails otherwise, its error is returned.
+//
+// Otherwise lookupErr is returned unchanged. The query fails as not found if
+// its error, wrapped by drvr's ErrWrapFunc, is a NotExistError.
+//
+// The query can't tell a missing table from a view whose table is missing,
+// which also fails as not found. So the driver's lookup should search where
+// a query does, and find such a view.
+func ConfirmNotExist(ctx context.Context, drvr SQLDriver, db sqlz.DB, src *source.Source,
+	tblName string, lookupErr error,
+) error {
+	if !errz.Has[*NotExistError](lookupErr) {
+		return lookupErr
+	}
+	// Name the table as a query against src does. A dialect without
+	// catalogs leaves the catalog out. With a catalog override and no schema
+	// override, that's catalog.table, unless the driver connects to the
+	// catalog, where the name is unqualified (sq#1840).
+	tbl := tablefq.T{Schema: src.Schema, Table: tblName}
+	if dia := drvr.Dialect(); dia.Catalog && (src.Schema != "" || !dia.CatalogConnect) {
+		tbl.Catalog = src.Catalog
+	}
+	query := "SELECT * FROM " + tbl.Render(drvr.Dialect().Enquote) + " WHERE 1=0"
+	rows, err := db.QueryContext(ctx, query)
+	if err == nil {
+		err = rows.Err()
+		if closeErr := rows.Close(); err == nil {
+			err = closeErr
+		}
+	}
+
+	switch err = drvr.ErrWrapFunc()(err); {
+	case err == nil:
+		return errz.Errorf("metadata of {%s} not found, but it can be queried", tblName)
+	case errz.Has[*NotExistError](err):
+		return lookupErr
+	default:
+		return err
+	}
 }

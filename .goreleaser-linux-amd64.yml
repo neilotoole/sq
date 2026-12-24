@@ -12,7 +12,7 @@ builds:
     binary: sq
     flags:
       - -a
-    #      - -tags=netgo
+      - -trimpath
     env:
       - CGO_ENABLED=1
       - CGO_LDFLAGS=-static
@@ -25,13 +25,15 @@ builds:
       - -X github.com/neilotoole/sq/cli/buildinfo.Version=v{{ .Version }}
       - -X github.com/neilotoole/sq/cli/buildinfo.Commit={{ .ShortCommit }}
       - -X github.com/neilotoole/sq/cli/buildinfo.Timestamp={{ .Date }}
+      - -X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
     tags:
+      # Use Go's resolver for static Linux releases after crashes on Fedora (#138).
+      # Omit netgo from dynamically linked builds so they can use system
+      # resolvers, including per-domain DNS in /etc/resolver on macOS (#1507).
       - netgo
       - sqlite_vtable
       - sqlite_stat4
       - sqlite_fts5
-      - sqlite_introspect
-      - sqlite_json
       - sqlite_math_functions
 archives:
   - formats: [binary]

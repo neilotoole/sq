@@ -1,8 +1,11 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +23,7 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/testrun"
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/driver"
@@ -264,6 +268,11 @@ func TestCmdAdd(t *testing.T) {
 		{
 			loc:        proj.Abs(sakila.PathCSVActor),
 			handle:     source.JoinHandle, // reserved handle
+			wantAddErr: true,
+		},
+		{
+			loc:        proj.Abs(sakila.PathCSVActor),
+			handle:     "@stdin/archive", // group named after a reserved handle
 			wantAddErr: true,
 		},
 	}
@@ -810,6 +819,66 @@ func TestCmdAdd_Placeholder_ResolveFails(t *testing.T) {
 		"error should explicitly say --skip-verify is not enough on its own")
 }
 
+func TestCmdAdd_RemoteURLErrorsOmitCredentials(t *testing.T) {
+	const (
+		canary   = "SqRemoteCanary1816"
+		validURL = "hTtPs://example.test/data.csv?sig=" + canary
+		badURL   = "hTtPs://example.test:badport/data.csv?sig=" + canary
+	)
+	t.Setenv("SQ_TEST_REMOTE_ADD_PROVIDED", "value")
+	for _, tc := range []struct {
+		name, loc, wantMsg string
+		args               []string
+	}{
+		{
+			name:    "parse",
+			loc:     badURL,
+			wantMsg: "parse location: invalid HTTP URL",
+		},
+		{
+			name:    "invalid_placeholder",
+			loc:     validURL + "&arg=${" + canary + "}",
+			wantMsg: "parse placeholders in remote location",
+		},
+		{
+			name:    "resolve",
+			loc:     validURL + "&arg=${unregistered:ref}",
+			wantMsg: "unknown secret scheme",
+		},
+		{
+			name:    "infer_after_resolving",
+			loc:     badURL + "&arg=${env:SQ_TEST_REMOTE_ADD_PROVIDED}",
+			wantMsg: "could not infer driver",
+			args:    []string{"--handle", "@remote"},
+		},
+		{
+			name:    "escaped_dollar",
+			loc:     badURL + "&arg=$$",
+			wantMsg: "escaped literal",
+			args:    []string{"--handle", "@remote"},
+		},
+		{
+			name:    "keyring",
+			loc:     badURL,
+			wantMsg: "requires a URL location",
+			args:    []string{"--handle", "@remote", "--driver", "csv", "--store", "keyring"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			err := tr.Exec(append([]string{"add", tc.loc}, tc.args...)...)
+			require.ErrorContains(t, err, tc.wantMsg)
+			require.Contains(t, tr.ErrOut.String(), tc.wantMsg)
+			require.Contains(t, log.String(), "EXECUTION FAILED")
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
+}
+
 // TestCmdAdd_Placeholder_SkipVerifyWithDriverWorks verifies that
 // --skip-verify combined with --driver succeeds for a placeholder
 // Location AND does NOT touch the resolver (the env var is
@@ -859,6 +928,49 @@ func TestCmdAdd_Placeholder_StoreRejected(t *testing.T) {
 	}
 }
 
+func TestPasswordPromptStderr(t *testing.T) {
+	gokeyring.MockInit()
+	require.NoError(t, gokeyring.Set("sq", "existing", "test"))
+	for _, args := range [][]string{
+		{"add", "postgres://alice@localhost/db", "--skip-verify", "-j"},
+		{"config", "keyring", "create", "new"},
+		{"config", "keyring", "update", "existing"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			// The null device is a character device, so it exercises the
+			// prompt but fails the terminal read without blocking.
+			in, err := os.Open(os.DevNull)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, in.Close()) })
+			tr.Run.Stdin = in
+			require.Error(t, tr.Exec(append(args, "-p", "-M")...))
+			require.Empty(t, tr.Out.String())
+			require.True(t, strings.HasPrefix(tr.ErrOut.String(), "Password: [ENTER] \n"), tr.ErrOut.String())
+		})
+	}
+}
+
+// TestCmdAdd_OtherDriverOptBeforePassword verifies that sq add rejects an
+// option of another driver before it handles the password: it doesn't prompt
+// for one, or store one in the keyring, only to fail. See #2103.
+func TestCmdAdd_OtherDriverOptBeforePassword(t *testing.T) {
+	gokeyring.MockInit()
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	// The null device fails the terminal read without blocking, so a prompt
+	// would end in a different error.
+	in, err := os.Open(os.DevNull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, in.Close()) })
+	tr.Run.Stdin = in
+
+	err = tr.Exec("add", "postgres://alice@localhost/db", "--handle", "@pg",
+		"--skip-verify", "--store", "keyring", "-p", "-M", "--driver.csv.delim=pipe")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "option {driver.csv.delim} does not apply to postgres source @pg")
+	require.NotContains(t, tr.ErrOut.String(), "Password:")
+}
+
 // TestCmdAdd_StoreKeyring_PromptsWhenNoPassword verifies that when
 // --store=keyring is set with --password, sq reads the password from
 // stdin and splices it into the URL before storing the full DSN in
@@ -874,8 +986,10 @@ func TestCmdAdd_StoreKeyring_PromptsWhenNoPassword(t *testing.T) {
 	err := tr.Exec("add",
 		"postgres://alice@localhost:5432/sakila", // no inline password
 		"--handle", handle, "--store", "keyring", "--password",
-		"--driver", "postgres", "--skip-verify")
+		"--driver", "postgres", "--skip-verify", "-jM")
 	require.NoError(t, err)
+	require.True(t, json.Valid(tr.Out.Bytes()))
+	require.Empty(t, tr.ErrOut.String())
 
 	src, err := tr.Run.Config.Collection.Get(handle)
 	require.NoError(t, err)
@@ -1045,12 +1159,9 @@ func TestCmdAdd_SQLiteLocation_RawDollarDollar(t *testing.T) {
 		"escaped sqlite form must pass the check and the add-time ping")
 }
 
-// TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm verifies
-// that when neither the typed nor the interpreted path exists and
-// driver detection fails, the error mentions the typed form and the
-// '$$' interpretation, not just the interpreted path the user never
-// typed.
-func TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm(t *testing.T) {
+// TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape verifies that
+// a detection failure still explains the '$$' interpretation.
+func TestCmdAdd_RawDollarDollar_DetectionErrorExplainsEscape(t *testing.T) {
 	th := testh.New(t)
 	tr := testrun.New(th.Context, t, nil)
 
@@ -1060,7 +1171,128 @@ func TestCmdAdd_RawDollarDollar_DetectionErrorNamesTypedForm(t *testing.T) {
 		"--handle", "@nofile_dollar", "--skip-verify")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "$$",
-		"detection failure must surface the '$$' interpretation, not only the interpreted path")
+		"detection failure must explain the '$$' interpretation")
+}
+
+func TestCmdAdd_AmbiguousURL(t *testing.T) {
+	const canary = "SqHandleCanary1816"
+	const loc = "http://alice:1234/" + canary + "@host.csv"
+	for _, format := range []string{"", "--verbose", "--json", "--yaml"} {
+		t.Run(format, func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			args := []string{"add", "--skip-verify", loc}
+			if format != "" {
+				args = append(args, format)
+			}
+			require.NoError(t, tr.Exec(args...))
+			src, err := tr.Run.Config.Collection.Get("@source")
+			require.NoError(t, err)
+			require.Equal(t, loc, src.Location)
+			require.Contains(t, tr.Out.String(), "@source")
+			require.Contains(t, log.String(), "level=WARN")
+			require.Contains(t, log.String(), "Using a generic handle")
+			require.NotContains(t, tr.Out.String(), canary)
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
+}
+
+func TestCmdAdd_AmbiguousURLInvalidPort(t *testing.T) {
+	for _, port := range []string{"badport", "65536"} {
+		t.Run(port, func(t *testing.T) {
+			tr := testrun.New(context.Background(), t, nil)
+			loc := "https://example.test:" + port + "/report@home.csv"
+			err := tr.Exec("add", "--driver", "csv", "--skip-verify", loc)
+			require.ErrorContains(t, err, "parse location")
+			require.NotContains(t, err.Error(), "report@home")
+			require.Empty(t, tr.Run.Config.Collection.Handles())
+		})
+	}
+}
+
+func TestCmdAdd_AmbiguousURLExplicitHandle(t *testing.T) {
+	var log bytes.Buffer
+	ctx := lg.NewContext(context.Background(),
+		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("add", "--skip-verify", "--handle", "@reports",
+		"https://example.test:8443/report@home.csv"))
+	require.Equal(t, []string{"@reports"}, tr.Run.Config.Collection.Handles())
+	require.NotContains(t, log.String(), "Using a generic handle")
+
+	require.NoError(t, tr.Reset().Exec("ls", "--json"))
+	require.Contains(t, tr.Out.String(), "@reports")
+	require.Contains(t, tr.Out.String(), "xxxxx")
+	require.NotContains(t, tr.Out.String(), "report@home.csv")
+}
+
+func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
+	const path = "/report@home.csv"
+	var requested atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		requested.Store(true)
+		w.Header().Set("Content-Type", "text/csv")
+		_, _ = w.Write([]byte("id,name\n1,alice\n"))
+	}))
+	defer srv.Close()
+
+	tr := testrun.New(context.Background(), t, nil)
+	require.NoError(t, tr.Exec("add", srv.URL+path))
+	require.True(t, requested.Load())
+	require.Equal(t, []string{"@source"}, tr.Run.Config.Collection.Handles())
+}
+
+func TestCmdAdd_FileDetectionOmitsCredentials(t *testing.T) {
+	const canary = "SqAddCanary1561"
+
+	for _, tc := range []struct {
+		name, path, wantMsg string
+		setup               func(string) error
+	}{
+		{name: "missing_file", path: "host=db password=" + canary, wantMsg: "detect: open"},
+		{name: "escaped_dollar", path: "user/" + canary + "$$@db/service", wantMsg: "escaped literal"},
+		{
+			name:    "unknown_type",
+			path:    "server=db;password=" + canary,
+			wantMsg: "unable to determine driver type",
+			setup:   func(loc string) error { return os.WriteFile(loc, nil, 0o600) },
+		},
+		{
+			name:    "directory",
+			path:    "server=db;password=" + canary,
+			wantMsg: "detect:",
+			setup:   func(loc string) error { return os.Mkdir(loc, 0o700) },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loc := filepath.Join(tu.TempDir(t), tc.path)
+			if tc.setup != nil {
+				require.NoError(t, tc.setup(loc))
+			}
+
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			tr := testrun.New(ctx, t, nil)
+			err := tr.Exec("add", loc)
+			require.Error(t, err)
+			if tc.setup == nil {
+				require.ErrorIs(t, err, os.ErrNotExist)
+			}
+			require.Contains(t, tr.ErrOut.String(), tc.wantMsg)
+			require.Contains(t, log.String(), "EXECUTION FAILED")
+			require.NotContains(t, tr.ErrOut.String(), canary)
+			require.NotContains(t, log.String(), canary)
+		})
+	}
 }
 
 // newRqliteMockHandlerForCLI returns an HTTP handler that satisfies gorqlite's
@@ -1392,4 +1624,122 @@ func TestCmdAdd_CwdDollarDir_FileDB(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestCmdAdd_DriverOptions verifies which driver option flags sq add saves to
+// the new source, and that querying the source honors them. A TSV source keeps
+// the CSV driver options, which the TSV driver honors (#2100). An option of
+// another driver is an error, and no source is added (#2103).
+func TestCmdAdd_DriverOptions(t *testing.T) {
+	const pipeData = "a|b\n1|2\n"
+
+	testCases := []struct {
+		name     string
+		driver   string
+		data     string // file contents; pipeData if empty
+		args     []string
+		wantOpts options.Options
+		// wantRow, when non-nil, is the single row that querying .data on
+		// the new source returns.
+		wantRow map[string]any
+		// wantErr, when non-empty, is a substring of the error that sq add
+		// returns.
+		wantErr string
+	}{
+		{
+			name:     "csv_delim",
+			driver:   "csv",
+			args:     []string{"--driver.csv.delim=pipe"},
+			wantOpts: options.Options{"driver.csv.delim": "pipe"},
+			wantRow:  map[string]any{"a": float64(1), "b": float64(2)},
+		},
+		{
+			name:     "tsv_delim",
+			driver:   "tsv",
+			args:     []string{"--driver.csv.delim=pipe"},
+			wantOpts: options.Options{"driver.csv.delim": "pipe"},
+			wantRow:  map[string]any{"a": float64(1), "b": float64(2)},
+		},
+		{
+			name:     "tsv_empty_as_null_default",
+			driver:   "tsv",
+			data:     "a\tb\n1\t\n",
+			wantOpts: options.Options{},
+			wantRow:  map[string]any{"a": float64(1), "b": nil},
+		},
+		{
+			name:     "tsv_empty_as_null_false",
+			driver:   "tsv",
+			data:     "a\tb\n1\t\n",
+			args:     []string{"--driver.csv.empty-as-null=false"},
+			wantOpts: options.Options{"driver.csv.empty-as-null": false},
+			wantRow:  map[string]any{"a": float64(1), "b": ""},
+		},
+		{
+			name:    "tsv_other_driver_opt",
+			driver:  "tsv",
+			args:    []string{"--driver.databricks.ansi-mode=false"},
+			wantErr: "option {driver.databricks.ansi-mode} does not apply to tsv source @data",
+		},
+		{
+			name:    "csv_other_driver_opt",
+			driver:  "csv",
+			args:    []string{"--driver.databricks.ansi-mode=false"},
+			wantErr: "option {driver.databricks.ansi-mode} does not apply to csv source @data",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := tc.data
+			if data == "" {
+				data = pipeData
+			}
+			fp := filepath.Join(tu.TempDir(t), "data.txt")
+			require.NoError(t, os.WriteFile(fp, []byte(data), 0o600))
+
+			tr := testrun.New(context.Background(), t, nil)
+			args := append([]string{"add", fp, "--handle=@data", "--driver=" + tc.driver}, tc.args...)
+			err := tr.Exec(args...)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				require.Contains(t, err.Error(), tc.wantErr)
+				_, err = tr.Run.Config.Collection.Get("@data")
+				require.Error(t, err, "no source is added")
+				return
+			}
+			require.NoError(t, err)
+
+			gotSrc, err := tr.Run.Config.Collection.Get("@data")
+			require.NoError(t, err)
+			gotOpts := gotSrc.Options
+			if gotOpts == nil {
+				gotOpts = options.Options{}
+			}
+			require.Equal(t, tc.wantOpts, gotOpts)
+
+			if tc.wantRow == nil {
+				return
+			}
+
+			require.NoError(t, tr.Reset().Exec("@data.data", "--json"))
+			var results []map[string]any
+			tr.Bind(&results)
+			require.Equal(t, []map[string]any{tc.wantRow}, results)
+		})
+	}
+}
+
+func TestCmdAdd_MalformedPlaceholder(t *testing.T) {
+	const canary = "SqPlaceholderCanary"
+	var log bytes.Buffer
+	ctx := lg.NewContext(t.Context(),
+		slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	tr := testrun.New(ctx, t, nil)
+	err := tr.Exec("add", "postgres://alice:${"+canary+"}@db.example.test/sakila")
+	require.ErrorContains(t, err, "missing ':' separator")
+	require.Contains(t, tr.ErrOut.String(), "offset 17")
+	require.Contains(t, log.String(), "EXECUTION FAILED")
+	require.NotContains(t, tr.ErrOut.String(), canary)
+	require.NotContains(t, log.String(), canary)
 }

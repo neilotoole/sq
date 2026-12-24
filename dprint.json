@@ -29,6 +29,10 @@
   ],
   "excludes": [
     "**/node_modules",
+    "jsonschema/*.schema.json",
+    "jsonschema/cmd/**/*.schema.json",
+    "jsonschema/schemacatalog.json",
+    "jsonschema/revisions.json",
     "**/testdata/**",
     "scratch/**",
     "**/scratch/**",
@@ -37,6 +41,8 @@
     "site/resources/**",
     "site/layouts/**",
     "site/static/**",
+    "site/examples/**",
+    "site/content/en/docs/inspect/changelog/*.diff.md",
     "**/*-lock.json",
     "sq.json",
     "site/assets/js/vendor/**",
@@ -60,6 +66,6 @@
     "https://plugins.dprint.dev/g-plane/pretty_yaml-v0.6.0.wasm",
     "https://plugins.dprint.dev/g-plane/malva-v0.16.0.wasm",
     "https://plugins.dprint.dev/biome-0.13.0.wasm",
-    "https://github.com/jakebailey/dprint-plugin-gofumpt/releases/download/v0.0.19/plugin.wasm"
+    "https://github.com/jakebailey/dprint-plugin-gofumpt/releases/download/v0.0.20/plugin.wasm"
   ]
 }

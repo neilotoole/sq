@@ -1,0 +1,65 @@
+Show a theme's details and the style of each element. If THEME is
+omitted, the active theme is shown. In text output, sample output is also
+printed with the theme applied.
+
+THEME is the name of a built-in theme, or of a user theme: a file in
+<config dir>/themes, named without its .yml or .yaml extension.
+
+The elements shown are the ones a theme typically sets, plus any other keys
+the theme sets. With --verbose, every element key is shown.
+
+In text output, the FROM column is blank when the theme sets the element
+itself. Otherwise it says where the style came from: another element ("via
+muted"), a parent theme ("nord"), or both ("muted in nord").
+
+The command fails if the theme can't be used.
+
+Usage:
+  sq config theme show [THEME]
+
+Examples:
+  # Show the active theme
+  $ sq config theme show
+
+  # Show the github theme's light mode colors
+  $ sq config theme show github --mode light
+
+  # Show every element key
+  $ sq config theme show -v
+
+Command flags:
+      --mode MODE  Show the theme's dark or light mode colors
+
+Output flags:
+  -t, --text        Output text
+  -h, --header      Print header row (default true)
+  -H, --no-header   Don't print header row
+  -j, --json        Output JSON
+  -y, --yaml        Output YAML
+  -c, --compact     Compact instead of pretty-printed output
+      --jsonschema  Show the JSON Schema without running the command
+
+Global flags:
+      --help                 Show help
+      --config PATH          Load config from here
+      --debug.pprof MODE     pprof profiling mode (default "off")
+      --error.format FORMAT  Error output format (default "text")
+  -E, --error.stack          Print error stack trace to stderr
+      --expand               Resolve ${scheme:path} placeholders to their
+                             underlying values
+      --log                  Enable logging
+      --log.file FILE        Log file path
+                             (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format FORMAT    Log output format (text or json) (default "text")
+      --log.level LEVEL      Log level, one of: DEBUG, INFO, WARN, ERROR
+                             (default "DEBUG")
+  -M, --monochrome           Don't print color output
+      --no-progress          Don't show progress bar
+      --no-redact            Don't redact passwords in output (deprecated, use
+                             --reveal)
+      --reveal               Show secret values in output (don't redact
+                             passwords; print keyring values)
+      --theme NAME           Color theme (default "default")
+  -v, --verbose              Print verbose output
+
+Boolean flags accept =true or =false. For example, --verbose=false.

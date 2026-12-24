@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
@@ -39,6 +41,11 @@ func TestDriver_DropTable(t *testing.T) {
 			th, src, drvr, _, db := testh.NewWith(t, handle)
 
 			tblName := stringz.UniqTableName(sakila.TblActor)
+
+			th.SkipNoTableDDL(src)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 
 			// Copy a table that we can play with. dropAfter=true registers
 			// a safety-net ifExists drop at creation time, so the table is
@@ -178,6 +185,11 @@ func TestDriver_CopyTable(t *testing.T) {
 			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, sakila.TblActor),
 				"fromTable should have ActorCount rows beforehand")
 
+			th.SkipNoTableDDL(src)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
+
 			// Each block scopes its own toTable so that t.Cleanup's closure
 			// captures the correct name even if a later block reassigns. The
 			// cleanup is registered immediately after the name is generated
@@ -265,6 +277,10 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			colNames, colKinds := fixt.ColNamePerKind(drvr.Dialect().IntBool, false, false)
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 
+			th.SkipNoTableDDL(src)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
 			err := drvr.CreateTable(th.Context, db, tblDef)
 			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
@@ -288,6 +304,7 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			} else {
 				require.Equal(t, colNames, gotNames)
 			}
+
 			require.Equal(t, colKinds, recMeta.Kinds())
 		})
 	}
@@ -340,8 +357,12 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 			tblDef.PKColName = "id"
 
-			require.NoError(t, drvr.CreateTable(th.Context, db, tblDef),
-				"CreateTable must escape the delimiter in %q", weird)
+			th.SkipNoTableDDL(src)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
+			err := drvr.CreateTable(th.Context, db, tblDef)
+			require.NoError(t, err, "CreateTable must escape the delimiter in %q", weird)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
 			// The scan path must also load metadata for the quoted name
@@ -397,7 +418,12 @@ func TestDriver_CreateTable_PKColName(t *testing.T) {
 				[]string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			tblDef.PKColName = "id"
 
-			require.NoError(t, drvr.CreateTable(th.Context, db, tblDef))
+			th.SkipNoTableDDL(src)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
+			err := drvr.CreateTable(th.Context, db, tblDef)
+			require.NoError(t, err)
 			t.Cleanup(func() { th.DropTable(src, tablefq.From(tblName)) })
 
 			// A PK column is implicitly NOT NULL, so a row with a non-null id
@@ -449,13 +475,8 @@ func TestDriver_TableColumnTypes(t *testing.T) { //nolint:tparallel
 				}
 			}
 
-			// Run the test both with and without data in the target table.
-			// Some driver implementations of rows.ColumnTypes behave
-			// differently depending upon whether the query returns rows
-			// or not.
-			for _, copyData := range []bool{false, true} {
-				tblName := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, copyData)
-
+			checkColumnTypes := func(tblName string) {
+				t.Helper()
 				// Note nil colNames, should still get all columns
 				// as if the query was (SELECT * FROM actualTblName)
 				colTypes, err := drvr.TableColumnTypes(th.Context, db, tblName, nil)
@@ -473,6 +494,14 @@ func TestDriver_TableColumnTypes(t *testing.T) { //nolint:tparallel
 				for i := range colTypes {
 					eqName(wantColNames[i], colTypes[i].Name())
 				}
+			}
+
+			// Run the test both with and without data in the target table.
+			// Some driver implementations of rows.ColumnTypes behave
+			// differently depending upon whether the query returns rows
+			// or not.
+			for _, copyData := range []bool{false, true} {
+				checkColumnTypes(th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, copyData))
 			}
 		})
 	}
@@ -592,9 +621,16 @@ var coreDrivers = []drivertype.Type{
 	drivertype.ClickHouse,
 	drivertype.Oracle,
 	drivertype.DuckDB,
+	drivertype.Rqlite,
+	drivertype.Databricks,
+	drivertype.Cassandra,
 	drivertype.CSV,
 	drivertype.TSV,
+	drivertype.JSON,
+	drivertype.JSONA,
+	drivertype.JSONL,
 	drivertype.XLSX,
+	drivertype.Parquet,
 }
 
 // sqlDrivers is a slice of the SQL driver types.
@@ -606,13 +642,20 @@ var sqlDrivers = []drivertype.Type{
 	drivertype.ClickHouse,
 	drivertype.Oracle,
 	drivertype.DuckDB,
+	drivertype.Rqlite,
+	drivertype.Databricks,
+	drivertype.Cassandra,
 }
 
 // docDrivers is a slice of the doc driver types.
 var docDrivers = []drivertype.Type{
 	drivertype.CSV,
 	drivertype.TSV,
+	drivertype.JSON,
+	drivertype.JSONA,
+	drivertype.JSONL,
 	drivertype.XLSX,
+	drivertype.Parquet,
 }
 
 func TestRegistry_DriversMetadata_All(t *testing.T) {
@@ -698,7 +741,8 @@ func TestGrip_TableMetadata(t *testing.T) { //nolint:tparallel
 			// identifiers); other engines fold to lower.
 			require.True(t, strings.EqualFold(sakila.TblActor, tblMeta.Name),
 				"table name got %q want ~%q", tblMeta.Name, sakila.TblActor)
-			require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+			require.Equal(t, wantActorRowCount(handle), tblMeta.RowCount)
+			requirePositionsFrom1(t, tblMeta)
 		})
 	}
 }
@@ -716,8 +760,29 @@ func TestGrip_SourceMetadata(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, strings.EqualFold(sakila.TblActor, md.Tables[0].Name),
 				"first table name got %q want ~%q", md.Tables[0].Name, sakila.TblActor)
-			require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
+			require.Equal(t, wantActorRowCount(handle), md.Tables[0].RowCount)
+			requirePositionsFrom1(t, md.Tables[0])
 		})
+	}
+}
+
+// wantActorRowCount returns the row count that the metadata of handle's actor
+// table should have. It's unknown for Cassandra, which would have to read the
+// whole table to count its rows.
+func wantActorRowCount(handle string) int64 {
+	if handle == sakila.Cass {
+		return -1
+	}
+	return sakila.TblActorCount
+}
+
+// requirePositionsFrom1 requires that tbl's column positions count from 1, as
+// they do on every driver (gh1570).
+func requirePositionsFrom1(t *testing.T, tbl *metadata.Table) {
+	t.Helper()
+	require.NotEmpty(t, tbl.Columns)
+	for i, col := range tbl.Columns {
+		require.Equal(t, int64(i+1), col.Position, "column %q", col.Name)
 	}
 }
 
@@ -756,13 +821,15 @@ func TestSQLDriver_ListTableNames_ArgSchemaEmpty(t *testing.T) { //nolint:tparal
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			require.False(t, contains(got, sakila.TblActor), "%v should not contain ~%q", got, sakila.TblActor)
-			require.True(t, contains(got, sakila.ViewFilmList), "%v should contain ~%q", got, sakila.ViewFilmList)
+			// Cassandra has no views like Sakila's.
+			hasViews := handle != sakila.Cass
+			require.Equal(t, hasViews, contains(got, sakila.ViewFilmList), "%v: want ~%q", got, sakila.ViewFilmList)
 
 			got, err = drvr.ListTableNames(th.Context, db, "", true, true)
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			require.True(t, contains(got, sakila.TblActor), "%v should contain ~%q", got, sakila.TblActor)
-			require.True(t, contains(got, sakila.ViewFilmList), "%v should contain ~%q", got, sakila.ViewFilmList)
+			require.Equal(t, hasViews, contains(got, sakila.ViewFilmList), "%v: want ~%q", got, sakila.ViewFilmList)
 
 			gotCopy := append([]string(nil), got...)
 			slices.Sort(gotCopy)
@@ -789,6 +856,8 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 		// The SAKILA Oracle image is now at the full 16 tables + 7 views (film_text
 		// included as a plain table); see sakiladb/oracle schema notes.
 		{handle: sakila.Ora, schema: "SAKILA", wantTables: 16, wantViews: 7},
+		{handle: sakila.DBX, schema: "sakila", wantTables: 16, wantViews: 7},
+		{handle: sakila.Cass, schema: "sakila", wantTables: 16, wantViews: 0},
 	}
 
 	for _, tc := range testCases {
@@ -889,7 +958,7 @@ func TestGrip_SourceMetadata_concurrent(t *testing.T) { //nolint:tparallel
 					for _, tbl := range md.Tables {
 						if strings.EqualFold(tbl.Name, sakila.TblActor) {
 							found = true
-							require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
+							require.Equal(t, wantActorRowCount(handle), tbl.RowCount)
 							break
 						}
 					}
@@ -910,10 +979,16 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
+			const wantCol, wantKind = "col_int", kind.Int
+
+			th.SkipNoTableDDL(src)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
+
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
 
-			const wantCol, wantKind = "col_int", kind.Int
 			wantCols := append(sakila.TblActorCols(), wantCol)
 			wantKinds := append(sakila.TblActorColKinds(), wantKind)
 
@@ -964,6 +1039,11 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
+			th.SkipNoTableDDL(src)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
+
 			// Make a copy of the table to play with. dropAfter=true registers
 			// an ifExists drop for the original name, which is a no-op after
 			// the rename succeeds.
@@ -996,10 +1076,29 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
+			newName := "given_name"
+
+			th.SkipNoTableDDL(src)
+			if handle == sakila.DBX {
+				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
+			}
+
 			// Make a copy of the table to play with
 			tbl := th.CopyTable(true, src, tablefq.From(sakila.TblActor), tablefq.T{}, true)
 
-			newName := "given_name"
+			if drvr.DriverMetadata().Type == drivertype.Databricks {
+				// Databricks renames a column only on a table with column
+				// mapping, which the Sakila fixture's actor (and so its copy)
+				// doesn't have, and sq doesn't enable it: the error is the
+				// server's. Then the test enables column mapping itself, so
+				// the rename below runs on a table that allows it.
+				err := drvr.AlterTableRenameColumn(th.Context, db, tbl, "first_name", newName)
+				require.Error(t, err)
+				require.Contains(t, err.Error(), "DELTA_UNSUPPORTED_RENAME_COLUMN")
+				th.ExecSQL(src, "ALTER TABLE "+drvr.Dialect().Enquote(tbl)+
+					" SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name')")
+			}
+
 			err := drvr.AlterTableRenameColumn(th.Context, db, tbl, "first_name", newName)
 			require.NoError(t, err)
 
@@ -1053,11 +1152,14 @@ func TestSQLDriver_CurrentSchemaCatalog(t *testing.T) {
 		// Oracle: schema is the connected user; the catalog is DB_NAME
 		// (the PDB name in multitenant deployments).
 		{sakila.Ora, "SAKILA", "SAKILA"},
+		{sakila.DBX, "sakila", dbxCatalog},
+		{sakila.Cass, "sakila", "sakila"}, // The catalog is the name of the cluster.
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.handle, func(t *testing.T) {
 			th, _, drvr, grip, db := testh.NewWith(t, tc.handle)
+			tc.wantCatalog = resolveDBXCatalog(th, tc.wantCatalog)
 
 			gotSchema, err := drvr.CurrentSchema(th.Context, db)
 			require.NoError(t, err)
@@ -1128,6 +1230,14 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		// but doesn't wire it into source-level inspect). DuckDB also
 		// doesn't surface PK-backing indexes via duckdb_indexes().
 		{handle: sakila.Duck, wantUser: false, wantSize: true, wantProps: false, wantFKs: true, wantPKIndex: false},
+		// Databricks has no indexes: its PK and FK are informational
+		// constraints. It reports no size: information_schema has none, and
+		// a DESCRIBE DETAIL per table would add a statement per table to
+		// inspect.
+		{handle: sakila.DBX, wantUser: true, wantSize: false, wantProps: true, wantFKs: true, wantPKIndex: false},
+		// Cassandra finds a row by its primary key without an index, and has no
+		// foreign keys. It doesn't report the size of a table on every node.
+		{handle: sakila.Cass, wantUser: true, wantSize: false, wantProps: true, wantFKs: false, wantPKIndex: false},
 	}
 
 	for _, tc := range testCases {
@@ -1154,7 +1264,9 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 			require.Positive(t, md.TableCount, "TableCount")
 			// SAKILA includes views on every supported driver except where the
 			// upstream image omits them; assert non-zero where applicable.
-			require.NotZero(t, md.ViewCount, "ViewCount")
+			if tc.handle != sakila.Cass {
+				require.NotZero(t, md.ViewCount, "ViewCount")
+			}
 
 			if tc.wantUser {
 				require.NotEmpty(t, md.User, "User")
@@ -1297,6 +1409,14 @@ func TestSQLDriver_SchemaExists(t *testing.T) {
 		{handle: sakila.Ora, schema: "sakila", wantOK: true},
 		{handle: sakila.Ora, schema: "", wantOK: false},
 		{handle: sakila.Ora, schema: "not_exist", wantOK: false},
+		{handle: sakila.Cass, schema: "sakila", wantOK: true},
+		{handle: sakila.Cass, schema: "system_views", wantOK: true},
+		{handle: sakila.Cass, schema: "", wantOK: false},
+		{handle: sakila.Cass, schema: "not_exist", wantOK: false},
+		{handle: sakila.DBX, schema: "sakila", wantOK: true},
+		{handle: sakila.DBX, schema: "information_schema", wantOK: true},
+		{handle: sakila.DBX, schema: "", wantOK: false},
+		{handle: sakila.DBX, schema: "not_exist", wantOK: false},
 	}
 
 	for _, tc := range testCases {
@@ -1341,9 +1461,13 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 		{handle: sakila.CH, catalog: "system", wantOK: true},
 		{handle: sakila.CH, catalog: "not_exist", wantOK: false},
 		{handle: sakila.CH, catalog: "", wantOK: false},
-		{handle: sakila.Ora, catalog: "sakila", wantOK: false, wantErr: true},
-		{handle: sakila.Ora, catalog: "X", wantOK: false, wantErr: true},
-		{handle: sakila.Ora, catalog: "", wantOK: false, wantErr: true},
+		{handle: sakila.Ora, catalog: "SAKILA", wantOK: true},
+		{handle: sakila.Ora, catalog: "sakila", wantOK: true},
+		{handle: sakila.Ora, catalog: "not_exist", wantOK: false},
+		{handle: sakila.Ora, catalog: "", wantOK: false},
+		{handle: sakila.DBX, catalog: dbxCatalog, wantOK: true},
+		{handle: sakila.DBX, catalog: "not_exist", wantOK: false},
+		{handle: sakila.DBX, catalog: "", wantOK: false},
 	}
 
 	for _, tc := range testCases {
@@ -1351,6 +1475,7 @@ func TestSQLDriver_CatalogExists(t *testing.T) {
 			t.Parallel()
 
 			th, _, drvr, _, db := testh.NewWith(t, tc.handle)
+			tc.catalog = resolveDBXCatalog(th, tc.catalog)
 
 			ok, err := drvr.CatalogExists(th.Context, db, tc.catalog)
 			require.Equal(t, tc.wantOK, ok)
@@ -1540,6 +1665,262 @@ func TestSQLDriver_ErrWrap_IsErrNotExist(t *testing.T) {
 	}
 }
 
+// TestSQLDriver_TableMetadata_NotExist verifies that, on every SQL driver,
+// reading the metadata of a table that doesn't exist fails with a
+// driver.NotExistError. Its Name is set only by drivers whose lookup matches
+// names at least as broadly as the engine resolves them: DuckDB's lookup is
+// exact but DuckDB ignores case, and Oracle's upper-cases the name, so those
+// leave it empty, as does MySQL, whose error isn't parsed. See #1568.
+func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
+	const tbl = "does_not_exist"
+	wantName := map[string]string{
+		sakila.SL3: tbl,
+		sakila.RQ:  tbl,
+		sakila.Pg:  tbl,
+		sakila.MS:  tbl,
+		sakila.CH:  tbl,
+
+		sakila.Cass: tbl,
+	}
+
+	for _, h := range sakila.SQLAll() {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			grip := th.Open(th.Source(h))
+			_, err := grip.TableMetadata(th.Context, tbl)
+			require.Error(t, err)
+			nfe, ok := errz.As[*driver.NotExistError](err)
+			require.True(t, ok, "want driver.NotExistError, got: %v", err)
+			require.Equal(t, wantName[h], nfe.Name)
+		})
+	}
+
+	// DuckDB resolves "ACTOR" to the existing table actor, even though its
+	// catalog lookup is exact: the lookup's not-found isn't a NotExistError,
+	// because a query finds the table.
+	t.Run("duckdb_case", func(t *testing.T) {
+		th := testh.New(t)
+		grip := th.Open(th.Source(sakila.Duck))
+		_, err := grip.TableMetadata(th.Context, "ACTOR")
+		require.Error(t, err)
+		require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+	})
+
+	// The metadata lookups on DuckDB and ClickHouse apply the source's schema
+	// override, and those on Oracle and SQL Server don't. Either way, a
+	// not-found lookup is confirmed by querying the table as a query against
+	// the source does, with the overrides. So with each override below, a
+	// missing table is a NotExistError: one that names the current schema, in
+	// any case, or a schema that doesn't exist, or a catalog override alone.
+	// On DuckDB, an override that makes the table's two-part name ambiguous is
+	// an exception, tested in the DuckDB driver.
+	for _, h := range []string{sakila.Duck, sakila.CH, sakila.Ora, sakila.MS} {
+		t.Run(h+"_schema_override", func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+
+			// Open read-only: Windows doesn't allow a DuckDB file to be
+			// opened read-write more than once.
+			open := func(src *source.Source) driver.Grip {
+				grip, err := th.Grips().Open(th.Context, src, driver.ModeReadOnly)
+				require.NoError(t, err)
+				return grip
+			}
+
+			grip := open(src)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			current, err := grip.SQLDriver().CurrentSchema(th.Context, db)
+			require.NoError(t, err)
+
+			overrides := []string{
+				current,
+				strings.ToLower(current),
+				strings.ToUpper(current),
+				"sq_no_such_schema",
+			}
+			for i, override := range overrides {
+				src2 := src.Clone()
+				src2.Handle = src.Handle + "_override_" + strconv.Itoa(i)
+				src2.Schema = override
+				th.Add(src2)
+				_, err = open(src2).TableMetadata(th.Context, tbl)
+				require.Error(t, err)
+				require.True(t, errz.Has[*driver.NotExistError](err),
+					"override %q, current %q: %v", override, current, err)
+			}
+
+			// A catalog override without a schema override. A query names
+			// the table as catalog.table on a driver with catalogs that
+			// stays in the source's database, and leaves the catalog out on
+			// a driver without catalogs or one that connects to the catalog.
+			catalog := current
+			if grip.SQLDriver().Dialect().Catalog {
+				catalog, err = grip.SQLDriver().CurrentCatalog(th.Context, db)
+				require.NoError(t, err)
+			}
+			src2 := src.Clone()
+			src2.Handle = src.Handle + "_catalog_only"
+			src2.Catalog = catalog
+			th.Add(src2)
+			_, err = open(src2).TableMetadata(th.Context, tbl)
+			require.True(t, errz.Has[*driver.NotExistError](err), "catalog %q: %v", catalog, err)
+		})
+	}
+}
+
+// TestSQLDriver_TableMetadata_QueryableNotInCatalog verifies that, on DuckDB,
+// SQL Server and Oracle, reading the metadata of something that a query can
+// read, but that the driver's metadata lookup doesn't find, isn't a
+// driver.NotExistError. Otherwise sq diff would treat it as an absent table.
+// Such objects include synonyms on SQL Server and Oracle, and DuckDB's
+// internal views. See #1568.
+func TestSQLDriver_TableMetadata_QueryableNotInCatalog(t *testing.T) {
+	for _, h := range []string{sakila.MS, sakila.Ora} {
+		t.Run(h+"_synonym", func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h)
+			syn := stringz.UniqTableName("synonym")
+			th.ExecSQL(src, "CREATE SYNONYM "+syn+" FOR "+sakila.TblActor)
+			t.Cleanup(func() { th.ExecSQL(src, "DROP SYNONYM "+syn) })
+
+			sink, err := th.QuerySLQ(src.Handle+"."+syn+" | count", nil)
+			require.NoError(t, err)
+			require.EqualValues(t, sakila.TblActorCount, sink.Recs[0][0])
+
+			_, err = th.Open(src).TableMetadata(th.Context, syn)
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		})
+	}
+
+	testCases := []struct {
+		handle string
+		tbl    string
+	}{
+		// DUAL is one of Oracle's public synonyms.
+		{sakila.Ora, "dual"},
+		// duckdb_tables is one of DuckDB's internal views.
+		{sakila.Duck, "duckdb_tables"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.handle+"_"+tc.tbl, func(t *testing.T) {
+			th := testh.New(t)
+			grip, err := th.Grips().Open(th.Context, th.Source(tc.handle), driver.ModeReadOnly)
+			require.NoError(t, err)
+			_, err = grip.TableMetadata(th.Context, tc.tbl)
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+		})
+	}
+}
+
+// TestSQLDriver_TableMetadata_NotARelation verifies that, on Oracle, a name
+// that resolves to something a query can't read as a table, such as the
+// public synonym JOB for a type, is a driver.NotExistError: there's no table
+// of that name. See #1568.
+func TestSQLDriver_TableMetadata_NotARelation(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.Ora)
+	_, err := th.Open(src).TableMetadata(th.Context, "job")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+	// A query fails as not found too, so sq diff --data agrees.
+	_, err = th.QuerySLQ(src.Handle+".job", nil)
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+}
+
+// TestSQLDriver_TableMetadata_SchemaOverrideFound verifies that, on
+// ClickHouse, TableMetadata searches the source's database override, as a
+// query against the source does. The override names the system database,
+// which every ClickHouse server has.
+func TestSQLDriver_TableMetadata_SchemaOverrideFound(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH).Clone()
+	src.Handle += "_system"
+	src.Schema = "system"
+	th.Add(src)
+
+	md, err := th.Open(src).TableMetadata(th.Context, "one")
+	require.NoError(t, err)
+	require.Equal(t, "system.one", md.FQName)
+}
+
+// TestConfirmNotExist_catalogUnsupported verifies that ConfirmNotExist
+// leaves the source's catalog out of the table name on a driver whose SQL
+// can't qualify a name with a catalog, as a query against the source does.
+// See #1748.
+func TestConfirmNotExist_catalogUnsupported(t *testing.T) {
+	t.Parallel()
+
+	th := testh.New(t)
+	src := th.Source(sakila.SL3).Clone()
+	src.Catalog = "fake_catalog"
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
+	err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+	require.Error(t, err)
+	require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+	require.Contains(t, err.Error(), "can be queried")
+}
+
+// TestConfirmNotExist_catalogConnect verifies that, on Postgres and SQL
+// Server, which connect to the source's catalog override, ConfirmNotExist
+// leaves a catalog with no schema out of the table name, as a query against
+// the source does. Otherwise it would name the table catalog.table, which
+// those databases read as schema.table. See #1840.
+func TestConfirmNotExist_catalogConnect(t *testing.T) {
+	for _, h := range []string{sakila.Pg, sakila.MS} {
+		t.Run(h, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(h).Clone()
+			db, err := th.Open(src).DB(th.Context)
+			require.NoError(t, err)
+			catalog, err := th.SQLDriverFor(src).CurrentCatalog(th.Context, db)
+			require.NoError(t, err)
+
+			src.Handle += "_catalog_only"
+			src.Catalog = catalog
+			th.Add(src)
+			grip := th.Open(src)
+			db, err = grip.DB(th.Context)
+			require.NoError(t, err)
+
+			lookupErr := driver.NewNotExistError(errz.New("not found"), sakila.TblActor)
+			err = driver.ConfirmNotExist(th.Context, grip.SQLDriver(), db, src, sakila.TblActor, lookupErr)
+			require.Error(t, err)
+			require.False(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+			require.Contains(t, err.Error(), "can be queried")
+		})
+	}
+}
+
+// TestSQLDriver_TableMetadata_CatalogIgnored verifies that, on ClickHouse,
+// whose SQL can't qualify a table name with a catalog, TableMetadata and a
+// query agree that a table outside the source's database doesn't exist, when
+// the source's catalog names that database. See #1748.
+func TestSQLDriver_TableMetadata_CatalogIgnored(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.CH).Clone()
+	src.Handle += "_catalog"
+	src.Catalog = "system"
+	th.Add(src)
+
+	// "one" is in ClickHouse's system database, not the sakila database.
+	_, err := th.Open(src).TableMetadata(th.Context, "one")
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+
+	_, err = th.QuerySLQ(src.Handle+".one", nil)
+	require.Error(t, err)
+	require.True(t, errz.Has[*driver.NotExistError](err), "got: %v", err)
+}
+
 func TestMungeColNames(t *testing.T) {
 	testCases := []struct {
 		in   []string
@@ -1602,10 +1983,18 @@ func TestNotExistError(t *testing.T) {
 	var nee2 *driver.NotExistError
 	require.True(t, errors.As(nee1, &nee2))
 
-	err = driver.NewNotExistError(errz.New("huzzah"))
+	err = driver.NewNotExistError(errz.New("huzzah"), "")
 	require.True(t, errz.Has[*driver.NotExistError](err))
 	err = fmt.Errorf("wrap me: %w", err)
 	require.True(t, errz.Has[*driver.NotExistError](err))
+
+	// Name survives wrapping.
+	err = driver.NewNotExistError(errz.New("no such table: t"), "t")
+	err = fmt.Errorf("wrap me: %w", errz.Wrap(err, "more context"))
+	nfe, ok := errz.As[*driver.NotExistError](err)
+	require.True(t, ok)
+	require.Equal(t, "t", nfe.Name)
+	require.Nil(t, driver.NewNotExistError(nil, "t"))
 }
 
 // TestDriver_Open_PrimesDBSemver verifies that opening a SQL source primes the
@@ -1630,4 +2019,41 @@ func TestDriver_Open_PrimesDBSemver(t *testing.T) {
 			require.True(t, semver.IsValid(v), "expected a canonical semver, got %q", v)
 		})
 	}
+}
+
+// TestRegistry_DriverMetadata_ReadOnly verifies that every registered SQL
+// driver, Databricks included, is writable, and that every document driver
+// is read-only: writing to a document source would change only its ingest
+// cache (gh1788).
+func TestRegistry_DriverMetadata_ReadOnly(t *testing.T) {
+	th := testh.New(t)
+	mds := th.Registry().DriversMetadata()
+	require.NotEmpty(t, mds)
+
+	var foundDBX, foundCSV bool
+	for _, md := range mds {
+		switch md.Type { //nolint:exhaustive
+		case drivertype.Databricks:
+			foundDBX = true
+		case drivertype.CSV:
+			foundCSV = true
+		}
+		require.Equal(t, !md.IsSQL, md.ReadOnly, "driver %s", md.Type)
+	}
+	require.True(t, foundDBX)
+	require.True(t, foundCSV)
+}
+
+// dbxCatalog stands in for the catalog of @sakila_dbx in test case tables:
+// the catalog is named per test run, so resolveDBXCatalog replaces it with
+// th.DBXCatalog when the test runs.
+const dbxCatalog = "{dbx_catalog}"
+
+// resolveDBXCatalog returns th.DBXCatalog if catalog is dbxCatalog, and
+// catalog otherwise.
+func resolveDBXCatalog(th *testh.Helper, catalog string) string {
+	if catalog == dbxCatalog {
+		return th.DBXCatalog()
+	}
+	return catalog
 }

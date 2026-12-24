@@ -57,7 +57,7 @@ The exit code is 1 if ping fails for any of the sources.`,
   $ sq ping prod staging
 
   # Ping @my1 with 2s timeout.
-  $ sq ping @my1 --timeout 2s
+  $ sq ping @my1 --ping.timeout 2s
 
   # Output in TSV format.
   $ sq ping --tsv @my1`,

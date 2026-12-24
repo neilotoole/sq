@@ -117,6 +117,59 @@ nav.docs-links {
   margin-bottom: 3rem;
 }
 
+// Long field paths should scroll inside the comparison table on a phone.
+.inspect-changelog table {
+  margin-top: 1rem;
+
+  @include media-breakpoint-down(md) {
+    display: block;
+    overflow-x: auto;
+  }
+}
+
+// Keep preview commands together. On phones, stack each command, description and link.
+.jsonschema-catalog {
+  margin-top: 1rem;
+
+  @include media-breakpoint-up(md) {
+    td:first-child {
+      white-space: nowrap;
+    }
+  }
+
+  @include media-breakpoint-down(md) {
+    thead {
+      @include visually-hidden();
+    }
+
+    td {
+      display: block;
+    }
+
+    td:not(:last-child) {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+  }
+}
+
+// Separate the groups of links in the docs sidebar with a muted line, like the
+// ones in "On this page".
+.docs-nav-group {
+  margin-bottom: 0;
+}
+
+.docs-nav-group + .docs-nav-group {
+  margin-top: 0.75rem;
+  margin-right: 1.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px dashed $gray-200;
+
+  [data-dark-mode] & {
+    border-top-color: $border-dark;
+  }
+}
+
 nav.docs-links ul li a.docs-link.changelog {
   font-weight: bold;
   margin-top: 50px;
@@ -191,7 +244,7 @@ div.alert > div.w-100 {
 }
 
 h2 > code:not(.hljs) {
-  padding: 5px 10px;
+  padding: 5px 0;
   margin-bottom: 50px;
   font-size: 0.9em;
   color: $code-color;
@@ -201,7 +254,7 @@ h2 > code:not(.hljs) {
 }
 
 h3 > code:not(.hljs) {
-  padding: 5px 10px;
+  padding: 5px 0;
   margin-bottom: 50px;
   font-size: 0.8em;
   color: $code-color;
@@ -499,4 +552,36 @@ div.sticky-top header.navbar a.navbar-brand {
 main > ul > li {
   padding-top: 4px;
   padding-bottom: 4px;
+}
+
+// Section nav (layouts/partials/sidebar/section-nav.html). The list matches the
+// "On this page" TOC: no bullets, flush left. The current page is plain text.
+.section-nav ul {
+  padding-left: 0;
+  list-style: none;
+}
+
+.section-nav span.active {
+  display: block;
+  padding: 0.125rem 0;
+  font-size: $font-size-base * 0.9375;
+  color: $link-color;
+  font-weight: 500;
+}
+
+[data-dark-mode] .section-nav span.active {
+  color: $link-color-dark;
+}
+
+// The "jq: <path> · <type>" line under each field heading on the inspect output pages
+// (written {.field-meta} in the Markdown). It's metadata, so the label and type sit back:
+// small, grey, close under the heading. The path keeps the normal inline-code styling.
+.field-meta {
+  font-size: 0.875em; // as Bootstrap's .small, which these lines used before
+  color: $gray-600;
+  margin-top: -0.25rem;
+}
+
+[data-dark-mode] .field-meta {
+  color: $gray-500;
 }

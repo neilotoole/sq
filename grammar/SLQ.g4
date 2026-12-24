@@ -415,33 +415,47 @@ selectorElement: (selector) (alias)?;
 //     (1+2):total                   -- expression alias
 //     .first_name:"given name"      -- alias with spaces
 //
-// `ALIAS_RESERVED` is a wart: see comment on that lexer rule below.
+// A keyword can also be the name, as in `.a:sum` or `.a:where`: see
+// `keyword` below.
 //
 // The lexer skips whitespace, so the grammar also accepts whitespace around
 // the colon, as in `.first_name : given_name`. libsq/ast rejects it: an alias
 // must touch its column, and its name must touch the colon.
-alias: ALIAS_RESERVED | ':' (ARG | ID | STRING);
+alias: ':' (ARG | ID | STRING | keyword);
 
-// ALIAS_RESERVED works around an ANTLR pain point: when an alias text
-// happens to be a reserved keyword (e.g. `:count` after a `count`
-// function), the lexer would otherwise tokenize the keyword and the
-// parser would get confused. Each entry here is a literal `:keyword`
-// pre-baked as a single token, sidestepping the conflict.
-//
-// This list must be kept in sync as new keywords are added. The grammar
-// could likely be refactored to eliminate the need for this, but that
-// has not been done.
-ALIAS_RESERVED
-    // TODO: Update ALIAS_RESERVED with all "keywords"
-    : ':count'
-    | ':count_unique'
-    | ':avg'
-    | ':group_by'
-    | ':max'
-    | ':min'
-    | ':order_by'
-    | ':unique'
-    ;
+// keyword is every reserved word of SLQ, which the lexer reads as its own
+// token rather than as an ID. It lets a keyword be an alias name, as in
+// `sum(.a):sum`. A new keyword must be added here, or it can't be an alias
+// without quotes; libsq/ast tests every word in this grammar that doesn't
+// lex as an ID in every alias position, so they catch a missed one.
+keyword
+  : 'sum'
+  | 'avg'
+  | 'max'
+  | 'min'
+  | 'schema'
+  | 'catalog'
+  | 'rownum'
+  | 'contains'
+  | 'startswith'
+  | 'endswith'
+  | 'icontains'
+  | 'istartswith'
+  | 'iendswith'
+  | 'like'
+  | 'ilike'
+  | 'count'
+  | 'count_unique'
+  | 'unique'
+  | 'uniq'
+  | JOIN_TYPE
+  | WHERE
+  | GROUP_BY
+  | HAVING
+  | ORDER_BY
+  | BOOL
+  | NULL
+  ;
 
 // ARG is a `$`-prefixed argument reference. Arguments are bound from
 // outside the query (e.g. CLI flags) and substituted at evaluation time.
@@ -517,7 +531,7 @@ exprElement: expr (alias)?;
 // tighter. The order below runs from tightest to loosest. Comparisons bind
 // tighter than && and && tighter than ||, as in SQL. Databases disagree on
 // much of the rest, such as the bitwise operators and how comparisons
-// chain (see docs/GRAMMAR.md):
+// chain, so the renderer parenthesizes those operands (see docs/GRAMMAR.md):
 //
 //     1.  '(' expr ')'         -- parenthesized
 //     2.  selector             -- column reference

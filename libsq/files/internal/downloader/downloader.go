@@ -90,8 +90,9 @@ var OptCache = options.NewBool(
 	nil,
 	true,
 	"Cache downloads",
-	`Cache downloaded remote files. When false, the download cache is not used and
-the file is re-downloaded on each command.`,
+	`Cache downloaded remote files. When false, the download cache is not used, and
+the file is downloaded again each time it's used. The ingest cache isn't used
+for the source either, so its data is ingested again each time too.`,
 	options.TagSource,
 )
 
@@ -183,9 +184,17 @@ type Downloader struct {
 // Arg name is a user-friendly label, such as a source handle like @data.
 // The name may show up in logs, or progress indicators etc.
 func New(name string, c *http.Client, dlURL, dlDir string) (*Downloader, error) {
+	// Check with url.Parse too: http.NewRequest uses it, and it rejects
+	// some URLs that url.ParseRequestURI accepts, such as one with a bad
+	// escape in its fragment.
 	_, err := url.ParseRequestURI(dlURL)
+	if err == nil {
+		_, err = url.Parse(dlURL)
+	}
 	if err != nil {
-		return nil, errz.Wrap(err, "invalid download URL")
+		// Don't wrap err: its message holds the whole URL, which may
+		// carry credentials (gh1561).
+		return nil, errz.New("invalid download URL")
 	}
 
 	if dlDir, err = filepath.Abs(dlDir); err != nil {
@@ -236,12 +245,12 @@ func (dl *Downloader) Get(ctx context.Context) (dlFile string, dlStream *streamc
 	}
 
 	req := dl.mustRequest(ctx)
-	lg.FromContext(ctx).Debug("Get download", lga.URL, dl.url)
+	lg.FromContext(ctx).Debug("Get download", lga.URL, httpz.RedactURLString(dl.url))
 	return dl.get(req)
 }
 
 // get contains the main logic for getting the download.
-func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,cyclop
+func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,cyclop,gocyclo
 	dlStream *streamcache.Stream, err error,
 ) {
 	ctx := req.Context()
@@ -313,8 +322,12 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 		case fpBody != "" && (err != nil || resp.StatusCode >= 500) &&
 			req.Method == http.MethodGet && canStaleOnError(cachedResp.Header, req.Header):
 			// In case of transport failure canStaleOnError returns true,
-			// return the stale cached download.
+			// return the stale cached download. On a transport failure, resp
+			// is nil; on a 5xx, its body is open, and must be closed too.
 			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
+			if resp != nil {
+				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
+			}
 			log.Warn("Returning cached response due to transport failure", lga.Err, err)
 			return fpBody, nil, nil
 
@@ -352,7 +365,7 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 				// cached body (cache.get requires the caller to close it).
 				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
 				lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, cachedResp.Body)
-				err = errz.Errorf("download: unexpected HTTP status: %s", httpz.StatusText(resp.StatusCode))
+				err = dl.errUnexpectedStatus(resp)
 				if fp := dl.cacheFileOnError(req, err); fp != "" {
 					return fp, nil, nil
 				}
@@ -363,7 +376,7 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 	} else {
 		reqCacheControl := parseCacheControl(req.Header)
 		if _, ok := reqCacheControl["only-if-cached"]; ok {
-			resp = newGatewayTimeoutResponse(req)
+			resp = newGatewayTimeoutResponse(req) //nolint:bodyclose // A 504: closed by the status check below.
 		} else {
 			resp, err = dl.do(req) //nolint:bodyclose
 			if err != nil {
@@ -373,6 +386,20 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 
 				return "", nil, err
 			}
+		}
+
+		if resp.StatusCode != http.StatusOK {
+			// There's no cached response to serve instead, so a response
+			// other than 200, such as a 404 page, fails the download, as it
+			// does when a cached download is refreshed. It mustn't be cached,
+			// or ingested as the source's data.
+			lg.WarnIfCloseError(log, lgm.CloseHTTPResponseBody, resp.Body)
+			err = dl.errUnexpectedStatus(resp)
+			if fp := dl.cacheFileOnError(req, err); fp != "" {
+				return fp, nil, nil
+			}
+
+			return "", nil, err
 		}
 	}
 
@@ -451,9 +478,84 @@ func (dl *Downloader) get(req *http.Request) (dlFile string, //nolint:gocognit,c
 
 	// The response is not cacheable, so we can just wrap resp.Body in a
 	// streamcache and return it.
-	dlStream = streamcache.New(resp.Body)
+	closeUnusedCachedResp(ctx, cachedResp, resp)
+	dlStream = streamcache.New(&onceCloser{ReadCloser: resp.Body})
 	resp.Body = nil // Unnecessary, but just to be explicit.
 	return "", dlStream, nil
+}
+
+// onceCloser is an io.ReadCloser whose Close closes the wrapped ReadCloser
+// only once, and returns the result of that close every time. The source of
+// a download stream can be closed more than once: by the stream's last
+// reader, and by Files once the stream is done. A response body mustn't be:
+// closing an HTTP/2 response body again can return its unread bytes to the
+// connection's flow-control window twice. A responseCacher already closes
+// only once.
+type onceCloser struct {
+	io.ReadCloser
+	err  error
+	once sync.Once
+}
+
+// Close implements io.Closer.
+func (c *onceCloser) Close() error {
+	c.once.Do(func() { c.err = c.ReadCloser.Close() })
+	return c.err
+}
+
+// errUnexpectedStatus returns the error for resp, a response whose status
+// isn't 200, naming the download, such as a source handle like @data.
+func (dl *Downloader) errUnexpectedStatus(resp *http.Response) error {
+	return errz.Errorf("download: %s: unexpected HTTP status: %s", dl.name, httpz.StatusText(resp.StatusCode))
+}
+
+// closeUnusedCachedResp closes the body of cachedResp, the cached response,
+// which is the open cached body file, when resp, the response being
+// returned as a stream, is another response. It does nothing if there's no
+// cached response, or if resp is the cached response itself, as for a 304
+// whose headers now forbid storing it: then the stream reads that body.
+func closeUnusedCachedResp(ctx context.Context, cachedResp, resp *http.Response) {
+	if cachedResp != nil && cachedResp != resp && cachedResp.Body != nil {
+		lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseHTTPResponseBody, cachedResp.Body)
+	}
+}
+
+// CacheFileOf returns the path of the file in the download cache that
+// dlStream, a stream returned by [Downloader.Get], writes the download to as
+// it's read, and true. Once a reader of the stream receives io.EOF, the
+// complete download is in that file. If dlStream doesn't write the download
+// to the cache, CacheFileOf returns false: a stream of a response that isn't
+// cacheable, such as one with "Cache-Control: no-store", or a stream
+// returned with caching disabled ([OptCache]), writes the download nowhere,
+// and if the cache holds a download, it's an earlier one.
+func CacheFileOf(dlStream *streamcache.Stream) (fp string, ok bool) {
+	rc, ok := dlStream.Source().(*responseCacher)
+	if !ok {
+		return "", false
+	}
+	// The body file of a GET, as cache.paths names it.
+	return filepath.Join(rc.mainDir, "body"), true
+}
+
+// CacheChecksumOf returns the path of the file in the download cache that
+// dlStream, a stream returned by [Downloader.Get], wrote the download to
+// (see [CacheFileOf]), and the checksum of that file (see
+// [checksum.ForFile]) as dlStream put it in place, and true. The checksum is
+// computed before the file is put in place, so it's that of dlStream's
+// download, even if a later download has replaced the file. CacheChecksumOf
+// returns false if dlStream doesn't write the download to the cache, or if
+// it hasn't put a complete download in place: if it's still in progress, or
+// it failed.
+func CacheChecksumOf(dlStream *streamcache.Stream) (fp string, sum checksum.Checksum, ok bool) {
+	rc, ok := dlStream.Source().(*responseCacher)
+	if !ok {
+		return "", "", false
+	}
+	p := rc.promotedSum.Load()
+	if p == nil {
+		return "", "", false
+	}
+	return filepath.Join(rc.mainDir, "body"), *p, true
 }
 
 // do executes the request.
@@ -463,6 +565,8 @@ func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 	bar := progress.FromContext(ctx).NewWaiter(dl.name + ": start download")
 	start := time.Now()
 	resp, err := dl.c.Do(req)
+	// The *url.Error from Do keeps the URL's query (gh1561).
+	err = httpz.RedactURLError(err)
 	logResp(log, req, resp, time.Since(start), err)
 	bar.Stop()
 	if err != nil {
@@ -495,7 +599,8 @@ func (dl *Downloader) do(req *http.Request) (*http.Response, error) {
 func (dl *Downloader) mustRequest(ctx context.Context) *http.Request {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, dl.url, nil)
 	if err != nil {
-		lg.FromContext(ctx).Error("Failed to create request", lga.URL, dl.url, lga.Err, err)
+		err = httpz.RedactURLError(err)
+		lg.FromContext(ctx).Error("Failed to create request", lga.URL, httpz.RedactURLString(dl.url), lga.Err, err)
 		panic(err)
 	}
 	return req
@@ -564,12 +669,12 @@ func (dl *Downloader) CacheFile(ctx context.Context) (fp string, err error) {
 	defer dl.mu.Unlock()
 
 	if dl.cache == nil {
-		return "", errz.Errorf("cache doesn't exist for: %s", dl.url)
+		return "", errz.Errorf("cache doesn't exist for: %s", httpz.RedactURLString(dl.url))
 	}
 
 	req := dl.mustRequest(ctx)
 	if !dl.cache.exists(req) {
-		return "", errz.Errorf("no cache for: %s", dl.url)
+		return "", errz.Errorf("no cache for: %s", httpz.RedactURLString(dl.url))
 	}
 	_, fp, _ = dl.cache.paths(req)
 	return fp, nil

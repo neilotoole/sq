@@ -4,10 +4,12 @@ import (
 	"context"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/neilotoole/streamcache"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
@@ -62,22 +64,36 @@ Contrast with http.request.timeout.`,
 //   - If src's download path is already recorded in Files.downloadedFiles, it
 //     is returned.
 //   - If a download stream for src is already registered in Files.streams, it
-//     is returned. Note that a stream stays registered for the lifetime of this
-//     Files instance: it is not removed when the download completes. So a
-//     completed download is re-served from its stream here, and (because the
-//     stream lingers) cachedBackingSourceForFile conservatively treats src as
-//     still downloading.
-//   - Otherwise a downloader is consulted. If checkFresh is false and the file
-//     is already cached on disk, that path is returned (but is not added to
+//     is returned. A stream stays registered when the download completes, so
+//     a completed download is re-served from its stream here, until the
+//     stream is sealed: then it's retired once it has ended (see
+//     retireSealedStream), and the download is resolved afresh. The cache
+//     checks (cachedBackingSourceForFile and cachedBackingSourceForRemoteFile)
+//     treat src as still downloading until the stream completes, and the
+//     download is on disk: see streamOnDisk.
+//   - Otherwise a downloader is consulted, under the download lock (see
+//     DownloadLockAcquire). If checkFresh is false and the file is already
+//     cached on disk, that path is returned (but is not added to
 //     downloadedFiles). Otherwise the downloader either returns an
 //     already-cached file path (which is added to downloadedFiles) or starts a
-//     new download, whose stream is added to Files.streams and returned.
+//     new download, whose stream is added to Files.streams and returned. The
+//     download lock is held until the download completes (see
+//     unlockWhenFilled).
 //
 // REVISIT: look into use of checkFresh?
 func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, checkFresh bool) (dlFile string,
 	dlStream *streamcache.Stream, err error,
 ) {
 	var ok bool
+
+	if err = fs.retireSealedStream(src.Handle); err != nil {
+		return "", nil, err
+	}
+	if _, ok = fs.refetch[src.Handle]; ok {
+		// src's download stream was retired: check a download on disk with
+		// the server, as a new sq process does.
+		checkFresh = true
+	}
 
 	// If the file has just been downloaded, just return it. It doesn't
 	// matter about checkFresh.
@@ -92,6 +108,24 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		// can ignore checkFresh here.
 		return "", dlStream, nil
 	}
+
+	unlock, err := fs.DownloadLockAcquire(ctx, src)
+	if err != nil {
+		return "", nil, err
+	}
+	defer func() {
+		if dlStream != nil {
+			fs.unlockWhenFilled(dlStream, unlock)
+			return
+		}
+		unlock()
+	}()
+
+	// The downloader reads its options, such as OptDownloadCache, from ctx
+	// alone. Merge src's own options in, as the rest of Files reads them
+	// (see CachedBackingSourceOnDisk), so that the downloader agrees with it
+	// on whether the download is kept on disk.
+	ctx = options.NewContext(ctx, options.Merge(options.FromContext(ctx), src.Options))
 
 	dldr, err := fs.downloaderFor(ctx, src)
 	if err != nil {
@@ -110,11 +144,20 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		}
 	}
 
-	dlFile, dlStream, err = dldr.Get(ctx)
+	// Cancel the request itself to unblock a read of the response body,
+	// even if the download started during type detection.
+	downloadCtx, cancel := context.WithCancel(ctx)
+	dlFile, dlStream, err = dldr.Get(downloadCtx)
+	if err == nil {
+		delete(fs.refetch, src.Handle)
+		delete(fs.retiredSizes, src.Handle)
+	}
 	switch {
 	case err != nil:
+		cancel()
 		return "", nil, err
 	case dlFile != "":
+		cancel()
 		// The file is already on disk, so we can just return it.
 		fs.downloadedFiles[src.Handle] = dlFile
 		return dlFile, nil, nil
@@ -122,8 +165,124 @@ func (fs *Files) maybeStartDownload(ctx context.Context, src *source.Source, che
 		// A new download stream was created. Append it to Files.streams,
 		// and return the stream.
 		fs.streams[src.Handle] = dlStream
+		fs.interruptRead[src.Handle] = cancel
+		fs.clnup.Add(cancel)
 		return "", dlStream, nil
 	}
+}
+
+// retireSealedStream retires the download stream registered for handle, if
+// it's sealed, and has ended: no reader can be created for a sealed stream,
+// so it can't be read again, such as by a second ingest of the source in
+// this process. The next read of the source then gets the download as a new
+// sq process does: the next download checks the freshness of a download on
+// disk with the server (see Files.refetch), rather than read it from disk as
+// it is. If the stream's download wasn't put on disk (see
+// downloader.CacheChecksumOf), as for a response that wasn't stored, or a
+// download that failed, the download on disk, if any, is an earlier one, and
+// the stream's download size is kept, for Files.Filesize. A stream is sealed
+// by its ingesting reader, or when an ingest ends (see Files.EndIngest). A
+// stream that isn't sealed stays registered, so that its readers share the
+// download. retireSealedStream returns an error if the stream is sealed, but
+// hasn't ended: a reader is still reading it.
+//
+// The caller must hold fs.mu.
+func (fs *Files) retireSealedStream(handle string) error {
+	stream, ok := fs.streams[handle]
+	if !ok {
+		return nil
+	}
+	if _, sealed := fs.sealedStreams[stream]; !sealed {
+		return nil
+	}
+
+	// Check Filled first: a stream can be both filled and done, and a
+	// select with both ready picks one at random.
+	var filled bool
+	select {
+	case <-stream.Filled():
+		filled = true
+	default:
+		select {
+		case <-stream.Done():
+		default:
+			return errz.Errorf("download of %s is still being read", handle)
+		}
+	}
+
+	delete(fs.streams, handle)
+	delete(fs.sealedStreams, stream)
+	if cancel := fs.interruptRead[handle]; cancel != nil {
+		// The download's request has ended, or isn't read any more.
+		cancel()
+	}
+	delete(fs.interruptRead, handle)
+
+	fs.refetch[handle] = struct{}{}
+	if _, _, onDisk := downloader.CacheChecksumOf(stream); onDisk {
+		delete(fs.retiredSizes, handle)
+		return nil
+	}
+	if filled {
+		// Filled is closed, so Total returns at once.
+		if size, err := stream.Total(context.Background()); err == nil {
+			fs.retiredSizes[handle] = int64(size)
+		}
+	}
+	return nil
+}
+
+// DownloadLockAcquire acquires the download lock of src, a remote source:
+// the cache lock of the download dir in src's cache dir, exclusive, honoring
+// [OptCacheLockTimeout]. It's held while the downloader reads or writes the
+// download dir, and for as long as a download is in progress, so that
+// clearing the cache doesn't delete a download in another sq process while
+// it's written, and so that two sq processes don't write the same download
+// at once. The download dir has a lock of its own, rather than sharing the
+// lock of src's cache dir, because an ingest of src, which holds that lock
+// exclusive, can start while the download is still in progress.
+//
+// An ingest that holds the lock of src's cache dir only shared, as an ingest
+// with the ingest cache disabled does, holds the download lock for the whole
+// ingest: see driver.Grips.OpenIngest. The lock is a process-level lock (see
+// package lockfile), so the downloads that the holder itself starts aren't
+// kept out. The caller must invoke the returned unlock func.
+func (fs *Files) DownloadLockAcquire(ctx context.Context, src *source.Source) (unlock func(), err error) {
+	cacheDir, err := fs.CacheDirFor(src)
+	if err != nil {
+		return nil, err
+	}
+	if downloadLockHook != nil {
+		downloadLockHook()
+	}
+	return cacheDirLockAcquire(ctx, filepath.Join(cacheDir, downloadDirName), src.Handle+": download", false)
+}
+
+// downloadLockHook, if non-nil, is called by DownloadLockAcquire before it
+// acquires the lock. Tests use it to act just as a caller goes to wait for
+// the lock, and to check that a caller doesn't take the lock; it is always
+// nil otherwise.
+var downloadLockHook func()
+
+// unlockWhenFilled invokes unlock, which releases the download lock (see
+// DownloadLockAcquire), once stream's download completes or fails, or its
+// readers are all closed, which ends the download, or when fs is closed,
+// whichever happens first. If the stream is done, its source is closed
+// first (see closeDoneStreamSource), so that a partly read download's
+// staging dir is removed before another process can take the lock and
+// write its own download there.
+func (fs *Files) unlockWhenFilled(stream *streamcache.Stream, unlock func()) {
+	unlock = sync.OnceFunc(unlock)
+	fs.downloadUnlocks = append(fs.downloadUnlocks, unlock)
+	go func() {
+		select {
+		case <-stream.Filled():
+		case <-stream.Done():
+		case <-fs.closed:
+		}
+		closeDoneStreamSource(fs.log, stream)
+		unlock()
+	}()
 }
 
 // downloadPaths returns the paths for src's download cache dir and
@@ -138,22 +297,25 @@ func (fs *Files) downloadPaths(src *source.Source) (dlDir, dlFile string, err er
 	// Note: we depend on internal knowledge of the downloader impl here,
 	// which is not great. It might be better to implement a function
 	// in pkg downloader.
-	dlDir = filepath.Join(cacheDir, "download", checksum.Sum([]byte(src.Location)))
+	dlDir = filepath.Join(cacheDir, downloadDirName, checksum.Sum([]byte(src.Location)))
 	dlFile = filepath.Join(dlDir, "main", "body")
 	return dlDir, dlFile, nil
 }
 
 // downloaderFor returns the downloader.Downloader for src, creating
-// and caching it if necessary.
+// and caching it if necessary. Downloaders are cached by download dir, not
+// by handle: a source's download dir depends on the rest of the source too
+// (see Files.sourceHash), and type detection downloads a source without a
+// type, under the same handle, into another dir.
 func (fs *Files) downloaderFor(ctx context.Context, src *source.Source) (*downloader.Downloader, error) {
-	dl, ok := fs.downloaders[src.Handle]
-	if ok {
-		return dl, nil
-	}
-
 	dlDir, _, err := fs.downloadPaths(src)
 	if err != nil {
 		return nil, err
+	}
+
+	dl, ok := fs.downloaders[dlDir]
+	if ok {
+		return dl, nil
 	}
 	if err = ioz.RequireDir(dlDir); err != nil {
 		return nil, err
@@ -163,7 +325,7 @@ func (fs *Files) downloaderFor(ctx context.Context, src *source.Source) (*downlo
 	if dl, err = downloader.New(src.Handle, c, src.Location, dlDir); err != nil {
 		return nil, err
 	}
-	fs.downloaders[src.Handle] = dl
+	fs.downloaders[dlDir] = dl
 	return dl, nil
 }
 

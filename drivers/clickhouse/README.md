@@ -58,3 +58,21 @@ comma-separated string (`convertArrayToString()`). This loses structure, so the
 original array cannot be reconstructed. Serialization happens early because
 multi-source joins copy ClickHouse data into a scratch SQLite database. See
 [#545](https://github.com/neilotoole/sq/issues/545).
+
+`convertArrayToString()` handles the Go slice types the driver returns for string,
+integer (including the 128- and 256-bit types), float and bool elements. Enums, and
+some other types such as `IntervalDay`, also come back as `[]string`. For any other
+slice type, such as `[]*string` for `Nullable(String)`, `[]time.Time` for `Date`, or
+`[]uuid.UUID` for `UUID`, `getNewRecordFunc()` fails the query with an error that names
+the column and its type ([#1684](https://github.com/neilotoole/sq/issues/1684)). It also
+rejects a nullable wide integer element, such as `Nullable(Int128)`, by column type,
+because it scans as `[]*big.Int` like a non-nullable one.
+
+A few types make clickhouse-go v2.52.0 itself panic inside `rows.Next`, before
+`getNewRecordFunc()` sees the row: `Map(K, Int128)` and other maps of wide integers
+([ClickHouse/clickhouse-go#2287](https://github.com/ClickHouse/clickhouse-go/issues/2287)),
+and an array of tuples of wide integers or of nested unnamed tuples
+([ClickHouse/clickhouse-go#2210](https://github.com/ClickHouse/clickhouse-go/issues/2210)).
+`libsq.QuerySQL` recovers, and the query fails with a `read row: panic` error that
+names the source but not the column. `TestRowsNextPanic` pins these cases
+([#1750](https://github.com/neilotoole/sq/issues/1750)).

@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/testh/tu"
@@ -79,6 +80,7 @@ func TestStatusText(t *testing.T) {
 	require.Equal(t, "200 OK", httpz.StatusText(http.StatusOK))
 	require.Equal(t, "404 Not Found", httpz.StatusText(http.StatusNotFound))
 	require.Equal(t, "418 I'm a teapot", httpz.StatusText(http.StatusTeapot))
+	require.Equal(t, "599", httpz.StatusText(599))
 }
 
 func TestNopTripFunc(t *testing.T) {
@@ -148,10 +150,11 @@ func TestResponseLogValue(t *testing.T) {
 		req, err := http.NewRequest(http.MethodGet, "https://example.com/x", nil)
 		require.NoError(t, err)
 		resp := &http.Response{
-			Request: req,
-			Proto:   "HTTP/1.1",
-			Status:  "200 OK",
-			Header:  http.Header{},
+			Request:    req,
+			Proto:      "HTTP/1.1",
+			Status:     "200 OK",
+			StatusCode: http.StatusOK,
+			Header:     http.Header{},
 		}
 		resp.Header.Set("Content-Type", "text/plain") // single value
 		resp.Header.Add("X-Multi", "a")               // multi value
@@ -160,7 +163,7 @@ func TestResponseLogValue(t *testing.T) {
 		v := httpz.ResponseLogValue(resp)
 		s := v.String()
 		require.Contains(t, s, "GET")
-		require.Contains(t, s, "example.com/x")
+		require.Contains(t, s, "url=https://example.com")
 		require.Contains(t, s, "200 OK")
 		// Multi-value header logs all values (regression for the h.Get-only bug).
 		require.Contains(t, s, "[a b]")
@@ -182,15 +185,23 @@ func TestRequestLogValue(t *testing.T) {
 	})
 
 	t.Run("full", func(t *testing.T) {
-		req, err := http.NewRequest(http.MethodPost, "https://example.com/api", nil)
+		req, err := http.NewRequest(http.MethodPost, "https://example.com/api?sig=S3CRET", nil)
 		require.NoError(t, err)
+		req.Header.Set("Referer", "https://example.com/page?sig=S3CRET")
 		req.Header.Add("X-Multi", "a")
 		req.Header.Add("X-Multi", "b")
 		req.Header.Set("X-Single", "one")
 		v := httpz.RequestLogValue(req)
 		s := v.String()
 		require.Contains(t, s, "POST")
-		require.Contains(t, s, "/api")
+		require.Contains(t, s, "url=https://example.com")
+		require.NotContains(t, s, "S3CRET")
+
+		// A password holding "/" puts part of the userinfo in req.Host.
+		req, err = http.NewRequest(http.MethodGet, "https://S3CRET:1/x@example.com/data.csv", nil)
+		require.NoError(t, err)
+		require.Equal(t, "S3CRET:1", req.Host, "precondition")
+		require.NotContains(t, httpz.RequestLogValue(req).String(), "S3CRET")
 	})
 
 	t.Run("nil_url", func(t *testing.T) {
@@ -341,11 +352,18 @@ func TestOptRequestTimeout_lateSuccessReportedAsTimeout(t *testing.T) {
 	require.NoError(t, err)
 
 	// The round-tripper returns a "successful" response, but only after the
-	// header timeout has elapsed (so the timer fires first and cancels the
-	// context). A real transport would return a context error here; this stub
-	// returns success anyway to exercise the timer-won path deterministically.
-	rt := roundTripperFunc(func(_ *http.Request) (*http.Response, error) {
-		time.Sleep(timeout * 3)
+	// header timer has canceled its context. A real transport would return a
+	// context error here; this stub returns success anyway to exercise the
+	// timer-won path. Waiting on the context, rather than sleeping past the
+	// timeout, guarantees the timer callback has claimed the race before the
+	// stub returns. A sleep doesn't: if the process is descheduled until both
+	// are due, the stub can return first and the timer is stopped before it
+	// fires (#2118). The fallback keeps a broken timer from hanging the test.
+	rt := roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		select {
+		case <-r.Context().Done():
+		case <-time.After(time.Minute):
+		}
 		return &http.Response{
 			StatusCode: http.StatusOK,
 			Body:       io.NopCloser(strings.NewReader("too late")),
@@ -364,7 +382,9 @@ func TestOptRequestTimeout_lateSuccessReportedAsTimeout(t *testing.T) {
 // parent context is canceled around the same time the header timer fires, the
 // failure is surfaced with the parent's cause (not a fabricated header timeout)
 // and no misleading header-timeout warning is logged. This is the invariant the
-// old code's `case <-ctx.Done()` select arm enforced.
+// old code's `case <-ctx.Done()` select arm enforced. The result is the same
+// whether or not the timer has fired by the time RoundTrip returns; see
+// TestOptRequestTimeout_parentCancelHeaderTimerNotFired for the latter case.
 func TestOptRequestTimeout_parentCancelNotReportedAsTimeout(t *testing.T) {
 	t.Parallel()
 
@@ -398,6 +418,93 @@ func TestOptRequestTimeout_parentCancelNotReportedAsTimeout(t *testing.T) {
 		require.NotContains(t, r.Message, "not received within timeout",
 			"a parent cancellation must not be logged as a header timeout")
 	}
+}
+
+// TestOptRequestTimeout_parentCancelHeaderTimerNotFired covers the case where
+// the parent context is canceled but the header timer hasn't fired by the time
+// RoundTrip returns, as when the timer callback runs late on a loaded machine.
+// The timeout is long enough that the timer can't fire during the test, so the
+// outcome doesn't depend on timer scheduling. A RoundTripper that ignores its
+// context and returns a response must not turn the canceled request into a
+// success. See https://github.com/neilotoole/sq/issues/1828.
+func TestOptRequestTimeout_parentCancelHeaderTimerNotFired(t *testing.T) {
+	t.Parallel()
+
+	sentinel := errors.New("parent canceled")
+	parent, cancel := context.WithCancelCause(context.Background())
+	var records []slog.Record
+	ctx := lg.NewContext(parent, slog.New(recordHandler{&records}))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+	require.NoError(t, err)
+
+	cancel(sentinel)
+	body := &closeTracker{Reader: strings.NewReader("x")}
+	rt := roundTripperFunc(func(_ *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})
+
+	tf := httpz.OptRequestTimeout(time.Hour)
+	resp, err := tf(rt, req)
+	require.Error(t, err)
+	require.Nil(t, resp, "a response must not be returned once the parent is canceled")
+	require.ErrorIs(t, err, sentinel)
+	require.True(t, body.closed, "the discarded response body must be closed")
+	for _, r := range records {
+		require.NotContains(t, r.Message, "not received within timeout")
+	}
+}
+
+func TestOptRequestTimeout_parentCanceledBeforeChild(t *testing.T) {
+	t.Parallel()
+
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	defer close(release)
+	ctx := delayedCancelContext{Context: parent, release: release}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://example.com", nil)
+	require.NoError(t, err)
+
+	body := &closeTracker{Reader: strings.NewReader("x")}
+	rt := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		cancel()
+		require.ErrorIs(t, ctx.Err(), context.Canceled)
+		require.NoError(t, req.Context().Err(), "cancellation is still propagating to the child")
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	})
+
+	resp, err := httpz.OptRequestTimeout(time.Hour)(rt, req)
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotEmpty(t, errz.Stacks(err))
+	require.Nil(t, resp)
+	require.True(t, body.closed)
+}
+
+// delayedCancelContext lets the parent be canceled before its child is notified.
+type delayedCancelContext struct {
+	context.Context
+	release <-chan struct{}
+}
+
+// Value hides the underlying context so Go propagates cancellation via AfterFunc.
+func (c delayedCancelContext) Value(any) any { return nil }
+
+func (c delayedCancelContext) AfterFunc(f func()) func() bool {
+	return context.AfterFunc(c.Context, func() {
+		<-c.release
+		f()
+	})
+}
+
+// closeTracker is an io.ReadCloser that records whether Close was called.
+type closeTracker struct {
+	io.Reader
+	closed bool
+}
+
+func (c *closeTracker) Close() error {
+	c.closed = true
+	return nil
 }
 
 func TestOptResponseTimeout_logsOnCloseAfterTimeout(t *testing.T) {

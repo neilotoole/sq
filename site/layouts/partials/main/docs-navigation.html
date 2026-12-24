@@ -1,7 +1,27 @@
-{{ if or .Prev .Next -}}
+{{- /*
+  Links to the previous and next pages, in order of weight. Keep the weights in the same order
+  as the sidebar (sidebar/auto-collapsible-menu.html).
+
+  The chain is the section's regular pages, plus any section page that opts in with
+  docs_navigation: true in its _index.md, such as /docs/inspect. If a section page also sets
+  docs_navigation_own: true, as /docs/drivers does, its pages link only to each other.
+
+  A page that sets docs_navigation: false, such as /docs/install/other, isn't in the chain.
+*/ -}}
+{{ $pages := slice -}}
+{{ if and .IsPage .CurrentSection.Params.docs_navigation_own -}}
+	{{ $pages = .CurrentSection.RegularPages.ByWeight -}}
+{{ else -}}
+	{{ $sectionPages := where (where site.Pages "Kind" "section") "Section" .Section -}}
+	{{ $pages = where (where site.RegularPages "Section" .Section) "Params.docs_navigation" "ne" false -}}
+	{{ range where $sectionPages "Params.docs_navigation_own" true -}}
+		{{ $pages = $pages | complement .RegularPages -}}
+	{{ end -}}
+	{{ $pages = ($pages | union (where $sectionPages "Params.docs_navigation" true)).ByWeight -}}
+{{ end -}}
+{{ if or ($pages.Next .) ($pages.Prev .) -}}
 	<div class="docs-navigation d-flex justify-content-between">
 	<!-- https://www.feliciano.tech/blog/custom-sort-hugo-single-pages/ -->
-	{{ $pages := where site.RegularPages "Section" .Section -}}
 	{{ with $pages.Next . -}}
 		<a href="{{ .RelPermalink }}">
 			<div class="card my-1">

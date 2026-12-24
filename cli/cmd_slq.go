@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -13,7 +14,9 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -40,7 +43,10 @@ func newSLQCmd() *cobra.Command {
 	// --render-sql is registered here on slq (the active command); the
 	// same flag is mirrored on the root cmd so it shows up in
 	// `sq --help` (see cmd_root.go). Keep the two registrations in sync.
+	// The same goes for cassandra.OptAllowFullScan. sq sql doesn't take it:
+	// it runs the statement as given, with no full-scan check.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	cmd.Flags().StringArray(flag.Arg, nil, flag.ArgUsage)
 	// The --arg value is a free-form variable name (and then a literal value),
@@ -70,10 +76,18 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	ru := run.FromContext(ctx)
 	coll := ru.Config.Collection
 
+	// Refuse a read-only --insert destination before anything opens a
+	// source, including the --src.schema check in determineSources.
+	if err := checkInsertDestWritable(ru); err != nil {
+		return err
+	}
+
 	// Read-only intent is passed explicitly: the SLQ pipeline opens via
 	// QueryContext.AccessMode (see execSLQPrint / execSLQInsert), and the
-	// --src.schema validation pre-open is read-only (a pure read).
-	err := determineSources(ctx, ru, false, driver.ModeReadOnly)
+	// --src.schema validation pre-open is read-only (a pure read). Without
+	// --src, --src.schema applies to the source the query reads, so
+	// determineSources gets the query's args.
+	err := determineSources(ctx, ru, false, driver.ModeReadOnly, ru.Args)
 	if err != nil {
 		return err
 	}
@@ -100,7 +114,10 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if err = applyCollectionOptions(cmd, coll); err != nil {
+	// Option flags apply to the sources the query reads, but not to an
+	// --insert destination that the query doesn't read (gh1811).
+	destHandle, inputHandles := insertDestAndInputHandles(ru)
+	if err = applyQueryCollectionOptions(cmd, coll, destHandle, inputHandles); err != nil {
 		return err
 	}
 
@@ -142,6 +159,52 @@ func execSLQ(cmd *cobra.Command, args []string) error {
 	return execSLQInsert(ctx, ru, mArgs, destSrc, destTbl)
 }
 
+// insertDestAndInputHandles returns the handle of the --insert destination
+// of ru.Cmd, and the handles of the sources that the query in ru.Args reads
+// (see newQuerySources), with the @active alias resolved to the active
+// source's handle. If --insert isn't set, or its value or the query doesn't
+// parse, it returns an empty destHandle: the caller reports those errors
+// later.
+func insertDestAndInputHandles(ru *run.Run) (destHandle string, inputHandles []string) {
+	if !cmdFlagChanged(ru.Cmd, flag.Insert) {
+		return "", nil
+	}
+	insertTo, _ := ru.Cmd.Flags().GetString(flag.Insert)
+	h, _, err := source.ParseTableHandle(insertTo)
+	if err != nil || h == "" {
+		return "", nil
+	}
+
+	query, err := buildSLQ(ru.Args)
+	if err != nil {
+		return "", nil
+	}
+	qs, err := newQuerySources(query)
+	if err != nil {
+		return "", nil
+	}
+
+	// Resolve each handle through the collection, so that the @active alias
+	// matches the source it names. In qs.reads, "" is the active source.
+	coll := ru.Config.Collection
+	resolve := func(handle string) string {
+		if handle == "" {
+			return coll.ActiveHandle()
+		}
+		if src, err := coll.Get(handle); err == nil {
+			return src.Handle
+		}
+		return handle
+	}
+
+	for _, read := range qs.reads {
+		if read = resolve(read); read != "" {
+			inputHandles = append(inputHandles, read)
+		}
+	}
+	return resolve(h), inputHandles
+}
+
 // execSQLInsert executes the SLQ and inserts resulting records
 // into destTbl in destSrc.
 func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
@@ -156,8 +219,8 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 
 	// Check the query before running it, so that a syntax error or an
 	// unknown handle fails before the query opens any source. With
-	// --src.schema, determineSources has already opened the active source
-	// read-only, to check the schema.
+	// --src.schema, determineSources has already opened the source the flag
+	// applies to read-only, to check the schema.
 	if err = libsq.CheckSLQ(ctx, qc, slq); err != nil {
 		return err
 	}
@@ -184,13 +247,15 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	// Note: We don't need to worry about closing the grips because they are
 	// closed by ru.Grips.Close, which is invoked by ru.Close, and ru is
 	// closed further up the stack.
-	openDest, err := newInsertDestOpener(ctx, ru.Grips, destSrc)
+	destDrvr, openDest, err := newInsertDestOpener(ctx, ru.Grips, destSrc)
 	if err != nil {
 		return err
 	}
 
 	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
+		destSrc,
+		destDrvr,
 		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
@@ -201,12 +266,8 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	execErr := libsq.ExecSLQ(ctx, qc, slq, inserter)
 	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
-	if execErr != nil {
-		return errz.Wrapf(execErr, "insert %s.%s failed", destSrc.Handle, destTbl)
-	}
-
-	if waitErr != nil {
-		return errz.Wrapf(waitErr, "insert %s.%s failed", destSrc.Handle, destTbl)
+	if err = joinWriterErr(execErr, waitErr); err != nil {
+		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),
@@ -215,9 +276,42 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 	return ru.Writers.RecordInsert.RecordsInserted(ctx, destSrc, destTbl, affected, elapsed)
 }
 
-// newInsertDestOpener returns the func that an --insert writer calls to
-// open destSrc read-write (see libsq.NewLazyDBWriter). The grip lands in
-// the Grips cache under the RW key (handle + ModeReadWrite).
+// joinWriterErr returns the error of an --insert: srcErr, the error from
+// reading the source, followed by waitErr, the outcome that the writer's
+// Wait reports. Either arg may be nil. When srcErr is non-nil, two kinds of
+// writer error are omitted: one that srcErr already holds, as the read can
+// return an error that the writer reported; and a bare cancellation, which
+// is only the writer stopping because the failed read canceled its ctx.
+// Any other writer error, such as a rollback error, is kept.
+func joinWriterErr(srcErr, waitErr error) error {
+	if waitErr == nil {
+		return srcErr
+	}
+	if srcErr == nil {
+		return waitErr
+	}
+
+	errs := []error{srcErr}
+	for _, err := range errz.Errors(waitErr) {
+		if !errors.Is(srcErr, err) && !isBareCancel(err) {
+			errs = append(errs, err)
+		}
+	}
+	return errz.Combine(errs...)
+}
+
+// isBareCancel reports whether err is a context cancellation and nothing
+// more: errors.Is matches context.Canceled, and err adds no text to it. An
+// error that wraps the cancellation with more context, such as a failed
+// rollback, isn't bare.
+func isBareCancel(err error) bool {
+	return errors.Is(err, context.Canceled) && err.Error() == context.Canceled.Error()
+}
+
+// newInsertDestOpener returns destSrc's driver, and the func that an
+// --insert writer calls to open destSrc read-write (see
+// libsq.NewLazyDBWriter). The grip lands in the Grips cache under the RW key
+// (handle + ModeReadWrite).
 //
 // Opening an embedded SQL destination (SQLite, DuckDB: its driver is
 // IsEmbeddedSQL) whose file doesn't exist creates the database file, unless
@@ -231,25 +325,24 @@ func execSLQInsert(ctx context.Context, ru *run.Run, mArgs map[string]string,
 // before gh1599, so that a destination that can't be opened fails before a
 // query that writes to its source, such as "UPDATE ... RETURNING", has run.
 func newInsertDestOpener(ctx context.Context, grips *driver.Grips, destSrc *source.Source) (
-	func(ctx context.Context) (driver.Grip, error), error,
+	destDrvr driver.Driver, openDest func(ctx context.Context) (driver.Grip, error), err error,
 ) {
-	drvr, err := grips.DriverFor(destSrc.Type)
-	if err != nil {
-		return nil, err
+	if destDrvr, err = grips.DriverFor(destSrc.Type); err != nil {
+		return nil, nil, err
 	}
 
-	openDest := func(ctx context.Context) (driver.Grip, error) {
+	openDest = func(ctx context.Context) (driver.Grip, error) {
 		return grips.Open(ctx, destSrc, driver.ModeReadWrite)
 	}
-	if drvr.DriverMetadata().IsEmbeddedSQL {
-		return openDest, nil
+	if destDrvr.DriverMetadata().IsEmbeddedSQL {
+		return destDrvr, openDest, nil
 	}
 
 	destGrip, err := openDest(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return func(context.Context) (driver.Grip, error) { return destGrip, nil }, nil
+	return destDrvr, func(context.Context) (driver.Grip, error) { return destGrip, nil }, nil
 }
 
 // execSLQPrint executes the SLQ query, and prints output to writer.
@@ -308,6 +401,10 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 		return errz.Wrap(err, "render SQL")
 	}
 
+	reads := make([]output.SQLRead, len(res.Reads))
+	for i, read := range res.Reads {
+		reads[i] = output.SQLRead(read)
+	}
 	return ru.Writers.SQL.Render(output.SQLPayload{
 		SLQ:     slq,
 		SQL:     res.SQL,
@@ -316,7 +413,8 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 			Target: res.Target,
 			Inputs: res.Inputs,
 		},
-		Args: mArgs,
+		Reads: reads,
+		Args:  mArgs,
 	})
 }
 
@@ -385,14 +483,8 @@ func addTextFormatFlags(cmd *cobra.Command) {
 func addQueryCmdFlags(cmd *cobra.Command) {
 	addOptionFlag(cmd.Flags(), OptFormat)
 	addOptionFlag(cmd.Flags(), OptFormatDecimal)
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormat.Flag().Name,
-		completeStrings(stringz.Strings(format.All())...),
-	))
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptFormatDecimal.Flag().Name,
-		completeStrings("string", "number"),
-	))
+	setFlagSupportedValues(cmd, OptFormat.Flag().Name, stringz.Strings(format.All())...)
+	setFlagSupportedValues(cmd, OptFormatDecimal.Flag().Name, "string", "number")
 	addResultFormatFlags(cmd)
 	cmd.MarkFlagsMutuallyExclusive(append(
 		[]string{OptFormat.Flag().Name},
@@ -415,17 +507,19 @@ func addQueryCmdFlags(cmd *cobra.Command) {
 
 	cmd.Flags().String(flag.ActiveSchema, "", flag.ActiveSchemaUsage)
 	panicOn(cmd.RegisterFlagCompletionFunc(flag.ActiveSchema,
-		activeSchemaCompleter{getActiveSourceViaFlag}.complete))
+		activeSchemaCompleter{getSchemaTargetViaQuery}.complete))
 
 	// The driver flag can be used if data is piped to sq over stdin
 	cmd.Flags().String(flag.IngestDriver, "", flag.IngestDriverUsage)
-	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeDriverType))
+	panicOn(cmd.RegisterFlagCompletionFunc(flag.IngestDriver, completeIngestDriverType))
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestHeader)
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	addOptionFlag(cmd.Flags(), csv.OptDelim)
 	panicOn(cmd.RegisterFlagCompletionFunc(csv.OptDelim.Key(), completeStrings(csv.NamedDelims()...)))
 	addOptionFlag(cmd.Flags(), csv.OptEmptyAsNull)
+	addOptionFlag(cmd.Flags(), csv.OptTextColumns)
+	addOptionFlag(cmd.Flags(), databricks.OptAnsiMode)
 }
 
 // addResultFormatFlags adds the individual flags that control result
@@ -452,6 +546,9 @@ func addResultFormatFlags(cmd *cobra.Command) {
 	// available. It currently only affects sq inspect's HTML output (the
 	// Mermaid ERD); for query --html (a plain data table) it's a no-op.
 	addOptionFlag(cmd.Flags(), OptHTMLEmbedAssets)
+	// The NULL text options only apply to record output.
+	addOptionFlag(cmd.Flags(), OptHTMLNull)
+	addOptionFlag(cmd.Flags(), OptMarkdownNull)
 }
 
 // extractFlagArgsValues returns a map {key:value} of predefined variables
@@ -497,56 +594,87 @@ func extractFlagArgsValues(cmd *cobra.Command) (map[string]string, error) {
 	return mArgs, nil
 }
 
-// preprocessFlagArgVars is a hack to support the predefined
-// variables "--arg" mechanism. We implement the mechanism in alignment
-// with how jq does it: "--arg name value".
-// See: https://jqlang.github.io/jq/manual/v1.6/
-//
-// For example:
-//
-//	sq --arg first TOM --arg last MIRANDA '.actor | .first_name == $first && .last_name == $last'
-//
-// However, cobra (or rather, pflag) doesn't support this type of flag input.
-// So, we have a hack. In the example above, the two elements "first" and "TOM"
-// are concatenated into a single flag value "first:TOM". Thus, the returned
-// slice will be shorter.
-//
-// This function needs to be called before cobra/pflag starts processing
-// the program args.
-//
-// Any code making use of flagArg will need to deconstruct the flag value.
-// Specifically, that means extractFlagArgsValues.
-func preprocessFlagArgVars(args []string) ([]string, error) {
+// preprocessFlagArgVars rewrites "--arg name value" as "--arg name:value"
+// before cobra parses the query flags. cmd is the root command for an
+// implicit query, or slq when the user named it explicitly. Completion
+// keeps the flag with an empty value so Cobra diagnostics cannot expose
+// the binding. The word being completed cannot finish a binding.
+func preprocessFlagArgVars(cmd *cobra.Command, args []string, completing bool) ([]string, error) {
 	const flg = "--" + flag.Arg
-
-	if len(args) == 0 {
+	const emptyBinding = flg + "="
+	if !slices.ContainsFunc(args, func(arg string) bool {
+		return arg == flg || completing && strings.HasPrefix(arg, emptyBinding)
+	}) {
 		return args, nil
 	}
 
-	if !slices.Contains(args, flg) {
-		return args, nil
+	var word string
+	if completing {
+		args, word = args[:len(args)-1], args[len(args)-1]
 	}
+	var firstErr error
+	rez := make([]string, 0, len(args)+1)
+	for i := 0; i < len(args); {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			rez = append(rez, args[i:]...)
+			if completing {
+				rez = append(rez, word)
+			}
+			return rez, firstErr
+		case completing && strings.HasPrefix(arg, emptyBinding):
+			rez = append(rez, emptyBinding)
+			i++
+		case arg == flg:
+			n := leadingFlagArgCount(cmd.Flags(), args[i:])
+			if completing {
+				rez = append(rez, emptyBinding)
+				if i+n > len(args) {
+					// Complete the free-form binding, even when the
+					// unfinished word looks like a flag or source.
+					return rez, firstErr
+				}
+				i += n
+				continue
+			}
 
-	rez := make([]string, 0, len(args))
+			// A joined name:value already fits in one flag value.
+			if n == 2 {
+				rez = append(rez, args[i:i+2]...)
+				i += 2
+				continue
+			}
 
-	var i int
-	for i = 0; i < len(args); {
-		if args[i] == flg {
 			val, err := extractFlagArgsSingleArg(args[i:])
 			if err != nil {
-				return nil, err
+				// Skip the invalid binding, including its value, but keep
+				// scanning for bootstrap flags such as --config.
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				rez = append(rez, flg, val)
 			}
-			rez = append(rez, flg)
-			rez = append(rez, val)
 			i += 3
-			continue
+		default:
+			// Another flag's value can itself be "--arg" or "--".
+			n := 1
+			if i+1 < len(args) && flagArgCount(cmd.Flags(), arg) == 2 {
+				n++
+			}
+			rez = append(rez, args[i:i+n]...)
+			i += n
 		}
-
-		rez = append(rez, args[i])
-		i++
 	}
 
-	return rez, nil
+	if completing {
+		if strings.HasPrefix(word, emptyBinding) {
+			word = emptyBinding
+		}
+		rez = append(rez, word)
+	}
+	return rez, firstErr
 }
 
 // args will look like ["--arg", "key", "value", "--other-flag"].

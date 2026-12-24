@@ -1,10 +1,10 @@
 name: Main Pipeline
 on:
+  # No paths-ignore on pull_request: ci-ok, the required status check, must
+  # report on every PR. Instead, the changes job skips lint and the Go test
+  # jobs on a PR that touches only Markdown, sq.json or site/, apart from
+  # files that tests or lint read.
   pull_request:
-    paths-ignore:
-      - "**.md"
-      - "sq.json" # Updated by scoop; no need to run a new build.
-      - "site/**"
   push:
     # No paths-ignore on push: master merges and release tags must always run
     # (paths filtering on tag pushes is unreliable and could skip a release).
@@ -28,16 +28,36 @@ concurrency:
         && !startsWith(github.ref, 'refs/tags/v') }}
 
 env:
+  # Keep in sync with GORELEASER_VERSION in docker-smoke.yml; lint checks it.
   GORELEASER_VERSION: 2.20.3
-  GOLANGCI_LINT_VERSION: v2.15.0
+  GOLANGCI_LINT_VERSION: v2.16.0
   TPARSE_VERSION: v0.18.0
-  BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_introspect sqlite_json sqlite_math_functions"
+  BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
+
+permissions:
+  contents: read
 
 jobs:
   test-nix:
+    # macOS runs as two shards, because unsplit it was the job an ordinary PR
+    # waited on longest (about 6 minutes). Linux stays unsplit: at 3.5 to 5
+    # minutes it is close to a macOS shard. See scripts/go-test-shard.sh for
+    # how packages are split.
+    #
+    # No custom job name: test-nix skips on a docs-only PR, and a skipped
+    # matrix job isn't expanded, so a name built from matrix values would show
+    # up unrendered. GitHub's default names list the matrix values, such as
+    # "test-nix (macos-15, 1, 2)".
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     strategy:
+      # Let the other shards finish, so one failure doesn't hide another.
+      fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        include:
+          - { os: ubuntu-24.04, shard: 1, shards: 1 }
+          - { os: macos-15, shard: 1, shards: 2 }
+          - { os: macos-15, shard: 2, shards: 2 }
 
     runs-on: ${{ matrix.os }}
 
@@ -57,14 +77,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          # The Linux job and the first macOS shard save the cache.
+          save: ${{ github.ref == 'refs/heads/master' && matrix.shard == 1 }}
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -77,7 +98,7 @@ jobs:
         run: echo "engine=$(go list -m -f '{{.Version}}' github.com/duckdb/duckdb-go/v2)" >> "$GITHUB_OUTPUT"
 
       - name: Cache DuckDB extensions
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.duckdb/extensions
           key: duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-${{ hashFiles('drivers/duckdb/**/*_test.go') }}
@@ -89,6 +110,9 @@ jobs:
 
       - name: "Go tests"
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
         run: |
           # pipefail so a `go test` failure isn't masked by the `| tee` below.
           set -eo pipefail
@@ -100,8 +124,20 @@ jobs:
             test_args=(-short)
           fi
 
+          go list -tags '${{ env.BUILD_TAGS }}' ./... > "$RUNNER_TEMP/packages.txt"
+          bash scripts/go-test-shard.sh "$SHARD" "$SHARDS" < "$RUNNER_TEMP/packages.txt" > "$RUNNER_TEMP/shard.txt"
+          # A read loop, not mapfile: the macOS runner's bash may be 3.2.
+          pkgs=()
+          while IFS= read -r pkg; do pkgs+=("$pkg"); done < "$RUNNER_TEMP/shard.txt"
+          # With no package arguments, go test would test only the root package.
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "::error::Shard $SHARD of $SHARDS has no packages"
+            exit 1
+          fi
+          echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(grep -c '' "$RUNNER_TEMP/packages.txt") packages"
+
           go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json \
-            "${test_args[@]}" ./... | tee gotest.out.json
+            "${test_args[@]}" "${pkgs[@]}" | tee gotest.out.json
 
       - name: "Test output"
         if: always()
@@ -113,12 +149,39 @@ jobs:
 
       # The release binaries' minimum macOS version is pinned in
       # .goreleaser-darwin.yml and must equal Go's own minimum. The release
-      # job checks the built binaries; this checks the pins on every PR, so a
-      # Go upgrade that raises Go's minimum fails here, not at release (#1435).
+      # job checks the built binaries; this checks the pins on every PR that
+      # runs test-nix, so a Go upgrade that raises Go's minimum fails here, not
+      # at release (#1435).
       # Last, and run even if the tests fail, so neither result hides the other.
       - name: Check minimum macOS version pin
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && runner.os == 'macOS' && matrix.shard == 1 }}
         run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
+
+  release-scripts:
+    # The publish job runs these scripts from .goreleaser.yml, after every
+    # test has passed. Run them here too, so that a broken script fails a PR
+    # and not a release: v0.58.0 failed to publish this way.
+    #
+    # A separate job, because Linux test-nix is one of the jobs a PR waits on
+    # longest, and these scripts added about 35s to it.
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+
+      - name: Check release hook scripts
+        shell: bash
+        run: |
+          ./.generate-completions.sh
+          ./.manpages.sh
+          for f in completions/sq.{bash,zsh,fish,powershell} manpages/sq.1.gz; do
+            [ -s "$f" ] || { echo "::error::$f is missing or empty"; exit 1; }
+          done
 
   test-race:
     # The Go suite under the race detector (#1512). Data races (#1510, #1514)
@@ -136,14 +199,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       # Same DuckDB extension cache as test-nix; see there.
       - name: Resolve DuckDB engine version
@@ -152,7 +213,7 @@ jobs:
         run: echo "engine=$(go list -m -f '{{.Version}}' github.com/duckdb/duckdb-go/v2)" >> "$GITHUB_OUTPUT"
 
       - name: Cache DuckDB extensions
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.duckdb/extensions
           key: duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-${{ hashFiles('drivers/duckdb/**/*_test.go') }}
@@ -192,21 +253,22 @@ jobs:
 
   test-windows-smoke:
     # Fast Windows check for the dev loop: compile everything (catches
-    # CGO/SQLite breakage) and run only the focused smoke suite. Runs on every
-    # PR and on master merges. The full suite runs nightly, on release tags, and
+    # CGO/SQLite breakage) and run only the focused smoke suite. Runs on PRs
+    # (unless the changes job finds only Markdown, sq.json or site/ changes)
+    # and on master merges. The full suite runs nightly, on release tags, and
     # on a PR that touches paths listed in the changes job.
+    needs: [changes]
     if: >-
-      github.event_name == 'pull_request'
-      || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+      needs.changes.outputs.code == 'true'
+      && (github.event_name == 'pull_request'
+        || (github.event_name == 'push' && github.ref == 'refs/heads/master'))
     runs-on: windows-2022
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: Build
         run: go build -tags '${{ env.BUILD_TAGS }}' -v ./...
@@ -215,22 +277,31 @@ jobs:
         run: go test -tags '${{ env.BUILD_TAGS }}' -timeout 10m -v ./test/smoke/...
 
   changes:
-    # Decides whether a PR runs test-windows-full. It does when the PR touches
-    # code where Windows-only bugs have slipped past the smoke suite, such as
-    # file type detection relying on the Windows registry (#1434), or shell
-    # completion of file paths, which depends on the path separator (#372).
-    # The job runs on every event, not only PRs: test-windows-full needs it,
-    # and a skipped job in the needs chain would also skip publish and
-    # docker-publish, which need test-windows-full.
+    # Decides which jobs a PR runs. code is false when the PR touches only
+    # Markdown, sq.json (the Scoop manifest, which the release updates) or
+    # site/, and then lint, test-nix and test-windows-smoke skip.
+    # Files that tests or lint read count as code; see the step below.
+    #
+    # windows_full decides whether a PR runs test-windows-full. It does when
+    # the PR touches code where Windows-only bugs have slipped past the smoke
+    # suite, such as file type detection relying on the Windows registry
+    # (#1434), or shell completion of file paths, which depends on the path
+    # separator (#372).
+    #
+    # The job runs on every event, not only PRs, and sets code=true off a PR:
+    # the build, test and lint jobs need it, and a skipped job in the needs
+    # chain would also skip publish and docker-publish.
     runs-on: ubuntu-24.04
     outputs:
+      code: ${{ steps.diff.outputs.code }}
       windows_full: ${{ steps.diff.outputs.windows_full }}
+      jsonschema_lint: ${{ steps.diff.outputs.jsonschema_lint }}
     steps:
       # A PR checks out its merge commit, whose first parent is the base
       # branch tip. Diffing against that parent yields only the PR's changes.
       - name: Checkout
         if: github.event_name == 'pull_request'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
 
@@ -240,13 +311,42 @@ jobs:
         run: |
           set -eo pipefail
           if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "windows_full=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "code=true"
+              echo "windows_full=false"
+              echo "jsonschema_lint=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          changed="$(git diff --name-only HEAD^1 HEAD)"
+          # --no-renames lists both sides of a rename, so moving code into
+          # site/ or to a .md name still counts as a code change.
+          # core.quotePath=false keeps non-ASCII paths unquoted for the
+          # matching below.
+          changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
           printf '%s\n' "$changed"
-          if grep -qE '^(drivers/|libsq/files/|cli/complete|\.github/workflows/main\.yml$)' <<< "$changed"; then
+          # Everything except Markdown, sq.json and site/, but keeping files
+          # that tests or lint read: anything under a testdata/ directory
+          # (fixtures, including the published copies in site/static/testdata/,
+          # and golden Markdown such as the release notes), and the site's
+          # shell scripts, some of which lint checks with ShellCheck (matching
+          # them all saves tracking which).
+          # windows_full is computed from this too, so a README.md under
+          # drivers/ doesn't run the full Windows suite.
+          code_changed="$(awk '/^jsonschema\// || /(^|\/)testdata\// || /^site\/.*\.(sh|bash)$/ || !/(\.md$|^sq\.json$|^site\/)/' <<< "$changed")"
+          if [ -z "$changed" ] || [ -n "$code_changed" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          # Freshness runs for every code PR. Set up Bun for the external
+          # schema linters only when their inputs or configuration change.
+          if grep -qE '^(jsonschema/.*\.schema\.json$|tools/vacuum/|scripts/lint-jsonschema\.sh$|package\.json$|bun\.lock$|Makefile$|\.github/workflows/main\.yml$)' <<< "$code_changed"; then
+            echo "jsonschema_lint=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "jsonschema_lint=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qE '^(drivers/|libsq/files/|libsq/core/ioz/lockfile/|cli/complete|\.github/workflows/main\.yml$|\.github/actions/|scripts/go-test-shard\.sh$)' <<< "$code_changed"; then
             echo "windows_full=true" >> "$GITHUB_OUTPUT"
           else
             echo "windows_full=false" >> "$GITHUB_OUTPUT"
@@ -266,6 +366,19 @@ jobs:
     # Every run is the full suite, PRs included. Unlike test-nix, a PR doesn't
     # pass -short: on Windows it cut the test step only from 6.0m to 5.7m
     # (measured on #1436).
+    #
+    # Three shards, because the full Windows suite is the slowest job: 9 to
+    # 12.5 minutes unsplit, about 5 to 7 split. See scripts/go-test-shard.sh
+    # for how packages are split. publish and docker-publish wait for every
+    # shard.
+    #
+    # No custom job name: a skipped matrix job isn't expanded, so a name built
+    # from matrix values would show up unrendered on every PR that skips it.
+    strategy:
+      # Let the other shards finish, so one failure doesn't hide another.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       # Copied from https://github.com/mattn/go-sqlite3/blob/master/.github/workflows/go.yaml#L73
       #    - uses: msys2/setup-msys2@v2
@@ -275,14 +388,16 @@ jobs:
       #        msystem: MINGW64
       #        path-type: inherit
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: ./.github/actions/setup-go
         with:
-          go-version-file: go.mod
+          # The nightly run's first shard saves the Windows cache. The smoke job
+          # runs on every merge, but doesn't build the test packages.
+          save: ${{ github.ref == 'refs/heads/master' && matrix.shard == 1 }}
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -295,7 +410,7 @@ jobs:
         run: echo "engine=$(go list -m -f '{{.Version}}' github.com/duckdb/duckdb-go/v2)" >> "$GITHUB_OUTPUT"
 
       - name: Cache DuckDB extensions
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.duckdb/extensions
           key: duckdb-ext-${{ runner.os }}-${{ steps.duckdb.outputs.engine }}-${{ hashFiles('drivers/duckdb/**/*_test.go') }}
@@ -311,14 +426,26 @@ jobs:
       #        go test -tags '${{ env.BUILD_TAGS }}' -v ./...
       ##      shell: msys2 {0}
 
-      - name: "Go tests"
+      - name: "Go tests (shard ${{ matrix.shard }} of ${{ strategy.job-total }})"
         shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
         run: |
-          # set -e
+          set -euo pipefail
+          go list -tags '${{ env.BUILD_TAGS }}' ./... > "$RUNNER_TEMP/packages.txt"
+          bash scripts/go-test-shard.sh "$SHARD" "$SHARDS" < "$RUNNER_TEMP/packages.txt" > "$RUNNER_TEMP/shard.txt"
+          mapfile -t pkgs < "$RUNNER_TEMP/shard.txt"
+          # With no package arguments, go test would test only the root package.
+          if [ "${#pkgs[@]}" -eq 0 ]; then
+            echo "::error::Shard $SHARD of $SHARDS has no packages"
+            exit 1
+          fi
+          echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(wc -l < "$RUNNER_TEMP/packages.txt") packages"
 
           # We send the Go test output to a file, so that "tparse" can
           # render pretty output below.
-          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json ./... > gotest.out.json
+          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json "${pkgs[@]}" > gotest.out.json
 
       - name: "Test output"
         if: always()
@@ -328,11 +455,77 @@ jobs:
           go install github.com/mfridman/tparse@${{ env.TPARSE_VERSION }}
           tparse -all -sort=elapsed -file gotest.out.json
 
+  # A separate, advisory PR report. The lint job still verifies freshness.
+  jsonschema-diff:
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Build the proposed types without unrelated changes from the base branch.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # Not .github/actions/setup-go: this job checks out the PR head, which
+      # may predate it. Read the same cache; see that action.
+      - name: Locate the Go cache
+        id: go
+        shell: bash
+        run: |
+          {
+            echo "modcache=$(go env GOMODCACHE)"
+            echo "gocache=$(go env GOCACHE)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Go cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go.outputs.modcache }}
+            ${{ steps.go.outputs.gocache }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'tools/jsonschemer/go.mod', 'tools/jsonschemer/go.sum') }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Compare generated JSON Schemas with the merge base
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          base="$(git merge-base "$BASE_SHA" "$HEAD_SHA")"
+          collection="$(git ls-tree "$base" -- jsonschema)"
+          if [[ -z "$collection" ]]; then
+            echo "No JSON Schema collection at merge base ${base:0:12}." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          make jsonschemer
+          # The workflow can be newer than the tool on the PR branch.
+          help="$(dist/jsonschemer help diff 2>&1)"
+          if [[ "$help" != *--generated* ]]; then
+            echo "Update this branch from the base branch to enable JSON Schema comparison." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          dist/jsonschemer diff "git:$base" --generated --markdown | tee -a "$GITHUB_STEP_SUMMARY"
+
   lint:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Full history so the import-format check can diff a PR against its
           # base commit (github.event.pull_request.base.sha).
@@ -349,30 +542,72 @@ jobs:
           scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
           cat "$RUNNER_TEMP/release-notes.md" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: ShellCheck
+        run: make lint-shell
+
       - name: Lint GH workflow files
+        env:
+          # Dependabot doesn't track these. When bumping the version, take the
+          # linux_amd64 checksum from the release's
+          # actionlint_<version>_checksums.txt.
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
         run: |
           # From https://github.com/rhysd/actionlint
-          bash <(curl https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash)
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
           # actionlint doesn't know concurrency.queue yet; see
           # https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency
-          ./actionlint -color -ignore 'unexpected key "queue" for "concurrency" section'
+          shellcheck_bin="$(.devcontainer/shellcheck.sh --print-path)"
+          "$RUNNER_TEMP/actionlint" -shellcheck "$shellcheck_bin" -color -ignore 'unexpected key "queue" for "concurrency" section'
 
-      - name: shellcheck
+      - name: Test shell scripts
         run: |
-          shellcheck ./install.sh scripts/test-install-sh.sh sakila-start-local.sh sakila-stop-local.sh scripts/fmt-go-imports.sh scripts/check-darwin-minos.sh scripts/compat/features.sh scripts/compat/build-bundle.sh scripts/compat/run-gotests.sh scripts/build-db-matrix.sh scripts/dedup-db-matrix.sh scripts/build-db-matrix_test.sh scripts/dedup-db-matrix_test.sh scripts/release-notes.sh scripts/release-notes_test.sh scripts/docker-publish.sh scripts/docker-publish_test.sh scripts/repology-check.sh scripts/repology-check_test.sh
           # Hermetic unit tests for the shared DB-matrix scripts (no network;
           # dedup stubs docker on PATH), the release notes generator, the docker-publish
-          # script and the Repology check (stubs gh).
+          # script, the Repology check (stubs gh), the CPE check and the Databricks leaf assertion.
           bash scripts/build-db-matrix_test.sh
           bash scripts/dedup-db-matrix_test.sh
           bash scripts/release-notes_test.sh
+          bash scripts/release-checks_test.sh
           bash scripts/docker-publish_test.sh
+          bash scripts/docker-sbom_test.sh
           bash scripts/repology-check_test.sh
+          bash scripts/cpe-check_test.sh
+          bash scripts/assert-go-test-leaves_test.sh
+          bash scripts/go-test-shard_test.sh
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: ./.github/actions/setup-go
+
+      - name: Check JSON Schema freshness and test release tooling
+        run: make jsonschema-check jsonschemer-test
+
+      - name: Set up Bun for JSON Schema linting
+        if: needs.changes.outputs.jsonschema_lint == 'true'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          go-version-file: go.mod
+          # Keep in sync with format.yml.
+          bun-version: 1.4.5
+
+      - name: Lint JSON Schemas with Vacuum and Sourcemeta
+        if: needs.changes.outputs.jsonschema_lint == 'true'
+        run: make jsonschema-lint
+
+      - name: Check Docker DuckDB version pin
+        run: bash scripts/check-duckdb-pin.sh
+
+      # A bump here alone doesn't trigger Docker Smoke, which would keep
+      # checking the Docker config with the old version.
+      - name: Check GoReleaser version sync
+        run: |
+          smoke="$(yq -e '.env.GORELEASER_VERSION' .github/workflows/docker-smoke.yml)"
+          if [ "$smoke" != "$GORELEASER_VERSION" ]; then
+            echo "GORELEASER_VERSION is $GORELEASER_VERSION in main.yml but $smoke in docker-smoke.yml" >&2
+            exit 1
+          fi
 
       - name: Check Go import formatting
         shell: bash
@@ -396,9 +631,42 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
-          skip-cache: true
           install-mode: "binary"
           version: ${{ env.GOLANGCI_LINT_VERSION }}
+
+      # After the step above, which puts its golangci-lint binary on the PATH.
+      # Without GOLANGCI_LINT, the script would build it from source.
+      - name: Lint the jsonschemer module
+        env:
+          GOLANGCI_LINT: golangci-lint
+        run: make jsonschemer-lint
+
+  ci-ok:
+    # The required status check for master's branch protection. Requiring
+    # this one job, not each job it needs, means a PR that skips them (a
+    # Markdown or site-only PR, or test-windows-full on most PRs) still gets a
+    # result, and jobs can be added or renamed without changing the settings.
+    # A skipped job counts as passing; a failed or cancelled one fails ci-ok.
+    #
+    # !cancelled(), not always(): when a run is cancelled, such as by a newer
+    # push to the PR, GitHub marks ci-ok cancelled, or it reports nothing if
+    # the run was still queued. Either way the required check isn't met. With
+    # always(), ci-ok would run and fail, leaving a failed ci-ok on the old
+    # commit for automations that react to CI failures to pick up.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    needs: [changes, lint, release-scripts, test-nix, test-windows-smoke, test-windows-full]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -eo pipefail
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
+          if jq -e 'any(.[]; .result == "failure" or .result == "cancelled")' <<< "$RESULTS" >/dev/null; then
+            echo "A job that ci-ok needs failed or was cancelled." >&2
+            exit 1
+          fi
 
   binaries-darwin:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -406,14 +674,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: GoReleaser (build darwin binaries)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
@@ -422,6 +688,7 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-darwin.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
@@ -437,7 +704,7 @@ jobs:
           scripts/check-darwin-minos.sh "${bins[@]}"
 
       - name: Upload assets (darwin)
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-darwin
           path: dist-darwin
@@ -448,14 +715,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: GoReleaser (build linux-amd64 binaries)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
@@ -464,11 +729,12 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-linux-amd64.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
       - name: Upload assets (linux-amd64)
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-linux-amd64
           path: dist-linux
@@ -479,14 +745,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: Install toolchain dependencies
         run: |
@@ -500,11 +764,12 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-linux-arm64.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
       - name: Upload assets (linux-arm64)
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-linux-arm64
           path: dist-linux
@@ -515,14 +780,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
 
       - name: GoReleaser (build windows binaries)
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
@@ -531,14 +794,38 @@ jobs:
           version: ${{ env.GORELEASER_VERSION }}
           args: build --skip=validate --clean -f .goreleaser-windows.yml
         env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
 
       - name: Upload assets (windows)
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist-windows
           path: dist-windows
+
+  release-verify:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+
+      - name: Verify schema release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          bash scripts/release-verify.sh "$VERSION" --markdown | tee -a "$GITHUB_STEP_SUMMARY"
 
   db-release:
     # Every engine at every supported version, gating publish and
@@ -546,19 +833,30 @@ jobs:
     # 12 minutes of wall clock to a release, more when the legs queue behind
     # the other release jobs (the account runs at most 20 jobs at once).
     # fail-fast is off inside db-integration.yml, so one flaky leg can be
-    # rerun alone. Waits for lint so a tag with a lint or workflow error does
-    # not spin up nineteen legs first.
+    # rerun alone. Wait for lint and schema verification before starting the matrix.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [lint]
+    needs: [lint, release-verify]
     uses: ./.github/workflows/db-integration.yml
     with:
       selection: '{"*":["all"]}'
+
+  db-release-databricks:
+    # Databricks gates the release too, beside db-release (gh #698). It is
+    # hosted, so not part of the sakiladb matrix. Waits for lint and schema verification like
+    # db-release.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, release-verify]
+    uses: ./.github/workflows/db-databricks.yml
+    secrets:
+      SQ_TEST_SRC__SAKILA_DBX: ${{ secrets.SQ_TEST_SRC__SAKILA_DBX }}
 
   publish:
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - lint
+      - release-verify
+      - release-scripts
       - test-nix
       - test-windows-full
       - binaries-darwin
@@ -566,37 +864,42 @@ jobs:
       - binaries-linux-arm64
       - binaries-windows
       - db-release
+      - db-release-databricks
+    permissions:
+      contents: read
+      id-token: write # cosign keyless signing of checksums.txt (.goreleaser.yml signs:).
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
+        uses: ./.github/actions/setup-go
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Download darwin artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-darwin
           path: dist-darwin
 
       - name: Download linux-amd64 artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-linux-amd64
           path: dist-linux
 
       - name: Download linux-arm64 artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-linux-arm64
           path: dist-linux
 
       - name: Download windows artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-windows
           path: dist-windows
@@ -608,23 +911,101 @@ jobs:
         shell: bash
         run: scripts/release-notes.sh "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
 
-      - name: GoReleaser (publish)
+      - name: Rebuild and verify the schema archive
+        working-directory: tools/jsonschemer
+        run: go run -tags "$BUILD_TAGS" . release archive
+
+      - name: Install GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7
         with:
           distribution: goreleaser-pro
           version: ${{ env.GORELEASER_VERSION }}
-          args: release -f .goreleaser.yml --release-notes ${{ runner.temp }}/release-notes.md
+          install-only: true
+
+      - name: Recheck schema release history
         env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/release-verify.sh "$VERSION"
+
+      - name: GoReleaser (publish)
+        env:
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GH_PAT }}
           GORELEASER_KEY: ${{ secrets.GORELEASER_KEY }}
           FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
           AUR_PRIVATE_KEY: ${{ secrets.AUR_PRIVATE_KEY }}
+        run: |
+          bash scripts/check-release-tag.sh "$GORELEASER_CURRENT_TAG" &&
+            exec goreleaser release -f .goreleaser.yml --release-notes "$RUNNER_TEMP/release-notes.md"
+
+  # Checking an uploaded file can be retried independently of publishing it.
+  verify-schema-asset:
+    runs-on: ubuntu-24.04
+    needs: [publish]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Verify the published schema archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: bash scripts/verify-schema-asset.sh "$VERSION"
+
+  # SLSA build provenance for every file listed in the release's checksums.txt,
+  # stored in GitHub's attestation store (gh attestation verify). It's a
+  # separate job so that a failure can be rerun without touching the published
+  # release, and can't skip test-install.
+  release-provenance:
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - publish
+    permissions:
+      contents: read
+      id-token: write # Sigstore signing of the attestation.
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Download checksums.txt and its signature
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern checksums.txt --pattern checksums.txt.sigstore.json
+
+      # Attest only a checksums.txt that publish signed for this tag.
+      - name: Verify the checksums.txt signature
+        run: |
+          cosign verify-blob release/checksums.txt \
+            --bundle release/checksums.txt.sigstore.json \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/main.yml@$GITHUB_REF"
+
+      - name: Attest provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release/checksums.txt
+
+      # Check one archive end to end, as a user would.
+      - name: Verify provenance of the linux-amd64 archive
+        run: |
+          archive="sq-${GITHUB_REF_NAME#v}-linux-amd64.tar.gz"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern "$archive"
+          (cd release && sha256sum --check --ignore-missing checksums.txt)
+          gh attestation verify "release/$archive" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/main.yml" \
+            --source-ref "$GITHUB_REF"
 
   docker-publish:
-    # Build the Docker image, push it to ghcr.io, then sign, attest, verify,
-    # and promote latest there. Docker Hub is handled by docker-publish-hub,
-    # which copies this exact image after this job succeeds; this job never
-    # touches Docker Hub and holds no Docker Hub credentials (#1457).
+    # Build each variant on ghcr.io. docker-publish-hub mirrors verified
+    # indexes and uses the same platform SBOMs.
     #
     # Runs as a sibling of `publish` (gated by the same lint/test jobs, plus
     # the linux binary builds it consumes), not behind test-install, so the
@@ -634,55 +1015,52 @@ jobs:
     # + packages/docker/alpine.Dockerfile), so the image always matches this
     # exact release.
     #
-    # Every registry read and write goes through scripts/docker-publish.sh,
-    # which fails closed: a lookup that can't confirm a tag is missing never
-    # leads to a write, and a version tag is never overwritten. A rerun
-    # resumes: if the tag already exists, the script checks that it is this
-    # release's image (labels and provenance) and reuses it rather than
-    # building again. latest moves only after the image has verified, and
-    # only for the highest release tag. test-install-docker-ghcr smoke-tests
-    # the image afterward.
+    # The publishing script reuses a matching immutable version tag on
+    # retry. latest and full move only after verification and only for the
+    # highest release tag.
     #
-    # The concurrency group is global, not per ref, so overlapping releases
-    # write to ghcr.io one at a time and the latest guard sees a settled
-    # registry.
+    # Serialize updates to each variant's floating tag across releases.
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
-    needs:
+    needs: &docker_release_needs
       - lint
+      - release-verify
+      - release-scripts
       - test-nix
       - test-windows-full
       - binaries-linux-amd64
       - binaries-linux-arm64
       - db-release
+      - db-release-databricks
+    env:
+      DOCKER_VARIANT: slim
+      IMAGE_TAG: ${{ github.ref_name }}
     concurrency:
       group: docker-publish-ghcr
       cancel-in-progress: false
       queue: max
-    permissions:
+    permissions: &docker_ghcr_permissions
       contents: read
       packages: write
       id-token: write # cosign keyless signing via sigstore/fulcio.
       attestations: write # SLSA provenance + SBOM attestations.
-    outputs:
-      # The image index digest, which docker-publish-hub copies to Docker Hub.
-      digest: ${{ steps.publish.outputs.digest }}
-      # The SBOM, by artifact ID, so docker-publish-hub attests the same file.
-      sbom-artifact-id: ${{ steps.sbom-upload.outputs.artifact-id }}
-    steps:
+    steps: &docker_ghcr_steps
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
+      - name: Check the release tag
+        run: bash scripts/check-release-tag.sh "$GITHUB_REF_NAME"
+
       - name: Download linux-amd64 artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-linux-amd64
           path: dist-linux
 
       - name: Download linux-arm64 artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist-linux-arm64
           path: dist-linux
@@ -720,6 +1098,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Publish the source artifact before the full image tag becomes public.
+      - name: Publish ClickHouse sources (ghcr.io)
+        if: env.DOCKER_VARIANT == 'full'
+        run: |
+          # The hosted runner needs room for both the checkout and archive.
+          # The Android and .NET SDKs are unused by this job.
+          if [ "$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')" -lt $((20 * 1024 * 1024)) ]; then
+            sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet
+          fi
+          df -h "$RUNNER_TEMP"
+          bash scripts/publish-clickhouse-source.sh ghcr.io/neilotoole/sq "${IMAGE_TAG}-source" \
+            > "$RUNNER_TEMP/sq-source.digest"
+
       # Ensures ghcr.io/neilotoole/sq:<tag> exists and prints its digest:
       # builds and pushes it if the registry confirms it's missing, or reuses
       # it after a reuse check if a previous attempt already pushed it.
@@ -733,165 +1124,175 @@ jobs:
           set -euo pipefail
           digest="$(scripts/docker-publish.sh publish \
             --image ghcr.io/neilotoole/sq \
-            --tag "$GITHUB_REF_NAME" \
+            --tag "$IMAGE_TAG" \
             --commit "$GITHUB_SHA" \
             --signer-workflow neilotoole/sq/.github/workflows/main.yml)"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Image digest: $digest"
+
+      # Record provenance before lookups that can fail on a transient registry read.
+      - name: Attest provenance (ghcr.io)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/neilotoole/sq
+          subject-digest: ${{ steps.publish.outputs.digest }}
+          push-to-registry: true
 
       - name: Sign (ghcr.io)
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: cosign sign --yes "ghcr.io/neilotoole/sq@${DIGEST}"
 
-      # SLSA build provenance, attached to the image as an OCI referrer and
-      # recorded in this repo's GitHub attestation store. The final index
-      # digest is attested, rather than enabling buildx `--provenance` on the
-      # per-arch builds, so the image index holds only the two platform
-      # manifests.
-      - name: Attest provenance (ghcr.io)
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-name: ghcr.io/neilotoole/sq
-          subject-digest: ${{ steps.publish.outputs.digest }}
-          push-to-registry: true
-
-      # Software Bill of Materials. syft scans the linux/amd64 image (the
-      # runner's arch); both arches carry the same Alpine packages, so one SBOM
-      # is attested against the multi-arch index digest.
-      - name: Generate SBOM
-        # Strip per-file metadata. Syft's default file cataloging records
-        # metadata for every file in the image, which on a large image pushes
-        # the SPDX past actions/attest's 16 MiB predicate limit. This keeps the
-        # package inventory, which is what vulnerability scanners consume, and
-        # drops the heavy per-file data. sq's Alpine image is small enough to
-        # fit either way; it is set for correctness and headroom.
+      - name: Resolve platform manifests
+        id: platforms
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p docker-release
+          if [ "$DOCKER_VARIANT" = full ]; then
+            mv "$RUNNER_TEMP/sq-source.digest" docker-release/source.digest
+          fi
+          printf '%s\n' "$DIGEST" > docker-release/index.digest
+          regctl manifest get "ghcr.io/neilotoole/sq@$DIGEST" --format raw-body > "$RUNNER_TEMP/sq-index.json"
+          for arch in amd64 arm64; do
+            child="$(jq -er --arg arch "$arch" '
+              [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)]
+              | if length == 1 then .[0].digest else error("Expected one manifest for " + $arch) end
+              | select(test("^sha256:[a-f0-9]{64}$"))
+            ' "$RUNNER_TEMP/sq-index.json")"
+            printf '%s\n' "$child" > "docker-release/$arch.digest"
+            echo "$arch=$child" >> "$GITHUB_OUTPUT"
+          done
+      # Scan each manifest directly. An index scan selects only one platform.
+      # Disable file metadata to keep the SPDX predicate below the size limit.
+      - name: Generate amd64 SBOM
         env:
           SYFT_FILE_METADATA_SELECTION: none
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          image: ghcr.io/neilotoole/sq@${{ steps.publish.outputs.digest }}
+          image: ghcr.io/neilotoole/sq@${{ steps.platforms.outputs.amd64 }}
           format: spdx-json
-          output-file: sbom.spdx.json
-          # The step below uploads the SBOM under an attempt-specific name, so
-          # a rerun doesn't collide with the artifact of an earlier attempt.
+          output-file: docker-release/amd64.spdx.json
           upload-artifact: false
-          # The action defaults to attaching the SBOM to the GitHub release on
-          # a tag, which needs contents: write. This job has contents: read,
-          # so that upload failed the v0.56.0 run (#1439). The SBOM is attested
-          # to the image below instead.
           upload-release-assets: false
 
-      # docker-publish-hub downloads this artifact by ID and attests the same
-      # SBOM to the Docker Hub image.
-      - name: Upload SBOM
-        id: sbom-upload
-        uses: actions/upload-artifact@v7
+      - name: Generate arm64 SBOM
+        env:
+          SYFT_FILE_METADATA_SELECTION: none
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
-          name: docker-sbom-${{ github.run_attempt }}
-          path: sbom.spdx.json
-          if-no-files-found: error
+          image: ghcr.io/neilotoole/sq@${{ steps.platforms.outputs.arm64 }}
+          format: spdx-json
+          output-file: docker-release/arm64.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
-      # Uses the unified actions/attest; actions/attest-sbom is deprecated, and
-      # its bundle did not verify as an OCI referrer.
-      - name: Attest SBOM (ghcr.io)
-        uses: actions/attest@v4
+      - name: Add standalone database clients to the full SBOMs
+        if: env.DOCKER_VARIANT == 'full'
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            sbom="docker-release/$arch.spdx.json"
+            jq -e --slurpfile cli_tools packages/docker/cli-tools.json \
+              -f scripts/docker-sbom.jq "$sbom" > "$sbom.tmp"
+            mv "$sbom.tmp" "$sbom"
+          done
+
+      - name: Attest amd64 SBOM (ghcr.io)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ghcr.io/neilotoole/sq
-          subject-digest: ${{ steps.publish.outputs.digest }}
+          subject-digest: ${{ steps.platforms.outputs.amd64 }}
           predicate-type: https://spdx.dev/Document
-          predicate-path: sbom.spdx.json
+          predicate-path: docker-release/amd64.spdx.json
           push-to-registry: true
 
-      # Independently verify what was just pushed. A green attest step means
-      # "uploaded", not "verifiable", so gate the release on real verification.
-      # GitHub's attestation store is written synchronously and is the hard
-      # gate. The registry referrer, which the --bundle-from-oci reads below
-      # use, can lag briefly after push, so those reads are retried, as is the
-      # cosign signature read. The cosign identity is this workflow on a
-      # release tag.
+      - name: Attest arm64 SBOM (ghcr.io)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/neilotoole/sq
+          subject-digest: ${{ steps.platforms.outputs.arm64 }}
+          predicate-type: https://spdx.dev/Document
+          predicate-path: docker-release/arm64.spdx.json
+          push-to-registry: true
+
       - name: Verify (ghcr.io)
         env:
           GH_TOKEN: ${{ github.token }}
-          REGISTRY: ghcr.io
-          DIGEST: ${{ steps.publish.outputs.digest }}
-        run: |
-          set -euo pipefail
-          SPDX=https://spdx.dev/Document
-          # A registry's referrers listing can lag after a push (Docker Hub has
-          # lagged past 45s), so back off (5s doubling to 30s, about 3.5 minutes
-          # over 10 attempts).
-          retry() {
-            local n=0 delay=5
-            until "$@"; do
-              n=$((n + 1))
-              [ "$n" -ge 10 ] && return 1
-              echo "not ready (attempt $n), retrying in ${delay}s..." >&2
-              sleep "$delay"
-              delay=$((delay * 2 > 30 ? 30 : delay * 2))
-            done
-          }
-          image="$REGISTRY/neilotoole/sq@${DIGEST}"
-          ref="oci://$image"
-          gh attestation verify "$ref" --repo neilotoole/sq
-          gh attestation verify "$ref" --repo neilotoole/sq --predicate-type "$SPDX"
-          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci
-          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci --predicate-type "$SPDX"
-          retry cosign verify "$image" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp '^https://github\.com/neilotoole/sq/\.github/workflows/main\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
-            > /dev/null
-          echo "Verified signature, provenance + SBOM (store + referrer) on $image."
+        run: bash scripts/verify-docker-release.sh ghcr.io/neilotoole/sq docker-release
 
-      # Moves latest only if this is the highest release tag and the
-      # registry's latest isn't newer (see scripts/docker-publish.sh). Runs
-      # after verification, so latest never points at an unverified image.
-      - name: Promote latest (ghcr.io)
+      # Transfer exact digests and SBOMs to the matching Docker Hub job.
+      - name: Upload verified image metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docker-release-${{ env.DOCKER_VARIANT }}
+          path: docker-release/
+          if-no-files-found: error
+          overwrite: true
+
+      # Promote only the verified newest release.
+      - name: Promote floating tag (ghcr.io)
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: |
           set -euo pipefail
           scripts/docker-publish.sh promote-latest \
             --image ghcr.io/neilotoole/sq \
-            --tag "$GITHUB_REF_NAME" \
+            --tag "$IMAGE_TAG" \
             --digest "$DIGEST"
 
+  docker-publish-full:
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: *docker_release_needs
+    env:
+      DOCKER_VARIANT: full
+      IMAGE_TAG: ${{ format('{0}-full', github.ref_name) }}
+    concurrency:
+      group: docker-publish-ghcr-full
+      cancel-in-progress: false
+      queue: max
+    permissions: *docker_ghcr_permissions
+    steps: *docker_ghcr_steps
+
   docker-publish-hub:
-    # Publish the image to Docker Hub. This is the only job that holds the
-    # Docker Hub credentials. It doesn't build: it copies the exact image that
-    # docker-publish pushed to ghcr.io, by digest, so both registries serve the
-    # same index digest. Then it signs, attests and verifies that digest on
-    # Docker Hub, and promotes latest there under the same guard as ghcr.io.
-    # The two registries' latest tags can differ; the version tags can't.
+    # The Docker Hub mirror jobs use Docker Hub credentials. Each copies its
+    # variant from ghcr.io by digest so both registries serve the same index.
+    # Each job signs and verifies the index, attests the platform
+    # SBOMs, and promotes the floating tag under the same guard as ghcr.io.
     #
     # Reruns resume: the copy is skipped if Docker Hub already has the tag at
     # this digest, and fails rather than overwrite a tag that resolves to any
-    # other digest. "Re-run failed jobs" reruns this job alone, using
-    # docker-publish's outputs from its successful attempt.
-    # test-install-docker-hub smoke-tests the image afterward.
+    # other digest. "Re-run failed jobs" uses the variant's uploaded metadata
+    # from the corresponding GHCR job's successful attempt. The matching
+    # test-install job smoke-tests the image afterward.
     #
-    # Global concurrency group, so writes to Docker Hub are serialized across
-    # releases, as for docker-publish.
+    # Serialize updates to each variant's floating tag across releases.
     runs-on: ubuntu-24.04
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - docker-publish
+    env:
+      DOCKER_VARIANT: slim
+      IMAGE_TAG: ${{ github.ref_name }}
     concurrency:
       group: docker-publish-hub
       cancel-in-progress: false
       queue: max
-    permissions:
+    permissions: &docker_hub_permissions
       contents: read
       packages: read # Pull the source image from ghcr.io.
       id-token: write # cosign keyless signing via sigstore/fulcio.
       attestations: write # SLSA provenance + SBOM attestations.
-    env:
-      DIGEST: ${{ needs.docker-publish.outputs.digest }}
-    steps:
+    steps: &docker_hub_steps
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Check the release tag
+        run: bash scripts/check-release-tag.sh "$GITHUB_REF_NAME"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -921,6 +1322,31 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Download verified image metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: docker-release-${{ env.DOCKER_VARIANT }}
+          path: docker-release
+
+      - name: Read index and platform digests
+        run: |
+          set -euo pipefail
+          for item in index amd64 arm64; do
+            digest="$(cat "docker-release/$item.digest")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "${item^^}_DIGEST=$digest" >> "$GITHUB_ENV"
+          done
+
+      - name: Copy ClickHouse sources to Docker Hub
+        if: env.DOCKER_VARIANT == 'full'
+        run: |
+          set -euo pipefail
+          scripts/docker-publish.sh copy \
+            --src-image ghcr.io/neilotoole/sq \
+            --dst-image docker.io/neilotoole/sq \
+            --tag "${IMAGE_TAG}-source" \
+            --digest "$(cat docker-release/source.digest)"
+
       # Copies ghcr.io/neilotoole/sq@DIGEST to docker.io/neilotoole/sq:<tag>,
       # preserving the digest, and checks that the tag resolves to it.
       - name: Copy to Docker Hub
@@ -929,75 +1355,49 @@ jobs:
           scripts/docker-publish.sh copy \
             --src-image ghcr.io/neilotoole/sq \
             --dst-image docker.io/neilotoole/sq \
-            --tag "$GITHUB_REF_NAME" \
-            --digest "$DIGEST"
+            --tag "$IMAGE_TAG" \
+            --digest "$INDEX_DIGEST"
 
       - name: Sign (docker.io)
-        run: cosign sign --yes "docker.io/neilotoole/sq@${DIGEST}"
+        run: cosign sign --yes "docker.io/neilotoole/sq@${INDEX_DIGEST}"
 
       - name: Attest provenance (docker.io)
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: docker.io/neilotoole/sq
-          subject-digest: ${{ env.DIGEST }}
+          subject-digest: ${{ env.INDEX_DIGEST }}
           push-to-registry: true
 
-      # The SBOM that docker-publish generated and attested on ghcr.io.
-      - name: Download SBOM
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ needs.docker-publish.outputs.sbom-artifact-id }}
-          path: sbom
-
-      - name: Attest SBOM (docker.io)
-        uses: actions/attest@v4
+      - name: Attest amd64 SBOM (docker.io)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: docker.io/neilotoole/sq
-          subject-digest: ${{ env.DIGEST }}
+          subject-digest: ${{ env.AMD64_DIGEST }}
           predicate-type: https://spdx.dev/Document
-          predicate-path: sbom/sbom.spdx.json
+          predicate-path: docker-release/amd64.spdx.json
           push-to-registry: true
 
-      # Same checks as "Verify (ghcr.io)" in docker-publish.
+      - name: Attest arm64 SBOM (docker.io)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: docker.io/neilotoole/sq
+          subject-digest: ${{ env.ARM64_DIGEST }}
+          predicate-type: https://spdx.dev/Document
+          predicate-path: docker-release/arm64.spdx.json
+          push-to-registry: true
+
       - name: Verify (docker.io)
         env:
           GH_TOKEN: ${{ github.token }}
-          REGISTRY: docker.io
-        run: |
-          set -euo pipefail
-          SPDX=https://spdx.dev/Document
-          # A registry's referrers listing can lag after a push (Docker Hub has
-          # lagged past 45s), so back off (5s doubling to 30s, about 3.5 minutes
-          # over 10 attempts).
-          retry() {
-            local n=0 delay=5
-            until "$@"; do
-              n=$((n + 1))
-              [ "$n" -ge 10 ] && return 1
-              echo "not ready (attempt $n), retrying in ${delay}s..." >&2
-              sleep "$delay"
-              delay=$((delay * 2 > 30 ? 30 : delay * 2))
-            done
-          }
-          image="$REGISTRY/neilotoole/sq@${DIGEST}"
-          ref="oci://$image"
-          gh attestation verify "$ref" --repo neilotoole/sq
-          gh attestation verify "$ref" --repo neilotoole/sq --predicate-type "$SPDX"
-          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci
-          retry gh attestation verify "$ref" --repo neilotoole/sq --bundle-from-oci --predicate-type "$SPDX"
-          retry cosign verify "$image" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp '^https://github\.com/neilotoole/sq/\.github/workflows/main\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' \
-            > /dev/null
-          echo "Verified signature, provenance + SBOM (store + referrer) on $image."
+        run: bash scripts/verify-docker-release.sh docker.io/neilotoole/sq docker-release
 
-      - name: Promote latest (docker.io)
+      - name: Promote floating tag (docker.io)
         run: |
           set -euo pipefail
           scripts/docker-publish.sh promote-latest \
             --image docker.io/neilotoole/sq \
-            --tag "$GITHUB_REF_NAME" \
-            --digest "$DIGEST"
+            --tag "$IMAGE_TAG" \
+            --digest "$INDEX_DIGEST"
 
       # Sync the image's README to the Docker Hub repository description. This
       # is cosmetic and runs after the image is already published, so a failure
@@ -1005,6 +1405,7 @@ jobs:
       # password or a token with description-write scope, which a push-only
       # token does not have. Check the run log to confirm the sync happened.
       - name: Sync README to Docker Hub description
+        if: env.DOCKER_VARIANT == 'slim'
         continue-on-error: true
         uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
         with:
@@ -1012,6 +1413,21 @@ jobs:
           password: ${{ secrets.DOCKER_PASSWORD }}
           repository: neilotoole/sq
           readme-filepath: ./packages/docker/README.md
+
+  docker-publish-hub-full:
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - docker-publish-full
+    env:
+      DOCKER_VARIANT: full
+      IMAGE_TAG: ${{ format('{0}-full', github.ref_name) }}
+    concurrency:
+      group: docker-publish-hub-full
+      cancel-in-progress: false
+      queue: max
+    permissions: *docker_hub_permissions
+    steps: *docker_hub_steps
 
   test-install:
     # Verify that install mechanisms work across the supported platforms. Runs
@@ -1039,6 +1455,7 @@ jobs:
     with:
       channels: docker
       registry: ghcr.io
+      variant: slim
 
   test-install-docker-hub:
     # The Docker Hub half of the Docker canary. Runs only if docker-publish-hub
@@ -1050,3 +1467,24 @@ jobs:
     with:
       channels: docker
       registry: docker.io
+      variant: slim
+
+  test-install-docker-ghcr-full:
+    needs:
+      - docker-publish-full
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker
+      registry: ghcr.io
+      variant: full
+
+  test-install-docker-hub-full:
+    needs:
+      - docker-publish-hub-full
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/test-install.yml
+    with:
+      channels: docker
+      registry: docker.io
+      variant: full

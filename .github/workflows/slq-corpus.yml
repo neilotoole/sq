@@ -1,0 +1,68 @@
+name: SLQ parse corpus
+
+on:
+  schedule:
+    - cron: "23 7 * * 1" # Monday at 07:23 UTC.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    if: github.repository == 'neilotoole/sq' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: slq-corpus-refresh
+      cancel-in-progress: false
+    steps:
+      - name: Check out master
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+
+      - name: Regenerate and verify the corpus
+        run: |
+          go test ./libsq/ast/ -run '^TestParse_Corpus$' -update
+          go test ./libsq/ast/ -run '^TestParse_Corpus$' -count=1
+
+      - name: Write the pull request body
+        run: |
+          cat > "$RUNNER_TEMP/slq-corpus-pr.md" <<'EOF'
+          ## What changes and why?
+
+          Refresh the SLQ parse corpus from the queries currently in `master`. Review any new errors and changes to previously recorded parse results before merging.
+
+          ## How did you check it?
+
+          Regenerated with `go test ./libsq/ast/ -run '^TestParse_Corpus$' -update` and verified the results with `go test ./libsq/ast/ -run '^TestParse_Corpus$' -count=1`.
+
+          ## Suggested CHANGELOG entry
+
+          None. The corpus is a test fixture.
+
+          ## Checklist
+
+          - [ ] I read the [pull request guidelines].
+          - [ ] I checked open and recently merged PRs for similar work and explained any overlap above.
+          - [ ] I reviewed the whole diff and can explain the change and respond to feedback.
+
+          [pull request guidelines]: https://github.com/neilotoole/sq/blob/master/docs/PULL_REQUESTS.md
+          EOF
+
+      - name: Open or update the corpus pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ secrets.SLQ_CORPUS_PR_TOKEN }}
+          branch: chore/regenerate-slq-corpus
+          delete-branch: true
+          add-paths: libsq/ast/testdata/slq_corpus.json
+          author: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>
+          commit-message: Regenerate the SLQ parse corpus
+          title: Regenerate the SLQ parse corpus
+          body-path: ${{ runner.temp }}/slq-corpus-pr.md

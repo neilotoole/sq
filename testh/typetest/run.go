@@ -98,8 +98,25 @@ type Config struct {
 	// AUTOINCREMENT must, for example.
 	IdentityRowIDDecl string
 
+	// Rebuild, if set, is the driver's rule for rebuilding a column_type
+	// from base_type, type_params, type_schema and nullable. Run then checks
+	// it on every column not exempted by Want.RebuildExempt: see
+	// DiffRebuild. Nil means the rule isn't checked, for a driver that
+	// doesn't report type_params yet.
+	Rebuild RebuildFunc
+
 	// Cases is the driver's case table.
 	Cases []Case
+
+	// DefaultRoundTrip, if true, checks that each Defaulted column's
+	// default_value is DDL-ready, as #1365's spec (D18) promises: after the
+	// other checks, Run creates one more table, declaring each Defaulted
+	// column as its type with DEFAULT followed by the default_value the
+	// column reports, and requires each to report the same default_value
+	// again, on both inspect paths. Generated and Identity columns aren't
+	// redeclared. False means the check doesn't run, for a driver whose
+	// default_value isn't DDL-ready yet.
+	DefaultRoundTrip bool
 }
 
 // foldName returns cfg.FoldName, or the identity function if it's nil.
@@ -130,7 +147,10 @@ func wantChecks(cfg Config, cols []Column) []string {
 // over all columns together. An Identity column gets a table of its own, and
 // the same checks in a subtest named after its case. Run's ddl subtest then
 // creates the tables again from the generated DDL's literals and checks
-// their values too: see the package doc's Generated DDL section.
+// their values too: see the package doc's Generated DDL section. If
+// cfg.DefaultRoundTrip is set, its default_roundtrip subtest then declares
+// each Defaulted column again with the default_value it reports: see
+// Config.DefaultRoundTrip.
 //
 // Run skips when cfg.Handle isn't configured, and under -short when it's an
 // external database. Embedded sources (SQLite, DuckDB) always run. It
@@ -145,6 +165,10 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 		t.Skipf("source %s not configured", cfg.Handle)
 	}
 	src := th.Source(cfg.Handle)
+	if cfg.Handle == sakila.DBX {
+		// Run creates and fills its tables with raw SQL.
+		th.DBXWritable()
+	}
 
 	serverVer, err := th.Open(src).DBSemver(th.Context)
 	require.NoError(t, err)
@@ -193,6 +217,12 @@ func Run(t *testing.T, cfg Config) { //nolint:thelper // Run is the test body; f
 	t.Run("ddl", func(t *testing.T) {
 		checkDDLLoads(t, th, src, cfg, fold, serverVer)
 	})
+
+	if cfg.DefaultRoundTrip {
+		t.Run("default_roundtrip", func(t *testing.T) {
+			checkDefaultRoundTrip(t, th, src, cfg, serverVer, tbl, mainCols)
+		})
+	}
 }
 
 // checkTable runs the checks on table tbl of cols, each in a subtest: the
@@ -208,7 +238,7 @@ func checkTable(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, 
 	t.Run("TableMetadata", func(t *testing.T) {
 		tblMeta, err := th.TableMetadata(src, fold(tbl))
 		require.NoError(t, err)
-		checkMeta(t, "TableMetadata", fold, serverVer, tblMeta, cols, checks)
+		checkMeta(t, "TableMetadata", cfg, serverVer, tblMeta, cols, checks)
 	})
 
 	t.Run("SourceMetadata", func(t *testing.T) {
@@ -216,7 +246,7 @@ func checkTable(t *testing.T, th *testh.Helper, src *source.Source, cfg Config, 
 		require.NoError(t, err)
 		tblMeta := srcMeta.Table(fold(tbl))
 		require.NotNil(t, tblMeta, "SourceMetadata: table %s not found", fold(tbl))
-		checkMeta(t, "SourceMetadata", fold, serverVer, tblMeta, cols, checks)
+		checkMeta(t, "SourceMetadata", cfg, serverVer, tblMeta, cols, checks)
 	})
 
 	for _, col := range cols {
@@ -407,11 +437,12 @@ func setupTable(th *testh.Helper, src *source.Source, cfg Config, serverVer stri
 
 // checkMeta checks tblMeta, from the inspect path named by path, against
 // cols: the column names in order, the table-level fields (see diffTable),
-// then each column's fields.
-func checkMeta(t *testing.T, path string, fold func(string) string, serverVer string, tblMeta *metadata.Table,
-	cols []Column, checks []string,
+// then each column's fields, and its rebuild rule if cfg.Rebuild is set.
+func checkMeta(t *testing.T, path string, cfg Config, serverVer string, tblMeta *metadata.Table, cols []Column,
+	checks []string,
 ) {
 	t.Helper()
+	fold := foldName(cfg)
 
 	wantNames := []string{fold(rowIDCol)}
 	for _, col := range cols {
@@ -426,13 +457,27 @@ func checkMeta(t *testing.T, path string, fold func(string) string, serverVer st
 		t.Error(strings.Join(msgs, "\n"))
 	}
 
+	colMsgs := diffColumns(path, cfg, serverVer, tblMeta, cols)
 	for i, col := range cols {
 		t.Run(col.Name, func(t *testing.T) {
-			if msgs := DiffMeta(path, serverVer, tblMeta.Columns[i+1], col); len(msgs) > 0 {
-				t.Error(strings.Join(msgs, "\n"))
+			if len(colMsgs[i]) > 0 {
+				t.Error(strings.Join(colMsgs[i], "\n"))
 			}
 		})
 	}
+}
+
+// diffColumns returns checkMeta's messages for each of cols, by index: for
+// cols[i], checked against tblMeta.Columns[i+1] (after row_id), DiffMeta's
+// messages, then DiffRebuild's with cfg.Rebuild. checkMeta has checked the
+// column names, so the two line up.
+func diffColumns(path string, cfg Config, serverVer string, tblMeta *metadata.Table, cols []Column) [][]string {
+	msgs := make([][]string, len(cols))
+	for i, col := range cols {
+		got := tblMeta.Columns[i+1]
+		msgs[i] = append(DiffMeta(path, serverVer, got, col), DiffRebuild(path, serverVer, cfg.Rebuild, got, col)...)
+	}
+	return msgs
 }
 
 // diffTable returns one message for each table-level field of tblMeta, from

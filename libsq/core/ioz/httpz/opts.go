@@ -36,7 +36,7 @@ func (b OptInsecureSkipVerify) apply(tr *http.Transport) {
 	if tr.TLSClientConfig == nil {
 		tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 	}
-	tr.TLSClientConfig.InsecureSkipVerify = bool(b)
+	tr.TLSClientConfig.InsecureSkipVerify = bool(b) //nolint:gosec // G402: opt disables TLS verification by design.
 }
 
 var _ Opt = (*minTLSVersion)(nil)
@@ -100,7 +100,7 @@ func OptResponseTimeout(timeout time.Duration) TripFunc {
 				resp.Body = ioz.ReadCloserNotifier(resp.Body, func(_ error) {
 					if errors.Is(context.Cause(ctx), timeoutErr) {
 						lg.FromContext(ctx).Warn("HTTP request not completed within timeout",
-							lga.Timeout, timeout, lga.URL, req.URL.String())
+							lga.Timeout, timeout, lga.URL, RedactURL(req.URL))
 					}
 
 					cancelFn()
@@ -117,7 +117,7 @@ func OptResponseTimeout(timeout time.Duration) TripFunc {
 			// If it is our timeout error, we log it.
 
 			lg.FromContext(ctx).Warn("HTTP request not completed within timeout",
-				lga.Timeout, timeout, lga.URL, req.URL.String())
+				lga.Timeout, timeout, lga.URL, RedactURL(req.URL))
 		}
 
 		return resp, err
@@ -135,7 +135,8 @@ func OptRequestTimeout(timeout time.Duration) TripFunc {
 		return NopTripFunc
 	}
 	return func(next http.RoundTripper, req *http.Request) (*http.Response, error) {
-		ctx, cancelFn := context.WithCancelCause(req.Context())
+		parent := req.Context()
+		ctx, cancelFn := context.WithCancelCause(parent)
 
 		// armed gates the header-timeout cancellation. The timer cancels the
 		// context only if it fires while still armed, i.e. before RoundTrip has
@@ -169,7 +170,7 @@ func OptRequestTimeout(timeout time.Duration) TripFunc {
 					return
 				}
 				lg.FromContext(ctx).Warn("HTTP header response not received within timeout",
-					lga.Timeout, timeout, lga.URL, req.URL.String())
+					lga.Timeout, timeout, lga.URL, RedactURL(req.URL))
 				cancelFn(mkTimeoutErr())
 			}
 		})
@@ -205,8 +206,18 @@ func OptRequestTimeout(timeout time.Duration) TripFunc {
 			return nil, context.Cause(ctx)
 		}
 
-		// The timer is disarmed and can no longer cancel the context. Any
-		// cancellation observed now comes from the parent context.
+		if err == nil {
+			// Check the parent directly. Its cancellation may still be
+			// propagating to the context used by RoundTrip.
+			if cause := context.Cause(parent); cause != nil {
+				cancelFn(cause)
+				if resp != nil && resp.Body != nil {
+					_ = resp.Body.Close()
+				}
+				return nil, errz.Err(cause)
+			}
+		}
+
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			if langz.Take(ctx.Done()) {
 				// The lower-down RoundTripper probably returned ctx.Err(),
@@ -251,7 +262,7 @@ func OptRequestDelay(delay time.Duration) TripFunc {
 	return func(next http.RoundTripper, req *http.Request) (*http.Response, error) {
 		ctx := req.Context()
 		log := lg.FromContext(ctx)
-		log.Debug("HTTP request delay: started", lga.Val, delay, lga.URL, req.URL.String())
+		log.Debug("HTTP request delay: started", lga.Val, delay, lga.URL, RedactURL(req.URL))
 		t := time.NewTimer(delay)
 		defer t.Stop()
 		select {
@@ -261,7 +272,7 @@ func OptRequestDelay(delay time.Duration) TripFunc {
 			// Continue below
 		}
 
-		log.Debug("HTTP request delay: done", lga.Val, delay, lga.URL, req.URL.String())
+		log.Debug("HTTP request delay: done", lga.Val, delay, lga.URL, RedactURL(req.URL))
 		return next.RoundTrip(req)
 	}
 }

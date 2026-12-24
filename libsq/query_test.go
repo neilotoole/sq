@@ -14,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -35,7 +37,7 @@ var oracleTableAliasASRE = regexp.MustCompile(
 
 // oracleSQL returns s with every double-quoted identifier uppercased inside the
 // quotes (matching drivers/oracle.enquoteOracle) and the AS keyword removed
-// from table-alias positions (matching drivers/oracle.preRenderOracle).
+// from table-alias positions (matching render.Renderer.OmitTableAliasAS).
 func oracleSQL(s string) string {
 	s = oracleDoubleQuotedRE.ReplaceAllStringFunc(s, func(m string) string {
 		inner := m[1 : len(m)-1]
@@ -51,6 +53,73 @@ func TestOracleSQL(t *testing.T) {
 		`SELECT "ACTOR_ID" FROM "ACTOR" WHERE "FIRST_NAME" = 'x'`,
 		oracleSQL(`SELECT "actor_id" FROM "actor" WHERE "first_name" = 'x'`),
 	)
+}
+
+// databricksSQL returns s, an expected SQL string in the default dialect,
+// with each double-quoted identifier requoted in backticks, as
+// drivers/databricks enquotes identifiers. A doubled double quote inside an
+// identifier is unescaped, and a backtick doubled (see
+// stringz.BacktickQuote). Single-quoted string literals are copied as they
+// are. The result is Databricks' expectation derived from the default
+// wantSQL, not from MySQL's: where Databricks renders more than the quote
+// character differently, a test case has its own Databricks override.
+func databricksSQL(s string) string {
+	var sb strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\'':
+			// Copy the literal through its closing quote. A doubled quote
+			// is an escaped quote, so the scan simply continues past it.
+			j := i + 1
+			for j < len(s) && s[j] != '\'' {
+				j++
+			}
+			sb.WriteString(s[i:min(j+1, len(s))])
+			i = j
+		case '"':
+			var ident strings.Builder
+			j := i + 1
+			for ; j < len(s); j++ {
+				if s[j] == '"' {
+					if j+1 < len(s) && s[j+1] == '"' {
+						ident.WriteByte('"')
+						j++
+						continue
+					}
+					break
+				}
+				ident.WriteByte(s[j])
+			}
+			sb.WriteString(stringz.BacktickQuote(ident.String()))
+			i = j
+		default:
+			sb.WriteByte(c)
+		}
+	}
+	return sb.String()
+}
+
+func TestDatabricksSQL(t *testing.T) {
+	t.Parallel()
+	testCases := []struct {
+		in, want string
+	}{
+		{in: ``, want: ``},
+		{
+			in:   `SELECT "actor_id" FROM "actor" WHERE "first_name" = 'x'`,
+			want: "SELECT `actor_id` FROM `actor` WHERE `first_name` = 'x'",
+		},
+		{in: `SELECT "a""b", "c` + "`" + `d"`, want: "SELECT `a\"b`, `c``d`"},
+		{in: `SELECT 'say "hi"' AS "x"`, want: "SELECT 'say \"hi\"' AS `x`"},
+		{in: `SELECT 'it''s "x"' AS "y"`, want: "SELECT 'it''s \"x\"' AS `y`"},
+		{in: `SELECT * FROM "s"."t"`, want: "SELECT * FROM `s`.`t`"},
+	}
+	for i, tc := range testCases {
+		t.Run(tu.Name(i, tc.in), func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tc.want, databricksSQL(tc.in))
+		})
+	}
 }
 
 // driverMap is a map of drivertype.Type to a string.
@@ -113,12 +182,15 @@ func TestRunsFor(t *testing.T) {
 // isn't inherited: see runsFor.
 var inheritedDriverType = map[drivertype.Type]drivertype.Type{ //nolint:exhaustive // only types that inherit
 	drivertype.Rqlite: drivertype.SQLite,
+
+	// The scratch database, which is SQLite, executes what CQL can't.
+	drivertype.Cassandra: drivertype.SQLite,
 }
 
 // runsFor reports whether a test case whose onlyFor field is onlyFor runs on
 // driver type typ: onlyFor is empty, or lists typ. Unlike expected values,
 // onlyFor isn't inherited (see inheritedDriverType): rqlite's SQLite build
-// differs from sq's, lacking the math functions and ICU, for example, so a
+// differs from sq's, lacking the math functions, for example, so a
 // SQLite-only test case doesn't necessarily hold on rqlite. A case that does
 // lists both.
 func runsFor(onlyFor []drivertype.Type, typ drivertype.Type) bool {
@@ -177,6 +249,16 @@ type queryTestCase struct {
 	// Unlike override, a SQLite entry doesn't apply to rqlite: see runsFor.
 	onlyFor []drivertype.Type
 
+	// minDBVersion maps a driver type to the oldest server version, as a
+	// canonical semver such as "v16.0.0", that can execute the query. On an
+	// older server the rendered SQL is still checked. Execution is skipped
+	// unless wantErrBelowMinVersion is set. MariaDB reports its own version.
+	minDBVersion map[drivertype.Type]string
+
+	// wantErrBelowMinVersion checks a version-specific feature error
+	// on servers older than minDBVersion.
+	wantErrBelowMinVersion func(*testing.T, *driver.FeatureUnavailableError)
+
 	// skipExec indicates that the resulting query should not be executed.
 	// Some SLQ inputs we wantSQL to test don't actually have corresponding
 	// data in the Sakila datasets.
@@ -204,16 +286,53 @@ type queryTestCase struct {
 	repeatReplace []string
 }
 
+// checkQueryResult checks the rows or the expected error on an older server.
+func checkQueryResult(t *testing.T, th *testh.Helper, qc *libsq.QueryContext, tc queryTestCase,
+	src *source.Source, in string,
+) {
+	t.Helper()
+	minVer, ok := tc.minDBVersion[src.Type]
+	older := ok && !th.DBSemverAtLeast(src.Handle, minVer)
+	if older && tc.wantErrBelowMinVersion == nil {
+		t.Skipf("Skipping execution: %s needs server version %s or later", src.Type, minVer)
+	}
+
+	sink, err := th.QuerySLQWithContext(in, qc)
+	if older {
+		var fe *driver.FeatureUnavailableError
+		require.ErrorAs(t, err, &fe)
+		require.Equal(t, driver.ReasonVersion, fe.Reason)
+		require.Equal(t, src.Handle, fe.Handle)
+		require.Equal(t, src.Type, fe.Driver)
+		require.Equal(t, minVer, fe.MinDBSemver)
+		tc.wantErrBelowMinVersion(t, fe)
+		return
+	}
+	require.NoError(t, err)
+	sink.SrcType = src.Type
+	require.Equal(t, tc.wantRecCount, len(sink.Recs))
+
+	for _, fn := range tc.sinkFns {
+		fn(t, sink)
+	}
+}
+
 // SinkTestFunc is a function that tests a sink.
 type SinkTestFunc func(t testing.TB, sink *testh.RecordSink)
 
 // execQueryTestCase is called by test functions to execute
 // a queryTestCase.
+//
+// It runs the test case in parallel with others, because a test case against a
+// hosted engine such as Databricks spends most of its time on network round
+// trips. Call it at most once per t, from a subtest of a parallel test. A test
+// case must not write to its source, or to state that other test cases use.
 func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 	if tc.skip {
 		t.Skip()
 	}
 	t.Helper()
+	t.Parallel()
 
 	switch len(tc.repeatReplace) {
 	case 0:
@@ -259,7 +378,8 @@ func execQueryTestCase(t *testing.T, tc queryTestCase) { //nolint:thelper
 func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 	t.Helper()
 
-	th := testh.New(t)
+	// Query test cases don't write to their sources (see execQueryTestCase).
+	th := testh.New(t, testh.OptReadOnly())
 	var handles []string
 	for _, handle := range sakila.SQLAll() {
 		if reason := th.SourceSkipReason(handle); reason != "" {
@@ -277,6 +397,9 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 		t.Run(string(src.Type), func(t *testing.T) {
 			t.Helper()
+			if src.Type == drivertype.Cassandra {
+				skipCassandraCase(t, tc)
+			}
 
 			in := strings.Replace(tc.in, "@sakila", src.Handle, 1)
 			for _, handle := range testh.ExtractHandlesFromQuery(t, tc.in, false) {
@@ -290,12 +413,15 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			want := tc.wantSQL
 			if overrideWant, ok := tc.override.get(src.Type); ok {
 				want = overrideWant
-			} else if want != "" && src.Type == drivertype.Oracle {
+			} else if want != "" && len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
 				// Multi-source queries execute on the scratch database
 				// (SQLite by default), not the source's dialect, so the
-				// Oracle uppercase transform doesn't apply.
-				if len(testh.ExtractHandlesFromQuery(t, tc.in, false)) <= 1 {
+				// Oracle and Databricks transforms don't apply.
+				switch src.Type { //nolint:exhaustive // only types with a transform
+				case drivertype.Oracle:
 					want = oracleSQL(want)
+				case drivertype.Databricks:
+					want = databricksSQL(want)
 				}
 			}
 
@@ -319,7 +445,9 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				tc.beforeRun(tc, th, qc)
 			}
 
-			gotRes, gotErr := libsq.SLQ2SQL(th.Context, qc, in)
+			// Rendering may add setup and cleanup statements to its context.
+			renderQC := *qc
+			gotRes, gotErr := libsq.SLQ2SQL(th.Context, &renderQC, in)
 			if tc.wantErr || tc.wantErrContains != "" {
 				require.Error(t, gotErr)
 				if tc.wantErrContains != "" {
@@ -332,7 +460,10 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			require.NoError(t, gotErr)
 			t.Logf("SQL:\n\n%s\n\n", gotRes.SQL)
 
-			if want != "" {
+			// A query on Cassandra renders as CQL, or as the scratch database's SQL
+			// for the part that CQL can't do: see TestTableReadPlanner, and
+			// TestPlan in drivers/cassandra.
+			if want != "" && src.Type != drivertype.Cassandra {
 				require.Equal(t, want, gotRes.SQL)
 			}
 
@@ -340,15 +471,19 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 				return
 			}
 
-			sink, err := th.QuerySLQ(in, tc.args)
-			require.NoError(t, err)
-			sink.SrcType = src.Type
-			require.Equal(t, tc.wantRecCount, len(sink.Recs))
-
-			for i := range tc.sinkFns {
-				tc.sinkFns[i](t, sink)
-			}
+			checkQueryResult(t, th, qc, tc, src, in)
 		})
+	}
+}
+
+// skipCassandraCase skips a test case that can't run on Cassandra. Planning a
+// query there looks up its tables and columns, so the case fails if they don't
+// exist, though it only checks the SQL. And the dataset has no views.
+func skipCassandraCase(t *testing.T, tc queryTestCase) {
+	t.Helper()
+	tu.SkipIf(t, tc.skipExec, "Cassandra: the query's tables or columns may not exist")
+	for _, view := range sakila.AllViews() {
+		tu.SkipIf(t, strings.Contains(tc.in, "."+view), "Cassandra: no view %s", view)
 	}
 }
 
@@ -402,8 +537,6 @@ func assertSinkCellInt(rowi, coli int, n int64) SinkTestFunc {
 
 // assertSinkColValue returns a SinkTestFunc that asserts that
 // the column with index coli of each record matches val.
-//
-//nolint:unparam // coli is kept for parity with the assertSinkCol family.
 func assertSinkColValue(coli int, val any) SinkTestFunc {
 	return func(tb testing.TB, sink *testh.RecordSink) {
 		tb.Helper()
@@ -504,6 +637,12 @@ func assertSinkColMungedNames(names ...string) SinkTestFunc {
 			if match {
 				return
 			}
+		}
+		if sink.SrcType == drivertype.Cassandra {
+			// SELECT * returns the columns that aren't in the primary key in
+			// alphabetical order.
+			assert.ElementsMatch(tb, names, gotNames)
+			return
 		}
 		assert.Equal(tb, names, gotNames)
 	}

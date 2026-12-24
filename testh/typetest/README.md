@@ -2,7 +2,7 @@
 
 A shared harness for testing how a SQL driver handles each of its database's
 column types. Every SQL driver has a `TestColumnTypes` in `coltype_test.go`
-built on it; see
+built on it, other than Cassandra: CQL has no `NOT NULL` or `DEFAULT`. See
 [`drivers/mysql/coltype_test.go`](../../drivers/mysql/coltype_test.go) for a
 complete example, and [#1368](https://github.com/neilotoole/sq/issues/1368) for
 the background.
@@ -22,7 +22,8 @@ For each column, on the server version under test, a run checks:
 
 - **Inspect metadata**, from both `TableMetadata` and `SourceMetadata` (the
   paths behind `sq inspect @src.tbl` and `sq inspect @src`): `base_type`,
-  `column_type`, `kind`, `nullable`, `default_value`, the `identity`,
+  `type_schema`, `column_type`, `type_params`, `underlying_type`, `kind`,
+  `nullable`, `default_value`, the `identity`,
   `auto_increment` and `generated` flags, `generated_expr`, and `collation`
   where a case sets it. The flags default to false or empty, so a flag reported
   where it shouldn't be fails too. The column names and their order are
@@ -31,13 +32,21 @@ For each column, on the server version under test, a run checks:
   (`Config.ImplicitChecks`, such as MariaDB's `json_valid` on a `JSON` column).
 - **The query result**, read through `sq`'s query pipeline (`libsq.QuerySQL`,
   as `sq sql` does), one query per column and then all columns in one query:
-  the kind of the result column, which can differ from the inspect kind, and
-  the Go type and value read back in each row. Every query orders by `row_id`,
+  the kind of the result column, which must be the inspect kind unless the
+  case records a known mismatch (see
+  [Inspect and query kinds](#inspect-and-query-kinds)), and the Go type and
+  value read back in each row. Every query orders by `row_id`,
   and `row_id` must read back 1, 2 and 3, so a value failure is about the
   value, not the row order. Where querying a column fails today, the expected
   error is checked instead.
+- **The rebuild rule**, for a driver that sets `Config.Rebuild`: the
+  `column_type` rebuilt from each column's type fields is the one the case
+  expects (see [Type fields and the rebuild rule](#type-fields-and-the-rebuild-rule)).
 - **Declared defaults**: the value the database fills in for a column left out
   of the `INSERT`.
+- **The default round trip**, for a driver that sets `Config.DefaultRoundTrip`:
+  each reported `default_value` is DDL-ready, and declaring a column with it
+  reports it again (see [Declared defaults](#declared-defaults)).
 - **SQL literals**: the `ddl` subtest creates the tables again from the
   generated DDL's literals, on a session in an odd time zone, and checks that
   they read back the same as the bound inputs.
@@ -61,8 +70,10 @@ for the server's version, and rejects a case it can't run as declared.
 - `sq`'s write paths. The harness inserts its rows through `database/sql` with
   bound arguments, not through `sq`'s insert or copy code, and doesn't
   exercise `sq`'s DDL emission.
-- Output formatting. Values are checked as the Go values in each record,
-  before any output writer formats them.
+- Query output formatting. Values are checked as the Go values in each record,
+  before any output writer formats them. (The rebuild rule's check does go
+  through the table JSON writer: see
+  [Type fields and the rebuild rule](#type-fields-and-the-rebuild-rule).)
 - SLQ. The queries are native SQL.
 - That `coltypes.ddl` loads with the database's own client. The `ddl` subtest
   loads the statements through the Go driver, rendered for the connected
@@ -112,6 +123,32 @@ executing the query, before any row is scanned, nothing adds the name, and
 `UnnamedQueryErr` checks the text only, outside the query text. Say why on the
 case.
 
+### Inspect and query kinds
+
+A column's query result kind is expected to be its inspect kind, as
+[#1365](https://github.com/neilotoole/sq/issues/1365)'s spec requires (D8): a
+difference is a bug, apart from the SQLite and rqlite columns whose kind comes
+from their values, which D8 excepts. Where one is known, record it with
+`WithKnownKindMismatch`, citing the issue that tracks it, and say what differs
+in a comment on the case:
+
+```go
+// candidate issue (#1388): MONEY is kind decimal in inspect, but its query result
+// kind is unknown, and its values come back as formatted text.
+typetest.NewCase("money", "MONEY", fixt.MoneyZ, fixt.Money, "money", "money", kind.Decimal).
+	WithKnownKindMismatch(kind.Unknown, "#1388").
+```
+
+Where only one variant differs, set `KindMismatch` in its `PerVariant`, with
+`typetest.KnownKindMismatch(kind.Text, "#1388")`. `Resolve` rejects a mismatch
+that doesn't cite one issue (`#1388`, or `owner/repo#123`), and one whose query
+kind is the inspect kind, so a mismatch that's fixed has its record removed.
+There's no other way to expect a different query kind, so every tolerated
+mismatch is listed with its issue, and a new one fails the test. Phase A of
+#1365 ships only with no new mismatch on any driver. Nothing tells the
+mismatches recorded before phase A from one added since, so a new
+`WithKnownKindMismatch` is for review to catch.
+
 ### Server versions and settings
 
 - `MinVer` excludes a case on servers that don't have the type, or can't create
@@ -140,11 +177,12 @@ same `coltype_test.go`, named `TestColumnTypes_<TYPE>`:
   `CREATE TABLE` rejects.
 - If the type breaks the harness's model (at most one such column per table,
   values the database generates), the test is written by hand and reuses
-  `typetest.DiffMeta` for its inspect checks. SQL Server's
-  `TestColumnTypes_ROWVERSION` does this.
+  `typetest.DiffMeta` for its inspect checks, and `typetest.DiffRebuild` with
+  the driver's rule once it has one. SQL Server's `TestColumnTypes_ROWVERSION`
+  does this.
 
 An expected `default_value` that contains the generated table name (a Postgres
-serial column's `nextval('<table>_col_serial_seq'::regclass)`, for example)
+serial column's `nextval('public.<table>_col_serial_seq'::regclass)`, for example)
 uses `typetest.TableToken` in its place.
 
 ### Declared defaults
@@ -161,6 +199,30 @@ drafts them. A type that can't take a default leaves `Defaulted` out with
 there in its version override, for example
 `typetest.Override{Before: "v8.0.13", Variants: []typetest.Variant{typetest.NotNull, typetest.Nullable}}`.
 
+### The default round trip
+
+[#1365](https://github.com/neilotoole/sq/issues/1365)'s spec (D18) makes
+`default_value` DDL-ready: `DEFAULT` followed by it is valid in a column
+definition, and the column it creates reports the same `default_value`. A driver
+that sets `Config.DefaultRoundTrip` has that checked. After the other checks,
+`Run` creates one more table, declaring each Defaulted column as its type with
+`DEFAULT` and the `default_value` that column reports, and requires each to
+report the same `default_value` again, from both `TableMetadata` and
+`SourceMetadata`. A failure names the column and shows its declaration, the
+reported `default_value` and the one read back. Generated columns, which have no
+default, and Identity columns, whose default names a sequence created for their
+own table, aren't redeclared. The cases should cover the defaults D18 names:
+general expressions, `CURRENT_TIMESTAMP` or the engine's equivalent, and string
+literals that are empty, contain a quote, or contain a backslash. A driver whose
+`default_value` isn't DDL-ready yet leaves `DefaultRoundTrip` false; its phase A
+change turns it on.
+
+The round trip's table holds the tested table's other columns too, declared as
+before, so that a default that refers to another column still works. It's
+created after `Config.CheckSettings`, as the tested table is. If it can't be
+created, each redeclared column is tried in a table of its own, and each that
+fails alone is reported.
+
 ### Expression defaults
 
 An expression default, such as `now()` or `(1 + 6)`, is a case of its own,
@@ -174,7 +236,8 @@ which time zone, the test runs. For example:
 
 ```go
 typetest.NewExprCase("expr_now", "TIMESTAMPTZ", "now()", typetest.NotNullOf[time.Time](),
-	"timestamptz", "timestamp with time zone", kind.Datetime).
+	"timestamp", "timestamp with time zone", kind.Datetime).
+	WithWantTypeParams(pgWithTZ).
 	WithWantDefault("now()"),
 ```
 
@@ -205,8 +268,9 @@ statements (`WithSetup` and `WithTeardown`), with `typetest.TableToken` for the
 table's name. This is Postgres's:
 
 ```go
-typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "int4", "integer", kind.Int).
-	WithWant(typetest.Want{Default: typetest.Is("nextval('" + typetest.TableToken + "_seq'::regclass)")}).
+typetest.NewIdentityCase("seq_int", "INTEGER DEFAULT nextval('{table}_seq')", "integer", "integer",
+	kind.Int).
+	WithWant(typetest.Want{Default: typetest.Is("nextval('public." + typetest.TableToken + "_seq'::regclass)")}).
 	WithSetup("CREATE SEQUENCE {table}_seq").
 	WithTeardown("DROP SEQUENCE {table}_seq"),
 ```
@@ -217,6 +281,68 @@ These cases go at the end of the case table, after an
 case's name is at most 20 characters, so that its table's name and a sequence
 named after it fit every database's identifier limit; `Resolve` rejects a
 longer one.
+
+### Type fields and the rebuild rule
+
+[#1365](https://github.com/neilotoole/sq/issues/1365) defines the fields in
+which `sq inspect` reports a column's type, and drivers are adopting them one at
+a time: `base_type`, the bare type name; `column_type`, the type as the
+engine's DDL writes it; `type_params`, its parameters and modifiers; and, for a
+user-defined type, `type_schema` and, where it has a built-in type under it,
+`underlying_type` (a Postgres enum has none). A case expects `type_params`,
+`type_schema` and `underlying_type` to be absent unless it says otherwise, with
+`WithWantTypeParams`, `WithWantTypeSchema` and `WithWantUnderlyingType`. For
+example, a `DECIMAL(5,2)` column:
+
+```go
+typetest.NewCase("decimal_5_2", "DECIMAL(5,2)", fixt.DecimalZ, msDecimal5_2Max, "decimal", "decimal(5,2)",
+	kind.Decimal).
+	WithWantTypeParams(sqlz.TypeParams{Precision: new(int64(5)), Scale: new(int64(2))}),
+```
+
+A driver's `Config.Rebuild` is its rule for writing `column_type` from
+`base_type`, `type_params`, `type_schema` and `nullable`. When it's set, every
+column's `column_type` must be rebuilt from those fields, and the result must
+equal the `column_type` the case expects. The fields are read from the column
+as `sq inspect --json` prints a table: the harness writes the column with the
+table JSON writer and decodes the output, so a field that output drops can't be
+used. Each field is read only under its exact key, as a client reads it: a
+field printed as `TYPE_SCHEMA` reads as no `type_schema`. Columns from both
+inspect paths go through the table writer, so a field dropped only from the
+source output (`sq inspect --json @src`) isn't caught. The expectation is
+written out in the case rather than taken from what the driver reports, so
+that a bug in the driver's formatter can't pass its own test. An
+`underlying_type`'s `column_type` is rebuilt the same way, from its own
+`base_type` and `type_params`.
+
+Where the database keeps a declared type as written, the rebuild is its
+canonical spelling instead: SQLite reports a column declared `DECIMAL(05,+02)`
+as written, and it rebuilds as `DECIMAL(5,2)`. The case states the rebuilt
+form with `WithWantRebuiltColumnType`.
+
+The rebuild checks the structured fields. For SQLite and rqlite, replay the
+original `column_type` to preserve storage behavior. SQLite uses the entire
+declaration to determine affinity, so `VARCHAR /* INT */ (16)` stores `'007'`
+as integer `7`, while its rebuild `VARCHAR(16)` stores text `'007'`.
+
+A column whose type is outside the `type_params` vocabulary is exempt from the
+rebuild rule, and so is its `underlying_type`: the types #1365's spec lists in
+D7 (enums, arrays, composites and intervals), and free-form SQLite type names
+such as `WHATEVER(7, 2)`. Exempt it with `WithRebuildExempt`, giving the reason,
+which must cite the issue that tracks the gap, such as `"interval fields have no
+type_params field (#1835)"`; `Resolve` rejects a reason that cites none. The
+spec's out-of-scope types have theirs: interval fields
+([#1835](https://github.com/neilotoole/sq/issues/1835)), arrays
+([#1836](https://github.com/neilotoole/sq/issues/1836)), enum and set value
+lists ([#1833](https://github.com/neilotoole/sq/issues/1833)), composites
+([#609](https://github.com/neilotoole/sq/issues/609)) and vectors
+([#1309](https://github.com/neilotoole/sq/issues/1309)). An enum that is a
+named type, such as a Postgres enum, has no value list in its `column_type`, and
+isn't exempt: its `base_type` and `type_schema` rebuild it. A gap D7 accepts for
+good, such as a free-form SQLite name, cites the spec's issue,
+[#1365](https://github.com/neilotoole/sq/issues/1365). An exempt column isn't
+required to fail the rebuild. A driver that doesn't report `type_params` yet
+leaves `Config.Rebuild` nil, and nothing is rebuilt.
 
 ## Dump mode
 

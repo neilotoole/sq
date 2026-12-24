@@ -2,6 +2,7 @@ package cli
 
 import (
 	"slices"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/spf13/cobra"
@@ -175,7 +176,7 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
   $ sq diff @prod/sakila @staging/sakila --schema
 
   # Compare schema table structure, and row counts.
-  $ sq diff @prod/sakila @staging/sakila --SN
+  $ sq diff @prod/sakila @staging/sakila -SN
 
   # Compare everything, including table data. Caution: can be slow.
   $ sq diff @prod/sakila @staging/sakila --all
@@ -213,32 +214,16 @@ Exit status is 0 if inputs are the same, 1 if different, 2 on any error.`,
 		cmd.MarkFlagsMutuallyExclusive(flag.DiffAll, nonAllFlags[i])
 	}
 
-	panicOn(cmd.RegisterFlagCompletionFunc(
-		OptDiffDataFormat.Flag().Name,
-		completeStrings(stringz.Strings(diffFormats)...),
-	))
+	setFlagSupportedValues(cmd, OptDiffDataFormat.Flag().Name, stringz.Strings(diffFormats)...)
 
 	addOptionFlag(cmd.Flags(), driver.OptIngestCache)
 	return cmd
 }
 
 // execDiff compares sources or tables.
-func execDiff(cmd *cobra.Command, args []string) (err error) {
+func execDiff(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
 	ru := run.FromContext(ctx)
-
-	var foundDiffs bool
-	defer func() {
-		// From GNU diff help:
-		// > Exit status is 0 if inputs are the same, 1 if different, 2 if trouble.
-		switch {
-		case err != nil:
-			err = errz.WithExitCode(err, 2)
-		case foundDiffs:
-			// We want to exit 1 if diffs were found.
-			err = errz.WithExitCode(errz.ErrNoMsg, 1)
-		}
-	}()
 
 	handle1, table1, err := source.ParseTableHandle(args[0])
 	if err != nil {
@@ -269,24 +254,27 @@ func execDiff(cmd *cobra.Command, args []string) (err error) {
 		return errz.Errorf("number of lines to show must be >= 0")
 	}
 
+	pr := getDiffPrinting(ru.Writers.PrOut, o)
 	diffCfg := &diff.Config{
 		Run:         ru,
 		Lines:       numLines,
 		StopAfter:   OptDiffStopAfter.Get(o),
 		HunkMaxSize: OptDiffHunkMaxSize.Get(o),
-		Printing:    ru.Writers.PrOut.Clone(),
+		Printing:    pr,
 		Colors:      ru.Writers.PrOut.Diff.Clone(),
 		Concurrency: tuning.OptErrgroupLimit.Get(options.FromContext(ctx)),
 	}
 
 	if diffCfg.RecordHunkWriter, err = getDiffRecordWriter(
 		OptDiffDataFormat.Get(o),
-		ru.Writers.PrOut,
+		pr,
 		numLines,
+		o,
 	); err != nil {
 		return err
 	}
 
+	var foundDiffs bool
 	switch {
 	case table1 == "" && table2 == "":
 		diffCfg.Modes = getDiffSourceModes(cmd)
@@ -298,7 +286,30 @@ func execDiff(cmd *cobra.Command, args []string) (err error) {
 		foundDiffs, err = diff.ExecTableDiff(ctx, diffCfg, src1, table1, src2, table2)
 	}
 
+	if err == nil && foundDiffs {
+		return errz.WithExitCode(errz.ErrNoMsg, 1)
+	}
 	return err
+}
+
+// getDiffPrinting returns a clone of pr for rendering diff data. Unless the
+// user has set format.datetime or format.time, the clone renders those
+// values with fractional seconds, so that a change of less than a second
+// shows in the diff. Values without a fractional second render as they do by
+// default, such as "2005-05-25T11:30:37Z" or "11:30:37".
+func getDiffPrinting(pr *output.Printing, o options.Options) *output.Printing {
+	pr = pr.Clone()
+	if !o.IsSet(OptDatetimeFormat) {
+		pr.FormatDatetime = func(t time.Time) string {
+			return t.Format(time.RFC3339Nano)
+		}
+	}
+	if !o.IsSet(OptTimeFormat) {
+		pr.FormatTime = func(t time.Time) string {
+			return t.Format("15:04:05.999999999")
+		}
+	}
+	return pr
 }
 
 func getDiffSourceModes(cmd *cobra.Command) *diff.Modes {
@@ -365,7 +376,12 @@ func isAnyDiffModeFlagChanged(cmd *cobra.Command) bool {
 	return false
 }
 
-func getDiffRecordWriter(f format.Format, pr *output.Printing, lines int) (diff.RecordHunkWriter, error) {
+func getDiffRecordWriter(
+	f format.Format,
+	pr *output.Printing,
+	lines int,
+	o options.Options,
+) (diff.RecordHunkWriter, error) {
 	// diffFormats is the set of text-based formats diff can render; other
 	// formats (xlsx, raw, mermaid-erd, …) have no meaningful line-based diff.
 	if !slices.Contains(diffFormats, f) {
@@ -385,7 +401,7 @@ func getDiffRecordWriter(f format.Format, pr *output.Printing, lines int) (diff.
 	}
 
 	// All the rest of the formats have to use the adapter.
-	recWriterFn := getRecordWriterFunc(f)
+	recWriterFn := getRecordWriterFunc(f, o)
 	if recWriterFn == nil {
 		// Shouldn't happen
 		return nil, errz.Errorf("no diff record writer impl for format: %s", f)

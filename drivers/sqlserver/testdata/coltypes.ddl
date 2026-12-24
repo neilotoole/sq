@@ -100,6 +100,13 @@ CREATE TABLE coltypes (
   col_ntext NTEXT NOT NULL,
   col_ntext_n NTEXT NULL,
   col_ntext_d NTEXT DEFAULT N'seven' NOT NULL,
+  col_nvarchar_quote NVARCHAR(16) NOT NULL,
+  col_nvarchar_quote_n NVARCHAR(16) NULL,
+  col_nvarchar_quote_d NVARCHAR(16) DEFAULT N'it''s' NOT NULL,
+  col_nvarchar_backslash NVARCHAR(16) NOT NULL,
+  col_nvarchar_backslash_n NVARCHAR(16) NULL,
+  col_nvarchar_backslash_d NVARCHAR(16) DEFAULT N'a\b' NOT NULL,
+  col_nvarchar_empty_d NVARCHAR(16) DEFAULT N'' NOT NULL,
   col_binary_255 BINARY(255) NOT NULL,
   col_binary_255_n BINARY(255) NULL,
   col_binary_255_d BINARY(255) DEFAULT 0x736576656e NOT NULL,
@@ -212,6 +219,10 @@ INSERT INTO coltypes (
   col_nvarchar_max_n,
   col_ntext,
   col_ntext_n,
+  col_nvarchar_quote,
+  col_nvarchar_quote_n,
+  col_nvarchar_backslash,
+  col_nvarchar_backslash_n,
   col_binary_255,
   col_binary_255_n,
   col_varbinary_255,
@@ -357,6 +368,14 @@ INSERT INTO coltypes (
   N'',
   -- col_ntext_n
   N'',
+  -- col_nvarchar_quote
+  N'',
+  -- col_nvarchar_quote_n
+  N'',
+  -- col_nvarchar_backslash
+  N'',
+  -- col_nvarchar_backslash_n
+  N'',
   -- col_binary_255
   0x,
   -- col_binary_255_n
@@ -465,6 +484,10 @@ INSERT INTO coltypes (
   col_nvarchar_max_n,
   col_ntext,
   col_ntext_n,
+  col_nvarchar_quote,
+  col_nvarchar_quote_n,
+  col_nvarchar_backslash,
+  col_nvarchar_backslash_n,
   col_binary_255,
   col_binary_255_n,
   col_varbinary_255,
@@ -610,6 +633,14 @@ INSERT INTO coltypes (
   N'seven',
   -- col_ntext_n
   N'seven',
+  -- col_nvarchar_quote
+  N'it''s',
+  -- col_nvarchar_quote_n
+  N'it''s',
+  -- col_nvarchar_backslash
+  N'a\b',
+  -- col_nvarchar_backslash_n
+  N'a\b',
   -- col_binary_255
   0x736576656e,
   -- col_binary_255_n
@@ -718,6 +749,10 @@ INSERT INTO coltypes (
   col_nvarchar_max_n,
   col_ntext,
   col_ntext_n,
+  col_nvarchar_quote,
+  col_nvarchar_quote_n,
+  col_nvarchar_backslash,
+  col_nvarchar_backslash_n,
   col_binary_255,
   col_binary_255_n,
   col_varbinary_255,
@@ -862,6 +897,14 @@ INSERT INTO coltypes (
   -- col_ntext
   N'seven',
   -- col_ntext_n
+  NULL,
+  -- col_nvarchar_quote
+  N'it''s',
+  -- col_nvarchar_quote_n
+  NULL,
+  -- col_nvarchar_backslash
+  N'a\b',
+  -- col_nvarchar_backslash_n
   NULL,
   -- col_binary_255
   0x736576656e,

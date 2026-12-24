@@ -2,7 +2,7 @@
 name: Bug report
 about: Create a report to help us improve
 title: ""
-labels: ""
+labels: bug
 assignees: ""
 ---
 
@@ -28,7 +28,7 @@ Paste the output of `sq version --yaml` into the code block below:
 version: v0.39.1
 commit: 82dc378
 timestamp: 2023-06-22T18:31:25Z
-latest_version: v0.39.1
+latest_version: null
 host:
   platform: darwin
   arch: arm64

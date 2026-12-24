@@ -50,8 +50,9 @@ either is a deliberate maintainer change, not a Dependabot one.
 
 The embedded engines, `github.com/mattn/go-sqlite3` and
 `github.com/duckdb/duckdb-go/v2`, run in PR CI on Linux and macOS. Both are CGo,
-and `test-windows-full` only runs on a PR that touches `drivers/` or
-`libsq/files/`, so dispatch Main Pipeline to cover Windows:
+and `test-windows-full` only runs on a PR that touches `drivers/`, `libsq/files/`,
+`libsq/core/ioz/lockfile/`, the shell completion code, `.github/workflows/main.yml` or
+`scripts/go-test-shard.sh`, so dispatch Main Pipeline to cover Windows:
 
 ```bash
 gh workflow run main.yml --ref <branch>
@@ -69,6 +70,7 @@ in `go.mod`).
 | `goimports-reviser` | `make fmt`, then `git status`. If it reorders imports across the tree, hold it for its own PR.                                                                                                                                                                                                       |
 | `tparse`            | `cd tools/tparse && go tool tparse -v` prints the new version.                                                                                                                                                                                                                                       |
 | `betteralign`       | `make gen` (it runs betteralign on the generated parser), then `git status` shows no change.                                                                                                                                                                                                         |
+| `vacuum`            | Update the digests in [`tools/vacuum/vacuum.sh`](../../../../tools/vacuum/vacuum.sh) from the release's `checksums.txt`, then `make jsonschema-lint` passes.                                                                                                                                         |
 
 ## Validate
 

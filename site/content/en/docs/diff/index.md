@@ -4,7 +4,7 @@ description: Diff
 lead: ""
 draft: false
 images:
-weight: 1050
+weight: 1250
 toc: true
 url: /docs/diff
 ---
@@ -50,7 +50,9 @@ $ sq diff @sakila/staging @sakila/prod -OBS
 ## Default behavior
 
 For table diff, the default behavior is to diff table schema and row counts.
-Table row data is not compared.
+Table row data is not compared. If either row count is unknown, as it always is on
+[Cassandra](/docs/drivers/cassandra#inspect), the diff leaves out both: use `--data` to compare the
+rows.
 
 ```shell
 # Diff the "address" table in staging vs prod.
@@ -72,6 +74,20 @@ $ sq diff @sakila/staging @sakila/prod
 
 ![sq diff source default](sq_diff_src_default.png)
 
+## Exit status
+
+In a script, use the exit status to tell a difference from a failure. It's `0` if there's no
+difference, `1` if there is one, and `2` if `sq diff` reports an error.
+
+```shell
+sq diff @sakila/prod.actor @sakila/staging.actor --data > actor.diff
+case $? in
+  0) echo "No differences" ;;
+  1) echo "Rows differ: see actor.diff" ;;
+  *) echo "The comparison failed" ;;
+esac
+```
+
 ## `--data`
 
 To compare row data, use the `--data` (`-d`) flag.
@@ -85,10 +101,17 @@ $ sq diff @sakila/staging.actor @sakila/prod.actor --data
 
 ### Row matching
 
-When both tables have a primary key with the same key columns on each side, and every key column
-is an integer that can't be NULL, `sq diff` matches rows by key. A row whose key is in only one
-table is shown as added (`+`) or removed (`-`), and a row whose key is in both tables but whose
-values differ is shown as changed.
+To compare two tables, `sq diff` first has to decide which rows go together:
+
+| Primary keys                                                                 | How rows are matched                |
+| ---------------------------------------------------------------------------- | ----------------------------------- |
+| Both tables have the same key columns, and all of them are non-null integers | [By key](#matched-by-key)           |
+| Anything else                                                                | [By position](#matched-by-position) |
+
+#### Matched by key
+
+A row whose key is in only one table is shown as removed (`-`) or added (`+`). A row whose key is in
+both tables, but whose values differ, is shown as changed.
 
 For example, if staging is missing actor `2`, only that row is reported, and the rows after it
 still line up:
@@ -103,41 +126,63 @@ $ sq diff @sakila/prod.actor @sakila/staging.actor --data -U1
  3  ED        CHASE     2006-02-15T04:34:33Z
 ```
 
-Otherwise, rows are compared by position: the first row of each table, then the second, and so
-on. That works when the tables differ only in place, but a single inserted or deleted row puts
-every following row out of step, and they are all reported as different. When this happens, the
-output ends with a note:
+#### Matched by position
+
+`sq diff` compares the first row of each table, then the second, and so on. If one table has an
+extra row, every row after it is out of step, and is shown as changed. The same happens if the
+tables hold the same rows in a different order.
+
+The output ends with a note to tell you that the rows were matched this way:
 
 ```text
-… (no usable primary key; rows aligned by position — inserts/deletes may cascade)
+… (no usable primary key; rows aligned by position, so an insert, a delete, or the same rows in a different order show as changes)
 ```
 
-A table that exists in only one of the sources is treated as empty, so its rows are all shown as
-removed or added. If the table exists in neither source, `sq diff` reports an error and exits 2.
-It does the same if a source lists the table but can't read it, such as a SQLite view whose
-underlying table was dropped, with or without `--data`.
+#### ClickHouse tables
+
+If both tables are in ClickHouse and have the same columns in the same order, `sq` sorts the rows by
+every column before comparing them. The same rows then line up, whatever order they're stored in.
+
+There are some limits:
+
+- **A changed value can move a row.** The rows between its old and new places are then out of step.
+  The note says so:
+
+  ```text
+  … (no usable primary key; rows sorted, then aligned by position, so an insert, a delete, or a changed value that moves a row shows as changes)
+  ```
+
+- **Some columns are left out of the sort.** This happens if ClickHouse can't sort by the column's
+  type, or if the two tables' types sort differently, such as `Enum8` and `String`. Similar types
+  are fine, such as two integer types, or a type and its `Nullable` version. Rows that differ only
+  in a left-out column stay in the order they're stored in.
+- **Some different values sort as equal**, such as `[-0]` and `[0]` in an `Array(Float64)` column.
+  Rows that differ only in such values can come out in any order.
+- **The sort can fail**, for example if it exceeds a server limit. `sq diff` then reports an error
+  and exits `2`, rather than compare unsorted rows. It does the same if it can't read the table's
+  metadata.
+
+#### Missing or unreadable tables
+
+| Table                                                                           | Result                                                                    |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| In only one source                                                              | Treats the missing table as empty: every row is shown as removed or added |
+| In neither source                                                               | Reports an error and exits `2`                                            |
+| Listed but unreadable, such as a SQLite view whose underlying table was dropped | Reports an error and exits `2`                                            |
+
+If you don't have permission to read a table, it can look as if the table doesn't exist:
+
+| Database               | Comparing schemas (the default) | Comparing row data |
+| ---------------------- | ------------------------------- | ------------------ |
+| SQL Server, ClickHouse | Permission error                | Permission error   |
+| Postgres               | Treated as missing              | Permission error   |
+| Oracle                 | Treated as missing              | Treated as missing |
 
 ### `--stop`
 
-In early releases, `sq diff --data` would compare every row in the table. Most
-often this wasn't desired. After the first 500 differing rows or so, you probably
-got the idea; the next 999,500 rows of terminal output weren't really helping.
-
-Now diff will stop after N differences, where N is controlled by the `--stop`
-(`-n`) flag, or the [`diff.stop`](/docs/config/#diffstop) config setting. The
-default is `3`. If there are more differences than that, the output ends with a note saying so:
-
-```text
-… (stopped after 3 differences; more exist)
-```
-
-To decide whether more differences exist, `sq` keeps reading for up to 1,000 rows after the last
-one shown. If it doesn't find another difference in that range, it stops reading anyway, and the
-note says the rest of the table wasn't compared:
-
-```text
-… (stopped after 3 differences; remaining rows not compared)
-```
+By default, `sq diff --data` stops after 3 differences, because that's often enough to show what's
+wrong. To change the limit, use the `--stop` (`-n`) flag, or set the
+[`diff.stop`](/docs/config/#diffstop) config option.
 
 ```shell
 # Show the first 5 differing rows.
@@ -146,8 +191,21 @@ $ sq diff @sakila/staging.actor @sakila/prod.actor --data --stop 5
 # Show only the first differing row, using the -n shorthand.
 $ sq diff @sakila/staging.actor @sakila/prod.actor --data -n1
 
-# You can still diff all rows using --stop 0.
+# Compare all rows.
 $ sq diff @sakila/staging.actor @sakila/prod.actor --data --stop 0
+```
+
+If there are more differences, the output ends with a note:
+
+```text
+… (stopped after 3 differences; more exist)
+```
+
+To find that out, `sq` reads up to 1,000 more rows after the last one shown. If none of them differ,
+it doesn't read any further, and the note says that instead:
+
+```text
+… (stopped after 3 differences; remaining rows not compared)
 ```
 
 ### `--format`
@@ -161,6 +219,28 @@ The default is `text`. The available formats are: `text`, `csv`, `tsv`,`json`,
 
 You can change the
 default via [`sq config set diff.data.format`](/docs/config/#diffdataformat).
+
+#### Changes too small to see
+
+By default, times are printed with any fractional seconds, such as `2024-01-01T12:00:00.1Z`, so that
+small changes show. If you've set [`format.datetime`](/docs/config/#formatdatetime) or
+[`format.time`](/docs/config/#formattime), that format is used instead, and a changed row can look
+the same in both tables. `sq diff` still reports the change:
+
+```shell
+$ sq config set format.datetime '%Y-%m-%d %H:%M'
+$ sq diff @prod.event @staging.event --data
+--- @prod.event
++++ @staging.event
+@@ -1,3 +1,3 @@
+-1  2024-01-01 12:00
++1  2024-01-01 12:00
+ 2  2024-01-02 12:00
+ 3  2024-01-03 12:00
+```
+
+Formats other than `text`, `csv` and `tsv` leave out the unchanged rows around such a change, and
+can sometimes leave out the changed row too. The [exit status](#exit-status) is still `1`.
 
 {{< alert icon="👉" >}}
 The `--format` flag only works in conjunction with row data diff (`--data`). Metadata
@@ -188,7 +268,7 @@ Use `--counts` (`-N`) in conjunction with `--schema` to also see row counts.
 $ sq diff @sakila/staging @sakila/prod --schema --counts
 
 # Shorthand
-$ sq diff @sakila/staging @sakila/prod -SC
+$ sq diff @sakila/staging @sakila/prod -SN
 ```
 
 ## `--overview`

@@ -3,11 +3,13 @@ package cli
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
-func newSrcCommand() *cobra.Command {
+func newSrcCommand(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:  "src [@HANDLE]",
 		RunE: execSrc,
@@ -16,7 +18,7 @@ func newSrcCommand() *cobra.Command {
 
   # Set @my1 as active data source
   $ sq src @my1`,
-		Args:              cobra.MaximumNArgs(1),
+		Args:              cobra.MatchAll(cobra.MaximumNArgs(1), validateSourceArg),
 		ValidArgsFunction: completeHandle(1, false),
 		Short:             "Get or set active data source",
 		Long: `Get or set active data source. If no argument provided, get the active data
@@ -28,32 +30,33 @@ source. Otherwise, set @HANDLE as the active data source.`,
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 
+	schemas.add(cmd, srcContracts, nil)
 	return cmd
 }
 
+func validateSourceArg(_ *cobra.Command, args []string) error {
+	if len(args) == 0 || args[0] == "" {
+		return nil
+	}
+	return source.ValidHandle(args[0])
+}
+
 func execSrc(cmd *cobra.Command, args []string) error {
-	ctx := cmd.Context()
-	ru := run.FromContext(ctx)
-	cfg := ru.Config
+	ru := run.FromContext(cmd.Context())
 
 	if len(args) == 0 {
 		// Get the active data source.
-		src := cfg.Collection.Active()
-		if src == nil {
-			return nil
-		}
-
-		return ru.Writers.Source.Source(cfg.Collection, src)
+		src := ru.Config.Collection.Active()
+		return ru.Writers.Source.Source(ru.Config.Collection, src)
 	}
 
-	src, err := cfg.Collection.SetActive(args[0], false)
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		_, err := cfg.Collection.SetActive(args[0], false)
+		return err
+	})
 	if err != nil {
 		return err
 	}
 
-	if err = ru.ConfigStore.Save(ctx, cfg); err != nil {
-		return err
-	}
-
-	return ru.Writers.Source.Source(cfg.Collection, src)
+	return ru.Writers.Source.Source(ru.Config.Collection, ru.Config.Collection.Active())
 }

@@ -1,0 +1,72 @@
+EARLY BETA: Browse sources, tables and columns in the terminal.
+
+Expect bugs and incomplete features. Keyboard shortcuts, flags and
+behavior may change between releases. Please report bugs at
+https://github.com/neilotoole/sq/issues/new/choose
+
+Start on the active source, or give @HANDLE to open its tables directly.
+Use @HANDLE.TABLE or .TABLE to start on a specific table.
+Double-quote unusual table names, as in '@sakila."odd name"'.
+
+The browser needs at least 60 columns and 12 rows. For more room to
+preview data, use 80 columns or more.
+
+Move with the arrow keys or h/j/k/l. Press enter to browse a source or
+expand a table or group, / to filter, and r to preview rows. Press esc
+inside a table group to collapse it. Press ? for all keys or q to quit.
+Browsing leaves the active source unchanged.
+
+With --emit-handle (-q), q prints the selected address to stdout. When
+stdout is redirected, the browser uses the terminal on stderr. Use
+ctrl+c to cancel without printing a selection.
+
+With --no-tui or without a terminal, print the source overview. With
+-q in this case, print only the initial address.
+
+Usage:
+  sq explore [@HANDLE|@HANDLE.TABLE|.TABLE]
+
+Examples:
+  # Browse sources.
+  $ sq explore
+
+  # Open the actor table.
+  $ sq explore @sakila.actor
+
+  # Print the source overview.
+  $ sq explore --no-tui @sakila
+
+  # Export the table you choose.
+  $ table=$(sq explore -q @sakila) && [ -n "$table" ] && sq "$table" --csv > rows.csv
+
+Command flags:
+  -q, --emit-handle        Print only the selected address (e.g. @src.table) on
+                           quit
+      --no-tui             Print the source overview without opening the browser
+      --preview-rows N     Max rows fetched for the preview pane (default 100)
+      --src.schema SCHEMA  Override the schema or catalog for this query
+
+Global flags:
+      --help                 Show help
+      --config PATH          Load config from here
+      --debug.pprof MODE     pprof profiling mode (default "off")
+      --error.format FORMAT  Error output format (default "text")
+  -E, --error.stack          Print error stack trace to stderr
+      --expand               Resolve ${scheme:path} placeholders to their
+                             underlying values
+      --log                  Enable logging
+      --log.file FILE        Log file path
+                             (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format FORMAT    Log output format (text or json) (default "text")
+      --log.level LEVEL      Log level, one of: DEBUG, INFO, WARN, ERROR
+                             (default "DEBUG")
+  -M, --monochrome           Don't print color output
+      --no-progress          Don't show progress bar
+      --no-redact            Don't redact passwords in output (deprecated, use
+                             --reveal)
+      --reveal               Show secret values in output (don't redact
+                             passwords; print keyring values)
+      --theme NAME           Color theme (default "default")
+  -v, --verbose              Print verbose output
+
+Boolean flags accept =true or =false. For example, --verbose=false.

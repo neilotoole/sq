@@ -2,8 +2,10 @@ package sqlw
 
 import (
 	"io"
+	"unicode/utf8"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/yamlw"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -11,6 +13,7 @@ import (
 // NewYAMLWriter returns an output.SQLWriter that emits an SQLPayload as
 // YAML. Output is colorized via yamlw to match sq's other YAML output.
 func NewYAMLWriter(out io.Writer, pr *output.Printing) *YAMLWriter {
+	pr = pr.Scoped(theme.ScopeYAML)
 	return &YAMLWriter{out: out, pr: pr}
 }
 
@@ -22,10 +25,33 @@ type YAMLWriter struct {
 
 // Render implements output.SQLWriter.
 func (w *YAMLWriter) Render(p output.SQLPayload) error {
+	// Replace malformed input bytes before YAML quoting can turn them into
+	// escapes that decode as different characters.
+	if len(p.Args) > 0 {
+		args := make(map[string]string, len(p.Args))
+		for name, value := range p.Args {
+			name = validUTF8(name)
+			if _, exists := args[name]; exists {
+				return errz.New("duplicate SQL argument name after UTF-8 normalization")
+			}
+			args[name] = validUTF8(value)
+		}
+		p.Args = args
+	}
+	p.SLQ = validUTF8(p.SLQ)
+	p.SQL = validUTF8(p.SQL)
+
 	s, err := yamlw.MarshalToString(w.pr, p)
 	if err != nil {
 		return errz.Err(err)
 	}
 	_, err = io.WriteString(w.out, s)
 	return errz.Err(err)
+}
+
+func validUTF8(s string) string {
+	if !utf8.ValidString(s) {
+		return string([]rune(s))
+	}
+	return s
 }

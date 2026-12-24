@@ -3,6 +3,7 @@ package sqlite3
 import (
 	"strings"
 
+	"github.com/neilotoole/sq/drivers/sqlite3/sqlparser"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 )
@@ -18,7 +19,8 @@ func errw(err error) error {
 	case strings.HasPrefix(err.Error(), "no such table:"):
 		// The sqlite driver always returns sqlite3.ErrError(1), so
 		// we need to search by string. Needs further investigation.
-		return driver.NewNotExistError(err)
+		name, _ := sqlparser.NoSuchTableName(err.Error())
+		return driver.NewNotExistError(err, name)
 	default:
 		return errz.Err(err)
 	}

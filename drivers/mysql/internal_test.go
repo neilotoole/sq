@@ -2,7 +2,6 @@
 package mysql
 
 import (
-	"database/sql"
 	"fmt"
 	"testing"
 
@@ -18,6 +17,7 @@ import (
 var (
 	KindFromDBTypeName     = kindFromDBTypeName
 	GetTableRowCountsBatch = getTableRowCountsBatch
+	WithUTF8MB4Results     = withUTF8MB4Results
 )
 
 func TestPlaceholders(t *testing.T) {
@@ -217,52 +217,6 @@ func TestSupportsRenameColumn(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(fmt.Sprintf("%s_mariadb=%v", tc.srv.semver, tc.srv.mariaDB), func(t *testing.T) {
 			require.Equal(t, tc.want, supportsRenameColumn(tc.srv))
-		})
-	}
-}
-
-func TestColumnDefault(t *testing.T) {
-	str := func(s string) sql.NullString { return sql.NullString{String: s, Valid: true} }
-	my := serverVersion{semver: "v9.7.1"}
-	maria := serverVersion{semver: "v12.3.4", mariaDB: true}
-	testCases := []struct {
-		name string
-		def  sql.NullString
-		srv  serverVersion
-		want string
-	}{
-		{name: "mysql_no_default", def: sql.NullString{}, srv: my, want: ""},
-		// On MySQL, a string default of 'NULL' is reported unquoted.
-		{name: "mysql_string_NULL", def: str("NULL"), srv: my, want: "NULL"},
-		{name: "mysql_literal", def: str("7"), srv: my, want: "7"},
-		// A future MySQL 10 is still MySQL: its version string doesn't name MariaDB.
-		{name: "mysql_10_string_NULL", def: str("NULL"), srv: serverVersion{semver: "v10.0.0"}, want: "NULL"},
-		{name: "mariadb_no_default_not_null", def: sql.NullString{}, srv: maria, want: ""},
-		{name: "mariadb_no_default_nullable", def: str("NULL"), srv: maria, want: ""},
-		{
-			name: "mariadb_10_no_default_nullable", def: str("NULL"),
-			srv: serverVersion{semver: "v10.11.20", mariaDB: true}, want: "",
-		},
-		{name: "mariadb_string_NULL", def: str("'NULL'"), srv: maria, want: "'NULL'"},
-		{name: "mariadb_literal", def: str("7"), srv: maria, want: "7"},
-		{name: "mariadb_expr", def: str("current_timestamp()"), srv: maria, want: "current_timestamp()"},
-		// Before 10.2.7, MariaDB reports a string default unquoted, so NULL
-		// is the string default 'NULL'.
-		{
-			name: "mariadb_10_2_6_string_NULL", def: str("NULL"),
-			srv: serverVersion{semver: "v10.2.6", mariaDB: true}, want: "NULL",
-		},
-		{
-			name: "mariadb_10_2_7_no_default_nullable", def: str("NULL"),
-			srv: serverVersion{semver: "v10.2.7", mariaDB: true}, want: "",
-		},
-		{name: "unknown_version", def: str("NULL"), srv: serverVersion{}, want: "NULL"},
-		{name: "mariadb_unknown_version", def: str("NULL"), srv: serverVersion{mariaDB: true}, want: "NULL"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, columnDefault(tc.def, tc.srv))
 		})
 	}
 }

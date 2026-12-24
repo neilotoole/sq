@@ -3,6 +3,7 @@ package duckdb
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -163,13 +164,42 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 	// the extension repository being reachable. See #1151. The limitations
 	// of relying on autoload instead, and the plan to remove them by
 	// statically linking the extensions sq needs, are in #1155.
-	connector, err := duckdbdriver.NewConnector(dsn, nil)
+	//
+	// The one exception is a schema override: each new connection gets it as
+	// its current schema, as Postgres and MySQL apply theirs, so that SLQ
+	// schema(), native SQL in sq sql and sq inspect follow it, not only the
+	// table names SLQ renders (#1744). SET schema is a cheap statement, not
+	// an extension load.
+	connector, err := duckdbdriver.NewConnector(dsn, schemaInitFn(ctx, src.Schema))
 	if err != nil {
 		return nil, errz.Err(err)
 	}
 	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
+}
+
+// schemaInitFn returns a connection init function that makes schemaName
+// the connection's current schema, or nil when schemaName is empty.
+//
+// A schema that doesn't exist (DuckDB: `SET schema: No catalog + schema
+// named "x" found`) leaves the connection on its default schema, as before,
+// rather than failing it: sq doesn't check a config schema when it opens a
+// source, and SLQ can be rendered for such a source without reading it. A
+// query against it still fails, since its table names are qualified with the
+// override. The failure is logged at debug level.
+func schemaInitFn(ctx context.Context, schemaName string) func(sqldriver.ExecerContext) error {
+	if schemaName == "" {
+		return nil
+	}
+	log := lg.FromContext(ctx)
+	stmt := "SET schema = " + stringz.SingleQuote(schemaName)
+	return func(execer sqldriver.ExecerContext) error {
+		if _, err := execer.ExecContext(context.Background(), stmt, nil); err != nil {
+			log.Debug("DuckDB: schema override not applied to connection", lga.Schema, schemaName, lga.Err, err)
+		}
+		return nil
+	}
 }
 
 // dsnFromLocation converts an sq location string ("duckdb:///path/to.duckdb?param=val")
@@ -614,7 +644,7 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 	if err := db.QueryRowContext(ctx, stmtCurrentCatalog).Scan(&current); err != nil {
 		return false, errw(err)
 	}
-	return strings.EqualFold(catalog, current), nil
+	return identEqualFold(catalog, current), nil
 }
 
 // SchemaExists implements driver.SQLDriver.
@@ -795,11 +825,96 @@ func (g *grip) DBSemver(ctx context.Context) (string, error) {
 
 // TableMetadata implements driver.Grip.
 func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Table, error) {
-	schemaName, err := g.drvr.CurrentSchema(ctx, g.db)
+	catalog, err := g.drvr.CurrentCatalog(ctx, g.db)
 	if err != nil {
 		return nil, err
 	}
-	return getTableMetadata(ctx, g.db, schemaName, tblName)
+	if g.src.Catalog != "" && !identEqualFold(g.src.Catalog, catalog) {
+		// The lookup and its schema mapping assume the source's own
+		// database. A query against the source names the catalog override,
+		// which is something else: another database, or a schema, which
+		// DuckDB also accepts there. So report only what the query finds.
+		notFound := driver.NewNotExistError(errz.Errorf(
+			"table {%s} not found: catalog {%s} isn't the database of %s",
+			tblName, g.src.Catalog, g.src.Handle,
+		), "")
+		return nil, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, notFound)
+	}
+
+	schemaName, err := g.lookupSchema(ctx)
+	if err != nil {
+		return nil, err
+	}
+	countName := tablefq.T{Catalog: g.src.Catalog, Schema: g.src.Schema, Table: tblName}.
+		Render(g.drvr.Dialect().Enquote)
+	md, err := getTableMetadata(ctx, g.db, schemaName, tblName, countName)
+	// The lookup searches only non-internal tables and views, so it misses
+	// an internal view such as duckdb_tables, which a query finds.
+	return md, driver.ConfirmNotExist(ctx, g.drvr, g.db, g.src, tblName, err)
+}
+
+// lookupSchema returns the schema that TableMetadata searches: the source's
+// schema override, as a query against the source applies it, or else the
+// current schema. A catalog override doesn't change it: TableMetadata has
+// already checked that the override names the source's database.
+func (g *grip) lookupSchema(ctx context.Context) (string, error) {
+	if g.src.Schema == "" {
+		return g.drvr.CurrentSchema(ctx, g.db)
+	}
+
+	// The metadata queries match the schema name exactly, but DuckDB ignores
+	// case in an identifier, so find the name as the catalog spells it.
+	rows, err := g.db.QueryContext(ctx,
+		`SELECT schema_name FROM duckdb_schemas() WHERE database_name = current_database()`)
+	if err != nil {
+		return "", errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	var match string
+	for rows.Next() {
+		var name string
+		if err = rows.Scan(&name); err != nil {
+			return "", errw(err)
+		}
+		if name == g.src.Schema {
+			return name, nil
+		}
+		if match == "" && identEqualFold(name, g.src.Schema) {
+			match = name
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return "", errw(err)
+	}
+	if match == "" {
+		// No such schema: the lookup doesn't find the table, and neither
+		// does a query.
+		return g.src.Schema, nil
+	}
+	return match, nil
+}
+
+// identEqualFold reports whether a and b name the same identifier. DuckDB
+// ignores case in an identifier, even a quoted one, but only in ASCII
+// letters: unlike strings.EqualFold, "ä" and "Ä" differ.
+func identEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		ca, cb := a[i], b[i]
+		if 'A' <= ca && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if 'A' <= cb && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
+	}
+	return true
 }
 
 // Close implements driver.Grip. Subsequent calls are no-op and return the

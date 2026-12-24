@@ -40,7 +40,7 @@ jobs:
     outputs:
       cases: ${{ steps.list.outputs.cases }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: list
         run: echo "cases=$(scripts/test-install-sh.sh --list | jq -Rsc 'split("\n") | map(select(. != ""))')" >> "$GITHUB_OUTPUT"
 
@@ -54,7 +54,7 @@ jobs:
         case: ${{ fromJSON(needs.cases.outputs.cases) }}
     name: ${{ matrix.case }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Test install.sh
         env:
           CASE: ${{ matrix.case }}
