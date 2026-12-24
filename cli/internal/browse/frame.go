@@ -67,8 +67,21 @@ func (m Frame) title(width int) string {
 // selectable items from group headings when counting the rows out of view.
 // offset remembers the first visible row between frames.
 func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) string {
+	return m.Layout(all, isItem, cursorRow, offset).WithNotice(m.Notice)
+}
+
+// Layout holds the rendered panes so a changing notice doesn't require
+// measuring and styling every row in the list again.
+type Layout struct {
+	body    string
+	frame   Frame
+	helpPad int
+}
+
+// Layout renders the list and preview, leaving the footer for WithNotice.
+func (m Frame) Layout(all []string, isItem []bool, cursorRow int, offset *int) Layout {
 	if m.Width <= 0 || m.Height <= 0 {
-		return ""
+		return Layout{}
 	}
 	pr := m.Pr
 	listHeader := m.Header
@@ -102,21 +115,6 @@ func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) 
 
 	pad := func(s string) string {
 		return s + strings.Repeat(" ", max(listWidth-ansi.StringWidth(s), 0))
-	}
-	// A notice goes above the help line so the keys stay visible.
-	// In a window too short for that row, the help line shows it instead.
-	helpRows := make([]string, helpPad)
-	noticeAbove := helpPad > 0 && m.Notice != ""
-	if noticeAbove {
-		helpRows[helpPad-1] = " " + ansi.Truncate(m.Notice, max(m.Width-rightMargin-1, 1), "…")
-	}
-	// Use spare room above the keys. A notice always takes priority.
-	if helpPad > 0 && m.FooterLabel != "" {
-		line := helpRows[helpPad-1]
-		space := m.Width - rightMargin - ansi.StringWidth(line) - ansi.StringWidth(m.FooterLabel)
-		if space >= minNoticeGap {
-			helpRows[helpPad-1] = line + strings.Repeat(" ", space) + pr.Muted.Sprint(m.FooterLabel)
-		}
 	}
 	rows := make([]string, 0, m.Height)
 	rows = append(rows, make([]string, topPad)...)
@@ -163,16 +161,42 @@ func (m Frame) Content(all []string, isItem []bool, cursorRow int, offset *int) 
 			rows = append(rows, pad(l)+sep+p)
 		}
 	}
-	rows = append(rows, helpRows...)
-	rows = append(rows, m.helpLine(noticeAbove))
-
 	for i, row := range rows {
 		rows[i] = ansi.Truncate(strings.TrimRight(row, " "), m.Width, "…")
 	}
-	if m.Height > 0 && len(rows) > m.Height {
-		rows = rows[:m.Height]
+	if len(rows) >= m.Height {
+		return Layout{body: strings.Join(rows[:m.Height], "\n")}
 	}
-	return strings.Join(rows, "\n")
+	return Layout{frame: m, body: strings.Join(rows, "\n"), helpPad: helpPad}
+}
+
+// WithNotice returns the whole screen with the given notice in the footer.
+func (l Layout) WithNotice(notice string) string {
+	m, helpPad := l.frame, l.helpPad
+	if m.Height == 0 {
+		return l.body
+	}
+	m.Notice = notice
+	// A notice goes above the help line so the keys stay visible.
+	// In a window too short for that row, the help line shows it instead.
+	helpRows := make([]string, helpPad+1)
+	noticeAbove := helpPad > 0 && m.Notice != ""
+	if noticeAbove {
+		helpRows[helpPad-1] = " " + ansi.Truncate(m.Notice, max(m.Width-rightMargin-1, 1), "…")
+	}
+	// Use spare room above the keys. A notice always takes priority.
+	if helpPad > 0 && m.FooterLabel != "" {
+		line := helpRows[helpPad-1]
+		space := m.Width - rightMargin - ansi.StringWidth(line) - ansi.StringWidth(m.FooterLabel)
+		if space >= minNoticeGap {
+			helpRows[helpPad-1] = line + strings.Repeat(" ", space) + m.Pr.Muted.Sprint(m.FooterLabel)
+		}
+	}
+	helpRows[helpPad] = m.helpLine(noticeAbove)
+	for i, row := range helpRows {
+		helpRows[i] = ansi.Truncate(strings.TrimRight(row, " "), m.Width, "…")
+	}
+	return l.body + "\n" + strings.Join(helpRows, "\n")
 }
 
 // scroll returns at most height rows of rows to show, scrolled so that the

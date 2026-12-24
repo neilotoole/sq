@@ -43,6 +43,17 @@ With `actor` selected, the right pane shows its columns, indexes and foreign key
 `enter` to expand the table, move down to `columns` and press `enter` again. Move to a column
 to see its type, default value and other details.
 
+If the database reports no type for a column, the list shows the kind `sq` inferred, such as
+`int (inferred)`, when available. Select a view to see its SQL definition below the columns
+if the database provides it. Press `→` to focus the details pane and scroll with `↑` and `↓`.
+
+If a request takes more than two seconds, a spinner above the keys shows what's loading and
+how long you've been waiting. You can keep browsing while metadata loads. Press `esc` to leave
+a row preview and cancel its query, or `ctrl+c` to quit without printing a selection.
+
+Use [`progress.delay`](/docs/config/#progressdelay) to change the delay or `--no-progress` to
+hide the spinner.
+
 ## Preview rows
 
 Press `r` to query the selected table. The preview uses the same [theme](/docs/config/themes)

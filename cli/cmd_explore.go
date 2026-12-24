@@ -134,19 +134,19 @@ func execExplore(cmd *cobra.Command, args []string) error {
 	source.Sort(sources)
 
 	cfg := explore.Config{
-		Sources:      sources,
-		FocusedSrc:   src,
-		FocusedTable: req.table,
-		Active:       ru.Config.Collection.Active(),
-		OpenTables:   len(args) > 0,
-		Pr:           pr,
-		PreviewRows:  previewRows,
+		Sources:       sources,
+		FocusedSrc:    src,
+		FocusedTable:  req.table,
+		Active:        ru.Config.Collection.Active(),
+		OpenTables:    len(args) > 0,
+		Pr:            pr,
+		PreviewRows:   previewRows,
+		Progress:      OptProgress.Get(src.Options) && OptProgressMaxBars.Get(src.Options) > 0,
+		ProgressDelay: OptProgressDelay.Get(src.Options),
 	}
 
-	// The TUI owns the terminal. Progress bars (rendered to stderr by
-	// metadata fetches and ingest jobs) would scribble over bubbletea's
-	// alt screen, so stop the progress widget and detach it from the
-	// context for the TUI's lifetime. Progress consumers are nil-safe.
+	// The TUI draws its own progress indicator. Keep the metadata and
+	// ingest workers from writing progress bars over the alternate screen.
 	if prog := progress.FromContext(ctx); prog != nil {
 		prog.Stop()
 		ctx = progress.NewContext(ctx, nil)

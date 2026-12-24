@@ -32,12 +32,38 @@ func (m *Model) content() string {
 	if m.help {
 		return m.helpView()
 	}
+	layout := m.loads.layout
+	if layout == nil {
+		panes := m.layout()
+		layout = &panes
+		if m.loads.tick != nil {
+			m.loads.layout = layout
+		}
+	}
+	pr := m.cfg.Pr
+	notice := m.notice
+	switch {
+	case m.filtering:
+		notice = "/" + pr.Name.Sprint(stringz.Printable(m.filter())) + "▏"
+	case m.preview != nil && notice == "":
+		notice = m.preview.notice(m.width - 3)
+	case m.filter() != "" && notice == "":
+		notice = pr.Hint.Sprint("Filter  /"+stringz.Printable(m.filter())) + "   esc" + pr.Muted.Sprint(" clear")
+	}
+	notice = m.progressNotice(notice)
+	if m.reloading && notice == "" {
+		notice = pr.Hint.Sprint("Reloading " + stringz.Printable(m.focusedSrc.Handle) + "…")
+	}
+	return layout.WithNotice(notice)
+}
+
+func (m *Model) layout() browse.Layout {
 	pr := m.cfg.Pr
 	f := browse.Frame{
 		Pr: pr, Width: m.width, Height: m.height,
 		FooterLabel: betaLabel,
 		Title:       stringz.Printable(m.currentAddress()), Preview: m.detailView,
-		PreviewFocused: m.focused == paneDetail, Notice: m.notice, Keys: m.helpKeys(), ShortHelp: shortHelp,
+		PreviewFocused: m.focused == paneDetail, Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
 	var rows []string
 	var cursor int
@@ -78,15 +104,7 @@ func (m *Model) content() string {
 			f.Status = fmt.Sprintf("%d tables and views", len(m.schema.root.children))
 		}
 	}
-	switch {
-	case m.filtering:
-		f.Notice = "/" + pr.Name.Sprint(stringz.Printable(m.filter())) + "▏"
-	case m.preview != nil && f.Notice == "":
-		f.Notice = m.preview.notice(m.width - 3)
-	case m.filter() != "" && f.Notice == "":
-		f.Notice = pr.Hint.Sprint("Filter  /"+stringz.Printable(m.filter())) + "   esc" + pr.Muted.Sprint(" clear")
-	}
-	return f.Content(rows, nil, cursor, offset)
+	return f.Layout(rows, nil, cursor, offset)
 }
 
 var shortHelp = map[string]string{
@@ -117,18 +135,28 @@ func (m *Model) helpKeys() []key.Binding {
 		}
 		keys = append(keys, k.Filter)
 	case paneDetail:
-		if p := m.preview; p != nil && (p.mode != previewTable || p.err == nil && len(p.rows) > 0) {
+		if p := m.preview; p != nil {
+			back := k.Back
+			if p.query != "" {
+				back = h("esc", "clear")
+			} else if p.loading(m.cfg.PreviewRows) {
+				back = h("esc", "cancel")
+			}
 			switch {
 			case p.mode == previewFind:
 				return []key.Binding{h("enter", "keep"), h("esc", "clear")}
 			case p.mode == previewCopy:
 				return []key.Binding{h("esc", "cancel"), k.Quit}
+			case p.err != nil || p.done && len(p.rows) == 0:
+				return []key.Binding{k.Preview, back, k.Help, k.Quit}
+			case len(p.rows) == 0:
+				return []key.Binding{back, h("/", "find"), k.Help, k.Quit}
 			case p.inspecting:
 				return []key.Binding{h("↑/↓", "scroll"), k.CopyData, k.Back, k.Help, k.Quit}
 			default:
 				return []key.Binding{
 					h("↑↓←→", "move"), h("enter", "value"), h("/", "find"), k.CopyData,
-					k.Freeze, k.Back, k.Help, k.Quit,
+					k.Freeze, back, k.Help, k.Quit,
 				}
 			}
 		}
