@@ -131,10 +131,7 @@ func (d *driveri) detectConnParams(ctx context.Context, src *source.Source,
 	}
 
 	client := &http.Client{
-		// clientTimeout honors the gorqlite-native ?timeout=N URL
-		// param (integer seconds) over conn.open-timeout, keeping the
-		// probe consistent with the documented timeout behavior.
-		Timeout:   clientTimeout(loc, src.Options),
+		Timeout:   probeTimeout(loc, src.Options),
 		Transport: transport, // nil means http.DefaultTransport
 		// Do not follow redirects: a redirect to https:// is itself
 		// a TLS signal that probeIndicatesTLS must see; following it

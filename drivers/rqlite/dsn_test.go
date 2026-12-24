@@ -218,22 +218,24 @@ func TestValidateSource_AllowsPlaceholderLocation(t *testing.T) {
 	require.Same(t, src, got)
 }
 
-func TestClientTimeout(t *testing.T) {
-	// The gorqlite-native ?timeout param wins over the option default.
-	got := clientTimeout("https://host:4001?timeout=30", options.Options{})
-	require.Equal(t, 30*time.Second, got)
+func TestTimeouts(t *testing.T) {
+	opts := options.Options{driver.OptConnOpenTimeout.Key(): 3 * time.Second}
 
-	// No param: falls back to OptConnOpenTimeout's default.
-	got = clientTimeout("https://host:4001", options.Options{})
-	require.Equal(t, driver.OptConnOpenTimeout.Get(options.Options{}), got)
-
-	// Invalid param: falls back.
-	got = clientTimeout("https://host:4001?timeout=abc", options.Options{})
-	require.Equal(t, driver.OptConnOpenTimeout.Get(options.Options{}), got)
-
-	// Non-positive param: falls back.
-	got = clientTimeout("https://host:4001?timeout=0", options.Options{})
-	require.Equal(t, driver.OptConnOpenTimeout.Get(options.Options{}), got)
+	for _, tc := range []struct {
+		dsn         string
+		wantRequest time.Duration
+		wantProbe   time.Duration
+	}{
+		{dsn: "https://host:4001?timeout=30", wantRequest: 30 * time.Second, wantProbe: 30 * time.Second},
+		{dsn: "https://host:4001", wantRequest: defaultRequestTimeout, wantProbe: 3 * time.Second},
+		{dsn: "https://host:4001?timeout=abc", wantRequest: defaultRequestTimeout, wantProbe: 3 * time.Second},
+		{dsn: "https://host:4001?timeout=0", wantRequest: defaultRequestTimeout, wantProbe: 3 * time.Second},
+	} {
+		t.Run(tc.dsn, func(t *testing.T) {
+			require.Equal(t, tc.wantRequest, requestTimeout(tc.dsn))
+			require.Equal(t, tc.wantProbe, probeTimeout(tc.dsn, opts))
+		})
+	}
 }
 
 func TestConnParams_HasTLSAndInsecure(t *testing.T) {

@@ -195,43 +195,53 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 		return nil, err
 	}
 
-	var db *sql.DB
-	if opts.insecure {
-		db = sql.OpenDB(&insecureConnector{
-			dsn:    dsn,
-			client: newInsecureHTTPClient(clientTimeout(dsn, src.Options)),
-		})
-	} else {
-		db, err = sql.Open(sqDBDrvrName, dsn)
-		if err != nil {
-			// Don't include dsn in the error: it may carry credentials.
-			return nil, errz.Wrapf(enrichConnError(errw(err), src),
-				"failed to open rqlite source %s", src.Handle)
-		}
-	}
-
+	db := sql.OpenDB(&connector{
+		dsn:         dsn,
+		transport:   newTransport(opts.insecure),
+		openTimeout: driver.OptConnOpenTimeout.Get(src.Options),
+		reqTimeout:  requestTimeout(dsn),
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
 
-// clientTimeout returns the HTTP client timeout for the clients that
-// sq constructs itself: the insecure (skip-verify) connection path
-// and the conn param detection probe. gorqlite applies the
-// gorqlite-native ?timeout=N URL param (integer seconds) only when it
-// constructs its own http.Client; sq passes a custom client on these
-// paths, so the param must be honored here. ?timeout takes precedence
-// over conn.open-timeout, matching what gorqlite does on the default
-// path when no custom client is supplied.
-func clientTimeout(dsn string, o options.Options) time.Duration {
-	timeout := driver.OptConnOpenTimeout.Get(o)
-	if u, err := url.Parse(dsn); err == nil {
-		if v := u.Query().Get("timeout"); v != "" {
-			if secs, err := strconv.Atoi(v); err == nil && secs > 0 {
-				timeout = time.Duration(secs) * time.Second
-			}
-		}
+// defaultRequestTimeout is the timeout for each HTTP request if the location
+// has no timeout param. It's the same as gorqlite's default.
+const defaultRequestTimeout = 10 * time.Second
+
+// requestTimeout returns the timeout for each HTTP request to the node,
+// including one that runs a query: the DSN's timeout param, in seconds, or
+// else defaultRequestTimeout. Option conn.open-timeout doesn't affect it,
+// because that option limits only the time taken to connect.
+func requestTimeout(dsn string) time.Duration {
+	if timeout, ok := timeoutParam(dsn); ok {
+		return timeout
 	}
-	return timeout
+	return defaultRequestTimeout
+}
+
+// probeTimeout returns the timeout for each request that detectConnParams
+// makes: loc's timeout param, or else conn.open-timeout.
+func probeTimeout(loc string, o options.Options) time.Duration {
+	if timeout, ok := timeoutParam(loc); ok {
+		return timeout
+	}
+	return driver.OptConnOpenTimeout.Get(o)
+}
+
+// timeoutParam returns the value of rawURL's timeout param, a whole number of
+// seconds. It returns false if the param is missing or isn't a positive
+// integer.
+func timeoutParam(rawURL string) (time.Duration, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return 0, false
+	}
+	secs, err := strconv.Atoi(u.Query().Get("timeout"))
+	if err != nil || secs <= 0 {
+		return 0, false
+	}
+	return time.Duration(secs) * time.Second, true
 }
 
 // Truncate implements driver.Driver.
