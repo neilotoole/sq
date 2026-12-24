@@ -591,8 +591,8 @@ func processFlagActiveSchema(cmd *cobra.Command, src *source.Source) (modified b
 }
 
 // readsStdin reports whether the driver of type typ can read piped input:
-// a document driver, which ingests it, or SQLite or DuckDB, whose database
-// file checkStdinSource copies to a temp file. A client/server driver reads
+// a document driver, or SQLite or DuckDB, whose database file
+// checkStdinSource copies to a temp file (as it does a Parquet file). A client/server driver reads
 // from a server, not from stdin: with --ingest.driver postgres, piped input
 // failed with an unrelated driver error, such as "invalid PostgreSQL
 // connection string" (#1709).
@@ -662,7 +662,7 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 		}
 	}
 
-	if typ != drivertype.SQLite && typ != drivertype.DuckDB {
+	if typ != drivertype.SQLite && typ != drivertype.DuckDB && typ != drivertype.Parquet {
 		return newSource(
 			ctx,
 			ru.DriverRegistry,
@@ -673,17 +673,27 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 		)
 	}
 
-	// We have special handling to allow reading a sqlite or duckdb db from stdin, e.g.:
+	// We have special handling to allow reading a sqlite or duckdb db, or a
+	// parquet file, from stdin, e.g.:
 	//
 	//  $ cat sakila.db | sq '.actor'
 	//  $ cat sakila.duckdb | sq '.actor'
+	//  $ cat actor.parquet | sq '.data'
+	//
+	// These types aren't ingested via a streaming reader: the sqlite and
+	// duckdb drivers open a db file directly, and the parquet driver points
+	// DuckDB's read_parquet at a file path.
 	//
 	// We create a temp file, and copy the stdin data to it from the reader
 	// returned from Files.NewReader for @stdin. Note that it's too late to copy
 	// from stdin directly, because we've already sampled stdin above to determine
 	// the driver type. Then we return a source with handle @stdin, but with the
 	// location set to the temp file.
-	tmpFile, err := ru.Files.CreateTemp("stdin_*.db", true)
+	pattern := "stdin_*.db"
+	if typ == drivertype.Parquet {
+		pattern = "stdin_*.parquet"
+	}
+	tmpFile, err := ru.Files.CreateTemp(pattern, true)
 	if err != nil {
 		return nil, err
 	}
@@ -712,11 +722,15 @@ func checkStdinSource(ctx context.Context, ru *run.Run) (*source.Source, error) 
 		return nil, err
 	}
 
-	scheme := "sqlite3://"
-	if typ == drivertype.DuckDB {
-		scheme = "duckdb://"
+	switch typ { //nolint:exhaustive // only the stdin-materialized types reach here
+	case drivertype.DuckDB:
+		src.Location = "duckdb://" + tmpFile.Name()
+	case drivertype.Parquet:
+		// Parquet locations are bare file paths (or URLs), no scheme prefix.
+		src.Location = tmpFile.Name()
+	default:
+		src.Location = "sqlite3://" + tmpFile.Name()
 	}
-	src.Location = scheme + tmpFile.Name()
 	// The temp path is an internally constructed literal, not a
 	// placeholder template: mark it so resolution is a no-op.
 	src.SecretsResolved = true

@@ -123,6 +123,7 @@ minimum, the following drivers are bundled:
   jsona      JSON Array: LF-delimited JSON arrays
   jsonl      JSON Lines: LF-delimited JSON objects
   xlsx       Microsoft Excel XLSX
+  parquet    Apache Parquet
 
 DRIVER NOTES:
 

@@ -38,6 +38,7 @@ Sakila reaches `sq`'s tests two ways:
   - Excel: [`drivers/xlsx/testdata/sakila.xlsx`](../drivers/xlsx/testdata)
   - CSV / TSV: [`drivers/csv/testdata/sakila-csv/`](../drivers/csv/testdata)
     (and `sakila-tsv/`, plus `*-noheader/` variants)
+  - Parquet: [`drivers/parquet/testdata/sakila-parquet/`](../drivers/parquet/testdata)
 - **External engines**: Postgres, MySQL, MariaDB, SQL Server, ClickHouse,
   Oracle, rqlite, and Cassandra, each requiring a running `sakiladb/*` container. Tests that touch
   these skip automatically under `-short`: the test harness (`th.Source`) skips them.
@@ -51,8 +52,8 @@ test code. It defines:
 - **Handle constants** are the `@sakila_*` source handles: `@sakila_sl3`, `@sakila_duck`,
   `@sakila_pg`, `@sakila_my`, `@sakila_maria`, `@sakila_ms`, `@sakila_ch`, `@sakila_or`,
   `@sakila_rq`, `@sakila_dbx`, `@sakila_cass`, plus the document handles `@sakila_xlsx`,
-  `@sakila_csv_actor`, `@sakila_tsv_actor`, and their variants. The engine **version** is a property
-  of the image the source points at, not of the handle
+  `@sakila_csv_actor`, `@sakila_tsv_actor`, `@sakila_parquet_actor`, and their variants. The engine
+  **version** is a property of the image the source points at, not of the handle
   ([#958](https://github.com/neilotoole/sq/issues/958)). MySQL and MariaDB are separate engines with
   separate handles, though both are served by the `mysql` driver: a test that should run on both
   runs a subtest for each of `sakila.My` and `sakila.Maria`, and `testh.Helper.Open` fails the test
@@ -225,6 +226,8 @@ per format:
 - **CSV/TSV:** [`generate-sakila.sh`](../drivers/csv/testdata/generate-sakila.sh)
 - **XLSX:** the [`genxlsx`](../drivers/xlsx/internal/genxlsx) command
   (`go run ./drivers/xlsx/internal/genxlsx`)
+- **Parquet:** [`generate-sakila.sh`](../drivers/parquet/testdata/generate-sakila.sh), which
+  converts the CSV fixtures with the `duckdb` CLI
 
 Regenerate with those when the schema or data changes, rather than editing the
 binary fixtures directly.

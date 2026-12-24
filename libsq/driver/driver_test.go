@@ -630,6 +630,7 @@ var coreDrivers = []drivertype.Type{
 	drivertype.JSONA,
 	drivertype.JSONL,
 	drivertype.XLSX,
+	drivertype.Parquet,
 }
 
 // sqlDrivers is a slice of the SQL driver types.
@@ -654,6 +655,7 @@ var docDrivers = []drivertype.Type{
 	drivertype.JSONA,
 	drivertype.JSONL,
 	drivertype.XLSX,
+	drivertype.Parquet,
 }
 
 func TestRegistry_DriversMetadata_All(t *testing.T) {

@@ -19,7 +19,7 @@ Subdirectories add their own conventions on top of these rules:
 `sq` is a command-line data wrangler providing jq-style access to structured
 data sources (ten SQL databases: SQLite, rqlite, DuckDB, Postgres, SQL
 Server, MySQL, ClickHouse, Oracle, Databricks and Cassandra; and document formats like
-CSV, JSON and Excel). User
+CSV, JSON, Excel and Parquet). User
 docs live at
 [sq.io](https://sq.io).
 

@@ -49,6 +49,7 @@ $ sq add ./sakila.db
 ```
 
 `sq` has driver-type detection for [SQLite](/docs/drivers/sqlite), [Excel](/docs/drivers/xlsx),
+[Parquet](/docs/drivers/parquet),
 the three [JSON](/docs/drivers/json/) variants
 ([JSON](/docs/drivers/json/#json), [JSONA](/docs/drivers/json/#json-array), [JSONL](/docs/drivers/json/#json-lines)),
 and [CSV](/docs/drivers/csv)/[TSV](/docs/drivers/csv).

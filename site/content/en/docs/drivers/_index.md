@@ -53,11 +53,12 @@ Document drivers let you query data files, such as CSV, JSON, or Excel, as if th
 tables. A document's location can be a local file path or an HTTP URL. See
 [document source](/docs/source#document-source) for how `sq` ingests and caches documents.
 
-| Driver                      | File types                                  |
-| --------------------------- | ------------------------------------------- |
-| [CSV](/docs/drivers/csv)    | CSV, TSV, and other delimited text          |
-| [JSON](/docs/drivers/json)  | JSON, JSON Array, JSON Lines                |
-| [Excel](/docs/drivers/xlsx) | `.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlam` |
+| Driver                           | File types                                  |
+| -------------------------------- | ------------------------------------------- |
+| [CSV](/docs/drivers/csv)         | CSV, TSV, and other delimited text          |
+| [JSON](/docs/drivers/json)       | JSON, JSON Array, JSON Lines                |
+| [Excel](/docs/drivers/xlsx)      | `.xlsx`, `.xlsm`, `.xltx`, `.xltm`, `.xlam` |
+| [Parquet](/docs/drivers/parquet) | `.parquet`, `.pq`                           |
 
 Document sources are read-only: you can query them, but you can't
 [insert](/docs/output#insert) into them.
@@ -84,10 +85,11 @@ See [schema and catalog](/docs/concepts#schema--catalog) for the concepts. In th
 | [SQLite](/docs/drivers/sqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 | [rqlite](/docs/drivers/rqlite)                                                    | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
 | [CSV](/docs/drivers/csv), [JSON](/docs/drivers/json), [Excel](/docs/drivers/xlsx) | `main`                                                                          | None: always `default`                                                                                                        | N/A             |
+| [Parquet](/docs/drivers/parquet)                                                  | `main`                                                                          | Always `memory`                                                                                                               | N/A             |
 
 The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
 the schema and catalog of the source the query runs against.
 
-A document source is ingested into an internal SQLite database, so `schema()` and `catalog()`
-report that database's values, as in the table above. A document source has no schemas of its own,
+A document source is ingested into an internal SQLite database (or, for Parquet, read by an internal
+DuckDB database), so `schema()` and `catalog()` report that database's values, as in the table above. A document source has no schemas of its own,
 so `--src.schema` is rejected for it.

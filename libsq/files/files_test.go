@@ -104,6 +104,21 @@ func TestFiles_DriverType(t *testing.T) {
 		{loc: proj.Abs("drivers/json/testdata/actor.json"), wantType: drivertype.JSON},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsona"), wantType: drivertype.JSONA},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsonl"), wantType: drivertype.JSONL},
+		{loc: proj.Abs(sakila.PathParquetActor), wantType: drivertype.Parquet},
+		{loc: proj.Abs("drivers/parquet/testdata/actor.pq"), wantType: drivertype.Parquet},
+		{loc: proj.Abs("drivers/parquet/testdata/actor_parquet"), wantType: drivertype.Parquet},
+		{loc: "s3://my-bucket/path/to/actor.parquet", wantType: drivertype.Parquet},
+		{loc: "gs://my-bucket/actor.pq", wantType: drivertype.Parquet},
+		{loc: "hf://datasets/org/ds/data/train.parquet", wantType: drivertype.Parquet},
+		// Object-store content can't be sniffed (sq's files package can't
+		// read it), so a location without a known extension is an error.
+		{loc: "s3://my-bucket/path/to/actor", wantErr: true},
+		// Only parquet reads object stores (via DuckDB), so another driver's
+		// extension doesn't select that driver.
+		{loc: "s3://my-bucket/path/to/actor.csv", wantErr: true},
+		{loc: "gs://my-bucket/actor.xlsx", wantErr: true},
+		{loc: "s3://my-bucket/actor.json", wantErr: true},
+		{loc: "s3://my-bucket/sakila.duckdb", wantErr: true},
 	}
 
 	for _, tc := range testCases {
@@ -131,6 +146,30 @@ func TestFiles_DriverType(t *testing.T) {
 			require.Equal(t, tc.wantType, gotType)
 		})
 	}
+}
+
+// TestFiles_DriverType_ObjectStoreErrRedacted verifies that the error for an
+// object-store location with no parquet extension doesn't print credentials
+// from the location.
+func TestFiles_DriverType_ObjectStoreErrRedacted(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	fs, err := files.New(
+		ctx,
+		nil,
+		testh.TempLockFunc(t),
+		tu.TempDir(t, "temp"),
+		tu.TempDir(t, "cache"),
+	)
+	require.NoError(t, err)
+	defer func() { assert.NoError(t, fs.Close()) }()
+	fs.AddDriverDetectors(testh.DriverDetectors()...)
+
+	const loc = "s3://alice:mockpass@my-bucket/actor.csv?token=mocktoken"
+	_, err = fs.DetectType(ctx, "@test_"+stringz.Uniq8(), loc)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "unable to determine driver type")
+	require.NotContains(t, err.Error(), "mockpass")
+	require.NotContains(t, err.Error(), "mocktoken")
 }
 
 func TestDetectMagicNumber(t *testing.T) {

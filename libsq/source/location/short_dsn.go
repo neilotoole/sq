@@ -22,7 +22,7 @@ type dsnField struct {
 func shortDSN(loc string, typ drivertype.Type, sentinels []string) (string, bool) {
 	switch typ {
 	case drivertype.CSV, drivertype.TSV, drivertype.JSON, drivertype.JSONA, drivertype.JSONL, drivertype.XLSX,
-		drivertype.SQLite, drivertype.DuckDB:
+		drivertype.Parquet, drivertype.SQLite, drivertype.DuckDB:
 		return "", false
 	case drivertype.Pg:
 		return renderDSN(loc, scanPostgres(loc, sentinels), sentinels), true

@@ -172,6 +172,7 @@ Use the same `sq` commands to inspect and query a database table, an Excel works
       <a href="https://sq.io/docs/drivers/csv">CSV</a>,
       <a href="https://sq.io/docs/drivers/csv#delimiters">TSV</a>,
       <a href="https://sq.io/docs/drivers/xlsx">Excel (XLSX)</a>,
+      <a href="https://sq.io/docs/drivers/parquet">Parquet</a>,
       <a href="https://sq.io/docs/drivers/json#json">JSON</a>,
       <a href="https://sq.io/docs/drivers/json#json-lines">JSON Lines</a>,
       <a href="https://sq.io/docs/drivers/json#json-array">JSON Array</a>

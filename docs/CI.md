@@ -208,9 +208,12 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   of the packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks
   the [minimum macOS version](#minimum-macos-version) pin.
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP fixtures are otherwise served from a
-    local test server (`testh/fixtsrv`); the one test that uses a real remote host,
-    `TestDownloader_liveNetwork`, skips via `tu.SkipNoNetwork` unless it's set. It's narrower
-    than `FULL_RUN` so that a flaky external fetch can't block a release.
+    local test server (`testh/fixtsrv`); the tests that use a real remote host,
+    `TestDownloader_liveNetwork` and the Parquet driver's
+    `TestPing_NonHTTPRemoteVerifiesReachability` (Amazon S3), skip via `tu.SkipNoNetwork` unless
+    it's set. It's narrower than `FULL_RUN` so that a flaky external fetch can't block a release.
+    DuckDB extension downloads aren't gated this way: a test that needs `httpfs`, for remote
+    Parquet reads, downloads it on a cold cache.
 - `release-scripts`: runs the shell completion and man page scripts that `publish` runs from
   `.goreleaser.yml`, so a broken script fails a PR and not a release.
 - `test-race`: the suite under `go test -race`, on `ubuntu-24.04`, on master merges, the

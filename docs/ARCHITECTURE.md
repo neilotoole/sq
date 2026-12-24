@@ -5,8 +5,8 @@ primary extension points for adding database support. How to write a driver is i
 [DRIVERS.md](./DRIVERS.md); how SLQ is parsed is in [GRAMMAR.md](./GRAMMAR.md).
 
 `sq` supports ten SQL drivers (`sqlite3`, `rqlite`, `duckdb`, `postgres`, `sqlserver`, `mysql`,
-`clickhouse`, `oracle`, `databricks`, `cassandra`) and six document types (`csv`, `tsv`, `json`,
-`jsona`, `jsonl`, `xlsx`). The full set is enumerated in
+`clickhouse`, `oracle`, `databricks`, `cassandra`) and seven document types (`csv`, `tsv`, `json`,
+`jsona`, `jsonl`, `xlsx`, `parquet`). The full set is enumerated in
 [`libsq/source/drivertype`](../libsq/source/drivertype/drivertype.go).
 
 Code is referenced by file and symbol rather than copied here, so read the source for signatures.
@@ -243,7 +243,7 @@ classDiagram
     note for `run.Run` "CLI execution context with
      all injectable resources"
     note for `postgres.driveri` "One of ten SQL drivers.
-     Document drivers (csv, json, xlsx)
+     Document drivers (csv, json, xlsx, parquet)
      implement Driver only"
     note for `tablew.recordWriter` "One of the output formats:
      text, json, jsona, jsonl, csv, tsv,
