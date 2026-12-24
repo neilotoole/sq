@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,9 +126,9 @@ func TestBatchInsert_SameAsInsert(t *testing.T) {
 
 	colTypes := []string{
 		"BOOLEAN", "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
-		"UBIGINT", "UHUGEINT", "FLOAT", "DOUBLE", "DECIMAL(4,1)", "DECIMAL(9,2)", "DECIMAL(18,3)", "DECIMAL(38,9)",
-		"DECIMAL(38,0)", "VARCHAR", "BLOB", "DATE", "TIME", "TIMETZ", "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS",
-		"TIMESTAMP_NS", "TIMESTAMPTZ", "UUID", "JSON", "INTERVAL", "BIT", "INTEGER[]", "ENUM('a', '1')",
+		"UBIGINT", "UHUGEINT", "FLOAT", "DOUBLE", "DECIMAL(1,1)", "DECIMAL(4,1)", "DECIMAL(9,2)", "DECIMAL(18,3)",
+		"DECIMAL(38,9)", "DECIMAL(38,0)", "VARCHAR", "BLOB", "DATE", "TIME", "TIMETZ", "TIMESTAMP", "TIMESTAMP_S",
+		"TIMESTAMP_MS", "TIMESTAMP_NS", "TIMESTAMPTZ", "UUID", "JSON", "INTERVAL", "BIT", "INTEGER[]", "ENUM('a', '1')",
 		"STRUCT(a INTEGER)",
 	}
 
@@ -146,6 +147,12 @@ func TestBatchInsert_SameAsInsert(t *testing.T) {
 		decimal.RequireFromString("170141183460469231731687303715884105727"),
 		decimal.RequireFromString("170141183460469231731687303715884105728"),
 		decimal.RequireFromString("-170141183460469231731687303715884105728"), decimal.RequireFromString("1e200"),
+		"-1.05", "0.0", "-0", "007.50", "1.50000000000", "999.95", "300", "1.0000000005", "+1.5", ".5", "5.", "1e2", "1_0",
+		" 1.5", "1.5 ", "1,5", "--1", "-", "1.2.3", "١", "99999999999999999999999999999.999999999",
+		"100000000000000000000000000000", "99999999999999999999999999999999999999",
+		"-.5", "+.5", "-5.", "+5.", ".", "-.", "+", "+-1", ".-5", "+007.", "0.9", "9e-1", "00.0100", "1.\u0665", "\u22121.5",
+		"1." + strings.Repeat("0", 5000), strings.Repeat("0", 5000) + "1",
+		"TRUE", "True", "T", "false", "False", "f", "F", "0", "yes", "no", "Y", "n", "on", "off", "fal\u017fe", " true",
 		"", " ", "a", "1", "-1", "1.5", "true", "t", "NaN", "héllo\x00x", "\\xAA", "\xff\xfe", `{"a": 1}`, `{bad`,
 		"[1, 2]", "2024-02-29", "2023-02-29", "0000-01-01", "0001-01-01", "9999-12-31", "2024-2-9", "2024/02/09",
 		"12:34:56", "12:34:56.1", "12:34:56.123456", "12:34:56.1234567", "12:34:56,5", "1:02:03", "24:00:00", "23:59:60",
@@ -230,6 +237,37 @@ func TestBatchInsert_SqKinds(t *testing.T) {
 		`SELECT concat_ws(' ', count(*), count(u), sum(i), sum(f) * 2, sum(d)) FROM t`))
 }
 
+// TestBatchInsert_IngestedText inserts decimals and bools as the text that
+// ingest passes, and checks that the Appender writes them. Otherwise the insert
+// still works, but slowly.
+func TestBatchInsert_IngestedText(t *testing.T) {
+	db, th, src := newImplTestDB(t)
+	mustExec(t, db, "CREATE TABLE t (d DECIMAL(38,9), b BOOLEAN)")
+	conn, drvr := openBatchTestConn(t, th, src)
+	own, _ := batchFuncs(conn, drvr, src)
+
+	recs := [][2]string{
+		{"1.25", "true"},
+		{"-1.25", "false"},
+		{".5", "TRUE"},
+		{"5.", "f"},
+		{"+1.5", "1"},
+		{"007.50", "0"},
+		{"1." + strings.Repeat("0", 5000), "T"},
+	}
+	const repeat = 1000 // More than one chunk.
+	ctx, buf := logBuf(th.Context)
+	n, err := insertRecs(ctx, own, conn, "t", []string{"d", "b"}, repeat*len(recs), func(i int) []any {
+		rec := recs[i%len(recs)]
+		return []any{rec[0], rec[1]}
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(repeat*len(recs)), n)
+	require.NotContains(t, buf.String(), noAppenderMsg)
+	require.Equal(t, "7000 15500.000000000 4000", queryText(t, conn,
+		"SELECT concat_ws(' ', count(*), sum(d), count(*) FILTER (b)) FROM t"))
+}
+
 // TestBatchInsert_MixedChunks inserts some values that need INSERT, and checks
 // that every row is there, in order.
 func TestBatchInsert_MixedChunks(t *testing.T) {
@@ -238,8 +276,9 @@ func TestBatchInsert_MixedChunks(t *testing.T) {
 	conn, drvr := openBatchTestConn(t, th, src)
 	own, _ := batchFuncs(conn, drvr, src)
 
+	ctx, buf := logBuf(th.Context)
 	const numRows = 9000
-	n, err := insertRecs(th.Context, own, conn, "t", []string{"id", "v"}, numRows, func(i int) []any {
+	n, err := insertRecs(ctx, own, conn, "t", []string{"id", "v"}, numRows, func(i int) []any {
 		if i == 3000 || i == 8999 {
 			return []any{int64(i), "2024/02/29"} // DuckDB accepts this, but the Appender doesn't.
 		}
@@ -247,6 +286,7 @@ func TestBatchInsert_MixedChunks(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, int64(numRows), n)
+	require.Equal(t, 1, strings.Count(buf.String(), noAppenderMsg))
 	require.Equal(t, "9000 9000 9000", queryText(t, conn, `SELECT concat_ws(' ', count(*),
 		count(*) FILTER (v = DATE '2024-02-29'), count(*) FILTER (id = rowid)) FROM t`))
 }
