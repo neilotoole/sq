@@ -63,6 +63,30 @@ while `sq` is reading it, the results can be wrong. Changes that are still in th
 write-ahead log aren't visible.
 {{< /alert >}}
 
+To make a single [`sq sql`](/docs/cmd/sql) command read-only, use `--readonly` (or `--ro`) instead of
+changing the source:
+
+```shell
+$ sq sql --src @sakila --readonly 'DELETE FROM actor'
+sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
+```
+
+`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode`. It also
+refuses:
+
+- Writes to temporary tables, and to files that the SQL attaches.
+- `VACUUM INTO`, which writes a copy of the database.
+- SQL that sets the `query_only` or `journal_mode` pragma, or runs `wal_checkpoint`.
+
+With `--insert`, it applies only to the source that's queried. If that's also the destination, it has
+no effect.
+
+If the database is in [WAL mode](https://www.sqlite.org/wal.html), a `--readonly` command can leave
+`-wal` and `-shm` files next to it, because a read-only connection can't remove them. Don't delete a
+`-wal` file: it can hold committed data. If a program crashed in the middle of a write to a database
+that isn't in WAL mode, `--readonly` can't open it, because SQLite has to undo the write first. In both
+cases, opening the database once without `--readonly` cleans up.
+
 The full set of supported parameters can be found in the `mattn/sqlite3`
 [docs](https://github.com/mattn/go-sqlite3#connection-string).
 

@@ -35,6 +35,9 @@ Start on the active source, or give @HANDLE to open its tables directly.
 Use @HANDLE.TABLE or .TABLE to start on a specific table.
 Double-quote unusual table names, as in '@sakila."odd name"'.
 
+The browser needs at least 60 columns and 12 rows. For more room to
+preview data, use 80 columns or more.
+
 Move with the arrow keys or h/j/k/l. Press enter to browse a source or
 expand a table, / to filter, and r to preview rows. Press ? for all keys
 or q to quit. Browsing leaves the active source unchanged.
@@ -134,19 +137,19 @@ func execExplore(cmd *cobra.Command, args []string) error {
 	source.Sort(sources)
 
 	cfg := explore.Config{
-		Sources:      sources,
-		FocusedSrc:   src,
-		FocusedTable: req.table,
-		Active:       ru.Config.Collection.Active(),
-		OpenTables:   len(args) > 0,
-		Pr:           pr,
-		PreviewRows:  previewRows,
+		Sources:       sources,
+		FocusedSrc:    src,
+		FocusedTable:  req.table,
+		Active:        ru.Config.Collection.Active(),
+		OpenTables:    len(args) > 0,
+		Pr:            pr,
+		PreviewRows:   previewRows,
+		Progress:      progressEnabled(src.Options),
+		ProgressDelay: OptProgressDelay.Get(src.Options),
 	}
 
-	// The TUI owns the terminal. Progress bars (rendered to stderr by
-	// metadata fetches and ingest jobs) would scribble over bubbletea's
-	// alt screen, so stop the progress widget and detach it from the
-	// context for the TUI's lifetime. Progress consumers are nil-safe.
+	// The TUI draws its own progress indicator. Keep the metadata and
+	// ingest workers from writing progress bars over the alternate screen.
 	if prog := progress.FromContext(ctx); prog != nil {
 		prog.Stop()
 		ctx = progress.NewContext(ctx, nil)

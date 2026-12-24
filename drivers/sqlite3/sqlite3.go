@@ -156,9 +156,9 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
-// Open implements driver.Driver. A read-only mode doesn't make the
-// connection read-only, but it does refuse a database file that doesn't
-// exist, instead of creating it. See doOpen.
+// Open implements driver.Driver. Only driver.ModeReadOnlyExplicit makes the
+// connection read-only, but either read-only mode refuses a database file that
+// doesn't exist, instead of creating it. See doOpen.
 func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	// OpeningPing also logs the source on failure. A resolved secret can
 	// occur anywhere in the location, including the file path.
@@ -202,7 +202,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		return nil, err
 	}
 
-	db := sql.OpenDB(&connector{driver: NewDBDriver(), dsn: dsn})
+	db := sql.OpenDB(&connector{
+		driver:    NewDBDriver(),
+		dsn:       dsn,
+		queryOnly: mode == driver.ModeReadOnlyExplicit,
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
@@ -212,18 +216,66 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 type connector struct {
 	driver *msqlite3.SQLiteDriver
 	dsn    string
+
+	// queryOnly makes each connection refuse writes, including to temp tables
+	// and attached files. It backs up mode=ro, which protects only the
+	// source's own connection to its file: SQL could still attach a file, even
+	// the source's, and write to it (gh2037). See setQueryOnly.
+	queryOnly bool
 }
 
 func (c *connector) Driver() sqldriver.Driver { return c.driver }
 
-func (c *connector) Connect(_ context.Context) (sqldriver.Conn, error) {
+func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 	conn, err := c.driver.Open(c.dsn)
 	if err != nil {
 		// Only the driver sees the DSN. Scrub its error before errz records
 		// the message for stack output, leaving context errors untouched.
 		return nil, errz.Err(scrubQueryError(c.dsn, err))
 	}
+	if !c.queryOnly {
+		return conn, nil
+	}
+
+	if err = setQueryOnly(ctx, conn); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
 	return conn, nil
+}
+
+// setQueryOnly sets query_only on conn, and then refuses SQL that would turn it
+// off, or that would change an attached file in spite of it. SQLite's
+// query_only doesn't block a change of journal mode or a WAL checkpoint.
+//
+// One change is still possible: when an attached WAL database is closed, SQLite
+// can move data that's already committed from the "-wal" file to the main file.
+func setQueryOnly(ctx context.Context, conn sqldriver.Conn) error {
+	sqliteConn, ok := conn.(*msqlite3.SQLiteConn)
+	if !ok {
+		return errz.Errorf("unexpected SQLite connection type %T", conn)
+	}
+	if _, err := sqliteConn.ExecContext(ctx, "PRAGMA query_only = ON", nil); err != nil {
+		return errw(err)
+	}
+
+	sqliteConn.RegisterAuthorizer(func(op int, name, arg, _ string) int {
+		if op != msqlite3.SQLITE_PRAGMA {
+			return msqlite3.SQLITE_OK
+		}
+		switch strings.ToLower(name) {
+		case "query_only", "wal_checkpoint":
+			// For query_only, an empty arg can mean either no argument or an
+			// empty string, which turns it off, so refuse to read it too.
+			return msqlite3.SQLITE_DENY
+		case "journal_mode":
+			if arg != "" {
+				return msqlite3.SQLITE_DENY
+			}
+		}
+		return msqlite3.SQLITE_OK
+	})
+	return nil
 }
 
 // Truncate implements driver.Driver.
@@ -1344,9 +1396,11 @@ func PathFromLocation(src *source.Source) (string, error) {
 // either accessMode is read-only or the params don't allow SQLite to create
 // it: mode is "ro" or "rw", or immutable is true.
 //
-// If accessMode is read-only and dsn doesn't set mode, connDSN sets mode=rw,
-// so that every connection in the pool can open an existing database for
-// writing but can't create a missing file (gh1623).
+// If accessMode is driver.ModeReadOnly and dsn doesn't set mode, connDSN sets
+// mode=rw, so that every connection in the pool can open an existing database
+// for writing but can't create a missing file (gh1623). For
+// driver.ModeReadOnlyExplicit, it sets mode=ro, overriding any mode in dsn
+// except "memory" (gh2037).
 func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	uri := dsn
 	if !strings.HasPrefix(dsn, "file:") {
@@ -1365,7 +1419,7 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	if err != nil || u.User != nil || (u.Host != "" && u.Host != "localhost") {
 		return "", errz.Errorf("%s: invalid SQLite file URI", handle)
 	}
-	mode, err := normalizeQuery(handle, u)
+	mode, err := normalizeQuery(handle, u, accessMode)
 	if err != nil {
 		return "", err
 	}
@@ -1400,7 +1454,14 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 			return "", err
 		}
 	}
-	if mode != "" || !accessMode.IsReadOnly() {
+
+	var addMode string
+	switch {
+	case accessMode == driver.ModeReadOnlyExplicit && mode != "ro":
+		addMode = "mode=ro" // SQLite uses the last mode.
+	case accessMode == driver.ModeReadOnly && mode == "":
+		addMode = "mode=rw"
+	default:
 		return u.String(), nil
 	}
 
@@ -1408,18 +1469,19 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	if u.RawQuery != "" {
 		u.RawQuery += "&"
 	}
-	u.RawQuery += "mode=rw"
+	u.RawQuery += addMode
 	return u.String(), nil
 }
 
 // normalizeQuery checks every occurrence of mode and cache before
-// SQLite can echo a bad value. It returns the explicit mode, if any.
+// SQLite can echo a bad value. It returns the mode that SQLite uses, if any.
 //
 // It also replaces cache=shared with cache=private for a mode=ro or immutable
-// source. Connections that share a cache share its access mode too, so if
-// another source for the same file were writable, whichever was opened first
-// would decide whether both could write.
-func normalizeQuery(handle string, u *url.URL) (string, error) {
+// source, or if accessMode is driver.ModeReadOnlyExplicit. Connections that
+// share a cache share its access mode too, so if another source for the same
+// file were writable, whichever was opened first would decide whether both
+// could write.
+func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (string, error) {
 	params, err := url.ParseQuery(u.RawQuery)
 	// SQLite truncates names and values at NUL. Check the fragment too.
 	// go-sqlite3 parses it as part of the query and passes vfs as a C string.
@@ -1439,15 +1501,17 @@ func normalizeQuery(handle string, u *url.URL) (string, error) {
 	if slices.Contains(params["vfs"], "") {
 		return "", errz.Errorf("%s: invalid SQLite vfs", handle)
 	}
-	if !params.Has("cache") {
-		return params.Get("mode"), nil
+	var mode string
+	if modes := params["mode"]; len(modes) > 0 {
+		mode = modes[len(modes)-1] // SQLite uses the last one.
 	}
 
 	// Older versions of sq suggested true, false and FAST for cache.
 	// Rewrite just those fields so all other query bytes keep their order
 	// and escaping. ParseQuery above already checked the escapes.
+	explicitRO := accessMode == driver.ModeReadOnlyExplicit
 	shared := "=shared"
-	if slices.Contains(params["mode"], "ro") || isImmutable(params) {
+	if explicitRO || slices.Contains(params["mode"], "ro") || isImmutable(params) {
 		shared = "=private"
 	}
 	fields := strings.Split(u.RawQuery, "&")
@@ -1455,6 +1519,10 @@ func normalizeQuery(handle string, u *url.URL) (string, error) {
 	for _, field := range fields {
 		key, raw, _ := strings.Cut(field, "=")
 		name, _ := url.QueryUnescape(key)
+		if explicitRO && (name == "_journal_mode" || name == "_journal") {
+			// Changing the journal mode is a write, and would fail.
+			continue
+		}
 		if name == "cache" {
 			value, _ := url.QueryUnescape(raw)
 			switch value {
@@ -1473,7 +1541,7 @@ func normalizeQuery(handle string, u *url.URL) (string, error) {
 		kept = append(kept, field)
 	}
 	u.RawQuery = strings.Join(kept, "&")
-	return params.Get("mode"), nil
+	return mode, nil
 }
 
 // isImmutable returns true if SQLite would treat the immutable param as true:

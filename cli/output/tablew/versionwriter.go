@@ -5,8 +5,6 @@ import (
 	"io"
 	"time"
 
-	"golang.org/x/mod/semver"
-
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/hostinfo"
 	"github.com/neilotoole/sq/cli/output"
@@ -30,12 +28,8 @@ func NewVersionWriter(out io.Writer, pr *output.Printing) output.VersionWriter {
 
 // Version implements output.VersionWriter.
 func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi hostinfo.Info) error {
-	var newerAvailable bool
-
 	latestVersion := ui.Latest
-	if latestVersion != "" {
-		newerAvailable = semver.Compare(latestVersion, bi.Version) > 0
-	}
+	newerAvailable := latestVersion != "" && bi.OlderThan(latestVersion)
 
 	if !w.pr.Verbose {
 		fmt.Fprintf(w.out, "sq %s", bi.Version)

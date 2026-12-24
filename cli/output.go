@@ -366,6 +366,12 @@ If zero, no progress bar is rendered.`,
 	options.TagOutput,
 )
 
+// progressEnabled applies the same options to the TUI and stderr progress
+// bars. Like progress.New, it treats a zero bar limit as disabling all bars.
+func progressEnabled(o options.Options) bool {
+	return OptProgressMaxBars.Get(o) > 0 && (OptProgress.Get(o) || debugz.OptProgressDebugForce.Get(o))
+}
+
 // newWriters returns an output.Writers instance configured per defaults and/or
 // flags from ru.Cmd. The returned writers in [outputConfig] may differ from
 // ru.Stdout / ru.Stderr (e.g. decorated to support colorization).
@@ -670,14 +676,10 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 
 	var (
 		prog       *progress.Progress
-		noProg     = !OptProgress.Get(o) || OptProgressMaxBars.Get(o) < 1
+		showProg   = progressEnabled(o)
 		forceProg  = debugz.OptProgressDebugForce.Get(o)
 		monochrome = OptMonochrome.Get(o)
 	)
-
-	if forceProg {
-		noProg = false
-	}
 
 	// Apply the theme resolved in preRun, if any (decision 58 of the theme
 	// design); otherwise pr keeps NewPrinting's built-in default theme. Every
@@ -712,7 +714,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		}
 
 		outCfg.errOutPr.EnableColor(colorize)
-		if ctx != nil && (forceProg || !noProg) {
+		if ctx != nil && showProg {
 			progColors.EnableColor(colorize)
 			prog = progress.New(ctx, outCfg.errOut, OptProgressMaxBars.Get(o), OptProgressDelay.Get(o), progColors)
 		}
@@ -725,7 +727,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		// because we'll just disable the colors directly.
 		outCfg.errOut = colorable.NewColorable(stderr.(*os.File))
 		outCfg.errOutPr.EnableColor(false)
-		if ctx != nil && !noProg {
+		if ctx != nil && showProg {
 			progColors.EnableColor(false)
 			prog = progress.New(ctx, outCfg.errOut, OptProgressMaxBars.Get(o), OptProgressDelay.Get(o), progColors)
 		}
@@ -761,7 +763,7 @@ func getOutputConfig(cmd *cobra.Command, fs *files.Files, clnup *cleanup.Cleanup
 		outCfg.outPr.EnableColor(false)
 	}
 
-	if !noProg && prog != nil && cmd != nil && ctx != nil {
+	if prog != nil && cmd != nil && ctx != nil {
 		// The progress bar is enabled.
 
 		// Be sure to stop the progress bar eventually.
