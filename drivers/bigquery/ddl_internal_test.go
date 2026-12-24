@@ -422,16 +422,20 @@ func TestDDL(t *testing.T) {
 
 // TestDDL_InvalidName checks that no name can become part of a statement in
 // another form: an encoded name would be stored as it is, and one with a dot
-// could be another dataset's.
+// could be another dataset's. A dataset's name has fewer legal characters than a
+// table's.
 func TestDDL_InvalidName(t *testing.T) {
 	f := newFakeBQ(t)
 	d := newTestDriver(f)
 	db, _ := openFake(t, f, testConfig())
-	for _, name := range []string{"", "a.b", "proj2.ds", "a`b", `a\b`, "a$b", "ds2*", "example.com:ds"} {
-		want := "bigquery: invalid name {" + name + "}"
+	anyName := []string{"", "a.b", "proj2.ds", "a`b", `a\b`, "a$b", "ds2*", "example.com:ds"}
+	for _, name := range anyName {
+		require.EqualError(t, d.AlterTableRename(t.Context(), db, "t", name), "bigquery: invalid name {"+name+"}")
+	}
+	for _, name := range append(anyName, "proj2:ds", "a b", "a-b", "a/b", "größe", "ds2\n") {
+		want := "bigquery: invalid dataset name {" + name + "}"
 		require.EqualError(t, d.CreateSchema(t.Context(), db, name), want)
 		require.EqualError(t, d.DropSchema(t.Context(), db, name), want)
-		require.EqualError(t, d.AlterTableRename(t.Context(), db, "t", name), want)
 	}
 	require.Empty(t, f.requests(routeInsert))
 }

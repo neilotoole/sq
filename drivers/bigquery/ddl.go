@@ -3,6 +3,7 @@ package bigquery
 import (
 	"context"
 	"net/http"
+	"regexp"
 
 	"cloud.google.com/go/bigquery"
 
@@ -44,15 +45,18 @@ func typeForKind(k kind.Kind) string {
 	}
 }
 
-// checkNewName returns an error if name, that of a table or dataset, can't be
-// used in SQL as it is. Where SQL creates a table, enquote's encoded name would
-// become the table's name.
+// checkNewName returns an error if name, that of a table, can't be used in SQL
+// as it is. Where SQL creates a table, enquote's encoded name would become the
+// table's name.
 func checkNewName(name string) error {
 	if cleanColName(name) != name {
 		return errz.Errorf("bigquery: invalid name {%s}", name)
 	}
 	return nil
 }
+
+// datasetNameRe matches a name that BigQuery accepts for a dataset.
+var datasetNameRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 // fqName returns tbl with the source's project and dataset, unless it has its
 // own. BigQuery looks for a dataset that has no project in the billing project,
@@ -263,8 +267,8 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 // execSchemaDDL runs a statement on a dataset of the source's project. Without
 // the project, BigQuery would use the billing project.
 func execSchemaDDL(ctx context.Context, db sqlz.DB, verb, dataset, suffix string) error {
-	if err := checkNewName(dataset); err != nil {
-		return err
+	if !datasetNameRe.MatchString(dataset) {
+		return errz.Errorf("bigquery: invalid dataset name {%s}", dataset)
 	}
 	return withConnector(ctx, db, func(c *connector) error {
 		return execDDL(ctx, db, verb+enquote(c.cfg.Project)+"."+enquote(dataset)+suffix)
@@ -280,7 +284,8 @@ func (d *driveri) AlterTableRename(ctx context.Context, db sqlz.DB, tbl, newName
 }
 
 // AlterTableAddColumn implements driver.SQLDriver. If BigQuery rejects the name
-// col, it's changed as in CreateTable.
+// col, it's changed as in CreateTable, but without a suffix: it's an error if the
+// table already has a column of the changed name.
 func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col string, knd kind.Kind) error {
 	name := cleanColName(col)
 	stmt := "ALTER TABLE " + enquote(tbl) + " ADD COLUMN " + enquote(name) + " " + typeForKind(knd)
@@ -291,8 +296,8 @@ func (d *driveri) AlterTableAddColumn(ctx context.Context, db sqlz.DB, tbl, col 
 }
 
 // AlterTableRenameColumn implements driver.SQLDriver. If BigQuery rejects
-// newName, it's changed as in CreateTable, but the column's description stays as
-// it was.
+// newName, it's changed as in AlterTableAddColumn, but the column's description
+// stays as it was.
 func (d *driveri) AlterTableRenameColumn(ctx context.Context, db sqlz.DB, tbl, col, newName string) error {
 	cols, err := readDestCols(ctx, db, tbl, []string{col})
 	if err != nil {

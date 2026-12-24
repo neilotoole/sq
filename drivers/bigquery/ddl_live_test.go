@@ -269,8 +269,11 @@ func TestLive_Schema(t *testing.T) {
 	t.Parallel()
 	l := newLiveDB(t)
 	name := stringz.UniqTableName("sq_test_run_schema")
+	project, _ := l.th.BQDataset()
 	t.Cleanup(func() {
-		_, err := l.db.ExecContext(context.WithoutCancel(l.ctx), "DROP SCHEMA IF EXISTS `"+name+"` CASCADE")
+		// Without the project, this would look in the billing project.
+		stmt := "DROP SCHEMA IF EXISTS `" + project + "`.`" + name + "` CASCADE"
+		_, err := l.db.ExecContext(context.WithoutCancel(l.ctx), stmt)
 		require.NoError(t, err)
 	})
 

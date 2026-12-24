@@ -12,7 +12,8 @@ import (
 )
 
 // PrepareInsertStmt implements driver.SQLDriver. It's for a few rows: unlike
-// NewBatchInsert, each execution runs a query job.
+// NewBatchInsert, each execution runs a query job, and values aren't checked for
+// digits that the column's type can't hold.
 func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl string, destColNames []string,
 	numRows int,
 ) (*driver.StmtExecer, error) {
@@ -28,7 +29,8 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // PrepareUpdateStmt implements driver.SQLDriver. If where is empty, every row is
-// updated.
+// updated. As in PrepareInsertStmt, values aren't checked for digits that the
+// column's type can't hold.
 func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl string, destColNames []string,
 	where string,
 ) (*driver.StmtExecer, error) {
