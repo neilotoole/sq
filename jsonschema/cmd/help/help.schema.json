@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/cmd/help/help.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/help/help.schema.json",
   "title": "sq help --json",
   "description": "The public command inventory or the selected command and its descendants.",
   "examples": [

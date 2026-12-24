@@ -20,10 +20,10 @@ A clear and concise description of what you expected to happen.
 
 ## `sq` version
 
-Paste the output of `sq version --yaml` into the code block below:
+Paste the output of `sq version --yaml --check` into the code block below:
 
 ```yaml
-# $ sq version --yaml
+# $ sq version --yaml --check
 # REPLACE THIS WITH YOUR OUTPUT
 version: v0.39.1
 commit: 82dc378

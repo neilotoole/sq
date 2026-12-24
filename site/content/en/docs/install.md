@@ -82,12 +82,16 @@ If nothing happens, follow the steps for [bash](/docs/cmd/completion-bash),
 
 ## Upgrade
 
-`sq version` tells you when there's a new version:
+In a terminal, `sq version` tells you when there's a new version:
 
 ```shell
 $ sq version
 sq v0.57.0    Update available: v0.58.1
 ```
+
+It checks at most once a day, and never when its output is piped. Use `sq version --check` to
+look up the latest release now. See [update check](/docs/cmd/version#update-check) to turn it
+off.
 
 Before you upgrade, check the [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md)
 for breaking changes, which are marked with ☢️. Then use the command for your platform:

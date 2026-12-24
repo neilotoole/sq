@@ -29,9 +29,10 @@ func NewVersionWriter(out io.Writer, pr *output.Printing) output.VersionWriter {
 }
 
 // Version implements output.VersionWriter.
-func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi hostinfo.Info) error {
+func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi hostinfo.Info) error {
 	var newerAvailable bool
 
+	latestVersion := ui.Latest
 	if latestVersion != "" {
 		newerAvailable = semver.Compare(latestVersion, bi.Version) > 0
 	}
@@ -61,9 +62,12 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 	}
 
 	w.pr.Label.Fprint(w.out, "Latest version:        ")
-	if latestVersion == "" {
+	switch {
+	case latestVersion == "" && ui.Off != "":
+		w.pr.Muted.Fprintln(w.out, "(update check off: "+ui.Off+")")
+	case latestVersion == "":
 		w.pr.Error.Fprintf(w.out, "unknown\n")
-	} else {
+	default:
 		if newerAvailable {
 			w.pr.UpdateAvailable.Fprintln(w.out, latestVersion)
 		} else {

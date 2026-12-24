@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://sq.io/jsonschema/rev3/cmd/version/version.schema.json",
+  "$id": "https://sq.io/jsonschema/dev/cmd/version/version.schema.json",
   "title": "sq version --json",
   "description": "Build, JSON Schema and host details.",
   "examples": [

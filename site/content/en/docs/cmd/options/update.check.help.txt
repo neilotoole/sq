@@ -1,0 +1,8 @@
+Usage:
+  sq config set update.check true
+
+Check for new sq releases. When true, "sq version" in a terminal looks up
+the latest release at most once a day. When the output is piped, in CI, or
+with --json or --yaml, it reports the result of an earlier lookup instead.
+Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
+"sq version --check" looks up the latest release regardless of this option.

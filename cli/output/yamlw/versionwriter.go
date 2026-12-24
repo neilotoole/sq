@@ -28,7 +28,7 @@ func NewVersionWriter(out io.Writer, pr *output.Printing) output.VersionWriter {
 }
 
 // Version implements output.VersionWriter.
-func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi hostinfo.Info) error {
+func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi hostinfo.Info) error {
 	type cliBuildInfo struct {
 		Version       string               `json:"version" yaml:"version"`
 		Commit        string               `json:"commit,omitempty" yaml:"commit,omitempty"`
@@ -41,7 +41,7 @@ func (w *versionWriter) Version(bi buildinfo.Info, latestVersion string, hi host
 	cbi := cliBuildInfo{
 		Version:       bi.Version,
 		Commit:        bi.Commit,
-		LatestVersion: latestVersion,
+		LatestVersion: ui.Latest,
 		JSONSchema:    bi.JSONSchema,
 		Host:          hi,
 	}

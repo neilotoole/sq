@@ -38,7 +38,7 @@ func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
 		pr.Verbose = true
 		pr.EnableColor(false)
 
-		err := tablew.NewVersionWriter(buf, pr).Version(bi, "v0.54.0", hi)
+		err := tablew.NewVersionWriter(buf, pr).Version(bi, output.UpdateInfo{Latest: "v0.54.0"}, hi)
 		require.NoError(t, err)
 
 		got := buf.String()
@@ -54,11 +54,25 @@ func TestVersionWriter_verbose_newerAvailable(t *testing.T) {
 		pr.Verbose = true
 		pr.EnableColor(true)
 
-		err := tablew.NewVersionWriter(buf, pr).Version(bi, "v0.54.0", hi)
+		err := tablew.NewVersionWriter(buf, pr).Version(bi, output.UpdateInfo{Latest: "v0.54.0"}, hi)
 		require.NoError(t, err)
 
 		got := buf.String()
 		require.Contains(t, got, "Latest version:        ")
 		require.Contains(t, got, pr.UpdateAvailable.Sprint("v0.54.0"))
 	})
+}
+
+func TestVersionWriter_verbose_updateCheckOff(t *testing.T) {
+	t.Parallel()
+
+	bi := buildinfo.Info{Version: "v0.53.0"}
+	buf := &bytes.Buffer{}
+	pr := output.NewPrinting()
+	pr.Verbose = true
+	pr.EnableColor(false)
+
+	err := tablew.NewVersionWriter(buf, pr).Version(bi, output.UpdateInfo{Off: "SQ_NO_UPDATE_CHECK"}, hostinfo.Info{})
+	require.NoError(t, err)
+	require.Contains(t, buf.String(), "Latest version:        (update check off: SQ_NO_UPDATE_CHECK)\n")
 }
