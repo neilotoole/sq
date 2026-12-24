@@ -659,6 +659,8 @@ func (v *parseTreeVisitor) Visit(ctx antlr.ParseTree) any {
 		return v.VisitUniqueFunc(ctx)
 	case *slq.CountFuncContext:
 		return v.VisitCountFunc(ctx)
+	case *slq.CountCallContext:
+		return v.VisitCountCall(ctx)
 	case *slq.WhereContext:
 		return v.VisitWhere(ctx)
 	case *slq.ArgContext:

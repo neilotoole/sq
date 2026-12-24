@@ -270,9 +270,18 @@ uniqueFunc: ('unique' | 'uniq') (LPAR RPAR)?;
 // as COUNT(DISTINCT <col>):
 //
 //     .actor | count_unique(.first_name)      -- COUNT(DISTINCT first_name)
+//
+// The forms with parentheses (`countCall`) are also expression operands, as
+// `sum(...)` is, as in `having(count(.id) > 3)`. The bare `count` is only a
+// result column.
 countFunc
-  : 'count' (LPAR (selector | '*')? RPAR)? (alias)?
-  | 'count_unique' LPAR selector RPAR (alias)?
+  : countCall (alias)?
+  | 'count' (alias)?
+  ;
+
+countCall
+  : 'count' LPAR (selector | '*')? RPAR
+  | 'count_unique' LPAR selector RPAR
   ;
 
 
@@ -545,7 +554,7 @@ exprElement: expr (alias)?;
 //     10. ==  !=
 //     11. &&                   -- logical AND
 //     12. ||                   -- logical OR
-//     13. func                 -- function call: an operand, like selector,
+//     13. func, countCall      -- function call: an operand, like selector,
 //                                 so its position doesn't matter
 //
 // `||` is logical OR, not SQL string concatenation, and binds loosest of
@@ -571,6 +580,7 @@ expr:
 	| expr '&&' expr
 	| expr '||' expr
 	| func
+	| countCall
 	;
 
 // literal is the set of scalar literals admitted by an expression.

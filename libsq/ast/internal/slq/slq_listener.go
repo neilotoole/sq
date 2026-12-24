@@ -40,6 +40,9 @@ type SLQListener interface {
 	// EnterCountFunc is called when entering the countFunc production.
 	EnterCountFunc(c *CountFuncContext)
 
+	// EnterCountCall is called when entering the countCall production.
+	EnterCountCall(c *CountCallContext)
+
 	// EnterWhere is called when entering the where production.
 	EnterWhere(c *WhereContext)
 
@@ -126,6 +129,9 @@ type SLQListener interface {
 
 	// ExitCountFunc is called when exiting the countFunc production.
 	ExitCountFunc(c *CountFuncContext)
+
+	// ExitCountCall is called when exiting the countCall production.
+	ExitCountCall(c *CountCallContext)
 
 	// ExitWhere is called when exiting the where production.
 	ExitWhere(c *WhereContext)

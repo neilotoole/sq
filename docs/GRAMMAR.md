@@ -193,7 +193,8 @@ syntax; see [Row ranges](#row-ranges).
 **`countFunc`**: `count`, `count()`, `count(*)`, `count(.id):n`, and
 `count_unique(.id)`. Maps to `COUNT(...)`, or `COUNT(DISTINCT ...)` for
 `count_unique`, which takes exactly one selector. Special-cased because of the
-bare form (no parens). `*` is accepted only here and in proprietary `_fn(*)`
+bare form (no parens). The forms with parentheses can also be used in an
+expression, as in `having(count(.id) > 3)`; the bare form can't. `*` is accepted only here and in proprietary `_fn(*)`
 calls; `libsq/ast` rejects it for other functions.
 
 **`funcElement`**: `sum(.amount):total`. Generic `<fn>(...) AS <alias>`.
@@ -362,7 +363,7 @@ order; earlier alternatives bind tighter. The full ladder, tight → loose:
 
 ```text
 (expr)                     -- parens (tightest)
-selector / literal / arg / func(...)
+selector / literal / arg / func(...) / count(...)
 unary  -x  +x  ~x  !x      -- only -x and +x are supported (see below)
 *  /  %
 +  -
