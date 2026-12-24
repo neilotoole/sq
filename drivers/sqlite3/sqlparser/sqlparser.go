@@ -77,8 +77,9 @@ type ruleFunc func(p *sqlite.SQLiteParser) antlr.ParserRuleContext
 //
 // The check that the SLL parse consumed all of input matters because the
 // CREATE rules don't end with EOF. Where SLL resolves an expr ambiguity
-// differently than LL, it can stop early without error, and leave the rest of
-// the input unread.
+// differently than LL, it can stop early without error, e.g. it parses the
+// partial index condition "a IS NOT 'x'" as "a IS NOT", with NOT as a column
+// name, and leaves the rest of the input unread.
 //
 // The SLL stage doesn't use antlr.BailErrorStrategy, which would stop the
 // parse at the first error: in the Go runtime (v4.13.1), the generated rule
