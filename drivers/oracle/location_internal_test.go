@@ -49,7 +49,9 @@ func TestDSNFromLocation(t *testing.T) {
 			// go-ora reads its options from a map, so a DSN that sets an option
 			// twice would give a result that varies between parses.
 			for range 20 {
-				cfg, err := configurations.ParseConfig(dsnFromLocation(tc.loc))
+				dsn, err := dsnFromLocation(tc.loc)
+				require.NoError(t, err)
+				cfg, err := configurations.ParseConfig(dsn)
 				require.NoError(t, err)
 				require.Equal(t, tc.want, cfg.Location)
 			}
@@ -67,11 +69,48 @@ func TestDSNFromLocation_PreservesLocation(t *testing.T) {
 	require.NoError(t, err)
 	want.Location = "UTC"
 
-	got, err := configurations.ParseConfig(dsnFromLocation(loc))
+	dsn, err := dsnFromLocation(loc)
+	require.NoError(t, err)
+	got, err := configurations.ParseConfig(dsn)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 
 	// go-ora reports the error for a location that isn't a valid URL.
 	const badLoc = "oracle://sakila:p%zz@host:1521/SAKILA"
-	require.Equal(t, badLoc, dsnFromLocation(badLoc))
+	dsn, err = dsnFromLocation(badLoc)
+	require.NoError(t, err)
+	require.Equal(t, badLoc, dsn)
+}
+
+// TestDSNFromLocation_InvalidZone verifies that a SERVER LOCATION value that
+// isn't a time zone name is an error. go-ora ignores such a value, and uses the
+// server's UTC offset. See: https://github.com/neilotoole/sq/issues/2279
+func TestDSNFromLocation_InvalidZone(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		query   string
+		wantErr string
+	}{
+		{name: "misspelled", query: "SERVER%20LOCATION=America/New_Yrok", wantErr: "unknown time zone America/New_Yrok"},
+		{name: "offset", query: "SERVER%20LOCATION=-05:00", wantErr: "unknown time zone -05:00"},
+		{name: "lowercase_key", query: "server+location=Nowhere", wantErr: "unknown time zone Nowhere"},
+		{name: "second_key", query: "SERVER+LOCATION=UTC&server+location=Nowhere", wantErr: "unknown time zone Nowhere"},
+		{name: "relative_path", query: "SERVER+LOCATION=../UTC", wantErr: "invalid location name"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			// Query params are read from a map, so repeat to vary their order.
+			for range 20 {
+				_, err := dsnFromLocation("oracle://sakila:p_ssW0rd@host:1521/SAKILA?" + tc.query)
+				require.ErrorContains(t, err, "SERVER LOCATION")
+				require.ErrorContains(t, err, tc.wantErr)
+				require.NotContains(t, err.Error(), "p_ssW0rd")
+			}
+		})
+	}
 }

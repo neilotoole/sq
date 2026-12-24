@@ -246,8 +246,8 @@ time zone the Oracle server is in, so the clock time that you see is the one in 
 `sq` preserves it.
 
 If a source's `DATE` and `TIMESTAMP` values are in another time zone, name that zone with the
-`SERVER LOCATION` parameter. Use an [IANA time zone](https://www.iana.org/time-zones) name, not an
-offset such as `-05:00`:
+`SERVER LOCATION` parameter. Use an [IANA time zone](https://www.iana.org/time-zones) name. `sq`
+returns an error for anything else, such as a misspelled name or an offset like `-05:00`:
 
 ```shell
 sq add 'oracle://user:password@host:1521/service_name?SERVER%20LOCATION=America/New_York'
