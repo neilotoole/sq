@@ -432,9 +432,9 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
   by its literal statement. Cassandra's sends a conditional write, such as
   `INSERT ... IF NOT EXISTS`, to query mode, because it returns a row.
-- **RowKeywords**: Before `sq sql --insert` runs its input, it refuses a single statement such as
-  `DELETE` or `CREATE`, unless the statement has one of these keywords outside parentheses. Leave it
-  empty for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also `SELECT`, `EXEC` and
+- **RowKeywords**: `sq sql --insert` refuses input before running it if every statement is one such
+  as `DELETE` or `CREATE`, and none has one of these keywords outside parentheses. Leave it empty
+  for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also `SELECT`, `EXEC` and
   `EXECUTE`, because T-SQL doesn't require a semicolon before the next statement.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.

@@ -1217,14 +1217,20 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 			wantSrcCount: 3,
 		},
 		{
+			name:         "two_deletes",
+			query:        "DELETE FROM data WHERE id = 1; DELETE FROM data",
+			wantErr:      "--insert requires a query",
+			wantSrcCount: 3,
+		},
+		{
 			name:         "create_table",
 			query:        "CREATE TABLE data2 (id INTEGER)",
 			wantErr:      "--insert requires a query",
 			wantSrcCount: 3,
 		},
 		{
-			// Only the start of the input is checked before it runs, so the
-			// DELETE has run by the time that the error is returned.
+			// The input starts with a query, so it isn't refused before it
+			// runs. The DELETE has run by the time the error is returned.
 			name:         "select_then_delete",
 			query:        "SELECT id FROM data; DELETE FROM data",
 			wantErr:      "returned no columns",
@@ -1288,8 +1294,20 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 			query: "CREATE TEMP TABLE x AS SELECT id FROM data; SELECT * FROM x",
 			want:  3,
 		},
+		{
+			name:  "bracket_name",
+			typ:   drivertype.SQLite,
+			query: "CREATE TEMP TABLE x AS SELECT id AS [it's] FROM data; SELECT [it's] FROM x",
+			want:  3,
+		},
 		{name: "delete_returning", typ: drivertype.SQLite, query: "DELETE FROM data WHERE id > 1 RETURNING id", want: 2},
 		{name: "paren_select", typ: drivertype.DuckDB, query: "(SELECT id FROM data)", want: 3},
+		{
+			name:  "dollar_quote",
+			typ:   drivertype.DuckDB,
+			query: "CREATE TEMP TABLE x AS SELECT $$it's$$ AS a; SELECT a, 'b' AS b FROM x",
+			want:  1,
+		},
 		{name: "summarize", typ: drivertype.DuckDB, query: "SUMMARIZE data", want: 1},
 		{name: "pivot", typ: drivertype.DuckDB, query: "PIVOT data ON id USING count(*)", want: 1},
 		{name: "set_then_select", typ: drivertype.DuckDB, query: "SET threads = 2; SELECT id FROM data", want: 3},

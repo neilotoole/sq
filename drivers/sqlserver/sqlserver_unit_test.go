@@ -160,6 +160,7 @@ func TestDialect_NeverReturnsRows(t *testing.T) {
 
 	for _, sql := range []string{
 		"CREATE TABLE #t (id INT) INSERT INTO #t VALUES (1) SELECT id FROM #t",
+		"CREATE TABLE #t ([Customer's Name] INT); SELECT [Customer's Name] FROM #t",
 		"DELETE FROM t OUTPUT deleted.id",
 		"DELETE FROM t WHERE id = 1 EXEC sp_who",
 		"DELETE FROM t WHERE id = 1 EXECUTE sp_who",

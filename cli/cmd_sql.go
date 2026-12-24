@@ -335,7 +335,7 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		return err
 	}
 
-	// Refuse a statement such as DELETE before it runs, since it could change
+	// Refuse statements such as DELETE before they run, since they could change
 	// the source but return nothing to insert. This doesn't use ExecModeFor,
 	// which classes some input that returns rows as a statement, such as
 	// "DECLARE ...; SELECT ..." or "DELETE ... RETURNING". Other input still
