@@ -1470,15 +1470,31 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	case accessMode == driver.ModeReadOnly && mode == "":
 		addMode = "mode=rw"
 	default:
-		return u.String(), nil
 	}
 
-	// Put mode before any URI fragment.
-	if u.RawQuery != "" {
-		u.RawQuery += "&"
+	addParam(u, addMode)
+	if accessMode == driver.ModeReadWrite && u.Query().Get("_txlock") == "" {
+		// A transaction that sq begins on a read-write source is there to
+		// write. With SQLite's default, "BEGIN DEFERRED", a transaction that
+		// reads before it writes, such as an insert that first reads the
+		// table's columns, fails at once with "database is locked" if another
+		// connection is writing. SQLite waits for up to the busy timeout only
+		// if the transaction takes the write lock first (gh2259).
+		addParam(u, "_txlock=immediate")
 	}
-	u.RawQuery += addMode
 	return u.String(), nil
+}
+
+// addParam appends param, such as "mode=ro", to u's query. It does nothing if
+// param is empty.
+func addParam(u *url.URL, param string) {
+	switch {
+	case param == "":
+	case u.RawQuery == "":
+		u.RawQuery = param
+	default:
+		u.RawQuery += "&" + param
+	}
 }
 
 // normalizeQuery checks every occurrence of mode and cache before
