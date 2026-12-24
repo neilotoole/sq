@@ -15,8 +15,11 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -83,10 +86,10 @@ func TestDBWriter_cancelWhileWaitingForConn(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	// The hook stops Open before it reaches the stub's nil SQLDriver, should
+	// The hook stops Open before it reaches the stub's batch insert, should
 	// Open only get a connection after the cancel (the bug this test catches).
-	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) error {
-		return ctx.Err()
+	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) (bool, error) {
+		return false, ctx.Err()
 	}
 	w := libsq.NewDBWriter("test", grip, "probe", 0, ctxErrHook)
 	done := make(chan error, 1)
@@ -144,12 +147,23 @@ func newStubGrip(t *testing.T) *stubGrip {
 	db, err := sql.Open("sqlite3", filepath.Join(tu.TempDir(t), "stub.sqlite"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
-	return &stubGrip{db: db}
+	return &stubGrip{db: db, sqlDriver: writableSQLDriver{}}
 }
 
 func (g *stubGrip) DB(context.Context) (*sql.DB, error) { return g.db, nil }
 func (g *stubGrip) Source() *source.Source              { return &source.Source{Handle: "@stub"} }
 func (g *stubGrip) SQLDriver() driver.SQLDriver         { return g.sqlDriver }
+
+// writableSQLDriver is the default stubGrip driver. It supplies only the
+// metadata that DBWriter.Open consults, and panics on any other method.
+type writableSQLDriver struct {
+	driver.SQLDriver
+}
+
+func (writableSQLDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
+
+// Dialect returns a dialect with full transactions, the zero TxSupport.
+func (writableSQLDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
 
 // cancelAfterInsertDriver is a driver.SQLDriver whose BatchInsert, once its
 // record channel is closed, inserts one row and then cancels the DBWriter's
@@ -159,7 +173,11 @@ type cancelAfterInsertDriver struct {
 	cancel context.CancelFunc
 }
 
-func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, db sqlz.DB,
+func (cancelAfterInsertDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
+
+func (cancelAfterInsertDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
+
+func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, _ string, _ []string,
 ) (*driver.BatchInsert, error) {
 	recCh := make(chan []any)
@@ -211,7 +229,11 @@ type failingBatchInsertDriver struct {
 	err error
 }
 
-func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.DB,
+func (failingBatchInsertDriver) DriverMetadata() driver.Metadata { return driver.Metadata{IsSQL: true} }
+
+func (failingBatchInsertDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
+
+func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, *sql.Conn, sqlz.DB,
 	*source.Source, string, []string,
 ) (*driver.BatchInsert, error) {
 	recCh := make(chan []any)
@@ -223,4 +245,141 @@ func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.D
 		errCh <- d.err
 	}()
 	return driver.NewBatchInsert(recCh, errCh, atomic.NewInt64(0), nil), nil
+}
+
+// TestLazyDBWriter_opensDestOnlyAfterQuery verifies that a DBWriter from
+// NewLazyDBWriter opens the destination only once the source query has run
+// without error. Opening a SQLite destination whose file doesn't exist
+// creates the file, so a failed query must not open it (gh1599).
+func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+
+	// badSrc has an INTEGER column holding a text value, so a query of it
+	// runs, and its first row then fails to scan into an int64. The query
+	// fails after it has returned a row, unlike a query of a table that
+	// doesn't exist, so this case fails if QuerySQL opens the writer before
+	// it scans the first row.
+	badSrc := &source.Source{
+		Handle:   "@bad_" + stringz.Uniq8(),
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "bad.db")),
+	}
+	_, err := th.OpenDB(badSrc).ExecContext(ctx,
+		`CREATE TABLE src (x INTEGER); INSERT INTO src VALUES ('bad_int')`)
+	require.NoError(t, err)
+	badGrip := th.Open(badSrc)
+
+	testCases := []struct {
+		name     string
+		grip     driver.Grip
+		query    string
+		wantErr  bool
+		wantRows int64
+	}{
+		{name: "query_error", grip: srcGrip, query: "SELECT * FROM no_such_table", wantErr: true},
+		{name: "first_row_scan_error", grip: badGrip, query: "SELECT x FROM src", wantErr: true},
+		{name: "rows", grip: srcGrip, query: "SELECT * FROM actor LIMIT 3", wantRows: 3},
+		{name: "no_rows", grip: srcGrip, query: "SELECT * FROM actor WHERE 1 = 0"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			destGrip, err := th.Grips().OpenJoin(ctx, src)
+			require.NoError(t, err)
+
+			var opens int
+			openDest := func(context.Context) (driver.Grip, error) {
+				opens++
+				return destGrip, nil
+			}
+
+			w := libsq.NewLazyDBWriter("test", destGrip.Source(), destGrip.SQLDriver(), openDest, "actor_copy", 16,
+				libsq.DBWriterCreateTableIfNotExistsHook("actor_copy"))
+			err = libsq.QuerySQL(ctx, tc.grip, nil, w, nil, tc.query)
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Zero(t, opens, "dest must not be opened when the query fails")
+				return
+			}
+
+			require.NoError(t, err)
+			written, err := w.Wait()
+			require.NoError(t, err)
+			require.Equal(t, 1, opens)
+			require.Equal(t, tc.wantRows, written)
+		})
+	}
+}
+
+// TestLazyDBWriter_nilGrip verifies that DBWriter.Open returns an error,
+// rather than panicking, when openDest returns neither a grip nor an error.
+func TestLazyDBWriter_nilGrip(t *testing.T) {
+	th := testh.New(t)
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+
+	openDest := func(context.Context) (driver.Grip, error) { return nil, nil } //nolint:nilnil
+	w := libsq.NewLazyDBWriter("test", src, th.SQLDriverFor(src), openDest, "actor_copy", 16)
+	err := libsq.QuerySQL(th.Context, srcGrip, nil, w, nil, "SELECT * FROM actor LIMIT 1")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "no destination grip")
+	_, err = w.Wait()
+	require.NoError(t, err)
+}
+
+// TestDBWriter_batchFailureStopsBlockedQuery verifies that when an insert batch
+// fails while the source query is waiting for its next row, the DBWriter
+// reports the failure and cancels the query, instead of waiting for a row that
+// may never arrive (gh1841).
+func TestDBWriter_batchFailureStopsBlockedQuery(t *testing.T) {
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.SL3)
+	srcGrip := th.Open(src)
+
+	destGrip, err := th.Grips().OpenJoin(ctx, src)
+	require.NoError(t, err)
+	destDB, err := destGrip.DB(ctx)
+	require.NoError(t, err)
+	_, err = destDB.ExecContext(ctx, `CREATE TABLE dest (x INTEGER CHECK (x < 0))`)
+	require.NoError(t, err)
+
+	// The query returns 500 rows, exactly one SQLite batch for one column
+	// (MaxBatchValues is 500), all of which the CHECK constraint rejects. Its
+	// next row never arrives: SQLite counts an endless series until the query
+	// is canceled. With exactly one batch, no later record is handed to the
+	// writer, which could otherwise see the failure while handing it over.
+	const query = `SELECT x FROM (WITH RECURSIVE c(x) AS
+(SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 500) SELECT x FROM c)
+UNION ALL SELECT count(*) FROM
+(WITH RECURSIVE d(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM d) SELECT n FROM d)`
+
+	// The hook inserts a valid row in the writer's tx, so the table is empty
+	// afterward only if the tx is rolled back, not committed.
+	validRow := func(ctx context.Context, _ record.Meta, _ driver.Grip, tx sqlz.DB) (bool, error) {
+		_, err := tx.ExecContext(ctx, `INSERT INTO dest VALUES (-1)`)
+		return false, err
+	}
+
+	w := libsq.NewDBWriter("test", destGrip, "dest", 16, validRow)
+	errCh := make(chan error, 1)
+	go func() { errCh <- libsq.QuerySQL(ctx, srcGrip, nil, w, nil, query) }()
+
+	select {
+	case err = <-errCh:
+		require.ErrorContains(t, err, "CHECK constraint failed")
+	case <-time.After(time.Minute):
+		require.FailNow(t, "query was not stopped after the insert failed")
+	}
+
+	_, err = w.Wait()
+	require.ErrorContains(t, err, "CHECK constraint failed")
+
+	// The tx was rolled back: the hook's valid row is gone too.
+	var count int
+	require.NoError(t, destDB.QueryRowContext(ctx, `SELECT count(*) FROM dest`).Scan(&count))
+	require.Zero(t, count)
 }

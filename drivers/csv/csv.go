@@ -48,7 +48,7 @@ type driveri struct {
 
 // DriverMetadata implements driver.Driver.
 func (d *driveri) DriverMetadata() driver.Metadata {
-	md := driver.Metadata{Type: d.typ, Monotable: true}
+	md := driver.Metadata{Type: d.typ, Monotable: true, ReadOnly: true}
 	if d.typ == drivertype.CSV {
 		md.Description = "Comma-Separated Values"
 		md.Doc = "https://en.wikipedia.org/wiki/Comma-separated_values"
@@ -60,7 +60,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 }
 
 // Open implements driver.Driver.
-func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessMode) (driver.Grip, error) {
+func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	log := lg.FromContext(ctx)
 	log.Debug(lgm.OpenSrc, lga.Src, src)
 
@@ -78,7 +78,7 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	}
 
 	var err error
-	if g.impl, err = d.ingester.OpenIngest(ctx, src, allowCache, ingestFn); err != nil {
+	if g.impl, err = d.ingester.OpenIngest(ctx, src, mode, allowCache, ingestFn); err != nil {
 		return nil, err
 	}
 

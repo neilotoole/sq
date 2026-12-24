@@ -91,18 +91,8 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	readOnlySrc := cmdFlagIsSetTrue(cmd, flag.SQLReadOnly) ||
 		cmdFlagIsSetTrue(cmd, flag.SQLReadOnlyAlias)
 	if readOnlySrc {
-		if peek := peekActiveSrc(cmd, ru.Config.Collection); peek != nil {
-			// A DriverFor error is deliberately not surfaced here: the peek
-			// is a best-effort early check, and an unknown driver type gets
-			// a proper error from determineSources below.
-			if drvr, drvrErr := ru.DriverRegistry.DriverFor(peek.Type); drvrErr == nil {
-				if detector, ok := drvr.(driver.ReadOnlyConflictDetector); ok {
-					if conflict, has := detector.DetectReadOnlyConflict(peek.Location); has {
-						return errz.Errorf("sql: --%s conflicts with %s in %s",
-							flag.SQLReadOnly, conflict, peek.Handle)
-					}
-				}
-			}
+		if err := checkReadOnlyConflict(ru, peekActiveSrc(ru)); err != nil {
+			return err
 		}
 	}
 
@@ -114,7 +104,13 @@ func execSQL(cmd *cobra.Command, args []string) error {
 		validationMode = driver.ModeReadOnlyExplicit
 	}
 
-	err := determineSources(ctx, ru, true, validationMode)
+	// Refuse a read-only --insert destination before anything opens a
+	// source, including the --src.schema check in determineSources.
+	if err := checkInsertDestWritable(ru); err != nil {
+		return err
+	}
+
+	err := determineSources(ctx, ru, true, validationMode, nil)
 	if err != nil {
 		return err
 	}
@@ -123,6 +119,15 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	// activeSrc is guaranteed to be non-nil after
 	// determineSources successfully returns.
 	activeSrc := coll.Active()
+
+	if readOnlySrc {
+		// The preflight skips the configured source when stdin has input,
+		// as determineSources then makes @stdin the active source. Check
+		// the source it did resolve, in case that wasn't @stdin after all.
+		if err = checkReadOnlyConflict(ru, activeSrc); err != nil {
+			return err
+		}
+	}
 
 	if err = applySourceOptions(cmd, activeSrc); err != nil {
 		return err
@@ -159,29 +164,67 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	return execSQLInsert(ctx, ru, activeSrc, destSrc, destTbl, readOnlySrc)
 }
 
+// checkReadOnlyConflict returns an error if src's location conflicts with
+// --readonly, such as a DuckDB location with access_mode=READ_WRITE. It
+// returns nil if src is nil. The check is generic: any driver implementing
+// driver.ReadOnlyConflictDetector (currently only DuckDB) gets consulted. It
+// opens nothing.
+func checkReadOnlyConflict(ru *run.Run, src *source.Source) error {
+	if src == nil {
+		return nil
+	}
+	// A DriverFor error is deliberately not surfaced here: the check is
+	// best-effort, and an unknown driver type gets a proper error elsewhere.
+	drvr, err := ru.DriverRegistry.DriverFor(src.Type)
+	if err != nil {
+		return nil //nolint:nilerr
+	}
+	detector, ok := drvr.(driver.ReadOnlyConflictDetector)
+	if !ok {
+		return nil
+	}
+	if conflict, has := detector.DetectReadOnlyConflict(src.Location); has {
+		return errz.Errorf("sql: --%s conflicts with %s in %s",
+			flag.SQLReadOnly, conflict, src.Handle)
+	}
+	return nil
+}
+
 // execSQLPrint executes the SQL input, and either prints the resulting records
 // (if the SQL input is a query), or executes the SQL input statement and prints
 // the count of affected rows from the statement execution.
 func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcMode driver.AccessMode) error {
 	args := ru.Args
+	stmt := args[0]
+
+	if err := checkDocumentSourceStmt(ru.Grips, fromSrc, stmt); err != nil {
+		return err
+	}
+
+	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
+	if !isSQLSource {
+		srcMode = driver.ModeReadOnlyExplicit
+	}
 	grip, err := ru.Grips.Open(ctx, fromSrc, srcMode)
 	if err != nil {
 		return err
 	}
 
-	sql := args[0]
-
 	// Detect if this is a query (SELECT) or statement (CREATE, INSERT, etc.)
-	execMode, err := grip.SQLDriver().Dialect().ExecModeFor(sql)
+	execMode, err := grip.SQLDriver().Dialect().ExecModeFor(stmt)
 	if err != nil {
 		return err
 	}
 	lg.FromContext(ctx).Debug("Determined SQL exec mode for SQL input", lga.Mode, execMode)
 
 	if execMode != dialect.ExecModeQuery {
+		if !isSQLSource {
+			return errDocumentSourceReadOnly(fromSrc)
+		}
+
 		// ExecModeExec: use DB.Exec (returns affected count, not rows)
 		start := time.Now()
-		affected, execErr := libsq.ExecSQL(ctx, grip, nil, sql)
+		affected, execErr := libsq.ExecSQL(ctx, grip, nil, stmt)
 		elapsed := time.Since(start)
 		if execErr != nil {
 			return execErr
@@ -201,12 +244,45 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	// This is a query, use QuerySQL
 	recw := output.NewRecordWriterAdapter(ctx, ru.Writers.Record)
-	err = libsq.QuerySQL(ctx, grip, nil, recw, nil, sql)
+	err = libsq.QuerySQL(ctx, grip, nil, recw, nil, stmt)
 	if err != nil {
 		return err
 	}
 	_, err = recw.Wait() // Stop for the writer to finish processing
 	return err
+}
+
+// checkDocumentSourceStmt returns an error if src is a document source (CSV,
+// JSON, XLSX, etc.) and stmt isn't a query. A document source is ingested
+// into a SQL cache, but it's read-only as a source: see
+// errDocumentSourceReadOnly. The check gives a clear error before src is
+// opened, but it isn't what protects the cache. Some statements that write
+// are classified as queries, such as "WITH ... DELETE". They fail because a
+// document source is opened with driver.ModeReadOnlyExplicit, unless its data
+// is in a scratch source that can't be reopened read-only, such as an
+// in-memory one (see driver.ReadOnlyReopener).
+func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt string) error {
+	if grips.IsSQLSource(src) {
+		return nil
+	}
+	execMode, err := dialect.DefaultExecModeFor(stmt)
+	if err != nil {
+		return err
+	}
+	if execMode != dialect.ExecModeQuery {
+		return errDocumentSourceReadOnly(src)
+	}
+	return nil
+}
+
+// errDocumentSourceReadOnly returns the error for a non-query statement
+// attempted against a document source such as CSV or JSON. Document
+// sources are ingested into a backing SQL cache for querying, but writes
+// to that cache are rejected: they would not modify the source document,
+// and would make later query results differ from the document's contents.
+func errDocumentSourceReadOnly(src *source.Source) error {
+	return errz.Errorf("sql: document source %s (%s) is read-only: only queries are supported",
+		src.Handle, src.Type)
 }
 
 // execSQLInsert executes the SQL and inserts resulting records
@@ -221,23 +297,36 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	ctx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
 
-	// Open the destination read-write. Open order no longer matters: each
-	// open states its mode explicitly, and the cache keys by handle+mode.
-	destGrip, err := grips.Open(ctx, destSrc, driver.ModeReadWrite)
+	if err := checkDocumentSourceStmt(grips, fromSrc, args[0]); err != nil {
+		return err
+	}
+
+	// A destination that isn't embedded SQL (SQLite, DuckDB) is opened here,
+	// before the source, and an embedded SQL one only once the query has
+	// scanned its first row.
+	// See newInsertDestOpener.
+	//
+	// Note: We don't need to worry about closing the grips because they are
+	// closed by grips.Close, which is invoked by ru.Close, and ru is closed
+	// further up the stack.
+	destDrvr, openDest, err := newInsertDestOpener(ctx, grips, destSrc)
 	if err != nil {
 		return err
 	}
 
 	// The source is read: open it read-only so inserting from a read-only
-	// source works. Two exceptions: a self-insert (fromSrc shares destSrc's
-	// handle) opens read-write so it reuses destGrip (DuckDB can't open one
-	// file read-only and read-write at once); and --readonly forces an
-	// explicit read-only open.
+	// source works. Three exceptions: a self-insert (fromSrc shares destSrc's
+	// handle) opens read-write so that it and the destination share one
+	// cached grip (DuckDB can't open one file read-only and read-write at
+	// once); --readonly forces an explicit read-only open; and so does a
+	// document source, whose ingested data must not change. A self-insert
+	// from a SQLite file that doesn't exist creates the file here, even if
+	// the query then fails: see execSLQInsert.
 	srcMode := driver.ModeReadOnly
 	switch {
 	case fromSrc.Handle == destSrc.Handle:
 		srcMode = driver.ModeReadWrite
-	case readOnlySrc:
+	case readOnlySrc, !grips.IsSQLSource(fromSrc):
 		srcMode = driver.ModeReadOnlyExplicit
 	}
 
@@ -246,28 +335,35 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		return err
 	}
 
-	// Note: We don't need to worry about closing fromGrip and
-	// destGrip because they are closed by grips.Close, which
-	// is invoked by ru.Close, and ru is closed further up the
-	// stack.
-	inserter := libsq.NewDBWriter(
+	// Refuse a statement such as DELETE before it runs, since it could change
+	// the source but return nothing to insert. ExecModeFor returns an error for
+	// input that it can't classify, which includes a parenthesized SELECT, so
+	// that input still runs. If it returns no columns, QuerySQL returns an error.
+	execMode, modeErr := fromGrip.SQLDriver().Dialect().ExecModeFor(args[0])
+	if modeErr == nil && execMode != dialect.ExecModeQuery {
+		return errz.Errorf("sql: --%s requires a query, but the input is a statement", flag.Insert)
+	}
+
+	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
-		destGrip,
+		destSrc,
+		destDrvr,
+		openDest,
 		destTbl,
 		tuning.OptRecBufSize.Get(destSrc.Options),
 		libsq.DBWriterCreateTableIfNotExistsHook(destTbl),
 	)
 
 	start := time.Now()
-	err = libsq.QuerySQL(ctx, fromGrip, nil, inserter, nil, args[0])
-	if err != nil {
-		return errz.Wrapf(err, "insert to {%s} failed", source.Target(destSrc, destTbl))
-	}
-
-	affected, err := inserter.Wait() // Stop for the writer to finish processing
+	queryErr := libsq.QuerySQL(ctx, fromGrip, nil, inserter, nil, args[0])
+	affected, waitErr := inserter.Wait() // Stop for the writer to finish processing
 	elapsed := time.Since(start)
-	if err != nil {
-		return errz.Wrapf(err, "insert %s.%s failed", destSrc.Handle, destTbl)
+	if queryErr != nil {
+		return errz.Wrapf(joinWriterErr(queryErr, waitErr), "insert to {%s} failed",
+			source.Target(destSrc, destTbl))
+	}
+	if waitErr != nil {
+		return errz.Wrapf(waitErr, "insert %s.%s failed", destSrc.Handle, destTbl)
 	}
 
 	lg.FromContext(ctx).Debug("Rows inserted", lga.Target, source.Target(destSrc, destTbl),

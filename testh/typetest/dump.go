@@ -81,7 +81,8 @@ func dumpQuery(th *testh.Helper, src *source.Source, query string) (kind.Kind, [
 
 // formatActual formats what col actually reports: its inspect metadata md,
 // its query result kind, and its values in row order as Go literals, or
-// queryErr if the query failed. Besides the type fields, it prints the
+// queryErr if the query failed. Besides the type fields (type_schema,
+// type_params and underlying_type only where set), it prints the
 // identity, auto_increment and generated flags, generated_expr and
 // collation. In default_value and generated_expr, tbl, the table name as the
 // database reports it, is replaced by TableToken, so that the output can be
@@ -101,10 +102,23 @@ func formatActual(col Column, md *metadata.Column, tbl string, queryKind kind.Ki
 		valStr = "[" + strings.Join(parts, " ") + "]"
 	}
 
-	return fmt.Sprintf("%s (%s, %s): base_type %q, column_type %q, kind %s, nullable %t, "+
+	// The type fields most drivers don't report yet are printed only where
+	// set, so that the line stays short for those drivers.
+	var typeFields string
+	if md.TypeSchema != "" {
+		typeFields += fmt.Sprintf(", type_schema %q", md.TypeSchema)
+	}
+	if !md.TypeParams.IsZero() {
+		typeFields += ", type_params " + fmtJSON(md.TypeParams)
+	}
+	if md.UnderlyingType != nil {
+		typeFields += ", underlying_type " + fmtJSON(md.UnderlyingType)
+	}
+
+	return fmt.Sprintf("%s (%s, %s): base_type %q, column_type %q%s, kind %s, nullable %t, "+
 		"default_value %q, identity %t, auto_increment %t, generated %t, generated_expr %q, collation %q, "+
 		"query kind %s, values %s",
-		col.Name, col.Case.Decl, col.Variant, md.BaseType, md.ColumnType, md.Kind, md.Nullable,
+		col.Name, col.Case.Decl, col.Variant, md.BaseType, md.ColumnType, typeFields, md.Kind, md.Nullable,
 		defaultWithToken(md.DefaultValue, tbl), md.Identity, md.AutoIncrement, md.Generated,
 		defaultWithToken(md.GeneratedExpr, tbl), md.Collation, queryKind, valStr)
 }

@@ -97,6 +97,34 @@ func TestParseCatalogSchema_ErrorMessages(t *testing.T) {
 			in:          "日",
 			wantContain: `invalid catalog.schema "日": unexpected '日'`,
 		},
+		{
+			// A combining mark has no character before it in the value.
+			in:          "\u0301日",
+			wantContain: "invalid catalog.schema \"\u0301日\": unexpected '\u0301日'",
+		},
+		{
+			// So do a zero-width joiner, a variation selector and a skin-tone
+			// modifier, which also join the character before them. The
+			// quoted value escapes the joiner, since it isn't printable.
+			in:          "\u200d日",
+			wantContain: "invalid catalog.schema \"\\u200d日\": unexpected '\u200d日'",
+		},
+		{
+			in:          "\ufe0f日",
+			wantContain: "invalid catalog.schema \"\ufe0f日\": unexpected '\ufe0f日'",
+		},
+		{
+			in:          "\U0001F3FB日",
+			wantContain: "invalid catalog.schema \"\U0001F3FB日\": unexpected '\U0001F3FB日'",
+		},
+		{
+			in:          "日本",
+			wantContain: `invalid catalog.schema "日本": unexpected '日本'`,
+		},
+		{
+			in:          "sales.日本",
+			wantContain: `invalid catalog.schema "sales.日本": unexpected '日本'`,
+		},
 	}
 
 	for i, tc := range testCases {

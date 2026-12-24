@@ -8,6 +8,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -25,6 +26,11 @@ type grip struct {
 	closeOnce sync.Once
 	srvMu     sync.Mutex
 	srvOK     bool
+
+	// tinyInt1Bool is true if the grip's connections read a signed
+	// TINYINT(1) column as bool, and so inspect reports it as kind bool. See
+	// OptTinyint1As.
+	tinyInt1Bool bool
 }
 
 // DB implements driver.Grip.
@@ -47,8 +53,9 @@ func (g *grip) TableMetadata(ctx context.Context, tblName string) (*metadata.Tab
 	bar := progress.FromContext(ctx).NewUnitCounter(g.Source().Handle+"."+tblName+": read schema", "item")
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
+	ctx = sourceOptionsContext(ctx, g.src)
 
-	return getTableMetadata(ctx, g.db, g.serverVersionForMetadata(ctx), tblName)
+	return getTableMetadata(ctx, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, tblName)
 }
 
 // SourceMetadata implements driver.Grip.
@@ -57,13 +64,21 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	defer bar.Stop()
 	ctx = progress.NewBarContext(ctx, bar)
 
-	return getSourceMetadata(ctx, g.src, g.db, g.serverVersionForMetadata(ctx), noSchema)
+	return getSourceMetadata(ctx, g.src, g.db, g.serverVersionForMetadata(ctx), g.tinyInt1Bool, noSchema)
+}
+
+// sourceOptionsContext returns ctx with the options in effect for src: its
+// own options over ctx's, which hold the global ones. The metadata loaders
+// read options such as tuning.OptMaxRetryInterval from the result.
+func sourceOptionsContext(ctx context.Context, src *source.Source) context.Context {
+	return options.NewContext(ctx, options.Merge(options.FromContext(ctx), src.Options))
 }
 
 // serverVersionForMetadata returns the server's version for the metadata
 // loaders, which use it to tell MariaDB from MySQL. The version is normally
 // cached when the grip is opened. If it can't be determined, the loaders treat
-// the server as MySQL, so the error is logged rather than returned.
+// the server as MySQL, except that they report column defaults as the catalog
+// stores them, so the error is logged rather than returned.
 func (g *grip) serverVersionForMetadata(ctx context.Context) serverVersion {
 	srv, err := g.serverVersion(ctx)
 	if err != nil {

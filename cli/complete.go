@@ -14,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/csv"
+	"github.com/neilotoole/sq/drivers/mysql"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
@@ -22,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/timez"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 var OptShellCompletionTimeout = options.NewDuration(
@@ -63,6 +66,7 @@ type completionFunc func(cmd *cobra.Command, args []string, toComplete string) (
 
 var (
 	_ completionFunc = completeDriverType
+	_ completionFunc = completeIngestDriverType
 	_ completionFunc = completeSLQ
 	_ completionFunc = (*handleTableCompleter)(nil).complete
 )
@@ -143,7 +147,7 @@ func completeHandleFlag(includeActive bool) completionFunc {
 func completeCatalog(srcArgPos int) completionFunc {
 	return func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		log, ru := lg.From(cmd), getRun(cmd)
-		if err := preRun(cmd, ru); err != nil {
+		if err := preRun(cmd, ru, true); err != nil {
 			lg.Unexpected(log, err)
 			return nil, cobra.ShellCompDirectiveError
 		}
@@ -234,59 +238,19 @@ func completeHandleOrGroup(cmd *cobra.Command, args []string, toComplete string)
 // completes the "table select" segment (that is, the @HANDLE.NAME)
 // segment.
 func completeSLQ(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
-	// Space-form --arg pairs ("--arg NAME VALUE") leave VALUE as a fake
-	// positional because preprocessFlagArgVars doesn't run during completion,
-	// so cobra treats the next word as a positional instead of the pair's
-	// VALUE. Count those fake positionals so we can skip them.
-	//
-	// The "=" form ("--arg=NAME:VALUE") is consumed by pflag as a single token,
-	// so it contributes no fake positionals. We tell the two apart by ":": a
-	// joined NAME:VALUE always contains one, a dangling NAME never does. This
-	// assumes valid input (NAME is a bare identifier, per stringz.ValidIdent);
-	// malformed input like "--arg fo:o" or "--arg=foo" is misclassified, but
-	// such input is rejected at exec time, so the cost is only stray completion.
-	//
-	// Cobra traverses the arg list once per positional during completion (to
-	// check each intermediate word), and StringArray is cumulative, so vals may
-	// contain duplicate entries. Deduplicate before counting. This relies on
-	// each space-form pair having a distinct NAME; genuinely duplicate keys
-	// (e.g. "--arg x A --arg x B", itself a misuse warned about at exec time)
-	// undercount, at worst suppressing completion of a following query word.
-	spaceFormArgCount := 0
-	if vals, _ := cmd.Flags().GetStringArray(flag.Arg); len(vals) > 0 {
-		seen := make(map[string]struct{}, len(vals))
-		for _, v := range vals {
-			if _, dup := seen[v]; dup {
-				continue
-			}
-			seen[v] = struct{}{}
-			if !strings.Contains(v, ":") {
-				spaceFormArgCount++
-			}
-		}
-	}
-
-	// Fewer positionals than expected VALUEs: we're still in the VALUE slot.
-	if len(args) < spaceFormArgCount {
-		return nil, cobra.ShellCompDirectiveNoFileComp
-	}
-
-	// Strip the fake positionals. If any real args remain, there is already a
-	// complete query positional and nothing more to suggest.
-	realArgs := args[spaceFormArgCount:]
-	if len(realArgs) != 0 {
+	if len(args) != 0 {
 		return nil, cobra.ShellCompDirectiveError
 	}
 
 	c := &handleTableCompleter{}
-	return c.complete(cmd, realArgs, toComplete)
+	return c.complete(cmd, args, toComplete)
 }
 
 // completeDriverType is a completionFunc that suggests drivers.
 func completeDriverType(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 	ru := getRun(cmd)
 	if ru.Grips == nil {
-		if err := preRun(cmd, ru); err != nil {
+		if err := preRun(cmd, ru, true); err != nil {
 			lg.Unexpected(lg.From(cmd), err)
 			return nil, cobra.ShellCompDirectiveError
 		}
@@ -299,6 +263,28 @@ func completeDriverType(cmd *cobra.Command, _ []string, _ string) ([]string, cob
 	}
 
 	return types, cobra.ShellCompDirectiveNoFileComp
+}
+
+// completeIngestDriverType is a completionFunc that suggests the drivers
+// that can read piped input, for --ingest.driver: the document drivers, and
+// SQLite and DuckDB, whose database file can be piped in. A client/server
+// driver can't, and offering one led to an error that didn't say why. See
+// readsStdin and #1709.
+func completeIngestDriverType(cmd *cobra.Command, args []string, toComplete string) ([]string,
+	cobra.ShellCompDirective,
+) {
+	types, directive := completeDriverType(cmd, args, toComplete)
+	if directive == cobra.ShellCompDirectiveError {
+		return types, directive
+	}
+	ru := getRun(cmd)
+	stdinTypes := make([]string, 0, len(types))
+	for _, typ := range types {
+		if readsStdin(ru.DriverRegistry, drivertype.Type(typ)) {
+			stdinTypes = append(stdinTypes, typ)
+		}
+	}
+	return stdinTypes, directive
 }
 
 // completeOptKey is a completionFunc that completes keys for options.Opt.
@@ -327,7 +313,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 			return item.Key()
 		})
 
-		if cmdFlagChanged(cmd, flag.ConfigDelete) {
+		if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 			if len(src.Options) == 0 {
 				// Nothing to delete
 				return nil, cobra.ShellCompDirectiveError
@@ -338,7 +324,7 @@ func completeOptKey(cmd *cobra.Command, _ []string, toComplete string) ([]string
 		}
 	}
 
-	if cmdFlagChanged(cmd, flag.ConfigDelete) {
+	if cmdFlagIsSetTrue(cmd, flag.ConfigDelete) {
 		// At this stage, we have to offer all opts, because the user
 		// input could become: $ sq config set -D ingest.header --src @csv
 		return ru.OptionsRegistry.Keys(), cobra.ShellCompDirectiveDefault
@@ -370,7 +356,19 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		return nil, cobra.ShellCompDirectiveError
 	}
 
+	// With --src, offer no values for an option that sq config set rejects
+	// for the source: a base-only option, or another driver's (see #2103).
+	if cmdFlagChanged(cmd, flag.ConfigSrc) {
+		if handle, err := cmd.Flags().GetString(flag.ConfigSrc); err == nil {
+			if src, err := ru.Config.Collection.Get(handle); err == nil &&
+				(!opt.HasTag(options.TagSource) || isOtherDriverOpt(src.Type, opt)) {
+				return nil, cobra.ShellCompDirectiveNoFileComp
+			}
+		}
+	}
+
 	var a []string
+	directive := cobra.ShellCompDirectiveNoFileComp
 	switch opt.(type) {
 	case options.String:
 		switch opt.Key() {
@@ -383,6 +381,15 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		case pprofile.OptMode.Key():
 			// REVISIT: We really need a generic mechanism for this.
 			return pprofile.Modes(), cobra.ShellCompDirectiveNoFileComp
+		case csv.OptDelim.Key():
+			a = csv.NamedDelims()
+			directive |= cobra.ShellCompDirectiveKeepOrder
+		case mysql.OptTinyint1As.Key():
+			a = mysql.Tinyint1AsValues()
+		case OptTheme.Key():
+			a = newThemeLoader(ru).Names()
+		case OptThemeMode.Key():
+			a = []string{themeModeAuto, themeModeDark, themeModeLight}
 		}
 
 	case LogLevelOpt:
@@ -404,7 +411,7 @@ func completeOptValue(cmd *cobra.Command, args []string, toComplete string) ([]s
 		return strings.HasPrefix(item, toComplete)
 	})
 
-	return a, cobra.ShellCompDirectiveNoFileComp
+	return a, directive
 }
 
 // completeTblCopy is a completionFunc for the "tbl copy" command.
@@ -480,7 +487,7 @@ func (c activeSchemaCompleter) complete(cmd *cobra.Command, args []string, toCom
 	const baseDirective = cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveKeepOrder
 
 	log, ru := lg.From(cmd), getRun(cmd)
-	if err := preRun(cmd, ru); err != nil {
+	if err := preRun(cmd, ru, true); err != nil {
 		lg.Unexpected(log, err)
 		return nil, cobra.ShellCompDirectiveError
 	}
@@ -621,6 +628,29 @@ func getActiveSourceViaFlag(cmd *cobra.Command, _ []string) (*source.Source, err
 	return src, nil
 }
 
+// getSchemaTargetViaQuery returns the source that --src.schema applies to for
+// a query command: the --src source, or, for an SLQ query in args, the source
+// that querySources.schemaTarget picks. For sq sql, or if args don't hold a
+// complete SLQ query, it returns the same as getActiveSourceViaFlag. This
+// function is intended for use with activeSchemaCompleter.activeSourceFunc.
+func getSchemaTargetViaQuery(cmd *cobra.Command, args []string) (*source.Source, error) {
+	active, err := getActiveSourceViaFlag(cmd, args)
+	if err != nil || cmdFlagChanged(cmd, flag.ActiveSrc) || cmd.Name() == "sql" || len(args) == 0 {
+		return active, err
+	}
+
+	slq, err := buildSLQ(args)
+	if err != nil {
+		return active, nil //nolint:nilerr // The query is incomplete.
+	}
+	qs, err := newQuerySources(slq)
+	if err != nil || qs.joinWithoutTable {
+		return active, nil //nolint:nilerr // The query is incomplete or invalid.
+	}
+
+	return qs.schemaTarget(getRun(cmd).Config.Collection, active)
+}
+
 // getActiveSourceViaArgs returns the active source, either from the
 // config or from the handle in the first cmd arg. This function is intended
 // for use with activeSchemaCompleter.activeSourceFunc.
@@ -638,6 +668,9 @@ func getActiveSourceViaArgs(cmd *cobra.Command, args []string) (*source.Source, 
 // ("@sakila_sl3"), table (".actor"), or @HANDLE.TABLE
 // ("@sakila_sl3.actor"). Its complete method is a completionFunc.
 type handleTableCompleter struct {
+	// address formats selectors for commands that accept quoted table names.
+	address func(handle, table string) string
+
 	// onlySQL, when true, filters out non-SQL sources.
 	onlySQL bool
 
@@ -657,7 +690,7 @@ func (c *handleTableCompleter) complete(cmd *cobra.Command, args []string,
 	toComplete string,
 ) ([]string, cobra.ShellCompDirective) {
 	ru := getRun(cmd)
-	if err := preRun(cmd, ru); err != nil {
+	if err := preRun(cmd, ru, true); err != nil {
 		lg.Unexpected(lg.From(cmd), err)
 		return nil, cobra.ShellCompDirectiveError
 	}
@@ -696,6 +729,21 @@ func (c *handleTableCompleter) complete(cmd *cobra.Command, args []string,
 	}
 }
 
+func (c *handleTableCompleter) tableSuggestions(handle string, tables []string, prefix string) []string {
+	var suggestions []string
+	for _, table := range tables {
+		raw := handle + "." + table
+		addr := raw
+		if c.address != nil {
+			addr = c.address(handle, table)
+		}
+		if strings.HasPrefix(addr, prefix) || strings.HasPrefix(raw, prefix) {
+			suggestions = append(suggestions, addr)
+		}
+	}
+	return suggestions
+}
+
 // completeTableOnly returns suggestions given input beginning with
 // a period. Effectively this is completion for tables in the
 // active src.
@@ -725,14 +773,7 @@ func (c *handleTableCompleter) completeTableOnly(ctx context.Context, ru *run.Ru
 		return nil, cobra.ShellCompDirectiveError
 	}
 
-	var suggestions []string
-	for _, table := range tables {
-		if strings.HasPrefix(table, toComplete[1:]) {
-			suggestions = append(suggestions, "."+table)
-		}
-	}
-
-	return suggestions, cobra.ShellCompDirectiveNoFileComp
+	return c.tableSuggestions("", tables, toComplete), cobra.ShellCompDirectiveNoFileComp
 }
 
 // completeHandle returns suggestions given input beginning with
@@ -744,15 +785,17 @@ func (c *handleTableCompleter) completeHandle(ctx context.Context, ru *run.Run, 
 
 	// But we could be dealing with just the handle ("@sakila_sl3")
 	// or a @HANDLE.TABLE ("@sakila_sl3.actor").
-	if strings.ContainsRune(toComplete, '.') {
-		if strings.Count(toComplete, ".") > 1 {
-			// Can only have one period
-			return nil, cobra.ShellCompDirectiveError
+	if handle, _, ok := strings.Cut(toComplete, "."); ok {
+		// A partial quoted selector can itself contain dots.
+		var err error
+		if c.address != nil {
+			err = source.ValidHandle(handle)
+		} else {
+			_, _, err = source.ParseTableHandle(strings.TrimSuffix(toComplete, "."))
+			if strings.Count(toComplete, ".") > 1 {
+				return nil, cobra.ShellCompDirectiveError
+			}
 		}
-
-		// It's a handle with a full handle and at least a
-		// partial table name, such as "@sakila_sl3.fil"
-		handle, partialTbl, err := source.ParseTableHandle(strings.TrimSuffix(toComplete, "."))
 		if err != nil {
 			lg.Unexpected(lg.FromContext(ctx), err)
 			return nil, cobra.ShellCompDirectiveError
@@ -777,14 +820,7 @@ func (c *handleTableCompleter) completeHandle(ctx context.Context, ru *run.Run, 
 			return nil, cobra.ShellCompDirectiveError
 		}
 
-		var suggestions []string
-		for _, table := range tables {
-			if strings.HasPrefix(table, partialTbl) {
-				suggestions = append(suggestions, handle+"."+table)
-			}
-		}
-
-		return suggestions, cobra.ShellCompDirectiveNoFileComp
+		return c.tableSuggestions(handle, tables, toComplete), cobra.ShellCompDirectiveNoFileComp
 	}
 
 	handles := ru.Config.Collection.Handles()
@@ -830,12 +866,8 @@ func (c *handleTableCompleter) completeHandle(ctx context.Context, ru *run.Run, 
 		return matchingHandles, cobra.ShellCompDirectiveNoFileComp | cobra.ShellCompDirectiveNoSpace
 	}
 
-	suggestions := []string{matchingHandles[0]}
-	for _, table := range tables {
-		suggestions = append(suggestions, matchingHandles[0]+"."+table)
-	}
-
-	return suggestions, cobra.ShellCompDirectiveNoFileComp
+	matchingHandles = append(matchingHandles, c.tableSuggestions(matchingHandles[0], tables, "")...)
+	return matchingHandles, cobra.ShellCompDirectiveNoFileComp
 }
 
 // completeEither returns a union of all handles plus the tables from the active source.
@@ -867,9 +899,7 @@ func (c *handleTableCompleter) completeEither(ctx context.Context, ru *run.Run,
 			}
 		}
 
-		for _, table := range activeSrcTables {
-			suggestions = append(suggestions, "."+table)
-		}
+		suggestions = append(suggestions, c.tableSuggestions("", activeSrcTables, "")...)
 	}
 
 	handleFilter := getActiveGroupHandleFilterPrefix(ru)

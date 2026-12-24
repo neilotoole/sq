@@ -9,6 +9,8 @@ import (
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/pprofile"
 	_ "github.com/neilotoole/sq/drivers" // Load drivers
+	"github.com/neilotoole/sq/drivers/cassandra"
+	"github.com/neilotoole/sq/libsq/core/secret"
 )
 
 func newRootCmd() *cobra.Command {
@@ -103,10 +105,13 @@ See docs and more: https://sq.io`,
 	// the slq registration alone isn't surfaced). `sq sql` still rejects
 	// the flag because it's not added to the sql subcommand.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	cmd.Flags().Bool(flag.Version, false, flag.VersionUsage)
 
 	addOptionFlag(cmd.PersistentFlags(), OptMonochrome)
+	addOptionFlag(cmd.PersistentFlags(), OptTheme)
+	panicOn(cmd.RegisterFlagCompletionFunc(OptTheme.Flag().Name, completeThemeFlag))
 	addOptionFlag(cmd.PersistentFlags(), OptProgress)
 	// --reveal is the canonical disclosure flag; --no-redact is its
 	// deprecated alias. Neither is bound directly to OptSecretsReveal.
@@ -117,6 +122,9 @@ See docs and more: https://sq.io`,
 	// when config has secrets.reveal=true.
 	cmd.PersistentFlags().Bool(flag.Reveal, false, flag.RevealUsage)
 	cmd.PersistentFlags().Bool(flag.NoRedact, false, flag.NoRedactUsage)
+	for _, name := range []string{flag.Reveal, flag.NoRedact} {
+		panicOn(cmd.PersistentFlags().SetAnnotation(name, annotationConfigKey, []string{secret.OptSecretsReveal.Key()}))
+	}
 	// --expand resolves ${scheme:path} placeholders against the
 	// registered resolvers (keyring, env, file). It applies to every
 	// command that prints a source location: sq src, sq ls, sq inspect,
@@ -138,9 +146,7 @@ See docs and more: https://sq.io`,
 	cmd.PersistentFlags().Bool(flag.Expand, false, flag.ExpandUsage)
 	addOptionFlag(cmd.PersistentFlags(), OptVerbose)
 	addOptionFlag(cmd.PersistentFlags(), pprofile.OptMode)
-	panicOn(cmd.RegisterFlagCompletionFunc(pprofile.OptMode.Flag().Name, completeStrings(
-		pprofile.Modes()...,
-	)))
+	setFlagSupportedValues(cmd, pprofile.OptMode.Flag().Name, pprofile.Modes()...)
 
 	// flag.Config can't use the option flag mechanism, because... well,
 	// because it's the config flag, and it exists above the realm of
@@ -154,24 +160,21 @@ See docs and more: https://sq.io`,
 	addOptionFlag(cmd.PersistentFlags(), OptLogFile)
 
 	addOptionFlag(cmd.PersistentFlags(), OptLogLevel)
-	panicOn(cmd.RegisterFlagCompletionFunc(OptLogLevel.Flag().Name, completeStrings(
+	setFlagSupportedValues(cmd, OptLogLevel.Flag().Name,
 		slog.LevelDebug.String(),
 		slog.LevelInfo.String(),
 		slog.LevelWarn.String(),
-		slog.LevelError.String(),
-	)))
+		slog.LevelError.String())
 
 	addOptionFlag(cmd.PersistentFlags(), OptLogFormat)
-	panicOn(cmd.RegisterFlagCompletionFunc(OptLogFormat.Flag().Name, completeStrings(
+	setFlagSupportedValues(cmd, OptLogFormat.Flag().Name,
 		string(format.Text),
-		string(format.JSON),
-	)))
+		string(format.JSON))
 
 	addOptionFlag(cmd.PersistentFlags(), OptErrorFormat)
-	panicOn(cmd.RegisterFlagCompletionFunc(OptErrorFormat.Flag().Name, completeStrings(
+	setFlagSupportedValues(cmd, OptErrorFormat.Flag().Name,
 		string(format.Text),
-		string(format.JSON),
-	)))
+		string(format.JSON))
 	addOptionFlag(cmd.PersistentFlags(), OptErrorStack)
 
 	return cmd

@@ -11,6 +11,7 @@ import (
 
 //nolint:exhaustive
 func TestQuery_cols(t *testing.T) {
+	t.Parallel()
 	testCases := []queryTestCase{
 		{
 			name:    "cols",
@@ -75,14 +76,26 @@ func TestQuery_cols(t *testing.T) {
 			wantRecCount: sakila.TblActorCount,
 		},
 		{
-			// A reserved word (the ALIAS_RESERVED token, e.g. :count) used as
-			// a column alias is applied, not silently dropped. See issue #646.
+			// A reserved word (e.g. :count) used as a column alias is applied,
+			// not silently dropped. See issue #646.
 			name:    "cols-alias-reserved-word",
 			in:      `@sakila | .actor | .first_name:count`,
 			wantSQL: `SELECT "first_name" AS "count" FROM "actor"`,
 			override: driverMap{
 				drivertype.MySQL:      "SELECT `first_name` AS `count` FROM `actor`",
 				drivertype.ClickHouse: "SELECT `first_name` AS `count` FROM `actor`",
+			},
+			wantRecCount: sakila.TblActorCount,
+		},
+		{
+			// Every keyword can be a bare alias, not only the few that once
+			// had a pre-baked token: :sum was a syntax error. See #1880.
+			name:    "cols-alias-keyword-where",
+			in:      `@sakila | .actor | .first_name:where`,
+			wantSQL: `SELECT "first_name" AS "where" FROM "actor"`,
+			override: driverMap{
+				drivertype.MySQL:      "SELECT `first_name` AS `where` FROM `actor`",
+				drivertype.ClickHouse: "SELECT `first_name` AS `where` FROM `actor`",
 			},
 			wantRecCount: sakila.TblActorCount,
 		},

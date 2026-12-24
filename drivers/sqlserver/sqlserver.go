@@ -118,9 +118,21 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "count_big", "string_agg", "checksum_agg", "stdev", "stdevp", "var", "varp",
+		"grouping", "grouping_id":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:  kind.DecimalRange{IntegerDigits: 18},
+		ClassifyFunc:   classifyFunc,
 		Type:           drivertype.MSSQL,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,
@@ -129,6 +141,7 @@ func (d *driveri) Dialect() dialect.Dialect {
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        true,
+		CatalogConnect: true,
 	}
 }
 
@@ -242,7 +255,7 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 			"Using catalog as database in connection string",
 			lga.Src, src,
 			lga.Catalog, src.Catalog,
-			lga.Conn, location.Redact(loc),
+			lga.Conn, location.RedactLiteral(loc),
 		)
 	}
 
@@ -459,26 +472,31 @@ func (d *driveri) ListSchemas(ctx context.Context, db sqlz.DB) ([]string, error)
 	log := lg.FromContext(ctx)
 
 	const q = `SELECT name FROM sys.schemas ORDER BY name`
-	var schemas []string
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return nil, errz.Err(err)
-	}
-	defer sqlz.CloseRows(log, rows)
-
-	for rows.Next() {
-		var schma string
-		if err = rows.Scan(&schma); err != nil {
+	// The catalog query can lose a lock race against concurrent DDL and be
+	// chosen as a deadlock victim (error 1205), while querying or while
+	// reading rows; retry the whole read.
+	return loadWithRetry(ctx, func() ([]string, error) {
+		var schemas []string
+		rows, err := db.QueryContext(ctx, q)
+		if err != nil {
 			return nil, errz.Err(err)
 		}
-		schemas = append(schemas, schma)
-	}
+		defer sqlz.CloseRows(log, rows)
 
-	if err = rows.Err(); err != nil {
-		return nil, errz.Err(err)
-	}
+		for rows.Next() {
+			var schma string
+			if err = rows.Scan(&schma); err != nil {
+				return nil, errz.Err(err)
+			}
+			schemas = append(schemas, schma)
+		}
 
-	return schemas, nil
+		if err = rows.Err(); err != nil {
+			return nil, errz.Err(err)
+		}
+
+		return schemas, nil
+	})
 }
 
 // SchemaExists implements driver.SQLDriver.
@@ -504,35 +522,38 @@ func (d *driveri) ListSchemaMetadata(ctx context.Context, db sqlz.DB) ([]*metada
 	const q = `SELECT schema_name, catalog_name, schema_owner FROM information_schema.schemata
 WHERE catalog_name = DB_NAME()
 ORDER BY schema_name`
-	var schemas []*metadata.Schema
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return nil, errw(err)
-	}
-
-	defer sqlz.CloseRows(log, rows)
-
-	var name string
-	var catalog, owner sql.NullString
-
-	for rows.Next() {
-		if err = rows.Scan(&name, &catalog, &owner); err != nil {
+	// Retry a deadlock victim (error 1205), as ListSchemas does.
+	return loadWithRetry(ctx, func() ([]*metadata.Schema, error) {
+		var schemas []*metadata.Schema
+		rows, err := db.QueryContext(ctx, q)
+		if err != nil {
 			return nil, errw(err)
 		}
-		s := &metadata.Schema{
-			Name:    name,
-			Catalog: catalog.String,
-			Owner:   owner.String,
+
+		defer sqlz.CloseRows(log, rows)
+
+		var name string
+		var catalog, owner sql.NullString
+
+		for rows.Next() {
+			if err = rows.Scan(&name, &catalog, &owner); err != nil {
+				return nil, errw(err)
+			}
+			s := &metadata.Schema{
+				Name:    name,
+				Catalog: catalog.String,
+				Owner:   owner.String,
+			}
+
+			schemas = append(schemas, s)
 		}
 
-		schemas = append(schemas, s)
-	}
+		if err = rows.Err(); err != nil {
+			return nil, errw(err)
+		}
 
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
-
-	return schemas, nil
+		return schemas, nil
+	})
 }
 
 // CurrentCatalog implements driver.SQLDriver.
@@ -562,33 +583,36 @@ func (d *driveri) CatalogExists(ctx context.Context, db sqlz.DB, catalog string)
 
 // ListCatalogs implements driver.SQLDriver.
 func (d *driveri) ListCatalogs(ctx context.Context, db sqlz.DB) ([]string, error) {
-	catalogs := make([]string, 1, 3)
-	if err := db.QueryRowContext(ctx, `SELECT DB_NAME()`).Scan(&catalogs[0]); err != nil {
-		return nil, errw(err)
-	}
-
 	const q = `SELECT name FROM sys.databases WHERE name != DB_NAME() ORDER BY name`
 
-	rows, err := db.QueryContext(ctx, q)
-	if err != nil {
-		return nil, errw(err)
-	}
-
-	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
-
-	for rows.Next() {
-		var catalog string
-		if err = rows.Scan(&catalog); err != nil {
+	// Retry a deadlock victim (error 1205), as ListSchemas does.
+	return loadWithRetry(ctx, func() ([]string, error) {
+		catalogs := make([]string, 1, 3)
+		if err := db.QueryRowContext(ctx, `SELECT DB_NAME()`).Scan(&catalogs[0]); err != nil {
 			return nil, errw(err)
 		}
-		catalogs = append(catalogs, catalog)
-	}
 
-	if err = rows.Err(); err != nil {
-		return nil, errw(err)
-	}
+		rows, err := db.QueryContext(ctx, q)
+		if err != nil {
+			return nil, errw(err)
+		}
 
-	return catalogs, nil
+		defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+		for rows.Next() {
+			var catalog string
+			if err = rows.Scan(&catalog); err != nil {
+				return nil, errw(err)
+			}
+			catalogs = append(catalogs, catalog)
+		}
+
+		if err = rows.Err(); err != nil {
+			return nil, errw(err)
+		}
+
+		return catalogs, nil
+	})
 }
 
 // CreateSchema implements driver.SQLDriver.
@@ -644,17 +668,21 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 	}
 	q += tblClause + " ORDER BY TABLE_NAME"
 
-	rows, err := db.QueryContext(ctx, q, args...)
-	if err != nil {
-		return nil, errw(err)
-	}
+	// Retry a deadlock victim (error 1205), as ListSchemas does. It's seen
+	// here while reading rows, under parallel test DDL.
+	return loadWithRetry(ctx, func() ([]string, error) {
+		rows, err := db.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, errw(err)
+		}
 
-	names, err := sqlz.RowsScanColumn[string](ctx, rows)
-	if err != nil {
-		return nil, errw(err)
-	}
+		names, err := sqlz.RowsScanColumn[string](ctx, rows)
+		if err != nil {
+			return nil, errw(err)
+		}
 
-	return names, nil
+		return names, nil
+	})
 }
 
 // CreateTable implements driver.SQLDriver.
@@ -769,7 +797,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)

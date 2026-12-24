@@ -1,0 +1,63 @@
+List, inspect and select color themes.
+
+A theme sets the colors and text attributes of sq's output. sq ships with
+built-in themes. To add your own, create <config dir>/themes/<name>.yml; a
+user theme with the same name as a built-in theme takes precedence.
+
+The active theme is set by the "theme" option, or for one command by the
+--theme flag. Whether a theme's dark or light mode colors are used depends
+on the terminal's background, which sq detects unless the "theme.mode"
+option is "dark" or "light".
+
+Usage:
+  sq config theme COMMAND
+
+Available Commands:
+  ls           List color themes
+  set          Set the color theme
+  show         Show a color theme
+  browse       Browse color themes
+
+Examples:
+  # List themes
+  $ sq config theme ls
+
+  # Browse the themes, with a preview of each
+  $ sq config theme browse
+
+  # Use the high-contrast theme
+  $ sq config theme set contrast
+
+  # Show the active theme's colors
+  $ sq config theme show
+
+  # Show a theme's light mode colors
+  $ sq config theme show github --mode light
+
+  # Use a theme for one command
+  $ sq --theme contrast inspect @sakila
+
+Global flags:
+      --help                 Show help
+      --config PATH          Load config from here
+      --debug.pprof MODE     pprof profiling mode (default "off")
+      --error.format FORMAT  Error output format (default "text")
+  -E, --error.stack          Print error stack trace to stderr
+      --expand               Resolve ${scheme:path} placeholders to their
+                             underlying values
+      --log                  Enable logging
+      --log.file FILE        Log file path
+                             (default "$HOME/Library/Logs/sq/sq.log")
+      --log.format FORMAT    Log output format (text or json) (default "text")
+      --log.level LEVEL      Log level, one of: DEBUG, INFO, WARN, ERROR
+                             (default "DEBUG")
+  -M, --monochrome           Don't print color output
+      --no-progress          Don't show progress bar
+      --no-redact            Don't redact passwords in output (deprecated, use
+                             --reveal)
+      --reveal               Show secret values in output (don't redact
+                             passwords; print keyring values)
+      --theme NAME           Color theme (default "default")
+  -v, --verbose              Print verbose output
+
+Boolean flags accept =true or =false. For example, --verbose=false.

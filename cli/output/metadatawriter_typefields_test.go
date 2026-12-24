@@ -47,15 +47,22 @@ func typeFieldsTable() *metadata.Table {
 			},
 			{
 				Name: "created", BaseType: "timestamp", ColumnType: "timestamp(3) with time zone",
-				TypeParams: &sqlz.TypeParams{DatetimePrecision: p64(3), TimeZone: "with"},
+				TypeParams: &sqlz.TypeParams{DatetimePrecision: p64(3), TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}},
 			},
 			{
 				Name: "logged", BaseType: "DateTime64", ColumnType: "DateTime64(3, 'UTC')",
-				TypeParams: &sqlz.TypeParams{DatetimePrecision: p64(3), TZName: "UTC"},
+				TypeParams: &sqlz.TypeParams{DatetimePrecision: p64(3), TimeZone: sqlz.TimeZone{Name: "UTC"}},
 			},
 			{
 				Name: "created0", BaseType: "timestamp", ColumnType: "timestamp(0) without time zone",
 				TypeParams: &sqlz.TypeParams{DatetimePrecision: p64(0)},
+			},
+			{
+				Name: "settled_at", BaseType: "event_time", TypeSchema: "public", ColumnType: "public.event_time",
+				UnderlyingType: &sqlz.TypeInfo{
+					BaseType: "timestamp", ColumnType: "timestamp with time zone",
+					TypeParams: &sqlz.TypeParams{TimeZone: sqlz.TimeZone{Clause: sqlz.WithTimeZone}},
+				},
 			},
 			{
 				Name: "release_year", BaseType: "year", TypeSchema: "public", ColumnType: "public.year",
@@ -86,8 +93,7 @@ func typeFieldsTable() *metadata.Table {
 					Zerofill:          true,
 					LowCardinality:    true,
 					LengthUnit:        "char",
-					TimeZone:          "local",
-					TZName:            "UTC",
+					TimeZone:          sqlz.TimeZone{Clause: sqlz.WithLocalTimeZone},
 				},
 			},
 			{
@@ -107,7 +113,7 @@ func typeFieldsTable() *metadata.Table {
 }
 
 // TestMetadataWriter_TableMetadata_TypeFields writes typeFieldsTable through
-// the real JSON and YAML metadata writers, in each of their output modes, and
+// the JSON and YAML table and source writers in each output mode, and
 // checks the decoded output: an empty type_params is omitted, an explicit 0 is
 // kept, numbers are integers, and each key has the spec's name. It decodes
 // into generic maps, not metadata.Table, so that a renamed key or a value of
@@ -156,13 +162,25 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 			require.Equal(t, tc.color, reANSI.Match(buf.Bytes()), "ANSI escape codes present")
 			// The new keys and their values get their own color codes, so they
 			// can't be left uncolored while the rest of the output is colored.
-			for _, s := range []string{"type_params", "type_schema", "underlying_type", "tz_name", "UTC", "public"} {
-				re := regexp.MustCompile(`\x1b\[[0-9;]*m ?"?` + regexp.QuoteMeta(s) + `"?\x1b\[0m`)
+			// The YAML printer can color indentation along with a nested key.
+			for _, s := range []string{
+				"type_params", "type_schema", "underlying_type", "time_zone", "clause",
+				"with_time_zone", "with_local_time_zone", "UTC", "public",
+			} {
+				re := regexp.MustCompile(`\x1b\[[0-9;]*m *"?` + regexp.QuoteMeta(s) + `"?\x1b\[[0-9;]*m`)
 				require.Equal(t, tc.color, re.Match(buf.Bytes()), "%s colored", s)
 			}
 			out := reANSI.ReplaceAll(buf.Bytes(), nil)
 
-			cols := columnsByName(t, tc.decode(t, out))
+			table := tc.decode(t, out)
+			cols := columnsByName(t, table)
+
+			buf.Reset()
+			src := &metadata.Source{Tables: []*metadata.Table{typeFieldsTable()}}
+			require.NoError(t, tc.newW(buf, pr).SourceMetadata(src, true))
+			doc := tc.decode(t, reANSI.ReplaceAll(buf.Bytes(), nil))
+			require.Equal(t, []any{table}, doc["tables"])
+			require.NotContains(t, cols["settled_at"], "type_params")
 
 			for _, name := range []string{"notes", "rating"} {
 				for _, key := range []string{"type_params", "type_schema", "underlying_type"} {
@@ -173,8 +191,8 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 			wantParams := map[string]string{
 				"qty":      `{"precision":5,"scale":0}`,
 				"rounded":  `{"precision":5,"scale":-2}`,
-				"created":  `{"datetime_precision":3,"time_zone":"with"}`,
-				"logged":   `{"datetime_precision":3,"tz_name":"UTC"}`,
+				"created":  `{"datetime_precision":3,"time_zone":{"clause":"with_time_zone"}}`,
+				"logged":   `{"datetime_precision":3,"time_zone":{"name":"UTC"}}`,
 				"created0": `{"datetime_precision":0}`,
 				"zeros": `{
 					"length": 0,
@@ -197,8 +215,7 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 					"zerofill": true,
 					"low_cardinality": true,
 					"length_unit": "char",
-					"time_zone": "local",
-					"tz_name": "UTC"
+					"time_zone": {"clause":"with_local_time_zone"}
 				}`,
 			}
 			for name, want := range wantParams {
@@ -207,6 +224,10 @@ func TestMetadataWriter_TableMetadata_TypeFields(t *testing.T) {
 			}
 
 			wantUnderlyingType := map[string]string{
+				"settled_at": `{
+					"base_type":"timestamp", "column_type":"timestamp with time zone",
+					"type_params":{"time_zone":{"clause":"with_time_zone"}}
+				}`,
 				"release_year": `{"base_type":"integer","column_type":"integer"}`,
 				"ssn":          `{"base_type":"varchar","column_type":"varchar(11)","type_params":{"length":11}}`,
 			}

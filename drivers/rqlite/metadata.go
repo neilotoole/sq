@@ -521,7 +521,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		return nil, errw(err)
 	}
 	if !catalogName.Valid || !dbTableType.Valid {
-		return nil, driver.NewNotExistError(errz.Errorf("rqlite: table {%s} not found", tblName))
+		return nil, driver.NewNotExistError(errz.Errorf("rqlite: table {%s} not found", tblName), "")
 	}
 	tblMeta.Name = catalogName.String
 	tblMeta.DBTableType = dbTableType.String
@@ -561,10 +561,13 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		defaultValue := &sql.NullString{}
 		pkValue := &sql.NullInt64{}
 		if err = rows.Scan(
-			&col.Position, &col.Name, &col.BaseType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex,
+			&col.Position, &col.Name, &col.ColumnType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex,
 		); err != nil {
 			return nil, errw(err)
 		}
+		// cid counts from 0, but Position counts from 1, as on the other
+		// drivers (gh1570).
+		col.Position++
 		if hidden == 1 {
 			// Virtual-table hidden column: excluded to match the
 			// user-visible column set pragma_table_info reports.
@@ -572,11 +575,11 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		}
 		col.Generated = hidden == 2 || hidden == 3
 		col.PrimaryKey = pkValue.Int64 > 0
-		col.ColumnType = col.BaseType
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = defaultValue.String
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		tblMeta.Columns = append(tblMeta.Columns, col)
 	}
 
@@ -611,11 +614,207 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	if fkErr != nil {
 		return nil, errz.Wrapf(fkErr, "rqlite: failed to read foreign keys for {%s}", tblMeta.Name)
 	}
-	if len(outgoing) > 0 {
-		tblMeta.FK = metadata.NewFKGroup(outgoing, nil)
+	incoming, fkErr := getTableIncomingFKs(ctx, db, tblMeta.Name)
+	if fkErr != nil {
+		return nil, errz.Wrapf(fkErr, "rqlite: failed to read incoming foreign keys for {%s}", tblMeta.Name)
+	}
+	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
+
+	tblMeta.UniqueConstraints, tblMeta.Indexes, err = getTableIndexes(ctx, db, tblMeta.Name)
+	if err != nil {
+		return nil, errz.Wrapf(err, "rqlite: failed to read indexes for {%s}", tblMeta.Name)
 	}
 
 	return tblMeta, nil
+}
+
+// getTableIndexes returns the unique constraints and the physical
+// indexes declared on tblName, using SQLite's pragma_index_list and
+// pragma_index_info. Unique constraints are derived from index_list
+// rows whose origin is 'u' (CREATE TABLE ... UNIQUE / ALTER TABLE ADD
+// CONSTRAINT ... UNIQUE); PK-backing indexes have origin 'pk'; manual
+// CREATE INDEX statements have origin 'c'.
+//
+// Returns (uniqueConstraints, indexes, error). Both slices may be nil
+// for tables without any constraints/indexes.
+func getTableIndexes(ctx context.Context, db sqlz.DB, tblName string) (
+	[]*metadata.UniqueConstraint, []*metadata.Index, error,
+) {
+	log := lg.FromContext(ctx)
+
+	// pragma_index_list returns: seq, name, unique, origin, partial.
+	const qList = `SELECT name, "unique", origin
+FROM pragma_index_list(?)
+ORDER BY seq`
+
+	rows, err := db.QueryContext(ctx, qList, tblName)
+	if err != nil {
+		return nil, nil, errw(err)
+	}
+
+	type indexInfo struct {
+		name, origin string
+		unique       bool
+	}
+	var infos []indexInfo
+	for rows.Next() {
+		var (
+			name, origin string
+			uniqueFlag   int64
+		)
+		if err = rows.Scan(&name, &uniqueFlag, &origin); err != nil {
+			sqlz.CloseRows(log, rows)
+			return nil, nil, errw(err)
+		}
+		infos = append(infos, indexInfo{name: name, origin: origin, unique: uniqueFlag != 0})
+	}
+	if err = rows.Err(); err != nil {
+		sqlz.CloseRows(log, rows)
+		return nil, nil, errw(err)
+	}
+	sqlz.CloseRows(log, rows)
+
+	var (
+		uniques []*metadata.UniqueConstraint
+		indexes []*metadata.Index
+	)
+	for _, info := range infos {
+		cols, err := getIndexColumns(ctx, db, info.name)
+		if err != nil {
+			return nil, nil, err
+		}
+		// A concurrent DROP INDEX between the two pragmas leaves no rows
+		// in pragma_index_info. Skip the vanished index.
+		if len(cols) == 0 {
+			continue
+		}
+		if metadata.AllExpressionKeys(cols) {
+			log.Debug("rqlite: dropping index with only expression keys",
+				"table", tblName, "index", info.name)
+			continue
+		}
+
+		idx := &metadata.Index{
+			Name:    info.name,
+			Table:   tblName,
+			Columns: cols,
+			Unique:  info.unique,
+			Primary: info.origin == "pk",
+		}
+		indexes = append(indexes, idx)
+
+		// origin='u' marks an index that backs a UNIQUE constraint
+		// declared in CREATE TABLE / ALTER TABLE. The PK is reported
+		// separately on Column.PrimaryKey, so we don't repeat it here.
+		if info.origin == "u" {
+			uniques = append(uniques, &metadata.UniqueConstraint{
+				Name:    info.name,
+				Table:   tblName,
+				Columns: cols,
+			})
+		}
+	}
+	return uniques, indexes, nil
+}
+
+// getIndexColumns returns the columns of an index in key order, using
+// SQLite's pragma_index_info. Expression-based index entries (with a NULL
+// column name) are recorded as the empty-string sentinel; see
+// metadata.Index.Columns.
+func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string, error) {
+	log := lg.FromContext(ctx)
+	const q = `SELECT name FROM pragma_index_info(?) ORDER BY seqno`
+	rows, err := db.QueryContext(ctx, q, idxName)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(log, rows)
+
+	var cols []string
+	for rows.Next() {
+		var name sql.NullString
+		if err = rows.Scan(&name); err != nil {
+			return nil, errw(err)
+		}
+		// A NULL name marks an expression key position; record the
+		// empty-string sentinel so Columns preserves the index's key
+		// arity and the position of the expression. See
+		// metadata.Index.Columns.
+		cols = append(cols, name.String)
+	}
+	return cols, errw(rows.Err())
+}
+
+// fkTargetColExpr is the target column of a pragma_foreign_key_list row aliased
+// as fkl. A foreign key declared without target columns, such as "REFERENCES
+// parent", targets the parent's primary key, and SQLite reports "to" as NULL.
+// The expression then looks up the primary key column at the same key position:
+// fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
+// such column, for example because the parent table doesn't exist.
+const fkTargetColExpr = `COALESCE(fkl."to",
+  (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
+  '')`
+
+// getTableIncomingFKs returns the foreign-key constraints declared on
+// other tables in this database whose referenced side is tblName. The
+// query joins sqlite_master to pragma_foreign_key_list so the entire
+// schema is swept in a single round-trip rather than via Go-side
+// iteration. The match on the referenced table is case-insensitive
+// because pragma_foreign_key_list reports it as spelled in the
+// REFERENCES clause (gh1311).
+func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
+	log := lg.FromContext(ctx)
+
+	// Filter virtual tables and internal "sqlite_" tables out of m.type='table'.
+	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
+FROM sqlite_master AS m
+JOIN pragma_foreign_key_list(m.name) AS fkl
+WHERE m.type = 'table'
+  AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
+  AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'
+  AND fkl."table" = ? COLLATE NOCASE
+ORDER BY m.name, fkl.id, fkl.seq`
+
+	rows, err := db.QueryContext(ctx, q, tblName)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(log, rows)
+
+	type fkKey struct {
+		table string
+		id    int64
+	}
+	byKey := map[fkKey]*metadata.ForeignKey{}
+	var fks []*metadata.ForeignKey
+	for rows.Next() {
+		var (
+			fkTable            string
+			id, seq            int64
+			fromCol, toCol     string
+			onUpdate, onDelete sql.NullString
+		)
+		if err = rows.Scan(&fkTable, &id, &seq, &fromCol, &toCol, &onUpdate, &onDelete); err != nil {
+			return nil, errw(err)
+		}
+
+		k := fkKey{table: fkTable, id: id}
+		fk, ok := byKey[k]
+		if !ok {
+			fk = &metadata.ForeignKey{
+				Table:    fkTable,
+				RefTable: tblName,
+				OnDelete: onDelete.String,
+				OnUpdate: onUpdate.String,
+			}
+			byKey[k] = fk
+			fks = append(fks, fk)
+		}
+		fk.Columns = append(fk.Columns, fromCol)
+		fk.RefColumns = append(fk.RefColumns, toCol)
+	}
+	return fks, errw(rows.Err())
 }
 
 // getTableForeignKeys returns the outgoing foreign-key constraints
@@ -632,8 +831,8 @@ func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// REFERENCES clause, which may differ in case from the parent's own
 	// name (gh1311). The join back to sqlite_master resolves it to the
 	// stored spelling, so RefTable matches the parent's table metadata.
-	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", fkl."to",
- fkl.on_update, fkl.on_delete
+	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
 FROM pragma_foreign_key_list(?) AS fkl
 LEFT JOIN sqlite_master AS m ON m.name = fkl."table" COLLATE NOCASE AND m.type = 'table'
 ORDER BY fkl.id, fkl.seq`
@@ -678,10 +877,10 @@ ORDER BY fkl.id, fkl.seq`
 	return fks, nil
 }
 
-// getAllTableMetadata returns metadata for every table in db's schema.
-// Unlike getTableMetadata, this bulk path does not populate per-table
-// foreign keys; callers that need full FK details should re-fetch
-// individual tables via getTableMetadata.
+// getAllTableMetadata returns metadata for every table in db's schema,
+// including outgoing foreign keys, unique constraints, and indexes.
+// Cross-table linking (FK.Incoming) is handled at the Source level by
+// metadata.LinkForeignKeys.
 func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
@@ -732,11 +931,12 @@ ORDER BY m.name, p.cid
 		pkValue := &sql.NullInt64{}
 
 		if err = rows.Scan(
-			&curTblName, &curTblType, &col.Position, &col.Name, &col.BaseType,
+			&curTblName, &curTblType, &col.Position, &col.Name, &col.ColumnType,
 			&notnull, colDefault, pkValue, &hidden, &curTblIsVirtual, &curTblDDL, &noPKIndex,
 		); err != nil {
 			return nil, errw(err)
 		}
+		col.Position++ // cid counts from 0; see getTableMetadata.
 
 		if strings.HasPrefix(curTblName, "sqlite_") {
 			// Skip system tables such as sqlite_sequence.
@@ -772,11 +972,11 @@ ORDER BY m.name, p.cid
 		}
 		col.Generated = hidden == 2 || hidden == 3
 		col.PrimaryKey = pkValue.Int64 > 0
-		col.ColumnType = col.BaseType
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = colDefault.String
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
 		curTblMeta.Columns = append(curTblMeta.Columns, col)
 	}
 
@@ -813,10 +1013,11 @@ ORDER BY m.name, p.cid
 
 	// Enrich each table/view with the DDL-derived metadata SQLite exposes
 	// nowhere else (view definitions, CHECK constraints, AUTOINCREMENT,
-	// generated-column expressions) plus its triggers. The DDL was captured
-	// from m.sql during the bulk scan above, so no additional round-trip is
-	// needed here. Like the sqlite3 driver's bulk path, FK details are still
-	// left to a re-fetch via getTableMetadata.
+	// generated-column expressions), triggers, outgoing foreign keys,
+	// unique constraints, and indexes. The DDL was captured from m.sql
+	// during the bulk scan above, so no additional round-trip is needed
+	// for DDL. Cross-table linking (FK.Incoming) is handled at the Source
+	// level by metadata.LinkForeignKeys.
 	for _, tblMeta := range tblMetas {
 		ddl := tblDDLs[tblMeta.Name]
 		if tblMeta.TableType == sqlz.TableTypeView {
@@ -831,6 +1032,17 @@ ORDER BY m.name, p.cid
 		}
 
 		applyTableDDLMetadata(ctx, ddl, tblMeta)
+
+		outgoing, err := getTableForeignKeys(ctx, db, tblMeta.Name)
+		if err != nil {
+			return nil, errz.Wrapf(err, "rqlite: failed to read foreign keys for {%s}", tblMeta.Name)
+		}
+		tblMeta.FK = metadata.NewFKGroup(outgoing, nil)
+
+		tblMeta.UniqueConstraints, tblMeta.Indexes, err = getTableIndexes(ctx, db, tblMeta.Name)
+		if err != nil {
+			return nil, errz.Wrapf(err, "rqlite: failed to read indexes for {%s}", tblMeta.Name)
+		}
 	}
 
 	return tblMetas, nil
@@ -973,6 +1185,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	if err != nil {
 		return nil, err
 	}
+	metadata.LinkForeignKeys(lg.FromContext(ctx), md)
 	md.RecomputeTableCounts()
 
 	return md, nil
@@ -996,41 +1209,14 @@ WHERE name = ? AND type IN ('table','view') LIMIT 1`
 	return ddl, nil
 }
 
-// applyTableDDLMetadata parses a table's CREATE DDL to populate the
-// metadata SQLite exposes nowhere else: CHECK constraints, the
-// AUTOINCREMENT column flag, and generated-column expressions. Parse
-// failures are logged at debug level and swallowed so inspect never
-// fails on un-parseable DDL.
+// applyTableDDLMetadata supplements the pragma results with the table's DDL.
 func applyTableDDLMetadata(ctx context.Context, ddl string, tblMeta *metadata.Table) {
 	if ddl == "" {
 		return
 	}
-	log := lg.FromContext(ctx)
-
-	info, err := sqlparser.ExtractTableDDLInfo(ddl)
-	if err != nil {
-		log.Debug("rqlite: failed to parse table DDL; skipping CHECK constraints and column DDL info",
+	if err := sqlparser.ApplyTableDDLInfo(ddl, tblMeta); err != nil {
+		lg.FromContext(ctx).Debug("rqlite: failed to parse table DDL; skipping CHECK constraints and column DDL info",
 			lga.Table, tblMeta.Name, lga.Err, err)
-		return
-	}
-
-	for _, c := range info.Checks {
-		tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
-			Name:   c.Name,
-			Table:  tblMeta.Name,
-			Clause: c.Clause,
-		})
-	}
-
-	for _, col := range tblMeta.Columns {
-		colInfo, ok := info.Columns[col.Name]
-		if !ok {
-			continue
-		}
-		col.AutoIncrement = colInfo.AutoIncrement
-		if col.Generated && colInfo.GeneratedExpr != "" {
-			col.GeneratedExpr = colInfo.GeneratedExpr
-		}
 	}
 }
 

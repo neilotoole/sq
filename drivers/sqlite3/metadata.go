@@ -355,7 +355,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		return nil, errw(err)
 	}
 	if !catalogName.Valid || !dbTableType.Valid {
-		return nil, driver.NewNotExistError(errz.Errorf("sqlite3: table {%s} not found", tblName))
+		return nil, driver.NewNotExistError(errz.Errorf("sqlite3: table {%s} not found", tblName), "")
 	}
 	tblMeta.Name = catalogName.String
 	tblMeta.DBTableType = dbTableType.String
@@ -392,7 +392,6 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(log, rows)
 
 	for rows.Next() {
 		progress.Incr(ctx, 1)
@@ -403,10 +402,14 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		var noPKIndex bool
 		defaultValue := &sql.NullString{}
 		pkValue := &sql.NullInt64{}
-		err = rows.Scan(&col.Position, &col.Name, &col.BaseType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex)
+		err = rows.Scan(&col.Position, &col.Name, &col.ColumnType, &notnull, defaultValue, pkValue, &hidden, &noPKIndex)
 		if err != nil {
+			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
+		// cid counts from 0, but Position counts from 1, as on the other
+		// drivers (gh1570).
+		col.Position++
 
 		if hidden == 1 {
 			// Virtual-table hidden column: excluded from inspect to match
@@ -415,30 +418,26 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 		}
 		col.Generated = hidden == 2 || hidden == 3
 
-		if col.BaseType == "" {
-			// The TABLE_INFO pragma doesn't return column types for virtual tables.
-			//
-			// REVISIT: This logic should be pulled out into a separate query for
-			// all "untyped" columns, instead of invoking it for every untyped column.
-			if col.BaseType, err = getTypeOfColumn(ctx, db, tblMeta.Name, col.Name); err != nil {
-				return nil, err
-			}
-			progress.Incr(ctx, 1)
-		}
-
-		col.PrimaryKey = pkValue.Int64 > 0 // pkVal can be 0,1,2 etc
-		col.ColumnType = col.BaseType
+		col.PrimaryKey = pkValue.Int64 > 0 // pkVal can be 0,1,2 etc.
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = defaultValue.String
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		if col.ColumnType != "" {
+			col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
+		}
 
 		tblMeta.Columns = append(tblMeta.Columns, col)
 	}
 
 	err = rows.Err()
+	sqlz.CloseRows(log, rows)
 	if err != nil {
 		return nil, errw(err)
+	}
+
+	if err = populateUntypedColumns(ctx, db, tblMeta); err != nil {
+		return nil, err
 	}
 
 	// The CREATE DDL in sqlite_master drives the metadata that SQLite
@@ -542,6 +541,11 @@ ORDER BY seq`
 		if err != nil {
 			return nil, nil, err
 		}
+		// A concurrent DROP INDEX between the two pragmas leaves no rows
+		// in pragma_index_info. Skip the vanished index.
+		if len(cols) == 0 {
+			continue
+		}
 		if metadata.AllExpressionKeys(cols) {
 			log.Debug("sqlite3: dropping index with only expression keys",
 				"table", tblName, "index", info.name)
@@ -602,6 +606,16 @@ func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string,
 	return cols, errw(rows.Err())
 }
 
+// fkTargetColExpr is the target column of a pragma_foreign_key_list row aliased
+// as fkl. A foreign key declared without target columns, such as "REFERENCES
+// parent", targets the parent's primary key, and SQLite reports "to" as NULL.
+// The expression then looks up the primary key column at the same key position:
+// fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
+// such column, for example because the parent table doesn't exist.
+const fkTargetColExpr = `COALESCE(fkl."to",
+  (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
+  '')`
+
 // getTableForeignKeys returns the outgoing foreign-key constraints
 // declared on tblName, using SQLite's pragma_foreign_key_list. Returns
 // nil if the table has no foreign keys. Composite foreign keys are
@@ -616,8 +630,8 @@ func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// REFERENCES clause, which may differ in case from the parent's own
 	// name (gh1311). The join back to sqlite_master resolves it to the
 	// stored spelling, so RefTable matches the parent's table metadata.
-	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", fkl."to",
- fkl.on_update, fkl.on_delete
+	const q = `SELECT fkl.id, fkl.seq, COALESCE(m.name, fkl."table"), fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
 FROM pragma_foreign_key_list(?) AS fkl
 LEFT JOIN sqlite_master AS m ON m.name = fkl."table" COLLATE NOCASE AND m.type = 'table'
 ORDER BY fkl.id, fkl.seq`
@@ -682,7 +696,8 @@ func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// can't carry FK constraints anyway. Internal "sqlite_" tables are
 	// filtered too; "_" is escaped, because in LIKE it matches any
 	// character, which would also drop user tables such as "sqlite1data".
-	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", fkl."to", fkl.on_update, fkl.on_delete
+	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
 WHERE m.type = 'table'
@@ -788,13 +803,13 @@ ORDER BY m.name, p.cid
 	if err != nil {
 		return nil, errw(err)
 	}
-	defer sqlz.CloseRows(log, rows)
 
 	for rows.Next() {
 		progress.Incr(ctx, 1)
 		debugz.DebugSleep(ctx)
 		select {
 		case <-ctx.Done():
+			sqlz.CloseRows(log, rows)
 			return nil, ctx.Err()
 		default:
 		}
@@ -810,7 +825,7 @@ ORDER BY m.name, p.cid
 			&curTblType,
 			&col.Position,
 			&col.Name,
-			&col.BaseType,
+			&col.ColumnType,
 			&notnull,
 			colDefault,
 			pkValue,
@@ -820,8 +835,10 @@ ORDER BY m.name, p.cid
 			&noPKIndex,
 		)
 		if err != nil {
+			sqlz.CloseRows(log, rows)
 			return nil, errw(err)
 		}
+		col.Position++ // cid counts from 0; see getTableMetadata.
 
 		if strings.HasPrefix(curTblName, "sqlite_") {
 			// Skip system table "sqlite_sequence" etc.
@@ -861,28 +878,20 @@ ORDER BY m.name, p.cid
 		}
 		col.Generated = hidden == 2 || hidden == 3
 
-		if col.BaseType == "" {
-			// The TABLE_INFO pragma doesn't return column types for virtual tables.
-			//
-			// REVISIT: This logic should be pulled out into a separate query for
-			// all "untyped" columns, instead of invoking it for every untyped column.
-			if col.BaseType, err = getTypeOfColumn(ctx, db, curTblName, col.Name); err != nil {
-				return nil, err
-			}
-			progress.Incr(ctx, 1)
-		}
-
-		col.PrimaryKey = pkValue.Int64 > 0 // pkVal can be 0,1,2 etc
-		col.ColumnType = col.BaseType
+		col.PrimaryKey = pkValue.Int64 > 0 // pkVal can be 0,1,2 etc.
+		col.BaseType, col.TypeParams = sqlparser.ColumnTypeFields(col.ColumnType)
 		isRowidAlias := col.PrimaryKey && noPKIndex
 		col.Nullable = notnull == 0 && !isRowidAlias
 		col.DefaultValue = colDefault.String
-		col.Kind = kindFromDBTypeName(ctx, col.Name, col.BaseType, nil)
+		if col.ColumnType != "" {
+			col.Kind = kindFromDBTypeName(ctx, col.Name, col.ColumnType, nil)
+		}
 
 		curTblMeta.Columns = append(curTblMeta.Columns, col)
 	}
 
 	err = rows.Err()
+	sqlz.CloseRows(log, rows)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -917,10 +926,23 @@ ORDER BY m.name, p.cid
 		return nil, err
 	}
 
-	// Populate outgoing foreign keys, unique constraints, and indexes
-	// per table. Cross-table linking (FK.Incoming) is handled at the
-	// Source level by metadata.LinkForeignKeys.
+	// Populate untyped columns, DDL-derived metadata, outgoing foreign keys,
+	// unique constraints, and indexes per table. Cross-table linking
+	// (FK.Incoming) is handled at the Source level by metadata.LinkForeignKeys.
+	kept = tblMetas[:0]
 	for _, tblMeta := range tblMetas {
+		if err = populateUntypedColumns(ctx, db, tblMeta); err != nil {
+			if !isNotExistFor(err, tblMeta.Name) {
+				return nil, err
+			}
+			// The table was dropped by concurrent DDL after it was counted.
+			// Omit it, as for a table that vanishes before its count.
+			lg.FromContext(ctx).Warn("Table vanished during metadata scan; omitting",
+				lga.Table, tblMeta.Name)
+			continue
+		}
+		kept = append(kept, tblMeta)
+
 		// The DDL was captured from m.sql during the bulk scan above,
 		// so no additional round-trip is needed here.
 		ddl := tblDDLs[tblMeta.Name]
@@ -951,7 +973,20 @@ ORDER BY m.name, p.cid
 		}
 	}
 
-	return tblMetas, nil
+	return kept, nil
+}
+
+// isNotExistFor reports whether err is a driver.NotExistError for table
+// tblName itself. A view whose query reads a missing table fails with a
+// NotExistError for that other table, which isn't a vanished tblName. SQLite
+// names that table with its schema, for which the error's Name is empty, so an
+// empty Name never matches, even for a table or view named "".
+//
+// The match is exact: the query names tblName as sqlite_master spells it, and
+// SQLite's error repeats the name as the query spells it.
+func isNotExistFor(err error, tblName string) bool {
+	nfe, ok := errz.As[*driver.NotExistError](err)
+	return ok && nfe.Name != "" && nfe.Name == tblName
 }
 
 // getTblRowCounts returns the number of rows in each table. If a table named
@@ -1103,45 +1138,14 @@ WHERE name = ? AND type IN ('table','view') LIMIT 1`
 	return ddl, nil
 }
 
-// applyTableDDLMetadata parses a table's CREATE DDL to populate the
-// metadata SQLite exposes nowhere else: CHECK constraints, the
-// AUTOINCREMENT column flag, and generated-column expressions. Parse
-// failures are logged at debug level and swallowed; the column and
-// constraint metadata already gathered via pragmas stays intact, and
-// inspect never fails on un-parseable DDL.
+// applyTableDDLMetadata supplements the pragma results with the table's DDL.
 func applyTableDDLMetadata(ctx context.Context, ddl string, tblMeta *metadata.Table) {
 	if ddl == "" {
 		return
 	}
-	log := lg.FromContext(ctx)
-
-	info, err := sqlparser.ExtractTableDDLInfo(ddl)
-	if err != nil {
-		log.Debug("sqlite3: failed to parse table DDL; skipping CHECK constraints and column DDL info",
+	if err := sqlparser.ApplyTableDDLInfo(ddl, tblMeta); err != nil {
+		lg.FromContext(ctx).Debug("sqlite3: failed to parse table DDL; skipping CHECK constraints and column DDL info",
 			lga.Table, tblMeta.Name, lga.Err, err)
-		return
-	}
-
-	for _, c := range info.Checks {
-		tblMeta.CheckConstraints = append(tblMeta.CheckConstraints, &metadata.CheckConstraint{
-			Name:   c.Name,
-			Table:  tblMeta.Name,
-			Clause: c.Clause,
-		})
-	}
-
-	for _, col := range tblMeta.Columns {
-		colInfo, ok := info.Columns[col.Name]
-		if !ok {
-			continue
-		}
-		col.AutoIncrement = colInfo.AutoIncrement
-		// Only attach an expression to a column the pragma already
-		// flagged as generated, so a stray AS-clause parse can't
-		// mislabel an ordinary column.
-		if col.Generated && colInfo.GeneratedExpr != "" {
-			col.GeneratedExpr = colInfo.GeneratedExpr
-		}
 	}
 }
 
@@ -1234,23 +1238,74 @@ WHERE type = 'trigger' AND tbl_name = ? COLLATE NOCASE ORDER BY name`
 	return triggers, nil
 }
 
-// getTypeOfColumn executes "SELECT typeof(colName)", returning the first result.
-// Empty string is returned if there are no rows in that table, as SQLite determines
-// type on a per-cell basis, not per-column.
-func getTypeOfColumn(ctx context.Context, db sqlz.DB, tblName, colName string) (string, error) {
-	colTypeQuery := fmt.Sprintf(`SELECT typeof(%s) FROM %s LIMIT 1`,
-		stringz.DoubleQuote(colName), stringz.DoubleQuote(tblName))
-
-	var colType string
-	if err := db.QueryRowContext(ctx, colTypeQuery).Scan(&colType); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", nil
+// populateUntypedColumns infers Kind for any column
+// in tblMeta with no declared type (such as untyped table columns, view
+// expressions, and virtual tables) via a single query. Callers must close any
+// open rows on db first so this does not deadlock when conn.max-open is 1.
+func populateUntypedColumns(ctx context.Context, db sqlz.DB, tblMeta *metadata.Table) error {
+	var untyped []*metadata.Column
+	for _, col := range tblMeta.Columns {
+		if col.ColumnType == "" {
+			untyped = append(untyped, col)
 		}
-
-		return "", errw(err)
+	}
+	if len(untyped) == 0 {
+		return nil
 	}
 
-	return colType, nil
+	colTypes, err := getTypesOfColumns(ctx, db, tblMeta.Name, untyped)
+	if err != nil {
+		return err
+	}
+	for i, col := range untyped {
+		col.Kind = kindFromDBTypeName(ctx, col.Name, colTypes[i], nil)
+		progress.Incr(ctx, 1)
+	}
+	return nil
+}
+
+// getTypesOfColumns executes "SELECT typeof(c1), typeof(c2), ... FROM tbl LIMIT 1"
+// for cols in a single query, returning one entry per column. Empty strings are
+// returned if the table has no rows, as SQLite determines storage class per cell
+// rather than per column.
+//
+// Every type comes from the same row, the first that the query returns. A
+// query per column wouldn't do that: SQLite can answer each from an index on
+// that column, and so type each column from a different row.
+func getTypesOfColumns(ctx context.Context, db sqlz.DB, tblName string, cols []*metadata.Column) ([]string, error) {
+	if len(cols) == 0 {
+		return nil, nil
+	}
+
+	var sb strings.Builder
+	sb.WriteString("SELECT ")
+	for i, col := range cols {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteString("typeof(")
+		sb.WriteString(stringz.DoubleQuote(col.Name))
+		sb.WriteByte(')')
+	}
+	sb.WriteString(" FROM ")
+	sb.WriteString(stringz.DoubleQuote(tblName))
+	sb.WriteString(" LIMIT 1")
+
+	colTypes := make([]string, len(cols))
+	dests := make([]any, len(cols))
+	for i := range colTypes {
+		dests[i] = &colTypes[i]
+	}
+
+	if err := db.QueryRowContext(ctx, sb.String()).Scan(dests...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return colTypes, nil
+		}
+
+		return nil, errw(err)
+	}
+
+	return colTypes, nil
 }
 
 // semverRx matches a leading dotted-numeric version token (up to three parts).

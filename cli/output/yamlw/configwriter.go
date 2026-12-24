@@ -8,6 +8,7 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/options"
 )
 
@@ -15,13 +16,14 @@ var _ output.ConfigWriter = (*configWriter)(nil)
 
 // configWriter implements output.ConfigWriter.
 type configWriter struct {
-	p   printer.Printer
+	p   *printer.Printer
 	out io.Writer
 	pr  *output.Printing
 }
 
 // NewConfigWriter returns a new output.ConfigWriter.
 func NewConfigWriter(out io.Writer, pr *output.Printing) output.ConfigWriter {
+	pr = pr.Scoped(theme.ScopeYAML)
 	return &configWriter{out: out, pr: pr, p: newPrinter(pr)}
 }
 
@@ -63,29 +65,26 @@ func (w *configWriter) CacheStat(loc string, enabled bool, size int64) error {
 }
 
 // Opt implements output.ConfigWriter.
-func (w *configWriter) Opt(o options.Options, opt options.Opt) error {
-	if o == nil || opt == nil {
+func (w *configWriter) Opt(o output.ConfigOptions, opt options.Opt) error {
+	if opt == nil {
 		return nil
 	}
 
-	o2 := options.Options{opt.Key(): o[opt.Key()]}
-
 	if !w.pr.Verbose {
-		return writeYAML(w.out, w.p, o2)
+		return writeYAML(w.out, w.p, options.Options{opt.Key(): o.Values[opt.Key()]})
 	}
 
-	vo := commonw.NewVerboseOpt(opt, o2)
+	vo := commonw.NewVerboseOpt(opt, o)
 	return writeYAML(w.out, w.p, vo)
 }
 
 // Options implements output.ConfigWriter.
-func (w *configWriter) Options(reg *options.Registry, o options.Options) error {
-	if len(o) == 0 && !w.pr.Verbose {
-		return nil
-	}
-
+func (w *configWriter) Options(reg *options.Registry, o output.ConfigOptions) error {
 	if !w.pr.Verbose {
-		return writeYAML(w.out, w.p, o)
+		if o.Values == nil {
+			o.Values = options.Options{}
+		}
+		return writeYAML(w.out, w.p, o.Values)
 	}
 
 	opts := reg.Opts()
@@ -103,7 +102,7 @@ func (w *configWriter) SetOption(o options.Options, opt options.Opt) error {
 		return nil
 	}
 
-	vo := commonw.NewVerboseOpt(opt, o)
+	vo := commonw.NewVerboseOpt(opt, output.ConfigOptions{Values: o})
 	return writeYAML(w.out, w.p, vo)
 }
 
@@ -113,7 +112,6 @@ func (w *configWriter) UnsetOption(opt options.Opt) error {
 		return nil
 	}
 
-	o := options.Options{opt.Key(): opt.GetAny(nil)}
-	vo := commonw.NewVerboseOpt(opt, o)
+	vo := commonw.NewVerboseOpt(opt, output.ConfigOptions{})
 	return writeYAML(w.out, w.p, vo)
 }

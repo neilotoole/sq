@@ -6,26 +6,227 @@ package json
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	stdj "encoding/json"
-	"errors"
 	"io"
 	"math"
 	"sort"
 	"strings"
 
+	"github.com/neilotoole/sq/libsq"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/core/progress"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 )
+
+type nextObject func() (map[string]any, []byte, error)
+
+// detectObjects determines the final column kinds without retaining the
+// objects. The insertion pass replays them against the complete schema.
+func (jb *ingestJob) detectObjects(ctx context.Context, proc *processor, scanner func(io.Reader) nextObject) error {
+	r, err := jb.newRdrFn(ctx)
+	if err != nil {
+		return err
+	}
+	defer lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseFileReader, r)
+	next := scanner(r)
+	for {
+		if err := ctx.Err(); err != nil {
+			return errz.Err(err)
+		}
+		obj, chunk, err := next()
+		if err != nil || obj == nil {
+			return err
+		}
+		if _, err = proc.sampleObject(obj, chunk); err != nil {
+			return err
+		}
+		proc.markSchemaClean()
+	}
+}
+
+// ingestObjects handles JSON arrays of objects and JSON Lines. Only the
+// scanner differs between the two formats.
+func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner func(io.Reader) nextObject) error {
+	log := lg.FromContext(ctx)
+	defer lg.WarnIfCloseError(log, "Close JSON ingest job", job)
+	bar := progress.FromContext(ctx).NewUnitCounter("Ingest "+format, "object")
+	defer bar.Stop()
+
+	drvr := job.destGrip.SQLDriver()
+	dl := drvr.Dialect()
+	proc := newProcessor(job.flatten, dl.IngestDecimal)
+	if !dl.CanWidenIngest {
+		if err := job.detectObjects(ctx, proc, scanner); err != nil {
+			return err
+		}
+	}
+
+	r, err := job.newRdrFn(ctx)
+	if err != nil {
+		return err
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseFileReader, r)
+	pool, err := job.destGrip.DB(ctx)
+	if err != nil {
+		return err
+	}
+	if !dl.CanWidenIngest && dl.TxSupport != dialect.TxFull {
+		return job.insertObjectsBatch(ctx, proc, pool, scanner(r), format, bar)
+	}
+	conn, err := pool.Conn(ctx)
+	if err != nil {
+		return errz.Err(err)
+	}
+	defer lg.WarnIfCloseError(log, lgm.CloseDB, conn)
+
+	// One transaction per ingest avoids a per-row fsync (gh866).
+	var db sqlz.DB = conn
+	var tx *sql.Tx
+	if dl.TxSupport == dialect.TxFull {
+		// The tx is begun with a non-cancelable ctx, so the deferred rollback
+		// below is the only thing that ends it. With a cancelable ctx,
+		// database/sql's own Tx.awaitDone goroutine also rolls back the tx
+		// when ctx is canceled, racing our rollback. When it wins, our
+		// tx.Rollback returns ErrTxDone at once, and we return while that
+		// goroutine still holds (and then closes) the connection. The caller
+		// may then close the cache DB and delete its file, which on Windows
+		// fails while the file is still open (gh1689, see also gh1463).
+		//
+		// Cancellation is still honored: the conn is acquired with ctx, the
+		// loop below checks ctx, the inserts execute with ctx, and ctx is
+		// checked again before committing.
+		tx, err = conn.BeginTx(context.WithoutCancel(ctx), nil)
+		if err != nil {
+			return errz.Err(err)
+		}
+		defer func() {
+			if tx != nil {
+				lg.WarnIfError(log, "Rollback JSON ingest tx", errz.Err(tx.Rollback()))
+			}
+		}()
+		db = tx
+	}
+
+	next := scanner(r)
+	modified := !dl.CanWidenIngest && len(proc.colNamesOrdered) > 0
+	for count := 0; ; count++ {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errz.Err(ctxErr)
+		}
+		obj, chunk, scanErr := next()
+		if scanErr != nil {
+			return scanErr
+		}
+		if obj == nil && count == 0 {
+			return errz.Errorf("empty %s input", format)
+		}
+
+		// Flush a complete sample before processing the next object.
+		// With a full detection pass the schema is ready before row one.
+		if modified && (!dl.CanWidenIngest || obj == nil || count >= job.sampleSize) {
+			if err = job.flushSchemaFlat(ctx, drvr, db, proc); err != nil {
+				return err
+			}
+		}
+		if obj == nil {
+			break
+		}
+		bar.Incr(1)
+		modified, err = proc.processObject(obj, chunk)
+		if err != nil {
+			return err
+		}
+		if proc.curSchema != nil && !modified {
+			if err = job.insertPendingFlat(ctx, drvr, db, proc); err != nil {
+				return err
+			}
+		}
+	}
+	if tx != nil {
+		// The tx ctx can't be canceled (see above), so tx.Commit won't refuse
+		// on ctx's behalf. Check ctx here so that a cancel that arrived while
+		// the final rows were written still rolls back, via the deferred
+		// rollback.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errz.Err(ctxErr)
+		}
+		err = tx.Commit()
+		tx = nil
+		return errz.Err(err)
+	}
+	return nil
+}
+
+// insertObjectsBatch writes the fixed schema through the driver's batch
+// inserter. In particular, ClickHouse buffers prepared inserts until a
+// commit, even though its transactions cannot roll back. The native batch
+// inserter sends each batch explicitly and reports partial writes.
+func (jb *ingestJob) insertObjectsBatch(ctx context.Context, proc *processor, db sqlz.DB,
+	next nextObject, format string, bar progress.Bar,
+) error {
+	if len(proc.colNamesOrdered) == 0 {
+		return errz.Errorf("empty %s input", format)
+	}
+	sch, err := proc.buildSchemaFlat()
+	if err != nil {
+		return err
+	}
+	proc.curSchema = sch
+	tbl := sch.tblDefs[0]
+	if err = jb.destGrip.SQLDriver().CreateTable(ctx, db, tbl); err != nil {
+		return err
+	}
+	fns := make([]kind.MungeFunc, len(tbl.Cols))
+	for i, col := range tbl.Cols {
+		fns[i] = sch.colMungeFns[col]
+	}
+	w := libsq.NewIngestWriter(libsq.MsgIngestRecords, jb.destGrip, tbl, libsq.IngestOptions{MungeFuncs: fns})
+	read := func(ctx context.Context, send func(record.Record) error) error {
+		for {
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return errz.Err(ctxErr)
+			}
+			obj, chunk, scanErr := next()
+			if scanErr != nil || obj == nil {
+				return scanErr
+			}
+			fields, processErr := proc.sampleObject(obj, chunk)
+			if processErr != nil {
+				return processErr
+			}
+			if len(proc.schemaDirtyEntities) > 0 {
+				return errz.Errorf("%s schema changed between detection and insertion", format)
+			}
+			vals, flatErr := fields.flatten()
+			if flatErr != nil {
+				return flatErr
+			}
+			rec := make(record.Record, len(tbl.Cols))
+			for i, col := range tbl.Cols {
+				rec[i] = vals[col.Name]
+			}
+			if sendErr := send(rec); sendErr != nil {
+				return sendErr
+			}
+			bar.Incr(1)
+		}
+	}
+	_, err = libsq.WriteIngestRecords(ctx, w, tbl, nil, read)
+	return err
+}
 
 // ingestJob describes a single ingest job, where the JSON
 // at fromSrc is read via newRdrFn and the resulting records
@@ -127,26 +328,6 @@ var (
 	_ ingestFunc = ingestJSONL
 )
 
-// getRecMeta returns record.Meta to use with RecordWriter.Open.
-func getRecMeta(ctx context.Context, grip driver.Grip, tblDef *schema.Table) (record.Meta, error) {
-	db, err := grip.DB(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	colTypes, err := grip.SQLDriver().TableColumnTypes(ctx, db, tblDef.Name, tblDef.ColNames())
-	if err != nil {
-		return nil, err
-	}
-
-	destMeta, _, err := grip.SQLDriver().RecordMeta(ctx, colTypes, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return destMeta, nil
-}
-
 const (
 	leftBrace    = stdj.Delim('{')
 	rightBrace   = stdj.Delim('}')
@@ -178,12 +359,14 @@ type processor struct {
 	colNamesOrdered []string
 
 	unwrittenObjVals []objectValueSet
+	decimals         kind.DecimalRange
 	// if flattened is true, the JSON object will be flattened into a single table.
 	flatten bool
 }
 
-func newProcessor(flatten bool) *processor {
+func newProcessor(flatten bool, decimals kind.DecimalRange) *processor {
 	return &processor{
+		decimals:  decimals,
 		flatten:   flatten,
 		curSchema: nil,
 		root: &entity{
@@ -249,22 +432,10 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 				}
 
 				colName := p.calcColName(e, field)
-				if curCol := p.curSchemaCol(colName); curCol != nil {
-					// The column already holds values, which are not
-					// inserted again: see kind.WidenKind.
-					if wk := kind.WidenKind(curCol.Kind, k); wk != k {
-						k, mungeFn = wk, nil
-					}
-				}
-
-				if k == kind.Null {
-					k = kind.Text
-				}
-
 				colDef := &schema.Column{
 					Name:  colName,
 					Table: tblDef,
-					Kind:  k,
+					Kind:  kind.IngestKind(k),
 				}
 
 				colDefs = append(colDefs, colDef)
@@ -295,24 +466,32 @@ func (p *processor) buildSchemaFlat() (*ingestSchema, error) {
 	return schma, nil
 }
 
-// processObject processes the parsed JSON object m. If the structure
-// of the ingestSchema changes due to this object, dirtySchema returns true.
+// processObject queues a row for insertion after any schema changes.
 func (p *processor) processObject(m map[string]any, chunk []byte) (dirtySchema bool, err error) {
-	p.curObjVals = make(objectValueSet)
-	err = p.doAddObject(p.root, m)
-	dirtySchema = len(p.schemaDirtyEntities) > 0
-	if err != nil {
-		return dirtySchema, err
+	vals, err := p.sampleObject(m, chunk)
+	if err == nil {
+		p.unwrittenObjVals = append(p.unwrittenObjVals, vals)
 	}
+	return len(p.schemaDirtyEntities) > 0, err
+}
 
-	p.unwrittenObjVals = append(p.unwrittenObjVals, p.curObjVals)
-
+// sampleObject updates the column detectors without queuing the row.
+// Two-pass ingest can discard it during detection and send it directly
+// to the batch writer on replay.
+func (p *processor) sampleObject(m map[string]any, chunk []byte) (objectValueSet, error) {
+	vals := make(objectValueSet)
+	p.curObjVals = vals
+	err := p.doAddObject(p.root, m)
 	p.curObjVals = nil
-	if dirtySchema {
-		err = p.updateColNames(chunk)
+	if err != nil {
+		return nil, err
 	}
-
-	return dirtySchema, err
+	if len(p.schemaDirtyEntities) > 0 {
+		if err = p.updateColNames(chunk); err != nil {
+			return nil, err
+		}
+	}
+	return vals, nil
 }
 
 func (p *processor) updateColNames(chunk []byte) error {
@@ -382,7 +561,7 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 
 				ent.fieldNames = append(ent.fieldNames, fieldName)
 
-				detector = kind.NewDetector()
+				detector = kind.NewDetectorWithDecimal(p.decimals)
 				ent.detectors[fieldName] = detector
 			}
 
@@ -423,20 +602,37 @@ func (p *processor) doAddObject(ent *entity, m map[string]any) error {
 }
 
 // fieldValAllowed samples val with detector, and returns true if the column
-// col keeps its kind (see kind.WidenKind). A Text column is sampled too: it may
+// col keeps its kind. A Text column is sampled too, since it may
 // have been created from a sample of only nulls, which decides nothing.
+//
+// When col keeps its kind and matches detector's detected kind, col's entry in
+// p.curSchema.colMungeFns is updated from detector, so that a narrowed time
+// layout or newly acquired munge func (such as a bool column seeing its first
+// string value) is applied to val and subsequent rows.
 func (p *processor) fieldValAllowed(detector *kind.Detector, col *schema.Column, val any) bool {
 	if val == nil || col == nil {
 		return true
 	}
 
 	detector.Sample(val)
-	k, _, err := detector.Detect()
+	k, mungeFn, err := detector.Detect()
 	if err != nil {
 		return false
 	}
 
-	return kind.WidenKind(col.Kind, k) == col.Kind
+	if kind.IngestKind(k) != col.Kind {
+		return false
+	}
+
+	if k == col.Kind && p.curSchema != nil {
+		if mungeFn != nil {
+			p.curSchema.colMungeFns[col] = mungeFn
+		} else {
+			delete(p.curSchema.colMungeFns, col)
+		}
+	}
+
+	return true
 }
 
 // getColDef returns the schema.Column, or nil if not existing.
@@ -458,6 +654,20 @@ func (p *processor) getColDef(ent *entity, colName string) *schema.Column {
 	return colDef
 }
 
+// flatten collects the namespaced values of one object into a single row.
+func (v objectValueSet) flatten() (map[string]any, error) {
+	vals := map[string]any{}
+	for ent, fields := range v {
+		for name, val := range fields {
+			if _, ok := vals[name]; ok {
+				return nil, errz.Errorf("column {%s} already exists, but found column with same name in {%s}", name, ent)
+			}
+			vals[name] = val
+		}
+	}
+	return vals, nil
+}
+
 // buildInsertionsFlat builds a set of DB insertions from the
 // processor's unwrittenObjVals. After a non-error return, unwrittenObjVals
 // is empty.
@@ -471,22 +681,14 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 
 	// Each of unwrittenObjVals is effectively an INSERT row
 	for _, objValSet := range p.unwrittenObjVals {
-		var colNames []string
-		colVals := map[string]any{}
-
-		for ent, fieldVals := range objValSet {
-			// For each entity, we get its values and add them to colVals.
-			for colName, val := range fieldVals {
-				if _, ok := colVals[colName]; ok {
-					return nil, errz.Errorf("column {%s} already exists, but found column with same name in {%s}",
-						colName, ent)
-				}
-
-				colVals[colName] = val
-				colNames = append(colNames, colName)
-			}
+		colVals, flatErr := objValSet.flatten()
+		if flatErr != nil {
+			return nil, flatErr
 		}
-
+		colNames := make([]string, 0, len(colVals))
+		for name := range colVals {
+			colNames = append(colNames, name)
+		}
 		sort.Strings(colNames)
 		vals := make([]any, len(colNames))
 		for i, colName := range colNames {
@@ -502,25 +704,6 @@ func (p *processor) buildInsertionsFlat(schma *ingestSchema) ([]*insertion, erro
 	p.unwrittenObjVals = p.unwrittenObjVals[:0]
 
 	return insertions, nil
-}
-
-// curSchemaCol returns the column named colName of the current schema's
-// table, or nil if there is no current schema or no such column.
-func (p *processor) curSchemaCol(colName string) *schema.Column {
-	if p.curSchema == nil {
-		return nil
-	}
-
-	tbl := p.curSchema.getTable(source.MonotableName)
-	if tbl == nil {
-		return nil
-	}
-
-	col, err := tbl.FindCol(colName)
-	if err != nil {
-		return nil
-	}
-	return col
 }
 
 // flushSchemaFlat builds the schema from the objects proc has processed,
@@ -564,12 +747,7 @@ func (jb *ingestJob) insertPendingFlat(ctx context.Context, drvr driver.SQLDrive
 }
 
 // mungeColVal applies the munge func (if any) that schma holds for column
-// colName of tblDef to val, but only for a kind.UUID column, whose munge
-// func returns the lowercase form of the UUID. Values of other kinds are
-// returned unchanged: the Date, Time and Datetime munge funcs parse only
-// the layout of the last sampled value, so applying them would fail the
-// ingest of a column with mixed layouts. A JSON null (nil val) is returned
-// as nil.
+// colName of tblDef to val. A JSON null (nil val) is returned as nil.
 func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val any) (any, error) {
 	if val == nil {
 		return nil, nil //nolint:nilnil
@@ -582,8 +760,8 @@ func mungeColVal(schma *ingestSchema, tblDef *schema.Table, colName string, val 
 		return val, nil //nolint:nilerr
 	}
 
-	if colDef.Kind != kind.UUID {
-		return val, nil
+	if colDef.Kind == kind.Text {
+		return kind.IngestText(val), nil
 	}
 
 	mungeFn, ok := schma.colMungeFns[colDef]
@@ -768,24 +946,21 @@ func execMaybeAlterTable(ctx context.Context, drvr driver.SQLDriver, db sqlz.DB,
 	tblName := newTbl.Name
 
 	var createCols []*schema.Column
-	var wantAlterColNames []string
-	var fromColKinds, wantAlterColKinds []kind.Kind
+	var changes []driver.IngestColChange
 
 	for _, newCol := range newTbl.Cols {
 		oldCol, err := oldTbl.FindCol(newCol.Name)
 		if err != nil {
 			createCols = append(createCols, newCol)
 		} else if newCol.Kind != oldCol.Kind {
-			wantAlterColNames = append(wantAlterColNames, newCol.Name)
-			fromColKinds = append(fromColKinds, oldCol.Kind)
-			wantAlterColKinds = append(wantAlterColKinds, newCol.Kind)
+			changes = append(changes, driver.IngestColChange{
+				Name: newCol.Name, From: oldCol.Kind, To: newCol.Kind,
+			})
 		}
 	}
 
-	if len(wantAlterColNames) > 0 {
-		err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, wantAlterColNames, fromColKinds,
-			wantAlterColKinds)
-		if err != nil {
+	if len(changes) > 0 {
+		if err := driver.AlterIngestColKinds(ctx, drvr, db, tblName, changes, false); err != nil {
 			return err
 		}
 	}
@@ -968,24 +1143,6 @@ func cannotBeJSON(r io.Reader) bool {
 	return false
 }
 
-// unmarshalNumbers is like json.Unmarshal into a []any, but numbers are
-// decoded without first being rounded to a float64. See normalizeNumbers.
-func unmarshalNumbers(data []byte, v *[]any) error {
-	dec := stdj.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	if err := dec.Decode(v); err != nil {
-		return errz.Err(err)
-	}
-
-	// Like json.Unmarshal, reject anything after the first JSON value.
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errz.New("invalid character after top-level value")
-	}
-
-	_, err := normalizeNumbers(*v)
-	return err
-}
-
 // normalizeObject is normalizeNumbers for a JSON object. It modifies m in
 // place.
 func normalizeObject(m map[string]any) error {
@@ -994,12 +1151,11 @@ func normalizeObject(m map[string]any) error {
 }
 
 // normalizeNumbers walks val, which was decoded by a json.Decoder that has
-// UseNumber set, and replaces each json.Number with an int64 if the number is
-// an integer that fits in an int64, or else with a float64. Integers beyond
-// 2^53 are thus preserved exactly, instead of being rounded by a float64
-// decode. A number that is out of range for a float64, such as 1e400, is an
-// error, as it was when decoding directly into a float64. Objects and arrays
-// are modified in place. Other values are returned unchanged.
+// UseNumber set. Prefer int64 so that integers beyond 2^53 stay exact.
+// Keep the original spelling when a float64 would lose digits. The column
+// detector can then choose an exact decimal or text, as it does for CSV.
+// Numbers outside float64 range such as 1e400 still return an error.
+// Objects and arrays are modified in place.
 func normalizeNumbers(val any) (any, error) {
 	switch val := val.(type) {
 	case stdj.Number:
@@ -1009,6 +1165,9 @@ func normalizeNumbers(val any) (any, error) {
 		f64, err := val.Float64()
 		if err != nil {
 			return nil, errz.Wrapf(err, "json: invalid number %s", val)
+		}
+		if !kind.FloatPreservesNumber(val.String(), f64) {
+			return val.String(), nil
 		}
 		return f64, nil
 	case map[string]any:

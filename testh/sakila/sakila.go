@@ -45,12 +45,18 @@ const (
 	CH = "@sakila_ch"
 	// Ora is the handle for the Oracle sakila DB.
 	Ora = "@sakila_or"
+	// Cass is the handle for the Cassandra sakila DB. The source allows full
+	// table scans, which most of the shared test queries need.
+	Cass = "@sakila_cass"
+	// DBX is the handle for the Databricks sakila DB. Its catalog is
+	// built by dbxfixture, not served from a container: see docs/SAKILA.md.
+	DBX = "@sakila_dbx"
 )
 
 // AllHandles returns all the typical sakila handles. It does not
 // include monotable handles such as @sakila_csv_actor.
 func AllHandles() []string {
-	return []string{SL3, Duck, Pg, My, Maria, MS, CH, Ora, RQ, XLSX}
+	return []string{SL3, Duck, Pg, My, Maria, MS, CH, Ora, RQ, Cass, DBX, XLSX}
 }
 
 // SQLAll returns every sakila SQL handle: the embedded sources (SQLite,
@@ -61,7 +67,7 @@ func AllHandles() []string {
 // embedded, it exercises read-only/access-mode paths the others don't
 // (gh #779).
 func SQLAll() []string {
-	return []string{SL3, Duck, Pg, My, Maria, MS, CH, Ora, RQ}
+	return []string{SL3, Duck, Pg, My, Maria, MS, CH, Ora, RQ, Cass, DBX}
 }
 
 // SQLAllExternal returns the external (non-embedded) SQL handles: every engine
@@ -69,7 +75,7 @@ func SQLAll() []string {
 // embedded sources, i.e. the complement of [SQLEmbedded]; together the two
 // partition [SQLAll].
 func SQLAllExternal() []string {
-	return []string{Pg, My, Maria, MS, CH, Ora, RQ}
+	return []string{Pg, My, Maria, MS, CH, Ora, RQ, Cass, DBX}
 }
 
 // SQLEmbedded returns the embedded SQL handles: SQLite and DuckDB. These run

@@ -6,15 +6,16 @@ import (
 	"encoding/base64"
 	"io"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/fatih/color"
 	goccy "github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
-	"github.com/shopspring/decimal"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -24,6 +25,7 @@ var _ output.NewRecordWriterFunc = NewRecordWriter
 
 // NewRecordWriter returns an output.RecordWriter that writes YAML.
 func NewRecordWriter(out io.Writer, pr *output.Printing) output.RecordWriter {
+	pr = pr.Scoped(theme.ScopeYAML)
 	return &recordWriter{
 		out: out,
 		pr:  pr,
@@ -38,10 +40,34 @@ type recordWriter struct {
 	null       string
 	recMeta    record.Meta
 	fieldNames []string
-	clrs       []*color.Color
+	clrs       []*colorz.Style
 	byValue    []bool
 	keys       []string
 	mu         sync.Mutex
+}
+
+// recordIndent is the indentation of a record's keys, which follow the "- "
+// sequence indicator.
+const recordIndent = "  "
+
+// recordKeyString renders node as a key of a record.
+func recordKeyString(node ast.Node) string {
+	if n, ok := node.(*ast.StringNode); ok {
+		// A multiline key cannot use the literal style in a simple mapping.
+		quoteScalar(n, strings.ContainsRune(n.Value, '\n'))
+	}
+	return node.String()
+}
+
+// recordValueString renders node as a value of a record. The encoder produces
+// each value as a standalone document, so a multiline string must be shifted
+// to nest under its key.
+func recordValueString(node ast.Node) string {
+	if n, ok := node.(*ast.StringNode); ok {
+		quoteScalar(n, false)
+		n.AddColumn(len(recordIndent))
+	}
+	return node.String()
 }
 
 // Open implements output.RecordWriter.
@@ -50,7 +76,7 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 	w.fieldNames = w.recMeta.MungedNames()
 	w.buf = &bytes.Buffer{}
 	w.enc = goccy.NewEncoder(io.Discard, newDecimalMarshaler(w.pr.DecimalAsNumber))
-	w.clrs = make([]*color.Color, len(w.recMeta))
+	w.clrs = make([]*colorz.Style, len(w.recMeta))
 	w.byValue = make([]bool, len(w.recMeta))
 	w.keys = make([]string, len(w.recMeta))
 	w.null = w.pr.Null.Sprint("null")
@@ -72,56 +98,30 @@ func (w *recordWriter) Open(_ context.Context, recMeta record.Meta) error {
 			return errz.Errorf("yaml: failed to encode field name: %s: encoded to nil", w.recMeta[i].MungedName())
 		}
 
-		w.keys[i] = w.pr.Key.Sprint(node.String())
+		w.keys[i] = w.pr.Key.Sprint(recordKeyString(node))
 
-		// Set up the colors
-		switch w.recMeta[i].Kind() {
-		case kind.Bytes:
-			w.clrs[i] = w.pr.Bytes
-		case kind.Null:
-			w.clrs[i] = w.pr.Null
-		case kind.Text, kind.UUID:
-			w.clrs[i] = w.pr.String
-		case kind.Bool:
-			w.clrs[i] = w.pr.Bool
-		case kind.Datetime, kind.Date, kind.Time:
-			w.clrs[i] = w.pr.Datetime
-		case kind.Int, kind.Float, kind.Decimal:
-			w.clrs[i] = w.pr.Number
-		case kind.Unknown:
+		// Set up the colors: the column's kind picks the style.
+		if w.recMeta[i].Kind() == kind.Unknown {
 			// The declared kind doesn't determine the color; resolve it from
 			// the Go value type at write time, mirroring the JSON encoder. See #851.
-			w.clrs[i] = w.pr.Normal
+			w.clrs[i] = w.pr.Unknown
 			w.byValue[i] = true
-		default:
-			w.clrs[i] = w.pr.Normal
+		} else {
+			w.clrs[i] = w.pr.ForKind(w.recMeta[i].Kind())
 		}
 	}
 
 	return nil
 }
 
-// colorForValue returns the color to apply to val, dispatching on the Go value
+// colorForValue returns the style to apply to val, dispatching on the Go value
 // type. It mirrors the JSON encoder's value-type dispatch (see jsonw.encodeAny)
 // and is used for columns whose declared kind is kind.Unknown, where the column
-// color can't be determined from metadata alone. See #851.
-func colorForValue(pr *output.Printing, val any) *color.Color {
-	switch val.(type) {
-	case int64, float64, decimal.Decimal:
-		return pr.Number
-	case bool:
-		return pr.Bool
-	case []byte:
-		return pr.Bytes
-	case string:
-		return pr.String
-	default:
-		// Values that WriteRecords renders as null never reach here: an
-		// interface-nil is caught by its val == nil check, and a typed-nil
-		// []byte short-circuits in its []byte branch. A time.Time is rendered
-		// by renderTime upstream. Anything else falls back to no color.
-		return pr.Normal
-	}
+// style can't be determined from metadata alone. See #851. Values that
+// WriteRecords renders as null never reach here, and a time.Time is rendered
+// by renderTime upstream.
+func colorForValue(pr *output.Printing, val any) *colorz.Style {
+	return pr.ForValue(val)
 }
 
 // WriteRecords implements output.RecordWriter.
@@ -153,7 +153,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 
 		for j := range rec {
 			if j > 0 {
-				buf.WriteString("\n  ")
+				buf.WriteString("\n" + recordIndent)
 			}
 			buf.WriteString(keys[j])
 			buf.WriteString(": ")
@@ -165,11 +165,6 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 			}
 
 			if tm, ok := val.(time.Time); ok {
-				if tm.IsZero() {
-					buf.WriteString(w.null)
-					continue
-				}
-
 				var s string
 				s, err = w.renderTime(w.recMeta[j], tm)
 				if err != nil {
@@ -208,7 +203,7 @@ func (w *recordWriter) WriteRecords(ctx context.Context, recs []record.Record) e
 					// may have been transformed above (e.g. []byte to base64).
 					clr = colorForValue(w.pr, rec[j])
 				}
-				buf.WriteString(clr.Sprint(node.String()))
+				buf.WriteString(clr.Sprint(recordValueString(node)))
 			}
 		}
 
@@ -234,6 +229,7 @@ func (w *recordWriter) Close(ctx context.Context) error {
 // renderTime renders the *time.Time val into a fully-rendered string
 // ready for writing out.
 func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string, error) {
+	style := w.pr.ForKind(fieldMeta.Kind())
 	if val == nil {
 		return w.null, nil
 	}
@@ -249,10 +245,6 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 
 	if tm, ok = val.(time.Time); !ok {
 		return "", errz.Errorf("unexpected value type: expected %T, but got %T", tm, val)
-	}
-
-	if tm.IsZero() {
-		return w.null, nil
 	}
 
 	switch fieldMeta.Kind() { //nolint:exhaustive
@@ -278,7 +270,7 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 
 	switch {
 	case isNumber && asNumber:
-		return w.pr.Datetime.Sprint(v), nil
+		return style.Sprint(v), nil
 	case isNumber:
 		// If the value is a number, but asNumber is false, we want to render it
 		// as a string? Not sure about the desired behavior.
@@ -289,13 +281,13 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 		//
 		// But is that what we want?
 		// We'll just leave it naked for now, and await user feedback.
-		return w.pr.Datetime.Sprint(v), nil
+		return style.Sprint(v), nil
 	default:
 		// It's not a number, it's some kind of non-numeric date/time value.
 	}
 
 	if isGoccyTimestamp(v) {
-		return w.pr.Datetime.Sprint(v), nil
+		return style.Sprint(v), nil
 	}
 
 	// For safety, we'll use the goccy encoder to render the value.
@@ -304,7 +296,7 @@ func (w *recordWriter) renderTime(fieldMeta *record.FieldMeta, val any) (string,
 		return "", errz.Err(err)
 	}
 
-	return w.pr.Datetime.Sprint(node.String()), nil
+	return style.Sprint(recordValueString(node)), nil
 }
 
 // isGoccyTimestamp returns true if one of the timestamp values that goccy has

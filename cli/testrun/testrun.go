@@ -20,11 +20,13 @@ import (
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/updatecheck"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/testh"
@@ -52,6 +54,8 @@ type TestRun struct {
 // New returns a new run instance for testing sq commands.
 // If from is non-nil, its config is used. This allows sequential
 // commands to use the same config.
+// Output defaults to monochrome even with FORCE_COLOR set. Use
+// [TestRun.UseColorEnv] to test the CLI's color detection.
 //
 // You can also use TestRun.Reset to reuse a TestRun instance.
 func New(ctx context.Context, tb testing.TB, from *TestRun) *TestRun { //nolint:thelper
@@ -113,9 +117,9 @@ func newRun(ctx context.Context, tb testing.TB,
 
 	ru = &run.Run{
 		Stdin:           os.Stdin,
-		Stdout:          out,
+		Stdout:          termz.WithoutColor(out),
 		Out:             out,
-		Stderr:          errOut,
+		Stderr:          termz.WithoutColor(errOut),
 		ErrOut:          errOut,
 		Config:          cfg,
 		ConfigStore:     cfgStore,
@@ -145,6 +149,29 @@ func newRun(ctx context.Context, tb testing.TB,
 	)
 	require.NoError(tb, err)
 
+	// Close the run when the test ends, if Exec hasn't. Until then, Files
+	// holds the lock file in its temp dir open, and Windows can't remove the
+	// test's temp dir. Files is closed too, in case FinishRunInit fails
+	// before adding it to the run's cleanup. Run.Close and Files.Close do
+	// nothing the second time.
+	tb.Cleanup(func() {
+		if err := ru.Close(); err != nil {
+			tb.Logf("close run: %v", err)
+		}
+		if err := ru.Files.Close(); err != nil {
+			tb.Logf("close files: %v", err)
+		}
+	})
+
+	// A test that exercises an update check replaces Fetch.
+	ru.UpdateChecker = &updatecheck.Checker{
+		CacheDir: cacheDir,
+		Fetch: func(context.Context) (string, error) {
+			tb.Errorf("unexpected update check request")
+			return "", errz.New("unexpected update check request")
+		},
+	}
+
 	require.NoError(tb, cli.FinishRunInit(ctx, ru))
 	return ru, out, errOut
 }
@@ -157,6 +184,13 @@ func newRun(ctx context.Context, tb testing.TB,
 func (tr *TestRun) Reset() *TestRun {
 	tr2 := New(tr.Context, tr.T, tr)
 	*tr = *tr2
+	return tr
+}
+
+// UseColorEnv lets the CLI honor FORCE_COLOR and NO_COLOR for this run.
+func (tr *TestRun) UseColorEnv() *TestRun {
+	tr.Run.Stdout = tr.Out
+	tr.Run.Stderr = tr.ErrOut
 	return tr
 }
 

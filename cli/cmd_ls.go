@@ -9,17 +9,15 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
-func newListCmd() *cobra.Command {
+func newListCmd(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ls [GROUP]",
 		Short: "List sources and groups",
-		Long: `List data sources for active group. If GROUP is specified, list for only that group.
-If --group is set, list groups instead of sources.
-
-The source list includes all descendants of the group: direct children, and also
-any further descendants.
+		Long: `List data sources in the active group and all its descendants.
+Use --group to list the group tree starting at the root.
+Supply GROUP to start either listing at a specific group.
 `,
-		Args:              cobra.MaximumNArgs(1),
+		Args:              cobra.MatchAll(cobra.MaximumNArgs(1), validateListArg),
 		ValidArgsFunction: completeGroup(1),
 		RunE:              execList,
 		Example: `  # List sources in active group
@@ -48,29 +46,44 @@ any further descendants.
 
 	cmd.Flags().BoolP(flag.ListGroup, flag.ListGroupShort, false, flag.ListGroupUsage)
 
+	schemas.add(cmd, listContracts, listSchemaMode)
+	schemas.describe(cmd, nil, modeMetadata{}, modeMetadata{name: flag.ListGroup, flag: flag.ListGroup})
 	return cmd
+}
+
+func listGroupMode(cmd *cobra.Command) bool {
+	return cmdFlagIsSetTrue(cmd, flag.ListGroup)
+}
+
+func listSchemaMode(cmd *cobra.Command, _ []string) (string, error) {
+	if listGroupMode(cmd) {
+		return flag.ListGroup, nil
+	}
+	return "", nil
+}
+
+func validateListArg(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	if !listGroupMode(cmd) {
+		return validateGroupArg(cmd, args)
+	}
+	if err := source.ValidGroup(args[0]); err != nil {
+		return errz.Wrapf(err, "invalid value for --%s", flag.ListGroup)
+	}
+	return nil
 }
 
 func execList(cmd *cobra.Command, args []string) error {
 	ru := run.FromContext(cmd.Context())
 	coll := ru.Config.Collection
 
-	if cmdFlagIsSetTrue(cmd, flag.ListGroup) {
-		// We're listing groups, not sources.
-
-		var fromGroup string
-		switch len(args) {
-		case 0:
-			fromGroup = source.RootGroup
-		case 1:
-			if err := source.ValidGroup(args[0]); err != nil {
-				return errz.Wrapf(err, "invalid value for --%s", flag.ListGroup)
-			}
+	if listGroupMode(cmd) {
+		fromGroup := source.RootGroup
+		if len(args) == 1 {
 			fromGroup = args[0]
-		default:
-			return errz.Errorf("invalid: --%s takes a max of 1 arg", flag.ListGroup)
 		}
-
 		tree, err := coll.Tree(fromGroup)
 		if err != nil {
 			return err

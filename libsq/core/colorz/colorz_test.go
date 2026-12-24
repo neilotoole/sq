@@ -2,29 +2,18 @@ package colorz
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
-	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
 )
 
 func TestPrinter(t *testing.T) {
-	// This test exercises colorized output, so neutralize any ambient
-	// NO_COLOR / FORCE_COLOR env vars. Otherwise color.New (below) bakes the
-	// ambient NO_COLOR into the instance, defeating the color.NoColor override
-	// and making the test environment-dependent.
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
+	t.Parallel()
 
-	previous := color.NoColor
-	t.Cleanup(func() {
-		color.NoColor = previous
-	})
-
-	color.NoColor = false
+	c := NewStyle(Spec{Fg: Color{Kind: ColorANSI, N: 4}})
 
 	var (
-		c   = color.New(color.FgBlue)
 		p   = NewPrinter(c)
 		buf = &bytes.Buffer{}
 		n   int
@@ -33,62 +22,61 @@ func TestPrinter(t *testing.T) {
 
 	n, err = p.Fragment(buf, []byte("hello"))
 	require.NoError(t, err)
-	require.Equal(t, 14, n)
-	require.Equal(t, "\x1b[34mhello\x1b[0m", buf.String())
+	require.Equal(t, 15, n)
+	require.Equal(t, "\x1b[34mhello\x1b[39m", buf.String())
 
 	n, err = p.Fragment(buf, []byte("world"))
 	require.NoError(t, err)
-	require.Equal(t, 14, n)
-	require.Equal(t, "\x1b[34mhello\x1b[0m\x1b[34mworld\x1b[0m", buf.String())
+	require.Equal(t, 15, n)
+	require.Equal(t, "\x1b[34mhello\x1b[39m\x1b[34mworld\x1b[39m", buf.String())
 
 	buf.Reset()
 	n, err = p.Line(buf, []byte("single line"))
 	require.NoError(t, err)
-	require.Equal(t, 21, n)
-	require.Equal(t, "\x1b[34msingle line\x1b[0m\n", buf.String())
+	require.Equal(t, 22, n)
+	require.Equal(t, "\x1b[34msingle line\x1b[39m\n", buf.String())
 
 	buf.Reset()
 	n, err = p.Block(buf, []byte("Hello,\nworld!"))
 	require.NoError(t, err)
-	require.Equal(t, 31, n)
-	require.Equal(t, "\x1b[34mHello,\x1b[0m\n\x1b[34mworld!\x1b[0m", buf.String())
+	require.Equal(t, 33, n)
+	require.Equal(t, "\x1b[34mHello,\x1b[39m\n\x1b[34mworld!\x1b[39m", buf.String())
 }
 
-func TestHasEffect(t *testing.T) {
-	// Neutralize ambient NO_COLOR / FORCE_COLOR: color.New captures NO_COLOR
-	// into the instance, which would defeat the color.NoColor override below
-	// and make the test environment-dependent.
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
+// failAfterWriter accepts n bytes, then fails every write with err.
+type failAfterWriter struct {
+	buf bytes.Buffer
+	n   int
+	err error
+}
 
-	c := color.New(color.FgBlue)
-	c.EnableColor()
-	got := HasEffect(c)
-	require.True(t, got)
+func (w *failAfterWriter) Write(p []byte) (int, error) {
+	if w.buf.Len()+len(p) > w.n {
+		return 0, w.err
+	}
+	return w.buf.Write(p)
+}
 
-	c.DisableColor()
-	got = HasEffect(c)
-	require.False(t, got)
+func TestNewStripWriter(t *testing.T) {
+	t.Parallel()
 
-	c.EnableColor()
-	got = HasEffect(c)
-	require.True(t, got)
+	buf := &bytes.Buffer{}
+	w := NewStripWriter(buf)
+	n, err := w.Write([]byte("\x1b[34mblue\x1b[0m plain"))
+	require.NoError(t, err)
+	require.Equal(t, len("\x1b[34mblue\x1b[0m plain"), n)
+	require.Equal(t, "blue plain", buf.String())
 
-	got = HasEffect(nil)
-	require.False(t, got)
-
-	previous := color.NoColor
-	t.Cleanup(func() {
-		color.NoColor = previous
-	})
-
-	color.NoColor = true
-	c = color.New(color.FgBlue)
-	got = HasEffect(c)
-	require.False(t, got)
-
-	color.NoColor = false
-	c = color.New(color.FgBlue)
-	got = HasEffect(c)
-	require.True(t, got)
+	// The error from the destination is returned, and keeps being returned.
+	wantErr := errors.New("broken pipe")
+	dest := &failAfterWriter{n: 4, err: wantErr}
+	w = NewStripWriter(dest)
+	_, err = w.Write([]byte("\x1b[34mblue\x1b[0m"))
+	require.NoError(t, err)
+	for _, s := range []string{"no escapes", "\x1b[34mescaped"} {
+		n, err = w.Write([]byte(s))
+		require.ErrorIs(t, err, wantErr)
+		require.Zero(t, n)
+	}
+	require.Equal(t, "blue", dest.buf.String())
 }

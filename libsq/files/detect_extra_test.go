@@ -1,11 +1,19 @@
 package files_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
+	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,6 +25,7 @@ import (
 	"github.com/neilotoole/sq/libsq/files"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
 )
 
@@ -136,8 +145,8 @@ func TestFiles_DetectType_Undetectable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	fs := testh.New(t).Files()
 
-	typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), proj.Abs("README.md"))
-	require.Error(t, err)
+	typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), proj.Abs(fixt.UndetectablePath))
+	require.ErrorContains(t, err, "unable to determine driver type")
 	require.Equal(t, drivertype.None, typ)
 }
 
@@ -147,7 +156,7 @@ func TestFiles_DetectStdinType_Undetectable(t *testing.T) {
 	ctx := lg.NewContext(context.Background(), lgt.New(t))
 	fs := testh.New(t).Files()
 
-	f, err := os.Open(proj.Abs("README.md"))
+	f, err := os.Open(proj.Abs(fixt.UndetectablePath))
 	require.NoError(t, err)
 	require.NoError(t, fs.AddStdin(ctx, f)) // AddStdin closes f
 
@@ -196,4 +205,123 @@ func TestFiles_DetectStdinType_DetectorError(t *testing.T) {
 
 	_, err = fs.DetectStdinType(ctx)
 	require.Error(t, err, "erroring detector -> error from DetectStdinType")
+}
+
+// TestFiles_DetectType_HTTPNoTokenEcho verifies that when DetectType can't
+// classify an http(s) location that carries a password in its userinfo,
+// such as a Databricks URL mistyped with an "http://" scheme, the error
+// doesn't echo the password, and neither do the log records written along
+// the way.
+func TestFiles_DetectType_HTTPNoTokenEcho(t *testing.T) {
+	const fakePAT = "FAKEPATfake0123456789abcdef"
+
+	testCases := []struct {
+		name   string
+		status int
+	}{
+		{name: "ok_undetectable", status: http.StatusOK},
+		{name: "not_found", status: http.StatusNotFound},
+		{name: "unauthorized", status: http.StatusUnauthorized},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/html")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte("<html><body>nothing to see</body></html>"))
+			}))
+			t.Cleanup(srvr.Close)
+
+			u, err := url.Parse(srvr.URL)
+			require.NoError(t, err)
+			loc := "http://token:" + fakePAT + "@" + u.Host + "/sql/1.0/warehouses/abcdef1234567890"
+
+			logBuf := &bytes.Buffer{}
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			fs := testh.New(t).Files()
+
+			typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), loc)
+			require.False(t, strings.Contains(logBuf.String(), fakePAT), "log echoes the token")
+			require.Error(t, err)
+			require.Equal(t, drivertype.None, typ)
+			require.False(t, strings.Contains(err.Error(), fakePAT), "error echoes the token")
+			require.False(t, strings.Contains(fmt.Sprintf("%+v", err), fakePAT),
+				"error (with stack) echoes the token")
+		})
+	}
+}
+
+// TestFiles_DetectType_UndetectableMasksPassword verifies that when no
+// detector can classify a location that isn't a URL sq fetches, such as a
+// mistyped DSN, the error masks the password in it.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestFiles_DetectType_UndetectableMasksPassword(t *testing.T) {
+	const secret = "S3CRET"
+	testCases := []string{
+		"token:" + secret + "@dbc-xxxxxxxx-xxxx.cloud.databricks.com:443/sql/1.0/warehouses/abcdef1234567890",
+		"alice:" + secret + "@tcp(localhost:3306)/db",
+	}
+
+	for _, loc := range testCases {
+		t.Run(stringz.SanitizeAlphaNumeric(loc, '_'), func(t *testing.T) {
+			ctx, fs := newTestFiles(t)
+			t.Cleanup(func() { assert.NoError(t, fs.Close()) })
+
+			typ, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), loc)
+			require.Error(t, err)
+			require.Equal(t, drivertype.None, typ)
+			require.NotContains(t, err.Error(), secret)
+			require.NotContains(t, fmt.Sprintf("%+v", err), secret)
+		})
+	}
+}
+
+// TestFiles_DetectType_LogOmitsLocation verifies that type detection
+// doesn't log the location, which can be a mistyped DSN, or a DSN
+// resolved from a secret placeholder, that reached file detection.
+//
+// See: https://github.com/neilotoole/sq/issues/1561.
+func TestFiles_DetectType_LogOmitsLocation(t *testing.T) {
+	const secret = "S3CRET"
+	buf := &bytes.Buffer{}
+	ctx := lg.NewContext(context.Background(),
+		slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	fs := testh.New(t).Files()
+
+	_, err := fs.DetectType(ctx, "@h"+stringz.Uniq8(), "alice:"+secret+"@tcp(localhost:3306)/db")
+	require.Error(t, err)
+	require.Contains(t, buf.String(), "Failed to detect driver type")
+	require.NotContains(t, buf.String(), secret)
+}
+
+// TestFiles_DetectStdinType_TieBreak verifies that when detectors tie on
+// score, the one registered first wins, regardless of which finishes first.
+func TestFiles_DetectStdinType_TieBreak(t *testing.T) {
+	ctx, fs := newTestFiles(t)
+	t.Cleanup(func() { require.NoError(t, fs.Close()) })
+	f, err := os.Open(proj.Abs("drivers/csv/testdata/person_csv"))
+	require.NoError(t, err)
+	require.NoError(t, fs.AddStdin(ctx, f))
+
+	synctest.Test(t, func(t *testing.T) {
+		secondDone := make(chan struct{})
+		first := func(context.Context, files.NewReaderFunc) (drivertype.Type, float32, error) {
+			<-secondDone
+			// Wait for the other detector's goroutine to record its result.
+			synctest.Wait()
+			return drivertype.CSV, 0.9, nil
+		}
+		second := func(context.Context, files.NewReaderFunc) (drivertype.Type, float32, error) {
+			close(secondDone)
+			return drivertype.TSV, 0.9, nil
+		}
+		fs.AddDriverDetectors(first, second)
+
+		typ, detectErr := fs.DetectStdinType(ctx)
+		require.NoError(t, detectErr)
+		require.Equal(t, drivertype.CSV, typ)
+	})
 }

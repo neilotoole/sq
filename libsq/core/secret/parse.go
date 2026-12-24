@@ -43,13 +43,13 @@ func findPlaceholders(s string) ([]placeholder, error) {
 		inner := s[i+2 : end]
 		scheme, path, ok := strings.Cut(inner, ":")
 		if !ok {
-			return nil, errz.Errorf("missing ':' separator in ${%s} at offset %d", inner, i)
+			return nil, errz.Errorf("missing ':' separator in placeholder at offset %d", i)
 		}
 		if err := validateScheme(scheme); err != nil {
-			return nil, errz.Wrapf(err, "in ${%s} at offset %d", inner, i)
+			return nil, errz.Wrapf(err, "in placeholder at offset %d", i)
 		}
 		if path == "" {
-			return nil, errz.Errorf("empty path in ${%s} at offset %d", inner, i)
+			return nil, errz.Errorf("empty path in placeholder at offset %d", i)
 		}
 		out = append(out, placeholder{
 			start: i, end: end + 1, scheme: scheme, path: path,
@@ -108,8 +108,7 @@ func checkUnbalancedClose(s string, phs []placeholder) error {
 				continue
 			}
 			if last >= 0 {
-				return errz.Errorf("unbalanced '}' at offset %d after placeholder ${%s:%s}",
-					i, phs[last].scheme, phs[last].path)
+				return errz.Errorf("unbalanced '}' at offset %d after placeholder", i)
 			}
 			// Before the first placeholder: literal; depth stays 0.
 		}
@@ -125,12 +124,12 @@ func validateScheme(scheme string) error {
 	for i, r := range scheme {
 		if i == 0 {
 			if r < 'a' || r > 'z' {
-				return errz.Errorf("invalid scheme %q", scheme)
+				return errz.New("invalid scheme")
 			}
 			continue
 		}
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
-			return errz.Errorf("invalid scheme %q", scheme)
+			return errz.New("invalid scheme")
 		}
 	}
 	return nil

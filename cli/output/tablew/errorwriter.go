@@ -9,6 +9,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/commonw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -26,13 +27,15 @@ type errorWriter struct {
 // span plus any "did you mean" suggestion); when false, only the one-line
 // summary is shown. See the error.format.text.verbose option.
 func NewErrorWriter(w io.Writer, pr *output.Printing, stacktrace, verbose bool) output.ErrorWriter {
+	pr = pr.Scoped(theme.ScopeTable)
 	return &errorWriter{w: w, pr: pr, stacktrace: stacktrace, verbose: verbose}
 }
 
 // Error implements output.ErrorWriter.
 func (w *errorWriter) Error(systemErr, humanErr error) {
 	var pe *ast.ParseError
-	if errors.As(systemErr, &pe) && len(pe.Issues) > 0 {
+	isParseErr := errors.As(systemErr, &pe) && len(pe.Issues) > 0
+	if isParseErr {
 		if w.verbose {
 			commonw.RenderParseError(w.w, w.pr, pe)
 		} else {
@@ -74,12 +77,18 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 
 		if stack.Error != nil {
 			w.pr.StackErrorType.Fprintln(buf, errz.SprintTreeTypes(stack.Error))
-			w.pr.StackError.Fprintln(buf, stack.Error.Error())
+			msg := stack.Error.Error()
+			if isParseErr {
+				// The message quotes the query's text, so show a control
+				// character in it as a symbol, as the rendering above does.
+				msg = commonw.ShowControlCharsInText(msg)
+			}
+			w.pr.StackError.Fprintln(buf, msg)
 		}
 
 		lines := strings.SplitSeq(stackPrint, "\n")
 		for line := range lines {
-			w.pr.Stack.Fprint(buf, line)
+			w.pr.StackFrame.Fprint(buf, line)
 			buf.WriteByte('\n')
 		}
 		count++

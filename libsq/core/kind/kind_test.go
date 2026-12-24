@@ -14,6 +14,16 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+func TestAll(t *testing.T) {
+	kinds := kind.All()
+	require.Equal(t, kind.Unknown, kinds[0])
+	for i, k := range kinds {
+		require.Equal(t, kind.Kind(i), k)
+	}
+	kinds[0] = kind.Text
+	require.Equal(t, kind.Unknown, kind.All()[0])
+}
+
 func TestKind(t *testing.T) {
 	testCases := map[kind.Kind]string{
 		kind.Unknown:  "unknown",
@@ -107,6 +117,84 @@ const (
 	fixtUUIDHex32  = "0123456789abcdef0123456789abcdef"
 )
 
+// TestDetector_DecimalRange checks the boundaries of DECIMAL(38,9).
+func TestDetector_DecimalRange(t *testing.T) {
+	const large = "12345678901234567890123456789"
+	for _, tc := range []struct {
+		values []any
+		want   kind.Kind
+	}{
+		{[]any{"-00" + large + ".12345678900"}, kind.Decimal},
+		{[]any{large + "1"}, kind.Text},
+		{[]any{large + ".1234567891"}, kind.Text},
+		{[]any{large, "1e3"}, kind.Text},
+		{[]any{"1e3", large}, kind.Text},
+		{[]any{large, 0.123456789}, kind.Decimal},
+		{[]any{large, float32(0.1)}, kind.Decimal},
+		{[]any{float32(1e30), large}, kind.Text},
+		{[]any{large, 0.1234567891}, kind.Text},
+		{[]any{0.1234567891, large}, kind.Text},
+		{[]any{"0.1234567891"}, kind.Float},
+	} {
+		d := kind.NewDetectorWithDecimal(kind.DecimalRange{IntegerDigits: 29, FractionalDigits: 9})
+		for _, v := range tc.values {
+			d.Sample(v)
+		}
+		got, _, err := d.Detect()
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got, "%v", tc.values)
+	}
+}
+
+// TestDecimalRange_Holds checks the range of SQLite, which stores a decimal as an
+// int64 or a float64, and compares the two exactly.
+func TestDecimalRange_Holds(t *testing.T) {
+	for s, want := range map[string]bool{
+		"0.1":                  true,
+		"123456789012.345":     true,
+		"1.23456789012345678":  false,
+		"9007199254740993":     true,
+		"9007199254740993.5":   false,
+		"9223372036854775807":  true,
+		"9223372036854775808":  false,
+		"9223372036854776000":  true,
+		"-9223372036854775808": true,
+		"-9223372036854776000": false, // As a float64, it equals the int64 above.
+	} {
+		require.Equal(t, want, kind.DecimalRange{}.Holds(s), s)
+	}
+}
+
+func TestDetector_BindAsExponent(t *testing.T) {
+	r := kind.DecimalRange{IntegerDigits: 126, FractionalDigits: 130, SignificantDigits: 38, BindAsExponent: true}
+	for _, tc := range []struct {
+		input any
+		kind  kind.Kind
+		want  string
+	}{
+		{1.5, kind.Float, "15E-1"},
+		{float32(0.1), kind.Float, "1E-1"},
+		{"-1.25e-200", kind.Float, "-125E-202"},
+		{1.25e200, kind.Float, "125E198"},
+		{"12345678901234567890.123456789012345678", kind.Decimal, "12345678901234567890123456789012345678E-18"},
+	} {
+		d := kind.NewDetectorWithDecimal(r)
+		d.Sample(tc.input)
+		k, fn, err := d.Detect()
+		require.NoError(t, err)
+		require.Equal(t, tc.kind, k)
+		require.NotNil(t, fn)
+		got, err := fn(tc.input)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got)
+		for _, blank := range []any{nil, ""} {
+			got, err = fn(blank)
+			require.NoError(t, err)
+			require.Equal(t, blank, got)
+		}
+	}
+}
+
 func TestDetector(t *testing.T) {
 	testCases := []struct {
 		in        []any
@@ -121,11 +209,20 @@ func TestDetector(t *testing.T) {
 		{in: []any{nil, ""}, want: kind.Text},
 		{in: []any{int(1), int8(8), int16(16), int32(32), int64(64)}, want: kind.Int},
 		{in: []any{1, "2", "3"}, want: kind.Int},
-		{in: []any{"99999999999999999999999999999999999999999999999999999999"}, want: kind.Decimal},
+		{in: []any{"99999999999999999999999999999999999999999999999999999999"}, want: kind.Text},
 		{in: []any{"99999999999999999999999999999999999999999999999999999999xxx"}, want: kind.Text},
 		{in: []any{1, "2", stdj.Number("1000")}, want: kind.Decimal},
 		{in: []any{1.0, "2.0"}, want: kind.Decimal},
 		{in: []any{1, float64(2.0), float32(7.7), int32(3)}, want: kind.Float},
+		// Integers outside the exact range of float64 rule out Float.
+		{in: []any{int64(1 << 53), 1.5}, want: kind.Float},
+		{in: []any{int64(1<<53 + 1), 1.5}, want: kind.Decimal},
+		{in: []any{1.5, int64(-1<<53 - 1)}, want: kind.Decimal},
+		{in: []any{int64(1<<63 - 1), 1.5}, want: kind.Decimal},
+		{in: []any{int64(-1 << 53), 1.5}, want: kind.Float},
+		{in: []any{int64(-1 << 63), 1.5}, want: kind.Decimal},
+		{in: []any{int64(1 << 62), 1.5}, want: kind.Decimal},
+		{in: []any{"1e3", "9007199254740993"}, want: kind.Text},
 		{in: []any{nil, nil, nil}, want: kind.Null},
 		{in: []any{"1.0", "2.0", "3.0", "4", nil, int64(6)}, want: kind.Decimal},
 		{in: []any{decimal.New(100, -2)}, want: kind.Decimal},
@@ -152,10 +249,19 @@ func TestDetector(t *testing.T) {
 		{in: []any{"1E5", "2.5e-3"}, want: kind.Float},
 		{in: []any{"1", " 2"}, want: kind.Text},
 		{in: []any{"1", "1e"}, want: kind.Text},
+		{in: []any{"0.1234567890123456789"}, want: kind.Text},
+		{in: []any{"0.1000000000000000000"}, want: kind.Decimal},
+		{in: []any{"0.1234567890123456"}, want: kind.Decimal},
+		{in: []any{"1.5e3", "0.1234567890123456789"}, want: kind.Text},
+		{in: []any{"1.500000000000000000e-3"}, want: kind.Float},
+		{in: []any{"9007199254740993.0"}, want: kind.Text},
+		{in: []any{"1000000000000000100.0"}, want: kind.Text},
+		{in: []any{"1e-400"}, want: kind.Text},
+		{in: []any{"0e-400"}, want: kind.Float},
 		// SQLite stores a number beyond the range of a float64 as infinity.
 		{in: []any{"1", strings.Repeat("9", 309)}, want: kind.Text},
 		{in: []any{"1.5", "-" + strings.Repeat("9", 309) + ".5"}, want: kind.Text},
-		{in: []any{"1", strings.Repeat("9", 308)}, want: kind.Decimal},
+		{in: []any{"1", strings.Repeat("9", 308)}, want: kind.Text},
 		{in: []any{"0", "1.e+0"}, want: kind.Float},
 		{in: []any{"1.0", "1.e+0"}, want: kind.Float},
 		{in: []any{"0", "1.0", "1.e+0"}, want: kind.Float},

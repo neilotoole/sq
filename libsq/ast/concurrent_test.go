@@ -4,6 +4,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/testh/tu"
 )
@@ -94,6 +96,65 @@ func TestTokenize_Concurrent(t *testing.T) {
 			}
 		}
 	})
+}
+
+// concurrentBadSLQ is a set of SLQ queries with syntax errors that exercise
+// the lexer's error handling: rejected text, the lexer resuming at a
+// character that can begin a token, and the placeholder parse.
+var concurrentBadSLQ = []string{
+	"@x | .日本",
+	"@x | .日本 | .b",
+	"@x | .t | (.<= 1)",
+	"@x | .a == .&&& .b",
+	"@x | .a ^ )",
+	"@x | where(.a == .) )",
+	"@?handle",
+	`@x | ."a\日"`,
+	"@x | .a.;\n@y | .b",
+	"..",
+}
+
+// TestParse_ConcurrentErrors parses and tokenizes SLQ with syntax errors from
+// many goroutines at once, in a fresh process, so that the first lexer error
+// in the process, and its one-time setup, happen concurrently. Each result
+// must match that of the same input parsed or tokenized alone.
+func TestParse_ConcurrentErrors(t *testing.T) {
+	t.Parallel()
+	if !tu.InFreshProcess(t) {
+		return
+	}
+
+	const n = 64
+	gotErrs := make([][]string, n)
+	gotToks := make([][][]ast.Token, n)
+	startTogether(n, func(i int) {
+		for j := range concurrentBadSLQ {
+			input := concurrentBadSLQ[(i+j)%len(concurrentBadSLQ)]
+			if i%2 == 0 {
+				_, err := ast.Parse(nil, input)
+				if err == nil {
+					t.Errorf("no error for %q", input)
+					return
+				}
+				gotErrs[i] = append(gotErrs[i], err.Error())
+			} else {
+				gotToks[i] = append(gotToks[i], ast.Tokenize(input))
+			}
+		}
+	})
+
+	for i := range n {
+		for j := range concurrentBadSLQ {
+			input := concurrentBadSLQ[(i+j)%len(concurrentBadSLQ)]
+			if i%2 == 0 {
+				_, err := ast.Parse(nil, input)
+				require.Error(t, err)
+				require.Equal(t, err.Error(), gotErrs[i][j], input)
+			} else {
+				require.Equal(t, ast.Tokenize(input), gotToks[i][j], input)
+			}
+		}
+	}
 }
 
 // assertNoErr reports err via t.Errorf, which unlike require is safe to call

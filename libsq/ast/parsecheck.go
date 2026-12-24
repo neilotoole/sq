@@ -97,15 +97,10 @@ func checkStatement(stmt slq.IStatementContext, input string) []ParseIssue {
 }
 
 // aliasTokens returns the last token of what the alias ctx names, such as
-// the selector of `.a:b`, and the alias's colon and name tokens. For an
-// ALIAS_RESERVED alias, such as `:count`, the colon and the name are one
-// token, which is returned as both. A token is nil if it can't be found.
+// the selector of `.a:b`, and the alias's colon and name tokens. A token is
+// nil if it can't be found.
 func aliasTokens(ctx *slq.AliasContext) (subject, colon, name antlr.Token) {
-	if t := ctx.ALIAS_RESERVED(); t != nil {
-		colon, name = t.GetSymbol(), t.GetSymbol()
-	} else {
-		colon, name = ctx.GetStart(), ctx.GetStop()
-	}
+	colon, name = ctx.GetStart(), ctx.GetStop()
 
 	parent, ok := ctx.GetParent().(antlr.ParserRuleContext)
 	if !ok {
@@ -191,30 +186,38 @@ func isBlankGap(runes []rune, from, to int) bool {
 	if from < 0 || to > len(runes) || from > to {
 		return false
 	}
+	return skipBlank(runes, from, to) == to
+}
 
-	for i := from; i < to; i++ {
+// skipBlank returns the offset of the first rune in runes[from:to] that is
+// neither whitespace, as the lexer's WS rule defines it, nor in a `#`
+// comment; or to, if there's no such rune.
+func skipBlank(runes []rune, from, to int) int {
+	i := from
+	for i < to {
 		switch runes[i] {
 		case ' ', '\t', '\r', '\n':
+			i++
 		case '#':
 			// A comment runs to the end of the line. As in the lexer's
 			// LINECOMMENT rule, only '\n' ends the line.
 			for i < to && runes[i] != '\n' {
 				i++
 			}
-			i-- // Let the loop see the line break, if any.
 		default:
-			return false
+			return i
 		}
 	}
-	return true
+	return to
 }
 
 // placeEOFIssues moves each "unexpected end of input" issue among issues
 // that follows a trailing comment, as in "@q.a | # note", to just after the
-// last token the parser saw. Otherwise the issue is placed after the
-// comment, which the parser never sees. tokens is the lexer's output for
-// input, comments included.
-func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string) {
+// last token the parser saw, or after the last text the lexer rejected,
+// lastRejected, if that's later; lastRejected is -1 if the lexer rejected
+// nothing. Otherwise the issue is placed after the comment, which the parser
+// never sees. tokens is the lexer's output for input, comments included.
+func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string, lastRejected int) {
 	var last, lastAny antlr.Token
 	for _, tok := range tokens {
 		if tok.GetTokenType() == antlr.TokenEOF {
@@ -225,25 +228,26 @@ func placeEOFIssues(issues []ParseIssue, tokens []antlr.Token, input string) {
 			last = tok
 		}
 	}
-	if last == nil || lastAny.GetTokenType() != slq.SLQLexerLINECOMMENT {
+	if lastAny == nil || lastAny.GetTokenType() != slq.SLQLexerLINECOMMENT {
+		return
+	}
+
+	lastSeen := lastRejected
+	if last != nil {
+		lastSeen = max(last.GetStop(), lastRejected)
+	}
+	if lastSeen < 0 {
 		return
 	}
 
 	runes := []rune(input)
-	off := last.GetStop() + 1
+	off := lastSeen + 1
 	if off < 1 || off > len(runes) {
 		return
 	}
 
 	// Col is 0-based within the line, as ANTLR reports it.
-	line, col := 1, 0
-	for _, r := range runes[:off] {
-		if r == '\n' {
-			line, col = line+1, 0
-		} else {
-			col++
-		}
-	}
+	line, col := lineColForOffset(runes, off)
 
 	for i := range issues {
 		if issues[i].Token != "<EOF>" {

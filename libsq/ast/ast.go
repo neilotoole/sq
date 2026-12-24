@@ -190,7 +190,20 @@ func (a *AST) String() string {
 
 // Text implements ast.Node.
 func (a *AST) Text() string {
-	return a.ctx.GetText()
+	return a.text
+}
+
+// WithSegments returns an AST that holds segs, which must be segments of a,
+// in the order given. The returned AST shares its segments with a, and the
+// segments' parent remains a: it is intended for inspection, for example via
+// Inspector, and must not be modified.
+func (a *AST) WithSegments(segs []*SegmentNode) *AST {
+	texts := make([]string, len(segs))
+	for i, seg := range segs {
+		texts[i] = seg.Text()
+	}
+
+	return &AST{ctx: a.ctx, text: strings.Join(texts, " | "), segs: segs}
 }
 
 // AddSegment appends seg to the AST.
@@ -303,8 +316,16 @@ func ParseCatalogSchema(s string) (catalog, schema string, err error) {
 // schema name, so neither must appear in the message.
 func catalogSchemaIssueMsg(s string, iss *ParseIssue, hack string) string {
 	if iss.Span != nil && iss.Span.Start == 0 {
-		// The issue is at the prepended ".": the first character of s can't
-		// start a name.
+		// The issue starts at the prepended ".". Usually that's because the
+		// first character of s can't start a name. But a lexer issue for a
+		// character at the start of s that joins the one before it, such as
+		// a combining mark, a zero-width joiner, a variation selector or a
+		// skin-tone modifier, starts at the "." too, since the two form one
+		// user-perceived character: then the issue's text, less the ".", is
+		// s's.
+		if t, ok := strings.CutPrefix(iss.Token, "."); ok && t != "" && iss.stage == "lexer" {
+			return fmt.Sprintf("unexpected '%s'", t)
+		}
 		r, _ := utf8.DecodeRuneInString(s)
 		return fmt.Sprintf("unexpected '%c'", r)
 	}

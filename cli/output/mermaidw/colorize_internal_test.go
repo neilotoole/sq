@@ -6,16 +6,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 )
 
 // colorPrinting returns a color-enabled *output.Printing for the colorizer
-// unit tests. EnableColor(true) sets each color's per-instance flag, which
-// overrides the package global color.NoColor, so the wrapped output contains
+// unit tests, scoped to mermaid. EnableColor(true) sets each style's enabled flag,
+// so the wrapped output contains
 // ANSI escapes even under NO_COLOR, TERM=dumb, or a non-TTY test sink.
 func colorPrinting() *output.Printing {
 	pr := output.NewPrinting()
 	pr.EnableColor(true)
-	return pr
+	return pr.Scoped(theme.ScopeMermaid)
 }
 
 // TestColorize_passthrough confirms colorize returns its input unchanged when
@@ -52,51 +53,51 @@ func TestColorizeLine(t *testing.T) {
 		},
 		"keyword": {
 			in:   "erDiagram",
-			want: pr.Key.Sprint("erDiagram"),
+			want: pr.Keyword.Sprint("erDiagram"),
 		},
 		"entity_open": {
 			in:   "    actor {",
-			want: "    " + pr.Header.Sprint("actor") + " " + pr.Punc.Sprint("{"),
+			want: "    " + pr.Name.Sprint("actor") + " " + pr.PuncBrace.Sprint("{"),
 		},
 		"entity_open_quoted": {
 			in:   `    "weird table" {`,
-			want: "    " + pr.Header.Sprint(`"weird table"`) + " " + pr.Punc.Sprint("{"),
+			want: "    " + pr.Name.Sprint(`"weird table"`) + " " + pr.PuncBrace.Sprint("{"),
 		},
 		// A quoted entity name can contain an ER-cardinality substring (e.g.
 		// "o--"); relationship detection must not mistake this entity-open line
 		// for a relationship and leave it uncolored.
 		"entity_open_quoted_cardinality_substring": {
 			in:   `    "weird o--table" {`,
-			want: "    " + pr.Header.Sprint(`"weird o--table"`) + " " + pr.Punc.Sprint("{"),
+			want: "    " + pr.Name.Sprint(`"weird o--table"`) + " " + pr.PuncBrace.Sprint("{"),
 		},
 		"entity_close": {
 			in:   "    }",
-			want: "    " + pr.Punc.Sprint("}"),
+			want: "    " + pr.PuncBrace.Sprint("}"),
 		},
 		"attr_no_keys": {
 			in:   "        text first_name",
-			want: "        " + pr.Number.Sprint("text") + " first_name",
+			want: "        " + pr.Type.Sprint("text") + " first_name",
 		},
 		"attr_keys": {
 			in:   "        int actor_id PK,FK",
-			want: "        " + pr.Number.Sprint("int") + " actor_id" + pr.Key.Sprint(" PK,FK"),
+			want: "        " + pr.Type.Sprint("int") + " actor_id" + pr.Tag.Sprint(" PK,FK"),
 		},
 		"relationship_label": {
 			in: `    actor ||--o{ film_actor : "fk"`,
-			want: "    " + pr.Header.Sprint("actor") + " " + pr.Punc.Sprint("||--o{") +
-				" " + pr.Header.Sprint("film_actor") + " : " + pr.String.Sprint(`"fk"`),
+			want: "    " + pr.Name.Sprint("actor") + " " + pr.Punc.Sprint("||--o{") +
+				" " + pr.Name.Sprint("film_actor") + " : " + pr.String.Sprint(`"fk"`),
 		},
 		// sq always emits a label, but #691's grammar (and this colorizer)
 		// handles the label-less form too.
 		"relationship_no_label": {
 			in: "    actor ||--o{ film_actor",
-			want: "    " + pr.Header.Sprint("actor") + " " + pr.Punc.Sprint("||--o{") +
-				" " + pr.Header.Sprint("film_actor"),
+			want: "    " + pr.Name.Sprint("actor") + " " + pr.Punc.Sprint("||--o{") +
+				" " + pr.Name.Sprint("film_actor"),
 		},
 		// sq never emits comments, but the grammar colors them faint.
 		"comment": {
 			in:   "    %% a note",
-			want: "    " + pr.Faint.Sprint("%% a note"),
+			want: "    " + pr.Comment.Sprint("%% a note"),
 		},
 		// A line matching no token shape is emitted unchanged rather than
 		// corrupted.

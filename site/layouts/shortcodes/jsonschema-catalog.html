@@ -1,0 +1,36 @@
+{{- $revision := trim (resources.Get "jsonschema/REVISION").Content "\r\n" -}}
+{{- $base := printf "/jsonschema/%s/" $revision -}}
+{{- $catalog := (resources.Get "jsonschema/schemacatalog.json").Content | transform.Unmarshal -}}
+<p>Download the <a href="{{ $base }}schemacatalog.json">catalog for <code>{{ $revision }}</code></a> as JSON.</p>
+<table class="jsonschema-catalog">
+  <thead>
+    <tr>
+      <th scope="col">Preview command</th>
+      <th scope="col">Describes</th>
+      <th scope="col" class="text-nowrap">JSON Schema</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{- range $catalog.schemas }}
+      {{- if not (hasPrefix .url (printf "https://sq.io%s" $base)) }}
+        {{- errorf "%s: unexpected schema URL %q for %s" $.Position .url $revision }}
+      {{- end }}
+      {{- /* Show safe previews even for commands that change configuration. */}}
+      {{- $preview := .name }}
+      {{- $path := (urls.Parse .url).Path }}
+      {{- if hasPrefix $path (print $base "cmd/") }}
+        {{- if not (hasSuffix .name " --json") }}
+          {{- errorf "%s: cannot derive a preview command from %q" $.Position .name }}
+        {{- end }}
+        {{- $preview = printf "%s --jsonschema" (strings.TrimSuffix " --json" .name) }}
+      {{- end }}
+      <tr>
+        <td><code>{{ $preview }}</code></td>
+        <td>{{ .description | replaceRE `\bsq\b` "`sq`" | markdownify }}</td>
+        <td><a href="{{ $path }}" aria-label="JSON Schema for {{ .name }}">JSON Schema</a></td>
+      </tr>
+    {{- else }}
+      {{- errorf "%s: empty JSON Schema catalog" .Position }}
+    {{- end }}
+  </tbody>
+</table>

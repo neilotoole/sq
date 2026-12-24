@@ -1,0 +1,136 @@
+{
+  "$schema": "https://www.schemastore.org/schema-catalog.json",
+  "version": 1,
+  "schemas": [
+    {
+      "name": "sq add ./sakila.db --json",
+      "description": "The newly configured source.",
+      "url": "https://sq.io/jsonschema/dev/cmd/add/add.schema.json"
+    },
+    {
+      "name": "sq cache location --json",
+      "description": "Location of the cache directory.",
+      "url": "https://sq.io/jsonschema/dev/cmd/cache/cache-location.schema.json"
+    },
+    {
+      "name": "sq cache stat --json",
+      "description": "Cache location, status and size.",
+      "url": "https://sq.io/jsonschema/dev/cmd/cache/cache-stat.schema.json"
+    },
+    {
+      "name": "sq config get conn.max-open --json",
+      "description": "One configuration value, or its details in verbose output.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-get.schema.json"
+    },
+    {
+      "name": "sq config location --json",
+      "description": "Location and origin of the configuration directory.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-location.schema.json"
+    },
+    {
+      "name": "sq config ls --json",
+      "description": "Configured values, or details including defaults and unset options in verbose output.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-ls.schema.json"
+    },
+    {
+      "name": "sq config theme ls --json",
+      "description": "Built-in and user color themes, with the active theme and problems marked inline.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-theme-ls.schema.json"
+    },
+    {
+      "name": "sq config theme show --json",
+      "description": "A color theme's details and resolved element styles.",
+      "url": "https://sq.io/jsonschema/dev/cmd/config/config-theme-show.schema.json"
+    },
+    {
+      "name": "sq driver ls --json",
+      "description": "Drivers available to sq.",
+      "url": "https://sq.io/jsonschema/dev/cmd/driver/driver-ls.schema.json"
+    },
+    {
+      "name": "sq group --json",
+      "description": "The active group, its sources and its subgroups.",
+      "url": "https://sq.io/jsonschema/dev/cmd/group/group.schema.json"
+    },
+    {
+      "name": "sq help --json",
+      "description": "The public command inventory or the selected command and its descendants.",
+      "url": "https://sq.io/jsonschema/dev/cmd/help/help.schema.json"
+    },
+    {
+      "name": "sq inspect @src --catalogs --json",
+      "description": "Catalogs available to a source.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--catalogs.schema.json"
+    },
+    {
+      "name": "sq inspect @src --dbprops --json",
+      "description": "Driver-specific database properties.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--dbprops.schema.json"
+    },
+    {
+      "name": "sq inspect @src --overview --json",
+      "description": "Source metadata without the table listing, table count or view count.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--overview.schema.json"
+    },
+    {
+      "name": "sq inspect @src --schemata --json",
+      "description": "Schemas in the active catalog.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--schemata.schema.json"
+    },
+    {
+      "name": "sq inspect @src --json",
+      "description": "Source metadata including tables and views.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--source.schema.json"
+    },
+    {
+      "name": "sq inspect @src.table --json",
+      "description": "Table or view metadata.",
+      "url": "https://sq.io/jsonschema/dev/cmd/inspect/inspect--table.schema.json"
+    },
+    {
+      "name": "sq ls --group --json",
+      "description": "The selected group, its sources and its subgroups. With no group argument, sq starts at the root.",
+      "url": "https://sq.io/jsonschema/dev/cmd/ls/ls--group.schema.json"
+    },
+    {
+      "name": "sq ls --json",
+      "description": "Sources in the selected group and its descendants. With no group argument, sq uses the active group.",
+      "url": "https://sq.io/jsonschema/dev/cmd/ls/ls.schema.json"
+    },
+    {
+      "name": "sq mv staging sakila --json",
+      "description": "The renamed group with its sources and subgroups.",
+      "url": "https://sq.io/jsonschema/dev/cmd/mv/mv--group.schema.json"
+    },
+    {
+      "name": "sq mv @pg @sakila/pg --json",
+      "description": "The source with its new handle after a rename or move.",
+      "url": "https://sq.io/jsonschema/dev/cmd/mv/mv--source.schema.json"
+    },
+    {
+      "name": "sq rm @sakila/pg --json",
+      "description": "The removed sources, including sources in removed groups. An empty result is an empty array.",
+      "url": "https://sq.io/jsonschema/dev/cmd/rm/rm.schema.json"
+    },
+    {
+      "name": "sq src --json",
+      "description": "The active data source, or null when none is active.",
+      "url": "https://sq.io/jsonschema/dev/cmd/src/src.schema.json"
+    },
+    {
+      "name": "sq version --json",
+      "description": "Build, JSON Schema and host details.",
+      "url": "https://sq.io/jsonschema/dev/cmd/version/version.schema.json"
+    },
+    {
+      "name": "sq jsonschema error",
+      "description": "A structured error written to stderr by sq when JSON error output is enabled.",
+      "url": "https://sq.io/jsonschema/dev/error.schema.json"
+    },
+    {
+      "name": "sq jsonschema theme",
+      "description": "A YAML color theme for sq. Use the element names under styles to customize terminal output.",
+      "url": "https://sq.io/jsonschema/dev/theme.schema.json"
+    }
+  ]
+}

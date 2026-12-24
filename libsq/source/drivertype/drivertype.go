@@ -41,6 +41,12 @@ const (
 	// Oracle is for Oracle Database.
 	Oracle = Type("oracle")
 
+	// Databricks is for SQL warehouses on Databricks.
+	Databricks = Type("databricks")
+
+	// Cassandra is for Apache Cassandra.
+	Cassandra = Type("cassandra")
+
 	// CSV is for Comma-Separated Values.
 	CSV = Type("csv")
 

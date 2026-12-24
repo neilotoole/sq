@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/fatih/color"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -38,8 +37,8 @@ func (w *failWriter) Write(p []byte) (int, error) {
 
 // newColorPrinter returns a colorPrinter with deterministic, easily-readable
 // prefix/suffix sequences, plus the byte lengths of each. Using synthetic
-// sequences keeps the byte-accounting assertions independent of fatih/color's
-// exact escape codes.
+// sequences keeps the byte-accounting assertions independent of the exact escape
+// codes.
 func newColorPrinter() (p colorPrinter, prefixLen, suffixLen int) {
 	prefix := []byte("<P>")
 	suffix := []byte("<S>")
@@ -309,24 +308,18 @@ func TestNewPrinter_mono(t *testing.T) {
 	_, ok := NewPrinter(nil).(monoPrinter)
 	require.True(t, ok, "nil color should yield monoPrinter")
 
-	// A color with no effect yields a monoPrinter.
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
-	c := color.New(color.FgBlue)
+	// A style with no effect yields a monoPrinter.
+	c := NewStyle(Spec{Fg: Color{Kind: ColorANSI, N: 4}})
 	c.DisableColor()
 	_, ok = NewPrinter(c).(monoPrinter)
-	require.True(t, ok, "disabled color should yield monoPrinter")
+	require.True(t, ok, "disabled style should yield monoPrinter")
+
+	_, ok = NewPrinter(NewStyle(Spec{})).(monoPrinter)
+	require.True(t, ok, "zero spec should yield monoPrinter")
 }
 
 func TestNewPrinter_color(t *testing.T) {
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
-
-	previous := color.NoColor
-	t.Cleanup(func() { color.NoColor = previous })
-	color.NoColor = false
-
-	c := color.New(color.FgBlue)
+	c := NewStyle(Spec{Fg: Color{Kind: ColorANSI, N: 4}})
 	_, ok := NewPrinter(c).(colorPrinter)
 	require.True(t, ok, "effective color should yield colorPrinter")
 }
@@ -335,18 +328,12 @@ func TestExtractSeqs(t *testing.T) {
 	// Nil color returns the zero value.
 	require.Equal(t, Seqs{}, ExtractSeqs(nil))
 
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
-
-	// Extraction works even when the color is disabled, because ExtractSeqs
-	// enables a copy.
-	c := color.New(color.FgBlue)
+	// Extraction works even when the style is disabled.
+	c := NewStyle(Spec{Fg: Color{Kind: ColorANSI, N: 4}})
 	c.DisableColor()
 	seqs := ExtractSeqs(c)
-	require.NotEmpty(t, seqs.Prefix)
-	require.NotEmpty(t, seqs.Suffix)
 	require.Equal(t, "\x1b[34m", string(seqs.Prefix))
-	require.Equal(t, "\x1b[0m", string(seqs.Suffix))
+	require.Equal(t, "\x1b[39m", string(seqs.Suffix))
 }
 
 func TestSeqs_Write(t *testing.T) {
@@ -450,14 +437,9 @@ func TestStrip(t *testing.T) {
 // TestStrip_roundTrip confirms that stripping the output of a colorPrinter
 // recovers the original text (for single-line fragments).
 func TestStrip_roundTrip(t *testing.T) {
-	t.Setenv("NO_COLOR", "")
-	t.Setenv("FORCE_COLOR", "")
+	c := NewStyle(Spec{Fg: Color{Kind: ColorANSI, N: 1}, Attrs: AttrBold})
 
-	previous := color.NoColor
-	t.Cleanup(func() { color.NoColor = previous })
-	color.NoColor = false
-
-	p := NewPrinter(color.New(color.FgRed, color.Bold))
+	p := NewPrinter(c)
 	buf := &bytes.Buffer{}
 	_, err := p.Fragment(buf, []byte("round trip"))
 	require.NoError(t, err)

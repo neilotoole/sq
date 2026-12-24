@@ -4,7 +4,7 @@ description: "Concepts & Terminology"
 lead: ""
 draft: false
 images: []
-weight: 1030
+weight: 1040
 toc: true
 url: /docs/concepts
 aliases:
@@ -24,7 +24,8 @@ by [Neil O'Toole](https://github.com/neilotoole).
 [jq](https://jqlang.github.io/jq/)'s syntax. The [Antlr](https://www.antlr.org) grammar
 is available on [GitHub](https://github.com/neilotoole/sq/tree/master/grammar).
 Ultimately, `SLQ` is transpiled to SQL, which is executed against the target
-data source.
+data source. On [Cassandra](/docs/drivers/cassandra#queries), `sq` uses CQL, and SQL on the
+[join DB](#join-db) for what CQL can't do.
 
 {{< alert icon="👉" >}}
 Use [`--render-sql`](/docs/cmd/sq#render-sql) to preview the SQL.
@@ -54,9 +55,11 @@ invoking [`sq add`](/docs/cmd/add).
 
 ### Handle
 
-The _handle_ is how `sq` refers to a data source, such as `@sakila` or `@customer_csv`.
-The handle must begin with `@`. You specify the handle when adding a source with [`sq add`](/docs/cmd/add).
-The handle can also be used to specify a source [group](/docs/source#groups), e.g. `@prod/sales`, `@dev/sales`.
+The _handle_ is how `sq` refers to a data source, such as `@sakila` or `@customer_csv`. It must
+begin with `@`. You can specify it when you add the source with [`sq add`](/docs/cmd/add).
+
+A handle can include a source [group](/docs/source#groups), such as `@prod/sales` or `@dev/sales`.
+Data piped into a query or `sq inspect` gets the reserved handle [`@stdin`](/docs/query#stdin).
 
 ## Active source
 
@@ -83,12 +86,12 @@ with [document source](#document-source).
 
 ## Document source
 
-A [document source](/docs/source#document-source) is a source backed by a document or file
-such as [CSV](/docs/drivers/csv) or [XLSX](/docs/drivers/xlsx). Some functionality
-is not available for document sources. For example, `sq` doesn't provide a mechanism to insert query
-results into a CSV file. Contrast with [SQL source](#sql-source). A document source's data
-is automatically [ingested](/docs/source#ingest) by `sq`. The document source's location
-can be a local filepath or an [HTTP URL](/docs/source#download).
+A [document source](/docs/source#document-source) is a source backed by a document or file, such as
+[CSV](/docs/drivers/csv) or [XLSX](/docs/drivers/xlsx). Its location can be a local filepath or an
+[HTTP URL](/docs/source#download), and `sq` automatically [ingests](/docs/source#ingest) its data.
+
+Some functionality isn't available for document sources. For example, `sq` can't insert query
+results into a CSV file. Contrast with [SQL source](#sql-source).
 
 ## Group
 
@@ -150,44 +153,40 @@ format. By default, `sq` uses an embedded [SQLite](/docs/drivers/sqlite) instanc
 
 ## Join DB
 
-_Join DB_ is similar to [Ingest DB](#ingest-db), but is used for cross-source joins. By default, `sq`
-uses an embedded [SQLite](/docs/drivers/sqlite) instance for the Join DB.
+_Join DB_ is similar to [Ingest DB](#ingest-db), but is used for cross-source joins, and for what
+CQL can't do in a query on [Cassandra](/docs/drivers/cassandra#queries). It's also called the
+_scratch database_. By default, `sq` uses an embedded [SQLite](/docs/drivers/sqlite) instance for
+the Join DB.
 
 ## Schema & catalog
 
-Database implementations have the concept of a _schema_, which
-you can think of as a namespace for tables. Some databases go further and
-support the concept of a _catalog_, which is a collection of schemas.
-Often the terms _catalog_ and _database_ are used interchangeably, and, in practice,
-the various terms are used inconsistently and confusedly.
+You can think of a _schema_ as a namespace for tables. Some databases also have a _catalog_, which
+is a collection of schemas. In practice, these terms are used inconsistently, and _catalog_ and
+_database_ often mean the same thing.
 
 {{< alert icon="👉" >}}
 Above _catalog_, there's also the concept of a _cluster_,
 which is the database server (logical or physical) that hosts catalogs. `sq` doesn't concern itself
-with clusters.
+with clusters, except that on Cassandra the cluster is the catalog.
 {{< /alert >}}
 
 Here's what the hierarchy looks like for Postgres ([credit](https://stackoverflow.com/a/17943883)):
 
 ![Hierarchy](db-hierarchy.png)
 
-Each of the `sq` DB driver implementations supports the concept of a schema in some way,
-but some drivers don't support the catalog mechanism. Here's a summary:
-
 <a name="catalog-schema-support"></a>
 
-| Driver                                 | Default schema       | Catalog support?                                                                                                        |
-| -------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| [Postgres](/docs/drivers/postgres)     | `public`             | Yes                                                                                                                     |
-| [SQLite](/docs/drivers/sqlite)         | `main`               | No                                                                                                                      |
-| [MySQL](/docs/drivers/mysql)           | Connection-dependent | [No](https://dev.mysql.com/doc/connector-odbc/en/connector-odbc-usagenotes-functionality-catalog-schema.html)           |
-| [SQL server](/docs/drivers/sqlserver)  | `dbo`                | Yes                                                                                                                     |
-| [ClickHouse](/docs/drivers/clickhouse) | `default`            | Yes                                                                                                                     |
-| [Oracle](/docs/drivers/oracle)         | Connected user       | Read-only (`catalog()` returns the PDB / `DB_NAME`; not switchable at runtime — reconnect via a different service name) |
+Each of the `sq` DB driver implementations supports the concept of a schema in some way, but some
+drivers don't support the catalog mechanism. See the
+[driver comparison](/docs/drivers#schema-and-catalog) for each driver's default schema and catalog.
+
+Oracle doesn't map cleanly onto this hierarchy: in a multitenant Oracle database, the server runs a
+container database, which holds the pluggable databases that act as catalogs. See the
+[Oracle driver docs](/docs/drivers/oracle#schema-and-catalog).
 
 The SLQ functions [`schema()`](/docs/query#schema) and [`catalog()`](/docs/query#catalog) return
-the schema and catalog of the active source. See the docs for details of how each driver implements
-these functions.
+the schema and catalog of the source the query runs against. See the docs for details of how each
+driver implements these functions.
 
 {{< alert icon="👉" >}}
 You can override the active schema (and catalog) using the `--src.schema` flag

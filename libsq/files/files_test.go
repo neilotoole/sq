@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/neilotoole/sq/libsq/core/ioz/lockfile/lockfiletest"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -20,6 +21,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/location"
 	"github.com/neilotoole/sq/testh"
+	"github.com/neilotoole/sq/testh/fixt"
 	"github.com/neilotoole/sq/testh/proj"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -30,7 +32,7 @@ func TestFiles_DetectType(t *testing.T) {
 	testCases := []struct {
 		loc      string
 		wantType drivertype.Type
-		wantErr  bool
+		wantErr  string // If non-empty, the error must contain it.
 	}{
 		{loc: proj.Abs(sakila.PathSL3), wantType: drivertype.SQLite},
 		{loc: proj.Abs("drivers/sqlite3/testdata/sakila_db"), wantType: drivertype.SQLite},
@@ -47,7 +49,10 @@ func TestFiles_DetectType(t *testing.T) {
 		{loc: proj.Abs("drivers/json/testdata/actor.json"), wantType: drivertype.JSON},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsona"), wantType: drivertype.JSONA},
 		{loc: proj.Abs("drivers/json/testdata/actor.jsonl"), wantType: drivertype.JSONL},
-		{loc: proj.Abs("README.md"), wantType: drivertype.None, wantErr: true},
+		{
+			loc: proj.Abs(fixt.UndetectablePath), wantType: drivertype.None,
+			wantErr: "unable to determine driver type",
+		},
 	}
 
 	for _, tc := range testCases {
@@ -61,11 +66,12 @@ func TestFiles_DetectType(t *testing.T) {
 				tu.TempDir(t, "cache"),
 			)
 			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 			fs.AddDriverDetectors(testh.DriverDetectors()...)
 
 			typ, err := fs.DetectType(ctx, "@test_"+stringz.Uniq8(), tc.loc)
-			if tc.wantErr {
-				require.Error(t, err)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
 			} else {
 				require.NoError(t, err)
 			}
@@ -192,6 +198,7 @@ func TestFiles_NewReader(t *testing.T) {
 		tu.TempDir(t, "cache"),
 	)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, fs.Close()) })
 
 	g := &errgroup.Group{}
 
@@ -210,6 +217,144 @@ func TestFiles_NewReader(t *testing.T) {
 
 	err = g.Wait()
 	require.NoError(t, err)
+}
+
+func TestFiles_Close_SharedTempDir(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	tmpDir := tu.TempDir(t, "temp")
+	cacheDir := tu.TempDir(t, "cache")
+
+	fs1, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	fs2, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+
+	f, err := fs2.CreateTemp("test-*.tmp", false)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+
+	require.NoError(t, fs1.Close())
+	require.FileExists(t, f.Name())
+
+	require.NoError(t, fs2.Close())
+	require.NoFileExists(t, f.Name())
+	require.DirExists(t, tmpDir)
+}
+
+// TestFiles_TempDirLock verifies that Files holds the lock on its temp dir
+// until Close, which removes the dir and the lock file.
+func TestFiles_TempDirLock(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), tu.TempDir(t, "temp"), tu.TempDir(t, "cache"))
+	require.NoError(t, err)
+
+	lockPath := filepath.Join(fs.TempDir(), "pid.lock")
+	require.True(t, lockfiletest.HeldExclusive(t, lockPath))
+
+	require.NoError(t, fs.Close())
+	require.NoDirExists(t, fs.TempDir())
+	require.False(t, lockfiletest.Held(t, lockPath))
+}
+
+// TestFiles_New_emptyTempDir verifies that New rejects an empty temp dir,
+// which would otherwise be the working dir, and be swept by Close.
+func TestFiles_New_emptyTempDir(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), "", tu.TempDir(t, "cache"))
+	require.Error(t, err)
+	require.Nil(t, fs)
+}
+
+// TestFiles_Close_sweepsTempDirs_partialRemoval verifies that when a sweep
+// fails to remove a stale temp dir, it puts back the dir's lock file, so
+// that a later sweep removes the dir.
+func TestFiles_Close_sweepsTempDirs_partialRemoval(t *testing.T) {
+	// A dir without write permission makes removing its file fail.
+	tu.SkipReadOnlyFileUnenforceable(t)
+
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	tmpDir := tu.TempDir(t, "temp")
+	cacheDir := tu.TempDir(t, "cache")
+
+	staleDir := filepath.Join(tmpDir, "files_1_stale")
+	lockPath := filepath.Join(staleDir, "pid.lock")
+	roDir := filepath.Join(staleDir, "readonly")
+	require.NoError(t, os.MkdirAll(roDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(roDir, "join.db"), []byte("data"), 0o600))
+	require.NoError(t, os.WriteFile(lockPath, nil, 0o600))
+	require.NoError(t, os.Chmod(roDir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+
+	old := time.Now().Add(-2 * time.Minute)
+	require.NoError(t, os.Chtimes(staleDir, old, old))
+
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	require.NoError(t, fs.Close())
+	require.DirExists(t, staleDir, "the dir can't be removed yet")
+	require.FileExists(t, lockPath, "the lock file is put back")
+
+	require.NoError(t, os.Chmod(roDir, 0o700))
+	require.NoError(t, os.Chtimes(staleDir, old, old))
+	fs, err = files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	require.NoError(t, fs.Close())
+	require.NoDirExists(t, staleDir, "a later sweep removes the dir")
+}
+
+// TestFiles_Close_sweepsTempDirs verifies that closing Files removes the temp
+// dirs of other Files instances that no process holds the lock of, as left
+// by a killed process, and leaves the others alone.
+func TestFiles_Close_sweepsTempDirs(t *testing.T) {
+	ctx := lg.NewContext(context.Background(), lgt.New(t))
+	tmpDir := tu.TempDir(t, "temp")
+	cacheDir := tu.TempDir(t, "cache")
+
+	// newDir creates a dir in tmpDir holding a file, and a lock file if
+	// lock is true, and returns the file's path.
+	newDir := func(name string, lock bool) (dir, fp string) {
+		dir = filepath.Join(tmpDir, name)
+		fp = filepath.Join(dir, "joindb", "join.db")
+		require.NoError(t, os.MkdirAll(filepath.Dir(fp), 0o700))
+		require.NoError(t, os.WriteFile(fp, []byte("data"), 0o600))
+		if lock {
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "pid.lock"), nil, 0o600))
+		}
+		return dir, fp
+	}
+
+	staleDir, _ := newDir("files_1_stale", true)
+	otherDir, otherFile := newDir("files_2_other", true)
+	lockfiletest.Hold(t, filepath.Join(otherDir, "pid.lock"))
+	noLockDir, noLockFile := newDir("files_3_nolock", false)
+	unrelatedDir, unrelatedFile := newDir("unrelated", true)
+
+	// A Files instance in this process, whose lock is held by this process.
+	live, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, live.Close()) })
+	liveTemp, err := live.CreateTemp("test-*.tmp", false)
+	require.NoError(t, err)
+	require.NoError(t, liveTemp.Close())
+
+	// Every dir so far is old enough to sweep. A new dir isn't, as its
+	// owner may be about to lock it.
+	old := time.Now().Add(-2 * time.Minute)
+	for _, dir := range []string{staleDir, otherDir, noLockDir, unrelatedDir, live.TempDir()} {
+		require.NoError(t, os.Chtimes(dir, old, old))
+	}
+	_, newFile := newDir("files_4_new", true)
+
+	fs, err := files.New(ctx, nil, testh.TempLockFunc(t), tmpDir, cacheDir)
+	require.NoError(t, err)
+	require.NoError(t, fs.Close())
+
+	require.NoDirExists(t, staleDir, "the stale temp dir is removed")
+	require.FileExists(t, otherFile, "another process's temp dir is left alone")
+	require.FileExists(t, liveTemp.Name(), "this process's temp dir is left alone")
+	require.FileExists(t, noLockFile, "a temp dir with no lock file is left alone")
+	require.FileExists(t, newFile, "a new temp dir is left alone")
+	require.FileExists(t, unrelatedFile, "a dir without the temp dir prefix is left alone")
 }
 
 func TestFiles_Stdin(t *testing.T) {
@@ -318,4 +463,51 @@ func TestFiles_NewBuffer(t *testing.T) {
 	require.Equal(t, want, got)
 	buf.Reset()
 	require.NoError(t, buf.Close())
+}
+
+// TestFiles_TwoPassReaderCancel leaves the producer open. Cancellation
+// during detection must interrupt a read even before there is a writer.
+func TestFiles_TwoPassReaderCancel(t *testing.T) {
+	for _, name := range []string{"stdin", "download"} {
+		t.Run(name, func(t *testing.T) {
+			const head = "a,b\n"
+			parent, fs := newTestFiles(t)
+			src := &source.Source{Type: drivertype.CSV}
+			var release func()
+			if name == "stdin" {
+				in, out, err := os.Pipe()
+				require.NoError(t, err)
+				defer out.Close()
+				require.NoError(t, fs.AddStdin(parent, in))
+				_, err = io.WriteString(out, head)
+				require.NoError(t, err)
+				src.Handle, src.Location = source.StdinHandle, source.StdinHandle
+				release = func() { _ = out.Close() }
+			} else {
+				server, unblock := newBlockingCSVServer(t, head, "1,2\n")
+				src.Handle, src.Location = "@remote", server.URL
+				release = unblock
+			}
+			// The download may already be running under a different context.
+			sample, err := fs.NewReader(parent, src, false)
+			require.NoError(t, err)
+			_, err = io.ReadFull(sample, make([]byte, len(head)))
+			require.NoError(t, err)
+			require.NoError(t, sample.Close())
+
+			ctx, cancel := context.WithCancel(parent)
+			defer cancel()
+			open, closeReaders, err := fs.TwoPassReader(ctx, src)
+			require.NoError(t, err)
+			defer closeReaders()
+			r, err := open(ctx)
+			require.NoError(t, err)
+			timer := time.AfterFunc(5*time.Second, release)
+			time.AfterFunc(20*time.Millisecond, cancel)
+			got, err := readAllAndClose(t, r)
+			require.True(t, timer.Stop(), "detection waited for EOF")
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, head, string(got))
+		})
+	}
 }

@@ -5,15 +5,17 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
-func newGroupCommand() *cobra.Command {
+func newGroupCommand(schemas commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "group [GROUP]",
 		RunE:              execGroup,
-		Args:              cobra.MaximumNArgs(1),
+		Args:              cobra.MatchAll(cobra.MaximumNArgs(1), validateGroupArg),
 		ValidArgsFunction: completeGroup(1),
 		Short:             "Get or set active group",
 		Long: `Get or set active group. If no argument provided, get the active group.
@@ -39,17 +41,24 @@ Use 'sq ls -g' to list groups.`,
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 
+	schemas.add(cmd, groupContracts, nil)
 	return cmd
+}
+
+func validateGroupArg(_ *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	return source.ValidGroup(strings.TrimSpace(args[0]))
 }
 
 func execGroup(cmd *cobra.Command, args []string) error {
 	ru := run.FromContext(cmd.Context())
-	cfg := ru.Config
 
 	if len(args) == 0 {
 		// Get the active group
-		groupName := cfg.Collection.ActiveGroup()
-		tree, err := cfg.Collection.Tree(groupName)
+		groupName := ru.Config.Collection.ActiveGroup()
+		tree, err := ru.Config.Collection.Tree(groupName)
 		if err != nil {
 			return err
 		}
@@ -62,16 +71,16 @@ func execGroup(cmd *cobra.Command, args []string) error {
 	if group == "/" {
 		group = ""
 	}
-	if err := cfg.Collection.SetActiveGroup(group); err != nil {
+
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		return cfg.Collection.SetActiveGroup(group)
+	})
+	if err != nil {
 		return err
 	}
 
-	if err := ru.ConfigStore.Save(cmd.Context(), cfg); err != nil {
-		return err
-	}
-
-	groupName := cfg.Collection.ActiveGroup()
-	tree, err := cfg.Collection.Tree(groupName)
+	groupName := ru.Config.Collection.ActiveGroup()
+	tree, err := ru.Config.Collection.Tree(groupName)
 	if err != nil {
 		return err
 	}

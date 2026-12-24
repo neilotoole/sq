@@ -415,33 +415,47 @@ selectorElement: (selector) (alias)?;
 //     (1+2):total                   -- expression alias
 //     .first_name:"given name"      -- alias with spaces
 //
-// `ALIAS_RESERVED` is a wart: see comment on that lexer rule below.
+// A keyword can also be the name, as in `.a:sum` or `.a:where`: see
+// `keyword` below.
 //
 // The lexer skips whitespace, so the grammar also accepts whitespace around
 // the colon, as in `.first_name : given_name`. libsq/ast rejects it: an alias
 // must touch its column, and its name must touch the colon.
-alias: ALIAS_RESERVED | ':' (ARG | ID | STRING);
+alias: ':' (ARG | ID | STRING | keyword);
 
-// ALIAS_RESERVED works around an ANTLR pain point: when an alias text
-// happens to be a reserved keyword (e.g. `:count` after a `count`
-// function), the lexer would otherwise tokenize the keyword and the
-// parser would get confused. Each entry here is a literal `:keyword`
-// pre-baked as a single token, sidestepping the conflict.
-//
-// This list must be kept in sync as new keywords are added. The grammar
-// could likely be refactored to eliminate the need for this, but that
-// has not been done.
-ALIAS_RESERVED
-    // TODO: Update ALIAS_RESERVED with all "keywords"
-    : ':count'
-    | ':count_unique'
-    | ':avg'
-    | ':group_by'
-    | ':max'
-    | ':min'
-    | ':order_by'
-    | ':unique'
-    ;
+// keyword is every reserved word of SLQ, which the lexer reads as its own
+// token rather than as an ID. It lets a keyword be an alias name, as in
+// `sum(.a):sum`. A new keyword must be added here, or it can't be an alias
+// without quotes; libsq/ast tests every word in this grammar that doesn't
+// lex as an ID in every alias position, so they catch a missed one.
+keyword
+  : 'sum'
+  | 'avg'
+  | 'max'
+  | 'min'
+  | 'schema'
+  | 'catalog'
+  | 'rownum'
+  | 'contains'
+  | 'startswith'
+  | 'endswith'
+  | 'icontains'
+  | 'istartswith'
+  | 'iendswith'
+  | 'like'
+  | 'ilike'
+  | 'count'
+  | 'count_unique'
+  | 'unique'
+  | 'uniq'
+  | JOIN_TYPE
+  | WHERE
+  | GROUP_BY
+  | HAVING
+  | ORDER_BY
+  | BOOL
+  | NULL
+  ;
 
 // ARG is a `$`-prefixed argument reference. Arguments are bound from
 // outside the query (e.g. CLI flags) and substituted at evaluation time.
@@ -514,41 +528,48 @@ exprElement: expr (alias)?;
 
 // expr is the expression grammar. ANTLR resolves operator precedence by
 // the *order* in which alternatives are listed: earlier rules bind
-// tighter. The order below matches SQL/C-family precedence, from
-// tightest to loosest:
+// tighter. The order below runs from tightest to loosest. Comparisons bind
+// tighter than && and && tighter than ||, as in SQL. Databases disagree on
+// much of the rest, such as the bitwise operators and how comparisons
+// chain, so the renderer parenthesizes those operands (see docs/GRAMMAR.md):
 //
 //     1.  '(' expr ')'         -- parenthesized
 //     2.  selector             -- column reference
 //     3.  literal              -- number / string / bool / null
 //     4.  arg                  -- $param reference
 //     5.  unary  -x  +x  ~x  !x
-//     6.  ||                   -- string concat (NOT logical-or)
-//     7.  *  /  %
-//     8.  +  -
-//     9.  <<  >>  &            -- bitwise
-//     10. <  <=  >  >=
-//     11. ==  !=
-//     12. &&                   -- logical-and (and logical-or sibling)
-//     13. func                 -- function call
+//     6.  *  /  %
+//     7.  +  -
+//     8.  <<  >>  &            -- bitwise
+//     9.  <  <=  >  >=
+//     10. ==  !=
+//     11. &&                   -- logical AND
+//     12. ||                   -- logical OR
+//     13. func                 -- function call: an operand, like selector,
+//                                 so its position doesn't matter
 //
-// IMPORTANT: `||` here is the SQL string-concatenation operator (as in
-// SQLite/Postgres `'a' || 'b' = 'ab'`), NOT logical-or. Logical-or, if
-// needed, is generally expressed via separate `where` calls or rewritten
-// by callers; the grammar tier does not currently introduce a dedicated
-// logical-or token.
+// `||` is logical OR, not SQL string concatenation, and binds loosest of
+// the binary operators, as OR does in SQL: `.a == 1 || .b == 2 && .c == 3`
+// parses as `(.a == 1) || ((.b == 2) && (.c == 3))`. The renderer emits the
+// expression flat, without parentheses of its own except in a few special
+// cases, so the rendered SQL (`"a" = 1 OR "b" = 2 AND "c" = 3`) groups the
+// same way. The grouping still matters to the renderer: it renders `== null`
+// as `IS NULL` only when an operand in the AST unwraps to the `null`
+// literal, as `null` and `(null)` do.
+// See docs/GRAMMAR.md, "Operator precedence".
 expr:
 	'(' expr ')'
 	| selector
 	| literal
 	| arg
 	| unaryOperator expr
-	| expr '||' expr
 	| expr ( '*' | '/' | '%') expr
 	| expr ( '+' | '-') expr
 	| expr ( '<<' | '>>' | '&') expr
 	| expr ( '<' | '<=' | '>' | '>=') expr
 	| expr ( '==' | '!=') expr
 	| expr '&&' expr
+	| expr '||' expr
 	| func
 	;
 

@@ -57,8 +57,7 @@ non-secure connections, or `9440` when `secure=true` is specified.
 
 ClickHouse "database" maps to `sq`'s [schema and catalog](/docs/concepts/#schema--catalog) concepts.
 
-When executing a `sq` query, you can use `--src.schema` to specify the active schema
-(or _catalog.schema_).
+When executing a `sq` query, you can use `--src.schema` to specify the active schema.
 
 ```shell
 sq --src.schema=system '.tables | .[0:3]'
@@ -68,16 +67,18 @@ sq --src.schema=system '.tables | .[0:3]'
 
 When `sq` creates tables (e.g., via `--insert` or `tbl copy`), it uses the
 [MergeTree](https://clickhouse.com/docs/en/engines/table-engines/mergetree-family/mergetree)
-engine with `ORDER BY` on the first column. MergeTree is the standard
-ClickHouse table engine for most workloads.
+engine. MergeTree is the standard ClickHouse table engine for most workloads.
+
+MergeTree requires an `ORDER BY` sorting key, and ClickHouse doesn't allow nullable columns in
+it. A table created by `--insert` has every column `Nullable` and `ORDER BY tuple()`, which means
+no sorting key. `sq tbl copy` orders by the first `NOT NULL` column of the source table, else
+`tuple()`.
 
 ### Mutations
 
-ClickHouse does not support standard SQL `UPDATE` syntax directly. Instead,
-it uses `ALTER TABLE ... UPDATE` for mutations. `sq` handles this transparently:
-you can use `sq` normally and the driver generates the correct ClickHouse-specific
-SQL. Mutations are forced to execute synchronously (via `mutations_sync = 1`)
-so that data is consistent immediately after the operation returns.
+ClickHouse uses `ALTER TABLE ... UPDATE` instead of the standard SQL `UPDATE`. `sq` generates the
+right SQL for you, and waits for the change to finish (`mutations_sync = 1`), so the data is
+consistent as soon as the command returns.
 
 ### Rows affected
 
@@ -93,22 +94,22 @@ Wrapper types such as `Nullable(T)` and `LowCardinality(T)` are unwrapped
 before mapping. For example, `LowCardinality(Nullable(String))` is treated
 as `String`, which maps to `kind.Text`.
 
-| ClickHouse Type (read)                | sq Kind         | ClickHouse Type (write) | Notes                              |
-| ------------------------------------- | --------------- | ----------------------- | ---------------------------------- |
-| `Int8`, `Int16`, `Int32`, `Int64`     | `kind.Int`      | `Int64`                 | All signed integers                |
-| `UInt8`, `UInt16`, `UInt32`, `UInt64` | `kind.Int`      | `Int64`                 | All unsigned integers              |
-| `Float32`, `Float64`                  | `kind.Float`    | `Float64`               |                                    |
-| `Decimal(P,S)`, `Decimal128(S)`, etc. | `kind.Decimal`  | `Decimal(18,4)`         | All Decimal variants               |
-| `Bool`                                | `kind.Bool`     | `Bool`                  |                                    |
-| `String`, `FixedString(N)`            | `kind.Text`     | `String`                |                                    |
-| `UUID`                                | `kind.UUID`     | `UUID`                  |                                    |
-| `Date`, `Date32`                      | `kind.Date`     | `Date`                  |                                    |
-| `DateTime`, `DateTime64`              | `kind.Datetime` | `DateTime`              | Including parameterized variants   |
-| `Array(T)`                            | `kind.Text`     | `String`                | Serialized as comma-separated text |
-| `Enum8(...)`, `Enum16(...)`           | `kind.Text`     | `String`                |                                    |
-| `Map(K,V)`, `Tuple(...)`              | `kind.Text`     | `String`                |                                    |
-| —                                     | `kind.Time`     | `DateTime`              | ClickHouse has no time-only type   |
-| —                                     | `kind.Bytes`    | `String`                | Binary data stored as String       |
+| ClickHouse Type (read)                | sq Kind         | ClickHouse Type (write) | Notes                                                                |
+| ------------------------------------- | --------------- | ----------------------- | -------------------------------------------------------------------- |
+| `Int8`, `Int16`, `Int32`, `Int64`     | `kind.Int`      | `Int64`                 | All signed integers                                                  |
+| `UInt8`, `UInt16`, `UInt32`, `UInt64` | `kind.Int`      | `Int64`                 | All unsigned integers                                                |
+| `Float32`, `Float64`                  | `kind.Float`    | `Float64`               |                                                                      |
+| `Decimal(P,S)`, `Decimal128(S)`, etc. | `kind.Decimal`  | `Decimal(18,4)`         | All Decimal variants                                                 |
+| `Bool`                                | `kind.Bool`     | `Bool`                  |                                                                      |
+| `String`, `FixedString(N)`            | `kind.Text`     | `String`                |                                                                      |
+| `UUID`                                | `kind.UUID`     | `UUID`                  |                                                                      |
+| `Date`, `Date32`                      | `kind.Date`     | `Date`                  |                                                                      |
+| `DateTime`, `DateTime64`              | `kind.Datetime` | `DateTime`              | Including parameterized variants                                     |
+| `Array(T)`                            | `kind.Text`     | `String`                | Serialized as comma-separated text (see [Array types](#array-types)) |
+| `Enum8(...)`, `Enum16(...)`           | `kind.Text`     | `String`                |                                                                      |
+| `Map(K,V)`, `Tuple(...)`              | `kind.Text`     | `String`                |                                                                      |
+| —                                     | `kind.Time`     | `DateTime`              | ClickHouse has no time-only type                                     |
+| —                                     | `kind.Bytes`    | `String`                | Binary data stored as String                                         |
 
 Nullable columns are wrapped with `Nullable(T)` (e.g., `Nullable(String)`,
 `Nullable(Int64)`). ClickHouse columns are non-nullable by default.
@@ -127,17 +128,35 @@ comma-separated text values. For example, `["Action", "Drama"]` becomes
 cannot be reconstructed from the text representation.
 See [#545](https://github.com/neilotoole/sq/issues/545).
 
+`sq` can read arrays of non-nullable string, enum, integer, float and bool types, among others. It
+can't yet read arrays of many other types, such as `Array(Nullable(String))`, `Array(Date)` or
+`Array(UUID)`. A query that returns one fails with an error that names the column and its type:
+
+```shell
+$ sq sql "SELECT CAST(['2026-01-02'] AS Array(Date)) AS release_dates"
+sq: column "release_dates": unsupported type Array(Date) (scanned as []time.Time)
+```
+
+A few types, such as `Map(String, Int128)` or an array of tuples of 128-bit
+integers, make the ClickHouse Go driver panic while it reads the row, before `sq`
+gets the value. The query then fails with an error that names the source, but
+not the column:
+
+```shell
+$ sq sql "SELECT CAST(map('a', 1) AS Map(String, Int128)) AS scores"
+sq: query against @sakila_ch: read row: panic: reflect.Value.SetMapIndex: value of type big.Int is not assignable to type *big.Int
+```
+
+See [#1750](https://github.com/neilotoole/sq/issues/1750).
+
 #### Binary data
 
-ClickHouse has no dedicated binary or `BLOB` type. Its `String` type holds
-arbitrary bytes (including null bytes) and deliberately stands in for `BLOB`,
-`VARCHAR`, `CLOB`, and `TEXT`. Binary data therefore stores fine, but a column
-cannot be marked as binary versus text: `sq` maps `String` and `FixedString` to
-`kind.Text`, and a `kind.Bytes` value written to ClickHouse reads back as
-`kind.Text`. This is intentional upstream (see
-[ClickHouse/ClickHouse#53482](https://github.com/ClickHouse/ClickHouse/issues/53482)),
-not a gap awaiting a fix, so a faithful binary column is not representable on
-ClickHouse.
+ClickHouse has no binary or `BLOB` type. Its `String` type can hold any bytes, and stands in for
+`BLOB`, `VARCHAR`, `CLOB` and `TEXT`. [This is intentional](https://github.com/ClickHouse/ClickHouse/issues/53482).
+
+You can store binary data in ClickHouse, but you can't mark a column as binary. `sq` maps `String`
+and `FixedString` to `kind.Text`, so a `kind.Bytes` value written to ClickHouse reads back as
+`kind.Text`.
 
 ### Inspect field provenance
 
@@ -160,9 +179,10 @@ and the `system.tables` catalog.
 | ----------- | ------------------------------------------------------------------------------------------------- |
 | `row_count` | `total_rows` from `system.tables` (note: approximate for some engines such as `MergeTree` family) |
 | `size`      | `total_bytes` from `system.tables`                                                                |
+| `layout`    | `sorting_key`, `partition_key` and `engine_full` (for sort directions) from `system.tables`       |
 
 ## Related
 
-- [#544](https://github.com/neilotoole/sq/issues/544) — Type roundtrip issues (`kind.Time`, `kind.Bytes`)
-- [#545](https://github.com/neilotoole/sq/issues/545) — Array types flattened to CSV text
+- [#544](https://github.com/neilotoole/sq/issues/544): Type roundtrip issues (`kind.Time`, `kind.Bytes`)
+- [#545](https://github.com/neilotoole/sq/issues/545): Array types flattened to CSV text
   (information loss)

@@ -351,14 +351,18 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 // dialect mirrors the sqlite3 driver's.
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		ClassifyFunc:   dialect.SQLiteFuncClass,
 		Type:           drivertype.Rqlite,
 		Placeholders:   placeholders,
 		Enquote:        stringz.DoubleQuote,
 		MaxBatchValues: 500,
+		TextKinds:      []kind.Kind{kind.UUID},
 		Ops:            dialect.DefaultOps(),
 		ExecModeFor:    dialect.DefaultExecModeFor,
 		Joins:          jointype.All(),
 		Catalog:        false,
+		// gorqlite's Begin, Commit and Rollback are no-ops.
+		TxSupport: dialect.TxNoOp,
 	}
 }
 
@@ -766,7 +770,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 	}
 
 	// A UUID column is stored as text, so it keeps an empty string.
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, d.Dialect().TextKinds),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }
@@ -788,7 +792,7 @@ func newStmtExecFunc(stmt *sql.Stmt) driver.StmtExecFunc {
 // HTTP POST to /db/execute, atomic per batch at the rqlite layer.
 // No rqlite-specific batching machinery is needed; we delegate to
 // the standard framework.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
@@ -814,7 +818,7 @@ func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl str
 	}
 
 	// A UUID column is stored as text, so it keeps an empty string.
-	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, []kind.Kind{kind.UUID}),
+	execer := driver.NewStmtExecer(stmt, driver.DefaultInsertMungeFunc(destTbl, destColsMeta, d.Dialect().TextKinds),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
 }

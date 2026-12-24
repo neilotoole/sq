@@ -33,7 +33,10 @@ var caseNameRx = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 // (Case.Variants or Override.Variants), colliding column names, a required
 // expectation left unset (Default, for a Defaulted column; GeneratedExpr and
 // Rows, for a Generated one), a SQL input with no expected value, an empty
-// QueryErr, Zero or LiteralZero set for the Defaulted variant, which has no
+// QueryErr, an empty RebuiltColumnType, a RebuildExempt that cites no issue,
+// RebuildExempt and RebuiltColumnType set together, a KindMismatch that
+// doesn't cite exactly one issue or whose query kind is the inspect kind,
+// Zero or LiteralZero set for the Defaulted variant, which has no
 // Zero row, or a misused Matcher: one as an input (Zero, Val or NullInput),
 // one that reaches a NotNull or Nullable column through any layer, or one on
 // a Defaulted column whose case doesn't set DefaultExpr. For a Generated or
@@ -280,12 +283,27 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 		col.Nullable = w.Nullable.Val
 	}
 	col.BaseType = w.BaseType.Val
+	col.TypeSchema = w.TypeSchema.Val
 	col.ColumnType = w.ColumnType.Val
+	col.TypeParams = *w.TypeParams.Val.Clone()
+	col.UnderlyingType = w.UnderlyingType.Val.Clone()
 	col.Kind = w.Kind.Val
+	if err := resolveRebuild(&col, c, v, w); err != nil {
+		return Column{}, err
+	}
 
 	col.QueryKind = col.Kind
-	if w.QueryKind.Set {
-		col.QueryKind = w.QueryKind.Val
+	if w.KindMismatch.Set {
+		m := w.KindMismatch.Val
+		switch {
+		case !issueRefRx.MatchString(m.Issue):
+			return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: KindMismatch issue {%s} must "+
+				"be an issue reference, such as #1388", c.Name, v, m.Issue)
+		case m.QueryKind == col.Kind:
+			return Column{}, errz.Errorf("typetest: case {%s}: variant {%s}: KindMismatch query kind {%s} "+
+				"is the inspect kind, so there's no mismatch to record", c.Name, v, m.QueryKind)
+		}
+		col.QueryKind = m.QueryKind
 	}
 	if w.Default.Set {
 		col.Default = w.Default.Val
@@ -392,6 +410,36 @@ func resolveColumn(c *Case, v Variant, serverVer string) (Column, error) {
 	return col, nil
 }
 
+// resolveRebuild sets col's RebuiltColumnType and RebuildExempt from w,
+// which col's case c resolved to for variant v. RebuiltColumnType defaults
+// to col.ColumnType.
+func resolveRebuild(col *Column, c *Case, v Variant, w Want) error {
+	col.RebuiltColumnType = col.ColumnType
+	if w.RebuiltColumnType.Set {
+		if w.RebuiltColumnType.Val == "" {
+			return errz.Errorf("typetest: case {%s}: variant {%s}: RebuiltColumnType is set but empty: "+
+				"leave it unset to expect column_type", c.Name, v)
+		}
+		col.RebuiltColumnType = w.RebuiltColumnType.Val
+	}
+	if !w.RebuildExempt.Set {
+		return nil
+	}
+	switch {
+	case w.RebuildExempt.Val == "":
+		return errz.Errorf("typetest: case {%s}: variant {%s}: RebuildExempt is set but empty: "+
+			"say why the column is exempt", c.Name, v)
+	case !citedIssueRx.MatchString(w.RebuildExempt.Val):
+		return errz.Errorf("typetest: case {%s}: variant {%s}: RebuildExempt {%s} cites no issue, "+
+			"such as #681", c.Name, v, w.RebuildExempt.Val)
+	case w.RebuiltColumnType.Set:
+		return errz.Errorf("typetest: case {%s}: variant {%s}: RebuiltColumnType is set on a "+
+			"column exempt from the rebuild check", c.Name, v)
+	}
+	col.RebuildExempt = w.RebuildExempt.Val
+	return nil
+}
+
 // expectedValue returns the expected record value for an input: the
 // expectation if set, otherwise the input itself. A SQL input has no usable
 // fallback, so its expectation must be set.
@@ -431,8 +479,13 @@ func resolveLayer(dst *Want, src Want) {
 func layer(dst *Want, src Want) {
 	setIf(&dst.BaseType, src.BaseType)
 	setIf(&dst.ColumnType, src.ColumnType)
+	setIf(&dst.TypeSchema, src.TypeSchema)
+	setIf(&dst.TypeParams, src.TypeParams)
+	setIf(&dst.UnderlyingType, src.UnderlyingType)
+	setIf(&dst.RebuiltColumnType, src.RebuiltColumnType)
+	setIf(&dst.RebuildExempt, src.RebuildExempt)
 	setIf(&dst.Kind, src.Kind)
-	setIf(&dst.QueryKind, src.QueryKind)
+	setIf(&dst.KindMismatch, src.KindMismatch)
 	setIf(&dst.Default, src.Default)
 	setIf(&dst.Zero, src.Zero)
 	setIf(&dst.Val, src.Val)

@@ -54,7 +54,7 @@ type corpusEntry struct {
 // TestParse_Corpus parses each query in testdata/slq_corpus.json and checks
 // that the result, success or the error message, is the one recorded there.
 // The corpus is the SLQ queries that extractCorpus finds in the repo's Go
-// test files, the markdown under site/content and skills, README.md and
+// test files, the markdown under site/content and plugins, README.md and
 // grammar/testdata, so a grammar change that alters how one of them parses
 // shows up as a diff of the golden file.
 //
@@ -123,6 +123,8 @@ var tests = []struct{ in string }{
 	{in: "@concat" + ".named"},
 	{in: ".named.error |"},
 	{pre: "@field.prefix | "},
+	{echo: "  @output.a | .b"},
+	{WantEcho: "@output.a | .b"},
 }
 
 func f() {
@@ -140,6 +142,7 @@ func f() {
 	_ = "@escape.a | where(.b == \"x\\\"%s\")"
 	const prefix = ".const | "
 	parse(".error |")
+	wantEcho := "@output.a | .b"
 }
 `
 	got := goTestQueries([]byte(src))
@@ -229,6 +232,11 @@ func slqFileQueries(t *testing.T, file string) []string {
 // Input: "@sakila.actor" or q := "@sakila.actor".
 var corpusNames = map[string]bool{"in": true, "input": true, "query": true, "slq": true, "q": true}
 
+// corpusOutputNames are the names, lowercased, of the fields and variables
+// whose string value is expected output, as in echo: "  @x | .a", and so is
+// never taken as a query, even when it contains '|'.
+var corpusOutputNames = map[string]bool{"echo": true, "wantecho": true}
+
 var (
 	// corpusDocRe matches the single-quoted args of an sq command in markdown
 	// that has only flags before them, such as sq --json '@sakila.actor' or
@@ -268,12 +276,13 @@ var (
 //
 //   - Each line of grammar/testdata/*.slq.
 //   - In Go test files, a string literal assigned to a field or variable named
-//     in corpusNames, or any string literal containing '|', that starts with
-//     '@' or '.' and isn't a fmt format. Literals joined with '+' count as
-//     one. A literal followed by '+' and something other than a literal, or
-//     one ending in '|' bound to a name not in corpusNames, is skipped as the
-//     start of a query built at runtime.
-//   - In the markdown under site/content and skills, and in README.md, the
+//     in corpusNames, or any other string literal containing '|' not bound to
+//     a name in corpusOutputNames, that starts with '@' or '.' and isn't a
+//     fmt format. Literals joined with '+' count as one. A literal followed
+//     by '+' and something other than a literal, or one ending in '|' bound
+//     to a name not in corpusNames, is skipped as the start of a query built
+//     at runtime.
+//   - In the markdown under site/content and plugins, and in README.md, the
 //     query of an sq command, its args joined as sq does, that starts with
 //     '@', '.' or a function call.
 //
@@ -298,7 +307,7 @@ func extractCorpus(root string) ([]string, error) {
 		var (
 			isTest = strings.HasSuffix(name, "_test.go")
 			isDoc  = strings.HasSuffix(name, ".md") && (strings.HasPrefix(rel, "site/content/") ||
-				strings.HasPrefix(rel, "skills/") || rel == "README.md")
+				strings.HasPrefix(rel, "plugins/") || rel == "README.md")
 			isGrammar = strings.HasPrefix(rel, "grammar/testdata/") && strings.HasSuffix(name, ".slq")
 		)
 		if (!isTest && !isDoc && !isGrammar) || rel == corpusSelf {
@@ -407,7 +416,14 @@ func goTestQueries(src []byte) []string {
 		// bound is whether the literal is assigned to a name, or is the value
 		// of a field.
 		bound := at(start-1) == token.ASSIGN || at(start-1) == token.DEFINE || at(start-1) == token.COLON
-		named := bound && at(start-2) == token.IDENT && corpusNames[strings.ToLower(toks[start-2].lit)]
+		name := ""
+		if bound && at(start-2) == token.IDENT {
+			name = strings.ToLower(toks[start-2].lit)
+		}
+		if corpusOutputNames[name] {
+			continue
+		}
+		named := corpusNames[name]
 		// A literal ending in '|' bound to another name, as in
 		// const prefix = ".a | ", is the start of a query built at runtime.
 		prefix := bound && strings.HasSuffix(strings.TrimSpace(q), "|")

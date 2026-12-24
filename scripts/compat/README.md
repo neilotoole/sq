@@ -63,8 +63,8 @@ platform difference from an ordinary test failure.
 GitHub's hosted runners only go back to macOS 15. For older versions, [tart](https://tart.run) runs
 macOS VMs on Apple Silicon (no nested virtualization, so not on GitHub runners). Cirrus Labs
 publishes images for older releases, e.g. `ghcr.io/cirruslabs/macos-monterey-vanilla` (macOS 12,
-user `admin`, password `admin`). The "vanilla" images have no Homebrew or Xcode tools, which these
-scripts don't need.
+user `admin`, password `admin`). The "vanilla" images have no Homebrew, but they do include the
+Xcode Command Line Tools (version 14.2 on the Monterey image). These scripts need neither.
 
 ```shell
 brew install openai/tools/tart     # see the note below for macOS 15 hosts

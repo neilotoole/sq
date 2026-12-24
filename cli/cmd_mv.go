@@ -7,6 +7,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/spf13/cobra"
 
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -14,7 +15,7 @@ import (
 	"github.com/neilotoole/sq/libsq/source"
 )
 
-func newMoveCmd() *cobra.Command {
+func newMoveCmd(registry commandRegistry) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "mv OLD NEW",
 		Short: "Move/rename sources and groups",
@@ -42,29 +43,81 @@ source handles are files, and groups are directories.`,
   $ sq mv production prod`,
 	}
 
-	cmdMarkRequiresConfigLock(cmd)
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
 	cmd.Flags().BoolP(flag.YAML, flag.YAMLShort, false, flag.YAMLUsage)
 
+	registry.add(cmd, moveContracts, moveMode)
+	registry.describe(cmd, []helpArgument{
+		{
+			Name: "old", Description: "Source or group to move.", Required: true,
+			Forms: []argumentForm{
+				{Name: moveSource, Syntax: "@HANDLE", Description: "Rename a source or move it to a group."},
+				{Name: moveGroup, Syntax: "GROUP", Description: "Rename a group and its descendants."},
+			},
+		},
+		{Name: "new", Description: "Destination group, or a new handle when moving a source.", Required: true},
+	}, modeMetadata{name: moveSource, argument: moveSource}, modeMetadata{name: moveGroup, argument: moveGroup})
 	return cmd
 }
 
-func execMove(cmd *cobra.Command, args []string) error {
+const (
+	moveSource = "source"
+	moveGroup  = "group"
+)
+
+// The first argument selects the result type. Moving a handle into a
+// group still returns the source, just like renaming the handle.
+func moveMode(_ *cobra.Command, args []string) (string, error) {
+	old, dest := args[0], args[1]
+	var mode string
 	switch {
-	case source.IsValidHandle(args[0]) && source.IsValidHandle(args[1]):
-		// Effectively a handle rename
-		// sq mv @staging/db @prod/db
-		return execMoveRenameHandle(cmd, args[0], args[1])
-	case source.IsValidHandle(args[0]) && source.IsValidGroup(args[1]):
-		// sq mv @staging/db prod
-		return execMoveHandleToGroup(cmd, args[0], args[1])
-	case source.IsValidGroup(args[0]) && source.IsValidGroup(args[1]):
-		return execMoveRenameGroup(cmd, args[0], args[1])
+	case source.IsValidHandle(old) && source.IsValidHandle(dest):
+		return moveSource, source.ValidNewHandle(dest)
+	case source.IsValidHandle(old) && source.IsValidGroup(dest):
+		mode = moveSource
+	case source.IsValidGroup(old) && source.IsValidGroup(dest):
+		if old == source.RootGroup || old == "" {
+			return "", errz.New("cannot rename root group")
+		}
+		mode = moveGroup
 	default:
-		return diagnoseMoveArgs(args[0], args[1])
+		return "", diagnoseMoveArgs(old, dest)
 	}
+
+	if mode == moveSource && old == source.ActiveHandle {
+		// The source's name, and thus the resulting handle, isn't known
+		// without loading the configuration. RenameSource validates it.
+		return mode, nil
+	}
+
+	// Report the resulting handle for a source. For a group move, only
+	// the destination prefix is known without loading the configuration.
+	if dest != source.RootGroup && dest != "" {
+		if mode == moveSource {
+			dest += "/" + lastHandlePart(old)
+		}
+		return mode, source.ValidNewHandle("@" + dest)
+	}
+	if mode == moveSource && strings.Contains(old, "/") {
+		return mode, source.ValidNewHandle("@" + lastHandlePart(old))
+	}
+	return mode, nil
+}
+
+func execMove(cmd *cobra.Command, args []string) error {
+	mode, err := moveMode(cmd, args)
+	if err != nil {
+		return err
+	}
+	if mode == moveGroup {
+		return execMoveRenameGroup(cmd, args[0], args[1])
+	}
+	if source.IsValidHandle(args[1]) {
+		return execMoveRenameHandle(cmd, args[0], args[1])
+	}
+	return execMoveHandleToGroup(cmd, args[0], args[1])
 }
 
 // diagnoseMoveArgs returns a specific error for an mv invocation
@@ -106,16 +159,14 @@ func validateMoveArg(arg string) error {
 //	prod
 func execMoveRenameGroup(cmd *cobra.Command, oldGroup, newGroup string) error {
 	ru := run.FromContext(cmd.Context())
-	_, err := ru.Config.Collection.RenameGroup(oldGroup, newGroup)
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		if _, err := cfg.Collection.RenameGroup(oldGroup, newGroup); err != nil {
+			return err
+		}
+		_, err := source.VerifyIntegrity(cfg.Collection)
+		return err
+	})
 	if err != nil {
-		return err
-	}
-
-	if _, err = source.VerifyIntegrity(ru.Config.Collection); err != nil {
-		return err
-	}
-
-	if err = ru.ConfigStore.Save(cmd.Context(), ru.Config); err != nil {
 		return err
 	}
 
@@ -135,28 +186,9 @@ func execMoveRenameGroup(cmd *cobra.Command, oldGroup, newGroup string) error {
 //	$ sq mv @prod/sakiladb /
 //	@sakiladb
 func execMoveHandleToGroup(cmd *cobra.Command, oldHandle, newGroup string) error {
-	ru := run.FromContext(cmd.Context())
-	oldSrc, err := ru.Config.Collection.Get(oldHandle)
-	if err != nil {
-		return err
-	}
-
-	// Make a clone, because the original may get modified.
-	oldSrc = oldSrc.Clone()
-	newSrc, err := ru.Config.Collection.MoveHandleToGroup(oldHandle, newGroup)
-	if err != nil {
-		return err
-	}
-
-	if _, err = source.VerifyIntegrity(ru.Config.Collection); err != nil {
-		return err
-	}
-
-	if err = ru.ConfigStore.Save(cmd.Context(), ru.Config); err != nil {
-		return err
-	}
-
-	return ru.Writers.Source.Moved(ru.Config.Collection, oldSrc, newSrc)
+	return moveSrc(cmd, oldHandle, func(coll *source.Collection, handle string) (*source.Source, error) {
+		return coll.MoveHandleToGroup(handle, newGroup)
+	})
 }
 
 // execMoveRenameHandle renames a handle.
@@ -164,28 +196,38 @@ func execMoveHandleToGroup(cmd *cobra.Command, oldHandle, newGroup string) error
 //	$ sq mv @sakila_db @sakiladb
 //	$ sq mv @sakiladb @sakila/db
 func execMoveRenameHandle(cmd *cobra.Command, oldHandle, newHandle string) error {
+	return moveSrc(cmd, oldHandle, func(coll *source.Collection, handle string) (*source.Source, error) {
+		return coll.RenameSource(handle, newHandle)
+	})
+}
+
+// moveSrc calls move to change the handle of the source oldHandle, saves
+// config and prints the moved source. The handle passed to move is the
+// source's own handle, even if oldHandle is "@active".
+func moveSrc(cmd *cobra.Command, oldHandle string,
+	move func(coll *source.Collection, handle string) (*source.Source, error),
+) error {
+	var oldSrc, newSrc *source.Source
+	err := lockUpdateConfig(cmd, func(cfg *config.Config) error {
+		src, err := cfg.Collection.Get(oldHandle)
+		if err != nil {
+			return err
+		}
+
+		// Make a clone, because the original may get modified.
+		oldSrc = src.Clone()
+		if newSrc, err = move(cfg.Collection, oldSrc.Handle); err != nil {
+			return err
+		}
+
+		_, err = source.VerifyIntegrity(cfg.Collection)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+
 	ru := run.FromContext(cmd.Context())
-	oldSrc, err := ru.Config.Collection.Get(oldHandle)
-	if err != nil {
-		return err
-	}
-
-	// Make a clone, because the original may get modified.
-	oldSrc = oldSrc.Clone()
-
-	newSrc, err := ru.Config.Collection.RenameSource(oldSrc.Handle, newHandle)
-	if err != nil {
-		return err
-	}
-
-	if _, err = source.VerifyIntegrity(ru.Config.Collection); err != nil {
-		return err
-	}
-
-	if err = ru.ConfigStore.Save(cmd.Context(), ru.Config); err != nil {
-		return err
-	}
-
 	return ru.Writers.Source.Moved(ru.Config.Collection, oldSrc, newSrc)
 }
 

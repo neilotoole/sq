@@ -7,3 +7,4 @@
 @mydb1 | .user | .[]
 @mydb1 | .user | .uid, .username
 @mydb1.user | .uid, .username
+@mydb1 | .user | where(.uid == 1 || .uid > 100 && .username != null) | .uid, .username

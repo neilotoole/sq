@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -21,59 +22,77 @@ type errorWriter struct {
 
 // NewErrorWriter returns an output.ErrorWriter that outputs in JSON.
 func NewErrorWriter(log *slog.Logger, out io.Writer, pr *output.Printing) output.ErrorWriter {
+	pr = pr.Scoped(theme.ScopeJSON)
 	return &errorWriter{log: log, out: out, pr: pr}
 }
 
-type errorDetail struct { //nolint:govet // declaration order is the JSON output order
-	Error      string          `json:"error"`
-	BaseError  string          `json:"base_error,omitempty"`
-	Tree       string          `json:"tree,omitempty"`
-	Stack      []*stack        `json:"stack,omitempty"`
-	ParseError *parseErrorJSON `json:"parse_error,omitempty"`
+// ErrorDetail is the JSON document written to stderr for a reported error.
+type ErrorDetail struct { //nolint:govet // declaration order is the JSON output order
+	// Error describes the failure in human-readable terms.
+	Error string `json:"error"`
+	// BaseError contains the original error message in verbose output.
+	BaseError string `json:"base_error,omitempty"`
+	// Tree shows the types of the errors in the chain in verbose output.
+	Tree string `json:"tree,omitempty"`
+	// Stack lists available stack traces in verbose output.
+	Stack []*ErrorStack `json:"stack,omitempty"`
+	// ParseError locates syntax errors within the original SLQ input.
+	ParseError *ParseError `json:"parse_error,omitempty"`
 }
 
-type parseIssueJSON struct { //nolint:govet // declaration order is the JSON output order
-	// Line and Col are 1-based human coordinates: the position a person would
-	// count to in the input. They match the line/col shown in the text error
-	// output. For 0-based machine offsets into the input, use StartChar/StopChar.
+// ParseIssue identifies a single problem in an SLQ expression.
+type ParseIssue struct { //nolint:govet // declaration order is the JSON output order
+	// Line is the one-based line number in the input.
 	Line int `json:"line"`
-	Col  int `json:"col"`
-	// StartChar and StopChar are 0-based rune offsets into Input (from the
-	// issue's Span), suitable for slicing []rune(Input) directly. Omitted when
-	// the issue has no usable span: either a nil span (some lexer errors) or
-	// an empty span (Stop < Start, e.g. the synthetic <EOF> token).
-	StartChar  *int   `json:"start_char,omitempty"`
-	StopChar   *int   `json:"stop_char,omitempty"`
-	Token      string `json:"token,omitempty"`
-	Msg        string `json:"msg"`
+	// Col is the one-based column on that line.
+	Col int `json:"col"`
+	// StartChar is the zero-based offset of the first affected Unicode code point in the input, when known.
+	StartChar *int `json:"start_char,omitempty"`
+	// StopChar is the inclusive zero-based offset of the last affected Unicode code point, when known.
+	StopChar *int `json:"stop_char,omitempty"`
+	// Token is the text at the error, or <EOF> for the end of input.
+	Token string `json:"token,omitempty"`
+	// Msg explains the syntax error at this position.
+	Msg string `json:"msg"`
+	// Suggestion describes a possible correction.
 	Suggestion string `json:"suggestion,omitempty"`
 }
 
-type parseErrorJSON struct {
-	Input  string           `json:"input"`
-	Issues []parseIssueJSON `json:"issues"`
+// ParseError groups the parser's diagnostics for one input.
+type ParseError struct {
+	// Input is the SLQ expression supplied to the parser.
+	Input string `json:"input"`
+	// Issues lists the syntax errors detected in the expression.
+	Issues []ParseIssue `json:"issues"`
 }
 
-type stackError struct {
+// StackError describes the error that captured a stack trace.
+type StackError struct {
+	// Message is the error message at the point the trace was captured.
 	Message string `json:"msg"`
-	Tree    string `json:"tree,omitempty"`
+	// Tree describes the types of the errors wrapped at this point.
+	Tree string `json:"tree,omitempty"`
 }
 
-type stack struct {
-	Error *stackError `json:"error,omitempty"`
-	Trace string      `json:"trace,omitempty"`
+// ErrorStack associates a stack trace with the error that captured it.
+type ErrorStack struct {
+	// Error describes the error associated with this trace.
+	Error *StackError `json:"error,omitempty"`
+	// Trace lists the function calls and source locations in the stack.
+	Trace string `json:"trace,omitempty"`
 }
 
 // Error implements output.ErrorWriter.
 func (w *errorWriter) Error(systemErr, humanErr error) {
+	// String values in error output (the messages) take the error style.
 	pr := w.pr.Clone()
-	pr.String = pr.Warning
+	pr.String = pr.Error
 
 	var pe *ast.ParseError
 	hasParseErr := errors.As(systemErr, &pe)
 
 	if !w.pr.Verbose {
-		ed := errorDetail{Error: humanErr.Error()}
+		ed := ErrorDetail{Error: humanErr.Error()}
 		if hasParseErr && len(pe.Issues) > 0 {
 			ed.ParseError = toParseErrorJSON(pe)
 		}
@@ -81,7 +100,7 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 		return
 	}
 
-	ed := errorDetail{
+	ed := ErrorDetail{
 		Error:     humanErr.Error(),
 		BaseError: systemErr.Error(),
 		Tree:      errz.SprintTreeTypes(systemErr),
@@ -97,9 +116,9 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 				continue
 			}
 
-			st := &stack{
+			st := &ErrorStack{
 				Trace: strings.ReplaceAll(fmt.Sprintf("%+v", sysStack.Frames), "\n\t", "\n  "),
-				Error: &stackError{
+				Error: &StackError{
 					Message: sysStack.Error.Error(),
 					Tree:    errz.SprintTreeTypes(sysStack.Error),
 				},
@@ -113,13 +132,13 @@ func (w *errorWriter) Error(systemErr, humanErr error) {
 }
 
 // toParseErrorJSON converts a *ast.ParseError to the JSON wire form.
-func toParseErrorJSON(pe *ast.ParseError) *parseErrorJSON {
-	out := &parseErrorJSON{
+func toParseErrorJSON(pe *ast.ParseError) *ParseError {
+	out := &ParseError{
 		Input:  pe.Input,
-		Issues: make([]parseIssueJSON, len(pe.Issues)),
+		Issues: make([]ParseIssue, len(pe.Issues)),
 	}
 	for i, iss := range pe.Issues {
-		ij := parseIssueJSON{
+		ij := ParseIssue{
 			Line: iss.Line,
 			// DisplayCol yields the 1-based column. iss.Col is stored 0-based
 			// (to index runes and align with Span); the wire form emits the

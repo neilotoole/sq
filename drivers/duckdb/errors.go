@@ -19,7 +19,7 @@ func errw(err error) error {
 		strings.Contains(msg, "Catalog Error: View") ||
 		strings.Contains(msg, "Catalog Error: Schema")) &&
 		strings.Contains(msg, "does not exist") {
-		return driver.NewNotExistError(err)
+		return driver.NewNotExistError(err, "")
 	}
 	return errz.Err(err)
 }

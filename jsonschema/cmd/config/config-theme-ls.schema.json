@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/dev/cmd/config/config-theme-ls.schema.json",
+  "title": "sq config theme ls --json",
+  "description": "Built-in and user color themes, with the active theme and problems marked inline.",
+  "examples": [
+    {
+      "themes": [
+        {
+          "name": "default",
+          "title": "Default",
+          "coverage": "same",
+          "min_color_depth": "16",
+          "full_color_depth": "16",
+          "builtin": true,
+          "active": true
+        },
+        {
+          "name": "paper",
+          "title": "Paper",
+          "description": "Cool headers with a dark background.",
+          "path": "/home/alex/.config/sq/themes/paper.yml",
+          "coverage": "same",
+          "min_color_depth": "256",
+          "full_color_depth": "truecolor",
+          "extends": [
+            "default"
+          ],
+          "builtin": false,
+          "active": false
+        },
+        {
+          "name": "typo",
+          "path": "/home/alex/.config/sq/themes/typo.yml",
+          "broken": "theme typo: line 1, column 9: invalid YAML",
+          "builtin": false,
+          "active": false
+        }
+      ],
+      "terminal": {
+        "mode": "dark",
+        "mode_source": "default",
+        "color_depth": "256",
+        "background_query_skipped": "stdout isn't a terminal"
+      }
+    }
+  ],
+  "type": "object",
+  "required": [
+    "terminal",
+    "themes"
+  ],
+  "properties": {
+    "terminal": {
+      "description": "terminal describes the background and color depth used for the active theme.",
+      "$ref": "#/$defs/ThemeTerminal"
+    },
+    "themes": {
+      "description": "themes includes built-in and user themes and reports unusable files inline.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ThemeInfo"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "ThemeInfo": {
+      "description": "A listed theme or an unusable theme file.",
+      "type": "object",
+      "required": [
+        "active",
+        "builtin",
+        "name"
+      ],
+      "properties": {
+        "active": {
+          "description": "active is true for the theme named by the theme option or --theme.",
+          "type": "boolean"
+        },
+        "broken": {
+          "description": "broken explains why this theme cannot be used.",
+          "type": "string",
+          "minLength": 1
+        },
+        "builtin": {
+          "description": "builtin is true for a built-in theme.",
+          "type": "boolean"
+        },
+        "coverage": {
+          "description": "coverage is how the theme's colors relate to dark and light backgrounds: \"same\", \"separate\", \"dark only\" or \"light only\".",
+          "type": "string",
+          "enum": [
+            "same",
+            "separate",
+            "dark only",
+            "light only"
+          ]
+        },
+        "description": {
+          "description": "description is the theme's description.",
+          "type": "string",
+          "minLength": 1
+        },
+        "extends": {
+          "description": "extends is the theme's extends chain, parent first, ending with \"default\". Empty for default itself.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "full_color_depth": {
+          "description": "full_color_depth is the color depth that shows every color exactly (\"16\", \"256\" or \"truecolor\").",
+          "type": "string",
+          "enum": [
+            "16",
+            "256",
+            "truecolor"
+          ]
+        },
+        "min_color_depth": {
+          "description": "min_color_depth is the minimum color depth the theme needs (\"16\" or \"256\"), on either background.",
+          "type": "string",
+          "enum": [
+            "16",
+            "256"
+          ]
+        },
+        "name": {
+          "description": "name is the theme name, or for a skipped file, the file name.",
+          "type": "string"
+        },
+        "path": {
+          "description": "path is the user theme file path. It is omitted for built-in themes.",
+          "type": "string",
+          "minLength": 1
+        },
+        "problems": {
+          "description": "problems lists the theme's warnings: declarations that are discarded.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "shadows_builtin": {
+          "description": "shadows_builtin is true for a user theme with the same name as a built-in.",
+          "type": "boolean",
+          "const": true
+        },
+        "skipped": {
+          "description": "skipped explains why a file in the user themes directory was ignored.",
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "description": "title is the theme's display name, such as \"Tokyo Night\", if it has one.",
+          "type": "string",
+          "minLength": 1
+        },
+        "url": {
+          "description": "url is where the theme or its palette comes from.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThemeTerminal": {
+      "description": "The background and color depth used for themes.",
+      "type": "object",
+      "required": [
+        "color_depth",
+        "mode",
+        "mode_source"
+      ],
+      "properties": {
+        "background_query_skipped": {
+          "description": "background_query_skipped explains why the terminal was not queried for its background, such as \"stdout isn't a terminal\".",
+          "type": "string",
+          "minLength": 1
+        },
+        "background_timed_out": {
+          "description": "background_timed_out is true if background detection timed out.",
+          "type": "boolean",
+          "const": true
+        },
+        "color_depth": {
+          "description": "color_depth is the detected color depth: \"16\", \"256\" or \"truecolor\".",
+          "type": "string",
+          "enum": [
+            "16",
+            "256",
+            "truecolor"
+          ]
+        },
+        "mode": {
+          "description": "mode is \"dark\" or \"light\": the mode themes are resolved for, which decides whether a theme's dark or light colors are used.",
+          "type": "string",
+          "enum": [
+            "dark",
+            "light"
+          ]
+        },
+        "mode_source": {
+          "description": "mode_source is how the mode was determined: \"option\" (the theme.mode option), \"flag\" (the --mode flag of \"sq config theme show\"), \"pinned\" (the theme has one mode only), \"osc11\" (the terminal replied to the query for its background), \"colorfgbg\" (the COLORFGBG envar), or \"default\".",
+          "type": "string",
+          "enum": [
+            "option",
+            "flag",
+            "pinned",
+            "osc11",
+            "colorfgbg",
+            "default"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

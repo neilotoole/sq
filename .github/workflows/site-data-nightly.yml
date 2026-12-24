@@ -38,7 +38,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Persist the admin PAT so the later `git push` authenticates as its
           # owner and bypasses master's PR requirement (enforce_admins=false).
@@ -48,7 +48,7 @@ jobs:
         # Same pinned action + version as site-ci.yml / site-publish-dispatch.yml.
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Refresh data/github.toml
         working-directory: site

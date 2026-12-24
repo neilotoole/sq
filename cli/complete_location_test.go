@@ -24,7 +24,9 @@ import (
 )
 
 var locSchemes = []string{
+	"cassandra://",
 	"clickhouse://",
+	"databricks://",
 	"duckdb://",
 	"mysql://",
 	"oracle://",
@@ -841,6 +843,7 @@ func TestCompleteAddLocation_SQLite3(t *testing.T) {
 				"sqlite3://my.db?_synchronous=",
 				"sqlite3://my.db?_txlock=",
 				"sqlite3://my.db?cache=",
+				"sqlite3://my.db?immutable=",
 				"sqlite3://my.db?mode=",
 			},
 			wantResult: stdDirective,
@@ -881,9 +884,8 @@ func TestCompleteAddLocation_SQLite3(t *testing.T) {
 		{
 			args: []string{"sqlite3://my.db?_locking_mode=NORMAL&cache="},
 			want: []string{
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=true",
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=false",
-				"sqlite3://my.db?_locking_mode=NORMAL&cache=FAST",
+				"sqlite3://my.db?_locking_mode=NORMAL&cache=shared",
+				"sqlite3://my.db?_locking_mode=NORMAL&cache=private",
 			},
 			wantResult: stdDirective,
 		},
@@ -915,7 +917,7 @@ func TestCompleteAddLocation_DuckDB(t *testing.T) {
 	}{
 		{
 			args:       []string{"d"},
-			want:       []string{"duckdb://", "duck.duckdb"},
+			want:       []string{"databricks://", "duckdb://", "duck.duckdb"},
 			wantResult: stdDirective,
 		},
 		{
@@ -1003,7 +1005,7 @@ func TestCompleteAddLocation_ClickHouse(t *testing.T) {
 	}{
 		{
 			args:       []string{"c"},
-			want:       []string{"clickhouse://"},
+			want:       []string{"cassandra://", "clickhouse://"},
 			wantResult: stdDirective,
 		},
 		{
@@ -1761,6 +1763,7 @@ func TestCompleteAddLocation_History_SQLite3(t *testing.T) {
 				src3Loc + "&_secure_delete=",
 				src3Loc + "&_synchronous=",
 				src3Loc + "&_txlock=",
+				src3Loc + "&immutable=",
 				src3Loc + "&mode=",
 			},
 			wantResult: stdDirective,

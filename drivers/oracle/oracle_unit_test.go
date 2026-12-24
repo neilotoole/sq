@@ -215,7 +215,7 @@ func TestKindFromDBTypeName_RemainingBranches(t *testing.T) {
 }
 
 // TestDriveri_UnsupportedFeatures pins the error-returning stubs for features
-// Oracle doesn't model the sq way (catalogs, CREATE/DROP SCHEMA, and the
+// Oracle doesn't model the sq way (CREATE/DROP SCHEMA, and the
 // not-yet-implemented AlterTableColumnKinds). None of these touch the DB, so a
 // nil sqlz.DB is fine.
 func TestDriveri_UnsupportedFeatures(t *testing.T) {
@@ -223,20 +223,20 @@ func TestDriveri_UnsupportedFeatures(t *testing.T) {
 	d := &driveri{}
 	ctx := context.Background()
 
-	_, err := d.CurrentCatalog(ctx, nil)
-	require.Error(t, err)
-
-	_, err = d.ListCatalogs(ctx, nil)
-	require.Error(t, err)
-
 	require.Error(t, d.CreateSchema(ctx, nil, "x"))
 	require.Error(t, d.DropSchema(ctx, nil, "x"))
-
-	exists, err := d.CatalogExists(ctx, nil, "x")
-	require.Error(t, err)
-	require.False(t, exists)
-
 	require.Error(t, d.AlterTableColumnKinds(ctx, nil, "t", nil, nil))
+}
+
+// TestDriveri_CatalogExists_Empty verifies that CatalogExists reports an empty
+// catalog name as absent without querying the DB, so a nil sqlz.DB is fine.
+func TestDriveri_CatalogExists_Empty(t *testing.T) {
+	t.Parallel()
+	d := &driveri{}
+
+	exists, err := d.CatalogExists(context.Background(), nil, "")
+	require.NoError(t, err)
+	require.False(t, exists)
 }
 
 // Compile-time assertion mirroring the production var, kept local so the test

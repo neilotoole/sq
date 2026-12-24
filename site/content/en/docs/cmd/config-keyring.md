@@ -7,7 +7,7 @@ images: []
 menu:
   docs:
     parent: "cmd"
-toc: false
+toc: true
 url: /docs/cmd/config-keyring
 ---
 
@@ -21,11 +21,10 @@ See [Secrets](/docs/secrets) for an overview of how `sq` handles secrets
 and how the keyring scheme fits in.
 
 {{< alert icon="🐥" >}}
-You should rarely, if ever, need this command group directly. `sq config
-keyring` is a thin, platform-independent wrapper over your OS keychain (macOS
-Keychain, Windows Credential Manager, the Secret Service on Linux); `sq` reads
-and writes these entries for you, and the secret handling is meant to stay
-invisible. Reach in here only to inspect, rotate, or clean up entries by hand.
+You should rarely need these commands, because `sq` reads and writes keyring entries for you. Use
+them only to inspect, rotate or clean up entries by hand.
+
+They work with macOS Keychain, Windows Credential Manager, and the Secret Service on Linux.
 
 This keyring support is beta and may change in a future release.
 {{< /alert >}}
@@ -44,6 +43,8 @@ on its own, it just prints help. Use one of its subcommands:
 | [`sq config keyring get`](/docs/cmd/config-keyring-get)         | Check an entry exists; with `--reveal`, print its value.       |
 | [`sq config keyring rm`](/docs/cmd/config-keyring-rm)           | Delete an entry. Does not touch sources that reference it.     |
 | [`sq config keyring migrate`](/docs/cmd/config-keyring-migrate) | Move inline-password sources to the keyring in bulk.           |
+
+## Orphaned and missing entries
 
 `sq config keyring ls` reconciles the keyring against your config: it tags each
 entry a source references as `referenced`, each entry no source uses as

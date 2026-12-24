@@ -64,7 +64,7 @@ the confirmation prompt.`,
 	addKeyringFormatFlags(cmd)
 	// migrate rewrites sq.yml (unlike the other keyring subcommands, which
 	// touch only the keyring), so it takes the config lock and runs against
-	// a freshly-reloaded config, like add/rm/mv and the other config writers.
+	// a freshly-reloaded config, like rm and the other config writers.
 	cmdMarkRequiresConfigLock(cmd)
 	return cmd
 }

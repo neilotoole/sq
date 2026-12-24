@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/cli/output/xmlw"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/testsrc"
@@ -105,4 +107,59 @@ func TestRecordWriter_TblTypes(t *testing.T) {
 	want, err := os.ReadFile("testdata/tbl_types.xml")
 	require.NoError(t, err)
 	require.Equal(t, string(want), buf.String())
+}
+
+// TestRecordWriter_DoesNotMutatePrintingKey verifies that xmlw.NewRecordWriter
+// does not mutate pr.Key, applies the xml.key style to element tags when color
+// is enabled (the default theme makes it faint, which the writer used to add
+// itself), and emits plain XML when color is disabled.
+func TestRecordWriter_DoesNotMutatePrintingKey(t *testing.T) {
+	ctx := context.Background()
+
+	pr := output.NewPrinting()
+	pr.EnableColor(true)
+	origKeySpec := pr.Key.Spec()
+
+	xpr := pr.Scoped(theme.ScopeXML)
+	expectedElem := xpr.Key
+	expectedKey := pr.Key
+	require.NotZero(t, expectedElem.Spec().Attrs&colorz.AttrFaint, "default xml.key is faint")
+	require.False(t, expectedElem.Equal(expectedKey))
+
+	recMeta, recs := testh.RecordsFromTbl(t, sakila.SL3, sakila.TblActor)
+	recs = recs[:1]
+
+	buf := &bytes.Buffer{}
+	w := xmlw.NewRecordWriter(buf, pr)
+	require.Equal(t, origKeySpec, pr.Key.Spec(), "NewRecordWriter must not mutate pr.Key")
+
+	require.NoError(t, w.Open(ctx, recMeta))
+	require.NoError(t, w.WriteRecords(ctx, recs))
+	require.NoError(t, w.Close(ctx))
+
+	require.Equal(t, origKeySpec, pr.Key.Spec(), "RecordWriter must not mutate pr.Key")
+
+	got := buf.String()
+	require.Contains(t, got, expectedElem.Sprint("<records>"))
+	require.Contains(t, got, expectedElem.Sprint("</records>"))
+	require.Contains(t, got, expectedElem.Sprint("<record>"))
+	require.Contains(t, got, expectedElem.Sprint("</record>"))
+	require.Contains(t, got, expectedElem.Sprint("<actor_id>"))
+	require.Contains(t, got, expectedElem.Sprint("</actor_id>"))
+	require.NotContains(t, got, expectedKey.Sprint("<records>"))
+
+	// Monochrome mode must emit plain XML with no ANSI escape sequences.
+	prMono := output.NewPrinting()
+	prMono.EnableColor(false)
+	bufMono := &bytes.Buffer{}
+	wMono := xmlw.NewRecordWriter(bufMono, prMono)
+	require.NoError(t, wMono.Open(ctx, recMeta))
+	require.NoError(t, wMono.WriteRecords(ctx, recs))
+	require.NoError(t, wMono.Close(ctx))
+
+	gotMono := bufMono.String()
+	require.NotContains(t, gotMono, "\x1b[")
+	require.Contains(t, gotMono, "<records>")
+	require.Contains(t, gotMono, "<record>")
+	require.Contains(t, gotMono, "<actor_id>")
 }
