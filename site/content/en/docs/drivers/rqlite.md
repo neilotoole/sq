@@ -238,6 +238,10 @@ trigger names to be unique, so `sq` adds the new table's name to each one. For e
 
 If a table has a foreign key to itself, the copy's foreign key points to the copy.
 
+A trigger that refers to the original table refers to the copy instead. The copy fails, and creates
+nothing, if `sq` can't copy a trigger faithfully. For example, that happens if the trigger has a CTE
+or alias with the same name as the new table.
+
 ## UUID columns
 
 UUID columns work [as they do in SQLite](/docs/drivers/sqlite#uuid), with one exception: `sq` shows

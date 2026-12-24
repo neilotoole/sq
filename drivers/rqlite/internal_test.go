@@ -1220,3 +1220,45 @@ func TestMetadata_BulkMatchesSingleTable(t *testing.T) {
 	}
 	require.Equal(t, map[string][]string{"b_xy": {"y", "x"}, "b_mixed": {"", "x"}}, gotIndexes)
 }
+
+// TestMetadataForeignKeys_CaseInsensitive tests a REFERENCES clause that spells
+// the parent table's name in a different case, for a table that's also
+// inspected under a different case (gh1311).
+func TestMetadataForeignKeys_CaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY, code TEXT UNIQUE)`,
+		`CREATE TABLE child (parent_id INTEGER REFERENCES PARENT)`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	allTables, err := getAllTableMetadata(ctx, db, "main")
+	require.NoError(t, err)
+	srcMeta := &metadata.Source{Tables: allTables}
+	metadata.LinkForeignKeys(lg.FromContext(ctx), srcMeta)
+	single, err := getTableMetadata(ctx, db, "Parent")
+	require.NoError(t, err)
+
+	for _, parent := range []*metadata.Table{single, srcMeta.Table("parent")} {
+		require.NotNil(t, parent)
+		require.Equal(t, "parent", parent.Name)
+		require.NotNil(t, parent.FK)
+		require.Len(t, parent.FK.Incoming, 1)
+		require.Equal(t, "child", parent.FK.Incoming[0].Table)
+		require.Equal(t, "parent", parent.FK.Incoming[0].RefTable)
+		require.Equal(t, []string{"id"}, parent.FK.Incoming[0].RefColumns)
+		require.Len(t, parent.Indexes, 1)
+		require.Equal(t, "parent", parent.Indexes[0].Table)
+		require.Len(t, parent.UniqueConstraints, 1)
+		require.Equal(t, "parent", parent.UniqueConstraints[0].Table)
+	}
+}

@@ -103,6 +103,41 @@ On SQLite and rqlite, a foreign key can leave out the columns it refers to, as i
 `REFERENCES parent`. `sq inspect` used to fail on these. Now `ref_columns` lists the parent table's
 primary key. If the parent table doesn't exist, the entry in `ref_columns` is an empty string.
 
+### Table names on SQLite and rqlite
+
+SQLite and rqlite ignore case in table names. `sq inspect` now does the same in two more places.
+
+- **Foreign keys.** `ref_table` is now the parent table's own name, even if the foreign key spells
+  it differently. The parent table now lists that foreign key in `fk.incoming` too.
+- **rqlite tables.** You can now inspect a table using any case, as in `sq inspect @rq.ACTOR`.
+  The output shows the table's own name, `actor`. Before, this failed. Triggers declared with a
+  different case are also listed now.
+
+For example, suppose a SQLite table named `parent` has a child table declared with
+`REFERENCES PARENT (id)`. This lists each table's foreign keys:
+
+```sh
+sq inspect @fk --json |
+  jq -c '.tables[] | {name, outgoing: [.fk.outgoing[]?.ref_table], incoming: [.fk.incoming[]?.table]}'
+```
+
+**Before** (`v0.58.2`)
+
+```json
+{"name":"child","outgoing":["PARENT"],"incoming":[]}
+{"name":"parent","outgoing":[],"incoming":[]}
+```
+
+**After**
+
+```json
+{"name":"child","outgoing":["parent"],"incoming":[]}
+{"name":"parent","outgoing":[],"incoming":["child"]}
+```
+
+If a script matches `ref_table` against the spelling in the `CREATE TABLE` statement, match the
+parent table's own name instead.
+
 ## v0.58.1 {#v0-58-1}
 
 Upgrading from `v0.57.0`
