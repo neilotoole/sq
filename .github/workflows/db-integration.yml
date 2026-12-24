@@ -48,6 +48,11 @@ on:
       }
       oracle: { description: "oracle selectors (comma-sep; blank=skip)", type: string, default: "" }
       rqlite: { description: "rqlite selectors (comma-sep; blank=skip)", type: string, default: "" }
+      cassandra: {
+        description: "cassandra selectors (comma-sep; blank=skip)",
+        type: string,
+        default: "",
+      }
 
 env:
   BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
@@ -81,6 +86,7 @@ jobs:
           INPUT_CLICKHOUSE: ${{ inputs.clickhouse || github.event.inputs.clickhouse }}
           INPUT_ORACLE: ${{ inputs.oracle     || github.event.inputs.oracle }}
           INPUT_RQLITE: ${{ inputs.rqlite     || github.event.inputs.rqlite }}
+          INPUT_CASSANDRA: ${{ inputs.cassandra  || github.event.inputs.cassandra }}
           INPUT_SELECTION: ${{ inputs.selection }}
         run: |
           set -euo pipefail
@@ -98,9 +104,10 @@ jobs:
               --arg sqlserver  "$INPUT_SQLSERVER" \
               --arg clickhouse "$INPUT_CLICKHOUSE" \
               --arg oracle     "$INPUT_ORACLE" \
-              --arg rqlite     "$INPUT_RQLITE" '
+              --arg rqlite     "$INPUT_RQLITE" \
+              --arg cassandra  "$INPUT_CASSANDRA" '
               {postgres:$postgres, mysql:$mysql, mariadb:$mariadb, sqlserver:$sqlserver,
-               clickhouse:$clickhouse, oracle:$oracle, rqlite:$rqlite}
+               clickhouse:$clickhouse, oracle:$oracle, rqlite:$rqlite, cassandra:$cassandra}
               | to_entries | map(select(.value != ""))
               | map({key:.key, value:(.value | split(",")
                   | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != "")))})
@@ -201,14 +208,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: |
-            go.mod
-            go.sum
-            tools/jsonschemer/go.mod
-            tools/jsonschemer/go.sum
+      - uses: ./.github/actions/setup-go
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not

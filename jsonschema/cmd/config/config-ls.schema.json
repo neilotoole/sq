@@ -155,6 +155,13 @@
             "null"
           ]
         },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "driver.csv.delim": {
           "description": "Delimiter for ingest CSV data",
           "type": [

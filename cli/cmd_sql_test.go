@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -170,6 +171,7 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle) // Will skip test if source not available
+			tu.SkipIf(t, handle == sakila.Cass, "Cassandra: not all of the statements are valid CQL")
 			if handle == sakila.DBX {
 				th.DBXWritable() // The statements below write with raw SQL.
 			}
@@ -491,6 +493,7 @@ func TestCmdSQL_ExecTypeEdgeCases(t *testing.T) {
 
 			th := testh.New(t)
 			src := th.Source(handle)
+			tu.SkipIf(t, handle == sakila.Cass, "Cassandra: not all of the statements are valid CQL")
 			if handle == sakila.DBX {
 				th.DBXWritable() // The statements below write with raw SQL.
 			}
@@ -1254,6 +1257,163 @@ func TestCmd_SQLiteModeRO(t *testing.T) {
 			require.NoError(t, tr.Reset().Exec("sql", "--src", h, "--csv", "--no-header", "SELECT id FROM t"))
 			require.Equal(t, "1\n", tr.Out.String())
 		})
+	}
+}
+
+// TestSQL_ReadOnly_SQLite verifies that "sq sql --readonly" can read a SQLite
+// source but not write to it, or to a file that the SQL attaches, whatever the
+// location's params say (#2037).
+func TestSQL_ReadOnly_SQLite(t *testing.T) {
+	const (
+		errReadOnly = "attempt to write a readonly database"
+		errNotAuth  = "not authorized"
+	)
+	for _, params := range []string{
+		"", "?mode=ro", "?mode=rw", "?mode=rwc", "?mode=memory&mode=rwc", "?cache=shared", "?_query_only=0",
+		"?_journal_mode=WAL", "?_journal=WAL",
+	} {
+		t.Run(params, func(t *testing.T) {
+			th := testh.New(t)
+			dir := tu.TempDir(t)
+			path := filepath.ToSlash(filepath.Join(dir, "test.db"))
+			otherPath := filepath.ToSlash(filepath.Join(dir, "other.db"))
+			newPath := filepath.ToSlash(filepath.Join(dir, "new.db"))
+			newSrc := func(handle, path string) source.Source {
+				return source.Source{Handle: handle, Type: drivertype.SQLite, Location: "sqlite3://" + path}
+			}
+
+			seed := newSrc("@seed", path)
+			other := newSrc("@other", otherPath)
+			db := newSrc("@db", path+params)
+			tr := testrun.New(th.Context, t, nil).Add(seed, other, db).Hush()
+			for _, h := range []string{"@seed", "@other"} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src", h, "CREATE TABLE t AS SELECT 1 AS id"))
+			}
+
+			before, err := os.ReadFile(path)
+			require.NoError(t, err)
+
+			attach := "ATTACH '" + path + "' AS x; "
+			for _, tc := range []struct{ stmt, wantErr string }{
+				{"INSERT INTO t VALUES (2)", errReadOnly},
+				{"WITH x AS (SELECT 1) DELETE FROM t", errReadOnly},
+				{"CREATE TABLE t2 (id INTEGER)", errReadOnly},
+				{"CREATE TEMP TABLE t2 (id INTEGER)", errReadOnly},
+				{attach + "DELETE FROM x.t", errReadOnly},
+				{"ATTACH '" + otherPath + "' AS x; DELETE FROM x.t", errReadOnly},
+				{"ATTACH '" + newPath + "' AS x; CREATE TABLE x.t (id INTEGER)", errReadOnly},
+
+				// SQL can't undo the protection, or get around it.
+				{"PRAGMA query_only = OFF; DELETE FROM t", errNotAuth},
+				{attach + "PRAGMA Query_Only(0); DELETE FROM x.t", errNotAuth},
+				{attach + "PRAGMA query_only = ''; DELETE FROM x.t", errNotAuth},
+				{attach + "PRAGMA x.journal_mode = WAL", errNotAuth},
+				{attach + "PRAGMA x.wal_checkpoint", errNotAuth},
+			} {
+				for _, flg := range []string{"--readonly", "--ro"} {
+					err = tr.Reset().Exec("sql", "--src=@db", flg, tc.stmt)
+					require.ErrorContains(t, err, tc.wantErr, "%s: %s", flg, tc.stmt)
+				}
+			}
+
+			// These only read.
+			for _, stmt := range []string{
+				"PRAGMA journal_mode", "PRAGMA table_info(t)", "SELECT * FROM pragma_table_info('t')",
+			} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--readonly", stmt), stmt)
+			}
+
+			after, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, before, after, "the file must not change")
+
+			for _, h := range []string{"@db", "@other"} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src", h, "--readonly", "--csv", "--no-header",
+					"SELECT id FROM t"))
+				require.Equal(t, "1\n", tr.Out.String(), h)
+			}
+
+			// The flag applies only to the source, even if the destination is
+			// the same file.
+			for _, dest := range []string{"@other.out", "@seed.out"} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--readonly", "--insert="+dest,
+					"SELECT id FROM t"), dest)
+			}
+		})
+	}
+}
+
+// TestCmdInsert_SQLiteSameFile verifies that an --insert into the SQLite file
+// that the query reads doesn't wait for the busy timeout each time that the
+// insert outgrows SQLite's page cache (#2212). The small cache and the long
+// timeout make the unfixed insert take far longer than the test allows.
+func TestCmdInsert_SQLiteSameFile(t *testing.T) {
+	const wantRows = 5000
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"sql_new_table", []string{"sql", "--src=@a", "--insert=@a.t2", "SELECT * FROM t"}},
+		{"sql_other_handle", []string{"sql", "--src=@a", "--insert=@b.t2", "SELECT * FROM t"}},
+		{"sql_same_table", []string{"sql", "--src=@a", "--insert=@a.t", "SELECT * FROM t"}},
+		{"slq_new_table", []string{"@a.t", "--insert=@a.t2"}},
+		{"slq_other_handle", []string{"@a.t", "--insert=@b.t2"}},
+		{"slq_active_source", []string{".t", "--insert=@a.t2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			path := filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db"))
+			a := source.Source{
+				Handle:   "@a",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + path + "?_cache_size=10&_busy_timeout=10000",
+			}
+			b := a
+			b.Handle = "@b"
+
+			ctx, cancel := context.WithTimeout(th.Context, 60*time.Second)
+			defer cancel()
+			tr := testrun.New(ctx, t, nil).Add(a, b).Hush()
+			require.NoError(t, tr.Exec("src", "@a"))
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@a", `CREATE TABLE t AS
+WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM n WHERE id < 5000)
+SELECT id, printf('%0100d', id) AS s FROM n`))
+
+			start := time.Now()
+			require.NoError(t, tr.Reset().Exec(tc.args...))
+			require.Less(t, time.Since(start), 10*time.Second, "insert waited for the busy timeout")
+
+			want := wantRows
+			tbl := "t2"
+			if tc.name == "sql_same_table" {
+				want, tbl = 2*wantRows, "t"
+			}
+			require.NoError(t, tr.Reset().Exec("sql", "--src=@a", "--csv", "--no-header",
+				"SELECT count(*), count(DISTINCT id) FROM "+tbl))
+			require.Equal(t, fmt.Sprintf("%d,%d\n", want, wantRows), tr.Out.String())
+		})
+	}
+}
+
+// TestCmdInspect_SQLiteMemory verifies that "sq inspect" works in each
+// output format for an in-memory SQLite source, which has no file size.
+func TestCmdInspect_SQLiteMemory(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "mem.db")
+	src := source.Source{
+		Handle:   "@mem",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(path) + "?mode=memory",
+	}
+	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
+	for _, format := range []string{"--text", "--json", "--yaml", "--markdown", "--html"} {
+		for _, args := range [][]string{{"inspect", "@mem", format}, {"inspect", "@mem", "--overview", format}} {
+			require.NoError(t, tr.Reset().Exec(args...), args)
+			require.Contains(t, tr.Out.String(), "mem.db", args)
+			if format == "--json" {
+				require.NotContains(t, tr.Out.String(), `"size"`, args)
+			}
+		}
 	}
 }
 

@@ -17,7 +17,8 @@ url: /docs/cmd/version
 ## Update check
 
 In a terminal, `sq version` looks up the latest release at most once a day, and reports the
-result from that lookup until the next one. The lookup is a single request for the
+result from that lookup until the next one. A failed lookup counts towards the limit, and an
+upgrade allows one more. The lookup is a single request for the
 [`sq` formula in homebrew-core](https://github.com/Homebrew/homebrew-core/blob/main/Formula/s/sq.rb)
 on `raw.githubusercontent.com`. The request carries no identifiers, but GitHub sees your IP
 address. Homebrew users don't hear about a release before `brew upgrade` can install it.
@@ -26,41 +27,37 @@ address. Homebrew users don't hear about a release before `brew upgrade` can ins
 
 - its output is piped or redirected, as in `sq version | awk '{print $2}'`;
 - it runs in CI;
-- you use `--json` or `--yaml`, in which case `latest_version` comes from an earlier lookup, or
-  is empty;
+- you use `--json` or `--yaml`, in which case `latest_version` is `null`;
 - the update check is off.
 
-The update check is off in development builds, Nix and container installs, and builds from source
-that don't turn it on. Homebrew and the `sq` release builds, which the install script and the
-package repositories use, have it on. See [packaging `sq`](/docs/install/other#packaging).
+The update check is always off in development builds, Nix installs, Linux containers run by Docker
+or Podman, and builds from source that don't turn it on, such as Void Linux's package. It's on by
+default in Homebrew installs and the `sq` release builds, which include the project's apt and yum
+repositories. See [packaging `sq`](/docs/install/other#packaging).
 
-### Notices
+`sq --version` works the same way. Other commands check too, and show a [notice](#notices) when
+there's a new release.
 
-When you run other commands in a terminal, `sq` makes the same lookup at most once a day, in the
-background while the command runs. If there's a new release, `sq` tells you on stderr after the
-command succeeds:
-
-```text
-sq v0.58.2 is available (you have v0.57.0). To upgrade: brew upgrade sq
-Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: SQ_NO_UPDATE_CHECK=1
-```
-
-You see the notice at most once a day, or sooner when another release comes out. It never changes
-the exit code, and never shows after an error. When the lookup is still running as the command
-ends, `sq` waits up to 250ms for it.
-
-`sq` only checks while a person is watching. It doesn't check when stdout or stderr is piped or
-redirected, in CI, during shell completion, or for `help`, `version`, `man`, `skill`, `explore`,
-`config edit` and `config theme browse`.
-
-To look up the latest release now, use `--check`. It works even when the update check is off:
+To look up the latest release now, use `--check`. It works even when the update check is off.
+If the lookup fails, the command fails:
 
 ```shell
 $ sq version --check --json | jq -r .latest_version
 v0.58.2
 ```
 
-To turn off the update check, set the `SQ_NO_UPDATE_CHECK` envar to any value, or set the
+In a script, check that `sq` succeeded before you use the result. The exit status of a pipeline is
+usually that of its last command, here `jq`:
+
+```shell
+if info=$(sq version --check --json); then
+  echo "Latest: $(echo "$info" | jq -r .latest_version)"
+else
+  echo "Update check failed" >&2
+fi
+```
+
+To turn off the update check, set the `SQ_NO_UPDATE_CHECK` envar to any non-empty value, or set the
 [`update.check`](/docs/config#updatecheck) option:
 
 ```shell
@@ -79,6 +76,27 @@ Upgrade:               brew upgrade sq
 Update check:          on
 [...]
 ```
+
+If you upgrade before the formula does, `sq` reports the version you're running as the latest.
+
+### Notices
+
+When the update check is on and you run other commands in a terminal, `sq` makes the same lookup
+in the background while the command runs, within the same daily limit. If there's a new release,
+`sq` tells you on stderr after the command succeeds:
+
+```text
+sq v0.58.2 is available (you have v0.57.0). To upgrade: brew upgrade sq
+Check the CHANGELOG first: https://sq.io/changelog. To turn off these notices: SQ_NO_UPDATE_CHECK=1
+```
+
+You see the notice at most once a day, or sooner when another release comes out. It never changes
+the exit code, and never shows after an error. When the lookup is still running as the command
+ends, `sq` waits up to 250ms for it.
+
+`sq` only checks while a person is watching. It doesn't check when stdout or stderr is piped or
+redirected, in CI, during shell completion, or for `help`, `version`, `man`, `skill`, `explore`,
+`config edit` and `config theme browse`.
 
 ## JSON Schema revision
 

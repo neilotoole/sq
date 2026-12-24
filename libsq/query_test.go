@@ -182,6 +182,9 @@ func TestRunsFor(t *testing.T) {
 // isn't inherited: see runsFor.
 var inheritedDriverType = map[drivertype.Type]drivertype.Type{ //nolint:exhaustive // only types that inherit
 	drivertype.Rqlite: drivertype.SQLite,
+
+	// The scratch database, which is SQLite, executes what CQL can't.
+	drivertype.Cassandra: drivertype.SQLite,
 }
 
 // runsFor reports whether a test case whose onlyFor field is onlyFor runs on
@@ -394,6 +397,9 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 		t.Run(string(src.Type), func(t *testing.T) {
 			t.Helper()
+			if src.Type == drivertype.Cassandra {
+				skipCassandraCase(t, tc)
+			}
 
 			in := strings.Replace(tc.in, "@sakila", src.Handle, 1)
 			for _, handle := range testh.ExtractHandlesFromQuery(t, tc.in, false) {
@@ -454,7 +460,10 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 			require.NoError(t, gotErr)
 			t.Logf("SQL:\n\n%s\n\n", gotRes.SQL)
 
-			if want != "" {
+			// A query on Cassandra renders as CQL, or as the scratch database's SQL
+			// for the part that CQL can't do: see TestTableReadPlanner, and
+			// TestPlan in drivers/cassandra.
+			if want != "" && src.Type != drivertype.Cassandra {
 				require.Equal(t, want, gotRes.SQL)
 			}
 
@@ -464,6 +473,17 @@ func doExecQueryTestCase(t *testing.T, tc queryTestCase) {
 
 			checkQueryResult(t, th, qc, tc, src, in)
 		})
+	}
+}
+
+// skipCassandraCase skips a test case that can't run on Cassandra. Planning a
+// query there looks up its tables and columns, so the case fails if they don't
+// exist, though it only checks the SQL. And the dataset has no views.
+func skipCassandraCase(t *testing.T, tc queryTestCase) {
+	t.Helper()
+	tu.SkipIf(t, tc.skipExec, "Cassandra: the query's tables or columns may not exist")
+	for _, view := range sakila.AllViews() {
+		tu.SkipIf(t, strings.Contains(tc.in, "."+view), "Cassandra: no view %s", view)
 	}
 }
 
@@ -617,6 +637,12 @@ func assertSinkColMungedNames(names ...string) SinkTestFunc {
 			if match {
 				return
 			}
+		}
+		if sink.SrcType == drivertype.Cassandra {
+			// SELECT * returns the columns that aren't in the primary key in
+			// alphabetical order.
+			assert.ElementsMatch(tb, names, gotNames)
+			return
 		}
 		assert.Equal(tb, names, gotNames)
 	}

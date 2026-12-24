@@ -29,7 +29,7 @@ func TestUpdateNotice(t *testing.T) {
 	ctx := context.Background()
 
 	tr := testrun.New(ctx, t, nil)
-	fetch, calls := fakeFetch()
+	fetch, calls := fakeFetch("0.60.0")
 	tr.Run.UpdateChecker.Fetch = fetch
 	require.NoError(t, tr.Exec("ls"))
 	require.Equal(t, 1, calls())
@@ -85,7 +85,7 @@ func TestUpdateNotice_none(t *testing.T) {
 			name: "nix", args: []string{"ls"},
 			setup: func(t *testing.T) {
 				t.Helper()
-				t.Cleanup(cli.SetInstallChannelForTest(updatecheck.ChannelNix))
+				t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelNix, false))
 			},
 		},
 	}
@@ -101,7 +101,7 @@ func TestUpdateNotice_none(t *testing.T) {
 			// the other cases also verify that no request was made.
 			tr := testrun.New(ctx, t, nil)
 			if tc.fetches {
-				fetch, _ := fakeFetch()
+				fetch, _ := fakeFetch("0.60.0")
 				tr.Run.UpdateChecker.Fetch = fetch
 			}
 

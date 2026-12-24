@@ -41,7 +41,8 @@ func startUpdateSession(
 		return nil
 	}
 
-	if reason := updateCheckOffReason(buildinfo.Version, installChannel(), OptUpdateCheck.Get(o)); reason != "" {
+	ch, inContainer := versionChannel()
+	if reason := versionOffReason(buildinfo.Version, ch, inContainer, OptUpdateCheck.Get(o)); reason != "" {
 		lg.FromContext(ctx).Debug("Update check off", "reason", reason)
 		return nil
 	}
@@ -68,7 +69,8 @@ func printUpdateNotice(ctx context.Context, ru *run.Run) {
 	pr.Muted.Fprint(w, "sq ")
 	pr.UpdateAvailable.Fprint(w, latest)
 	pr.Muted.Fprintf(w, " is available (you have %s).", buildinfo.Version)
-	if hint := updatecheck.UpgradeHint(installChannel()); hint != "" {
+	ch, _ := versionChannel()
+	if hint := updatecheck.UpgradeHint(ch); hint != "" {
 		pr.Muted.Fprint(w, " To upgrade: "+hint)
 	}
 	fmt.Fprintln(w)

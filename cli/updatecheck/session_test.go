@@ -3,6 +3,7 @@ package updatecheck
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +103,43 @@ func TestSession_staleCache(t *testing.T) {
 	require.Equal(t, "v0.60.0", entry.NotifiedVersion)
 }
 
+func TestSession_failedFetchLimit(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	var calls atomic.Int32
+	c := sessionChecker(t, &now, func(ctx context.Context) (string, error) {
+		calls.Add(1)
+		return offlineFetch(ctx)
+	})
+
+	// A failed lookup counts, so a second command that day makes no request.
+	require.Empty(t, c.Start(ctx, "v0.50.0").Finish(ctx, time.Second))
+	require.Empty(t, c.Start(ctx, "v0.50.0").Finish(ctx, time.Second))
+	require.Equal(t, int32(1), calls.Load())
+
+	// An upgrade allows one more lookup that day.
+	require.Empty(t, c.Start(ctx, "v0.51.0").Finish(ctx, time.Second))
+	require.Empty(t, c.Start(ctx, "v0.51.0").Finish(ctx, time.Second))
+	require.Equal(t, int32(2), calls.Load())
+
+	now = now.Add(CheckInterval)
+	require.Empty(t, c.Start(ctx, "v0.51.0").Finish(ctx, time.Second))
+	require.Equal(t, int32(3), calls.Load())
+}
+
+func TestSession_noCacheDir(t *testing.T) {
+	t.Parallel()
+
+	// Without a cache, the limit can't be enforced, so there's no request.
+	ctx := context.Background()
+	fetch, calls := countingFetch("0.60.0")
+	c := &Checker{Fetch: fetch}
+	require.Empty(t, c.Start(ctx, "v0.50.0").Finish(ctx, time.Second))
+	require.Equal(t, 0, calls())
+}
+
 func TestSession_fetchKeepsNoticeState(t *testing.T) {
 	t.Parallel()
 
@@ -139,6 +177,12 @@ func TestSession_noNotice(t *testing.T) {
 		{name: "same", entry: &cacheEntry{LatestVersion: "v0.50.0", CheckedAt: now}, version: "v0.50.0"},
 		{name: "older", entry: &cacheEntry{LatestVersion: "v0.49.0", CheckedAt: now}, version: "v0.50.0"},
 		{name: "prerelease", entry: &cacheEntry{LatestVersion: "v0.60.0-rc1", CheckedAt: now}, version: "v0.50.0"},
+		{name: "dev_build", entry: &cacheEntry{LatestVersion: "v0.50.0", CheckedAt: now}, version: "v0.50.0-7-gabc1234"},
+		{
+			name:    "before_upgrade",
+			entry:   &cacheEntry{LatestVersion: "v0.49.0", CheckedAt: now, CheckedBy: "v0.49.0"},
+			version: "v0.50.0",
+		},
 		{
 			name:    "too_old",
 			entry:   &cacheEntry{LatestVersion: "v0.60.0", CheckedAt: now.Add(-maxCacheAge)},

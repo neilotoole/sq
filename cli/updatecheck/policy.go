@@ -32,12 +32,14 @@ func IsDevVersion(version string) bool {
 
 // BuildAllows reports whether this build of sq checks for updates
 // automatically. Arg setting is buildinfo.UpdateCheck, version is the build
-// version, and ch is the install channel. If not allowed, reason says why.
+// version, ch is the install channel, and inContainer is the result of
+// InContainer. If not allowed, reason says why.
 //
 // Packagers decide by setting buildinfo.UpdateCheck. A build that doesn't set
 // it checks only when installed by Homebrew, which builds sq from source
-// without the sq release ldflags. Nix and container installs never check.
-func BuildAllows(setting, version string, ch Channel) (allowed bool, reason string) {
+// without the sq release ldflags. Nix installs never check, and
+// neither does sq in a container.
+func BuildAllows(setting, version string, ch Channel, inContainer bool) (allowed bool, reason string) {
 	switch {
 	case IsDevVersion(version):
 		return false, "development build"
@@ -45,7 +47,7 @@ func BuildAllows(setting, version string, ch Channel) (allowed bool, reason stri
 		return false, "turned off in this build"
 	case ch == ChannelNix:
 		return false, "Nix install"
-	case ch == ChannelContainer:
+	case inContainer:
 		return false, "container"
 	case setting == buildinfo.UpdateCheckEnabled:
 		return true, ""

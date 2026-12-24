@@ -35,29 +35,26 @@ type Session struct {
 }
 
 // Start returns a Session for a command run by sq version, the running
-// version. If the cached result is older than CheckInterval, Start looks up
-// the latest release in the background. The caller decides beforehand
-// whether a check is allowed, because Start may make a request.
+// version. If Latest would make a request with ModeCacheOrFetch, Start makes
+// it in the background, under the same limit: at most one request per
+// CheckInterval, failed or not. The caller decides beforehand whether a check
+// is allowed, because Start may make a request.
 func (c *Checker) Start(ctx context.Context, version string) *Session {
 	if c == nil {
 		return nil
 	}
 
 	s := &Session{checker: c, version: version}
-	if _, fresh := c.readCache(CheckInterval); fresh {
+	if entry, _ := readCache(c.CacheDir); !c.requestDue(entry, version) {
 		return s
-	}
-
-	fetch := c.Fetch
-	if fetch == nil {
-		fetch = fetchBrewVersion
 	}
 
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.done = make(chan struct{})
 	go func() {
 		defer close(s.done)
-		c.fetchWithWait(ctx, backgroundTimeout, fetch)
+		// ModeCacheOrFetch logs a failed lookup, and never returns an error.
+		_, _ = c.Latest(ctx, ModeCacheOrFetch, version, backgroundTimeout)
 	}()
 	return s
 }
@@ -94,35 +91,25 @@ func (s *Session) Finish(ctx context.Context, grace time.Duration) string {
 	return s.checker.takeNotice(ctx, s.version)
 }
 
-// takeNotice returns the cached latest release if it's newer than version
-// and sq hasn't shown a notice for it within noticeInterval, and records
-// the notice in the cache. Otherwise it returns the empty string.
+// takeNotice returns the latest known release if it's newer than version and
+// sq hasn't shown a notice for it within noticeInterval, and records the
+// notice in the cache. Otherwise it returns the empty string.
 func (c *Checker) takeNotice(ctx context.Context, version string) string {
 	entry, ok := readCache(c.CacheDir)
-	if !ok {
+	if !ok || IsDevVersion(version) {
 		return ""
 	}
 
-	now := c.now()
-	latest := entry.LatestVersion
+	latest := c.known(entry, version)
 	switch {
 	case latest == "",
-		!isRecent(now, entry.CheckedAt, maxCacheAge),
 		semver.Compare(latest, version) <= 0,
 		semver.Prerelease(latest) != "",
-		entry.NotifiedVersion == latest && isRecent(now, entry.NotifiedAt, noticeInterval):
+		entry.NotifiedVersion == latest && c.isRecent(entry.NotifiedAt, noticeInterval):
 		return ""
 	}
 
-	entry.NotifiedAt, entry.NotifiedVersion = now.UTC(), latest
+	entry.NotifiedAt, entry.NotifiedVersion = c.now().UTC(), latest
 	lg.WarnIfError(lg.FromContext(ctx), "Write update check cache", writeCache(c.CacheDir, entry))
 	return latest
-}
-
-// isRecent reports whether t is no later than now, and less than maxAge
-// before it. A time in the future, such as one written before the clock was
-// set back, isn't recent, so that it can't stay recent indefinitely.
-func isRecent(now, t time.Time, maxAge time.Duration) bool {
-	age := now.Sub(t)
-	return age >= 0 && age < maxAge
 }

@@ -111,9 +111,14 @@ doesn't need a patch to stop `sq` from contacting the network. To turn on the
 -X github.com/neilotoole/sq/cli/buildinfo.UpdateCheck=enabled
 ```
 
+The build must also set `buildinfo.Version` to the release version, such as `v0.58.2`. Otherwise
+it's a development build, which doesn't check.
+
 Homebrew builds check unless the ldflag sets `UpdateCheck=disabled`, because `sq` detects them at
-runtime. Nix and container installs never check automatically. Whatever the build, the user can
-run `sq version --check`.
+runtime. Nix installs never check automatically, and neither does `sq` in a Linux container run by
+Docker or Podman. With other container runtimes, such as those under Kubernetes, `sq` may only
+recognize its own Docker image, and it doesn't recognize Windows containers. To be sure, set
+`SQ_NO_UPDATE_CHECK=1` there. Whatever the build, the user can run `sq version --check`.
 
 ## Install script
 

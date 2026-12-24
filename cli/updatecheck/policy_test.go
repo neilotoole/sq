@@ -49,12 +49,13 @@ func TestBuildAllows(t *testing.T) {
 	)
 
 	testCases := []struct {
-		name       string
-		setting    string
-		version    string
-		ch         updatecheck.Channel
-		wantOK     bool
-		wantReason string
+		name        string
+		setting     string
+		version     string
+		ch          updatecheck.Channel
+		inContainer bool
+		wantOK      bool
+		wantReason  string
 	}{
 		{name: "enabled", setting: enabled, version: release, ch: updatecheck.ChannelUnknown, wantOK: true},
 		{name: "enabled_apt", setting: enabled, version: release, ch: updatecheck.ChannelApt, wantOK: true},
@@ -85,7 +86,15 @@ func TestBuildAllows(t *testing.T) {
 			wantReason: "Nix install",
 		},
 		{
-			name: "container_enabled", setting: enabled, version: release, ch: updatecheck.ChannelContainer,
+			name: "image_enabled", setting: enabled, version: release, ch: updatecheck.ChannelImage, inContainer: true,
+			wantReason: "container",
+		},
+		{
+			name: "container_apt_enabled", setting: enabled, version: release, ch: updatecheck.ChannelApt, inContainer: true,
+			wantReason: "container",
+		},
+		{
+			name: "container_homebrew_unset", setting: "", version: release, ch: updatecheck.ChannelHomebrew, inContainer: true,
 			wantReason: "container",
 		},
 		{
@@ -97,7 +106,7 @@ func TestBuildAllows(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			ok, reason := updatecheck.BuildAllows(tc.setting, tc.version, tc.ch)
+			ok, reason := updatecheck.BuildAllows(tc.setting, tc.version, tc.ch, tc.inContainer)
 			require.Equal(t, tc.wantOK, ok)
 			require.Equal(t, tc.wantReason, reason)
 		})

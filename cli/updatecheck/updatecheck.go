@@ -37,7 +37,7 @@ const (
 	VersionTimeout = 500 * time.Millisecond
 
 	// ExplicitTimeout bounds the lookup made by "sq version --check".
-	ExplicitTimeout = 3 * time.Second
+	ExplicitTimeout = 5 * time.Second
 )
 
 // Mode controls whether a lookup may use the network.
@@ -49,19 +49,33 @@ const (
 	ModeCacheOnly Mode = iota
 
 	// ModeCacheOrFetch returns a cached result younger than CheckInterval
-	// without a request. Otherwise it fetches.
+	// without a request. Otherwise it fetches, unless it already tried to
+	// within CheckInterval.
 	ModeCacheOrFetch
 
-	// ModeFetch always fetches.
+	// ModeFetch always fetches, and returns an error if that fails.
 	ModeFetch
 )
 
-// cacheEntry holds a cached latest-version lookup, and when sq last showed
-// a notice about a new release.
+// cacheEntry holds the latest successful lookup, the latest automatic
+// attempt, successful or not, and the latest notice about a new release.
 type cacheEntry struct {
+	// CheckedAt is when LatestVersion was fetched.
 	CheckedAt     time.Time `json:"checked_at"`
 	LatestVersion string    `json:"latest_version"`
 
+	// CheckedBy is the newest version of sq to have made a successful lookup.
+	// If it's newer than LatestVersion, the Homebrew formula lags it. It's
+	// empty if the entry was written by a version of sq without this field.
+	CheckedBy string `json:"checked_by,omitempty"`
+
+	// AttemptedAt is when an automatic lookup last started, and AttemptedBy is
+	// the version of sq that started it.
+	AttemptedAt time.Time `json:"attempted_at,omitzero"`
+	AttemptedBy string    `json:"attempted_by,omitempty"`
+
+	// NotifiedAt is when sq last showed a notice about a new release, and
+	// NotifiedVersion is that release.
 	NotifiedAt      time.Time `json:"notified_at,omitzero"`
 	NotifiedVersion string    `json:"notified_version,omitempty"`
 }
@@ -77,40 +91,108 @@ type Checker struct {
 	Now func() time.Time
 
 	// CacheDir is the dir that holds the cache file. If empty, nothing is
-	// cached.
+	// cached, and only ModeFetch makes a request.
 	CacheDir string
 }
 
 // Latest returns the latest known sq release, as "vX.Y.Z", or the empty
 // string if it isn't known. Arg mode determines whether Latest may make a
-// request; a request waits up to timeout. When a request fails or times out,
-// Latest falls back to a cached result younger than maxCacheAge. A
-// successful request is cached.
-func (c *Checker) Latest(ctx context.Context, mode Mode, timeout time.Duration) string {
+// request; a request waits up to timeout. A successful request is cached.
+//
+// Arg current is the running version. If it's a release that's newer than the
+// version a lookup found, because the Homebrew formula lags the release,
+// Latest returns current. It ignores a version that was cached before an
+// upgrade to current.
+//
+// ModeCacheOrFetch makes at most one request per CheckInterval, except that
+// an upgrade allows one more. A failed request counts. The attempt is recorded
+// before the request: if it can't be recorded, there's no request, because the
+// limit couldn't be enforced. When a request fails or times out, Latest falls
+// back to a cached result younger than maxCacheAge.
+//
+// The returned error is always nil, except for ModeFetch.
+func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout time.Duration) (string, error) {
 	if c == nil {
-		return ""
+		if mode == ModeFetch {
+			return "", errz.New("update check isn't available")
+		}
+		return "", nil
 	}
 
 	log := lg.FromContext(ctx)
+	entry, _ := readCache(c.CacheDir)
+
 	switch mode {
 	case ModeCacheOnly:
-		latest, _ := c.readCache(maxCacheAge)
-		return latest
+		return c.known(entry, current), nil
 	case ModeCacheOrFetch:
-		if latest, ok := c.readCache(CheckInterval); ok {
-			log.Debug("Update check: using cached latest version", lga.Val, latest)
-			return latest
+		if !c.requestDue(entry, current) {
+			latest := c.known(entry, current)
+			log.Debug("Update check: no request needed", lga.Val, latest)
+			return latest, nil
+		}
+
+		entry.AttemptedAt, entry.AttemptedBy = c.now().UTC(), current
+		if err := writeCache(c.CacheDir, entry); err != nil {
+			lg.WarnIfError(log, "Update check skipped: write update check cache", err)
+			return c.known(entry, current), nil
 		}
 	case ModeFetch:
 	default:
-		return ""
+		return "", nil
 	}
 
-	fetch := c.Fetch
-	if fetch == nil {
-		fetch = fetchBrewVersion
+	latest, err := c.fetchWithWait(ctx, timeout)
+	// Another sq process may have updated the cache during the fetch.
+	entry, _ = readCache(c.CacheDir)
+	if err != nil {
+		if mode == ModeFetch {
+			return "", errz.Wrap(err, "check for latest sq version")
+		}
+		lg.WarnIfError(log, "Update check", err)
+		return c.known(entry, current), nil
 	}
-	return c.fetchWithWait(ctx, timeout, fetch)
+
+	entry.LatestVersion, entry.CheckedAt = latest, c.now().UTC()
+	if semver.Compare(entry.CheckedBy, current) < 0 {
+		entry.CheckedBy = current
+	}
+	if c.CacheDir != "" {
+		lg.WarnIfError(log, "Write update check cache", writeCache(c.CacheDir, entry))
+	}
+
+	if !IsDevVersion(current) && semver.Compare(latest, current) < 0 {
+		return current, nil
+	}
+	return latest, nil
+}
+
+// requestDue returns true if ModeCacheOrFetch would make a request for
+// current, the running version: entry has no lookup within CheckInterval that
+// still applies to current, and no attempt within CheckInterval by current or
+// a newer version.
+func (c *Checker) requestDue(entry cacheEntry, current string) bool {
+	upToDate := c.isRecent(entry.CheckedAt, CheckInterval) &&
+		(semver.Compare(entry.LatestVersion, current) >= 0 || semver.Compare(entry.CheckedBy, current) >= 0)
+	attempted := c.isRecent(entry.AttemptedAt, CheckInterval) && semver.Compare(entry.AttemptedBy, current) >= 0
+	return !upToDate && !attempted
+}
+
+// known returns the latest release according to entry, or the empty string if
+// entry doesn't say, or is older than maxCacheAge.
+func (c *Checker) known(entry cacheEntry, current string) string {
+	switch {
+	case entry.LatestVersion == "", !c.isRecent(entry.CheckedAt, maxCacheAge):
+		return ""
+	case IsDevVersion(current), semver.Compare(entry.LatestVersion, current) >= 0:
+		return entry.LatestVersion
+	case semver.Compare(entry.CheckedBy, current) >= 0:
+		// The Homebrew formula lags current.
+		return current
+	default:
+		// The lookup predates the upgrade to current.
+		return ""
+	}
 }
 
 func (c *Checker) now() time.Time {
@@ -120,24 +202,22 @@ func (c *Checker) now() time.Time {
 	return time.Now()
 }
 
-// readCache returns the cached latest version if the cache entry is younger
-// than maxAge. An entry with a CheckedAt in the future (e.g. written before
-// the clock was set back) is treated as stale, so that it can't stay fresh
-// indefinitely.
-func (c *Checker) readCache(maxAge time.Duration) (string, bool) {
-	entry, ok := readCache(c.CacheDir)
-	if !ok || entry.LatestVersion == "" {
-		return "", false
-	}
-	if !isRecent(c.now(), entry.CheckedAt, maxAge) {
-		return "", false
-	}
-	return entry.LatestVersion, true
+// isRecent returns true if t is less than maxAge ago. A time in the future
+// (e.g. written before the clock was set back) isn't recent, so that it can't
+// stay recent indefinitely.
+func (c *Checker) isRecent(t time.Time, maxAge time.Duration) bool {
+	age := c.now().Sub(t)
+	return age >= 0 && age < maxAge
 }
 
-func (c *Checker) fetchWithWait(
-	ctx context.Context, timeout time.Duration, fetch func(context.Context) (string, error),
-) string {
+// fetchWithWait returns the fetched version, waiting up to timeout, even if
+// the fetch ignores its context.
+func (c *Checker) fetchWithWait(ctx context.Context, timeout time.Duration) (string, error) {
+	fetch := c.Fetch
+	if fetch == nil {
+		fetch = fetchBrewVersion
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -152,39 +232,19 @@ func (c *Checker) fetchWithWait(
 		resultCh <- fetchResult{raw: raw, err: err}
 	}()
 
-	log := lg.FromContext(ctx)
-
 	select {
 	case <-ctx.Done():
-		latest, ok := c.readCache(maxCacheAge)
-		log.Debug("Update check did not complete in time",
-			lga.Timeout, timeout, "cache_hit", ok, lga.Val, latest)
-		return latest
+		return "", errz.Err(ctx.Err())
 	case result := <-resultCh:
-		latest, err := result.raw, result.err
-		if err == nil {
-			latest, err = normalizeVersion(latest)
+		if result.err != nil {
+			return "", result.err
 		}
-		if err != nil {
-			lg.WarnIfError(log, "Get brew version", err)
-			cached, _ := c.readCache(maxCacheAge)
-			return cached
-		}
-		if latest != "" && c.CacheDir != "" {
-			// Keep the notice fields, so that a lookup doesn't repeat a notice.
-			entry, _ := readCache(c.CacheDir)
-			entry.LatestVersion, entry.CheckedAt = latest, c.now().UTC()
-			lg.WarnIfError(log, "Write update check cache", writeCache(c.CacheDir, entry))
-		}
-		return latest
+		return normalizeVersion(result.raw)
 	}
 }
 
 // normalizeVersion returns a semver-valid version with a "v" prefix.
 func normalizeVersion(raw string) (string, error) {
-	if raw == "" {
-		return "", nil
-	}
 	if !strings.HasPrefix(raw, "v") {
 		raw = "v" + raw
 	}
@@ -216,6 +276,10 @@ func readCache(cacheDir string) (cacheEntry, bool) {
 }
 
 func writeCache(cacheDir string, c cacheEntry) error {
+	if cacheDir == "" {
+		return errz.New("no cache dir")
+	}
+
 	if err := os.MkdirAll(cacheDir, 0o755); err != nil {
 		return errz.Err(err)
 	}

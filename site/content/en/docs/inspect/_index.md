@@ -435,7 +435,7 @@ The `--verbose` text output also gains an `FK` column listing the
 referenced table and columns for each FK column.
 
 {{< alert icon="👉" >}}
-ClickHouse has no foreign-key concept and so reports no FK metadata.
+ClickHouse and Cassandra have no foreign keys, and so report no FK metadata.
 {{< /alert >}}
 
 ## Unique constraints and indexes
@@ -507,9 +507,11 @@ Each key position has either `column`, for a plain column, or `expr`, for an exp
 database reports it. A table with neither a sort order nor partitioning has no `layout`. The field
 appears in the JSON and YAML output only.
 
-Only ClickHouse reports `layout` so far. A MergeTree table's sorting key (its `ORDER BY`) gives
-`sort_order`, and its partition key gives `partitioning`, with the method `value`: ClickHouse
-creates one partition per distinct value of the key.
+Only ClickHouse and Cassandra report `layout` so far. A MergeTree table's sorting key (its
+`ORDER BY`) gives `sort_order`, and its partition key gives `partitioning`, with the method `value`:
+ClickHouse creates one partition per distinct value of the key. A Cassandra table's partition key
+gives `partitioning`, also with the method `value`. Its clustering columns give `sort_order`, the
+order of the rows within each partition.
 
 If `sq` can't read the directions of a table's sorting key, which is rare, it leaves `sort_order`
 out rather than guess. So a table without `sort_order` can still have a sorting key.

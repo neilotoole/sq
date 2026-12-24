@@ -136,10 +136,10 @@ The nightly DB runs skip Monday, because the weekly run is a superset of them.
 
 ```mermaid
 flowchart LR
-  tag["push tag v*"] --> lint & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & rv[release-verify]
+  tag["push tag v*"] --> lint & rs[release-scripts] & tnix[test-nix full] & twin["test-windows-full ×3"] & bdar[binaries-darwin] & bamd[binaries-linux-amd64] & barm[binaries-linux-arm64] & bwin[binaries-windows] & rv[release-verify]
   lint & rv --> dbr["db-release<br/>every engine × every version"] & dbd["db-release-databricks"]
-  lint & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
-  lint & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
+  lint & rs & tnix & twin & bdar & bamd & barm & bwin & dbr & dbd --> publish
+  lint & rs & tnix & twin & bamd & barm & dbr & dbd --> docker[docker-publish] & dfull[docker-publish-full]
   publish --> ti[test-install]
   publish --> prov[release-provenance]
   publish --> verify-schema-asset
@@ -206,12 +206,13 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   [DB integration](#db-integration). Output goes through `tparse`. macOS is the slower platform,
   so it runs as two jobs, `test-nix (macos-15, 1, 2)` and `(macos-15, 2, 2)`, each testing a share
   of the packages (see [Sharded test jobs](#sharded-test-jobs)). The first macOS shard also checks
-  the [minimum macOS version](#minimum-macos-version) pin. The Linux job also runs the shell
-  completion and man page scripts that `publish` runs from `.goreleaser.yml`.
+  the [minimum macOS version](#minimum-macos-version) pin.
   - `SQ_TEST_NETWORK` is set on the nightly leg only. HTTP fixtures are otherwise served from a
     local test server (`testh/fixtsrv`); the one test that uses a real remote host,
     `TestDownloader_liveNetwork`, skips via `tu.SkipNoNetwork` unless it's set. It's narrower
     than `FULL_RUN` so that a flaky external fetch can't block a release.
+- `release-scripts`: runs the shell completion and man page scripts that `publish` runs from
+  `.goreleaser.yml`, so a broken script fails a PR and not a release.
 - `test-race`: the suite under `go test -race`, on `ubuntu-24.04`, on master merges, the
   nightly, tags and dispatch, with the same `FULL_RUN` rule. A racy test usually passes, so
   without this job races went unreported until someone ran `-race` by hand. It skips PRs because
@@ -238,8 +239,8 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   breakage cheaply, and runs the focused `./test/smoke/...` suite.
 - `test-windows-full`: the full Windows suite on schedule, tags and dispatch, and on a PR that
   touches `drivers/`, `libsq/files/`, `libsq/core/ioz/lockfile/`, the shell completion code
-  (`cli/complete*`), `main.yml` or `scripts/go-test-shard.sh`, Markdown aside (except under
-  `testdata/`). File handling is where Windows-only bugs have slipped past the smoke suite
+  (`cli/complete*`), `main.yml`, `.github/actions/` or `scripts/go-test-shard.sh`, Markdown aside
+  (except under `testdata/`). File handling is where Windows-only bugs have slipped past the smoke suite
   ([#1434](https://github.com/neilotoole/sq/issues/1434)), which doesn't run the file-locking tests,
   and path completion depends on the path separator
   ([#372](https://github.com/neilotoole/sq/issues/372)). It runs without `-short`, which on Windows
@@ -247,15 +248,18 @@ skips tests marked with `tu.SkipShort` and every test against an external engine
   runs on every event, because a skipped job in `publish`'s needs chain would skip `publish` too.
   It runs as three jobs, `test-windows-full (1)` to `(3)`; see
   [Sharded test jobs](#sharded-test-jobs).
-- `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`, `test-nix`,
-  `test-windows-smoke` and `test-windows-full`, and fails if any of them failed or was cancelled. A
-  skipped job counts as passing. If the run is cancelled, `ci-ok` comes out cancelled, or reports
+- `ci-ok`: PRs only, the required status check. It needs `changes`, `lint`,
+  `release-scripts`, `test-nix`, `test-windows-smoke` and `test-windows-full`, and fails if any of
+  them failed or was cancelled. A skipped job counts as passing. If the run is cancelled, `ci-ok` comes out cancelled, or reports
   nothing if the run was still queued. Either way the required check isn't met, and a commit whose
   run a newer push cancelled isn't left with a failed `ci-ok`.
 - `lint` runs `make lint-shell` to check the same scripts as local `make lint`. It runs actionlint
   over the workflows with the same pinned ShellCheck binary for inline scripts. The job also runs
   the hermetic shell script tests, the Go import-grouping check (`scripts/fmt-go-imports.sh`,
-  changed files only on a PR), and golangci-lint.
+  changed files only on a PR), and golangci-lint on the main module and on `tools/jsonschemer`. Both
+  golangci-lint runs use the prebuilt binary that `golangci-lint-action` installs, and the action
+  caches their results between runs. Vacuum is a prebuilt binary too. Compiling either tool from
+  source adds minutes to the job.
   On a `v*` tag it first generates the [release notes](#release-notes), so a bad CHANGELOG
   section fails within seconds.
 - `binaries-*`: four per-platform GoReleaser builds on `v*` tags (see
@@ -268,6 +272,28 @@ Pinned tool versions live in the `env:` block at the top of `main.yml`. It sets 
 also define `BUILD_TAGS`. Keep the SQLite tags in all five workflows, the `Makefile`, and the four
 per-platform GoReleaser configs in sync. The source installation instructions use `make install`,
 which takes its tags from the `Makefile`.
+
+### Go cache
+
+Jobs set up Go with the [`setup-go`](../.github/actions/setup-go/action.yml) composite action, which
+restores one shared cache of modules and build output. There is one entry per OS and set of
+dependencies, and only one job per OS saves it, always on master:
+
+| OS      | Saved by                                            |
+| ------- | --------------------------------------------------- |
+| Linux   | `test-nix`, on every merge                          |
+| macOS   | first `test-nix` shard, on every merge              |
+| Windows | first `test-windows-full` shard, on the nightly run |
+
+A PR only reads the cache. If it changes `go.mod`, it starts from the newest entry on master and
+fetches and builds the difference on each run. An entry isn't updated after it's saved, so a new one
+is saved only when the dependencies change. After a dependency change, Windows jobs use the old
+entry until the nightly run. To save one sooner, dispatch Main Pipeline on master.
+
+`actions/setup-go`'s own cache is turned off. The first job to finish would save it, often without
+the test builds, and each PR that changes `go.mod` would save its own copy for every OS. The repo's
+caches share a 10 GB limit, past which GitHub evicts entries. `db-databricks.yml` still uses the built-in
+cache.
 
 ### Sharded test jobs
 
@@ -872,6 +898,9 @@ is disabled. Both publish workflows call `site-publish-netlify.yml`. See
 - Update the ShellCheck version and archive digests together in
   [`.devcontainer/shellcheck.sh`](../.devcontainer/shellcheck.sh) and update the version in the
   [development guide](./DEVELOPER.md#development-tools).
+- [`tools/vacuum/vacuum.sh`](../tools/vacuum/vacuum.sh) downloads the Vacuum version in
+  `tools/vacuum/go.mod`. When Dependabot bumps it, update the archive digests in the script, or
+  `lint` fails with a checksum mismatch.
 - Every action is pinned to a full commit SHA with a version comment, such as
   `actions/checkout@<sha> # v7.0.1`, including GitHub-owned ones. A tag can be moved to other
   code; a commit SHA can't. Dependabot moves the SHA and the comment together. Pin a new action the

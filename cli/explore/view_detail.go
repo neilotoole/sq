@@ -1,6 +1,7 @@
 package explore
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/libsq/core/colorz"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
@@ -126,12 +128,18 @@ func (d *details) tableFacts(t *metadata.Table) {
 func (d *details) columns(columns []*metadata.Column) {
 	pr := d.pr
 	d.section(fmt.Sprintf("COLUMNS (%d)", len(columns)))
-	var names, types int
-	for _, c := range columns {
+	types := make([]string, len(columns))
+	var names, typeWidth int
+	for i, c := range columns {
 		names = max(names, ansi.StringWidth(stringz.Printable(c.Name)))
-		types = max(types, ansi.StringWidth(columnType(c)))
+		if typ := cmp.Or(c.ColumnType, c.BaseType); typ != "" {
+			types[i] = pr.String.Sprint(stringz.Printable(typ))
+		} else if c.Kind != kind.Unknown {
+			types[i] = pr.String.Sprint(c.Kind.String()) + pr.Muted.Sprint(" (inferred)")
+		}
+		typeWidth = max(typeWidth, ansi.StringWidth(types[i]))
 	}
-	for _, c := range columns {
+	for i, c := range columns {
 		var tags []string
 		if c.PrimaryKey {
 			tags = append(tags, pr.Tag.Sprint("PK"))
@@ -141,10 +149,10 @@ func (d *details) columns(columns []*metadata.Column) {
 		}
 		// Give the type only as much padding as will fit beside its tags.
 		flags := strings.Join(tags, "  ")
-		typ := pr.String.Sprint(columnType(c))
+		typ := types[i]
 		if flags != "" {
 			space := max(0, d.width-names-4-ansi.StringWidth(flags))
-			typ = pad(typ, min(types, space)) + "  " + flags
+			typ = pad(typ, min(typeWidth, space)) + "  " + flags
 		}
 		d.lines = append(d.lines, pad(pr.Name.Sprint(stringz.Printable(c.Name)), names)+"  "+typ)
 	}
@@ -160,6 +168,14 @@ func (d *details) table(t *metadata.Table, node *schemaNode) {
 	}
 	if len(t.Columns) > 0 && (all || node.kind == nodeGroupColumns) {
 		d.columns(t.Columns)
+	}
+	if all && strings.TrimSpace(t.ViewDefinition) != "" {
+		d.section("VIEW DEFINITION")
+		// Preserve SQL line breaks and indentation before escaping terminal controls.
+		for line := range strings.SplitSeq(strings.Trim(t.ViewDefinition, "\r\n"), "\n") {
+			line = strings.ReplaceAll(strings.TrimSuffix(line, "\r"), "\t", "    ")
+			d.lines = append(d.lines, strings.Split(ansi.Wrap(stringz.Printable(line), d.width, ""), "\n")...)
+		}
 	}
 	if len(t.Indexes) > 0 && (all || node.kind == nodeGroupIndexes || node.kind == nodeIndex) {
 		d.section("INDEXES")
@@ -205,13 +221,6 @@ func (d *details) table(t *metadata.Table, node *schemaNode) {
 
 func pad(s string, width int) string {
 	return s + strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
-}
-
-func columnType(c *metadata.Column) string {
-	if c.ColumnType != "" {
-		return stringz.Printable(c.ColumnType)
-	}
-	return stringz.Printable(c.BaseType)
 }
 
 func (m *Model) scrollDetail(msg tea.KeyPressMsg) tea.Cmd {

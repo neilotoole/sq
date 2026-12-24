@@ -15,12 +15,13 @@ func SetVersionIsTerminalForTest(isTerminal func(io.Writer) bool) (restore func(
 	return func() { versionIsTerminal = old }
 }
 
-// SetInstallChannelForTest replaces the install channel that sq detects,
-// for tests in package cli_test. Call restore to undo it.
-func SetInstallChannelForTest(ch updatecheck.Channel) (restore func()) {
-	old := installChannel
-	installChannel = func() updatecheck.Channel { return ch }
-	return func() { installChannel = old }
+// SetVersionChannelForTest replaces the install channel that "sq version"
+// detects, and whether it's running in a container, for tests in package
+// cli_test. Call restore to undo it.
+func SetVersionChannelForTest(ch updatecheck.Channel, inContainer bool) (restore func()) {
+	old := versionChannel
+	versionChannel = func() (updatecheck.Channel, bool) { return ch, inContainer }
+	return func() { versionChannel = old }
 }
 
 // SetNoticeIsTerminalForTest replaces the terminal check that decides

@@ -83,6 +83,10 @@
           "description": "Continue with stale download if refresh fails",
           "type": "boolean"
         },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": "boolean"
+        },
         "driver.csv.delim": {
           "description": "Delimiter for ingest CSV data",
           "type": "string"

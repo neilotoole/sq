@@ -42,5 +42,11 @@
     "env": "SQ_TEST_SRC__SAKILA_RQ",
     "dsn": "rqlite://sakila:p_ssW0rd@localhost:4001?disableClusterDiscovery=true",
     "tags": ["10"]
+  },
+  "cassandra": {
+    "port": 9042,
+    "env": "SQ_TEST_SRC__SAKILA_CASS",
+    "dsn": "cassandra://sakila:p_ssW0rd@localhost:9042/sakila",
+    "tags": ["5", "4"]
   }
 }
