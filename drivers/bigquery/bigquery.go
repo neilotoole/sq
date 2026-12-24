@@ -243,8 +243,10 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 	if err != nil {
 		return nil, err
 	}
-	// DBSemver always fails, so this pings the connection.
-	if _, err = driver.OpeningPing(ctx, src, db, d.DBSemver); err != nil {
+	// To connect, connector.open reads the dataset, which is all that a ping
+	// would do. So, once there's a connection, this func has nothing to check.
+	connected := func(context.Context, sqlz.DB) (string, error) { return "", nil }
+	if _, err = driver.OpeningPing(ctx, src, db, connected); err != nil {
 		return nil, err
 	}
 	return &grip{log: d.log, db: db, src: src, drvr: d}, nil

@@ -310,6 +310,29 @@ func TestOpen(t *testing.T) {
 	require.Error(t, db.PingContext(t.Context()))
 }
 
+// TestOpen_OneRequest checks that opening a source reads the dataset's metadata
+// once, and that a later ping reads it again.
+func TestOpen_OneRequest(t *testing.T) {
+	f := newFakeBQ(t)
+	grip, err := newTestDriver(f).Open(t.Context(), testSource(), driver.ModeReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, grip.Close()) })
+	require.Len(t, f.requests(), 1)
+	require.Len(t, f.requests(routeDatasetGet), 1)
+
+	db, err := grip.DB(t.Context())
+	require.NoError(t, err)
+	for want := 2; want <= 3; want++ {
+		require.NoError(t, db.PingContext(t.Context()))
+		require.Len(t, f.requests(routeDatasetGet), want)
+	}
+
+	f.handle(routeDatasetGet, func(*fakeReq) fakeResp {
+		return respErr(http.StatusForbidden, "accessDenied", "Access Denied")
+	})
+	require.ErrorContains(t, db.PingContext(t.Context()), "Access Denied")
+}
+
 // TestOpen_MissingDatasetIsNotAnError checks that a source with a missing
 // dataset opens, since sq opens it before it checks that the schema exists.
 func TestOpen_MissingDatasetIsNotAnError(t *testing.T) {
