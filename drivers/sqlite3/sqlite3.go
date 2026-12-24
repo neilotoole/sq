@@ -1084,6 +1084,57 @@ func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
 }
 
+var _ driver.InsertConnPreparer = (*driveri)(nil)
+
+// PrepareInsertConn implements driver.InsertConnPreparer. If the query reads
+// the file that conn inserts into, it stops SQLite from writing changed pages
+// to the file before the commit.
+//
+// SQLite does that when its page cache is full. Outside WAL mode, it needs an
+// exclusive lock, which it can't get while the query is being read. Each
+// attempt waits for the whole busy timeout, and then SQLite keeps the pages in
+// memory anyway (gh2212).
+//
+// Writing pages early limits how much memory a large insert uses, so other
+// inserts still do it. The check is only for the same file, not for whether the
+// query locks it: a query that reads no table gets the setting too, and its
+// insert uses more memory than it needs to. A query that reads the file only
+// through ATTACH isn't detected. The setting lasts as long as conn's underlying
+// connection.
+func (d *driveri) PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error {
+	if !isSameFile(destSrc, querySrc) {
+		return nil
+	}
+
+	var journalMode string
+	if err := conn.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil {
+		return errw(err)
+	}
+	if journalMode == "wal" {
+		return nil
+	}
+
+	// SQLite ignores this inside a transaction.
+	_, err := conn.ExecContext(ctx, "PRAGMA cache_spill = OFF")
+	return errw(err)
+}
+
+// isSameFile returns true if a and b are SQLite sources for the same file.
+func isSameFile(a, b *source.Source) bool {
+	if a.Type != drivertype.SQLite || b.Type != drivertype.SQLite {
+		return false
+	}
+	if a.Location == b.Location {
+		return true
+	}
+	aInfo, err := os.Stat(filePathFromLocation(a.Location))
+	if err != nil {
+		return false
+	}
+	bInfo, err := os.Stat(filePathFromLocation(b.Location))
+	return err == nil && os.SameFile(aInfo, bInfo)
+}
+
 // PrepareUpdateStmt implements driver.SQLDriver.
 func (d *driveri) PrepareUpdateStmt(ctx context.Context, db sqlz.DB, destTbl string,
 	destColNames []string, where string,
