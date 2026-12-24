@@ -40,6 +40,18 @@ $ sq add 'bigquery://my-project/sakila'
 @sakila  bigquery  my-project/sakila
 ```
 
+Your login doesn't choose the project or the dataset. If you don't know their names, look in the
+Explorer pane of the [BigQuery console](https://console.cloud.google.com/bigquery), or list them with
+the tools that come with `gcloud`. Those need a login of their own:
+
+```shell
+gcloud auth login
+gcloud projects list
+bq ls --project_id=my-project
+```
+
+Once you've added a source, `sq inspect --schemata` lists the other datasets in its project.
+
 To query a dataset in someone else's project, such as one of Google's
 [public datasets](https://cloud.google.com/bigquery/public-data), set `billing_project` to your own
 project, which then pays for the queries:
