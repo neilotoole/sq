@@ -323,6 +323,7 @@ func newTable(keyspace string, tbl *tableRow, cols []*columnRow, indexes []*inde
 			Partitioning: &metadata.Partitioning{Method: metadata.PartitionValue},
 		},
 	}
+	hasStatic := slices.ContainsFunc(cols, func(col *columnRow) bool { return col.kind == kindStatic })
 	for i, col := range cols {
 		isKey := col.kind == kindPartitionKey || col.kind == kindClustering
 		md.Columns[i] = &metadata.Column{
@@ -332,7 +333,9 @@ func newTable(keyspace string, tbl *tableRow, cols []*columnRow, indexes []*inde
 			BaseType:   baseType(col.typ),
 			ColumnType: col.typ,
 			Kind:       kindFromType(col.typ),
-			Nullable:   !isKey,
+			// A partition can have static values and no rows. Reading the table
+			// returns it as a row with no clustering columns.
+			Nullable: !isKey || (hasStatic && col.kind == kindClustering),
 		}
 		part := metadata.KeyPart{Column: col.name}
 		switch col.kind {

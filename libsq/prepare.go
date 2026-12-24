@@ -104,6 +104,7 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		return "", err
 	}
 	frags.Columns = p.renderHiddenOrderCols(qm, frags.Columns)
+	p.setAggregateKinds(qm)
 
 	if inner != nil {
 		inner.applyKinds(p.rc, qm.Cols)

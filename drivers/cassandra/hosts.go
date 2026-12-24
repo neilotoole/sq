@@ -25,7 +25,9 @@ import (
 // other nodes may not be reachable, as through a tunnel, or may be in another
 // data center, where a LOCAL_ consistency wouldn't mean what the user expects.
 func useOnlyHosts(ctx context.Context, cfg *gocql.ClusterConfig, timeout time.Duration) error {
-	names, err := resolveHosts(ctx, cfg.Hosts)
+	resolveCtx, cancelFn := context.WithTimeout(ctx, timeout)
+	defer cancelFn()
+	names, err := resolveHosts(resolveCtx, cfg.Hosts)
 	if err != nil {
 		return err
 	}
@@ -86,6 +88,10 @@ func resolveHosts(ctx context.Context, hosts []string) (map[string]string, error
 			firstErr = err
 		}
 		for _, ip := range ips {
+			// A literal address is returned as is, but gocql formats it.
+			if parsed := net.ParseIP(ip); parsed != nil {
+				ip = parsed.String()
+			}
 			names[net.JoinHostPort(ip, port)] = host
 		}
 	}

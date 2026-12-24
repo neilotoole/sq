@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
 )
 
@@ -41,6 +42,10 @@ type TableReadCol struct {
 
 	// Name is the column's name. A query has to match it exactly.
 	Name string
+
+	// Kind is the kind of the column's values in a record. A query's min or max
+	// of the column has the same kind.
+	Kind kind.Kind
 
 	// Unordered is true if the engine doesn't order the column's values as the
 	// scratch database orders the values that records hold, and the query should

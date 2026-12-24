@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -499,9 +500,97 @@ func TestTableMetadata(t *testing.T) {
 	sink, err := th.QuerySQL(src, nil, "SELECT * FROM "+tbl)
 	require.NoError(t, err)
 	require.Equal(t, sink.RecMeta.Names(), lo.Map(md.Columns, func(col *metadata.Column, _ int) string {
-		require.Equal(t, col.PrimaryKey, !col.Nullable)
+		// The table has a static column, so a clustering column can be NULL.
+		require.Equal(t, !slices.Contains([]string{"Room", "shard"}, col.Name), col.Nullable, col.Name)
 		return col.Name
 	}))
+}
+
+// TestDiff_staticOnly checks that a diff works on a table with a partition that
+// has only static values. Its clustering column is NULL.
+func TestDiff_staticOnly(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	src := th.Source(sakila.Cass)
+	tbl := createTable(t, th, src, "(p int, c int, s text STATIC, v text, PRIMARY KEY (p, c))")
+	th.ExecSQL(src, "INSERT INTO "+tbl+" (p, c, v) VALUES (1, 1, 'a')")
+	th.ExecSQL(src, "INSERT INTO "+tbl+" (p, s) VALUES (2, 'only')")
+
+	tr := testrun.New(th.Context, t, nil).Add(*src).Hush()
+	require.NoError(t, tr.Exec("diff", "--data", src.Handle+"."+tbl, src.Handle+"."+tbl))
+}
+
+// TestUnique_equalKeys checks that unique returns one of several partition keys
+// that are equal in SLQ, though Cassandra distinguishes them.
+func TestUnique_equalKeys(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	src := th.Source(sakila.Cass)
+	for typ, vals := range map[string][]string{
+		"decimal": {"1.5", "1.50"},
+		"double":  {"0.0", "-0.0"},
+		"float":   {"0.0", "-0.0"},
+	} {
+		tbl := createTable(t, th, src, "(k "+typ+" PRIMARY KEY)")
+		for _, val := range vals {
+			th.ExecSQL(src, "INSERT INTO "+tbl+" (k) VALUES ("+val+")")
+		}
+		for _, suffix := range []string{"", " | .[0:5]", " | order_by(.k)"} {
+			sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | .k | unique"+suffix, nil)
+			require.NoError(t, err)
+			require.Len(t, sink.Recs, 1, "%s%s", typ, suffix)
+		}
+	}
+}
+
+// TestAggregate checks that the min or max of a column has the column's kind,
+// and that it compares with the value of an --arg.
+func TestAggregate(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	src := th.Source(sakila.Cass)
+	tbl := createTable(t, th, src, "(id int PRIMARY KEY, ts timestamp, d date, tm time, b boolean, n int, "+
+		"f float, db double, dc decimal, t text, u uuid)")
+	th.ExecSQL(src, "INSERT INTO "+tbl+" (id, ts, d, tm, b, n, f, db, dc, t, u) VALUES (1, '2024-05-01T10:00:00.5Z', "+
+		"'2024-05-01', '10:00:00', true, 7, 1.1, 2.5, 1.5, 'a', 8f3e9c2a-0000-4000-8000-0000000000ab)")
+	th.ExecSQL(src, "INSERT INTO "+tbl+" (id, db) VALUES (2, Infinity)")
+
+	for _, tc := range []struct {
+		col  string
+		kind kind.Kind
+		arg  string
+	}{
+		{col: "ts", kind: kind.Datetime, arg: "2024-05-01T10:00:00.5Z"},
+		{col: "d", kind: kind.Date, arg: "2024-05-01"},
+		{col: "tm", kind: kind.Time, arg: "10:00"},
+		{col: "b", kind: kind.Bool, arg: "true"},
+		{col: "n", kind: kind.Int, arg: "7"},
+		{col: "f", kind: kind.Float, arg: "1.10"},
+		{col: "db", kind: kind.Float, arg: "2.5"},
+		{col: "dc", kind: kind.Decimal, arg: "1.50"},
+		{col: "t", kind: kind.Text, arg: "a"},
+		{col: "u", kind: kind.UUID, arg: "8F3E9C2A-0000-4000-8000-0000000000AB"},
+	} {
+		direct, err := th.QuerySLQ(src.Handle+"."+tbl+" | where(.id == 1) | ."+tc.col, nil)
+		require.NoError(t, err, tc.col)
+		for _, query := range []string{
+			"max(." + tc.col + ")",
+			".id, max(." + tc.col + "):m | .[0:5] | max(.m)",
+			"max(." + tc.col + "):m, .id | group_by(.id) | having(.m == $x)",
+		} {
+			sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | where(.id == 1) | "+query, map[string]string{"x": tc.arg})
+			require.NoError(t, err, query)
+			require.Len(t, sink.Recs, 1, query)
+			require.Equal(t, tc.kind, sink.RecMeta[0].Kind(), query)
+			require.Equal(t, direct.Recs[0][0], sink.Recs[0][0], query)
+		}
+	}
+
+	sink, err := th.QuerySLQ(src.Handle+"."+tbl+" | .id, max(.db):m | group_by(.id) | having(.m == $x)",
+		map[string]string{"x": "Infinity"})
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	require.Equal(t, int64(2), sink.Recs[0][0])
 }
 
 // TestNativeTypeName checks user-defined types with the names that typeName

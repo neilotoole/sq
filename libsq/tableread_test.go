@@ -14,6 +14,7 @@ import (
 
 	"github.com/neilotoole/sq/drivers/sqlite3"
 	"github.com/neilotoole/sq/libsq"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
@@ -34,7 +35,8 @@ const plannerType = drivertype.Type("planner")
 type plannerDriver struct {
 	driver.SQLDriver
 	skipFilters []string
-	unordered   string // The name of a column to report as unordered.
+	kinds       map[string]kind.Kind // The kinds of columns to report.
+	unordered   string               // The name of a column to report as unordered.
 	skipOrder   bool
 }
 
@@ -78,6 +80,7 @@ func (d *plannerDriver) TableReadCols(ctx context.Context, grip driver.Grip, tbl
 	return lo.Map(colTypes, func(ct *sql.ColumnType, _ int) driver.TableReadCol {
 		return driver.TableReadCol{
 			Name:      ct.Name(),
+			Kind:      d.kinds[ct.Name()],
 			Unordered: ct.Name() == d.unordered,
 			Operand: func(val any) any {
 				s, isString := val.(string)
@@ -430,6 +433,24 @@ func requireSameAsSQLite(t *testing.T, th *testh.Helper, qc *libsq.QueryContext,
 	require.NotEmpty(t, want.Recs)
 	require.Equal(t, want.RecMeta.MungedNames(), got.RecMeta.MungedNames())
 	require.Equal(t, want.Recs, got.Recs)
+}
+
+// TestTableReadPlanner_aggregateKind checks that the min or max of a column has
+// the kind that the planner reports for the column.
+func TestTableReadPlanner_aggregateKind(t *testing.T) {
+	t.Parallel()
+	th, qc := newPlannerContext(t, &plannerDriver{
+		kinds: map[string]kind.Kind{"last_update": kind.Datetime, "actor_id": kind.Int},
+	})
+	for _, query := range []string{
+		"@pl.actor | max(.last_update), min(.actor_id), max(.first_name)",
+		"@pl.actor | max(.last_update):m, min(.actor_id):n, max(.first_name):f | .[0:1] | .m, .n, .f",
+	} {
+		sink, err := th.QuerySLQWithContext(query, qc)
+		require.NoError(t, err, query)
+		require.Equal(t, []kind.Kind{kind.Datetime, kind.Int, kind.Text}, sink.RecMeta.Kinds(), query)
+		require.IsType(t, time.Time{}, sink.Recs[0][0], query)
+	}
 }
 
 // TestTableReadPlanner_errors checks that a query that can't be right fails.

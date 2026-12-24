@@ -96,6 +96,18 @@ func TestHostPolicy_sharedAddress(t *testing.T) {
 	}
 }
 
+// TestResolveHosts_literal checks that an IP address in any form is a key of the
+// form that gocql gives it. Otherwise the host would be filtered out.
+func TestResolveHosts_literal(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "2001:DB8::1", "::ffff:127.0.0.1"} {
+		names, err := resolveHosts(t.Context(), []string{net.JoinHostPort(addr, "9042")})
+		require.NoError(t, err)
+		require.Equal(t, map[string]string{
+			newHost(t, net.JoinHostPort(addr, "9042")).ConnectAddressAndPort(): addr,
+		}, names)
+	}
+}
+
 // TestHostTimeouts checks that each host gets a share of the time to open a
 // session, but not so little that a distant host can't answer.
 func TestHostTimeouts(t *testing.T) {

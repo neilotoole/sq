@@ -17,6 +17,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -600,12 +601,42 @@ func (p *pipeline) setTargetContext(ctx context.Context) {
 			p.rc.Operands[node] = p.rc.Renderer.QuoteString(val.Format("2006-01-02 15:04:05.999999999-07:00"))
 		case int64:
 			p.rc.Operands[node] = strconv.FormatInt(val, 10)
+		case float64:
+			switch {
+			case math.IsInf(val, 1):
+				// SQLite has no literal for infinity, but reads this as one.
+				p.rc.Operands[node] = "9e999"
+			case math.IsInf(val, -1):
+				p.rc.Operands[node] = "-9e999"
+			default:
+				p.rc.Operands[node] = strconv.FormatFloat(val, 'g', -1, 64)
+			}
 		case decimal.Decimal:
 			// Without a trailing .0, which would make SQLite round a large number.
 			p.rc.Operands[node] = val.String()
 		case []byte:
 			p.rc.Operands[node] = "x'" + hex.EncodeToString(val) + "'"
 		}
+	}
+}
+
+// setAggregateKinds sets the kind of each of qm's result columns that's the min
+// or max of a column of a readTable to that column's kind. SQLite reports no
+// type for the result of a function, so a time would be text, and a bool an
+// int.
+func (p *pipeline) setAggregateKinds(qm *queryModel) {
+	if len(p.reads) == 0 {
+		return
+	}
+	for i := range qm.Cols {
+		match := p.resultMatch(qm, i)
+		if !match.isAggregate || match.other || len(match.cols) != 1 || match.cols[0].col.Kind == kind.Unknown {
+			continue
+		}
+		if p.rc.ResultColumnKinds == nil {
+			p.rc.ResultColumnKinds = map[int]kind.Kind{}
+		}
+		p.rc.ResultColumnKinds[i] = match.cols[0].col.Kind
 	}
 }
 

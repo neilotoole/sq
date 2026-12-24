@@ -31,6 +31,7 @@ func (d *driveri) TableReadCols(ctx context.Context, grip driver.Grip, tbl table
 	return lo.Map(cols, func(col *columnRow, _ int) driver.TableReadCol {
 		return driver.TableReadCol{
 			Name:      col.name,
+			Kind:      kindFromType(col.typ),
 			Unordered: col.typ == typeTimeuuid,
 			Operand:   func(val any) any { return scratchOperand(col.typ, val) },
 		}
@@ -56,6 +57,16 @@ func scratchOperand(typ string, val any) any {
 	case typeDecimal, typeVarint:
 		if d, ok := decimalOf(val); ok {
 			return d
+		}
+	case typeFloat, typeDouble:
+		// SQLite reads a number in the query as Cassandra does. But the value of
+		// an --arg is text, and SQLite converts that to compare it with a column,
+		// but not with an aggregate of one.
+		if _, isNumber := val.(json.Number); isNumber {
+			return nil
+		}
+		if f, ok := floatOf(val, 64); ok {
+			return f
 		}
 	case typeBoolean, typeBlob:
 		if converted, err := convertValue(typ, val); err == nil {
@@ -440,13 +451,19 @@ func (p *readPlanner) appliesAll(stmt *readStmt) bool {
 }
 
 // distinctPartitions returns true if stmt can be a SELECT DISTINCT, which CQL
-// allows only for exactly the columns of the partition key.
+// allows only for exactly the columns of the partition key. It compares their
+// encoded values, so it returns both 1.5 and 1.50, or both 0.0 and -0.0, which
+// are equal in SLQ.
 func (p *readPlanner) distinctPartitions(stmt *readStmt) bool {
 	key := lo.Filter(p.cols, func(col *columnRow, _ int) bool { return col.kind == kindPartitionKey })
 	if !p.read.Distinct || len(p.read.Cols) != len(key) || stmt.ordered {
 		return false
 	}
 	for _, col := range key {
+		switch col.typ {
+		case typeDecimal, typeFloat, typeDouble:
+			return false
+		}
 		if !slices.ContainsFunc(p.read.Cols, func(c driver.TableReadOutput) bool { return c.Col == col.name }) {
 			return false
 		}

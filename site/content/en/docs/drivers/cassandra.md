@@ -39,7 +39,8 @@ $ sq add 'cassandra://alice@node1/shop?tls=true&tls_ca=/etc/ssl/cassandra-ca.pem
 ```
 
 The default port is `9042`. If you give several hosts, put the port after the last one. A host
-without a port has the port of the next host that has one. Leave out the user and password if the
+without a port has the port of the next host that has one. An IPv6 address, such as `[::1]`, works
+only as the only host. Leave out the user and password if the
 cluster doesn't require them.
 
 `sq` connects only to the hosts in the location, as `cqlsh` does. It doesn't look for the cluster's
@@ -162,10 +163,14 @@ The scratch database is SQLite. Where it can't do what Cassandra does, the query
   `varint`. `sq` reports a value that doesn't fit, and never rounds it.
 - **NaN.** SQLite has no `NaN`.
 
+[`sq diff --data`](/docs/diff) sorts a table whose primary key columns are integers, in SQLite. So
+it fails if any column of such a table has a value that SQLite can't hold.
+
 SQLite sorts a `uuid`, an `inet` or a collection by its text, so `10.0.0.1` comes before `9.0.0.1`.
 
 SQLite also drops the trailing zeros of a `decimal`: `1.50` becomes `1.5`. In Cassandra, those are
-different values in a partition key.
+different values in a partition key. If a table has both keys, and you `--insert` the result of a
+query that ran in SQLite into a table with the same key, one row overwrites the other.
 
 ### CQL
 
