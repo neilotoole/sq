@@ -3,6 +3,7 @@ package json_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	stdj "encoding/json"
 	"errors"
 	"io"
@@ -23,6 +24,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -1909,5 +1911,123 @@ func TestIngest_cancelBeforeCommitRollsBack(t *testing.T) {
 				"SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'data'").Scan(&n))
 			require.Zero(t, n, "a canceled ingest must not commit")
 		})
+	}
+}
+
+// batchCountGrip is a driver.Grip whose SQLDriver counts the ways that rows are
+// inserted.
+type batchCountGrip struct {
+	driver.Grip
+	drvr *batchCountDriver
+}
+
+func (g *batchCountGrip) SQLDriver() driver.SQLDriver { return g.drvr }
+
+type batchCountDriver struct {
+	driver.SQLDriver
+	batches int // Calls of NewBatchInsert.
+	stmts   int // Calls of PrepareInsertStmt, other than by NewBatchInsert.
+}
+
+func (d *batchCountDriver) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB,
+	src *source.Source, tbl string, cols []string,
+) (*driver.BatchInsert, error) {
+	d.batches++
+	return d.SQLDriver.NewBatchInsert(ctx, msg, conn, db, src, tbl, cols)
+}
+
+func (d *batchCountDriver) PrepareInsertStmt(ctx context.Context, db sqlz.DB, tbl string, cols []string,
+	numRows int,
+) (*driver.StmtExecer, error) {
+	d.stmts++
+	return d.SQLDriver.PrepareInsertStmt(ctx, db, tbl, cols, numRows)
+}
+
+// TestIngest_DuckDBBatch verifies that JSON and JSONL ingest into DuckDB uses
+// one batch insert, even if the objects have different fields, instead of an
+// INSERT per object (gh2230).
+func TestIngest_DuckDBBatch(t *testing.T) {
+	t.Parallel()
+
+	const (
+		repeat   = 1000
+		wantRows = repeat * 5
+	)
+	objs := make([]string, 0, wantRows)
+	for range repeat {
+		objs = append(
+			objs,
+			`{"i": 1, "s": "a", "n": {"x": 1.5}}`,
+			`{}`,
+			`{"i": null, "b": true}`,
+			`{"n": {"x": 2}, "arr": [1, 2], "s": ""}`,
+			`{"s": 7, "i": 2.0}`,
+		)
+	}
+	want := [][]any{
+		{int64(1), "a", 1.5, nil},
+		{nil, nil, nil, nil},
+		{nil, nil, nil, true},
+		{nil, "", 2.0, nil},
+		{int64(2), "7", nil, nil},
+	}
+
+	testCases := []struct {
+		name     string
+		ingestFn func(context.Context, *json.IngestJob) error
+		input    string
+	}{
+		{name: "json", ingestFn: json.IngestJSON, input: "[" + strings.Join(objs, ",") + "]"},
+		{name: "jsonl", ingestFn: json.IngestJSONL, input: strings.Join(objs, "\n")},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Add(&source.Source{
+				Handle:   "@duck_" + tc.name,
+				Type:     drivertype.DuckDB,
+				Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
+			})
+			grip := th.Open(src)
+			drvr := &batchCountDriver{SQLDriver: grip.SQLDriver()}
+			newRdrFn := func(context.Context) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader(tc.input)), nil
+			}
+
+			job := json.NewIngestJob(src, newRdrFn, &batchCountGrip{Grip: grip, drvr: drvr}, 1, true)
+			require.NoError(t, tc.ingestFn(th.Context, job))
+			require.Equal(t, 1, drvr.batches)
+			require.Zero(t, drvr.stmts)
+
+			sink, err := th.QuerySQL(src, nil, "SELECT i, s, n_x, b FROM data ORDER BY rowid")
+			require.NoError(t, err)
+			require.Equal(t, []kind.Kind{kind.Int, kind.Text, kind.Float, kind.Bool}, sink.RecMeta.Kinds())
+			require.Len(t, sink.Recs, wantRows)
+			for i, rec := range sink.Recs {
+				require.Equal(t, want[i%len(want)], []any(rec), "row %d", i)
+			}
+		})
+	}
+}
+
+// TestIngest_DuckDBNoFields verifies that input whose objects have no fields to
+// store is an error that says so, and not one about a missing table.
+func TestIngest_DuckDBNoFields(t *testing.T) {
+	t.Parallel()
+
+	for i, input := range []string{"{}\n{}", `{"a": [1]}`} {
+		th := testh.New(t)
+		src := th.Add(&source.Source{
+			Handle:   "@duck_" + strconv.Itoa(i),
+			Type:     drivertype.DuckDB,
+			Location: "duckdb://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "scratch.duckdb")),
+		})
+		newRdrFn := func(context.Context) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(input)), nil
+		}
+		job := json.NewIngestJob(src, newRdrFn, th.Open(src), 0, true)
+		require.ErrorContains(t, json.IngestJSONL(th.Context, job), "empty JSONL input")
 	}
 }
