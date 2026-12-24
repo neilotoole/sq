@@ -123,6 +123,11 @@
       "url": "https://sq.io/jsonschema/dev/cmd/version/version.schema.json"
     },
     {
+      "name": "sq jsonschema config",
+      "description": "The sq.yml configuration file, including base options and data sources.",
+      "url": "https://sq.io/jsonschema/dev/config.schema.json"
+    },
+    {
       "name": "sq jsonschema error",
       "description": "A structured error written to stderr by sq when JSON error output is enabled.",
       "url": "https://sq.io/jsonschema/dev/error.schema.json"

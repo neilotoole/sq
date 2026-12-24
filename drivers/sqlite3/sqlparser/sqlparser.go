@@ -107,8 +107,8 @@ type ruleFunc func(p *sqlite.SQLiteParser) antlr.ParserRuleContext
 // The check that the SLL parse consumed all of input matters because the
 // CREATE rules don't end with EOF. Where SLL resolves an expr ambiguity
 // differently than LL, it can stop early without error, e.g. it parses the
-// partial index condition "a IS NOT NULL AND b > 0" as "a IS NOT", with NOT
-// as a column name, and leaves the rest of the input unread.
+// partial index condition "a IS NOT 'x'" as "a IS NOT", with NOT as a column
+// name, and leaves the rest of the input unread.
 //
 // The SLL stage doesn't use antlr.BailErrorStrategy, which would stop the
 // parse at the first error: in the Go runtime (v4.13.1), the generated rule
@@ -117,9 +117,8 @@ type ruleFunc func(p *sqlite.SQLiteParser) antlr.ParserRuleContext
 // stdout. The SLL stage uses the default strategy, and checks for errors
 // afterward. That only costs anything for input that takes the LL retry.
 //
-// If twoStage is false, parseRule parses only in LL mode. That's for a rule
-// whose typical input fails the SLL stage, where the SLL attempt only adds
-// cost, and for tests that check that both modes produce the same tree.
+// If twoStage is false, parseRule parses only in LL mode. That's for tests that
+// check that both modes produce the same tree.
 func parseRule(input string, rule ruleFunc, twoStage bool) (antlr.ParserRuleContext, error) {
 	parseMu.Lock()
 	defer parseMu.Unlock()

@@ -148,9 +148,10 @@ Missing history blocks preparation. These commands leave tagging and publication
    Git and the release assets.
 3. Check the generated schemas, catalog and `jsonschema/revisions.json`. Review the archive
    at `dist-jsonschema/sq-jsonschema.tar`. Prepare releases in increasing version order.
-   Once a series has shipped schemas, its patches reuse the same revision and archive.
-   A new series can introduce a new revision. Each tagged revision stays reserved even
-   if publication fails.
+   A release, including a patch, introduces a new revision when the generated schema or
+   catalog bytes change. If they match the previous published release, reuse its revision
+   and archive. Published revisions are immutable. Each tagged revision stays reserved
+   even if publication fails.
 4. Commit the prepared files and run `make release-verify VERSION=vX.Y.Z` on the exact
    commit to tag. Check the release notes separately.
    A stale candidate requires another preparation. A tagged release is read-only.
@@ -421,6 +422,9 @@ entry, and nothing else, unless something else is needed to build or release it 
 [The tag runs its own workflows](#the-tag-runs-its-own-workflows)). Patch only the latest
 release: older release lines are not maintained (see
 [`SECURITY.md`](../SECURITY.md#supported-versions)).
+
+For patches that ship schemas, follow [Preparing the JSON Schemas](#preparing-the-json-schemas)
+before tagging.
 
 ### Procedure
 

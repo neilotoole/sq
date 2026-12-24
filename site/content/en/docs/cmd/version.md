@@ -93,8 +93,8 @@ sq version --json | jq '.jsonschema'
 ```
 
 The `revision` and `catalog` fields identify the collection. The `global` object
-contains URLs for [JSON errors](/docs/cmd/jsonschema-error) and
-[YAML theme files](/docs/cmd/jsonschema-theme).
+contains URLs for [`sq.yml`](/docs/cmd/jsonschema-config),
+[JSON errors](/docs/cmd/jsonschema-error) and [YAML theme files](/docs/cmd/jsonschema-theme).
 Use [`sq help --json`](/docs/cmd/help#finding-an-output-schema) to find a particular
 command's JSON Schema, or `sq version --jsonschema` to print the
 {{< jsonschema "version/version" >}} for `sq version --json` itself.
