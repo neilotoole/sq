@@ -161,11 +161,29 @@ jobs:
         if: ${{ !cancelled() && runner.os == 'macOS' && matrix.shard == 1 }}
         run: scripts/check-darwin-minos.sh --config .goreleaser-darwin.yml
 
-      # The publish job runs these scripts from .goreleaser.yml, after every
-      # test has passed. Run them here too, so that a broken script fails a PR
-      # and not a release: v0.58.0 failed to publish this way.
+  release-scripts:
+    # The publish job runs these scripts from .goreleaser.yml, after every
+    # test has passed. Run them here too, so that a broken script fails a PR
+    # and not a release: v0.58.0 failed to publish this way.
+    #
+    # A separate job, because Linux test-nix is one of the jobs a PR waits on
+    # longest, and these scripts added about 35s to it.
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          # The first job to finish saves the cache for its key. This one would
+          # often beat test-nix and save a cache without the test builds.
+          cache: false
+
       - name: Check release hook scripts
-        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.shard == 1 }}
         shell: bash
         run: |
           ./.generate-completions.sh
@@ -571,7 +589,7 @@ jobs:
             tools/jsonschemer/go.sum
 
       - name: Check JSON Schema freshness and test release tooling
-        run: make jsonschema-check jsonschemer-test jsonschemer-lint
+        run: make jsonschema-check jsonschemer-test
 
       - name: Set up Bun for JSON Schema linting
         if: needs.changes.outputs.jsonschema_lint == 'true'
@@ -619,9 +637,15 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
-          skip-cache: true
           install-mode: "binary"
           version: ${{ env.GOLANGCI_LINT_VERSION }}
+
+      # After the step above, which puts its golangci-lint binary on the PATH.
+      # Without GOLANGCI_LINT, the script would build it from source.
+      - name: Lint the jsonschemer module
+        env:
+          GOLANGCI_LINT: golangci-lint
+        run: make jsonschemer-lint
 
   ci-ok:
     # The required status check for master's branch protection. Requiring
@@ -636,7 +660,7 @@ jobs:
     # always(), ci-ok would run and fail, leaving a failed ci-ok on the old
     # commit for automations that react to CI failures to pick up.
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    needs: [changes, lint, test-nix, test-windows-smoke, test-windows-full]
+    needs: [changes, lint, release-scripts, test-nix, test-windows-smoke, test-windows-full]
     runs-on: ubuntu-24.04
     steps:
       - name: Check job results
@@ -853,6 +877,7 @@ jobs:
     needs:
       - lint
       - release-verify
+      - release-scripts
       - test-nix
       - test-windows-full
       - binaries-darwin
@@ -1028,6 +1053,7 @@ jobs:
     needs: &docker_release_needs
       - lint
       - release-verify
+      - release-scripts
       - test-nix
       - test-windows-full
       - binaries-linux-amd64
