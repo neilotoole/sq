@@ -189,6 +189,9 @@ func (d *driveri) Renderer() *render.Renderer {
 	// LIKE BINARY pattern below for the i* family or ilike, or
 	// case-insensitivity will break on case-sensitive collations.
 	r.FunctionOverrides[ast.FuncNameLike] = renderFuncLikeBinary
+	// JSON_VALUE requires a literal path. A constant path that contains a
+	// backslash is rewritten so JSON_EXTRACT can take the CONCAT_WS form.
+	r.FunctionOverrides["json_value"] = renderFuncJSONValue
 	r.NoMergeHint = renderNoMergeHint
 	r.HavingAlias = true
 	return r

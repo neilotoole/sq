@@ -748,6 +748,79 @@ func TestCmdSLQ_StringLiteralAndArg_MariaDBEmptyStringIsNull(t *testing.T) {
 	require.Equal(t, [2]string{path, path}, got)
 }
 
+func TestCmdSLQ_JSONValueBackslash(t *testing.T) {
+	for _, handle := range []string{sakila.My, sakila.Maria} {
+		t.Run(handle, func(t *testing.T) {
+			th, src, _, _, db := testh.NewWith(t, handle)
+			ctx := th.Context
+			conn, err := db.Conn(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, conn.Close()) })
+
+			var probe string
+			if err := conn.QueryRowContext(ctx, `SELECT JSON_VALUE('{"a":1}', '$.a')`).Scan(&probe); err != nil {
+				t.Skip("JSON_VALUE is not available on this server")
+			}
+
+			const escapedPath = `$."\u0042ooks"`
+			const plainPath = `$."Books"`
+			doc := `_json_object("Books", 1)`
+			literalQuery := src.Handle + `.actor | .[0] | _json_value(` + doc + `, ` +
+				stringz.EncodeStringLiteral(escapedPath) + `):v`
+			plainQuery := src.Handle + `.actor | .[0] | _json_value(` + doc + `, ` +
+				stringz.EncodeStringLiteral(plainPath) + `):v`
+			argQuery := src.Handle + `.actor | .[0] | _json_value(` + doc + `, $path):v`
+			nullQuery := src.Handle + `.actor | .[0] | _json_value(` +
+				stringz.EncodeStringLiteral(`{"Books": null}`) + `, ` +
+				stringz.EncodeStringLiteral(escapedPath) + `):v`
+			missingQuery := src.Handle + `.actor | .[0] | _json_value(` + doc + `, ` +
+				stringz.EncodeStringLiteral(`$."\u004dissing"`) + `):v`
+			wildcardQuery := src.Handle + `.actor | .[0] | _json_value(` +
+				stringz.EncodeStringLiteral(`["a"]`) + `, ` +
+				stringz.EncodeStringLiteral(`$[*]`) + `):v`
+
+			execCSV := func(t *testing.T, args ...string) [][]string {
+				t.Helper()
+				tr := testrun.New(ctx, t, nil).Add(*src).Hush()
+				require.NoError(t, tr.Exec(append([]string{"--csv", "--no-header"}, args...)...))
+				return tr.BindCSV()
+			}
+
+			require.Equal(t, [][]string{{"1"}}, execCSV(t, plainQuery))
+			require.Equal(t, [][]string{{"1"}}, execCSV(t, literalQuery))
+			require.Equal(t, [][]string{{"1"}}, execCSV(t, "--arg", "path", escapedPath, argQuery))
+			require.Equal(t, [][]string{{"a"}}, execCSV(t, wildcardQuery))
+
+			trJSON := testrun.New(ctx, t, nil).Add(*src).Hush()
+			require.NoError(t, trJSON.Exec("--json", nullQuery))
+			require.Equal(t, []map[string]any{{"v": nil}}, trJSON.BindSliceMap())
+			require.NoError(t, trJSON.Reset().Exec("--json", missingQuery))
+			require.Equal(t, []map[string]any{{"v": nil}}, trJSON.BindSliceMap())
+
+			trSQL := testrun.New(ctx, t, nil).Add(*src).Hush()
+			require.NoError(t, trSQL.Exec("--render-sql", "--json", "--arg", "path", escapedPath, argQuery))
+			var rendered output.SQLPayload
+			trSQL.Bind(&rendered)
+			require.Contains(t, rendered.SQL, "json_extract")
+			require.Contains(t, rendered.SQL, "CONCAT_WS")
+
+			for _, mode := range []struct{ name, value string }{
+				{"backslash_escapes", ""},
+				{"no_backslash_escapes", "NO_BACKSLASH_ESCAPES"},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					_, err := conn.ExecContext(ctx, "SET SESSION sql_mode = ?", mode.value)
+					require.NoError(t, err)
+
+					var got string
+					require.NoError(t, conn.QueryRowContext(ctx, rendered.SQL).Scan(&got))
+					require.Equal(t, "1", got)
+				})
+			}
+		})
+	}
+}
+
 func TestCmdSLQ_FlagArgAfterDoubleDash(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{"--json"}, {"slq", "--json"}} {
