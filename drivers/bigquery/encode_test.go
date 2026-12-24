@@ -230,10 +230,14 @@ func TestRowEncoder(t *testing.T) {
 		{f: fld(tFloat), v: math.MaxFloat64, want: `1.7976931348623157e+308`},
 		{f: fld(tFloat), v: int64(7), want: `7`},
 		{f: fld(tFloat), v: int64(1) << 60, want: `1152921504606847000`}, // The same FLOAT64.
-		{f: fld(tFloat), v: int64(1)<<53 + 1, wantErr: "value {9007199254740993} doesn't fit"},
+		// Any other number is stored as the nearest FLOAT64.
+		{f: fld(tFloat), v: dec("4.2006673312974044"), want: `4.200667331297405`},
+		{f: fld(tFloat), v: dec("66.666666666666667"), want: `66.66666666666667`},
+		{f: fld(tFloat), v: "66.666666666666667", want: `66.66666666666667`},
+		{f: fld(tFloat), v: int64(1)<<53 + 1, want: `9007199254740992`},
 		{f: fld(tFloat), v: dec("0.10"), want: `0.1`},
-		{f: fld(tFloat), v: dec("0.12345678901234567890"), wantErr: "value {0.1234567890123456789} doesn't fit"},
-		{f: fld(tFloat), v: "1e400", wantErr: "doesn't fit"},
+		{f: fld(tFloat), v: "1e400", wantErr: "doesn't fit FLOAT64"}, // It would be infinite.
+		{f: fld(tFloat), v: dec("-1e400"), wantErr: "doesn't fit FLOAT64"},
 
 		{f: numeric52, v: dec("1.23"), want: `"1.23"`},
 		{f: numeric52, v: dec("1.230"), want: `"1.230"`}, // Trailing zeros aren't a loss.
@@ -314,16 +318,20 @@ func TestRowEncoder(t *testing.T) {
 		{f: fld(tJSON), v: midnight, wantErr: "invalid JSON"},
 		// BigQuery would round these.
 		{f: fld(tJSON), v: `{"a":[0.12345678901234567890]}`, wantErr: "value {0.12345678901234567890} doesn't fit"},
+		{f: fld(tJSON), v: `66.666666666666667`, wantErr: "value {66.666666666666667} doesn't fit"},
 		{f: fld(tJSON), v: `18446744073709551617`, wantErr: "value {18446744073709551617} doesn't fit"},
 
 		{f: arr(tInt), v: "[1,\n 9223372036854775807]", want: `[1,9223372036854775807]`},
 		{f: arr(tInt), v: nil, want: `null`},
 		{f: arr(tFloat), v: `["NaN", "-Infinity", 1.5]`, want: `["NaN","-Infinity",1.5]`},
+		{f: arr(tFloat), v: `[4.2006673312974044, "66.666666666666667"]`, want: `[4.2006673312974044,"66.666666666666667"]`},
+		{f: arr(tFloat), v: `[1e400]`, wantErr: "value {1e400} doesn't fit FLOAT64"},
 		{f: numeric52Array, v: `[1.23, "4.5", null]`, want: `[1.23,"4.5",null]`},
 		{f: numeric52Array, v: `[1.23, 1.234]`, wantErr: "value {1.234} doesn't fit NUMERIC(5,2)"},
 		{f: record, v: "{\n\"x\": 1.23,\n\"y\": [1, 2]\n}", want: `{"x":1.23,"y":[1,2]}`},
 		{f: record, v: `{"X": 1.234}`, wantErr: "value {1.234} doesn't fit NUMERIC(5,2)"},
-		{f: record, v: `{"y": [0.12345678901234567890]}`, wantErr: "doesn't fit FLOAT64"},
+		{f: record, v: `{"y": [66.666666666666667]}`, want: `{"y":[66.666666666666667]}`},
+		{f: record, v: `{"y": [-1e400]}`, wantErr: "value {-1e400} doesn't fit FLOAT64"},
 		{f: record, v: `{"j": {"a": 1e400}}`, wantErr: "value {1e400} doesn't fit JSON"},
 		{f: record, v: `{`, wantErr: "invalid JSON"},
 

@@ -332,6 +332,7 @@ func encodeNumber(buf *bytes.Buffer, f *bigquery.FieldSchema, v any) error {
 
 	switch f.Type { //nolint:exhaustive
 	case bigquery.FloatFieldType:
+		// The nearest FLOAT64, as its shortest text.
 		return writeJSONScalar(buf, d.InexactFloat64())
 	case bigquery.IntegerFieldType:
 		// A string, as for a decimal, since a JSON number may lose digits.
@@ -350,7 +351,8 @@ func parseDecimal(s string) (decimal.Decimal, error) {
 	return d, nil
 }
 
-// errNotFit returns the error for a number that f's type can't hold exactly.
+// errNotFit returns the error for a number that f's type can't hold: see
+// numberFits.
 func errNotFit(f *bigquery.FieldSchema, value string) error {
 	return errz.Errorf("value {%s} doesn't fit %s", value, typeName(f))
 }
@@ -361,7 +363,8 @@ var maxBigNumeric = decimal.NewFromBigInt(new(big.Int).Lsh(big.NewInt(1), 255), 
 
 // numberFits returns true if a value of f's type, or a number in it if that's
 // JSON, can hold d without losing a digit. BigQuery rounds a value for
-// NUMERIC(5,2) or FLOAT64 without an error.
+// NUMERIC(5,2), or in JSON, without an error. A FLOAT64 is approximate by
+// nature, so any d fits that doesn't become infinite.
 func numberFits(f *bigquery.FieldSchema, d decimal.Decimal) bool {
 	// Trailing zeros aren't a loss.
 	d = d.Normalize()
@@ -372,6 +375,8 @@ func numberFits(f *bigquery.FieldSchema, d decimal.Decimal) bool {
 	}
 
 	switch f.Type { //nolint:exhaustive
+	case bigquery.FloatFieldType:
+		return !math.IsInf(d.InexactFloat64(), 0)
 	case bigquery.IntegerFieldType:
 		return places == 0 && whole <= 19 && d.BigInt().IsInt64()
 	case bigquery.NumericFieldType, bigquery.BigNumericFieldType:
@@ -388,12 +393,13 @@ func numberFits(f *bigquery.FieldSchema, d decimal.Decimal) bool {
 		if places == 0 && whole <= 20 && (d.BigInt().IsInt64() || d.BigInt().IsUint64()) {
 			return true
 		}
+		// A FLOAT64 holds few decimals exactly, but does return one that has up to
+		// about 16 digits as it was.
+		_, exact := d.Float64()
+		return exact || stringz.DecimalFloatOK(d)
+	default:
+		return false // Not a number type.
 	}
-
-	// A FLOAT64 holds few decimals exactly, but does return one that has up to
-	// about 16 digits as it was.
-	_, exact := d.Float64()
-	return exact || stringz.DecimalFloatOK(d)
 }
 
 // encodeBool writes v to buf for a BOOL column.
