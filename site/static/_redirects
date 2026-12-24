@@ -2,6 +2,9 @@
 
 /version /version.json 200!
 
+# Only the root leads to the guide. Schema files and catalogs return JSON.
+/jsonschema/ /docs/jsonschema/ 302
+
 # install.sh is served from the latest release, where GoReleaser attaches it
 # (.goreleaser.yml), so install.sh changes ship with a release. 302, since the
 # target moves with each release.

@@ -101,13 +101,18 @@ func TestSiteBuild(t *testing.T) {
 		return string(data)
 	}
 	write("_headers", "/*\n  Access-Control-Allow-Origin: *\n")
-	write("_redirects", "/version /version.json 200!\n")
+	root, err := findRoot()
+	require.NoError(t, err)
+	static, err := os.ReadFile(filepath.Join(root, "site", "static", "_redirects"))
+	require.NoError(t, err)
+	write("_redirects", string(static))
 	write("index.html", `<a href="https://sq.io/jsonschema/latest/missing.schema.json">missing</a>`)
 	require.ErrorContains(t, p.build(dir), "broken schema link")
 	write("index.html", `<a href="/jsonschema/latest/error.schema.json">error</a>`)
 	require.NoError(t, p.build(dir))
 	redirects, headers := read("_redirects"), read("_headers")
 	require.Contains(t, redirects, "/version /version.json 200!")
+	require.Contains(t, redirects, "\n/jsonschema/ /docs/jsonschema/ 302\n")
 	require.Contains(t, redirects, "/jsonschema/latest/*  /jsonschema/rev2/:splat  200")
 	require.Contains(t, headers, "/jsonschema/v0.57.0/error.schema.json\n  Content-Type: application/schema+json")
 	require.Contains(t, headers, "/jsonschema/latest/cmd/*")
@@ -199,6 +204,44 @@ func TestSiteRetryCanceled(t *testing.T) {
 	})
 }
 
+func TestSiteRootRedirect(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		status   int
+		location string
+		valid    bool
+	}{
+		{"relative", 302, "/docs/jsonschema/", true},
+		{"absolute", 302, "https://example.org/docs/jsonschema/", true},
+		{"permanent", 301, "/docs/jsonschema/", false},
+		{"missing location", 302, "", false},
+		{"wrong path", 302, "/docs/", false},
+		{"wrong origin", 302, "https://other.example.org/docs/jsonschema/", false},
+		{"no redirect", 200, "/docs/jsonschema/", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			site := newSiteReader("https://example.org", io.Discard)
+			site.client.Transport = siteTransport(func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, publicSchema, req.URL.Path)
+				w := httptest.NewRecorder()
+				if tc.location != "" {
+					w.Header().Set("Location", tc.location)
+				}
+				w.WriteHeader(tc.status)
+				resp := w.Result()
+				resp.Request = req // Resolve relative Location headers as the HTTP transport does.
+				return resp, nil
+			})
+			_, err := site.get(t.Context(), "", false)
+			if tc.valid {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "expected 302")
+			}
+		})
+	}
+}
+
 func TestSiteResponses(t *testing.T) {
 	h := siteHistory(t)
 	p, err := h.publishedSite(h["v0.58.1"].inventory, "")
@@ -206,9 +249,20 @@ func TestSiteResponses(t *testing.T) {
 	require.NoError(t, p.withDevelopment(h["v0.58.0"].files))
 	files, err := p.resources()
 	require.NoError(t, err)
-	for _, fault := range []string{"", "redirect", "stale", "wrong type", "cache", "missing", "cors", "drift"} {
+	for _, fault := range []string{
+		"", "redirect", "stale", "wrong type", "cache", "missing", "cors", "drift",
+		"root missing",
+	} {
 		t.Run(fault, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == publicSchema {
+					if fault == "root missing" {
+						http.NotFound(w, r)
+					} else {
+						http.Redirect(w, r, "/docs/jsonschema/", http.StatusFound)
+					}
+					return
+				}
 				name := strings.TrimPrefix(r.URL.Path, publicSchema)
 				w.Header().Set("Access-Control-Allow-Origin", "*")
 				w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
@@ -251,6 +305,9 @@ func TestSiteResponses(t *testing.T) {
 				older, planErr := history{first: h[first]}.publishedSite(h[first].inventory, first)
 				require.NoError(t, planErr)
 				require.ErrorContains(t, older.preserve(t.Context(), site), "drop or change")
+			case "root missing":
+				require.ErrorContains(t, verifyErr, publicSchema)
+				require.ErrorContains(t, p.verify(t.Context(), site, true), publicSchema)
 			case "drift":
 				require.NoError(t, verifyErr)
 				require.Contains(t, log.String(), "differ from master")

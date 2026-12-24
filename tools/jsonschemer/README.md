@@ -119,6 +119,7 @@ headers and content mismatches get no retries.
   Hugo output directory. Assembly checks the live inventory on sq.io before returning.
 - `site verify` checks the inventory, catalogs and every schema at their canonical paths
   and aliases. It checks response bytes, content type, CORS and cache directives.
+  Only `/jsonschema/` should redirect, with HTTP 302 to `/docs/jsonschema/` on the same site.
   To check an isolated draft, give its origin with `--url`. Use `--nightly` for scheduled
   verification, where the development snapshot can lag behind `master`.
 

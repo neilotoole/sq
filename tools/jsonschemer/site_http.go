@@ -34,13 +34,14 @@ func newSiteReader(base string, stderr io.Writer) *siteReader {
 		base: base,
 		client: &http.Client{
 			Timeout: 25 * time.Second,
-			// Aliases must resolve without a redirect.
+			// Inspect the root redirect and reject redirects on JSON resources.
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		log: log.New(stderr, "", 0),
 	}
 }
 
+// An empty name checks the redirect at /jsonschema/ and returns no data.
 func (s *siteReader) get(ctx context.Context, name string, allowMissing bool) ([]byte, error) {
 	delays := [...]time.Duration{time.Second, 3 * time.Second}
 	for attempt := 0; ; attempt++ {
@@ -78,14 +79,23 @@ func (s *siteReader) readOnce(ctx context.Context, name string, allowMissing boo
 	}
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, transientNetworkError(err), errz.Wrap(err, name)
+		return nil, transientNetworkError(err), errz.Wrap(err, req.URL.Path)
 	}
 	defer resp.Body.Close()
 	switch resp.StatusCode {
-	case http.StatusOK:
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-		return nil, true, errz.Errorf("%s: %s", name, resp.Status)
-	default:
+		return nil, true, errz.Errorf("%s: %s", req.URL.Path, resp.Status)
+	}
+	if name == "" {
+		want := s.base + "/docs/jsonschema/"
+		dest, locErr := resp.Location()
+		if resp.StatusCode != http.StatusFound || locErr != nil || dest.String() != want {
+			return nil, false, errz.Errorf("%s: expected 302 to %s, got %s with Location %q",
+				publicSchema, want, resp.Status, resp.Header.Get("Location"))
+		}
+		return nil, false, nil
+	}
+	if resp.StatusCode != http.StatusOK {
 		if allowMissing && resp.StatusCode == http.StatusNotFound {
 			return nil, false, nil
 		}
@@ -212,7 +222,11 @@ func (p *sitePlan) verify(ctx context.Context, site *siteReader, nightly bool) e
 	if err = g.Wait(); err != nil {
 		return errz.Err(err)
 	}
-	return errz.Err(parent.Err())
+	if err = parent.Err(); err != nil {
+		return errz.Err(err)
+	}
+	_, err = site.get(parent, "", false)
+	return err
 }
 
 // Between deployments master may move. Validate the served snapshot against
