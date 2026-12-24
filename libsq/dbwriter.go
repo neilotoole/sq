@@ -48,7 +48,7 @@ type DBWriter struct {
 	errCh    chan error
 
 	// querySrc is the source of the query whose records are written, or nil
-	// if not known. QuerySQL sets it before it calls Open.
+	// if not known. QuerySQL sets it, via setQuery, before it calls Open.
 	querySrc *source.Source
 
 	// conn is the destination connection that the writer writes through
@@ -178,6 +178,18 @@ func NewLazyDBWriter(msg string, destSrc *source.Source, destDrvr driver.Driver,
 	// rollback err. errCh has size 3 to leave a spare slot: a send to
 	// a full errCh blocks if nothing is reading it. Without real
 	// transactions, a failed write sends one err (see endFailure).
+}
+
+// setQuery sets the source of the query whose records are written. It returns
+// an error if the query returned no columns, as input such as
+// "SELECT 1; DELETE FROM t" can: there's no table to create, and nothing to
+// insert.
+func (w *DBWriter) setQuery(src *source.Source, recMeta record.Meta) error {
+	if len(recMeta) == 0 {
+		return errz.Errorf("query against %s returned no columns", src.Handle)
+	}
+	w.querySrc = src
+	return nil
 }
 
 // Open implements RecordWriter.

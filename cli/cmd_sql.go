@@ -551,6 +551,15 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 		return err
 	}
 
+	// Refuse a statement such as DELETE before it runs, since it could change
+	// the source but return nothing to insert. ExecModeFor returns an error for
+	// input that it can't classify, which includes a parenthesized SELECT, so
+	// that input still runs. If it returns no columns, QuerySQL returns an error.
+	execMode, modeErr := fromGrip.SQLDriver().Dialect().ExecModeFor(args[0])
+	if modeErr == nil && execMode != dialect.ExecModeQuery {
+		return errz.Errorf("sql: --%s requires a query, but the input is a statement", flag.Insert)
+	}
+
 	inserter := libsq.NewLazyDBWriter(
 		"Insert records",
 		destSrc,
