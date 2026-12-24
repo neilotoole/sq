@@ -230,7 +230,7 @@ func TestToDriverValue(t *testing.T) {
 		{"interval_negative", fld(bigquery.IntervalFieldType), interval("-1-2 -3 -4:5:6"), "-1-2 -3 -4:5:6"},
 		{
 			"interval_negative_fraction", fld(bigquery.IntervalFieldType),
-			interval("0-0 0 -1:0:0.5"), "0-0 0 -1:0:0.5",
+			interval("0-0 0 -1:0:0.5"), "0-0 0 -1:0:0.500",
 		},
 		// The client parses 0.000065s as 64999ns.
 		{
@@ -270,6 +270,85 @@ func TestToDriverValue(t *testing.T) {
 			}(),
 			vals(&bigquery.RangeValue{}),
 			`["[UNBOUNDED, UNBOUNDED)"]`,
+		},
+
+		// Fractions of a second, as CAST(x AS STRING) writes them.
+		{
+			"interval_millis", fld(bigquery.IntervalFieldType),
+			interval("0-0 0 0:0:0.5"), "0-0 0 0:0:0.500",
+		},
+		{
+			"interval_micros_trailing_zeros", fld(bigquery.IntervalFieldType),
+			interval("0-0 0 0:0:0.1234"), "0-0 0 0:0:0.123400",
+		},
+		{"interval_zero", fld(bigquery.IntervalFieldType), interval("0-0 0 0:0:0"), "0-0 0 0:0:0"},
+		{
+			"range_datetime_millis", rangeOf(bigquery.DateTimeFieldType),
+			&bigquery.RangeValue{
+				Start: civil.DateTime{Date: date, Time: civil.Time{Hour: 13, Minute: 14, Second: 15, Nanosecond: 500000000}},
+			},
+			"[2024-01-02 13:14:15.500, UNBOUNDED)",
+		},
+		{
+			"range_timestamp_millis", rangeOf(bigquery.TimestampFieldType),
+			&bigquery.RangeValue{Start: time.Date(2024, time.January, 2, 13, 14, 15, 500000000, time.UTC)},
+			"[2024-01-02 13:14:15.500+00, UNBOUNDED)",
+		},
+		{
+			"range_datetime_micros", rangeOf(bigquery.DateTimeFieldType),
+			&bigquery.RangeValue{
+				Start: civil.DateTime{Date: date, Time: civil.Time{Hour: 13, Minute: 14, Second: 15, Nanosecond: 123400000}},
+			},
+			"[2024-01-02 13:14:15.123400, UNBOUNDED)",
+		},
+		{
+			"range_timestamp_micros", rangeOf(bigquery.TimestampFieldType),
+			&bigquery.RangeValue{Start: time.Date(2024, time.January, 2, 13, 14, 15, 123400000, time.UTC)},
+			"[2024-01-02 13:14:15.123400+00, UNBOUNDED)",
+		},
+		{
+			"range_datetime_zero", rangeOf(bigquery.DateTimeFieldType),
+			&bigquery.RangeValue{
+				Start: civil.DateTime{Date: date, Time: civil.Time{}},
+			},
+			"[2024-01-02 00:00:00, UNBOUNDED)",
+		},
+		{
+			"range_timestamp_zero", rangeOf(bigquery.TimestampFieldType),
+			&bigquery.RangeValue{Start: time.Date(2024, time.January, 2, 0, 0, 0, 0, time.UTC)},
+			"[2024-01-02 00:00:00+00, UNBOUNDED)",
+		},
+
+		{
+			"array_struct_null",
+			func() *bigquery.FieldSchema {
+				f := structXY()
+				f.Repeated = true
+				return f
+			}(),
+			vals(nil, vals(int64(1), "a")),
+			`[null, {"x": 1, "y": "a"}]`,
+		},
+		{"struct_nested_null", record(named("s", structXY())), vals(nil), `{"s": null}`},
+		{
+			"struct_in_struct",
+			record(named("s", structXY())),
+			vals(vals(int64(1), "a")),
+			`{"s": {"x": 1, "y": "a"}}`,
+		},
+		{
+			// The client returns an empty or NULL array as a typed nil slice.
+			"struct_empty_and_null_arrays",
+			record(
+				named("e", arr(bigquery.IntegerFieldType)),
+				named("n", arr(bigquery.StringFieldType)),
+			),
+			vals([]bigquery.Value{}, []bigquery.Value(nil)),
+			`{"e": [], "n": []}`,
+		},
+		{
+			"array_json", arr(bigquery.JSONFieldType), vals(`{"k":[1]}`, `"s"`, `null`),
+			`[{"k":[1]}, "s", null]`,
 		},
 
 		{"array", arr(bigquery.IntegerFieldType), vals(int64(1), int64(2)), "[1, 2]"},

@@ -10,7 +10,6 @@ import (
 	"math"
 	"math/big"
 	"reflect"
-	"strconv"
 	"strings"
 	"time"
 
@@ -316,14 +315,22 @@ func intervalText(iv *bigquery.IntervalValue) string {
 
 	s := fmt.Sprintf("%s%d-%d %d %s%d:%d:%d", ymSign, abs(iv.Years), abs(iv.Months), iv.Days,
 		timeSign, abs(iv.Hours), abs(iv.Minutes), abs(iv.Seconds))
+	return s + fractionText(abs(iv.SubSecondNanos))
+}
 
-	// BigQuery's precision is the microsecond, but the client's parsing can
-	// be 1ns short of it, so round.
-	if micros := (abs(iv.SubSecondNanos) + 500) / 1000; micros != 0 {
-		frac := strconv.FormatInt(1_000_000+micros, 10)[1:] // Zero-padded to 6.
-		s += "." + strings.TrimRight(frac, "0")
+// fractionText returns the fraction of a second as BigQuery's CAST to STRING
+// writes it: nothing if zero, 3 digits if that's exact, else 6. BigQuery's
+// precision is the microsecond, but the client's parsing of an INTERVAL can be
+// 1ns short of it, so nanos is rounded.
+func fractionText(nanos int64) string {
+	switch micros := (nanos + 500) / 1000; {
+	case micros == 0:
+		return ""
+	case micros%1000 == 0:
+		return fmt.Sprintf(".%03d", micros/1000)
+	default:
+		return fmt.Sprintf(".%06d", micros)
 	}
-	return s
 }
 
 // rangeText returns v in BigQuery's text form, such as
@@ -340,6 +347,11 @@ func rangeText(v *bigquery.RangeValue) (string, error) {
 	return "[" + start + ", " + end + ")", nil
 }
 
+// secondsText returns the date and time of t, with its fraction of a second.
+func secondsText(t time.Time) string {
+	return t.Format(time.DateTime) + fractionText(int64(t.Nanosecond()))
+}
+
 // rangeEndText returns the text of one end of a range. A nil v is an open end.
 func rangeEndText(v bigquery.Value) (string, error) {
 	switch v := v.(type) {
@@ -348,9 +360,9 @@ func rangeEndText(v bigquery.Value) (string, error) {
 	case civil.Date:
 		return v.String(), nil
 	case civil.DateTime:
-		return bigquery.CivilDateTimeString(v), nil
+		return secondsText(v.In(time.UTC)), nil
 	case time.Time:
-		return v.UTC().Format("2006-01-02 15:04:05.999999-07"), nil
+		return secondsText(v.UTC()) + "+00", nil
 	default:
 		return "", errz.Errorf("unhandled range value type {%T}", v)
 	}
