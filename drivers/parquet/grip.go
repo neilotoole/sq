@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/url"
 	"path"
+	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
@@ -108,11 +109,30 @@ func remoteFileName(loc string) string {
 		return u.Host
 	}
 	if location.IsObjectStore(loc) {
-		return path.Base(location.RedactLiteral(loc))
+		return objectName(loc)
 	}
 	name := path.Base(u.EscapedPath())
 	if unescaped, err := url.PathUnescape(name); err == nil {
 		name = unescaped
+	}
+	return name
+}
+
+// objectName returns the last segment of an object-store location's key. Any
+// text from the first '?' or '#' on is taken from the redacted location. The
+// text before it isn't, because redacting a URL also re-encodes its path: a
+// space would become "%20".
+func objectName(loc string) string {
+	_, key, _ := strings.Cut(loc, "://")
+	_, key, _ = strings.Cut(key, "/")
+	i := strings.IndexAny(key, "?#")
+	if i < 0 {
+		return path.Base(key)
+	}
+	name := path.Base(key[:i])
+	redacted := location.RedactLiteral(loc)
+	if j := strings.IndexAny(redacted, "?#"); j >= 0 {
+		name += redacted[j:]
 	}
 	return name
 }

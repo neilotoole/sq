@@ -141,6 +141,8 @@ func TestRemoteFileName(t *testing.T) {
 		{"s3://bucket/k.parquet", "k.parquet"},
 		{"s3://bucket/dir/sub/k.parquet", "k.parquet"},
 		{"s3://bucket/dir/", "dir"},
+		{"s3://bucket/dir/a b.parquet", "a b.parquet"},
+		{"s3://alice:hunter2@bucket/a b#token=sekrit", "a b#token=xxxxx"},
 		{"s3://bucket/a%2Fb.parquet", "a%2Fb.parquet"},
 		{"s3://bucket/a?b.parquet", "a?b.parquet"},
 		{"s3://bucket/a#b.parquet", "a#b.parquet"},
