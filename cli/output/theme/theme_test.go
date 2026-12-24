@@ -508,7 +508,7 @@ func builtinNames(t *testing.T) []string {
 }
 
 // TestBuiltins_strict checks every built-in theme in strict mode: it loads,
-// has no problems at all, and its hex colors are lowercase.
+// has no problems at all, starts with the schema directive, and has lowercase hex colors.
 func TestBuiltins_strict(t *testing.T) {
 	t.Parallel()
 
@@ -520,6 +520,8 @@ func TestBuiltins_strict(t *testing.T) {
 
 		data, err := fs.ReadFile(themes.FS, name+Ext)
 		require.NoError(t, err)
+		first, _, _ := strings.Cut(string(data), "\n")
+		require.Equal(t, "# $schema: ../jsonschema/theme.schema.json", first, name)
 		require.False(t, upperHex.Match(data), "%s: hex colors must be lowercase", name)
 		require.NotEmpty(t, th.File().Description, "%s: needs a description", name)
 	}

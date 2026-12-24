@@ -67,8 +67,9 @@ func TestCmdVersion(t *testing.T) {
 		"revision": bi.JSONSchema.Revision,
 		"catalog":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/schemacatalog.json",
 		"global": map[string]any{
-			"error": "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/error.schema.json",
-			"theme": "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/theme.schema.json",
+			"error":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/error.schema.json",
+			"config": "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/config.schema.json",
+			"theme":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/theme.schema.json",
 		},
 	}, m["jsonschema"])
 	require.Equal(t, runtime.GOOS, m["host"].(map[string]any)["platform"])
@@ -94,8 +95,9 @@ func TestCmdVersion(t *testing.T) {
 		"revision": bi.JSONSchema.Revision,
 		"catalog":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/schemacatalog.json",
 		"global": map[string]any{
-			"error": "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/error.schema.json",
-			"theme": "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/theme.schema.json",
+			"error":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/error.schema.json",
+			"config": "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/config.schema.json",
+			"theme":  "https://sq.io/jsonschema/" + bi.JSONSchema.Revision + "/theme.schema.json",
 		},
 	}, m["jsonschema"])
 	require.Equal(t, runtime.GOOS, m["host"].(map[string]any)["platform"])

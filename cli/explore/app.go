@@ -239,10 +239,21 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		if v.handle != m.focusedSrc.Handle {
 			return nil
 		}
+		if tr := m.schema; tr.checkingFK() && tr.pending.table.tableName == v.tableName {
+			target := tr.pending
+			tr.pending = nil
+			m.cancelTable()
+			if v.err != nil {
+				m.notice = m.cfg.Pr.Error.Sprint("! " + stringz.Printable(v.err.Error()))
+				return nil
+			}
+			return m.visitForeignKey(target, v.meta)
+		}
 		m.schema.setTableMeta(v.tableName, v.meta)
 		if v.tableName == m.focusedTbl {
 			m.cancelTable()
 			m.tableErr = v.err
+			m.finishFollow()
 		}
 	case previewMetaLoadedMsg:
 		if m.preview != nil {
@@ -299,6 +310,15 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case key.Matches(msg, k.Copy):
 		m.copyCurrentAddress()
+		return nil
+	case m.focused != paneSources && m.preview == nil && key.Matches(msg, k.FK):
+		m.showForeignKeys()
+		return nil
+	}
+	if m.schema.pending != nil && m.interruptFollow(msg) {
+		return nil
+	}
+	switch {
 	case key.Matches(msg, k.Refresh):
 		if m.sources.selectedSource() == nil {
 			return nil
@@ -332,6 +352,10 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 		return m.focus((m.focused + numPanes - 1) % numPanes)
 	case m.preview != nil:
 		m.pressPreview(msg)
+	case m.focused != paneSources && key.Matches(msg, k.JumpBack):
+		m.jumpBack()
+	case m.focused != paneSources && key.Matches(msg, k.Enter) && m.schema.onForeignKey():
+		return m.followForeignKey()
 	case m.focused == paneDetail:
 		return m.scrollDetail(msg)
 	case key.Matches(msg, k.Right):
@@ -462,10 +486,19 @@ func (m *Model) syncTable() tea.Cmd {
 		m.tableErr = nil
 	}
 	m.focusedTbl = name
+	// Back can restore an expanded branch whose load was still pending
+	// at the time of the jump. Populate it when the user visits it again.
+	if n.expanded && n.children == nil && n.tableMeta != nil {
+		m.schema.setTableMeta(name, n.tableMeta)
+	}
 	if n.tableMeta != nil || m.stopTable != nil || m.fetcher == nil {
 		return nil
 	}
 	m.tableErr = nil
+	return m.loadTable(name)
+}
+
+func (m *Model) loadTable(name string) tea.Cmd {
 	ctx, stop := context.WithCancel(m.sourceCtx)
 	m.stopTable = stop
 	m.loads.table = time.Now()

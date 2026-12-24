@@ -29,6 +29,13 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
+// hangTimeout is how long a test in this file waits before it treats a diff as
+// hung. A passing diff takes about a second at most, but far longer on an
+// overloaded machine, so the limit is generous. Keep it well below the time
+// that the billion-row views in these tests take to read (over two minutes on
+// a fast machine): a diff that fails to cancel such a read must hit the limit.
+const hangTimeout = time.Minute
+
 // TestDiff_Data_ConnMaxOpen verifies that a data diff doesn't hang when a
 // source's conn.max-open is too low for the diff's concurrent data queries.
 // Each table diff streams a query on each side at once, and holds each
@@ -117,7 +124,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 				}
 			}
 
-			ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+			ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 			defer cancel()
 			baseOpts := options.Options{tuning.OptRecBufSize.Key(): 16}
 			if tc.baseMaxOpen > 0 {
@@ -180,7 +187,7 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 
 			var r result
 			select {
-			case <-time.After(15 * time.Second):
+			case <-time.After(hangTimeout + 15*time.Second):
 				t.Fatal("diff didn't return")
 			case r = <-resultCh:
 			}
@@ -261,7 +268,7 @@ SELECT i FROM seq`)
 SELECT CASE WHEN v = 2 THEN abs(-9223372036854775807 - 1) ELSE v END AS x FROM b_values`)
 	right.Options = options.Options{driver.OptConnMaxOpen.Key(): 1}
 
-	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 	defer cancel()
 	tr := testrun.New(ctx, t, nil).Hush().Add(left, right)
 	err := tr.Exec("diff", "--all", "--stop", "0", left.Handle, right.Handle)
@@ -293,7 +300,7 @@ SELECT sum(i) FROM seq)`)
 WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 3000000)
 SELECT CASE WHEN i = 2 THEN abs(-9223372036854775807 - 1) ELSE i END AS x FROM seq`)
 
-	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 	defer cancel()
 	tr := testrun.New(ctx, t, nil).Hush().Add(left, right)
 	err := tr.Exec("diff", "--data", "--stop", "0", left.Handle, right.Handle)
@@ -328,7 +335,7 @@ func TestExecSourceDiff_ConnMaxOpen_CancelsHunkWriter(t *testing.T) {
 WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i < 3000000)
 SELECT CASE WHEN i = 2 THEN abs(-9223372036854775807 - 1) ELSE i END AS x FROM seq`)
 
-	ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+	ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 	defer cancel()
 	ru := th.Run()
 	require.NoError(t, cli.FinishRunInit(ctx, ru))
@@ -418,7 +425,7 @@ SELECT i FROM seq`)
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(th.Context, 15*time.Second)
+			ctx, cancel := context.WithTimeout(th.Context, hangTimeout)
 			defer cancel()
 			tr := testrun.New(ctx, t, nil).Hush().Add(empty, src)
 			err := tr.Exec("diff", tc.mode, "--stop", "0", tc.left, tc.right)

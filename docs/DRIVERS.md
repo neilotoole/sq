@@ -146,6 +146,10 @@ past drivers shipped without some of them. Work through the list.
    - A hosted engine gets its own fixture and workflow instead. See
      [Hosted engines](#hosted-engines).
 8. **Call sites outside the driver** that switch on the driver type and fall through silently:
+   - If the driver supports `driver.*` source options, add it to the matching group in
+     [`configSourceSchema`](../cli/cmd_jsonschema_config.go) or create a group for its options.
+     Run `make jsonschema` and `make jsonschema-test` to regenerate the schema and check it
+     against the registered options.
    - `foldsTableNameCase` in [`cli/diff/exec_table.go`](../cli/diff/exec_table.go): include the
      engine if it resolves a table name ignoring case, even a quoted one, as SQLite, rqlite,
      DuckDB and Databricks do. The switch is marked `//nolint:exhaustive`, so nothing flags a
@@ -432,6 +436,10 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   mode, classifies a statement after a `WITH` clause by its outer verb, and `EXECUTE IMMEDIATE`
   by its literal statement. Cassandra's sends a conditional write, such as
   `INSERT ... IF NOT EXISTS`, to query mode, because it returns a row.
+- **RowKeywords**: `sq sql --insert` refuses input before running it if every statement is one such
+  as `DELETE` or `CREATE`, and none has one of these keywords outside parentheses. Leave it empty
+  for the default, `RETURNING`. SQL Server uses `OUTPUT`, and also `SELECT`, `EXEC` and
+  `EXECUTE`, because T-SQL doesn't require a semicolon before the next statement.
 - **ClassifyFunc** tells the planner which proprietary functions aggregate rows or read a window.
   The driver gets the lower-case name without the leading underscore and the argument count.
   For example, SQLite's `_max(x)` aggregates rows and `_max(x, y)` compares values in one row.

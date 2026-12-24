@@ -7,7 +7,6 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/neilotoole/sq/cli/internal/browse"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/tablew"
 	"github.com/neilotoole/sq/cli/output/theme"
@@ -44,9 +43,27 @@ func (p *previewBuffer) summary(limit, width int) string {
 // previewGrid keeps the header and cells separate so the viewport can
 // move by column. Widths include every fetched row, even those off screen.
 type previewGrid struct {
-	header []string
-	widths []int
-	rows   [][]string
+	rowStyle *colorz.Style
+	header   []string
+	widths   []int
+	rows     [][]string
+}
+
+// Keep the data colors readable on the selected row. On a 16-color
+// terminal the palette has no reliable shade close to the background.
+func previewRowStyle(pr *output.Printing) *colorz.Style {
+	if pr.IsMonochrome() {
+		return nil
+	}
+	palette := pr.Theme()
+	if palette.Depth() == colorz.Depth16 {
+		return colorz.NewStyle(colorz.Spec{Attrs: colorz.AttrUnderline})
+	}
+	bg := colorz.RGBColor(59, 66, 82)
+	if palette.Background() == theme.Light {
+		bg = colorz.RGBColor(230, 236, 244)
+	}
+	return colorz.NewStyle(colorz.Spec{Bg: bg}.ForDepth(palette.Depth()))
 }
 
 var typeHints = map[kind.Kind]string{
@@ -63,6 +80,7 @@ func (p *previewBuffer) format(pr *output.Printing) {
 	}
 	pr = pr.Scoped(theme.ScopeTable)
 	if g.header == nil {
+		g.rowStyle = previewRowStyle(pr)
 		g.header = make([]string, len(p.meta))
 		g.widths = make([]int, len(p.meta))
 		for i, f := range p.meta {
@@ -99,10 +117,11 @@ func (p *previewBuffer) format(pr *output.Printing) {
 type previewWindow struct {
 	frozenWidths       []int
 	frozen, first, end int
+	lastWidth          int
 }
 
 const (
-	columnGap      = "  "
+	columnGap      = " "
 	freezeRule     = " │ "
 	minScrollWidth = 8
 )
@@ -115,19 +134,22 @@ func (g *previewGrid) window(width, frozen, col int) previewWindow {
 		return previewWindow{}
 	}
 	var w previewWindow
-	free := width - 1 // Marker before the first column.
+	// Every column reserves the same two spaces for the moving marker.
+	markerWidth := len(marker(false))
+	gap := len(columnGap) + markerWidth
+	free := width - markerWidth
 	for w.frozen < min(frozen, n-1) {
-		gap := len(columnGap)
+		sep := gap
 		if w.frozen == 0 {
-			gap = ansi.StringWidth(freezeRule)
+			sep = ansi.StringWidth(freezeRule) + markerWidth
 		}
 		full := g.widths[w.frozen]
 		// Shorten a long key before dropping it altogether.
-		size := min(full, free-gap-minScrollWidth)
+		size := min(full, free-sep-minScrollWidth)
 		if size < min(full, minScrollWidth) {
 			break
 		}
-		free -= size + gap
+		free -= size + sep
 		w.frozenWidths = append(w.frozenWidths, size)
 		w.frozen++
 	}
@@ -135,19 +157,21 @@ func (g *previewGrid) window(width, frozen, col int) previewWindow {
 	// Stop panning once the last column fits, including after a resize.
 	lastStart := n - 1
 	used := g.widths[lastStart]
-	for lastStart > w.frozen && used+len(columnGap)+g.widths[lastStart-1] <= free {
+	for lastStart > w.frozen && used+gap+g.widths[lastStart-1] <= free {
 		lastStart--
-		used += len(columnGap) + g.widths[lastStart]
+		used += gap + g.widths[lastStart]
 	}
 	w.first = min(max(w.frozen, col), lastStart)
 	w.end = w.first + 1
 	used = g.widths[w.first]
-	for w.end < n && used+len(columnGap)+g.widths[w.end] <= free {
-		used += len(columnGap) + g.widths[w.end]
+	for w.end < n && used+gap+g.widths[w.end] <= free {
+		used += gap + g.widths[w.end]
 		w.end++
 	}
+	w.lastWidth = min(g.widths[w.end-1], max(0, free))
 	// Use any substantial space left over for part of the next column.
-	if w.end < n && free-used-len(columnGap) >= minScrollWidth {
+	if left := free - used - gap; w.end < n && left >= minScrollWidth {
+		w.lastWidth = left
 		w.end++
 	}
 	return w
@@ -155,29 +179,40 @@ func (g *previewGrid) window(width, frozen, col int) previewWindow {
 
 func (g *previewGrid) line(pr *output.Printing, w previewWindow, row []string, width, selected int) string {
 	var b strings.Builder
+	focused := selected >= 0 && g.rowStyle != nil
 	for j := 0; j < w.end; j++ {
 		if j == w.frozen {
 			j = w.first
 		}
-		if j == w.first && w.frozen > 0 {
-			b.WriteString(pr.Muted.Sprint(" │"))
-		} else if b.Len() > 0 {
-			b.WriteByte(' ')
+		prefix := marker(j == selected)
+		if j == selected {
+			prefix = pr.Header.Sprint(prefix)
 		}
+		if b.Len() > 0 {
+			sep := columnGap
+			if j == w.first && w.frozen > 0 {
+				sep = pr.Muted.Sprint(freezeRule)
+			}
+			prefix = sep + prefix
+			if focused {
+				prefix = g.rowStyle.Sprint(prefix)
+			}
+		}
+		b.WriteString(prefix)
 		value, size := row[j], g.widths[j]
-		if j < w.frozen && w.frozenWidths[j] < size {
+		if j < w.frozen {
 			size = w.frozenWidths[j]
+		} else if j+1 == w.end {
+			size = w.lastWidth
+		}
+		if size < g.widths[j] {
 			value = ansi.Truncate(value, size, "…")
 		}
-		if j == selected {
-			b.WriteString(pr.Header.Sprint("▸"))
-			highlight := browse.Restyle(pr, pr.Name, colorz.AttrReverse, 0)
-			value = highlight(ansi.Strip(value))
-		} else {
-			b.WriteByte(' ')
-		}
-		if j+1 < w.end {
+		if j+1 < w.end || focused {
 			value = pad(value, size)
+		}
+		if focused {
+			value = g.rowStyle.Sprint(value)
 		}
 		b.WriteString(value)
 	}
