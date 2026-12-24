@@ -926,7 +926,7 @@ func TestBatchInsert(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	bi, err := drvr.NewBatchInsert(th.Context, "batch ingest", conn, src, tblName,
+	bi, err := drvr.NewBatchInsert(th.Context, "batch ingest", conn, conn, src, tblName,
 		[]string{"a", "b", "c", "d"})
 	require.NoError(t, err)
 

@@ -28,7 +28,12 @@ address. Homebrew users don't hear about a release before `brew upgrade` can ins
 - its output is piped or redirected, as in `sq version | awk '{print $2}'`;
 - it runs in CI;
 - you use `--json` or `--yaml`, in which case `latest_version` is `null`;
-- the update check is off, or `sq` is a development build.
+- the update check is off.
+
+The update check is always off in development builds, Nix installs, Linux containers run by Docker
+or Podman, and builds from source that don't turn it on, such as Void Linux's package. It's on by
+default in Homebrew installs and the `sq` release builds, which include the project's apt and yum
+repositories. See [packaging `sq`](/docs/install/other#packaging).
 
 `sq --version` works the same way. No other command checks for updates.
 
@@ -58,7 +63,18 @@ To turn off the update check, set the `SQ_NO_UPDATE_CHECK` envar to any non-empt
 $ sq config set update.check false
 ```
 
-`sq version -v` shows why there's no latest version if there was no check.
+`sq version -v` shows whether the update check is on, and why not if it's off. When a new release
+is available, it also shows how to upgrade for the way you installed `sq`:
+
+```shell
+$ sq version -v
+sq v0.57.0
+[...]
+Latest version:        v0.58.2 available
+Upgrade:               brew upgrade sq
+Update check:          on
+[...]
+```
 
 If you upgrade before the formula does, `sq` reports the version you're running as the latest.
 

@@ -20,6 +20,19 @@ Upgrading from `v0.58.2`
 · [Previous JSON Schemas (rev3)](https://sq.io/jsonschema/rev3/schemacatalog.json)
 · [Preview JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
 
+### Database properties of document sources
+
+`sq` now opens the ingested data of a [document source](/docs/concepts#document-source), such as
+CSV or Excel, read-only. This changes two of the SQLite settings that `--dbprops` and `--verbose`
+show for these sources. In JSON or YAML output, read them from `.db_properties` for `--verbose`,
+or from the top level for `--dbprops`.
+
+- `query_only` is no longer listed. It was always `0`. Remove any check for it.
+- `journal_mode` is now always `delete`. It was `memory` if `sq` had just ingested the source, and
+  `delete` if it used the cache.
+
+SQLite sources aren't affected.
+
 ### Postgres foreign keys
 
 Two tables can use the same constraint name. In this example, `orders.owner_id` references

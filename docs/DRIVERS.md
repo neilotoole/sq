@@ -242,7 +242,7 @@ Most also have:
 - **`{driver}_test.go`**: Integration tests using the external test package.
 
 Other files appear where a driver needs them: the write path (`write.go`, `ddl.go`, `insert.go`),
-its own batch inserter (`batch.go`, ClickHouse), statement classification for `sq sql` (`exec.go`,
+its own batch inserter (`batch.go`, ClickHouse and DuckDB), statement classification for `sq sql` (`exec.go`,
 Databricks and Cassandra), and table layout metadata (`layout.go`, ClickHouse). A driver can also
 wrap its Go client's `database/sql` driver to fix what the client reports: rqlite's `sqldriver.go`
 supplies column type names the client doesn't, and converts its date and boolean values.
@@ -453,7 +453,8 @@ SQL drivers must return a fully initialized `dialect.Dialect` from the
   See [#1840](https://github.com/neilotoole/sq/issues/1840).
 - **MaxBatchValues**: The most placeholders in one batch insert statement, counted as rows ×
   columns: `DefaultNewBatchInsert` divides it by the column count to get the rows per batch.
-  ClickHouse's own batch inserter reads it as rows per batch instead.
+  ClickHouse's own batch inserter reads it as rows per batch instead. DuckDB's uses the Appender
+  API, and `MaxBatchValues` applies only when it falls back to `INSERT`.
 - **IntBool**: Whether the database uses integers (0/1) for boolean values.
   Set by MySQL (`TINYINT(1)`) and Oracle (`NUMBER(1,0)`).
 - **SingleWriter**: Set when the engine permits only one write transaction at a
@@ -707,7 +708,11 @@ Key considerations:
   table, as CSV does and an XLSX workbook doesn't.
 - **Ingest pattern**: `Open` doesn't connect. It hands an ingest func to `Ingester.OpenIngest`,
   which manages the scratch database (SQLite by default) and the ingest cache, and returns
-  a `Grip` on the scratch database. See `Open` in [`csv.go`](../drivers/csv/csv.go) and
+  a `Grip` on the scratch database. Pass it the access mode that `Open` was given. After the
+  ingest, the scratch database can be closed and reopened read-only, if its driver implements
+  `driver.ReadOnlyReopener`, so that a query can't change the ingested data. An ingest func must
+  not keep using the `Grip` that it's given after it returns.
+  See `Open` in [`csv.go`](../drivers/csv/csv.go) and
   [`csv/ingest.go`](../drivers/csv/ingest.go).
 - **Type detection**: a `files.TypeDetectFunc` lets `sq add` infer the type from the file. It
   returns a type plus a confidence score, so that competing detectors can be ranked. A format

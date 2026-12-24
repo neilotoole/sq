@@ -48,7 +48,7 @@ type DBWriter struct {
 	errCh    chan error
 
 	// querySrc is the source of the query whose records are written, or nil
-	// if not known. QuerySQL sets it before it calls Open.
+	// if not known. QuerySQL sets it, via setQuery, before it calls Open.
 	querySrc *source.Source
 
 	// conn is the destination connection that the writer writes through
@@ -180,6 +180,18 @@ func NewLazyDBWriter(msg string, destSrc *source.Source, destDrvr driver.Driver,
 	// transactions, a failed write sends one err (see endFailure).
 }
 
+// setQuery sets the source of the query whose records are written. It returns
+// an error if the query returned no columns, as input such as
+// "SELECT 1; DELETE FROM t" can: there's no table to create, and nothing to
+// insert.
+func (w *DBWriter) setQuery(src *source.Source, recMeta record.Meta) error {
+	if len(recMeta) == 0 {
+		return errz.Errorf("query against %s returned no columns", src.Handle)
+	}
+	w.querySrc = src
+	return nil
+}
+
 // Open implements RecordWriter.
 func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMeta record.Meta) (
 	chan<- record.Record, <-chan error, error,
@@ -268,6 +280,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 	w.bi, err = w.destGrip.SQLDriver().NewBatchInsert(
 		biCtx,
 		w.msg,
+		conn,
 		tx,
 		w.destGrip.Source(),
 		w.destTbl,
@@ -321,7 +334,7 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 					return
 				}
 
-				if err = w.doInsert(biCtx, tx, rec); err != nil {
+				if err = w.doInsert(biCtx, conn, tx, rec); err != nil {
 					w.fail(ctx, tx, err)
 					return
 				}
@@ -397,6 +410,7 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 		biCtx,
 		w.msg,
 		conn,
+		conn,
 		w.destGrip.Source(),
 		w.destTbl,
 		recMeta.Names(),
@@ -441,7 +455,7 @@ func (w *DBWriter) openNoTx(ctx context.Context, conn *sql.Conn, recMeta record.
 					return
 				}
 
-				if err := w.doInsert(biCtx, conn, rec); err != nil {
+				if err := w.doInsert(biCtx, conn, conn, rec); err != nil {
 					w.failNoTx(ctx, err)
 					return
 				}
@@ -739,9 +753,9 @@ func (w *DBWriter) flushBatch() error {
 	return firstErr
 }
 
-func (w *DBWriter) doInsert(ctx context.Context, db sqlz.DB, rec record.Record) error {
+func (w *DBWriter) doInsert(ctx context.Context, conn *sql.Conn, db sqlz.DB, rec record.Record) error {
 	if w.ingest != nil {
-		if err := w.prepareIngest(ctx, db, rec); err != nil {
+		if err := w.prepareIngest(ctx, conn, db, rec); err != nil {
 			return err
 		}
 	}

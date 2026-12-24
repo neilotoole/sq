@@ -1130,7 +1130,7 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 }
 
 // NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
@@ -1519,9 +1519,12 @@ func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (st
 	for _, field := range fields {
 		key, raw, _ := strings.Cut(field, "=")
 		name, _ := url.QueryUnescape(key)
-		if explicitRO && (name == "_journal_mode" || name == "_journal") {
-			// Changing the journal mode is a write, and would fail.
-			continue
+		if explicitRO {
+			switch name {
+			case "_journal_mode", "_journal", "_auto_vacuum", "_vacuum":
+				// Changing either setting is a write, and would fail.
+				continue
+			}
 		}
 		if name == "cache" {
 			value, _ := url.QueryUnescape(raw)
@@ -1659,6 +1662,42 @@ func dsnFromLocation(loc string) (string, error) {
 		return "", errz.Errorf("invalid sqlite3 location: missing %q prefix", Prefix)
 	}
 	return loc[len(Prefix):], nil
+}
+
+// Compile-time check: driveri implements driver.ReadOnlyReopener.
+var _ driver.ReadOnlyReopener = (*driveri)(nil)
+
+// CanReopenReadOnly implements driver.ReadOnlyReopener. It returns false for
+// an in-memory database, and for an empty path, which is a temporary database
+// that SQLite deletes when it's closed.
+func (d *driveri) CanReopenReadOnly(loc string) bool {
+	dsn, err := dsnFromLocation(loc)
+	if err != nil {
+		return false
+	}
+	isURI := strings.HasPrefix(dsn, "file:")
+	if isURI {
+		dsn, _, _ = strings.Cut(dsn, "#")
+	}
+	path, query, _ := strings.Cut(dsn, "?")
+	// The driver opens a plain path as a URI too. It escapes a "#" in the path,
+	// but not in the query, where it starts a fragment.
+	query, _, _ = strings.Cut(query, "#")
+	params, err := url.ParseQuery(query)
+	if err != nil {
+		return false
+	}
+	if isURI {
+		uriPath := strings.TrimPrefix(path, "file:")
+		if path, err = url.PathUnescape(strings.TrimPrefix(uriPath, "//")); err != nil {
+			return false
+		}
+	}
+	if path == "" || path == ":memory:" || slices.Contains(params["vfs"], "memdb") {
+		return false
+	}
+	modes := params["mode"]
+	return len(modes) == 0 || modes[len(modes)-1] != "memory" // SQLite uses the last one.
 }
 
 // filePathFromLocation returns the on-disk file path for a sqlite3
