@@ -92,6 +92,8 @@ accepts either.
 The first line in the example tells the YAML language server where to find the schema.
 The theme browser adds it when you create `personal.yml`. Add it yourself to existing
 themes to get completions and diagnostics. The URL follows the latest release.
+The short `# $schema:` comment requires YAML language server 1.22.0 or later.
+Existing `# yaml-language-server: $schema=` comments still work.
 
 For offline editing, run `sq jsonschema theme -M > theme.schema.json` in the configuration
 directory, one level above `themes/`. Use this first line in your theme to select the local copy.

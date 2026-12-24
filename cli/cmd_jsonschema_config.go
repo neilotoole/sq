@@ -165,6 +165,7 @@ func configSourceOptions(defs jsonschema.Definitions, name string, typ drivertyp
 // configOptionValues lists closed sets. A completion list that can also
 // accept arbitrary input (such as a custom CSV delimiter) isn't an enum.
 func configOptionValues(opt options.Opt) []string {
+	// Keep the legacy "table" spelling wherever the format parser accepts it as "text".
 	switch opt.Key() {
 	case OptFormat.Key(), OptDiffDataFormat.Key():
 		// Both settings accept every format on save. Individual commands

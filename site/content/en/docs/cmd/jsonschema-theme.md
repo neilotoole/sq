@@ -24,8 +24,9 @@ above `themes/`. This keeps it out of the list of themes.
 sq jsonschema theme -M > theme.schema.json
 ```
 
-Put this comment on the first line of the theme file to tell the YAML language server
-to read your local copy.
+Put this comment on the first line of the theme file to use your local copy. The YAML
+language server recognizes this syntax from version 1.22.0 onward. With an older version,
+use the [longer form](/docs/config/themes#suggestions-in-your-editor) with the same path.
 
 ```yaml
 # $schema: ../theme.schema.json

@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	yaml "github.com/goccy/go-yaml"
@@ -12,6 +14,8 @@ import (
 	"github.com/neilotoole/sq/cli"
 	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/config/yamlstore"
+	"github.com/neilotoole/sq/cli/testrun"
+	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
@@ -71,6 +75,51 @@ func TestConfigSchema(t *testing.T) {
 			input, err := yaml.YAMLToJSON([]byte(tc.doc))
 			require.NoError(t, err)
 			checkInstance(t, check, path, input, tc.valid)
+		})
+	}
+}
+
+// Check both sides of every driver condition against the CLI registries.
+// A new driver with its own options must not silently get only the common ones.
+func TestConfigSchemaSourceOptions(t *testing.T) {
+	root, err := findRoot()
+	require.NoError(t, err)
+	data, err := os.ReadFile(filepath.Join(root, "jsonschema", "config.schema.json"))
+	require.NoError(t, err)
+	schema, err := compileSchema(bytes.NewReader(data))
+	require.NoError(t, err)
+	item := schema.Properties["collection"].Properties["sources"].Items2020
+
+	ru := testrun.New(t.Context(), t, nil).Run
+	opts := ru.OptionsRegistry.Opts()
+	// Use the YAML representation of defaults such as durations and byte sizes.
+	defaults := options.Options{}
+	for _, opt := range opts {
+		defaults[opt.Key()] = opt.DefaultAny()
+	}
+	raw, err := ioz.MarshalYAML(defaults)
+	require.NoError(t, err)
+	input, err := yaml.YAMLToJSON(raw)
+	require.NoError(t, err)
+	var values map[string]any
+	require.NoError(t, json.Unmarshal(input, &values))
+
+	drivers := ru.DriverRegistry.DriversMetadata()
+	require.NotEmpty(t, drivers)
+	for _, md := range drivers {
+		t.Run(string(md.Type), func(t *testing.T) {
+			src := map[string]any{"handle": "@data", "driver": string(md.Type), "location": "example"}
+			for _, opt := range opts {
+				key := opt.Key()
+				src["options"] = map[string]any{key: values[key]}
+				allowed := opt.HasTag(options.TagSource) &&
+					(!strings.HasPrefix(key, "driver.") || opt.HasTag(string(md.Type)))
+				if allowed {
+					require.NoError(t, item.Validate(src), key)
+				} else {
+					require.Error(t, item.Validate(src), key)
+				}
+			}
 		})
 	}
 }

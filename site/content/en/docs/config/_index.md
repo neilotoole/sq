@@ -194,10 +194,9 @@ offline setup, see [`sq jsonschema config`](/docs/cmd/jsonschema-config).
 
 ## Upgrades
 
-When a new `sq` version changes the configuration file format, `sq` migrates `sq.yml` automatically on first
-run. Before that, it saves an exact backup in the same dir, so that you can restore the previous
-config if needed. The backup is named for the version that you're upgrading from, such as
-`sq.v0.53.0.bak.yml`.
+When the configuration file format changes, `sq` migrates `sq.yml` on the first run after an
+upgrade. Before doing so, it saves an exact backup in the same directory. The backup is named
+for the version you're upgrading from, such as `sq.v0.53.0.bak.yml`.
 
 The backup has user-only file permissions, but it includes any inline credentials in plaintext.
 That's still true if you later move them out of the config, for example with

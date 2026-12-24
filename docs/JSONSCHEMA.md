@@ -235,12 +235,14 @@ layout. The public fragments `#/$defs/Options` and `#/$defs/Source` describe the
 `sq config edit` buffers. Keep these names stable. The YAML store and editor use the
 build's revision in a first-line `# $schema:` comment. The store refreshes it on a save,
 including a migration. Loading alone never triggers a save for this purpose.
+The short comment requires YAML language server 1.22.0 or later.
 `config.version` tracks migrations independently of the JSON Schema revision.
 
 Build the option properties from `RegisterDefaultOpts`. Keep the file schema strict about
 option names, including the per-driver subsets selected by `filterOptionsForSrc`. Update the
-driver conditions when adding a driver with its own options. Test the defaults, the selected
-subsets and an unrecognized driver with `make jsonschema-test`. The schema doesn't change
+driver conditions when adding a driver with its own options. `TestConfigSchemaSourceOptions`
+checks the schema against the option tags for every registered driver. Run `make jsonschema-test`
+to check the defaults, driver options and an unrecognized driver. The schema doesn't change
 the loader's handling of older files or resolve placeholders in source locations.
 
 The schemas for `config get` and `config ls` each use `anyOf` for ordinary and verbose

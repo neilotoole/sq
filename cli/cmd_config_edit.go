@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/shelleditor"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
+	"github.com/neilotoole/sq/cli/config"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
@@ -23,8 +24,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 )
-
-const configEditSchemaPrefix = "# $schema: "
 
 func newConfigEditCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -75,7 +74,7 @@ func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	before := []byte(configEditSchemaPrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Options\n" + optsText)
+	before := []byte(config.SchemaDirectivePrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Options\n" + optsText)
 
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
 	after, tmpFile, err := ed.LaunchTempFile("sq", ".yml", bytes.NewReader(before))
@@ -182,7 +181,7 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 	}
 
 	sb := strings.Builder{}
-	sb.WriteString(configEditSchemaPrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Source\n")
+	sb.WriteString(config.SchemaDirectivePrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Source\n")
 	sb.Write(header)
 	if tmpSrc.Catalog == "" {
 		sb.WriteString("#catalog: \n")
@@ -341,7 +340,7 @@ func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, befor
 
 // configEditBody skips the schema directive when checking for a config change.
 func configEditBody(text []byte) []byte {
-	if bytes.HasPrefix(text, []byte(configEditSchemaPrefix)) {
+	if bytes.HasPrefix(text, []byte(config.SchemaDirectivePrefix)) {
 		_, text, _ = bytes.Cut(text, []byte("\n"))
 	}
 	return text
