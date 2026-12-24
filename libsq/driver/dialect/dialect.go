@@ -59,6 +59,11 @@ type Dialect struct {
 	// keywords that return rows).
 	ExecModeFor func(sql string) (ExecMode, error)
 
+	// RowKeywords are the upper-case keywords that mean that input which
+	// starts with a statement such as DELETE or CREATE may return rows. If
+	// empty, RETURNING is used. See [Dialect.NeverReturnsRows].
+	RowKeywords []string
+
 	// ClassifyFunc identifies proprietary calls before query planning.
 	// The name is lower-case without the leading underscore. The argument
 	// count distinguishes overloads such as SQLite's max(x) and max(x,y).

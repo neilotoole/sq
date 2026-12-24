@@ -81,6 +81,15 @@ func TestExecModeFor(t *testing.T) {
 	}
 }
 
+// TestNeverReturnsRows verifies what "sq sql --insert" refuses before it runs.
+func TestNeverReturnsRows(t *testing.T) {
+	d := (&driveri{}).Dialect()
+	require.True(t, d.NeverReturnsRows("DELETE FROM t WHERE TRUE"))
+	require.True(t, d.NeverReturnsRows("CREATE TABLE `p.d.t` (a INT64);"))
+	require.False(t, d.NeverReturnsRows("CREATE TEMP TABLE x AS SELECT 1 AS a; SELECT a FROM x"))
+	require.False(t, d.NeverReturnsRows("DECLARE n INT64 DEFAULT 2; SELECT n"))
+}
+
 func TestUsesParam(t *testing.T) {
 	testCases := []struct {
 		sql  string
