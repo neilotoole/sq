@@ -1068,6 +1068,126 @@ func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
 	}
 }
 
+// countingDB is a sqlz.DB that counts the queries made through it. Over
+// rqlite's HTTP API, each query is a request.
+type countingDB struct {
+	sqlz.DB
+	queries int
+}
+
+func (c *countingDB) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	c.queries++
+	return c.DB.QueryContext(ctx, query, args...)
+}
+
+func (c *countingDB) QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row {
+	c.queries++
+	return c.DB.QueryRowContext(ctx, query, args...)
+}
+
+// TestMetadata_QueryCount verifies that reading a source's metadata doesn't take
+// more queries when it has more tables, and that reading a table's doesn't take
+// more when it has more indexes (gh2262).
+func TestMetadata_QueryCount(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	count := func(tables, indexes int) (srcQueries, tblQueries int) {
+		db, err := sql.Open("sqlite3", ":memory:")
+		require.NoError(t, err)
+		defer func() { require.NoError(t, db.Close()) }()
+		db.SetMaxOpenConns(1)
+
+		_, err = db.ExecContext(ctx, `CREATE TABLE parent (id INTEGER PRIMARY KEY)`)
+		require.NoError(t, err)
+		for i := range tables {
+			_, err = db.ExecContext(ctx, fmt.Sprintf(
+				`CREATE TABLE t%d (a INTEGER REFERENCES parent, b TEXT UNIQUE)`, i,
+			))
+			require.NoError(t, err)
+			for j := range indexes {
+				_, err = db.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX t%d_%d ON t%d (a, b)`, i, j, i))
+				require.NoError(t, err)
+			}
+		}
+
+		cdb := &countingDB{DB: db}
+		all, err := getAllTableMetadata(ctx, cdb, "main")
+		require.NoError(t, err)
+		require.Len(t, all, tables+1)
+		for _, tbl := range all[1:] {
+			require.NotNil(t, tbl.FK, tbl.Name)
+			require.Len(t, tbl.FK.Outgoing, 1)
+			require.Len(t, tbl.UniqueConstraints, 1)
+			require.Len(t, tbl.Indexes, indexes+1)
+		}
+		srcQueries, cdb.queries = cdb.queries, 0
+
+		tbl, err := getTableMetadata(ctx, cdb, "t0")
+		require.NoError(t, err)
+		require.Len(t, tbl.Indexes, indexes+1)
+		return srcQueries, cdb.queries
+	}
+
+	fewSource, fewTable := count(2, 1)
+	manySource, manyTable := count(20, 5)
+	require.Equal(t, fewSource, manySource, "source")
+	require.Equal(t, fewTable, manyTable, "table")
+}
+
+// TestMetadata_BulkMatchesSingleTable verifies that inspecting a source reports
+// the same keys and indexes as inspecting each of its tables.
+func TestMetadata_BulkMatchesSingleTable(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		`CREATE TABLE a (x INTEGER, y TEXT, z TEXT, PRIMARY KEY (y, x), UNIQUE (z, x))`,
+		`CREATE TABLE b (
+			id INTEGER PRIMARY KEY,
+			x INTEGER, y TEXT,
+			a2 INTEGER REFERENCES b (id) ON DELETE SET NULL,
+			FOREIGN KEY (y, x) REFERENCES a (y, x) ON UPDATE CASCADE
+		)`,
+		`CREATE UNIQUE INDEX b_xy ON b (y, x)`,
+		`CREATE INDEX b_mixed ON b (lower(y), x)`,
+		// An index with only expression keys isn't reported.
+		`CREATE INDEX b_expr ON b (lower(y))`,
+		`CREATE TABLE "odd ""name""" (v TEXT UNIQUE)`,
+		`CREATE TABLE plain (v TEXT)`,
+		`CREATE VIEW b_view AS SELECT * FROM b`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	all, err := getAllTableMetadata(ctx, db, "main")
+	require.NoError(t, err)
+	require.Len(t, all, 5)
+	metadata.LinkForeignKeys(lg.FromContext(ctx), &metadata.Source{Tables: all})
+	for _, bulk := range all {
+		single, err := getTableMetadata(ctx, db, bulk.Name)
+		require.NoError(t, err)
+		require.Equal(t, single.FK, bulk.FK, bulk.Name)
+		require.Equal(t, single.UniqueConstraints, bulk.UniqueConstraints, bulk.Name)
+		require.Equal(t, single.Indexes, bulk.Indexes, bulk.Name)
+	}
+
+	b := (&metadata.Source{Tables: all}).Table("b")
+	require.Len(t, b.FK.Outgoing, 2)
+	require.Len(t, b.FK.Incoming, 1)
+	gotIndexes := map[string][]string{}
+	for _, idx := range b.Indexes {
+		gotIndexes[idx.Name] = idx.Columns
+	}
+	require.Equal(t, map[string][]string{"b_xy": {"y", "x"}, "b_mixed": {"", "x"}}, gotIndexes)
+}
+
 // TestMetadataForeignKeys_CaseInsensitive tests a REFERENCES clause that spells
 // the parent table's name in a different case, for a table that's also
 // inspected under a different case (gh1311).

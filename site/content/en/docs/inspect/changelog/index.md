@@ -3,7 +3,7 @@ title: Inspect output changelog
 linkTitle: Output changelog
 description: Changes to sq inspect output by release, with examples and migration advice for scripts.
 weight: 1226
-preview_revision: rev3
+preview_revision: rev4
 toc: true
 url: /docs/inspect/changelog
 ---
@@ -15,6 +15,43 @@ to. Each entry shows how values changed and how to adjust your filters. The
 <div class="inspect-changelog">
 
 ## Unreleased {#unreleased}
+
+Upgrading from `v0.58.2`
+· [Previous JSON Schemas (rev3)](https://sq.io/jsonschema/rev3/schemacatalog.json)
+· [Preview JSON Schemas (rev4)](https://sq.io/jsonschema/rev4/schemacatalog.json)
+
+### JSON Schema comparison {#unreleased-schemas}
+
+{{< readfile file="unreleased.diff.md" required="true" >}}
+
+### Postgres foreign keys
+
+Two tables can use the same constraint name. In this example, `orders.owner_id` references
+`users.id` and `invoices.owner_id` references `orgs.id`. Both keys are named `fk_owner`.
+Earlier versions could report the wrong parent, repeat a column or list an unrelated child.
+
+```shell
+$ sq inspect @postgres.users --json | jq -c '[.fk.incoming[].table]'
+# v0.58.2
+["invoices","orders"]
+# Unreleased
+["orders"]
+
+$ sq inspect @postgres.orders --json | jq -c '.fk.outgoing[0] | [.columns, .ref_table]'
+# v0.58.2
+[["owner_id","owner_id"],"orgs"]
+# Unreleased
+[["owner_id"],"users"]
+```
+
+Within a schema, group keys by both `.table` and `.name`. Remove any workaround that sorts or
+deduplicates the columns. Each entry in `.columns` pairs with the entry at the same position in
+`.ref_columns`. A name shared with a primary or unique constraint no longer adds columns from
+another table to that constraint.
+
+When you inspect one table, `.fk.incoming` now lists only keys declared in the current schema,
+as it does when you inspect the whole source. To find a reference from another schema, inspect
+the declaring table there and check `.fk.outgoing[].ref_schema`.
 
 ### Database properties of document sources
 

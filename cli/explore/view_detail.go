@@ -208,7 +208,7 @@ func (d *details) table(t *metadata.Table, node *schemaNode) {
 			if node.kind == nodeFK && i != node.member {
 				continue
 			}
-			d.lines = append(d.lines, cols(fk.Columns)+" → "+name(fk.RefTable)+"."+cols(fk.RefColumns))
+			d.lines = append(d.lines, cols(fk.Columns)+" → "+name(fkRefName(fk))+"."+cols(fk.RefColumns))
 		}
 		for i, fk := range t.FK.Incoming {
 			if node.kind == nodeFK && len(t.FK.Outgoing)+i != node.member {

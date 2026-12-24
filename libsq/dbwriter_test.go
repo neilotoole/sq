@@ -91,7 +91,7 @@ func TestDBWriter_cancelWhileWaitingForConn(t *testing.T) {
 	ctxErrHook := func(ctx context.Context, _ record.Meta, _ driver.Grip, _ sqlz.DB) (bool, error) {
 		return false, ctx.Err()
 	}
-	w := libsq.NewDBWriter("test", grip, "probe", 0, ctxErrHook)
+	w := libsq.NewDBWriter("test", grip, "probe", 0, libsq.DBWriterPreWriteHook{Write: ctxErrHook})
 	done := make(chan error, 1)
 	go func() {
 		_, _, openErr := w.Open(ctx, cancel, nil)
@@ -314,6 +314,74 @@ func TestLazyDBWriter_opensDestOnlyAfterQuery(t *testing.T) {
 	}
 }
 
+// TestDBWriter_createTable_waitsForSQLiteWriter verifies that a write that
+// creates its destination table waits, up to the busy timeout, for another
+// writer of the SQLite file. SQLite waits only if the tx starts with a write:
+// if the check for an existing table runs in the tx, the create fails at once
+// with "database is locked". See #2245.
+func TestDBWriter_createTable_waitsForSQLiteWriter(t *testing.T) {
+	for _, journalMode := range []string{"DELETE", "WAL"} {
+		t.Run(journalMode, func(t *testing.T) {
+			th := testh.New(t)
+			ctx := th.Context
+			dest := &source.Source{
+				Handle: "@dest",
+				Type:   drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(tu.TempDir(t), "dest.db") +
+					"?_busy_timeout=20000&_journal_mode=" + journalMode,
+			}
+			destGrip := th.Open(dest)
+			destDB, err := destGrip.DB(ctx)
+			require.NoError(t, err)
+			_, err = destDB.ExecContext(ctx, "CREATE TABLE other (id INTEGER)")
+			require.NoError(t, err)
+
+			other, err := destDB.Conn(ctx)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = other.Close() })
+			_, err = other.ExecContext(ctx, "BEGIN IMMEDIATE")
+			require.NoError(t, err)
+			_, err = other.ExecContext(ctx, "INSERT INTO other VALUES (1)")
+			require.NoError(t, err)
+
+			srcGrip := th.Open(th.Source(sakila.SL3))
+			hook := libsq.DBWriterCreateTableIfNotExistsHook("actor_copy")
+			create := hook.Write
+			creating := make(chan struct{})
+			hook.Write = func(ctx context.Context, recMeta record.Meta, grip driver.Grip, tx sqlz.DB) (bool, error) {
+				close(creating)
+				return create(ctx, recMeta, grip, tx)
+			}
+			w := libsq.NewDBWriter("test", destGrip, "actor_copy", 16, hook)
+			done := make(chan error, 1)
+			go func() {
+				done <- libsq.QuerySQL(ctx, srcGrip, nil, w, nil, "SELECT * FROM actor LIMIT 5")
+			}()
+
+			select {
+			case <-creating:
+			case err = <-done:
+				t.Fatalf("write ended before it created the table: %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("write didn't get to creating the table")
+			}
+			// The other writer is still active, so the create must wait.
+			select {
+			case err = <-done:
+				t.Fatalf("write didn't wait for the other writer: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			_, err = other.ExecContext(ctx, "COMMIT")
+			require.NoError(t, err)
+
+			require.NoError(t, <-done)
+			written, err := w.Wait()
+			require.NoError(t, err)
+			require.Equal(t, int64(5), written)
+		})
+	}
+}
+
 // TestLazyDBWriter_nilGrip verifies that DBWriter.Open returns an error,
 // rather than panicking, when openDest returns neither a grip nor an error.
 func TestLazyDBWriter_nilGrip(t *testing.T) {
@@ -364,7 +432,7 @@ UNION ALL SELECT count(*) FROM
 		return false, err
 	}
 
-	w := libsq.NewDBWriter("test", destGrip, "dest", 16, validRow)
+	w := libsq.NewDBWriter("test", destGrip, "dest", 16, libsq.DBWriterPreWriteHook{Write: validRow})
 	errCh := make(chan error, 1)
 	go func() { errCh <- libsq.QuerySQL(ctx, srcGrip, nil, w, nil, query) }()
 

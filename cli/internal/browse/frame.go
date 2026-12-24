@@ -200,10 +200,6 @@ func (m Frame) scroll(rows []string, isItem []bool, cursorRow, height int, offse
 		return rows
 	}
 
-	// Don't leave empty rows at the end, as after the screen grows: the last
-	// screen of the list shows its final height-1 rows, under "↑ N more".
-	*offset = min(*offset, len(rows)-max(height-1, 1))
-
 	// Rows for the list itself: height, less a row for each indicator
 	// shown. The indicators depend on the offset, and the offset on the
 	// rows available, so settle them together. The cursor's row always
@@ -211,6 +207,9 @@ func (m Frame) scroll(rows []string, isItem []bool, cursorRow, height int, offse
 	var top, bottom bool
 	var inner int
 	for range 4 {
+		// A jump to the end frees the row used by the bottom indicator.
+		// Fill that row now so the next frame keeps the same offset.
+		*offset = min(*offset, len(rows)-max(height-1, 1))
 		top = *offset > 0 && height >= 2
 		inner = height
 		if top {

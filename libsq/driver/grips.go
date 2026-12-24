@@ -116,11 +116,20 @@ func NewGrips(drvrs Provider, fs *files.Files, secretReg *secret.Registry,
 //
 // Arg mode is forwarded to Driver.Open.
 //
+// The options in ctx, which hold the base config, are merged into the options
+// of the source that the driver gets (see SourceWithBaseOptions). The caller's
+// src isn't changed.
+//
 // NOTE: This entire logic re caching/not-closing is a bit sketchy,
 // and needs to be revisited.
 func (gs *Grips) Open(ctx context.Context, src *source.Source, mode AccessMode) (Grip, error) {
 	gs.mu.Lock()
 	defer gs.mu.Unlock()
+
+	// Merge here, and not in doOpen: openCachedGripFor calls doOpen for the
+	// cache DB of a document source, with a ctx that has the document source's
+	// own options, which must not apply to the cache DB.
+	src = SourceWithBaseOptions(src, options.FromContext(ctx))
 
 	key := newGripCacheKey(src, mode)
 	g, err := gs.doOpen(ctx, src, mode)
@@ -191,6 +200,22 @@ func (gs *Grips) IsSQLSource(src *source.Source) bool {
 	}
 
 	return false
+}
+
+// SourceWithBaseOptions returns a clone of src whose options are those of base,
+// typically the base config, overlaid with src's own options. Drivers read
+// source.Source.Options, so without this they don't see an option that's set
+// only in base config. Grips.Open calls it. A caller that invokes a Driver
+// method such as Open or Ping directly must call it first.
+// If src is nil, it returns nil.
+func SourceWithBaseOptions(src *source.Source, base options.Options) *source.Source {
+	if src == nil {
+		return nil
+	}
+
+	src = src.Clone()
+	src.Options = options.Merge(base, src.Options)
+	return src
 }
 
 // ResolveSourceSecrets returns a clone of src with any ${scheme:path}
