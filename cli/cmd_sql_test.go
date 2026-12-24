@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1267,6 +1268,93 @@ func TestCmdSQL_Insert_NotQuery(t *testing.T) {
 				require.Equal(t, wantTables, got)
 			})
 		}
+	}
+}
+
+// TestCmdSQL_Insert_ReturnsRows verifies that "sq sql --insert" accepts input
+// that returns rows, even though its first word isn't that of a query.
+func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
+	const setup = "CREATE TABLE data (id INTEGER); INSERT INTO data VALUES (1), (2), (3)"
+
+	testCases := []struct {
+		name  string
+		typ   drivertype.Type
+		query string
+		want  int
+	}{
+		{
+			name:  "temp_table",
+			typ:   drivertype.SQLite,
+			query: "CREATE TEMP TABLE x AS SELECT id FROM data; SELECT * FROM x",
+			want:  3,
+		},
+		{name: "delete_returning", typ: drivertype.SQLite, query: "DELETE FROM data WHERE id > 1 RETURNING id", want: 2},
+		{name: "paren_select", typ: drivertype.DuckDB, query: "(SELECT id FROM data)", want: 3},
+		{name: "summarize", typ: drivertype.DuckDB, query: "SUMMARIZE data", want: 1},
+		{name: "pivot", typ: drivertype.DuckDB, query: "PIVOT data ON id USING count(*)", want: 1},
+		{name: "set_then_select", typ: drivertype.DuckDB, query: "SET threads = 2; SELECT id FROM data", want: 3},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.typ.String()+"/"+tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			dir := tu.TempDir(t)
+			src := source.Source{
+				Handle:   "@src_" + stringz.Uniq8(),
+				Type:     tc.typ,
+				Location: tc.typ.String() + "://" + filepath.ToSlash(filepath.Join(dir, "src.db")),
+			}
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(filepath.Join(dir, "dest.db")),
+			}
+
+			// Close the source before running sq: DuckDB can't open a file
+			// both read-write and read-only.
+			drvr, err := th.Registry().DriverFor(src.Type)
+			require.NoError(t, err)
+			grip, err := drvr.Open(th.Context, &src, driver.ModeReadWrite)
+			require.NoError(t, err)
+			db, err := grip.DB(th.Context)
+			require.NoError(t, err)
+			_, err = db.ExecContext(th.Context, setup)
+			require.NoError(t, err)
+			require.NoError(t, grip.Close())
+
+			tr := testrun.New(th.Context, t, nil).Add(src, dest).Hush()
+			require.NoError(t, tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out", tc.query))
+
+			tr = testrun.New(th.Context, t, tr)
+			require.NoError(t, tr.Exec(dest.Handle+".out | count", "--no-header", "--text"))
+			require.Equal(t, strconv.Itoa(tc.want), strings.TrimSpace(tr.Out.String()))
+		})
+	}
+}
+
+// TestCmdSQL_Insert_ReturnsRows_SQLServer is like TestCmdSQL_Insert_ReturnsRows,
+// for T-SQL batches. It doesn't change the source.
+func TestCmdSQL_Insert_ReturnsRows_SQLServer(t *testing.T) {
+	for _, query := range []string{
+		"DECLARE @n INT = 2; SELECT TOP (@n) actor_id FROM actor",
+		"SET NOCOUNT ON SELECT TOP 2 actor_id FROM actor",
+	} {
+		t.Run(query, func(t *testing.T) {
+			th := testh.New(t)
+			src := th.Source(sakila.MS)
+			dest := source.Source{
+				Handle:   "@dest_" + stringz.Uniq8(),
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "dest.db")),
+			}
+
+			tr := testrun.New(th.Context, t, nil).Add(*src, dest).Hush()
+			require.NoError(t, tr.Exec("sql", "--src", src.Handle, "--insert="+dest.Handle+".out", query))
+
+			tr = testrun.New(th.Context, t, tr)
+			require.NoError(t, tr.Exec(dest.Handle+".out | count", "--no-header", "--text"))
+			require.Equal(t, "2", strings.TrimSpace(tr.Out.String()))
+		})
 	}
 }
 

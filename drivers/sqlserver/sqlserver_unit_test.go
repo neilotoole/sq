@@ -143,3 +143,27 @@ func TestDriver_AlterTableColumnKinds_NotImplemented(t *testing.T) {
 	)
 	require.Error(t, err)
 }
+
+// TestDialect_NeverReturnsRows verifies that a T-SQL batch isn't taken for a
+// single statement. T-SQL doesn't require a semicolon between statements.
+func TestDialect_NeverReturnsRows(t *testing.T) {
+	d := newDriver(t).Dialect()
+
+	for _, sql := range []string{
+		"DELETE FROM t",
+		"DELETE FROM t WHERE id IN (SELECT id FROM u)",
+		"UPDATE t SET a = 'select'",
+		"CREATE TABLE t (id INT)",
+	} {
+		require.True(t, d.NeverReturnsRows(sql), sql)
+	}
+
+	for _, sql := range []string{
+		"CREATE TABLE #t (id INT) INSERT INTO #t VALUES (1) SELECT id FROM #t",
+		"DELETE FROM t OUTPUT deleted.id",
+		"DELETE FROM t WHERE id = 1 EXEC sp_who",
+		"DELETE FROM t WHERE id = 1 EXECUTE sp_who",
+	} {
+		require.False(t, d.NeverReturnsRows(sql), sql)
+	}
+}

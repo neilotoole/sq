@@ -336,11 +336,11 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	}
 
 	// Refuse a statement such as DELETE before it runs, since it could change
-	// the source but return nothing to insert. ExecModeFor returns an error for
-	// input that it can't classify, which includes a parenthesized SELECT, so
-	// that input still runs. If it returns no columns, QuerySQL returns an error.
-	execMode, modeErr := fromGrip.SQLDriver().Dialect().ExecModeFor(args[0])
-	if modeErr == nil && execMode != dialect.ExecModeQuery {
+	// the source but return nothing to insert. This doesn't use ExecModeFor,
+	// which classes some input that returns rows as a statement, such as
+	// "DECLARE ...; SELECT ..." or "DELETE ... RETURNING". Other input still
+	// runs, and QuerySQL returns an error if it returns no columns.
+	if fromGrip.SQLDriver().Dialect().NeverReturnsRows(args[0]) {
 		return errz.Errorf("sql: --%s requires a query, but the input is a statement", flag.Insert)
 	}
 
