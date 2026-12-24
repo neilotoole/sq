@@ -599,7 +599,9 @@ func querySQL(ctx context.Context, grip driver.Grip, db sqlz.DB,
 	}
 
 	if w, ok := recw.(*DBWriter); ok {
-		w.querySrc = grip.Source()
+		if err = w.setQuery(grip.Source(), recMeta); err != nil {
+			return err
+		}
 	}
 
 	// We use cancelFn to stop recw if a problem happens in this function.

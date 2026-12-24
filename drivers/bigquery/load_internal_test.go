@@ -44,7 +44,7 @@ func newInsert(ctx context.Context, t *testing.T, f *fakeBQ, names ...string) (*
 	conn, err := db.Conn(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	return newTestDriver(nil).NewBatchInsert(ctx, "Insert", conn, testSource(), "t", names)
+	return newTestDriver(nil).NewBatchInsert(ctx, "Insert", conn, conn, testSource(), "t", names)
 }
 
 // sendRows sends n rows, as made by newRow, which gets the row's number from 1.

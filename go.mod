@@ -21,7 +21,7 @@ require (
 	cloud.google.com/go v0.123.0
 	cloud.google.com/go/auth v0.24.7
 	cloud.google.com/go/bigquery v1.87.0
-	github.com/ClickHouse/clickhouse-go/v2 v2.52.0
+	github.com/ClickHouse/clickhouse-go/v2 v2.53.0
 	github.com/Masterminds/sprig/v3 v3.3.0
 	github.com/a8m/tree v0.0.0-20240104212747-2c8764a5f17e
 	github.com/alecthomas/chroma/v2 v2.27.0
@@ -30,7 +30,7 @@ require (
 	github.com/atotto/clipboard v0.1.4
 	github.com/c2h5oh/datasize v0.0.0-20231215233829-aa82cc1e6500
 	github.com/charmbracelet/colorprofile v0.4.3
-	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/charmbracelet/x/exp/teatest/v2 v2.0.0-20261220002019-573528d801cf
 	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/databricks/databricks-sql-go/v2 v2.1.0
@@ -68,7 +68,7 @@ require (
 	github.com/mitchellh/go-wordwrap v1.0.1
 	github.com/muesli/mango-cobra v1.3.0
 	github.com/muesli/roff v0.1.0
-	github.com/ncruces/go-strftime v1.2.1
+	github.com/ncruces/go-strftime v1.2.2
 	github.com/neilotoole/jsoncolor v0.11.0
 	github.com/neilotoole/oncecache v0.1.0
 	github.com/neilotoole/shelleditor v0.7.0

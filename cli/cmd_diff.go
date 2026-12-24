@@ -248,6 +248,12 @@ func execDiff(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err = applySourceOptions(cmd, src1); err != nil {
+		return err
+	}
+	if err = applySourceOptions(cmd, src2); err != nil {
+		return err
+	}
 
 	numLines := OptDiffNumLines.Get(o)
 	if numLines < 0 {

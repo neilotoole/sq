@@ -177,7 +177,7 @@ func (cancelAfterInsertDriver) DriverMetadata() driver.Metadata { return driver.
 
 func (cancelAfterInsertDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
 
-func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, db sqlz.DB,
+func (d cancelAfterInsertDriver) NewBatchInsert(ctx context.Context, _ string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, _ string, _ []string,
 ) (*driver.BatchInsert, error) {
 	recCh := make(chan []any)
@@ -233,7 +233,7 @@ func (failingBatchInsertDriver) DriverMetadata() driver.Metadata { return driver
 
 func (failingBatchInsertDriver) Dialect() dialect.Dialect { return dialect.Dialect{} }
 
-func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, sqlz.DB,
+func (d failingBatchInsertDriver) NewBatchInsert(context.Context, string, *sql.Conn, sqlz.DB,
 	*source.Source, string, []string,
 ) (*driver.BatchInsert, error) {
 	recCh := make(chan []any)

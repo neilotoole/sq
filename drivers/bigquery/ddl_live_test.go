@@ -95,7 +95,7 @@ func (l *liveDB) insert(tbl string, names []string, recs ...record.Record) {
 	conn, err := l.db.Conn(l.ctx)
 	require.NoError(l.t, err)
 	defer func() { require.NoError(l.t, conn.Close()) }()
-	bi, err := l.drvr.NewBatchInsert(l.ctx, "Insert", conn, l.grip.Source(), tbl, names)
+	bi, err := l.drvr.NewBatchInsert(l.ctx, "Insert", conn, conn, l.grip.Source(), tbl, names)
 	require.NoError(l.t, err)
 	for _, rec := range recs {
 		require.NoError(l.t, bi.Munge(rec))

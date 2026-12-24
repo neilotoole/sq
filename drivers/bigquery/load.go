@@ -2,6 +2,7 @@ package bigquery
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"strings"
@@ -25,8 +26,8 @@ import (
 //
 // If ctx is done once all the rows are uploaded, that may be too late to stop
 // the job, so the insert waits a while to find out what the job did.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB, _ *source.Source, destTbl string,
-	destColNames []string,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
+	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	if err := sqlz.RequireSingleConn(db); err != nil {
 		return nil, err
