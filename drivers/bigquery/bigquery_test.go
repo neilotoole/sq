@@ -596,10 +596,6 @@ func TestUnavailable(t *testing.T) {
 			_, err := d.PrepareUpdateStmt(ctx, db, "t", nil, "")
 			return err
 		},
-		"NewBatchInsert": func() error {
-			_, err := d.NewBatchInsert(ctx, "", db, testSource(), "t", nil)
-			return err
-		},
 		"Truncate": func() error {
 			_, err := d.Truncate(ctx, testSource(), "t", true)
 			return err

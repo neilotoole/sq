@@ -293,9 +293,14 @@ func wroteNothing(job *bigquery.Job, st *bigquery.JobStatus) bool {
 	return isQuery || err != nil
 }
 
+// generalLoadErr is in the text of a load's errors that say only that rows were
+// bad. The top-level error is one of them.
+const generalLoadErr = "too many errors, giving up"
+
 // jobError returns the most useful error of a failed job: the first one that
-// has a location, or else the top-level error. A load's top-level error is
-// generic.
+// has a location, or else the top-level error. If that's one of a load's general
+// errors, jobError returns the first one that isn't, such as that for a NULL in
+// a NOT NULL column, which has no location.
 func jobError(st *bigquery.JobStatus) *bigquery.Error {
 	var top *bigquery.Error
 	if !errors.As(st.Err(), &top) {
@@ -307,6 +312,13 @@ func jobError(st *bigquery.JobStatus) *bigquery.Error {
 	for _, e := range st.Errors {
 		if e != nil && e.Location != "" {
 			return e
+		}
+	}
+	if strings.Contains(top.Message, generalLoadErr) {
+		for _, e := range st.Errors {
+			if e != nil && !strings.Contains(e.Message, generalLoadErr) {
+				return e
+			}
 		}
 	}
 	return top

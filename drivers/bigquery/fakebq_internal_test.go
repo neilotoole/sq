@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -522,6 +525,100 @@ func queryJob(id, state string, affected int64, errResult *bq.ErrorProto) *bq.Jo
 func withType(job *bq.Job, statementType string) *bq.Job {
 	job.Statistics.Query.StatementType = statementType
 	return job
+}
+
+// loadJob returns the resource of a load job. If there are errs, the job failed,
+// and the first of them is its top-level error.
+func loadJob(id, state string, errs ...*bq.ErrorProto) *bq.Job {
+	job := &bq.Job{
+		JobReference:  jobRef(id),
+		Configuration: &bq.JobConfiguration{Load: &bq.JobConfigurationLoad{}},
+		Status:        &bq.JobStatus{State: state, Errors: errs},
+	}
+	if len(errs) > 0 {
+		job.Status.ErrorResult = errs[0]
+	}
+	return job
+}
+
+// fakeUpload is the upload of a load job's data.
+type fakeUpload struct {
+	job  *bq.Job
+	data []byte
+}
+
+// lines returns the lines of the data.
+func (u *fakeUpload) lines() []string {
+	return strings.Split(strings.TrimSuffix(string(u.data), "\n"), "\n")
+}
+
+// acceptUploads returns a handler for routeUpload that accepts an upload in one
+// request or, as Google's client sends a big one, in chunks. Once an upload is
+// complete, which is when BigQuery starts the job, the handler returns what
+// submit does.
+func acceptUploads(f *fakeBQ, submit func(r *fakeReq, u *fakeUpload) fakeResp) fakeHandler {
+	var mu sync.Mutex
+	chunked := map[string]*fakeUpload{}
+
+	return func(r *fakeReq) fakeResp {
+		contentRange := r.Header.Get("Content-Range")
+		if r.Query.Get("uploadType") == "multipart" {
+			u, err := parseUpload(r)
+			if err != nil {
+				f.t.Errorf("invalid upload: %v", err)
+				return fakeResp{code: http.StatusBadRequest}
+			}
+			return submit(r, u)
+		}
+
+		mu.Lock()
+		if contentRange == "" {
+			defer mu.Unlock()
+			u := &fakeUpload{job: &bq.Job{}}
+			if err := json.Unmarshal(r.Body, u.job); err != nil {
+				f.t.Errorf("invalid upload: %v", err)
+			}
+			id := u.job.JobReference.JobId
+			chunked[id] = u
+			return fakeResp{header: http.Header{"Location": {f.srv.URL + "/upload/projects/bill/jobs?upload_id=" + id}}}
+		}
+		u := chunked[r.Query.Get("upload_id")]
+		u.data = append(u.data, r.Body...)
+		size := len(u.data)
+		mu.Unlock()
+
+		_, total, _ := strings.Cut(contentRange, "/")
+		if total == "*" {
+			return fakeResp{header: http.Header{"X-Http-Status-Code-Override": {"308"}}}
+		}
+		if total != strconv.Itoa(size) {
+			f.t.Errorf("got %d bytes, but the range is %q", size, contentRange)
+		}
+		return submit(r, u)
+	}
+}
+
+// parseUpload returns the content of an upload that's in one request.
+func parseUpload(r *fakeReq) (*fakeUpload, error) {
+	_, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		return nil, err
+	}
+	parts := multipart.NewReader(bytes.NewReader(r.Body), params["boundary"])
+	jobPart, err := parts.NextPart()
+	if err != nil {
+		return nil, err
+	}
+	u := &fakeUpload{job: &bq.Job{}}
+	if err = json.NewDecoder(jobPart).Decode(u.job); err != nil {
+		return nil, err
+	}
+	dataPart, err := parts.NextPart()
+	if err != nil {
+		return nil, err
+	}
+	u.data, err = io.ReadAll(dataPart)
+	return u, err
 }
 
 // insertedID returns the job ID in a jobs.insert request.

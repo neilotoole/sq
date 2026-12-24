@@ -524,12 +524,6 @@ func (d *driveri) PrepareInsertStmt(context.Context, sqlz.DB, string, []string, 
 	return nil, unavailable("inserting rows", driver.ReasonDriver)
 }
 
-// NewBatchInsert implements driver.SQLDriver.
-func (d *driveri) NewBatchInsert(context.Context, string, sqlz.DB, *source.Source, string, []string,
-) (*driver.BatchInsert, error) {
-	return nil, unavailable("inserting rows", driver.ReasonDriver)
-}
-
 // PrepareUpdateStmt implements driver.SQLDriver.
 func (d *driveri) PrepareUpdateStmt(context.Context, sqlz.DB, string, []string, string) (*driver.StmtExecer, error) {
 	return nil, unavailable("updating rows", driver.ReasonDriver)
