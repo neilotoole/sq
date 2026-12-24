@@ -5,15 +5,19 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"cloud.google.com/go/auth"
 	"cloud.google.com/go/bigquery"
 	"github.com/stretchr/testify/require"
 	bq "google.golang.org/api/bigquery/v2"
+	"google.golang.org/api/option"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
@@ -465,6 +469,25 @@ func TestQuery_StartRetried(t *testing.T) {
 		})
 	}
 
+	t.Run("job_failed", func(t *testing.T) {
+		f := newFakeBQ(t)
+		f.handle(routeInsert, startRetried)
+		f.handle(routeGet, func(r *fakeReq) fakeResp {
+			return respOK(queryJob(r.ID, "DONE", 0, &bq.ErrorProto{Reason: "invalidQuery", Message: "division by zero"}))
+		})
+		f.handle(routeResults, func(*fakeReq) fakeResp {
+			return respErr(http.StatusBadRequest, "invalidQuery", "division by zero")
+		})
+		db, _ := openFake(t, f, billedConfig())
+		ctx, log := logContext(t)
+
+		_, err := db.QueryContext(ctx, "SELECT 1/0") //nolint:rowserrcheck,sqlclosecheck // There are no rows.
+		require.EqualError(t, err, "bigquery: division by zero")
+		require.Len(t, jobIDs(t, f), 1)
+		require.Empty(t, log.String())
+		require.Empty(t, f.canceled())
+	})
+
 	// If the source has no dataset, the client has no location, and finds only
 	// jobs in the US and EU.
 	t.Run("not_found", func(t *testing.T) {
@@ -524,6 +547,43 @@ func TestQuery_NetworkError(t *testing.T) {
 				require.NotContains(t, log.String(), "job_id")
 			}
 			require.Empty(t, f.canceled())
+		})
+	}
+}
+
+// roundTripFunc is an http.RoundTripper.
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+// RoundTrip implements http.RoundTripper.
+func (fn roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return fn(r) }
+
+// TestQuery_NotSent checks that there's no warning about a query that may still
+// be running if it was never sent, because the credentials file can't be read or
+// the login is refused.
+func TestQuery_NotSent(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"credentials_file", &fs.PathError{Op: "open", Path: "creds.json", Err: fs.ErrNotExist}},
+		{"login", &auth.Error{Response: &http.Response{StatusCode: http.StatusBadRequest}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if strings.HasSuffix(r.URL.Path, "/queries") {
+					return nil, tc.err
+				}
+				return http.DefaultTransport.RoundTrip(r)
+			})}
+			db := sql.OpenDB(newConnector(testConfig(), option.WithEndpoint(f.srv.URL), option.WithHTTPClient(client)))
+			defer func() { require.NoError(t, db.Close()) }()
+			ctx, log := logContext(t)
+
+			_, err := db.QueryContext(ctx, "SELECT 1") //nolint:rowserrcheck,sqlclosecheck // There are no rows.
+			require.ErrorIs(t, err, tc.err)
+			require.Empty(t, log.String())
+			require.Empty(t, f.requests(routeQuery))
 		})
 	}
 }
