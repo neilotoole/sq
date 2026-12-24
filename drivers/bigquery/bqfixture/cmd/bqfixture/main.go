@@ -24,8 +24,6 @@ import (
 	"os/signal"
 	"time"
 
-	"google.golang.org/api/option"
-
 	"github.com/neilotoole/sq/drivers/bigquery/bqfixture"
 	"github.com/neilotoole/sq/libsq/core/errz"
 )
@@ -44,14 +42,27 @@ commands:
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr, newFixture)
 	stop()
 	os.Exit(code)
 }
 
-// run runs the command in args, and returns the exit code. The opts are for
-// tests.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer, opts ...option.ClientOption) int {
+// fixture has the methods of *bqfixture.Fixture that the commands use.
+type fixture interface {
+	Sweep(ctx context.Context) (deleted []string, err error)
+	Drop(ctx context.Context, name string) (deleted bool, err error)
+	Close() error
+}
+
+// newFixtureFunc returns the fixture for cfg. Tests can replace newFixture.
+type newFixtureFunc func(ctx context.Context, cfg *bqfixture.Config) (fixture, error)
+
+func newFixture(ctx context.Context, cfg *bqfixture.Config) (fixture, error) {
+	return bqfixture.New(ctx, cfg)
+}
+
+// run runs the command in args, and returns the exit code.
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, newFx newFixtureFunc) int {
 	wantArgs := map[string]int{"check-env": 1, "sweep": 1, "drop": 2}
 	if len(args) == 0 || len(args) != wantArgs[args[0]] {
 		fmt.Fprint(stderr, usage)
@@ -60,7 +71,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, opts ...o
 
 	ctx, cancel := context.WithTimeout(ctx, cmdTimeout)
 	defer cancel()
-	if err := runFixture(ctx, args, stdout, opts); err != nil {
+	if err := runFixture(ctx, args, stdout, newFx); err != nil {
 		fmt.Fprintln(stderr, "bqfixture:", err)
 		return 1
 	}
@@ -68,7 +79,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, opts ...o
 }
 
 // runFixture runs the command in args, which are valid.
-func runFixture(ctx context.Context, args []string, stdout io.Writer, opts []option.ClientOption) error {
+func runFixture(ctx context.Context, args []string, stdout io.Writer, newFx newFixtureFunc) error {
 	cfg, skipReason, err := bqfixture.LoadConfig()
 	if err != nil {
 		return err
@@ -76,7 +87,7 @@ func runFixture(ctx context.Context, args []string, stdout io.Writer, opts []opt
 	if skipReason != "" {
 		return errz.New(skipReason)
 	}
-	fx, err := bqfixture.New(ctx, cfg, opts...)
+	fx, err := newFx(ctx, cfg)
 	if err != nil {
 		return err
 	}

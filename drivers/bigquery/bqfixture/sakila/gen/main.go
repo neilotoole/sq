@@ -30,7 +30,8 @@ import (
 )
 
 const (
-	defaultSrc = "drivers/databricks/dbxfixture/sakila"
+	// srcDir has the Databricks Sakila files, relative to the repo root.
+	srcDir     = "drivers/databricks/dbxfixture/sakila"
 	defaultOut = "drivers/bigquery/bqfixture/sakila"
 
 	// header starts each generated SQL file.
@@ -38,11 +39,10 @@ const (
 )
 
 func main() {
-	src := flag.String("src", defaultSrc, "dir of the Databricks Sakila files")
 	out := flag.String("out", defaultOut, "output dir")
 	flag.Parse()
 
-	if err := run(*src, *out); err != nil {
+	if err := run(srcDir, *out); err != nil {
 		fmt.Fprintln(os.Stderr, "gen:", err)
 		os.Exit(1)
 	}

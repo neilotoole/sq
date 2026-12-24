@@ -124,14 +124,14 @@ func parseLocation(loc string) (*Config, error) {
 	return cfg, nil
 }
 
-// credentials returns the options that make a client use the credentials file,
+// credentials returns the option that makes a client use the credentials file,
 // and never the default login. The error has no part of the file's content.
-func (c *Config) credentials() ([]option.ClientOption, error) {
+func (c *Config) credentials() (option.ClientOption, error) {
 	if _, err := os.ReadFile(c.CredentialsFile); err != nil {
 		return nil, errz.Wrap(err, "credentials file")
 	}
 	//nolint:staticcheck // Deprecated because of files from others. This one is the tester's own.
-	return []option.ClientOption{option.WithCredentialsFile(c.CredentialsFile)}, nil
+	return option.WithCredentialsFile(c.CredentialsFile), nil
 }
 
 // processStart is when this process started, approximately.

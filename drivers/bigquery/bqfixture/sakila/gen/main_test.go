@@ -15,7 +15,7 @@ import (
 	"github.com/neilotoole/sq/testh/tu"
 )
 
-// srcFromTest and outFromTest are defaultSrc and defaultOut, relative to this
+// srcFromTest and outFromTest are srcDir and defaultOut, relative to this
 // package.
 const (
 	srcFromTest = "../../../../databricks/dbxfixture/sakila"

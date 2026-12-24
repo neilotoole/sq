@@ -2,14 +2,13 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
+	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"google.golang.org/api/option"
 
 	"github.com/neilotoole/sq/drivers/bigquery/bqfixture"
 	"github.com/neilotoole/sq/testh/tu"
@@ -38,7 +37,7 @@ func TestCheckEnv(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(bqfixture.EnvVar, tc.val)
 			t.Setenv(envCredentials, tc.adc)
-			code, stdout, stderr := runCmd(t, append([]string{"check-env"}, tc.args...))
+			code, stdout, stderr := runCmd(t, newFixture, append([]string{"check-env"}, tc.args...)...)
 			require.Equal(t, tc.want, code)
 			require.Empty(t, stdout)
 			require.Contains(t, stderr, tc.wantErr)
@@ -46,9 +45,12 @@ func TestCheckEnv(t *testing.T) {
 	}
 
 	t.Run("ok", func(t *testing.T) {
+		file := filepath.Join(tu.TempDir(t), "creds.json")
+		const creds = `{"type":"authorized_user","client_id":"x","client_secret":"x","refresh_token":"x"}`
+		require.NoError(t, os.WriteFile(file, []byte(creds), 0o600))
 		t.Setenv(bqfixture.EnvVar, "bigquery://p/sq_test_run_gh1_1")
-		t.Setenv(envCredentials, missing)
-		code, stdout, stderr := runCmd(t, []string{"check-env"}, option.WithoutAuthentication())
+		t.Setenv(envCredentials, file)
+		code, stdout, stderr := runCmd(t, newFixture, "check-env")
 		require.Equal(t, 0, code)
 		require.Equal(t, "ok\n", stdout)
 		require.Empty(t, stderr)
@@ -57,7 +59,7 @@ func TestCheckEnv(t *testing.T) {
 
 func TestUsage(t *testing.T) {
 	for _, args := range [][]string{nil, {"bogus"}, {"drop"}, {"drop", "a", "b"}, {"sweep", "x"}} {
-		code, stdout, stderr := runCmd(t, args)
+		code, stdout, stderr := runCmd(t, newFixture, args...)
 		require.Equal(t, 2, code, "%q", args)
 		require.Empty(t, stdout)
 		require.Contains(t, stderr, "usage:")
@@ -67,94 +69,80 @@ func TestUsage(t *testing.T) {
 // TestSweepDrop verifies the output and exit code of the commands that delete
 // datasets. Package bqfixture tests what they delete.
 func TestSweepDrop(t *testing.T) {
-	const old = `{"labels":{"sq_test_fixture":"building"},"creationTime":"1000"}`
-	const list = `{"datasets":[{"datasetReference":{"projectId":"p","datasetId":"sq_test_run_a"}}]}`
+	const name = "sq_test_dev_a"
+	errFake := errors.New("fake failure")
 
 	testCases := []struct {
-		name       string
-		args       []string
-		list       string // The project's datasets. If empty, listing fails.
-		get        string // The dataset. If empty, it doesn't exist.
-		deleteCode int
-		want       int
-		wantOut    string
-		wantErr    string
+		name    string
+		args    []string
+		fx      fakeFixture
+		want    int
+		wantOut string
+		wantErr string
 	}{
 		{
-			name: "sweep", args: []string{"sweep"},
-			list: list, get: old, deleteCode: 204, wantOut: "deleted sq_test_run_a\n",
+			name: "sweep", args: []string{"sweep"}, fx: fakeFixture{swept: []string{"a", "b"}},
+			wantOut: "deleted a\ndeleted b\n",
 		},
-		{name: "sweep_none", args: []string{"sweep"}, list: `{}`, wantOut: "no old datasets to delete\n"},
-		{name: "sweep_list_fails", args: []string{"sweep"}, want: 1, wantErr: "bqfixture: list datasets: "},
+		{name: "sweep_none", args: []string{"sweep"}, wantOut: "no old datasets to delete\n"},
 		{
-			name: "sweep_delete_fails", args: []string{"sweep"}, list: list, get: old, deleteCode: 403,
-			want: 1, wantErr: "bqfixture: delete dataset {sq_test_run_a}: ",
-		},
-		{
-			name: "drop", args: []string{"drop", "sq_test_dev_a"},
-			get: old, deleteCode: 204, wantOut: "deleted sq_test_dev_a\n",
-		},
-		{name: "drop_missing", args: []string{"drop", "sq_test_dev_a"}, wantOut: "sq_test_dev_a doesn't exist\n"},
-		{
-			name: "drop_not_ours", args: []string{"drop", "sq_test_dev_a"},
-			get: `{}`, want: 1, wantErr: "isn't a fixture dataset",
+			name: "sweep_fails", args: []string{"sweep"}, fx: fakeFixture{err: errFake},
+			want: 1, wantErr: "bqfixture: fake failure\n",
 		},
 		{
-			name: "drop_bad_name", args: []string{"drop", "prod"},
-			get: old, deleteCode: 204, want: 1, wantErr: "invalid fixture dataset name",
+			name: "sweep_fails_in_part", args: []string{"sweep"}, fx: fakeFixture{swept: []string{"a"}, err: errFake},
+			want: 1, wantOut: "deleted a\n", wantErr: "bqfixture: fake failure\n",
 		},
+		{name: "drop", args: []string{"drop", name}, fx: fakeFixture{exists: true}, wantOut: "deleted sq_test_dev_a\n"},
+		{name: "drop_missing", args: []string{"drop", name}, wantOut: "sq_test_dev_a doesn't exist\n"},
 		{
-			name: "drop_fails", args: []string{"drop", "sq_test_dev_a"},
-			get: old, deleteCode: 403, want: 1, wantErr: "accessDenied",
+			name: "drop_fails", args: []string{"drop", name}, fx: fakeFixture{exists: true, err: errFake},
+			want: 1, wantErr: "bqfixture: fake failure\n",
 		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv(bqfixture.EnvVar, "bigquery://p")
 			t.Setenv(envCredentials, "unused")
-			respond := func(code int, body string) http.HandlerFunc {
-				return func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set("Content-Type", "application/json")
-					if body == "" {
-						b, _ := json.Marshal(map[string]any{"error": map[string]any{
-							"code": code, "message": http.StatusText(code), "errors": []any{map[string]any{"reason": "accessDenied"}},
-						}})
-						body = string(b)
-					}
-					w.WriteHeader(code)
-					if code != http.StatusNoContent {
-						_, _ = w.Write([]byte(body))
-					}
-				}
-			}
-			code := func(body string, missing int) int {
-				if body == "" {
-					return missing
-				}
-				return http.StatusOK
-			}
-			mux := http.NewServeMux()
-			mux.HandleFunc("GET /projects/p/datasets", respond(code(tc.list, http.StatusForbidden), tc.list))
-			mux.HandleFunc("GET /projects/p/datasets/{ds}", respond(code(tc.get, http.StatusNotFound), tc.get))
-			mux.HandleFunc("DELETE /projects/p/datasets/{ds}", respond(max(tc.deleteCode, 200), ""))
-			srv := httptest.NewServer(mux)
-			defer srv.Close()
+			newFake := func(context.Context, *bqfixture.Config) (fixture, error) { return &tc.fx, nil }
 
-			gotCode, stdout, stderr := runCmd(t, tc.args, option.WithEndpoint(srv.URL), option.WithoutAuthentication())
-			require.Equal(t, tc.want, gotCode, stderr)
+			code, stdout, stderr := runCmd(t, newFake, tc.args...)
+			require.Equal(t, tc.want, code)
 			require.Equal(t, tc.wantOut, stdout)
-			if tc.wantErr == "" {
-				require.Empty(t, stderr)
-			}
-			require.Contains(t, stderr, tc.wantErr)
+			require.Equal(t, tc.wantErr, stderr)
+			require.ElementsMatch(t, tc.args[1:], tc.fx.dropped)
+			require.True(t, tc.fx.closed)
 		})
 	}
 }
 
+// fakeFixture is a fixture whose methods return its fields.
+type fakeFixture struct {
+	err     error
+	swept   []string
+	dropped []string // The args of Drop.
+	exists  bool
+	closed  bool
+}
+
+func (f *fakeFixture) Sweep(context.Context) ([]string, error) {
+	return f.swept, f.err
+}
+
+func (f *fakeFixture) Drop(_ context.Context, name string) (bool, error) {
+	f.dropped = append(f.dropped, name)
+	return f.exists && f.err == nil, f.err
+}
+
+func (f *fakeFixture) Close() error {
+	f.closed = true
+	return nil
+}
+
 // runCmd returns the exit code and output of the command with args.
-func runCmd(t *testing.T, args []string, opts ...option.ClientOption) (code int, stdout, stderr string) {
+func runCmd(t *testing.T, newFx newFixtureFunc, args ...string) (code int, stdout, stderr string) {
 	t.Helper()
 	var outBuf, errBuf bytes.Buffer
-	code = run(t.Context(), args, &outBuf, &errBuf, opts...)
+	code = run(t.Context(), args, &outBuf, &errBuf, newFx)
 	return code, outBuf.String(), errBuf.String()
 }

@@ -16,7 +16,6 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/iterator"
-	"google.golang.org/api/option"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz/lockfile"
@@ -34,8 +33,15 @@ const (
 	// dataset must be for Sweep to delete it.
 	runExpiry = 24 * time.Hour
 
-	// buildTimeout limits a build, which takes seconds. lockTimeout is longer, so
-	// that a process that waits for a slow build doesn't give up on it.
+	// requestTimeout limits the requests outside a build that read or delete a
+	// single dataset. Google's client retries a failed request until its context
+	// is done.
+	requestTimeout = 30 * time.Second
+
+	// buildTimeout limits a build, which takes seconds, up to and including the
+	// change of its label. lockTimeout is longer than requestTimeout and
+	// buildTimeout together, which is the longest that a process holds the lock,
+	// so that a process that waits for a slow build doesn't give up on it.
 	buildTimeout = 3 * time.Minute
 	lockTimeout  = 4 * time.Minute
 
@@ -54,26 +60,41 @@ type Fixture struct {
 
 	// lockDir holds the lock files, one per dataset.
 	lockDir string
+
+	// requestTimeout is the constant of that name, except in tests.
+	requestTimeout time.Duration
 }
 
 // New returns a Fixture for cfg, which the caller must close. It makes no
-// request. If a test gives opts, they replace the credentials file.
-func New(ctx context.Context, cfg *Config, opts ...option.ClientOption) (*Fixture, error) {
-	sak, err := loadSakila()
+// request.
+func New(ctx context.Context, cfg *Config) (*Fixture, error) {
+	creds, err := cfg.credentials()
 	if err != nil {
 		return nil, err
 	}
-	if len(opts) == 0 {
-		if opts, err = cfg.credentials(); err != nil {
-			return nil, err
-		}
-	}
-	client, err := bigquery.NewClient(ctx, cfg.BillingProject, opts...)
+	client, err := bigquery.NewClient(ctx, cfg.BillingProject, creds)
 	if err != nil {
 		// The cause isn't shown, because it can quote the file.
 		return nil, errz.Errorf("credentials file {%s} is not valid", cfg.CredentialsFile)
 	}
-	return &Fixture{cfg: cfg, client: client, sakila: sak, now: time.Now, lockDir: os.TempDir()}, nil
+	return newFixture(cfg, client)
+}
+
+// newFixture returns a Fixture that uses client. Outside tests, only New calls
+// it, so that the client always uses the config's credentials file.
+func newFixture(cfg *Config, client *bigquery.Client) (*Fixture, error) {
+	sak, err := loadSakila()
+	if err != nil {
+		return nil, err
+	}
+	return &Fixture{
+		cfg:            cfg,
+		client:         client,
+		sakila:         sak,
+		now:            time.Now,
+		lockDir:        os.TempDir(),
+		requestTimeout: requestTimeout,
+	}, nil
 }
 
 // Close closes the Fixture's client.
@@ -81,13 +102,14 @@ func (f *Fixture) Close() error {
 	return errz.Err(f.client.Close())
 }
 
-// Ensure builds the config's dataset, or verifies that it's there and complete.
-// If another process on this host is building it, Ensure waits. After a build,
-// Ensure sweeps old run datasets.
+// ensure builds the config's dataset, or verifies that it's there and complete.
+// If another process on this host is building it, ensure waits. After a build,
+// ensure sweeps old run datasets. It must not be called concurrently within a
+// process, because the lock excludes only other processes.
 //
 // If the build fails, the dataset is left marked as building, so that the
 // other processes of the test run fail at once, instead of each trying again.
-func (f *Fixture) Ensure(ctx context.Context) error {
+func (f *Fixture) ensure(ctx context.Context) error {
 	name := f.cfg.Dataset
 	built, err := f.ensureLocked(ctx, name)
 	if err != nil {
@@ -103,7 +125,7 @@ func (f *Fixture) Ensure(ctx context.Context) error {
 	return nil
 }
 
-// ensureLocked implements Ensure for dataset name, holding its lock file. It
+// ensureLocked implements ensure for dataset name, holding its lock file. It
 // reports whether it built the dataset.
 func (f *Fixture) ensureLocked(ctx context.Context, name string) (built bool, err error) {
 	lock, err := lockfile.New(filepath.Join(f.lockDir, "sq-test-bq-"+name+".lock"))
@@ -119,7 +141,9 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) (built bool, er
 		}
 	}()
 
-	md, err := f.dataset(name).Metadata(ctx)
+	readCtx, cancel := context.WithTimeout(ctx, f.requestTimeout)
+	defer cancel()
+	md, err := f.dataset(name).Metadata(readCtx)
 	switch {
 	case isNotFound(err):
 		return true, f.build(ctx, name)
@@ -131,6 +155,8 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) (built bool, er
 	switch {
 	case !ok:
 		return false, errz.Err(errNotFixture)
+	case IsRunDataset(name) && f.isOlder(md, runExpiry):
+		return false, errz.Errorf("is a run dataset at least %s old: its tables have expired", runExpiry)
 	case state == stateBuilding:
 		return false, errz.New("its build failed, was interrupted or is still running")
 	case state != stateComplete+f.sakila.hash:
@@ -277,6 +303,8 @@ func (f *Fixture) deleteFixture(ctx context.Context, name string, minAge time.Du
 		return false, errz.Errorf("invalid fixture dataset name {%s}: must match %s", name, datasetRe)
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, f.requestTimeout)
+	defer cancel()
 	ds := f.dataset(name)
 	md, err := ds.Metadata(ctx)
 	if isNotFound(err) {
@@ -288,7 +316,7 @@ func (f *Fixture) deleteFixture(ctx context.Context, name string, minAge time.Du
 	if _, ok := md.Labels[label]; !ok {
 		return false, errz.Wrapf(errNotFixture, "dataset {%s}", name)
 	}
-	if minAge > 0 && (md.CreationTime.IsZero() || f.now().Sub(md.CreationTime) < minAge) {
+	if minAge > 0 && !f.isOlder(md, minAge) {
 		return false, nil
 	}
 
@@ -297,6 +325,12 @@ func (f *Fixture) deleteFixture(ctx context.Context, name string, minAge time.Du
 		return false, nil // Another process deleted it.
 	}
 	return err == nil, errz.Wrapf(err, "delete dataset {%s}", name)
+}
+
+// isOlder reports whether a dataset is at least age old. It returns false if the
+// dataset's age isn't known.
+func (f *Fixture) isOlder(md *bigquery.DatasetMetadata, age time.Duration) bool {
+	return !md.CreationTime.IsZero() && f.now().Sub(md.CreationTime) >= age
 }
 
 // dataset returns dataset name of the config's project.
@@ -311,7 +345,7 @@ func isNotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Code == http.StatusNotFound
 }
 
-// ensureOnce is Ensure for the envar's config. It ignores the caller's context,
+// ensureOnce calls Fixture.ensure for the envar's config. It ignores the caller's context,
 // because its result is for every test in the process.
 var ensureOnce = sync.OnceValues(func() (location string, err error) {
 	cfg, skipReason, err := LoadConfig()
@@ -327,7 +361,7 @@ var ensureOnce = sync.OnceValues(func() (location string, err error) {
 		return "", err
 	}
 	defer func() { _ = f.Close() }()
-	return cfg.Location, f.Ensure(ctx)
+	return cfg.Location, f.ensure(ctx)
 })
 
 // Ensure returns sq's location for the Sakila dataset that the envar selects.
