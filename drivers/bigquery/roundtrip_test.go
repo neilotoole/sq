@@ -35,12 +35,12 @@ func (l *liveDB) sq(srcs []source.Source, args ...string) (string, error) {
 	return tr.Out.String(), err
 }
 
-// query returns the records and kinds that query yields from src.
-func (l *liveDB) query(src *source.Source, query string) ([]record.Record, []kind.Kind) {
+// query returns the records that query yields from src, and their metadata.
+func (l *liveDB) query(src *source.Source, query string) ([]record.Record, record.Meta) {
 	l.t.Helper()
 	sink, err := l.th.QuerySQL(src, nil, query)
 	require.NoError(l.t, err, query)
-	return sink.Recs, sink.RecMeta.Kinds()
+	return sink.Recs, sink.RecMeta
 }
 
 // newSQLite returns a source for a new SQLite database, and runs stmts on it.
@@ -102,7 +102,7 @@ func TestRoundTrip_Scalars(t *testing.T) {
 		},
 		{
 			3, int64(0), 0.1, "0", false,
-			"NULL", []byte("abc"), "2024-02-29", "03:04:05", time.Date(2024, 2, 29, 20, 30, 0, 123456000, time.UTC),
+			"NULL", []byte("abc"), "2024-02-29", "03:04:05.123456", time.Date(2024, 2, 29, 20, 30, 0, 123456000, time.UTC),
 		},
 		{4, nil, nil, nil, nil, nil, nil, nil, nil, nil},
 	}
@@ -116,26 +116,28 @@ func TestRoundTrip_Scalars(t *testing.T) {
 	require.Equal(t, inserted(len(rows), tbl), out)
 
 	const orderByID = " ORDER BY id"
-	wantRecs, wantKinds := l.query(sl, "SELECT * FROM src"+orderByID)
+	wantRecs, wantMeta := l.query(sl, "SELECT * FROM src"+orderByID)
 	require.Equal(t, []kind.Kind{
 		kind.Int, kind.Int, kind.Float, kind.Decimal, kind.Bool,
 		kind.Text, kind.Bytes, kind.Date, kind.Time, kind.Datetime,
-	}, wantKinds)
-	recs, kinds := l.query(l.grip.Source(), "SELECT * FROM "+tbl+orderByID)
-	require.Equal(t, wantKinds, kinds)
+	}, wantMeta.Kinds())
+	recs, meta := l.query(l.grip.Source(), "SELECT * FROM "+tbl+orderByID)
+	require.Equal(t, wantMeta.Kinds(), meta.Kinds())
+	require.Equal(t, wantMeta.MungedNames(), meta.MungedNames())
 	const timeCol = 8
 	for _, rec := range recs {
 		// SQLite has the time of day as text, and BigQuery as a time.Time.
 		if tm, ok := rec[timeCol].(time.Time); ok {
-			rec[timeCol] = tm.Format(time.TimeOnly)
+			rec[timeCol] = tm.Format("15:04:05.999999")
 		}
 	}
 	requireSameRecs(t, wantRecs, recs)
 
 	_, err = l.sq([]source.Source{*sl}, sakila.BQ+"."+tbl, "--insert="+sl.Handle+".back")
 	require.NoError(t, err)
-	recs, kinds = l.query(sl, "SELECT * FROM back"+orderByID)
-	require.Equal(t, wantKinds, kinds)
+	recs, meta = l.query(sl, "SELECT * FROM back"+orderByID)
+	require.Equal(t, wantMeta.Kinds(), meta.Kinds())
+	require.Equal(t, wantMeta.MungedNames(), meta.MungedNames())
 	for _, rec := range recs {
 		// The SQLite driver writes any source's time.Time with its date and zone.
 		if s, ok := rec[timeCol].(string); ok {
@@ -235,8 +237,8 @@ func TestRoundTrip_Decimal(t *testing.T) {
 
 	want := decimal.RequireFromString(val)
 	for _, tbl := range []string{created, existing} {
-		recs, kinds := l.query(src, "SELECT * FROM "+tbl+" ORDER BY d")
-		require.Equal(t, []kind.Kind{kind.Decimal}, kinds)
+		recs, meta := l.query(src, "SELECT * FROM "+tbl+" ORDER BY d")
+		require.Equal(t, []kind.Kind{kind.Decimal}, meta.Kinds())
 		requireSameRecs(t, []record.Record{{want.Neg()}, {want}}, recs)
 		require.Equal(t, int64(1), l.count("FROM "+tbl+" WHERE CAST(d AS STRING) = '"+val+"'"))
 	}

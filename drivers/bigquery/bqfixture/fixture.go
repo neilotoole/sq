@@ -22,10 +22,10 @@ import (
 )
 
 const (
-	// label is on every dataset that the fixture creates. Its value is the
+	// Label is on every dataset that the fixture creates. Its value is the
 	// state of the build: stateBuilding, or stateComplete followed by the hash
 	// of the Sakila files.
-	label         = "sq_test_fixture"
+	Label         = "sq_test_fixture"
 	stateBuilding = "building"
 	stateComplete = "complete_"
 
@@ -151,7 +151,7 @@ func (f *Fixture) ensureLocked(ctx context.Context, name string) (built bool, er
 		return false, errz.Err(err)
 	}
 
-	state, ok := md.Labels[label]
+	state, ok := md.Labels[Label]
 	switch {
 	case !ok:
 		return false, errz.Err(errNotFixture)
@@ -172,7 +172,7 @@ func (f *Fixture) build(ctx context.Context, name string) error {
 	defer cancel()
 
 	ds := f.dataset(name)
-	md := &bigquery.DatasetMetadata{Location: "US", Labels: map[string]string{label: stateBuilding}}
+	md := &bigquery.DatasetMetadata{Location: "US", Labels: map[string]string{Label: stateBuilding}}
 	if IsRunDataset(name) {
 		md.DefaultTableExpiration = runExpiry
 	}
@@ -246,11 +246,11 @@ func (f *Fixture) markComplete(ctx context.Context, ds *bigquery.Dataset) error 
 	if err != nil {
 		return errz.Err(err)
 	}
-	if md.Labels[label] != stateBuilding {
+	if md.Labels[Label] != stateBuilding {
 		return errz.New("was replaced or changed during the build")
 	}
 	var update bigquery.DatasetMetadataToUpdate
-	update.SetLabel(label, stateComplete+f.sakila.hash)
+	update.SetLabel(Label, stateComplete+f.sakila.hash)
 	_, err = ds.Update(ctx, update, md.ETag)
 	return errz.Wrap(err, "mark as complete")
 }
@@ -261,7 +261,7 @@ func (f *Fixture) markComplete(ctx context.Context, ds *bigquery.Dataset) error 
 func (f *Fixture) Sweep(ctx context.Context) (deleted []string, err error) {
 	it := f.client.Datasets(ctx)
 	it.ProjectID = f.cfg.Project
-	it.Filter = "labels." + label
+	it.Filter = "labels." + Label
 
 	var errs []error
 	for {
@@ -313,7 +313,7 @@ func (f *Fixture) deleteFixture(ctx context.Context, name string, minAge time.Du
 	if err != nil {
 		return false, errz.Wrapf(err, "dataset {%s}", name)
 	}
-	if _, ok := md.Labels[label]; !ok {
+	if _, ok := md.Labels[Label]; !ok {
 		return false, errz.Wrapf(errNotFixture, "dataset {%s}", name)
 	}
 	if minAge > 0 && !f.isOlder(md, minAge) {

@@ -9,6 +9,7 @@ import (
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/bigquery/bqfixture"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
@@ -291,6 +292,10 @@ func TestLive_Schema(t *testing.T) {
 	})
 
 	require.NoError(t, l.drvr.CreateSchema(l.ctx, l.db, name))
+	// With the label, a later run's sweep deletes the dataset if this run is
+	// interrupted.
+	l.exec("ALTER SCHEMA `" + project + "`.`" + name +
+		"` SET OPTIONS (labels = [('" + bqfixture.Label + "', 'building')])")
 	exists, err := l.drvr.SchemaExists(l.ctx, l.db, name)
 	require.NoError(t, err)
 	require.True(t, exists)

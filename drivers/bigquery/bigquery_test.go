@@ -333,6 +333,20 @@ func TestOpen_OneRequest(t *testing.T) {
 	require.ErrorContains(t, db.PingContext(t.Context()), "Access Denied")
 }
 
+// TestOpen_Refused checks that Open itself fails if the first read is refused,
+// not the first query.
+func TestOpen_Refused(t *testing.T) {
+	f := newFakeBQ(t)
+	f.handle(routeDatasetGet, func(*fakeReq) fakeResp {
+		return respErr(http.StatusForbidden, "accessDenied", "Access Denied")
+	})
+	grip, err := newTestDriver(f).Open(t.Context(), testSource(), driver.ModeReadOnly)
+	require.ErrorContains(t, err, "@bq")
+	require.ErrorContains(t, err, "Access Denied")
+	require.Nil(t, grip)
+	require.Equal(t, f.requests(routeDatasetGet), f.requests())
+}
+
 // TestOpen_MissingDatasetIsNotAnError checks that a source with a missing
 // dataset opens, since sq opens it before it checks that the schema exists.
 func TestOpen_MissingDatasetIsNotAnError(t *testing.T) {

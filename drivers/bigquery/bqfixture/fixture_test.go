@@ -475,7 +475,7 @@ func (f *fakeBQ) dataset(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case r.Method == http.MethodPatch:
-		assert.Equal(f.t, "etag-"+ds.labels[label], r.Header.Get("If-Match"))
+		assert.Equal(f.t, "etag-"+ds.labels[Label], r.Header.Get("If-Match"))
 		var req bq.Dataset
 		if !f.decode(w, r.Body, &req) {
 			return
@@ -483,7 +483,7 @@ func (f *fakeBQ) dataset(w http.ResponseWriter, r *http.Request) {
 		ds.labels = req.Labels
 	}
 
-	resp := &bq.Dataset{Labels: ds.labels, Etag: "etag-" + ds.labels[label], Location: "US"}
+	resp := &bq.Dataset{Labels: ds.labels, Etag: "etag-" + ds.labels[Label], Location: "US"}
 	if !ds.created.IsZero() {
 		resp.CreationTime = ds.created.UnixMilli()
 	}
