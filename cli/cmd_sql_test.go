@@ -1300,6 +1300,12 @@ func TestCmdSQL_Insert_ReturnsRows(t *testing.T) {
 			query: "CREATE TEMP TABLE x AS SELECT id AS [it's] FROM data; SELECT [it's] FROM x",
 			want:  3,
 		},
+		{
+			name:  "delete_then_with",
+			typ:   drivertype.SQLite,
+			query: "DELETE FROM data WHERE id = 1; WITH x AS (SELECT id FROM data) SELECT * FROM x",
+			want:  2,
+		},
 		{name: "delete_returning", typ: drivertype.SQLite, query: "DELETE FROM data WHERE id > 1 RETURNING id", want: 2},
 		{name: "paren_select", typ: drivertype.DuckDB, query: "(SELECT id FROM data)", want: 3},
 		{

@@ -41,7 +41,8 @@ func (d Dialect) NeverReturnsRows(sql string) bool {
 
 	// Databases disagree on whether a backslash escapes a quote, and on
 	// whether brackets quote a name or make an array. A wrong guess could hide
-	// a later query, so sql must pass each way that a database might read it.
+	// a later query, so sql must pass each of the main ways that databases read
+	// it. This doesn't cover every difference, such as MySQL's "#" comments.
 	for _, sc := range []noRowsScanner{
 		{},                // Such as Postgres and DuckDB.
 		{backslash: true}, // Such as MySQL.
