@@ -258,10 +258,10 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 // into a SQL cache, but it's read-only as a source: see
 // errDocumentSourceReadOnly. The check gives a clear error before src is
 // opened, but it isn't what protects the cache. Some statements that write
-// are classified as queries, such as "WITH ... DELETE". They fail because a
-// document source is opened with driver.ModeReadOnlyExplicit, unless its data
-// is in a scratch source that can't be reopened read-only, such as an
-// in-memory one (see driver.ReadOnlyReopener).
+// are classified as queries, such as "WITH ... DELETE ... RETURNING". They
+// fail because a document source is opened with driver.ModeReadOnlyExplicit,
+// unless its data is in a scratch source that can't be reopened read-only,
+// such as an in-memory one (see driver.ReadOnlyReopener).
 func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt string) error {
 	if grips.IsSQLSource(src) {
 		return nil

@@ -259,6 +259,74 @@ func TestCmdSQL_ExecMode(t *testing.T) {
 	}
 }
 
+// TestCmdSQL_ExecMode_WithDML verifies that "sq sql" runs a statement that
+// starts with a WITH clause and then changes rows as a statement, and prints
+// the rows affected (#1663).
+func TestCmdSQL_ExecMode_WithDML(t *testing.T) {
+	t.Parallel()
+
+	// Handles whose databases accept WITH before INSERT, UPDATE and DELETE.
+	handles := []string{sakila.SL3, sakila.Duck, sakila.Pg, sakila.MS, sakila.RQ}
+
+	testCases := []struct {
+		name         string
+		sql          string
+		wantAffected int64
+	}{
+		{
+			name: "with_insert",
+			sql: "WITH v(n) AS (SELECT 8 UNION ALL SELECT 9) " +
+				"INSERT INTO test_exec_type (id, name) SELECT n, 'x' FROM v",
+			wantAffected: 2,
+		},
+		{
+			name:         "with_update",
+			sql:          "WITH v(n) AS (SELECT 8) UPDATE test_exec_type SET name = 'y' WHERE id IN (SELECT n FROM v)",
+			wantAffected: 1,
+		},
+		{
+			name: "with_delete",
+			sql: "WITH v(n) AS (SELECT 8 UNION ALL SELECT 9) " +
+				"DELETE FROM test_exec_type WHERE id IN (SELECT n FROM v)",
+			wantAffected: 2,
+		},
+	}
+
+	for _, handle := range handles {
+		t.Run(handle, func(t *testing.T) {
+			t.Parallel()
+
+			th := testh.New(t)
+			src := th.Source(handle) // Will skip test if source not available
+			tbl := stringz.UniqTableName("test_exec_type")
+			t.Cleanup(func() { th.DropTable(src, tablefq.From(tbl)) })
+
+			tr := testrun.New(th.Context, t, nil)
+			require.NoError(t, tr.Exec("config", "set", "format", "json"))
+			tr.Reset().Add(*src)
+			require.NoError(t, tr.Exec("sql", "CREATE TABLE "+tbl+" (id INTEGER, name VARCHAR(100))"))
+
+			for _, tc := range testCases {
+				tr.Reset()
+				sql := strings.ReplaceAll(tc.sql, "test_exec_type", tbl)
+				require.NoError(t, tr.Exec("sql", sql), "failed to execute: %s", sql)
+
+				result := tr.BindMap()
+				gotAffected, ok := result["rows_affected"].(float64)
+				require.True(t, ok, "%s: expected 'rows_affected' in output, got: %s", tc.name, tr.Out.String())
+				require.Equal(t, tc.wantAffected, int64(gotAffected), tc.name)
+			}
+
+			tr.Reset()
+			require.NoError(t, tr.Exec("sql", "SELECT COUNT(*) AS n FROM "+tbl))
+			var results []map[string]any
+			tr.Bind(&results)
+			require.Len(t, results, 1)
+			require.EqualValues(t, 0, results[0]["n"])
+		})
+	}
+}
+
 // TestCmdSQL_MultipleStatements tests the behavior of "sq sql" when the SQL
 // string contains multiple statements.
 //
@@ -1913,11 +1981,10 @@ func TestSQL_DocumentSource_RejectsWrites(t *testing.T) {
 	}
 }
 
-// TestSQL_DocumentSource_CTEWritesDoNotMutateCache verifies the defense in
-// depth for statements that the dialect classifier treats as queries because
-// they begin with WITH, but that are actually DML (SQLite supports
-// "WITH ... DELETE/INSERT/UPDATE"). The ingest cache is opened read-only, so
-// the write fails and the cached rows stay intact.
+// TestSQL_DocumentSource_CTEWritesDoNotMutateCache verifies that statements
+// that begin with WITH but are actually DML (SQLite supports
+// "WITH ... DELETE/INSERT/UPDATE") are refused against a document source, and
+// that the cached rows stay intact.
 func TestSQL_DocumentSource_CTEWritesDoNotMutateCache(t *testing.T) {
 	t.Parallel()
 
@@ -1942,7 +2009,7 @@ func TestSQL_DocumentSource_CTEWritesDoNotMutateCache(t *testing.T) {
 				tr = tr.Reset()
 				err := tr.Exec("sql", "--src", src.Handle, stmt)
 				require.Error(t, err, "WITH-prefixed DML must not write the document cache")
-				require.Contains(t, err.Error(), "readonly")
+				require.Contains(t, err.Error(), "read-only")
 
 				tr = tr.Reset()
 				require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
