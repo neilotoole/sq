@@ -926,7 +926,7 @@ func newStmtExecFunc(stmt *sql.Stmt) driver.StmtExecFunc {
 // HTTP POST to /db/execute, atomic per batch at the rqlite layer.
 // No rqlite-specific batching machinery is needed; we delegate to
 // the standard framework.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
+func (d *driveri) NewBatchInsert(ctx context.Context, msg string, _ *sql.Conn, db sqlz.DB,
 	_ *source.Source, destTbl string, destColNames []string,
 ) (*driver.BatchInsert, error) {
 	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)

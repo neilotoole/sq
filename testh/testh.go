@@ -833,6 +833,7 @@ func (h *Helper) Insert(src *source.Source, tbl string, cols []string, records .
 		h.Context,
 		libsq.MsgIngestRecords,
 		conn,
+		conn,
 		src,
 		tbl,
 		cols,
