@@ -126,9 +126,9 @@ func TestBatchInsert_SameAsInsert(t *testing.T) {
 
 	colTypes := []string{
 		"BOOLEAN", "TINYINT", "SMALLINT", "INTEGER", "BIGINT", "HUGEINT", "UTINYINT", "USMALLINT", "UINTEGER",
-		"UBIGINT", "UHUGEINT", "FLOAT", "DOUBLE", "DECIMAL(4,1)", "DECIMAL(9,2)", "DECIMAL(18,3)", "DECIMAL(38,9)",
-		"DECIMAL(38,0)", "VARCHAR", "BLOB", "DATE", "TIME", "TIMETZ", "TIMESTAMP", "TIMESTAMP_S", "TIMESTAMP_MS",
-		"TIMESTAMP_NS", "TIMESTAMPTZ", "UUID", "JSON", "INTERVAL", "BIT", "INTEGER[]", "ENUM('a', '1')",
+		"UBIGINT", "UHUGEINT", "FLOAT", "DOUBLE", "DECIMAL(1,1)", "DECIMAL(4,1)", "DECIMAL(9,2)", "DECIMAL(18,3)",
+		"DECIMAL(38,9)", "DECIMAL(38,0)", "VARCHAR", "BLOB", "DATE", "TIME", "TIMETZ", "TIMESTAMP", "TIMESTAMP_S",
+		"TIMESTAMP_MS", "TIMESTAMP_NS", "TIMESTAMPTZ", "UUID", "JSON", "INTERVAL", "BIT", "INTEGER[]", "ENUM('a', '1')",
 		"STRUCT(a INTEGER)",
 	}
 
@@ -150,7 +150,7 @@ func TestBatchInsert_SameAsInsert(t *testing.T) {
 		"-1.05", "0.0", "-0", "007.50", "1.50000000000", "999.95", "300", "1.0000000005", "+1.5", ".5", "5.", "1e2", "1_0",
 		" 1.5", "1.5 ", "1,5", "--1", "-", "1.2.3", "١", "99999999999999999999999999999.999999999",
 		"100000000000000000000000000000", "99999999999999999999999999999999999999",
-		"-.5", "+.5", "-5.", "+5.", ".", "-.", "+", "+-1", ".-5", "+007.", "00.0100", "1.\u0665", "\u22121.5",
+		"-.5", "+.5", "-5.", "+5.", ".", "-.", "+", "+-1", ".-5", "+007.", "0.9", "9e-1", "00.0100", "1.\u0665", "\u22121.5",
 		"1." + strings.Repeat("0", 5000), strings.Repeat("0", 5000) + "1",
 		"TRUE", "True", "T", "false", "False", "f", "F", "0", "yes", "no", "Y", "n", "on", "off", "fal\u017fe", " true",
 		"", " ", "a", "1", "-1", "1.5", "true", "t", "NaN", "héllo\x00x", "\\xAA", "\xff\xfe", `{"a": 1}`, `{bad`,
