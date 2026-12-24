@@ -103,7 +103,13 @@ var _ gocql.RetryPolicy = retryPolicy{}
 
 // retryPolicy retries a statement that failed for a reason that may pass. gocql
 // consults it only for a statement that's marked idempotent.
-type retryPolicy struct{}
+type retryPolicy struct {
+	// isTableCount means that the statement counts the rows of a whole table: see
+	// countsTable. If the server times out or is overloaded, it isn't sent again.
+	// It would start from the beginning, and probably fail again, while adding to
+	// the load. A statement that returns rows only repeats a page of them.
+	isTableCount bool
+}
 
 // Attempt implements gocql.RetryPolicy.
 func (retryPolicy) Attempt(q gocql.RetryableQuery) bool {
@@ -111,7 +117,7 @@ func (retryPolicy) Attempt(q gocql.RetryableQuery) bool {
 }
 
 // GetRetryType implements gocql.RetryPolicy.
-func (retryPolicy) GetRetryType(err error) gocql.RetryType {
+func (p retryPolicy) GetRetryType(err error) gocql.RetryType {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errz.Has[*valueError](err):
 		return gocql.Rethrow
@@ -124,7 +130,11 @@ func (retryPolicy) GetRetryType(err error) gocql.RetryType {
 		// The connection failed.
 		return gocql.RetryNextHost
 	}
-	switch reqErr.Code() {
+	code := reqErr.Code()
+	if p.isTableCount && (code == gocql.ErrCodeReadTimeout || code == gocql.ErrCodeOverloaded) {
+		return gocql.Rethrow
+	}
+	switch code {
 	case gocql.ErrCodeBootstrapping:
 		return gocql.RetryNextHost
 	case gocql.ErrCodeUnavailable, gocql.ErrCodeOverloaded, gocql.ErrCodeReadTimeout,

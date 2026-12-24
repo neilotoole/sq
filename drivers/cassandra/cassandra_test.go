@@ -845,3 +845,34 @@ func TestMaterializedView(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `SELECT * FROM "`+keyspace+`"."person_by_name" WHERE "name" = 'a'`, res.SQL)
 }
+
+// TestRetry checks how often a statement is sent if the server gives up on it. A
+// count of a whole table isn't sent again, because it would start from the
+// beginning.
+func TestRetry(t *testing.T) {
+	t.Parallel()
+	loc := testh.New(t).Source(sakila.Cass).Location
+	const once, always = 1, 6
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{query: "SELECT count(*) FROM actor", want: once},
+		{query: `SELECT count(*) AS "n" FROM actor WHERE first_name = 'TOM' ALLOW FILTERING`, want: once},
+		{query: "SELECT count(*) FROM actor WHERE actor_id = 1", want: always},
+		{query: `SELECT actor_id AS "count" FROM actor`, want: always},
+	} {
+		for _, code := range []int{cassandra.ErrCodeReadTimeout, cassandra.ErrCodeOverloaded} {
+			t.Run(tu.Name(tc.query, code), func(t *testing.T) {
+				t.Parallel()
+				db, attempts := cassandra.OpenFailing(t, loc, code)
+				rows, err := db.QueryContext(t.Context(), tc.query)
+				if rows != nil {
+					require.NoError(t, errors.Join(rows.Err(), rows.Close()))
+				}
+				require.ErrorContains(t, err, "failed by the test")
+				require.Equal(t, tc.want, int(attempts.Load()))
+			})
+		}
+	}
+}
