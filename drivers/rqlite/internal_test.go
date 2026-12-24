@@ -1001,3 +1001,69 @@ func TestMetadataForeignKeysAndIndexes(t *testing.T) {
 	require.Nil(t, byName["child_view"].FK)
 	require.Empty(t, byName["child_view"].Indexes)
 }
+
+// TestMetadataForeignKeys_ImplicitTarget tests foreign keys declared without
+// target columns, such as "REFERENCES parent". They target the parent's primary
+// key, and SQLite reports each target column as NULL.
+func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE child (parent_id INTEGER REFERENCES parent)`,
+		// The primary key order differs from the column order.
+		`CREATE TABLE parent2 (a INTEGER, b INTEGER, PRIMARY KEY (b, a))`,
+		`CREATE TABLE child2 (x INTEGER, y INTEGER, FOREIGN KEY (x, y) REFERENCES parent2)`,
+		// SQLite allows a foreign key to a table that doesn't exist.
+		`CREATE TABLE orphan (missing_id INTEGER REFERENCES missing)`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	allTables, err := getAllTableMetadata(ctx, db, "main")
+	require.NoError(t, err)
+	metadata.LinkForeignKeys(lg.FromContext(ctx), &metadata.Source{Tables: allTables})
+	bulk := map[string]*metadata.Table{}
+	for _, tbl := range allTables {
+		bulk[tbl.Name] = tbl
+	}
+
+	testCases := []struct {
+		child, parent    string
+		columns, refCols []string
+	}{
+		{"child", "parent", []string{"parent_id"}, []string{"id"}},
+		{"child2", "parent2", []string{"x", "y"}, []string{"b", "a"}},
+		{"orphan", "", []string{"missing_id"}, []string{""}},
+	}
+	for _, tc := range testCases {
+		single, err := getTableMetadata(ctx, db, tc.child)
+		require.NoError(t, err)
+		for _, tbl := range []*metadata.Table{single, bulk[tc.child]} {
+			require.NotNil(t, tbl.FK)
+			require.Len(t, tbl.FK.Outgoing, 1)
+			require.Equal(t, tc.columns, tbl.FK.Outgoing[0].Columns)
+			require.Equal(t, tc.refCols, tbl.FK.Outgoing[0].RefColumns)
+		}
+
+		if tc.parent == "" {
+			continue
+		}
+		single, err = getTableMetadata(ctx, db, tc.parent)
+		require.NoError(t, err)
+		for _, tbl := range []*metadata.Table{single, bulk[tc.parent]} {
+			require.NotNil(t, tbl.FK)
+			require.Len(t, tbl.FK.Incoming, 1)
+			require.Equal(t, tc.child, tbl.FK.Incoming[0].Table)
+			require.Equal(t, tc.columns, tbl.FK.Incoming[0].Columns)
+			require.Equal(t, tc.refCols, tbl.FK.Incoming[0].RefColumns)
+		}
+	}
+}

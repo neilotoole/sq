@@ -736,6 +736,16 @@ func getIndexColumns(ctx context.Context, db sqlz.DB, idxName string) ([]string,
 	return cols, errw(rows.Err())
 }
 
+// fkTargetColExpr is the target column of a pragma_foreign_key_list row aliased
+// as fkl. A foreign key declared without target columns, such as "REFERENCES
+// parent", targets the parent's primary key, and SQLite reports "to" as NULL.
+// The expression then looks up the primary key column at the same key position:
+// fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
+// such column, for example because the parent table doesn't exist.
+const fkTargetColExpr = `COALESCE(fkl."to",
+  (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
+  '')`
+
 // getTableIncomingFKs returns the foreign-key constraints declared on
 // other tables in this database whose referenced side is tblName. The
 // query joins sqlite_master to pragma_foreign_key_list so the entire
@@ -745,7 +755,8 @@ func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	log := lg.FromContext(ctx)
 
 	// Filter virtual tables and internal "sqlite_" tables out of m.type='table'.
-	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", fkl."to", fkl.on_update, fkl.on_delete
+	const q = `SELECT m.name AS fk_table, fkl.id, fkl.seq, fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
 FROM sqlite_master AS m
 JOIN pragma_foreign_key_list(m.name) AS fkl
 WHERE m.type = 'table'
@@ -805,9 +816,10 @@ func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*me
 	// pragma_foreign_key_list returns columns:
 	//   id, seq, table, from, to, on_update, on_delete, match
 	// One row per (constraint, column-pair). id groups composite FKs.
-	const q = `SELECT id, seq, "table", "from", "to", on_update, on_delete
-FROM pragma_foreign_key_list(?)
-ORDER BY id, seq`
+	const q = `SELECT fkl.id, fkl.seq, fkl."table", fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
+FROM pragma_foreign_key_list(?) AS fkl
+ORDER BY fkl.id, fkl.seq`
 
 	rows, err := db.QueryContext(ctx, q, tblName)
 	if err != nil {
