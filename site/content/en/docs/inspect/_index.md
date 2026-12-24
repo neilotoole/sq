@@ -382,11 +382,10 @@ object. The same foreign key appears twice, once from each side:
 - `tables[].fk.incoming`: constraints on other tables that reference this one. They tell you what
   depends on its rows, and so what else would break if you deleted one.
 
-Composite foreign keys are supported by every driver. Cross-schema
-and cross-catalog references are reported by Postgres, MySQL, and
-SQL Server. Oracle reports cross-schema references via `ref_schema`
-for _outgoing_ FKs only — `fk.incoming` is scoped to the current
-user's schema, so FKs from tables in other schemas are not surfaced.
+Composite foreign keys are supported by every driver. MySQL and SQL Server report references
+across schemas or catalogs. On Postgres and Oracle, an outgoing key that points to another
+schema includes `ref_schema`. The incoming list only includes keys declared in the current
+schema, even when you inspect a single table.
 DuckDB's `duckdb_constraints()` view does not expose the referenced
 table's schema, so a DuckDB FK that crosses schemas is reported as
 same-schema.

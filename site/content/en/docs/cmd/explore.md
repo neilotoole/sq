@@ -78,6 +78,26 @@ a row preview and cancel its query, or `ctrl+c` to quit without printing a selec
 Use [`progress.delay`](/docs/config/#progressdelay) to change the delay or `--no-progress` to
 hide the spinner.
 
+## Follow foreign keys
+
+Press `f` to open the selected table's foreign keys. If the selected column references
+another table, the cursor starts on that key. If the table filter hides the key, press
+`esc` to clear the filter and try `f` again.
+
+Move with `↑` and `↓` to see which columns each key connects. An outgoing key (`↗`)
+points to a table this one references. An incoming key (`↙`) leads to a table that
+references this one.
+
+Press `enter` to jump to the related column. For a composite key or when the driver doesn't
+identify a single column, the browser selects the table. You can follow keys within the
+current schema, including links to tables in collapsed groups.
+
+For example, open `sq explore @sakila.address`, press `f`, select `↗ city` and press `enter`
+to visit `city.city_id`. From there, press `f` and follow `↗ country`. Press `b` once to
+return to the key on `city` and again to return to the key on `address`. Each jump saves
+your selection, filter, expanded groups and scroll position. Changing sources or reloading
+metadata with `R` clears this history.
+
 ## Preview rows
 
 Press `r` to query the selected table. The preview uses the same [theme](/docs/config/themes)
@@ -151,6 +171,9 @@ list, press `esc` with no filter to quit without selecting.
 | `→` / `←` or `l` / `h`          | Move between sources, tables and details, or pan across wide output   |
 | `tab` / `shift+tab`             | Cycle forward or backward                                             |
 | `enter` or `space`              | Open a source or expand or collapse a table or group                  |
+| `f`                             | Show the selected table's foreign keys                                |
+| `enter` on a foreign key        | Follow the key to the related column or table                         |
+| `b`                             | Return to the previous foreign key                                    |
 | `/`                             | Filter the list as you type. Press `enter` to keep the filter         |
 | `esc`                           | Clear a filter, collapse a group or go back. At the source list, quit |
 | `r`                             | Fetch a row preview                                                   |
