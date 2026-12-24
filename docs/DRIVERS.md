@@ -796,9 +796,10 @@ Key considerations:
   `driver.DefaultInsertMungeFunc` for kinds stored as text.
   JSON and JSONL handle schema changes in [`json/ingest.go`](../drivers/json/ingest.go)
   because a row can also add columns. When the full schema is known before insertion
-  and the scratch database lacks real transactions, write a full record per object with
-  `NewIngestWriter`. This lets ClickHouse send the native batch explicitly. Its prepared
-  inserts buffer rows until commit, which a nontransactional writer never calls.
+  (that is, `CanWidenIngest` is false), write a full record per object with
+  `NewIngestWriter`, which uses the driver's batch inserter. DuckDB is slow without it, and
+  ClickHouse's prepared inserts buffer rows until commit, which a nontransactional writer
+  never calls.
   Do not reread the source to convert earlier rows. In an int column that widens to text,
   `"0001"` inserted before the change becomes `"1"`, while `"0002"` inserted after it keeps
   its leading zeros.
