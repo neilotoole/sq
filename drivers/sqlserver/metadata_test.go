@@ -1,12 +1,18 @@
 package sqlserver_test
 
 import (
+	"context"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/drivers/sqlserver"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/core/tablefq"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
 	"github.com/neilotoole/sq/testh/tu"
@@ -277,4 +283,146 @@ func TestForeignKey_SameCatalog_SQLServer(t *testing.T) {
 		"same-DB FK must leave RefCatalog empty; populated only by a cross-catalog loader extension")
 	require.Empty(t, fk.RefSchema,
 		"same-schema FK must have RefSchema cleared by the loader's NULLIF")
+}
+
+// TestInspect_KeysAndUniqueConstraints_SQLServer checks the primary key
+// columns, unique constraints and indexes of a table whose schema, table and
+// column names need quoting. A unique index that isn't a constraint must not
+// be reported as one. Another schema has a table of the same name, with other
+// constraints.
+func TestInspect_KeysAndUniqueConstraints_SQLServer(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, drvr, _, db := testh.NewWith(t, sakila.MS)
+	const tblName = `we"ird.t]b`
+	schma := "gh1018.s " + stringz.Uniq8()
+	require.NoError(t, drvr.CreateSchema(th.Context, db, schma))
+	t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(th.Context, db, schma)) })
+	other := "gh1018_" + stringz.Uniq8()
+	require.NoError(t, drvr.CreateSchema(th.Context, db, other))
+	t.Cleanup(func() { assert.NoError(t, drvr.DropSchema(th.Context, db, other)) })
+
+	quote := func(s string) string { return "[" + strings.ReplaceAll(s, "]", "]]") + "]" }
+	tbl := quote(schma) + "." + quote(tblName)
+	otherTbl := quote(other) + "." + quote(tblName)
+	t.Cleanup(func() {
+		// DropSchema can't drop a table whose name contains a bracket.
+		_, err := db.ExecContext(th.Context, "DROP TABLE IF EXISTS "+tbl+", "+otherTbl)
+		assert.NoError(t, err)
+	})
+	th.ExecSQL(src, "CREATE TABLE "+tbl+` (
+  z INT NOT NULL, [b col] INT NOT NULL, c INT NOT NULL, d INT NOT NULL, e INT,
+  CONSTRAINT [pk odd] PRIMARY KEY NONCLUSTERED ([b col], z),
+  CONSTRAINT [uq one] UNIQUE CLUSTERED (d, c),
+  CONSTRAINT uq_two UNIQUE (e DESC, z),
+  CONSTRAINT ck_c CHECK (c > 0))`)
+	th.ExecSQL(src, "CREATE UNIQUE INDEX ux_plain ON "+tbl+" (c) INCLUDE (e)")
+	th.ExecSQL(src, "CREATE TABLE "+otherTbl+
+		" (c INT CONSTRAINT pk_other PRIMARY KEY, z INT CONSTRAINT uq_other UNIQUE, CONSTRAINT ck_other CHECK (z > 0))")
+
+	override := src.Clone()
+	override.Handle += "_gh1018"
+	override.Schema = schma
+	th.Add(override)
+	grip := th.Open(override)
+
+	single, err := grip.TableMetadata(th.Context, tblName)
+	require.NoError(t, err)
+	srcMeta, err := grip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	require.Len(t, srcMeta.Tables, 1)
+
+	for name, got := range map[string]*metadata.Table{"table": single, "source": srcMeta.Tables[0]} {
+		t.Run(name, func(t *testing.T) {
+			var pk []string
+			for _, col := range got.Columns {
+				if col.PrimaryKey {
+					pk = append(pk, col.Name)
+				}
+			}
+			require.Equal(t, []string{"z", "b col"}, pk)
+
+			require.Equal(t, []*metadata.UniqueConstraint{
+				{Name: "uq one", Table: tblName, Columns: []string{"d", "c"}},
+				{Name: "uq_two", Table: tblName, Columns: []string{"e", "z"}},
+			}, got.UniqueConstraints)
+
+			var idxs []string
+			for _, idx := range got.Indexes {
+				idxs = append(idxs, idx.Name)
+			}
+			require.Equal(t, []string{"pk odd", "uq one", "uq_two", "ux_plain"}, idxs)
+
+			require.Len(t, got.CheckConstraints, 1)
+			require.Equal(t, "ck_c", got.CheckConstraints[0].Name)
+		})
+	}
+}
+
+// TestConstraintQueries_ConcurrentDDL checks that reading one table's primary
+// key, unique constraints and indexes doesn't wait for uncommitted DDL on
+// another table. The queries that did wait were often chosen as deadlock
+// victims (error 1205): see gh1018.
+func TestConstraintQueries_ConcurrentDDL(t *testing.T) {
+	tu.SkipShort(t, true)
+
+	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	parent, child := stringz.UniqTableName("gh1018_p"), stringz.UniqTableName("gh1018_c")
+	create := []string{
+		"CREATE TABLE " + parent + " (a INT PRIMARY KEY, b INT UNIQUE)",
+		"CREATE TABLE " + child + " (a INT PRIMARY KEY, b INT REFERENCES " + parent + "(a))",
+	}
+	drop := []string{"DROP TABLE IF EXISTS " + child, "DROP TABLE IF EXISTS " + parent}
+
+	for _, tc := range []struct {
+		name         string
+		setup, stmts []string
+	}{
+		{name: "create", stmts: create},
+		{name: "drop", setup: create, stmts: drop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, stmt := range tc.setup {
+				th.ExecSQL(src, stmt)
+			}
+			t.Cleanup(func() {
+				for _, stmt := range drop {
+					th.ExecSQL(src, stmt)
+				}
+			})
+
+			tx, err := db.BeginTx(th.Context, nil)
+			require.NoError(t, err)
+			defer func() { assert.NoError(t, tx.Rollback()) }()
+			for _, stmt := range tc.stmts {
+				_, err = tx.ExecContext(th.Context, stmt)
+				require.NoError(t, err)
+			}
+
+			ctx, cancel := context.WithTimeout(th.Context, 10*time.Second)
+			defer cancel()
+			pk, err := sqlserver.GetPrimaryKeyColumns(ctx, db, "[dbo].["+sakila.TblFilmActor+"]")
+			require.NoError(t, err, "the primary key query waited for DDL on another table")
+			require.Equal(t, []string{"actor_id", "film_id"}, pk)
+
+			idxs, ucs, err := sqlserver.GetMSSQLIndexes(ctx, db, "dbo", sakila.TblFilmActor)
+			require.NoError(t, err, "the index query waited for DDL on another table")
+			require.NotEmpty(t, idxs)
+			require.Empty(t, ucs)
+		})
+	}
+}
+
+// TestSizeBytesExpr checks that the database size calculation doesn't overflow
+// for a database of 2 GB or more. It uses the page counts of a database with a
+// 72 MB data file and a 2.3 GB log, for which source inspect failed.
+func TestSizeBytesExpr(t *testing.T) {
+	th := testh.New(t)
+	db := th.OpenDB(th.Source(sakila.MS))
+
+	var got int64
+	err := db.QueryRowContext(th.Context, "SELECT "+sqlserver.SizeBytesExpr+
+		" FROM (VALUES (CAST(9216 AS INT)), (CAST(304128 AS INT))) AS files (size)").Scan(&got)
+	require.NoError(t, err)
+	require.Equal(t, int64(2566914048), got)
 }
