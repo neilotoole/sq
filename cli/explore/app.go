@@ -73,7 +73,8 @@ type Model struct {
 	width, height                   int
 	focused                         paneID
 	scroll, pan                     int
-	filtering, help, reloading      bool
+	filtering, help                 bool
+	reloading, reloaded             bool
 }
 
 // NewModel constructs the browser. A table argument opens the table list.
@@ -210,10 +211,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.namesErr = v.err
 		if m.reloading {
 			m.reloading = false
+			m.reloaded = v.err == nil
 			m.notice = ""
-			if v.err == nil {
-				m.notice = m.cfg.Pr.Success.Sprint("✓") + m.cfg.Pr.Hint.Sprint(" Reloaded tables for "+v.handle)
-			}
 		}
 		if v.err != nil {
 			return nil
@@ -260,6 +259,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 
 func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 	m.notice = ""
+	m.reloaded = false
 	if m.preview != nil {
 		m.preview.waiting = false
 	}

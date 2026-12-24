@@ -41,6 +41,51 @@ func TestProgress_Disabled(t *testing.T) {
 	require.NotContains(t, m.content(), "Fetching rows")
 }
 
+func TestProgress_FilteredReload(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, enabled := range []bool{false, true} {
+			m := progressModel(t)
+			m.cfg.Progress = enabled
+			m.cfg.ProgressDelay = time.Second
+			m.Init()
+			m.Update(tea.WindowSizeMsg{Width: 22, Height: 12})
+			m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"film"}})
+			press(m, "/", "t", "e", "s", "t", "enter", "R")
+			require.Contains(t, m.content(), "Reloading @test")
+			require.Equal(t, "test", m.filter())
+			time.Sleep(time.Second)
+			if enabled {
+				require.Contains(t, m.content(), progress.SpinnerFrame(time.Second)+" Reloading")
+			} else {
+				require.Contains(t, m.content(), "Reloading @test")
+			}
+			press(m, "/", "backspace")
+			require.Contains(t, m.content(), "/tes▏")
+		}
+	})
+}
+
+func TestProgress_ReloadThenMetadata(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := progressModel(t)
+		m.cfg.ProgressDelay = time.Second
+		m.Init()
+		m.Update(tea.WindowSizeMsg{Width: 32, Height: 12})
+		names := tableNamesLoadedMsg{handle: "@test", names: []string{"film"}}
+		m.Update(names)
+		press(m, "enter", "R")
+		m.Update(names)
+		require.Contains(t, m.content(), "Reloaded tables for @test")
+		time.Sleep(time.Second)
+		require.Contains(t, m.content(), progress.SpinnerFrame(time.Second)+" Table metadata  1s")
+		m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "film", meta: &metadata.Table{Name: "film"}})
+		require.NotContains(t, m.content(), "Table metadata")
+		require.Contains(t, m.content(), "Reloaded tables for @test")
+		press(m, "enter")
+		require.NotContains(t, m.content(), "Reloaded tables")
+	})
+}
+
 func TestProgress_Delay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := progressModel(t)

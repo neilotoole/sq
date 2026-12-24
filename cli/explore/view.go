@@ -40,21 +40,33 @@ func (m *Model) content() string {
 			m.loads.layout = layout
 		}
 	}
+	return layout.WithNotice(m.footerNotice())
+}
+
+func (m *Model) footerNotice() string {
 	pr := m.cfg.Pr
-	notice := m.notice
 	switch {
 	case m.filtering:
-		notice = "/" + pr.Name.Sprint(stringz.Printable(m.filter())) + "▏"
-	case m.preview != nil && notice == "":
-		notice = m.preview.notice(m.width - 3)
-	case m.filter() != "" && notice == "":
-		notice = pr.Hint.Sprint("Filter  /"+stringz.Printable(m.filter())) + "   esc" + pr.Muted.Sprint(" clear")
+		return m.progressNotice("/" + pr.Name.Sprint(stringz.Printable(m.filter())) + "▏")
+	case m.notice != "":
+		return m.progressNotice(m.notice)
+	case m.preview != nil:
+		return m.progressNotice(m.preview.notice(m.width - 3))
 	}
-	notice = m.progressNotice(notice)
-	if m.reloading && notice == "" {
-		notice = pr.Hint.Sprint("Reloading " + stringz.Printable(m.focusedSrc.Handle) + "…")
+	// Table metadata can still be loading after the table names arrive.
+	// Give that work priority over the confirmation and any saved filter.
+	if status := m.progressNotice(""); status != "" {
+		return status
 	}
-	return layout.WithNotice(notice)
+	switch {
+	case m.reloading:
+		return pr.Hint.Sprint("Reloading " + stringz.Printable(m.focusedSrc.Handle) + "…")
+	case m.reloaded:
+		return pr.Success.Sprint("✓") + pr.Hint.Sprint(" Reloaded tables for "+stringz.Printable(m.focusedSrc.Handle))
+	case m.filter() != "":
+		return pr.Hint.Sprint("Filter  /"+stringz.Printable(m.filter())) + "   esc" + pr.Muted.Sprint(" clear")
+	}
+	return ""
 }
 
 func (m *Model) layout() browse.Layout {

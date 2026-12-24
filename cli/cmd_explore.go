@@ -141,7 +141,7 @@ func execExplore(cmd *cobra.Command, args []string) error {
 		OpenTables:    len(args) > 0,
 		Pr:            pr,
 		PreviewRows:   previewRows,
-		Progress:      OptProgress.Get(src.Options) && OptProgressMaxBars.Get(src.Options) > 0,
+		Progress:      progressEnabled(src.Options),
 		ProgressDelay: OptProgressDelay.Get(src.Options),
 	}
 
