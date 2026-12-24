@@ -1,5 +1,13 @@
 Show version info.
-The output notes if a new version of sq is available.
+In a terminal, the output notes if a new version of sq is available. To find
+out, sq looks up the latest release at most once a day. When the output is
+piped, in CI, or with --json or --yaml, sq doesn't make a request: it reports
+the latest release from an earlier lookup, if any. Use --check to look up the
+latest release now.
+
+To turn off update checks, set SQ_NO_UPDATE_CHECK=1, or run:
+
+  $ sq config set update.check false
 
 Use --verbose, or --json or --yaml for more detail.
 
@@ -52,6 +60,13 @@ Examples:
   # Extract just the semver string
   $ sq version -j | jq -r .version
   v0.57.0
+
+  # Look up the latest release now, even when piped
+  $ sq version --check -j | jq -r .latest_version
+  v0.58.0
+
+Command flags:
+      --check  Look up the latest sq release now
 
 Output flags:
   -t, --text        Output text

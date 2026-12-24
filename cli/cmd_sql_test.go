@@ -1220,6 +1220,76 @@ func TestCmdSQL_Insert_SelfMissingFile(t *testing.T) {
 	require.Len(t, sink.Recs, 1)
 }
 
+// TestCmd_SQLiteModeRO verifies that commands that write can't change a
+// SQLite source whose location has mode=ro (#2209).
+func TestCmd_SQLiteModeRO(t *testing.T) {
+	const h = "@ro"
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"sql_insert", []string{"sql", "--src", h, "INSERT INTO t VALUES (2)"}},
+		{"sql_with_delete", []string{"sql", "--src", h, "WITH x AS (SELECT 1) DELETE FROM t"}},
+		{"sql_insert_flag", []string{"sql", "--src", h, "--insert=" + h + ".t", "SELECT 2 AS id"}},
+		{"slq_insert_flag", []string{h + ".t", "--insert=" + h + ".t"}},
+		{"slq_insert_new_table", []string{h + ".t", "--insert=" + h + ".t2"}},
+		{"tbl_truncate", []string{"tbl", "truncate", h + ".t"}},
+		{"tbl_drop", []string{"tbl", "drop", h + ".t"}},
+		{"tbl_copy", []string{"tbl", "copy", h + ".t", h + ".t2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			th := testh.New(t)
+			src := source.Source{
+				Handle:   h,
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.ToSlash(filepath.Join(tu.TempDir(t), "test.db")),
+			}
+			seed := testrun.New(th.Context, t, nil).Add(src).Hush()
+			require.NoError(t, seed.Exec("sql", "--src", h, "CREATE TABLE t (id INTEGER)"))
+			require.NoError(t, seed.Reset().Exec("sql", "--src", h, "INSERT INTO t VALUES (1)"))
+
+			src.Location += "?mode=ro"
+			tr := testrun.New(th.Context, t, nil).Add(src).Hush()
+			err := tr.Exec(tc.args...)
+			require.ErrorContains(t, err, "attempt to write a readonly database")
+
+			require.NoError(t, tr.Reset().Exec("sql", "--src", h, "--csv", "--no-header", "SELECT id FROM t"))
+			require.Equal(t, "1\n", tr.Out.String())
+		})
+	}
+}
+
+// TestCmdAdd_SQLiteMissingFile verifies that "sq add" of a missing SQLite
+// file fails if the location's mode doesn't allow the file to be created,
+// and doesn't save the source (#2209).
+func TestCmdAdd_SQLiteMissingFile(t *testing.T) {
+	for _, tc := range []struct {
+		query   string
+		wantErr bool
+	}{
+		{"", false},
+		{"?mode=rwc", false},
+		{"?mode=rw", true},
+		{"?mode=ro", true},
+		{"?immutable=1", true},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			path := filepath.Join(tu.TempDir(t), "new.db")
+			tr := testrun.New(testh.New(t).Context, t, nil).Hush()
+			err := tr.Exec("add", "--handle=@new", "sqlite3://"+filepath.ToSlash(path)+tc.query)
+			if !tc.wantErr {
+				require.NoError(t, err)
+				require.FileExists(t, path)
+				return
+			}
+			require.EqualError(t, err, "@new: database file does not exist")
+			require.NoFileExists(t, path)
+			require.NoError(t, tr.Reset().Exec("ls", "--json"))
+			require.NotContains(t, tr.Out.String(), "@new")
+		})
+	}
+}
+
 // TestCmdInsert_FirstRowScanErrorLeavesDestUntouched verifies that an
 // --insert whose query fails when scanning its first row doesn't create a
 // missing SQLite destination file. The destination is opened only once the

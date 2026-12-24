@@ -533,6 +533,13 @@
             "null"
           ]
         },
+        "update.check": {
+          "description": "Check for new sq releases",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "verbose": {
           "description": "Print verbose output",
           "type": [

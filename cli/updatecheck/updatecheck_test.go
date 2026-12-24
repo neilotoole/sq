@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,34 +151,6 @@ func TestReadCache_emptyDir(t *testing.T) {
 	require.False(t, ok)
 }
 
-func TestReadFreshCache_stale(t *testing.T) {
-	t.Parallel()
-
-	cacheDir := tu.TempDir(t)
-	require.NoError(t, writeCache(cacheDir, cacheEntry{
-		LatestVersion: "v9.9.9",
-		CheckedAt:     time.Now().UTC().Add(-defaultCacheTTL - time.Minute),
-	}))
-
-	latest, ok := readFreshCache(cacheDir)
-	require.False(t, ok)
-	require.Empty(t, latest)
-}
-
-func TestReadFreshCache_futureCheckedAt(t *testing.T) {
-	t.Parallel()
-
-	cacheDir := tu.TempDir(t)
-	require.NoError(t, writeCache(cacheDir, cacheEntry{
-		LatestVersion: "v9.9.9",
-		CheckedAt:     time.Now().UTC().Add(time.Hour),
-	}))
-
-	latest, ok := readFreshCache(cacheDir)
-	require.False(t, ok)
-	require.Empty(t, latest)
-}
-
 func TestWriteCache_roundTrip(t *testing.T) {
 	t.Parallel()
 
@@ -194,7 +167,7 @@ func TestWriteCache_roundTrip(t *testing.T) {
 }
 
 // blockingFetch returns a fetch func that ignores ctx and blocks until the
-// test ends, so that only the timeout branch of fetchLatestWithWait can fire.
+// test ends, so that only the timeout branch of Checker.Latest can fire.
 // A fetch that returned ctx.Err() on cancellation would race the timeout
 // branch against the fetch-error branch, and both read the cache.
 func blockingFetch(t *testing.T) func(context.Context) (string, error) {
@@ -207,78 +180,85 @@ func blockingFetch(t *testing.T) func(context.Context) (string, error) {
 	}
 }
 
-func TestFetchLatestWithWait(t *testing.T) {
+// countingFetch returns a fetch func that returns version, and a func that
+// reports how many times it was called.
+func countingFetch(version string) (fetch func(context.Context) (string, error), calls func() int) {
+	var n atomic.Int32
+	fetch = func(context.Context) (string, error) {
+		n.Add(1)
+		return version, nil
+	}
+	return fetch, func() int { return int(n.Load()) }
+}
+
+func TestChecker_Latest(t *testing.T) {
 	t.Parallel()
 
-	fresh := cacheEntry{LatestVersion: "v9.9.9", CheckedAt: time.Now().UTC()}
-	stale := cacheEntry{
-		LatestVersion: "v9.9.9",
-		CheckedAt:     time.Now().UTC().Add(-defaultCacheTTL - time.Minute),
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	entry := func(age time.Duration) *cacheEntry {
+		return &cacheEntry{LatestVersion: "v9.9.9", CheckedAt: now.Add(-age)}
 	}
-	fetchErr := func(context.Context) (string, error) { return "", errors.New("boom") }
-	fetchInvalid := func(context.Context) (string, error) { return "not-a-version", nil }
+	fresh := entry(time.Hour)
+	stale := entry(CheckInterval + time.Minute)
+	old := entry(maxCacheAge + time.Minute)
+	future := entry(-time.Hour)
+
+	fetchOK := func(*testing.T) func(context.Context) (string, error) {
+		return func(context.Context) (string, error) { return "0.60.0", nil }
+	}
+	fetchErr := func(*testing.T) func(context.Context) (string, error) {
+		return func(context.Context) (string, error) { return "", errors.New("boom") }
+	}
+	fetchInvalid := func(*testing.T) func(context.Context) (string, error) {
+		return func(context.Context) (string, error) { return "not-a-version", nil }
+	}
+	fetchFail := func(t *testing.T) func(context.Context) (string, error) {
+		t.Helper()
+		return func(context.Context) (string, error) {
+			t.Error("unexpected fetch")
+			return "", errors.New("unexpected fetch")
+		}
+	}
 
 	testCases := []struct {
 		name    string
 		cache   *cacheEntry
 		fetch   func(t *testing.T) func(context.Context) (string, error)
+		mode    Mode
 		timeout time.Duration
 		want    string
 	}{
+		{name: "cache_only_fresh", mode: ModeCacheOnly, cache: fresh, fetch: fetchFail, want: "v9.9.9"},
+		{name: "cache_only_stale", mode: ModeCacheOnly, cache: stale, fetch: fetchFail, want: "v9.9.9"},
+		{name: "cache_only_old", mode: ModeCacheOnly, cache: old, fetch: fetchFail, want: ""},
+		{name: "cache_only_future", mode: ModeCacheOnly, cache: future, fetch: fetchFail, want: ""},
+		{name: "cache_only_none", mode: ModeCacheOnly, fetch: fetchFail, want: ""},
+
+		{name: "cache_or_fetch_fresh", mode: ModeCacheOrFetch, cache: fresh, fetch: fetchFail, want: "v9.9.9"},
+		{name: "cache_or_fetch_stale", mode: ModeCacheOrFetch, cache: stale, fetch: fetchOK, want: "v0.60.0"},
+		{name: "cache_or_fetch_future", mode: ModeCacheOrFetch, cache: future, fetch: fetchOK, want: "v0.60.0"},
+		{name: "cache_or_fetch_none", mode: ModeCacheOrFetch, fetch: fetchOK, want: "v0.60.0"},
+		{name: "cache_or_fetch_error_stale", mode: ModeCacheOrFetch, cache: stale, fetch: fetchErr, want: "v9.9.9"},
+		{name: "cache_or_fetch_error_old", mode: ModeCacheOrFetch, cache: old, fetch: fetchErr, want: ""},
 		{
-			name:    "timeout_fresh_cache",
-			timeout: 10 * time.Millisecond,
-			cache:   &fresh,
-			fetch:   blockingFetch,
-			want:    "v9.9.9",
+			name: "cache_or_fetch_timeout_stale", mode: ModeCacheOrFetch, cache: stale,
+			fetch: blockingFetch, timeout: 10 * time.Millisecond, want: "v9.9.9",
 		},
 		{
-			name:    "timeout_stale_cache",
-			timeout: 10 * time.Millisecond,
-			cache:   &stale,
-			fetch:   blockingFetch,
-			want:    "",
+			name: "cache_or_fetch_timeout_none", mode: ModeCacheOrFetch,
+			fetch: blockingFetch, timeout: 10 * time.Millisecond, want: "",
 		},
+
+		{name: "fetch_fresh", mode: ModeFetch, cache: fresh, fetch: fetchOK, want: "v0.60.0"},
+		{name: "fetch_error_fresh", mode: ModeFetch, cache: fresh, fetch: fetchErr, want: "v9.9.9"},
+		{name: "fetch_error_none", mode: ModeFetch, fetch: fetchErr, want: ""},
+		{name: "fetch_invalid_fresh", mode: ModeFetch, cache: fresh, fetch: fetchInvalid, want: "v9.9.9"},
+		{name: "fetch_invalid_none", mode: ModeFetch, fetch: fetchInvalid, want: ""},
 		{
-			name:    "timeout_no_cache",
-			timeout: 10 * time.Millisecond,
-			fetch:   blockingFetch,
-			want:    "",
+			name: "fetch_timeout_fresh", mode: ModeFetch, cache: fresh,
+			fetch: blockingFetch, timeout: 10 * time.Millisecond, want: "v9.9.9",
 		},
-		{
-			name:  "fetch_error_fresh_cache",
-			cache: &fresh,
-			fetch: func(*testing.T) func(context.Context) (string, error) { return fetchErr },
-			want:  "v9.9.9",
-		},
-		{
-			name:  "fetch_error_stale_cache",
-			cache: &stale,
-			fetch: func(*testing.T) func(context.Context) (string, error) { return fetchErr },
-			want:  "",
-		},
-		{
-			name:  "fetch_error_no_cache",
-			fetch: func(*testing.T) func(context.Context) (string, error) { return fetchErr },
-			want:  "",
-		},
-		{
-			name:  "invalid_version_fresh_cache",
-			cache: &fresh,
-			fetch: func(*testing.T) func(context.Context) (string, error) { return fetchInvalid },
-			want:  "v9.9.9",
-		},
-		{
-			name:  "invalid_version_stale_cache",
-			cache: &stale,
-			fetch: func(*testing.T) func(context.Context) (string, error) { return fetchInvalid },
-			want:  "",
-		},
-		{
-			name:  "invalid_version_no_cache",
-			fetch: func(*testing.T) func(context.Context) (string, error) { return fetchInvalid },
-			want:  "",
-		},
+		{name: "unknown_mode", mode: Mode(99), cache: fresh, fetch: fetchFail, want: ""},
 	}
 
 	for _, tc := range testCases {
@@ -295,32 +275,53 @@ func TestFetchLatestWithWait(t *testing.T) {
 				timeout = time.Second
 			}
 
-			got := fetchLatestWithWait(context.Background(), cacheDir, timeout, tc.fetch(t))
+			c := &Checker{CacheDir: cacheDir, Fetch: tc.fetch(t), Now: func() time.Time { return now }}
+			got := c.Latest(context.Background(), tc.mode, timeout)
 			require.Equal(t, tc.want, got)
 		})
 	}
 }
 
-func TestFetchLatestWithWait_writesCacheOnSuccess(t *testing.T) {
+func TestChecker_Latest_writesCache(t *testing.T) {
 	t.Parallel()
 
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
 	cacheDir := tu.TempDir(t)
-	before := time.Now().UTC()
+	fetch, calls := countingFetch("0.60.0")
+	c := &Checker{CacheDir: cacheDir, Fetch: fetch, Now: func() time.Time { return now }}
 
-	got := fetchLatestWithWait(context.Background(), cacheDir, time.Second,
-		func(context.Context) (string, error) { return "0.60.0", nil })
-	require.Equal(t, "v0.60.0", got)
+	require.Equal(t, "v0.60.0", c.Latest(context.Background(), ModeCacheOrFetch, time.Second))
+	require.Equal(t, 1, calls())
 
-	c, ok := readCache(cacheDir)
+	entry, ok := readCache(cacheDir)
 	require.True(t, ok)
-	require.Equal(t, "v0.60.0", c.LatestVersion)
-	require.False(t, c.CheckedAt.Before(before))
+	require.Equal(t, "v0.60.0", entry.LatestVersion)
+	require.Equal(t, now, entry.CheckedAt)
+
+	// The cache now throttles the next lookup.
+	require.Equal(t, "v0.60.0", c.Latest(context.Background(), ModeCacheOrFetch, time.Second))
+	require.Equal(t, 1, calls())
+
+	// After CheckInterval, the next lookup fetches again.
+	now = now.Add(CheckInterval)
+	require.Equal(t, "v0.60.0", c.Latest(context.Background(), ModeCacheOrFetch, time.Second))
+	require.Equal(t, 2, calls())
 }
 
-func TestFetchLatestWithWait_noCacheDir(t *testing.T) {
+func TestChecker_Latest_noCacheDir(t *testing.T) {
 	t.Parallel()
 
-	got := fetchLatestWithWait(context.Background(), "", time.Second,
-		func(context.Context) (string, error) { return "0.60.0", nil })
-	require.Equal(t, "v0.60.0", got)
+	fetch, calls := countingFetch("0.60.0")
+	c := &Checker{Fetch: fetch}
+	require.Equal(t, "v0.60.0", c.Latest(context.Background(), ModeCacheOrFetch, time.Second))
+	require.Equal(t, "v0.60.0", c.Latest(context.Background(), ModeCacheOrFetch, time.Second))
+	require.Equal(t, 2, calls())
+	require.Empty(t, c.Latest(context.Background(), ModeCacheOnly, time.Second))
+}
+
+func TestChecker_Latest_nil(t *testing.T) {
+	t.Parallel()
+
+	var c *Checker
+	require.Empty(t, c.Latest(context.Background(), ModeFetch, time.Second))
 }

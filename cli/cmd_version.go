@@ -1,15 +1,21 @@
 package cli
 
 import (
-	"time"
+	"context"
+	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/hostinfo"
+	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/core/termz"
 )
 
 func newVersionCmd(schemas commandRegistry) *cobra.Command {
@@ -17,7 +23,15 @@ func newVersionCmd(schemas commandRegistry) *cobra.Command {
 		Use:   "version",
 		Short: "Show version info",
 		Long: `Show version info.
-The output notes if a new version of sq is available.
+In a terminal, the output notes if a new version of sq is available. To find
+out, sq looks up the latest release at most once a day. When the output is
+piped, in CI, or with --json or --yaml, sq doesn't make a request: it reports
+the latest release from an earlier lookup, if any. Use --check to look up the
+latest release now.
+
+To turn off update checks, set SQ_NO_UPDATE_CHECK=1, or run:
+
+  $ sq config set update.check false
 
 Use --verbose, or --json or --yaml for more detail.
 
@@ -66,9 +80,14 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
 
   # Extract just the semver string
   $ sq version -j | jq -r .version
-  v0.57.0`,
+  v0.57.0
+
+  # Look up the latest release now, even when piped
+  $ sq version --check -j | jq -r .latest_version
+  v0.58.0`,
 	}
 
+	cmd.Flags().Bool(flag.VersionCheck, false, flag.VersionCheckUsage)
 	addTextFormatFlags(cmd)
 	cmd.Flags().BoolP(flag.JSON, flag.JSONShort, false, flag.JSONUsage)
 	addOptionFlag(cmd.Flags(), OptCompact)
@@ -78,15 +97,85 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
 	return cmd
 }
 
+// OptUpdateCheck turns automatic update checks on or off.
+var OptUpdateCheck = options.NewBool(
+	"update.check",
+	nil,
+	true,
+	"Check for new sq releases",
+	`Check for new sq releases. When true, "sq version" in a terminal looks up
+the latest release at most once a day. When the output is piped, in CI, or
+with --json or --yaml, it reports the result of an earlier lookup instead.
+Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
+"sq version --check" looks up the latest release regardless of this option.`,
+)
+
+// versionIsTerminal is a seam for testing.
+var versionIsTerminal = termz.IsTerminal
+
 func execVersion(cmd *cobra.Command, _ []string) error {
 	ru := run.FromContext(cmd.Context())
+	bi := buildinfo.Get()
 
-	// We'd like to display that there's an update available, but we don't
-	// want to wait around long for that. The timeout is short so that
-	// "sq version" returns quickly even with low/slow/no-connectivity.
-	//
-	// See also: https://github.com/neilotoole/sq/issues/531
-	latestVersion := updatecheck.FetchLatestWithWait(cmd.Context(), ru.Files.CacheDir(), 500*time.Millisecond)
+	o, err := getOptionsFromCmd(cmd)
+	if err != nil {
+		return err
+	}
 
-	return ru.Writers.Version.Version(buildinfo.Get(), latestVersion, hostinfo.Get())
+	check, _ := cmd.Flags().GetBool(flag.VersionCheck)
+	ui := versionUpdateInfo(cmd.Context(), ru, bi.Version, versionLookup{
+		check:   check,
+		text:    !isFormat(getFormat(cmd, o), format.JSON, format.YAML),
+		verbose: OptVerbose.Get(o),
+		optOn:   OptUpdateCheck.Get(o),
+	})
+
+	return ru.Writers.Version.Version(bi, ui, hostinfo.Get())
+}
+
+// versionLookup holds the inputs to versionUpdateInfo.
+type versionLookup struct {
+	// check is true for "sq version --check".
+	check bool
+	// text is true for text output, as opposed to JSON or YAML.
+	text bool
+	// verbose is true for verbose output.
+	verbose bool
+	// optOn is the value of OptUpdateCheck.
+	optOn bool
+}
+
+// versionUpdateInfo looks up the latest release for "sq version", making a
+// request only when a person is likely to read the result. A version piped
+// to a script, as in "sq version | awk '{print $2}'", stays "sq vX.Y.Z".
+func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup) output.UpdateInfo {
+	if in.check {
+		return output.UpdateInfo{
+			Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeFetch, updatecheck.ExplicitTimeout),
+		}
+	}
+
+	if updatecheck.IsDevVersion(version) {
+		return output.UpdateInfo{Off: "development build"}
+	}
+
+	if ok, reason := updatecheck.UserAllows(os.Getenv, in.optOn); !ok {
+		return output.UpdateInfo{Off: reason}
+	}
+
+	interactive := versionIsTerminal(ru.Stdout) && !updatecheck.IsCI(os.Getenv)
+	switch {
+	case in.text && interactive:
+		return output.UpdateInfo{
+			Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOrFetch, updatecheck.VersionTimeout),
+		}
+	case in.text && !in.verbose:
+		return output.UpdateInfo{}
+	default:
+		return output.UpdateInfo{Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOnly, 0)}
+	}
+}
+
+func isFormat(fm format.Format, fms ...format.Format) bool {
+	return slices.Contains(fms, fm)
 }

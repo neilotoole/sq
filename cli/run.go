@@ -15,6 +15,7 @@ import (
 	v0_54_0 "github.com/neilotoole/sq/cli/config/yamlstore/upgrades/v0.54.0" //nolint:revive
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/cli/updatecheck"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
@@ -322,6 +323,10 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	// because databases could depend upon the existence of
 	// files (such as a sqlite db file).
 	ru.Cleanup.AddE(ru.Files.Close)
+
+	if ru.UpdateChecker == nil {
+		ru.UpdateChecker = &updatecheck.Checker{CacheDir: ru.Files.CacheDir()}
+	}
 
 	ru.DriverRegistry = driver.NewRegistry(log)
 	dr := ru.DriverRegistry
