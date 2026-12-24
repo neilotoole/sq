@@ -1,4 +1,3 @@
-// Package bigquery implements the sq driver for Google BigQuery.
 package bigquery
 
 import (

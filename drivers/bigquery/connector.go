@@ -240,13 +240,7 @@ func (c *connector) loginSource() string {
 // project's datasets instead, to check the login.
 func (c *connector) checkDataset(ctx context.Context, client *bigquery.Client) (location string, err error) {
 	if c.cfg.Dataset == "" {
-		it := client.Datasets(ctx)
-		it.ProjectID = c.cfg.Project
-		it.PageInfo().MaxSize = 1
-		_, err = it.Next()
-		if errors.Is(err, iterator.Done) {
-			err = nil
-		}
+		err = checkProject(ctx, client, c.cfg.Project)
 	} else {
 		var md *bigquery.DatasetMetadata
 		if md, err = client.DatasetInProject(c.cfg.Project, c.cfg.Dataset).Metadata(ctx); err == nil {
@@ -258,6 +252,18 @@ func (c *connector) checkDataset(ctx context.Context, client *bigquery.Client) (
 		return "", errw(err)
 	}
 	return location, nil
+}
+
+// checkProject lists one of the project's datasets, which is free. It returns an
+// error if that fails, but not if there are no datasets.
+func checkProject(ctx context.Context, client *bigquery.Client, project string) error {
+	it := client.Datasets(ctx)
+	it.ProjectID = project
+	it.PageInfo().MaxSize = 1
+	if _, err := it.Next(); !errors.Is(err, iterator.Done) {
+		return errw(err)
+	}
+	return nil
 }
 
 // dataset returns the source's dataset. The connector must be open, as it is

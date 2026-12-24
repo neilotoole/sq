@@ -33,8 +33,8 @@ func arr(typ bigquery.FieldType) *bigquery.FieldSchema {
 	return f
 }
 
-// record returns a STRUCT field schema.
-func record(fields ...*bigquery.FieldSchema) *bigquery.FieldSchema {
+// recordOf returns a STRUCT field schema.
+func recordOf(fields ...*bigquery.FieldSchema) *bigquery.FieldSchema {
 	f := fld(bigquery.RecordFieldType)
 	f.Schema = fields
 	return f
@@ -60,7 +60,7 @@ func sized(f *bigquery.FieldSchema, maxLen, precision, scale int64) *bigquery.Fi
 }
 
 func structXY() *bigquery.FieldSchema {
-	return record(named("x", fld(bigquery.IntegerFieldType)), named("y", fld(bigquery.StringFieldType)))
+	return recordOf(named("x", fld(bigquery.IntegerFieldType)), named("y", fld(bigquery.StringFieldType)))
 }
 
 func TestTypeName(t *testing.T) {
@@ -92,7 +92,7 @@ func TestTypeName(t *testing.T) {
 		{arr(bigquery.IntegerFieldType), "ARRAY<INT64>"},
 		{structXY(), "STRUCT<x INT64, y STRING>"},
 		{
-			record(
+			recordOf(
 				named("a", sized(arr(bigquery.NumericFieldType), 0, 5, 2)),
 				named("b", structXY()),
 			),
@@ -329,17 +329,17 @@ func TestToDriverValue(t *testing.T) {
 			vals(nil, vals(int64(1), "a")),
 			`[null, {"x": 1, "y": "a"}]`,
 		},
-		{"struct_nested_null", record(named("s", structXY())), vals(nil), `{"s": null}`},
+		{"struct_nested_null", recordOf(named("s", structXY())), vals(nil), `{"s": null}`},
 		{
 			"struct_in_struct",
-			record(named("s", structXY())),
+			recordOf(named("s", structXY())),
 			vals(vals(int64(1), "a")),
 			`{"s": {"x": 1, "y": "a"}}`,
 		},
 		{
 			// The client returns an empty or NULL array as a typed nil slice.
 			"struct_empty_and_null_arrays",
-			record(
+			recordOf(
 				named("e", arr(bigquery.IntegerFieldType)),
 				named("n", arr(bigquery.StringFieldType)),
 			),
@@ -359,7 +359,7 @@ func TestToDriverValue(t *testing.T) {
 		{
 			"array_struct_json",
 			func() *bigquery.FieldSchema {
-				f := record(named("j", fld(bigquery.JSONFieldType)))
+				f := recordOf(named("j", fld(bigquery.JSONFieldType)))
 				f.Repeated = true
 				return f
 			}(),
@@ -368,7 +368,7 @@ func TestToDriverValue(t *testing.T) {
 		},
 		{
 			"struct_scalars",
-			record(
+			recordOf(
 				named("n", fld(bigquery.BigNumericFieldType)),
 				named("f", arr(bigquery.FloatFieldType)),
 				named("b", fld(bigquery.BytesFieldType)),

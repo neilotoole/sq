@@ -1,0 +1,72 @@
+package bigquery
+
+import (
+	"context"
+	"database/sql"
+	"log/slog"
+	"sync"
+
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/lg/lgm"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/metadata"
+)
+
+var _ driver.Grip = (*grip)(nil)
+
+// grip implements driver.Grip.
+type grip struct {
+	closeErr error
+	log      *slog.Logger
+	db       *sql.DB
+	src      *source.Source
+	drvr     *driveri
+
+	closeOnce sync.Once
+}
+
+// DB implements driver.Grip.
+func (g *grip) DB(context.Context) (*sql.DB, error) {
+	return g.db, nil
+}
+
+// SQLDriver implements driver.Grip.
+func (g *grip) SQLDriver() driver.SQLDriver {
+	return g.drvr
+}
+
+// Source implements driver.Grip.
+func (g *grip) Source() *source.Source {
+	return g.src
+}
+
+// SourceMetadata implements driver.Grip.
+func (g *grip) SourceMetadata(context.Context, bool) (*metadata.Source, error) {
+	return nil, unavailable("source metadata", driver.ReasonDriver)
+}
+
+// TableMetadata implements driver.Grip.
+func (g *grip) TableMetadata(context.Context, string) (*metadata.Table, error) {
+	return nil, unavailable("table metadata", driver.ReasonDriver)
+}
+
+// DBSemver implements driver.Grip. It always returns an error: see
+// driveri.DBSemver.
+func (g *grip) DBSemver(ctx context.Context) (string, error) {
+	return g.drvr.DBSemver(ctx, g.db)
+}
+
+// Close implements driver.Grip. Subsequent calls are no-op and return the same
+// error.
+func (g *grip) Close() error {
+	g.closeOnce.Do(func() {
+		g.closeErr = errw(g.db.Close())
+		if g.closeErr != nil {
+			g.log.Error(lgm.CloseDB, lga.Handle, g.src.Handle, lga.Err, g.closeErr)
+		} else {
+			g.log.Debug(lgm.CloseDB, lga.Handle, g.src.Handle)
+		}
+	})
+	return g.closeErr
+}

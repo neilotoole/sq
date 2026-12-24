@@ -64,11 +64,14 @@ func typeName(f *bigquery.FieldSchema) string {
 // kindOf returns the kind of f's values. An unknown type logs a warning and
 // returns kind.Unknown.
 func kindOf(ctx context.Context, f *bigquery.FieldSchema) kind.Kind {
-	name := typeName(f)
-	knd := kindFromTypeName(name)
+	return kindOfColumn(ctx, decodeName(f.Name), typeName(f))
+}
+
+// kindOfColumn is kindOf for a column with the given name and type name.
+func kindOfColumn(ctx context.Context, name, typName string) kind.Kind {
+	knd := kindFromTypeName(typName)
 	if knd == kind.Unknown {
-		lg.FromContext(ctx).Warn("Unknown BigQuery column type: using kind.Unknown",
-			lga.Col, decodeName(f.Name), lga.DBType, name)
+		lg.FromContext(ctx).Warn("Unknown BigQuery column type: using kind.Unknown", lga.Col, name, lga.DBType, typName)
 	}
 	return knd
 }

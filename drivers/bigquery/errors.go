@@ -33,9 +33,6 @@ const (
 	reasonBackend    = "backendError"
 )
 
-// maxBytesOption is the key of the option that limits the bytes billed.
-const maxBytesOption = "driver.bigquery.max-bytes-billed"
-
 // bytesLimitRe matches the text of an error whose reason is reasonBytesLimit.
 var bytesLimitRe = regexp.MustCompile(`limit for bytes billed: (\d+)\. (\d+) or higher required`)
 
@@ -105,7 +102,7 @@ func newAPIError(err error, reason, msg string) error {
 		if m := bytesLimitRe.FindStringSubmatch(msg); m != nil {
 			msg = fmt.Sprintf("the query needs %s bytes, which is over the limit of %s bytes billed", m[2], m[1])
 		}
-		msg += " (" + maxBytesOption + ")"
+		msg += " (" + OptMaxBytesBilled.Key() + ")"
 	}
 
 	err = &apiError{err: err, msg: msg}

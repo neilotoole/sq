@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
@@ -346,6 +347,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
 	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
 	dr.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: log})
+	dr.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: log})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)

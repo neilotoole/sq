@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/bigquery"
 	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
@@ -237,6 +238,7 @@ func (h *Helper) init() {
 		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Databricks, &databricks.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: h.Log()})
+		h.registry.AddProvider(drivertype.BigQuery, &bigquery.Provider{Log: h.Log()})
 
 		csvp := &csv.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.CSV, csvp)

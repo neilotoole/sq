@@ -158,10 +158,10 @@ func TestNeedsRawRead(t *testing.T) {
 		{"struct", structXY(), false},
 		{"interval", fld(bigquery.IntervalFieldType), true},
 		{"interval_array", arr(bigquery.IntervalFieldType), true},
-		{"interval_nested", record(record(fld(bigquery.IntervalFieldType))), true},
+		{"interval_nested", recordOf(recordOf(fld(bigquery.IntervalFieldType))), true},
 		{"range_date", rangeOf(bigquery.DateFieldType), false},
 		{"range_timestamp", rangeOf(bigquery.TimestampFieldType), true},
-		{"range_in_struct", record(rangeOf(bigquery.DateFieldType)), true},
+		{"range_in_struct", recordOf(rangeOf(bigquery.DateFieldType)), true},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
