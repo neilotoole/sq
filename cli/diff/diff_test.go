@@ -1178,6 +1178,33 @@ func TestDiff_Data_ColoredLongLines(t *testing.T) {
 	}
 }
 
+// TestDiff_Data_ColoredRows verifies that the text, csv and tsv formats color
+// each hunk header and data line when color is on. TestDiff_Data_NoColorFragments
+// covers the same formats with color off.
+func TestDiff_Data_ColoredRows(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "1")
+
+	const ddl = `CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)`
+	const insertLeft = `INSERT INTO t VALUES (1, 'same'), (2, 'before')`
+	const insertRight = `INSERT INTO t VALUES (1, 'same'), (2, 'after')`
+	opts := map[string]any{"monochrome": false}
+
+	for _, format := range []string{"text", "csv", "tsv"} {
+		t.Run(format, func(t *testing.T) {
+			got, err := runSQLiteDiffOpts(t, opts, ddl, ddl, insertLeft, insertRight,
+				"--stop", "0", "--format", format)
+			require.Error(t, err)
+			require.Equal(t, 1, errz.ExitCode(err), "exit 2 means the diff aborted: %v", err)
+
+			const seq = `\x1b\[[0-9;]+m`
+			for _, content := range []string{`@@ .+ @@`, ` 1.+same`, `-2.+before`, `\+2.+after`} {
+				require.Regexp(t, `(?m)^`+seq+content+` *`+seq+`$`, got)
+			}
+		})
+	}
+}
+
 // TestDiff_Data_RemovedAndAddedRenderAlike verifies that a removed record
 // and an added record that render the same are still reported. The tables
 // have their columns in a different order, so the jsona format, which doesn't
