@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/record"
 )
 
 func TestParseDecimalType(t *testing.T) {
@@ -106,5 +107,51 @@ func TestNewAppendConverter_SqKinds(t *testing.T) {
 		require.NotNil(t, convert, k)
 		_, ok := convert(v)
 		require.True(t, ok, k)
+	}
+}
+
+// TestNewAppendConverter_Ingest checks the same for the values that sq gets by
+// detecting the kind of text in a file, such as CSV. They can have a different
+// type from the values that sq reads from a database.
+func TestNewAppendConverter_Ingest(t *testing.T) {
+	drvr := &driveri{}
+	testCases := []struct {
+		kind kind.Kind
+		text string
+	}{
+		{kind: kind.Text, text: "a"},
+		{kind: kind.Int, text: "42"},
+		{kind: kind.Float, text: "1.5e-20"},
+		{kind: kind.Decimal, text: "-1234.56"},
+		{kind: kind.Bool, text: "true"},
+		{kind: kind.Datetime, text: "2024-02-29T12:34:56Z"},
+		{kind: kind.Date, text: "2024-02-29"},
+		{kind: kind.Time, text: "12:34:56"},
+		{kind: kind.UUID, text: "8d9ea52a-0e0b-4b5b-9d3f-6f8e1f9b7c11"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.kind.String(), func(t *testing.T) {
+			detector := kind.NewDetectorWithDecimal(drvr.Dialect().IngestDecimal)
+			detector.Sample(tc.text)
+			gotKind, munge, err := detector.Detect()
+			require.NoError(t, err)
+			require.Equal(t, tc.kind, gotKind)
+
+			var v any = tc.text
+			if munge != nil {
+				v, err = munge(tc.text)
+				require.NoError(t, err)
+			}
+
+			dbType := dbTypeNameFromKind(gotKind)
+			meta := record.Meta{record.NewFieldMeta(&record.ColumnTypeData{
+				Name: "v", DatabaseTypeName: dbType, Kind: gotKind,
+			}, "v")}
+			rec := record.Record{v}
+			require.NoError(t, newInsertMungeFunc("t", meta)(rec))
+
+			_, ok := newAppendConverter(dbType)(rec[0])
+			require.True(t, ok, "%T %v", rec[0], rec[0])
+		})
 	}
 }

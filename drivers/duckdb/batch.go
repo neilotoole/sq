@@ -316,7 +316,7 @@ type appendConverter func(v any) (sqldriver.Value, bool)
 func newAppendConverter(dbTypeName string) appendConverter {
 	switch dbTypeName {
 	case "BOOLEAN":
-		return convertSame[bool]
+		return convertBool
 	case "TINYINT":
 		return convertInt(math.MinInt8, math.MaxInt8)
 	case "SMALLINT":
@@ -363,6 +363,23 @@ func newAppendConverter(dbTypeName string) appendConverter {
 func convertSame[T any](v any) (sqldriver.Value, bool) {
 	_, ok := v.(T)
 	return v, ok
+}
+
+// convertBool accepts text because that's how ingest passes a bool (see
+// kind.Detector). Any other text is left to INSERT.
+func convertBool(v any) (sqldriver.Value, bool) {
+	switch v := v.(type) {
+	case bool:
+		return v, true
+	case string:
+		switch strings.ToLower(v) {
+		case "true", "t", "1":
+			return true, true
+		case "false", "f", "0":
+			return false, true
+		}
+	}
+	return nil, false
 }
 
 // decimalToBigInt returns d as an integer. It returns false if d has a fraction,
@@ -519,6 +536,34 @@ func (t decimalType) convertAppend(v any) (sqldriver.Value, bool) {
 		return t.convert(decimal.NewFromInt(v))
 	case decimal.Decimal:
 		return t.convert(v)
+	case string:
+		// Ingest passes a decimal as text (see kind.Detector).
+		if !isPlainDecimal(v) {
+			return nil, false
+		}
+		d, err := decimal.NewFromString(v)
+		if err != nil {
+			return nil, false
+		}
+		return t.convert(d)
 	}
 	return nil, false
+}
+
+// isPlainDecimal returns true if s is digits, with an optional minus sign and
+// an optional decimal point that has digits on both sides. DuckDB accepts other
+// forms too, such as an exponent, but they're rare, so they're left to INSERT.
+func isPlainDecimal(s string) bool {
+	whole, frac, hasPoint := strings.Cut(strings.TrimPrefix(s, "-"), ".")
+	return isDigits(whole) && (!hasPoint || isDigits(frac))
+}
+
+// isDigits returns true if s is one or more ASCII digits.
+func isDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
