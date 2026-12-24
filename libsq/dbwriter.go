@@ -63,10 +63,9 @@ type DBWriter struct {
 
 	errs []error
 
-	// preWriteHook, when non-nil, is invoked by the Open method before any
-	// records are written. This is useful when the recMeta or tx are
-	// needed to perform actions before insertion, such as creating
-	// the dest table on the fly.
+	// preWriteHooks are run by the Open method before any records are
+	// written. This is useful when the recMeta or tx are needed to perform
+	// actions before insertion, such as creating the dest table on the fly.
 	preWriteHooks []DBWriterPreWriteHook
 
 	// mayHaveCreated is set when a pre-write hook reports that it created,
