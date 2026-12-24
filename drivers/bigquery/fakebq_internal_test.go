@@ -39,6 +39,7 @@ const (
 	routeDatasetGet = "datasets.get"
 	routeDatasets   = "datasets.list"
 	routeTableGet   = "tables.get"
+	routeTableNew   = "tables.insert"
 	routeTables     = "tables.list"
 )
 
@@ -541,6 +542,23 @@ func loadJob(id, state string, errs ...*bq.ErrorProto) *bq.Job {
 	return job
 }
 
+// copyJob returns the resource of a copy job. A nil errResult means that the job
+// has no error.
+func copyJob(id, state string, errResult *bq.ErrorProto) *bq.Job {
+	return &bq.Job{
+		JobReference: jobRef(id),
+		Configuration: &bq.JobConfiguration{Copy: &bq.JobConfigurationTableCopy{
+			SourceTable: tableRef("src"), DestinationTable: tableRef("dest"),
+		}},
+		Status: &bq.JobStatus{State: state, ErrorResult: errResult},
+	}
+}
+
+// tableRef returns a reference to a table in the source's dataset.
+func tableRef(name string) *bq.TableReference {
+	return &bq.TableReference{ProjectId: "proj", DatasetId: "ds", TableId: name}
+}
+
 // fakeUpload is the upload of a load job's data.
 type fakeUpload struct {
 	job  *bq.Job
@@ -653,6 +671,30 @@ func insertedID(t *testing.T, r *fakeReq) string {
 	r.decode(t, &job)
 	require.NotNil(t, job.JobReference)
 	return job.JobReference.JobId
+}
+
+// insertedJobs returns the configurations of the jobs in the jobs.insert
+// requests received so far.
+func (f *fakeBQ) insertedJobs() []*bq.JobConfiguration {
+	f.t.Helper()
+	var jobs []*bq.JobConfiguration
+	for _, r := range f.requests(routeInsert) {
+		var job bq.Job
+		r.decode(f.t, &job)
+		jobs = append(jobs, job.Configuration)
+	}
+	return jobs
+}
+
+// statements returns the SQL of the query jobs received so far.
+func (f *fakeBQ) statements() []string {
+	f.t.Helper()
+	var stmts []string
+	for _, job := range f.insertedJobs() {
+		require.NotNil(f.t, job.Query, "expected only queries")
+		stmts = append(stmts, job.Query.Query)
+	}
+	return stmts
 }
 
 func TestFieldMask(t *testing.T) {

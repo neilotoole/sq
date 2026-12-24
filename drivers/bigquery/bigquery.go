@@ -23,10 +23,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/lg/lgm"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
-	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/secret"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
-	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
@@ -517,66 +515,6 @@ func (d *driveri) TableExists(ctx context.Context, db sqlz.DB, tbl string) (bool
 // error, since "sq diff --all" compares the properties of any two sources.
 func (d *driveri) DBProperties(context.Context, sqlz.DB) (map[string]any, error) {
 	return map[string]any{}, nil
-}
-
-// PrepareInsertStmt implements driver.SQLDriver.
-func (d *driveri) PrepareInsertStmt(context.Context, sqlz.DB, string, []string, int) (*driver.StmtExecer, error) {
-	return nil, unavailable("inserting rows", driver.ReasonDriver)
-}
-
-// PrepareUpdateStmt implements driver.SQLDriver.
-func (d *driveri) PrepareUpdateStmt(context.Context, sqlz.DB, string, []string, string) (*driver.StmtExecer, error) {
-	return nil, unavailable("updating rows", driver.ReasonDriver)
-}
-
-// CreateTable implements driver.SQLDriver.
-func (d *driveri) CreateTable(context.Context, sqlz.DB, *schema.Table) error {
-	return unavailable("creating a table", driver.ReasonDriver)
-}
-
-// CreateSchema implements driver.SQLDriver.
-func (d *driveri) CreateSchema(context.Context, sqlz.DB, string) error {
-	return unavailable("creating a schema", driver.ReasonDriver)
-}
-
-// DropSchema implements driver.SQLDriver.
-func (d *driveri) DropSchema(context.Context, sqlz.DB, string) error {
-	return unavailable("dropping a schema", driver.ReasonDriver)
-}
-
-// Truncate implements driver.SQLDriver.
-func (d *driveri) Truncate(context.Context, *source.Source, string, bool) (int64, error) {
-	return 0, unavailable("truncating a table", driver.ReasonDriver)
-}
-
-// CopyTable implements driver.SQLDriver.
-func (d *driveri) CopyTable(context.Context, sqlz.DB, tablefq.T, tablefq.T, bool) (int64, error) {
-	return 0, unavailable("copying a table", driver.ReasonDriver)
-}
-
-// DropTable implements driver.SQLDriver. BigQuery bills nothing for it.
-func (d *driveri) DropTable(ctx context.Context, db sqlz.DB, tbl tablefq.T, ifExists bool) error {
-	stmt := "DROP TABLE "
-	if ifExists {
-		stmt += "IF EXISTS "
-	}
-	_, err := db.ExecContext(ctx, stmt+tbl.Render(enquote))
-	return errw(err)
-}
-
-// AlterTableRename implements driver.SQLDriver.
-func (d *driveri) AlterTableRename(context.Context, sqlz.DB, string, string) error {
-	return unavailable("renaming a table", driver.ReasonDriver)
-}
-
-// AlterTableAddColumn implements driver.SQLDriver.
-func (d *driveri) AlterTableAddColumn(context.Context, sqlz.DB, string, string, kind.Kind) error {
-	return unavailable("adding a column", driver.ReasonDriver)
-}
-
-// AlterTableRenameColumn implements driver.SQLDriver.
-func (d *driveri) AlterTableRenameColumn(context.Context, sqlz.DB, string, string, string) error {
-	return unavailable("renaming a column", driver.ReasonDriver)
 }
 
 // AlterTableColumnKinds implements driver.SQLDriver.

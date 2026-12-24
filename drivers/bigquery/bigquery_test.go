@@ -19,8 +19,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
-	"github.com/neilotoole/sq/libsq/core/schema"
-	"github.com/neilotoole/sq/libsq/core/tablefq"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
@@ -579,91 +577,16 @@ func TestTableColumnTypes(t *testing.T) {
 	}, got)
 }
 
-// TestUnavailable checks that the write methods, which aren't implemented, say
-// so, and make no request.
+// TestUnavailable checks that changing a column's type, which the driver doesn't
+// do, says so, and makes no request.
 func TestUnavailable(t *testing.T) {
 	f := newFakeBQ(t)
-	d := newTestDriver(f)
 	db, _ := openFake(t, f, testConfig())
-	ctx, tbl := t.Context(), tablefq.From("t")
-
-	for name, fn := range map[string]func() error{
-		"PrepareInsertStmt": func() error {
-			_, err := d.PrepareInsertStmt(ctx, db, "t", nil, 1)
-			return err
-		},
-		"PrepareUpdateStmt": func() error {
-			_, err := d.PrepareUpdateStmt(ctx, db, "t", nil, "")
-			return err
-		},
-		"Truncate": func() error {
-			_, err := d.Truncate(ctx, testSource(), "t", true)
-			return err
-		},
-		"CopyTable": func() error {
-			_, err := d.CopyTable(ctx, db, tbl, tbl, true)
-			return err
-		},
-		"CreateTable":            func() error { return d.CreateTable(ctx, db, &schema.Table{Name: "t"}) },
-		"CreateSchema":           func() error { return d.CreateSchema(ctx, db, "s") },
-		"DropSchema":             func() error { return d.DropSchema(ctx, db, "s") },
-		"AlterTableRename":       func() error { return d.AlterTableRename(ctx, db, "t", "t2") },
-		"AlterTableAddColumn":    func() error { return d.AlterTableAddColumn(ctx, db, "t", "c", kind.Int) },
-		"AlterTableRenameColumn": func() error { return d.AlterTableRenameColumn(ctx, db, "t", "c", "c2") },
-		"AlterTableColumnKinds":  func() error { return d.AlterTableColumnKinds(ctx, db, "t", nil, nil) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			var got *driver.FeatureUnavailableError
-			require.ErrorAs(t, fn(), &got)
-			require.Equal(t, Type, got.Driver)
-		})
-	}
+	err := newTestDriver(f).AlterTableColumnKinds(t.Context(), db, "t", []string{"c"}, []kind.Kind{kind.Int})
+	var got *driver.FeatureUnavailableError
+	require.ErrorAs(t, err, &got)
+	require.Equal(t, Type, got.Driver)
 	require.Empty(t, f.requests())
-}
-
-func TestDropTable(t *testing.T) {
-	testCases := []struct {
-		name     string
-		tbl      tablefq.T
-		ifExists bool
-		want     string
-	}{
-		{"table", tablefq.From("t"), false, "DROP TABLE `t`"},
-		{"if_exists", tablefq.From("t"), true, "DROP TABLE IF EXISTS `t`"},
-		{"schema", tablefq.T{Schema: "ds2", Table: "a b"}, false, "DROP TABLE `ds2`.`a b`"},
-		{
-			"catalog",
-			tablefq.T{Catalog: "proj-2", Schema: "ds2", Table: "t"},
-			true,
-			"DROP TABLE IF EXISTS `proj-2`.`ds2`.`t`",
-		},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFakeBQ(t)
-			handleExec(t, f, 0)
-			db, _ := openFake(t, f, testConfig())
-			require.NoError(t, newTestDriver(f).DropTable(t.Context(), db, tc.tbl, tc.ifExists))
-
-			reqs := f.requests(routeInsert)
-			require.Len(t, reqs, 1)
-			var job bq.Job
-			reqs[0].decode(t, &job)
-			require.Equal(t, tc.want, job.Configuration.Query.Query)
-		})
-	}
-
-	t.Run("not_found", func(t *testing.T) {
-		f := newFakeBQ(t)
-		notFound := &bq.ErrorProto{Reason: "notFound", Message: "Not found: Table proj:ds.t"}
-		f.handle(routeInsert, func(r *fakeReq) fakeResp {
-			return respOK(queryJob(insertedID(t, r), "DONE", 0, notFound))
-		})
-		f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(queryJob(r.ID, "DONE", 0, notFound)) })
-		db, _ := openFake(t, f, testConfig())
-		err := newTestDriver(f).DropTable(t.Context(), db, tablefq.From("t"), false)
-		require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
-	})
 }
 
 // TestDBProperties checks that there are no properties, which isn't an error:

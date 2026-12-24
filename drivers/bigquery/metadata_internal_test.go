@@ -52,7 +52,7 @@ func (f *fakeBQ) handleTables(tables ...*bq.Table) {
 // fakeTable returns a table of the given type, which has a column "id".
 func fakeTable(name, typ string) *bq.Table {
 	return &bq.Table{
-		TableReference: &bq.TableReference{ProjectId: "proj", DatasetId: "ds", TableId: name},
+		TableReference: tableRef(name),
 		Type:           typ,
 		Schema:         schemaOf(col("id", "INTEGER")),
 	}
