@@ -37,6 +37,7 @@ var dbSchemes = []string{
 	"oracle",
 	"databricks",
 	"cassandra",
+	"bigquery",
 }
 
 // fileDBSchemes is the set of file-based DB driver schemes whose bare
@@ -171,6 +172,15 @@ func hasAmbiguousUserinfo(loc string) bool {
 	scheme, rest, ok := strings.Cut(loc, "://")
 	if !ok || scheme == "sqlite3" || scheme == "duckdb" {
 		return false
+	}
+
+	// A BigQuery location has no userinfo. The colon of a domain-scoped
+	// project isn't a password separator, so an '@' in the query, as in a
+	// credentials_file path, is ordinary data.
+	if scheme == "bigquery" {
+		if _, _, _, err := SplitBigQuery(loc); err == nil {
+			return false
+		}
 	}
 
 	end := strings.IndexAny(rest, "/?#")
@@ -322,6 +332,15 @@ func short(loc string, typ drivertype.Type, sentinels []string) string {
 		}
 		sb.WriteString(ru.Host)
 		return sb.String()
+	}
+
+	// dburl doesn't know the bigquery scheme.
+	if strings.HasPrefix(loc, bigQueryPrefix) {
+		project, dataset, _, err := SplitBigQuery(loc)
+		if err != nil {
+			return redactBestEffortDisplay(loc, sentinels)
+		}
+		return project + "/" + dataset
 	}
 
 	u, err := dburl.Parse(loc)
@@ -497,6 +516,11 @@ func Parse(loc string) (*Fields, error) {
 	// Likewise, xo/dburl doesn't know the databricks scheme.
 	if strings.HasPrefix(loc, "databricks://") {
 		return parseDatabricks(loc, fields)
+	}
+
+	// Nor bigquery, whose domain-scoped projects net/url can't parse.
+	if strings.HasPrefix(loc, bigQueryPrefix) {
+		return parseBigQuery(loc, fields)
 	}
 
 	if after, ok := strings.CutPrefix(loc, duckdbPrefix); ok {
@@ -1142,6 +1166,14 @@ func redactRaw(loc string, sentinels []string) string {
 	}
 	if hasAmbiguousUserinfo(loc) {
 		return "xxxxx"
+	}
+
+	// url.Parse takes the colon of a domain-scoped BigQuery project to
+	// precede a port. A valid location has no userinfo to mask.
+	if strings.HasPrefix(loc, bigQueryPrefix) {
+		if _, _, _, err := SplitBigQuery(loc); err == nil {
+			return maskSecretQueryParams(loc, sentinels)
+		}
 	}
 
 	var redacted string
