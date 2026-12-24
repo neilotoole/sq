@@ -76,6 +76,7 @@ func TestDriveri_ConnParams(t *testing.T) {
 	require.Contains(t, params, "SSL")
 	require.Contains(t, params, "wallet")
 	require.Contains(t, params, "CONNECTION TIMEOUT")
+	require.Contains(t, params, "SERVER LOCATION")
 }
 
 // TestDriveri_LocationShape confirms the location grammar segments.

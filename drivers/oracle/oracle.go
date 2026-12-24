@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,6 +64,7 @@ func (d *driveri) ConnParams() map[string][]string {
 		"wallet":             nil,
 		"TRACE FILE":         nil,
 		"CONNECTION TIMEOUT": {"30"},
+		"SERVER LOCATION":    {"UTC"},
 	}
 }
 
@@ -248,15 +250,52 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
-	// go-ora expects a URL such as:
-	// oracle://user:password@host:1521/service_name
-	db, err := sql.Open("oracle", src.Location)
+	db, err := sql.Open("oracle", dsnFromLocation(src.Location))
 	if err != nil {
 		return nil, errw(err)
 	}
 	driver.ConfigureDB(ctx, db, src.Options)
 
 	return db, nil
+}
+
+// dsnFromLocation returns the go-ora DSN for a source location. Each is a URL
+// such as:
+//
+//	oracle://user:password@host:1521/service_name
+//
+// The DSN sets go-ora's SERVER LOCATION option to UTC, unless loc already sets
+// that option. DATE and TIMESTAMP values have no time zone, and go-ora returns
+// them in the SERVER LOCATION zone, keeping the clock time. Without the option,
+// go-ora uses the server's current UTC offset, so converting a value to UTC
+// would shift its clock time. TIMESTAMP WITH TIME ZONE and TIMESTAMP WITH LOCAL
+// TIME ZONE values aren't affected by the option.
+func dsnFromLocation(loc string) string {
+	const param = "SERVER LOCATION"
+
+	u, err := url.Parse(loc)
+	if err != nil {
+		// go-ora parses the location the same way, and reports the error.
+		return loc
+	}
+
+	q := u.Query()
+	for key, vals := range q {
+		// As go-ora does, compare the key in upper case, use only the first
+		// value, and treat an empty value as unset. This isn't
+		// strings.EqualFold, which differs from go-ora for some non-ASCII keys.
+		if strings.ToUpper(key) != param {
+			continue
+		}
+		if vals[0] != "" {
+			return loc
+		}
+		delete(q, key)
+	}
+
+	q.Set(param, "UTC")
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // ValidateSource implements driver.Driver.
