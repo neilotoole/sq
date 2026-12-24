@@ -120,7 +120,9 @@ headers and content mismatches get no retries.
 - `site verify` checks the inventory, catalogs and every schema at their canonical paths
   and aliases. It checks response bytes, content type, CORS and cache directives.
   It also checks that `/jsonschema` and `/jsonschema/` return HTTP 302 to `/docs/jsonschema/`
-  on the same site. To check an isolated draft, give its origin with `--url`.
+  on the same site. The redirects and JSON files must all send
+  `Cache-Control: public, max-age=0, must-revalidate`.
+  To check an isolated draft, give its origin with `--url`.
   Use `--nightly` for scheduled verification, where the development snapshot can lag behind
   `master`. Until the first deployment of the redirect, nightly verification skips the two
   root paths. Both modes reject redirects on JSON files, including aliases.

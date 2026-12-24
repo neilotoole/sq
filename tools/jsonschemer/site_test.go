@@ -205,19 +205,24 @@ func TestSiteRetryCanceled(t *testing.T) {
 }
 
 func TestSiteRootRedirect(t *testing.T) {
+	const policy = "public, max-age=0, must-revalidate"
 	for _, tc := range []struct {
 		name     string
 		status   int
 		location string
-		valid    bool
+		cache    string
+		wantErr  string
 	}{
-		{"relative", 302, "/docs/jsonschema/", true},
-		{"absolute", 302, "https://example.org/docs/jsonschema/", true},
-		{"permanent", 301, "/docs/jsonschema/", false},
-		{"missing location", 302, "", false},
-		{"wrong path", 302, "/docs/", false},
-		{"wrong origin", 302, "https://other.example.org/docs/jsonschema/", false},
-		{"no redirect", 200, "/docs/jsonschema/", false},
+		{"relative", 302, "/docs/jsonschema/", policy, ""},
+		{"absolute", 302, "https://example.org/docs/jsonschema/", policy, ""},
+		{"permanent", 301, "/docs/jsonschema/", policy, "expected 302"},
+		{"missing location", 302, "", policy, "expected 302"},
+		{"wrong path", 302, "/docs/", policy, "expected 302"},
+		{"wrong origin", 302, "https://other.example.org/docs/jsonschema/", policy, "expected 302"},
+		{"no redirect", 200, "/docs/jsonschema/", policy, "expected 302"},
+		{"missing cache policy", 302, "/docs/jsonschema/", "", "Cache-Control"},
+		{"long cache lifetime", 302, "/docs/jsonschema/", "public, max-age=31536000", "Cache-Control"},
+		{"missing revalidation", 302, "/docs/jsonschema/", "public, max-age=0", "missing revalidation policy"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			site := newSiteReader("https://example.org", io.Discard)
@@ -227,16 +232,19 @@ func TestSiteRootRedirect(t *testing.T) {
 				if tc.location != "" {
 					w.Header().Set("Location", tc.location)
 				}
+				if tc.cache != "" {
+					w.Header().Set("Cache-Control", tc.cache)
+				}
 				w.WriteHeader(tc.status)
 				resp := w.Result()
 				resp.Request = req // Resolve relative Location headers as the HTTP transport does.
 				return resp, nil
 			})
 			_, err := site.getPath(t.Context(), publicSchema, false)
-			if tc.valid {
+			if tc.wantErr == "" {
 				require.NoError(t, err)
 			} else {
-				require.ErrorContains(t, err, "expected 302")
+				require.ErrorContains(t, err, tc.wantErr)
 			}
 		})
 	}
@@ -255,6 +263,7 @@ func TestSiteResponses(t *testing.T) {
 	} {
 		t.Run(fault, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 				if r.URL.Path == "/jsonschema" || r.URL.Path == "/jsonschema/" {
 					if fault == "missing "+r.URL.Path {
 						http.NotFound(w, r)
@@ -265,7 +274,6 @@ func TestSiteResponses(t *testing.T) {
 				}
 				name := strings.TrimPrefix(r.URL.Path, publicSchema)
 				w.Header().Set("Access-Control-Allow-Origin", "*")
-				w.Header().Set("Cache-Control", "public, max-age=0, must-revalidate")
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				if strings.HasSuffix(name, ".schema.json") {
 					w.Header().Set("Content-Type", "application/schema+json")

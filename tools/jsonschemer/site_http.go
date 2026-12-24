@@ -97,7 +97,7 @@ func (s *siteReader) readOnce(ctx context.Context, path string, allowMissing boo
 			return nil, false, errz.Errorf("%s: expected 302 to %s, got %s with Location %q",
 				path, want, resp.Status, resp.Header.Get("Location"))
 		}
-		return nil, false, nil
+		return nil, false, checkCacheControl(path, resp.Header)
 	}
 	if resp.StatusCode != http.StatusOK {
 		if allowMissing && resp.StatusCode == http.StatusNotFound {
@@ -131,8 +131,15 @@ func checkResponse(name string, h http.Header) error {
 	if h.Get("Access-Control-Allow-Origin") != "*" {
 		return errz.Errorf("%s: missing public CORS header", name)
 	}
+	return checkCacheControl(name, h)
+}
+
+func checkCacheControl(name string, h http.Header) error {
 	var public, zero, revalidate bool
 	cc := strings.Join(h.Values("Cache-Control"), ",")
+	if cc == "" {
+		return errz.Errorf("%s: missing Cache-Control", name)
+	}
 	for _, directive := range strings.Split(strings.ToLower(cc), ",") {
 		switch strings.TrimSpace(directive) {
 		case "public":
