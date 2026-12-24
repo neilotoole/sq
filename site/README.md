@@ -309,9 +309,10 @@ Shared schemas such as `sq jsonschema error` already have a command that prints 
 After Hugo finishes, the production workflow builds `jsonschemer` and runs
 `site build` with the pinned development commit. It reconstructs each published collection
 from its original release tag and checks links, release history and the live inventory.
-Netlify receives that verified tree without rebuilding. Only `/jsonschema/` redirects to
-[the guide](https://sq.io/docs/jsonschema/) with HTTP 302. Application versions and `latest`
-use HTTP 200 rewrites. The development snapshot uses the matching revision when possible.
+Netlify receives that verified tree without rebuilding. Both `/jsonschema` and `/jsonschema/`
+redirect to [the guide](https://sq.io/docs/jsonschema/) with HTTP 302. Application versions
+and `latest` use HTTP 200 rewrites. The development snapshot uses the matching revision when
+possible.
 
 The workflow rejects a stale release event or an unpublished numbered development revision.
 After a failure, leave the published release and tags intact. Resolve the discrepancy or wait

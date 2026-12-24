@@ -232,7 +232,7 @@ func TestSiteRootRedirect(t *testing.T) {
 				resp.Request = req // Resolve relative Location headers as the HTTP transport does.
 				return resp, nil
 			})
-			_, err := site.get(t.Context(), "", false)
+			_, err := site.getPath(t.Context(), publicSchema, false)
 			if tc.valid {
 				require.NoError(t, err)
 			} else {
@@ -251,12 +251,12 @@ func TestSiteResponses(t *testing.T) {
 	require.NoError(t, err)
 	for _, fault := range []string{
 		"", "redirect", "stale", "wrong type", "cache", "missing", "cors", "drift",
-		"root missing",
+		"missing /jsonschema", "missing /jsonschema/",
 	} {
 		t.Run(fault, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == publicSchema {
-					if fault == "root missing" {
+				if r.URL.Path == "/jsonschema" || r.URL.Path == "/jsonschema/" {
+					if fault == "missing "+r.URL.Path {
 						http.NotFound(w, r)
 					} else {
 						http.Redirect(w, r, "/docs/jsonschema/", http.StatusFound)
@@ -305,9 +305,12 @@ func TestSiteResponses(t *testing.T) {
 				older, planErr := history{first: h[first]}.publishedSite(h[first].inventory, first)
 				require.NoError(t, planErr)
 				require.ErrorContains(t, older.preserve(t.Context(), site), "drop or change")
-			case "root missing":
-				require.ErrorContains(t, verifyErr, publicSchema)
-				require.ErrorContains(t, p.verify(t.Context(), site, true), publicSchema)
+			case "missing /jsonschema", "missing /jsonschema/":
+				require.ErrorContains(t, verifyErr, strings.TrimPrefix(fault, "missing ")+": expected 302")
+				require.NoError(t, p.verify(t.Context(), site, true))
+			case "redirect":
+				require.ErrorContains(t, verifyErr, "latest/error.schema.json: 302")
+				require.ErrorContains(t, p.verify(t.Context(), site, true), "latest/error.schema.json: 302")
 			case "drift":
 				require.NoError(t, verifyErr)
 				require.Contains(t, log.String(), "differ from master")

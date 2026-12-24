@@ -119,9 +119,11 @@ headers and content mismatches get no retries.
   Hugo output directory. Assembly checks the live inventory on sq.io before returning.
 - `site verify` checks the inventory, catalogs and every schema at their canonical paths
   and aliases. It checks response bytes, content type, CORS and cache directives.
-  Only `/jsonschema/` should redirect, with HTTP 302 to `/docs/jsonschema/` on the same site.
-  To check an isolated draft, give its origin with `--url`. Use `--nightly` for scheduled
-  verification, where the development snapshot can lag behind `master`.
+  It also checks that `/jsonschema` and `/jsonschema/` return HTTP 302 to `/docs/jsonschema/`
+  on the same site. To check an isolated draft, give its origin with `--url`.
+  Use `--nightly` for scheduled verification, where the development snapshot can lag behind
+  `master`. Until the first deployment of the redirect, nightly verification skips the two
+  root paths. Both modes reject redirects on JSON files, including aliases.
 
 On a release checkout, pass `--release vX.Y.Z` and `--dev-ref COMMIT` to both commands.
 Use the SHA of the freshly fetched `origin/master` for the development collection.
