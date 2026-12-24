@@ -207,19 +207,30 @@ func TestModel_ForeignKeyTargets(t *testing.T) {
 }
 
 func TestModel_ForeignKeyIncomingSchema(t *testing.T) {
-	m := newTestModel(t)
-	m.focusedSrc.Type = drivertype.Pg
-	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"parent", "child"}})
-	key := &metadata.ForeignKey{Table: "child", Columns: []string{"pid"}, RefTable: "parent", RefColumns: []string{"id"}}
-	parent := &metadata.Table{Name: "parent", FK: metadata.NewFKGroup(nil, []*metadata.ForeignKey{key})}
-	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: parent.Name, meta: parent})
-	m.fetcher = &fkFetcher{target: &metadata.Table{Name: "child", Columns: []*metadata.Column{{Name: "pid"}}}}
-	load := press(m, "enter", "f", "enter")
-	require.NotNil(t, load)
-	m.Update(load())
-	require.Equal(t, "@test.parent", m.currentAddress())
-	require.Contains(t, m.notice, "current schema")
-	require.Empty(t, m.schema.history)
+	for _, cached := range []bool{false, true} {
+		m := incomingKeyModel(t, "parent", "child")
+		m.focusedSrc.Type = drivertype.Pg
+		local := &metadata.Table{Name: "child", Columns: []*metadata.Column{{Name: "pid"}}}
+		m.fetcher = &fkFetcher{target: local}
+		if cached {
+			m.Update(tableMetaLoadedMsg{handle: "@test", tableName: local.Name, meta: local})
+		}
+		press(m, "enter", "/", "p", "enter", "f")
+		key := m.schema.selectedNode()
+		load := press(m, "enter")
+		if cached {
+			require.Nil(t, load)
+		} else {
+			require.NotNil(t, load)
+			require.Equal(t, "@test.parent", m.currentAddress())
+			m.Update(load())
+		}
+		require.Equal(t, "@test.parent", m.currentAddress())
+		require.Same(t, key, m.schema.selectedNode())
+		require.Equal(t, "p", m.filter())
+		require.Contains(t, m.notice, "current schema")
+		require.Empty(t, m.schema.history)
+	}
 }
 
 func TestModel_ForeignKeyShortcut(t *testing.T) {
@@ -265,4 +276,208 @@ func TestModel_ForeignKeyFailedLoad(t *testing.T) {
 	require.Equal(t, "@other", m.currentAddress())
 	require.Empty(t, m.schema.history)
 	require.Nil(t, m.schema.pending)
+}
+
+func TestModel_ForeignKeyTableRenamed(t *testing.T) {
+	m := newTestModel(t)
+	m.focusedSrc.Type = drivertype.SQLite
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"child", "parent"}})
+	// SQLite can return the new spelling of a table listed before a rename.
+	child := &metadata.Table{Name: "CHILD", FK: metadata.NewFKGroup([]*metadata.ForeignKey{{RefTable: "parent"}}, nil)}
+	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "child", meta: child})
+	press(m, "enter", "f")
+	require.Equal(t, "@test.child", m.currentAddress())
+	press(m, "enter")
+	require.Equal(t, "@test.parent", m.currentAddress())
+	press(m, "b")
+	require.True(t, m.schema.onForeignKey())
+	require.Equal(t, "@test.child", m.currentAddress())
+}
+
+func TestModel_ForeignKeyColumnMatch(t *testing.T) {
+	for _, driver := range []drivertype.Type{drivertype.DuckDB, drivertype.Pg} {
+		t.Run(driver.String(), func(t *testing.T) {
+			m := newTestModel(t)
+			m.focusedSrc.Type = driver
+			m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"child", "p1", "p2"}})
+			child := &metadata.Table{
+				Name: "child", Columns: []*metadata.Column{{Name: "b"}},
+				FK: metadata.NewFKGroup([]*metadata.ForeignKey{
+					{Columns: []string{"a"}, RefTable: "p1"},
+					{Columns: []string{"B"}, RefTable: "p2"},
+				}, nil),
+			}
+			m.Update(tableMetaLoadedMsg{handle: "@test", tableName: child.Name, meta: child})
+			press(m, "enter", "enter", "j", "enter", "j", "f")
+			require.True(t, m.schema.onForeignKey())
+			if driver == drivertype.DuckDB {
+				require.Equal(t, "↗ p2", m.schema.selectedNode().label)
+			} else {
+				// On Postgres, b has no key. Start at the first visible key.
+				require.Equal(t, "↗ p1", m.schema.selectedNode().label)
+			}
+		})
+	}
+}
+
+func TestModel_ForeignKeySQLiteBytes(t *testing.T) {
+	m := newTestModel(t)
+	m.focusedSrc.Type = drivertype.SQLite
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"child", "P\xfe", "P\xff"}})
+	child := &metadata.Table{Name: "child", FK: metadata.NewFKGroup([]*metadata.ForeignKey{
+		{RefTable: "p\xff", RefColumns: []string{"c\xff"}},
+	}, nil)}
+	parent := &metadata.Table{Name: "P\xff", Columns: []*metadata.Column{{Name: "C\xfe"}, {Name: "C\xff"}}}
+	for _, md := range []*metadata.Table{child, parent} {
+		m.Update(tableMetaLoadedMsg{handle: "@test", tableName: md.Name, meta: md})
+	}
+	press(m, "enter", "f", "enter")
+	require.Equal(t, parent.Name, m.focusedTbl)
+	require.Equal(t, "C\xff", m.schema.selectedNode().label)
+}
+
+func TestModel_ForeignKeyColumnFiltered(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"child"}})
+	child := &metadata.Table{
+		Name: "child", Columns: []*metadata.Column{{Name: "a_id"}, {Name: "other"}},
+		FK: metadata.NewFKGroup([]*metadata.ForeignKey{
+			{Columns: []string{"a_id"}, RefTable: "parent"},
+			{Columns: []string{"other"}, RefTable: "a_id_archive"},
+		}, nil),
+	}
+	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: child.Name, meta: child})
+	press(m, "enter", "enter", "j", "enter", "j", "/", "a", "_", "i", "d", "enter")
+	require.Equal(t, "a_id", m.schema.selectedNode().label)
+	press(m, "f")
+	require.Equal(t, "a_id", m.schema.selectedNode().label)
+	require.Contains(t, m.notice, "hidden by filter")
+	press(m, "esc", "f")
+	require.Equal(t, "↗ parent", m.schema.selectedNode().label)
+}
+
+func incomingKeyModel(t *testing.T, names ...string) *Model {
+	t.Helper()
+	m := newTestModel(t)
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: names})
+	key := &metadata.ForeignKey{Table: "child", Columns: []string{"pid"}, RefTable: "parent", RefColumns: []string{"id"}}
+	parent := &metadata.Table{Name: "parent", FK: metadata.NewFKGroup(nil, []*metadata.ForeignKey{key})}
+	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: parent.Name, meta: parent})
+	m.fetcher = &fkFetcher{target: &metadata.Table{
+		Name: "child", Columns: []*metadata.Column{{Name: "pid"}, {Name: "cid"}},
+		FK: metadata.NewFKGroup([]*metadata.ForeignKey{{Columns: []string{"cid"}, RefTable: "country"}, key}, nil),
+	}}
+	return m
+}
+
+func TestModel_ForeignKeyIncomingPending(t *testing.T) {
+	for _, action := range []string{"y", "q", "r", "b", "esc", "right", "enter", "fail"} {
+		t.Run(action, func(t *testing.T) {
+			m := incomingKeyModel(t, "parent", "child")
+			m.focusedSrc.Type = drivertype.Pg
+			var copied, preview string
+			m.copyFn = func(s string) error { copied = s; return nil }
+			m.previewFn = func(_ context.Context, _ func(any), _, table string, _ int) { preview = table }
+			if action == "fail" {
+				m.fetcher = &fkFetcher{target: &metadata.Table{Name: "unavailable"}}
+			}
+			load := press(m, "enter", "f", "enter")
+			require.NotNil(t, load)
+			reply := load()
+			require.Equal(t, "@test.parent", m.currentAddress())
+			require.Empty(t, m.schema.history)
+			_, label := m.loading()
+			require.Equal(t, "Checking foreign key", label)
+			if action != "fail" {
+				if cmd := press(m, action); cmd != nil {
+					cmd()
+				}
+			}
+			m.Update(reply)
+			switch action {
+			case "y":
+				require.Equal(t, "@test.parent", copied)
+				require.Equal(t, "pid", m.schema.selectedNode().label)
+			case "q":
+				require.Equal(t, "@test.parent", m.finalHandle)
+			case "enter":
+				require.Equal(t, "pid", m.schema.selectedNode().label)
+				require.Len(t, m.schema.history, 1)
+			default:
+				if action == "r" {
+					require.Equal(t, "parent", preview)
+				}
+				if action == "fail" {
+					require.Contains(t, m.notice, context.DeadlineExceeded.Error())
+				}
+				require.True(t, m.schema.onForeignKey())
+				require.Equal(t, "@test.parent", m.currentAddress())
+				require.Empty(t, m.schema.history)
+			}
+			require.Nil(t, m.stopTable)
+			require.Nil(t, m.schema.pending)
+		})
+	}
+}
+
+func TestModel_ForeignKeyQueuedShortcut(t *testing.T) {
+	for _, pg := range []bool{false, true} {
+		m := incomingKeyModel(t, "parent", "child")
+		if pg {
+			m.focusedSrc.Type = drivertype.Pg
+		}
+		load := press(m, "enter", "f", "enter")
+		require.NotNil(t, load)
+		press(m, "f")
+		m.Update(load())
+		require.True(t, m.schema.onForeignKey())
+		require.Equal(t, "↗ parent", m.schema.selectedNode().label)
+		press(m, "b", "enter", "f")
+		require.Equal(t, "↗ parent", m.schema.selectedNode().label)
+	}
+}
+
+func TestModel_ForeignKeyUnboundKey(t *testing.T) {
+	m := foreignKeyModel(t)
+	load := press(m, "enter")
+	require.NotNil(t, load)
+	press(m, "z")
+	m.Update(load())
+	require.Equal(t, "id", m.schema.selectedNode().label)
+}
+
+func TestModel_ForeignKeyDelayedBack(t *testing.T) {
+	m := incomingKeyModel(t, "child", "parent")
+	resize(m, 80, 12)
+	// Leave the child expanded with its metadata load canceled.
+	press(m, "enter", "enter", "j", "/", "p", "a", "r", "enter", "f")
+	require.True(t, m.schema.onForeignKey())
+	before := m.content()
+	load := press(m, "enter")
+	require.NotNil(t, load)
+	m.Update(load())
+	press(m, "b")
+	require.Equal(t, before, m.content())
+	// Returning to the expanded child should reuse the metadata.
+	require.Nil(t, press(m, "esc", "g"))
+	require.Contains(t, m.content(), "columns (2)")
+}
+
+func TestModel_ForeignKeyNarrowFooter(t *testing.T) {
+	m := newTestModel(t)
+	m.Update(tableNamesLoadedMsg{handle: "@test", names: inventoryTables(10)[1:]})
+	name := "inventory_00000"
+	tbl := &metadata.Table{Name: name, FK: metadata.NewFKGroup([]*metadata.ForeignKey{{RefTable: name}}, nil)}
+	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: name, meta: tbl})
+	press(m, "enter", "enter", "j", "f", "enter")
+	for _, hint := range []string{"f FKs", "enter follow"} {
+		for width := 60; width <= 96; width++ {
+			resize(m, width, 12)
+			line := strings.Split(m.content(), "\n")[11]
+			for _, want := range []string{hint, "b back", "esc collapse", "r rows", "y copy"} {
+				require.Contains(t, line, want, width)
+			}
+		}
+		press(m, "f")
+	}
 }

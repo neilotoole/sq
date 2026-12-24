@@ -81,9 +81,12 @@ hide the spinner.
 ## Follow foreign keys
 
 Press `f` to open the selected table's foreign keys. If the selected column references
-another table, the cursor starts on that key. Move with `↑` and `↓` to see which columns
-each key connects. An outgoing key (`↗`) points to a table this one references. An
-incoming key (`↙`) leads to a table that references this one.
+another table, the cursor starts on that key. If the table filter hides the key, press
+`esc` to clear the filter and try `f` again.
+
+Move with `↑` and `↓` to see which columns each key connects. An outgoing key (`↗`)
+points to a table this one references. An incoming key (`↙`) leads to a table that
+references this one.
 
 Press `enter` to jump to the related column. For a composite key or when the driver doesn't
 identify a single column, the browser selects the table. You can follow keys within the

@@ -137,13 +137,16 @@ func (tr *schemaTree) setTableMeta(tableName string, md *metadata.Table) {
 		return
 	}
 	current := tr.selectedNode()
-	n.children = buildTableChildren(md, 1)
+	tr.rememberBranch(n)
+	n.children = n.buildTableChildren()
 	tr.rebuild(current)
 }
 
 // buildTableChildren builds the per-table child nodes from metadata.
 // Empty groups are omitted.
-func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
+func (n *schemaNode) buildTableChildren() []*schemaNode {
+	md := n.tableMeta
+	depth := n.depth + 1
 	if md == nil {
 		return nil
 	}
@@ -153,14 +156,14 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 			kind:      nodeGroupColumns,
 			label:     fmt.Sprintf("columns (%d)", len(md.Columns)),
 			depth:     depth,
-			tableName: md.Name,
+			tableName: n.tableName,
 		}
 		for _, c := range md.Columns {
 			g.children = append(g.children, &schemaNode{
 				kind:      nodeColumn,
 				label:     c.Name,
 				depth:     depth + 1,
-				tableName: md.Name,
+				tableName: n.tableName,
 			})
 		}
 		out = append(out, g)
@@ -170,29 +173,29 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 			kind:      nodeGroupIndexes,
 			label:     fmt.Sprintf("indexes (%d)", len(md.Indexes)),
 			depth:     depth,
-			tableName: md.Name,
+			tableName: n.tableName,
 		}
 		for _, i := range md.Indexes {
 			g.children = append(g.children, &schemaNode{
 				kind:      nodeIndex,
 				label:     i.Name,
 				depth:     depth + 1,
-				tableName: md.Name,
+				tableName: n.tableName,
 			})
 		}
 		out = append(out, g)
 	}
 	if md.FK != nil && (len(md.FK.Outgoing) > 0 || len(md.FK.Incoming) > 0) {
 		label := fmt.Sprintf("fk (%d↗ %d↙)", len(md.FK.Outgoing), len(md.FK.Incoming))
-		g := &schemaNode{kind: nodeGroupFK, label: label, depth: depth, tableName: md.Name}
+		g := &schemaNode{kind: nodeGroupFK, label: label, depth: depth, tableName: n.tableName}
 		for _, fk := range md.FK.Outgoing {
 			g.children = append(g.children, &schemaNode{
-				kind: nodeFK, label: "↗ " + fkRefName(fk), depth: depth + 1, tableName: md.Name,
+				kind: nodeFK, label: "↗ " + fkRefName(fk), depth: depth + 1, tableName: n.tableName,
 			})
 		}
 		for _, fk := range md.FK.Incoming {
 			g.children = append(g.children, &schemaNode{
-				kind: nodeFK, label: "↙ " + fk.Table, depth: depth + 1, tableName: md.Name,
+				kind: nodeFK, label: "↙ " + fk.Table, depth: depth + 1, tableName: n.tableName,
 			})
 		}
 		out = append(out, g)
@@ -202,14 +205,14 @@ func buildTableChildren(md *metadata.Table, depth int) []*schemaNode {
 			kind:      nodeGroupUniques,
 			label:     fmt.Sprintf("unique (%d)", len(md.UniqueConstraints)),
 			depth:     depth,
-			tableName: md.Name,
+			tableName: n.tableName,
 		}
 		for _, uc := range md.UniqueConstraints {
 			g.children = append(g.children, &schemaNode{
 				kind:      nodeUnique,
 				label:     uc.Name,
 				depth:     depth + 1,
-				tableName: md.Name,
+				tableName: n.tableName,
 			})
 		}
 		out = append(out, g)
@@ -344,7 +347,7 @@ func (tr *schemaTree) toggleExpand() {
 	tr.rebuild(n)
 }
 
-func (tr *schemaTree) setExpanded(n *schemaNode, expanded bool) {
+func (tr *schemaTree) rememberBranch(n *schemaNode) {
 	if len(tr.history) > 0 {
 		// Record only the branches touched since the last jump. A newly
 		// built subtree can change filter matches even after it's collapsed.
@@ -353,9 +356,13 @@ func (tr *schemaTree) setExpanded(n *schemaNode, expanded bool) {
 			prev[n] = branchState{expanded: n.expanded, children: n.children}
 		}
 	}
+}
+
+func (tr *schemaTree) setExpanded(n *schemaNode, expanded bool) {
+	tr.rememberBranch(n)
 	n.expanded = expanded
-	if n.expanded && n.kind == nodeTable && n.tableMeta != nil && len(n.children) == 0 {
-		n.children = buildTableChildren(n.tableMeta, 1)
+	if n.expanded && n.kind == nodeTable && n.tableMeta != nil && n.children == nil {
+		n.children = n.buildTableChildren()
 	}
 }
 

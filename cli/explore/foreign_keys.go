@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/neilotoole/sq/libsq/core/stringz"
@@ -28,9 +29,37 @@ type branchState struct {
 
 type fkTarget struct {
 	table    *schemaNode
-	incoming *metadata.ForeignKey
+	incoming *metadata.ForeignKey // Postgres only, until the declaring table is verified.
 	column   string
 	showKeys bool
+}
+
+func (tr *schemaTree) checkingFK() bool {
+	return tr.pending != nil && tr.pending.incoming != nil
+}
+
+// interruptFollow cancels a pending jump on navigation and reports
+// whether the jump itself consumed the key. Ignore unbound keys.
+func (m *Model) interruptFollow(msg tea.KeyPressMsg) bool {
+	k := m.keys
+	navigating := key.Matches(msg, k.Refresh, k.Preview, k.Back, k.JumpBack, k.Tab, k.ShiftTab,
+		k.Enter, k.Space, k.Up, k.Down, k.Left, k.Right, k.Top, k.Bottom) ||
+		m.focused == paneSchema && key.Matches(msg, k.Filter) ||
+		m.focused == paneDetail && (msg.Code == tea.KeyPgUp || msg.Code == tea.KeyPgDown)
+	if !navigating {
+		return false
+	}
+	// During verification, Enter is already in progress and Back cancels
+	// the request without unwinding the previous jump.
+	checking := m.schema.checkingFK()
+	if checking {
+		if key.Matches(msg, k.Enter) {
+			return true
+		}
+		m.cancelTable()
+	}
+	m.schema.pending = nil
+	return checking && key.Matches(msg, k.Back, k.JumpBack)
 }
 
 func fkRefName(fk *metadata.ForeignKey) string {
@@ -103,13 +132,19 @@ func (m *Model) showForeignKeys() {
 	}
 	// On a referencing column, start at its own outgoing key. Otherwise
 	// start at the first visible key, including incoming references.
+	match := func(*schemaNode) bool { return true }
 	if current := tr.selectedNode(); current.kind == nodeColumn {
 		out := t.tableMeta.FK.Outgoing
-		tr.reveal(t, nodeGroupFK, func(n *schemaNode) bool {
-			return n.member < len(out) && slices.Contains(out[n.member].Columns, current.label)
-		})
+		want := m.fkName(current.label)
+		references := func(fk *metadata.ForeignKey) bool {
+			return slices.ContainsFunc(fk.Columns, func(col string) bool { return m.fkName(col) == want })
+		}
+		// A filter may hide this column's key while leaving others visible.
+		if slices.ContainsFunc(out, references) {
+			match = func(n *schemaNode) bool { return n.member < len(out) && references(out[n.member]) }
+		}
 	}
-	if !tr.onForeignKey() && !tr.reveal(t, nodeGroupFK, func(*schemaNode) bool { return true }) {
+	if !tr.onForeignKey() && !tr.reveal(t, nodeGroupFK, match) {
 		m.notice = m.cfg.Pr.Hint.Sprint("Foreign keys hidden by filter. Press esc to clear.")
 		return
 	}
@@ -123,12 +158,14 @@ func (m *Model) fkName(name string) string {
 	if typ != drivertype.SQLite && typ != drivertype.Rqlite && typ != drivertype.DuckDB && typ != drivertype.Databricks {
 		return name
 	}
-	return strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			return r + ('a' - 'A')
+	// SQLite identifiers can contain bytes that aren't valid UTF-8.
+	buf := []byte(name)
+	for i, c := range buf {
+		if c >= 'A' && c <= 'Z' {
+			buf[i] += 'a' - 'A'
 		}
-		return r
-	}, name)
+	}
+	return string(buf)
 }
 
 func (m *Model) fkTable(name string) *schemaNode {
@@ -163,7 +200,9 @@ func (m *Model) followForeignKey() tea.Cmd {
 		name, cols = fk.RefTable, fk.RefColumns
 	} else {
 		fk := keys.Incoming[n.member-len(keys.Outgoing)]
-		target.incoming = fk
+		if m.focusedSrc.Type == drivertype.Pg {
+			target.incoming = fk
+		}
 		name, cols = fk.Table, fk.Columns
 	}
 	target.table = m.fkTable(name)
@@ -174,15 +213,35 @@ func (m *Model) followForeignKey() tea.Cmd {
 	if len(cols) == 1 {
 		target.column = cols[0]
 	}
+	// A same-named local table might be unrelated. Keep the origin
+	// selected for preview, copy and quit until we know the key is local.
+	if target.incoming != nil && target.table.tableMeta == nil && m.fetcher != nil {
+		tr.pending = &target
+		return m.loadTable(target.table.tableName)
+	}
+	return m.visitForeignKey(&target, target.table.tableMeta)
+}
 
+func (m *Model) visitForeignKey(target *fkTarget, md *metadata.Table) tea.Cmd {
+	tr := m.schema
+	if target.incoming != nil {
+		if !target.declaresKey(md) {
+			m.notice = m.cfg.Pr.Warning.Sprint("Foreign key not found in the current schema.")
+			return nil
+		}
+		target.incoming = nil
+	}
 	tr.history = append(tr.history, fkVisit{
-		node: n, filter: tr.filter, offset: tr.offset, branches: make(map[*schemaNode]branchState),
+		node: tr.selectedNode(), filter: tr.filter, offset: tr.offset, branches: make(map[*schemaNode]branchState),
 		pane: m.focused, scroll: m.scroll, pan: m.pan,
 	})
 	m.focused, m.scroll, m.pan = paneSchema, 0, 0
 	tr.filter = ""
+	if md != nil && target.table.tableMeta == nil {
+		tr.setTableMeta(target.table.tableName, md)
+	}
 	tr.selectTable(target.table.tableName)
-	tr.pending = &target
+	tr.pending = target
 	cmd := m.syncTable()
 	if target.table.tableMeta != nil {
 		m.finishFollow()
@@ -200,33 +259,25 @@ func (m *Model) finishFollow() {
 	if dest == nil || dest.table != tr.selectedNode() || dest.table.tableMeta == nil || m.tableErr != nil {
 		return
 	}
-	if dest.incoming != nil && m.focusedSrc.Type == drivertype.Pg && !dest.declaresKey() {
-		m.jumpBack()
-		m.notice = m.cfg.Pr.Warning.Sprint("Foreign key not found in the current schema.")
-		return
+	if dest.column != "" {
+		want := m.fkName(dest.column)
+		if !tr.reveal(dest.table, nodeGroupColumns, func(n *schemaNode) bool { return m.fkName(n.label) == want }) {
+			m.notice = m.cfg.Pr.Warning.Sprint("! Column not found: " + stringz.Printable(dest.column))
+		}
 	}
 	if dest.showKeys {
 		m.showForeignKeys()
-		return
-	}
-	if dest.column == "" {
-		return
-	}
-	want := m.fkName(dest.column)
-	if !tr.reveal(dest.table, nodeGroupColumns, func(n *schemaNode) bool { return m.fkName(n.label) == want }) {
-		m.notice = m.cfg.Pr.Warning.Sprint("! Column not found: " + stringz.Printable(dest.column))
 	}
 }
 
 // Postgres can report an incoming key from a different schema without
 // naming that schema. Check that the local table actually declares it.
-func (dest *fkTarget) declaresKey() bool {
-	keys := dest.table.tableMeta.FK
-	if keys == nil {
+func (dest *fkTarget) declaresKey(md *metadata.Table) bool {
+	if md == nil || md.FK == nil {
 		return false
 	}
 	ref := dest.incoming
-	for _, fk := range keys.Outgoing {
+	for _, fk := range md.FK.Outgoing {
 		if fk.Name == ref.Name && fk.RefTable == ref.RefTable && fk.RefSchema == "" && fk.RefCatalog == "" &&
 			slices.Equal(fk.Columns, ref.Columns) && slices.Equal(fk.RefColumns, ref.RefColumns) {
 			return true
