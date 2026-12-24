@@ -38,10 +38,11 @@ faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
   [#2214]). `mode`, `immutable` and `cache` now apply to every command. Some commands used to ignore
   them. For example, writes to a `mode=ro` source now fail. If a `mode=memory` source is now empty,
   or a `cache=shared` source fails with `database table is locked`, remove the parameter.
-- ☢️ **Oracle dates** ([#2265]). `DATE` and `TIMESTAMP` values are now read as UTC and keep their
-  clock time. Previously they got the Oracle server's UTC offset, which could shift them when they
-  were copied to another database. If yours are in another time zone,
-  [set `SERVER LOCATION`](https://sq.io/docs/drivers/oracle#dates-and-time-zones).
+- ☢️ **Oracle dates** ([#2265], [#2281]). `DATE` and `TIMESTAMP` values are now read as UTC and
+  keep their clock time. Previously they got the Oracle server's UTC offset, which could shift them
+  when they were copied to another database. If yours are in another time zone,
+  [set `SERVER LOCATION`](https://sq.io/docs/drivers/oracle#dates-and-time-zones). `sq` now returns
+  an error if that isn't a valid time zone name.
 - ☢️ **`sq inspect` output** ([#2182], [#2236], [#2237], [#1432]). rqlite sources now list incoming
   foreign keys, unique constraints and indexes. Some foreign keys on Postgres, SQLite and rqlite were
   wrong or missing, and are now correct. The
@@ -94,9 +95,10 @@ faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
   destination of `sq sql --insert`. Running several `sq` commands at once no longer loses config
   changes, or blocks them while `sq add` waits for a password.
   - 🫡: [@HY-Kai741](https://github.com/HY-Kai741), [@jamesainslie](https://github.com/jamesainslie)
-- **[Schema overrides](https://sq.io/docs/source#source-override)** ([#2058], [#2203]). `sq inspect` on
-  Oracle and SQL Server, and `sq diff`, now use the schema that's set for the source. Joins such as
-  `.actor:a | join(.film_actor:f, .actor_id)` no longer fail when one is set.
+- **[Schema overrides](https://sq.io/docs/source#source-override)** ([#2058], [#2278], [#2203]).
+  `sq inspect` on Oracle, SQL Server and ClickHouse, and `sq diff`, now use the schema that's set
+  for the source. Joins such as `.actor:a | join(.film_actor:f, .actor_id)` no longer fail when one
+  is set.
   - 🫡: [@stan270](https://github.com/stan270), [@arturbordignon](https://github.com/arturbordignon)
 - **`sq diff --data`** ([#1866]). Redirected or piped output no longer has stray color codes, such as
   `31m`. (🫡: [@lyn1dev](https://github.com/lyn1dev))
@@ -2345,6 +2347,8 @@ change to the `sq` CLI in some time, and should make working with lots of source
 [#2271]: https://github.com/neilotoole/sq/pull/2271
 [#2272]: https://github.com/neilotoole/sq/pull/2272
 [#2273]: https://github.com/neilotoole/sq/pull/2273
+[#2278]: https://github.com/neilotoole/sq/pull/2278
+[#2281]: https://github.com/neilotoole/sq/pull/2281
 [homebrew-core-formula]: https://raw.githubusercontent.com/Homebrew/homebrew-core/HEAD/Formula/s/sq.rb
 [legacy-tap-formula]: https://raw.githubusercontent.com/neilotoole/homebrew-sq/master/sq.rb
 [v0.15.2]: https://github.com/neilotoole/sq/releases/tag/v0.15.2
