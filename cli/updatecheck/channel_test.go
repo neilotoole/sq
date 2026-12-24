@@ -101,14 +101,19 @@ func TestDetectChannel(t *testing.T) {
 			want:  updatecheck.ChannelApt,
 		},
 		{
-			name: "rpm", goos: "linux", exe: usrBin,
-			files: []string{"/var/lib/rpm"},
-			want:  updatecheck.ChannelRPM,
+			name: "dnf", goos: "linux", exe: usrBin,
+			files: []string{"/usr/bin/dnf", "/var/lib/rpm"},
+			want:  updatecheck.ChannelDNF,
 		},
 		{
-			name: "rpm_sysimage", goos: "linux", exe: usrBin,
-			files: []string{"/usr/lib/sysimage/rpm"},
-			want:  updatecheck.ChannelRPM,
+			name: "dnf_sysimage", goos: "linux", exe: usrBin,
+			files: []string{"/usr/bin/dnf", "/usr/lib/sysimage/rpm"},
+			want:  updatecheck.ChannelDNF,
+		},
+		{
+			name: "rpm_without_dnf", goos: "linux", exe: usrBin,
+			files: []string{"/usr/bin/zypper", "/usr/lib/sysimage/rpm"},
+			want:  updatecheck.ChannelUnknown,
 		},
 		{
 			name: "pacman", goos: "linux", exe: usrBin,
@@ -130,14 +135,30 @@ func TestDetectChannel(t *testing.T) {
 			want: updatecheck.ChannelNix,
 		},
 		{
-			name: "docker", goos: "linux", exe: usrBin,
-			files: []string{"/.dockerenv", "/var/lib/dpkg/info/sq.list"},
-			want:  updatecheck.ChannelContainer,
+			name: "image_docker", goos: "linux", exe: "/usr/local/bin/sq",
+			files: []string{"/.dockerenv", "/entrypoint.sh"},
+			want:  updatecheck.ChannelImage,
 		},
 		{
-			name: "podman", goos: "linux", exe: "/opt/homebrew/Cellar/sq/0.58.2/bin/sq",
+			name: "image_podman", goos: "linux", exe: "/usr/local/bin/sq",
+			files: []string{"/run/.containerenv", "/entrypoint.sh"},
+			want:  updatecheck.ChannelImage,
+		},
+		{
+			name: "container_other_binary", goos: "linux", exe: "/usr/local/bin/sq",
+			files: []string{"/.dockerenv"},
+			want:  updatecheck.ChannelUnknown,
+		},
+		{
+			name: "container_apt", goos: "linux", exe: usrBin,
+			files: []string{"/.dockerenv", "/var/lib/dpkg/info/sq.list"},
+			want:  updatecheck.ChannelApt,
+		},
+		{
+			name: "container_homebrew", goos: "linux",
+			exe:   "/home/linuxbrew/.linuxbrew/Cellar/sq/0.58.2/bin/sq",
 			files: []string{"/run/.containerenv"},
-			want:  updatecheck.ChannelContainer,
+			want:  updatecheck.ChannelHomebrew,
 		},
 		{
 			name: "unknown_executable", goos: "darwin", exe: "",
@@ -154,6 +175,16 @@ func TestDetectChannel(t *testing.T) {
 	}
 }
 
+func TestInContainer(t *testing.T) {
+	t.Parallel()
+
+	docker, podman := []string{"/.dockerenv"}, []string{"/run/.containerenv"}
+	require.True(t, updatecheck.InContainer(fakeProbe("linux", "", docker, nil)))
+	require.True(t, updatecheck.InContainer(fakeProbe("linux", "", podman, nil)))
+	require.False(t, updatecheck.InContainer(fakeProbe("linux", "", nil, nil)))
+	require.False(t, updatecheck.InContainer(fakeProbe("darwin", "", docker, nil)))
+}
+
 func TestHostProbe(t *testing.T) {
 	t.Parallel()
 
@@ -167,14 +198,14 @@ func TestUpgradeHint(t *testing.T) {
 	t.Parallel()
 
 	testCases := map[updatecheck.Channel]string{
-		updatecheck.ChannelHomebrew:  "brew upgrade sq",
-		updatecheck.ChannelScoop:     "scoop update sq",
-		updatecheck.ChannelApt:       "sudo apt update && sudo apt install --only-upgrade sq",
-		updatecheck.ChannelRPM:       "sudo dnf upgrade sq",
-		updatecheck.ChannelPacman:    "run the install command again, see https://sq.io/docs/install",
-		updatecheck.ChannelContainer: "docker pull ghcr.io/neilotoole/sq",
-		updatecheck.ChannelNix:       "",
-		updatecheck.ChannelUnknown:   "see https://sq.io/docs/install#upgrade",
+		updatecheck.ChannelHomebrew: "brew upgrade sq",
+		updatecheck.ChannelScoop:    "scoop update sq",
+		updatecheck.ChannelApt:      "sudo apt update && sudo apt install --only-upgrade sq",
+		updatecheck.ChannelDNF:      "sudo dnf upgrade sq",
+		updatecheck.ChannelPacman:   "run the install command again, see https://sq.io/docs/install",
+		updatecheck.ChannelImage:    "docker pull ghcr.io/neilotoole/sq",
+		updatecheck.ChannelNix:      "",
+		updatecheck.ChannelUnknown:  "see https://sq.io/docs/install#upgrade",
 	}
 
 	for ch, want := range testCases {

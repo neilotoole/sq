@@ -116,9 +116,11 @@ Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
 // versionIsTerminal is a seam for testing.
 var versionIsTerminal = termz.IsTerminal
 
-// versionChannel returns the way sq was installed. It's a seam for testing.
-var versionChannel = func() updatecheck.Channel {
-	return updatecheck.DetectChannel(updatecheck.HostProbe())
+// versionChannel returns the way sq was installed, and whether it's running in
+// a container. It's a seam for testing.
+var versionChannel = func() (ch updatecheck.Channel, inContainer bool) {
+	p := updatecheck.HostProbe()
+	return updatecheck.DetectChannel(p), updatecheck.InContainer(p)
 }
 
 func execVersion(cmd *cobra.Command, _ []string) error {
@@ -164,11 +166,11 @@ type versionLookup struct {
 // only if --check fails.
 func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup,
 ) (ui output.UpdateInfo, err error) {
-	ch := versionChannel()
+	ch, inContainer := versionChannel()
 	ui.Hint = updatecheck.UpgradeHint(ch)
 
 	// Off is set even with --check, because it describes automatic checks.
-	ui.Off = versionOffReason(version, ch, in.optOn)
+	ui.Off = versionOffReason(version, ch, inContainer, in.optOn)
 	allowed := ui.Off == ""
 	if allowed {
 		switch {
@@ -193,8 +195,8 @@ func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in vers
 
 // versionOffReason returns why automatic update checks are off, or empty if
 // they're on. The build decides first, then the user.
-func versionOffReason(version string, ch updatecheck.Channel, optOn bool) string {
-	if ok, reason := updatecheck.BuildAllows(buildinfo.UpdateCheck, version, ch); !ok {
+func versionOffReason(version string, ch updatecheck.Channel, inContainer, optOn bool) string {
+	if ok, reason := updatecheck.BuildAllows(buildinfo.UpdateCheck, version, ch, inContainer); !ok {
 		return reason
 	}
 	if ok, reason := updatecheck.UserAllows(os.Getenv, optOn); !ok {

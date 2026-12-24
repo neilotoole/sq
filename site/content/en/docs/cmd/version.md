@@ -30,8 +30,8 @@ address. Homebrew users don't hear about a release before `brew upgrade` can ins
 - you use `--json` or `--yaml`, in which case `latest_version` is `null`;
 - the update check is off.
 
-The update check is off in development builds, Nix and container installs, and builds from source
-that don't turn it on. Homebrew and the `sq` release builds, which the install script and the
+The update check is off in development builds, Nix installs, Docker and Podman containers, and
+builds from source that don't turn it on. Homebrew and the `sq` release builds, which the install script and the
 package repositories use, have it on. See [packaging `sq`](/docs/install/other#packaging).
 
 `sq --version` works the same way. No other command checks for updates.

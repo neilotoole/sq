@@ -16,9 +16,10 @@ func SetVersionIsTerminalForTest(isTerminal func(io.Writer) bool) (restore func(
 }
 
 // SetVersionChannelForTest replaces the install channel that "sq version"
-// detects, for tests in package cli_test. Call restore to undo it.
-func SetVersionChannelForTest(ch updatecheck.Channel) (restore func()) {
+// detects, and whether it's running in a container, for tests in package
+// cli_test. Call restore to undo it.
+func SetVersionChannelForTest(ch updatecheck.Channel, inContainer bool) (restore func()) {
 	old := versionChannel
-	versionChannel = func() updatecheck.Channel { return ch }
+	versionChannel = func() (updatecheck.Channel, bool) { return ch, inContainer }
 	return func() { versionChannel = old }
 }

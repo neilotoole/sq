@@ -112,8 +112,10 @@ doesn't need a patch to stop `sq` from contacting the network. To turn on the
 ```
 
 Homebrew builds check unless the ldflag sets `UpdateCheck=disabled`, because `sq` detects them at
-runtime. Nix and container installs never check automatically. Whatever the build, the user can
-run `sq version --check`.
+runtime. Nix installs never check automatically, and neither does `sq` in a Docker or Podman
+container. Other container runtimes, such as those under Kubernetes, may not be detected. To be
+sure, set `SQ_NO_UPDATE_CHECK=1` there. Whatever the build, the user can run
+`sq version --check`.
 
 ## Install script
 

@@ -119,7 +119,7 @@ func setupVersionUpdateCheck(t *testing.T, version string, terminal bool) {
 	t.Cleanup(func() { buildinfo.Version, buildinfo.UpdateCheck = oldVersion, oldUpdateCheck })
 
 	t.Cleanup(cli.SetVersionIsTerminalForTest(func(io.Writer) bool { return terminal }))
-	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelUnknown))
+	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelUnknown, false))
 
 	for _, name := range updatecheck.CIEnvars() {
 		t.Setenv(name, "")
@@ -237,7 +237,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 
 	t.Run("nix", func(t *testing.T) {
 		setupVersionUpdateCheck(t, "v0.50.0", true)
-		t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelNix))
+		t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelNix, false))
 
 		tr := testrun.New(ctx, t, nil)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
@@ -250,7 +250,7 @@ func TestCmdVersion_updateCheck_homebrew(t *testing.T) {
 	// buildinfo.UpdateCheck is empty, but the update check is still on.
 	setupVersionUpdateCheck(t, "v0.50.0", true)
 	buildinfo.UpdateCheck = ""
-	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelHomebrew))
+	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelHomebrew, false))
 
 	tr := testrun.New(context.Background(), t, nil)
 	fetch, calls := fakeFetch("0.58.2")
@@ -261,6 +261,24 @@ func TestCmdVersion_updateCheck_homebrew(t *testing.T) {
 	require.Contains(t, got, "Latest version:        v0.58.2 available")
 	require.Contains(t, got, "Upgrade:               brew upgrade sq")
 	require.Contains(t, got, "Update check:          on")
+}
+
+func TestCmdVersion_updateCheck_container(t *testing.T) {
+	// In a container, there are no automatic checks, but the upgrade hint is
+	// for the way sq was installed there.
+	setupVersionUpdateCheck(t, "v0.50.0", true)
+	t.Cleanup(cli.SetVersionChannelForTest(updatecheck.ChannelApt, true))
+	ctx := context.Background()
+
+	tr := testrun.New(ctx, t, nil)
+	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "Update check:          off (container)")
+
+	tr = testrun.New(ctx, t, nil)
+	tr.Run.UpdateChecker.Fetch, _ = fakeFetch("0.60.0")
+	require.NoError(t, tr.Exec("version", "--check", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "Upgrade:               sudo apt update && sudo apt install")
+	require.Contains(t, tr.OutString(), "Update check:          off (container)")
 }
 
 func TestCmdVersion_check(t *testing.T) {
