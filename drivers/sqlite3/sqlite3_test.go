@@ -1792,6 +1792,51 @@ func TestBusyTimeoutDefault(t *testing.T) {
 	}
 }
 
+// TestSourceMetadata_Memory verifies that an in-memory database, which has no
+// file to measure, has metadata with no size.
+func TestSourceMetadata_Memory(t *testing.T) {
+	for _, noSchema := range []bool{true, false} {
+		t.Run(fmt.Sprintf("no_schema_%v", noSchema), func(t *testing.T) {
+			th := testh.New(t)
+			path := filepath.Join(tu.TempDir(t), "mem.db")
+			src := &source.Source{
+				Handle:   "@mem",
+				Type:     drivertype.SQLite,
+				Location: testSQLiteLocation(path, false) + "?mode=memory",
+			}
+			grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, grip.Close()) })
+
+			md, err := grip.SourceMetadata(th.Context, noSchema)
+			require.NoError(t, err)
+			require.Nil(t, md.Size)
+			require.Equal(t, "mem.db", md.Name)
+			require.Equal(t, "mem.db.main", md.FQName)
+			require.Empty(t, md.Tables)
+			require.NoFileExists(t, path)
+		})
+	}
+}
+
+// TestSourceMetadata_FileRemoved verifies that metadata for a file-backed
+// database still returns an error if the file is gone.
+func TestSourceMetadata_FileRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows can't remove an open file")
+	}
+	th := testh.New(t)
+	path := newTestDBFile(t)
+	src := &source.Source{Handle: "@db", Type: drivertype.SQLite, Location: testSQLiteLocation(path, false)}
+	grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, grip.Close()) })
+	require.NoError(t, os.Remove(path))
+
+	_, err = grip.SourceMetadata(th.Context, true)
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 // TestSourceMetadata_LocationWithConnParams reproduces gh720: a
 // source-level metadata read must succeed when the source location
 // carries a connection-string suffix (e.g. ?mode=ro). The previous

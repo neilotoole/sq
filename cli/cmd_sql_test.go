@@ -1257,6 +1257,28 @@ func TestCmd_SQLiteModeRO(t *testing.T) {
 	}
 }
 
+// TestCmdInspect_SQLiteMemory verifies that "sq inspect" works in each
+// output format for an in-memory SQLite source, which has no file size.
+func TestCmdInspect_SQLiteMemory(t *testing.T) {
+	th := testh.New(t)
+	path := filepath.Join(tu.TempDir(t), "mem.db")
+	src := source.Source{
+		Handle:   "@mem",
+		Type:     drivertype.SQLite,
+		Location: "sqlite3://" + filepath.ToSlash(path) + "?mode=memory",
+	}
+	tr := testrun.New(th.Context, t, nil).Add(src).Hush()
+	for _, format := range []string{"--text", "--json", "--yaml", "--markdown", "--html"} {
+		for _, args := range [][]string{{"inspect", "@mem", format}, {"inspect", "@mem", "--overview", format}} {
+			require.NoError(t, tr.Reset().Exec(args...), args)
+			require.Contains(t, tr.Out.String(), "mem.db", args)
+			if format == "--json" {
+				require.NotContains(t, tr.Out.String(), `"size"`, args)
+			}
+		}
+	}
+}
+
 // TestCmdAdd_SQLiteMissingFile verifies that "sq add" of a missing SQLite
 // file fails if the location's mode doesn't allow the file to be created,
 // and doesn't save the source (#2209).
