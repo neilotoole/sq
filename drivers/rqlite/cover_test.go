@@ -185,7 +185,7 @@ func TestIntegerColumn_LargeValues(t *testing.T) {
 
 // TestGetTblRowCounts_MissingTableFallback deterministically exercises
 // the concurrent-DROP fallback in getTblRowCounts: when the batched
-// UNION ALL COUNT(*) fails with "no such table", it falls back to
+// COUNT(*) query fails with "no such table", it falls back to
 // per-table COUNTs (countTblsIndividually), recording -1 for any table
 // that has vanished. Here a name that never existed stands in for one
 // dropped mid-flight.
@@ -205,4 +205,37 @@ func TestGetTblRowCounts_MissingTableFallback(t *testing.T) {
 	require.Len(t, counts, 2)
 	require.Equal(t, int64(sakila.TblActorCount), counts[0])
 	require.Equal(t, int64(-1), counts[1], "vanished table records -1")
+}
+
+// TestGetTblRowCounts_ManyTables verifies that counting the rows of many tables
+// doesn't crash the server (gh2263), and that a missing table affects only its
+// own count. It repeats one table's name, so that it
+// doesn't have to create tables in the shared database. If it fails with an
+// EOF or connection error, the server has probably crashed, and other tests
+// will fail too.
+func TestGetTblRowCounts_ManyTables(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	grip := th.Open(th.Source(sakila.RQ))
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+
+	names := make([]string, 1200)
+	for i := range names {
+		names[i] = sakila.TblActor
+	}
+	const missing = 1100
+	names[missing] = "no_such_table_zzz"
+	counts, err := rqlite.GetTblRowCounts(th.Context, db, names)
+	require.NoError(t, err)
+	require.Len(t, counts, len(names))
+	for i, count := range counts {
+		if i == missing {
+			require.Equal(t, int64(-1), count)
+			continue
+		}
+		require.Equal(t, int64(sakila.TblActorCount), count)
+	}
 }
