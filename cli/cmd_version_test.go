@@ -205,6 +205,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 		tr := testrun.New(ctx, t, nil)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 		require.Contains(t, tr.OutString(), "Update check:          off (SQ_NO_UPDATE_CHECK)")
+		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 	})
 
 	t.Run("option", func(t *testing.T) {
@@ -216,6 +217,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 		tr = testrun.New(ctx, t, tr)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 		require.Contains(t, tr.OutString(), "Update check:          off (update.check is false)")
+		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 	})
 
 	t.Run("dev_build", func(t *testing.T) {
@@ -224,6 +226,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 		tr := testrun.New(ctx, t, nil)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 		require.Contains(t, tr.OutString(), "Update check:          off (development build)")
+		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 	})
 
 	t.Run("build_unset", func(t *testing.T) {
@@ -233,6 +236,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 		tr := testrun.New(ctx, t, nil)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 		require.Contains(t, tr.OutString(), "Update check:          off (not turned on in this build)")
+		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 	})
 
 	t.Run("nix", func(t *testing.T) {
@@ -242,6 +246,7 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 		tr := testrun.New(ctx, t, nil)
 		require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 		require.Contains(t, tr.OutString(), "Update check:          off (Nix install)")
+		require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 	})
 }
 
@@ -273,6 +278,7 @@ func TestCmdVersion_updateCheck_container(t *testing.T) {
 	tr := testrun.New(ctx, t, nil)
 	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
 	require.Contains(t, tr.OutString(), "Update check:          off (container)")
+	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 
 	tr = testrun.New(ctx, t, nil)
 	tr.Run.UpdateChecker.Fetch, _ = fakeFetch("0.60.0")
@@ -331,4 +337,5 @@ func TestCmdVersion_checkFalse(t *testing.T) {
 	tr := testrun.New(context.Background(), t, nil)
 	require.NoError(t, tr.Exec("version", "--check=false", "--text", "--verbose"))
 	require.Contains(t, tr.OutString(), "Update check:          off (SQ_NO_UPDATE_CHECK)")
+	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
 }

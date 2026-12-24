@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	yaml "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/buildinfo"
@@ -27,6 +29,11 @@ var releaseBuildConfigs = []string{
 }
 
 var ldflagX = regexp.MustCompile(`-X\s+(\S+)\.(\w+)=(\S*)`)
+
+// goreleaserBuild is an entry in the builds list of a goreleaser config.
+type goreleaserBuild struct {
+	Ldflags []string `yaml:"ldflags"`
+}
 
 // TestGoreleaserLdflags verifies that every -X ldflag in the goreleaser
 // configs names a variable that exists in package buildinfo. The linker
@@ -51,15 +58,24 @@ func TestGoreleaserLdflags(t *testing.T) {
 			data, err := os.ReadFile(config)
 			require.NoError(t, err)
 
-			got := map[string]string{}
-			for _, m := range ldflagX.FindAllStringSubmatch(string(data), -1) {
-				require.Equal(t, buildinfoPkg, m[1], "ldflag %q", m[0])
-				require.Contains(t, vars, m[2], "ldflag %q names a variable not in package buildinfo", m[0])
-				got[m[2]] = m[3]
+			var doc struct {
+				Builds []goreleaserBuild `yaml:"builds"`
+			}
+			require.NoError(t, yaml.Unmarshal(data, &doc))
+
+			isRelease := slices.Contains(releaseBuildConfigs, filepath.Base(config))
+			if isRelease {
+				require.NotEmpty(t, doc.Builds)
 			}
 
-			for _, name := range releaseBuildConfigs {
-				if filepath.Base(config) == name {
+			for _, build := range doc.Builds {
+				got := map[string]string{}
+				for _, m := range ldflagX.FindAllStringSubmatch(strings.Join(build.Ldflags, "\n"), -1) {
+					require.Equal(t, buildinfoPkg, m[1], "ldflag %q", m[0])
+					require.Contains(t, vars, m[2], "ldflag %q names a variable not in package buildinfo", m[0])
+					got[m[2]] = m[3]
+				}
+				if isRelease {
 					require.Equal(t, buildinfo.UpdateCheckEnabled, got["UpdateCheck"])
 				}
 			}

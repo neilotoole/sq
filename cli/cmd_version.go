@@ -25,7 +25,8 @@ func newVersionCmd(schemas commandRegistry) *cobra.Command {
 		Long: `Show version info.
 In a terminal, the output notes if a new version of sq is available. To find
 out, sq looks up the latest release at most once a day. It makes no request
-when the output is piped, in CI, or with --json or --yaml.
+when the output is piped, in CI, or with --json or --yaml. Some builds and
+installs never check: use --verbose to see whether yours does.
 
 Use --check to look up the latest release now. If the lookup fails, the command
 fails. In JSON and YAML output, "latest_version" is null unless --check is set.
@@ -108,7 +109,8 @@ var OptUpdateCheck = options.NewBool(
 	"Check for new sq releases",
 	`Check for new sq releases. When true, "sq version" in a terminal looks up
 the latest release at most once a day. It makes no request when the output is
-piped, in CI, or with --json or --yaml.
+piped, in CI, or with --json or --yaml. This option can't turn checks on for
+builds and installs that never check, such as in Docker.
 Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
 "sq version --check" looks up the latest release regardless of this option.`,
 )

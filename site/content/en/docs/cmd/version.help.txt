@@ -1,7 +1,8 @@
 Show version info.
 In a terminal, the output notes if a new version of sq is available. To find
 out, sq looks up the latest release at most once a day. It makes no request
-when the output is piped, in CI, or with --json or --yaml.
+when the output is piped, in CI, or with --json or --yaml. Some builds and
+installs never check: use --verbose to see whether yours does.
 
 Use --check to look up the latest release now. If the lookup fails, the command
 fails. In JSON and YAML output, "latest_version" is null unless --check is set.

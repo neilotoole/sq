@@ -89,9 +89,9 @@ $ sq version
 sq v0.57.0    Update available: v0.58.1
 ```
 
-It checks at most once a day, and never when its output is piped. Use `sq version --check` to
-look up the latest release now. See [update check](/docs/cmd/version#update-check) to turn it
-off.
+It checks at most once a day, and never when its output is piped. Some installs, such as Docker
+and Nix, never check. Use `sq version --check` to look up the latest release now. See
+[update check](/docs/cmd/version#update-check) to turn it off.
 
 Before you upgrade, check the [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md)
 for breaking changes, which are marked with ☢️. Then use the command for your platform:
@@ -101,9 +101,14 @@ for breaking changes, which are marked with ☢️. Then use the command for you
 | macOS               | `brew upgrade sq`                                       |
 | Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sq` |
 | Fedora, Rocky Linux | `sudo dnf upgrade sq`                                   |
-| Arch Linux          | Run the install command again                           |
-| Windows             | `scoop update sq`                                       |
+| Alpine, Arch Linux  | Run the install command again                           |
+| Windows             | `scoop update sq` (add `--global` for a global install) |
 | Docker              | `docker pull ghcr.io/neilotoole/sq`                     |
+
+The `apt` and `dnf` commands only work if you installed `sq` with the install command. If you
+downloaded a binary, `.deb`, `.rpm` or `.apk` yourself, download the
+[latest release](https://github.com/neilotoole/sq/releases/latest) instead. Without the setup from
+the install command, `apt` can replace `sq` with [a different `sq`](/docs/install/other#sequoia).
 
 <a id="binaries"></a>
 <a id="nix"></a>
