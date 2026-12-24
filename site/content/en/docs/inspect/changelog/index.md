@@ -14,6 +14,21 @@ to. Each entry shows how values changed and how to adjust your filters. The
 
 <div class="inspect-changelog">
 
+## Unreleased {#unreleased}
+
+### Database properties of document sources
+
+`sq` now opens the ingested data of a [document source](/docs/concepts#document-source), such as
+CSV or Excel, read-only. This changes two of the SQLite settings that `--dbprops` and `--verbose`
+show for these sources. In JSON or YAML output, read them from `.db_properties` for `--verbose`,
+or from the top level for `--dbprops`.
+
+- `query_only` is no longer listed. It was always `0`. Remove any check for it.
+- `journal_mode` is now always `delete`. It was `memory` if `sq` had just ingested the source, and
+  `delete` if it used the cache.
+
+SQLite sources aren't affected.
+
 ## v0.58.1 {#v0-58-1}
 
 Upgrading from `v0.57.0`

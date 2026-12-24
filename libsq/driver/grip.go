@@ -50,7 +50,11 @@ type GripOpenIngester interface {
 	// OpenIngest opens a Grip for src by executing ingestFn, which is
 	// responsible for ingesting data into dest. If allowCache is false,
 	// ingest always occurs; if true, the cache is consulted first (and
-	// ingestFn may not be invoked).
-	OpenIngest(ctx context.Context, src *source.Source, allowCache bool,
+	// ingestFn may not be invoked). ingestFn must not keep using dest after
+	// it returns.
+	//
+	// The returned Grip is read-only if mode is ModeReadOnlyExplicit, and it
+	// may be read-only for any mode. See [Grips.OpenIngest].
+	OpenIngest(ctx context.Context, src *source.Source, mode AccessMode, allowCache bool,
 		ingestFn func(ctx context.Context, dest Grip) error) (Grip, error)
 }

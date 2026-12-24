@@ -3,8 +3,11 @@ package sqlite3
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+
+	sqlite3 "github.com/mattn/go-sqlite3"
 
 	"github.com/neilotoole/sq/libsq/core/debugz"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -79,6 +82,13 @@ func readPragma(ctx context.Context, db sqlz.DB, pragma string) (any, error) {
 	)
 
 	if rows, err = db.QueryContext(ctx, q); err != nil {
+		var sqliteErr sqlite3.Error
+		if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrAuth {
+			// An explicit read-only connection refuses query_only, even to
+			// read it. See setQueryOnly.
+			return nil, nil //nolint:nilnil
+		}
+
 		if strings.HasPrefix(err.Error(), "no such table") {
 			// Some of the pragmas can't be selected from. Ignore these.
 			// SQLite returns a generic (1) SQLITE_ERROR in this case,

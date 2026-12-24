@@ -13,8 +13,10 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg/lgt"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
@@ -185,6 +187,7 @@ func TestConnDSN_ReadOnlyExplicit(t *testing.T) {
 		{"test.db?mode=memory", "file:test.db?mode=memory"},
 		{"test.db?mode=memory&mode=rwc", "file:test.db?mode=memory&mode=rwc&mode=ro"},
 		{"test.db?_journal_mode=WAL&_loc=UTC&_journal=OFF", "file:test.db?_loc=UTC&mode=ro"},
+		{"test.db?_auto_vacuum=full&_loc=UTC&_vacuum=2", "file:test.db?_loc=UTC&mode=ro"},
 		{":memory:", ":memory:"},
 	} {
 		t.Run(tc.dsn, func(t *testing.T) {
@@ -526,6 +529,78 @@ CREATE VIEW "" AS SELECT x + 0 AS z FROM base;`
 			require.Error(t, err)
 			require.True(t, errz.Has[*driver.NotExistError](err), "%v", err)
 			require.False(t, isNotExistFor(err, viewName), "%v", err)
+		})
+	}
+}
+
+// TestGetDBProperties_ExplicitReadOnly verifies that getDBProperties leaves
+// out the query_only pragma, which an explicit read-only connection isn't
+// allowed to read, rather than failing (gh2037). Other connections still
+// report it.
+func TestGetDBProperties_ExplicitReadOnly(t *testing.T) {
+	ctx := context.Background()
+	src := &source.Source{
+		Handle:   "@props",
+		Type:     drivertype.SQLite,
+		Location: Prefix + filepath.ToSlash(filepath.Join(tu.TempDir(t), "props.db")),
+	}
+	drvr := &driveri{log: lgt.New(t)}
+
+	for _, mode := range []driver.AccessMode{
+		driver.ModeReadWrite, driver.ModeReadOnly, driver.ModeReadOnlyExplicit,
+	} {
+		t.Run(mode.String(), func(t *testing.T) {
+			grip, err := drvr.Open(ctx, src, mode)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, grip.Close()) }()
+			db, err := grip.DB(ctx)
+			require.NoError(t, err)
+			_, err = db.ExecContext(ctx, "SELECT 1")
+			require.NoError(t, err)
+
+			props, err := getDBProperties(ctx, db)
+			require.NoError(t, err)
+			require.Contains(t, props, "page_size")
+			if mode == driver.ModeReadOnlyExplicit {
+				require.NotContains(t, props, "query_only")
+			} else {
+				require.Contains(t, props, "query_only")
+			}
+		})
+	}
+}
+
+// TestCanReopenReadOnly verifies the driver.ReadOnlyReopener implementation:
+// an in-memory or temporary database can't be reopened, because closing it
+// discards its data.
+func TestCanReopenReadOnly(t *testing.T) {
+	testCases := []struct {
+		loc  string
+		want bool
+	}{
+		{loc: "sqlite3:///d/x.db", want: true},
+		{loc: "sqlite3:///d/x.db" + scratchConnParams, want: true},
+		{loc: "sqlite3:///d/x.db?mode=rwc", want: true},
+		{loc: "sqlite3:///d/x.db?mode=memory&mode=rwc", want: true},
+		{loc: "sqlite3:///d/100%/x#1.db", want: true},
+		{loc: "sqlite3://file:/d/x.db?cache=shared", want: true},
+		{loc: "sqlite3://", want: false},
+		{loc: "sqlite3://?_synchronous=OFF", want: false},
+		{loc: "sqlite3://:memory:", want: false},
+		{loc: "sqlite3://:memory:?cache=shared", want: false},
+		{loc: "sqlite3://x.db?mode=memory", want: false},
+		{loc: "sqlite3://x.db?mode=rwc&mode=memory", want: false},
+		{loc: "sqlite3://file::memory:?cache=shared", want: false},
+		{loc: "sqlite3://file:%3Amemory%3A", want: false},
+		{loc: "sqlite3://file:?mode=rwc", want: false},
+		{loc: "sqlite3://file:x?mode=memory&cache=shared", want: false},
+		{loc: "sqlite3:///d/x.db?vfs=memdb", want: false},
+		{loc: "sqlite3://x.db?mode=%zz", want: false},
+		{loc: "/d/x.db", want: false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.loc, func(t *testing.T) {
+			require.Equal(t, tc.want, (&driveri{}).CanReopenReadOnly(tc.loc))
 		})
 	}
 }

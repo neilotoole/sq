@@ -369,6 +369,22 @@ type ReadOnlyConflictDetector interface {
 	DetectReadOnlyConflict(loc string) (conflict string, ok bool)
 }
 
+// ReadOnlyReopener is an optional interface implemented by a driver whose
+// databases can hold the data ingested from a document source. After the
+// ingest, [Grips.OpenIngest] can then close the database and reopen it with
+// ModeReadOnlyExplicit, so that a query of the document source can't change
+// the ingested data. If the driver doesn't implement ReadOnlyReopener, the
+// database stays open for writing.
+type ReadOnlyReopener interface {
+	// CanReopenReadOnly returns true if the database at loc can be closed
+	// and then opened with ModeReadOnlyExplicit, with its data intact. It
+	// returns false for an in-memory database, whose data is discarded when
+	// it's closed, for a location that demands write access, and for an
+	// invalid location. Implementations must not perform I/O: this is a pure
+	// inspection of the location string.
+	CanReopenReadOnly(loc string) bool
+}
+
 // Metadata holds driver metadata.
 //
 // TODO: Can driver.Metadata and dialect.Dialect be merged?
