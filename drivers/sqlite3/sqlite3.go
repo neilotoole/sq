@@ -208,6 +208,14 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		queryOnly: mode == driver.ModeReadOnlyExplicit,
 	})
 	driver.ConfigureDB(ctx, db, src.Options)
+	if !d.CanReopenReadOnly(src.Location) {
+		// SQLite deletes an in-memory or temporary database when its
+		// connection closes. So, whatever the pool options, the pool must keep
+		// one connection open, or the data is lost between queries.
+		db.SetMaxIdleConns(max(1, driver.OptConnMaxIdle.Get(src.Options)))
+		db.SetConnMaxIdleTime(0)
+		db.SetConnMaxLifetime(0)
+	}
 	return db, nil
 }
 
