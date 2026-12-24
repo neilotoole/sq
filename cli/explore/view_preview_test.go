@@ -9,6 +9,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/cli/output/theme"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/record"
 )
 
@@ -28,12 +30,66 @@ func widePreview(t *testing.T) *Model {
 	return m
 }
 
+func TestPreview_RowHighlight(t *testing.T) {
+	m := widePreview(t)
+	pr := m.cfg.Pr
+	pr.EnableColor(true)
+	p := m.preview
+	p.meta = p.meta[:2]
+	p.rows = []record.Record{{int64(1), "東京"}, {int64(2), ""}}
+
+	lines := m.previewView(80, 5)
+	require.Equal(t, "  id   title", ansi.Strip(lines[0]))
+	require.Equal(t, "▸ 1    東京 ", ansi.Strip(lines[1]))
+	row := p.grid.rowStyle
+	require.False(t, row.Spec().Bg.IsZero())
+	id := row.Sprint(p.grid.rows[0][0] + " ")
+	title := row.Sprint(p.grid.rows[0][1] + " ")
+	require.Contains(t, lines[1], id+row.Sprint("   ")+title)
+	for _, i := range []int{0, 2, 3} {
+		require.NotContains(t, lines[i], string(row.Seqs().Prefix))
+	}
+
+	// Only the arrow moves. Both cells keep their type colors and row shading.
+	press(m, "right")
+	lines = m.previewView(80, 5)
+	require.Equal(t, "  1  ▸ 東京 ", ansi.Strip(lines[1]))
+	require.Contains(t, lines[1], id)
+	require.Contains(t, lines[1], title)
+
+	// The arrow still marks an empty cell.
+	press(m, "j")
+	lines = m.previewView(80, 5)
+	require.Contains(t, lines[1], p.grid.rows[0][0])
+	require.NotContains(t, lines[1], string(row.Seqs().Prefix))
+	require.Equal(t, "  2  ▸      ", ansi.Strip(lines[2]))
+	require.Contains(t, lines[2], row.Sprint(p.grid.rows[1][0]+" "))
+	require.True(t, strings.HasSuffix(lines[2], row.Sprint("     ")))
+}
+
+func TestPreview_RowStyle(t *testing.T) {
+	m := widePreview(t)
+	pr := m.cfg.Pr
+	require.Nil(t, previewRowStyle(pr))
+	require.NotContains(t, strings.Join(m.previewView(80, 5), ""), "\x1b")
+
+	pr.EnableColor(true)
+	dark := previewRowStyle(pr).Spec()
+	pr.SetTheme(theme.NewPalette(theme.Default(), theme.Light, colorz.DepthTrue))
+	light := previewRowStyle(pr).Spec()
+	require.Greater(t, light.Bg.R, dark.Bg.R)
+	pr.SetTheme(theme.NewPalette(theme.Default(), theme.Dark, colorz.Depth256))
+	require.Equal(t, colorz.ColorIndex, previewRowStyle(pr).Spec().Bg.Kind)
+	pr.SetTheme(theme.NewPalette(theme.Default(), theme.Dark, colorz.Depth16))
+	require.Equal(t, colorz.Spec{Attrs: colorz.AttrUnderline}, previewRowStyle(pr).Spec())
+}
+
 func TestPreview_FreezePanResize(t *testing.T) {
 	m := widePreview(t)
 	press(m, "2", "right")
 	lines := m.previewView(40, 5)
 	require.Len(t, lines, 5)
-	require.Contains(t, lines[0], "id  title │ release_year")
+	require.Contains(t, lines[0], "id   title │   release_year")
 	require.NotContains(t, lines[0], "description")
 	require.Contains(t, lines[1], "東京")
 	require.Contains(t, lines[1], "2020")
@@ -42,7 +98,7 @@ func TestPreview_FreezePanResize(t *testing.T) {
 	for _, line := range lines[:4] {
 		before, _, ok := strings.Cut(line, "│")
 		require.True(t, ok)
-		require.Equal(t, 11, ansi.StringWidth(before))
+		require.Equal(t, 13, ansi.StringWidth(before))
 	}
 	press(m, "G", "right", "right", "right", "right")
 	lines = m.previewView(40, 5)
@@ -51,12 +107,12 @@ func TestPreview_FreezePanResize(t *testing.T) {
 	require.Contains(t, lines[4], "Rows 22-24/24")
 	require.Contains(t, lines[4], "-7/7")
 	require.NotContains(t, m.previewView(10, 5)[0], "│")
-	require.Contains(t, m.previewView(40, 5)[0], "id  title │")
+	require.Contains(t, m.previewView(40, 5)[0], "id   title │")
 	lines = m.previewView(120, 30)
 	require.Contains(t, lines[0], "description")
 	require.Contains(t, lines[0], "last_update")
 	require.Zero(t, m.preview.top)
-	require.Contains(t, lines[24], "▸today")
+	require.Contains(t, lines[24], "▸ today")
 	press(m, "0", "right")
 	lines = m.previewView(40, 5)
 	require.NotContains(t, lines[0], "│")
