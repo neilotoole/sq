@@ -31,9 +31,6 @@ faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
 - **[Editor support for config](https://sq.io/docs/config#editor-support)** ([#2241]). YAML editors
   can now suggest options and flag mistakes in `sq.yml` and
   [`sq config edit`](https://sq.io/docs/cmd/config-edit).
-- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore) (early beta)** ([#2216], [#2235], [#2237]).
-  Press `f` to see a table's foreign keys and jump to a related table. Large sets of numbered or
-  dated tables are now grouped, and slow sources show progress.
 
 ### Changed
 
@@ -60,6 +57,8 @@ faster inserts into [DuckDB](https://sq.io/docs/drivers/duckdb), and
   `sq config set theme rose-pine`. (🫡: [@drluckyspin](https://github.com/drluckyspin))
 - **DuckDB inserts** ([#2242], [#2233]). [`--insert`](https://sq.io/docs/output#insert) into DuckDB
   is about ten times faster.
+- 🐥 **[`sq explore`](https://sq.io/docs/cmd/explore)** ([#2216], [#2235], [#2237]). Miscellaneous
+  tinkering with the early beta.
 
 ### Fixed
 
