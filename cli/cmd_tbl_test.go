@@ -27,6 +27,7 @@ func TestCmdTblCopy(t *testing.T) { //nolint:tparallel
 			srcTblHandle := src.Handle + "." + sakila.TblActor
 			destTbl1 := stringz.UniqTableName(sakila.TblActor)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The commands below write to the source.
 			}
@@ -62,6 +63,7 @@ func TestCmdTblDrop(t *testing.T) { //nolint:tparallel
 			th := testh.New(t)
 			src := th.Source(handle)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The commands below write to the source.
 			}
@@ -132,6 +134,7 @@ func TestCmdTblTruncate(t *testing.T) {
 			th := testh.New(t)
 			src := th.Source(handle)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The commands below write to the source.
 			}

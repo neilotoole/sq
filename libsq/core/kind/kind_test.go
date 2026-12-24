@@ -146,6 +146,25 @@ func TestDetector_DecimalRange(t *testing.T) {
 	}
 }
 
+// TestDecimalRange_Holds checks the range of SQLite, which stores a decimal as an
+// int64 or a float64, and compares the two exactly.
+func TestDecimalRange_Holds(t *testing.T) {
+	for s, want := range map[string]bool{
+		"0.1":                  true,
+		"123456789012.345":     true,
+		"1.23456789012345678":  false,
+		"9007199254740993":     true,
+		"9007199254740993.5":   false,
+		"9223372036854775807":  true,
+		"9223372036854775808":  false,
+		"9223372036854776000":  true,
+		"-9223372036854775808": true,
+		"-9223372036854776000": false, // As a float64, it equals the int64 above.
+	} {
+		require.Equal(t, want, kind.DecimalRange{}.Holds(s), s)
+	}
+}
+
 func TestDetector_BindAsExponent(t *testing.T) {
 	r := kind.DecimalRange{IntegerDigits: 126, FractionalDigits: 130, SignificantDigits: 38, BindAsExponent: true}
 	for _, tc := range []struct {

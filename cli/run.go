@@ -16,6 +16,7 @@ import (
 	"github.com/neilotoole/sq/cli/flag"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/cli/updatecheck"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -344,6 +345,7 @@ func FinishRunInit(ctx context.Context, ru *run.Run) error {
 	dr.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: log})
 	dr.AddProvider(drivertype.Oracle, &oracle.Provider{Log: log})
 	dr.AddProvider(drivertype.Databricks, &databricks.Provider{Log: log})
+	dr.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: log})
 	csvp := &csv.Provider{Log: log, Ingester: ru.Grips, Files: ru.Files}
 	dr.AddProvider(drivertype.CSV, csvp)
 	dr.AddProvider(drivertype.TSV, csvp)

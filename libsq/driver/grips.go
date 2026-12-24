@@ -136,6 +136,20 @@ func (gs *Grips) DriverFor(typ drivertype.Type) (Driver, error) {
 	return gs.drvrs.DriverFor(typ)
 }
 
+// DriverOf returns the driver of the cached Grip for src, or else the driver for
+// src's type. It doesn't open src. A cached Grip can have another driver than
+// that of src's type, if the source behind the handle changed, or if it's a
+// document source.
+func (gs *Grips) DriverOf(src *source.Source, mode AccessMode) (Driver, error) {
+	gs.mu.Lock()
+	grip, ok := gs.grips[newGripCacheKey(src, mode)]
+	gs.mu.Unlock()
+	if ok {
+		return grip.SQLDriver(), nil
+	}
+	return gs.drvrs.DriverFor(src.Type)
+}
+
 // RegisteredSQLDrivers returns the available SQL drivers without opening
 // any connections. The second result is false for a provider that cannot
 // enumerate its drivers.

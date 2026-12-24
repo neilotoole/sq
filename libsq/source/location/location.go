@@ -36,6 +36,7 @@ var dbSchemes = []string{
 	"clickhouse",
 	"oracle",
 	"databricks",
+	"cassandra",
 }
 
 // fileDBSchemes is the set of file-based DB driver schemes whose bare
@@ -581,6 +582,9 @@ func Parse(loc string) (*Fields, error) {
 				fields.Name = u2.Query().Get("database")
 			}
 		}
+	case "cassandra":
+		fields.DriverType = drivertype.Cassandra
+		fields.Name = strings.TrimPrefix(u.Path, "/")
 	case "oracle":
 		fields.DriverType = drivertype.Oracle
 		fields.Name = strings.TrimPrefix(u.Path, "/")

@@ -34,6 +34,7 @@ func TestIsSQL(t *testing.T) {
 		{loc: "postgres://sq:p_ssW0rd@localhost/sqtest?sslmode=disable", want: true},
 		{loc: "mysql://sq:p_ssW0rd@tcp(localhost:3306)/sqtest", want: true},
 		{loc: "clickhouse://sakila:p_ssW0rd@localhost:9000/sakila", want: true},
+		{loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/sakila", want: true},
 	}
 
 	for _, tc := range testCases {
@@ -320,6 +321,9 @@ func TestShort(t *testing.T) {
 		{loc: "https://acme.com/", want: "acme.com"},
 		// SQL DSN with the database in query params (clickhouse), not the path.
 		{loc: "clickhouse://sakila:p_ssW0rd@localhost:9000?database=mydb", want: "sakila@localhost:9000/mydb"},
+		// Cassandra can have several hosts.
+		{loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/ks?consistency=ONE", want: "sakila@h1,h2:9042/ks"},
+		{loc: "cassandra://localhost/ks", want: "localhost/ks"},
 		// MSSQL without a "?database=" part: just user@host.
 		{loc: "sqlserver://sq:p_ssW0rd@localhost", want: "sq@localhost"},
 		// Placeholder-prefixed location is returned verbatim.
