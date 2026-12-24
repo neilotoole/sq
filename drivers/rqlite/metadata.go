@@ -1003,76 +1003,50 @@ ORDER BY m.name, p.cid
 }
 
 // getTblRowCounts returns the row count of each named table in a
-// single round-trip, using the union-based query the sqlite3 driver
-// settled on after benchmarking. SQLITE_MAX_COMPOUND_SELECT caps each
-// query at 500 SELECT terms, so we batch.
+// single round-trip per batch, so that the number of requests doesn't
+// grow with each table.
 //
-// If a table named in tblNames is dropped by a concurrent writer
-// between the enumerate step in getAllTableMetadata and the COUNT
-// batch here, the UNION ALL fails with "no such table:". We fall
-// back to per-table COUNTs for that batch and record -1 for any
-// table that has since vanished. The caller (getAllTableMetadata)
-// omits such tables from the results.
+// The query has a scalar subquery for each table:
+//
+//	SELECT (SELECT COUNT(*) FROM "actor"), (SELECT COUNT(*) FROM "address")
+//
+// It doesn't join a SELECT per table with UNION ALL, as the sqlite3 driver
+// does, because preparing about 200 of those crashes the rqlite server where
+// threads have small stacks, as in its Alpine image (gh2263).
+//
+// If a table named in tblNames is dropped between the caller's enumeration
+// and the batch here, the batch fails with "no such table:". We fall back to
+// per-table COUNTs for that batch and record -1 for any table that has
+// vanished. Callers should treat -1 as "this table no longer exists" and drop
+// it from their results.
 func getTblRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) ([]int64, error) {
-	log := lg.FromContext(ctx)
-	const maxCompoundSelect = 500
+	// SQLite allows 2000 result columns by default (SQLITE_MAX_COLUMN).
+	const maxBatch = 500
 
 	tblCounts := make([]int64, len(tblNames))
-	var (
-		sb    strings.Builder
-		terms int
-		j     int
-	)
+	for start := 0; start < len(tblNames); start += maxBatch {
+		end := min(start+maxBatch, len(tblNames))
+		names, counts := tblNames[start:end], tblCounts[start:end]
 
-	for i := range tblNames {
-		if terms > 0 {
-			sb.WriteString(" UNION ALL ")
+		subqueries := make([]string, len(names))
+		dests := make([]any, len(names))
+		for i, name := range names {
+			subqueries[i] = "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(name) + ")"
+			dests[i] = &counts[i]
 		}
-		sb.WriteString("SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblNames[i]))
-		terms++
 
-		if terms != maxCompoundSelect && i != len(tblNames)-1 {
+		err := db.QueryRowContext(ctx, "SELECT "+strings.Join(subqueries, ", ")).Scan(dests...)
+		if err == nil {
 			continue
 		}
-
-		rows, err := db.QueryContext(ctx, sb.String())
-		if err != nil {
-			wrapped := errw(err)
-			if errz.Has[*driver.NotExistError](wrapped) {
-				// A table enumerated by sqlite_master was dropped
-				// before we could COUNT it. Fall back to per-table
-				// COUNTs across the current batch, recording -1 for
-				// any name that has since vanished.
-				batchEnd := j + terms
-				if err = countTblsIndividually(ctx, db, tblNames[j:batchEnd], tblCounts[j:batchEnd]); err != nil {
-					return nil, err
-				}
-				j = batchEnd
-				terms = 0
-				sb.Reset()
-				continue
-			}
-			return nil, wrapped
+		if err = errw(err); !errz.Has[*driver.NotExistError](err) {
+			return nil, err
 		}
-		for rows.Next() {
-			if err = rows.Scan(&tblCounts[j]); err != nil {
-				sqlz.CloseRows(log, rows)
-				return nil, errw(err)
-			}
-			j++
+		// A table was dropped before we could COUNT it.
+		if err = countTblsIndividually(ctx, db, names, counts); err != nil {
+			return nil, err
 		}
-		if err = rows.Err(); err != nil {
-			sqlz.CloseRows(log, rows)
-			return nil, errw(err)
-		}
-		if err = rows.Close(); err != nil {
-			return nil, errw(err)
-		}
-
-		terms = 0
-		sb.Reset()
 	}
-
 	return tblCounts, nil
 }
 
@@ -1080,7 +1054,7 @@ func getTblRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) ([]int6
 // name in names, writing the result to the matching slot in counts.
 // Tables that have vanished (NotExistError) are recorded as -1; any
 // other error aborts. This is the fallback path used by
-// getTblRowCounts when the UNION ALL batch fails because of a
+// getTblRowCounts when the batch fails because of a
 // concurrent DROP TABLE.
 func countTblsIndividually(ctx context.Context, db sqlz.DB, names []string, counts []int64) error {
 	for i, name := range names {

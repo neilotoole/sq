@@ -65,7 +65,9 @@ func (c Contract) generate(warnings io.Writer) (*jsonschema.Schema, Examples, er
 		if s == nil {
 			return nil, Examples{}, errz.Errorf("missing generated schema for %s", c.Path())
 		}
-		return s, c.Examples, nil
+		// The generator may reuse its schema. Only root metadata changes before encoding.
+		root := *s
+		return &root, c.Examples, nil
 	}
 	if c.Root.typ == nil {
 		return nil, Examples{}, errz.Errorf("missing root or generator for %s", c.Path())
