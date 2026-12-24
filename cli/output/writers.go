@@ -156,8 +156,8 @@ type UpdateInfo struct {
 	// Latest is the latest known sq release, or empty if unknown.
 	Latest string
 
-	// Off is the reason automatic update checks are off, or empty if
-	// they're on.
+	// Off is the reason there was no automatic update check, or empty if
+	// there was one.
 	Off string
 }
 

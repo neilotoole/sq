@@ -33,17 +33,20 @@ func (w *versionWriter) Version(bi buildinfo.Info, ui output.UpdateInfo, hi host
 		Version       string               `json:"version" yaml:"version"`
 		Commit        string               `json:"commit,omitempty" yaml:"commit,omitempty"`
 		Timestamp     string               `json:"timestamp,omitempty" yaml:"timestamp,omitempty"`
-		LatestVersion string               `json:"latest_version" yaml:"latest_version"`
+		LatestVersion *string              `json:"latest_version" yaml:"latest_version"`
 		JSONSchema    buildinfo.JSONSchema `json:"jsonschema" yaml:"jsonschema"`
 		Host          hostinfo.Info        `json:"host" yaml:"host"`
 	}
 
 	cbi := cliBuildInfo{
-		Version:       bi.Version,
-		Commit:        bi.Commit,
-		LatestVersion: ui.Latest,
-		JSONSchema:    bi.JSONSchema,
-		Host:          hi,
+		Version:    bi.Version,
+		Commit:     bi.Commit,
+		JSONSchema: bi.JSONSchema,
+		Host:       hi,
+	}
+
+	if ui.Latest != "" {
+		cbi.LatestVersion = &ui.Latest
 	}
 
 	if !bi.Timestamp.IsZero() {

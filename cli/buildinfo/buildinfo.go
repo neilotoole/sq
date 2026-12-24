@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -167,4 +168,14 @@ const EnvOverrideVersion = `SQ_BUILD_VERSION`
 // IsDefaultVersion returns true if Version is empty or DefaultVersion.
 func IsDefaultVersion() bool {
 	return Version == "" || Version == DefaultVersion
+}
+
+// describeSuffix matches what "git describe --dirty" adds to the release tag.
+var describeSuffix = regexp.MustCompile(`(-[0-9]+-g[0-9a-f]+)?(-dirty)?$`)
+
+// OlderThan returns true if bi's version is older than release. A "git
+// describe" version such as "v0.58.2-7-gabc1234" is ahead of v0.58.2, although
+// semver sorts it before v0.58.2.
+func (bi Info) OlderThan(release string) bool {
+	return semver.Compare(describeSuffix.ReplaceAllString(bi.Version, ""), release) < 0
 }

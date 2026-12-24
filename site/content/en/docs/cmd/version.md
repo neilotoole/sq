@@ -17,7 +17,8 @@ url: /docs/cmd/version
 ## Update check
 
 In a terminal, `sq version` looks up the latest release at most once a day, and reports the
-result from that lookup until the next one. The lookup is a single request for the
+result from that lookup until the next one. A failed lookup counts towards the limit, and an
+upgrade allows one more. The lookup is a single request for the
 [`sq` formula in homebrew-core](https://github.com/Homebrew/homebrew-core/blob/main/Formula/s/sq.rb)
 on `raw.githubusercontent.com`. The request carries no identifiers, but GitHub sees your IP
 address. Homebrew users don't hear about a release before `brew upgrade` can install it.
@@ -26,13 +27,13 @@ address. Homebrew users don't hear about a release before `brew upgrade` can ins
 
 - its output is piped or redirected, as in `sq version | awk '{print $2}'`;
 - it runs in CI;
-- you use `--json` or `--yaml`, in which case `latest_version` comes from an earlier lookup, or
-  is empty;
+- you use `--json` or `--yaml`, in which case `latest_version` is `null`;
 - the update check is off, or `sq` is a development build.
 
 No other command checks for updates.
 
-To look up the latest release now, use `--check`. It works even when the update check is off:
+To look up the latest release now, use `--check`. It works even when the update check is off.
+If the lookup fails, the command fails:
 
 ```shell
 $ sq version --check --json | jq -r .latest_version
@@ -46,7 +47,9 @@ To turn off the update check, set the `SQ_NO_UPDATE_CHECK` envar to any value, o
 $ sq config set update.check false
 ```
 
-`sq version -v` shows why there's no latest version when the check is off.
+`sq version -v` shows why there's no latest version if there was no check.
+
+If you upgrade before the formula does, `sq` reports the version you're running as the latest.
 
 ## JSON Schema revision
 

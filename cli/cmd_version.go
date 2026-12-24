@@ -24,10 +24,11 @@ func newVersionCmd(schemas commandRegistry) *cobra.Command {
 		Short: "Show version info",
 		Long: `Show version info.
 In a terminal, the output notes if a new version of sq is available. To find
-out, sq looks up the latest release at most once a day. When the output is
-piped, in CI, or with --json or --yaml, sq doesn't make a request: it reports
-the latest release from an earlier lookup, if any. Use --check to look up the
-latest release now.
+out, sq looks up the latest release at most once a day. It makes no request
+when the output is piped, in CI, or with --json or --yaml.
+
+Use --check to look up the latest release now. If the lookup fails, the command
+fails. In JSON and YAML output, "latest_version" is null unless --check is set.
 
 To turn off update checks, set SQ_NO_UPDATE_CHECK=1, or run:
 
@@ -54,8 +55,8 @@ Before upgrading, check the changelog: https://sq.io/changelog`,
   Host:                  darwin arm64 | Darwin 22.5.0 | macOS 13.4
   [...]
 
-  # JSON output
-  $ sq version -j
+  # JSON output, including the latest version
+  $ sq version --check -j
   {
     "version": "v0.57.0",
     "commit": "4e176716",
@@ -104,8 +105,8 @@ var OptUpdateCheck = options.NewBool(
 	true,
 	"Check for new sq releases",
 	`Check for new sq releases. When true, "sq version" in a terminal looks up
-the latest release at most once a day. When the output is piped, in CI, or
-with --json or --yaml, it reports the result of an earlier lookup instead.
+the latest release at most once a day. It makes no request when the output is
+piped, in CI, or with --json or --yaml.
 Setting envar SQ_NO_UPDATE_CHECK to any non-empty value also turns checks off.
 "sq version --check" looks up the latest release regardless of this option.`,
 )
@@ -123,12 +124,15 @@ func execVersion(cmd *cobra.Command, _ []string) error {
 	}
 
 	check, _ := cmd.Flags().GetBool(flag.VersionCheck)
-	ui := versionUpdateInfo(cmd.Context(), ru, bi.Version, versionLookup{
+	ui, err := versionUpdateInfo(cmd.Context(), ru, bi.Version, versionLookup{
 		check:   check,
 		text:    !isFormat(getFormat(cmd, o), format.JSON, format.YAML),
 		verbose: OptVerbose.Get(o),
 		optOn:   OptUpdateCheck.Get(o),
 	})
+	if err != nil {
+		return err
+	}
 
 	return ru.Writers.Version.Version(bi, ui, hostinfo.Get())
 }
@@ -147,33 +151,42 @@ type versionLookup struct {
 
 // versionUpdateInfo looks up the latest release for "sq version", making a
 // request only when a person is likely to read the result. A version piped
-// to a script, as in "sq version | awk '{print $2}'", stays "sq vX.Y.Z".
-func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup) output.UpdateInfo {
+// to a script, as in "sq version | awk '{print $2}'", stays "sq vX.Y.Z". JSON
+// and YAML have a latest version only with --check, so that a script's result
+// doesn't depend on whether there was an earlier lookup. An error is returned
+// only if --check fails.
+func versionUpdateInfo(ctx context.Context, ru *run.Run, version string, in versionLookup,
+) (ui output.UpdateInfo, err error) {
 	if in.check {
-		return output.UpdateInfo{
-			Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeFetch, updatecheck.ExplicitTimeout),
-		}
+		ui.Latest, err = ru.UpdateChecker.Latest(ctx, updatecheck.ModeFetch, version, updatecheck.ExplicitTimeout)
+		return ui, err
 	}
 
 	if updatecheck.IsDevVersion(version) {
-		return output.UpdateInfo{Off: "development build"}
+		return output.UpdateInfo{Off: "development build"}, nil
 	}
 
 	if ok, reason := updatecheck.UserAllows(os.Getenv, in.optOn); !ok {
-		return output.UpdateInfo{Off: reason}
+		return output.UpdateInfo{Off: reason}, nil
 	}
 
-	interactive := versionIsTerminal(ru.Stdout) && !updatecheck.IsCI(os.Getenv)
-	switch {
-	case in.text && interactive:
-		return output.UpdateInfo{
-			Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOrFetch, updatecheck.VersionTimeout),
-		}
-	case in.text && !in.verbose:
-		return output.UpdateInfo{}
-	default:
-		return output.UpdateInfo{Latest: ru.UpdateChecker.Latest(ctx, updatecheck.ModeCacheOnly, 0)}
+	if !in.text {
+		return output.UpdateInfo{}, nil
 	}
+
+	mode := updatecheck.ModeCacheOrFetch
+	switch {
+	case updatecheck.IsCI(os.Getenv):
+		mode, ui.Off = updatecheck.ModeCacheOnly, "CI"
+	case !versionIsTerminal(ru.Stdout):
+		mode, ui.Off = updatecheck.ModeCacheOnly, "output is not a terminal"
+	}
+	if mode == updatecheck.ModeCacheOnly && !in.verbose {
+		return ui, nil
+	}
+
+	ui.Latest, err = ru.UpdateChecker.Latest(ctx, mode, version, updatecheck.VersionTimeout)
+	return ui, err
 }
 
 func isFormat(fm format.Format, fms ...format.Format) bool {
