@@ -5,12 +5,12 @@ import (
 	"context"
 	"testing"
 
-	"github.com/fatih/color"
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/yamlw"
+	"github.com/neilotoole/sq/libsq/core/colorz"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/testh"
@@ -24,25 +24,28 @@ func TestRecordWriter_Color(t *testing.T) {
 		name    string
 		k       kind.Kind
 		val     any
-		wantClr func(pr *output.Printing) *color.Color
+		wantClr func(pr *output.Printing) *colorz.Style
 		wantVal string
 	}{
 		// Unknown-kind columns resolve color from the Go value type.
-		{"unknown_float", kind.Unknown, float64(100.5), func(pr *output.Printing) *color.Color { return pr.Number }, "100.5"},
-		{"unknown_int", kind.Unknown, int64(42), func(pr *output.Printing) *color.Color { return pr.Number }, "42"},
+		{
+			"unknown_float", kind.Unknown, float64(100.5),
+			func(pr *output.Printing) *colorz.Style { return pr.NumberFloat }, "100.5",
+		},
+		{"unknown_int", kind.Unknown, int64(42), func(pr *output.Printing) *colorz.Style { return pr.NumberInt }, "42"},
 		{
 			"unknown_decimal",
 			kind.Unknown,
 			decimal.RequireFromString("100.5"),
-			func(pr *output.Printing) *color.Color { return pr.Number },
+			func(pr *output.Printing) *colorz.Style { return pr.NumberDecimal },
 			`"100.5"`,
 		},
-		{"unknown_bool", kind.Unknown, true, func(pr *output.Printing) *color.Color { return pr.Bool }, "true"},
-		{"unknown_string", kind.Unknown, "hello", func(pr *output.Printing) *color.Color { return pr.String }, "hello"},
+		{"unknown_bool", kind.Unknown, true, func(pr *output.Printing) *colorz.Style { return pr.Bool }, "true"},
+		{"unknown_string", kind.Unknown, "hello", func(pr *output.Printing) *colorz.Style { return pr.String }, "hello"},
 
 		// Columns with a concrete kind keep their kind-based color.
-		{"int_kind", kind.Int, int64(42), func(pr *output.Printing) *color.Color { return pr.Number }, "42"},
-		{"text_kind", kind.Text, "hello", func(pr *output.Printing) *color.Color { return pr.String }, "hello"},
+		{"int_kind", kind.Int, int64(42), func(pr *output.Printing) *colorz.Style { return pr.NumberInt }, "42"},
+		{"text_kind", kind.Text, "hello", func(pr *output.Printing) *colorz.Style { return pr.String }, "hello"},
 	}
 
 	for _, tc := range testCases {

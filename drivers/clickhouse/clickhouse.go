@@ -27,8 +27,9 @@
 //     not support traditional transactions. Inserts are atomic at the batch level.
 //
 //   - MergeTree Engine: All tables created by this driver use the MergeTree
-//     engine, which requires an ORDER BY clause. The first column is used as
-//     the ordering key by default.
+//     engine, which requires an ORDER BY clause. The ordering key is the
+//     primary key column, else the first NOT NULL column, else tuple() (no
+//     ordering key).
 //
 //   - ALTER TABLE UPDATE: ClickHouse does not support standard UPDATE statements.
 //     Instead, this driver uses ALTER TABLE ... UPDATE syntax.
@@ -218,6 +219,17 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
+func classifyFunc(name string, _ int) ast.FuncClass {
+	switch name {
+	case "any", "anylast", "first_value", "last_value", "uniq", "uniqexact", "uniqcombined", "grouparray",
+		"groupuniqarray", "groupconcat", "argmin", "argmax", "median", "quantile",
+		"quantiles", "stddevpop", "stddevsamp", "varpop", "varsamp":
+		return ast.FuncAggregate
+	default:
+		return dialect.DefaultFuncClass(name)
+	}
+}
+
 // Dialect implements driver.SQLDriver. It returns the SQL dialect configuration
 // for ClickHouse, which defines how SQL is generated for this database.
 //
@@ -228,6 +240,8 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 //   - Joins: Supports all standard join types
 func (d *driveri) Dialect() dialect.Dialect {
 	return dialect.Dialect{
+		IngestDecimal:             kind.DecimalRange{IntegerDigits: 14, FractionalDigits: 4},
+		ClassifyFunc:              classifyFunc,
 		Type:                      Type,
 		Placeholders:              placeholders,
 		Enquote:                   enquoteClickHouse,
@@ -762,7 +776,8 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 //
 // The table is created with:
 //   - MergeTree engine (required for most ClickHouse operations)
-//   - ORDER BY clause using the first column (required by MergeTree)
+//   - ORDER BY clause (required by MergeTree) using the primary key column,
+//     else the first NOT NULL column, else tuple()
 //   - Nullable wrappers for columns where NotNull is false
 //
 // See buildCreateTableStmt in render.go for the full CREATE TABLE generation.

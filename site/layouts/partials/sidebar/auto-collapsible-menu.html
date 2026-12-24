@@ -1,94 +1,56 @@
-<!-- Auto collapsible section menu -->
-<ul class="list-unstyled collapsible-sidebar">
-
-  {{ $currentPage := . -}}
-  {{ $section := $currentPage.Section -}}
-  {{ $active := in $currentPage.RelPermalink .RelPermalink }}
+{{- /*
+  The docs sidebar. Each group is a list of (name, URL) pairs, and renders as its own list with
+  a muted line above it (see .docs-nav-group in _custom.scss).
+  To reorder the links, change the pages' weights too, so that the previous and next links at the
+  bottom of each page still match.
+*/ -}}
+{{ $currentPage := . -}}
+{{ $section := $currentPage.Section -}}
+{{ $groups := slice
+  (slice
+    (slice "Overview" "/docs")
+    (slice "Install" "/docs/install")
+    (slice "Tutorial" "/docs/tutorial")
+    (slice "Concepts" "/docs/concepts")
+  )
+  (slice
+    (slice "Sources" "/docs/source")
+    (slice "Drivers" "/docs/drivers")
+    (slice "Detect" "/docs/detect")
+  )
+  (slice
+    (slice "Query Guide" "/docs/query")
+    (slice "Inspect Guide" "/docs/inspect")
+    (slice "Output" "/docs/output")
+    (slice "JSON Schema" "/docs/jsonschema")
+    (slice "Diff" "/docs/diff")
+  )
+  (slice
+    (slice "Config" "/docs/config")
+    (slice "Secrets" "/docs/secrets")
+    (slice "Agent Skills" "/docs/agent-skills")
+  )
+-}}
+{{ range $groups -}}
+<ul class="list-unstyled collapsible-sidebar docs-nav-group">
+  {{ range . -}}
+  {{ $url := index . 1 -}}
+  {{- /* Every docs page is under /docs, so that link is active only on its own page. */ -}}
+  {{ $active := cond (eq $url "/docs") (eq $currentPage.RelPermalink "/docs/") (in $currentPage.RelPermalink $url) -}}
   <li class="mb-1">
-    {{ $hackURL := "/docs/overview" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Overview</a>
+    <a class="docs-link rounded{{ if $active }} active{{ end }}" href="{{ $url }}">{{ index . 0 }}</a>
   </li>
+  {{ end -}}
+</ul>
+{{ end -}}
+<ul class="list-unstyled collapsible-sidebar docs-nav-group">
+  {{ range slice (slice "Commands" "/docs/cmd") (slice "Cookbook" "/docs/cookbook") -}}
+  {{ $url := index . 1 -}}
+  {{ $active := in $currentPage.RelPermalink $url -}}
   <li class="mb-1">
-    {{ $hackURL := "/docs/install" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Install</a>
+    <a class="docs-link rounded{{ if $active }} active{{ end }}" href="{{ $url }}">{{ index . 0 }}</a>
   </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/tutorial" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Tutorial</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/concepts" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Concepts</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/query" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Query Guide</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/source" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Sources</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/drivers" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Drivers</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/detect" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Detect</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/inspect" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Inspect Guide</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/diff" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Diff</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/output" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Output</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/config" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Config</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/secrets" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Secrets</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/cookbook" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Cookbook</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/agent-skills" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Agent Skills</a>
-  </li>
-  <li class="mb-1">
-    {{ $hackURL := "/docs/cmd" }}
-    {{ $active := in $currentPage.RelPermalink $hackURL }}
-    <a class="docs-link rounded {{ if $active }} active{{ end }}" href="{{- $hackURL -}}">Commands</a>
-  </li>
-
-  {{- /* Contributor docs live in the repo, not on sq.io: external link. */}}
-  <li class="mb-1">
-    <a class="docs-link external rounded" href="https://github.com/neilotoole/sq/blob/master/CONTRIBUTING.md">Contributing</a>
-  </li>
+  {{ end -}}
 
   {{- /*
     Sections not hardcoded above (sidebar_skip unset) render as a plain

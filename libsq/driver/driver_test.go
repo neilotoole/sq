@@ -42,6 +42,7 @@ func TestDriver_DropTable(t *testing.T) {
 
 			tblName := stringz.UniqTableName(sakila.TblActor)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -184,6 +185,7 @@ func TestDriver_CopyTable(t *testing.T) {
 			require.Equal(t, int64(sakila.TblActorCount), th.RowCount(src, sakila.TblActor),
 				"fromTable should have ActorCount rows beforehand")
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -275,6 +277,7 @@ func TestDriver_CreateTable_Minimal(t *testing.T) {
 			colNames, colKinds := fixt.ColNamePerKind(drvr.Dialect().IntBool, false, false)
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -354,6 +357,7 @@ func TestDriver_QuotedIdentifier(t *testing.T) {
 			tblDef := schema.NewTable(tblName, colNames, colKinds)
 			tblDef.PKColName = "id"
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -414,6 +418,7 @@ func TestDriver_CreateTable_PKColName(t *testing.T) {
 				[]string{"id", "name"}, []kind.Kind{kind.Int, kind.Text})
 			tblDef.PKColName = "id"
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -618,6 +623,7 @@ var coreDrivers = []drivertype.Type{
 	drivertype.DuckDB,
 	drivertype.Rqlite,
 	drivertype.Databricks,
+	drivertype.Cassandra,
 	drivertype.CSV,
 	drivertype.TSV,
 	drivertype.JSON,
@@ -637,6 +643,7 @@ var sqlDrivers = []drivertype.Type{
 	drivertype.DuckDB,
 	drivertype.Rqlite,
 	drivertype.Databricks,
+	drivertype.Cassandra,
 }
 
 // docDrivers is a slice of the doc driver types.
@@ -732,7 +739,7 @@ func TestGrip_TableMetadata(t *testing.T) { //nolint:tparallel
 			// identifiers); other engines fold to lower.
 			require.True(t, strings.EqualFold(sakila.TblActor, tblMeta.Name),
 				"table name got %q want ~%q", tblMeta.Name, sakila.TblActor)
-			require.Equal(t, int64(sakila.TblActorCount), tblMeta.RowCount)
+			require.Equal(t, wantActorRowCount(handle), tblMeta.RowCount)
 			requirePositionsFrom1(t, tblMeta)
 		})
 	}
@@ -751,10 +758,20 @@ func TestGrip_SourceMetadata(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, strings.EqualFold(sakila.TblActor, md.Tables[0].Name),
 				"first table name got %q want ~%q", md.Tables[0].Name, sakila.TblActor)
-			require.Equal(t, int64(sakila.TblActorCount), md.Tables[0].RowCount)
+			require.Equal(t, wantActorRowCount(handle), md.Tables[0].RowCount)
 			requirePositionsFrom1(t, md.Tables[0])
 		})
 	}
+}
+
+// wantActorRowCount returns the row count that the metadata of handle's actor
+// table should have. It's unknown for Cassandra, which would have to read the
+// whole table to count its rows.
+func wantActorRowCount(handle string) int64 {
+	if handle == sakila.Cass {
+		return -1
+	}
+	return sakila.TblActorCount
 }
 
 // requirePositionsFrom1 requires that tbl's column positions count from 1, as
@@ -802,13 +819,15 @@ func TestSQLDriver_ListTableNames_ArgSchemaEmpty(t *testing.T) { //nolint:tparal
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			require.False(t, contains(got, sakila.TblActor), "%v should not contain ~%q", got, sakila.TblActor)
-			require.True(t, contains(got, sakila.ViewFilmList), "%v should contain ~%q", got, sakila.ViewFilmList)
+			// Cassandra has no views like Sakila's.
+			hasViews := handle != sakila.Cass
+			require.Equal(t, hasViews, contains(got, sakila.ViewFilmList), "%v: want ~%q", got, sakila.ViewFilmList)
 
 			got, err = drvr.ListTableNames(th.Context, db, "", true, true)
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			require.True(t, contains(got, sakila.TblActor), "%v should contain ~%q", got, sakila.TblActor)
-			require.True(t, contains(got, sakila.ViewFilmList), "%v should contain ~%q", got, sakila.ViewFilmList)
+			require.Equal(t, hasViews, contains(got, sakila.ViewFilmList), "%v: want ~%q", got, sakila.ViewFilmList)
 
 			gotCopy := append([]string(nil), got...)
 			slices.Sort(gotCopy)
@@ -836,6 +855,7 @@ func TestSQLDriver_ListTableNames_ArgSchemaNotEmpty(t *testing.T) { //nolint:tpa
 		// included as a plain table); see sakiladb/oracle schema notes.
 		{handle: sakila.Ora, schema: "SAKILA", wantTables: 16, wantViews: 7},
 		{handle: sakila.DBX, schema: "sakila", wantTables: 16, wantViews: 7},
+		{handle: sakila.Cass, schema: "sakila", wantTables: 16, wantViews: 0},
 	}
 
 	for _, tc := range testCases {
@@ -936,7 +956,7 @@ func TestGrip_SourceMetadata_concurrent(t *testing.T) { //nolint:tparallel
 					for _, tbl := range md.Tables {
 						if strings.EqualFold(tbl.Name, sakila.TblActor) {
 							found = true
-							require.Equal(t, int64(sakila.TblActorCount), tbl.RowCount)
+							require.Equal(t, wantActorRowCount(handle), tbl.RowCount)
 							break
 						}
 					}
@@ -959,6 +979,7 @@ func TestSQLDriver_AlterTableAddColumn(t *testing.T) {
 
 			const wantCol, wantKind = "col_int", kind.Int
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -1016,6 +1037,7 @@ func TestSQLDriver_AlterTableRename(t *testing.T) {
 		t.Run(handle, func(t *testing.T) {
 			th, src, drvr, grip, db := testh.NewWith(t, handle)
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -1054,6 +1076,7 @@ func TestSQLDriver_AlterTableRenameColumn(t *testing.T) {
 
 			newName := "given_name"
 
+			th.SkipNoTableDDL(src)
 			if handle == sakila.DBX {
 				th.DBXWritable() // The test writes below, directly or via th.CopyTable.
 			}
@@ -1128,6 +1151,7 @@ func TestSQLDriver_CurrentSchemaCatalog(t *testing.T) {
 		// (the PDB name in multitenant deployments).
 		{sakila.Ora, "SAKILA", "SAKILA"},
 		{sakila.DBX, "sakila", dbxCatalog},
+		{sakila.Cass, "sakila", "sakila"}, // The catalog is the name of the cluster.
 	}
 
 	for _, tc := range testCases {
@@ -1209,6 +1233,9 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 		// a DESCRIBE DETAIL per table would add a statement per table to
 		// inspect.
 		{handle: sakila.DBX, wantUser: true, wantSize: false, wantProps: true, wantFKs: true, wantPKIndex: false},
+		// Cassandra finds a row by its primary key without an index, and has no
+		// foreign keys. It doesn't report the size of a table on every node.
+		{handle: sakila.Cass, wantUser: true, wantSize: false, wantProps: true, wantFKs: false, wantPKIndex: false},
 	}
 
 	for _, tc := range testCases {
@@ -1235,7 +1262,9 @@ func TestSQLDriver_SourceMetadata_FieldCoverage(t *testing.T) {
 			require.Positive(t, md.TableCount, "TableCount")
 			// SAKILA includes views on every supported driver except where the
 			// upstream image omits them; assert non-zero where applicable.
-			require.NotZero(t, md.ViewCount, "ViewCount")
+			if tc.handle != sakila.Cass {
+				require.NotZero(t, md.ViewCount, "ViewCount")
+			}
 
 			if tc.wantUser {
 				require.NotEmpty(t, md.User, "User")
@@ -1378,6 +1407,10 @@ func TestSQLDriver_SchemaExists(t *testing.T) {
 		{handle: sakila.Ora, schema: "sakila", wantOK: true},
 		{handle: sakila.Ora, schema: "", wantOK: false},
 		{handle: sakila.Ora, schema: "not_exist", wantOK: false},
+		{handle: sakila.Cass, schema: "sakila", wantOK: true},
+		{handle: sakila.Cass, schema: "system_views", wantOK: true},
+		{handle: sakila.Cass, schema: "", wantOK: false},
+		{handle: sakila.Cass, schema: "not_exist", wantOK: false},
 		{handle: sakila.DBX, schema: "sakila", wantOK: true},
 		{handle: sakila.DBX, schema: "information_schema", wantOK: true},
 		{handle: sakila.DBX, schema: "", wantOK: false},
@@ -1644,6 +1677,8 @@ func TestSQLDriver_TableMetadata_NotExist(t *testing.T) {
 		sakila.Pg:  tbl,
 		sakila.MS:  tbl,
 		sakila.CH:  tbl,
+
+		sakila.Cass: tbl,
 	}
 
 	for _, h := range sakila.SQLAll() {

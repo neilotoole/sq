@@ -2,12 +2,8 @@ package cli
 
 import (
 	"context"
-	"database/sql"
-	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -18,12 +14,10 @@ import (
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lga"
-	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/tuning"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 	"github.com/neilotoole/sq/libsq/source"
-	"github.com/neilotoole/sq/libsq/source/drivertype"
 )
 
 func newSQLCmd() *cobra.Command {
@@ -166,6 +160,7 @@ func execSQL(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	applySourceConfigOptions(ru, destSrc)
 
 	return execSQLInsert(ctx, ru, activeSrc, destSrc, destTbl, readOnlySrc)
 }
@@ -203,28 +198,14 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	args := ru.Args
 	stmt := args[0]
 
-	// A document source (CSV, JSON, XLSX, etc.) is ingested into a backing
-	// SQL cache, but it is read-only as a source: sq sql must not execute
-	// DML/DDL against that cache, since it would change later query results
-	// even though the document itself is untouched. Reject multiple
-	// statements and non-query statements before opening the grip, so no
-	// cache is created or modified. The dialect check after open below also
-	// catches any source-specific classification after the backing grip is
-	// known.
-	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
-	if !isSQLSource {
-		if len(splitSQLStatements(stmt)) > 1 {
-			return errDocumentSourceMultipleStatements(fromSrc)
-		}
-		execMode, err := dialect.DefaultExecModeFor(stmt)
-		if err != nil {
-			return err
-		}
-		if execMode != dialect.ExecModeQuery {
-			return errDocumentSourceReadOnly(fromSrc)
-		}
+	if err := checkDocumentSourceStmt(ru.Grips, fromSrc, stmt); err != nil {
+		return err
 	}
 
+	isSQLSource := ru.Grips.IsSQLSource(fromSrc)
+	if !isSQLSource {
+		srcMode = driver.ModeReadOnlyExplicit
+	}
 	grip, err := ru.Grips.Open(ctx, fromSrc, srcMode)
 	if err != nil {
 		return err
@@ -264,23 +245,7 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 
 	// This is a query, use QuerySQL
 	recw := output.NewRecordWriterAdapter(ctx, ru.Writers.Record)
-	var queryDB sqlz.DB
-	if !isSQLSource && grip.SQLDriver().Dialect().Type == drivertype.SQLite {
-		// Defense in depth for the document ingest cache: run the query on a
-		// separate SQLite connection opened with mode=ro, rather than the
-		// read-write backing grip. User SQL cannot toggle a read-only file
-		// connection the way it can PRAGMA query_only, so even a query the
-		// dialect classifier misclassifies (such as WITH-prefixed DML) cannot
-		// write the cache.
-		roDB, dbErr := openDocumentCacheReadOnly(ctx, grip)
-		if dbErr != nil {
-			return dbErr
-		}
-		defer func() { _ = roDB.Close() }()
-		queryDB = roDB
-	}
-
-	err = libsq.QuerySQL(ctx, grip, queryDB, recw, nil, stmt)
+	err = libsq.QuerySQL(ctx, grip, nil, recw, nil, stmt)
 	if err != nil {
 		return err
 	}
@@ -288,44 +253,27 @@ func execSQLPrint(ctx context.Context, ru *run.Run, fromSrc *source.Source, srcM
 	return err
 }
 
-// openDocumentCacheReadOnly opens a new SQLite connection to grip's backing
-// ingest cache DB in read-only mode. The caller must close the returned DB.
-func openDocumentCacheReadOnly(ctx context.Context, grip driver.Grip) (*sql.DB, error) {
-	db, err := grip.DB(ctx)
+// checkDocumentSourceStmt returns an error if src is a document source (CSV,
+// JSON, XLSX, etc.) and stmt isn't a query. A document source is ingested
+// into a SQL cache, but it's read-only as a source: see
+// errDocumentSourceReadOnly. The check gives a clear error before src is
+// opened, but it isn't what protects the cache. Some statements that write
+// are classified as queries, such as "WITH ... DELETE". They fail because a
+// document source is opened with driver.ModeReadOnlyExplicit, unless its data
+// is in a scratch source that can't be reopened read-only, such as an
+// in-memory one (see driver.ReadOnlyReopener).
+func checkDocumentSourceStmt(grips *driver.Grips, src *source.Source, stmt string) error {
+	if grips.IsSQLSource(src) {
+		return nil
+	}
+	execMode, err := dialect.DefaultExecModeFor(stmt)
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	var path string
-	err = db.QueryRowContext(ctx,
-		"SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&path)
-	if err != nil {
-		return nil, errz.Wrapf(err, "get ingest cache path for %s", grip.Source().Handle)
+	if execMode != dialect.ExecModeQuery {
+		return errDocumentSourceReadOnly(src)
 	}
-	if path == "" {
-		return nil, errz.Errorf("get ingest cache path for %s: empty database path", grip.Source().Handle)
-	}
-
-	roDB, err := sql.Open("sqlite3", readOnlyFileURI(path))
-	if err != nil {
-		return nil, errz.Wrapf(err, "open read-only ingest cache for %s", grip.Source().Handle)
-	}
-	roDB.SetMaxOpenConns(1)
-	return roDB, nil
-}
-
-// readOnlyFileURI returns a SQLite "file:" URI that opens the database file
-// at path read-only. The path must be absolute, as pragma_database_list
-// reports it. A Windows path such as C:\sq\cache.db gets a leading slash, as
-// in file:///C:/sq/cache.db?mode=ro. Without it, the URI is
-// file://C:/sq/cache.db, and SQLite rejects "C:" as the URI authority.
-func readOnlyFileURI(path string) string {
-	p := filepath.ToSlash(path)
-	if !strings.HasPrefix(p, "/") {
-		p = "/" + p
-	}
-	u := url.URL{Scheme: "file", Path: p, RawQuery: "mode=ro"}
-	return u.String()
+	return nil
 }
 
 // errDocumentSourceReadOnly returns the error for a non-query statement
@@ -336,174 +284,6 @@ func readOnlyFileURI(path string) string {
 func errDocumentSourceReadOnly(src *source.Source) error {
 	return errz.Errorf("sql: document source %s (%s) is read-only: only queries are supported",
 		src.Handle, src.Type)
-}
-
-// errDocumentSourceMultipleStatements returns the error for multi-statement
-// SQL input against a document source.
-func errDocumentSourceMultipleStatements(src *source.Source) error {
-	return errz.Errorf("sql: document source %s (%s) is read-only: multiple statements are not supported",
-		src.Handle, src.Type)
-}
-
-// splitSQLStatements splits text into statements at top-level semicolons,
-// ignoring semicolons inside string literals (including dollar-quoted
-// strings such as $$a;b$$), quoted identifiers, and comments. Empty or
-// comment-only segments are omitted. It is used to refuse multi-statement
-// input for document sources; the returned statements are only counted, not
-// executed.
-func splitSQLStatements(text string) []string {
-	var (
-		stmts   []string
-		start   int
-		hasCode bool
-	)
-	flush := func(end int) {
-		if hasCode {
-			stmts = append(stmts, strings.TrimSpace(text[start:end]))
-		}
-		hasCode = false
-	}
-	for i := 0; i < len(text); {
-		switch text[i] {
-		case '\'', '"', '`':
-			hasCode = true
-			i = skipSQLQuoted(text, i, text[i])
-		case '[':
-			hasCode = true
-			i = skipSQLBracket(text, i)
-		case '$':
-			hasCode = true
-			if i > 0 && isSQLIdentByte(text[i-1]) {
-				// A $ inside an identifier, such as a$b, doesn't open a
-				// dollar-quoted string.
-				i++
-				continue
-			}
-			i = skipSQLDollarQuoted(text, i)
-		case '-':
-			if i+1 < len(text) && text[i+1] == '-' {
-				i = skipSQLLineComment(text, i+2)
-				continue
-			}
-			hasCode = true
-			i++
-		case '/':
-			if i+1 < len(text) && text[i+1] == '*' {
-				i = skipSQLBlockComment(text, i+2)
-				continue
-			}
-			hasCode = true
-			i++
-		case ';':
-			flush(i)
-			i++
-			start = i
-		default:
-			if !isSQLSpace(text[i]) {
-				hasCode = true
-			}
-			i++
-		}
-	}
-	flush(len(text))
-	return stmts
-}
-
-// skipSQLQuoted returns the index just past the quoted token starting at i,
-// where quote is the opening quote byte. Doubled quote bytes are escapes.
-func skipSQLQuoted(s string, i int, quote byte) int {
-	for i++; i < len(s); {
-		if s[i] != quote {
-			i++
-			continue
-		}
-		i++
-		if i < len(s) && s[i] == quote {
-			i++
-			continue
-		}
-		return i
-	}
-	return i
-}
-
-// skipSQLBracket returns the index just past the bracketed identifier
-// starting at i.
-func skipSQLBracket(s string, i int) int {
-	for i++; i < len(s); i++ {
-		if s[i] == ']' {
-			return i + 1
-		}
-	}
-	return i
-}
-
-// skipSQLDollarQuoted returns the index just past the dollar-quoted string
-// ($$...$$ or $tag$...$tag$) starting at i. DuckDB has dollar-quoted
-// strings, and the ingest cache can be DuckDB, if it's the scratch source.
-// SQLite, the default cache, doesn't: it reads $a as a parameter, so a
-// query that this treats as one statement then fails for its missing
-// argument, before it runs. If the $ at i doesn't open a dollar-quoted
-// string, such as the $1 of a positional parameter, it returns i+1.
-func skipSQLDollarQuoted(s string, i int) int {
-	j := i + 1
-	for j < len(s) && isSQLDollarTagByte(s[j], j == i+1) {
-		j++
-	}
-	if j >= len(s) || s[j] != '$' {
-		return i + 1
-	}
-	delim := s[i : j+1]
-	end := strings.Index(s[j+1:], delim)
-	if end < 0 {
-		return len(s)
-	}
-	return j + 1 + end + len(delim)
-}
-
-// isSQLDollarTagByte reports whether b can appear in the tag of a
-// dollar-quoted string. A tag follows the rules of an unquoted identifier,
-// except that it can't contain a $. Like an identifier, it can't start with
-// a digit. A byte of a non-ASCII UTF-8 character counts as a letter.
-func isSQLDollarTagByte(b byte, first bool) bool {
-	switch {
-	case b == '_', b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= utf8.RuneSelf:
-		return true
-	case b >= '0' && b <= '9':
-		return !first
-	}
-	return false
-}
-
-// isSQLIdentByte reports whether b can appear in an unquoted identifier,
-// $ included, as in a$b.
-func isSQLIdentByte(b byte) bool {
-	return b == '$' || isSQLDollarTagByte(b, false)
-}
-
-// skipSQLLineComment returns the index of the newline ending the -- comment
-// that starts before i, or len(s) if there is none.
-func skipSQLLineComment(s string, i int) int {
-	for i < len(s) && s[i] != '\n' {
-		i++
-	}
-	return i
-}
-
-// skipSQLBlockComment returns the index just past the */ ending the /*
-// comment that starts before i, or len(s) if it is unterminated.
-func skipSQLBlockComment(s string, i int) int {
-	for i+1 < len(s) {
-		if s[i] == '*' && s[i+1] == '/' {
-			return i + 2
-		}
-		i++
-	}
-	return len(s)
-}
-
-func isSQLSpace(b byte) bool {
-	return b == ' ' || b == '\t' || b == '\n' || b == '\r'
 }
 
 // execSQLInsert executes the SQL and inserts resulting records
@@ -517,6 +297,10 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	grips := ru.Grips
 	ctx, cancelFn := context.WithCancel(ctx)
 	defer cancelFn()
+
+	if err := checkDocumentSourceStmt(grips, fromSrc, args[0]); err != nil {
+		return err
+	}
 
 	// A destination that isn't embedded SQL (SQLite, DuckDB) is opened here,
 	// before the source, and an embedded SQL one only once the query has
@@ -532,23 +316,33 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	}
 
 	// The source is read: open it read-only so inserting from a read-only
-	// source works. Two exceptions: a self-insert (fromSrc shares destSrc's
+	// source works. Three exceptions: a self-insert (fromSrc shares destSrc's
 	// handle) opens read-write so that it and the destination share one
 	// cached grip (DuckDB can't open one file read-only and read-write at
-	// once); and --readonly forces an explicit read-only open. A self-insert
+	// once); --readonly forces an explicit read-only open; and so does a
+	// document source, whose ingested data must not change. A self-insert
 	// from a SQLite file that doesn't exist creates the file here, even if
 	// the query then fails: see execSLQInsert.
 	srcMode := driver.ModeReadOnly
 	switch {
 	case fromSrc.Handle == destSrc.Handle:
 		srcMode = driver.ModeReadWrite
-	case readOnlySrc:
+	case readOnlySrc, !grips.IsSQLSource(fromSrc):
 		srcMode = driver.ModeReadOnlyExplicit
 	}
 
 	fromGrip, err := grips.Open(ctx, fromSrc, srcMode)
 	if err != nil {
 		return err
+	}
+
+	// Refuse statements such as DELETE before they run, since they could change
+	// the source but return nothing to insert. ExecModeFor alone isn't enough,
+	// because it classes some input that returns rows as a statement, such as
+	// "DECLARE ...; SELECT ..." or "DELETE ... RETURNING". Other input still
+	// runs, and QuerySQL returns an error if it returns no columns.
+	if fromGrip.SQLDriver().Dialect().NeverReturnsRows(args[0]) {
+		return errz.Errorf("sql: --%s requires a query, but the input is a statement", flag.Insert)
 	}
 
 	inserter := libsq.NewLazyDBWriter(

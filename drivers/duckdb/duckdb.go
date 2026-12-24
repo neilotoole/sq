@@ -3,6 +3,7 @@ package duckdb
 import (
 	"context"
 	"database/sql"
+	sqldriver "database/sql/driver"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -163,13 +164,42 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 	// the extension repository being reachable. See #1151. The limitations
 	// of relying on autoload instead, and the plan to remove them by
 	// statically linking the extensions sq needs, are in #1155.
-	connector, err := duckdbdriver.NewConnector(dsn, nil)
+	//
+	// The one exception is a schema override: each new connection gets it as
+	// its current schema, as Postgres and MySQL apply theirs, so that SLQ
+	// schema(), native SQL in sq sql and sq inspect follow it, not only the
+	// table names SLQ renders (#1744). SET schema is a cheap statement, not
+	// an extension load.
+	connector, err := duckdbdriver.NewConnector(dsn, schemaInitFn(ctx, src.Schema))
 	if err != nil {
 		return nil, errz.Err(err)
 	}
 	db := sql.OpenDB(connector)
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
+}
+
+// schemaInitFn returns a connection init function that makes schemaName
+// the connection's current schema, or nil when schemaName is empty.
+//
+// A schema that doesn't exist (DuckDB: `SET schema: No catalog + schema
+// named "x" found`) leaves the connection on its default schema, as before,
+// rather than failing it: sq doesn't check a config schema when it opens a
+// source, and SLQ can be rendered for such a source without reading it. A
+// query against it still fails, since its table names are qualified with the
+// override. The failure is logged at debug level.
+func schemaInitFn(ctx context.Context, schemaName string) func(sqldriver.ExecerContext) error {
+	if schemaName == "" {
+		return nil
+	}
+	log := lg.FromContext(ctx)
+	stmt := "SET schema = " + stringz.SingleQuote(schemaName)
+	return func(execer sqldriver.ExecerContext) error {
+		if _, err := execer.ExecContext(context.Background(), stmt, nil); err != nil {
+			log.Debug("DuckDB: schema override not applied to connection", lga.Schema, schemaName, lga.Err, err)
+		}
+		return nil
+	}
 }
 
 // dsnFromLocation converts an sq location string ("duckdb:///path/to.duckdb?param=val")

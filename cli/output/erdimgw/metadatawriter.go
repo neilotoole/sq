@@ -20,11 +20,16 @@ import (
 	graphviz "github.com/goccy/go-graphviz"
 
 	"github.com/neilotoole/sq/cli/output"
+	"github.com/neilotoole/sq/cli/output/erdimgw/internal/gvtemp"
 	"github.com/neilotoole/sq/cli/output/internal/erddot"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 )
+
+func init() { //nolint:gochecknoinits // It must run after go-graphviz's init func.
+	gvtemp.Restore()
+}
 
 // renderMu serializes go-graphviz rendering. go-graphviz runs Graphviz via a
 // process-global WebAssembly runtime that isn't safe for concurrent use, so

@@ -14,6 +14,7 @@ import (
 
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/sqlw"
+	"github.com/neilotoole/sq/cli/output/theme"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 )
 
@@ -71,17 +72,34 @@ func TestTextWriter_NoColor(t *testing.T) {
 	require.Equal(t, "SELECT * FROM \"actor\"\n", buf.String())
 }
 
+// TestTextWriter_Reads checks that the queries that read the input tables are
+// comments, so that the output is still valid SQL.
+func TestTextWriter_Reads(t *testing.T) {
+	t.Parallel()
+
+	buf := &bytes.Buffer{}
+	require.NoError(t, sqlw.NewTextWriter(buf, newMonochromePrinting()).Render(output.SQLPayload{
+		SQL: "SELECT 1",
+		Reads: []output.SQLRead{
+			{Source: "@cass", SQL: "SELECT a\nFROM t"},
+			{Source: "@cass", SQL: "SELECT b FROM u"},
+		},
+	}))
+	require.Equal(t, "-- @cass: SELECT a\n-- FROM t\n-- @cass: SELECT b FROM u\nSELECT 1\n", buf.String())
+}
+
 // TestTextWriter_Color_StringQuoteSlot verifies the quote-vs-content
-// slot routing for chroma's LiteralString family: content (between
-// quotes) is colored with pr.String, while the quote characters
-// themselves (single, double, or backtick) are dimmed with pr.Faint
+// slot routing for chroma's LiteralString family: the content of a string
+// literal is styled with pr.String, the content of a double-quoted
+// identifier with pr.Name (unstyled in the default theme), and the quote
+// characters themselves (single, double, or backtick) with pr.PuncQuote,
 // so the user can distinguish a string literal like 'TOM' from a
-// double-quoted identifier like "actor" by the dimness of the quote.
+// double-quoted identifier like "actor".
 func TestTextWriter_Color_StringQuoteSlot(t *testing.T) {
 	t.Parallel()
 
 	buf := &bytes.Buffer{}
-	pr := newColorPrinting()
+	pr := newColorPrinting().Scoped(theme.ScopeSQL)
 	w := sqlw.NewTextWriter(buf, pr)
 
 	const sql = `SELECT "first_name" FROM "actor" WHERE "first_name" = 'TOM'`
@@ -90,19 +108,18 @@ func TestTextWriter_Color_StringQuoteSlot(t *testing.T) {
 	got := buf.String()
 	require.Equal(t, sql+"\n", stripANSI(got), "round-trip text must match")
 
-	// Content tokens use pr.String.
-	require.Contains(t, got, pr.String.Sprint("actor"),
-		"identifier content should be wrapped in pr.String")
-	require.Contains(t, got, pr.String.Sprint("first_name"),
-		"identifier content should be wrapped in pr.String")
-	require.Contains(t, got, pr.String.Sprint("TOM"),
+	quote := func(q string) string { return pr.PuncQuote.Sprint(q) }
+
+	// Identifier content uses pr.Name; string literal content pr.String.
+	require.Contains(t, got, quote(`"`)+pr.Name.Sprint("actor")+quote(`"`),
+		"identifier content should be wrapped in pr.Name")
+	require.Contains(t, got, quote(`"`)+pr.Name.Sprint("first_name")+quote(`"`),
+		"identifier content should be wrapped in pr.Name")
+	require.Contains(t, got, quote(`'`)+pr.String.Sprint("TOM")+quote(`'`),
 		"string literal content should be wrapped in pr.String")
 
-	// Quote characters use pr.Faint.
-	require.Contains(t, got, pr.Faint.Sprint(`"`),
-		"double-quote character should be wrapped in pr.Faint")
-	require.Contains(t, got, pr.Faint.Sprint(`'`),
-		"single-quote character should be wrapped in pr.Faint")
+	// Quote characters use pr.PuncQuote, which is styled in the default theme.
+	require.True(t, pr.PuncQuote.HasEffect())
 }
 
 // TestTextWriter_Color_TrueFalseNull verifies that TRUE/FALSE/NULL

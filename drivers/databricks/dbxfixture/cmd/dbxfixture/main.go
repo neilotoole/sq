@@ -18,6 +18,10 @@
 //	                        or token that differs from the text the
 //	                        workflow masks: the prefix must be lowercase
 //	                        databricks://token: and the token unencoded.
+//	spend --max-usd N       Print "over" if the account's usage this month, at
+//	                        list price, is N dollars or more, else "under".
+//	                        It never prints the amount, since CI logs are
+//	                        public. It starts the warehouse if it's stopped.
 //	failures <test.json>    Print the name, elapsed time and error text of
 //	                        each failed test in "go test -json" output,
 //	                        redacted for a public log. Also print the tests
@@ -46,7 +50,7 @@ import (
 // to mask.
 const maskPrefix = "databricks://token:"
 
-// cmdTimeout bounds the drop and sweep commands, below the 3-minute timeout
+// cmdTimeout bounds the drop, sweep and spend commands, below the 3-minute timeout
 // of their CI steps, so a slow API yields an error the step can report, not
 // a killed step.
 const cmdTimeout = 2 * time.Minute
@@ -59,6 +63,7 @@ commands:
                           one still building is kept until it looks abandoned
   drop <name>             delete one fixture catalog
   check-env [--ci]        validate envar ` + dbxfixture.EnvVar + `
+  spend --max-usd N       print whether this month's usage is over or under N dollars
   failures <test.json>    print each failed test's name, time and redacted error
 `
 
@@ -135,6 +140,28 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			cancel()
 		}
 
+	case "spend":
+		fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		maxUSD := fs.Float64("max-usd", 0, "the month's usage limit in US dollars, more than 0")
+		if fs.Parse(rest) != nil || fs.NArg() != 0 {
+			return 2
+		}
+		if !(*maxUSD > 0) { // Also rejects NaN.
+			fmt.Fprint(stderr, usage)
+			return 2
+		}
+		var fx *dbxfixture.Fixture
+		if fx, err = newFixture(); err == nil {
+			sctx, cancel := context.WithTimeout(ctx, cmdTimeout)
+			var usd float64
+			usd, err = fx.MonthSpend(sctx)
+			cancel()
+			if err == nil {
+				fmt.Fprintln(stdout, spendStatus(usd, *maxUSD))
+			}
+		}
+
 	case "failures":
 		if len(rest) != 1 {
 			fmt.Fprint(stderr, usage)
@@ -186,6 +213,14 @@ func checkEnv(ci bool) error {
 		}
 	}
 	return nil
+}
+
+// spendStatus returns "over" if usd has reached maxUSD, else "under".
+func spendStatus(usd, maxUSD float64) string {
+	if usd >= maxUSD {
+		return "over"
+	}
+	return "under"
 }
 
 // writeFailures prints the failed tests in the "go test -json" output in

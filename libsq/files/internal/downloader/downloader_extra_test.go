@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/libsq/core/ioz"
+	"github.com/neilotoole/sq/libsq/core/ioz/checksum"
 	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
@@ -540,7 +541,9 @@ func TestGet_noStoreNotCached(t *testing.T) {
 // TestCacheFileOf verifies that CacheFileOf reports the cache file that the
 // stream returned by Get writes the download to: there is one for a
 // cacheable response, but not for a response that may not be stored, or with
-// caching disabled.
+// caching disabled. It also verifies that CacheChecksumOf reports the
+// checksum of that file once the stream has put the download in place, and
+// not before.
 func TestCacheFileOf(t *testing.T) {
 	testCases := []struct {
 		name         string
@@ -577,6 +580,8 @@ func TestCacheFileOf(t *testing.T) {
 			require.NotNil(t, gotStream)
 			streamFile, ok := downloader.CacheFileOf(gotStream)
 			require.Equal(t, tc.want, ok)
+			_, _, ok = downloader.CacheChecksumOf(gotStream)
+			require.False(t, ok, "the download isn't complete")
 
 			r := gotStream.NewReader(ctx)
 			gotStream.Seal()
@@ -586,12 +591,20 @@ func TestCacheFileOf(t *testing.T) {
 			// The download is in the cache only if the stream wrote it
 			// there, and then it's in the file that CacheFileOf named.
 			cacheFile, err := dl.CacheFile(ctx)
+			sumFile, sum, ok := downloader.CacheChecksumOf(gotStream)
+			require.Equal(t, tc.want, ok)
 			if tc.want {
 				require.NoError(t, err)
 				require.Equal(t, cacheFile, streamFile)
+				require.Equal(t, cacheFile, sumFile)
+				wantSum, err := checksum.ForFile(cacheFile)
+				require.NoError(t, err)
+				require.Equal(t, wantSum, sum)
 			} else {
 				require.Error(t, err)
 				require.Empty(t, streamFile)
+				require.Empty(t, sumFile)
+				require.Empty(t, sum)
 			}
 		})
 	}

@@ -5,7 +5,7 @@ functions = "functions"
 [build.environment]
 # Pinned releases (not "latest") for security and reproducible, reviewable upgrades.
 NODE_VERSION = "22.13.1"
-BUN_VERSION = "1.4.5"
+BUN_VERSION = "1.5.0"
 HUGO_VERSION = "0.139.2"
 # Netlify restores a per-branch node_modules cache. Installing a newer bun.lock
 # over a stale tree can leave nested dependencies missing, which crashes the
@@ -22,13 +22,13 @@ command = "bun run build"
 ignore = "exit 0"
 
 [context.deploy-preview]
-command = "bun run build -- -b $DEPLOY_PRIME_URL"
+command = 'bun run build:current -- -b "$DEPLOY_PRIME_URL"'
 
 [context.branch-deploy]
-command = "bun run build -- -b $DEPLOY_PRIME_URL"
+command = 'bun run build:current -- -b "$DEPLOY_PRIME_URL"'
 
 [context.next]
-command = "bun run build"
+command = "bun run build:current"
 
 [context.next.environment]
 HUGO_ENV = "next"
@@ -131,6 +131,22 @@ Cache-Control = "public, max-age=31536000, immutable"
 for = "/fonts/*"
 [headers.values]
 Cache-Control = "public, max-age=31536000, immutable"
+
+# Revalidate all JSON Schema resources, including mutable aliases.
+[[headers]]
+for = "/jsonschema"
+[headers.values]
+Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+for = "/jsonschema/"
+[headers.values]
+Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+for = "/jsonschema/*"
+[headers.values]
+Cache-Control = "public, max-age=0, must-revalidate"
 
 [[headers]]
 for = "/version.json"

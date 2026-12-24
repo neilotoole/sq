@@ -52,8 +52,16 @@ notes in progress.
 
 Beyond the Keep a Changelog baseline:
 
-- **Markers** at the start of an entry: ☢️ breaking change, 🐥 alpha/beta
+- **Markers** at the start of an entry: ☢️ breaking change, 🔒 security fix, 🐥 beta
   feature, 👉 important callout within entry text.
+- **Mark security fixes with 🔒. Don't add a "Security" section.** Put the entry in `Fixed` or
+  `Changed` as usual, ahead of the unmarked entries, and say who is affected. Use 🔒 only when a
+  released version of `sq` put someone's data, credentials or system at risk. It isn't for new
+  security features, or for dependency updates that fix a flaw `sq` wasn't exposed to.
+- **The top of the file is for readers.** Its legend explains ☢️, 🔒, 🐥 and 🫡. Keep instructions
+  for writing entries on this page.
+- **Some versions have no entry**, such as `v0.18.1`. That usually means there was a problem with the
+  release process, not a change to `sq`.
 - **Reference issues** near the start of an entry, with link definitions at the
   bottom of the file. Use fenced code blocks with language hints (`shell`,
   `sql`, `json`, …), indented two spaces when nested under a list item:
@@ -123,6 +131,128 @@ Between releases, the label's state says where an item stands:
 An item closed without shipping, such as one closed as not planned or as a duplicate, loses the
 label when it's closed.
 
+## Preparing the JSON Schemas
+
+Use the checkout to be released. Make sure local tags are current and the GitHub CLI
+can read releases. The schema tool checks upstream Git tags and published GitHub Releases.
+Missing history blocks preparation. These commands leave tagging and publication to you.
+
+1. Run `make jsonschema-release VERSION=vX.Y.Z` with the intended release number. Repeat
+   after any changes. The CHANGELOG can still be in progress.
+2. Review the comparison printed during preparation. It compares the candidate with
+   the previous published release. The full report is in `dist-jsonschema/comparison.md`.
+   Use `dist-jsonschema/comparison-inspect.md` for the structural changes in the
+   [`sq inspect` changelog](#updating-the-inspect-output-changelog).
+   Both reports link to permanent revision URLs. Links for a new revision work after
+   publication. Preparation replaces the reports on each run. Leave both files out of
+   Git and the release assets.
+3. Check the generated schemas, catalog and `jsonschema/revisions.json`. Review the archive
+   at `dist-jsonschema/sq-jsonschema.tar`. Prepare releases in increasing version order.
+   A release, including a patch, introduces a new revision when the generated schema or
+   catalog bytes change. If they match the previous published release, reuse its revision
+   and archive. Published revisions are immutable. Each tagged revision stays reserved
+   even if publication fails.
+4. Commit the prepared files and run `make release-verify VERSION=vX.Y.Z` on the exact
+   commit to tag. Check the release notes separately.
+   A stale candidate requires another preparation. A tagged release is read-only.
+   Local and tag verification both require a successful comparison. The
+   `release-verify` job shows the full comparison in the Actions run summary.
+
+A report with no structural changes can still accompany a new revision. Preparation
+compares the schema and catalog files byte for byte, including descriptions and examples,
+when deciding whether to reuse the previous revision.
+
+### Updating the inspect output changelog
+
+For each release that changes `sq inspect`, add an entry at the top of the
+[output changelog](../site/content/en/docs/inspect/changelog/index.md). Give it a permanent
+anchor such as `## v0.58.0 {#v0-58-0}`. If PRs have already added changes under
+`## Unreleased {#unreleased}`, change that heading and anchor to the version's instead.
+Link both schema catalogs by revision. Explain how to update scripts, grouping driver examples
+by subject. Check changes that don't affect the schema, including SQL expressions, text headings
+and individual `--dbprops` keys and value types. Keep the field references focused on current
+behavior.
+
+1. Compare the **previous published binary** with a fresh candidate on the same fixtures.
+   With the verified `v0.57.0` binary in `scratch/before/sq`, run these commands from the root.
+
+   ```sh
+   make build jsonschemer
+   site/examples/inspect/capture-changes.sh scratch/before/sq dist/sq
+   ```
+
+   The script needs Docker and jq. It starts [Sakila](SAKILA.md) containers one at a time
+   on temporary loopback ports and gives each binary a temporary home, config and cache.
+   Each run records fixtures, commands, versions, JSON, schemas and selected verbose text
+   in a new directory under `dist-jsonschema/inspect-examples/`. Pass a third argument to
+   change that location.
+   It validates each successful `sq inspect` JSON response against that binary's schema.
+   Check the saved Oracle catalog error on `v0.57.0` and compare the MySQL and MariaDB
+   query results with and without the integer override.
+   Add fixtures for new behavior. Copy short excerpts into the release section, preserving
+   omitted fields, nulls and zeros. Leave raw captures out of Git.
+2. Put the structural comparison below the migration notes. During development you can
+   preview the planned revision with the previous tag and the expected revision number.
+
+   ```sh
+   page=site/content/en/docs/inspect/changelog
+   dist/jsonschemer diff v0.57.0 --command inspect --markdown |
+     bun site/scripts/inspect-changelog.js --preview rev2 > "$page/v0.58.0.diff.md"
+   ```
+
+   Include it with `{{< readfile file="v0.58.0.diff.md" required="true" >}}`.
+   Use a new filename for each release. Keep past fragments and excerpts unchanged.
+   Set `preview_revision: rev2` in the page's front matter and use the planned permanent
+   URLs in the Markdown. On a `dev` checkout Hugo links that revision to the development
+   files until the inventory includes it. Check that the current links open the staged
+   files on the preview host and historical links open sq.io. If the checkout retains the
+   previous numbered revision, use that number for both the preview and catalog links.
+3. After [schema preparation](#preparing-the-json-schemas), check the preview against the
+   actual report. Substitute the version being released throughout.
+
+   ```sh
+   page=site/content/en/docs/inspect/changelog
+   bun site/scripts/inspect-changelog.js < dist-jsonschema/comparison-inspect.md \
+     > dist-jsonschema/inspect.diff.md
+   diff -u "$page/v0.58.0.diff.md" dist-jsonschema/inspect.diff.md
+   ```
+
+   Review any difference. Use the output from the release report for the committed fragment
+   and check that the two catalog links match the report. A reused revision can have changes
+   to values or text output even when the comparison has no tables.
+4. Keep the breaking change summary in `CHANGELOG.md` short and link directly to the release
+   section, e.g. `https://sq.io/docs/inspect/changelog/#v0-58-0`. Before tagging, run
+   `make -C site ci` and check that the link lands on the right heading in the site preview.
+   After publication, open the same link on sq.io and verify both permanent catalog links
+   and the before and after schemas in each table.
+
+### First publication and integration
+
+The first collection, `rev1`, shipped in `v0.57.0` from a branch based on `v0.56.1`.
+Preserve that tag and its ancestry. Before the next release, integrate the branch into
+`master` and verify that the site build includes both the published and development schemas.
+
+After integration, run [Site Publish (dispatch)](../site/README.md#publishing-json-schemas)
+from the `v0.57.0` tag once to populate `dev/` from `origin/master`. This keeps the
+published documentation at `v0.57.0`. Check the catalog and schemas under `rev1/`,
+`v0.57.0/`, `latest/` and `dev/`. Wait for `v0.58.1` before deploying from `master`.
+Its installer redirect requires an `install.sh` release asset that `v0.57.0` lacks.
+
+### Recovering from a failed schema release
+
+For a transient failure before publication, check which channels already published.
+Retry the original tag only while it is still the highest tag. If an unpublished
+release must be replaced, cancel its workflow and wait for every publishing job to
+stop. Keep the failed tag. To supersede an unpublished revision, prepare a higher
+patch in the same series, for example
+`make jsonschema-release VERSION=v0.58.1 SUPERSEDE=v0.58.0`. The original revision
+number stays reserved.
+
+After publication, verify the downloadable archive with
+`bash scripts/verify-schema-asset.sh vX.Y.Z`. For a transient download failure, rerun
+the `verify-schema-asset` job. Preserve published tags, assets and schema history.
+Resolve a manifest mismatch before preparing another release.
+
 ## Release procedure
 
 Releases are cut by pushing a `v*` tag. A maintainer:
@@ -154,10 +284,10 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    Review the diff for [`slq_corpus.json`](../libsq/ast/testdata/slq_corpus.json), paying particular
    attention to new errors and changes to existing parse results. Merge any corpus update before tagging.
-4. **Finalizes the CHANGELOG.** [Collect and check the PR suggestions](#unreleased-section).
+4. **[Prepares the JSON Schemas](#preparing-the-json-schemas) and finalizes the CHANGELOG.** [Collect and check the PR suggestions](#unreleased-section).
    Group related changes, highlight breaking changes and credit contributors and reporters.
    Add any upgrade instructions users need. Follow the [entry conventions](#sq-conventions).
-   Set the version heading and comparison link, then merge the `CHANGELOG.md` update into
+   Set the version heading and comparison link, then merge the prepared schemas and `CHANGELOG.md` into
    `master`.
 5. **Verifies the release commit.** After the merge, update local `master` from the repository
    root and check which commit you're about to tag.
@@ -175,6 +305,7 @@ Releases are cut by pushing a `v*` tag. A maintainer:
 
    ```shell
    scripts/release-notes.sh vX.Y.Z
+   make release-verify VERSION=vX.Y.Z
    ```
 
 6. **Tags the verified commit and pushes the tag.** Use the version as the tag message.
@@ -292,6 +423,9 @@ entry, and nothing else, unless something else is needed to build or release it 
 release: older release lines are not maintained (see
 [`SECURITY.md`](../SECURITY.md#supported-versions)).
 
+For patches that ship schemas, follow [Preparing the JSON Schemas](#preparing-the-json-schemas)
+before tagging.
+
 ### Procedure
 
 The example is v0.56.1, which was cut from v0.56.0 to fix
@@ -313,8 +447,8 @@ A security fix differs in several places, including before step 1 and after step
 2. **Add the CHANGELOG section**: `## [v0.56.1] - YYYY-MM-DD` above the previous release's
    section, with a `### Fixed` entry and the comparison link at the bottom
    (`[v0.56.1]: https://github.com/neilotoole/sq/compare/v0.56.0...v0.56.1`). For a security
-   fix, link the advisory instead of an `[#N]` issue, and credit the reporter. Commit it as
-   `CHANGELOG: v0.56.1`.
+   fix, mark the entry 🔒, link the advisory instead of an `[#N]` issue, and credit the
+   reporter. Commit it as `CHANGELOG: v0.56.1`.
 3. **Test and lint locally**: `make test-short` and `make lint`, or whatever the targets are at
    that tag. Confirm that the new test fails with the fix reverted, and that
    `git diff --stat "$PREV"..HEAD` touches only the files you expect.
@@ -399,4 +533,4 @@ already public. Differences from the [procedure](#procedure):
   dictionary, and request any that are missing. See [CPE dictionary entries](./CPE.md).
 
 A low-severity issue that doesn't warrant an advisory can be fixed in the open, in the next
-regular release, with a CHANGELOG `Fixed` entry.
+regular release, with a CHANGELOG `Fixed` entry marked 🔒.

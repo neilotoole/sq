@@ -37,17 +37,55 @@ Use the connection string form with prefix `sqlite3://` to specify
 connection [parameters](https://github.com/mattn/go-sqlite3#connection-string):
 
 ```shell
-# Read/write with a shared cache.
-$ sq add 'sqlite3://sakila.db?cache=shared&mode=rw'
+# Read/write, but don't create the file if it's missing.
+$ sq add 'sqlite3://sakila.db?mode=rw'
 
-# Read-only — any write fails at the SQLite layer.
+# Read-only: any write fails.
 $ sq add 'sqlite3://sakila.db?mode=ro'
 
 # Treat the file as immutable so SQLite skips locking. Useful for
-# inspecting a live database while another process holds it open —
+# inspecting a live database while another process holds it open,
 # for example, a Firefox cookies DB while the browser is running.
 $ sq add 'sqlite3://cookies.sqlite?immutable=1' --handle @cookies
 ```
+
+With `mode=ro`, `mode=rw` or `immutable=1`, the file must already exist. Otherwise, `sq add` creates
+a missing file.
+
+With `cache=shared`, connections in the same `sq` process share a
+[cache](https://www.sqlite.org/sharedcache.html) and lock each other's tables. A command that reads
+from a source and inserts into the same table, or into a new table in that source, can fail with
+`database table is locked`. A `mode=ro` or `immutable=1` source always uses a private cache.
+
+{{< alert icon="👉" >}}
+SQLite doesn't check an `immutable` file for changes. If another process writes to the file
+while `sq` is reading it, the results can be wrong. Changes that are still in the database's
+write-ahead log aren't visible.
+{{< /alert >}}
+
+To make a single [`sq sql`](/docs/cmd/sql) command read-only, use `--readonly` (or `--ro`) instead of
+changing the source:
+
+```shell
+$ sq sql --src @sakila --readonly 'DELETE FROM actor'
+sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
+```
+
+`--readonly` overrides `mode=rw` and `mode=rwc` in the location, and ignores `_journal_mode` and
+`_auto_vacuum`. It also refuses:
+
+- Writes to temporary tables, and to files that the SQL attaches.
+- `VACUUM INTO`, which writes a copy of the database.
+- SQL that sets the `query_only` or `journal_mode` pragma, or runs `wal_checkpoint`.
+
+With `--insert`, it applies only to the source that's queried. If that's also the destination, it has
+no effect.
+
+If the database is in [WAL mode](https://www.sqlite.org/wal.html), a `--readonly` command can leave
+`-wal` and `-shm` files next to it, because a read-only connection can't remove them. Don't delete a
+`-wal` file: it can hold committed data. If a program crashed in the middle of a write to a database
+that isn't in WAL mode, `--readonly` can't open it, because SQLite has to undo the write first. In both
+cases, opening the database once without `--readonly` cleans up.
 
 The full set of supported parameters can be found in the `mattn/sqlite3`
 [docs](https://github.com/mattn/go-sqlite3#connection-string).
@@ -61,13 +99,14 @@ $ sq add --driver sqlite3 hello.db
 @hello  sqlite3  hello.db
 ```
 
-`sq add` creates the file. So do [`--insert`](/docs/output#insert) into a source whose file
-doesn't exist, and [`sq sql`](/docs/cmd/sql), which opens its source read-write, except with
-`--readonly`, or with `--insert` into another source. A command that opens the source read-only,
-such as an SLQ query, `sq inspect`, `sq ping`, `sq sql --readonly` or `sq sql --insert` from it
-into another source, doesn't create a missing file. It fails with `database file does not exist`.
-[`--src.schema`](/docs/source#source-override) checks the schema read-only, so with that flag,
-even a command that writes fails on a missing file.
+If the file goes missing later, some commands create it again, and others fail:
+
+| Command                                           | If the database file doesn't exist                                                       |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [`sq add`](/docs/cmd/add)                         | Creates it.                                                                              |
+| [`--insert`](/docs/output#insert) into the source | Creates it.                                                                              |
+| [`sq sql`](/docs/cmd/sql)                         | Creates it, except with `--readonly`, `--src.schema`, or `--insert` into another source. |
+| An SLQ query, `sq inspect` or `sq ping`           | Fails with `database file does not exist`.                                               |
 
 ## Extensions
 
@@ -102,36 +141,42 @@ add [SpatiaLite](https://www.gaia-gis.it/fossil/libspatialite/index) support.
 
 ## UUID
 
-SQLite has no UUID type, but a column declared `UUID` or `UUID TEXT` is reported as kind `uuid`.
-When `sq` creates a table with a `uuid` column, e.g. on `--insert` into a new table, it declares
-the column `UUID TEXT COLLATE NOCASE`, so comparisons within the column ignore case.
+SQLite has no UUID type, but `sq` reports a column declared `UUID` or `UUID TEXT` as kind `uuid`.
+When `sq` creates a table with a `uuid` column, it declares the column `UUID TEXT COLLATE NOCASE`,
+so comparisons ignore case.
 
-On read, a 16-byte `BLOB` in a `UUID` column is converted to canonical lowercase text. Any other
-value, such as text of any case, another blob, or an integer, is returned as stored. A filter that
-compares a `BLOB` UUID with the text that `sq` displays for it doesn't match, because SQLite
-compares the stored `BLOB`.
+### Values that aren't UUIDs
 
-When a `UUID TEXT COLLATE NOCASE` column is compared with a plain `TEXT` column, SQLite uses the
-collation of the left operand. So `uuid_col = text_col` ignores case, but `text_col = uuid_col`
-does not. A join across two sources copies each table to a scratch SQLite database, where a
-`uuid` column is declared `COLLATE NOCASE` whatever its collation in the source. So a column
-declared `UUID COLLATE BINARY` compares case-sensitively in a join within its own database, but
-ignores case as the left operand of a join across two sources.
+SQLite doesn't enforce the declared type, so a `UUID` column can hold anything:
 
-A column declared `UUID` is read as kind `uuid` whatever it holds, because SQLite doesn't enforce
-the declared type. Copied with `--insert` to a new table in a database with a native UUID type,
-such as Postgres or DuckDB, the copy fails on a value that isn't a UUID. To copy the column as
-text, cast it in a native SQL query:
+| Stored value                                      | Returned as                 |
+| ------------------------------------------------- | --------------------------- |
+| A 16-byte `BLOB`                                  | The UUID, as lowercase text |
+| Text in any case, an integer, or any other `BLOB` | The value as stored         |
+
+If you copy the column to a new table in a database with a native UUID type, such as Postgres or
+DuckDB, the copy fails on a value that isn't a UUID. To copy the column as text, cast it in a SQL
+query:
 
 ```shell
 $ sq sql --src @legacy 'SELECT id, CAST(u AS TEXT) AS u FROM codes' --insert @dk.codes
 2 rows inserted into @dk.codes
 ```
 
-A `uuid` column that `sq` creates has TEXT affinity, so SQLite stores text values unchanged: a
-non-UUID value `007` is stored as the text `007`. A column declared plain `UUID`, as in a database
-that `sq` didn't create, has NUMERIC affinity, so SQLite converts a value that looks like a number
-before storing it: `007` is stored as the integer `7`.
+SQLite may also change such a value when it's stored. In a column that `sq` created, the text `007`
+stays `007`. In a column declared plain `UUID`, SQLite converts text that looks like a number, so
+`007` becomes the integer `7`.
+
+### Filters and joins
+
+- **UUIDs stored as a BLOB:** a filter on the text that `sq` shows doesn't match, because SQLite
+  compares the stored bytes.
+- **Upper and lower case:** SQLite uses the collation of the left operand. If `uuid_col` was created
+  by `sq` and `text_col` is plain `TEXT`, `uuid_col = text_col` ignores case, but
+  `text_col = uuid_col` doesn't.
+- **Joins across sources:** `sq` copies each table to a scratch database, where every `uuid` column
+  is `COLLATE NOCASE`. So a column that you declared `UUID COLLATE BINARY` can match values in a
+  join across sources that it doesn't match in a join within its own database.
 
 ## Inspect field provenance
 
@@ -144,15 +189,15 @@ functions, and the database file itself.
 | ------------ | ------------------------------------------------------ |
 | `name`       | DB file basename                                       |
 | `schema`     | first row of `pragma_database_list` (typically `main`) |
-| `catalog`    | hardcoded `default` — SQLite has no catalog concept    |
-| `user`       | not populated — SQLite has no user model               |
+| `catalog`    | hardcoded `default`: SQLite has no catalog concept     |
+| `user`       | not populated: SQLite has no user model                |
 | `db_product` | `"SQLite3 v" + db_version`                             |
 | `db_version` | `sqlite_version()`                                     |
 | `size`       | filesystem size of the DB file (`os.Stat`)             |
 
 ### Per-table fields
 
-| Field       | Source                                                  |
-| ----------- | ------------------------------------------------------- |
-| `row_count` | live `SELECT COUNT(*) FROM "tbl"`                       |
-| `size`      | not reported — SQLite does not expose per-table storage |
+| Field       | Source                                                 |
+| ----------- | ------------------------------------------------------ |
+| `row_count` | live `SELECT COUNT(*) FROM "tbl"`                      |
+| `size`      | not reported: SQLite does not expose per-table storage |

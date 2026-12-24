@@ -605,60 +605,207 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblName string) (*metadat
 	if fkErr != nil {
 		return nil, errz.Wrapf(fkErr, "rqlite: failed to read foreign keys for {%s}", tblName)
 	}
-	if len(outgoing) > 0 {
-		tblMeta.FK = metadata.NewFKGroup(outgoing, nil)
+	incoming, fkErr := getTableIncomingFKs(ctx, db, tblName)
+	if fkErr != nil {
+		return nil, errz.Wrapf(fkErr, "rqlite: failed to read incoming foreign keys for {%s}", tblName)
 	}
+	tblMeta.FK = metadata.NewFKGroup(outgoing, incoming)
+
+	idxs, err := getIndexes(ctx, db, tblName)
+	if err != nil {
+		return nil, errz.Wrapf(err, "rqlite: failed to read indexes for {%s}", tblName)
+	}
+	tblMeta.UniqueConstraints, tblMeta.Indexes = idxs[tblName].uniques, idxs[tblName].indexes
 
 	return tblMeta, nil
 }
 
-// getTableForeignKeys returns the outgoing foreign-key constraints
-// declared on tblName, using SQLite's pragma_foreign_key_list. Returns
-// nil if the table has no foreign keys. Composite foreign keys are
-// returned as a single ForeignKey whose Columns/RefColumns slices are
-// populated in the order returned by pragma_foreign_key_list (ORDER BY id, seq).
-func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
-	log := lg.FromContext(ctx)
-	// pragma_foreign_key_list returns columns:
-	//   id, seq, table, from, to, on_update, on_delete, match
-	// One row per (constraint, column-pair). id groups composite FKs.
-	const q = `SELECT id, seq, "table", "from", "to", on_update, on_delete
-FROM pragma_foreign_key_list(?)
-ORDER BY id, seq`
+// keyTablesCond limits a query of sqlite_master, aliased as m, to the tables
+// that can have foreign keys and indexes. It leaves out views, virtual tables
+// and SQLite's internal "sqlite_" tables. The "_" is escaped because in LIKE it
+// matches any character.
+const keyTablesCond = `m.type = 'table'
+  AND m.name NOT LIKE 'sqlite\_%' ESCAPE '\'
+  AND substr(COALESCE(m.sql, ''), 1, 20) != 'CREATE VIRTUAL TABLE'`
 
-	rows, err := db.QueryContext(ctx, q, tblName)
+// tableIndexes holds the unique constraints and indexes of a table. Either
+// slice may be nil.
+type tableIndexes struct {
+	uniques []*metadata.UniqueConstraint
+	indexes []*metadata.Index
+}
+
+// getIndexes returns the unique constraints and indexes of table tblName, or
+// of every table if tblName is empty, by table name. A table without any may
+// be absent from the map. It makes a single query, because each query is an
+// HTTP request (gh2262).
+//
+// Unique constraints are derived from the pragma_index_list rows whose origin
+// is 'u' (CREATE TABLE ... UNIQUE). An index that backs a primary key has
+// origin 'pk', and one from CREATE INDEX has origin 'c'.
+func getIndexes(ctx context.Context, db sqlz.DB, tblName string) (map[string]tableIndexes, error) {
+	log := lg.FromContext(ctx)
+
+	q := `SELECT m.name, il.name, il."unique", il.origin, ii.name
+FROM sqlite_master AS m
+JOIN pragma_index_list(m.name) AS il
+JOIN pragma_index_info(il.name) AS ii
+WHERE ` + keyTablesCond
+	var args []any
+	if tblName != "" {
+		q += "\n  AND m.name = ?"
+		args = append(args, tblName)
+	}
+	q += "\nORDER BY m.name, il.seq, ii.seqno"
+
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, errw(err)
 	}
 	defer sqlz.CloseRows(log, rows)
 
+	// There's a row for each key column. The rows of an index are adjacent.
 	var (
-		fks   []*metadata.ForeignKey
-		curID int64 = -1
-		curFK *metadata.ForeignKey
+		all     []*metadata.Index
+		origins []string
+		cur     *metadata.Index
 	)
 	for rows.Next() {
 		var (
-			id, seq                  int64
-			refTable, fromCol, toCol string
-			onUpdate, onDelete       sql.NullString
+			tbl, name, origin string
+			uniqueFlag        int64
+			col               sql.NullString
 		)
-		if err = rows.Scan(&id, &seq, &refTable, &fromCol, &toCol, &onUpdate, &onDelete); err != nil {
+		if err = rows.Scan(&tbl, &name, &uniqueFlag, &origin, &col); err != nil {
+			return nil, errw(err)
+		}
+		// Index names are unique within a schema.
+		if cur == nil || cur.Name != name {
+			cur = &metadata.Index{Name: name, Table: tbl, Unique: uniqueFlag != 0, Primary: origin == "pk"}
+			all = append(all, cur)
+			origins = append(origins, origin)
+		}
+		// A NULL name marks an expression key position; record the
+		// empty-string sentinel so Columns preserves the index's key
+		// arity and the position of the expression. See
+		// metadata.Index.Columns.
+		cur.Columns = append(cur.Columns, col.String)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, errw(err)
+	}
+
+	byTable := map[string]tableIndexes{}
+	for i, idx := range all {
+		if metadata.AllExpressionKeys(idx.Columns) {
+			log.Debug("rqlite: dropping index with only expression keys",
+				"table", idx.Table, "index", idx.Name)
+			continue
+		}
+
+		ti := byTable[idx.Table]
+		ti.indexes = append(ti.indexes, idx)
+		// The PK is reported separately on Column.PrimaryKey, so it isn't
+		// repeated as a unique constraint.
+		if origins[i] == "u" {
+			ti.uniques = append(ti.uniques, &metadata.UniqueConstraint{
+				Name:    idx.Name,
+				Table:   idx.Table,
+				Columns: idx.Columns,
+			})
+		}
+		byTable[idx.Table] = ti
+	}
+	return byTable, nil
+}
+
+// fkTargetColExpr is the target column of a pragma_foreign_key_list row aliased
+// as fkl. A foreign key declared without target columns, such as "REFERENCES
+// parent", targets the parent's primary key, and SQLite reports "to" as NULL.
+// The expression then looks up the primary key column at the same key position:
+// fkl.seq counts from 0, and pk from 1. It yields an empty string if there's no
+// such column, for example because the parent table doesn't exist.
+const fkTargetColExpr = `COALESCE(fkl."to",
+  (SELECT ti.name FROM pragma_table_info(fkl."table") AS ti WHERE ti.pk = fkl.seq + 1),
+  '')`
+
+// getTableIncomingFKs returns the foreign keys that reference tblName.
+func getTableIncomingFKs(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
+	return queryForeignKeys(ctx, db, `fkl."table" = ?`, tblName)
+}
+
+// getTableForeignKeys returns the foreign keys declared on tblName.
+func getTableForeignKeys(ctx context.Context, db sqlz.DB, tblName string) ([]*metadata.ForeignKey, error) {
+	return queryForeignKeys(ctx, db, `m.name = ?`, tblName)
+}
+
+// getAllForeignKeys returns the foreign keys declared on every table, by the
+// name of the declaring table.
+func getAllForeignKeys(ctx context.Context, db sqlz.DB) (map[string][]*metadata.ForeignKey, error) {
+	fks, err := queryForeignKeys(ctx, db, "")
+	if err != nil {
+		return nil, err
+	}
+	byTable := map[string][]*metadata.ForeignKey{}
+	for _, fk := range fks {
+		byTable[fk.Table] = append(byTable[fk.Table], fk)
+	}
+	return byTable, nil
+}
+
+// queryForeignKeys returns the foreign keys that match the SQL condition cond,
+// or every foreign key if cond is empty, ordered by declaring table. In cond, m
+// is the declaring table's sqlite_master row, and fkl is the foreign key's
+// pragma_foreign_key_list row. It makes a single query, because each query is
+// an HTTP request (gh2262).
+func queryForeignKeys(ctx context.Context, db sqlz.DB, cond string, args ...any) ([]*metadata.ForeignKey, error) {
+	// pragma_foreign_key_list returns columns:
+	//   id, seq, table, from, to, on_update, on_delete, match
+	// One row per (constraint, column-pair). id groups composite FKs, and is
+	// unique within the declaring table.
+	q := `SELECT m.name, fkl.id, fkl."table", fkl."from", ` + fkTargetColExpr + `,
+  fkl.on_update, fkl.on_delete
+FROM sqlite_master AS m
+JOIN pragma_foreign_key_list(m.name) AS fkl
+WHERE ` + keyTablesCond
+	if cond != "" {
+		q += "\n  AND " + cond
+	}
+	q += "\nORDER BY m.name, fkl.id, fkl.seq"
+
+	rows, err := db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, errw(err)
+	}
+	defer sqlz.CloseRows(lg.FromContext(ctx), rows)
+
+	var (
+		fks   []*metadata.ForeignKey
+		cur   *metadata.ForeignKey
+		curID int64
+	)
+	for rows.Next() {
+		var (
+			id                            int64
+			tbl, refTable, fromCol, toCol string
+			onUpdate, onDelete            sql.NullString
+		)
+		if err = rows.Scan(&tbl, &id, &refTable, &fromCol, &toCol, &onUpdate, &onDelete); err != nil {
 			return nil, errw(err)
 		}
 
-		if curFK == nil || id != curID {
+		if cur == nil || cur.Table != tbl || curID != id {
 			curID = id
-			curFK = &metadata.ForeignKey{
-				Table:    tblName,
+			cur = &metadata.ForeignKey{
+				Table:    tbl,
 				RefTable: refTable,
 				OnDelete: onDelete.String,
 				OnUpdate: onUpdate.String,
 			}
-			fks = append(fks, curFK)
+			fks = append(fks, cur)
 		}
-		curFK.Columns = append(curFK.Columns, fromCol)
-		curFK.RefColumns = append(curFK.RefColumns, toCol)
+		cur.Columns = append(cur.Columns, fromCol)
+		cur.RefColumns = append(cur.RefColumns, toCol)
 	}
 	if err = rows.Err(); err != nil {
 		return nil, errw(err)
@@ -666,10 +813,10 @@ ORDER BY id, seq`
 	return fks, nil
 }
 
-// getAllTableMetadata returns metadata for every table in db's schema.
-// Unlike getTableMetadata, this bulk path does not populate per-table
-// foreign keys; callers that need full FK details should re-fetch
-// individual tables via getTableMetadata.
+// getAllTableMetadata returns metadata for every table in db's schema,
+// including outgoing foreign keys, unique constraints, and indexes.
+// Cross-table linking (FK.Incoming) is handled at the Source level by
+// metadata.LinkForeignKeys.
 func getAllTableMetadata(ctx context.Context, db sqlz.DB, schemaName string) ([]*metadata.Table, error) {
 	log := lg.FromContext(ctx)
 
@@ -793,19 +940,28 @@ ORDER BY m.name, p.cid
 	}
 	tblMetas = kept
 
-	// Batch-fetch all triggers in a single round-trip (replaces N per-table
-	// getTableTriggers calls).
+	// Fetch the triggers, foreign keys and indexes of all tables in one
+	// round-trip each, rather than per table.
 	allTriggers, err := getAllTableTriggers(ctx, db)
 	if err != nil {
 		return nil, err
 	}
+	allFKs, err := getAllForeignKeys(ctx, db)
+	if err != nil {
+		return nil, errz.Wrap(err, "rqlite: failed to read foreign keys")
+	}
+	allIndexes, err := getIndexes(ctx, db, "")
+	if err != nil {
+		return nil, errz.Wrap(err, "rqlite: failed to read indexes")
+	}
 
 	// Enrich each table/view with the DDL-derived metadata SQLite exposes
 	// nowhere else (view definitions, CHECK constraints, AUTOINCREMENT,
-	// generated-column expressions) plus its triggers. The DDL was captured
-	// from m.sql during the bulk scan above, so no additional round-trip is
-	// needed here. Like the sqlite3 driver's bulk path, FK details are still
-	// left to a re-fetch via getTableMetadata.
+	// generated-column expressions), triggers, outgoing foreign keys,
+	// unique constraints, and indexes. The DDL was captured from m.sql
+	// during the bulk scan above, so no additional round-trip is needed
+	// for DDL. Cross-table linking (FK.Incoming) is handled at the Source
+	// level by metadata.LinkForeignKeys.
 	for _, tblMeta := range tblMetas {
 		ddl := tblDDLs[tblMeta.Name]
 		if tblMeta.TableType == sqlz.TableTypeView {
@@ -820,82 +976,60 @@ ORDER BY m.name, p.cid
 		}
 
 		applyTableDDLMetadata(ctx, ddl, tblMeta)
+
+		tblMeta.FK = metadata.NewFKGroup(allFKs[tblMeta.Name], nil)
+		idxs := allIndexes[tblMeta.Name]
+		tblMeta.UniqueConstraints, tblMeta.Indexes = idxs.uniques, idxs.indexes
 	}
 
 	return tblMetas, nil
 }
 
 // getTblRowCounts returns the row count of each named table in a
-// single round-trip, using the union-based query the sqlite3 driver
-// settled on after benchmarking. SQLITE_MAX_COMPOUND_SELECT caps each
-// query at 500 SELECT terms, so we batch.
+// single round-trip per batch, so that the number of requests doesn't
+// grow with each table.
 //
-// If a table named in tblNames is dropped by a concurrent writer
-// between the enumerate step in getAllTableMetadata and the COUNT
-// batch here, the UNION ALL fails with "no such table:". We fall
-// back to per-table COUNTs for that batch and record -1 for any
-// table that has since vanished. The caller (getAllTableMetadata)
-// omits such tables from the results.
+// The query has a scalar subquery for each table:
+//
+//	SELECT (SELECT COUNT(*) FROM "actor"), (SELECT COUNT(*) FROM "address")
+//
+// It doesn't join a SELECT per table with UNION ALL, as the sqlite3 driver
+// does, because preparing about 200 of those crashes the rqlite server where
+// threads have small stacks, as in its Alpine image (gh2263).
+//
+// If a table named in tblNames is dropped between the caller's enumeration
+// and the batch here, the batch fails with "no such table:". We fall back to
+// per-table COUNTs for that batch and record -1 for any table that has
+// vanished. Callers should treat -1 as "this table no longer exists" and drop
+// it from their results.
 func getTblRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) ([]int64, error) {
-	log := lg.FromContext(ctx)
-	const maxCompoundSelect = 500
+	// SQLite allows 2000 result columns by default (SQLITE_MAX_COLUMN).
+	const maxBatch = 500
 
 	tblCounts := make([]int64, len(tblNames))
-	var (
-		sb    strings.Builder
-		terms int
-		j     int
-	)
+	for start := 0; start < len(tblNames); start += maxBatch {
+		end := min(start+maxBatch, len(tblNames))
+		names, counts := tblNames[start:end], tblCounts[start:end]
 
-	for i := range tblNames {
-		if terms > 0 {
-			sb.WriteString(" UNION ALL ")
+		subqueries := make([]string, len(names))
+		dests := make([]any, len(names))
+		for i, name := range names {
+			subqueries[i] = "(SELECT COUNT(*) FROM " + stringz.DoubleQuote(name) + ")"
+			dests[i] = &counts[i]
 		}
-		sb.WriteString("SELECT COUNT(*) FROM " + stringz.DoubleQuote(tblNames[i]))
-		terms++
 
-		if terms != maxCompoundSelect && i != len(tblNames)-1 {
+		err := db.QueryRowContext(ctx, "SELECT "+strings.Join(subqueries, ", ")).Scan(dests...)
+		if err == nil {
 			continue
 		}
-
-		rows, err := db.QueryContext(ctx, sb.String())
-		if err != nil {
-			wrapped := errw(err)
-			if errz.Has[*driver.NotExistError](wrapped) {
-				// A table enumerated by sqlite_master was dropped
-				// before we could COUNT it. Fall back to per-table
-				// COUNTs across the current batch, recording -1 for
-				// any name that has since vanished.
-				batchEnd := j + terms
-				if err = countTblsIndividually(ctx, db, tblNames[j:batchEnd], tblCounts[j:batchEnd]); err != nil {
-					return nil, err
-				}
-				j = batchEnd
-				terms = 0
-				sb.Reset()
-				continue
-			}
-			return nil, wrapped
+		if err = errw(err); !errz.Has[*driver.NotExistError](err) {
+			return nil, err
 		}
-		for rows.Next() {
-			if err = rows.Scan(&tblCounts[j]); err != nil {
-				sqlz.CloseRows(log, rows)
-				return nil, errw(err)
-			}
-			j++
+		// A table was dropped before we could COUNT it.
+		if err = countTblsIndividually(ctx, db, names, counts); err != nil {
+			return nil, err
 		}
-		if err = rows.Err(); err != nil {
-			sqlz.CloseRows(log, rows)
-			return nil, errw(err)
-		}
-		if err = rows.Close(); err != nil {
-			return nil, errw(err)
-		}
-
-		terms = 0
-		sb.Reset()
 	}
-
 	return tblCounts, nil
 }
 
@@ -903,7 +1037,7 @@ func getTblRowCounts(ctx context.Context, db sqlz.DB, tblNames []string) ([]int6
 // name in names, writing the result to the matching slot in counts.
 // Tables that have vanished (NotExistError) are recorded as -1; any
 // other error aborts. This is the fallback path used by
-// getTblRowCounts when the UNION ALL batch fails because of a
+// getTblRowCounts when the batch fails because of a
 // concurrent DROP TABLE.
 func countTblsIndividually(ctx context.Context, db sqlz.DB, names []string, counts []int64) error {
 	for i, name := range names {
@@ -962,6 +1096,7 @@ func getSourceMetadata(ctx context.Context, src *source.Source, db sqlz.DB, noSc
 	if err != nil {
 		return nil, err
 	}
+	metadata.LinkForeignKeys(lg.FromContext(ctx), md)
 	md.RecomputeTableCounts()
 
 	return md, nil

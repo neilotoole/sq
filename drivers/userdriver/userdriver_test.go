@@ -1,6 +1,8 @@
 package userdriver_test
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -9,6 +11,9 @@ import (
 	"github.com/neilotoole/sq/drivers/userdriver"
 	"github.com/neilotoole/sq/libsq/core/ioz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
+	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
+	"github.com/neilotoole/sq/libsq/source/drivertype"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/testsrc"
 )
@@ -46,6 +51,38 @@ func TestDriver(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.wantRecs, len(sink.Recs))
 		})
+	}
+}
+
+// modeIngester is a driver.GripOpenIngester that records the access mode it's
+// given, and returns errModeIngester.
+type modeIngester struct{ mode driver.AccessMode }
+
+var errModeIngester = errors.New("modeIngester")
+
+func (g *modeIngester) OpenIngest(_ context.Context, _ *source.Source, mode driver.AccessMode, _ bool,
+	_ func(context.Context, driver.Grip) error,
+) (driver.Grip, error) {
+	g.mode = mode
+	return nil, errModeIngester
+}
+
+// TestDriver_Open_AccessMode verifies that Open passes its access mode on to
+// the ingester, which uses it to decide whether the ingested data can be
+// written to (gh2037).
+func TestDriver_Open_AccessMode(t *testing.T) {
+	const typ = drivertype.Type("test_ud")
+	ingester := &modeIngester{}
+	p := &userdriver.Provider{DriverDef: &userdriver.DriverDef{Name: string(typ)}, Ingester: ingester}
+	drvr, err := p.DriverFor(typ)
+	require.NoError(t, err)
+
+	for _, mode := range []driver.AccessMode{
+		driver.ModeReadWrite, driver.ModeReadOnly, driver.ModeReadOnlyExplicit,
+	} {
+		_, err = drvr.Open(context.Background(), &source.Source{Handle: "@ud", Type: typ}, mode)
+		require.ErrorIs(t, err, errModeIngester)
+		require.Equal(t, mode, ingester.mode)
 	}
 }
 

@@ -69,14 +69,15 @@ type Source struct { //nolint:govet
 	// We could probably implement a customer marshaler if struct
 	// alignment becomes an issue.
 
-	// Handle is used to refer to a source, e.g. "@sakila".
+	// Handle identifies the source in sq commands, for example "@sakila".
 	Handle string `yaml:"handle" json:"handle"`
 
-	// Type is the driver type, e.g. postgres.Type.
+	// Type identifies the configured driver, for example "postgres" or "csv".
 	Type drivertype.Type `yaml:"driver" json:"driver"`
 
-	// Location is the source location: a DB connection URI or a file
-	// path, stored as a placeholder template. At connect time,
+	// Location is a connection URI or file path and may contain secret placeholders.
+	//
+	// At connect time,
 	// ${scheme:path} refs are resolved via the secret registry and
 	// "$$" escapes are reduced to a literal "$"; see the
 	// libsq/core/secret package doc for the template-vs-literal rules.
@@ -85,8 +86,7 @@ type Source struct { //nolint:govet
 	// driver.ResolveSourceSecrets, not these raw template bytes.
 	Location string `yaml:"location" json:"location"`
 
-	// Catalog, when non-empty, specifies a catalog (database) name
-	// override to use when constructing table references.
+	// Catalog overrides the database name used in table references.
 	//
 	// For example, if the SLQ table selector is "actor", the query
 	// might be rendered as 'SELECT * FROM actor'. But if Catalog is
@@ -102,13 +102,12 @@ type Source struct { //nolint:govet
 	// See also: Source.Schema.
 	Catalog string `yaml:"catalog,omitempty" json:"catalog,omitempty"`
 
-	// Schema, when non-empty, specifies a schema name
-	// override to use when constructing table references.
+	// Schema overrides the schema name used in table references.
 	//
 	// See also: Source.Catalog.
 	Schema string `yaml:"schema,omitempty" json:"schema,omitempty"`
 
-	// Options are additional params, typically empty.
+	// Options contains settings specific to this source. Omitted when empty.
 	Options options.Options `yaml:"options,omitempty" json:"options,omitempty"`
 
 	// SecretsResolved indicates that Location holds resolved literal

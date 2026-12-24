@@ -6,10 +6,12 @@ date: 2020-10-06T08:49:15+00:00
 lastmod: 2020-10-06T08:49:15+00:00
 draft: false
 images: []
-weight: 2000
+weight: 1410
 url: /docs/cmd
 layout: cmd-index
 sidebar_skip: true
+docs_navigation: true
+docs_navigation_own: true
 ---
 
 `sq` provides commands for querying data, managing sources, and configuring

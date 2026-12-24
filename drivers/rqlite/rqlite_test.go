@@ -926,7 +926,7 @@ func TestBatchInsert(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 
-	bi, err := drvr.NewBatchInsert(th.Context, "batch ingest", conn, src, tblName,
+	bi, err := drvr.NewBatchInsert(th.Context, "batch ingest", conn, conn, src, tblName,
 		[]string{"a", "b", "c", "d"})
 	require.NoError(t, err)
 
@@ -2708,5 +2708,80 @@ func TestColumnNullable_RowidAlias(t *testing.T) {
 			require.NotNil(t, col)
 			require.Equal(t, wantNullable, col.Nullable, "SourceMetadata: %s.%s", tc.tbl, colName)
 		}
+	}
+}
+
+// TestMetadata_KeysMatchSQLite verifies that rqlite reports the same foreign
+// keys, unique constraints and indexes as SQLite for the Sakila schema, both for
+// the whole source and for each table (gh2181).
+func TestMetadata_KeysMatchSQLite(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	th := testh.New(t)
+	rqGrip := th.Open(th.Source(sakila.RQ))
+	slGrip := th.Open(th.Source(sakila.SL3))
+
+	rqMd, err := rqGrip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+	slMd, err := slGrip.SourceMetadata(th.Context, false)
+	require.NoError(t, err)
+
+	type keys struct {
+		outgoing, incoming []metadata.ForeignKey
+		uniques            []metadata.UniqueConstraint
+		indexes            []metadata.Index
+	}
+	getKeys := func(tbl *metadata.Table) keys {
+		var k keys
+		if tbl.FK != nil {
+			for _, fk := range tbl.FK.Outgoing {
+				k.outgoing = append(k.outgoing, *fk)
+			}
+			for _, fk := range tbl.FK.Incoming {
+				// Other tests copy Sakila tables, with their foreign keys, in
+				// the shared rqlite database. Ignore those copies.
+				if slMd.Table(fk.Table) != nil {
+					k.incoming = append(k.incoming, *fk)
+				}
+			}
+		}
+		for _, uc := range tbl.UniqueConstraints {
+			k.uniques = append(k.uniques, *uc)
+		}
+		for _, idx := range tbl.Indexes {
+			// The two Sakila schemas declare some primary keys differently, and
+			// an INTEGER PRIMARY KEY has no index of its own.
+			if !idx.Primary {
+				k.indexes = append(k.indexes, *idx)
+			}
+		}
+		return k
+	}
+	requireSameKeys := func(want, got *metadata.Table) {
+		t.Helper()
+		require.NotNil(t, want)
+		require.NotNil(t, got)
+		wantKeys, gotKeys := getKeys(want), getKeys(got)
+		require.ElementsMatch(t, wantKeys.outgoing, gotKeys.outgoing, want.Name)
+		require.ElementsMatch(t, wantKeys.incoming, gotKeys.incoming, want.Name)
+		require.ElementsMatch(t, wantKeys.uniques, gotKeys.uniques, want.Name)
+		require.ElementsMatch(t, wantKeys.indexes, gotKeys.indexes, want.Name)
+	}
+
+	// Guard against a comparison of empty metadata.
+	film := getKeys(slMd.Table("film"))
+	require.NotEmpty(t, film.outgoing)
+	require.NotEmpty(t, film.incoming)
+	require.NotEmpty(t, film.indexes)
+
+	for _, slTbl := range slMd.Tables {
+		requireSameKeys(slTbl, rqMd.Table(slTbl.Name))
+
+		slSingle, err := slGrip.TableMetadata(th.Context, slTbl.Name)
+		require.NoError(t, err)
+		rqSingle, err := rqGrip.TableMetadata(th.Context, slTbl.Name)
+		require.NoError(t, err)
+		requireSameKeys(slSingle, rqSingle)
 	}
 }

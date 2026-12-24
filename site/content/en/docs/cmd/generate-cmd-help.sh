@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # Generate CMD.help.txt file for each sq command,
-# using "sq CMD --help > CMD.help.txt". The generated
+# using "sq help CMD --all > CMD.help.txt". The generated
 # help text is included from the corresponding markdown
 # file.
 
-set -e
+set -eo pipefail
+export NO_COLOR=1
 
 # Always execute in this dir
 cd -- "$(dirname "$0")"
+
+# Keep local settings and custom drivers out of the published examples.
+config_dir="$(mktemp -d)"
+trap 'rm -rf "$config_dir"' EXIT
+export SQ_CONFIG="$config_dir"
 
 cmds=(
   "add"
@@ -36,15 +42,28 @@ cmds=(
   "config keyring get"
   "config keyring rm"
   "config keyring migrate"
+  "config theme"
+  "config theme browse"
+  "config theme ls"
+  "config theme set"
+  "config theme show"
   "diff"
   "driver ls"
+  "explore"
   "group"
   "help"
   "inspect"
+  "jsonschema config"
+  "jsonschema error"
+  "jsonschema theme"
   "ls"
   "mv"
   "ping"
   "rm"
+  "skill"
+  "skill install"
+  "skill ls"
+  "skill status"
   "sql"
   "src"
   "tbl copy"
@@ -65,11 +84,12 @@ for cmd in "${cmds[@]}"; do
   dest="${cmd// /-}.help.txt"
 
   # shellcheck disable=SC2086
-  sq $cmd --help | normalize_help_output > "$dest"
+  sq help $cmd --all | normalize_help_output > "$dest"
 done
 
-# Special handling for the root command.
-sq --help | normalize_help_output > sq.help.txt
+# Keep the overview short and the command reference complete.
+sq --help | normalize_help_output > sq-overview.help.txt
+sq help --all | normalize_help_output > sq.help.txt
 
 # Show output for some commands
 sq driver ls | normalize_help_output > driver-ls.output.txt

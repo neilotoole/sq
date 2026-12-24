@@ -11,6 +11,23 @@ import (
 	"github.com/neilotoole/sq/cli/testrun"
 )
 
+func TestNew_ForceColor(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "1")
+
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.NoError(t, tr.Exec("driver", "ls", "--json"))
+	require.NotEmpty(t, tr.BindSliceMap())
+
+	tr.Reset().UseColorEnv()
+	require.NoError(t, tr.Exec("driver", "ls", "--json"))
+	require.Contains(t, tr.Out.String(), "\x1b[")
+
+	tr.Reset()
+	require.Error(t, tr.Exec("help", "missing", "--json"))
+	require.JSONEq(t, `{"error":"unknown help topic \"missing\""}`, tr.ErrOut.String())
+}
+
 // TestNew_ConfigDirRemoved verifies that the config dir created by
 // testrun.New is removed when the test passes (gh #1162).
 func TestNew_ConfigDirRemoved(t *testing.T) {

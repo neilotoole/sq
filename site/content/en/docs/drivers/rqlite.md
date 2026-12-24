@@ -109,12 +109,15 @@ the source automatically:
 $ sq add 'rqlite://node.example.com:4001'
 ```
 
-The probe is skipped if you pass `--skip-verify`, if the location already includes
-a `tls` or `insecure` param, or if the location contains
-[secret placeholders](/docs/secrets/#placeholders). A source is probed only when
-it's added: if the server's transport changes later, connections fail with a
-`TLS required` or `TLS mismatch` error; the saved location is never silently
-rewritten.
+`sq` doesn't probe the endpoint if:
+
+- you pass `--skip-verify`,
+- the location already has a `tls` or `insecure` param, or
+- the location contains [secret placeholders](/docs/secrets/#placeholders).
+
+`sq` probes only when you add the source. If the server later switches between HTTP and HTTPS,
+connections fail with a `TLS required` or `TLS mismatch` error. `sq` doesn't change the saved
+location, so remove the source and add it again.
 
 ### Self-signed certificates
 
@@ -132,29 +135,22 @@ Prefer installing the CA in your trust store for production use.
 
 ## Cluster discovery
 
-By default, the driver asks the node it connects to for its cluster
-peers, then uses the peer list for leader redirects and failover. In a
-multi-node cluster whose node hostnames are resolvable from the client
-(typically via internal DNS), leave discovery enabled: it's what makes
-connecting via any node work.
+By default, the driver asks the node it connects to for the addresses of the other nodes in the
+cluster. It uses them to follow the leader and to fail over, so you can connect through any node.
+This works when your machine can resolve the nodes' hostnames, typically through internal DNS.
 
 ### Single-node localhost
 
-When you run a single rqlite node in Docker and connect to it from your
-host (the most common newcomer setup), discovery backfires. The node
-truthfully reports its own internal advertise address, which is
-typically a container-only hostname like `rqlite1` for the
-`sakiladb/rqlite` image or the container's short ID for the official
-`rqlite/rqlite` image. Your host can't resolve either of those, and
-`sq add` fails with:
+If you run a single rqlite node in Docker and connect to it from your host, discovery gets in the
+way. The node reports a hostname that exists only inside Docker, such as `rqlite1`, so `sq add`
+fails:
 
 ```text
 sq: @rq: rqlite: cluster discovery failed: advertised peer "rqlite1" is not resolvable from this host
 ```
 
-The fix is `?disableClusterDiscovery=true` on the source URL. A
-single-node setup has no peers to discover, so disabling discovery costs
-nothing and avoids the hostname trap.
+To fix this, add `?disableClusterDiscovery=true` to the location. A single node has no peers to
+discover, so you lose nothing.
 
 ## Connection string
 
@@ -183,19 +179,14 @@ See [rqlite consistency docs](https://rqlite.io/docs/api/read-consistency/).
 
 ### `disableClusterDiscovery`
 
-`true` or `false`. Turns off the driver's automatic peer discovery.
-Required for the [single-node localhost](#single-node-localhost) case;
-also useful when the rqlite node is reachable only through a proxy and
-shouldn't be probed for cluster peers. Multi-node cluster users should
-leave it off (the default) so leader redirects and failover work
-automatically.
+`true` or `false` (the default). Turns off [cluster discovery](#cluster-discovery). Set it to
+`true` for a [single node on localhost](#single-node-localhost), or for a node that you can reach
+only through a proxy. For a multi-node cluster, leave it off.
 
 ### `timeout`
 
-HTTP client timeout in seconds, applied to every request the driver
-makes to the rqlite node. Integer-valued; defaults to `10`. Increase it
-for slow links or large multi-statement batches; decrease it to
-fail-fast against a flaky node.
+Timeout in seconds for each HTTP request to the node. Defaults to `10`. Increase it for slow links
+or large writes.
 
 ### `tls`
 
@@ -209,72 +200,52 @@ HTTP. Usually set automatically at add time: see
 Valid only in combination with `tls=true`. See
 [Self-signed certificates](#self-signed-certificates).
 
-## Notes
+## Writes
 
-### Write behavior
+{{< alert icon="👉" >}}
+rqlite has no interactive transactions. If an insert fails partway, the rows that `sq` already wrote
+stay in the table.
+{{< /alert >}}
 
-rqlite has no interactive transactions; its HTTP API exposes single
-statements via `/db/execute` and atomic batches via the same endpoint
-with multiple statements. `sq` maps onto this as follows:
+The error tells you how many rows were written:
 
-- **Single-statement writes** (`CreateTable`, `INSERT`, `UPDATE`,
-  `DELETE`, `ALTER TABLE`) go through `database/sql` as usual. Each is
-  one HTTP call and is atomic at the rqlite layer.
-- **Multi-statement atomic operations** (`sq tbl copy`'s
-  CREATE+INSERT-SELECT, and the `ALTER COLUMN TYPE` table-rebuild dance)
-  are sent as a single atomic batch. If any statement fails, rqlite
-  rolls the whole batch back.
-- **`sq tbl truncate`** issues `DELETE FROM tbl` and (with reset) a
-  follow-up `UPDATE sqlite_sequence`. These two statements are
-  deliberately not atomic relative to each other. The simpler path
-  reports the deleted-row count accurately, and the AUTOINCREMENT-counter
-  reset is informational.
+```shell
+$ sq @person.data --insert @rq.person
+sq: insert @rq.person failed: insert into person: 5000 rows written;
+1 row in an unconfirmed batch: there were 1 statement errors
+UNIQUE constraint failed: person.id
+```
 
-### Quirks
+An _unconfirmed_ batch is one that failed, or that got no answer from the node, so its rows may not
+be in the table.
 
-A few rqlite-specific behaviors are smoothed over inside the driver so
-the cross-driver experience matches the rest of `sq`. Worth knowing if
-you're comparing notes against rqlite's HTTP API:
+Other commands behave as follows:
 
-- **Column types for empty tables.** With no rows to go on, a fresh
-  `CREATE TABLE` followed by an empty `SELECT` would normally yield
-  `kind.Unknown` for every column. The driver recovers the declared
-  column types from rqlite's response metadata, so `sq inspect` and
-  the SLQ engine see proper kinds even on empty tables.
-- **UUID columns.** As with [SQLite](/docs/drivers/sqlite#uuid), a column declared `UUID` or
-  `UUID TEXT` is reported as kind `uuid`, and `sq` creates one as `UUID TEXT COLLATE NOCASE`.
-  Unlike SQLite, a 16-byte `BLOB` isn't converted to UUID text: rqlite returns a `BLOB` as
-  base64 text.
-  A column declared `UUID` is read as kind `uuid` whatever it holds, so copying it to a database
-  with a native UUID type fails on a value that isn't a UUID. To copy it as text, `CAST` it, as
-  shown for [SQLite](/docs/drivers/sqlite#uuid).
-- **JSON-numeric coercion.** rqlite returns all numeric column values
-  as JSON numbers, which Go unmarshals to `float64` by default. The
-  driver coerces these at materialization time: integer-kind columns
-  return `int64`, decimal-kind columns return `decimal.Decimal` (with
-  integer values surfacing as `int64` to match the cross-driver
-  int contract), and float-kind columns stay `float64`. So
-  `SELECT actor_id FROM actor` against an `INTEGER PRIMARY KEY` column
-  comes back as `int64` in your output, not `float64`.
+| Command                                     | If it fails                                                                                                         |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| [`sq tbl copy`](/docs/cmd/tbl-copy)         | Nothing is copied. The new table and its rows are written together, or not at all.                                  |
+| [`sq tbl truncate`](/docs/cmd/tbl-truncate) | The rows are deleted first, then the `AUTOINCREMENT` counter is reset. If the reset fails, the rows are still gone. |
 
-### Limitations
+### Copy a table
 
-- **`ALTER TABLE` kind swaps don't carry indexes or triggers.** The
-  table DDL itself is preserved via SQL-text rewrite (`UNIQUE`,
-  `FOREIGN KEY`, `AUTOINCREMENT`, `CHECK`, composite `PRIMARY KEY`,
-  exact `DEFAULT` expressions, `WITHOUT ROWID`, and column comments),
-  matching the [sqlite3 driver](/docs/drivers/sqlite), but indexes and
-  triggers live as separate `sqlite_master` rows and aren't carried.
-  [`sq tbl copy`](/docs/cmd/tbl-copy) preserves the same DDL and also
-  copies indexes and triggers, renamed `<name>_<dest_table>`.
-  Self-referential foreign keys are rewritten to point at the
-  destination table: copying `actor` to `actor_bak` produces a
-  `REFERENCES "actor_bak"(id)` clause.
-- **Schemas and catalogs are not supported.** SQLite has no schema or
-  catalog concept, so `sq inspect` reports them as the conventional
-  values `main` and `default` respectively. `CreateSchema`,
-  `DropSchema`, and catalog operations return explicit "not supported"
-  errors.
+`sq tbl copy` also copies the table's constraints, indexes and triggers. SQLite needs index and
+trigger names to be unique, so `sq` adds the new table's name to each one. For example, if you copy
+`film_actor` to `film_actor_bak`, the index `idx_fk_film_actor_film` becomes
+`idx_fk_film_actor_film_film_actor_bak`.
+
+If a table has a foreign key to itself, the copy's foreign key points to the copy.
+
+## UUID columns
+
+UUID columns work [as they do in SQLite](/docs/drivers/sqlite#uuid), with one exception: `sq` shows
+a UUID stored as a 16-byte `BLOB` as base64 text.
+
+## Limitations
+
+### Schemas and catalogs
+
+SQLite has no schemas or catalogs that you can create, so neither does rqlite. `sq inspect` always
+shows the schema as `main` and the catalog as `default`.
 
 ## Inspect
 

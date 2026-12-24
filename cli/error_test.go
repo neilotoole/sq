@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -72,6 +73,36 @@ func TestPrintError_ParseError_EndToEnd(t *testing.T) {
 			"JSON col is 1-based, matching the text output's 'col 10'")
 		require.Contains(t, got.ParseError.Issues[0].Msg, "unexpected 'this_is_invalid'")
 	})
+}
+
+func TestPrintError_ArgumentValidation(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "")
+	for _, tc := range []struct {
+		name   string
+		config string
+		args   []string
+		json   bool
+	}{
+		{"flag", "text", []string{"src", "bad", "--error.format", "json"}, true},
+		{"config", "json", []string{"src", "bad"}, true},
+		{"override", "json", []string{"--error.format=text", "src", "bad"}, false},
+		{"stdout only", "text", []string{"src", "bad", "--json"}, false},
+		{"positional", "text", []string{"src", "--", "--error.format=json"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := testrun.New(t.Context(), t, nil).Hush()
+			tr.Run.Config.Options[cli.OptErrorFormat.Key()] = tc.config
+			require.ErrorContains(t, tr.Exec(tc.args...), "invalid handle")
+			require.Empty(t, tr.Out.String())
+			if tc.json {
+				var detail e2eErrorDetail
+				require.NoError(t, json.Unmarshal(tr.ErrOut.Bytes(), &detail))
+				require.Contains(t, detail.Error, "invalid handle")
+			} else {
+				require.Contains(t, tr.ErrOut.String(), "sq: invalid handle")
+			}
+		})
+	}
 }
 
 // TestPrintError_ParseError_Bootstrap covers PrintError's bootstrap fallback
@@ -230,6 +261,51 @@ func (w failWriter) Write([]byte) (int, error) {
 	return 0, w.err
 }
 
+func TestDiscoveryErrors(t *testing.T) {
+	t.Run("diff", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, &stdout, &stderr, []string{"diff", "@a", "@b", "--jsonschema"})
+		require.ErrorContains(t, err, "unknown flag")
+		require.Equal(t, 2, errz.ExitCode(err))
+		require.Empty(t, stdout.String())
+	})
+
+	t.Run("invalid_error_format", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := cli.Execute(t.Context(), nil, &stdout, &stderr, []string{"help", "--json", "--error.format=invalid"})
+		require.Error(t, err)
+		require.Empty(t, stdout.String())
+		require.NotEmpty(t, stderr.String())
+	})
+
+	for _, args := range [][]string{
+		{"help", "--format", "text"},
+		{"inspect", "--jsonschema", "--help"},
+		{"jsonschema"},
+		{"help", "--json"},
+		{"inspect", "--jsonschema"},
+	} {
+		t.Run(strings.Join(args, "_"), func(t *testing.T) {
+			var stderr bytes.Buffer
+			err := cli.Execute(t.Context(), nil, failWriter{err: syscall.ENOSPC}, &stderr, args)
+			require.ErrorIs(t, err, syscall.ENOSPC)
+			require.NotEmpty(t, stderr.String())
+
+			stderr.Reset()
+			pipe := &fs.PathError{Op: "write", Path: os.Stdout.Name(), Err: syscall.EPIPE}
+			err = cli.Execute(t.Context(), nil, failWriter{err: pipe}, &stderr, args)
+			require.True(t, cli.IsStdoutBrokenPipe(err))
+			require.Empty(t, stderr.String())
+		})
+	}
+}
+
+func TestArgumentErrorStack(t *testing.T) {
+	tr := testrun.New(t.Context(), t, nil).Hush()
+	require.Error(t, tr.Exec("src", "bad", "-EM"))
+	require.Contains(t, tr.ErrOut.String(), ".go:")
+}
+
 // TestExecute_droppedOutputWriteError verifies that a failed write to stdout
 // fails the command, even when the output writer ignores the error, as the
 // text writer does.
@@ -271,6 +347,8 @@ func TestHumanizeError_CanceledPartialWrite(t *testing.T) {
 	}
 	wrap := func(err error) error { return errz.Wrap(err, "insert @dbx.actor failed") }
 	srcErr := errz.New("query failed: division by zero")
+	humanSrcErr := errz.WithHuman(errz.New("tried all peers unsuccessfully: dial tcp: refused"),
+		"@rq: no node answered (see docs)")
 
 	testCases := []struct {
 		name string
@@ -301,8 +379,28 @@ func TestHumanizeError_CanceledPartialWrite(t *testing.T) {
 				"insert into actor: 0 rows written: context canceled",
 		},
 		{
+			// A human-readable source error used to replace the whole
+			// message, row counts included (#1858).
+			name: "human_source_error_keeps_counts",
+			err:  wrap(errz.Combine(humanSrcErr, partial(3, 0, false))),
+			want: "insert into actor: 3 rows written: @rq: no node answered (see docs)",
+		},
+		{
+			name: "human_source_error_keeps_unconfirmed_batch",
+			err:  wrap(errz.Combine(humanSrcErr, partial(0, 2, false))),
+			want: "insert into actor: 0 rows written; 2 rows in an unconfirmed batch: " +
+				"@rq: no node answered (see docs)",
+		},
+		{
 			name: "nothing_written",
 			err:  wrap(partial(0, 0, false)),
+			want: "canceled",
+		},
+		{
+			// A plain cancel still prints as "canceled", whatever else
+			// the chain holds.
+			name: "human_source_error_plain_cancel",
+			err:  wrap(errz.Combine(humanSrcErr, errz.Err(context.Canceled))),
 			want: "canceled",
 		},
 		{
