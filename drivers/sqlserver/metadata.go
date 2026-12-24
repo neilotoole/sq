@@ -263,7 +263,7 @@ GROUP BY database_id) AS total_size_bytes`
 				if isObjectVanishedErr(gErr) {
 					// This can happen if the table or view is dropped while
 					// we're collecting metadata: sp_spaceused raises 15009,
-					// and the view row-count fallback's SELECT COUNT(*)
+					// and the view row-count fallback's SELECT COUNT_BIG(*)
 					// raises 208 if the view itself is gone. (A view with
 					// binding errors, 4413, is handled inside
 					// getTableMetadata and stays visible; the predicate
@@ -420,7 +420,7 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		}
 	} else {
 		// sp_spaceused doesn't report a row count for a view.
-		err = db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+qualified).Scan(&tblMeta.RowCount)
+		err = db.QueryRowContext(ctx, `SELECT COUNT_BIG(*) FROM `+qualified).Scan(&tblMeta.RowCount)
 		switch {
 		case err == nil:
 			progress.Incr(ctx, 1)
@@ -453,9 +453,12 @@ func getTableMetadata(ctx context.Context, db sqlz.DB, tblCatalog,
 		return nil, err
 	}
 
-	pkCols, err := getPrimaryKeyColumns(ctx, db, qualified)
-	if err != nil {
-		return nil, err
+	var pkCols []string // A view has none.
+	if tblMeta.TableType != sqlz.TableTypeView {
+		pkCols, err = getPrimaryKeyColumns(ctx, db, qualified)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	cols := make([]*metadata.Column, len(dbCols))
@@ -736,7 +739,9 @@ WHERE parent_s.name = @p1
 // getMSSQLIncomingFKs returns the foreign-key constraints declared on
 // other tables in tblSchema whose referenced side is tblName. Same
 // query shape as getMSSQLForeignKeys, filtered on the *referenced*
-// table's schema/name rather than the parent's.
+// table rather than the parent. Matching the referenced table by object ID
+// makes deadlocks with DDL on other tables less likely than matching it by
+// name (gh1018). Matching by object ID didn't help getMSSQLForeignKeys.
 func getMSSQLIncomingFKs(ctx context.Context, db sqlz.DB, tblSchema, tblName string,
 ) ([]*metadata.ForeignKey, error) {
 	log := lg.FromContext(ctx)
@@ -764,15 +769,14 @@ JOIN sys.schemas             AS parent_s ON parent_s.schema_id       = parent_t.
 JOIN sys.columns             AS parent_c ON parent_c.object_id       = fkc.parent_object_id
                                         AND parent_c.column_id       = fkc.parent_column_id
 JOIN sys.objects             AS ref_t    ON ref_t.object_id          = fkc.referenced_object_id
-JOIN sys.schemas             AS ref_s    ON ref_s.schema_id          = ref_t.schema_id
 JOIN sys.columns             AS ref_c    ON ref_c.object_id          = fkc.referenced_object_id
                                         AND ref_c.column_id          = fkc.referenced_column_id
 WHERE parent_s.name = @p1
-  AND ref_s.name    = @p1
-  AND ref_t.name    = @p2
+  AND fk.referenced_object_id = OBJECT_ID(@p2)
 ORDER BY parent_t.name, fk.name, fkc.constraint_column_id`
 
-	rows, err := db.QueryContext(ctx, query, tblSchema, tblName)
+	qualified := tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote)
+	rows, err := db.QueryContext(ctx, query, tblSchema, qualified)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -1021,8 +1025,8 @@ JOIN sys.schemas s ON s.schema_id = t.schema_id
 WHERE s.name = @p1`
 	args := []any{tblSchema}
 	if tblName != "" {
-		// Matching t.name instead can deadlock with DDL on other tables, as
-		// described at getPrimaryKeyColumns.
+		// This can still wait for uncommitted DDL on another table, but is much
+		// less likely to deadlock with it than matching t.name (gh1018).
 		query += ` AND cc.parent_object_id = OBJECT_ID(@p2)`
 		args = append(args, tablefq.T{Schema: tblSchema, Table: tblName}.Render(bracketQuote))
 	}

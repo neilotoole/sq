@@ -286,10 +286,10 @@ func TestForeignKey_SameCatalog_SQLServer(t *testing.T) {
 }
 
 // TestInspect_KeysAndUniqueConstraints_SQLServer checks the primary key
-// columns, unique constraints and indexes of a table whose schema, table and
-// column names need quoting. A unique index that isn't a constraint must not
-// be reported as one. Another schema has a table of the same name, with other
-// constraints.
+// columns, foreign keys, unique constraints and indexes of a table whose
+// schema, table and column names need quoting. A unique index that isn't a
+// constraint must not be reported as one. Another schema has a table of the
+// same name, with other constraints.
 func TestInspect_KeysAndUniqueConstraints_SQLServer(t *testing.T) {
 	tu.SkipShort(t, true)
 
@@ -315,10 +315,12 @@ func TestInspect_KeysAndUniqueConstraints_SQLServer(t *testing.T) {
   CONSTRAINT [pk odd] PRIMARY KEY NONCLUSTERED ([b col], z),
   CONSTRAINT [uq one] UNIQUE CLUSTERED (d, c),
   CONSTRAINT uq_two UNIQUE (e DESC, z),
-  CONSTRAINT ck_c CHECK (c > 0))`)
+  CONSTRAINT ck_c CHECK (c > 0),
+  CONSTRAINT fk_self FOREIGN KEY (c, d) REFERENCES `+tbl+` ([b col], z))`)
 	th.ExecSQL(src, "CREATE UNIQUE INDEX ux_plain ON "+tbl+" (c) INCLUDE (e)")
 	th.ExecSQL(src, "CREATE TABLE "+otherTbl+
-		" (c INT CONSTRAINT pk_other PRIMARY KEY, z INT CONSTRAINT uq_other UNIQUE, CONSTRAINT ck_other CHECK (z > 0))")
+		" (c INT CONSTRAINT pk_other PRIMARY KEY, z INT CONSTRAINT uq_other UNIQUE, CONSTRAINT ck_other CHECK (z > 0),"+
+		" CONSTRAINT fk_other FOREIGN KEY (z) REFERENCES "+otherTbl+" (c))")
 
 	override := src.Clone()
 	override.Handle += "_gh1018"
@@ -355,6 +357,14 @@ func TestInspect_KeysAndUniqueConstraints_SQLServer(t *testing.T) {
 
 			require.Len(t, got.CheckConstraints, 1)
 			require.Equal(t, "ck_c", got.CheckConstraints[0].Name)
+
+			require.NotNil(t, got.FK)
+			for _, fks := range [][]*metadata.ForeignKey{got.FK.Outgoing, got.FK.Incoming} {
+				require.Len(t, fks, 1)
+				require.Equal(t, "fk_self", fks[0].Name)
+				require.Equal(t, []string{"c", "d"}, fks[0].Columns)
+				require.Equal(t, []string{"b col", "z"}, fks[0].RefColumns)
+			}
 		})
 	}
 }
@@ -366,7 +376,7 @@ func TestInspect_KeysAndUniqueConstraints_SQLServer(t *testing.T) {
 func TestConstraintQueries_ConcurrentDDL(t *testing.T) {
 	tu.SkipShort(t, true)
 
-	th, src, _, _, db := testh.NewWith(t, sakila.MS)
+	th, _, _, _, db := testh.NewWith(t, sakila.MS)
 	parent, child := stringz.UniqTableName("gh1018_p"), stringz.UniqTableName("gh1018_c")
 	create := []string{
 		"CREATE TABLE " + parent + " (a INT PRIMARY KEY, b INT UNIQUE)",
@@ -382,14 +392,16 @@ func TestConstraintQueries_ConcurrentDDL(t *testing.T) {
 		{name: "drop", setup: create, stmts: drop},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, stmt := range tc.setup {
-				th.ExecSQL(src, stmt)
-			}
 			t.Cleanup(func() {
 				for _, stmt := range drop {
-					th.ExecSQL(src, stmt)
+					_, err := db.ExecContext(th.Context, stmt)
+					assert.NoError(t, err)
 				}
 			})
+			for _, stmt := range tc.setup {
+				_, err := db.ExecContext(th.Context, stmt)
+				require.NoError(t, err)
+			}
 
 			tx, err := db.BeginTx(th.Context, nil)
 			require.NoError(t, err)
