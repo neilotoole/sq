@@ -137,7 +137,7 @@ theme is a YAML file, `<name>.yml` (or `.yaml`), in the `themes` directory of yo
 `solarized` and makes table headers yellow:
 
 ```yaml
-# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json
+# $schema: https://sq.io/jsonschema/latest/theme.schema.json
 title: Personal
 description: Yellow headers.
 extends: solarized
@@ -168,10 +168,17 @@ Keep `sq config theme browse` open to preview your theme while you edit it:
 ### Suggestions in your editor
 
 The first line of the [example](#customizing-a-theme) tells your editor which elements, colors and
-attributes it can suggest. It works in editors that use the YAML language server, such as VS Code
-with the YAML extension.
+attributes it can suggest. The theme browser adds this line to new themes.
 
-The theme browser adds this line to new themes. For an existing theme, add it yourself.
+The YAML language server recognizes `# $schema:` comments from [version 1.22.0][yaml-ls]
+onward. With an older version, use the longer form below. If your theme already uses it,
+you can keep it.
+
+```yaml
+# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json
+```
+
+[yaml-ls]: https://github.com/redhat-developer/yaml-language-server/blob/main/CHANGELOG.md#1220
 
 The URL always points to the latest release. To work offline, or to match the version you have
 installed, [save a local copy of the JSON Schema for themes](/docs/cmd/jsonschema-theme).

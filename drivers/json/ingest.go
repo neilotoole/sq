@@ -96,7 +96,19 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 	var db sqlz.DB = conn
 	var tx *sql.Tx
 	if dl.TxSupport == dialect.TxFull {
-		tx, err = conn.BeginTx(ctx, nil)
+		// The tx is begun with a non-cancelable ctx, so the deferred rollback
+		// below is the only thing that ends it. With a cancelable ctx,
+		// database/sql's own Tx.awaitDone goroutine also rolls back the tx
+		// when ctx is canceled, racing our rollback. When it wins, our
+		// tx.Rollback returns ErrTxDone at once, and we return while that
+		// goroutine still holds (and then closes) the connection. The caller
+		// may then close the cache DB and delete its file, which on Windows
+		// fails while the file is still open (gh1689, see also gh1463).
+		//
+		// Cancellation is still honored: the conn is acquired with ctx, the
+		// loop below checks ctx, the inserts execute with ctx, and ctx is
+		// checked again before committing.
+		tx, err = conn.BeginTx(context.WithoutCancel(ctx), nil)
 		if err != nil {
 			return errz.Err(err)
 		}
@@ -144,6 +156,13 @@ func ingestObjects(ctx context.Context, job *ingestJob, format string, scanner f
 		}
 	}
 	if tx != nil {
+		// The tx ctx can't be canceled (see above), so tx.Commit won't refuse
+		// on ctx's behalf. Check ctx here so that a cancel that arrived while
+		// the final rows were written still rolls back, via the deferred
+		// rollback.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return errz.Err(ctxErr)
+		}
 		err = tx.Commit()
 		tx = nil
 		return errz.Err(err)

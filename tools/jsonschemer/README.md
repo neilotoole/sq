@@ -65,6 +65,12 @@ value schema, it also compares nested fields. A driver can change how it spells 
 value without changing its type. Review those changes separately. A difference exits
 successfully. A malformed collection or unknown command fails.
 
+Conditional edits use `[if]`, `[then]` and `[else]` to identify the predicate and
+branches. For example, `$[else][then].options` is an options rule in the second
+case of a chain. The comparison follows local references in each branch and
+preserves the order of nested conditions. It summarizes an entire added or
+removed conditional in one row.
+
 The tool combines independent constraints alongside a local `$ref` with the referenced
 definition. It takes the union of both `required` lists. Other conflicting constraints
 on the same keyword or separate scopes for `properties` and `additionalProperties`
@@ -73,9 +79,9 @@ stop the comparison.
 The tool also stops when it cannot tell which rules repeat during recursion. For
 example, a `minProperties` bound on the root group can differ from a bound on every
 subgroup. This ambiguity can arise when a recursive `$ref` has sibling constraints
-or when recursion targets one branch of `allOf`, `anyOf` or `oneOf` at the same
-output path. Other unsupported constructs include `dependencies`, `$recursiveRef`,
-conditionals, `patternProperties` and tuple validation.
+or when recursion targets a conditional or a branch of `allOf`, `anyOf` or `oneOf`
+at the same output path. Other unsupported constructs include `dependencies`,
+`$recursiveRef`, `patternProperties` and tuple validation.
 
 ## Preparing a release
 
