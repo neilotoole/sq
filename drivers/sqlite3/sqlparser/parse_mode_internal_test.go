@@ -229,11 +229,8 @@ func parseSLL(input string, rule ruleFunc) bool {
 // parse.
 //
 // Some valid statements fail the SLL stage and take the LL retry: SLL can't
-// resolve some of the grammar's expr alternatives, e.g. a function call such
-// as DATETIME('NOW') in a trigger body, or BETWEEN ... AND. Those still
-// produce the right tree, via the retry. The corpus includes a statement
-// that SLL parses without error, but only in part, and with the wrong tree:
-// see stress_index_3, and the note on parseRule.
+// resolve some of the grammar's expr alternatives, e.g. BETWEEN ... AND. Those
+// still produce the right tree, via the retry.
 func TestParseRule_TwoStageMatchesLL(t *testing.T) {
 	stmts := append(fixtureDDL(t), stressDDL()...)
 
@@ -280,6 +277,24 @@ func TestParseRule_SakilaTablesSLL(t *testing.T) {
 	require.NotZero(t, count)
 }
 
+// TestParseRule_TriggersSLL checks that the SLL stage alone parses every
+// CREATE TRIGGER statement in the corpus. A trigger that takes the LL retry is
+// several times slower to parse. The Sakila triggers call DATETIME('NOW'),
+// which failed the SLL stage when the grammar let one expr directly follow
+// another: see partition_by in SQLiteParser.g4.
+func TestParseRule_TriggersSLL(t *testing.T) {
+	rule := ruleForKind(t, "trigger")
+	var count int
+	for _, s := range append(fixtureDDL(t), stressDDL()...) {
+		if s.kind != "trigger" {
+			continue
+		}
+		count++
+		require.True(t, parseSLL(s.stmt, rule), "SLL stage failed on %s:\n%s", s.name, s.stmt)
+	}
+	require.NotZero(t, count)
+}
+
 // TestParseRule_TwoStageErrors checks that, for invalid input, the two-stage
 // parse returns the same error as a plain LL parse.
 func TestParseRule_TwoStageErrors(t *testing.T) {
@@ -313,9 +328,7 @@ func TestParseRule_TwoStageErrors(t *testing.T) {
 }
 
 // BenchmarkParseRule compares a plain LL parse with the two-stage parse, over
-// the table and trigger CREATE statements of the Sakila fixture. The trigger
-// statements fail the SLL stage, so they show the cost of the LL retry, which
-// is why parseCreateTriggerStmt parses only in LL mode.
+// the table and trigger CREATE statements of the Sakila fixture.
 func BenchmarkParseRule(b *testing.B) {
 	stmts := map[string][]string{}
 	for _, s := range fixtureDDL(b) {

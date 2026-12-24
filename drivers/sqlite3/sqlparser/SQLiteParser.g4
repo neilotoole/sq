@@ -609,12 +609,16 @@ default_value:
     COMMA signed_number
 ;
 
+// The expressions in partition_by and order_by_expr must be separated by commas.
+// With "expr+", an expr could directly follow another expr. SLL prediction considers
+// every place that expr is used, so a function call such as DATETIME('NOW') could also
+// be two exprs, and failed the SLL stage even in statements that don't use these rules.
 partition_by:
-    PARTITION_ BY_ expr+
+    PARTITION_ BY_ expr (COMMA expr)*
 ;
 
 order_by_expr:
-    ORDER_ BY_ expr+
+    ORDER_ BY_ expr (COMMA expr)*
 ;
 
 order_by_expr_asc_desc:
