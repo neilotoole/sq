@@ -375,8 +375,8 @@ not tables.
 ## Foreign-key relationships
 
 `sq inspect` reports foreign-key constraints for any SQL source that supports them (SQLite,
-Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks). They're in each table's `fk` object. The
-same foreign key appears twice, once from each side:
+rqlite, Postgres, MySQL, SQL Server, Oracle, DuckDB, Databricks). They're in each table's `fk`
+object. The same foreign key appears twice, once from each side:
 
 - `tables[].fk.outgoing`: constraints declared on this table. They tell you what its rows depend on.
 - `tables[].fk.incoming`: constraints on other tables that reference this one. They tell you what
@@ -390,9 +390,6 @@ user's schema, so FKs from tables in other schemas are not surfaced.
 DuckDB's `duckdb_constraints()` view does not expose the referenced
 table's schema, so a DuckDB FK that crosses schemas is reported as
 same-schema.
-
-rqlite is more limited. It reports only a table's own foreign keys, in `fk.outgoing`, and only when
-you inspect that table by name. See [rqlite limitations](/docs/drivers/rqlite#limitations).
 
 The `on_delete` and `on_update` referential actions are surfaced
 where the driver reports them (Oracle exposes `on_delete` only;

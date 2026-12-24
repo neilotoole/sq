@@ -242,36 +242,6 @@ a UUID stored as a 16-byte `BLOB` as base64 text.
 
 ## Limitations
 
-### Foreign keys and indexes
-
-[`sq inspect`](/docs/inspect) doesn't report every table detail for rqlite yet. It reports more when
-you inspect a table by name, as in `sq inspect @rq.film_actor`:
-
-| Detail                         | Inspect the source | Inspect one table |
-| ------------------------------ | ------------------ | ----------------- |
-| The table's own foreign keys   | No                 | Yes               |
-| Foreign keys from other tables | No                 | No                |
-| Indexes and unique constraints | No                 | No                |
-
-As a result, an [entity-relationship diagram](/docs/inspect#mermaid-erd) of an rqlite source shows
-the tables without their relationships. Follow
-[#2181](https://github.com/neilotoole/sq/issues/2181) for progress.
-
-Until then, you can get the same details with SQL:
-
-```shell
-# List the indexes on a table
-$ sq sql --src @rq "
-  SELECT name, sql FROM sqlite_master
-  WHERE type = 'index' AND tbl_name = 'film_actor'"
-
-# List every foreign key in the database
-$ sq sql --src @rq "
-  SELECT m.name AS tbl, f.\"from\" AS col, f.\"table\" AS ref_tbl, f.\"to\" AS ref_col
-  FROM sqlite_master AS m, pragma_foreign_key_list(m.name) AS f
-  WHERE m.type = 'table'"
-```
-
 ### Schemas and catalogs
 
 SQLite has no schemas or catalogs that you can create, so neither does rqlite. `sq inspect` always
