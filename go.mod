@@ -63,7 +63,7 @@ require (
 	github.com/mitchellh/go-wordwrap v1.0.1
 	github.com/muesli/mango-cobra v1.3.0
 	github.com/muesli/roff v0.1.0
-	github.com/ncruces/go-strftime v1.2.1
+	github.com/ncruces/go-strftime v1.2.2
 	github.com/neilotoole/jsoncolor v0.11.0
 	github.com/neilotoole/oncecache v0.1.0
 	github.com/neilotoole/shelleditor v0.7.0
