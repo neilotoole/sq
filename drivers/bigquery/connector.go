@@ -1,0 +1,384 @@
+package bigquery
+
+import (
+	"context"
+	"database/sql"
+	sqldriver "database/sql/driver"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"cloud.google.com/go/bigquery"
+	bq "google.golang.org/api/bigquery/v2"
+	"google.golang.org/api/iterator"
+	"google.golang.org/api/option"
+
+	"github.com/neilotoole/sq/cli/buildinfo"
+	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/lg"
+	"github.com/neilotoole/sq/libsq/core/lg/lga"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+)
+
+// envCredentials is the envar in which Google's application-default lookup
+// first looks for the path of a credentials file.
+const envCredentials = "GOOGLE_APPLICATION_CREDENTIALS" //nolint:gosec // The name of an envar.
+
+// config is what the connector needs to know about a source.
+type config struct {
+	locInfo
+
+	// Handle is the source's handle, for error messages.
+	Handle string
+
+	// MaxBytesBilled limits the bytes that a query or exec can bill. If zero, no
+	// limit is sent, and the project's own default applies.
+	MaxBytesBilled int64
+}
+
+// waits are the limits on waiting for BigQuery after a failure or a cancel.
+type waits struct {
+	// findQuery limits the time to find and cancel a query's job.
+	findQuery time.Duration
+
+	// finalState limits the time to find out what became of a job.
+	finalState time.Duration
+
+	// pause is the time between tries.
+	pause time.Duration
+}
+
+// defaultWaits are the waits that sq uses. Tests use shorter ones.
+var defaultWaits = waits{findQuery: 5 * time.Second, finalState: 10 * time.Second, pause: 250 * time.Millisecond}
+
+// sleep waits for w.pause. It returns false if ctx is done first.
+func (w waits) sleep(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(w.pause):
+		return true
+	}
+}
+
+// connector implements driver.Connector over Google's client. The API is
+// stateless HTTP, so all connections share one client, which lives until
+// Close.
+type connector struct {
+	// client is set by the first successful open, and doesn't change.
+	client *bigquery.Client
+
+	// rest gives access to the parts of the API that client hides: rows as
+	// BigQuery sent them, and the labels of any job. It's set with client.
+	rest *bq.Service
+
+	opts  []option.ClientOption
+	cfg   config
+	waits waits
+
+	// mu guards the setting of client and rest.
+	mu sync.Mutex
+}
+
+var _ sqldriver.Connector = (*connector)(nil)
+
+// newConnector returns a connector for cfg. It makes no request. The opts are
+// for tests.
+func newConnector(cfg config, opts ...option.ClientOption) *connector {
+	return &connector{cfg: cfg, opts: opts, waits: defaultWaits}
+}
+
+// Connect implements driver.Connector.
+func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
+	if _, err := c.open(ctx); err != nil {
+		return nil, err
+	}
+	return &conn{connector: c}, nil
+}
+
+// Driver implements driver.Connector.
+func (c *connector) Driver() sqldriver.Driver { return connectorOnlyDriver{} }
+
+// Close implements io.Closer. sql.DB calls it.
+func (c *connector) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client == nil {
+		return nil
+	}
+	return errw(c.client.Close())
+}
+
+// connectorOnlyDriver is the driver.Driver of a connector. It can't open a
+// connection from a DSN.
+type connectorOnlyDriver struct{}
+
+// Open implements driver.Driver.
+func (connectorOnlyDriver) Open(string) (sqldriver.Conn, error) {
+	return nil, errz.New("bigquery: opening a connection by DSN isn't supported")
+}
+
+// open returns the client. The first call creates it and reads the dataset,
+// which checks the login, and gives the location that the client needs. A
+// dataset that doesn't exist isn't an error, because sq opens a source before
+// it checks that the schema exists. The error of a failed open names the
+// source and where the login came from.
+func (c *connector) open(ctx context.Context) (*bigquery.Client, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.client != nil {
+		return c.client, nil
+	}
+
+	client, rest, err := c.newClients(ctx)
+	if err == nil {
+		client.Location, err = c.checkDataset(ctx, client)
+	}
+	if err != nil {
+		return nil, errz.Wrapf(errw(err), "open %s with %s", c.cfg.Handle, c.loginSource())
+	}
+	c.client, c.rest = client, rest
+	return client, nil
+}
+
+// newClients returns Google's client, and a REST client with the same options.
+func (c *connector) newClients(ctx context.Context) (*bigquery.Client, *bq.Service, error) {
+	opts := append([]option.ClientOption{
+		option.WithScopes(bigquery.Scope),
+		option.WithUserAgent(buildinfo.Get().UserAgent()),
+	}, c.opts...)
+	if c.cfg.CredentialsFile != "" {
+		typ, err := credentialsType(c.cfg.CredentialsFile)
+		if err != nil {
+			return nil, nil, err
+		}
+		opts = append(opts, option.WithAuthCredentialsFile(typ, c.cfg.CredentialsFile))
+	}
+
+	// The clients outlive ctx.
+	ctx = context.WithoutCancel(ctx)
+	client, err := bigquery.NewClient(ctx, c.cfg.BillingProject, opts...)
+	if err != nil {
+		if c.cfg.CredentialsFile == "" && strings.Contains(err.Error(), "could not find default credentials") {
+			// Google's text goes on to link to its docs.
+			return nil, nil, errz.New("bigquery: no login found")
+		}
+		return nil, nil, errz.Err(err)
+	}
+	rest, err := bq.NewService(ctx, opts...)
+	if err != nil {
+		return nil, nil, errz.Err(err)
+	}
+	return client, rest, nil
+}
+
+// externalAccountAuthorizedUser is a type that the client accepts, but that
+// package option has no constant for.
+const externalAccountAuthorizedUser option.CredentialsType = "external_account_authorized_user"
+
+// credentialsType returns the type of login in the credentials file at path.
+// The error doesn't include the path, or any of the file's content except its
+// type.
+func credentialsType(path string) (option.CredentialsType, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			err = pathErr.Err
+		}
+		return "", errz.Err(err)
+	}
+
+	var file struct {
+		Type option.CredentialsType `json:"type"`
+	}
+	if json.Unmarshal(b, &file) != nil {
+		// The JSON error can quote the content.
+		return "", errz.New("bigquery: not valid JSON")
+	}
+	if !slices.Contains([]option.CredentialsType{
+		option.ServiceAccount, option.AuthorizedUser, option.ExternalAccount,
+		externalAccountAuthorizedUser, option.ImpersonatedServiceAccount,
+	}, file.Type) {
+		return "", errz.Errorf("bigquery: unsupported credentials type {%s}", file.Type)
+	}
+	return file.Type, nil
+}
+
+// loginSource says where the login comes from, for error messages.
+func (c *connector) loginSource() string {
+	if c.cfg.CredentialsFile != "" {
+		return "credentials file {" + c.cfg.CredentialsFile + "}"
+	}
+	if path := os.Getenv(envCredentials); path != "" {
+		return "credentials file {" + path + "} from " + envCredentials
+	}
+	return "Google's application-default credentials"
+}
+
+// checkDataset reads the metadata of the source's dataset, which is free, and
+// returns the dataset's location. The location is empty if the dataset
+// doesn't exist. If the source has no dataset, checkDataset lists one of the
+// project's datasets instead, to check the login.
+func (c *connector) checkDataset(ctx context.Context, client *bigquery.Client) (location string, err error) {
+	if c.cfg.Dataset == "" {
+		it := client.Datasets(ctx)
+		it.ProjectID = c.cfg.Project
+		it.PageInfo().MaxSize = 1
+		_, err = it.Next()
+		if errors.Is(err, iterator.Done) {
+			err = nil
+		}
+	} else {
+		var md *bigquery.DatasetMetadata
+		if md, err = client.DatasetInProject(c.cfg.Project, c.cfg.Dataset).Metadata(ctx); err == nil {
+			location = md.Location
+		}
+	}
+
+	if err != nil && httpCode(err) != http.StatusNotFound {
+		return "", errw(err)
+	}
+	return location, nil
+}
+
+// dataset returns the source's dataset. The connector must be open, as it is
+// once there's a connection.
+func (c *connector) dataset() *bigquery.Dataset {
+	return c.client.DatasetInProject(c.cfg.Project, c.cfg.Dataset)
+}
+
+// cancelQuery cancels the job of the query that has label, and that was sent
+// at sentAt. The client doesn't return the job of a query that it was still
+// waiting for, so the job is looked for among the user's recent jobs. The
+// query's ctx is done by now, and gives only the logger. On failure, a warning
+// is logged.
+func (c *connector) cancelQuery(ctx context.Context, label string, sentAt time.Time) {
+	c.tryCancel(ctx, []any{queryLabel, label}, func(ctx context.Context) error {
+		job, err := c.findQueryJob(ctx, label, sentAt)
+		if err != nil {
+			return err
+		}
+		return c.cancelJob(ctx, job)
+	})
+}
+
+// cancelKnownQuery is cancelQuery for a query whose job is known.
+func (c *connector) cancelKnownQuery(ctx context.Context, job *bigquery.Job) {
+	ref := &bq.JobReference{ProjectId: job.ProjectID(), JobId: job.ID(), Location: job.Location()}
+	c.tryCancel(ctx, []any{logJobID, ref.JobId}, func(ctx context.Context) error {
+		return c.cancelJob(ctx, ref)
+	})
+}
+
+// logJobID is the log attribute for a job's ID.
+const logJobID = "job_id"
+
+// tryCancel calls fn until it succeeds, for at most c.waits.findQuery. If it
+// doesn't succeed, a warning is logged, with attrs, which identify the query.
+func (c *connector) tryCancel(ctx context.Context, attrs []any, fn func(ctx context.Context) error) {
+	log := lg.FromContext(ctx).With(attrs...)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.waits.findQuery)
+	defer cancel()
+
+	var err error
+	for {
+		tryErr := fn(ctx)
+		if tryErr == nil {
+			log.Debug("Canceled BigQuery query")
+			return
+		}
+		if err == nil || ctx.Err() == nil {
+			// Don't let the time limit hide the reason.
+			err = tryErr
+		}
+		if isPermanent(err) || !c.waits.sleep(ctx) {
+			log.Warn("Failed to cancel BigQuery query, which may still be running", lga.Err, errw(err))
+			return
+		}
+	}
+}
+
+// clockSkew allows for a local clock that's ahead of BigQuery's. Jobs are
+// listed newest first, so a longer list costs little.
+const clockSkew = 5 * time.Minute
+
+// findQueryJob returns the job of the query that has label, and that was sent
+// at sentAt. It returns an error if there's none, which may mean only that the
+// job isn't listed yet. The job can be in any state. Google's client isn't
+// used, because it can't parse a job that has a NULL query parameter.
+func (c *connector) findQueryJob(ctx context.Context, label string, sentAt time.Time) (*bq.JobReference, error) {
+	var found *bq.JobReference
+	err := c.rest.Jobs.List(c.cfg.BillingProject).
+		Projection("full").
+		MinCreationTime(uint64(sentAt.Add(-clockSkew).UnixMilli())).
+		Fields("nextPageToken", "jobs(jobReference,configuration/labels)").
+		Pages(ctx, func(page *bq.JobList) error {
+			for _, job := range page.Jobs {
+				if job.JobReference != nil && job.Configuration != nil && job.Configuration.Labels[queryLabel] == label {
+					found = job.JobReference
+					return errz.ErrStop
+				}
+			}
+			return nil
+		})
+	switch {
+	case found != nil:
+		return found, nil
+	case err != nil:
+		return nil, errz.Err(err)
+	default:
+		return nil, errz.New("bigquery: the query's job isn't listed")
+	}
+}
+
+// cancelJob asks BigQuery to cancel job. It doesn't wait for the job to end.
+func (c *connector) cancelJob(ctx context.Context, job *bq.JobReference) error {
+	call := c.rest.Jobs.Cancel(job.ProjectId, job.JobId).Context(ctx)
+	if job.Location != "" {
+		call.Location(job.Location)
+	}
+	_, err := call.Do()
+	return errz.Err(err)
+}
+
+// withConnector calls fn with the connector behind db, which must be a *sql.DB
+// or *sql.Conn. It's for driver methods that need Google's client, since they
+// get only a sqlz.DB. No connection is held while fn runs.
+func withConnector(ctx context.Context, db sqlz.DB, fn func(*connector) error) error {
+	var c *connector
+	getConnector := func(sqlConn *sql.Conn) error {
+		return sqlConn.Raw(func(driverConn any) error {
+			bqConn, ok := driverConn.(*conn)
+			if !ok {
+				return errz.Errorf("bigquery: unexpected connection type %T", driverConn)
+			}
+			c = bqConn.connector
+			return nil
+		})
+	}
+
+	var err error
+	switch db := db.(type) {
+	case *sql.Conn:
+		err = getConnector(db)
+	case *sql.DB:
+		var sqlConn *sql.Conn
+		if sqlConn, err = db.Conn(ctx); err == nil {
+			err = getConnector(sqlConn)
+			lg.WarnIfCloseError(lg.FromContext(ctx), "Close connection", sqlConn)
+		}
+	default:
+		err = errz.Errorf("bigquery: unexpected DB type %T", db)
+	}
+	if err != nil {
+		return errw(err)
+	}
+	return fn(c)
+}

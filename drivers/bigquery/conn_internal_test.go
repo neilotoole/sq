@@ -1,0 +1,651 @@
+package bigquery
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	bq "google.golang.org/api/bigquery/v2"
+
+	"github.com/neilotoole/sq/libsq/core/sqlz"
+	"github.com/neilotoole/sq/libsq/driver"
+)
+
+// queryLabelOf returns the sq_query_id label of the latest jobs.query request.
+func queryLabelOf(t *testing.T, f *fakeBQ) string {
+	t.Helper()
+	reqs := f.requests(routeQuery)
+	require.NotEmpty(t, reqs)
+	var req bq.QueryRequest
+	reqs[len(reqs)-1].decode(t, &req)
+	require.NotEmpty(t, req.Labels[queryLabel])
+	return req.Labels[queryLabel]
+}
+
+// listed returns an entry of a jobs.list response, for a job with label.
+func listed(id, state, label string) *bq.JobListJobs {
+	return &bq.JobListJobs{
+		JobReference: jobRef(id),
+		State:        state,
+		Status:       &bq.JobStatus{State: state},
+		Configuration: &bq.JobConfiguration{
+			Labels: map[string]string{queryLabel: label},
+			Query: &bq.JobConfigurationQuery{
+				// Google's client fails to parse a job with a NULL parameter.
+				QueryParameters: []*bq.QueryParameter{{
+					ParameterType:  &bq.QueryParameterType{Type: "INT64"},
+					ParameterValue: &bq.QueryParameterValue{},
+				}},
+			},
+		},
+	}
+}
+
+// scanAll returns the text of every value in rows, and closes rows.
+func scanAll(t *testing.T, rows *sql.Rows) [][]string {
+	t.Helper()
+	cols, err := rows.Columns()
+	require.NoError(t, err)
+	var got [][]string
+	for rows.Next() {
+		vals, ptrs := make([]sql.NullString, len(cols)), make([]any, len(cols))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		require.NoError(t, rows.Scan(ptrs...))
+		rec := make([]string, len(cols))
+		for i, v := range vals {
+			rec[i] = v.String
+			if !v.Valid {
+				rec[i] = "NULL"
+			}
+		}
+		got = append(got, rec)
+	}
+	require.NoError(t, rows.Err())
+	require.NoError(t, rows.Close())
+	return got
+}
+
+func TestQuery_SchemaBeforeRows(t *testing.T) {
+	num := col("n", "NUMERIC")
+	num.Precision, num.Scale = 5, 2
+	id := col("id", "INTEGER")
+	id.Mode = "REQUIRED"
+	schema := schemaOf(id, num, repeated(col("a", "STRING")))
+
+	for _, tc := range []struct {
+		name string
+		rows []*bq.TableRow
+		want [][]string
+	}{
+		{"one_row", []*bq.TableRow{rawRowOf("1", "1.25", rawArray("x"))}, [][]string{{"1", "1.25", `["x"]`}}},
+		{"no_rows", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "", tc.rows...) })
+			// The client asks again for the schema of an empty result.
+			f.handle(routeResults, func(*fakeReq) fakeResp { return resultPage("job1", schema, "", tc.rows...) })
+			db, _ := openFake(t, f, testConfig())
+
+			rows, err := db.QueryContext(t.Context(), "SELECT 1")
+			require.NoError(t, err)
+			defer func() { require.NoError(t, rows.Close()) }()
+
+			cols, err := rows.Columns()
+			require.NoError(t, err)
+			require.Equal(t, []string{"id", "n", "a"}, cols)
+
+			types, err := rows.ColumnTypes()
+			require.NoError(t, err)
+			var names []string
+			var scanTypes []reflect.Type
+			for _, ct := range types {
+				names = append(names, ct.DatabaseTypeName())
+				scanTypes = append(scanTypes, ct.ScanType())
+			}
+			require.Equal(t, []string{"INT64", "NUMERIC(5,2)", "ARRAY<STRING>"}, names)
+			require.Equal(t, []reflect.Type{sqlz.RTypeNullInt64, sqlz.RTypeNullDecimal, sqlz.RTypeNullString}, scanTypes)
+
+			nullable, ok := types[0].Nullable()
+			require.True(t, ok)
+			require.False(t, nullable)
+			nullable, ok = types[1].Nullable()
+			require.True(t, ok)
+			require.True(t, nullable)
+
+			precision, scale, ok := types[1].DecimalSize()
+			require.True(t, ok)
+			require.Equal(t, []int64{5, 2}, []int64{precision, scale})
+			_, _, ok = types[0].DecimalSize()
+			require.False(t, ok)
+
+			require.Equal(t, tc.want, scanAll(t, rows))
+		})
+	}
+}
+
+func TestQuery_Request(t *testing.T) {
+	run := func(t *testing.T, cfg config, n int) []bq.QueryRequest {
+		t.Helper()
+		f := newFakeBQ(t)
+		f.handle(routeDatasets, func(*fakeReq) fakeResp { return respOK(&bq.DatasetList{}) })
+		f.handle(routeQuery, func(*fakeReq) fakeResp {
+			return queryResult("job1", schemaOf(col("a", "INTEGER")), "", rawRowOf("1"))
+		})
+		db, _ := openFake(t, f, cfg)
+		got := make([]bq.QueryRequest, n)
+		for i := range n {
+			rows, err := db.QueryContext(t.Context(), "SELECT 1")
+			require.NoError(t, err)
+			require.Equal(t, [][]string{{"1"}}, scanAll(t, rows))
+			r := f.requests(routeQuery)[i]
+			require.Contains(t, r.Path, "projects/bill/")
+			require.Regexp(t, `^sq/`, r.Header.Get("User-Agent"))
+			r.decode(t, &got[i])
+		}
+		require.Empty(t, f.canceled())
+		require.Empty(t, f.requests(routeInsert), "a small query must use the fast path")
+		return got
+	}
+
+	reqs := run(t, testConfig(), 2)
+	require.Equal(t, "SELECT 1", reqs[0].Query)
+	require.Equal(t, int64(1<<30), reqs[0].MaximumBytesBilled)
+	require.Equal(t, "proj", reqs[0].DefaultDataset.ProjectId)
+	require.Equal(t, "ds", reqs[0].DefaultDataset.DatasetId)
+	require.NotNil(t, reqs[0].UseLegacySql)
+	require.False(t, *reqs[0].UseLegacySql)
+	require.NotEmpty(t, reqs[0].Labels["sq_query_id"])
+	require.NotEqual(t, reqs[0].Labels["sq_query_id"], reqs[1].Labels["sq_query_id"])
+
+	cfg := testConfig()
+	cfg.MaxBytesBilled = 0
+	cfg.Dataset = ""
+	req := run(t, cfg, 1)[0]
+	require.Zero(t, req.MaximumBytesBilled)
+	require.Nil(t, req.DefaultDataset)
+}
+
+func TestQuery_CancelBeforeRows(t *testing.T) {
+	// With incomplete, the job outlives the first request, and the client polls.
+	for _, incomplete := range []bool{false, true} {
+		t.Run(map[bool]string{false: "query", true: "poll"}[incomplete], func(t *testing.T) {
+			f := newFakeBQ(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.handle(routeQuery, func(r *fakeReq) fakeResp {
+				if incomplete {
+					return respOK(&bq.QueryResponse{JobReference: jobRef("mine")})
+				}
+				cancel()
+				<-r.Ctx.Done()
+				return fakeResp{drop: true}
+			})
+			f.handle(routeResults, func(r *fakeReq) fakeResp {
+				cancel()
+				<-r.Ctx.Done()
+				return fakeResp{drop: true}
+			})
+			f.handle(routeList, func(*fakeReq) fakeResp {
+				return respOK(&bq.JobList{Jobs: []*bq.JobListJobs{
+					listed("other", "RUNNING", "another-label"),
+					{JobReference: jobRef("no_config")},
+					listed("mine", "RUNNING", queryLabelOf(t, f)),
+				}})
+			})
+			db, _ := openFake(t, f, testConfig())
+
+			_, err := db.QueryContext(ctx, "SELECT 1")
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, []string{"mine"}, f.canceled())
+			require.Equal(t, "US", f.requests(routeCancel)[0].Query.Get("location"))
+		})
+	}
+}
+
+func TestQuery_CancelWhileReading(t *testing.T) {
+	schema := schemaOf(col("a", "INTEGER"))
+	// open returns the rows of a query whose second page cancels ctx.
+	open := func(t *testing.T) (f *fakeBQ, rows *sql.Rows, cancel context.CancelFunc) {
+		t.Helper()
+		f = newFakeBQ(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		t.Cleanup(cancel)
+		f.handle(routeQuery, func(*fakeReq) fakeResp {
+			return queryResult("mine", schema, "page2", rawRowOf("1"), rawRowOf("2"))
+		})
+		f.handle(routeResults, func(r *fakeReq) fakeResp {
+			cancel()
+			<-r.Ctx.Done()
+			return fakeResp{drop: true}
+		})
+		db, _ := openFake(t, f, testConfig())
+		rows, err := db.QueryContext(ctx, "SELECT 1")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = rows.Close() })
+		require.True(t, rows.Next())
+		require.Empty(t, f.canceled())
+		return f, rows, cancel
+	}
+
+	t.Run("during_request", func(t *testing.T) {
+		f, rows, _ := open(t)
+		require.True(t, rows.Next())
+		require.False(t, rows.Next())
+		require.ErrorIs(t, rows.Err(), context.Canceled)
+		_ = rows.Close()
+		require.Equal(t, []string{"mine"}, f.canceled())
+	})
+
+	t.Run("between_rows", func(t *testing.T) {
+		f, rows, cancel := open(t)
+		cancel()
+		require.Eventually(t, func() bool { return !rows.Next() }, time.Second, time.Millisecond)
+		require.ErrorIs(t, rows.Err(), context.Canceled)
+		_ = rows.Close()
+		require.Equal(t, []string{"mine"}, f.canceled())
+	})
+
+	t.Run("then_close", func(t *testing.T) {
+		f, rows, cancel := open(t)
+		cancel()
+		_ = rows.Close()
+		require.Equal(t, []string{"mine"}, f.canceled())
+	})
+}
+
+func TestQuery_NoCancelAfterRead(t *testing.T) {
+	f := newFakeBQ(t)
+	f.handle(routeQuery, func(*fakeReq) fakeResp {
+		return queryResult("job1", schemaOf(col("a", "INTEGER")), "", rawRowOf("1"))
+	})
+	db, _ := openFake(t, f, testConfig())
+	ctx, cancel := context.WithCancel(t.Context())
+	rows, err := db.QueryContext(ctx, "SELECT 1")
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"1"}}, scanAll(t, rows))
+	cancel()
+	require.Empty(t, f.canceled())
+}
+
+func TestQuery_CancelListing(t *testing.T) {
+	f := newFakeBQ(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.handle(routeQuery, func(r *fakeReq) fakeResp {
+		cancel()
+		<-r.Ctx.Done()
+		return fakeResp{drop: true}
+	})
+	f.handle(routeList, func(r *fakeReq) fakeResp {
+		switch {
+		case r.N == 1:
+			return respErr(http.StatusServiceUnavailable, "backendError", "try again")
+		case r.N < 3:
+			return respOK(&bq.JobList{Jobs: []*bq.JobListJobs{listed("other", "RUNNING", "x")}})
+		case r.Query.Get("pageToken") == "":
+			return respOK(&bq.JobList{NextPageToken: "page2"})
+		default:
+			return respOK(&bq.JobList{Jobs: []*bq.JobListJobs{listed("mine", "PENDING", queryLabelOf(t, f))}})
+		}
+	})
+	db, _ := openFake(t, f, testConfig())
+
+	start := time.Now()
+	_, err := db.QueryContext(ctx, "SELECT 1")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []string{"mine"}, f.canceled())
+
+	for _, r := range f.requests(routeList) {
+		require.Empty(t, r.Query["stateFilter"])
+		require.Empty(t, r.Query["allUsers"])
+		require.Contains(t, r.Path, "projects/bill/")
+		var since int64
+		_, err = fmt.Sscan(r.Query.Get("minCreationTime"), &since)
+		require.NoError(t, err)
+		require.WithinRange(t, time.UnixMilli(since), start.Add(-10*time.Minute), start)
+	}
+}
+
+func TestQuery_CancelFails(t *testing.T) {
+	require.Equal(t, 5*time.Second, defaultWaits.findQuery)
+
+	for _, tc := range []struct {
+		name      string
+		list      fakeHandler
+		wantRetry bool
+	}{
+		{"forbidden", func(*fakeReq) fakeResp { return respErr(http.StatusForbidden, "accessDenied", "no") }, false},
+		{"never_listed", func(*fakeReq) fakeResp {
+			return respOK(&bq.JobList{Jobs: []*bq.JobListJobs{listed("other", "RUNNING", "x")}})
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			ctx, log := logContext(t)
+			ctx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			f.handle(routeQuery, func(r *fakeReq) fakeResp {
+				cancel()
+				<-r.Ctx.Done()
+				return fakeResp{drop: true}
+			})
+			f.handle(routeList, tc.list)
+			db, _ := openFake(t, f, testConfig())
+
+			start := time.Now()
+			_, err := db.QueryContext(ctx, "SELECT 1")
+			require.ErrorIs(t, err, context.Canceled)
+			require.Less(t, time.Since(start), testWaits.findQuery+time.Second)
+			require.Empty(t, f.canceled())
+			require.Contains(t, log.String(), "level=WARN")
+			require.Contains(t, log.String(), queryLabelOf(t, f))
+			require.Equal(t, tc.wantRetry, len(f.requests(routeList)) > 1)
+		})
+	}
+}
+
+func TestQuery_Error(t *testing.T) {
+	f := newFakeBQ(t)
+	f.handle(routeQuery, func(*fakeReq) fakeResp {
+		return respErr(http.StatusNotFound, "notFound", "Not found: Table proj:ds.nope")
+	})
+	db, _ := openFake(t, f, testConfig())
+	_, err := db.QueryContext(t.Context(), "SELECT 1")
+	var notExist *driver.NotExistError
+	require.ErrorAs(t, err, &notExist)
+	require.Empty(t, f.canceled())
+}
+
+// everyType returns a schema with a column of each type, and a raw row, in
+// which iv is each INTERVAL, with its expected text.
+func everyType() (schema *bq.TableSchema, row func(iv string) *bq.TableRow, want func(iv string) []string) {
+	schema = schemaOf(
+		col("i", "INTEGER"), col("f", "FLOAT"), col("n", "NUMERIC"), col("bn", "BIGNUMERIC"), col("b", "BOOLEAN"),
+		col("s", "STRING"), col("by", "BYTES"), col("d", "DATE"), col("t", "TIME"), col("dt", "DATETIME"),
+		col("ts", "TIMESTAMP"), col("j", "JSON"), col("g", "GEOGRAPHY"), rangeCol("r", "DATE"),
+		rangeCol("rts", "TIMESTAMP"), col("iv", "INTERVAL"), repeated(col("ivs", "INTERVAL")),
+		col("st", "RECORD", col("iv", "INTERVAL"), repeated(col("ints", "INTEGER")), rangeCol("r", "DATE")),
+		col("nul", "STRING"),
+	)
+	row = func(iv string) *bq.TableRow {
+		return rawRowOf("9007199254740993", "1.5", "1.23", "0.12345678901234567890123456789012345678", "true",
+			"it's", "AP8=", "2024-01-01", "13:14:15.500000", "2024-01-01T13:14:15.500000",
+			"1704114855500000", `{"a":1}`, "POINT(1 2)", "[2024-01-01, UNBOUNDED)",
+			"[1704114855.500000, UNBOUNDED)", iv, rawArray(iv, "1-0 0 0:0:0"),
+			rawStruct(iv, rawArray("1", "2"), "[UNBOUNDED, 2024-01-01)"), nil)
+	}
+	want = func(iv string) []string {
+		return []string{
+			"9007199254740993", "1.5", "1.23", "0.12345678901234567890123456789012345678", "true",
+			"it's", "\x00\xff", "2024-01-01T00:00:00Z", "0001-01-01T13:14:15.5Z", "2024-01-01T13:14:15.5Z",
+			"2024-01-01T13:14:15.5Z", `{"a":1}`, "POINT(1 2)", "[2024-01-01, UNBOUNDED)",
+			"[2024-01-01 13:14:15.500+00, UNBOUNDED)", iv, `["` + iv + `", "1-0 0 0:0:0"]`,
+			`{"iv": "` + iv + `", "ints": [1, 2], "r": "[UNBOUNDED, 2024-01-01)"}`, "NULL",
+		}
+	}
+	return schema, row, want
+}
+
+func TestQuery_NegativeInterval(t *testing.T) {
+	schema, row, want := everyType()
+	page1 := []*bq.TableRow{row("-0-1 0 0:0:0"), row("0-0 0 -0:30:0")}
+	page2 := []*bq.TableRow{row("-1-2 3 -4:5:6.789"), row("-0-1 -3 -0:0:0.500")}
+
+	f := newFakeBQ(t)
+	f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "page2", page1...) })
+	f.handle(routeResults, func(r *fakeReq) fakeResp {
+		if r.Query.Get("pageToken") == "page2" {
+			return resultPage("job1", schema, "", page2...)
+		}
+		return resultPage("job1", schema, "page2", page1...)
+	})
+	db, _ := openFake(t, f, testConfig())
+
+	rows, err := db.QueryContext(t.Context(), "SELECT 1")
+	require.NoError(t, err)
+	require.Equal(t, [][]string{
+		want("-0-1 0 0:0:0"), want("0-0 0 -0:30:0"), want("-1-2 3 -4:5:6.789"), want("-0-1 -3 -0:0:0.500"),
+	}, scanAll(t, rows))
+
+	require.Len(t, f.requests(routeQuery), 1)
+	require.Len(t, f.requests(routeResults), 2)
+	for _, r := range f.requests(routeResults) {
+		require.Equal(t, "job1", r.ID)
+		require.Equal(t, "US", r.Query.Get("location"))
+		require.Equal(t, "true", r.Query.Get("formatOptions.useInt64Timestamp"))
+	}
+	require.Empty(t, f.canceled())
+}
+
+func TestQuery_RangeInStruct(t *testing.T) {
+	schema := schemaOf(col("st", "RECORD", rangeCol("r", "DATE")))
+	rowsOf := func(vals ...any) (rows []*bq.TableRow) {
+		for _, v := range vals {
+			rows = append(rows, rawRowOf(rawStruct(v)))
+		}
+		return rows
+	}
+
+	// The client can read a NULL range, so it fails on the first page or a
+	// later one, or it knows the schema before it reads any rows.
+	for _, tc := range []struct {
+		name         string
+		page1, page2 []*bq.TableRow
+		incomplete   bool
+	}{
+		{"first_page", rowsOf("[2024-01-01, UNBOUNDED)"), rowsOf(nil), false},
+		{"second_page", rowsOf(nil), rowsOf("[2024-01-01, UNBOUNDED)"), false},
+		{"polled", rowsOf(nil), rowsOf("[2024-01-01, UNBOUNDED)"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			f.handle(routeQuery, func(*fakeReq) fakeResp {
+				if tc.incomplete {
+					return respOK(&bq.QueryResponse{JobReference: jobRef("job1")})
+				}
+				return queryResult("job1", schema, "page2", tc.page1...)
+			})
+			f.handle(routeResults, func(r *fakeReq) fakeResp {
+				if r.Query.Get("pageToken") == "page2" {
+					return resultPage("job1", schema, "", tc.page2...)
+				}
+				return resultPage("job1", schema, "page2", tc.page1...)
+			})
+			db, _ := openFake(t, f, testConfig())
+
+			rows, err := db.QueryContext(t.Context(), "SELECT 1")
+			require.NoError(t, err)
+			types, err := rows.ColumnTypes()
+			require.NoError(t, err)
+			require.Equal(t, "STRUCT<r RANGE<DATE>>", types[0].DatabaseTypeName())
+
+			want := [][]string{{`{"r": null}`}, {`{"r": "[2024-01-01, UNBOUNDED)"}`}}
+			if tc.name == "first_page" {
+				want[0], want[1] = want[1], want[0]
+			}
+			require.Equal(t, want, scanAll(t, rows))
+			require.Len(t, f.requests(routeQuery), 1)
+		})
+	}
+}
+
+func TestQuery_RawRead_Retry(t *testing.T) {
+	schema := schemaOf(col("iv", "INTERVAL"))
+	row := rawRowOf("-0-1 0 0:0:0")
+	f := newFakeBQ(t)
+	f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "", row) })
+	f.handle(routeResults, func(r *fakeReq) fakeResp {
+		if r.N == 1 {
+			return respErr(http.StatusServiceUnavailable, "backendError", "try again")
+		}
+		return resultPage("job1", schema, "", row)
+	})
+	db, _ := openFake(t, f, testConfig())
+	rows, err := db.QueryContext(t.Context(), "SELECT 1")
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"-0-1 0 0:0:0"}}, scanAll(t, rows))
+}
+
+func TestQuery_RawRead_Cancel(t *testing.T) {
+	schema := schemaOf(col("iv", "INTERVAL"))
+	// Page 1 is read by QueryContext, and page 2 by Next.
+	for _, blockAt := range []int{1, 2} {
+		t.Run(map[int]string{1: "first_page", 2: "second_page"}[blockAt], func(t *testing.T) {
+			f := newFakeBQ(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			f.handle(routeQuery, func(*fakeReq) fakeResp {
+				return queryResult("mine", schema, "page2", rawRowOf("-0-1 0 0:0:0"))
+			})
+			f.handle(routeResults, func(r *fakeReq) fakeResp {
+				if r.N == blockAt {
+					cancel()
+					<-r.Ctx.Done()
+					return fakeResp{drop: true}
+				}
+				return resultPage("mine", schema, "page2", rawRowOf("-0-1 0 0:0:0"))
+			})
+			db, _ := openFake(t, f, testConfig())
+			rows, err := db.QueryContext(ctx, "SELECT 1")
+			if blockAt == 2 {
+				require.NoError(t, err)
+				require.True(t, rows.Next())
+				require.False(t, rows.Next())
+				err = rows.Err()
+				_ = rows.Close()
+			}
+			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, []string{"mine"}, f.canceled())
+		})
+	}
+}
+
+func TestQuery_NoRawRead(t *testing.T) {
+	f := newFakeBQ(t)
+	schema := schemaOf(col("a", "INTEGER"), rangeCol("r", "DATE"), col("st", "RECORD", col("x", "STRING")))
+	f.handle(routeQuery, func(*fakeReq) fakeResp {
+		return queryResult("job1", schema, "", rawRowOf("1", "[2024-01-01, UNBOUNDED)", rawStruct("a")))
+	})
+	db, _ := openFake(t, f, testConfig())
+	rows, err := db.QueryContext(t.Context(), "SELECT 1")
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"1", "[2024-01-01, UNBOUNDED)", `{"x": "a"}`}}, scanAll(t, rows))
+	require.Len(t, f.requests(), 2, "expected only datasets.get and jobs.query")
+}
+
+func TestQuery_ValueError(t *testing.T) {
+	// The client can't parse the value, and neither can the raw read, which
+	// isn't tried, since the schema doesn't call for it.
+	f := newFakeBQ(t)
+	schema := schemaOf(col("a", "INTEGER"))
+	f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "", rawRowOf("x")) })
+	f.handle(routeResults, func(*fakeReq) fakeResp { return resultPage("job1", schema, "", rawRowOf("x")) })
+	db, _ := openFake(t, f, testConfig())
+	_, err := db.QueryContext(t.Context(), "SELECT 1")
+	require.ErrorContains(t, err, "invalid syntax")
+}
+
+// handleExec sets handlers for a job that runs until done returns true, and
+// then has the state DONE, with affected rows.
+func handleExec(t *testing.T, f *fakeBQ, affected int64) {
+	t.Helper()
+	f.handle(routeInsert, func(r *fakeReq) fakeResp {
+		return respOK(queryJob(insertedID(t, r), "RUNNING", 0, nil))
+	})
+	f.handle(routeResults, func(r *fakeReq) fakeResp { return resultPage(r.ID, nil, "") })
+	f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(queryJob(r.ID, "DONE", affected, nil)) })
+}
+
+func TestExec_AffectedRows(t *testing.T) {
+	f := newFakeBQ(t)
+	handleExec(t, f, 3)
+	db, _ := openFake(t, f, testConfig())
+
+	res, err := db.ExecContext(t.Context(), "DELETE FROM a WHERE b = ?", 7)
+	require.NoError(t, err)
+	n, err := res.RowsAffected()
+	require.NoError(t, err)
+	require.Equal(t, int64(3), n)
+
+	reqs := f.requests(routeInsert)
+	require.Len(t, reqs, 1)
+	var job bq.Job
+	reqs[0].decode(t, &job)
+	require.NotEmpty(t, job.JobReference.JobId)
+	require.Equal(t, "bill", job.JobReference.ProjectId)
+	require.Equal(t, "US", job.JobReference.Location)
+	q := job.Configuration.Query
+	require.Equal(t, "DELETE FROM a WHERE b = ?", q.Query)
+	require.Equal(t, int64(1<<30), q.MaximumBytesBilled)
+	require.Equal(t, "ds", q.DefaultDataset.DatasetId)
+	require.Len(t, q.QueryParameters, 1)
+}
+
+func TestExec_Prepared(t *testing.T) {
+	f := newFakeBQ(t)
+	handleExec(t, f, 1)
+	f.handle(routeQuery, func(*fakeReq) fakeResp {
+		return queryResult("job1", schemaOf(col("a", "INTEGER")), "", rawRowOf("1"))
+	})
+	db, _ := openFake(t, f, testConfig())
+	stmt, err := db.PrepareContext(t.Context(), "INSERT INTO a VALUES (?)")
+	require.NoError(t, err)
+	defer func() { require.NoError(t, stmt.Close()) }()
+	for i := range 2 {
+		n, err := sqlz.ExecAffected(t.Context(), stmtExecer{stmt}, "", i)
+		require.NoError(t, err)
+		require.Equal(t, int64(1), n)
+	}
+	reqs := f.requests(routeInsert)
+	require.Len(t, reqs, 2)
+	require.NotEqual(t, insertedID(t, reqs[0]), insertedID(t, reqs[1]))
+
+	var got int64
+	require.NoError(t, stmt.QueryRowContext(t.Context(), 1).Scan(&got))
+	require.Equal(t, int64(1), got)
+}
+
+// stmtExecer adapts a sql.Stmt to sqlz.Execer. It ignores the query.
+type stmtExecer struct{ stmt *sql.Stmt }
+
+// ExecContext implements sqlz.Execer.
+func (s stmtExecer) ExecContext(ctx context.Context, _ string, args ...any) (sql.Result, error) {
+	return s.stmt.ExecContext(ctx, args...)
+}
+
+func TestExec_Cancel(t *testing.T) {
+	f := newFakeBQ(t)
+	handleExec(t, f, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.handle(routeResults, func(r *fakeReq) fakeResp {
+		cancel()
+		<-r.Ctx.Done()
+		return fakeResp{drop: true}
+	})
+	f.handle(routeGet, func(r *fakeReq) fakeResp {
+		return respOK(queryJob(r.ID, "DONE", 0, &bq.ErrorProto{Reason: "stopped", Message: "Job execution was cancelled"}))
+	})
+	db, _ := openFake(t, f, testConfig())
+
+	_, err := db.ExecContext(ctx, "DELETE FROM a WHERE TRUE")
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, driver.ExecErrRejected, classifyExecErr(err, true))
+	require.Equal(t, []string{insertedID(t, f.requests(routeInsert)[0])}, f.canceled())
+	require.Empty(t, f.requests(routeList), "an exec's job is known, so it needn't be looked for")
+}
+
+func TestBeginTx(t *testing.T) {
+	db, _ := openFake(t, newFakeBQ(t), testConfig())
+	_, err := db.BeginTx(t.Context(), nil)
+	require.ErrorIs(t, err, errors.ErrUnsupported)
+}
