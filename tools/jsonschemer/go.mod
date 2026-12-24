@@ -90,6 +90,8 @@ require (
 	github.com/huandu/xstrings v1.5.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/invopop/jsonschema v0.14.0 // indirect
+	github.com/itchyny/gojq v0.12.21 // indirect
+	github.com/itchyny/timefmt-go v0.1.9 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/pgx/v5 v5.13.0 // indirect
@@ -120,6 +122,7 @@ require (
 	github.com/neilotoole/jsoncolor v0.11.0 // indirect
 	github.com/neilotoole/oncecache v0.1.0 // indirect
 	github.com/neilotoole/shelleditor v0.7.0 // indirect
+	github.com/neilotoole/slogt v1.1.0 // indirect
 	github.com/neilotoole/streamcache v0.4.0 // indirect
 	github.com/neilotoole/tailbuf v0.1.1 // indirect
 	github.com/otiai10/copy v1.14.1 // indirect
