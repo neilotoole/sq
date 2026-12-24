@@ -192,6 +192,11 @@ uses sq's own Databricks driver, so a driver bug cannot corrupt the fixture it i
   logic changes, the copy's hash no longer matches and the tests fail, naming both hashes; reset
   it with `go run ./drivers/databricks/dbxfixture/cmd/dbxfixture drop <catalog>`. Tests that write
   (they call `th.DBXWritable`) skip with a pinned catalog, so run them without `?catalog=`.
+- **Catalog override reads:** `TestLive_CatalogOverrideTableReads` requires a writable run
+  catalog, so it skips when the location pins one. It also needs permission to create a scratch
+  schema, and to create, read and drop views in `default` and the scratch schema. Creating a
+  view needs the `CREATE TABLE` privilege Databricks requires for views, plus `USE CATALOG` on
+  the catalog and `USE SCHEMA` on each schema.
 - **Table quota:** a dropped copy's tables count against the workspace's table quota until
   Databricks purges them (after 7 days by default). Free Edition allows 500 tables, about 21
   copies a week, which is another reason to pin locally.
