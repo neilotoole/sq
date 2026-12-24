@@ -316,14 +316,16 @@ func TestChecker_Latest_throttle(t *testing.T) {
 		{
 			name: "after_upgrade",
 			cache: &cacheEntry{
-				LatestVersion: "v0.49.0", CheckedAt: recent, AttemptedAt: recent, AttemptedBy: "v0.49.0",
+				LatestVersion: "v0.49.0", CheckedAt: recent, CheckedBy: "v0.49.0",
+				AttemptedAt: recent, AttemptedBy: "v0.49.0",
 			},
 			fetched: "0.60.0", want: "v0.60.0", wantCalls: 1,
 		},
 		{
 			name: "after_upgrade_failure",
 			cache: &cacheEntry{
-				LatestVersion: "v0.49.0", CheckedAt: recent, AttemptedAt: recent, AttemptedBy: "v0.49.0",
+				LatestVersion: "v0.49.0", CheckedAt: recent, CheckedBy: "v0.49.0",
+				AttemptedAt: recent, AttemptedBy: "v0.49.0",
 			},
 			fetchErr: errors.New("boom"), wantCalls: 1,
 		},
@@ -377,6 +379,91 @@ func TestChecker_Latest_throttle(t *testing.T) {
 	}
 }
 
+// TestChecker_Latest_homebrewLags_thenFailure verifies that the running
+// release is still reported as the latest if a later lookup fails.
+func TestChecker_Latest_homebrewLags_thenFailure(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	fetch, _ := countingFetch("0.49.0")
+	c := &Checker{CacheDir: tu.TempDir(t), Fetch: fetch, Now: func() time.Time { return now }}
+	latest := func(mode Mode) string {
+		got, err := c.Latest(context.Background(), mode, testCurrent, time.Minute)
+		require.NoError(t, err)
+		return got
+	}
+	require.Equal(t, testCurrent, latest(ModeCacheOrFetch))
+
+	now = now.Add(CheckInterval)
+	c.Fetch = func(context.Context) (string, error) { return "", errors.New("boom") }
+	require.Equal(t, testCurrent, latest(ModeCacheOrFetch))
+	require.Equal(t, testCurrent, latest(ModeCacheOnly))
+
+	now = now.Add(maxCacheAge)
+	require.Empty(t, latest(ModeCacheOnly))
+}
+
+// TestChecker_Latest_failedAttemptOnly verifies that a failed attempt doesn't
+// make an older cached version, from before CheckedBy existed, look current.
+func TestChecker_Latest_failedAttemptOnly(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	cacheDir := tu.TempDir(t)
+	require.NoError(t, writeCache(cacheDir, cacheEntry{
+		LatestVersion: "v0.49.0", CheckedAt: now, AttemptedAt: now.Add(-time.Hour), AttemptedBy: testCurrent,
+	}))
+	c := &Checker{CacheDir: cacheDir, Now: func() time.Time { return now }}
+	got, err := c.Latest(context.Background(), ModeCacheOnly, testCurrent, 0)
+	require.NoError(t, err)
+	require.Empty(t, got)
+}
+
+// TestChecker_Latest_twoVersions verifies that ModeFetch by an older version
+// of sq doesn't allow a newer version another automatic request.
+func TestChecker_Latest_twoVersions(t *testing.T) {
+	t.Parallel()
+
+	const older = "v0.49.0"
+	fetch, calls := countingFetch(older)
+	c := &Checker{CacheDir: tu.TempDir(t), Fetch: fetch}
+	for i, step := range []struct {
+		current   string
+		mode      Mode
+		wantCalls int
+	}{
+		{testCurrent, ModeCacheOrFetch, 1},
+		{older, ModeFetch, 2},
+		{testCurrent, ModeCacheOrFetch, 2},
+		{older, ModeCacheOrFetch, 2},
+	} {
+		got, err := c.Latest(context.Background(), step.mode, step.current, time.Minute)
+		require.NoError(t, err)
+		require.Equal(t, step.current, got, "step %d", i)
+		require.Equal(t, step.wantCalls, calls(), "step %d", i)
+	}
+}
+
+// TestChecker_Latest_cacheUpdatedDuringFetch verifies that a failed lookup
+// falls back to a result that another process cached in the meantime.
+func TestChecker_Latest_cacheUpdatedDuringFetch(t *testing.T) {
+	t.Parallel()
+
+	ctx, cacheDir := context.Background(), tu.TempDir(t)
+	otherFetch, _ := countingFetch("0.60.0")
+	other := &Checker{CacheDir: cacheDir, Fetch: otherFetch}
+	c := &Checker{CacheDir: cacheDir, Fetch: func(context.Context) (string, error) {
+		if _, err := other.Latest(ctx, ModeFetch, testCurrent, time.Minute); err != nil {
+			return "", err
+		}
+		return "", errors.New("boom")
+	}}
+
+	got, err := c.Latest(ctx, ModeCacheOrFetch, testCurrent, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, "v0.60.0", got)
+}
+
 // TestChecker_Latest_homebrewLags verifies that ModeFetch returns the running
 // version if it's a release that's newer than the Homebrew formula.
 func TestChecker_Latest_homebrewLags(t *testing.T) {
@@ -409,7 +496,7 @@ func TestChecker_Latest_writesCache(t *testing.T) {
 	entry, ok := readCache(cacheDir)
 	require.True(t, ok)
 	require.Equal(t, cacheEntry{
-		LatestVersion: "v0.60.0", CheckedAt: now, AttemptedAt: now, AttemptedBy: testCurrent,
+		LatestVersion: "v0.60.0", CheckedAt: now, CheckedBy: testCurrent,
 	}, entry)
 }
 

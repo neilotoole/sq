@@ -156,8 +156,9 @@ type UpdateInfo struct {
 	// Latest is the latest known sq release, or empty if unknown.
 	Latest string
 
-	// Off is the reason there was no automatic update check, or empty if
-	// there was one.
+	// Off is the reason that sq version made no automatic update check, for
+	// text output. It's empty if there was a check, for JSON and YAML output,
+	// and if --check is set.
 	Off string
 }
 

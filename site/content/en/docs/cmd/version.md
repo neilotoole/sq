@@ -30,7 +30,7 @@ address. Homebrew users don't hear about a release before `brew upgrade` can ins
 - you use `--json` or `--yaml`, in which case `latest_version` is `null`;
 - the update check is off, or `sq` is a development build.
 
-No other command checks for updates.
+`sq --version` works the same way. No other command checks for updates.
 
 To look up the latest release now, use `--check`. It works even when the update check is off.
 If the lookup fails, the command fails:
@@ -40,7 +40,18 @@ $ sq version --check --json | jq -r .latest_version
 v0.58.2
 ```
 
-To turn off the update check, set the `SQ_NO_UPDATE_CHECK` envar to any value, or set the
+In a script, check that `sq` succeeded before you use the result. The exit status of a pipeline is
+usually that of its last command, here `jq`:
+
+```shell
+if info=$(sq version --check --json); then
+  echo "Latest: $(echo "$info" | jq -r .latest_version)"
+else
+  echo "Update check failed" >&2
+fi
+```
+
+To turn off the update check, set the `SQ_NO_UPDATE_CHECK` envar to any non-empty value, or set the
 [`update.check`](/docs/config#updatecheck) option:
 
 ```shell

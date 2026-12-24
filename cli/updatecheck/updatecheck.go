@@ -57,15 +57,20 @@ const (
 	ModeFetch
 )
 
-// cacheEntry holds the latest successful lookup, and when a lookup was last
-// attempted, successfully or not.
+// cacheEntry holds the latest successful lookup, and the latest automatic
+// attempt, successful or not.
 type cacheEntry struct {
+	// CheckedAt is when LatestVersion was fetched.
 	CheckedAt     time.Time `json:"checked_at"`
 	LatestVersion string    `json:"latest_version"`
 
-	// AttemptedAt is when a lookup was last attempted, and AttemptedBy is the
-	// version of sq that did so. After a successful lookup, AttemptedAt equals
-	// CheckedAt.
+	// CheckedBy is the newest version of sq to have made a successful lookup.
+	// If it's newer than LatestVersion, the Homebrew formula lags it. It's
+	// empty if the entry was written by a version of sq without this field.
+	CheckedBy string `json:"checked_by,omitempty"`
+
+	// AttemptedAt is when an automatic lookup last started, and AttemptedBy is
+	// the version of sq that started it.
 	AttemptedAt time.Time `json:"attempted_at,omitzero"`
 	AttemptedBy string    `json:"attempted_by,omitempty"`
 }
@@ -116,7 +121,8 @@ func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout
 	case ModeCacheOnly:
 		return c.known(entry, current), nil
 	case ModeCacheOrFetch:
-		upToDate := c.isRecent(entry.CheckedAt, CheckInterval) && semver.Compare(entry.LatestVersion, current) >= 0
+		upToDate := c.isRecent(entry.CheckedAt, CheckInterval) &&
+			(semver.Compare(entry.LatestVersion, current) >= 0 || semver.Compare(entry.CheckedBy, current) >= 0)
 		attempted := c.isRecent(entry.AttemptedAt, CheckInterval) && semver.Compare(entry.AttemptedBy, current) >= 0
 		if upToDate || attempted {
 			latest := c.known(entry, current)
@@ -135,6 +141,8 @@ func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout
 	}
 
 	latest, err := c.fetchWithWait(ctx, timeout)
+	// Another sq process may have updated the cache during the fetch.
+	entry, _ = readCache(c.CacheDir)
 	if err != nil {
 		if mode == ModeFetch {
 			return "", errz.Wrap(err, "check for latest sq version")
@@ -143,9 +151,10 @@ func (c *Checker) Latest(ctx context.Context, mode Mode, current string, timeout
 		return c.known(entry, current), nil
 	}
 
-	now := c.now().UTC()
-	entry.LatestVersion, entry.CheckedAt = latest, now
-	entry.AttemptedAt, entry.AttemptedBy = now, current
+	entry.LatestVersion, entry.CheckedAt = latest, c.now().UTC()
+	if semver.Compare(entry.CheckedBy, current) < 0 {
+		entry.CheckedBy = current
+	}
 	if c.CacheDir != "" {
 		lg.WarnIfError(log, "Write update check cache", writeCache(c.CacheDir, entry))
 	}
@@ -164,8 +173,8 @@ func (c *Checker) known(entry cacheEntry, current string) string {
 		return ""
 	case IsDevVersion(current), semver.Compare(entry.LatestVersion, current) >= 0:
 		return entry.LatestVersion
-	case semver.Compare(entry.AttemptedBy, current) >= 0 && !entry.CheckedAt.Before(entry.AttemptedAt):
-		// The lookup succeeded, but the Homebrew formula lags current.
+	case semver.Compare(entry.CheckedBy, current) >= 0:
+		// The Homebrew formula lags current.
 		return current
 	default:
 		// The lookup predates the upgrade to current.
