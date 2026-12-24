@@ -12,12 +12,13 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 // TestDiffUsesBaseConfigOptions verifies that sq diff applies base config
 // options to its sources. See #1687.
 func TestDiffUsesBaseConfigOptions(t *testing.T) {
-	dir := t.TempDir()
+	dir := tu.TempDir(t)
 	c1 := filepath.Join(dir, "c1.csv")
 	c2 := filepath.Join(dir, "c2.csv")
 	require.NoError(t, os.WriteFile(c1, []byte("x\na\nb\n"), 0o600))
