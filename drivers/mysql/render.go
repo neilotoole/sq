@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 
+	"golang.org/x/mod/semver"
+
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -305,8 +307,10 @@ func renderFuncLikeBinary(rc *render.Context, fn *ast.FuncNode) (string, error) 
 
 // renderFuncJSONValue rewrites json_value only when MySQL would reject the
 // path. JSON_VALUE requires a literal path, while JSON_EXTRACT accepts the
-// CONCAT_WS expression that quoteString emits for a backslash. A path that
-// contains '*' stays on native JSON_VALUE so wildcard semantics are preserved.
+// CONCAT_WS expression that quoteString emits for a backslash. MariaDB
+// accepts path expressions in native JSON_VALUE, so a DBSemver of v10.0.0
+// or later skips the rewrite. A path that contains '*' stays on native
+// JSON_VALUE so wildcard semantics are preserved.
 func renderFuncJSONValue(rc *render.Context, fn *ast.FuncNode) (string, error) {
 	children := fn.Children()
 	if len(children) != 2 {
@@ -315,6 +319,12 @@ func renderFuncJSONValue(rc *render.Context, fn *ast.FuncNode) (string, error) {
 
 	path, ok := jsonValueConstPath(rc, children[1])
 	if !ok || !strings.ContainsRune(path, '\\') || strings.ContainsRune(path, '*') {
+		return render.RenderFuncDefault(rc, fn)
+	}
+
+	// The render context holds only the semver, so v10.0.0 or later is
+	// taken to be MariaDB, matching supportsCastAsDouble.
+	if semver.Compare(rc.DBSemver, "v10.0.0") >= 0 {
 		return render.RenderFuncDefault(rc, fn)
 	}
 

@@ -801,8 +801,14 @@ func TestCmdSLQ_JSONValueBackslash(t *testing.T) {
 			require.NoError(t, trSQL.Exec("--render-sql", "--json", "--arg", "path", escapedPath, argQuery))
 			var rendered output.SQLPayload
 			trSQL.Bind(&rendered)
-			require.Contains(t, rendered.SQL, "json_extract")
-			require.Contains(t, rendered.SQL, "CONCAT_WS")
+			if handle == sakila.Maria {
+				require.Contains(t, rendered.SQL, "json_value")
+				require.Contains(t, rendered.SQL, "CONCAT_WS")
+				require.NotContains(t, rendered.SQL, "json_extract")
+			} else {
+				require.Contains(t, rendered.SQL, "json_extract")
+				require.Contains(t, rendered.SQL, "CONCAT_WS")
+			}
 
 			for _, mode := range []struct{ name, value string }{
 				{"backslash_escapes", ""},

@@ -608,8 +608,9 @@ These are optional, and only some drivers need them:
 - **`Renderer.QuoteString`**: renders an SLQ string literal, an `--arg` value or a LIKE pattern.
   The default doubles single quotes. ClickHouse and Databricks escape backslashes. MySQL and
   MariaDB join quoted pieces with a backslash supplied by `QUOTE()` to preserve the connection
-  collation in both backslash modes. MySQL `JSON_VALUE()` requires a literal path, so a constant
-  path that contains a backslash is rewritten as `JSON_VALUE(JSON_EXTRACT(doc, path), '$')`.
+  collation in both backslash modes. MySQL `JSON_VALUE()` requires a literal path, so on MySQL a
+  constant path that contains a backslash is rewritten as `JSON_VALUE(JSON_EXTRACT(doc, path), '$')`.
+  MariaDB accepts that `CONCAT_WS` path in native `JSON_VALUE()`.
   A path that also contains `*` stays on native `JSON_VALUE()` and can still fail.
 
 #### SLQ rendering

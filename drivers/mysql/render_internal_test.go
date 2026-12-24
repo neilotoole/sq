@@ -84,12 +84,17 @@ func TestRenderFuncJSONValue(t *testing.T) {
 	wildLit := stringz.EncodeStringLiteral(`$[*]`)
 	wildEscapedLit := stringz.EncodeStringLiteral(`$[*]."\u0042ooks"`)
 
-	renderJSONValue := func(t *testing.T, slq string, args map[string]string) string {
+	renderJSONValueSemver := func(t *testing.T, slq string, args map[string]string, dbSemver string) string {
 		t.Helper()
 		fn := jsonValueFunc(t, slq)
-		got, err := r.Function(&render.Context{Renderer: r, Dialect: dl, Args: args}, fn)
+		got, err := r.Function(&render.Context{Renderer: r, Dialect: dl, Args: args, DBSemver: dbSemver}, fn)
 		require.NoError(t, err)
 		return got
+	}
+
+	renderJSONValue := func(t *testing.T, slq string, args map[string]string) string {
+		t.Helper()
+		return renderJSONValueSemver(t, slq, args, "")
 	}
 
 	t.Run("literal_without_backslash", func(t *testing.T) {
@@ -159,6 +164,34 @@ func TestRenderFuncJSONValue(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "no --arg value found")
 	})
+
+	escapedSLQ := `.actor | .[0] | _json_value(_json_object("Books", 1), ` + escapedLit + `)`
+	rewritten := `json_value(json_extract(json_object('Books', 1), ` +
+		`CONCAT_WS(SUBSTRING(QUOTE(''''), 2, 1), '$."', 'u0042ooks"')), '$')`
+	native := `json_value(json_object('Books', 1), ` +
+		`CONCAT_WS(SUBSTRING(QUOTE(''''), 2, 1), '$."', 'u0042ooks"'))`
+
+	for _, tc := range []struct {
+		semver string
+		want   string
+	}{
+		{semver: "v8.0.36", want: rewritten}, // MySQL rewrites the path
+		{semver: "v9.7.4", want: rewritten},
+		{semver: "v10.11.0", want: native}, // MariaDB keeps native JSON_VALUE
+		{semver: "v12.0.0", want: native},
+	} {
+		t.Run(tc.semver, func(t *testing.T) {
+			got := renderJSONValueSemver(t, escapedSLQ, nil, tc.semver)
+			require.Equal(t, tc.want, got)
+			if tc.want == native {
+				require.Contains(t, got, "json_value")
+				require.Contains(t, got, "CONCAT_WS")
+				require.NotContains(t, got, "json_extract")
+			} else {
+				require.Contains(t, got, "json_extract")
+			}
+		})
+	}
 }
 
 func TestQuoteString_unchanged(t *testing.T) {
