@@ -789,7 +789,13 @@ func TestCmdSLQ_JSONValueBackslash(t *testing.T) {
 			require.Equal(t, [][]string{{"1"}}, execCSV(t, plainQuery))
 			require.Equal(t, [][]string{{"1"}}, execCSV(t, literalQuery))
 			require.Equal(t, [][]string{{"1"}}, execCSV(t, "--arg", "path", escapedPath, argQuery))
-			require.Equal(t, [][]string{{"a"}}, execCSV(t, wildcardQuery))
+			if handle == sakila.Maria {
+				// MariaDB JSON_VALUE returns NULL when a wildcard path does not
+				// select a scalar, so BindCSV is empty. MySQL 9 returns "a".
+				require.Empty(t, execCSV(t, wildcardQuery))
+			} else {
+				require.Equal(t, [][]string{{"a"}}, execCSV(t, wildcardQuery))
+			}
 
 			trJSON := testrun.New(ctx, t, nil).Add(*src).Hush()
 			require.NoError(t, trJSON.Exec("--json", nullQuery))
