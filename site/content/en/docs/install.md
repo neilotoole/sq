@@ -113,9 +113,12 @@ The Linux commands are for `sq` installed with the install command. Otherwise:
   Alpine's, Void's or MacPorts', upgrade it with that package manager. It can lag behind the latest
   release.
 
-If the `apt` repository from the install command is missing or disabled, for example after you
-upgrade Ubuntu to a new release, run the install command again, which also upgrades `sq`. Otherwise,
-`apt` can replace `sq` with [a different `sq`](/docs/install/other#sequoia).
+On Ubuntu and Debian, run the install command again, instead of the `apt` command, in these cases:
+
+- You last ran the install command before `sq` v0.58.0. Its older `apt` setup can let `apt` replace
+  `sq` with [a different `sq`](/docs/install/other#sequoia).
+- The `apt` repository from the install command is missing or disabled, for example after you upgrade
+  Ubuntu to a new release.
 
 <a id="binaries"></a>
 <a id="nix"></a>

@@ -31,8 +31,8 @@ address. Homebrew users don't hear about a release before `brew upgrade` can ins
 - the update check is off.
 
 The update check is always off in development builds, Nix installs, Linux containers run by Docker
-or Podman, and builds from source that don't turn it on, such as Void Linux's package. It's on by default in
-Homebrew installs and the `sq` release builds, which include the project's apt and yum
+or Podman, and builds from source that don't turn it on, such as Void Linux's package. It's on by
+default in Homebrew installs and the `sq` release builds, which include the project's apt and yum
 repositories. See [packaging `sq`](/docs/install/other#packaging).
 
 `sq --version` works the same way. No other command checks for updates.

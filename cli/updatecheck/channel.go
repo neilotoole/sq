@@ -20,8 +20,9 @@ const (
 	ChannelScoop       Channel = "scoop"
 	ChannelScoopGlobal Channel = "scoop_global"
 	ChannelPacman      Channel = "pacman"
-	ChannelApt         Channel = "apt" // The sq apt repo.
-	ChannelDNF         Channel = "dnf" // The sq yum repo.
+	ChannelApt         Channel = "apt"         // The sq apt repo.
+	ChannelAptOldPin   Channel = "apt_old_pin" // Set up by install.sh before v0.58.0.
+	ChannelDNF         Channel = "dnf"         // The sq yum repo.
 )
 
 // Files that tell DetectChannel how sq was installed.
@@ -32,9 +33,14 @@ const (
 
 	// aptPin is the apt pin that install.sh writes. It makes apt prefer the sq
 	// repo to the unrelated Sequoia package in Debian and Ubuntu, which is also
-	// named sq, and has a higher version. Before v0.58.0, install.sh wrote a pin
-	// that doesn't rule out Sequoia if the sq repo is missing or disabled.
+	// named sq, and has a higher version.
 	aptPin = "/etc/apt/preferences.d/sq"
+
+	// aptPinBlock is the line in aptPin that stops apt from installing any other
+	// sq. Before v0.58.0, install.sh didn't write it. Without it, apt can replace
+	// sq with Sequoia if it has no package index for the sq repo, for example
+	// because the repo is disabled or unreachable.
+	aptPinBlock = "Pin-Priority: -1"
 
 	// aptList is the apt repo config that install.sh writes, and aptSources is
 	// what "apt modernize-sources" converts it to.
@@ -133,9 +139,8 @@ func DetectChannel(p Probe) Channel {
 		return ChannelUnknown
 	case len(p.Glob("/var/lib/pacman/local/sq-bin-*")) > 0:
 		return ChannelPacman
-	case p.Exists(aptPin) && aptRepoEnabled(p) &&
-		(p.Exists("/var/lib/dpkg/info/sq.list") || len(p.Glob("/var/lib/dpkg/info/sq:*.list")) > 0):
-		return ChannelApt
+	case p.Exists("/var/lib/dpkg/info/sq.list"), len(p.Glob("/var/lib/dpkg/info/sq:*.list")) > 0:
+		return detectApt(p)
 	case p.Exists(yumRepo) && p.Exists("/usr/bin/dnf"):
 		return ChannelDNF
 	default:
@@ -157,6 +162,21 @@ func InContainer(p Probe) bool {
 		return true
 	}
 	return p.Exists("/.dockerenv") || p.Exists("/run/.containerenv") || p.Exists(ImageMarker)
+}
+
+// detectApt returns the channel for an sq that dpkg installed. A .deb that was
+// installed directly, without install.sh, has no pin.
+func detectApt(p Probe) Channel {
+	switch {
+	case !p.Exists(aptPin):
+		return ChannelUnknown
+	case !strings.Contains(p.ReadFile(aptPin), aptPinBlock):
+		return ChannelAptOldPin
+	case !aptRepoEnabled(p):
+		return ChannelUnknown
+	default:
+		return ChannelApt
+	}
 }
 
 // aptRepoEnabled reports whether the sq apt repo is set up and enabled. Ubuntu
@@ -225,7 +245,8 @@ func UpgradeHint(ch Channel) string {
 		return "sudo apt update && sudo apt install --only-upgrade sq"
 	case ChannelDNF:
 		return "sudo dnf upgrade sq"
-	case ChannelPacman:
+	case ChannelPacman, ChannelAptOldPin:
+		// For apt, install.sh also replaces the pin.
 		return "run the install command again, see https://sq.io/docs/install"
 	case ChannelImage:
 		return "docker pull ghcr.io/neilotoole/sq"

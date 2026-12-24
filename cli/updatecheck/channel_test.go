@@ -15,6 +15,13 @@ import (
 // aptList is the content of sq.list as install.sh writes it.
 const aptList = "deb [signed-by=/usr/share/keyrings/sq.gpg] https://apt.fury.io/neilotoole/ * *\n"
 
+// aptPin is the content of the apt pin as install.sh writes it, and aptOldPin
+// is what it wrote before v0.58.0.
+const (
+	aptOldPin = "Package: sq\nPin: origin apt.fury.io\nPin-Priority: 501\n"
+	aptPin    = aptOldPin + "\nPackage: sq\nPin: version *\nPin-Priority: -1\n"
+)
+
 // fakeProbe returns a Probe for a host with the given files, as a map of path
 // to content, and envars.
 func fakeProbe(goos, exe string, files, env map[string]string) updatecheck.Probe {
@@ -126,7 +133,7 @@ func TestDetectChannel(t *testing.T) {
 		{
 			name: "apt", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq":       "",
+				"/etc/apt/preferences.d/sq":       aptPin,
 				"/var/lib/dpkg/info/sq.list":      "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
@@ -139,15 +146,28 @@ func TestDetectChannel(t *testing.T) {
 			want:  updatecheck.ChannelUnknown,
 		},
 		{
-			// Pins from before v0.58.0 don't rule out Sequoia by themselves.
+			// The old pin doesn't rule out Sequoia if apt has no index for the repo.
+			name: "apt_old_pin", goos: "linux", exe: usrBin,
+			files: map[string]string{
+				"/etc/apt/preferences.d/sq": aptOldPin, "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/sources.list.d/sq.list": aptList,
+			},
+			want: updatecheck.ChannelAptOldPin,
+		},
+		{
+			name: "apt_old_pin_repo_removed", goos: "linux", exe: usrBin,
+			files: map[string]string{"/etc/apt/preferences.d/sq": aptOldPin, "/var/lib/dpkg/info/sq.list": ""},
+			want:  updatecheck.ChannelAptOldPin,
+		},
+		{
 			name: "apt_repo_removed", goos: "linux", exe: usrBin,
-			files: map[string]string{"/etc/apt/preferences.d/sq": "", "/var/lib/dpkg/info/sq.list": ""},
+			files: map[string]string{"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": ""},
 			want:  updatecheck.ChannelUnknown,
 		},
 		{
 			name: "apt_repo_commented_out", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq": "", "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": "",
 				"/etc/apt/sources.list.d/sq.list": "# " + aptList,
 			},
 			want: updatecheck.ChannelUnknown,
@@ -155,7 +175,7 @@ func TestDetectChannel(t *testing.T) {
 		{
 			name: "apt_deb822", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq": "", "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": "",
 				"/etc/apt/sources.list.d/sq.sources": "Types: deb\nURIs: https://apt.fury.io/neilotoole/\nSuites: *\n",
 			},
 			want: updatecheck.ChannelApt,
@@ -163,20 +183,20 @@ func TestDetectChannel(t *testing.T) {
 		{
 			name: "apt_deb822_disabled", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq": "", "/var/lib/dpkg/info/sq.list": "",
+				"/etc/apt/preferences.d/sq": aptPin, "/var/lib/dpkg/info/sq.list": "",
 				"/etc/apt/sources.list.d/sq.sources": "Enabled: no\nTypes: deb\nURIs: https://apt.fury.io/neilotoole/\n",
 			},
 			want: updatecheck.ChannelUnknown,
 		},
 		{
 			name: "apt_pin_without_package", goos: "linux", exe: usrBin,
-			files: map[string]string{"/etc/apt/preferences.d/sq": ""},
+			files: map[string]string{"/etc/apt/preferences.d/sq": aptPin},
 			want:  updatecheck.ChannelUnknown,
 		},
 		{
 			name: "apt_arch_qualified", goos: "linux", exe: usrBin,
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq":        "",
+				"/etc/apt/preferences.d/sq":        aptPin,
 				"/var/lib/dpkg/info/sq:amd64.list": "",
 				"/etc/apt/sources.list.d/sq.list":  aptList,
 			},
@@ -205,7 +225,7 @@ func TestDetectChannel(t *testing.T) {
 		{
 			name: "linux_other_path", goos: "linux", exe: "/usr/local/bin/sq",
 			files: map[string]string{
-				"/etc/apt/preferences.d/sq":       "",
+				"/etc/apt/preferences.d/sq":       aptPin,
 				"/var/lib/dpkg/info/sq.list":      "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
@@ -239,7 +259,7 @@ func TestDetectChannel(t *testing.T) {
 			name: "container_apt", goos: "linux", exe: usrBin,
 			files: map[string]string{
 				"/.dockerenv":                     "",
-				"/etc/apt/preferences.d/sq":       "",
+				"/etc/apt/preferences.d/sq":       aptPin,
 				"/var/lib/dpkg/info/sq.list":      "",
 				"/etc/apt/sources.list.d/sq.list": aptList,
 			},
@@ -295,6 +315,23 @@ func TestImageMarker(t *testing.T) {
 	require.Contains(t, string(data), "/sq /usr/local/bin/sq\n")
 }
 
+// TestInstallScript verifies that install.sh writes the files, and the pin,
+// that DetectChannel looks for.
+func TestInstallScript(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(filepath.Join("..", "..", "install.sh"))
+	require.NoError(t, err)
+	require.Contains(t, string(data), " > /etc/apt/sources.list.d/sq.list\n")
+	require.Contains(t, string(data), " > /etc/yum.repos.d/sq.repo\n")
+
+	_, pin, ok := strings.Cut(string(data), " > /etc/apt/preferences.d/sq\n")
+	require.True(t, ok)
+	pin, _, ok = strings.Cut(pin, "\nEOF\n")
+	require.True(t, ok)
+	require.Contains(t, pin+"\n", "\nPackage: sq\nPin: version *\nPin-Priority: -1\n")
+}
+
 func TestHostProbe(t *testing.T) {
 	t.Parallel()
 
@@ -312,6 +349,7 @@ func TestUpgradeHint(t *testing.T) {
 		updatecheck.ChannelScoop:       "scoop update sq",
 		updatecheck.ChannelScoopGlobal: "scoop update sq --global (as administrator)",
 		updatecheck.ChannelApt:         "sudo apt update && sudo apt install --only-upgrade sq",
+		updatecheck.ChannelAptOldPin:   "run the install command again, see https://sq.io/docs/install",
 		updatecheck.ChannelDNF:         "sudo dnf upgrade sq",
 		updatecheck.ChannelPacman:      "run the install command again, see https://sq.io/docs/install",
 		updatecheck.ChannelImage:       "docker pull ghcr.io/neilotoole/sq",
