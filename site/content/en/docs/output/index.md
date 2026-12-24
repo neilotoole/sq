@@ -281,7 +281,8 @@ $ sq '.images | .data | .[0]' --raw | open -f -a Preview.app
 
 Use the `--insert @SOURCE.TABLE` flag to write records to a table. This
 powerful mechanism can be used to move data from one source to another.
-If the named table does not exist, it is created.
+If the named table does not exist, it is created, except on
+[Cassandra](/docs/drivers/cassandra#writes), where you have to create it first.
 
 ```shell
 $ sq '.actor | .[0:2]' --insert @sakila/pg12.actor_import

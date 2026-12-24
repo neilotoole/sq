@@ -27,6 +27,7 @@ import (
 	"github.com/neilotoole/sq/cli/config/yamlstore"
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/clickhouse"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
@@ -235,6 +236,7 @@ func (h *Helper) init() {
 		h.registry.AddProvider(drivertype.ClickHouse, &clickhouse.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Oracle, &oracle.Provider{Log: h.Log()})
 		h.registry.AddProvider(drivertype.Databricks, &databricks.Provider{Log: h.Log()})
+		h.registry.AddProvider(drivertype.Cassandra, &cassandra.Provider{Log: h.Log()})
 
 		csvp := &csv.Provider{Log: h.Log(), Ingester: h.grips, Files: h.files}
 		h.registry.AddProvider(drivertype.CSV, csvp)
@@ -1105,6 +1107,13 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 	return affected
 }
 
+// SkipNoTableDDL skips the test if sq can't create, copy, truncate or drop
+// tables in src. That's so for Cassandra: see drivers/cassandra.
+func (h *Helper) SkipNoTableDDL(src *source.Source) {
+	h.T.Helper()
+	tu.SkipIf(h.T, src.Type == drivertype.Cassandra, "Cassandra: sq can't create, copy, truncate or drop tables")
+}
+
 // skipUnlessWritable skips the test unless the harness may write to src. A
 // write helper calls it before it writes. For sakila.DBX, it calls
 // h.DBXWritable, so that no helper writes to a pinned catalog. For any
@@ -1115,6 +1124,7 @@ func (h *Helper) TruncateTable(src *source.Source, tbl string) (affected int64) 
 // isn't gated.
 func (h *Helper) skipUnlessWritable(src *source.Source) {
 	h.T.Helper()
+	h.SkipNoTableDDL(src)
 	if src.Handle == sakila.DBX {
 		h.DBXWritable()
 	}
@@ -1452,7 +1462,8 @@ type sweepState struct {
 //
 // Not swept:
 //
-//   - Postgres, SQLite and rqlite, which don't expose table creation time.
+//   - Postgres, SQLite, rqlite and Cassandra, which don't expose table creation
+//     time.
 //   - Oracle. Its DropTable upper-cases the name, and its catalog
 //     comparisons follow session settings (NLS_COMP, NLS_SORT, the current
 //     schema), so making the selected table provably the dropped one takes

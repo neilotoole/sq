@@ -221,7 +221,8 @@ jq: `.row_count` · integer
 The number of rows in the table or view. Always present.
 
 A count of `-1` means the number of rows is unknown, as for a
-[view on Databricks](/docs/drivers/databricks#row-counts). Leave those out when you add up counts:
+[view on Databricks](/docs/drivers/databricks#row-counts) or any
+[Cassandra](/docs/drivers/cassandra#inspect) table. Leave those out when you add up counts:
 
 ```shell
 $ sq inspect @sakila_pg --json | jq '[.tables[].row_count | select(. >= 0)] | add'
@@ -846,8 +847,8 @@ jq: `.layout` · object
 {.field-meta}
 
 The [`layout`](#table-layout) field describes how the database arranges the table's rows. It's
-not present when the table has neither a sort order nor partitioning. Only ClickHouse reports it
-so far.
+not present when the table has neither a sort order nor partitioning. Only ClickHouse and
+Cassandra report it so far.
 
 | Field          | Type             | Description                                                                           |
 | -------------- | ---------------- | ------------------------------------------------------------------------------------- |

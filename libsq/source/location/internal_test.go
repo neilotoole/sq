@@ -233,6 +233,13 @@ var parseTestCases = []struct {
 		},
 	},
 	{
+		loc: "cassandra://sakila:p_ssW0rd@h1,h2:9042/sakila?consistency=ONE",
+		want: Fields{
+			DriverType: drivertype.Cassandra, Scheme: "cassandra", User: dbuser, Pass: dbpass, Hostname: "h1,h2",
+			Port: 9042, Name: "sakila", DSN: "h1,h2:9042?consistency=ONE&keyspace=sakila&password=p_ssW0rd&username=sakila",
+		},
+	},
+	{
 		// rqlite: full userinfo, port, and path.
 		loc: "rqlite://sakila:p_ssW0rd@server:4001/sakila",
 		want: Fields{

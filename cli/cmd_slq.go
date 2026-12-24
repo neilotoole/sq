@@ -14,6 +14,7 @@ import (
 	"github.com/neilotoole/sq/cli/output"
 	"github.com/neilotoole/sq/cli/output/format"
 	"github.com/neilotoole/sq/cli/run"
+	"github.com/neilotoole/sq/drivers/cassandra"
 	"github.com/neilotoole/sq/drivers/csv"
 	"github.com/neilotoole/sq/drivers/databricks"
 	"github.com/neilotoole/sq/libsq"
@@ -42,7 +43,10 @@ func newSLQCmd() *cobra.Command {
 	// --render-sql is registered here on slq (the active command); the
 	// same flag is mirrored on the root cmd so it shows up in
 	// `sq --help` (see cmd_root.go). Keep the two registrations in sync.
+	// The same goes for cassandra.OptAllowFullScan. sq sql doesn't take it:
+	// it runs the statement as given, with no full-scan check.
 	cmd.Flags().Bool(flag.RenderSQL, false, flag.RenderSQLUsage)
+	addOptionFlag(cmd.Flags(), cassandra.OptAllowFullScan)
 
 	cmd.Flags().StringArray(flag.Arg, nil, flag.ArgUsage)
 	// The --arg value is a free-form variable name (and then a literal value),
@@ -397,6 +401,10 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 		return errz.Wrap(err, "render SQL")
 	}
 
+	reads := make([]output.SQLRead, len(res.Reads))
+	for i, read := range res.Reads {
+		reads[i] = output.SQLRead(read)
+	}
 	return ru.Writers.SQL.Render(output.SQLPayload{
 		SLQ:     slq,
 		SQL:     res.SQL,
@@ -405,7 +413,8 @@ func execSLQRenderSQL(ctx context.Context, ru *run.Run, mArgs map[string]string)
 			Target: res.Target,
 			Inputs: res.Inputs,
 		},
-		Args: mArgs,
+		Reads: reads,
+		Args:  mArgs,
 	})
 }
 
