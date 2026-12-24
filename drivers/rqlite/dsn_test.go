@@ -10,6 +10,7 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/testh/tu"
 )
 
 func TestDsnFromLocation_TLSParam(t *testing.T) {
@@ -190,6 +191,31 @@ func TestDsnFromLocation_MalformedRedaction(t *testing.T) {
 	require.NotContains(t, err.Error(), "secret")
 	require.Contains(t, err.Error(), "invalid location")
 	require.Contains(t, err.Error(), "missing ']' in host")
+}
+
+// TestMalformedLocation_ErrorOmitsPassword verifies that the error for a
+// location that isn't a valid URL shows none of its password. net/url reads
+// the start of a password with an unescaped '/', '?' or '#' as a port, and
+// quotes it.
+func TestMalformedLocation_ErrorOmitsPassword(t *testing.T) {
+	for _, loc := range []string{
+		"rqlite://alice:s3cret/pa55@host:4001",
+		"rqlite://alice:s3cret?pa55@host:4001",
+		"rqlite://alice:s3cret#pa55@host:4001",
+		"rqlite://alice:s3cret",
+		"rqlite://alice:%zzs3cret@host:4001",
+	} {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			_, _, dsnErr := dsnFromLocation(loc)
+			_, _, portErr := locationWithDefaultPort(loc)
+			for _, err := range []error{dsnErr, portErr} {
+				require.ErrorContains(t, err, "invalid")
+				for _, s := range []string{"s3cret", "pa55", "%zz"} {
+					require.NotContains(t, err.Error(), s)
+				}
+			}
+		})
+	}
 }
 
 func TestValidateSource_RejectsContradictions(t *testing.T) {

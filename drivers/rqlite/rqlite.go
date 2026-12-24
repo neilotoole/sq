@@ -45,6 +45,7 @@ import (
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
 	"github.com/neilotoole/sq/libsq/core/errz"
+	"github.com/neilotoole/sq/libsq/core/ioz/httpz"
 	"github.com/neilotoole/sq/libsq/core/jointype"
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/langz"
@@ -352,8 +353,7 @@ func (d *driveri) Ping(ctx context.Context, src *source.Source, _ driver.AccessM
 
 	var n int
 	if err = db.QueryRowContext(ctx, "SELECT 1").Scan(&n); err != nil {
-		return errz.Wrapf(enrichConnError(errw(err), src),
-			"ping %s: %s", src.Handle, src.RedactedLocation())
+		return errz.Wrapf(enrichConnError(errw(err), src), "ping %s", src.Handle)
 	}
 
 	return nil
@@ -430,10 +430,8 @@ func (d *driveri) Renderer() *render.Renderer {
 func locationWithDefaultPort(loc string) (string, bool, error) {
 	u, err := url.Parse(loc)
 	if err != nil {
-		// The *url.Error from url.Parse embeds the raw loc (including any
-		// inline credentials) in its message; stripURLError drops that
-		// wrapper so only the underlying cause is reported.
-		return "", false, errz.Wrap(stripURLError(err), "rqlite: parse location")
+		// The error can quote any part of loc, including the password.
+		return "", false, errz.Wrap(httpz.URLErrorReason(err), "rqlite: parse location")
 	}
 
 	if u.Hostname() == "" {
@@ -483,11 +481,9 @@ func dsnFromLocation(loc string) (string, dsnOpts, error) {
 
 	u, err := url.Parse(loc)
 	if err != nil {
-		// url.Error embeds the raw input URL in its message, which would
-		// echo inline credentials. stripURLError drops that wrapper so the
-		// underlying cause (e.g. "missing ']' in host") is preserved
-		// without the URL.
-		return "", opts, errz.Wrap(stripURLError(err), "rqlite: invalid location")
+		// The error can quote any part of loc, including the password.
+		// URLErrorReason keeps the reason, such as "missing ']' in host".
+		return "", opts, errz.Wrap(httpz.URLErrorReason(err), "rqlite: invalid location")
 	}
 
 	q := u.Query()

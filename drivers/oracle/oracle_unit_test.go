@@ -243,3 +243,39 @@ func TestDriveri_CatalogExists_Empty(t *testing.T) {
 // Compile-time assertion mirroring the production var, kept local so the test
 // file documents the contract it exercises.
 var _ driver.SQLDriver = (*driveri)(nil)
+
+// TestDriveri_MalformedLocation verifies that opening or pinging a source
+// whose location isn't a valid URL fails without showing its password. The
+// location is already resolved, so its password could be from a ${env:NAME}
+// placeholder.
+func TestDriveri_MalformedLocation(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name       string
+		loc        string
+		wantReason string
+	}{
+		{"port", "oracle://alice:s3cret@127.0.0.1:x/sakila", "invalid port"},
+		{"newline", "oracle://alice:s3cret@127.0.0.1:1521/sakila\n", "invalid control character"},
+		{"slash_in_password", "oracle://alice:s3cret/pa55@127.0.0.1/sakila", "invalid port"},
+		{"no_host", "oracle://alice:s3cret", "invalid port"},
+		{"bad_escape", "oracle://alice:%zzs3cret@127.0.0.1/sakila", "invalid URL escape"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := &driveri{log: slog.Default()}
+			src := &source.Source{Handle: "@ora", Type: drivertype.Oracle, Location: tc.loc}
+
+			_, openErr := d.Open(context.Background(), src, driver.ModeReadOnly)
+			pingErr := d.Ping(context.Background(), src, driver.ModeReadOnly)
+			for _, err := range []error{openErr, pingErr} {
+				require.ErrorContains(t, err, tc.wantReason)
+				for _, s := range []string{"s3cret", "pa55", "%zz"} {
+					require.NotContains(t, err.Error(), s)
+				}
+			}
+		})
+	}
+}

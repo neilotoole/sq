@@ -1112,6 +1112,10 @@ func FuzzParse(f *testing.F) {
 		"postgres://alice@db.example.com/sales?password=ab#cd1234",
 		"postgres://alice@db.example.com/sales?sslmode=require#x&password=s3cretpw",
 		"https://host/data.csv?api_key=k3yk3yk3y&x=1",
+		"postgres://alice:s3cretpw/pa55word@host/db",
+		"rqlite://alice:s3cretpw?pa55word@host/db",
+		"mysql://alice:s3cretpw#pa55word@host/db",
+		"sqlserver://alice:s3cretpw",
 	} {
 		f.Add(loc)
 	}
@@ -1128,6 +1132,14 @@ func FuzzParse(f *testing.F) {
 				return err.Error()
 			}
 			return ""
+		}
+		// Parse's error must show nothing after the scheme, because a
+		// malformed location can have its password anywhere.
+		if _, rest, ok := strings.Cut(loc, "://"); ok {
+			parts := strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(":/?#@&=", r) })
+			for _, part := range distinctive(loc, parts) {
+				require.False(t, leaksPassword(parseErrText, loc, part), "Parse error shows part of the location")
+			}
 		}
 		for _, secret := range distinctiveSecrets(loc) {
 			require.False(t, leaksPassword(parseErrText, loc, secret), "Parse error leaks a secret")
@@ -1185,10 +1197,7 @@ func leaksPassword(fn func(string) string, loc, pw string) bool {
 // its first '=', and a pair containing ';' is dropped. So in
 // "?x=a?token=b" the only key is "x".
 //
-// To keep FuzzParse free of false positives, a secret is returned only
-// if it is unlikely to appear in output for any other reason: it must
-// be at least six bytes, contain both a letter and a digit, contain no
-// percent-encoding, and occur exactly once in loc.
+// Only the secrets that distinctive accepts are returned.
 func distinctiveSecrets(loc string) []string {
 	if !hasURLScheme(loc) {
 		return nil
@@ -1219,7 +1228,15 @@ func distinctiveSecrets(loc string) []string {
 		}
 	}
 
-	var secrets []string
+	return distinctive(loc, candidates)
+}
+
+// distinctive returns the candidates that are unlikely to appear in output
+// for any reason other than a leak from loc, to keep FuzzParse free of false
+// positives. Each must be at least six bytes, contain both a letter and a
+// digit, contain no percent-encoding, and occur exactly once in loc.
+func distinctive(loc string, candidates []string) []string {
+	var found []string
 	for _, c := range candidates {
 		if len(c) < 6 || strings.Count(loc, c) != 1 || strings.ContainsAny(c, "%+") {
 			continue
@@ -1227,7 +1244,7 @@ func distinctiveSecrets(loc string) []string {
 		if !strings.ContainsFunc(c, unicode.IsLetter) || !strings.ContainsFunc(c, unicode.IsDigit) {
 			continue
 		}
-		secrets = append(secrets, c)
+		found = append(found, c)
 	}
-	return secrets
+	return found
 }

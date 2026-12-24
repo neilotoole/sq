@@ -1230,6 +1230,76 @@ func TestCmdAdd_AmbiguousURLExplicitHandle(t *testing.T) {
 	require.NotContains(t, tr.Out.String(), "report@home.csv")
 }
 
+// TestCmdAdd_MalformedURLOmitsPassword verifies that sq add doesn't show the
+// password of a database URL that doesn't parse, with or without --handle.
+func TestCmdAdd_MalformedURLOmitsPassword(t *testing.T) {
+	const canary = "SqAddCanary1561"
+	for _, loc := range []string{
+		"postgres://alice:" + canary + "/x@127.0.0.1/sakila",
+		"postgres://alice:x/" + canary + "@127.0.0.1/sakila",
+		"mysql://alice:" + canary + "#x@127.0.0.1/sakila",
+		"postgres://alice:" + canary,
+	} {
+		for _, args := range [][]string{nil, {"--handle", "@h"}} {
+			t.Run(tu.Name(loc, len(args)), func(t *testing.T) {
+				var log bytes.Buffer
+				ctx := lg.NewContext(context.Background(),
+					slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+				tr := testrun.New(ctx, t, nil).Hush()
+				err := tr.Exec(append([]string{"add", loc}, args...)...)
+				require.ErrorContains(t, err, "parse location")
+				require.NotContains(t, err.Error(), canary)
+				require.NotContains(t, tr.Out.String(), canary)
+				require.NotContains(t, tr.ErrOut.String(), canary)
+				require.NotContains(t, log.String(), canary)
+				require.Empty(t, tr.Run.Config.Collection.Handles())
+			})
+		}
+	}
+}
+
+// TestCmdAdd_StoreKeyringMalformedURLOmitsPassword verifies that sq add
+// --store keyring doesn't show the location that it rejects.
+func TestCmdAdd_StoreKeyringMalformedURLOmitsPassword(t *testing.T) {
+	const canary = "SqAddCanary1561"
+	tr := testrun.New(context.Background(), t, nil).Hush()
+	err := tr.Exec("add", "postgres://alice:"+canary, "--handle", "@h", "--driver", "postgres", "--store", "keyring")
+	require.ErrorContains(t, err, "--store keyring requires a URL location")
+	require.NotContains(t, err.Error(), canary)
+}
+
+// TestCmdInspect_MalformedURLOmitsPlaceholderSecret verifies that inspecting or
+// pinging a source whose location isn't a valid URL doesn't show the password,
+// which is only in the location once its placeholder is resolved.
+func TestCmdInspect_MalformedURLOmitsPlaceholderSecret(t *testing.T) {
+	const canary = "SqInspectCanary1561"
+	t.Setenv("SQ_TEST_CANARY_PW", canary)
+	for _, typ := range []drivertype.Type{
+		drivertype.MySQL, drivertype.Oracle, drivertype.Pg, drivertype.MSSQL,
+		drivertype.ClickHouse, drivertype.Rqlite, drivertype.Cassandra,
+	} {
+		t.Run(typ.String(), func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := lg.NewContext(context.Background(),
+				slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			src := source.Source{
+				Handle:   "@h",
+				Type:     typ,
+				Location: typ.String() + "://alice:${env:SQ_TEST_CANARY_PW}@127.0.0.1:x/sakila",
+			}
+			for _, cmd := range []string{"inspect", "ping"} {
+				tr := testrun.New(ctx, t, nil).Hush().Add(src)
+				err := tr.Exec(cmd, "@h")
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), canary)
+				require.NotContains(t, tr.Out.String(), canary)
+				require.NotContains(t, tr.ErrOut.String(), canary)
+				require.NotContains(t, log.String(), canary)
+			}
+		})
+	}
+}
+
 func TestCmdAdd_AmbiguousURLVerify(t *testing.T) {
 	const path = "/report@home.csv"
 	var requested atomic.Bool

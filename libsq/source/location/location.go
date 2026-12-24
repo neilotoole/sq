@@ -6,7 +6,6 @@ package location
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -385,7 +384,7 @@ func short(loc string, typ drivertype.Type, sentinels []string) string {
 // masking a pathological name that embeds userinfo, e.g. "user:pw@x.db".
 func shortFileName(name string) string {
 	if strings.ContainsAny(name, "@=") {
-		// A file name has no query, so redactBestEffort's query masking
+		// A file name has no query, so redactBestEffortDisplay's query masking
 		// doesn't apply: it would turn "report;token=summary.csv" into
 		// "report;token=xxxxx".
 		spans := append(redactRawUserinfoSpans(name), redactRawDSNPasswordSpans(name, 0, nil)...)
@@ -440,7 +439,7 @@ func Parse(loc string) (*Fields, error) {
 	if !strings.Contains(loc, "://") {
 		if strings.Contains(loc, ":/") {
 			// malformed location, such as "sqlite3:/path/to/file"
-			return nil, errz.Errorf("parse location: invalid scheme: %s", redactBestEffort(loc))
+			return nil, errz.New(`parse location: invalid scheme: missing "://"`)
 		}
 
 		// no scheme: it's just a regular file path for a document such as an Excel file
@@ -524,10 +523,7 @@ func Parse(loc string) (*Fields, error) {
 
 	u, err := dburl.Parse(loc)
 	if err != nil {
-		// dburl's error may embed the raw input URL with inline
-		// credentials. Wrap with a redacted-loc message instead of
-		// surfacing dburl's err verbatim.
-		return nil, errz.Errorf("parse location: invalid: %s", redactBestEffort(loc))
+		return nil, parseError(loc, err)
 	}
 
 	fields.Scheme = u.OriginalScheme
@@ -538,30 +534,26 @@ func Parse(loc string) (*Fields, error) {
 	if u.Port() != "" {
 		fields.Port, err = strconv.Atoi(u.Port())
 		if err != nil {
-			return nil, errz.Wrapf(err, "parse location: invalid port {%s}: %s", u.Port(),
-				redactBestEffort(loc))
+			return nil, portError(loc)
 		}
 	}
 
 	switch fields.Scheme {
 	default:
-		return nil, errz.Errorf("parse location: invalid scheme: %s", redactBestEffort(loc))
+		// dburl knows u.Scheme, which excludes any "+transport", so it's safe to
+		// show.
+		return nil, errz.Errorf("parse location: invalid scheme: %s", u.Scheme)
 	case "sqlserver":
 		fields.DriverType = drivertype.MSSQL
 
 		u2, err := url.ParseRequestURI(loc)
 		if err != nil {
-			// url.Error embeds the raw input URL, which may carry inline
-			// credentials. See parseRqlite.
-			if uerr, ok := errors.AsType[*url.Error](err); ok {
-				err = uerr.Err
-			}
-			return nil, errz.Wrapf(err, "parse location: %s", redactBestEffort(loc))
+			return nil, parseError(loc, err)
 		}
 
 		vals, err := url.ParseQuery(u2.RawQuery)
 		if err != nil {
-			return nil, errz.Wrapf(err, "parse location: %s", redactBestEffort(loc))
+			return nil, parseError(loc, err)
 		}
 		fields.Name = vals.Get("database")
 	case "postgres":
@@ -591,6 +583,32 @@ func Parse(loc string) (*Fields, error) {
 	}
 
 	return fields, nil
+}
+
+// parseError returns the error for a loc that Parse can't parse because of
+// err. It shows the reason, but no part of loc other than a scheme that sq
+// knows.
+//
+// Masking only the password isn't possible, because a malformed loc has no
+// reliable place to look for it. A password with an unescaped '/', '?' or '#'
+// in it, or with no '@' after it, can end up in the host, port, path, query or
+// fragment.
+func parseError(loc string, err error) error {
+	return errz.Wrapf(httpz.URLErrorReason(err), "parse location: %s", maskMalformed(loc))
+}
+
+// portError is parseError for a port that's a number, but is too big. The
+// conversion error isn't used, because it quotes the port.
+func portError(loc string) error {
+	return errz.Wrapf(strconv.ErrRange, "parse location: %s: invalid port", maskMalformed(loc))
+}
+
+// maskMalformed masks all of loc, except for a scheme that sq knows.
+func maskMalformed(loc string) string {
+	if scheme := Scheme(loc); scheme != "" {
+		return scheme + "://xxxxx"
+	}
+	return "xxxxx"
 }
 
 // parseHTTP extracts the fields of a remote file URL without quoting
@@ -628,13 +646,7 @@ func parseHTTP(loc string, fields *Fields) (*Fields, error) {
 func parseRqlite(loc string, fields *Fields) (*Fields, error) {
 	u, err := url.ParseRequestURI(loc)
 	if err != nil {
-		// url.Error embeds the raw input URL, which may carry inline
-		// credentials. Strip that wrapper so only the redacted loc
-		// appears in the message, but keep the underlying cause.
-		if uerr, ok := errors.AsType[*url.Error](err); ok {
-			err = uerr.Err
-		}
-		return nil, errz.Wrapf(err, "parse location: %s", redactBestEffort(loc))
+		return nil, parseError(loc, err)
 	}
 
 	fields.Scheme = u.Scheme
@@ -648,8 +660,7 @@ func parseRqlite(loc string, fields *Fields) (*Fields, error) {
 	if u.Port() != "" {
 		fields.Port, err = strconv.Atoi(u.Port())
 		if err != nil {
-			return nil, errz.Wrapf(err, "parse location: invalid port {%s}: %s", u.Port(),
-				redactBestEffort(loc))
+			return nil, portError(loc)
 		}
 	}
 	fields.Name = strings.TrimPrefix(u.Path, "/")
@@ -666,7 +677,7 @@ func parseDatabricks(loc string, fields *Fields) (*Fields, error) {
 
 	u, err := url.ParseRequestURI(loc)
 	if err != nil {
-		return nil, errz.Errorf("parse location: %s", redactBestEffort(loc))
+		return nil, parseError(loc, err)
 	}
 
 	fields.DriverType = drivertype.Databricks
@@ -1366,33 +1377,19 @@ func hasURLScheme(loc string) bool {
 // "?key=" can't hide the pair that follows it.
 var redactRawQueryKey = regexp.MustCompile(`[?&;#]([^=?&;#]+)=`)
 
-// redactBestEffort applies regex-based credential masking to inputs
-// that the structured parsers (url.ParseRequestURI / dburl.Parse) could
-// not handle, for use in error messages. It catches the URL userinfo
-// "user:pw@" pattern, the common DSN/ODBC "PWD=value" form, and the
-// value of any query parameter that IsSecretQueryParam reports as
+// redactBestEffortDisplay applies regex-based credential masking to
+// inputs that the structured parsers (url.ParseRequestURI / dburl.Parse)
+// could not handle, for display, as in Redact and Short. It catches the
+// URL userinfo "user:pw@" pattern, the common DSN/ODBC "PWD=value" form,
+// and the value of any query parameter that IsSecretQueryParam reports as
 // secret, such as "?sslpassword=value". Other credential-bearing shapes
-// will pass through unmasked: when that matters, fix the upstream
-// parser, don't rely on this. The goal is "don't leak inline passwords
-// in error messages and log lines when the loc is malformed enough that
-// the structured redactors give up".
+// will pass through unmasked, so don't use this in an error message: see
+// parseError.
 //
-// A malformed location's query may not start where a URL parser would
-// put it, so this looks for secret "key=value" pairs anywhere in loc,
-// path and fragment included. That can mask text that isn't a secret,
-// which is the safe failure for an error message. For display, use
-// redactBestEffortDisplay.
-func redactBestEffort(loc string) string {
-	spans := redactRawUserinfoSpans(loc)
-	spans = append(spans, redactKeywordValueSpans(loc, 0, nil)...)
-	return maskSpans(loc, spans)
-}
-
-// redactBestEffortDisplay is redactBestEffort for display, as in Redact
-// and Short. If loc's ${scheme:path} placeholders have been swapped for
-// sentinels (see withPlaceholdersPreserved), sentinels holds them, and
-// a secret value made up entirely of sentinels is kept, so its
-// placeholders survive.
+// If loc's ${scheme:path} placeholders have been swapped for sentinels
+// (see withPlaceholdersPreserved), sentinels holds them, and a secret
+// value made up entirely of sentinels is kept, so its placeholders
+// survive.
 //
 // A URL (see hasURLScheme) is read by URL rules, the way Redact's own
 // query masking reads it: the query is split into pairs on '&', each
@@ -1405,9 +1402,9 @@ func redactBestEffort(loc string) string {
 // value stops at '/', '?', '#' and '@'.
 //
 // Any other loc, such as an ODBC-style "Server=...;PWD=..." string,
-// follows no URL rules, so it gets redactBestEffort's broad scans, even
-// if it contains a URL, as in "...;PWD=a/b;Url=http://x". The URL
-// pattern for "PWD=value" would stop at the '/' in "a/b".
+// follows no URL rules, so all of it is scanned for secret "key=value"
+// pairs, even if it contains a URL, as in "...;PWD=a/b;Url=http://x". The
+// URL pattern for "PWD=value" would stop at the '/' in "a/b".
 func redactBestEffortDisplay(loc string, sentinels []string) string {
 	spans := redactRawUserinfoSpans(loc)
 	if !hasURLScheme(loc) {
@@ -1864,19 +1861,13 @@ func MergeQuery(loc string, params url.Values) (string, error) {
 	}
 	u, err := url.Parse(loc)
 	if err != nil {
-		// url.Error embeds the raw input (which may carry inline
-		// credentials); strip the wrapper and redact the loc.
-		if uerr, ok := errors.AsType[*url.Error](err); ok {
-			err = uerr.Err
-		}
-		return "", errz.Wrapf(err, "merge query: invalid location: %s",
-			redactBestEffort(loc))
+		return "", errz.Wrapf(httpz.URLErrorReason(err), "merge query: invalid location: %s",
+			maskMalformed(loc))
 	}
 	if u.Scheme == "" {
 		// url.Parse accepts bare file paths; without a scheme there is
 		// no URL to merge query params into.
-		return "", errz.Errorf("merge query: location has no scheme: %s",
-			redactBestEffort(loc))
+		return "", errz.New("merge query: location has no scheme")
 	}
 	q := u.Query()
 	for k, vs := range params {

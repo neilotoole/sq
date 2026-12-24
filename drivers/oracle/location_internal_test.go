@@ -75,7 +75,7 @@ func TestDSNFromLocation_PreservesLocation(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 
-	// go-ora reports the error for a location that isn't a valid URL.
+	// A location that isn't a valid URL is returned as is. See doOpen.
 	const badLoc = "oracle://sakila:p%zz@host:1521/SAKILA"
 	dsn, err = dsnFromLocation(badLoc)
 	require.NoError(t, err)
