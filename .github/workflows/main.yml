@@ -590,7 +590,7 @@ jobs:
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Keep in sync with format.yml.
-          bun-version: 1.4.5
+          bun-version: 1.5.0
 
       - name: Lint JSON Schemas with Vacuum and Sourcemeta
         if: needs.changes.outputs.jsonschema_lint == 'true'
