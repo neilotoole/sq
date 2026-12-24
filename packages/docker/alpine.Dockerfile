@@ -19,8 +19,9 @@ RUN --mount=type=bind,source=packages/docker,target=/tmp/docker-packaging \
 # GoReleaser puts the exact release binary in the per-platform build context.
 # Set its permissions in the COPY layer so the binary occupies one layer.
 COPY --chmod=0755 $TARGETPLATFORM/sq /usr/local/bin/sq
-# Tells sq that it is running in this image: see cli/updatecheck/channel.go.
-RUN touch /etc/sq-image
+# Tells sq that it is running in this image, and which variant: see
+# cli/updatecheck/channel.go.
+RUN echo slim > /etc/sq-image
 RUN mkdir -p /etc/bash_completion.d/ \
     && sq completion bash > /etc/bash_completion.d/sq \
     && echo "source /etc/bash/bash_completion.sh" >> /etc/bash/bashrc
@@ -32,6 +33,8 @@ COPY --chmod=0755 packages/docker/entrypoint.sh /entrypoint.sh
 ENTRYPOINT ["/entrypoint.sh"]
 
 FROM base AS full
+
+RUN echo full > /etc/sq-image
 
 # mysql-client uses MariaDB's auth plugins, including caching_sha2_password.
 # The standalone DuckDB CLI needs libstdc++.

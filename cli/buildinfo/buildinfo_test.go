@@ -77,6 +77,8 @@ func TestGoreleaserLdflags(t *testing.T) {
 				}
 				if isRelease {
 					require.Equal(t, buildinfo.UpdateCheckEnabled, got["UpdateCheck"])
+					// Without a version, it's a development build, which doesn't check.
+					require.NotEmpty(t, got["Version"])
 				}
 			}
 		})

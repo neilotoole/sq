@@ -96,19 +96,26 @@ and Nix, never check. Use `sq version --check` to look up the latest release now
 Before you upgrade, check the [CHANGELOG](https://github.com/neilotoole/sq/blob/master/CHANGELOG.md)
 for breaking changes, which are marked with ☢️. Then use the command for your platform:
 
-| Platform            | Command                                                 |
-| ------------------- | ------------------------------------------------------- |
-| macOS               | `brew upgrade sq`                                       |
-| Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sq` |
-| Fedora, Rocky Linux | `sudo dnf upgrade sq`                                   |
-| Alpine, Arch Linux  | Run the install command again                           |
-| Windows             | `scoop update sq` (add `--global` for a global install) |
-| Docker              | `docker pull ghcr.io/neilotoole/sq`                     |
+| Platform            | Command                                                                          |
+| ------------------- | -------------------------------------------------------------------------------- |
+| macOS               | `brew upgrade sq`                                                                |
+| Ubuntu, Debian      | `sudo apt update && sudo apt install --only-upgrade sq`                          |
+| Fedora, Rocky Linux | `sudo dnf upgrade sq`                                                            |
+| Alpine, Arch Linux  | Run the install command again                                                    |
+| Windows             | `scoop update sq`, or as administrator, `scoop update sq --global`               |
+| Docker              | `docker pull ghcr.io/neilotoole/sq`, or `docker pull ghcr.io/neilotoole/sq:full` |
 
-The `apt` and `dnf` commands only work if you installed `sq` with the install command. If you
-downloaded a binary, `.deb`, `.rpm` or `.apk` yourself, download the
-[latest release](https://github.com/neilotoole/sq/releases/latest) instead. Without the setup from
-the install command, `apt` can replace `sq` with [a different `sq`](/docs/install/other#sequoia).
+The Linux commands are for `sq` installed with the install command. Otherwise:
+
+- If you downloaded a binary, `.deb`, `.rpm` or `.apk` yourself, download the
+  [latest release](https://github.com/neilotoole/sq/releases/latest).
+- If you installed `sq` from [another package source](/docs/install/other#other-packages), such as
+  Alpine's, Void's or MacPorts', upgrade it with that package manager. It can lag behind the latest
+  release.
+
+If the `apt` repository from the install command is missing or disabled, for example after you
+upgrade Ubuntu to a new release, run the install command again, which also upgrades `sq`. Otherwise,
+`apt` can replace `sq` with [a different `sq`](/docs/install/other#sequoia).
 
 <a id="binaries"></a>
 <a id="nix"></a>

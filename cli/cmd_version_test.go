@@ -250,6 +250,29 @@ func TestCmdVersion_updateCheck_off(t *testing.T) {
 	})
 }
 
+func TestCmdVersion_updateCheck_cached(t *testing.T) {
+	setupVersionUpdateCheck(t, "v0.50.0", false)
+	ctx := context.Background()
+
+	// A successful lookup is cached.
+	tr := testrun.New(ctx, t, nil)
+	tr.Run.UpdateChecker.Fetch, _ = fakeFetch("0.60.0")
+	require.NoError(t, tr.Exec("version", "--check"))
+
+	// Without a terminal, verbose output shows the cached release.
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "Latest version:        v0.60.0 available\n")
+	require.Contains(t, tr.OutString(), "Update check:          off (output is not a terminal)")
+
+	// If the check is turned off, the cached release isn't shown.
+	t.Setenv(updatecheck.EnvarNoUpdateCheck, "1")
+	tr = testrun.New(ctx, t, tr)
+	require.NoError(t, tr.Exec("version", "--text", "--verbose"))
+	require.Contains(t, tr.OutString(), "Latest version:        unknown\n")
+	require.Contains(t, tr.OutString(), "Update check:          off (SQ_NO_UPDATE_CHECK)")
+}
+
 func TestCmdVersion_updateCheck_homebrew(t *testing.T) {
 	// Homebrew builds sq from source without the release ldflags, so
 	// buildinfo.UpdateCheck is empty, but the update check is still on.

@@ -30,8 +30,8 @@ address. Homebrew users don't hear about a release before `brew upgrade` can ins
 - you use `--json` or `--yaml`, in which case `latest_version` is `null`;
 - the update check is off.
 
-The update check is always off in development builds, Nix installs, Docker and Podman containers,
-and builds from source that don't turn it on, such as Void Linux's package. It's on by default in
+The update check is always off in development builds, Nix installs, Linux containers run by Docker
+or Podman, and builds from source that don't turn it on, such as Void Linux's package. It's on by default in
 Homebrew installs and the `sq` release builds, which include the project's apt and yum
 repositories. See [packaging `sq`](/docs/install/other#packaging).
 
