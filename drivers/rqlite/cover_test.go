@@ -6,6 +6,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/neilotoole/sq/drivers/rqlite"
+	"github.com/neilotoole/sq/libsq/core/options"
+	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh"
 	"github.com/neilotoole/sq/testh/sakila"
@@ -22,7 +24,8 @@ func TestSchemaAndCatalogMethods(t *testing.T) {
 	th := testh.New(t)
 	src := th.Source(sakila.RQ)
 	grip := th.Open(src)
-	require.Equal(t, src, grip.Source())
+	// Grips.Open applies the base config options to the source.
+	require.Equal(t, driver.SourceWithBaseOptions(src, options.FromContext(th.Context)), grip.Source())
 
 	db, err := grip.DB(th.Context)
 	require.NoError(t, err)
