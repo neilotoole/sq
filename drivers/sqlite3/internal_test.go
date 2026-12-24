@@ -172,6 +172,27 @@ func TestConnDSN_ReadWrite(t *testing.T) {
 	}
 }
 
+// An explicit read-only open ends with mode=ro, which overrides an earlier
+// mode, and never uses a shared cache (gh2037).
+func TestConnDSN_ReadOnlyExplicit(t *testing.T) {
+	t.Chdir(tu.TempDir(t))
+	require.NoError(t, os.WriteFile("test.db", nil, 0o600))
+	for _, tc := range []struct{ dsn, want string }{
+		{"test.db", "file:test.db?mode=ro"},
+		{"test.db?mode=ro", "file:test.db?mode=ro"},
+		{"test.db?mode=rw", "file:test.db?mode=rw&mode=ro"},
+		{"test.db?mode=rwc&cache=shared#frag", "file:test.db?mode=rwc&cache=private&mode=ro#frag"},
+		{"test.db?mode=memory", "file:test.db?mode=memory"},
+		{":memory:", ":memory:"},
+	} {
+		t.Run(tc.dsn, func(t *testing.T) {
+			got, err := connDSN("@db", tc.dsn, driver.ModeReadOnlyExplicit)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestConnDSN_InvalidURI(t *testing.T) {
 	for _, dsn := range []string{"file:/private%zz.db", "file://private@localhost/db", "file://private/db"} {
 		_, err := connDSN("@db", dsn, driver.ModeReadOnly)

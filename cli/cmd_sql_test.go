@@ -1258,6 +1258,68 @@ func TestCmd_SQLiteModeRO(t *testing.T) {
 	}
 }
 
+// TestSQL_ReadOnly_SQLite verifies that "sq sql --readonly" can read a SQLite
+// source but not write to it, or to a file that the SQL attaches, whatever the
+// location's params say (#2037).
+func TestSQL_ReadOnly_SQLite(t *testing.T) {
+	const wantErr = "attempt to write a readonly database"
+	for _, params := range []string{
+		"", "?mode=ro", "?mode=rw", "?mode=rwc", "?cache=shared", "?_query_only=0", "?_journal_mode=WAL",
+	} {
+		t.Run(params, func(t *testing.T) {
+			th := testh.New(t)
+			dir := tu.TempDir(t)
+			path := filepath.ToSlash(filepath.Join(dir, "test.db"))
+			otherPath := filepath.ToSlash(filepath.Join(dir, "other.db"))
+			newPath := filepath.ToSlash(filepath.Join(dir, "new.db"))
+			newSrc := func(handle, path string) source.Source {
+				return source.Source{Handle: handle, Type: drivertype.SQLite, Location: "sqlite3://" + path}
+			}
+
+			// A matching journal mode lets a "_journal_mode" source open.
+			seed := newSrc("@seed", path)
+			if strings.Contains(params, "_journal_mode") {
+				seed.Location += params
+			}
+			other := newSrc("@other", otherPath)
+			db := newSrc("@db", path+params)
+			tr := testrun.New(th.Context, t, nil).Add(seed, other, db).Hush()
+			for _, h := range []string{"@seed", "@other"} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src", h, "CREATE TABLE t AS SELECT 1 AS id"))
+			}
+
+			for _, stmt := range []string{
+				"INSERT INTO t VALUES (2)",
+				"WITH x AS (SELECT 1) DELETE FROM t",
+				"CREATE TABLE t2 (id INTEGER)",
+				"ATTACH '" + path + "' AS x; DELETE FROM x.t",
+				"ATTACH '" + otherPath + "' AS x; DELETE FROM x.t",
+				"ATTACH '" + newPath + "' AS x; CREATE TABLE x.t (id INTEGER)",
+				// SQL can turn off query_only, but the source is still protected.
+				"PRAGMA query_only = OFF; DELETE FROM t",
+			} {
+				for _, flg := range []string{"--readonly", "--ro"} {
+					err := tr.Reset().Exec("sql", "--src=@db", flg, stmt)
+					require.ErrorContains(t, err, wantErr, "%s: %s", flg, stmt)
+				}
+			}
+
+			for _, h := range []string{"@db", "@other"} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src", h, "--readonly", "--csv", "--no-header",
+					"SELECT id FROM t"))
+				require.Equal(t, "1\n", tr.Out.String(), h)
+			}
+
+			// The flag applies only to the source, even if the destination is
+			// the same file.
+			for _, dest := range []string{"@other.out", "@seed.out"} {
+				require.NoError(t, tr.Reset().Exec("sql", "--src=@db", "--readonly", "--insert="+dest,
+					"SELECT id FROM t"), dest)
+			}
+		})
+	}
+}
+
 // TestCmdInsert_SQLiteSameFile verifies that an --insert into the SQLite file
 // that the query reads doesn't wait for the busy timeout each time that the
 // insert outgrows SQLite's page cache (#2212). The small cache and the long

@@ -63,6 +63,18 @@ while `sq` is reading it, the results can be wrong. Changes that are still in th
 write-ahead log aren't visible.
 {{< /alert >}}
 
+To make a single [`sq sql`](/docs/cmd/sql) command read-only, use `--readonly` (or `--ro`) instead of
+changing the source:
+
+```shell
+$ sq sql --src @sakila --readonly 'DELETE FROM actor'
+sq: SQL stmt against @sakila failed: DELETE FROM actor: attempt to write a readonly database
+```
+
+`--readonly` overrides `mode=rw` and `mode=rwc` in the location. It also refuses writes to temporary
+tables and to files that the SQL attaches. With `--insert`, it applies only to the source that's
+queried. If that's also the destination, it has no effect.
+
 The full set of supported parameters can be found in the `mattn/sqlite3`
 [docs](https://github.com/mattn/go-sqlite3#connection-string).
 

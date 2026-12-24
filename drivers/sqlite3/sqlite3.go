@@ -156,9 +156,9 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 	}
 }
 
-// Open implements driver.Driver. A read-only mode doesn't make the
-// connection read-only, but it does refuse a database file that doesn't
-// exist, instead of creating it. See doOpen.
+// Open implements driver.Driver. Only driver.ModeReadOnlyExplicit makes the
+// connection read-only, but either read-only mode refuses a database file that
+// doesn't exist, instead of creating it. See doOpen.
 func (d *driveri) Open(ctx context.Context, src *source.Source, mode driver.AccessMode) (driver.Grip, error) {
 	// OpeningPing also logs the source on failure. A resolved secret can
 	// occur anywhere in the location, including the file path.
@@ -202,7 +202,11 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 		return nil, err
 	}
 
-	db := sql.OpenDB(&connector{driver: NewDBDriver(), dsn: dsn})
+	db := sql.OpenDB(&connector{
+		driver:    NewDBDriver(),
+		dsn:       dsn,
+		queryOnly: mode == driver.ModeReadOnlyExplicit,
+	})
 	driver.ConfigureDB(ctx, db, src.Options)
 	return db, nil
 }
@@ -212,16 +216,37 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source, mode driver.Ac
 type connector struct {
 	driver *msqlite3.SQLiteDriver
 	dsn    string
+
+	// queryOnly makes each connection refuse all writes, including to temp
+	// tables and attached files. It backs up mode=ro, which protects only the
+	// source's own connection to its file: SQL could still attach a file,
+	// even the source's, and write to it (gh2037). SQL can turn query_only
+	// off, but not mode=ro.
+	queryOnly bool
 }
 
 func (c *connector) Driver() sqldriver.Driver { return c.driver }
 
-func (c *connector) Connect(_ context.Context) (sqldriver.Conn, error) {
+func (c *connector) Connect(ctx context.Context) (sqldriver.Conn, error) {
 	conn, err := c.driver.Open(c.dsn)
 	if err != nil {
 		// Only the driver sees the DSN. Scrub its error before errz records
 		// the message for stack output, leaving context errors untouched.
 		return nil, errz.Err(scrubQueryError(c.dsn, err))
+	}
+	if !c.queryOnly {
+		return conn, nil
+	}
+
+	execer, ok := conn.(sqldriver.ExecerContext)
+	if !ok {
+		err = errz.Errorf("unexpected SQLite connection type %T", conn)
+	} else {
+		_, err = execer.ExecContext(ctx, "PRAGMA query_only = ON", nil)
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, errw(err)
 	}
 	return conn, nil
 }
@@ -1344,9 +1369,11 @@ func PathFromLocation(src *source.Source) (string, error) {
 // either accessMode is read-only or the params don't allow SQLite to create
 // it: mode is "ro" or "rw", or immutable is true.
 //
-// If accessMode is read-only and dsn doesn't set mode, connDSN sets mode=rw,
-// so that every connection in the pool can open an existing database for
-// writing but can't create a missing file (gh1623).
+// If accessMode is driver.ModeReadOnly and dsn doesn't set mode, connDSN sets
+// mode=rw, so that every connection in the pool can open an existing database
+// for writing but can't create a missing file (gh1623). For
+// driver.ModeReadOnlyExplicit, it sets mode=ro, overriding any mode in dsn
+// except "memory" (gh2037).
 func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	uri := dsn
 	if !strings.HasPrefix(dsn, "file:") {
@@ -1365,7 +1392,7 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	if err != nil || u.User != nil || (u.Host != "" && u.Host != "localhost") {
 		return "", errz.Errorf("%s: invalid SQLite file URI", handle)
 	}
-	mode, err := normalizeQuery(handle, u)
+	mode, err := normalizeQuery(handle, u, accessMode)
 	if err != nil {
 		return "", err
 	}
@@ -1400,7 +1427,14 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 			return "", err
 		}
 	}
-	if mode != "" || !accessMode.IsReadOnly() {
+
+	var addMode string
+	switch {
+	case accessMode == driver.ModeReadOnlyExplicit && mode != "ro":
+		addMode = "mode=ro" // SQLite uses the last mode.
+	case accessMode == driver.ModeReadOnly && mode == "":
+		addMode = "mode=rw"
+	default:
 		return u.String(), nil
 	}
 
@@ -1408,7 +1442,7 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 	if u.RawQuery != "" {
 		u.RawQuery += "&"
 	}
-	u.RawQuery += "mode=rw"
+	u.RawQuery += addMode
 	return u.String(), nil
 }
 
@@ -1416,10 +1450,11 @@ func connDSN(handle, dsn string, accessMode driver.AccessMode) (string, error) {
 // SQLite can echo a bad value. It returns the explicit mode, if any.
 //
 // It also replaces cache=shared with cache=private for a mode=ro or immutable
-// source. Connections that share a cache share its access mode too, so if
-// another source for the same file were writable, whichever was opened first
-// would decide whether both could write.
-func normalizeQuery(handle string, u *url.URL) (string, error) {
+// source, or if accessMode is driver.ModeReadOnlyExplicit. Connections that
+// share a cache share its access mode too, so if another source for the same
+// file were writable, whichever was opened first would decide whether both
+// could write.
+func normalizeQuery(handle string, u *url.URL, accessMode driver.AccessMode) (string, error) {
 	params, err := url.ParseQuery(u.RawQuery)
 	// SQLite truncates names and values at NUL. Check the fragment too.
 	// go-sqlite3 parses it as part of the query and passes vfs as a C string.
@@ -1447,7 +1482,7 @@ func normalizeQuery(handle string, u *url.URL) (string, error) {
 	// Rewrite just those fields so all other query bytes keep their order
 	// and escaping. ParseQuery above already checked the escapes.
 	shared := "=shared"
-	if slices.Contains(params["mode"], "ro") || isImmutable(params) {
+	if accessMode == driver.ModeReadOnlyExplicit || slices.Contains(params["mode"], "ro") || isImmutable(params) {
 		shared = "=private"
 	}
 	fields := strings.Split(u.RawQuery, "&")
