@@ -288,7 +288,8 @@ jobs:
             cover_args=(-cover -coverpkg=./... -coverprofile=coverage.out)
           fi
 
-          go test -tags '${{ env.BUILD_TAGS }}' -timeout 25m -v "${cover_args[@]}" ./...
+          # -w speeds up linking; see TEST_LDFLAGS in main.yml.
+          go test -tags '${{ env.BUILD_TAGS }}' -ldflags=-w -timeout 25m -v "${cover_args[@]}" ./...
 
       - name: Upload coverage to Codecov
         # always(), as in coverage.yml: a leg with a failing test still

@@ -275,6 +275,9 @@ also define `BUILD_TAGS`. Keep the SQLite tags in all five workflows, the `Makef
 per-platform GoReleaser configs in sync. The source installation instructions use `make install`,
 which takes its tags from the `Makefile`.
 
+`TEST_LDFLAGS` is passed to `go test` in `test-nix` and the Windows jobs. Its `-w` leaves out DWARF
+debug info, so the test binaries link faster.
+
 ### Sharded test jobs
 
 The slowest test jobs run as several parallel jobs, each testing a share of the packages:

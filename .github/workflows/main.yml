@@ -33,6 +33,10 @@ env:
   GOLANGCI_LINT_VERSION: v2.16.0
   TPARSE_VERSION: v0.18.0
   BUILD_TAGS: "sqlite_vtable sqlite_stat4 sqlite_fts5 sqlite_math_functions"
+  # -w leaves DWARF debug info out of the test binaries, which makes them faster
+  # to link. That matters because about 40 of them include DuckDB. Stack traces
+  # and race reports don't use DWARF.
+  TEST_LDFLAGS: "-w"
 
 permissions:
   contents: read
@@ -140,7 +144,7 @@ jobs:
           fi
           echo "Shard $SHARD of $SHARDS: ${#pkgs[@]} of $(grep -c '' "$RUNNER_TEMP/packages.txt") packages"
 
-          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json \
+          go test -tags '${{ env.BUILD_TAGS }}' -ldflags '${{ env.TEST_LDFLAGS }}' -timeout 20m -v -json \
             "${test_args[@]}" "${pkgs[@]}" | tee gotest.out.json
 
       - name: "Test output"
@@ -287,7 +291,7 @@ jobs:
         run: go build -tags '${{ env.BUILD_TAGS }}' -v ./...
 
       - name: Smoke tests
-        run: go test -tags '${{ env.BUILD_TAGS }}' -timeout 10m -v ./test/smoke/...
+        run: go test -tags '${{ env.BUILD_TAGS }}' -ldflags '${{ env.TEST_LDFLAGS }}' -timeout 10m -v ./test/smoke/...
 
   changes:
     # Decides which jobs a PR runs. code is false when the PR touches only
@@ -461,7 +465,7 @@ jobs:
 
           # We send the Go test output to a file, so that "tparse" can
           # render pretty output below.
-          go test -tags '${{ env.BUILD_TAGS }}' -timeout 20m -v -json "${pkgs[@]}" > gotest.out.json
+          go test -tags '${{ env.BUILD_TAGS }}' -ldflags '${{ env.TEST_LDFLAGS }}' -timeout 20m -v -json "${pkgs[@]}" > gotest.out.json
 
       - name: "Test output"
         if: always()
