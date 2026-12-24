@@ -270,8 +270,8 @@ func (m *Model) finishFollow() {
 	}
 }
 
-// Postgres can report an incoming key from a different schema without
-// naming that schema. Check that the local table actually declares it.
+// Incoming keys omit the declaring schema. Verify that the local table
+// still declares the same key before following a cached Postgres link.
 func (dest *fkTarget) declaresKey(md *metadata.Table) bool {
 	if md == nil || md.FK == nil {
 		return false
