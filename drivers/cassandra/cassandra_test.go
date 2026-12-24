@@ -19,6 +19,7 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/core/record"
+	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/core/stringz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
@@ -84,6 +85,28 @@ func TestPlan(t *testing.T) {
 		{
 			name: "no-rows", in: `.actor | .[0:0]`,
 			want: `SELECT * FROM "actor" /* sq returns the columns, and no rows */`,
+		},
+		{
+			name: "no-rows-sorted", in: `.actor | order_by(.last_name) | .[5:5]`,
+			want: `SELECT * FROM "actor" /* sq returns the columns, and no rows */`,
+		},
+		{
+			name: "no-rows-filtered", in: `.actor | where(.first_name == "TOM") | .[0:0]`,
+			want: `SELECT * FROM "actor" /* sq returns the columns, and no rows */`,
+		},
+		{
+			name: "no-rows-unique", in: `.actor | .first_name | unique | .[0:0]`,
+			want: `SELECT "first_name" FROM "actor" /* sq returns the columns, and no rows */`,
+		},
+		{
+			name: "no-rows-count", in: `.actor | count | .[0:0]`,
+			want: `SELECT (int)1 AS "1" FROM "actor" /* sq returns the columns, and no rows */`, staged: true,
+		},
+		{
+			name: "no-rows-join", in: `.actor | join(.film_actor, .actor_id) | .[0:0]`,
+			want: `SELECT * FROM "actor" /* sq returns the columns, and no rows */` + "\n" +
+				`SELECT * FROM "film_actor" /* sq returns the columns, and no rows */`,
+			staged: true,
 		},
 		{name: "sort-table", in: `.actor | order_by(.last_name)`, want: `SELECT * FROM "actor"`, staged: true},
 		{
@@ -171,7 +194,33 @@ func TestPlan(t *testing.T) {
 		},
 
 		{name: "count-partition", in: pinned + `) | count`, want: `SELECT count(*) AS "count"` + wherePinned},
-		{name: "count-table", in: `.actor | count`, want: refused, wantScan: `SELECT count(*) AS "count" FROM "actor"`},
+		{name: "count-table", in: `.actor | count`, want: `SELECT count(*) AS "count" FROM "actor"`},
+		{name: "count-table-alias", in: `.actor | count:n`, want: `SELECT count(*) AS "n" FROM "actor"`},
+		{
+			name: "count-not-indexed", in: `.actor | where(.first_name == "TOM") | count`,
+			want: refused, wantScan: `SELECT count(*) AS "count" FROM "actor" WHERE "first_name" = 'TOM' ALLOW FILTERING`,
+		},
+		{
+			// CQL has no OR.
+			name: "count-or", in: `.actor | where(.first_name == "TOM" || .last_name == "CAGE") | count`,
+			want: refused, wantScan: `SELECT "first_name", "last_name" FROM "actor"`, staged: true,
+		},
+		{
+			name: "count-offset", in: `.actor | .[5:] | count`,
+			want: refused, wantScan: `SELECT (int)1 AS "1" FROM "actor"`, staged: true,
+		},
+		{
+			name: "count-join", in: `.actor | join(.film_actor, .actor_id) | count`,
+			want: refused, wantScan: "SELECT \"actor_id\" FROM \"actor\"\nSELECT \"actor_id\" FROM \"film_actor\"", staged: true,
+		},
+		{
+			name: "count-unique", in: `.actor | .first_name | unique | count`,
+			want: refused, wantScan: `SELECT "first_name" FROM "actor"`, staged: true,
+		},
+		{
+			name: "max-table", in: `.actor | max(.actor_id)`,
+			want: refused, wantScan: `SELECT "actor_id" FROM "actor"`, staged: true,
+		},
 		{
 			name: "count-limit", in: `.actor | count | .[0:1]`,
 			want: refused, wantScan: `SELECT (int)1 AS "1" FROM "actor"`, staged: true,
@@ -645,4 +694,154 @@ func TestVirtualKeyspace(t *testing.T) {
 		&libsq.QueryContext{Collection: coll, Grips: th.Grips()})
 	require.NoError(t, err)
 	require.Equal(t, md.Catalog, sink.Recs[0][0])
+}
+
+// TestAlterTable checks that a query uses the current columns of a table that
+// has changed since an earlier query on the same connection.
+func TestAlterTable(t *testing.T) {
+	t.Parallel()
+	for _, query := range []string{
+		"",
+		" | .[0:0]",
+		" | order_by(.id)",
+		" | where(.id == 1)",
+	} {
+		t.Run("query"+query, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			src := th.Source(sakila.Cass)
+			tbl := createTable(t, th, src, "(id int PRIMARY KEY, a text)")
+			requireCols := func(want ...string) {
+				t.Helper()
+				sink, err := th.QuerySLQ(src.Handle+"."+tbl+query, nil)
+				require.NoError(t, err)
+				require.Equal(t, want, sink.RecMeta.Names())
+			}
+
+			requireCols("id", "a")
+			th.ExecSQL(src, "ALTER TABLE "+tbl+" ADD b int")
+			requireCols("id", "a", "b")
+			_, err := th.QuerySLQ(src.Handle+"."+tbl+" | where(.id == 1) | .b", nil)
+			require.NoError(t, err)
+			th.ExecSQL(src, "ALTER TABLE "+tbl+" DROP a")
+			requireCols("id", "b")
+			_, err = th.QuerySLQ(src.Handle+"."+tbl+" | where(.id == 1) | .a", nil)
+			require.Error(t, err)
+		})
+	}
+}
+
+// TestNoRows_unorderedFilter checks that a query that needs none of a table's
+// rows doesn't fail because of a filter that the scratch database can't
+// evaluate.
+func TestNoRows_unorderedFilter(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	src := th.Source(sakila.Cass)
+	tbl := createTable(t, th, src, "(id int, tu timeuuid, v int, PRIMARY KEY (id, tu))")
+	in := src.Handle + "." + tbl + ` | where(.id == 1 && .tu > "50554d6e-29bb-11e5-b345-feff819cdc9f")`
+
+	for suffix, wantRecs := range map[string]int{
+		" | .[0:0] | count":   1,
+		" | count | .[0:0]":   0,
+		" | sum(.v) | .[0:0]": 0,
+	} {
+		sink, err := th.QuerySLQ(in+suffix, nil)
+		require.NoError(t, err, suffix)
+		require.Len(t, sink.Recs, wantRecs, suffix)
+	}
+}
+
+// TestDropIndex checks that a query that relied on an index is refused once the
+// index is gone, though the same connection planned it before.
+func TestDropIndex(t *testing.T) {
+	t.Parallel()
+	for name, where := range map[string]string{
+		"index":            `.tag == "x"`,
+		"index-and-filter": `.tag == "x" && .v == 1`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			th := testh.New(t)
+			src := noScan(th.Source(sakila.Cass))
+			tbl := createTable(t, th, src, "(id int PRIMARY KEY, tag text, v int)")
+			th.ExecSQL(src, "CREATE INDEX "+tbl+"_tag ON "+tbl+" (tag)")
+			coll := &source.Collection{}
+			require.NoError(t, coll.Add(src))
+			qc := &libsq.QueryContext{Collection: coll, Grips: th.Grips()}
+			query := src.Handle + "." + tbl + " | where(" + where + ")"
+
+			_, err := th.QuerySLQWithContext(query, qc)
+			require.NoError(t, err)
+			th.ExecSQL(src, "DROP INDEX "+tbl+"_tag")
+			_, err = th.QuerySLQWithContext(query, qc)
+			require.ErrorIs(t, err, errors.ErrUnsupported)
+		})
+	}
+}
+
+// TestMaterializedView checks that a materialized view is inspected as a view,
+// with its definition, and that a query can read it.
+func TestMaterializedView(t *testing.T) {
+	t.Parallel()
+	th := testh.New(t)
+	src := th.Source(sakila.Cass)
+	sink, err := th.QuerySQL(src, nil,
+		"SELECT value FROM system_views.settings WHERE name = 'materialized_views_enabled'")
+	require.NoError(t, err)
+	require.Len(t, sink.Recs, 1)
+	tu.SkipIf(t, sink.Recs[0][0] != "true", "the server has materialized_views_enabled: false")
+
+	// The counts are of a whole keyspace, so the view needs one of its own.
+	keyspace := stringz.UniqTableName("cass_test")
+	th.ExecSQL(src, "CREATE KEYSPACE "+keyspace+
+		" WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1}")
+	t.Cleanup(func() { th.ExecSQL(src, "DROP KEYSPACE "+keyspace) })
+	th.ExecSQL(src, "CREATE TABLE "+keyspace+".person (id int PRIMARY KEY, name text)")
+	th.ExecSQL(src, "CREATE MATERIALIZED VIEW "+keyspace+".person_by_name AS SELECT * FROM "+keyspace+".person "+
+		"WHERE name IS NOT NULL AND id IS NOT NULL PRIMARY KEY (name, id)")
+	src = noScan(src)
+	src.Schema = keyspace
+
+	srcMeta, err := th.SourceMetadata(src)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), srcMeta.TableCount)
+	require.Equal(t, int64(1), srcMeta.ViewCount)
+	require.Equal(t, []string{"person", "person_by_name"}, srcMeta.TableNames())
+	require.Empty(t, srcMeta.Table("person").ViewDefinition)
+
+	tblMeta, err := th.TableMetadata(src, "person_by_name")
+	require.NoError(t, err)
+	for _, md := range []*metadata.Table{tblMeta, srcMeta.Table("person_by_name")} {
+		require.Equal(t, sqlz.TableTypeMaterializedView, md.TableType)
+		require.Equal(t, "MATERIALIZED VIEW", md.DBTableType)
+		require.Equal(t, int64(-1), md.RowCount)
+		require.Contains(t, md.ViewDefinition, "CREATE MATERIALIZED VIEW "+keyspace+".person_by_name AS")
+		require.Contains(t, md.ViewDefinition, "PRIMARY KEY (name, id)")
+		require.Equal(t, []*metadata.KeyPart{{Column: "name"}}, md.Layout.Partitioning.Keys)
+	}
+
+	grip := th.Open(src)
+	db, err := grip.DB(th.Context)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		tables, views bool
+		want          []string
+	}{
+		{tables: true, want: []string{"person"}},
+		{views: true, want: []string{"person_by_name"}},
+		{tables: true, views: true, want: []string{"person", "person_by_name"}},
+	} {
+		got, err := grip.SQLDriver().ListTableNames(th.Context, db, "", tc.tables, tc.views)
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got)
+	}
+
+	// The view's partition key isn't the table's.
+	coll := &source.Collection{}
+	require.NoError(t, coll.Add(src))
+	res, err := libsq.SLQ2SQL(th.Context, &libsq.QueryContext{Collection: coll, Grips: th.Grips()},
+		src.Handle+`.person_by_name | where(.name == "a")`)
+	require.NoError(t, err)
+	require.Equal(t, `SELECT * FROM "`+keyspace+`"."person_by_name" WHERE "name" = 'a'`, res.SQL)
 }

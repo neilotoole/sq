@@ -9,14 +9,18 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	gocql "github.com/apache/cassandra-gocql-driver/v2"
 	"github.com/stretchr/testify/require"
 
+	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/lg/lgt"
+	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
 // newHost returns the host at addr, an "ip:port".
@@ -100,12 +104,40 @@ func TestHostPolicy_sharedAddress(t *testing.T) {
 // form that gocql gives it. Otherwise the host would be filtered out.
 func TestResolveHosts_literal(t *testing.T) {
 	for _, addr := range []string{"127.0.0.1", "::1", "0:0:0:0:0:0:0:1", "2001:DB8::1", "::ffff:127.0.0.1"} {
-		names, err := resolveHosts(t.Context(), []string{net.JoinHostPort(addr, "9042")})
+		names, err := resolveHosts(t.Context(), nil, []string{net.JoinHostPort(addr, "9042")})
 		require.NoError(t, err)
 		require.Equal(t, map[string]string{
 			newHost(t, net.JoinHostPort(addr, "9042")).ConnectAddressAndPort(): addr,
 		}, names)
 	}
+}
+
+// TestOpen_slowDNS checks that conn.open-timeout limits how long opening a
+// source waits for a DNS server that doesn't answer.
+func TestOpen_slowDNS(t *testing.T) {
+	var lookups atomic.Int32
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			lookups.Add(1)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+
+	src := &source.Source{
+		Handle: "@slow_dns", Type: Type, Location: "cassandra://node1.test/ks",
+		Options: options.Options{driver.OptConnOpenTimeout.Key(): 200 * time.Millisecond},
+	}
+	start := time.Now()
+	_, err := (&driveri{log: lgt.New(t), resolver: resolver}).Open(t.Context(), src, driver.ModeReadOnly)
+	require.Error(t, err)
+	dnsErr, ok := errors.AsType[*net.DNSError](err)
+	require.True(t, ok, "got: %v", err)
+	require.True(t, dnsErr.IsTimeout)
+	require.Positive(t, lookups.Load())
+	// Without the limit, it's at least the resolver's own timeout of 5 seconds.
+	require.Less(t, time.Since(start), 3*time.Second)
 }
 
 // TestHostTimeouts checks that each host gets a share of the time to open a
@@ -141,7 +173,7 @@ func TestConnect_canceled(t *testing.T) {
 	cfg, err := clusterConfig("cassandra://"+refusing.Addr().String()+"/ks", "")
 	require.NoError(t, err)
 	cfg.Hosts = append(cfg.Hosts, silent.Addr().String())
-	require.NoError(t, useOnlyHosts(t.Context(), cfg, time.Minute))
+	require.NoError(t, useOnlyHosts(t.Context(), nil, cfg, time.Minute))
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -211,6 +243,15 @@ func TestErrors(t *testing.T) {
 			require.Equal(t, tc.wantClass, classifyExecErr(errw(tc.err), true))
 		})
 	}
+}
+
+// TestErrw_timeout checks that the error of a statement that takes too long
+// names the location's parameter that limits it.
+func TestErrw_timeout(t *testing.T) {
+	err := errw(errz.Err(gocql.ErrTimeoutNoResponse))
+	require.ErrorIs(t, err, gocql.ErrTimeoutNoResponse)
+	require.EqualError(t, err, `no response from Cassandra within the "timeout" of the source's location`)
+	require.EqualError(t, errw(err), err.Error())
 }
 
 func TestMissingTable(t *testing.T) {
