@@ -3,7 +3,8 @@ package driver
 // AccessMode describes how a source should be opened: read-write (the
 // default), or read-only with the intent being either implicit (a
 // non-writing command such as sq, inspect, diff, or ping) or explicit
-// (the user asked directly, e.g. sq sql --readonly).
+// (writes must be refused, e.g. because the user asked for that with
+// sq sql --readonly).
 //
 // AccessMode is a property of an individual open request, not of the
 // source itself: the same source may be opened read-only by one command
@@ -25,7 +26,9 @@ const (
 	// database file for a read-only mode.
 	ModeReadOnly
 
-	// ModeReadOnlyExplicit is explicit user intent (sq sql --readonly).
+	// ModeReadOnlyExplicit is explicit user intent (sq sql --readonly). It's
+	// also how sq sql opens a document source, and how the ingest cache DB
+	// is opened once it has been written (see Grips.OpenIngest).
 	// Drivers may treat it more forcefully than ModeReadOnly, e.g.
 	// DuckDB overrides access_mode=AUTOMATIC on a file location only for
 	// an explicit hint, and SQLite's connection is read-only only for one.

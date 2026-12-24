@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	betaLabel = "EARLY BETA"
 	minWidth  = 60
 	minHeight = 12
 )
@@ -130,8 +129,7 @@ func (m *Model) layout() browse.Layout {
 	pr := m.cfg.Pr
 	f := browse.Frame{
 		Pr: pr, Width: m.width, Height: m.height,
-		FooterLabel: betaLabel,
-		Title:       stringz.Printable(m.currentAddress()), Preview: m.detailView,
+		Title: stringz.Printable(m.currentAddress()), Preview: m.detailView,
 		PreviewFocused: m.focused == paneDetail, Keys: m.helpKeys(), ShortHelp: shortHelp,
 	}
 	var rows []string
@@ -156,11 +154,14 @@ func (m *Model) layout() browse.Layout {
 		if m.namesErr != nil {
 			rows = []string{"  " + pr.Hint.Sprint("Unavailable")}
 		}
-		cursor, offset = m.schema.selected, &m.schema.offset
-		if m.focused == paneDetail {
-			f.Title = "▸ " + f.Title
+		cursor, offset = max(0, m.schema.selected), &m.schema.offset
+		n := m.schema.selectedNode()
+		if label := m.schema.groupLabel(); label != "" {
+			f.Title = stringz.Printable(m.focusedSrc.Handle + " · " + label)
+		} else if n != nil && n.tableName == "" {
+			f.Title = stringz.Printable(m.focusedSrc.Handle) + `.""`
 		}
-		if n := m.schema.selectedNode(); n != nil && n.kind == nodeColumn && m.preview == nil {
+		if n != nil && n.kind == nodeColumn && m.preview == nil {
 			f.Title += "." + stringz.Printable(n.label)
 		}
 		if m.preview != nil && m.preview.err == nil && len(m.preview.rows) > 0 {
@@ -169,8 +170,11 @@ func (m *Model) layout() browse.Layout {
 		if f.Title == "" {
 			f.Title = m.focusedSrc.Handle
 		}
-		if m.schema.loaded && len(m.schema.root.children) > 0 {
-			f.Status = fmt.Sprintf("%d tables and views", len(m.schema.root.children))
+		if m.focused == paneDetail {
+			f.Title = "▸ " + f.Title
+		}
+		if len(m.schema.tables) > 0 {
+			f.Status = fmt.Sprintf("%d tables and views", len(m.schema.tables))
 		}
 	}
 	return f.Layout(rows, nil, cursor, offset)
@@ -194,15 +198,29 @@ func (m *Model) helpKeys() []key.Binding {
 		}
 		keys = append(keys, k.Filter)
 	case paneSchema:
+		n := m.schema.selectedNode()
+		member := m.schema.filter == "" && m.schema.enclosingGroup(n) != nil
 		keys = append(keys, h("←/→", "sources/details"))
-		if n := m.schema.selectedNode(); n.expandable() {
-			action := "expand"
-			if n.expanded {
-				action = "collapse"
+		// Leave room for preview and copy alongside the group shortcut.
+		if n.expandable() {
+			action := n.expandAction()
+			if member && m.width < 68 {
+				action = ""
 			}
 			keys = append(keys, h("enter", action))
 		}
-		keys = append(keys, k.Filter)
+		filter := k.Filter
+		if member && m.width <= 80 {
+			filter = h("/", "")
+		}
+		keys = append(keys, filter)
+		if member {
+			action := "collapse group"
+			if m.width < 80 {
+				action = "collapse"
+			}
+			keys = append(keys, h("esc", action))
+		}
 	case paneDetail:
 		if p := m.preview; p != nil {
 			back := k.Back
@@ -253,7 +271,7 @@ func (m *Model) helpView() string {
 		{"tab  shift+tab", "Next or previous pane"},
 		{"enter  space", "Open a source or expand/collapse"},
 		{"/", "Filter the list, then enter to keep"},
-		{"esc", "Clear filter or go back"},
+		{"esc", "Clear filter, collapse group or go back"},
 		{"r", "Preview rows or run the query again"},
 		{"?", "Show preview keys while viewing rows"},
 		{"pgup/pgdown", "Scroll details by a page"},
@@ -287,7 +305,7 @@ func (m *Model) helpView() string {
 	for _, line := range bindings {
 		lines = append(lines, fmt.Sprintf("  %-16s", line[0])+pr.Muted.Sprint(line[1]))
 	}
-	lines = append(lines, "", " ?"+pr.Muted.Sprint(" back    "+betaLabel))
+	lines = append(lines, "", " ?"+pr.Muted.Sprint(" back"))
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, m.width, "…")
 	}

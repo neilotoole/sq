@@ -315,7 +315,7 @@ func TestIngestWriter_Interrupted(t *testing.T) {
 // scratchIngester lets a document driver ingest into the test's scratch DB.
 type scratchIngester struct{ driver.Grip }
 
-func (s scratchIngester) OpenIngest(ctx context.Context, _ *source.Source, _ bool,
+func (s scratchIngester) OpenIngest(ctx context.Context, _ *source.Source, _ driver.AccessMode, _ bool,
 	ingest func(context.Context, driver.Grip) error,
 ) (driver.Grip, error) {
 	return s.Grip, ingest(ctx, s.Grip)
