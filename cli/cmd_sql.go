@@ -336,8 +336,8 @@ func execSQLInsert(ctx context.Context, ru *run.Run,
 	}
 
 	// Refuse statements such as DELETE before they run, since they could change
-	// the source but return nothing to insert. This doesn't use ExecModeFor,
-	// which classes some input that returns rows as a statement, such as
+	// the source but return nothing to insert. ExecModeFor alone isn't enough,
+	// because it classes some input that returns rows as a statement, such as
 	// "DECLARE ...; SELECT ..." or "DELETE ... RETURNING". Other input still
 	// runs, and QuerySQL returns an error if it returns no columns.
 	if fromGrip.SQLDriver().Dialect().NeverReturnsRows(args[0]) {

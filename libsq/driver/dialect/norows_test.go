@@ -53,7 +53,7 @@ func TestDialect_NeverReturnsRows(t *testing.T) {
 		{name: "backslash_quote", d: std, sql: `DELETE FROM t WHERE a = 'it\'s'`, want: true},
 		{name: "keyword_in_string", d: std, sql: "DELETE FROM t WHERE a = 'returning'", want: true},
 		{name: "keyword_in_quoted_name", d: std, sql: `UPDATE t SET "returning" = 1`, want: true},
-		{name: "keyword_in_brackets", d: tsql, sql: "UPDATE t SET [a] = [b] WHERE id = 1", want: true},
+		{name: "brackets", d: tsql, sql: "UPDATE t SET [a] = [b] WHERE id = 1", want: true},
 		{name: "dollar_quote", d: std, sql: "UPDATE t SET a = $$it's; returning$$", want: true},
 		{name: "dollar_tag", d: std, sql: "CREATE FUNCTION f() RETURNS int AS $x$ BEGIN RETURN 1; END $x$", want: true},
 		{name: "keyword_in_longer_name", d: std, sql: "UPDATE t SET not_returning = 1", want: true},
