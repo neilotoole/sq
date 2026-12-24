@@ -85,7 +85,7 @@ jobs:
         uses: ./.github/actions/setup-go
         with:
           # The Linux job and the first macOS shard save the cache.
-          save: ${{ github.ref == 'refs/heads/master' && matrix.shard == 1 }}
+          save: ${{ matrix.shard == 1 }}
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
@@ -397,7 +397,7 @@ jobs:
         with:
           # The nightly run's first shard saves the Windows cache. The smoke job
           # runs on every merge, but doesn't build the test packages.
-          save: ${{ github.ref == 'refs/heads/master' && matrix.shard == 1 }}
+          save: ${{ matrix.shard == 1 }}
 
       # DuckDB downloads non-static extensions into ~/.duckdb on first use
       # (see TestExtensions_AutoloadOnDemand). Cache them so the run does not
