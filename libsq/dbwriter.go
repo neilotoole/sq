@@ -78,9 +78,10 @@ type DBWriterPreWriteHook struct {
 	// Check, if non-nil, reports whether Write is needed. It runs on conn, the
 	// writer's own connection, before the writer begins its tx. It must not
 	// use the pool, whose only connection the writer may hold, as with
-	// conn.max-open=1. Nor could the check run in the tx: on SQLite, a tx that
-	// starts with a read and then writes fails at once if another process is
-	// writing, instead of waiting for the busy timeout. So, if the writer uses
+	// conn.max-open=1. Nor could the check run in the tx: on SQLite, if the
+	// location has _txlock=deferred, a tx that starts with a read and then
+	// writes fails at once if another process is writing, instead of waiting
+	// for the busy timeout. So, if the writer uses
 	// a tx, every hook's Check runs before any hook's Write.
 	Check func(ctx context.Context, destGrip driver.Grip, conn sqlz.DB) (needed bool, err error)
 
