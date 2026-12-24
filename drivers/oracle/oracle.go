@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	_ "github.com/sijms/go-ora/v2" // Registers database/sql driver name "oracle".
 
@@ -250,7 +251,11 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, error) {
 	ctx = options.NewContext(ctx, src.Options)
 
-	db, err := sql.Open("oracle", dsnFromLocation(src.Location))
+	dsn, err := dsnFromLocation(src.Location)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("oracle", dsn)
 	if err != nil {
 		return nil, errw(err)
 	}
@@ -270,16 +275,19 @@ func (d *driveri) doOpen(ctx context.Context, src *source.Source) (*sql.DB, erro
 // go-ora uses the server's current UTC offset, so converting a value to UTC
 // would shift its clock time. TIMESTAMP WITH TIME ZONE and TIMESTAMP WITH LOCAL
 // TIME ZONE values aren't affected by the option.
-func dsnFromLocation(loc string) string {
+//
+// It returns an error if loc sets the option to something that isn't a time zone
+// name. go-ora ignores such a value, and uses the server's offset.
+func dsnFromLocation(loc string) (string, error) {
 	const param = "SERVER LOCATION"
 
 	u, err := url.Parse(loc)
 	if err != nil {
 		// go-ora parses the location the same way, and reports the error.
-		return loc
+		return loc, nil //nolint:nilerr
 	}
 
-	q := u.Query()
+	q, isSet := u.Query(), false
 	for key, vals := range q {
 		// As go-ora does, compare the key in upper case, use only the first
 		// value, and treat an empty value as unset. This isn't
@@ -287,15 +295,22 @@ func dsnFromLocation(loc string) string {
 		if strings.ToUpper(key) != param {
 			continue
 		}
-		if vals[0] != "" {
-			return loc
+		if vals[0] == "" {
+			delete(q, key)
+			continue
 		}
-		delete(q, key)
+		if _, err = time.LoadLocation(vals[0]); err != nil {
+			return "", errz.Wrapf(err, "oracle: invalid location param {%s}", param)
+		}
+		isSet = true
+	}
+	if isSet {
+		return loc, nil
 	}
 
 	q.Set(param, "UTC")
 	u.RawQuery = q.Encode()
-	return u.String()
+	return u.String(), nil
 }
 
 // ValidateSource implements driver.Driver.

@@ -1,6 +1,8 @@
 package oracle_test
 
 import (
+	"database/sql"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -90,14 +92,15 @@ func TestOpen_DoesNotQueryServerZone(t *testing.T) {
 	const zoneQuery = "SELECT SYSTIMESTAMP FROM DUAL"
 
 	testCases := []struct {
-		name      string
-		zone      string
+		name string
+		// direct opens the location with go-ora instead of sq's driver.
+		direct    bool
 		wantQuery bool
 	}{
-		{name: "default"},
-		// go-ora can't load this zone, so it asks the server. This case verifies
+		{name: "sq"},
+		// go-ora asks the server if SERVER LOCATION isn't set. This case verifies
 		// that the trace shows the query.
-		{name: "invalid_zone", zone: "-05:00", wantQuery: true},
+		{name: "go_ora", direct: true, wantQuery: true},
 	}
 
 	for _, tc := range testCases {
@@ -111,22 +114,28 @@ func TestOpen_DoesNotQueryServerZone(t *testing.T) {
 			require.NoError(t, err)
 			q := u.Query()
 			q.Set("TRACE FILE", traceFile)
-			if tc.zone != "" {
-				q.Set("SERVER LOCATION", tc.zone)
-			}
 			u.RawQuery = q.Encode()
 			src.Location = u.String()
 
-			grip, err := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
-			require.NoError(t, err)
-			db, err := grip.DB(th.Context)
+			var db *sql.DB
+			var closer io.Closer
+			if tc.direct {
+				db, err = sql.Open("oracle", src.Location)
+				require.NoError(t, err)
+				closer = db
+			} else {
+				grip, openErr := th.DriverFor(src).Open(th.Context, src, driver.ModeReadOnly)
+				require.NoError(t, openErr)
+				closer = grip
+				db, err = grip.DB(th.Context)
+			}
 			if err == nil {
 				var got int
 				err = db.QueryRowContext(th.Context, "SELECT 2253 FROM DUAL").Scan(&got)
 			}
 			// Close before reading the trace, and before the temp dir is removed,
 			// which fails on Windows while the file is open.
-			require.NoError(t, grip.Close())
+			require.NoError(t, closer.Close())
 			require.NoError(t, err)
 
 			trace, err := os.ReadFile(traceFile)
