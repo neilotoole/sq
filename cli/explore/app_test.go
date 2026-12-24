@@ -194,7 +194,7 @@ func TestModel_InspectorFollowsCursor(t *testing.T) {
 	m.Update(tableMetaLoadedMsg{handle: "@test", tableName: "actor", meta: &metadata.Table{
 		Name: "actor", Columns: []*metadata.Column{{Name: "actor_id", PrimaryKey: true, BaseType: "int"}},
 	}})
-	require.Equal(t, "film", m.schema.selectedTableName(), "expansion above cursor preserves selection")
+	require.Equal(t, "film", m.schema.selectedTable().tableName, "expansion above cursor preserves selection")
 	require.NotContains(t, m.content(), "actor_id")
 	press(m, "g")
 	require.Contains(t, m.content(), "actor_id")
@@ -365,23 +365,32 @@ func TestModel_Copy(t *testing.T) {
 	require.NotContains(t, m.content(), "no clipboard")
 }
 
-func TestModel_BetaFooter(t *testing.T) {
+func TestModel_FooterNotices(t *testing.T) {
 	m := newTestModel(t)
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: []string{"actor"}})
-	for _, keys := range [][]string{nil, {"enter"}, {"/", "a"}} {
-		press(m, keys...)
+	checkFooter := func(notice string) {
+		t.Helper()
 		lines := strings.Split(m.content(), "\n")
-		require.Contains(t, lines[22], "EARLY BETA")
-		require.Equal(t, 78, ansi.StringWidth(lines[22]))
+		require.Equal(t, notice, lines[22])
 		require.NotContains(t, lines[23], "…")
 	}
-	require.Contains(t, m.content(), "/a▏")
+	checkFooter("")
+	press(m, "enter")
+	checkFooter("")
+	press(m, "/", "a")
+	checkFooter(" /a▏")
 	require.Contains(t, m.content(), "enter apply")
 	press(m, "esc")
 	m.notice = strings.Repeat("x", 75)
-	require.Contains(t, m.content(), m.notice)
-	require.NotContains(t, m.content(), "EARLY BETA")
+	checkFooter(" " + m.notice)
+}
+
+func TestModel_HelpFooter(t *testing.T) {
+	for _, m := range []*Model{newTestModel(t), widePreview(t)} {
+		press(m, "?")
+		lines := strings.Split(m.content(), "\n")
+		require.Equal(t, " ? back", lines[len(lines)-1])
+	}
 }
 
 func TestModel_Layout(t *testing.T) {

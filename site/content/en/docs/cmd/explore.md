@@ -42,6 +42,25 @@ For a table in the active source, you can leave off the handle, as in `.actor`. 
 spaces or dots, quote the table name and pass the whole address as one shell argument, as in `sq
 explore '@sales."order details"'`.
 
+## Browse table groups
+
+When 10 or more tables or views share a prefix followed by a number or date, `sq explore`
+groups them in the table list. The prefix must contain at least one letter and end in `_` or
+`-`. For example, `inventory_00000` through `inventory_02399` appear as `inventory_* (2,400)`.
+Monthly tables such as `events_2025_1` and `events_2025_12` can share a group, as can daily
+tables such as `sales_20250101`. Names such as `2025_01` stay separate.
+
+Select a group to see its size and the first and last names. Press `enter` or `space` to
+expand or collapse it. From any member in the list, press `esc` to collapse the group and
+return to its heading. Select a table to preview rows, copy its address or return it with `-q`.
+Quitting on a group heading prints no address. If the selected group disappears when you
+refresh with `R`, use `↑` or `↓` to select a table. Until then, quitting prints no address.
+
+Press `/` to search individual tables, including those in collapsed groups. Matches appear
+in the original order from the source. Press `esc` to clear the filter and show the selected
+table in its group. You can also go straight to a table with `sq explore @demo.inventory_02385`,
+which opens its group automatically.
+
 ## Browse a table
 
 With `actor` selected, the right pane shows its columns, indexes and foreign keys. Press
@@ -122,7 +141,8 @@ To copy the table address, press `y`.
 
 ## Keys
 
-The bottom line shows the keys for the current selection. Press `?` for help.
+The bottom line shows the keys for the current selection. Press `?` for help. At the source
+list, press `esc` with no filter to quit without selecting.
 
 | Key                             | Action                                                                |
 | ------------------------------- | --------------------------------------------------------------------- |
@@ -132,7 +152,7 @@ The bottom line shows the keys for the current selection. Press `?` for help.
 | `tab` / `shift+tab`             | Cycle forward or backward                                             |
 | `enter` or `space`              | Open a source or expand or collapse a table or group                  |
 | `/`                             | Filter the list as you type. Press `enter` to keep the filter         |
-| `esc`                           | Clear a filter or go back. At the source list, quit without selecting |
+| `esc`                           | Clear a filter, collapse a group or go back. At the source list, quit |
 | `r`                             | Fetch a row preview                                                   |
 | `1` to `9`, `0`                 | Freeze the first N preview columns, or unfreeze them with `0`         |
 | `enter` or `space` in a preview | Inspect the selected cell or return to the rows                       |

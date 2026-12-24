@@ -30,7 +30,7 @@ const (
 )
 
 // Frame draws a list and the selected item's preview, with a footer
-// for the keys, an optional status, a label and a one-line notice.
+// for the keys, an optional status and a one-line notice.
 type Frame struct {
 	Pr              *output.Printing
 	Preview         func(width, height int) []string
@@ -38,7 +38,6 @@ type Frame struct {
 	Header, Title   string
 	TitleSuffix     string // Keep this visible when truncating a long title.
 	Notice, Status  string
-	FooterLabel     string
 	Keys            []key.Binding
 	Width, Height   int
 	MinPreviewWidth int // Hide the list below this width when the preview has focus.
@@ -183,14 +182,6 @@ func (l Layout) WithNotice(notice string) string {
 	noticeAbove := helpPad > 0 && m.Notice != ""
 	if noticeAbove {
 		helpRows[helpPad-1] = " " + ansi.Truncate(m.Notice, max(m.Width-rightMargin-1, 1), "…")
-	}
-	// Use spare room above the keys. A notice always takes priority.
-	if helpPad > 0 && m.FooterLabel != "" {
-		line := helpRows[helpPad-1]
-		space := m.Width - rightMargin - ansi.StringWidth(line) - ansi.StringWidth(m.FooterLabel)
-		if space >= minNoticeGap {
-			helpRows[helpPad-1] = line + strings.Repeat(" ", space) + m.Pr.Muted.Sprint(m.FooterLabel)
-		}
 	}
 	helpRows[helpPad] = m.helpLine(noticeAbove)
 	for i, row := range helpRows {

@@ -245,6 +245,10 @@ func TestProgress_LargeSchema(t *testing.T) {
 	}
 	m.Update(tableNamesLoadedMsg{handle: "@test", names: names})
 	press(m, "enter")
+	require.Contains(t, ansi.Strip(m.content()), "table_* (5,000) ▸")
+	require.Nil(t, m.loads.tick, "a group needs no metadata")
+	press(m, "enter", "j")
+	require.Equal(t, 5001, m.schema.visibleCount())
 	require.Contains(t, ansi.Strip(m.content()), "Table metadata")
 	panes := m.loads.layout
 	require.NotNil(t, panes)
@@ -262,4 +266,8 @@ func TestProgress_LargeSchema(t *testing.T) {
 			require.LessOrEqual(t, ansi.StringWidth(line), width)
 		}
 	}
+	press(m, "esc")
+	require.Nil(t, m.loads.tick)
+	require.Nil(t, m.stopTable)
+	require.Contains(t, ansi.Strip(m.content()), "▸ table_* (5,000) ▸")
 }

@@ -221,6 +221,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		m.schema.setTableNames(v.names)
+		if m.schema.restoreGroup != "" && m.focused != paneSources {
+			// The old heading disappeared. Let the user choose another row.
+			m.focused = paneSchema
+			m.reloaded = false
+		}
 		if m.focusedTbl != "" {
 			if !m.schema.selectTable(m.focusedTbl) {
 				m.notice = m.cfg.Pr.Warning.Sprint("! Table not found: " + stringz.Printable(m.focusedTbl))
@@ -313,6 +318,9 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 			return m.applyFilter("")
 		}
 		if m.focused == paneSchema {
+			if m.schema.collapseGroup() {
+				return m.syncTable()
+			}
 			return m.focus(paneSources)
 		}
 		return tea.Quit
@@ -355,7 +363,7 @@ func (m *Model) focus(next paneID) tea.Cmd {
 	if m.sources.selectedSource() == nil || next == m.focused {
 		return nil
 	}
-	if next == paneDetail && m.schema.selectedTableName() == "" {
+	if next == paneDetail && m.schema.selectedNode() == nil {
 		return nil
 	}
 	m.closePreview()
@@ -421,7 +429,11 @@ func (m *Model) resetSource(src *source.Source) tea.Cmd {
 	}
 	m.focusedSrc = src
 	m.overview, m.overviewErr, m.namesErr, m.tableErr = nil, nil, nil, nil
-	m.schema = newSchemaTree(src.Handle)
+	schema := newSchemaTree(src.Handle)
+	if m.reloading && m.focused != paneSources {
+		schema.restoreGroup = m.schema.groupLabel()
+	}
+	m.schema = schema
 	return m.loadSource()
 }
 
@@ -437,14 +449,20 @@ func (m *Model) syncTable() tea.Cmd {
 	if !m.schema.loaded {
 		return nil
 	}
-	name := m.schema.selectedTableName()
+	n := m.schema.selectedTable()
+	if n == nil {
+		m.cancelTable()
+		m.focusedTbl = ""
+		m.tableErr = nil
+		return nil
+	}
+	name := n.tableName
 	if m.focusedTbl != name {
 		m.cancelTable()
 		m.tableErr = nil
 	}
 	m.focusedTbl = name
-	n := m.schema.table(name)
-	if n == nil || n.tableMeta != nil || m.stopTable != nil || m.fetcher == nil {
+	if n.tableMeta != nil || m.stopTable != nil || m.fetcher == nil {
 		return nil
 	}
 	m.tableErr = nil
@@ -466,7 +484,13 @@ func (m *Model) syncTable() tea.Cmd {
 }
 
 func (m *Model) currentAddress() string {
-	if m.sources.selectedSource() == nil || m.focused != paneSources && m.schema.filter != "" && m.focusedTbl == "" {
+	if m.sources.selectedSource() == nil {
+		return ""
+	}
+	// An empty table name has no SLQ address. Don't substitute the source
+	// for it, a heading or a missing selection.
+	if m.focused != paneSources && m.focusedTbl == "" &&
+		(m.schema.filter != "" || m.schema.selectedNode() != nil || m.schema.restoreGroup != "") {
 		return ""
 	}
 	return Address(m.focusedSrc.Handle, m.focusedTbl)
