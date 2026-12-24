@@ -119,20 +119,13 @@ func TestSourceMetadata_ScopedToCurrentSchema(t *testing.T) {
 	// against the DDL performed by the parallel tests in this package.
 	tu.SkipShort(t, true)
 
-	th, _, drvr, grip, db := testh.NewWith(t, sakila.MS)
+	th, src, drvr, grip, db := testh.NewWith(t, sakila.MS)
 	ctx := th.Context
 
 	// Copy dbo.actor into a second schema under the SAME name. The same
 	// name is deliberate, and is what makes this a deterministic regression
 	// signal: an unscoped getAllTables returns "actor" twice (once per
-	// schema), and the per-table metadata for both rows resolves to dbo.actor
-	// and collides on the bare table name, yielding a duplicate "actor" entry.
-	//
-	// A *uniquely*-named table in the other schema would NOT distinguish the
-	// bug from the fix: the per-table loader (sp_spaceused, which resolves the
-	// bare name against dbo) silently skips a cross-schema table that has no
-	// dbo counterpart, so it never reaches md.Tables whether getAllTables is
-	// scoped or not. The collision is therefore the symptom to assert on.
+	// schema), yielding a duplicate "actor" entry.
 	otherSchema := "gh613_" + stringz.Uniq8()
 	require.NoError(t, drvr.CreateSchema(ctx, db, otherSchema))
 	t.Cleanup(func() {
@@ -141,7 +134,7 @@ func TestSourceMetadata_ScopedToCurrentSchema(t *testing.T) {
 
 	destTblFQ := tablefq.T{Schema: otherSchema, Table: sakila.TblActor}
 	srcTblFQ := tablefq.From(sakila.TblActor)
-	_, err := drvr.CopyTable(ctx, db, srcTblFQ, destTblFQ, true)
+	_, err := drvr.CopyTable(ctx, db, srcTblFQ, destTblFQ, false)
 	require.NoError(t, err, "CopyTable into other schema should succeed")
 
 	md, err := grip.SourceMetadata(ctx, false)
@@ -158,6 +151,34 @@ func TestSourceMetadata_ScopedToCurrentSchema(t *testing.T) {
 		"source-level inspect must be scoped to the current schema: the "+
 			"same-named %q in another schema must not produce a duplicate entry",
 		sakila.TblActor)
+
+	// The two tables have different row counts. A view in the other schema
+	// also shadows a base table in dbo and needs a qualified COUNT(*).
+	th.ExecSQL(src, "CREATE VIEW "+stringz.DoubleQuote(otherSchema)+".film AS SELECT 1 AS id")
+	other := src.Clone()
+	other.Schema = otherSchema
+	otherGrip := th.Open(other)
+	otherMD, err := otherGrip.SourceMetadata(ctx, false)
+	require.NoError(t, err)
+	require.Equal(t, otherSchema, otherMD.Schema)
+	require.ElementsMatch(t, []string{sakila.TblActor, sakila.TblFilm}, otherMD.TableNames())
+
+	for _, name := range []string{sakila.TblActor, sakila.TblFilm} {
+		def, lookupErr := grip.TableMetadata(ctx, name)
+		require.NoError(t, lookupErr)
+		require.Equal(t, md.Catalog+".dbo."+name, def.FQName)
+		require.Positive(t, def.RowCount)
+
+		got, lookupErr := otherGrip.TableMetadata(ctx, name)
+		require.NoError(t, lookupErr)
+		require.Equal(t, md.Catalog+"."+otherSchema+"."+name, got.FQName)
+		if name == sakila.TblActor {
+			require.Zero(t, got.RowCount)
+		} else {
+			require.EqualValues(t, 1, got.RowCount)
+			require.NotNil(t, got.Column("id"))
+		}
+	}
 }
 
 // TestNumericSchema tests that numeric and numeric-prefixed schema names

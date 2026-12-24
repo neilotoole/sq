@@ -436,6 +436,20 @@ WHERE object_name = :1
 	return count > 0, nil
 }
 
+// A materialized view's container also appears in ALL_TABLES. Exclude
+// the container so both listings and source metadata report the view once.
+const (
+	queryTables = `SELECT t.table_name FROM all_tables t
+WHERE t.owner = :1 AND t.temporary = 'N'
+  AND NOT EXISTS (
+    SELECT 1 FROM all_mviews m
+    WHERE m.owner = t.owner AND m.mview_name = t.table_name
+  )
+ORDER BY t.table_name`
+	queryMViews = `SELECT mview_name FROM all_mviews WHERE owner = :1 ORDER BY mview_name`
+	queryViews  = `SELECT view_name FROM all_views WHERE owner = :1 ORDER BY view_name`
+)
+
 // ListTableNames implements driver.SQLDriver.
 func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, tables, views bool) ([]string, error) {
 	names := []string{}
@@ -443,88 +457,28 @@ func (d *driveri) ListTableNames(ctx context.Context, db sqlz.DB, schma string, 
 		return names, nil
 	}
 
-	if schma == "" {
+	owner := strings.ToUpper(schma)
+	if owner == "" {
 		var err error
-		schma, err = d.CurrentSchema(ctx, db)
+		owner, err = d.CurrentSchema(ctx, db)
 		if err != nil {
 			return nil, err
 		}
 	}
-	owner := strings.ToUpper(schma)
 
+	var queries []string
 	if tables {
-		// A materialized view's container table appears in ALL_TABLES under
-		// the same name as the MV in ALL_MVIEWS. Exclude those container
-		// tables so the MV name isn't returned twice (once here, once from
-		// the ALL_MVIEWS query below).
-		const queryTables = `SELECT t.table_name FROM all_tables t
-WHERE t.owner = :1 AND t.temporary = 'N'
-  AND NOT EXISTS (
-    SELECT 1 FROM all_mviews m
-    WHERE m.owner = t.owner AND m.mview_name = t.table_name
-  )
-ORDER BY t.table_name`
-		rows, err := db.QueryContext(ctx, queryTables, owner)
-		if err != nil {
-			return nil, errw(err)
-		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var name string
-			if err = rows.Scan(&name); err != nil {
-				return nil, errw(err)
-			}
-			names = append(names, name)
-		}
-
-		if err = rows.Err(); err != nil {
-			return nil, errw(err)
-		}
-
-		const queryMV = `SELECT mview_name FROM all_mviews
-WHERE owner = :1
-ORDER BY mview_name`
-		rowsMV, err := db.QueryContext(ctx, queryMV, owner)
-		if err != nil {
-			return nil, errw(err)
-		}
-		defer rowsMV.Close()
-
-		for rowsMV.Next() {
-			var name string
-			if err = rowsMV.Scan(&name); err != nil {
-				return nil, errw(err)
-			}
-			names = append(names, name)
-		}
-
-		if err = rowsMV.Err(); err != nil {
-			return nil, errw(err)
-		}
+		queries = append(queries, queryTables, queryMViews)
 	}
-
 	if views {
-		const queryViews = `SELECT view_name FROM all_views
-WHERE owner = :1
-ORDER BY view_name`
-		rows, err := db.QueryContext(ctx, queryViews, owner)
+		queries = append(queries, queryViews)
+	}
+	for _, query := range queries {
+		objects, err := queryOracleObjectNames(ctx, db, owner, query)
 		if err != nil {
-			return nil, errw(err)
+			return nil, err
 		}
-		defer rows.Close()
-
-		for rows.Next() {
-			var name string
-			if err = rows.Scan(&name); err != nil {
-				return nil, errw(err)
-			}
-			names = append(names, name)
-		}
-
-		if err = rows.Err(); err != nil {
-			return nil, errw(err)
-		}
+		names = append(names, objects...)
 	}
 
 	sort.Strings(names)

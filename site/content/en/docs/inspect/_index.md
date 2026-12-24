@@ -384,8 +384,9 @@ object. The same foreign key appears twice, once from each side:
 
 Composite foreign keys are supported by every driver. MySQL and SQL Server report references
 across schemas or catalogs. On Postgres and Oracle, an outgoing key that points to another
-schema includes `ref_schema`. The incoming list only includes keys declared in the current
-schema, even when you inspect a single table.
+schema includes `ref_schema`. The incoming list only includes keys declared in the selected
+schema, even when you inspect a single table. That's the source's schema override, or the
+session's current schema if there isn't one.
 DuckDB's `duckdb_constraints()` view does not expose the referenced
 table's schema, so a DuckDB FK that crosses schemas is reported as
 same-schema.
