@@ -238,6 +238,21 @@ When `sq` creates Oracle tables, it uses Oracle-native equivalents such as
 `NUMBER(19,0)` for `int`, `NUMBER(1,0)` for `bool`, `TIMESTAMP` for
 `datetime`, `BLOB` for `bytes`, and `VARCHAR2(36)` for `uuid`.
 
+### Dates and time zones
+
+Oracle's `DATE` and `TIMESTAMP` types have no time zone. `sq` reads their values as UTC, whatever
+time zone the Oracle server is in, so the clock time that you see is the one in the table.
+`TIMESTAMP WITH TIME ZONE` and `TIMESTAMP WITH LOCAL TIME ZONE` values represent an instant, and
+`sq` preserves it.
+
+If a source's `DATE` and `TIMESTAMP` values are in another time zone, name that zone with the
+`SERVER LOCATION` parameter. Use an [IANA time zone](https://www.iana.org/time-zones) name, not an
+offset such as `-05:00`:
+
+```shell
+sq add 'oracle://user:password@host:1521/service_name?SERVER%20LOCATION=America/New_York'
+```
+
 ### Database-specific quirks
 
 - **Transactions**: Same defaults as other SQL drivers via `database/sql`; DDL
