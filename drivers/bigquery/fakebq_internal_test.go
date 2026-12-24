@@ -583,19 +583,44 @@ func acceptUploads(f *fakeBQ, submit func(r *fakeReq, u *fakeUpload) fakeResp) f
 			return fakeResp{header: http.Header{"Location": {f.srv.URL + "/upload/projects/bill/jobs?upload_id=" + id}}}
 		}
 		u := chunked[r.Query.Get("upload_id")]
-		u.data = append(u.data, r.Body...)
+		start, total, err := parseContentRange(contentRange)
+		if err != nil || start > len(u.data) {
+			f.t.Errorf("invalid range %q after %d bytes: %v", contentRange, len(u.data), err)
+			mu.Unlock()
+			return fakeResp{code: http.StatusBadRequest}
+		}
+		// If the client sends a chunk again, it replaces the earlier one.
+		u.data = append(u.data[:start], r.Body...)
 		size := len(u.data)
 		mu.Unlock()
 
-		_, total, _ := strings.Cut(contentRange, "/")
-		if total == "*" {
+		if total < 0 {
 			return fakeResp{header: http.Header{"X-Http-Status-Code-Override": {"308"}}}
 		}
-		if total != strconv.Itoa(size) {
+		if total != size {
 			f.t.Errorf("got %d bytes, but the range is %q", size, contentRange)
 		}
 		return submit(r, u)
 	}
+}
+
+// parseContentRange returns the offset at which a chunk starts, and the total
+// size of the upload, which is -1 unless the chunk is the last. The range is
+// "bytes 0-9/*", "bytes 10-19/20" or, for an empty last chunk, "bytes */20".
+func parseContentRange(s string) (start, total int, err error) {
+	bounds, totalText, _ := strings.Cut(strings.TrimPrefix(s, "bytes "), "/")
+	total = -1
+	if totalText != "*" {
+		if total, err = strconv.Atoi(totalText); err != nil {
+			return 0, 0, err
+		}
+	}
+	if bounds == "*" {
+		return total, total, nil
+	}
+	startText, _, _ := strings.Cut(bounds, "-")
+	start, err = strconv.Atoi(startText)
+	return start, total, err
 }
 
 // parseUpload returns the content of an upload that's in one request.

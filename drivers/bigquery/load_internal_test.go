@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -487,6 +489,118 @@ func TestLoad_SubmitFails(t *testing.T) {
 			require.EqualError(t, err, tc.wantErr)
 		})
 	}
+}
+
+// TestLoad_ChunkRetried checks that the client can send a chunk again without
+// writing its rows twice. The server fails once it has the chunk's bytes.
+func TestLoad_ChunkRetried(t *testing.T) {
+	const rows = 40 // 16 MiB, 16 MiB and 8 MiB.
+	for _, tc := range []struct {
+		name string
+		last bool // The last chunk fails, which has started the job, or else an earlier one.
+	}{
+		{"earlier", false},
+		{"last", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLoadFake(t, col("s", "STRING"))
+			unavailable := respErr(http.StatusServiceUnavailable, "backendError", "later")
+			var submitted []string
+			var data []byte
+			accept := acceptUploads(f, func(_ *fakeReq, u *fakeUpload) fakeResp {
+				id := u.job.JobReference.JobId
+				submitted, data = append(submitted, id), u.data
+				if tc.last && len(submitted) == 1 {
+					return unavailable
+				}
+				return respOK(loadJob(id, "RUNNING"))
+			})
+			f.handle(routeUpload, func(r *fakeReq) fakeResp {
+				resp := accept(r)
+				if !tc.last && r.N == 3 { // The second chunk.
+					return unavailable
+				}
+				return resp
+			})
+			f.handle(routeGet, func(r *fakeReq) fakeResp { return respOK(loadJob(r.ID, "DONE")) })
+
+			bi, err := newInsert(t.Context(), t, f, "s")
+			require.NoError(t, err)
+			require.NoError(t, sendRows(bi, rows, bigRow))
+			close(bi.RecordCh)
+			require.NoError(t, waitInsert(t, bi))
+			requireCounts(t, bi, rows, 0)
+
+			require.Len(t, f.requests(routeUpload), 5, "the start, three chunks and a retry")
+			require.Len(t, data, rows<<20)
+			require.Len(t, slices.Compact(submitted), 1, "a retry must be of the same job")
+		})
+	}
+}
+
+// TestLoad_CancelAtEnd cancels right after the end of the records, when the
+// upload may or may not be complete. Whatever the timing, the report must agree
+// with what the server accepted.
+func TestLoad_CancelAtEnd(t *testing.T) {
+	const rows = 5
+	outcomes := map[string]int{}
+	for i := range 30 {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
+			var (
+				mu       sync.Mutex
+				accepted bool
+			)
+			f := newLoadFake(t, col("id", "INTEGER"))
+			f.handle(routeUpload, acceptUploads(f, func(_ *fakeReq, u *fakeUpload) fakeResp {
+				mu.Lock()
+				defer mu.Unlock()
+				accepted = true
+				return respOK(loadJob(u.job.JobReference.JobId, "RUNNING"))
+			}))
+			f.handle(routeGet, func(r *fakeReq) fakeResp {
+				mu.Lock()
+				defer mu.Unlock()
+				if !accepted {
+					return respErr(http.StatusNotFound, "notFound", "Not found: Job")
+				}
+				return respOK(loadJob(r.ID, "DONE"))
+			})
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			bi, err := newInsert(ctx, t, f, "id")
+			require.NoError(t, err)
+			require.NoError(t, sendRows(bi, rows, intRow))
+
+			close(bi.RecordCh)
+			for start := time.Now(); time.Since(start) < time.Duration(i)*100*time.Microsecond; {
+				runtime.Gosched() // A sleep would be too long.
+			}
+			cancel()
+			err = waitInsert(t, bi)
+			f.srv.Close() // Waits for any request that's in progress.
+
+			mu.Lock()
+			wasAccepted := accepted
+			mu.Unlock()
+			switch {
+			case bi.Written() > 0:
+				outcomes["written"]++
+				require.NoError(t, err)
+				require.True(t, wasAccepted)
+				requireCounts(t, bi, rows, 0)
+			case bi.Unconfirmed() > 0:
+				outcomes["unconfirmed"]++
+				require.ErrorIs(t, err, context.Canceled)
+				requireCounts(t, bi, 0, rows)
+			default:
+				outcomes["nothing"]++
+				require.ErrorIs(t, err, context.Canceled)
+				require.False(t, wasAccepted, "the server accepted the upload")
+				requireCounts(t, bi, 0, 0)
+			}
+		})
+	}
+	t.Logf("outcomes: %v", outcomes)
 }
 
 func TestLoad_RangeTable(t *testing.T) {
