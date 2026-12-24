@@ -68,7 +68,7 @@ func kindOf(ctx context.Context, f *bigquery.FieldSchema) kind.Kind {
 	knd := kindFromTypeName(name)
 	if knd == kind.Unknown {
 		lg.FromContext(ctx).Warn("Unknown BigQuery column type: using kind.Unknown",
-			lga.Col, f.Name, lga.DBType, name)
+			lga.Col, decodeName(f.Name), lga.DBType, name)
 	}
 	return knd
 }

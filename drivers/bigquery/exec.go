@@ -2,6 +2,8 @@ package bigquery
 
 import (
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/neilotoole/sq/libsq/driver/dialect"
 )
@@ -41,8 +43,9 @@ func execModeFor(sql string) (dialect.ExecMode, error) {
 // usesParam returns true if sql uses the named query parameter name.
 func usesParam(sql, name string) bool {
 	for start, end := nextToken(sql, 0); start < len(sql); start, end = nextToken(sql, end) {
-		// Parameter names ignore case.
-		if strings.EqualFold(sql[start:end], "@"+name) {
+		// Parameter names ignore case, and can have backticks.
+		tok := sql[start:end]
+		if strings.EqualFold(tok, "@"+name) || strings.EqualFold(tok, "@`"+name+"`") {
 			return true
 		}
 	}
@@ -50,10 +53,12 @@ func usesParam(sql, name string) bool {
 }
 
 // nextToken returns the bounds of the first token of sql at or after pos. If
-// there are no more tokens, start is len(sql). It skips whitespace and
-// comments. A token is a string or identifier with its quotes, a word, a
-// parameter or system variable with its "@" or "@@", or any other character.
-// The prefix of a string, such as the r in r'\d', is a word.
+// there are no more tokens, start is len(sql). It skips comments and
+// whitespace, including the likes of U+00A0, which pasted SQL can have.
+//
+// A token is a string or identifier with its quotes, a word, a parameter or
+// system variable with its "@" or "@@", or any other character. The prefix of a
+// string, such as the r in r'\d', is a word.
 //
 // It only knows enough of [BigQuery's lexical structure] to tell what's in
 // quotes or a comment. Those that aren't terminated extend to the end of sql.
@@ -62,9 +67,10 @@ func usesParam(sql, name string) bool {
 func nextToken(sql string, pos int) (start, end int) {
 	for pos < len(sql) {
 		rest := sql[pos:]
+		r, size := utf8.DecodeRuneInString(rest)
 		switch {
-		case strings.IndexByte(" \t\n\r\f\v", rest[0]) >= 0:
-			pos++
+		case unicode.IsSpace(r):
+			pos += size
 		case rest[0] == '#', strings.HasPrefix(rest, "--"):
 			pos += endOf(rest, strings.IndexAny(rest, "\r\n"), 1)
 		case strings.HasPrefix(rest, "/*"):
@@ -93,17 +99,23 @@ func tokenLen(s string) int {
 	case '\'', '"', '`':
 		return quotedLen(s)
 	}
-	n := len(s) - len(strings.TrimLeft(s, "@"))
-	for n < len(s) && isWordByte(s[n]) {
-		n++
+	word := strings.TrimLeft(s, "@")
+	ats := len(s) - len(word)
+	if ats > 0 && strings.HasPrefix(word, "`") {
+		return ats + quotedLen(word)
 	}
-	return max(n, 1)
+	n := strings.IndexFunc(word, func(r rune) bool { return !isWordRune(r) })
+	if n < 0 {
+		return len(s)
+	}
+	return max(ats+n, 1)
 }
 
-// isWordByte returns true if c can be in a word. That includes every byte of a
-// character that isn't ASCII.
-func isWordByte(c byte) bool {
-	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
+// isWordRune returns true if r can be in a word. That includes every character
+// that isn't ASCII, other than whitespace.
+func isWordRune(r rune) bool {
+	return r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+		r >= utf8.RuneSelf && !unicode.IsSpace(r)
 }
 
 // quotedLen returns the length of the string or identifier at the start of s,

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	bq "google.golang.org/api/bigquery/v2"
 
+	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 )
@@ -265,6 +266,11 @@ func TestQuery_DecodesNames(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"sum(.amount)", "aǃ28", "plain"}, cols)
 	require.Equal(t, [][]string{{"1", "2", "3"}}, scanAll(t, rows))
+
+	// So does the warning about an unknown type.
+	ctx, logs := logContext(t)
+	require.Equal(t, kind.Unknown, kindOf(ctx, &bigquery.FieldSchema{Name: names[0], Type: "NEW_TYPE"}))
+	require.Contains(t, logs.String(), "sum(.amount)")
 
 	// An error has the original name too, whether or not the client converts
 	// the values.

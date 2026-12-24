@@ -97,8 +97,10 @@ func (e *apiError) Error() string { return "bigquery: " + e.msg }
 // Unwrap returns the error from Google's client, or nil if that isn't kept.
 func (e *apiError) Unwrap() error { return e.err }
 
-// newAPIError returns err with BigQuery's reason and message.
+// newAPIError returns err with BigQuery's reason and message. Any encoded names
+// in the message are decoded.
 func newAPIError(err error, reason, msg string) error {
+	msg = decodeQuotedNames(msg)
 	if reason == reasonBytesLimit {
 		if m := bytesLimitRe.FindStringSubmatch(msg); m != nil {
 			msg = fmt.Sprintf("the query needs %s bytes, which is over the limit of %s bytes billed", m[2], m[1])

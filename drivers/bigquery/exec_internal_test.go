@@ -42,6 +42,9 @@ func TestExecModeFor(t *testing.T) {
 		{"DROP TABLE t; /* done;\n*/", dialect.ExecModeExec},
 		{"-- a; b\n# c; d\r/* e; f */ DROP TABLE t", dialect.ExecModeExec},
 		{"/* SELECT 1; */ SELECT 1; -- x", dialect.ExecModeQuery},
+		{"UPDATE t SET a = 1 WHERE TRUE;\u00a0", dialect.ExecModeExec},
+		{"\u2003UPDATE\u00a0t SET a = 1 WHERE TRUE\u3000;\u2028\u0085", dialect.ExecModeExec},
+		{"\u00a0SELECT 1", dialect.ExecModeQuery},
 
 		// A semicolon that isn't a separator.
 		{"SELECT ';'", dialect.ExecModeQuery},
@@ -70,7 +73,7 @@ func TestExecModeFor(t *testing.T) {
 		})
 	}
 
-	for _, sql := range []string{"", " \n", "-- x", "# x", "/* x */", ";", "; -- x"} {
+	for _, sql := range []string{"", " \n", "-- x", "# x", "/* x */", ";", "; -- x", "\u00a0"} {
 		t.Run("error_"+sql, func(t *testing.T) {
 			_, err := execModeFor(sql)
 			require.Error(t, err)
@@ -85,6 +88,12 @@ func TestUsesParam(t *testing.T) {
 	}{
 		{"SELECT @sq_dataset", true},
 		{"SELECT a=@SQ_Dataset,1", true},
+		{"SELECT @sq_dataset\u00a0AS a", true},
+		{"SELECT @`sq_dataset`", true},
+		{"SELECT @`SQ_Dataset`AS a", true},
+		{"SELECT @`sq_datasets`", false},
+		{"SELECT @@`sq_dataset`", false},
+		{"SELECT '@`sq_dataset`'", false},
 		{"SELECT @sq_datasets", false},
 		{"SELECT @sq_dataset2, sq_dataset", false},
 		{"SELECT @@sq_dataset", false},

@@ -90,3 +90,20 @@ func decodeName(s string) string {
 	}
 	return name
 }
+
+// quotedNameRe matches text in quotes or backticks that may be an encoded name.
+// A name can have a single quote, so one that's followed by a letter or digit,
+// as in "it's", isn't taken for the end.
+var quotedNameRe = regexp.MustCompile("`" + nameMarker + "[^`]*`" +
+	`|"` + nameMarker + `[^"]*"` +
+	`|'` + nameMarker + `[^']*'\B`)
+
+// decodeQuotedNames returns msg, a message from BigQuery, with each encoded name
+// that's in quotes or backticks decoded. Any other encoded name is left as is:
+// a name can have spaces, so it isn't certain where it ends.
+func decodeQuotedNames(msg string) string {
+	return quotedNameRe.ReplaceAllStringFunc(msg, func(quoted string) string {
+		last := len(quoted) - 1
+		return quoted[:1] + decodeName(quoted[1:last]) + quoted[last:]
+	})
+}

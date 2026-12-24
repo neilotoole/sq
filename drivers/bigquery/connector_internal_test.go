@@ -1149,3 +1149,28 @@ func TestRunJob_LoadError(t *testing.T) {
 	require.Equal(t, driver.ExecErrRejected, classifyExecErr(err, true))
 	require.Len(t, st.Errors, 2)
 }
+
+func TestErrw_DecodesNames(t *testing.T) {
+	testCases := []struct{ name, in, want string }{
+		{"backticks", "Unrecognized name: `ǃǃPrice ǃ28ǃ24ǃ29` at [1:8]", "Unrecognized name: `Price ($)` at [1:8]"},
+		{"double_quotes", `No column "ǃǃaǃ2eb".`, `No column "a.b".`},
+		{"single_quotes", "No column 'ǃǃaǃ2eb' in 'ds.t'", "No column 'a.b' in 'ds.t'"},
+		{"several", "Can't use `ǃǃaǃ28` or `ǃǃbǃ29`; it's `c`", "Can't use `a(` or `b)`; it's `c`"},
+
+		// The end of a name isn't certain here.
+		{"unquoted", "Name ǃǃaǃ28 not found", "Name ǃǃaǃ28 not found"},
+		{"apostrophe", "No column 'ǃǃǃ28it'sǃ29'", "No column 'ǃǃǃ28it'sǃ29'"},
+		{"unterminated", "Bad name `ǃǃaǃ28", "Bad name `ǃǃaǃ28"},
+
+		// Not encoded names.
+		{"no_marker", "No column `aǃ28`", "No column `aǃ28`"},
+		{"not_exact", "No column `ǃǃabc`", "No column `ǃǃabc`"},
+		{"marker_inside", "No column `x.ǃǃaǃ28`", "No column `x.ǃǃaǃ28`"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.EqualError(t, errw(&googleapi.Error{Code: http.StatusBadRequest, Message: tc.in}), "bigquery: "+tc.want)
+			require.EqualError(t, errw(&bigquery.Error{Reason: "invalidQuery", Message: tc.in}), "bigquery: "+tc.want)
+		})
+	}
+}
