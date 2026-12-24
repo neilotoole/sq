@@ -21,6 +21,11 @@ const (
 	paramProject = "sq_project"
 )
 
+// fromAliasPrefix starts the alias of every table and subquery in a query that
+// the driver renders. BigQuery limits neither the length of a table's alias nor
+// its characters more than those of a table's name.
+const fromAliasPrefix = "sq_tbl_"
+
 // newRenderer returns the BigQuery renderer: the default renderer, with the
 // overrides below.
 func newRenderer() *render.Renderer {
@@ -31,9 +36,12 @@ func newRenderer() *render.Renderer {
 	// unless the HAVING names it by its alias.
 	r.HavingAlias = true
 
-	// A table's name on its own is the whole row, a STRUCT, even if the table
-	// has a column of that name.
-	r.TableNameIsRow = true
+	// The name of a table in the FROM clause is the whole row, a STRUCT, even if
+	// the table has a column of that name.
+	r.FromAliasPrefix = fromAliasPrefix
+
+	// BigQuery reads max(x) in a HAVING as the result column x, if there is one.
+	r.ResultColsFirst = true
 
 	selectCols := r.SelectCols
 	r.SelectCols = func(rc *render.Context, cols []ast.ResultColumn) (string, error) {

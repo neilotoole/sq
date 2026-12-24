@@ -574,8 +574,8 @@ func TestTableColumnTypes(t *testing.T) {
 		got = append(got, req.Query)
 	}
 	require.Equal(t, []string{
-		"SELECT `my tbl`.`a`, `my tbl`.`b c` FROM `my tbl` WHERE FALSE",
-		"SELECT * FROM `my tbl` WHERE FALSE",
+		"SELECT `a`, `b c` FROM `my tbl` AS `sq_tbl_my tbl` WHERE FALSE",
+		"SELECT * FROM `my tbl` AS `sq_tbl_my tbl` WHERE FALSE",
 	}, got)
 }
 

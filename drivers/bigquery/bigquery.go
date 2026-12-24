@@ -306,13 +306,11 @@ func (d *driveri) TableColumnTypes(ctx context.Context, db sqlz.DB, tblName stri
 ) ([]*sql.ColumnType, error) {
 	cols := "*"
 	if len(colNames) > 0 {
-		// Without the table, the name of a column that's also the table's name
-		// would be the whole row.
-		cols = strings.Join(langz.Apply(colNames, func(name string) string {
-			return enquote(tblName) + "." + enquote(name)
-		}), driver.Comma)
+		cols = strings.Join(langz.Apply(colNames, enquote), driver.Comma)
 	}
-	rows, err := db.QueryContext(ctx, "SELECT "+cols+" FROM "+enquote(tblName)+" WHERE FALSE")
+	// The alias is for a column with the table's name: see newRenderer.
+	rows, err := db.QueryContext(ctx,
+		"SELECT "+cols+" FROM "+enquote(tblName)+" AS "+enquote(fromAliasPrefix+tblName)+" WHERE FALSE")
 	if err != nil {
 		return nil, errw(err)
 	}

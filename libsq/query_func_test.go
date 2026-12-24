@@ -311,8 +311,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.ClickHouse: "SELECT avg(`actor_id`) AS `avg(.actor_id)` FROM `actor`",
 				drivertype.Databricks: "SELECT coalesce(avg(`actor_id`), avg(`actor_id`) * CAST(NULL AS DOUBLE)) " +
 					"AS `avg(.actor_id)` FROM `actor`",
-				drivertype.BigQuery: "SELECT CAST(avg(`actor_id`) AS FLOAT64) AS `ǃǃavgǃ28ǃ2eactor_idǃ29` FROM `actor`",
-				drivertype.Oracle:   `SELECT CAST(avg("ACTOR_ID") AS BINARY_DOUBLE) AS "AVG(.ACTOR_ID)" FROM "ACTOR"`,
+				drivertype.BigQuery: "SELECT CAST(avg(`actor_id`) AS FLOAT64) AS `ǃǃavgǃ28ǃ2eactor_idǃ29` " +
+					"FROM `actor` AS `sq_tbl_actor`",
+				drivertype.Oracle: `SELECT CAST(avg("ACTOR_ID") AS BINARY_DOUBLE) AS "AVG(.ACTOR_ID)" FROM "ACTOR"`,
 			},
 			// mysql's override above is only correct on MySQL >= 8.0.17; below
 			// that, avg() renders as "(avg(...) + 0e0)" (see render.go). Skip
@@ -343,8 +344,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.ClickHouse: "SELECT avg(`amount`) AS `avg(.amount)` FROM `payment`",
 				drivertype.Databricks: "SELECT coalesce(avg(`amount`), avg(`amount`) * CAST(NULL AS DOUBLE)) " +
 					"AS `avg(.amount)` FROM `payment`",
-				drivertype.BigQuery: "SELECT CAST(avg(`amount`) AS FLOAT64) AS `ǃǃavgǃ28ǃ2eamountǃ29` FROM `payment`",
-				drivertype.Oracle:   `SELECT CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AVG(.AMOUNT)" FROM "PAYMENT"`,
+				drivertype.BigQuery: "SELECT CAST(avg(`amount`) AS FLOAT64) AS `ǃǃavgǃ28ǃ2eamountǃ29` " +
+					"FROM `payment` AS `sq_tbl_payment`",
+				drivertype.Oracle: `SELECT CAST(avg("AMOUNT") AS BINARY_DOUBLE) AS "AVG(.AMOUNT)" FROM "PAYMENT"`,
 			},
 			mysqlAvgVersionSQL: true,
 			wantRecCount:       1,
@@ -368,8 +370,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MSSQL:      `SELECT sum(CAST("actor_id" AS DECIMAL(38, 6))) AS "sum(.actor_id)" FROM "actor"`,
 				drivertype.ClickHouse: "SELECT CAST(sum(`actor_id`) AS Nullable(Decimal(38, 6))) AS `sum(.actor_id)` FROM `actor`",
 				drivertype.Databricks: "SELECT CAST(sum(`actor_id`) AS DECIMAL(38, 6)) AS `sum(.actor_id)` FROM `actor`",
-				drivertype.BigQuery:   "SELECT CAST(sum(`actor_id`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eactor_idǃ29` FROM `actor`",
-				drivertype.Oracle:     `SELECT CAST(sum("ACTOR_ID") AS NUMBER(38, 6)) AS "SUM(.ACTOR_ID)" FROM "ACTOR"`,
+				drivertype.BigQuery: "SELECT CAST(sum(`actor_id`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eactor_idǃ29` " +
+					"FROM `actor` AS `sq_tbl_actor`",
+				drivertype.Oracle: `SELECT CAST(sum("ACTOR_ID") AS NUMBER(38, 6)) AS "SUM(.ACTOR_ID)" FROM "ACTOR"`,
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{
@@ -392,8 +395,9 @@ func TestQuery_func(t *testing.T) {
 				drivertype.MSSQL:      `SELECT sum(CAST("amount" AS DECIMAL(38, 6))) AS "sum(.amount)" FROM "payment"`,
 				drivertype.ClickHouse: "SELECT CAST(sum(`amount`) AS Nullable(Decimal(38, 6))) AS `sum(.amount)` FROM `payment`",
 				drivertype.Databricks: "SELECT CAST(sum(`amount`) AS DECIMAL(38, 6)) AS `sum(.amount)` FROM `payment`",
-				drivertype.BigQuery:   "SELECT CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` FROM `payment`",
-				drivertype.Oracle:     `SELECT CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT"`,
+				drivertype.BigQuery: "SELECT CAST(sum(`amount`) AS BIGNUMERIC) AS `ǃǃsumǃ28ǃ2eamountǃ29` " +
+					"FROM `payment` AS `sq_tbl_payment`",
+				drivertype.Oracle: `SELECT CAST(sum("AMOUNT") AS NUMBER(38, 6)) AS "SUM(.AMOUNT)" FROM "PAYMENT"`,
 			},
 			wantRecCount: 1,
 			sinkFns: []SinkTestFunc{

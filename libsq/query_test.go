@@ -126,8 +126,34 @@ func TestDatabricksSQL(t *testing.T) {
 // bigQueryIllegalRE matches a character that BigQuery rejects in an alias.
 var bigQueryIllegalRE = regexp.MustCompile(`[^\pL\pM\pN\p{Pd}\p{Pc} #%&'+/:<=>|]`)
 
+// bigQueryTableRE matches the parts of a SQL string in the default dialect that
+// name a table or a subquery: a FROM or JOIN of a table, with any alias; the
+// alias of a subquery; and the table of a qualified column.
+var bigQueryTableRE = regexp.MustCompile(
+	`((?:FROM|JOIN) (?:"[^"]+"\.)*)"([^"]+)"(?: AS "([^"]+)")?|\) "([^"]+)"|"([^"]+)"\.`,
+)
+
+// bigQueryAliases returns s, a SQL string in the default dialect, with the alias
+// that drivers/bigquery gives every table and subquery.
+func bigQueryAliases(s string) string {
+	return bigQueryTableRE.ReplaceAllStringFunc(s, func(match string) string {
+		m := bigQueryTableRE.FindStringSubmatch(match)
+		from, tbl, alias, subquery, qualifier := m[1], m[2], m[3], m[4], m[5]
+		switch {
+		case subquery != "":
+			return `) "sq_tbl_` + subquery + `"`
+		case qualifier != "":
+			return `"sq_tbl_` + qualifier + `".`
+		case alias == "":
+			alias = tbl
+		}
+		return from + `"` + tbl + `" AS "sq_tbl_` + alias + `"`
+	})
+}
+
 // bigQuerySQL returns s, an expected SQL string in the default dialect, as
-// drivers/bigquery renders it. Identifiers are in backticks. One with a
+// drivers/bigquery renders it. Every table and subquery has an alias that starts
+// with "sq_tbl_": see bigQueryAliases. Identifiers are in backticks. One with a
 // character that BigQuery rejects, such as the alias "sum(.amount)", is
 // encoded: it starts with "ǃǃ", and each byte of such a character becomes "ǃ"
 // and two hex digits. String literals have backslash escapes. Where BigQuery
@@ -148,7 +174,7 @@ func bigQuerySQL(s string) string {
 	literal := func(text string) string {
 		return "'" + strings.NewReplacer(`\`, `\\`, "'", `\'`, "\n", `\n`).Replace(text) + "'"
 	}
-	return requoteSQL(s, ident, literal)
+	return requoteSQL(bigQueryAliases(s), ident, literal)
 }
 
 func TestBigQuerySQL(t *testing.T) {
@@ -159,7 +185,16 @@ func TestBigQuerySQL(t *testing.T) {
 		{in: ``, want: ``},
 		{
 			in:   `SELECT "actor_id" FROM "s"."actor" WHERE "first_name" = 'x'`,
-			want: "SELECT `actor_id` FROM `s`.`actor` WHERE `first_name` = 'x'",
+			want: "SELECT `actor_id` FROM `s`.`actor` AS `sq_tbl_actor` WHERE `first_name` = 'x'",
+		},
+		{
+			in: `SELECT "a"."x", "b".* FROM "t" AS "a" INNER JOIN "b" ON "a"."id" = "b"."id"`,
+			want: "SELECT `sq_tbl_a`.`x`, `sq_tbl_b`.* FROM `t` AS `sq_tbl_a` INNER JOIN `b` AS `sq_tbl_b` " +
+				"ON `sq_tbl_a`.`id` = `sq_tbl_b`.`id`",
+		},
+		{
+			in:   `SELECT * FROM (SELECT * FROM "t") "t" ORDER BY "t"."x"`,
+			want: "SELECT * FROM (SELECT * FROM `t` AS `sq_tbl_t`) `sq_tbl_t` ORDER BY `sq_tbl_t`.`x`",
 		},
 		{in: `SELECT "a b", "x+1"`, want: "SELECT `a b`, `x+1`"},
 		{in: `SELECT sum("x") AS "sum(.x)"`, want: "SELECT sum(`x`) AS `ǃǃsumǃ28ǃ2exǃ29`"},

@@ -41,11 +41,6 @@ type Context struct {
 	// #839. It's nil unless at least one result column has a forced kind.
 	ResultColumnKinds map[int]kind.Kind
 
-	// RowNames holds the names that, on their own, refer to a whole row in the
-	// clause that's being rendered: see Renderer.TableNameIsRow. It's empty if
-	// that's false.
-	RowNames []string
-
 	// SubqueryCols, if non-nil, describes the columns of the subquery that
 	// the query reads from, so that the query's selectors refer to them.
 	SubqueryCols *SubqueryCols
@@ -70,6 +65,12 @@ type Context struct {
 	// split them into groups, and which can't be rendered there, where an
 	// integer is a result column's position.
 	ColRefs map[string]string
+
+	// ArgRef, if non-nil, returns the rendered reference of a selector without
+	// a table in a function's arguments, or an empty string if it renders as
+	// any other selector does. It's set for a query's HAVING, if the renderer's
+	// ResultColsFirst is true.
+	ArgRef func(sel *ast.ColSelectorNode) (string, error)
 
 	// OrderBy is this SELECT's order_by, if any. Looking it up from the
 	// root of the AST can give rownum() an outer SELECT's order_by.
@@ -444,7 +445,14 @@ const fromSubqueryPrefix = "FROM ("
 // as alias. The alias is rendered without AS: Oracle rejects AS before a
 // table alias.
 func FromSubquery(rc *Context, alias string) string {
-	return fromSubqueryPrefix + rc.Subquery + ") " + rc.Dialect.Enquote(alias)
+	return fromSubqueryPrefix + rc.Subquery + ") " + rc.FromName(alias)
+}
+
+// FromName returns the quoted name by which a query refers to a table or a
+// subquery in its FROM clause. The name arg is what SLQ calls it: the table's
+// alias, or its name if it has none. See Renderer.FromAliasPrefix.
+func (rc *Context) FromName(name string) string {
+	return rc.Dialect.Enquote(rc.Renderer.FromAliasPrefix + name)
 }
 
 // Renderer is a set of functions for rendering ast elements into SQL.
@@ -541,6 +549,17 @@ type Renderer struct {
 	// the name binds to the alias or to a column of the FROM clause.
 	RowNumGroupKeyIsAlias func(ctx context.Context, db sqlz.Preparer, from, name string) (bool, error)
 
+	// FromAliasPrefix, if non-empty, gives every table and subquery in a FROM
+	// or JOIN an alias: the prefix, and then its name in SLQ. Qualified columns
+	// use that alias, as in
+	//
+	//	SELECT `city` FROM `city` AS `sq_tbl_city` ORDER BY `sq_tbl_city`.`city_id`
+	//
+	// It's empty by default. BigQuery needs it: the name of a table in the FROM
+	// clause is the table's whole row there, even if the table has a column of
+	// that name.
+	FromAliasPrefix string
+
 	// PreRender is a set of hooks that are called before Render. It is a final
 	// opportunity to customize f before rendering. It is nil by default.
 	PreRender []func(rc *Context, f *Fragments) error
@@ -556,11 +575,12 @@ type Renderer struct {
 	// other column, though the query groups by that very expression.
 	HavingAlias bool
 
-	// TableNameIsRow is true if the name of a table in the FROM clause, or its
-	// alias, refers to the table's whole row, even if the table has a column of
-	// that name. A column selector of that name is then rendered with its
-	// table, as in `city`.`city`. It's false by default. BigQuery needs it.
-	TableNameIsRow bool
+	// ResultColsFirst is true if a name that both a result column and a column
+	// that the query reads have is the result column in a HAVING, even in a
+	// function's arguments, and as a key of a GROUP BY. Where SLQ means the
+	// column that the query reads, it's then named with its table. It's false
+	// by default. BigQuery needs it.
+	ResultColsFirst bool
 
 	// DistinctOrderByPosition uses the select list position for a renamed
 	// sort key in SELECT DISTINCT. Databricks resolves the ORDER BY against
@@ -720,19 +740,15 @@ const (
 	sp          = ' '
 )
 
-// rowName returns the one of rc.RowNames that's name, in any case, or empty.
-func (rc *Context) rowName(name string) string {
-	i := slices.IndexFunc(rc.RowNames, func(s string) bool { return strings.EqualFold(s, name) })
-	if i < 0 {
-		return ""
-	}
-	return rc.RowNames[i]
-}
-
 // renderSelectorNode renders a selector such as ".actor.first_name"
 // or ".last_name".
 func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 	d := rc.Dialect
+	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ArgRef != nil && inFuncArgs(node) {
+		if ref, err := rc.ArgRef(col); err != nil || ref != "" {
+			return ref, err
+		}
+	}
 	if col, ok := node.(*ast.ColSelectorNode); ok && rc.ColRefs != nil && !inFuncArgs(node) {
 		if ref, ok := rc.ColRefs[col.ColName()]; ok && ref != "" {
 			return ref, nil
@@ -753,15 +769,14 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 			// they aren't known, the only such selector names an alias of
 			// the query's projection, as the window of "rownum():rn" does
 			// for an order_by on rn.
-			_, qualified := node.(*ast.TblColSelectorNode)
-			if qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) || rc.rowName(name) != "" {
-				return d.Enquote(sc.Alias) + "." + d.Enquote(name), nil
+			if _, qualified := node.(*ast.TblColSelectorNode); qualified || sc.Qualify || (sc.Joined && sc.Cols != nil) {
+				return rc.FromName(sc.Alias) + "." + d.Enquote(name), nil
 			}
 			return d.Enquote(name), nil
 		}
 
 		if node, ok := node.(*ast.TblColSelectorNode); ok {
-			return d.Enquote(node.TblName()) + "." + d.Enquote(node.ColName()), nil
+			return rc.FromName(node.TblName()) + "." + d.Enquote(node.ColName()), nil
 		}
 		colName := node.(*ast.ColSelectorNode).ColName()
 		if sc := rc.SubqueryCols; sc != nil && sc.PreferAliases && !inFuncArgs(node) {
@@ -769,9 +784,6 @@ func renderSelectorNode(rc *Context, node ast.Node) (string, error) {
 				// The outer query's result column, under the name it renders.
 				return d.Enquote(alias), nil
 			}
-		}
-		if tbl := rc.rowName(colName); tbl != "" {
-			return d.Enquote(tbl) + "." + d.Enquote(colName), nil
 		}
 		return d.Enquote(colName), nil
 	case *ast.TblSelectorNode:

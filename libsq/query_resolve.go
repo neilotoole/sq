@@ -7,6 +7,7 @@ import (
 
 	"github.com/neilotoole/sq/libsq/ast"
 	"github.com/neilotoole/sq/libsq/ast/render"
+	"github.com/neilotoole/sq/libsq/core/errz"
 )
 
 // inputCol is a column that a query reads: a column of the subquery that it
@@ -645,6 +646,42 @@ func (r *resolver) havingKeyRef(name string) (colRef, bool) {
 		return colRef{kind: refInput, input: key}, true
 	}
 	return colRef{}, false
+}
+
+// isInputGroupKey returns true if sel, a selector without a table in the query's
+// group_by or having, names a key of a group_by that's written before the
+// projection. That's a column that the projection reads: see groupRef.
+func (r *resolver) isInputGroupKey(sel *ast.ColSelectorNode) bool {
+	return r.qm.groupBeforeProj && r.groupKeySelector(sel.ColName(), false) != nil
+}
+
+// takenInput returns the column that sel, a selector without a table, names
+// among the columns that the query reads, and true, if a result column takes
+// its name. Otherwise it returns false: the name can only be that column. It
+// returns an error if the column's table isn't known, because the query joins
+// tables. See render.Renderer.ResultColsFirst.
+func (r *resolver) takenInput(sel *ast.ColSelectorNode) (inputCol, bool, error) {
+	name := sel.ColName()
+	taken := slices.ContainsFunc(r.qm.Cols, func(col ast.ResultColumn) bool {
+		// A result column that selects the same name is the same column.
+		_, isBare := col.(*ast.ColSelectorNode)
+		return strings.EqualFold(naturalName(col), name) && (col.Alias() != "" || !isBare)
+	})
+	if !taken {
+		return inputCol{}, false, nil
+	}
+
+	if col, ok := r.inputColOf(sel); ok {
+		return col, true, nil
+	}
+	if len(r.qm.Joins) > 0 {
+		return inputCol{}, false, errz.Errorf(
+			"invalid query: column {%s} is ambiguous: a result column has that name, and the column's table isn't known",
+			sel.Text(),
+		)
+	}
+	col, ok := r.loneInputCol(name)
+	return col, ok, nil
 }
 
 // havingByAlias returns true if a HAVING can name result column i by its

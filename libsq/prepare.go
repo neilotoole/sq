@@ -75,7 +75,6 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 
 	p.rc.Fragments = frags
 	p.rc.OrderBy = qm.OrderBy
-	p.rc.RowNames = p.rowNames(qm)
 	rndr := p.rc.Renderer
 
 	p.skipRepeatedOrderTerms(qm)
@@ -134,12 +133,6 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 		sc.PreferAliases = true
 	}
 
-	// The clauses below see the result columns, whose names take precedence
-	// over the tables' names.
-	p.rc.RowNames = slices.DeleteFunc(p.rc.RowNames, func(name string) bool {
-		return len(qm.Cols) == 0 || p.resolver(qm).takesName(name)
-	})
-
 	// A subquery's row order only matters when it has a row range: without
 	// one, the ORDER BY can't change the outer query's result. And SQL
 	// Server rejects an ORDER BY in a subquery that has no OFFSET.
@@ -188,26 +181,6 @@ func (p *pipeline) renderModel(ctx context.Context, qm *queryModel, isInner bool
 	p.qc.PostExecStmts = append(p.qc.PostExecStmts, frags.PostExecStmts...)
 
 	return sql, nil
-}
-
-// rowNames returns the names of the tables that qm reads from, if its database
-// reads such a name as the table's row: see render.Renderer.TableNameIsRow. If
-// qm reads from a subquery, that's the subquery's alias.
-func (p *pipeline) rowNames(qm *queryModel) []string {
-	if !p.rc.Renderer.TableNameIsRow {
-		return nil
-	}
-	var names []string
-	switch {
-	case p.rc.SubqueryCols != nil:
-		names = append(names, p.rc.SubqueryCols.Alias)
-	case qm.Table != nil:
-		names = append(names, qm.Table.TblAliasOrName().Table)
-	}
-	for _, join := range qm.Joins {
-		names = append(names, join.Table().TblAliasOrName().Table)
-	}
-	return names
 }
 
 // renderHiddenOrderCols adds sort keys carried to the next SELECT. A SELECT
@@ -274,7 +247,7 @@ func (p *pipeline) noMergeHint(qm *queryModel, isInner bool, frags *render.Fragm
 		if in, ok := r.inputOfResult(i); ok && in.tbl == "" && strings.EqualFold(in.name, name) {
 			continue
 		}
-		if strings.Contains(clauses, strings.ToLower(enquote(sc.Alias)+"."+enquote(name))) {
+		if strings.Contains(clauses, strings.ToLower(p.rc.FromName(sc.Alias)+"."+enquote(name))) {
 			return rndr.NoMergeHint(p.rc, sc.Alias)
 		}
 	}
@@ -367,6 +340,16 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 			ref = r.groupRef(sel, qm.groupBeforeProj, false)
 		case clauseHaving:
 			ref = r.groupRef(sel, qm.havingBeforeProj, true)
+		}
+		if ref.kind == refUnknown && p.rc.Renderer.ResultColsFirst && r.isInputGroupKey(sel) {
+			// The database would bind the key to the result column.
+			input, taken, err := r.takenInput(sel)
+			if err != nil {
+				return nil, err
+			}
+			if taken {
+				ref = colRef{kind: refInput, input: input}
+			}
 		}
 
 		rendered, ok, err := p.renderRef(r, isInner, clause, name, ref)
@@ -474,8 +457,7 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 		}
 		if in, isInput := r.inputOfResult(ref.result); isInput {
 			if _, isBare := col.(*ast.ColSelectorNode); isBare && r.sc == nil && !r.shadows(in.name) {
-				expr, err := p.colExpr(col)
-				return expr, err == nil, err
+				return enquote(in.name), true, nil
 			}
 			return p.inputRef(in), true, nil
 		}
@@ -520,7 +502,7 @@ func (p *pipeline) inputRef(col inputCol) string {
 	if tbl == "" {
 		tbl = p.rc.SubqueryCols.Alias
 	}
-	return p.rc.Dialect.Enquote(tbl) + "." + p.rc.Dialect.Enquote(col.name)
+	return p.rc.FromName(tbl) + "." + p.rc.Dialect.Enquote(col.name)
 }
 
 // colExpr returns the rendered expression of the result column col, without
@@ -675,7 +657,23 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 
 // renderHaving renders qm's HAVING. Its names are resolved as those of the
 // GROUP BY are: see renderGroupBy.
+//
+// A name in a function's arguments is a column that the query reads. See
+// render.Renderer.ResultColsFirst for the databases that would read it as a
+// result column.
 func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
+	if p.rc.Renderer.ResultColsFirst {
+		r := p.resolver(qm)
+		p.rc.ArgRef = func(sel *ast.ColSelectorNode) (string, error) {
+			input, taken, err := r.takenInput(sel)
+			if err != nil || !taken {
+				return "", err
+			}
+			return p.inputRef(input), nil
+		}
+		defer func() { p.rc.ArgRef = nil }()
+	}
+
 	refs, err := p.clauseRefs(qm, isInner, clauseHaving)
 	if err != nil {
 		return "", err
