@@ -1095,9 +1095,12 @@ var _ driver.InsertConnPreparer = (*driveri)(nil)
 // attempt waits for the whole busy timeout, and then SQLite keeps the pages in
 // memory anyway (gh2212).
 //
-// This is done only when needed, because otherwise writing pages early limits
-// how much memory a large insert uses. The setting lasts as long as conn's
-// underlying connection.
+// Writing pages early limits how much memory a large insert uses, so other
+// inserts still do it. The check is only for the same file, not for whether the
+// query locks it: a query that reads no table gets the setting too, and its
+// insert uses more memory than it needs to. A query that reads the file only
+// through ATTACH isn't detected. The setting lasts as long as conn's underlying
+// connection.
 func (d *driveri) PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error {
 	if !isSameFile(destSrc, querySrc) {
 		return nil
