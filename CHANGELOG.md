@@ -70,7 +70,7 @@ also stops some errors and logs from showing passwords (🔒).
 - 🔒 **Passwords in output**
   ([GHSA-9hvg-86wc-xv3m](https://github.com/neilotoole/sq/security/advisories/GHSA-9hvg-86wc-xv3m),
   [#2125]):
-  - If a source location isn't a valid URL, errors no longer show any part of its password.
+  - If `sq` can't parse a source location as a URL, the error no longer shows its password.
     Previously, MySQL and Oracle errors could show a password that's stored only in an envar or a
     file.
   - [`sq ls -v`](https://sq.io/docs/cmd/ls), logs, errors and shell completion no longer show a
