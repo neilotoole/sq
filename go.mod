@@ -26,7 +26,7 @@ require (
 	github.com/atotto/clipboard v0.1.4
 	github.com/c2h5oh/datasize v0.0.0-20231215233829-aa82cc1e6500
 	github.com/charmbracelet/colorprofile v0.4.3
-	github.com/charmbracelet/x/ansi v0.12.0
+	github.com/charmbracelet/x/ansi v0.12.1
 	github.com/charmbracelet/x/exp/teatest/v2 v2.0.0-20261220002019-573528d801cf
 	github.com/clipperhouse/uax29/v2 v2.7.0
 	github.com/databricks/databricks-sql-go/v2 v2.1.0
