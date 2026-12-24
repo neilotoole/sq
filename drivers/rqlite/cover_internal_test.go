@@ -566,14 +566,11 @@ func TestStripURLError(t *testing.T) {
 	require.Equal(t, plain, stripURLError(plain))
 }
 
-// TestInsecureConnector_ConnectRedactsCreds verifies the insecure path's
+// TestConnector_ConnectRedactsCreds verifies that the
 // connect error does not echo the DSN password when the underlying URL
 // fails to parse (the parse fails before any network round-trip).
-func TestInsecureConnector_ConnectRedactsCreds(t *testing.T) {
-	c := &insecureConnector{
-		dsn:    "http://user:s3cret@\x7fbad-host:4001",
-		client: newInsecureHTTPClient(time.Second),
-	}
+func TestConnector_ConnectRedactsCreds(t *testing.T) {
+	c := newTestConnector("http://user:s3cret@\x7fbad-host:4001", newTransport(false))
 	_, err := c.Connect(context.Background())
 	require.Error(t, err)
 	require.NotContains(t, err.Error(), "s3cret")
