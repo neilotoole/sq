@@ -1984,7 +1984,8 @@ func TestSQL_DocumentSource_RejectsWrites(t *testing.T) {
 // TestSQL_DocumentSource_CTEWritesDoNotMutateCache verifies that statements
 // that begin with WITH but are actually DML (SQLite supports
 // "WITH ... DELETE/INSERT/UPDATE") are refused against a document source, and
-// that the cached rows stay intact.
+// that the cached rows stay intact. A WITH ... RETURNING write still runs as a
+// query, so it is stopped by the read-only ingest cache instead.
 func TestSQL_DocumentSource_CTEWritesDoNotMutateCache(t *testing.T) {
 	t.Parallel()
 
@@ -1993,6 +1994,7 @@ func TestSQL_DocumentSource_CTEWritesDoNotMutateCache(t *testing.T) {
 		"insert": "WITH x AS (SELECT 1) INSERT INTO data " +
 			"(actor_id, first_name, last_name, last_update) " +
 			"VALUES (9999, 'MALLORY', 'X', '2026-01-01T00:00:00Z')",
+		"delete_returning": "WITH x AS (SELECT 1) DELETE FROM data WHERE actor_id = 1 RETURNING actor_id",
 	}
 
 	for _, name := range []string{"csv", "json"} {
@@ -2009,7 +2011,11 @@ func TestSQL_DocumentSource_CTEWritesDoNotMutateCache(t *testing.T) {
 				tr = tr.Reset()
 				err := tr.Exec("sql", "--src", src.Handle, stmt)
 				require.Error(t, err, "WITH-prefixed DML must not write the document cache")
-				require.Contains(t, err.Error(), "read-only")
+				wantErr := "read-only"
+				if stmtName == "delete_returning" {
+					wantErr = "readonly"
+				}
+				require.Contains(t, err.Error(), wantErr)
 
 				tr = tr.Reset()
 				require.Equal(t, "200", documentActorCount(t, tr, src.Handle))
