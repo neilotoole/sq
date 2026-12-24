@@ -157,10 +157,9 @@ func (m *Model) layout() browse.Layout {
 			rows = []string{"  " + pr.Hint.Sprint("Unavailable")}
 		}
 		cursor, offset = m.schema.selected, &m.schema.offset
-		if m.focused == paneDetail {
-			f.Title = "▸ " + f.Title
-		}
-		if n := m.schema.selectedNode(); n != nil && n.kind == nodeColumn && m.preview == nil {
+		if n := m.schema.selectedNode(); n != nil && n.kind == nodeTableGroup {
+			f.Title = stringz.Printable(n.label)
+		} else if n != nil && n.kind == nodeColumn && m.preview == nil {
 			f.Title += "." + stringz.Printable(n.label)
 		}
 		if m.preview != nil && m.preview.err == nil && len(m.preview.rows) > 0 {
@@ -169,8 +168,11 @@ func (m *Model) layout() browse.Layout {
 		if f.Title == "" {
 			f.Title = m.focusedSrc.Handle
 		}
-		if m.schema.loaded && len(m.schema.root.children) > 0 {
-			f.Status = fmt.Sprintf("%d tables and views", len(m.schema.root.children))
+		if m.focused == paneDetail {
+			f.Title = "▸ " + f.Title
+		}
+		if len(m.schema.tables) > 0 {
+			f.Status = fmt.Sprintf("%d tables and views", len(m.schema.tables))
 		}
 	}
 	return f.Layout(rows, nil, cursor, offset)
@@ -194,15 +196,19 @@ func (m *Model) helpKeys() []key.Binding {
 		}
 		keys = append(keys, k.Filter)
 	case paneSchema:
+		n := m.schema.selectedNode()
 		keys = append(keys, h("←/→", "sources/details"))
-		if n := m.schema.selectedNode(); n.expandable() {
-			action := "expand"
-			if n.expanded {
-				action = "collapse"
-			}
-			keys = append(keys, h("enter", action))
+		if n.expandable() {
+			keys = append(keys, h("enter", n.expandAction()))
 		}
 		keys = append(keys, k.Filter)
+		if m.schema.filter == "" && m.schema.enclosingGroup(n) != nil {
+			action := "collapse group"
+			if m.width < 80 {
+				action = "collapse"
+			}
+			keys = append(keys, h("esc", action))
+		}
 	case paneDetail:
 		if p := m.preview; p != nil {
 			back := k.Back
@@ -253,7 +259,7 @@ func (m *Model) helpView() string {
 		{"tab  shift+tab", "Next or previous pane"},
 		{"enter  space", "Open a source or expand/collapse"},
 		{"/", "Filter the list, then enter to keep"},
-		{"esc", "Clear filter or go back"},
+		{"esc", "Clear filter, collapse group or go back"},
 		{"r", "Preview rows or run the query again"},
 		{"?", "Show preview keys while viewing rows"},
 		{"pgup/pgdown", "Scroll details by a page"},

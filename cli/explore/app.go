@@ -313,6 +313,9 @@ func (m *Model) press(msg tea.KeyPressMsg) tea.Cmd {
 			return m.applyFilter("")
 		}
 		if m.focused == paneSchema {
+			if m.schema.collapseGroup() {
+				return m.syncTable()
+			}
 			return m.focus(paneSources)
 		}
 		return tea.Quit
@@ -355,7 +358,7 @@ func (m *Model) focus(next paneID) tea.Cmd {
 	if m.sources.selectedSource() == nil || next == m.focused {
 		return nil
 	}
-	if next == paneDetail && m.schema.selectedTableName() == "" {
+	if next == paneDetail && m.schema.selectedNode() == nil {
 		return nil
 	}
 	m.closePreview()
@@ -421,7 +424,11 @@ func (m *Model) resetSource(src *source.Source) tea.Cmd {
 	}
 	m.focusedSrc = src
 	m.overview, m.overviewErr, m.namesErr, m.tableErr = nil, nil, nil, nil
-	m.schema = newSchemaTree(src.Handle)
+	schema := newSchemaTree(src.Handle)
+	if m.reloading && m.focused != paneSources {
+		schema.restoreGroup = m.schema.groupLabel()
+	}
+	m.schema = schema
 	return m.loadSource()
 }
 
@@ -443,6 +450,9 @@ func (m *Model) syncTable() tea.Cmd {
 		m.tableErr = nil
 	}
 	m.focusedTbl = name
+	if name == "" {
+		return nil
+	}
 	n := m.schema.table(name)
 	if n == nil || n.tableMeta != nil || m.stopTable != nil || m.fetcher == nil {
 		return nil
@@ -466,7 +476,10 @@ func (m *Model) syncTable() tea.Cmd {
 }
 
 func (m *Model) currentAddress() string {
-	if m.sources.selectedSource() == nil || m.focused != paneSources && m.schema.filter != "" && m.focusedTbl == "" {
+	if m.sources.selectedSource() == nil {
+		return ""
+	}
+	if m.focused != paneSources && m.focusedTbl == "" && (m.schema.filter != "" || m.schema.groupLabel() != "") {
 		return ""
 	}
 	return Address(m.focusedSrc.Handle, m.focusedTbl)
