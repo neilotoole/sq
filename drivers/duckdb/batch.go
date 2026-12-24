@@ -246,6 +246,10 @@ func (bi *appendInserter) appendChunk(ctx context.Context, rows [][]sqldriver.Va
 
 // insertChunk writes chunk with INSERT statements.
 func (bi *appendInserter) insertChunk(ctx context.Context, chunk [][]any) (int64, error) {
+	if len(bi.stmts) == 0 { // Log it only once.
+		lg.FromContext(ctx).Debug("Not using DuckDB Appender for some rows", lga.Table, bi.tbl)
+	}
+
 	numCols := len(bi.cols)
 	maxRows := max(bi.drvr.Dialect().MaxBatchValues/numCols, 1)
 
@@ -365,8 +369,9 @@ func convertSame[T any](v any) (sqldriver.Value, bool) {
 	return v, ok
 }
 
-// convertBool accepts text because that's how ingest passes a bool (see
-// kind.Detector). Any other text is left to INSERT.
+// convertBool accepts text because that's how ingest passes a bool that it
+// detected from text, such as in a CSV file (see kind.Detector). Text other than
+// these forms is left to INSERT.
 func convertBool(v any) (sqldriver.Value, bool) {
 	switch v := v.(type) {
 	case bool:
@@ -537,33 +542,52 @@ func (t decimalType) convertAppend(v any) (sqldriver.Value, bool) {
 	case decimal.Decimal:
 		return t.convert(v)
 	case string:
-		// Ingest passes a decimal as text (see kind.Detector).
-		if !isPlainDecimal(v) {
-			return nil, false
-		}
-		d, err := decimal.NewFromString(v)
-		if err != nil {
-			return nil, false
-		}
-		return t.convert(d)
+		return t.parse(v)
 	}
 	return nil, false
 }
 
-// isPlainDecimal returns true if s is digits, with an optional minus sign and
-// an optional decimal point that has digits on both sides. DuckDB accepts other
-// forms too, such as an exponent, but they're rare, so they're left to INSERT.
-func isPlainDecimal(s string) bool {
-	whole, frac, hasPoint := strings.Cut(strings.TrimPrefix(s, "-"), ".")
-	return isDigits(whole) && (!hasPoint || isDigits(frac))
+// parse returns s as a DuckDB decimal of type t. Ingest passes a decimal that
+// it detected from text as a string (see kind.Detector).
+//
+// It accepts only ASCII digits, with an optional sign and decimal point, such as
+// "-1.50", ".5" or "5.". It returns false for any other text, or if t can't hold
+// the value exactly. Then the INSERT decides whether to convert the text, round
+// it or return an error.
+func (t decimalType) parse(s string) (sqldriver.Value, bool) {
+	neg := strings.HasPrefix(s, "-")
+	if neg || strings.HasPrefix(s, "+") {
+		s = s[1:]
+	}
+	whole, frac, _ := strings.Cut(s, ".")
+	if whole == "" && frac == "" || !isDigits(whole) || !isDigits(frac) {
+		return nil, false
+	}
+
+	// Without the zeros that don't matter, the length is at most t.width.
+	whole = strings.TrimLeft(whole, "0")
+	frac = strings.TrimRight(frac, "0")
+	if len(whole) > int(t.width)-int(t.scale) || len(frac) > int(t.scale) {
+		return nil, false
+	}
+
+	unscaled := "0" + whole + frac + strings.Repeat("0", int(t.scale)-len(frac))
+	n, ok := new(big.Int).SetString(unscaled, 10)
+	if !ok {
+		return nil, false
+	}
+	if neg {
+		n.Neg(n)
+	}
+	return duckdbdriver.Decimal{Width: t.width, Scale: t.scale, Value: n}, true
 }
 
-// isDigits returns true if s is one or more ASCII digits.
+// isDigits returns true if s has only ASCII digits, or is empty.
 func isDigits(s string) bool {
 	for i := range len(s) {
 		if s[i] < '0' || s[i] > '9' {
 			return false
 		}
 	}
-	return s != ""
+	return true
 }

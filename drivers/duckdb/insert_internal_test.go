@@ -123,14 +123,18 @@ func TestNewAppendConverter_Ingest(t *testing.T) {
 		{kind: kind.Int, text: "42"},
 		{kind: kind.Float, text: "1.5e-20"},
 		{kind: kind.Decimal, text: "-1234.56"},
+		{kind: kind.Decimal, text: "+1.5"},
+		{kind: kind.Decimal, text: ".5"},
+		{kind: kind.Decimal, text: "5."},
 		{kind: kind.Bool, text: "true"},
+		{kind: kind.Bool, text: "yes"},
 		{kind: kind.Datetime, text: "2024-02-29T12:34:56Z"},
 		{kind: kind.Date, text: "2024-02-29"},
 		{kind: kind.Time, text: "12:34:56"},
 		{kind: kind.UUID, text: "8d9ea52a-0e0b-4b5b-9d3f-6f8e1f9b7c11"},
 	}
 	for _, tc := range testCases {
-		t.Run(tc.kind.String(), func(t *testing.T) {
+		t.Run(tc.kind.String()+"/"+tc.text, func(t *testing.T) {
 			detector := kind.NewDetectorWithDecimal(drvr.Dialect().IngestDecimal)
 			detector.Sample(tc.text)
 			gotKind, munge, err := detector.Detect()
