@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptrace"
+	"slices"
+	"strings"
+	"sync"
+	"time"
 
 	"cloud.google.com/go/bigquery"
 	"github.com/google/uuid"
@@ -14,22 +19,41 @@ import (
 	"github.com/neilotoole/sq/libsq/driver"
 )
 
-// statementScript is the statement type of a job that runs several statements.
-const statementScript = "SCRIPT"
+// atomicStatements are the types of the single statements that, if they fail,
+// change nothing. SCRIPT and CALL aren't here, since they run other statements,
+// nor are DROP_SCHEMA and UNDROP_SCHEMA, which can affect many tables. For any
+// type that's not here, a failure may leave changes behind.
+var atomicStatements = []string{
+	"INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE_TABLE",
+
+	"CREATE_TABLE", "CREATE_TABLE_AS_SELECT", "CREATE_EXTERNAL_TABLE", "CREATE_SNAPSHOT_TABLE",
+	"CREATE_VIEW", "CREATE_MATERIALIZED_VIEW", "CREATE_SCHEMA", "CREATE_MODEL",
+	"CREATE_FUNCTION", "CREATE_TABLE_FUNCTION", "CREATE_PROCEDURE",
+	"CREATE_SEARCH_INDEX", "CREATE_VECTOR_INDEX", "CREATE_ROW_ACCESS_POLICY",
+
+	"ALTER_TABLE", "ALTER_VIEW", "ALTER_MATERIALIZED_VIEW", "ALTER_SCHEMA", "ALTER_MODEL",
+
+	"DROP_TABLE", "DROP_EXTERNAL_TABLE", "DROP_SNAPSHOT_TABLE",
+	"DROP_VIEW", "DROP_MATERIALIZED_VIEW", "DROP_MODEL",
+	"DROP_FUNCTION", "DROP_TABLE_FUNCTION", "DROP_PROCEDURE",
+	"DROP_SEARCH_INDEX", "DROP_VECTOR_INDEX",
+}
 
 // newJobID returns a unique job ID.
 func newJobID() string { return "sq_" + uuid.NewString() }
 
 // runJob starts a job, waits for it, and returns its final status. The start
 // func must submit the job with jobID, which must be unique, so that the job
-// can be found if the response is lost.
+// can be found if the response is lost. It must do so with the context that
+// it's given, which counts the attempts.
 //
 // Any error is an outcomeError, whose class says whether the job wrote
 // anything. The class is ExecErrRejected, meaning that nothing was written,
-// only if the job itself finished with an error, or if its submission was
-// refused and the job doesn't exist. It's ExecErrLocal if nothing was
-// submitted. If start knows better, it can return an outcomeError of its own.
-// The returned status is nil if the job's final state isn't known.
+// only if the job itself finished with an error, and was a load, a copy or a
+// single atomic statement, or if the only attempt to submit it was refused and
+// the job doesn't exist. It's ExecErrLocal if nothing was submitted. If start
+// knows better, it can return an outcomeError of its own. The returned status
+// is nil if the job's final state isn't known.
 //
 // If ctx is done, the job is canceled, but that may be too late. The job's
 // final state decides, so runJob can succeed even so.
@@ -46,51 +70,122 @@ func (w waits) runJob(ctx context.Context, c *bigquery.Client, jobID string,
 	if err := ctx.Err(); err != nil {
 		return nil, newOutcomeError(driver.ExecErrLocal, err)
 	}
+	finalCtx, cancel := w.withFinalState(ctx)
+	defer cancel()
 
-	job, err := start(ctx)
+	tries := &attempts{}
+	job, err := start(tries.trace(ctx))
 	if err != nil {
 		if errz.Has[*outcomeError](err) {
 			return nil, errz.Err(err)
 		}
-		if job, err = w.findSubmitted(ctx, c, jobID, err); err != nil {
-			return nil, err
+		submitErr := err
+		refused := isRefusal(submitErr) && tries.single()
+		if job, err = w.findSubmitted(finalCtx, c, jobID, refused); err != nil {
+			// Without a location, a lookup finds only jobs in the US and EU, so
+			// "not found" proves nothing.
+			if refused && c.Location != "" && httpCode(err) == http.StatusNotFound {
+				return nil, newOutcomeError(driver.ExecErrRejected, submitErr)
+			}
+			return nil, unconfirmed(ctx, jobID, submitErr)
 		}
 	}
-	return w.awaitJob(ctx, job)
+	return w.awaitJob(ctx, finalCtx, job)
 }
 
-// findSubmitted returns the job with jobID, whose submission returned
-// submitErr. The job can exist even so: the response may have been lost, or
-// the client may have submitted the job twice. If the job isn't found, the
-// error is submitErr, as an outcomeError.
-func (w waits) findSubmitted(ctx context.Context, c *bigquery.Client, jobID string,
-	submitErr error,
-) (*bigquery.Job, error) {
-	// A 409 means that the job exists, and a 408 that the server gave up
-	// waiting, so neither is a refusal.
-	code := httpCode(submitErr)
-	refused := code/100 == 4 && code != http.StatusConflict && code != http.StatusRequestTimeout
+// withFinalState returns a context that outlasts ctx by w.finalState. It's for
+// finding out what became of a job after ctx is done.
+func (w waits) withFinalState(ctx context.Context) (context.Context, context.CancelFunc) {
+	finalCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-finalCtx.Done():
+		case <-time.After(w.finalState):
+			cancel()
+		}
+	})
+	return finalCtx, func() {
+		stop()
+		cancel()
+	}
+}
 
-	lookupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.finalState)
+// isRefusal returns true if err, from an attempt to submit a job, means that
+// BigQuery refused that attempt. A 409 means that the job exists, and a 408
+// that the server gave up waiting, so neither is a refusal.
+func isRefusal(err error) bool {
+	code := httpCode(err)
+	return code/100 == 4 && code != http.StatusConflict && code != http.StatusRequestTimeout
+}
+
+// attempts counts the attempts to submit a job. The client, and net/http, can
+// send a request again without saying so, and an attempt that seemed to fail
+// may have started the job.
+type attempts struct {
+	// hosts counts the requests to each host. A login may need a request too,
+	// to another host.
+	hosts map[string]int
+
+	// chunks counts the requests for each byte range of a big upload, whose
+	// parts are separate requests. The last one starts the job.
+	chunks map[string]int
+
+	mu sync.Mutex
+}
+
+// trace returns a context that counts the requests that are sent with it.
+func (a *attempts) trace(ctx context.Context) context.Context {
+	a.hosts, a.chunks = map[string]int{}, map[string]int{}
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteHeaderField: func(key string, vals []string) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			switch strings.ToLower(key) {
+			case "host", ":authority": // HTTP/1 and HTTP/2.
+				a.hosts[strings.Join(vals, ",")]++
+			case "content-range":
+				a.chunks[strings.Join(vals, ",")]++
+			}
+		},
+	})
+}
+
+// single returns true if there was exactly one attempt. When in doubt, such as
+// after a second login request, it returns false.
+func (a *attempts) single() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	counts := a.hosts
+	if len(a.chunks) > 0 {
+		counts = a.chunks
+	}
+	for _, n := range counts {
+		if n != 1 {
+			return false
+		}
+	}
+	return len(counts) > 0
+}
+
+// findSubmitted returns the job with jobID, whose submission failed. The job
+// can exist even so: the response may have been lost, or the client may have
+// submitted the job twice. If refused is true, the job isn't expected to
+// exist, so it's looked for only once. Otherwise, it may take a moment to be
+// visible.
+func (w waits) findSubmitted(ctx context.Context, c *bigquery.Client, jobID string, refused bool,
+) (*bigquery.Job, error) {
+	ctx, cancel := context.WithTimeout(ctx, w.finalState)
 	defer cancel()
 	for {
-		job, err := c.JobFromID(lookupCtx, jobID)
+		job, err := c.JobFromID(ctx, jobID)
 		if err == nil {
 			return job, nil
 		}
-
 		notFound := httpCode(err) == http.StatusNotFound
-		if notFound && refused && c.Location != "" {
-			return nil, newOutcomeError(driver.ExecErrRejected, submitErr)
-		}
-		// Without a location, a lookup finds only jobs in the US and EU, so
-		// "not found" proves nothing. Otherwise, the job may not be visible
-		// yet.
-		if refused || (isPermanent(err) && !notFound) || !w.sleep(lookupCtx) {
-			break
+		if refused || (isPermanent(err) && !notFound) || !sleep(ctx, w.pause) {
+			return nil, errz.Err(err)
 		}
 	}
-	return nil, unconfirmed(ctx, jobID, submitErr)
 }
 
 // unconfirmed returns the outcomeError for the job with jobID, whose final
@@ -106,74 +201,66 @@ func unconfirmed(ctx context.Context, jobID string, err error) error {
 }
 
 // awaitJob waits for job, and returns its final status or an outcomeError. If
-// ctx is done, it cancels the job, and waits for at most w.finalState.
-func (w waits) awaitJob(ctx context.Context, job *bigquery.Job) (*bigquery.JobStatus, error) {
-	for {
-		st, err := job.Wait(ctx)
-		if ctx.Err() == nil && (err != nil || !st.Done()) {
-			// This can be the job's own error, or a failure to wait, which says
-			// nothing about the job. Its status tells them apart.
-			st, err = w.pollStatus(ctx, job)
+// ctx is done, it cancels the job, and waits until finalCtx is done.
+func (w waits) awaitJob(ctx, finalCtx context.Context, job *bigquery.Job) (*bigquery.JobStatus, error) {
+	st, err := w.pollStatus(ctx, job)
+	if err != nil && ctx.Err() != nil {
+		if cancelErr := job.Cancel(finalCtx); cancelErr != nil {
+			lg.FromContext(ctx).Warn("Failed to cancel BigQuery job", logJobID, job.ID(), lga.Err, errw(cancelErr))
 		}
-
-		canceled := ctx.Err() != nil && (err != nil || !st.Done())
-		if canceled {
-			st, err = w.cancelAndPoll(ctx, job)
-		}
-
-		switch {
-		case err == nil && st.Done():
-			return finalStatus(ctx, st)
-		case canceled, err != nil:
-			return nil, unconfirmed(ctx, job.ID(), err)
-		}
+		st, err = w.pollStatus(finalCtx, job)
 	}
+	if err != nil {
+		return nil, unconfirmed(ctx, job.ID(), err)
+	}
+	return finalStatus(ctx, job, st)
 }
 
-// cancelAndPoll cancels job, and returns its status when it's done, or the
-// latest status after w.finalState. The caller's ctx is already done.
-func (w waits) cancelAndPoll(ctx context.Context, job *bigquery.Job) (*bigquery.JobStatus, error) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.finalState)
-	defer cancel()
-	if err := job.Cancel(ctx); err != nil {
-		lg.FromContext(ctx).Warn("Failed to cancel BigQuery job", logJobID, job.ID(), lga.Err, errw(err))
-	}
-	return w.pollStatus(ctx, job)
-}
-
-// pollStatus returns job's status when it's done. If the job isn't done after
-// w.finalState, or when ctx is done, pollStatus returns the latest status that
-// it could read, or an error if there's none.
+// pollStatus waits until job is done, and returns its status, which says
+// whether the job failed. It returns an error if ctx is done first, or if the
+// status can't be read.
+//
+// It doesn't use Job.Wait, which asks for the query's results. If the job
+// failed, so does that request, and for some of the reasons that a job can
+// fail, the client would try again until ctx is done.
 func (w waits) pollStatus(ctx context.Context, job *bigquery.Job) (*bigquery.JobStatus, error) {
-	ctx, cancel := context.WithTimeout(ctx, w.finalState)
-	defer cancel()
+	for pause := w.pause; ; pause = min(pause*3/2, w.maxPause) {
+		st, err := w.readStatus(ctx, job)
+		if err != nil || st.Done() {
+			return st, err
+		}
+		if !sleep(ctx, pause) {
+			return nil, errz.Wrap(ctx.Err(), "the job is still running")
+		}
+	}
+}
 
-	var latest *bigquery.JobStatus
+// readStatus returns job's status. If it can't be read, readStatus tries again
+// for at most w.retry.
+func (w waits) readStatus(ctx context.Context, job *bigquery.Job) (*bigquery.JobStatus, error) {
+	ctx, cancel := context.WithTimeout(ctx, w.retry)
+	defer cancel()
 	for {
 		st, err := job.Status(ctx)
 		if err == nil {
-			latest = st
+			return st, nil
 		}
-		if (err == nil && st.Done()) || isPermanent(err) || !w.sleep(ctx) {
-			if latest != nil {
-				return latest, nil
-			}
+		if isPermanent(err) || !sleep(ctx, w.pause) {
 			return nil, errz.Err(err)
 		}
 	}
 }
 
-// finalStatus returns st, the status of a job that's done, or, if the job
+// finalStatus returns st, the status of job, which is done, or, if the job
 // failed, st and an outcomeError.
-func finalStatus(ctx context.Context, st *bigquery.JobStatus) (*bigquery.JobStatus, error) {
+func finalStatus(ctx context.Context, job *bigquery.Job, st *bigquery.JobStatus) (*bigquery.JobStatus, error) {
 	if st.Err() == nil {
 		return st, nil
 	}
 
-	class := driver.ExecErrRejected
-	if stats := queryStats(st); stats != nil && stats.StatementType == statementScript {
-		// The statements before the one that failed took effect.
-		class = driver.ExecErrUnconfirmed
+	class := driver.ExecErrUnconfirmed
+	if isAtomic(job, st) {
+		class = driver.ExecErrRejected
 	}
 
 	err := jobError(st)
@@ -181,6 +268,21 @@ func finalStatus(ctx context.Context, st *bigquery.JobStatus) (*bigquery.JobStat
 		return st, newOutcomeError(class, ctx.Err())
 	}
 	return st, newOutcomeError(class, err)
+}
+
+// isAtomic returns true if job, whose final status is st, is known to have
+// changed nothing if it failed.
+func isAtomic(job *bigquery.Job, st *bigquery.JobStatus) bool {
+	// The error isn't needed. It means that the client can't parse the
+	// parameters of a query.
+	cfg, _ := job.Config()
+	switch cfg.(type) {
+	case *bigquery.LoadConfig, *bigquery.CopyConfig:
+		return true
+	default:
+		stats := queryStats(st)
+		return stats != nil && st.Statistics.NumChildJobs == 0 && slices.Contains(atomicStatements, stats.StatementType)
+	}
 }
 
 // jobError returns the most useful error of a failed job: the first one that

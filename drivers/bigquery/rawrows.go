@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"math/big"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -60,11 +59,12 @@ type rawReader struct {
 	pageToken string // Of the next page. Empty after the last page.
 	schema    bigquery.Schema
 	page      []*bq.TableRow // The rows not yet returned.
+	waits     waits
 }
 
 // newRawReader returns a reader that has read the first page of job's rows.
-func newRawReader(ctx context.Context, rest *bq.Service, job *bigquery.Job) (*rawReader, error) {
-	r := &rawReader{ctx: ctx, rest: rest, job: job}
+func newRawReader(ctx context.Context, c *connector, job *bigquery.Job) (*rawReader, error) {
+	r := &rawReader{ctx: ctx, rest: c.rest, waits: c.waits, job: job}
 	schema, err := r.fetch()
 	if err != nil {
 		return nil, err
@@ -112,13 +112,17 @@ func (r *rawReader) fetch() (*bq.TableSchema, error) {
 	}
 
 	var resp *bq.GetQueryResultsResponse
+	start := time.Now()
+	backoff := gax.Backoff{Initial: r.waits.pause, Max: r.waits.maxPause, Multiplier: 2}
 	err := gax.Invoke(r.ctx, func(ctx context.Context, _ gax.CallSettings) (err error) {
 		resp, err = call.Context(ctx).Do()
 		return err
 	}, gax.WithRetry(func() gax.Retryer {
-		// These are what Google's client retries.
-		return gax.OnHTTPCodes(gax.Backoff{Initial: time.Second, Max: 32 * time.Second, Multiplier: 2},
-			http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout)
+		// The query has been billed by now, so a passing failure shouldn't lose
+		// its result.
+		return gax.OnErrorFunc(backoff, func(err error) bool {
+			return isRetryable(err) && time.Since(start) < r.waits.retry
+		})
 	}))
 	if err != nil {
 		return nil, errz.Err(err)

@@ -79,7 +79,7 @@ func newRows(ctx context.Context, c *connector, it *bigquery.RowIterator) (*rows
 	if r.job == nil {
 		return nil, r.fail(errz.Append(clientErr, errz.New("bigquery: the query's result can't be read again")))
 	}
-	raw, err := newRawReader(ctx, c.rest, r.job)
+	raw, err := newRawReader(ctx, c, r.job)
 	if clientErr != nil && (err != nil || !needsRawRead(raw.schema)) {
 		return nil, r.fail(clientErr)
 	}

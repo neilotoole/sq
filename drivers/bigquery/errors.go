@@ -1,13 +1,19 @@
 package bigquery
 
 import (
+	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"cloud.google.com/go/auth"
@@ -24,6 +30,7 @@ const (
 	reasonBytesLimit = "bytesBilledLimitExceeded"
 	reasonStopped    = "stopped"
 	reasonRateLimit  = "rateLimitExceeded"
+	reasonBackend    = "backendError"
 )
 
 // maxBytesOption is the key of the option that limits the bytes billed.
@@ -70,9 +77,7 @@ func errw(err error) error {
 	case errors.As(err, &authErr):
 		return newAPIError(err, "", authErrText(authErr))
 	case errors.As(err, &urlErr):
-		// The URL isn't shown, since an upload's URL lets anyone who has it
-		// write to the upload.
-		return newAPIError(err, "", "request failed: "+urlErr.Err.Error())
+		return requestErr(err, urlErr)
 	default:
 		return errz.Err(err)
 	}
@@ -89,7 +94,7 @@ type apiError struct {
 // Error implements error.
 func (e *apiError) Error() string { return "bigquery: " + e.msg }
 
-// Unwrap returns the error from Google's client.
+// Unwrap returns the error from Google's client, or nil if that isn't kept.
 func (e *apiError) Unwrap() error { return e.err }
 
 // newAPIError returns err with BigQuery's reason and message.
@@ -108,18 +113,120 @@ func newAPIError(err error, reason, msg string) error {
 	return errz.Err(err, errz.Skip(1))
 }
 
-// authErrText returns the text of err, a login server's refusal. The response
-// isn't shown in full, since it could repeat a part of the request.
+// requestErr is errw for a request that got no response from BigQuery. The
+// urlErr in err has the reason. Its URL isn't shown, since an upload's URL lets
+// anyone who has it write to the upload.
+func requestErr(err error, urlErr *url.Error) error {
+	if errz.Stacks(urlErr.Err) != nil {
+		// It's from sq, which supplies the body of an upload.
+		return newAPIError(err, "", "request failed: "+urlErr.Err.Error())
+	}
+	if cause := safeCause(urlErr.Err); cause != nil {
+		return newAPIError(err, "", "request failed: "+cause.Error())
+	}
+
+	// What's left is a failed login of a kind that has no error type. Its text
+	// can include the token, so neither the text nor the error is kept.
+	var (
+		code int
+		body string
+	)
+	if m := loginStatusRe.FindStringSubmatch(urlErr.Err.Error()); m != nil {
+		code, _ = strconv.Atoi(m[1])
+		body = m[2]
+	}
+	return newAPIError(contextErr(err), "", loginErrText(code, []byte(body)))
+}
+
+// loginStatusRe matches the text of a login server's refusal, if its error has
+// no type.
+var loginStatusRe = regexp.MustCompile(`(?s)^(?:[a-z ]+: )*status code (\d{3}): (.*)$`)
+
+// loginSetupErr returns the error of a failure to create Google's client, err.
+// That makes no request, so the login's configuration is at fault. The text
+// isn't shown, since it could quote the credentials.
+func loginSetupErr(err error) error {
+	if cause := safeCause(err); cause != nil {
+		return newAPIError(cause, "", cause.Error())
+	}
+	return newAPIError(contextErr(err), "", "the login can't be used")
+}
+
+// contextErr returns the context's error if err is due to a context, or else
+// nil.
+func contextErr(err error) error {
+	for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, ctxErr) {
+			return ctxErr
+		}
+	}
+	return nil
+}
+
+// safeCause returns the error within err that's a failure of the network or of
+// reading a file, or that's a context's. Such an error's text has no
+// credentials, although the text of an error that wraps it may. If there's
+// none, safeCause returns nil.
+func safeCause(err error) error {
+	for {
+		// A URL can have secrets.
+		var urlErr *url.Error
+		if !errors.As(err, &urlErr) {
+			break
+		}
+		err = urlErr.Err
+	}
+
+	var (
+		pathErr *fs.PathError
+		netErr  net.Error
+		tlsErr  *tls.CertificateVerificationError
+	)
+	switch {
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.As(err, &pathErr):
+		return pathErr
+	case errors.As(err, &netErr):
+		return netErr
+	case errors.As(err, &tlsErr):
+		return tlsErr
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		return io.ErrUnexpectedEOF
+	case errors.Is(err, io.EOF):
+		return io.EOF
+	}
+	if err != nil && slices.ContainsFunc([]string{"http: ", "http2: ", "net/http: "}, func(prefix string) bool {
+		return strings.HasPrefix(err.Error(), prefix)
+	}) {
+		// These have no exported type. A login error has another prefix.
+		return err
+	}
+	return nil
+}
+
+// authErrText returns the text of err, a login server's refusal.
 func authErrText(err *auth.Error) string {
-	parts := []string{"login failed"}
+	code := 0
 	if err.Response != nil {
-		parts = append(parts, fmt.Sprintf("HTTP %d", err.Response.StatusCode))
+		code = err.Response.StatusCode
+	}
+	return loginErrText(code, err.Body)
+}
+
+// loginErrText returns the text for a login server's response. The response
+// isn't shown in full, since it could repeat a part of the request. The code is
+// 0 if there was no response.
+func loginErrText(code int, respBody []byte) string {
+	parts := []string{"login failed"}
+	if code != 0 {
+		parts = append(parts, fmt.Sprintf("HTTP %d", code))
 	}
 	var body struct {
 		Error       string `json:"error"`
 		Description string `json:"error_description"`
 	}
-	if json.Unmarshal(err.Body, &body) == nil {
+	if json.Unmarshal(respBody, &body) == nil {
 		parts = append(parts, body.Error, body.Description)
 	}
 	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), ": ")
@@ -149,6 +256,25 @@ func isPermanent(err error) bool {
 	default:
 		return httpErr.Code/100 == 4
 	}
+}
+
+// isRetryable returns true if a read that returned err may succeed if it's
+// tried again. It covers what Google's client retries.
+func isRetryable(err error) bool {
+	var httpErr *googleapi.Error
+	if errors.As(err, &httpErr) {
+		if len(httpErr.Errors) > 0 && slices.Contains([]string{reasonBackend, reasonRateLimit}, httpErr.Errors[0].Reason) {
+			return true
+		}
+		return slices.Contains([]int{
+			http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+		}, httpErr.Code)
+	}
+	if errz.IsErrContext(err) || errz.Has[*auth.Error](err) || errz.Has[*fs.PathError](err) {
+		return false
+	}
+	// A dropped connection, or another failure of the network.
+	return safeCause(err) != nil
 }
 
 // outcomeError is the error of a job, with what it says about the job's rows.

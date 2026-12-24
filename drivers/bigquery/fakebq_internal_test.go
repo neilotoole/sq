@@ -41,12 +41,21 @@ const (
 // route has a handler that a test can set. By default, datasets.get returns a
 // dataset in the US, jobs.cancel succeeds, and any other request fails the
 // test.
+//
+// As BigQuery does, it finds a job only if the request has the job's location,
+// or has none and the job is in the US or EU, and it returns only the fields
+// that the request asks for.
 type fakeBQ struct {
 	t        *testing.T
 	srv      *httptest.Server
 	handlers map[string]fakeHandler
-	reqs     []*fakeReq
-	mu       sync.Mutex
+
+	// location is that of the dataset and of every job. A test can set it
+	// before the first request.
+	location string
+
+	reqs []*fakeReq
+	mu   sync.Mutex
 }
 
 // fakeHandler returns the response to a request. It can block until r.Ctx is
@@ -111,12 +120,11 @@ func respErr(code int, reason, msg string) fakeResp {
 // newFakeBQ starts a fake BigQuery server, which is closed when t ends.
 func newFakeBQ(t *testing.T) *fakeBQ {
 	t.Helper()
-	f := &fakeBQ{t: t, handlers: map[string]fakeHandler{
-		routeDatasetGet: func(*fakeReq) fakeResp {
-			return respOK(&bq.Dataset{Location: "US"})
-		},
-		routeCancel: func(*fakeReq) fakeResp { return respOK(&bq.JobCancelResponse{}) },
-	}}
+	f := &fakeBQ{t: t, location: "US"}
+	f.handlers = map[string]fakeHandler{
+		routeDatasetGet: func(*fakeReq) fakeResp { return respOK(&bq.Dataset{Location: f.location}) },
+		routeCancel:     func(*fakeReq) fakeResp { return respOK(&bq.JobCancelResponse{}) },
+	}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -185,7 +193,12 @@ func (f *fakeBQ) serve(w http.ResponseWriter, r *http.Request) {
 			return respErr(http.StatusNotImplemented, "notImplemented", "unexpected request")
 		}
 	}
-	resp := h(req)
+	var resp fakeResp
+	if f.wrongLocation(req) {
+		resp = respErr(http.StatusNotFound, "notFound", "Not found: Job bill:"+id)
+	} else {
+		resp = h(req)
+	}
 	if resp.drop {
 		panic(http.ErrAbortHandler)
 	}
@@ -197,8 +210,124 @@ func (f *fakeBQ) serve(w http.ResponseWriter, r *http.Request) {
 	if resp.code != 0 {
 		w.WriteHeader(resp.code)
 	}
-	if resp.body != nil {
-		_ = json.NewEncoder(w).Encode(resp.body) // Fails if the client went away.
+	if resp.body == nil {
+		return
+	}
+	respBody := f.finishBody(resp.body)
+	if fields := req.Query.Get("fields"); fields != "" && resp.code == 0 {
+		mask, _ := parseMask(fields)
+		respBody = mask.apply(respBody)
+	}
+	_ = json.NewEncoder(w).Encode(respBody) // Fails if the client went away.
+}
+
+// wrongLocation returns true if r is about a job, but BigQuery wouldn't find
+// the job, because of the location that r has, or doesn't have.
+func (f *fakeBQ) wrongLocation(r *fakeReq) bool {
+	if !slices.Contains([]string{routeGet, routeResults, routeCancel}, r.Route) {
+		return false
+	}
+	if loc := r.Query.Get("location"); loc != "" {
+		return loc != f.location
+	}
+	return f.location != "US" && f.location != "EU"
+}
+
+// finishBody returns body as decoded JSON, with the location of any job in it.
+func (f *fakeBQ) finishBody(body any) any {
+	b, err := json.Marshal(body)
+	if err != nil {
+		f.t.Errorf("marshal response: %v", err)
+	}
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	if err = dec.Decode(&v); err != nil {
+		f.t.Errorf("decode response: %v", err)
+	}
+
+	setLocation := func(v any) {
+		if obj, ok := v.(map[string]any); ok {
+			if ref, ok := obj["jobReference"].(map[string]any); ok {
+				ref["location"] = f.location
+			}
+		}
+	}
+	setLocation(v)
+	if obj, ok := v.(map[string]any); ok {
+		if jobs, ok := obj["jobs"].([]any); ok {
+			for _, job := range jobs {
+				setLocation(job)
+			}
+		}
+	}
+	return v
+}
+
+// fieldMask is the parsed "fields" parameter of a request. An empty mask
+// selects everything.
+type fieldMask map[string]fieldMask
+
+// parseMask parses s, such as "a,b/c,d(e,f)", up to the end or an unmatched
+// ")". It returns what follows.
+func parseMask(s string) (mask fieldMask, rest string) {
+	mask = fieldMask{}
+	for {
+		end := strings.IndexAny(s, ",/()")
+		if end < 0 {
+			mask[s] = nil
+			return mask, ""
+		}
+
+		name, sep := s[:end], s[end]
+		s = s[end+1:]
+		m := mask
+		for sep == '/' {
+			if m[name] == nil {
+				m[name] = fieldMask{}
+			}
+			m = m[name]
+			if end = strings.IndexAny(s, ",/()"); end < 0 {
+				m[s] = nil
+				return mask, ""
+			}
+			name, sep, s = s[:end], s[end], s[end+1:]
+		}
+		m[name] = nil
+		if sep == '(' {
+			m[name], s = parseMask(s)
+			if s == "" {
+				return mask, ""
+			}
+			sep, s = s[0], s[1:]
+		}
+		if sep == ')' {
+			return mask, s
+		}
+	}
+}
+
+// apply returns the parts of v, which is decoded JSON, that m selects.
+func (m fieldMask) apply(v any) any {
+	if len(m) == 0 {
+		return v
+	}
+	switch v := v.(type) {
+	case []any:
+		for i := range v {
+			v[i] = m.apply(v[i])
+		}
+		return v
+	case map[string]any:
+		got := map[string]any{}
+		for name, sub := range m {
+			if val, ok := v[name]; ok {
+				got[name] = sub.apply(val)
+			}
+		}
+		return got
+	default:
+		return v
 	}
 }
 
@@ -244,7 +373,9 @@ func routeOf(r *http.Request) (route, id string) {
 var testWaits = waits{
 	findQuery:  300 * time.Millisecond,
 	finalState: 300 * time.Millisecond,
+	retry:      300 * time.Millisecond,
 	pause:      5 * time.Millisecond,
+	maxPause:   20 * time.Millisecond,
 }
 
 // testConfig returns the config for bigquery://proj/ds?billing_project=bill.
@@ -336,10 +467,9 @@ func rawArray(vals ...any) []any {
 // rawStruct returns a STRUCT value in the REST API's form.
 func rawStruct(vals ...any) map[string]any { return map[string]any{"f": rawArray(vals...)} }
 
-// jobRef returns a reference to a job in the billing project.
-func jobRef(id string) *bq.JobReference {
-	return &bq.JobReference{ProjectId: "bill", JobId: id, Location: "US"}
-}
+// jobRef returns a reference to a job in the billing project. The server adds
+// the location.
+func jobRef(id string) *bq.JobReference { return &bq.JobReference{ProjectId: "bill", JobId: id} }
 
 // queryResult returns a jobs.query response for a finished job.
 func queryResult(jobID string, schema *bq.TableSchema, nextPage string, rows ...*bq.TableRow) fakeResp {
@@ -355,8 +485,8 @@ func resultPage(jobID string, schema *bq.TableSchema, nextPage string, rows ...*
 	})
 }
 
-// queryJob returns the resource of a query job. A nil errResult means that the
-// job has no error.
+// queryJob returns the resource of a query job that runs an INSERT. A nil
+// errResult means that the job has no error.
 func queryJob(id, state string, affected int64, errResult *bq.ErrorProto) *bq.Job {
 	job := &bq.Job{
 		JobReference:  jobRef(id),
@@ -372,6 +502,12 @@ func queryJob(id, state string, affected int64, errResult *bq.ErrorProto) *bq.Jo
 	return job
 }
 
+// withType sets the statement type of job, a query job, and returns job.
+func withType(job *bq.Job, statementType string) *bq.Job {
+	job.Statistics.Query.StatementType = statementType
+	return job
+}
+
 // insertedID returns the job ID in a jobs.insert request.
 func insertedID(t *testing.T, r *fakeReq) string {
 	t.Helper()
@@ -379,4 +515,26 @@ func insertedID(t *testing.T, r *fakeReq) string {
 	r.decode(t, &job)
 	require.NotNil(t, job.JobReference)
 	return job.JobReference.JobId
+}
+
+func TestFieldMask(t *testing.T) {
+	testCases := []struct{ mask, want string }{
+		{"a", `{"a":1}`},
+		{"a,b", `{"a":1,"b":{"c":[{"d":2,"e":3}],"f":4}}`},
+		{"b/f,a", `{"a":1,"b":{"f":4}}`},
+		{"b/c/d", `{"b":{"c":[{"d":2}]}}`},
+		{"b(c(e),f),x", `{"b":{"c":[{"e":3}],"f":4}}`},
+		{"b(c/e),a", `{"a":1,"b":{"c":[{"e":3}]}}`},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.mask, func(t *testing.T) {
+			var v any
+			require.NoError(t, json.Unmarshal([]byte(`{"a":1,"b":{"c":[{"d":2,"e":3}],"f":4},"g":5}`), &v))
+			mask, rest := parseMask(tc.mask)
+			require.Empty(t, rest)
+			got, err := json.Marshal(mask.apply(v))
+			require.NoError(t, err)
+			require.JSONEq(t, tc.want, string(got))
+		})
+	}
 }

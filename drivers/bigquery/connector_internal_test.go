@@ -38,6 +38,43 @@ type tokenServer struct {
 	hits atomic.Int64
 }
 
+// newEchoServer returns a login server that refuses every login, with a plain
+// text response that echoes the request.
+func newEchoServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = fmt.Fprintf(w, "can't handle: %s %s", r.Header.Get("Authorization"), body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// subjectToken is the secret of writeExternalAccount's login.
+const subjectToken = "SUBJECT-T0KEN"
+
+// writeExternalAccount writes a credentials file for a login that exchanges a
+// subject token, which comes from source, at tokenURL. If impersonateURL isn't
+// empty, the login then impersonates a service account there. It returns the
+// file's path.
+func writeExternalAccount(t *testing.T, tokenURL, impersonateURL string, source map[string]any) string {
+	t.Helper()
+	file := map[string]any{
+		"type":               "external_account",
+		"audience":           "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/a/providers/b",
+		"subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+		"token_url":          tokenURL,
+		"credential_source":  source,
+	}
+	if impersonateURL != "" {
+		file["service_account_impersonation_url"] = impersonateURL
+	}
+	b, err := json.Marshal(file)
+	require.NoError(t, err)
+	return writeFile(t, "external.json", string(b))
+}
+
 // newTokenServer returns a login server. If reject is true, it refuses every
 // login, with a response that echoes the request.
 func newTokenServer(t *testing.T, reject bool) *tokenServer {
@@ -93,6 +130,17 @@ func TestOpen_CredentialsFile(t *testing.T) {
 	rejecting := newTokenServer(t, true)
 	rejected, key := writeKeyFile(t, rejecting.URL)
 
+	// External accounts. A source is where the subject token comes from.
+	accepting, echo := newTokenServer(t, false), newEchoServer(t)
+	stopped := httptest.NewServer(http.NotFoundHandler())
+	stopped.Close()
+	tokenFile := map[string]any{"file": writeFile(t, "subject.txt", subjectToken)}
+	noTokenFile := map[string]any{"file": filepath.Join(tu.TempDir(t), "gone.txt")}
+	badOutputFile := map[string]any{"executable": map[string]any{
+		"command":     "false",
+		"output_file": writeFile(t, "output.json", `{"version": 1, "success": true, "id_token": "`+subjectToken+`"`),
+	}}
+
 	testCases := []struct {
 		name, path, want string
 	}{
@@ -102,8 +150,21 @@ func TestOpen_CredentialsFile(t *testing.T) {
 		{"invalid_json", writeFile(t, "a.json", `{"private_key": "s3cret`), "not valid JSON"},
 		{"no_type", writeFile(t, "a.json", `{"private_key": "s3cret"}`), "unsupported credentials type"},
 		{"unknown_type", writeFile(t, "a.json", `{"type": "foo", "private_key": "s3cret"}`), "unsupported credentials type"},
-		{"bad_key", writeFile(t, "a.json", `{"type": "service_account", "private_key": "s3cret"}`), ""},
+		{"bad_key", writeFile(t, "a.json", `{"type": "service_account", "private_key": "s3cret"}`), "login"},
 		{"login_rejected", rejected, "invalid_grant: Invalid JWT Signature."},
+		{"external_bad_output", writeExternalAccount(t, accepting.URL, "", badOutputFile), "login failed"},
+		{"external_no_token", writeExternalAccount(t, accepting.URL, "", noTokenFile), "gone.txt"},
+		{
+			"external_rejected", writeExternalAccount(t, rejecting.URL, "", tokenFile),
+			"login failed: HTTP 400: invalid_grant: Invalid JWT Signature.",
+		},
+		{"external_echo", writeExternalAccount(t, echo.URL, "", tokenFile), "login failed: HTTP 403"},
+		{"external_server_down", writeExternalAccount(t, stopped.URL, "", tokenFile), "request failed: dial tcp"},
+		{
+			"external_impersonation_echo",
+			writeExternalAccount(t, accepting.URL, echo.URL, tokenFile), "login failed: HTTP 403",
+		},
+		{"external_no_source", writeExternalAccount(t, accepting.URL, "", nil), "login"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,6 +172,12 @@ func TestOpen_CredentialsFile(t *testing.T) {
 			cfg := testConfig()
 			cfg.CredentialsFile = tc.path
 			ctx, log := logContext(t)
+			if tc.name == "external_server_down" {
+				// The client tries again for as long as the context lasts.
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 500*time.Millisecond)
+				defer cancel()
+			}
 			c := newConnector(cfg, option.WithEndpoint(f.srv.URL))
 			_, err := c.open(ctx)
 			require.ErrorContains(t, err, "@bq")
@@ -121,6 +188,9 @@ func TestOpen_CredentialsFile(t *testing.T) {
 			for _, txt := range []string{err.Error(), fmt.Sprintf("%+v", err), log.String()} {
 				require.NotContains(t, txt, "s3cret")
 				require.NotContains(t, txt, "assertion")
+				require.NotContains(t, txt, subjectToken)
+				require.NotContains(t, txt, "subject_token")
+				require.NotContains(t, txt, "tok3n")
 				require.NotContains(t, txt, strings.Split(key, "\n")[1])
 			}
 			require.Empty(t, f.requests())
@@ -128,6 +198,49 @@ func TestOpen_CredentialsFile(t *testing.T) {
 		})
 	}
 	require.Positive(t, rejecting.hits.Load())
+}
+
+func TestLoginError_AfterOpen(t *testing.T) {
+	// The login works once, and then its token expires.
+	var hits atomic.Int64
+	login := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token": "tok3n", "token_type": "Bearer", "expires_in": 1}`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = fmt.Fprintf(w, "can't handle: %s", body)
+	}))
+	defer login.Close()
+
+	f := newFakeBQ(t)
+	cfg := testConfig()
+	cfg.CredentialsFile = writeExternalAccount(t, login.URL, "", map[string]any{
+		"file": writeFile(t, "subject.txt", subjectToken),
+	})
+	c := newConnector(cfg, option.WithEndpoint(f.srv.URL))
+	c.waits = testWaits
+	db := sql.OpenDB(c)
+	defer func() { require.NoError(t, db.Close()) }()
+	conn, err := db.Conn(t.Context())
+	require.NoError(t, err)
+	defer func() { require.NoError(t, conn.Close()) }()
+
+	time.Sleep(1100 * time.Millisecond) // Until the token has expired.
+	ctx, log := logContext(t)
+	_, queryErr := conn.QueryContext(ctx, "SELECT 1")
+	_, execErr := conn.ExecContext(ctx, "DELETE FROM a WHERE TRUE")
+	require.Contains(t, log.String(), "login failed: HTTP 400")
+	for _, err := range []error{queryErr, execErr} {
+		require.ErrorContains(t, err, "login failed: HTTP 400")
+		for _, txt := range []string{err.Error(), fmt.Sprintf("%+v", err), log.String()} {
+			require.NotContains(t, txt, subjectToken)
+			require.NotContains(t, txt, "subject_token")
+		}
+	}
+	require.Len(t, f.requests(), 1, "expected only datasets.get")
 }
 
 func TestOpen_CredentialsFile_Valid(t *testing.T) {
@@ -312,7 +425,7 @@ func TestErrw(t *testing.T) {
 	t.Run("bytes_billed", func(t *testing.T) {
 		const msg = "Query exceeded limit for bytes billed: 10737418240. 38482739200 or higher required."
 		for _, err := range []error{
-			apiErr(http.StatusInternalServerError, "bytesBilledLimitExceeded", msg),
+			apiErr(http.StatusBadRequest, "bytesBilledLimitExceeded", msg),
 			&bigquery.Error{Reason: "bytesBilledLimitExceeded", Message: msg},
 		} {
 			got := errw(err).Error()
@@ -343,6 +456,44 @@ func TestErrw(t *testing.T) {
 		got := errw(err)
 		require.EqualError(t, got, "bigquery: request failed: unexpected EOF")
 		require.ErrorIs(t, got, io.ErrUnexpectedEOF)
+	})
+
+	t.Run("login_failed", func(t *testing.T) {
+		for _, tc := range []struct{ text, want string }{
+			{`credentials: unable to parse "response": {"id_token": "s3cret"`, "bigquery: login failed"},
+			{`something new: s3cret`, "bigquery: login failed"},
+			{`credentials: unable to parse "response": status code 400: {"error": "s3cret"}`, "bigquery: login failed"},
+			{`credentials: status code 500: s3cret`, "bigquery: login failed: HTTP 500"},
+			{
+				`impersonate: status code 403: {"error": "denied", "error_description": "No.", "x": "s3cret"}`,
+				"bigquery: login failed: HTTP 403: denied: No.",
+			},
+			{`impersonate: status code 403: {"error": {"message": "s3cret"}}`, "bigquery: login failed: HTTP 403"},
+		} {
+			got := errw(&url.Error{Op: "Get", URL: "https://example.com", Err: errors.New(tc.text)})
+			require.EqualError(t, got, tc.want)
+			// The original isn't kept either.
+			require.False(t, errz.Has[*url.Error](got))
+		}
+
+		// A canceled context is still recognized.
+		cause := fmt.Errorf("credentials: s3cret: %w", context.Canceled)
+		var err error = &url.Error{Op: "Get", URL: "https://example.com", Err: cause}
+		got := errw(err)
+		require.ErrorIs(t, got, context.Canceled)
+		require.NotContains(t, got.Error(), "s3cret")
+
+		// So is one that ended the client's retries.
+		err = &url.Error{Op: "Get", URL: "https://example.com", Err: errors.New("credentials: s3cret")}
+		got = errw(errors.Join(context.DeadlineExceeded, err))
+		require.ErrorIs(t, got, context.DeadlineExceeded)
+		require.EqualError(t, got, "bigquery: login failed")
+	})
+
+	t.Run("request_body", func(t *testing.T) {
+		// An upload's body comes from sq, and so does its error.
+		got := errw(&url.Error{Op: "Post", URL: "https://example.com", Err: errz.New("bad value in column {a}")})
+		require.EqualError(t, got, "bigquery: request failed: bad value in column {a}")
 	})
 
 	t.Run("other", func(t *testing.T) {
@@ -382,8 +533,9 @@ func TestRunJob_Outcome(t *testing.T) {
 	const success = driver.ExecErrClass(-1)
 	badRow := &bq.ErrorProto{Reason: "invalidQuery", Message: "bad row"}
 
-	insertErr := func(code int) fakeHandler {
-		return func(*fakeReq) fakeResp { return respErr(code, "x", "refused") }
+	// insertErr returns the codes in turn, and then the last one again.
+	insertErr := func(codes ...int) fakeHandler {
+		return func(r *fakeReq) fakeResp { return respErr(codes[min(r.N, len(codes))-1], "x", "refused") }
 	}
 	insertDrop := func(*fakeReq) fakeResp { return fakeResp{drop: true} }
 	getJob := func(state string, errResult *bq.ErrorProto) fakeHandler {
@@ -399,13 +551,11 @@ func TestRunJob_Outcome(t *testing.T) {
 		// insert is the submission's response. If nil, the job starts.
 		insert fakeHandler
 
-		// results is the response while waiting for the query. If nil, the job
-		// has ended.
-		results fakeHandler
-		get     fakeHandler
+		// get is the response to a lookup of the job or its status.
+		get fakeHandler
 
-		// cancel cancels the context while waiting, or, if insert is set, while
-		// submitting.
+		// cancel cancels the context while waiting, before the first response
+		// from get, or, if insert is set, while submitting.
 		cancel bool
 
 		noLocation bool
@@ -414,13 +564,7 @@ func TestRunJob_Outcome(t *testing.T) {
 		wantCancel bool
 	}{
 		{name: "success", get: getJob("DONE", nil), want: success},
-		{
-			// The API reports the job's error as an error of the request.
-			name: "job_error", get: getJob("DONE", badRow),
-			results: func(*fakeReq) fakeResp { return respErr(http.StatusBadRequest, "invalidQuery", "bad row") },
-			want:    driver.ExecErrRejected, wantText: "bad row",
-		},
-		{name: "job_error_in_status", get: getJob("DONE", badRow), want: driver.ExecErrRejected, wantText: "bad row"},
+		{name: "job_error", get: getJob("DONE", badRow), want: driver.ExecErrRejected, wantText: "bad row"},
 		{
 			name: "400_not_found", insert: insertErr(400), get: getErr(404),
 			want: driver.ExecErrRejected, wantText: "refused",
@@ -446,6 +590,23 @@ func TestRunJob_Outcome(t *testing.T) {
 			get: getJob("DONE", nil), want: success,
 		},
 		{
+			// The first attempt may have started the job, which isn't visible yet.
+			name: "503_then_400_not_found", insert: insertErr(503, 400), get: getErr(404),
+			want: driver.ExecErrUnconfirmed, wantText: "refused",
+		},
+		{name: "503_then_400_found", insert: insertErr(503, 400), get: getJob("DONE", nil), want: success},
+		{
+			name: "drop_then_400_not_found",
+			insert: func(r *fakeReq) fakeResp {
+				if r.N == 1 {
+					// The client tries again after an "unexpected EOF".
+					return fakeResp{header: http.Header{"Content-Length": {"100"}}, body: "x"}
+				}
+				return respErr(http.StatusBadRequest, "x", "refused")
+			},
+			get: getErr(404), want: driver.ExecErrUnconfirmed, wantText: "refused",
+		},
+		{
 			// The job exists, wherever it is.
 			name: "409_not_found", insert: insertErr(409), get: getErr(404), want: driver.ExecErrUnconfirmed,
 		},
@@ -467,22 +628,20 @@ func TestRunJob_Outcome(t *testing.T) {
 		},
 		{name: "get_403", get: getErr(403), want: driver.ExecErrUnconfirmed, wantText: "lookup failed"},
 		{
-			name: "wait_fails_then_done",
-			results: func(r *fakeReq) fakeResp {
-				if r.N < 3 {
-					return respErr(http.StatusForbidden, "accessDenied", "no")
-				}
-				return resultPage(r.ID, nil, "")
-			},
+			name: "get_fails_then_done",
 			get: func(r *fakeReq) fakeResp {
-				state := "RUNNING"
-				if r.N > 3 {
-					state = "DONE"
+				switch {
+				case r.N%2 == 1:
+					return respErr(http.StatusTooManyRequests, "x", "not now")
+				case r.N < 6:
+					return respOK(queryJob(r.ID, "RUNNING", 1, nil))
+				default:
+					return respOK(queryJob(r.ID, "DONE", 1, nil))
 				}
-				return respOK(queryJob(r.ID, state, 1, nil))
 			},
 			want: success,
 		},
+		{name: "get_429", get: getErr(429), want: driver.ExecErrUnconfirmed},
 		{
 			name: "cancel_still_running", cancel: true, get: getJob("RUNNING", nil),
 			want: driver.ExecErrUnconfirmed, wantCancel: true, wantText: "context canceled",
@@ -521,7 +680,9 @@ func TestRunJob_Outcome(t *testing.T) {
 			ctx, log := logContext(t)
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
+			var canceledAt time.Time
 			canceling := func(r *fakeReq) fakeResp {
+				canceledAt = time.Now()
 				cancel()
 				<-r.Ctx.Done()
 				return fakeResp{drop: true}
@@ -529,15 +690,17 @@ func TestRunJob_Outcome(t *testing.T) {
 			if tc.insert != nil {
 				f.handle(routeInsert, tc.insert)
 			}
-			if tc.results != nil {
-				f.handle(routeResults, tc.results)
-			}
 			f.handle(routeGet, tc.get)
 			switch {
 			case tc.cancel && tc.insert != nil:
 				f.handle(routeInsert, canceling)
 			case tc.cancel:
-				f.handle(routeResults, canceling)
+				f.handle(routeGet, func(r *fakeReq) fakeResp {
+					if r.N == 1 {
+						return canceling(r)
+					}
+					return tc.get(r)
+				})
 			}
 
 			c := newConnector(testConfig(), f.clientOpts()...)
@@ -550,7 +713,11 @@ func TestRunJob_Outcome(t *testing.T) {
 				q.JobID = "job1"
 				return q.Run(ctx)
 			})
-			require.Less(t, time.Since(start), 5*time.Second)
+			if tc.cancel {
+				start = canceledAt
+			}
+			// The client's own retry of a submission waits for up to a second.
+			require.Less(t, time.Since(start), testWaits.finalState+2*time.Second)
 
 			for _, r := range f.requests(routeGet) {
 				require.Equal(t, "job1", r.ID)
@@ -584,19 +751,233 @@ func TestRunJob_Outcome(t *testing.T) {
 	}
 }
 
-func TestRunJob_ScriptError(t *testing.T) {
-	// A script's earlier statements took effect, even though the job failed.
+func TestRunJob_CancelDeadline(t *testing.T) {
+	// The time to find the job and the time to wait for it have one limit, which
+	// starts with the cancel.
+	w := testWaits
+	w.finalState = time.Second
+	const visibleAfter = 700 * time.Millisecond
+
 	f := newFakeBQ(t)
-	handleExec(t, f, 0)
-	f.handle(routeGet, func(r *fakeReq) fakeResp {
-		job := queryJob(r.ID, "DONE", 0, &bq.ErrorProto{Reason: "invalidQuery", Message: "bad"})
-		job.Statistics.Query.StatementType = "SCRIPT"
-		return respOK(job)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var canceledAt time.Time
+	f.handle(routeInsert, func(r *fakeReq) fakeResp {
+		canceledAt = time.Now()
+		cancel()
+		<-r.Ctx.Done()
+		return fakeResp{drop: true}
 	})
-	db, _ := openFake(t, f, testConfig())
-	_, err := db.ExecContext(t.Context(), "INSERT INTO a VALUES (1); SELECT 1/0")
-	require.ErrorContains(t, err, "bad")
+	f.handle(routeGet, func(r *fakeReq) fakeResp {
+		if time.Since(canceledAt) < visibleAfter {
+			return respErr(http.StatusNotFound, "notFound", "no such job")
+		}
+		return respOK(queryJob(r.ID, "RUNNING", 0, nil))
+	})
+	client, err := newConnector(testConfig(), f.clientOpts()...).open(t.Context())
+	require.NoError(t, err)
+
+	_, err = w.runJob(ctx, client, "job1", func(ctx context.Context) (*bigquery.Job, error) {
+		q := client.Query("INSERT INTO a VALUES (1)")
+		q.JobID = "job1"
+		return q.Run(ctx)
+	})
+	took := time.Since(canceledAt)
+	require.ErrorIs(t, err, context.Canceled)
 	require.Equal(t, driver.ExecErrUnconfirmed, classifyExecErr(err, true))
+	require.Equal(t, []string{"job1"}, f.canceled())
+	require.GreaterOrEqual(t, took, visibleAfter)
+	require.Less(t, took, w.finalState+visibleAfter/2)
+}
+
+func TestRunJob_FailedJobClass(t *testing.T) {
+	query := func(statementType string) *bq.Job { return withType(queryJob("", "", 0, nil), statementType) }
+	withChildren := query("INSERT")
+	withChildren.Statistics.NumChildJobs = 2
+	noDetails := query("")
+	noDetails.Statistics.Query = nil
+	noStats := query("")
+	noStats.Statistics = nil
+	noConfig := query("")
+	noConfig.Statistics, noConfig.Configuration = nil, nil
+	nullParam := query("INSERT")
+	nullParam.Configuration.Query.QueryParameters = []*bq.QueryParameter{{
+		ParameterType: &bq.QueryParameterType{Type: "INT64"}, ParameterValue: &bq.QueryParameterValue{},
+	}}
+	nullParamNoStats := query("")
+	nullParamNoStats.Configuration, nullParamNoStats.Statistics = nullParam.Configuration, nil
+
+	testCases := []struct {
+		name string
+		job  *bq.Job
+		want driver.ExecErrClass
+	}{
+		{"insert", query("INSERT"), driver.ExecErrRejected},
+		{"update", query("UPDATE"), driver.ExecErrRejected},
+		{"delete", query("DELETE"), driver.ExecErrRejected},
+		{"merge", query("MERGE"), driver.ExecErrRejected},
+		{"truncate", query("TRUNCATE_TABLE"), driver.ExecErrRejected},
+		{"create_table_as", query("CREATE_TABLE_AS_SELECT"), driver.ExecErrRejected},
+		{"alter_table", query("ALTER_TABLE"), driver.ExecErrRejected},
+		{"drop_view", query("DROP_VIEW"), driver.ExecErrRejected},
+		{"null_param", nullParam, driver.ExecErrRejected},
+		{"load", &bq.Job{Configuration: &bq.JobConfiguration{Load: &bq.JobConfigurationLoad{}}}, driver.ExecErrRejected},
+		{"copy", &bq.Job{Configuration: &bq.JobConfiguration{Copy: &bq.JobConfigurationTableCopy{}}}, driver.ExecErrRejected},
+
+		// The statements before the one that failed took effect.
+		{"script", query("SCRIPT"), driver.ExecErrUnconfirmed},
+		{"call", query("CALL"), driver.ExecErrUnconfirmed},
+		{"child_jobs", withChildren, driver.ExecErrUnconfirmed},
+		// It drops the tables in the dataset too, and may drop only some.
+		{"drop_schema", query("DROP_SCHEMA"), driver.ExecErrUnconfirmed},
+		// These could be anything.
+		{"unknown_type", query("CREATE_SOMETHING_NEW"), driver.ExecErrUnconfirmed},
+		{"no_type", query(""), driver.ExecErrUnconfirmed},
+		{"no_details", noDetails, driver.ExecErrUnconfirmed},
+		{"no_stats", noStats, driver.ExecErrUnconfirmed},
+		{"null_param_no_stats", nullParamNoStats, driver.ExecErrUnconfirmed},
+		{"no_config", noConfig, driver.ExecErrUnconfirmed},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			f.handle(routeInsert, func(r *fakeReq) fakeResp {
+				tc.job.JobReference = jobRef(insertedID(t, r))
+				tc.job.Status = &bq.JobStatus{State: "RUNNING"}
+				return respOK(tc.job)
+			})
+			f.handle(routeGet, func(*fakeReq) fakeResp {
+				tc.job.Status = &bq.JobStatus{State: "DONE", ErrorResult: &bq.ErrorProto{Reason: "invalid", Message: "bad"}}
+				return respOK(tc.job)
+			})
+			db, _ := openFake(t, f, testConfig())
+			_, err := db.ExecContext(t.Context(), "x")
+			require.ErrorContains(t, err, "bad")
+			require.Equal(t, tc.want, classifyExecErr(err, true))
+		})
+	}
+}
+
+func TestRunJob_UploadAttempts(t *testing.T) {
+	// A big upload is sent in chunks, each of which is a request. That's one
+	// attempt, unless a chunk is sent again.
+	const chunkSize = googleapi.MinUploadChunkSize
+	testCases := []struct {
+		name   string
+		upload fakeHandler
+		want   driver.ExecErrClass
+	}{
+		{
+			name:   "refused_at_start",
+			upload: func(*fakeReq) fakeResp { return respErr(http.StatusBadRequest, "invalid", "refused") },
+			want:   driver.ExecErrRejected,
+		},
+		{
+			name: "refused_at_last_chunk",
+			upload: func(r *fakeReq) fakeResp {
+				if strings.HasSuffix(r.Header.Get("Content-Range"), "/*") {
+					return fakeResp{code: http.StatusOK, header: http.Header{"X-Http-Status-Code-Override": {"308"}}}
+				}
+				return respErr(http.StatusBadRequest, "invalid", "refused")
+			},
+			want: driver.ExecErrRejected,
+		},
+		{
+			name: "last_chunk_sent_twice",
+			upload: func(r *fakeReq) fakeResp {
+				switch {
+				case strings.HasSuffix(r.Header.Get("Content-Range"), "/*"):
+					return fakeResp{code: http.StatusOK, header: http.Header{"X-Http-Status-Code-Override": {"308"}}}
+				case r.N == 4:
+					return respErr(http.StatusServiceUnavailable, "backendError", "try again")
+				default:
+					return respErr(http.StatusBadRequest, "invalid", "refused")
+				}
+			},
+			want: driver.ExecErrUnconfirmed,
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			f.handle(routeUpload, func(r *fakeReq) fakeResp {
+				if tc.name != "refused_at_start" && r.Header.Get("Content-Range") == "" {
+					return fakeResp{header: http.Header{"Location": {f.srv.URL + "/upload/projects/bill/jobs?upload_id=u"}}}
+				}
+				return tc.upload(r)
+			})
+			f.handle(routeGet, func(*fakeReq) fakeResp {
+				return respErr(http.StatusNotFound, "notFound", "no such job")
+			})
+			client, err := newConnector(testConfig(), f.clientOpts()...).open(t.Context())
+			require.NoError(t, err)
+
+			_, err = testWaits.runJob(t.Context(), client, "job1", func(ctx context.Context) (*bigquery.Job, error) {
+				data := io.LimitReader(zeros{}, 2*chunkSize+1)
+				l := client.Dataset("ds").Table("t").LoaderFrom(bigquery.NewReaderSource(data))
+				l.JobID = "job1"
+				l.MediaOptions = []googleapi.MediaOption{googleapi.ChunkSize(chunkSize)}
+				return l.Run(ctx)
+			})
+			require.ErrorContains(t, err, "refused")
+			require.Equal(t, tc.want, classifyExecErr(err, true))
+			if tc.name != "refused_at_start" {
+				require.GreaterOrEqual(t, len(f.requests(routeUpload)), 4)
+			}
+		})
+	}
+}
+
+func TestAttempts(t *testing.T) {
+	// The API uses HTTP/2, but fakeBQ doesn't.
+	for _, http2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http2=%t", http2), func(t *testing.T) {
+			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if (r.ProtoMajor == 2) != http2 {
+					w.WriteHeader(http.StatusHTTPVersionNotSupported)
+				}
+			}))
+			srv.EnableHTTP2 = http2
+			srv.StartTLS()
+			defer srv.Close()
+
+			tries := &attempts{}
+			ctx := tries.trace(t.Context())
+			require.False(t, tries.single(), "there was no attempt")
+			send := func(contentRange string) {
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, http.NoBody)
+				require.NoError(t, err)
+				if contentRange != "" {
+					req.Header.Set("Content-Range", contentRange)
+				}
+				resp, err := srv.Client().Do(req)
+				require.NoError(t, err)
+				require.NoError(t, resp.Body.Close())
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+			}
+
+			send("")
+			require.True(t, tries.single())
+			send("")
+			require.False(t, tries.single())
+
+			// In a big upload, only the chunks count.
+			send("bytes 0-9/*")
+			send("bytes 10-19/20")
+			require.True(t, tries.single())
+			send("bytes 10-19/20")
+			require.False(t, tries.single())
+		})
+	}
+}
+
+// zeros is an endless io.Reader of zeros.
+type zeros struct{}
+
+// Read implements io.Reader.
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
 }
 
 func TestRunJob_Start(t *testing.T) {

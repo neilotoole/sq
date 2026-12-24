@@ -50,19 +50,31 @@ type waits struct {
 	// finalState limits the time to find out what became of a job.
 	finalState time.Duration
 
-	// pause is the time between tries.
+	// retry limits the time for which a failing read is tried again.
+	retry time.Duration
+
+	// pause is the time between tries. Where it grows, it's the first one.
 	pause time.Duration
+
+	// maxPause limits a growing pause.
+	maxPause time.Duration
 }
 
 // defaultWaits are the waits that sq uses. Tests use shorter ones.
-var defaultWaits = waits{findQuery: 5 * time.Second, finalState: 10 * time.Second, pause: 250 * time.Millisecond}
+var defaultWaits = waits{
+	findQuery:  5 * time.Second,
+	finalState: 10 * time.Second,
+	retry:      time.Minute,
+	pause:      250 * time.Millisecond,
+	maxPause:   2 * time.Second,
+}
 
-// sleep waits for w.pause. It returns false if ctx is done first.
-func (w waits) sleep(ctx context.Context) bool {
+// sleep waits for d. It returns false if ctx is done first.
+func sleep(ctx context.Context, d time.Duration) bool {
 	select {
 	case <-ctx.Done():
 		return false
-	case <-time.After(w.pause):
+	case <-time.After(d):
 		return true
 	}
 }
@@ -169,11 +181,11 @@ func (c *connector) newClients(ctx context.Context) (*bigquery.Client, *bq.Servi
 			// Google's text goes on to link to its docs.
 			return nil, nil, errz.New("bigquery: no login found")
 		}
-		return nil, nil, errz.Err(err)
+		return nil, nil, loginSetupErr(err)
 	}
 	rest, err := bq.NewService(ctx, opts...)
 	if err != nil {
-		return nil, nil, errz.Err(err)
+		return nil, nil, loginSetupErr(err)
 	}
 	return client, rest, nil
 }
@@ -298,7 +310,7 @@ func (c *connector) tryCancel(ctx context.Context, attrs []any, fn func(ctx cont
 			// Don't let the time limit hide the reason.
 			err = tryErr
 		}
-		if isPermanent(err) || !c.waits.sleep(ctx) {
+		if isPermanent(err) || !sleep(ctx, c.waits.pause) {
 			log.Warn("Failed to cancel BigQuery query, which may still be running", lga.Err, errw(err))
 			return
 		}
