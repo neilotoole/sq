@@ -345,17 +345,31 @@ func TestDBWriter_createTable_waitsForSQLiteWriter(t *testing.T) {
 			require.NoError(t, err)
 
 			srcGrip := th.Open(th.Source(sakila.SL3))
-			w := libsq.NewDBWriter("test", destGrip, "actor_copy", 16,
-				libsq.DBWriterCreateTableIfNotExistsHook("actor_copy"))
+			hook := libsq.DBWriterCreateTableIfNotExistsHook("actor_copy")
+			create := hook.Write
+			creating := make(chan struct{})
+			hook.Write = func(ctx context.Context, recMeta record.Meta, grip driver.Grip, tx sqlz.DB) (bool, error) {
+				close(creating)
+				return create(ctx, recMeta, grip, tx)
+			}
+			w := libsq.NewDBWriter("test", destGrip, "actor_copy", 16, hook)
 			done := make(chan error, 1)
 			go func() {
 				done <- libsq.QuerySQL(ctx, srcGrip, nil, w, nil, "SELECT * FROM actor LIMIT 5")
 			}()
 
 			select {
+			case <-creating:
+			case err = <-done:
+				t.Fatalf("write ended before it created the table: %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("write didn't get to creating the table")
+			}
+			// The other writer is still active, so the create must wait.
+			select {
 			case err = <-done:
 				t.Fatalf("write didn't wait for the other writer: %v", err)
-			case <-time.After(500 * time.Millisecond):
+			case <-time.After(300 * time.Millisecond):
 			}
 			_, err = other.ExecContext(ctx, "COMMIT")
 			require.NoError(t, err)

@@ -233,34 +233,48 @@ func pingSource(ctx context.Context, dp driver.Provider, reg *secret.Registry, b
 	}
 	resolved = driver.SourceWithBaseOptions(resolved, baseOpts)
 
+	start := time.Now()
 	if timeout > 0 {
 		var cancelFn context.CancelFunc
-		ctx, cancelFn = context.WithTimeout(ctx, timeout)
+		ctx, cancelFn = context.WithTimeoutCause(ctx, timeout, errPingTimeout)
 		defer cancelFn()
+	}
+
+	// newResult returns the result of a ping that ended with err. If the ping
+	// timeout ended it, its duration is the timeout. Otherwise, it's the time
+	// taken, including when a shorter timeout ended it, such as the driver's
+	// conn.open-timeout.
+	newResult := func(err error) pingResult {
+		result := pingResult{src: src, duration: time.Since(start), err: err}
+		if errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(ctx), errPingTimeout) {
+			result.duration = timeout
+		}
+		return result
 	}
 
 	// Buffered (size 1) so the goroutine's send always completes even when
 	// the select below returns on ctx.Done() first; an unbuffered channel
 	// would leak the goroutine (blocked on send) on the timeout/cancel path.
 	doneCh := make(chan pingResult, 1)
-	start := time.Now()
 
 	go func() {
 		// Ping is read-only by definition: connectivity check, no writes.
 		// It calls drvr.Ping directly (bypassing Grips), passing the mode
 		// as an explicit argument.
-		pingErr := drvr.Ping(ctx, resolved, driver.ModeReadOnly)
-		doneCh <- pingResult{src: src, duration: time.Since(start), err: pingErr}
+		doneCh <- newResult(drvr.Ping(ctx, resolved, driver.ModeReadOnly))
 	}()
 
 	select {
 	case <-ctx.Done():
-		// If the ping timed out, its duration is the timeout.
-		resultCh <- pingResult{src: src, duration: timeout, err: ctx.Err()}
+		resultCh <- newResult(ctx.Err())
 	case result := <-doneCh:
 		resultCh <- result
 	}
 }
+
+// errPingTimeout is the cause of a ping's ctx being done if the ping timeout
+// ended it, rather than a deadline of the parent ctx.
+var errPingTimeout = errors.New("ping timeout")
 
 type pingResult struct {
 	err      error

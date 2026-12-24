@@ -948,6 +948,32 @@ func TestDBWriter_NoTx_CreatedTableNamed(t *testing.T) {
 	}
 }
 
+// TestDBWriter_NoTx_HookSeesEarlierWrite verifies that without real
+// transactions, a hook's check sees what an earlier hook wrote: the second hook
+// finds the table that the first one created.
+func TestDBWriter_NoTx_HookSeesEarlierWrite(t *testing.T) {
+	grip, _, _ := newNoTxGrip(t, 200)
+	hook := libsq.DBWriterCreateTableIfNotExistsHook(noTxTbl)
+	written, err := writeNoTx(t, grip, 3, hook, hook)
+	require.NoError(t, err)
+	require.Equal(t, int64(3), written)
+}
+
+// TestDBWriter_NoTx_CheckOnlyHook verifies that a hook can have no Write.
+func TestDBWriter_NoTx_CheckOnlyHook(t *testing.T) {
+	grip, _, _ := newNoTxGrip(t, 200)
+	createNoTxTable(t, grip.db)
+	var checked bool
+	hook := libsq.DBWriterPreWriteHook{Check: func(context.Context, driver.Grip, sqlz.DB) (bool, error) {
+		checked = true
+		return true, nil
+	}}
+	written, err := writeNoTx(t, grip, 3, hook)
+	require.NoError(t, err)
+	require.True(t, checked)
+	require.Equal(t, int64(3), written)
+}
+
 // TestDBWriter_NoTx_RowCountsSingular verifies that a count of 1 in the
 // partial-write error is singular: one row written, and a one-row batch
 // unconfirmed.

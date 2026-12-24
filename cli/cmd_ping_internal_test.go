@@ -99,3 +99,57 @@ func TestPingSource_TimeoutDoesNotLeakGoroutine(t *testing.T) {
 	require.False(t, pingGoroutineLives(),
 		"ping goroutine must exit after Ping returns; if it doesn't, doneCh blocked the send (leak)")
 }
+
+// TestPingSource_Duration verifies that a ping's duration is the ping timeout
+// only if the ping timeout ended it, and not a deadline of the parent ctx or
+// the driver's own timeout, whichever of the driver and pingSource notices that
+// ctx is done first.
+func TestPingSource_Duration(t *testing.T) {
+	const short, long = 20 * time.Millisecond, time.Minute
+
+	testCases := []struct {
+		name          string
+		timeout       time.Duration
+		parentTimeout time.Duration
+		driverTimeout time.Duration
+		// wantExact is true if the duration must be the ping timeout.
+		wantExact bool
+	}{
+		{name: "ping_timeout", timeout: short, parentTimeout: long, driverTimeout: long, wantExact: true},
+		{name: "parent_deadline", timeout: long, parentTimeout: short, driverTimeout: long},
+		{name: "driver_timeout", timeout: long, parentTimeout: long, driverTimeout: short},
+		{name: "no_ping_timeout", parentTimeout: short, driverTimeout: long},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			drvr := &fakePingDriver{
+				pingFn: func(ctx context.Context, _ *source.Source, _ driver.AccessMode) error {
+					ctx, cancel := context.WithTimeout(ctx, tc.driverTimeout)
+					defer cancel()
+					<-ctx.Done()
+					return ctx.Err()
+				},
+			}
+			src := &source.Source{Handle: "@p", Type: drivertype.SQLite, Location: "sqlite3:///p.db"}
+
+			// pingSource can get the timeout from ctx or from the driver, so
+			// run it repeatedly.
+			for range 20 {
+				ctx, cancel := context.WithTimeout(t.Context(), tc.parentTimeout)
+				resultCh := make(chan pingResult, 1)
+				pingSource(ctx, fakePingProvider{drvr: drvr}, nil, nil, src, tc.timeout, resultCh)
+				cancel()
+
+				res := <-resultCh
+				require.ErrorIs(t, res.err, context.DeadlineExceeded)
+				if tc.wantExact {
+					require.Equal(t, tc.timeout, res.duration)
+					continue
+				}
+				require.GreaterOrEqual(t, res.duration, short/2)
+				require.Less(t, res.duration, long)
+			}
+		})
+	}
+}

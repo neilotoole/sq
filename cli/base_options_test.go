@@ -88,8 +88,7 @@ func TestPing_TimeoutDuration(t *testing.T) {
 	require.Equal(t, "timeout exceeded", recs[0][2])
 	took, err := time.ParseDuration(recs[0][1])
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, took, 300*time.Millisecond)
-	require.Less(t, took, baseTimeoutLimit)
+	require.Equal(t, 300*time.Millisecond, took)
 }
 
 // TestBaseOptions_Add verifies that sq add applies conn.open-timeout in base
@@ -124,9 +123,13 @@ func TestBaseOptions_Add_DetectConnParams(t *testing.T) {
 	t.Parallel()
 
 	// The server never replies to the first request, which is the probe. It
-	// sends how long the client waited for the reply.
+	// sends the request, and how long the client waited for the reply.
+	type probe struct {
+		req    string
+		waited time.Duration
+	}
 	var reqs atomic.Int64
-	waited := make(chan time.Duration, 1)
+	probeCh := make(chan probe, 1)
 	srvr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if reqs.Add(1) > 1 {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -137,7 +140,7 @@ func TestBaseOptions_Add_DetectConnParams(t *testing.T) {
 		case <-r.Context().Done():
 		case <-time.After(baseTimeoutLimit):
 		}
-		waited <- time.Since(start)
+		probeCh <- probe{req: r.Method + " " + r.URL.Path, waited: time.Since(start)}
 	}))
 	t.Cleanup(srvr.Close)
 
@@ -145,7 +148,13 @@ func TestBaseOptions_Add_DetectConnParams(t *testing.T) {
 	// The ping fails, as the server isn't rqlite.
 	require.Error(t, tr.Exec("add", "--driver=rqlite", "--handle=@rq",
 		"rqlite://"+strings.TrimPrefix(srvr.URL, "http://")))
-	require.Less(t, <-waited, baseTimeoutLimit)
+	select {
+	case got := <-probeCh:
+		require.Equal(t, "GET /status", got.req)
+		require.Less(t, got.waited, baseTimeoutLimit)
+	case <-time.After(2 * baseTimeoutLimit):
+		t.Fatal("sq add didn't probe the server")
+	}
 }
 
 // TestBaseOptions_ScratchSource verifies that the pool of a user's scratch
@@ -184,6 +193,40 @@ func TestBaseOptions_ScratchSource(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 2, db.Stats().MaxOpenConnections)
 	require.Empty(t, coll.Scratch().Options, "the user's source must not change")
+}
+
+// TestBaseOptions_ScratchSource_Memory verifies that an in-memory scratch
+// source keeps the data ingested into it, even if base config has pool options
+// that would close every idle connection.
+func TestBaseOptions_ScratchSource_Memory(t *testing.T) {
+	t.Parallel()
+
+	dir := tu.TempDir(t)
+	fp := filepath.Join(dir, "a.csv")
+	require.NoError(t, os.WriteFile(fp, []byte("x\n1\n2\n"), 0o600))
+
+	for _, args := range [][]string{
+		{"sql", "--src=@doc", "--csv", "--no-header", "SELECT count(*) FROM data"},
+		{"@doc.data | count", "--csv", "--no-header"},
+	} {
+		tr := newBaseOptsRun(t, options.Options{driver.OptConnMaxIdle.Key(): 0},
+			source.Source{
+				Handle:   "@mem",
+				Type:     drivertype.SQLite,
+				Location: "sqlite3://" + filepath.Join(dir, "mem.db") + "?mode=memory",
+			},
+			source.Source{
+				Handle:   "@doc",
+				Type:     drivertype.CSV,
+				Location: fp,
+				Options:  options.Options{driver.OptIngestHeader.Key(): true},
+			})
+		_, err := tr.Run.Config.Collection.SetScratch("@mem")
+		require.NoError(t, err)
+		require.NoError(t, tr.Run.ConfigStore.Save(tr.Context, tr.Run.Config))
+		require.NoError(t, tr.Reset().Exec(args...))
+		require.Equal(t, "2", strings.TrimSpace(tr.Out.String()))
+	}
 }
 
 // TestBaseOptions_InsertDest verifies that conn.max-open in base config
