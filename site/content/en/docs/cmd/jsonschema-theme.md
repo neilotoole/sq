@@ -28,7 +28,7 @@ Put this comment on the first line of the theme file to tell the YAML language s
 to read your local copy.
 
 ```yaml
-# yaml-language-server: $schema=../theme.schema.json
+# $schema: ../theme.schema.json
 ```
 
 After upgrading `sq`, run the command again to refresh the local copy. To follow the

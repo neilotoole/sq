@@ -1,0 +1,890 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sq.io/jsonschema/dev/config.schema.json",
+  "title": "sq jsonschema config",
+  "description": "The sq.yml configuration file, including base options and data sources.",
+  "examples": [
+    {
+      "config.version": "v0.54.0",
+      "options": {
+        "format": "json"
+      },
+      "collection": {
+        "active.source": "@sales",
+        "sources": [
+          {
+            "handle": "@sales",
+            "driver": "postgres",
+            "location": "postgres://reader:${env:SALES_PASSWORD}@db.example.com/sales",
+            "options": {
+              "conn.max-open": 5
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "type": "object",
+  "required": [
+    "config.version"
+  ],
+  "properties": {
+    "collection": {
+      "title": "Source collection",
+      "description": "Configured sources and the current source, group and scratch database.",
+      "type": "object",
+      "properties": {
+        "active.group": {
+          "description": "Selected group path. An empty string or / selects the root group.",
+          "type": "string",
+          "pattern": "^(/|[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)*)?$"
+        },
+        "active.source": {
+          "description": "Handle of the active source, or an empty string when none is active.",
+          "type": "string",
+          "pattern": "^(@[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)*)?$"
+        },
+        "scratch": {
+          "description": "Scratch database handle, or an empty string to use the default.",
+          "type": "string",
+          "pattern": "^(@[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)*)?$"
+        },
+        "sources": {
+          "description": "Data sources available to sq.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Source"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "config.version": {
+      "description": "Configuration format version. sq manages this value automatically. Do not change it manually.",
+      "type": "string",
+      "pattern": "^v(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)(\\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\\+[0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*)?)?)?$"
+    },
+    "options": {
+      "$ref": "#/$defs/Options"
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "CSVOptions": {
+      "description": "Source options for the csv and tsv drivers.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "conn.max-idle": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle"
+        },
+        "conn.max-idle-time": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle-time"
+        },
+        "conn.max-lifetime": {
+          "$ref": "#/$defs/Options/properties/conn.max-lifetime"
+        },
+        "conn.max-open": {
+          "$ref": "#/$defs/Options/properties/conn.max-open"
+        },
+        "conn.open-timeout": {
+          "$ref": "#/$defs/Options/properties/conn.open-timeout"
+        },
+        "download.cache": {
+          "$ref": "#/$defs/Options/properties/download.cache"
+        },
+        "download.refresh.ok-on-err": {
+          "$ref": "#/$defs/Options/properties/download.refresh.ok-on-err"
+        },
+        "driver.csv.delim": {
+          "$ref": "#/$defs/Options/properties/driver.csv.delim"
+        },
+        "driver.csv.empty-as-null": {
+          "$ref": "#/$defs/Options/properties/driver.csv.empty-as-null"
+        },
+        "driver.csv.text-columns": {
+          "$ref": "#/$defs/Options/properties/driver.csv.text-columns"
+        },
+        "http.request.timeout": {
+          "$ref": "#/$defs/Options/properties/http.request.timeout"
+        },
+        "http.response.timeout": {
+          "$ref": "#/$defs/Options/properties/http.response.timeout"
+        },
+        "https.insecure-skip-verify": {
+          "$ref": "#/$defs/Options/properties/https.insecure-skip-verify"
+        },
+        "ingest.cache": {
+          "$ref": "#/$defs/Options/properties/ingest.cache"
+        },
+        "ingest.column.rename": {
+          "$ref": "#/$defs/Options/properties/ingest.column.rename"
+        },
+        "ingest.header": {
+          "$ref": "#/$defs/Options/properties/ingest.header"
+        },
+        "ingest.sample-size": {
+          "$ref": "#/$defs/Options/properties/ingest.sample-size"
+        },
+        "retry.max-interval": {
+          "$ref": "#/$defs/Options/properties/retry.max-interval"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CassandraOptions": {
+      "description": "Source options for the cassandra driver.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "conn.max-idle": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle"
+        },
+        "conn.max-idle-time": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle-time"
+        },
+        "conn.max-lifetime": {
+          "$ref": "#/$defs/Options/properties/conn.max-lifetime"
+        },
+        "conn.max-open": {
+          "$ref": "#/$defs/Options/properties/conn.max-open"
+        },
+        "conn.open-timeout": {
+          "$ref": "#/$defs/Options/properties/conn.open-timeout"
+        },
+        "download.cache": {
+          "$ref": "#/$defs/Options/properties/download.cache"
+        },
+        "download.refresh.ok-on-err": {
+          "$ref": "#/$defs/Options/properties/download.refresh.ok-on-err"
+        },
+        "driver.cassandra.allow-full-scan": {
+          "$ref": "#/$defs/Options/properties/driver.cassandra.allow-full-scan"
+        },
+        "http.request.timeout": {
+          "$ref": "#/$defs/Options/properties/http.request.timeout"
+        },
+        "http.response.timeout": {
+          "$ref": "#/$defs/Options/properties/http.response.timeout"
+        },
+        "https.insecure-skip-verify": {
+          "$ref": "#/$defs/Options/properties/https.insecure-skip-verify"
+        },
+        "ingest.cache": {
+          "$ref": "#/$defs/Options/properties/ingest.cache"
+        },
+        "ingest.column.rename": {
+          "$ref": "#/$defs/Options/properties/ingest.column.rename"
+        },
+        "ingest.header": {
+          "$ref": "#/$defs/Options/properties/ingest.header"
+        },
+        "ingest.sample-size": {
+          "$ref": "#/$defs/Options/properties/ingest.sample-size"
+        },
+        "retry.max-interval": {
+          "$ref": "#/$defs/Options/properties/retry.max-interval"
+        }
+      },
+      "additionalProperties": false
+    },
+    "DatabricksOptions": {
+      "description": "Source options for the databricks driver.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "conn.max-idle": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle"
+        },
+        "conn.max-idle-time": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle-time"
+        },
+        "conn.max-lifetime": {
+          "$ref": "#/$defs/Options/properties/conn.max-lifetime"
+        },
+        "conn.max-open": {
+          "$ref": "#/$defs/Options/properties/conn.max-open"
+        },
+        "conn.open-timeout": {
+          "$ref": "#/$defs/Options/properties/conn.open-timeout"
+        },
+        "download.cache": {
+          "$ref": "#/$defs/Options/properties/download.cache"
+        },
+        "download.refresh.ok-on-err": {
+          "$ref": "#/$defs/Options/properties/download.refresh.ok-on-err"
+        },
+        "driver.databricks.ansi-mode": {
+          "$ref": "#/$defs/Options/properties/driver.databricks.ansi-mode"
+        },
+        "http.request.timeout": {
+          "$ref": "#/$defs/Options/properties/http.request.timeout"
+        },
+        "http.response.timeout": {
+          "$ref": "#/$defs/Options/properties/http.response.timeout"
+        },
+        "https.insecure-skip-verify": {
+          "$ref": "#/$defs/Options/properties/https.insecure-skip-verify"
+        },
+        "ingest.cache": {
+          "$ref": "#/$defs/Options/properties/ingest.cache"
+        },
+        "ingest.column.rename": {
+          "$ref": "#/$defs/Options/properties/ingest.column.rename"
+        },
+        "ingest.header": {
+          "$ref": "#/$defs/Options/properties/ingest.header"
+        },
+        "ingest.sample-size": {
+          "$ref": "#/$defs/Options/properties/ingest.sample-size"
+        },
+        "retry.max-interval": {
+          "$ref": "#/$defs/Options/properties/retry.max-interval"
+        }
+      },
+      "additionalProperties": false
+    },
+    "MySQLOptions": {
+      "description": "Source options for the mysql driver.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "conn.max-idle": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle"
+        },
+        "conn.max-idle-time": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle-time"
+        },
+        "conn.max-lifetime": {
+          "$ref": "#/$defs/Options/properties/conn.max-lifetime"
+        },
+        "conn.max-open": {
+          "$ref": "#/$defs/Options/properties/conn.max-open"
+        },
+        "conn.open-timeout": {
+          "$ref": "#/$defs/Options/properties/conn.open-timeout"
+        },
+        "download.cache": {
+          "$ref": "#/$defs/Options/properties/download.cache"
+        },
+        "download.refresh.ok-on-err": {
+          "$ref": "#/$defs/Options/properties/download.refresh.ok-on-err"
+        },
+        "driver.mysql.tinyint1-as": {
+          "$ref": "#/$defs/Options/properties/driver.mysql.tinyint1-as"
+        },
+        "http.request.timeout": {
+          "$ref": "#/$defs/Options/properties/http.request.timeout"
+        },
+        "http.response.timeout": {
+          "$ref": "#/$defs/Options/properties/http.response.timeout"
+        },
+        "https.insecure-skip-verify": {
+          "$ref": "#/$defs/Options/properties/https.insecure-skip-verify"
+        },
+        "ingest.cache": {
+          "$ref": "#/$defs/Options/properties/ingest.cache"
+        },
+        "ingest.column.rename": {
+          "$ref": "#/$defs/Options/properties/ingest.column.rename"
+        },
+        "ingest.header": {
+          "$ref": "#/$defs/Options/properties/ingest.header"
+        },
+        "ingest.sample-size": {
+          "$ref": "#/$defs/Options/properties/ingest.sample-size"
+        },
+        "retry.max-interval": {
+          "$ref": "#/$defs/Options/properties/retry.max-interval"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Options": {
+      "title": "Base options",
+      "description": "Default settings for sq. Sources can override applicable options.",
+      "examples": [
+        {
+          "format": "json",
+          "header": true
+        }
+      ],
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "cache.lock.timeout": {
+          "description": "Wait timeout to acquire cache lock",
+          "type": "string"
+        },
+        "compact": {
+          "description": "Compact instead of pretty-printed output",
+          "type": "boolean"
+        },
+        "config.lock.timeout": {
+          "description": "Wait timeout to acquire config lock",
+          "type": "string"
+        },
+        "conn.max-idle": {
+          "description": "Max connections in idle connection pool",
+          "type": "integer"
+        },
+        "conn.max-idle-time": {
+          "description": "Max connection idle time",
+          "type": "string"
+        },
+        "conn.max-lifetime": {
+          "description": "Max connection lifetime",
+          "type": "string"
+        },
+        "conn.max-open": {
+          "description": "Max open connections to DB",
+          "type": "integer"
+        },
+        "conn.open-timeout": {
+          "description": "Connection open timeout",
+          "type": "string"
+        },
+        "debug.pprof": {
+          "description": "pprof profiling mode",
+          "type": "string",
+          "enum": [
+            "off",
+            "cpu",
+            "mem",
+            "block",
+            "mutex",
+            "trace",
+            "thread",
+            "goroutine"
+          ]
+        },
+        "debug.progress.force": {
+          "description": "DEBUG: Always render progress bars",
+          "type": "boolean"
+        },
+        "debug.progress.sleep": {
+          "description": "DEBUG: Sleep during operations to facilitate testing progress bars",
+          "type": "string"
+        },
+        "debug.stats.frequency": {
+          "description": "Memory usage sampling interval.",
+          "type": "string"
+        },
+        "diff.data.format": {
+          "description": "Output format (json, csv…) when comparing data",
+          "type": "string",
+          "enum": [
+            "text",
+            "json",
+            "jsonl",
+            "jsona",
+            "raw",
+            "html",
+            "markdown",
+            "xlsx",
+            "xml",
+            "csv",
+            "tsv",
+            "yaml",
+            "mermaid-erd",
+            "png-erd",
+            "svg-erd",
+            "table"
+          ]
+        },
+        "diff.lines": {
+          "description": "Generate diffs with <n> lines of context",
+          "type": "integer"
+        },
+        "diff.max-hunk-size": {
+          "description": "Maximum size of individual diff hunks",
+          "type": "integer"
+        },
+        "diff.stop": {
+          "description": "Stop after <n> differences",
+          "type": "integer"
+        },
+        "download.cache": {
+          "description": "Cache downloads",
+          "type": "boolean"
+        },
+        "download.refresh.ok-on-err": {
+          "description": "Continue with stale download if refresh fails",
+          "type": "boolean"
+        },
+        "driver.cassandra.allow-full-scan": {
+          "description": "Allow queries that read a whole Cassandra table",
+          "type": "boolean"
+        },
+        "driver.csv.delim": {
+          "description": "Delimiter for ingest CSV data",
+          "type": "string"
+        },
+        "driver.csv.empty-as-null": {
+          "description": "Treat ingest empty CSV fields as NULL",
+          "type": "boolean"
+        },
+        "driver.csv.text-columns": {
+          "description": "Ingest these CSV columns as text",
+          "type": "string"
+        },
+        "driver.databricks.ansi-mode": {
+          "description": "Set the Databricks ansi_mode session setting",
+          "type": "boolean"
+        },
+        "driver.mysql.tinyint1-as": {
+          "description": "How a signed TINYINT(1) column is read (bool or int)",
+          "type": "string",
+          "enum": [
+            "bool",
+            "int"
+          ]
+        },
+        "error.format": {
+          "description": "Error output format",
+          "type": "string",
+          "enum": [
+            "text",
+            "json",
+            "table"
+          ]
+        },
+        "error.format.text.verbose": {
+          "description": "Show full multi-line text error reporting",
+          "type": "boolean"
+        },
+        "error.stack": {
+          "description": "Print error stack trace to stderr",
+          "type": "boolean"
+        },
+        "format": {
+          "description": "Specify output format",
+          "type": "string",
+          "enum": [
+            "text",
+            "json",
+            "jsonl",
+            "jsona",
+            "raw",
+            "html",
+            "markdown",
+            "xlsx",
+            "xml",
+            "csv",
+            "tsv",
+            "yaml",
+            "mermaid-erd",
+            "png-erd",
+            "svg-erd",
+            "table"
+          ]
+        },
+        "format.date": {
+          "description": "Date format: constant such as DateOnly or a strftime format",
+          "type": "string"
+        },
+        "format.date.number": {
+          "description": "Render numeric date value as number instead of string",
+          "type": "boolean"
+        },
+        "format.datetime": {
+          "description": "Timestamp format: constant such as RFC3339 or a strftime format",
+          "type": "string"
+        },
+        "format.datetime.number": {
+          "description": "Render numeric datetime value as number instead of string",
+          "type": "boolean"
+        },
+        "format.decimal": {
+          "description": "Render decimal as string or number (JSON, YAML)",
+          "type": "string",
+          "enum": [
+            "string",
+            "number"
+          ]
+        },
+        "format.excel.date": {
+          "description": "Date format string for Excel date-only values",
+          "type": "string"
+        },
+        "format.excel.datetime": {
+          "description": "Timestamp format string for Excel datetime values",
+          "type": "string"
+        },
+        "format.excel.time": {
+          "description": "Time format string for Excel time-only values",
+          "type": "string"
+        },
+        "format.html.embed-assets": {
+          "description": "Embed assets (Mermaid.js) in HTML output for offline use",
+          "type": "boolean"
+        },
+        "format.html.null": {
+          "description": "Text to print for a NULL cell in HTML output",
+          "type": "string"
+        },
+        "format.markdown.null": {
+          "description": "Text to print for a NULL cell in Markdown output",
+          "type": "string"
+        },
+        "format.time": {
+          "description": "Time format: constant such as TimeOnly or a strftime format",
+          "type": "string"
+        },
+        "format.time.number": {
+          "description": "Render numeric time value as number instead of string",
+          "type": "boolean"
+        },
+        "header": {
+          "description": "Print header row",
+          "type": "boolean"
+        },
+        "http.request.timeout": {
+          "description": "HTTP/S request initial response timeout duration",
+          "type": "string"
+        },
+        "http.response.timeout": {
+          "description": "HTTP/S request completion timeout duration",
+          "type": "string"
+        },
+        "https.insecure-skip-verify": {
+          "description": "Skip HTTPS TLS verification",
+          "type": "boolean"
+        },
+        "ingest.cache": {
+          "description": "Cache ingest data",
+          "type": "boolean"
+        },
+        "ingest.column.rename": {
+          "description": "Template to rename ingest columns",
+          "type": "string"
+        },
+        "ingest.header": {
+          "description": "Ingest data has a header row",
+          "type": "boolean"
+        },
+        "ingest.sample-size": {
+          "description": "Initial sample size for document ingest",
+          "type": "integer"
+        },
+        "log": {
+          "description": "Enable logging",
+          "type": "boolean"
+        },
+        "log.file": {
+          "description": "Log file path",
+          "type": "string"
+        },
+        "log.format": {
+          "description": "Log output format (text or json)",
+          "type": "string",
+          "enum": [
+            "text",
+            "json",
+            "table"
+          ]
+        },
+        "log.level": {
+          "description": "Log level, one of: DEBUG, INFO, WARN, ERROR",
+          "type": "string"
+        },
+        "monochrome": {
+          "description": "Don't print color output",
+          "type": "boolean"
+        },
+        "ping.timeout": {
+          "description": "ping command timeout duration",
+          "type": "string"
+        },
+        "progress": {
+          "description": "Show progress bar",
+          "type": "boolean"
+        },
+        "progress.delay": {
+          "description": "Progress bar render delay",
+          "type": "string"
+        },
+        "progress.max-bars": {
+          "description": "Max concurrent progress bars shown in terminal",
+          "type": "integer"
+        },
+        "result.column.rename": {
+          "description": "Template to rename result columns",
+          "type": "string"
+        },
+        "retry.max-interval": {
+          "description": "Max interval between retries",
+          "type": "string"
+        },
+        "secrets.reveal": {
+          "description": "Show secret values in output",
+          "type": "boolean"
+        },
+        "secrets.store": {
+          "description": "Default secret storage for sq add",
+          "type": "string",
+          "enum": [
+            "inline",
+            "keyring"
+          ]
+        },
+        "shell-completion.group-filter": {
+          "description": "Shell completion initial source suggestions from active group only",
+          "type": "boolean"
+        },
+        "shell-completion.log": {
+          "description": "Enable logging of shell completion activity",
+          "type": "boolean"
+        },
+        "shell-completion.timeout": {
+          "description": "Shell completion timeout",
+          "type": "string"
+        },
+        "theme": {
+          "description": "Color theme",
+          "type": "string"
+        },
+        "theme.mode": {
+          "description": "Theme mode: auto, dark or light",
+          "type": "string",
+          "enum": [
+            "auto",
+            "dark",
+            "light"
+          ]
+        },
+        "tuning.buffer-spill-limit": {
+          "description": "Buffer swap file memory limit",
+          "type": "string"
+        },
+        "tuning.errgroup-limit": {
+          "description": "Max goroutines in any one errgroup",
+          "type": "integer"
+        },
+        "tuning.output-flush-threshold": {
+          "description": "Output writer buffer flush threshold.",
+          "type": "string"
+        },
+        "tuning.record-buffer": {
+          "description": "Size of record buffer",
+          "type": "integer"
+        },
+        "tuning.scan-buffer-limit": {
+          "description": "Scan token buffer limit",
+          "type": "string"
+        },
+        "update.check": {
+          "description": "Check for new sq releases",
+          "type": "boolean"
+        },
+        "verbose": {
+          "description": "Print verbose output",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "Source": {
+      "title": "Data source",
+      "description": "A source in sq.yml or the file opened by sq config edit @HANDLE.",
+      "examples": [
+        {
+          "handle": "@orders",
+          "driver": "csv",
+          "location": "/data/orders.csv",
+          "options": {
+            "driver.csv.empty-as-null": true
+          }
+        }
+      ],
+      "type": "object",
+      "if": {
+        "required": [
+          "driver"
+        ],
+        "properties": {
+          "driver": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "tsv"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "options": {
+            "$ref": "#/$defs/CSVOptions"
+          }
+        }
+      },
+      "else": {
+        "if": {
+          "required": [
+            "driver"
+          ],
+          "properties": {
+            "driver": {
+              "type": "string",
+              "const": "cassandra"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "options": {
+              "$ref": "#/$defs/CassandraOptions"
+            }
+          }
+        },
+        "else": {
+          "if": {
+            "required": [
+              "driver"
+            ],
+            "properties": {
+              "driver": {
+                "type": "string",
+                "const": "databricks"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "options": {
+                "$ref": "#/$defs/DatabricksOptions"
+              }
+            }
+          },
+          "else": {
+            "if": {
+              "required": [
+                "driver"
+              ],
+              "properties": {
+                "driver": {
+                  "type": "string",
+                  "const": "mysql"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "options": {
+                  "$ref": "#/$defs/MySQLOptions"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "options": {
+                  "$ref": "#/$defs/SourceOptions"
+                }
+              }
+            }
+          }
+        }
+      },
+      "required": [
+        "driver",
+        "handle",
+        "location"
+      ],
+      "properties": {
+        "catalog": {
+          "description": "Default database catalog.",
+          "type": "string"
+        },
+        "driver": {
+          "description": "Driver name, such as postgres, sqlite3, csv or a user-defined driver.",
+          "type": "string",
+          "minLength": 1
+        },
+        "handle": {
+          "description": "Unique source handle, such as @sales or @work/sales. Quote the handle in YAML.",
+          "type": "string",
+          "pattern": "^@[A-Za-z][A-Za-z0-9_]*(/[A-Za-z][A-Za-z0-9_]*)*$"
+        },
+        "location": {
+          "description": "Source file path or connection string. Secret placeholders are allowed.",
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "options": {
+          "description": "Overrides for this source. The driver determines which options apply."
+        },
+        "schema": {
+          "description": "Default database schema.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SourceOptions": {
+      "description": "Options common to all sources.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "conn.max-idle": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle"
+        },
+        "conn.max-idle-time": {
+          "$ref": "#/$defs/Options/properties/conn.max-idle-time"
+        },
+        "conn.max-lifetime": {
+          "$ref": "#/$defs/Options/properties/conn.max-lifetime"
+        },
+        "conn.max-open": {
+          "$ref": "#/$defs/Options/properties/conn.max-open"
+        },
+        "conn.open-timeout": {
+          "$ref": "#/$defs/Options/properties/conn.open-timeout"
+        },
+        "download.cache": {
+          "$ref": "#/$defs/Options/properties/download.cache"
+        },
+        "download.refresh.ok-on-err": {
+          "$ref": "#/$defs/Options/properties/download.refresh.ok-on-err"
+        },
+        "http.request.timeout": {
+          "$ref": "#/$defs/Options/properties/http.request.timeout"
+        },
+        "http.response.timeout": {
+          "$ref": "#/$defs/Options/properties/http.response.timeout"
+        },
+        "https.insecure-skip-verify": {
+          "$ref": "#/$defs/Options/properties/https.insecure-skip-verify"
+        },
+        "ingest.cache": {
+          "$ref": "#/$defs/Options/properties/ingest.cache"
+        },
+        "ingest.column.rename": {
+          "$ref": "#/$defs/Options/properties/ingest.column.rename"
+        },
+        "ingest.header": {
+          "$ref": "#/$defs/Options/properties/ingest.header"
+        },
+        "ingest.sample-size": {
+          "$ref": "#/$defs/Options/properties/ingest.sample-size"
+        },
+        "retry.max-interval": {
+          "$ref": "#/$defs/Options/properties/retry.max-interval"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

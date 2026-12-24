@@ -337,6 +337,8 @@ func (fs *Store) save(ctx context.Context, cfg *config.Config, strictOpts bool) 
 	if err != nil {
 		return err
 	}
+	// Include the editor directive on ordinary saves and after a migration.
+	data = append([]byte("# $schema: "+buildinfo.ConfigSchemaURL()+"\n"), data...)
 
 	return fs.write(ctx, data)
 }

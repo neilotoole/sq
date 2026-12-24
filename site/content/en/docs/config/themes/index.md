@@ -137,7 +137,7 @@ theme is a YAML file, `<name>.yml` (or `.yaml`), in the `themes` directory of yo
 `solarized` and makes table headers yellow:
 
 ```yaml
-# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json
+# $schema: https://sq.io/jsonschema/latest/theme.schema.json
 title: Personal
 description: Yellow headers.
 extends: solarized

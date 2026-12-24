@@ -186,9 +186,15 @@ or another driver's, and leaves the config unchanged.
 The source may already have such an option, for example from an earlier `sq` version. The editor
 shows it under a comment, and `sq` keeps it unless you delete its line.
 
+### Editor support
+
+A YAML editor can suggest settings and flag typos such as `conn.max-opeen`. `sq` adds a
+`# $schema:` comment when it saves `sq.yml` or opens `sq config edit`. For details and
+offline setup, see [`sq jsonschema config`](/docs/cmd/jsonschema-config).
+
 ## Upgrades
 
-When a new `sq` version changes the config schema, `sq` migrates `sq.yml` automatically on first
+When a new `sq` version changes the configuration file format, `sq` migrates `sq.yml` automatically on first
 run. Before that, it saves an exact backup in the same dir, so that you can restore the previous
 config if needed. The backup is named for the version that you're upgrading from, such as
 `sq.v0.53.0.bak.yml`.

@@ -23,7 +23,7 @@ A theme without `extends` builds on `default`, so it only needs the elements it 
 on another theme, name it. This theme, `~/.config/sq/themes/personal.yml`, builds on `nord`:
 
 ```yaml
-# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json
+# $schema: https://sq.io/jsonschema/latest/theme.schema.json
 description: Bold underlined headers, italic nulls.
 extends: nord
 
@@ -97,7 +97,7 @@ For offline editing, run `sq jsonschema theme -M > theme.schema.json` in the con
 directory, one level above `themes/`. Use this first line in your theme to select the local copy.
 
 ```yaml
-# yaml-language-server: $schema=../theme.schema.json
+# $schema: ../theme.schema.json
 ```
 
 ### Problems in a theme
@@ -292,7 +292,7 @@ the mode they show.
    with the schema line, then a comment naming where the palette comes from and its license:
 
    ```yaml
-   # yaml-language-server: $schema=../jsonschema/theme.schema.json
+   # $schema: ../jsonschema/theme.schema.json
    # Nord colors, from nordtheme/nord. Apache License 2.0.
    title: Nord
    description: "Cool, muted arctic blues. By Arctic Ice Studio."

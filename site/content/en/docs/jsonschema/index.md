@@ -125,6 +125,16 @@ newer `sq` added a field, so check what changed before you edit your script.
 You can use any [validator](https://json-schema.org/tools) that supports
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 
+## Configuration files
+
+When you edit [`sq.yml`](/docs/config) or use [`sq config edit`](/docs/cmd/config-edit),
+your editor can suggest option names and flag invalid settings. For example, it can tell
+you that `conn.max-open` expects an integer or that `driver.csv.delim` doesn't apply to
+a Postgres source. The first comment in the file tells the editor which schema to use.
+
+See [`sq jsonschema config`](/docs/cmd/jsonschema-config) for the three editing workflows
+and how to save the schema locally.
+
 ## Theme files
 
 When you [write a color theme](/docs/config/themes#customizing-a-theme), your editor can suggest
@@ -171,7 +181,7 @@ $ sq help inspect --json | jq '.commands.inspect.modes'
 
 The JSON Schemas are published together as a numbered revision. The first, `rev1`, shipped with
 `sq` v0.57.0. A published revision never changes, so you can rely on its URLs in a script.
-Several releases can share a revision.
+Several releases can share a revision. A patch release can introduce a new revision, too.
 
 To find the revision for your installation, use
 [`sq version -v`](/docs/cmd/version#json-schema-revision), or read it as JSON.

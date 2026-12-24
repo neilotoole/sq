@@ -13,6 +13,7 @@ import (
 
 	"github.com/neilotoole/shelleditor"
 
+	"github.com/neilotoole/sq/cli/buildinfo"
 	"github.com/neilotoole/sq/cli/run"
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/ioz"
@@ -22,6 +23,8 @@ import (
 	"github.com/neilotoole/sq/libsq/core/options"
 	"github.com/neilotoole/sq/libsq/source"
 )
+
+const configEditSchemaPrefix = "# $schema: "
 
 func newConfigEditCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -72,7 +75,7 @@ func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	before := []byte(optsText)
+	before := []byte(configEditSchemaPrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Options\n" + optsText)
 
 	ed := shelleditor.NewDefaultEditor(editorEnvs...)
 	after, tmpFile, err := ed.LaunchTempFile("sq", ".yml", bytes.NewReader(before))
@@ -85,7 +88,7 @@ func execConfigEditOptions(cmd *cobra.Command, _ []string) error {
 		return errz.Wrap(err, "edit config")
 	}
 
-	if bytes.Equal(before, after) {
+	if bytes.Equal(configEditBody(before), configEditBody(after)) {
 		log.Debug("Edit config: no changes made")
 		return nil
 	}
@@ -179,6 +182,7 @@ func sourceEditableText(ctx context.Context, src *source.Source, reg, allReg *op
 	}
 
 	sb := strings.Builder{}
+	sb.WriteString(configEditSchemaPrefix + buildinfo.ConfigSchemaURL() + "#/$defs/Source\n")
 	sb.Write(header)
 	if tmpSrc.Catalog == "" {
 		sb.WriteString("#catalog: \n")
@@ -292,7 +296,7 @@ func optionLine(k string, v any) string {
 // see checkEditedSourceOptions.
 func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, before, after []byte) error {
 	log := lg.FromContext(ctx)
-	if bytes.Equal(before, after) {
+	if bytes.Equal(configEditBody(before), configEditBody(after)) {
 		log.Debug("Edit source config: no changes made", lga.Src, src.Handle)
 		return nil
 	}
@@ -333,6 +337,14 @@ func applySourceEdit(ctx context.Context, ru *run.Run, src *source.Source, befor
 	log.Debug("Edit source config: changes saved",
 		lga.Src, src2.Handle, lga.Path, ru.ConfigStore.Location())
 	return nil
+}
+
+// configEditBody skips the schema directive when checking for a config change.
+func configEditBody(text []byte) []byte {
+	if bytes.HasPrefix(text, []byte(configEditSchemaPrefix)) {
+		_, text, _ = bytes.Cut(text, []byte("\n"))
+	}
+	return text
 }
 
 // checkEditedSourceOptions returns an error if after, a source edited with

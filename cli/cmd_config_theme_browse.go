@@ -295,7 +295,7 @@ func createOwnTheme(dir, example string) (string, error) {
 		}
 		return "", errz.Err(err)
 	}
-	_, err = f.WriteString("# yaml-language-server: $schema=https://sq.io/jsonschema/latest/theme.schema.json\n" + example)
+	_, err = f.WriteString("# $schema: https://sq.io/jsonschema/latest/theme.schema.json\n" + example)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
