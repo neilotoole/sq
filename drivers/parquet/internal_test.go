@@ -127,8 +127,9 @@ func TestGripSourceMetadata_NonHTTPRemote(t *testing.T) {
 	require.Equal(t, drivertype.Parquet, md.Driver)
 	require.Equal(t, "@remote", md.Handle)
 	require.Equal(t, "s3://bucket/dir/actor.parquet?region=us-east-1", md.Location)
-	require.Equal(t, "actor.parquet", md.Name)
-	require.Equal(t, "actor.parquet", md.FQName)
+	// DuckDB treats the query string as part of the object key.
+	require.Equal(t, "actor.parquet?region=us-east-1", md.Name)
+	require.Equal(t, md.Name, md.FQName)
 	require.Nil(t, md.Size)
 }
 
@@ -139,7 +140,11 @@ func TestRemoteFileName(t *testing.T) {
 	}{
 		{"s3://bucket/k.parquet", "k.parquet"},
 		{"s3://bucket/dir/sub/k.parquet", "k.parquet"},
-		{"s3://bucket/k.parquet?region=us-east-1", "k.parquet"},
+		{"s3://bucket/dir/", "dir"},
+		{"s3://bucket/a%2Fb.parquet", "a%2Fb.parquet"},
+		{"s3://bucket/a?b.parquet", "a?b.parquet"},
+		{"s3://bucket/a#b.parquet", "a#b.parquet"},
+		{"s3://alice:hunter2@bucket/k.parquet?token=se/krit", "k.parquet?token=xxxxx"},
 		{"gs://bucket/k.parquet", "k.parquet"},
 		{"abfss://container@account/k.parquet", "k.parquet"},
 		{"s3://bucket", "bucket"},
@@ -173,6 +178,12 @@ func TestScrubErr(t *testing.T) {
 	require.Contains(t, msg, "HTTP 404 Not Found")
 	require.Contains(t, msg, "example.com/missing.parquet")
 	require.Contains(t, msg, "page=2")
+
+	// A presigned URL's signature is masked even where the message has only
+	// part of the URL.
+	got = scrubErr(errors.New("HTTP Error: bad request: X-Amz-Signature=abc123def456"),
+		"https://example.com/x.parquet?X-Amz-Signature=abc123def456&page=2020")
+	require.EqualError(t, got, "HTTP Error: bad request: X-Amz-Signature=xxxxx")
 
 	// A local path's error is returned unchanged.
 	localErr := errors.New("IO Error: No files found" + "\n\nLINE 1: x") // DuckDB's format.
@@ -228,7 +239,7 @@ func TestCheckNoWildcard(t *testing.T) {
 		{loc: "s3://bucket/a.parquet?x=[1]", wantErr: `'['`},
 		{loc: "s3://bucket/a.parquet#x*", wantErr: `'*'`},
 		{loc: "s3://bucket"},
-		{loc: "s3://al*ce:p[w@bucket/a.parquet"},
+		{loc: "s3://al*ce:p*w@bucket/a.parquet"},
 		{loc: "https://example.com/a.parquet?token=x"},
 		{loc: "https://example.com/a[1].parquet"},
 		{loc: "https://example.com/a?b.parquet"},
@@ -236,7 +247,13 @@ func TestCheckNoWildcard(t *testing.T) {
 		{loc: "https://example.com/a*.parquet", wantErr: `'*'`},
 		{loc: "https://example.com/a.parquet?q=*", wantErr: `'*'`},
 		{loc: "https://example.com/a.parquet#x*", wantErr: `'*'`},
-		{loc: "HTTPS://example.com/a*.parquet", wantErr: `'*'`},
+		{loc: `https://example.com/a\b.parquet`},
+		{loc: `s3://bucket/a\b.parquet`, wantErr: `'\'`},
+		{loc: `s3://bucket/a.parquet?x=\`, wantErr: `'\'`},
+		{loc: "file:///data/a.parquet"},
+		{loc: "file:///data/a?b.parquet", wantErr: `'?'`},
+		{loc: "file:///data/a*.parquet", wantErr: `'*'`},
+		{loc: "file:///data/a[1].parquet", wantErr: `'['`},
 	}
 
 	for _, tc := range testCases {

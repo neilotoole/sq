@@ -89,13 +89,16 @@ func (g *grip) SourceMetadata(ctx context.Context, noSchema bool) (*metadata.Sou
 	return md, nil
 }
 
-// remoteFileName returns the final path segment of a remote URL location,
-// stripping any query string. If the URL has no path, it returns the host.
-// If the URL doesn't parse, it returns the redacted location. It never
-// returns credentials from the URL's userinfo or query string.
+// remoteFileName returns the file name of a remote location: the last segment
+// of its path. If the location has no path, it returns the host. If the
+// location doesn't parse, it returns the redacted location. It never returns
+// credentials from the location's userinfo or query string.
 //
-// The segment is taken from the escaped path and then decoded, so an encoded
-// slash ("%2F") stays part of the name.
+// For an object store, DuckDB uses everything after the bucket as the object
+// key, so '%', '?' and '#' in the name are literal, and are kept. For any
+// other URL, the query string and fragment are dropped, and the segment is
+// decoded after it's split from the path, so that an encoded slash ("%2F")
+// stays part of the name.
 func remoteFileName(loc string) string {
 	u, err := url.Parse(loc)
 	if err != nil {
@@ -103,6 +106,9 @@ func remoteFileName(loc string) string {
 	}
 	if u.Path == "" || u.Path == "/" {
 		return u.Host
+	}
+	if location.IsObjectStore(loc) {
+		return path.Base(location.RedactLiteral(loc))
 	}
 	name := path.Base(u.EscapedPath())
 	if unescaped, err := url.PathUnescape(name); err == nil {

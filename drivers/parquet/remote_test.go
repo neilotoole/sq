@@ -87,7 +87,8 @@ func TestRemote_CLI(t *testing.T) {
 			require.NoError(t, tr.Exec("inspect", "-j", "--overview", handle))
 			md := tr.BindMap()
 			require.Equal(t, drivertype.Parquet.String(), md["driver"])
-			require.Equal(t, loc, md["location"])
+			require.Equal(t, strings.Replace(loc, "Signature=abc123", "Signature=xxxxx", 1), md["location"],
+				"a presigned URL's signature is masked")
 			require.Equal(t, tc.wantName, md["name"])
 			require.NotContains(t, md, "size", "size of a remote parquet file is not known")
 

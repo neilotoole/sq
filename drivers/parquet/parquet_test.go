@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"testing"
@@ -38,6 +39,7 @@ func TestDriverMetadata(t *testing.T) {
 	md := d.DriverMetadata()
 	require.Equal(t, drivertype.Parquet, md.Type)
 	require.True(t, md.Monotable)
+	require.True(t, md.ReadOnly)
 	require.Equal(t, "Apache Parquet", md.Description)
 }
 
@@ -94,6 +96,39 @@ func TestOpen_RejectsWildcard(t *testing.T) {
 		t.Cleanup(func() { _ = g.Close() })
 	}
 	require.ErrorContains(t, err, `'[' is a wildcard character`)
+}
+
+// TestRejectsDirectory verifies that sq rejects a directory, whether Ping (as
+// sq add does) or Open sees it first. DuckDB would read every file in it.
+func TestRejectsDirectory(t *testing.T) {
+	ctx := context.Background()
+	body, err := os.ReadFile("testdata/actor.parquet")
+	require.NoError(t, err)
+	dir := filepath.Join(tu.TempDir(t), "dataset.parquet")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.parquet"), body, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "b.parquet"), body, 0o600))
+
+	locs := []string{dir}
+	if runtime.GOOS != "windows" {
+		// A Windows path needs a different URL form ("file:///C:/...").
+		locs = append(locs, "file://"+dir, "file://localhost"+dir)
+	}
+
+	drvr, err := newParquetProviderForTest(t).DriverFor(drivertype.Parquet)
+	require.NoError(t, err)
+	for _, loc := range locs {
+		t.Run(tu.Name(loc), func(t *testing.T) {
+			src := &source.Source{Type: drivertype.Parquet, Handle: "@dir", Location: loc}
+			require.ErrorContains(t, drvr.Ping(ctx, src, driver.ModeReadOnly), "is a directory")
+
+			g, err := drvr.Open(ctx, src, driver.ModeReadOnly)
+			if g != nil {
+				t.Cleanup(func() { _ = g.Close() })
+			}
+			require.ErrorContains(t, err, "is a directory")
+		})
+	}
 }
 
 // newParquetProviderForTest builds a parquet.Provider whose Registry knows

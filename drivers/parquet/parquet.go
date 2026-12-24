@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/neilotoole/sq/libsq/core/errz"
@@ -56,6 +57,7 @@ func (d *driveri) DriverMetadata() driver.Metadata {
 		Description: "Apache Parquet",
 		Doc:         "https://parquet.apache.org",
 		Monotable:   true,
+		ReadOnly:    true,
 	}
 }
 
@@ -72,6 +74,9 @@ func (d *driveri) Open(ctx context.Context, src *source.Source, _ driver.AccessM
 		return nil, errw(err)
 	}
 	if err = checkNoWildcard(parquetPath); err != nil {
+		return nil, err
+	}
+	if err = checkNotDir(parquetPath); err != nil {
 		return nil, err
 	}
 
@@ -147,8 +152,8 @@ func createParquetView(ctx context.Context, dbGrip driver.Grip, parquetPath stri
 // in full and again, possibly cut short mid-credential, in an excerpt of the
 // failed statement ("LINE 1: ..."). The excerpt is dropped (sq wrote that
 // statement, so it adds nothing), and each full copy of the URL is replaced
-// with its redacted form. As a backstop, any other copy of the password or a
-// secret query value is masked; values shorter than four characters are
+// with its redacted form. As a backstop, any other copy of the password, or of
+// a query value that the redacted form masks, is masked too; values shorter than four characters are
 // skipped there, as masking them would garble the rest of the message.
 //
 // If parquetPath is local, or the message has nothing to remove, err is
@@ -162,16 +167,20 @@ func scrubErr(err error, parquetPath string) error {
 	if i := strings.Index(msg, "\nLINE "); i >= 0 {
 		msg = strings.TrimSpace(msg[:i])
 	}
-	msg = strings.ReplaceAll(msg, parquetPath, location.RedactLiteral(parquetPath))
+	redacted := location.RedactLiteral(parquetPath)
+	msg = strings.ReplaceAll(msg, parquetPath, redacted)
 
 	if u, parseErr := url.Parse(parquetPath); parseErr == nil {
 		var secrets []string
 		if pw, ok := u.User.Password(); ok {
 			secrets = append(secrets, pw)
 		}
-		for k, vals := range u.Query() {
-			if location.IsSecretQueryParam(k) {
-				secrets = append(secrets, vals...)
+		if u2, parseErr2 := url.Parse(redacted); parseErr2 == nil {
+			shown := u2.Query()
+			for k, vals := range u.Query() {
+				if !slices.Equal(vals, shown[k]) {
+					secrets = append(secrets, vals...)
+				}
 			}
 		}
 		for _, v := range secrets {
@@ -205,41 +214,54 @@ func (d *driveri) ValidateSource(src *source.Source) (*source.Source, error) {
 }
 
 // checkNoWildcard returns an error if parquetPath, the path or URL handed to
-// read_parquet, contains a character that DuckDB would expand as a glob
-// pattern. DuckDB has no way to escape these, so a source whose name
-// contains one would also read every other file that the pattern matches.
-// A parquet source is a single file, so such a location is rejected.
+// read_parquet, contains a character that DuckDB treats as glob syntax. DuckDB
+// would match the name as a pattern, and so could read a different file, or
+// several. A parquet source is a single file, so such a location is rejected.
+// (DuckDB can match these characters literally, e.g. "[*]", but sq doesn't
+// rewrite the location to do so.)
 //
-// Which characters DuckDB expands depends on the kind of location:
+// Which characters are glob syntax depends on the kind of location:
 //
-//   - Local path: '*' (and "**"), '?', and '[' opening a character class.
-//   - Object store (s3://, gs://, etc.): '*' and '[' anywhere after the
+//   - Object store (s3://, gs://, etc.): '*', '[' and '\' anywhere after the
 //     bucket. DuckDB treats the query string and fragment as part of the
 //     object key, so they're checked too. '?' is matched literally.
 //   - http(s): DuckDB refuses a '*' anywhere in the URL, with an error about a
-//     setting that sq doesn't expose, and reads '[' and '?' literally. The
-//     raw URL is checked, so an encoded "%2A", which DuckDB sends as is,
-//     passes.
+//     setting that sq doesn't expose, and reads the others literally. The raw
+//     URL is checked, so an encoded "%2A", which DuckDB sends as is, passes.
+//   - Anything else is a local path, including a file:// URL: '*' (and "**"),
+//     '?', and '[' opening a character class.
 func checkNoWildcard(parquetPath string) error {
 	p, chars := parquetPath, "*?["
 	switch {
 	case isHTTP(p):
 		chars = "*"
-	case isRemote(p):
-		chars = "*["
+	case location.IsObjectStore(p):
+		chars = `*[\`
 		// Skip the scheme and the bucket (and any userinfo before it).
-		p = p[strings.Index(p, "://")+3:]
-		if i := strings.IndexByte(p, '/'); i >= 0 {
-			p = p[i:]
-		} else {
-			p = ""
-		}
+		_, p, _ = strings.Cut(p, "://")
+		_, p, _ = strings.Cut(p, "/")
 	}
 
 	if i := strings.IndexAny(p, chars); i >= 0 {
-		return errz.Errorf("parquet: location %s: %q is a wildcard character for DuckDB, "+
+		return errz.Errorf("parquet: location %s: '%c' is a wildcard character for DuckDB, "+
 			"so a location can't contain it",
 			location.RedactLiteral(parquetPath), p[i])
+	}
+	return nil
+}
+
+// checkNotDir returns an error if parquetPath is a local directory. DuckDB
+// reads a directory as all of the files in it, but a parquet source is a
+// single file. DuckDB doesn't list a remote "directory", so a remote location
+// isn't checked.
+func checkNotDir(parquetPath string) error {
+	p := parquetPath
+	if after, ok := strings.CutPrefix(p, "file://"); ok {
+		// DuckDB reads a file:// URL as a local path.
+		p = strings.TrimPrefix(after, "localhost")
+	}
+	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+		return errz.Errorf("parquet: location is a directory, not a file: %s", parquetPath)
 	}
 	return nil
 }
@@ -263,6 +285,9 @@ func isHTTP(loc string) bool {
 // reads such URLs fine.
 func (d *driveri) Ping(ctx context.Context, src *source.Source, mode driver.AccessMode) error {
 	if !isRemote(src.Location) {
+		if err := checkNotDir(src.Location); err != nil {
+			return err
+		}
 		return d.files.Ping(ctx, src)
 	}
 
