@@ -54,8 +54,8 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 		name string
 		// maxOpen is conn.max-open for each source. Zero leaves it unset.
 		maxOpen int
-		// baseMaxOpen is conn.max-open in base config. Drivers do not apply
-		// it to their pools yet. See #1687.
+		// baseMaxOpen is conn.max-open in base config, which applies to a
+		// source that doesn't set the option itself. See #2245.
 		baseMaxOpen int
 		// sameSrc diffs the source @left against itself, rather than against
 		// @right.
@@ -82,7 +82,13 @@ func TestDiff_Data_ConnMaxOpen(t *testing.T) {
 			wantErr: "needs two connections",
 		},
 		{name: "same_source_max_open_2", maxOpen: 2, sameSrc: true, tables: []string{"t1", "t2"}},
-		{name: "same_source_base_max_open_1", baseMaxOpen: 1, sameSrc: true, tables: []string{"t1", "t2"}},
+		{
+			name:        "same_source_base_max_open_1",
+			baseMaxOpen: 1,
+			sameSrc:     true,
+			tables:      []string{"t1", "t2"},
+			wantErr:     "needs two connections",
+		},
 		{name: "same_source_all_tables_max_open_1", maxOpen: 1, sameSrc: true, wantErr: "needs two connections"},
 		{name: "same_source_all_tables_max_open_2", maxOpen: 2, sameSrc: true},
 		{name: "same_source_all_tables_max_open_3", maxOpen: 3, sameSrc: true},
