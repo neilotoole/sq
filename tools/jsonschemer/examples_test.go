@@ -29,6 +29,10 @@ func TestValidateExamples(t *testing.T) {
 		{"valid recursive schema", valid, ""},
 		{"property names", `{"examples":[{}],"propertyNames":{"enum":["a"],"examples":["b"]}}`, "/propertyNames/examples/0"},
 		{"alternative", `{"examples":[1],"anyOf":[{"type":"integer","examples":[false]}]}`, "/anyOf/0/examples/0"},
+		{
+			"conditional",
+			`{"examples":[1],"if":{"type":"integer"},"then":{"type":"integer","examples":[false]}}`, "/then/examples/0",
+		},
 		{"missing", `{"type":"string"}`, "missing root example"},
 		{"empty", `{"examples":[]}`, "missing root example"},
 		{"root", strings.Replace(valid, `[[{"id": 1}]]`, `[{}]`, 1), "/examples/0"},

@@ -146,6 +146,10 @@ past drivers shipped without some of them. Work through the list.
    - A hosted engine gets its own fixture and workflow instead. See
      [Hosted engines](#hosted-engines).
 8. **Call sites outside the driver** that switch on the driver type and fall through silently:
+   - If the driver supports `driver.*` source options, add it to the matching group in
+     [`configSourceSchema`](../cli/cmd_jsonschema_config.go) or create a group for its options.
+     Run `make jsonschema` and `make jsonschema-test` to regenerate the schema and check it
+     against the registered options.
    - `foldsTableNameCase` in [`cli/diff/exec_table.go`](../cli/diff/exec_table.go): include the
      engine if it resolves a table name ignoring case, even a quoted one, as SQLite, rqlite,
      DuckDB and Databricks do. The switch is marked `//nolint:exhaustive`, so nothing flags a

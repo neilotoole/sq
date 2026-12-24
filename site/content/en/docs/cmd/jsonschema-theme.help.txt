@@ -2,7 +2,7 @@ Print the schema for YAML color theme files. Save it in the configuration
 directory, one level above themes/.
 
 For editor suggestions, put this line at the top of your theme file.
-  # yaml-language-server: $schema=../theme.schema.json
+  # $schema: ../theme.schema.json
 
 Usage:
   sq jsonschema theme

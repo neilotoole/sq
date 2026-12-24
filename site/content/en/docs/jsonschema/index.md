@@ -21,6 +21,7 @@ results in your terminal. They help when you want to:
   returns and [test a filter](#try-an-example), all without a database.
 - **Catch changes when you upgrade.** [Validate the output](#validate-output) that your script
   depends on, and [compare revisions](#revisions-and-compatibility).
+- **Edit `sq.yml`.** [Check settings](#configuration-files) for a particular driver.
 - **Write a color theme.** [Get suggestions](#theme-files) in your editor as you type.
 
 {{< alert icon="👉" >}}
@@ -125,13 +126,23 @@ newer `sq` added a field, so check what changed before you edit your script.
 You can use any [validator](https://json-schema.org/tools) that supports
 [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12).
 
+## Configuration files
+
+When you edit [`sq.yml`](/docs/config) or use [`sq config edit`](/docs/cmd/config-edit),
+your editor can suggest option names and flag invalid settings. For example, it can tell
+you that `conn.max-open` expects an integer or that `driver.csv.delim` doesn't apply to
+a Postgres source. The first comment in the file tells the editor which schema to use.
+
+See [`sq jsonschema config`](/docs/cmd/jsonschema-config) for the three editing workflows
+and how to save the schema locally.
+
 ## Theme files
 
 When you [write a color theme](/docs/config/themes#customizing-a-theme), your editor can suggest
 element names and flag invalid colors. Themes that you create in
 [`sq config theme browse`](/docs/cmd/config-theme-browse) already link to the JSON Schema for
-themes. Editors that use the YAML language server, such as VS Code with the YAML extension,
-pick it up from there.
+themes. See [editor support](/docs/config/themes#suggestions-in-your-editor) for the YAML
+language server version you need.
 
 To work offline, [save a local copy](/docs/cmd/jsonschema-theme#use-the-schema-offline).
 
@@ -171,7 +182,7 @@ $ sq help inspect --json | jq '.commands.inspect.modes'
 
 The JSON Schemas are published together as a numbered revision. The first, `rev1`, shipped with
 `sq` v0.57.0. A published revision never changes, so you can rely on its URLs in a script.
-Several releases can share a revision.
+Several releases can share a revision. A patch release can introduce a new revision, too.
 
 To find the revision for your installation, use
 [`sq version -v`](/docs/cmd/version#json-schema-revision), or read it as JSON.
