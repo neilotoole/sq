@@ -189,6 +189,38 @@ func NewLazyDBWriter(msg string, destSrc *source.Source, destDrvr driver.Driver,
 	// transactions, a failed write sends one err (see endFailure).
 }
 
+// checkConnLimit returns an error if recw is a DBWriter, and it and the query to
+// be run against queryGrip need two connections from a pool limited to one. The
+// query holds its connection until its last row is read, and the writer needs
+// another before it can accept a row, so the write would wait forever. The
+// query must not have started: it could change data, as "DELETE ... RETURNING"
+// does.
+//
+// The query and the writer share a pool only if they use the same source. See
+// driver.Grips.Open, which returns one grip for a given handle, catalog and
+// schema. A query that joins sources runs against the join DB instead.
+func checkConnLimit(ctx context.Context, queryGrip driver.Grip, recw RecordWriter) error {
+	w, ok := recw.(*DBWriter)
+	if !ok {
+		return nil
+	}
+
+	src := queryGrip.Source()
+	if src.Handle != w.destSrc.Handle || src.Catalog != w.destSrc.Catalog || src.Schema != w.destSrc.Schema {
+		return nil
+	}
+
+	db, err := queryGrip.DB(ctx)
+	if err != nil {
+		return err
+	}
+	if db.Stats().MaxOpenConnections != 1 {
+		return nil
+	}
+	return errz.Errorf("inserting into %s from a query of the same source needs two connections, but its %s is 1",
+		src.Handle, driver.OptConnMaxOpen.Key())
+}
+
 // setQuery sets the source of the query whose records are written. It returns
 // an error if the query returned no columns, as input such as
 // "SELECT 1; DELETE FROM t" can: there's no table to create, and nothing to
