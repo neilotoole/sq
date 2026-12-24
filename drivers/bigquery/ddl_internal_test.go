@@ -243,8 +243,6 @@ func TestCopyTable(t *testing.T) {
 	}
 
 	t.Run("other_dataset", func(t *testing.T) {
-		// BigQuery would look for a dataset without a project in the billing
-		// project.
 		f := newCopyFake(t, "TABLE")
 		db, _ := openFake(t, f, testConfig())
 		_, err := newTestDriver(f).CopyTable(t.Context(), db,
@@ -357,7 +355,6 @@ func TestDDL(t *testing.T) {
 			"DROP TABLE IF EXISTS `proj`.`ds`.`t`",
 		},
 		{
-			// BigQuery would look for `ds2`.`t` in the billing project.
 			"DropTable_schema",
 			func(ctx context.Context, db sqlz.DB) error {
 				return d.DropTable(ctx, db, tablefq.T{Schema: "ds2", Table: "a b"}, false)

@@ -2,6 +2,7 @@ package bigquery_test
 
 import (
 	"log/slog"
+	"net/url"
 	"slices"
 	"testing"
 	"time"
@@ -70,4 +71,44 @@ func TestBQSakila(t *testing.T) {
 	}
 	require.Equal(t, int64(47273), rows)
 	require.Equal(t, 22, fks)
+}
+
+// TestLive_DatasetProject reads a public dataset, with the queries billed to
+// the test project. A dataset that a query names without a project must be the
+// source's, not one in the test project.
+func TestLive_DatasetProject(t *testing.T) {
+	tu.SkipShort(t, true)
+	cfg, skipReason, err := bqfixture.LoadConfig()
+	require.NoError(t, err)
+	if skipReason != "" {
+		t.Skip(skipReason)
+	}
+	params := url.Values{"billing_project": {cfg.BillingProject}, "credentials_file": {cfg.CredentialsFile}}
+	drvr, err := (&bigquery.Provider{Log: slog.New(slog.DiscardHandler)}).DriverFor(bigquery.Type)
+	require.NoError(t, err)
+
+	for _, tc := range []struct{ name, loc, catalog, schema string }{
+		{name: "location", loc: "bigquery://bigquery-public-data/usa_names"},
+		{name: "schema", loc: "bigquery://bigquery-public-data/usa_names", schema: "samples"},
+		{name: "catalog", loc: "bigquery://" + cfg.Project + "/any", catalog: "bigquery-public-data"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			grip, err := drvr.Open(ctx, &source.Source{
+				Handle: "@public", Type: bigquery.Type, Location: tc.loc + "?" + params.Encode(),
+				Catalog: tc.catalog, Schema: tc.schema,
+			}, driver.ModeReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, grip.Close()) })
+			db, err := grip.DB(ctx)
+			require.NoError(t, err)
+
+			// BigQuery bills nothing for a count of all rows.
+			var n int64
+			require.NoError(t, db.QueryRowContext(ctx, "SELECT COUNT(*) FROM `samples`.`shakespeare`").Scan(&n))
+			require.Equal(t, int64(164656), n)
+			_, err = db.ExecContext(ctx, "SELECT COUNT(*) FROM `samples`.`shakespeare`")
+			require.NoError(t, err)
+		})
+	}
 }

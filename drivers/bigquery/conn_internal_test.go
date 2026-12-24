@@ -17,11 +17,18 @@ import (
 	"github.com/neilotoole/sq/libsq/core/kind"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
+	"github.com/neilotoole/sq/libsq/source"
 )
 
-// queryLabelOf returns the sq_query_id label of the latest jobs.query request.
+// queryLabelOf returns the sq_query_id label of the latest query, which is a
+// jobs.query request, or else a jobs.insert one.
 func queryLabelOf(t *testing.T, f *fakeBQ) string {
 	t.Helper()
+	if jobs := f.insertedJobs(); len(jobs) > 0 {
+		label := jobs[len(jobs)-1].Labels[queryLabel]
+		require.NotEmpty(t, label)
+		return label
+	}
 	reqs := f.requests(routeQuery)
 	require.NotEmpty(t, reqs)
 	var req bq.QueryRequest
@@ -149,7 +156,7 @@ func TestQuery_Request(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, [][]string{{"1"}}, scanAll(t, rows))
 			r := f.requests(routeQuery)[i]
-			require.Contains(t, r.Path, "projects/bill/")
+			require.Contains(t, r.Path, "projects/proj/")
 			require.Regexp(t, `^sq/`, r.Header.Get("User-Agent"))
 			r.decode(t, &got[i])
 		}
@@ -174,6 +181,60 @@ func TestQuery_Request(t *testing.T) {
 	req := run(t, cfg, 1)[0]
 	require.Zero(t, req.MaximumBytesBilled)
 	require.Nil(t, req.DefaultDataset)
+}
+
+// TestDatasetProject checks which project BigQuery looks in for a dataset that
+// a statement names without one. By default, it's the billing project.
+func TestDatasetProject(t *testing.T) {
+	const loc = "bigquery://proj/ds"
+	differs := []*bq.ConnectionProperty{{Key: "dataset_project_id", Value: "proj"}}
+
+	for _, tc := range []struct {
+		name, loc, catalog, schema string
+		want                       []*bq.ConnectionProperty
+	}{
+		{name: "same", loc: loc},
+		{name: "same_explicit", loc: loc + "?billing_project=proj"},
+		{name: "same_schema", loc: loc, schema: "ds2"},
+		{name: "differs", loc: loc + "?billing_project=bill", want: differs},
+		{name: "differs_schema", loc: loc + "?billing_project=bill", schema: "ds2", want: differs},
+		{name: "differs_catalog", loc: "bigquery://bill/ds", catalog: "proj", schema: "ds2", want: differs},
+		{name: "differs_no_dataset", loc: "bigquery://bill/ds", catalog: "proj", want: differs},
+		{name: "same_catalog", loc: loc + "?billing_project=bill", catalog: "bill", schema: "ds2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeBQ(t)
+			handleExec(t, f, 1)
+			f.handle(routeDatasets, func(*fakeReq) fakeResp { return respOK(&bq.DatasetList{}) })
+			schema := schemaOf(col("a", "INTEGER"))
+			f.handle(routeQuery, func(*fakeReq) fakeResp { return queryResult("job1", schema, "", rawRowOf("1")) })
+			f.handle(routeResults, func(r *fakeReq) fakeResp { return resultPage(r.ID, schema, "", rawRowOf("1")) })
+
+			src := &source.Source{Handle: "@bq", Type: Type, Location: tc.loc, Catalog: tc.catalog, Schema: tc.schema}
+			cfg, err := newTestDriver(f).configFor(t.Context(), src)
+			require.NoError(t, err)
+			db, _ := openFake(t, f, cfg)
+
+			rows, err := db.QueryContext(t.Context(), "SELECT a FROM ds2.t")
+			require.NoError(t, err)
+			require.Equal(t, [][]string{{"1"}}, scanAll(t, rows))
+			_, err = db.ExecContext(t.Context(), "DELETE FROM ds2.t WHERE TRUE")
+			require.NoError(t, err)
+
+			got := map[string][]*bq.ConnectionProperty{}
+			for _, r := range f.requests(routeQuery) {
+				var req bq.QueryRequest
+				r.decode(t, &req)
+				got[req.Query] = req.ConnectionProperties
+			}
+			for _, job := range f.insertedJobs() {
+				got[job.Query.Query] = job.Query.ConnectionProperties
+			}
+			require.Equal(t, map[string][]*bq.ConnectionProperty{
+				"SELECT a FROM ds2.t": tc.want, "DELETE FROM ds2.t WHERE TRUE": tc.want,
+			}, got)
+		})
+	}
 }
 
 func TestQuery_NamedParams(t *testing.T) {
@@ -286,33 +347,46 @@ func TestQuery_DecodesNames(t *testing.T) {
 }
 
 func TestQuery_CancelBeforeRows(t *testing.T) {
-	// With incomplete, the job outlives the first request, and the client polls.
-	for _, incomplete := range []bool{false, true} {
-		t.Run(map[bool]string{false: "query", true: "poll"}[incomplete], func(t *testing.T) {
+	canceledBy := func(cancel func()) fakeHandler {
+		return func(r *fakeReq) fakeResp {
+			cancel()
+			<-r.Ctx.Done()
+			return fakeResp{drop: true}
+		}
+	}
+	// If the job outlives the first request, the client polls.
+	incomplete := func(*fakeReq) fakeResp { return respOK(&bq.QueryResponse{JobReference: jobRef("mine")}) }
+	inserted := func(*fakeReq) fakeResp { return respOK(queryJob("mine", "RUNNING", 0, nil)) }
+
+	for _, tc := range []struct {
+		name  string
+		cfg   config
+		route string // Of the request that starts the query.
+		first fakeHandler
+	}{
+		{"query", testConfig(), routeQuery, nil},
+		{"query_poll", testConfig(), routeQuery, incomplete},
+		{"insert", billedConfig(), routeInsert, nil},
+		{"insert_poll", billedConfig(), routeInsert, inserted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeBQ(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			f.handle(routeQuery, func(r *fakeReq) fakeResp {
-				if incomplete {
-					return respOK(&bq.QueryResponse{JobReference: jobRef("mine")})
-				}
-				cancel()
-				<-r.Ctx.Done()
-				return fakeResp{drop: true}
-			})
-			f.handle(routeResults, func(r *fakeReq) fakeResp {
-				cancel()
-				<-r.Ctx.Done()
-				return fakeResp{drop: true}
-			})
-			f.handle(routeList, func(*fakeReq) fakeResp {
+			if tc.first == nil {
+				tc.first = canceledBy(cancel)
+			}
+			f.handle(tc.route, tc.first)
+			f.handle(routeResults, canceledBy(cancel))
+			f.handle(routeList, func(r *fakeReq) fakeResp {
+				require.Contains(t, r.Path, "projects/"+tc.cfg.BillingProject+"/")
 				return respOK(&bq.JobList{Jobs: []*bq.JobListJobs{
 					listed("other", "RUNNING", "another-label"),
 					{JobReference: jobRef("no_config")},
 					listed("mine", "RUNNING", queryLabelOf(t, f)),
 				}})
 			})
-			db, _ := openFake(t, f, testConfig())
+			db, _ := openFake(t, f, tc.cfg)
 
 			_, err := db.QueryContext(ctx, "SELECT 1")
 			require.ErrorIs(t, err, context.Canceled)
@@ -418,7 +492,7 @@ func TestQuery_CancelListing(t *testing.T) {
 	for _, r := range f.requests(routeList) {
 		require.Empty(t, r.Query["stateFilter"])
 		require.Empty(t, r.Query["allUsers"])
-		require.Contains(t, r.Path, "projects/bill/")
+		require.Contains(t, r.Path, "projects/proj/")
 		var since int64
 		_, err = fmt.Sscan(r.Query.Get("minCreationTime"), &since)
 		require.NoError(t, err)
@@ -710,7 +784,7 @@ func handleExec(t *testing.T, f *fakeBQ, affected int64) {
 func TestExec_AffectedRows(t *testing.T) {
 	f := newFakeBQ(t)
 	handleExec(t, f, 3)
-	db, _ := openFake(t, f, testConfig())
+	db, _ := openFake(t, f, billedConfig())
 
 	res, err := db.ExecContext(t.Context(), "DELETE FROM a WHERE b = ?", 7)
 	require.NoError(t, err)

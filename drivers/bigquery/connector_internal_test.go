@@ -360,7 +360,7 @@ func TestOpen_Location(t *testing.T) {
 	f := newFakeBQ(t)
 	f.handle(routeDatasetGet, func(*fakeReq) fakeResp { return respOK(&bq.Dataset{Location: "asia-south1"}) })
 	require.Equal(t, defaultWaits, newConnector(testConfig()).waits)
-	db, c := openFake(t, f, testConfig())
+	db, c := openFake(t, f, billedConfig())
 	client, err := c.open(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "asia-south1", client.Location)
@@ -1014,7 +1014,7 @@ func TestRunJob_UploadAttempts(t *testing.T) {
 			f := newFakeBQ(t)
 			f.handle(routeUpload, func(r *fakeReq) fakeResp {
 				if tc.name != "refused_at_start" && r.Header.Get("Content-Range") == "" {
-					return fakeResp{header: http.Header{"Location": {f.srv.URL + "/upload/projects/bill/jobs?upload_id=u"}}}
+					return fakeResp{header: http.Header{"Location": {f.srv.URL + "/upload/projects/proj/jobs?upload_id=u"}}}
 				}
 				return tc.upload(r)
 			})

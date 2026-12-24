@@ -215,7 +215,7 @@ func (f *fakeBQ) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	var resp fakeResp
 	if f.wrongLocation(req) {
-		resp = respErr(http.StatusNotFound, "notFound", "Not found: Job bill:"+id)
+		resp = respErr(http.StatusNotFound, "notFound", "Not found: Job proj:"+id)
 	} else {
 		resp = h(req)
 	}
@@ -398,13 +398,21 @@ var testWaits = waits{
 	maxPause:   20 * time.Millisecond,
 }
 
-// testConfig returns the config for bigquery://proj/ds?billing_project=bill.
+// testConfig returns the config for bigquery://proj/ds.
 func testConfig() config {
 	return config{
-		locInfo:        locInfo{Project: "proj", Dataset: "ds", BillingProject: "bill"},
+		locInfo:        locInfo{Project: "proj", Dataset: "ds", BillingProject: "proj"},
 		MaxBytesBilled: 1 << 30,
 		Handle:         "@bq",
 	}
+}
+
+// billedConfig returns testConfig with a separate billing project, as for
+// bigquery://proj/ds?billing_project=bill.
+func billedConfig() config {
+	cfg := testConfig()
+	cfg.BillingProject = "bill"
+	return cfg
 }
 
 // openFake returns a DB that uses f, and its connector.
@@ -487,9 +495,9 @@ func rawArray(vals ...any) []any {
 // rawStruct returns a STRUCT value in the REST API's form.
 func rawStruct(vals ...any) map[string]any { return map[string]any{"f": rawArray(vals...)} }
 
-// jobRef returns a reference to a job in the billing project. The server adds
+// jobRef returns a reference to a job in project proj. The server adds
 // the location.
-func jobRef(id string) *bq.JobReference { return &bq.JobReference{ProjectId: "bill", JobId: id} }
+func jobRef(id string) *bq.JobReference { return &bq.JobReference{ProjectId: "proj", JobId: id} }
 
 // queryResult returns a jobs.query response for a finished job.
 func queryResult(jobID string, schema *bq.TableSchema, nextPage string, rows ...*bq.TableRow) fakeResp {
@@ -598,7 +606,7 @@ func acceptUploads(f *fakeBQ, submit func(r *fakeReq, u *fakeUpload) fakeResp) f
 			}
 			id := u.job.JobReference.JobId
 			chunked[id] = u
-			return fakeResp{header: http.Header{"Location": {f.srv.URL + "/upload/projects/bill/jobs?upload_id=" + id}}}
+			return fakeResp{header: http.Header{"Location": {f.srv.URL + "/upload/projects/proj/jobs?upload_id=" + id}}}
 		}
 		u := chunked[r.Query.Get("upload_id")]
 		start, total, err := parseContentRange(contentRange)

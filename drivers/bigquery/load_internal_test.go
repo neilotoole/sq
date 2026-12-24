@@ -40,7 +40,7 @@ func newLoadFake(t *testing.T, cols ...*bq.TableFieldSchema) *fakeBQ {
 // newInsert returns a BatchInsert into names, columns of the table "t" of f.
 func newInsert(ctx context.Context, t *testing.T, f *fakeBQ, names ...string) (*driver.BatchInsert, error) {
 	t.Helper()
-	db, _ := openFake(t, f, testConfig())
+	db, _ := openFake(t, f, billedConfig())
 	conn, err := db.Conn(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })

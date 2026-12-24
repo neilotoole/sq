@@ -285,7 +285,6 @@ func TestLive_Schema(t *testing.T) {
 			// gets "access denied" for one that doesn't exist, despite IF EXISTS.
 			return
 		}
-		// Without the project, this would look in the billing project.
 		stmt := "DROP SCHEMA IF EXISTS `" + project + "`.`" + name + "` CASCADE"
 		_, err := l.db.ExecContext(context.WithoutCancel(l.ctx), stmt)
 		require.NoError(t, err)

@@ -99,8 +99,7 @@ sq: ping @work: open @work with credentials file {/etc/no-such-key.json}: no suc
   [placeholder](/docs/secrets), such as `${env:KEY_FILE}`.
 
 Without `credentials_file`, Google's client uses the file that the envar
-`GOOGLE_APPLICATION_CREDENTIALS` names, or else your
-application-default login.
+`GOOGLE_APPLICATION_CREDENTIALS` names, or else your application-default login.
 
 ## Queries
 
@@ -110,8 +109,16 @@ sources. If you give `sq sql` several statements, it returns the result of the l
 ### Other datasets
 
 A project is `sq`'s [catalog](/docs/concepts#schema--catalog), and a dataset is its schema. To query
-another dataset without adding a source, use [`--src.schema`](/docs/source#source-override). A
-project whose name has a hyphen needs double quotes:
+another dataset without adding a source, use [`--src.schema`](/docs/source#source-override):
+
+```shell
+$ sq --src @usa_names --src.schema samples '.shakespeare | count'
+count
+164656
+```
+
+If the dataset is in another project, name both. A project whose name has a hyphen needs double
+quotes:
 
 ```shell
 $ sq --src.schema '"bigquery-public-data".samples' '.shakespeare | count'
@@ -120,6 +127,10 @@ count
 ```
 
 The billing project stays the same.
+
+In `sq sql`, for reads and writes alike, a dataset without a project is in the source's project, not
+in the billing project. If the two differ, the query of a `CREATE VIEW` must name the project of each
+table.
 
 ### Wildcard tables
 

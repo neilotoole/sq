@@ -37,7 +37,7 @@ func newTestDriver(f *fakeBQ) *driveri {
 
 // testSource returns the source that testConfig describes.
 func testSource() *source.Source {
-	return &source.Source{Handle: "@bq", Type: Type, Location: "bigquery://proj/ds?billing_project=bill"}
+	return &source.Source{Handle: "@bq", Type: Type, Location: "bigquery://proj/ds"}
 }
 
 func TestProvider(t *testing.T) {

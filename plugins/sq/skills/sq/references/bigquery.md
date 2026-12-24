@@ -52,8 +52,12 @@ Any other parameter is an error. The location has no region.
 ## Notes
 
 - **Projects and datasets:** the catalog is a project, and the schema is a dataset. For another
-  dataset, use `--src.schema` with both, quoting a project that has a hyphen:
+  dataset of the source's project, use `--src.schema samples`. For one in another project, name
+  both, quoting a project that has a hyphen:
   `sq --src.schema '"bigquery-public-data".samples' '.shakespeare | count'`.
+- **Datasets in `sq sql`:** for reads and writes alike, a dataset without a project is in the
+  source's project, not in the billing project. If the two differ, the query of a `CREATE VIEW` must
+  name the project of each table.
 - **Wildcard tables:** `sq '@bq."events_*" | where(._TABLE_SUFFIX == "20260102")'`.
 - **Generated SQL:** table aliases start with `sq_tbl_`. A result column whose name BigQuery doesn't
   allow, such as `sum(.x)`, is encoded with `ǃ` in the SQL, but not in the results.

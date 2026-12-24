@@ -20,6 +20,11 @@ import (
 // value.
 const queryLabel = "sq_query_id"
 
+// propDatasetProject is the connection property that names the project of a
+// dataset that a statement names without one. By default, that's the project
+// that runs the job.
+const propDatasetProject = "dataset_project_id"
+
 // conn is a connection. It holds no state of its own.
 type conn struct {
 	connector *connector
@@ -86,6 +91,9 @@ func (c *conn) newQuery(query string, args []sqldriver.NamedValue) (*bigquery.Qu
 	if cfg.Dataset != "" {
 		q.DefaultProjectID, q.DefaultDatasetID = cfg.Project, cfg.Dataset
 	}
+	if cfg.Project != cfg.BillingProject {
+		q.ConnectionProperties = []*bigquery.ConnectionProperty{{Key: propDatasetProject, Value: cfg.Project}}
+	}
 	for _, arg := range args {
 		q.Parameters = append(q.Parameters, bigquery.QueryParameter{Name: arg.Name, Value: arg.Value})
 	}
@@ -134,6 +142,10 @@ func (c *conn) QueryContext(ctx context.Context, query string, args []sqldriver.
 	}
 	label, sentAt := uuid.NewString(), time.Now()
 	q.Labels = map[string]string{queryLabel: label}
+	if len(q.ConnectionProperties) > 0 {
+		// The fast path drops connection properties without an error.
+		q.JobID = newJobID()
+	}
 
 	it, err := q.Read(ctx)
 	if err != nil {

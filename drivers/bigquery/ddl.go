@@ -59,8 +59,7 @@ func checkNewName(name string) error {
 var datasetNameRe = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
 // fqName returns tbl with the source's project and dataset, unless it has its
-// own. BigQuery looks for a dataset that has no project in the billing project,
-// even if the job has a default dataset.
+// own.
 func fqName(c *connector, tbl tablefq.T) (tablefq.T, error) {
 	if tbl.Schema == "" {
 		if err := requireDataset(c); err != nil {
@@ -264,8 +263,7 @@ func (d *driveri) DropSchema(ctx context.Context, db sqlz.DB, schemaName string)
 	return execSchemaDDL(ctx, db, "DROP SCHEMA ", schemaName, " CASCADE")
 }
 
-// execSchemaDDL runs a statement on a dataset of the source's project. Without
-// the project, BigQuery would use the billing project.
+// execSchemaDDL runs a statement on a dataset of the source's project.
 func execSchemaDDL(ctx context.Context, db sqlz.DB, verb, dataset, suffix string) error {
 	if !datasetNameRe.MatchString(dataset) {
 		return errz.Errorf("bigquery: invalid dataset name {%s}", dataset)
