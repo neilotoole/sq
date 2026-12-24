@@ -17,12 +17,14 @@ import (
 
 	"github.com/neilotoole/sq/libsq/core/errz"
 	"github.com/neilotoole/sq/libsq/core/kind"
+	"github.com/neilotoole/sq/libsq/core/lg"
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/schema"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
 	"github.com/neilotoole/sq/libsq/source"
 	"github.com/neilotoole/sq/libsq/source/drivertype"
+	"github.com/neilotoole/sq/libsq/source/metadata"
 	"github.com/neilotoole/sq/testh/tu"
 )
 
@@ -901,4 +903,167 @@ func TestListTableNames_SqlitePrefix(t *testing.T) {
 	got, err = d.ListTableNames(ctx, db, "main", true, true)
 	require.NoError(t, err)
 	require.Equal(t, []string{"SQLiteInfo", "parent", "sqlite1data", "sqliteXview"}, got)
+}
+
+func TestMetadataForeignKeysAndIndexes(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (
+			id INTEGER PRIMARY KEY,
+			code TEXT NOT NULL UNIQUE,
+			name TEXT
+		)`,
+		`CREATE INDEX idx_parent_name ON parent(name)`,
+		`CREATE TABLE child (
+			id INTEGER PRIMARY KEY,
+			parent_id INTEGER NOT NULL REFERENCES parent(id) ON DELETE CASCADE ON UPDATE NO ACTION,
+			label TEXT
+		)`,
+		`CREATE INDEX idx_child_parent ON child(parent_id)`,
+		`CREATE VIEW child_view AS SELECT id, parent_id FROM child`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	// Single-table path: parent should have incoming FK, unique constraint, and indexes.
+	parentMeta, err := getTableMetadata(ctx, db, "parent")
+	require.NoError(t, err)
+	require.NotNil(t, parentMeta.FK)
+	require.Empty(t, parentMeta.FK.Outgoing)
+	require.Len(t, parentMeta.FK.Incoming, 1)
+	require.Equal(t, "child", parentMeta.FK.Incoming[0].Table)
+	require.Equal(t, "parent", parentMeta.FK.Incoming[0].RefTable)
+	require.Equal(t, []string{"parent_id"}, parentMeta.FK.Incoming[0].Columns)
+	require.Equal(t, []string{"id"}, parentMeta.FK.Incoming[0].RefColumns)
+	require.Equal(t, "CASCADE", parentMeta.FK.Incoming[0].OnDelete)
+
+	require.Len(t, parentMeta.UniqueConstraints, 1)
+	require.Equal(t, []string{"code"}, parentMeta.UniqueConstraints[0].Columns)
+	require.GreaterOrEqual(t, len(parentMeta.Indexes), 2)
+
+	var foundNameIdx bool
+	for _, idx := range parentMeta.Indexes {
+		if idx.Name == "idx_parent_name" {
+			foundNameIdx = true
+			require.Equal(t, []string{"name"}, idx.Columns)
+			require.False(t, idx.Unique)
+			require.False(t, idx.Primary)
+		}
+	}
+	require.True(t, foundNameIdx, "expected idx_parent_name in parent indexes")
+
+	// Single-table path: child should have outgoing FK and index.
+	childMeta, err := getTableMetadata(ctx, db, "child")
+	require.NoError(t, err)
+	require.NotNil(t, childMeta.FK)
+	require.Len(t, childMeta.FK.Outgoing, 1)
+	require.Equal(t, "parent", childMeta.FK.Outgoing[0].RefTable)
+	require.Equal(t, []string{"parent_id"}, childMeta.FK.Outgoing[0].Columns)
+	require.Empty(t, childMeta.FK.Incoming)
+	require.Len(t, childMeta.Indexes, 1)
+	require.Equal(t, "idx_child_parent", childMeta.Indexes[0].Name)
+
+	// Bulk path + LinkForeignKeys: source metadata should populate both outgoing and incoming FKs,
+	// unique constraints, and indexes for tables while skipping views cleanly.
+	allTables, err := getAllTableMetadata(ctx, db, "main")
+	require.NoError(t, err)
+
+	srcMeta := &metadata.Source{Tables: allTables}
+	metadata.LinkForeignKeys(lg.FromContext(ctx), srcMeta)
+
+	byName := map[string]*metadata.Table{}
+	for _, tbl := range srcMeta.Tables {
+		byName[tbl.Name] = tbl
+	}
+
+	require.NotNil(t, byName["parent"])
+	require.NotNil(t, byName["parent"].FK)
+	require.Len(t, byName["parent"].FK.Incoming, 1)
+	require.Equal(t, "child", byName["parent"].FK.Incoming[0].Table)
+	require.Len(t, byName["parent"].UniqueConstraints, 1)
+	require.GreaterOrEqual(t, len(byName["parent"].Indexes), 2)
+
+	require.NotNil(t, byName["child"])
+	require.NotNil(t, byName["child"].FK)
+	require.Len(t, byName["child"].FK.Outgoing, 1)
+	require.Equal(t, "parent", byName["child"].FK.Outgoing[0].RefTable)
+	require.Len(t, byName["child"].Indexes, 1)
+
+	require.NotNil(t, byName["child_view"])
+	require.Nil(t, byName["child_view"].FK)
+	require.Empty(t, byName["child_view"].Indexes)
+}
+
+// TestMetadataForeignKeys_ImplicitTarget tests foreign keys declared without
+// target columns, such as "REFERENCES parent". They target the parent's primary
+// key, and SQLite reports each target column as NULL.
+func TestMetadataForeignKeys_ImplicitTarget(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	db, err := sql.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(1)
+
+	for _, stmt := range []string{
+		`CREATE TABLE parent (id INTEGER PRIMARY KEY)`,
+		`CREATE TABLE child (parent_id INTEGER REFERENCES parent)`,
+		// The primary key order differs from the column order.
+		`CREATE TABLE parent2 (a INTEGER, b INTEGER, PRIMARY KEY (b, a))`,
+		`CREATE TABLE child2 (x INTEGER, y INTEGER, FOREIGN KEY (x, y) REFERENCES parent2)`,
+		// SQLite allows a foreign key to a table that doesn't exist.
+		`CREATE TABLE orphan (missing_id INTEGER REFERENCES missing)`,
+	} {
+		_, err = db.ExecContext(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+
+	allTables, err := getAllTableMetadata(ctx, db, "main")
+	require.NoError(t, err)
+	metadata.LinkForeignKeys(lg.FromContext(ctx), &metadata.Source{Tables: allTables})
+	bulk := map[string]*metadata.Table{}
+	for _, tbl := range allTables {
+		bulk[tbl.Name] = tbl
+	}
+
+	testCases := []struct {
+		child, parent    string
+		columns, refCols []string
+	}{
+		{"child", "parent", []string{"parent_id"}, []string{"id"}},
+		{"child2", "parent2", []string{"x", "y"}, []string{"b", "a"}},
+		{"orphan", "", []string{"missing_id"}, []string{""}},
+	}
+	for _, tc := range testCases {
+		single, err := getTableMetadata(ctx, db, tc.child)
+		require.NoError(t, err)
+		for _, tbl := range []*metadata.Table{single, bulk[tc.child]} {
+			require.NotNil(t, tbl.FK)
+			require.Len(t, tbl.FK.Outgoing, 1)
+			require.Equal(t, tc.columns, tbl.FK.Outgoing[0].Columns)
+			require.Equal(t, tc.refCols, tbl.FK.Outgoing[0].RefColumns)
+		}
+
+		if tc.parent == "" {
+			continue
+		}
+		single, err = getTableMetadata(ctx, db, tc.parent)
+		require.NoError(t, err)
+		for _, tbl := range []*metadata.Table{single, bulk[tc.parent]} {
+			require.NotNil(t, tbl.FK)
+			require.Len(t, tbl.FK.Incoming, 1)
+			require.Equal(t, tc.child, tbl.FK.Incoming[0].Table)
+			require.Equal(t, tc.columns, tbl.FK.Incoming[0].Columns)
+			require.Equal(t, tc.refCols, tbl.FK.Incoming[0].RefColumns)
+		}
+	}
 }
