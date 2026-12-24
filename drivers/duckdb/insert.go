@@ -13,7 +13,6 @@ import (
 	"github.com/neilotoole/sq/libsq/core/record"
 	"github.com/neilotoole/sq/libsq/core/sqlz"
 	"github.com/neilotoole/sq/libsq/driver"
-	"github.com/neilotoole/sq/libsq/source"
 )
 
 // getTableRecordMeta returns the record.Meta for the given columns of a table.
@@ -151,14 +150,6 @@ func (d *driveri) PrepareInsertStmt(ctx context.Context, db sqlz.DB, destTbl str
 	execer := driver.NewStmtExecer(stmt, newInsertMungeFunc(destTbl, destColsMeta),
 		newStmtExecFunc(stmt), destColsMeta)
 	return execer, nil
-}
-
-// NewBatchInsert implements driver.SQLDriver. DuckDB supports the standard
-// multi-row INSERT syntax, so we delegate to driver.DefaultNewBatchInsert.
-func (d *driveri) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB,
-	_ *source.Source, destTbl string, destColNames []string,
-) (*driver.BatchInsert, error) {
-	return driver.DefaultNewBatchInsert(ctx, msg, d, db, destTbl, destColNames)
 }
 
 // PrepareUpdateStmt implements driver.SQLDriver.

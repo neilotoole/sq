@@ -29,6 +29,43 @@ or from the top level for `--dbprops`.
 
 SQLite sources aren't affected.
 
+### Foreign keys and indexes on rqlite and SQLite
+
+rqlite now reports the same foreign keys, unique constraints and indexes as SQLite. Before, `sq`
+reported only a table's outgoing foreign keys, and only when you inspected that table by name.
+
+For example, this lists the foreign keys and indexes that `sq` reports for Sakila's `film_actor`
+table when you inspect the whole source:
+
+```sh
+sq inspect @rq --json |
+  jq -c '.tables[] | select(.name == "film_actor") |
+         {fk: [.fk.outgoing[]?.ref_table], indexes: [.indexes[]?.name]}'
+```
+
+**Before** (`v0.58.2`)
+
+```json
+{ "fk": [], "indexes": [] }
+```
+
+**After**
+
+```json
+{
+  "fk": ["film", "actor"],
+  "indexes": ["idx_fk_film_actor_film", "idx_fk_film_actor_actor", "sqlite_autoindex_film_actor_1"]
+}
+```
+
+If a script treats an rqlite table without `fk`, `indexes` or `unique_constraints` as having none,
+check its results again. Entity-relationship diagrams of an rqlite source now show relationships
+too.
+
+On SQLite and rqlite, a foreign key can leave out the columns it refers to, as in
+`REFERENCES parent`. `sq inspect` used to fail on these. Now `ref_columns` lists the parent table's
+primary key. If the parent table doesn't exist, the entry in `ref_columns` is an empty string.
+
 ## v0.58.1 {#v0-58-1}
 
 Upgrading from `v0.57.0`

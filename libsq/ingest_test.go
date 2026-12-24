@@ -52,7 +52,7 @@ type ingestDriver struct {
 	counts    []int
 }
 
-func (d *ingestDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.DB, src *source.Source,
+func (d *ingestDriver) NewBatchInsert(ctx context.Context, msg string, conn *sql.Conn, db sqlz.DB, src *source.Source,
 	tbl string, names []string,
 ) (*driver.BatchInsert, error) {
 	if len(d.counts) > 0 && d.onRestart != nil {
@@ -60,7 +60,7 @@ func (d *ingestDriver) NewBatchInsert(ctx context.Context, msg string, db sqlz.D
 			return nil, err
 		}
 	}
-	return d.SQLDriver.NewBatchInsert(ctx, msg, db, src, tbl, names)
+	return d.SQLDriver.NewBatchInsert(ctx, msg, conn, db, src, tbl, names)
 }
 
 func (d *ingestDriver) AlterTableColumnKinds(ctx context.Context, db sqlz.DB, tbl string,
@@ -414,7 +414,7 @@ type cancelOnlyDriver struct {
 	writableSQLDriver
 }
 
-func (cancelOnlyDriver) NewBatchInsert(ctx context.Context, _ string, _ sqlz.DB, _ *source.Source,
+func (cancelOnlyDriver) NewBatchInsert(ctx context.Context, _ string, _ *sql.Conn, _ sqlz.DB, _ *source.Source,
 	_ string, _ []string,
 ) (*driver.BatchInsert, error) {
 	errCh := make(chan error)
