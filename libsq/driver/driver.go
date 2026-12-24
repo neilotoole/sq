@@ -333,6 +333,16 @@ func ExecErrClassifierFor(drvr SQLDriver) ExecErrClassifier {
 	return DefaultExecErrClassifier
 }
 
+// InsertConnPreparer is an optional interface implemented by a SQLDriver that
+// needs to configure a connection before the results of a query are inserted
+// through it.
+type InsertConnPreparer interface {
+	// PrepareInsertConn is called before the insert's transaction begins on
+	// conn, a connection to destSrc. The query, against querySrc, is still
+	// being read, and may be using the same database as destSrc.
+	PrepareInsertConn(ctx context.Context, conn *sql.Conn, destSrc, querySrc *source.Source) error
+}
+
 // ReadOnlyConflictDetector is an optional interface implemented by
 // drivers whose location syntax can explicitly demand write access,
 // contradicting a read-only request. The canonical example is DuckDB's

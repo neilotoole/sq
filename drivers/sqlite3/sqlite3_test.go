@@ -1792,6 +1792,53 @@ func TestBusyTimeoutDefault(t *testing.T) {
 	}
 }
 
+// PrepareInsertConn turns off cache spilling only for an insert into the file
+// that the query reads, and not in WAL mode, where spilling isn't blocked
+// (gh2212).
+func TestPrepareInsertConn(t *testing.T) {
+	path, otherPath := newTestDBFile(t), newTestDBFile(t)
+	link := filepath.Join(tu.TempDir(t), "link.db")
+	hasLink := os.Symlink(path, link) == nil // Can need a privilege on Windows.
+
+	loc := testSQLiteLocation(path, false)
+	newSrc := func(typ drivertype.Type, loc string) *source.Source {
+		return &source.Source{Handle: "@query", Type: typ, Location: loc}
+	}
+	for _, tc := range []struct {
+		name      string
+		destQuery string
+		querySrc  *source.Source
+		wantSpill bool
+	}{
+		{"same_location", "", newSrc(drivertype.SQLite, loc), false},
+		{"same_file_other_params", "", newSrc(drivertype.SQLite, loc+"?mode=ro"), false},
+		{"symlink", "", newSrc(drivertype.SQLite, testSQLiteLocation(link, false)), false},
+		{"other_file", "", newSrc(drivertype.SQLite, testSQLiteLocation(otherPath, false)), true},
+		{"other_driver", "", newSrc(drivertype.CSV, path), true},
+		{"wal", "?_journal_mode=WAL", newSrc(drivertype.SQLite, loc), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "symlink" && !hasLink {
+				t.Skip("can't create a symlink")
+			}
+			th := testh.New(t)
+			dest := newSrc(drivertype.SQLite, loc+tc.destQuery)
+			db := openTestDB(t, th, dest.Location, driver.ModeReadWrite)
+			conn, err := db.Conn(th.Context)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, conn.Close()) }()
+
+			p, ok := th.DriverFor(dest).(driver.InsertConnPreparer)
+			require.True(t, ok)
+			require.NoError(t, p.PrepareInsertConn(th.Context, conn, dest, tc.querySrc))
+
+			var spill int
+			require.NoError(t, conn.QueryRowContext(th.Context, "PRAGMA cache_spill").Scan(&spill))
+			require.Equal(t, tc.wantSpill, spill != 0)
+		})
+	}
+}
+
 // TestSourceMetadata_Memory verifies that an in-memory database, which has no
 // file to measure, has metadata with no size.
 func TestSourceMetadata_Memory(t *testing.T) {

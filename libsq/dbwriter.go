@@ -47,6 +47,10 @@ type DBWriter struct {
 	ingest   *ingestState
 	errCh    chan error
 
+	// querySrc is the source of the query whose records are written, or nil
+	// if not known. QuerySQL sets it before it calls Open.
+	querySrc *source.Source
+
 	// conn is the destination connection that the writer writes through
 	// when the destination has no real transactions (see
 	// dialect.Dialect.TxSupport). It is nil on the tx path, and after
@@ -229,6 +233,13 @@ func (w *DBWriter) Open(ctx context.Context, cancelFn context.CancelFunc, recMet
 
 	if w.destGrip.SQLDriver().Dialect().TxSupport != dialect.TxFull {
 		return w.openNoTx(ctx, conn, recMeta)
+	}
+
+	if p, ok := w.destGrip.SQLDriver().(driver.InsertConnPreparer); ok && w.querySrc != nil {
+		if err = p.PrepareInsertConn(ctx, conn, w.destGrip.Source(), w.querySrc); err != nil {
+			lg.WarnIfCloseError(lg.FromContext(ctx), lgm.CloseConn, conn)
+			return nil, nil, err
+		}
 	}
 
 	// REVISIT: tx could potentially be passed to NewDBWriter?
