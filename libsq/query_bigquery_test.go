@@ -234,6 +234,72 @@ func TestQuery_BigQuery_Names(t *testing.T) {
 			in:   ".payment | .staff_id:k, count:n | group_by(.k) | having(max(.k) > 1)",
 			duck: ".payment | .staff_id:k, count:n | group_by(.staff_id) | having(max(.staff_id) > 1)",
 		},
+		{
+			name: "having_other_case", wantCount: 26,
+			in: ".payment | group_by(.amount, .staff_id) | having(.AMOUNT > 3) | .staff_id:amount, count:n",
+		},
+		{
+			name: "having_other_case_expr", wantCount: 26,
+			in: ".payment | group_by(.AMOUNT, .staff_id) | having((.amount+1) > 4) | .staff_id:amount, count:n",
+		},
+		{
+			name: "having_key_with_table", wantCount: 31,
+			in: ".payment | .staff_id:amount, count:n | group_by(.payment.amount, .staff_id) | having(.amount > 1)",
+		},
+		{
+			name: "having_key_with_table_join", wantCount: 26,
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:amount, count:n | " +
+				"group_by(.payment.amount, .customer.store_id) | having(.Amount > 3)",
+		},
+		{
+			name: "having_input_of_key", wantCount: 26,
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:amount, (.amount):k, count:n " +
+				"| group_by(.k, .customer.store_id) | having(.amount > 3)",
+		},
+		{
+			name: "group_key_exact_name", wantCount: 35,
+			in: ".payment | .staff_id:amount, count:n | group_by(.amount, .staff_id)",
+		},
+		{
+			name: "group_key_exact_name_having", wantCount: 26,
+			in: ".payment | .staff_id:amount, count:n | group_by(.amount, .staff_id) | having(.amount > 3)",
+		},
+		{
+			name: "group_key_exact_name_join", wantCount: 35,
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:amount, count:n | " +
+				"group_by(.amount, .customer.store_id)",
+		},
+		{
+			name: "group_key_const", wantCount: 14,
+			in: ".payment | 5:amount, count:n | group_by(.amount) | having(.amount > 3)",
+		},
+		{
+			name: "group_key_aggregate_having", wantCount: 14,
+			in: ".payment | max(.staff_id):amount, count:n | group_by(.amount) | having(.amount > 3)",
+		},
+		{
+			name: "group_key_aggregate_known_cols", wantCount: 19,
+			in: ".payment | .payment_id, .amount, .staff_id | unique | max(.staff_id):AMOUNT, count:n | " +
+				"group_by(.AMOUNT)",
+		},
+		{
+			name: "group_key_two_names", wantCount: 64,
+			in: ".payment | join(.customer, .customer_id) | unique | group_by(.amount, .store_id, .staff_id) " +
+				"| .staff_id:amount, .staff_id:store_id, count:n",
+		},
+		{
+			name: "group_key_alias_other_case", wantCount: 16,
+			in: ".payment | join(.customer, .customer_id) | .amount:k, count:K | group_by(.k) | .[0:99] | " +
+				"where(.K > 1)",
+		},
+		{
+			name: "group_key_exact_name_unique", wantCount: 2,
+			in: ".payment | unique | .staff_id:amount, count:n | group_by(.amount)",
+		},
+		{
+			name: "group_key_is_alias_having", wantCount: 1,
+			in: ".payment | .staff_id:k, count:n | group_by(.k) | having(.K > 1)",
+		},
 	}
 
 	th := testh.New(t)

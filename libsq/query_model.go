@@ -41,7 +41,8 @@ type queryModel struct {
 
 	// askedCols holds what the database answered about a name in the group_by
 	// or having that a result column has too: the column of that name that the
-	// query reads, or nil if there's none. See resolveTakenNames.
+	// query reads, or nil if there's none. The key is the name in lower case.
+	// See resolveTakenNames.
 	askedCols map[string]*inputCol
 
 	// orderCols holds the columns of the subquery that the query sorts on,
@@ -91,6 +92,11 @@ type queryModel struct {
 	// havingBeforeProj is true if the having precedes the projection in the
 	// pipeline: as for groupBeforeProj.
 	havingBeforeProj bool
+
+	// resultColsFirst is true if the database that executes the query binds a
+	// name in a GROUP BY or HAVING to a result column first: see
+	// render.Renderer.ResultColsFirst.
+	resultColsFirst bool
 }
 
 type hiddenOrderCol struct {
@@ -1061,6 +1067,7 @@ func (qm *queryModel) inputHasCol(ctx context.Context, p *pipeline, grip driver.
 			}
 		}
 		// SELECT * omits invisible columns that the table itself exposes.
+		defer func(subquery string) { p.rc.Subquery = subquery }(p.rc.Subquery)
 		p.rc.Subquery = "SELECT * " + from
 		from = render.FromSubquery(p.rc, subqueryAlias)
 	}
@@ -1093,17 +1100,53 @@ func (qm *queryModel) inputHasCol(ctx context.Context, p *pipeline, grip driver.
 // the result column needs that: see render.Renderer.ResultColsFirst. It's an
 // error if more than one of the tables that qm joins has a column of the name.
 func (qm *queryModel) resolveTakenNames(ctx context.Context, p *pipeline) error {
-	names := qm.resolver().unknownNames()
-	if len(names) == 0 || !p.resultColsFirst(qm) {
+	if qm.GroupBy == nil && qm.Having == nil {
+		return nil
+	}
+	qm.resultColsFirst = p.resultColsFirst(qm)
+	if !qm.resultColsFirst {
+		return nil
+	}
+	if err := qm.askTakenNames(ctx, p); err != nil {
+		return err
+	}
+	if name, tbls := qm.resolver().ambiguousKeys(); name != "" {
+		return errAmbiguousName(name, tbls[0], tbls[1])
+	}
+	return nil
+}
+
+// errAmbiguousName returns the error for a name in a group_by or having that a
+// result column has, and that a column of each of the two tables has too.
+func errAmbiguousName(name, tbl1, tbl2 string) error {
+	return errz.Errorf("invalid query: column {.%s} is ambiguous: a result column has that name, "+
+		"and so does a column of both {%s} and {%s}", name, tbl1, tbl2)
+}
+
+// askTakenNames implements resolveTakenNames: it sets qm.askedCols.
+func (qm *queryModel) askTakenNames(ctx context.Context, p *pipeline) error {
+	r := qm.resolver()
+	names := r.unknownNames()
+	if len(names) == 0 {
+		return nil
+	}
+	qm.askedCols = map[string]*inputCol{}
+	if r.inputsKnown() {
+		// The query shows the names of the subquery's columns. Such a name is
+		// one of them if it differs only in case.
+		for _, name := range names {
+			for _, col := range r.sc.Cols {
+				if strings.EqualFold(col, name) {
+					qm.askedCols[strings.ToLower(name)] = &inputCol{name: col}
+				}
+			}
+		}
 		return nil
 	}
 
 	from, grip, err := qm.openInput(ctx, p)
 	if err != nil || grip == nil {
 		return err
-	}
-	if qm.askedCols == nil {
-		qm.askedCols = map[string]*inputCol{}
 	}
 	for _, name := range names {
 		// The query reads from one table, or from a subquery.
@@ -1130,23 +1173,22 @@ func (qm *queryModel) resolveTakenNames(ctx context.Context, p *pipeline) error 
 				return err
 			case !has:
 			case found != nil:
-				return errz.Errorf("invalid query: column {.%s} is ambiguous: a result column has that name, "+
-					"and so does a column of both {%s} and {%s}", name, found.tbl, inputs[i].tbl)
+				return errAmbiguousName(name, found.tbl, inputs[i].tbl)
 			default:
 				found = &inputs[i]
 			}
 		}
-		qm.askedCols[name] = found
+		qm.askedCols[strings.ToLower(name)] = found
 	}
 	return nil
 }
 
 // resultColsFirst returns true if the driver of the source that qm reads from
-// renders with render.Renderer.ResultColsFirst. It doesn't open the source. A
-// source that isn't a SQL database returns false.
+// renders with render.Renderer.ResultColsFirst. It doesn't open the source. It
+// returns false if the source isn't a SQL database, or doesn't execute qm.
 func (p *pipeline) resultColsFirst(qm *queryModel) bool {
 	tbl := qm.sourceTable()
-	if tbl == nil || p.qc.Grips == nil {
+	if tbl == nil || p.qc.Grips == nil || qm.isCrossSource() || p.isStaged(tbl.Handle()) {
 		return false
 	}
 	handle := tbl.Handle()

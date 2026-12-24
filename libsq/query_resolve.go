@@ -512,7 +512,9 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 // groupRef returns what sel, a selector of the query's group_by, or of its
 // having if having is true, names. If beforeProj is true, the clause is
 // written before the query's projection: the name is a column that the
-// projection reads, if that's known. Otherwise it's a result column first.
+// projection reads, if that's known. Otherwise it's a result column first if
+// the query reads from a subquery, and a table's column first if it reads from
+// tables.
 //
 // A query can't group by an aggregate or a window function. So a group_by
 // name that's the alias of one, as customer_id is in
@@ -545,18 +547,116 @@ func (r *resolver) orderKey(sel ast.Node, beforeProj bool) (orderKey, bool) {
 // is a group key: see havingKeyRef. Any other name that could be either is a
 // result column's, such as an aggregate's alias.
 //
-// Some databases would bind a name that's left to them to a result column. For
-// these, sq has asked the database what a key means that the query alone doesn't
-// decide: see queryModel.resolveTakenNames.
+// Some databases would bind a name that's left to them to a result column first:
+// see render.Renderer.ResultColsFirst. For these, the name is settled here, as
+// the other databases bind it: it's the input's column if the input has one of
+// that name, which sq has asked the database if the query alone doesn't show it
+// (see queryModel.resolveTakenNames). In a having, it must be a group key too.
 func (r *resolver) groupRef(sel *ast.ColSelectorNode, beforeProj, having bool) colRef {
-	ref := r.queryGroupRef(sel, beforeProj, having)
-	if col, asked := r.qm.askedCols[sel.ColName()]; asked && !having && r.isUnknownKey(sel.ColName(), beforeProj, ref) {
+	ref, name := r.queryGroupRef(sel, beforeProj, having), sel.ColName()
+	if !r.isLeftToDatabase(name, beforeProj, ref) {
+		return ref
+	}
+	if having {
+		if keys := r.keysNamed(name); len(keys) == 1 {
+			return colRef{kind: refInput, input: keys[0]}
+		}
+		return ref
+	}
+	if col, asked := r.askedCol(name); asked {
 		if col == nil {
 			return colRef{kind: refName}
 		}
 		return colRef{kind: refInput, input: *col}
 	}
 	return ref
+}
+
+// isLeftToDatabase returns true if ref, the result of queryGroupRef for the
+// name, leaves it to the database to decide whether the name means a column that
+// the query reads or a result column that has the name too, and the database
+// would prefer the result column.
+func (r *resolver) isLeftToDatabase(name string, beforeProj bool, ref colRef) bool {
+	if !r.qm.resultColsFirst || ref.kind != refUnknown && ref.kind != refName || !r.resultTakes(name) {
+		return false
+	}
+	// If the query shows the columns that it reads, sq rejects any other name,
+	// unless it's a result column's, as it's written, after the projection.
+	return !r.inputsKnown() || !beforeProj && r.resultNamed(name) >= 0
+}
+
+// askedCol returns what the database answered about the name, and true, or false
+// if sq hasn't asked. See queryModel.askedCols.
+func (r *resolver) askedCol(name string) (col *inputCol, asked bool) {
+	col, asked = r.qm.askedCols[strings.ToLower(name)]
+	return col, asked
+}
+
+// keysNamed returns the distinct columns that the query reads and groups by, and
+// whose name is name, in any case. A key can name such a column directly, or by
+// the alias of a result column that selects it, as in
+//
+//	.staff_id:amount, .payment.amount:k | group_by(.k, .staff_id) | having(.amount > 3)
+func (r *resolver) keysNamed(name string) []inputCol {
+	var cols []inputCol
+	for _, sel := range r.keySelectors(name) {
+		col, ok := r.inputColOf(sel)
+		if bare, isBare := sel.(*ast.ColSelectorNode); isBare && !ok {
+			if asked, _ := r.askedCol(name); asked != nil {
+				col, ok = *asked, true
+			} else if ref := r.queryGroupRef(bare, r.qm.groupBeforeProj, false); ref.kind == refInput {
+				col, ok = ref.input, true
+			}
+		}
+		if ok && !slices.ContainsFunc(cols, func(c inputCol) bool {
+			return c.tbl == col.tbl && strings.EqualFold(c.name, col.name)
+		}) {
+			cols = append(cols, col)
+		}
+	}
+	return cols
+}
+
+// keySelectors returns the selectors of a column with the name, in any case,
+// that the query groups by: its keys, and the result columns that its keys name.
+func (r *resolver) keySelectors(name string) []ast.Node {
+	if r.qm.GroupBy == nil {
+		return nil
+	}
+
+	var sels []ast.Node
+	for _, key := range r.qm.GroupBy.Children() {
+		keyName := selectorColName(key)
+		if keyName != "" && strings.EqualFold(keyName, name) {
+			sels = append(sels, key)
+			continue
+		}
+		if _, isBare := key.(*ast.ColSelectorNode); !isBare {
+			continue
+		}
+		for _, col := range r.qm.Cols {
+			if sel := bareExpr(col); strings.EqualFold(naturalName(col), keyName) &&
+				strings.EqualFold(selectorColName(sel), name) {
+				sels = append(sels, sel)
+			}
+		}
+	}
+	return sels
+}
+
+// bareExpr returns the result column col without the parentheses around it: the
+// selector .amount for "(.amount):k".
+func bareExpr(col ast.Node) ast.Node {
+	if elem, ok := col.(*ast.ExprElementNode); ok {
+		col = elem.ExprNode()
+	}
+	for {
+		expr, ok := col.(*ast.ExprNode)
+		if !ok || len(expr.Children()) != 1 {
+			return col
+		}
+		col = expr.Children()[0]
+	}
 }
 
 // queryGroupRef is groupRef without the database's answers.
@@ -675,45 +775,35 @@ func (r *resolver) resultTakes(name string) bool {
 	})
 }
 
-// isUnknownKey returns true if ref, the result of queryGroupRef for a key of the
-// query's group_by, leaves it to the database to decide whether the name means a
-// column that the query reads or a result column that has the name too. A name
-// that a result column has as it's written means that result column, in a
-// group_by after the projection, unless the query can't group by it.
-func (r *resolver) isUnknownKey(name string, beforeProj bool, ref colRef) bool {
-	if ref.kind != refUnknown && ref.kind != refName || !r.resultTakes(name) {
-		return false
-	}
-	result := r.resultNamed(name)
-	return beforeProj || result < 0 || readsManyRows(r.qm.Cols[result])
-}
-
 // unknownNames returns the names, without a table, in the query's group_by and
 // having that a result column has too, and that the query doesn't show to be
-// those of columns that it reads: the keys of the group_by for which
-// isUnknownKey returns true, and the names in the arguments of the having's
-// functions, which mean the input's columns if it has them. A name of the having
-// outside a function is a group key or a result column: see groupRef.
+// those of columns that it reads: the keys of the group_by, the names of the
+// having that a key's column has, and the names in the arguments of the having's
+// functions, which mean the input's columns if it has them. Any other name of the
+// having is a result column's: see groupRef. The names differ by more than case.
 func (r *resolver) unknownNames() []string {
-	if r.inputsKnown() {
-		return nil
-	}
-
 	var names []string
 	add := func(name string) {
-		if !slices.Contains(names, name) {
+		if !slices.ContainsFunc(names, func(s string) bool { return strings.EqualFold(s, name) }) {
 			names = append(names, name)
 		}
 	}
 	if r.qm.GroupBy != nil {
 		for _, key := range bareSelectors(r.qm.GroupBy) {
 			ref := r.queryGroupRef(key, r.qm.groupBeforeProj, false)
-			if r.isUnknownKey(key.ColName(), r.qm.groupBeforeProj, ref) {
+			if r.isLeftToDatabase(key.ColName(), r.qm.groupBeforeProj, ref) {
 				add(key.ColName())
 			}
 		}
 	}
 	if r.qm.Having != nil {
+		for _, sel := range bareSelectors(r.qm.Having) {
+			name, ref := sel.ColName(), r.queryGroupRef(sel, r.qm.havingBeforeProj, true)
+			if r.isLeftToDatabase(name, r.qm.havingBeforeProj, ref) &&
+				len(r.keysNamed(name)) == 0 && len(r.keySelectors(name)) > 0 {
+				add(name)
+			}
+		}
 		for _, sel := range argSelectors(r.qm.Having) {
 			if _, known := r.inputColOf(sel); !known && r.resultTakes(sel.ColName()) {
 				add(sel.ColName())
@@ -721,6 +811,25 @@ func (r *resolver) unknownNames() []string {
 		}
 	}
 	return names
+}
+
+// ambiguousKeys returns the tables of two group keys that a name of the query's
+// having could mean, and the name, if there's such a name that a result column
+// has too. A database that leaves the name to the keys reports that itself.
+func (r *resolver) ambiguousKeys() (name string, tbls []string) {
+	if r.qm.Having == nil {
+		return "", nil
+	}
+	for _, sel := range bareSelectors(r.qm.Having) {
+		name, beforeProj := sel.ColName(), r.qm.havingBeforeProj
+		if !r.isLeftToDatabase(name, beforeProj, r.queryGroupRef(sel, beforeProj, true)) {
+			continue
+		}
+		if keys := r.keysNamed(name); len(keys) > 1 {
+			return name, []string{keys[0].tbl, keys[1].tbl}
+		}
+	}
+	return "", nil
 }
 
 // takenInput returns the column that sel names, a selector without a table that
@@ -739,7 +848,7 @@ func (r *resolver) takenInput(sel *ast.ColSelectorNode) (inputCol, bool, error) 
 	if r.inputsKnown() && len(r.qm.Joins) == 0 {
 		return inputCol{}, false, nil
 	}
-	if col, asked := r.qm.askedCols[name]; asked {
+	if col, asked := r.askedCol(name); asked {
 		if col == nil {
 			return inputCol{}, false, nil
 		}

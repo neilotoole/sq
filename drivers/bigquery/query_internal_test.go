@@ -286,10 +286,12 @@ func TestQuery_ResultColTakesName(t *testing.T) {
 			asks: []string{"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE"},
 		},
 		{
-			// One after it names the result column.
+			// So does one after it, though the result column has that name.
 			name: "group_by_after_projection",
 			in:   ".payment | .staff_id:amount, count:n | group_by(.amount)",
-			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP BY `amount`",
+			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` " +
+				"GROUP BY `sq_tbl_payment`.`amount`",
+			asks: []string{"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE"},
 		},
 	})
 }
@@ -565,19 +567,200 @@ func TestQuery_GroupKeyTaken(t *testing.T) {
 	})
 }
 
+// TestQuery_TakenName_Clauses checks names in a GROUP BY and HAVING that a result
+// column takes, for each way in which the names of the two clauses, the group key
+// and the result column can relate.
+func TestQuery_TakenName_Clauses(t *testing.T) {
+	testQueries(t, []queryTest{
+		{
+			name: "having_key_other_case",
+			in:   ".payment | group_by(.amount, .staff_id) | having(.AMOUNT > 3) | .staff_id:amount, count:n",
+			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP " +
+				"BY `sq_tbl_payment`.`amount`, `staff_id` HAVING `sq_tbl_payment`.`amount` > 3",
+			asks: []string{
+				"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+			},
+		},
+		{
+			name: "having_key_other_case_before",
+			in:   ".payment | group_by(.AMOUNT, .staff_id) | having(.amount > 3) | .staff_id:amount, count:n",
+			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP " +
+				"BY `sq_tbl_payment`.`AMOUNT`, `staff_id` HAVING `sq_tbl_payment`.`AMOUNT` > 3",
+			asks: []string{
+				"SELECT `AMOUNT` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+			},
+		},
+		{
+			name: "having_key_with_table",
+			in: ".payment | .staff_id:amount, count:n | group_by(.payment.amount, .staff_id) | " +
+				"having(.amount > 1)",
+			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP " +
+				"BY `sq_tbl_payment`.`amount`, `staff_id` HAVING `sq_tbl_payment`.`amount` > 1",
+		},
+		{
+			name: "having_key_with_table_expr",
+			in: ".payment | group_by(.payment.amount, .staff_id) | having((.AMOUNT+1) > 4) | " +
+				".staff_id:amount, count:n",
+			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP " +
+				"BY `sq_tbl_payment`.`amount`, `staff_id` HAVING (`sq_tbl_payment`.`amount`+1) > 4",
+		},
+		{
+			name: "having_key_with_table_join",
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:amount, count:n | " +
+				"group_by(.payment.amount, .customer.store_id) | having(.Amount > 3)",
+			want: "SELECT `sq_tbl_customer`.`store_id` AS `amount`, count(*) AS `n` FROM `payment` AS " +
+				"`sq_tbl_payment` INNER JOIN `customer` AS `sq_tbl_customer` ON `sq_tbl_payment`.`customer_id` = " +
+				"`sq_tbl_customer`.`customer_id` GROUP BY `sq_tbl_payment`.`amount`, `sq_tbl_customer`.`store_id` " +
+				"HAVING `sq_tbl_payment`.`amount` > 3",
+		},
+		{
+			// The key k is the column that the HAVING names.
+			name: "having_input_of_key",
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:amount, (.amount):k, count:n " +
+				"| group_by(.k, .customer.store_id) | having(.amount > 3)",
+			want: "SELECT `sq_tbl_customer`.`store_id` AS `amount`, (`amount`) AS `k`, count(*) AS `n` FROM " +
+				"`payment` AS `sq_tbl_payment` INNER JOIN `customer` AS `sq_tbl_customer` ON " +
+				"`sq_tbl_payment`.`customer_id` = `sq_tbl_customer`.`customer_id` GROUP BY `k`, " +
+				"`sq_tbl_customer`.`store_id` HAVING `sq_tbl_payment`.`amount` > 3",
+			asks: []string{
+				"SELECT `k` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+				"SELECT `k` FROM `customer` AS `sq_tbl_customer` WHERE FALSE",
+				"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+				"SELECT `amount` FROM `customer` AS `sq_tbl_customer` WHERE FALSE",
+			},
+		},
+		{
+			name: "exact_name",
+			in:   ".payment | .staff_id:amount, count:n | group_by(.amount, .staff_id)",
+			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP " +
+				"BY `sq_tbl_payment`.`amount`, `staff_id`",
+			asks: []string{
+				"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+			},
+		},
+		{
+			name: "exact_name_having",
+			in:   ".payment | .staff_id:amount, count:n | group_by(.amount, .staff_id) | having(.amount > 3)",
+			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP " +
+				"BY `sq_tbl_payment`.`amount`, `staff_id` HAVING `sq_tbl_payment`.`amount` > 3",
+			asks: []string{
+				"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+			},
+		},
+		{
+			name: "exact_name_join",
+			in: ".payment | join(.customer, .customer_id) | .customer.store_id:amount, count:n | " +
+				"group_by(.amount, .customer.store_id)",
+			want: "SELECT `sq_tbl_customer`.`store_id` AS `amount`, count(*) AS `n` FROM `payment` AS " +
+				"`sq_tbl_payment` INNER JOIN `customer` AS `sq_tbl_customer` ON `sq_tbl_payment`.`customer_id` = " +
+				"`sq_tbl_customer`.`customer_id` GROUP BY `sq_tbl_payment`.`amount`, `sq_tbl_customer`.`store_id`",
+			asks: []string{
+				"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+				"SELECT `amount` FROM `customer` AS `sq_tbl_customer` WHERE FALSE",
+			},
+		},
+		{
+			name: "exact_name_not_a_col",
+			in:   ".payment | .staff_id:k, count:n | group_by(.k) | having(.K > 1)",
+			want: "SELECT `staff_id` AS `k`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP BY `k` " +
+				"HAVING `K` > 1",
+			asks: []string{
+				"SELECT `k` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+			},
+		},
+		{
+			// After a subquery, the name is the result column's on every database.
+			name: "exact_name_unique",
+			in:   ".payment | unique | .staff_id:amount, count:n | group_by(.amount)",
+			want: "SELECT `staff_id` AS `amount`, count(*) AS `n` FROM (SELECT DISTINCT * FROM `payment` AS " +
+				"`sq_tbl_payment`) `sq_tbl_payment` GROUP BY `sq_tbl_payment`.`staff_id`",
+		},
+		{
+			name: "exact_name_const",
+			in:   ".payment | 5:amount, count:n | group_by(.amount) | having(.amount > 3)",
+			want: "SELECT 5 AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` GROUP BY " +
+				"`sq_tbl_payment`.`amount` HAVING `sq_tbl_payment`.`amount` > 3",
+			asks: []string{
+				"SELECT `amount` FROM `payment` AS `sq_tbl_payment` WHERE FALSE",
+			},
+		},
+		{
+			name: "aggregate_having_key",
+			in:   ".payment | max(.staff_id):amount, count:n | group_by(.amount) | having(.amount > 3)",
+			want: "SELECT max(`staff_id`) AS `amount`, count(*) AS `n` FROM `payment` AS `sq_tbl_payment` " +
+				"GROUP BY `sq_tbl_payment`.`amount` HAVING `sq_tbl_payment`.`amount` > 3",
+		},
+		{
+			// The subquery has the column in another case, so nothing is asked.
+			name: "aggregate_other_case_known_cols",
+			in: ".payment | .payment_id, .amount, .staff_id | unique | max(.staff_id):AMOUNT, count:n | " +
+				"group_by(.AMOUNT)",
+			want: "SELECT max(`staff_id`) AS `AMOUNT`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, " +
+				"`amount`, `staff_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY " +
+				"`sq_tbl_payment`.`amount`",
+		},
+		{
+			name: "two_names_unique_of_join",
+			in: ".payment | join(.customer, .customer_id) | unique | " +
+				"group_by(.amount, .store_id, .staff_id) | .staff_id:amount, .staff_id:store_id, count:n",
+			want: "SELECT `staff_id` AS `amount`, `staff_id` AS `store_id`, count(*) AS `n` FROM (SELECT DISTINCT * FROM " +
+				"`payment` AS `sq_tbl_payment` INNER JOIN `customer` AS `sq_tbl_customer` ON " +
+				"`sq_tbl_payment`.`customer_id` = `sq_tbl_customer`.`customer_id`) `sq_tbl_payment` GROUP BY " +
+				"`sq_tbl_payment`.`amount`, `sq_tbl_payment`.`store_id`, `sq_tbl_payment`.`staff_id`",
+			asks: []string{
+				"SELECT `amount` FROM (SELECT * FROM `payment` AS `sq_tbl_payment` INNER JOIN `customer` " +
+					"AS `sq_tbl_customer` ON `sq_tbl_payment`.`customer_id` = `sq_tbl_customer`.`customer_id`) " +
+					"`sq_tbl_sq_subquery` WHERE FALSE",
+				"SELECT `store_id` FROM (SELECT * FROM `payment` AS `sq_tbl_payment` INNER JOIN `customer` " +
+					"AS `sq_tbl_customer` ON `sq_tbl_payment`.`customer_id` = `sq_tbl_customer`.`customer_id`) " +
+					"`sq_tbl_sq_subquery` WHERE FALSE",
+			},
+		},
+		{
+			// No result column takes the name amount, so it's not k's alias, which K takes.
+			name: "result_col_of_unknown_table_not_taken",
+			in: ".payment | join(.customer, .customer_id) | .amount:k, count:K | group_by(.k) | .[0:99] | " +
+				"where(.K > 1)",
+			want: "SELECT * FROM (SELECT `amount` AS `k`, count(*) AS `K_1` FROM `payment` AS " +
+				"`sq_tbl_payment` INNER JOIN `customer` AS `sq_tbl_customer` ON `sq_tbl_payment`.`customer_id` = " +
+				"`sq_tbl_customer`.`customer_id` GROUP BY `amount` LIMIT 99 OFFSET 0) `sq_tbl_payment` WHERE " +
+				"`sq_tbl_payment`.`K_1` > 1",
+		},
+		{
+			// The HAVING names an aggregate, and the group key isn't the column of that name.
+			name: "aggregate_not_a_key",
+			in: ".payment | .customer_id, max(.staff_id):amount | group_by(.customer_id) | having(.amount > " +
+				"1)",
+			want: "SELECT `customer_id`, max(`staff_id`) AS `amount` FROM `payment` AS `sq_tbl_payment` " +
+				"GROUP BY `customer_id` HAVING `amount` > 1",
+		},
+	})
+}
+
 // TestQuery_GroupKeyTaken_Ambiguous checks a name that a result column has, and
 // that more than one of the joined tables has.
 func TestQuery_GroupKeyTaken_Ambiguous(t *testing.T) {
 	const join = ".payment | join(.staff, .staff_id) "
-	for _, in := range []string{
-		join + "| group_by(.staff_id, .staff.last_name) | .staff.last_name:staff_id, count:n",
-		join + "| .staff.last_name:staff_id, count:n | group_by(.staff.last_name) | having(max(.staff_id) > 1)",
+	for _, tc := range []struct {
+		in   string
+		asks int
+	}{
+		{in: join + "| group_by(.staff_id, .staff.last_name) | .staff.last_name:staff_id, count:n", asks: 2},
+		{
+			in:   join + "| .staff.last_name:staff_id, count:n | group_by(.staff.last_name) | having(max(.staff_id) > 1)",
+			asks: 2,
+		},
+		{
+			// The keys show the tables.
+			in: join + "| .staff.last_name:staff_id, count:n | " +
+				"group_by(.payment.staff_id, .staff.staff_id, .staff.last_name) | having(.staff_id > 1)",
+		},
 	} {
-		t.Run(in, func(t *testing.T) {
-			got, asked, err := renderSLQ(t, fakeColCheck, in)
+		t.Run(tc.in, func(t *testing.T) {
+			got, asked, err := renderSLQ(t, fakeColCheck, tc.in)
 			require.Error(t, err, got)
 			require.ErrorContains(t, err, "column {.staff_id} is ambiguous")
-			require.Len(t, asked, 2)
+			require.Len(t, asked, tc.asks)
 		})
 	}
 }

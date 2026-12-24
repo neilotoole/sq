@@ -453,10 +453,10 @@ func (p *pipeline) renderRef(r *resolver, isInner bool, clause clauseKind, name 
 		if clause == clauseHaving && p.rc.Renderer.HavingAlias && r.havingByAlias(ref.result, isInner) {
 			return enquote(alias), true, nil
 		}
-		if selectorColName(col) != "" && p.rc.Renderer.ResultColsFirst &&
+		if name := selectorColName(col); name != "" && p.rc.Renderer.ResultColsFirst && r.resultTakes(name) &&
 			(clause == clauseGroupBy || clause == clauseHaving) {
 			// The table of the selector's column isn't known, and another
-			// result column could take the column's name.
+			// result column takes the column's name.
 			return enquote(alias), true, nil
 		}
 		expr, err := p.colExpr(col)
