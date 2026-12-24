@@ -338,9 +338,15 @@ func (p *pipeline) clauseRefs(qm *queryModel, isInner bool, clause clauseKind) (
 			ref = r.orderRef(sel, qm.orderBeforeProj())
 		case clauseGroupBy:
 			ref = r.groupRef(sel, qm.groupBeforeProj, false)
+			// If the columns that the query reads are known, and none has the
+			// name, it's the result column's.
+			if _, asked := r.askedCol(name); !asked && !r.inputsKnown() && r.isLeftToDatabase(name, qm.groupBeforeProj, ref) {
+				return nil, errz.Errorf("invalid query: can't tell whether {.%s} is a column or a result column", name)
+			}
 		case clauseHaving:
 			ref = r.groupRef(sel, qm.havingBeforeProj, true)
 		}
+
 		rendered, ok, err := p.renderRef(r, isInner, clause, name, ref)
 		if err != nil {
 			return nil, err
@@ -654,9 +660,8 @@ func (p *pipeline) renderGroupBy(qm *queryModel, isInner bool) (string, error) {
 // GROUP BY are: see renderGroupBy.
 //
 // A name in a function's arguments, or in a result column's expression, is a
-// column that the query reads. See
-// render.Renderer.ResultColsFirst for the databases that would read it as a
-// result column.
+// column that the query reads. See render.Renderer.ResultColsFirst for the
+// databases that would read it as a result column.
 func (p *pipeline) renderHaving(qm *queryModel, isInner bool) (string, error) {
 	if p.rc.Renderer.ResultColsFirst {
 		r := p.resolver(qm)

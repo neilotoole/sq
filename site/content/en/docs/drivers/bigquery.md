@@ -58,7 +58,7 @@ Robert  4718787
 Your login needs these [roles](https://cloud.google.com/bigquery/docs/access-control), or others
 with the same permissions:
 
-- **To run queries:** BigQuery Job User on the billing project.
+- **To query, insert or copy:** BigQuery Job User on the billing project.
 - **To read:** BigQuery Data Viewer on the dataset.
 - **To write:** BigQuery Data Editor on the dataset.
 

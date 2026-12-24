@@ -700,6 +700,15 @@ func TestQuery_TakenName_Clauses(t *testing.T) {
 				"`sq_tbl_payment`.`amount`",
 		},
 		{
+			// The subquery has no such column, so the name is the aggregate's. A
+			// query can't group by one, which is for BigQuery to report.
+			name: "aggregate_known_cols",
+			in: ".payment | .payment_id, .staff_id | unique | max(.staff_id):total, count:n | " +
+				"group_by(.total)",
+			want: "SELECT max(`staff_id`) AS `total`, count(*) AS `n` FROM (SELECT DISTINCT `payment_id`, " +
+				"`staff_id` FROM `payment` AS `sq_tbl_payment`) `sq_tbl_payment` GROUP BY `total`",
+		},
+		{
 			name: "two_names_unique_of_join",
 			in: ".payment | join(.customer, .customer_id) | unique | " +
 				"group_by(.amount, .store_id, .staff_id) | .staff_id:amount, .staff_id:store_id, count:n",
