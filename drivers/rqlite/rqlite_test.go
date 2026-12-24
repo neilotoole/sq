@@ -455,6 +455,58 @@ func TestTableExists_CaseInsensitive(t *testing.T) {
 	require.False(t, exists)
 }
 
+// TestAlterTruncate_CaseInsensitiveName verifies that AlterTableColumnKinds and
+// Truncate find a table, and its AUTOINCREMENT counter, when it's named in a
+// different case. Truncate deleted the rows but silently kept the counter
+// (gh1311).
+func TestAlterTruncate_CaseInsensitiveName(t *testing.T) {
+	tu.SkipShort(t, true)
+	t.Parallel()
+
+	tblName := "alter_truncate_case_" + strings.ToLower(stringz.Uniq8())
+	upperName := strings.ToUpper(tblName)
+	th := testh.New(t)
+	ctx := th.Context
+	src := th.Source(sakila.RQ)
+	grip := th.Open(src)
+	drvr := grip.SQLDriver()
+	db, err := grip.DB(ctx)
+	require.NoError(t, err)
+
+	insert := fmt.Sprintf(`INSERT INTO %q (n) VALUES (1), (2), (3)`, tblName)
+	getSeq := func() int64 {
+		var seq int64
+		require.NoError(t, db.QueryRowContext(ctx,
+			`SELECT seq FROM sqlite_sequence WHERE name = ?`, tblName).Scan(&seq))
+		return seq
+	}
+	_, err = db.ExecContext(ctx, fmt.Sprintf(
+		`CREATE TABLE %q (id INTEGER PRIMARY KEY AUTOINCREMENT, n INTEGER)`, tblName,
+	))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, fmt.Sprintf("DROP TABLE IF EXISTS %q", tblName))
+	})
+	_, err = db.ExecContext(ctx, insert)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, fmt.Sprintf(`DELETE FROM %q WHERE id = 3`, tblName))
+	require.NoError(t, err)
+
+	// The table keeps its stored name, and its AUTOINCREMENT counter.
+	err = drvr.AlterTableColumnKinds(ctx, db, upperName, []string{"n"}, []kind.Kind{kind.Text})
+	require.NoError(t, err)
+	md, err := grip.TableMetadata(ctx, upperName)
+	require.NoError(t, err)
+	require.Equal(t, tblName, md.Name)
+	require.Equal(t, kind.Text, md.Column("n").Kind)
+	require.Equal(t, int64(3), getSeq())
+
+	affected, err := drvr.Truncate(ctx, src, upperName, true)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), affected)
+	require.Equal(t, int64(0), getSeq())
+}
+
 // TestTableMetadata_Actor verifies the per-table metadata path:
 // column kinds, primary-key flag, and row count for the actor table.
 func TestTableMetadata_Actor(t *testing.T) {

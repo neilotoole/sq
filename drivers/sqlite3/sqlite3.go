@@ -309,7 +309,10 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 		}
 
 		if count > 0 {
-			_, err = tx.ExecContext(ctx, "UPDATE sqlite_sequence SET seq = 0 WHERE name = ?", tbl)
+			// sqlite_sequence holds the table's stored name, which may differ
+			// in case from tbl (gh1311).
+			_, err = tx.ExecContext(ctx,
+				"UPDATE sqlite_sequence SET seq = 0 WHERE name = ? COLLATE NOCASE", tbl)
 			if err != nil {
 				return 0, errz.Append(err, errw(tx.Rollback()))
 			}

@@ -276,8 +276,10 @@ func (d *driveri) Truncate(ctx context.Context, src *source.Source, tbl string, 
 			return affected, enrichConnError(errw(err), src)
 		}
 		if seqCount > 0 {
+			// sqlite_sequence holds the table's stored name, which may differ
+			// in case from tbl (gh1311).
 			if _, err = db.ExecContext(ctx,
-				"UPDATE sqlite_sequence SET seq = 0 WHERE name = ?", tbl); err != nil {
+				"UPDATE sqlite_sequence SET seq = 0 WHERE name = ? COLLATE NOCASE", tbl); err != nil {
 				return affected, enrichConnError(errw(err), src)
 			}
 		}
@@ -1030,9 +1032,11 @@ func (d *driveri) AlterTableColumnKinds(ctx context.Context, db sqlz.DB,
 		return errz.New("rqlite: alter table: mismatched count of columns and kinds")
 	}
 
-	const q = `SELECT sql FROM sqlite_master WHERE type='table' AND name=?`
+	// Use the table's stored name from here on, so that the rebuilt table
+	// keeps it, and its sqlite_sequence row is found (gh1311).
+	const q = `SELECT name, sql FROM sqlite_master WHERE type='table' AND name = ? COLLATE NOCASE`
 	var ogDDL string
-	if err := db.QueryRowContext(ctx, q, tbl).Scan(&ogDDL); err != nil {
+	if err := db.QueryRowContext(ctx, q, tbl).Scan(&tbl, &ogDDL); err != nil {
 		return errz.Wrapf(errw(err),
 			"rqlite: alter table: failed to read DDL for {%s}", tbl)
 	}
